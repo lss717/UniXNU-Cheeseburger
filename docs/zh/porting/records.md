@@ -101,7 +101,7 @@ python3 scripts/porting-record.py check --device /path/to/device --base origin/m
 
 按[仓库发布步骤](/zh/porting/device-repository#publish)添加 `unixnu` GitHub topic。
 
-[目录工作流](https://github.com/UniXNU/UniXNU/actions/workflows/sync-devices.yml)
+[目录工作流](https://github.com/lss717/UniXNU-msm8998/actions/workflows/sync-devices.yml)
 每天在 UTC 00:00 和 12:00 运行，对应 UTC+8 的 08:00 和 20:00。检索范围包括 UniXNU
 组织、带 `unixnu` topic 的公开仓库，以及名称或描述包含 UniXNU 的公开仓库。
 工作流按固定提交读取根目录的 `board.toml` 和 `porting.toml`。
@@ -118,7 +118,7 @@ python3 scripts/porting-record.py check --device /path/to/device --base origin/m
 立即触发扫描：
 
 ```sh
-gh workflow run sync-devices.yml --repo UniXNU/UniXNU
+gh workflow run sync-devices.yml --repo lss717/UniXNU-msm8998
 ```
 
 本地扫描前用 `gh auth login` 登录，或设置 `GITHUB_TOKEN`，再从 UniXNU 检出目录执行：

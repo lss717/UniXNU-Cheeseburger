@@ -17,7 +17,7 @@ Set the repository URLs and defconfig for the selected port:
 DEVICE_REPOSITORY=https://github.com/your-org/UniXNU-myboard
 UEFI_REPOSITORY=https://github.com/your-org/uefi-myboard
 DEFCONFIG=myboard_defconfig
-git clone https://github.com/UniXNU/UniXNU
+git clone https://github.com/lss717/UniXNU-msm8998
 git clone --recurse-submodules "$DEVICE_REPOSITORY" UniXNU-device
 git clone --recurse-submodules "$UEFI_REPOSITORY" uefi-device
 cd UniXNU
@@ -182,7 +182,7 @@ The workflow runs kernel, userdata and payload. Package, firmware and boot image
 
 ### Sheng macOS lab
 
-The [sheng macOS lab workflow](https://github.com/UniXNU/UniXNU-sheng/actions/workflows/macos-lab.yml) selects the core checkout through `core_ref`, which defaults to `main`. Use a branch, tag or full 40-character commit SHA. Set it to the local core revision for a matching CI build. `root_storage=false` builds the boot image while retaining the installed root storage and Data.
+The [sheng macOS lab workflow](https://github.com/lss717/UniXNU-msm8998-sheng/actions/workflows/macos-lab.yml) selects the core checkout through `core_ref`, which defaults to `main`. Use a branch, tag or full 40-character commit SHA. Set it to the local core revision for a matching CI build. `root_storage=false` builds the boot image while retaining the installed root storage and Data.
 
 ## Linux host
 
