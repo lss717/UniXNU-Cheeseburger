@@ -19,6 +19,7 @@
 ../../../../../patches/xnu/native-4k-user-abi.patch
 ../../../../../patches/xnu/native-aes-personality.patch
 ../../../../../patches/xnu/enable-native-arm-asm.patch
+../../../../../patches/xnu/non-apple-amcc-sources.patch
 ../../../../../patches/xnu/native-arm-pan.patch
 ../../../../../patches/xnu/native-dt-panic-region.patch
 ../../../../../patches/xnu/native-lookup-trace.patch
