@@ -16,7 +16,7 @@
 DEVICE_REPOSITORY=https://github.com/your-org/UniXNU-myboard
 UEFI_REPOSITORY=https://github.com/your-org/uefi-myboard
 DEFCONFIG=myboard_defconfig
-git clone https://github.com/UniXNU/UniXNU
+git clone https://github.com/lss717/UniXNU-msm8998
 git clone --recurse-submodules "$DEVICE_REPOSITORY" UniXNU-device
 git clone --recurse-submodules "$UEFI_REPOSITORY" uefi-device
 cd UniXNU
@@ -172,7 +172,7 @@ workflow 运行 kernel、userdata 和 payload。package、firmware 和 boot imag
 
 ### Sheng macOS lab
 
-[sheng macOS lab workflow](https://github.com/UniXNU/UniXNU-sheng/actions/workflows/macos-lab.yml) 通过 `core_ref` 选择核心仓库版本，默认为 `main`。输入分支、标签或完整的 40 位 commit SHA，与本地核心仓库版本一致即可使用相同源码构建。`root_storage=false` 构建启动镜像，保留设备上已安装的根存储和 Data。
+[sheng macOS lab workflow](https://github.com/lss717/UniXNU-msm8998-sheng/actions/workflows/macos-lab.yml) 通过 `core_ref` 选择核心仓库版本，默认为 `main`。输入分支、标签或完整的 40 位 commit SHA，与本地核心仓库版本一致即可使用相同源码构建。`root_storage=false` 构建启动镜像，保留设备上已安装的根存储和 Data。
 
 ## Linux 主机
 

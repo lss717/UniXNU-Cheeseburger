@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v4
         with:
-          repository: UniXNU/UniXNU
+          repository: lss717/UniXNU-msm8998
           ref: main
           path: tools
       - uses: actions/setup-python@v5

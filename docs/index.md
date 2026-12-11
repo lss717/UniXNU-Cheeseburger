@@ -20,7 +20,7 @@ hero:
       link: /devices/
     - theme: alt
       text: GitHub
-      link: https://github.com/UniXNU/UniXNU
+      link: https://github.com/lss717/UniXNU-msm8998
     - theme: alt
       text: X
       link: https://x.com/UniXNU_new

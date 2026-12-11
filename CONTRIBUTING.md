@@ -38,7 +38,7 @@ Do not commit Apple IPSW files, kernelcaches, disk images, trust caches, Data se
 ## Development
 
 ```sh
-git clone https://github.com/UniXNU/UniXNU
+git clone https://github.com/lss717/UniXNU-msm8998
 cd UniXNU
 ./unixnu defconfig <name> -D ../UniXNU-<device>
 ./unixnu fetch

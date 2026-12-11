@@ -7,4 +7,4 @@ permissions:
 
 jobs:
   porting-record:
-    uses: UniXNU/UniXNU/.github/workflows/porting-record.yml@main
+    uses: lss717/UniXNU-msm8998/.github/workflows/porting-record.yml@main

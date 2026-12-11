@@ -110,7 +110,7 @@ facts, evidence quality, component reuse and the stated completion level.
 Complete the [repository publication steps](/porting/device-repository#publish),
 including the `unixnu` GitHub topic.
 
-The [catalog workflow](https://github.com/UniXNU/UniXNU/actions/workflows/sync-devices.yml)
+The [catalog workflow](https://github.com/lss717/UniXNU-msm8998/actions/workflows/sync-devices.yml)
 runs at 00:00 and 12:00 UTC. It searches public repositories in the UniXNU
 organization, with the `unixnu` topic, or with UniXNU in their name or description.
 It reads root `board.toml` and `porting.toml` files at a fixed commit.
@@ -130,7 +130,7 @@ record in concise English. Site sources and deployment remain in UniXNU.
 To request a scan immediately:
 
 ```sh
-gh workflow run sync-devices.yml --repo UniXNU/UniXNU
+gh workflow run sync-devices.yml --repo lss717/UniXNU-msm8998
 ```
 
 To scan locally, sign in with `gh auth login` or set `GITHUB_TOKEN`, then run

@@ -168,7 +168,7 @@ export default withMermaid(defineConfig({
         lightModeSwitchTitle: '切换到浅色主题',
         darkModeSwitchTitle: '切换到深色主题',
         editLink: {
-          pattern: 'https://github.com/UniXNU/UniXNU/edit/main/docs/:path',
+          pattern: 'https://github.com/lss717/UniXNU-msm8998/edit/main/docs/:path',
           text: '在 GitHub 上编辑此页',
         },
       },
@@ -209,7 +209,7 @@ export default withMermaid(defineConfig({
       provider: 'local',
     },
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/UniXNU/UniXNU' },
+      { icon: 'github', link: 'https://github.com/lss717/UniXNU-msm8998' },
       { icon: 'x', link: 'https://x.com/UniXNU_new' },
       {
         icon: {
@@ -223,7 +223,7 @@ export default withMermaid(defineConfig({
       copyright: 'Copyright 2026 UniXNU contributors',
     },
     editLink: {
-      pattern: 'https://github.com/UniXNU/UniXNU/edit/main/docs/:path',
+      pattern: 'https://github.com/lss717/UniXNU-msm8998/edit/main/docs/:path',
       text: 'Edit this page on GitHub',
     },
     docFooter: {
