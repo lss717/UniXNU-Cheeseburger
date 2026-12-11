@@ -98,6 +98,8 @@ def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
     env = dict(os.environ, UNIXNU_TREE=str(ctx.tree))
     if getattr(ctx, 'firmware_clang_bin', None):
         env['CLANG_BIN'] = ctx.firmware_clang_bin
+        # Legacy edk2-msm8998 tools_def files use CLANG38_BIN, including a trailing slash.
+        env['CLANG38_BIN'] = ctx.firmware_clang_bin.rstrip('/') + '/'
     env.setdefault('SOURCE_DATE_EPOCH', git(uefi, 'log', '-1', '--format=%ct').strip())
     run(command, cwd=uefi, env=env, log_file=ctx.logs / 'firmware.log')
     fd = fd_path(ctx, uefi, target)
