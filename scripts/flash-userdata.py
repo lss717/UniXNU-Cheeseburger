@@ -94,6 +94,18 @@ def main():
     if image_bytes > live_bytes:
         sys.exit(f'image is larger than {partition}: image={image_bytes}, device={live_bytes}')
 
+    tail = report.get('log_tail')
+    if tail is not None:
+        if not isinstance(tail, dict):
+            sys.exit('invalid log tail in the build report')
+        offset, size = tail.get('offset'), tail.get('size')
+        if (type(offset) is not int or type(size) is not int
+                or offset <= 0 or size <= 0 or offset % 4096 or size % 4096
+                or offset + size != live_bytes):
+            sys.exit(f'invalid log tail for live partition {partition}')
+        if image_bytes > offset:
+            sys.exit(f'image would overlap the reserved log tail of {partition}')
+
     command = [args.fastboot]
     if args.serial:
         command += ['-s', args.serial]

@@ -109,6 +109,19 @@ def partition_capacity(spec, override=None):
     raise Error('[userdata] needs first_lba/last_lba or --partition-bytes from the live target partition')
 
 
+def log_tail(spec, capacity):
+    """Describe space at the partition end that the root image must leave free."""
+    size_mib = spec.get('log_tail_mib', 0)
+    if type(size_mib) is not int or size_mib < 0:
+        raise Error('[userdata] log_tail_mib must be a nonnegative integer')
+    if not size_mib:
+        return None
+    size = size_mib * MIB
+    if size >= capacity or capacity % 4096:
+        raise Error('the log tail requires a larger, 4 KiB-aligned partition')
+    return {'offset': capacity - size, 'size': size}
+
+
 def flash_command(partition, image):
     return f'fastboot flash {partition} {image}'
 
@@ -123,6 +136,10 @@ def build(ctx, dry_run=False):
     source = Ipsw(ctx)
     partition = partition_name(spec)
     capacity, capacity_source = partition_capacity(spec, getattr(ctx.args, 'partition_bytes', None))
+    tail = log_tail(spec, capacity)
+    image_limit = tail['offset'] if tail else capacity
+    if tail:
+        log(f'userdata: reserving {tail["size"]} bytes at offset {tail["offset"]} for the log ring')
     windows = []
     for window in spec.get('windows', []):
         try:
@@ -165,8 +182,8 @@ def build(ctx, dry_run=False):
         raise Error('the root manifest holds at most 4 windows and 4 data objects')
     total = cursor
     log(f'userdata: image {total} bytes ({total / 2**30:.2f} GiB) in partition {partition} ({capacity} bytes)')
-    if total > capacity:
-        raise Error(f'the image is larger than partition {partition}')
+    if total > image_limit:
+        raise Error(f'the image exceeds the usable {image_limit} bytes of partition {partition}')
     for name, dmg in sources:
         log(f'userdata: {name} from {dmg.name}')
     out, image, report = paths(ctx)
@@ -216,6 +233,8 @@ def build(ctx, dry_run=False):
             'partition_size_command': f'fastboot getvar partition-size:{partition}',
             'flash_command': flash_command(partition, image),
             'source': 'remote' if source.remote else 'local', 'hardware_tested': False}
+    if tail:
+        data['log_tail'] = tail
     report.write_text(json.dumps(data, indent=2) + '\n')
     log(f'userdata: {image}')
     log(f'verify {partition} exists with: {data["partition_type_command"]}')
