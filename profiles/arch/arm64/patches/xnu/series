@@ -2,6 +2,7 @@
 ../../../../../patches/xnu/architectural-timer-entry.patch
 ../../../../../patches/xnu/armvirt-platform-personality.patch
 ../../../../../patches/xnu/cxx-flag-dependencies.patch
+../../../../../patches/xnu/clang-uio-stackbuf-alignment.patch
 ../../../../../patches/xnu/remove-obsolete-auto-var-init-flag.patch
 ../../../../../patches/xnu/disabled-deferred-reclaim.patch
 ../../../../../patches/xnu/external-archive-dependencies.patch
