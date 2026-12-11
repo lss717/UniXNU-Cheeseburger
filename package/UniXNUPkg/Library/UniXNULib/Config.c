@@ -1546,6 +1546,7 @@ TryVolume (
 
   Status = UniXNUReadFile (Volume, (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath), (VOID **)&Text, &Size);
   if (EFI_ERROR (Status)) {
+    SetBootDiagnosticCode (L'R');
     return FALSE;
   }
 
@@ -1553,10 +1554,12 @@ TryVolume (
   Status         = TomlParse (Text, Size, &Root, Error, sizeof (Error));
   FreePool (Text);
   if (EFI_ERROR (Status)) {
+    SetBootDiagnosticCode (L'E');
     ConfigError (Config, "unixnu.toml %a", Error);
     return FALSE;
   }
 
+  SetBootDiagnosticCode (L'L');
   UniXNULog ("config: loaded %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
   ApplyRoot (Config, Root);
   TomlFree (Root);
@@ -1565,6 +1568,25 @@ TryVolume (
 
 STATIC CONST EFI_GUID  mBootDiagGuid = { 0x5C0E4B7A, 0x31D2, 0x4E8F, { 0x9A, 0x66, 0x0B, 0x1F, 0x7D, 0x2C, 0x8E, 0x44 } };
 STATIC CONST CHAR16    mBootDiagName[] = L"BootDiagnostics";
+
+STATIC
+VOID
+SetBootDiagnosticCode (
+  IN CHAR16  Code
+  )
+{
+  CHAR16  Text[2];
+
+  Text[0] = Code;
+  Text[1] = L'\0';
+  gRT->SetVariable (
+    (CHAR16 *)mBootDiagName,
+    (EFI_GUID *)&mBootDiagGuid,
+    EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+    sizeof (Text),
+    Text
+    );
+}
 
 STATIC
 VOID
@@ -1622,12 +1644,15 @@ UniXNUConfigLoad (
   if (!Loaded && (Config->Error[0] == '\0')) {
     ConnectStorageDrivers ();
     Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
-    if (!EFI_ERROR (Status)) {
+    if (!EFI_ERROR (Status) && (Count > 0)) {
+      SetBootDiagnosticCode (L'T');
       for (Index = 0; Index < Count && !Loaded && Config->Error[0] == '\0'; Index++) {
         Loaded = TryVolume (Config, Handles[Index]);
       }
 
       FreePool (Handles);
+    } else {
+      SetBootDiagnosticCode (L'X');
     }
   }
 
