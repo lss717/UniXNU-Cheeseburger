@@ -1010,6 +1010,10 @@ TypeTag (
   IN CONST UNIXNU_ENTRY  *Entry
   )
 {
+  if (Entry->Subtitle != NULL) {
+    return Entry->Subtitle;
+  }
+
   switch (Entry->Type) {
     case UniXNUEntryEfi:    return L"EFI";
     case UniXNUEntryXnu:    return L"XNU";
@@ -1119,6 +1123,12 @@ UniXNUUiOcLikeDrawFrame (
   Ui->MenuWidth = CardW;
   Ui->MenuLeft  = (Ui->Width - CardW) / 2;
   Ui->RowHeight = UNIXNU_OC_MENU_GLYPH_HEIGHT * Ui->Scale + Ui->Scale * 4;
+  for (Index = 0; Index < Config->EntryCount; Index++) {
+    if (Config->Entries[Index].Subtitle != NULL) {
+      Ui->RowHeight += UNIXNU_OC_MENU_GLYPH_HEIGHT * Ui->Scale;
+      break;
+    }
+  }
 
   //
   // Compact all-white uniXNU wordmark perched at the top-left of the
@@ -1323,7 +1333,7 @@ UniXNUUiOcLikeDrawEntry (
   RowH = Ui->RowHeight - Ui->Scale;
   PadY = (RowH > Ch) ? ((RowH + Ch) / 2) : RowH; // Shared baseline offset from Y.
   Bg   = Selected ? mSurfaceSelected : mSurface;
-  Tag  = TypeTag (Entry);
+  Tag  = (Entry->Subtitle != NULL) ? L"" : TypeTag (Entry);
   TagW = MeasureText (Tag, Ui->Scale);
 
   //
@@ -1350,6 +1360,16 @@ UniXNUUiOcLikeDrawEntry (
     MaxTitleW = (Ui->MenuLeft + Ui->MenuWidth > TitleX + TagW + 2 * Cw)
                 ? (Ui->MenuLeft + Ui->MenuWidth - TitleX - TagW - 2 * Cw)
                 : 0;
+    if (Entry->Subtitle != NULL) {
+      PixY = Y + Ui->Scale;
+      FitMenuTextWidth (Entry->Title, MaxTitleW, Ui->Scale, Fit);
+      DrawMenuText (Ui, TitleX, PixY, Fit, Ui->Scale, Selected ? mText : mTextSoft, Bg, MaxTitleW);
+      FitMenuTextWidth (Entry->Subtitle, MaxTitleW, Ui->Scale, Fit);
+      DrawMenuText (Ui, TitleX, PixY + UNIXNU_OC_MENU_GLYPH_HEIGHT * Ui->Scale,
+                    Fit, Ui->Scale, Selected ? mTextSoft : mDim, Bg, MaxTitleW);
+      return;
+    }
+
     FitMenuTextWidth (Entry->Title, MaxTitleW, Ui->Scale, Fit);
     DrawMenuText (Ui, TitleX, PixY, Fit, Ui->Scale, Selected ? mText : mTextSoft, Bg, MaxTitleW);
 

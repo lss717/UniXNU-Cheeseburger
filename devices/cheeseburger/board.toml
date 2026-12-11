@@ -74,7 +74,8 @@ log_tail_mib = 32
 volume = "CHEESEBURGR"
 size_mib = 192
 loader = "firmware"
-title = "OnePlus 5 - iPhone 8 Plus iOS 16.6.1"
+title = "IOS16"
+subtitle = "ios16.6.1"
 kernel_args = ["-v", "keepsyms=1", "cpus=1", "debug=0x8"]
 
 [payload.adt]
