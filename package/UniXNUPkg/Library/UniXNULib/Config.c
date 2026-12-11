@@ -1563,6 +1563,36 @@ TryVolume (
   return TRUE;
 }
 
+STATIC CONST EFI_GUID  mBootDiagGuid = { 0x5C0E4B7A, 0x31D2, 0x4E8F, { 0x9A, 0x66, 0x0B, 0x1F, 0x7D, 0x2C, 0x8E, 0x44 } };
+STATIC CONST CHAR16    mBootDiagName[] = L"BootDiagnostics";
+
+STATIC
+VOID
+ApplyBootDiagnostic (
+  IN OUT CHAR16  *Label,
+  IN     UINTN   LabelChars
+  )
+{
+  EFI_STATUS  Status;
+  UINTN       Size = 0;
+  CHAR16      *Text;
+
+  Status = gRT->GetVariable ((CHAR16 *)mBootDiagName, (EFI_GUID *)&mBootDiagGuid, NULL, &Size, NULL);
+  if (Status != EFI_BUFFER_TOO_SMALL || Size < sizeof (CHAR16)) {
+    return;
+  }
+  Text = AllocatePool (Size);
+  if (Text == NULL) {
+    return;
+  }
+  Status = gRT->GetVariable ((CHAR16 *)mBootDiagName, (EFI_GUID *)&mBootDiagGuid, NULL, &Size, Text);
+  if (!EFI_ERROR (Status)) {
+    UnicodeSPrint (Label, LabelChars * sizeof (CHAR16), L"diag: %s", Text);
+    UniXNULog ("boot-diag: %s", Label);
+  }
+  FreePool (Text);
+}
+
 VOID
 UniXNUConfigLoad (
   IN  EFI_HANDLE  ImageHandle,
@@ -1577,7 +1607,7 @@ UniXNUConfigLoad (
   BOOLEAN                    Loaded;
   TOML_NODE                  *Root;
   CHAR8                      Error[96];
-  CHAR16                     Label[64];
+  CHAR16                     Label[160];
 
   ZeroMem (Config, sizeof (*Config));
   Loaded = FALSE;
@@ -1635,6 +1665,7 @@ UniXNUConfigLoad (
     UniXNULog ("config: none found, using built-in configuration");
   }
 
+  ApplyBootDiagnostic (Label, ARRAY_SIZE (Label));
   Config->SourceLabel = AllocateCopyPool (StrSize (Label), Label);
 
   //
