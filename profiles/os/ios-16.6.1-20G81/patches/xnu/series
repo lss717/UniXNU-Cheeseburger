@@ -1,3 +1,3 @@
-# The iOS 16 / XNU 8796 OS-specific patch set is not yet qualified in the
-# central profile. Board-owned patches are listed by the selected device
-# repository, and the shared ARM64 series remains in arch:patches/xnu/series.
+# XNU 8796 adds the sparse-prelink index ABI consumed by kits/XnuPrelink.
+component:XnuPrelink/patches/xnu-10063.141.1-security-init.patch
+component:XnuPrelink/patches/xnu-10063.141.1-sparse-index.patch
