@@ -43,7 +43,6 @@
 ../../../../../patches/xnu/offline-pgz-alignment-probe.patch
 ../../../../../patches/xnu/public-entitlements-header.patch
 ../../../../../patches/xnu/source-corecrypto14-bootstrap.patch
-../../../../../patches/xnu/source-machine-layer.patch
 ../../../../../patches/xnu/source-pthread-bootstrap.patch
 ../../../../../patches/xnu/zzw-native-adreno-sandbox-grant.patch
 ../../../../../patches/xnu/zzwb-native-sandbox-grant-set-properties.patch
