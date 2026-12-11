@@ -209,6 +209,7 @@ typedef enum {
 typedef struct {
   CHAR8            *Id;
   CHAR16           *Title;
+  CHAR16           *Subtitle;
   UNIXNU_ENTRY_TYPE    Type;
   UNIXNU_ACTION        Action;
   EFI_HANDLE       Volume;      ///< Volume for Path/Dtb/Initrd.

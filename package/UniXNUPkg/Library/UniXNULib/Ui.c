@@ -607,7 +607,9 @@ DrawEntryPortrait (
   TextW = (X + Width > TextX + Pad) ? X + Width - Pad - TextX : 0;
   FitText (Entry->Title, TextW / (UNIXNU_GLYPH_WIDTH * Ui->Scale), Fit);
   DrawText (Ui, TextX, Y + Pad, Fit, Ui->Scale, mText, Bg, 0);
-  DrawText (Ui, TextX, Y + Ui->CardHeight - Pad - Fch, TypeTag (Entry), Fs, Selected ? mText : mDim, Bg, 0);
+  DrawText (Ui, TextX, Y + Ui->CardHeight - Pad - Fch,
+            (Entry->Subtitle != NULL) ? Entry->Subtitle : TypeTag (Entry),
+            Fs, Selected ? mText : mDim, Bg, TextW);
 }
 
 STATIC
@@ -800,11 +802,15 @@ UniXNUUiDrawFrame (
   // Menu box: wide enough for the longest title plus the type tag.
   //
   Longest = 24;
+  Ui->RowHeight = Ch + Ch / 2;
   for (Index = 0; Index < Config->EntryCount; Index++) {
     Longest = MAX (Longest, StrLen (Config->Entries[Index].Title) + 12);
+    if (Config->Entries[Index].Subtitle != NULL) {
+      Longest = MAX (Longest, StrLen (Config->Entries[Index].Subtitle) + 5);
+      Ui->RowHeight = 2 * Ch + 3 * Ui->Scale;
+    }
   }
 
-  Ui->RowHeight = Ch + Ch / 2;
   Ui->MenuWidth = MIN (Longest * Cw, Ui->Width - 2 * Cw);
   Ui->MenuLeft  = (Ui->Width - Ui->MenuWidth) / 2;
   FillRect (Ui, Ui->MenuLeft, Y, Ui->MenuWidth, MAX (1, Ui->Scale / 2), mRule);
@@ -851,7 +857,7 @@ UniXNUUiDrawEntry (
 
   Entry = &Config->Entries[Index];
   if (Ui->Mode == UniXNUUiText) {
-    UnicodeSPrint (Line, sizeof (Line), L" %c %u. %s  [%s]", Selected ? L'>' : L' ', (UINT32)Index + 1, Entry->Title, TypeTag (Entry));
+    UnicodeSPrint (Line, sizeof (Line), L" %c %u. %s  [%s]", Selected ? L'>' : L' ', (UINT32)Index + 1, Entry->Title, (Entry->Subtitle != NULL) ? Entry->Subtitle : TypeTag (Entry));
     TextPrintAt (
       Ui,
       Ui->MenuTop + Index,
@@ -890,6 +896,13 @@ UniXNUUiDrawEntry (
     FillRect (Ui, Ui->MenuLeft, Y, Ui->Scale * 3, Ui->RowHeight - Ui->Scale, mMarker);
   }
   UnicodeSPrint (Line, sizeof (Line), L"%u  %s", (UINT32)Index + 1, Entry->Title);
+  if (Entry->Subtitle != NULL) {
+    DrawText (Ui, Ui->MenuLeft + Cw, Y + Ui->Scale, Line, Ui->Scale, mText, Bg, Ui->MenuWidth - 2 * Cw);
+    DrawText (Ui, Ui->MenuLeft + 4 * Cw, Y + Ui->Scale + Ch, Entry->Subtitle,
+              Ui->Scale, Selected ? mText : mDim, Bg, Ui->MenuWidth - 5 * Cw);
+    return;
+  }
+
   DrawText (Ui, Ui->MenuLeft + Cw, Y + Pad, Line, Ui->Scale, mText, Bg, Ui->MenuWidth - (StrLen (Tag) + 3) * Cw);
   DrawText (
     Ui,

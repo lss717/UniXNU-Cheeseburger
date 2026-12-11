@@ -1129,6 +1129,7 @@ AddEntry (
 
   Entry->Id     = AsciiDup (TomlGetString (Table, "id", NULL));
   Entry->Title  = UniXNUAsciiToUnicode (TomlGetString (Table, "title", TomlGetString (Table, "id", "Untitled")));
+  Entry->Subtitle = UniXNUAsciiToUnicode (TomlGetString (Table, "subtitle", NULL));
   Entry->Volume = Config->Volume;
   AsciiSPrint (Origin, sizeof (Origin), "entry %a", (Entry->Id != NULL) ? Entry->Id : "?");
 
