@@ -50,7 +50,7 @@ FdtTotalSize (
   IN CONST VOID  *Fdt
   )
 {
-  return fdt_total_size (Fdt);
+  return (INT32)fdt32_to_cpu (((CONST struct fdt_header *)Fdt)->totalsize);
 }
 
 static inline INT32
