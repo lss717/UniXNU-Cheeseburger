@@ -40,7 +40,7 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 | [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | 外部 MSM8998 SoC 支持，固定到 `8227828eb1706b51aea9762bd46006328d91db26` |
 | [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | 一加 5 的外部 MSM8998 UEFI 后端，固定到 `unixnu-cheeseburger` 分支的 `f3ca800eaf67a0450ee3445560da463cc0eab05c` |
 
-主仓库直接管理组件源码和一加 5 设备树。MSM8998 UEFI 集成仍是独立输入。默认 CI 目标是 `devices/cheeseburger`，使用 `cheeseburger_defconfig` 和 OS profile `ios-16.6.1-20G81`。
+主仓库直接管理组件源码和一加 5 设备树。MSM8998 UEFI 集成仍是独立输入。默认 CI 目标是 `devices/cheeseburger`，使用 `cheeseburger_defconfig` 和 OS profile `ios-16.6.1-20G81`。根镜像写入专用 `userdata_ios` 分区，不改动 Android 原有的 `userdata` 分区。
 
 ## 参与贡献
 

@@ -59,6 +59,12 @@ device = "cheeseburger"
 fd = "workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd"
 size = 0x600000
 
+# Keep Android's normal userdata partition untouched. UniXNU's root image is
+# flashed to this dedicated partition. Measure its capacity from the live GPT
+# and pass --partition-bytes when board.toml has no first_lba/last_lba values.
+[userdata]
+partition = "userdata_ios"
+
 [payload]
 volume = "CHEESEBURGR"
 size_mib = 192

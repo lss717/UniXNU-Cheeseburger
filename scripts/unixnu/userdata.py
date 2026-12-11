@@ -1,4 +1,4 @@
-"""Userdata payload: the raw image for the device's `userdata` partition.
+"""Userdata payload: the raw image for the device's configured userdata partition.
 
 It holds the unchanged OS and SystemOS disk images of the IPSW, byte for byte, behind a small manifest
 (the SHNGROOT layout the native UFS root driver reads):
@@ -18,7 +18,9 @@ them as block devices (the hash tables of header-only root policies, firmware). 
 The OS profile lists the windows ([userdata] windows; optional ones are skipped when the IPSW lacks them) and the
 device sets the partition geometry. The images come from the IPSW (a local file or a remote URL, see ipsw.py),
 are decrypted when the IPSW ships them as AEA, and are checked against the pins of board.toml. The raw disk of each disk image is read without mounting: attached read-only with hdiutil on macOS,
-decoded by udif.py on other hosts. Nothing is flashed: the report prints the fastboot command, to be run by the user.
+decoded by udif.py on other hosts. The target partition name comes from [userdata] partition; it defaults to `userdata` for existing boards but can point at
+a separate partition such as `userdata_ios`. Nothing is flashed: the report prints the fastboot command, to be run by
+the user after the target partition and its capacity have been checked.
 """
 import contextlib
 import hashlib
@@ -82,6 +84,35 @@ def disk_blocks(dmg, size):
         subprocess.run(['hdiutil', 'detach', device], capture_output=True)
 
 
+def partition_name(spec):
+    """Return and validate the fastboot partition named by [userdata] partition."""
+    name = spec.get('partition', 'userdata')
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', name):
+        raise Error('[userdata] partition must contain only letters, digits, dot, underscore or dash')
+    return name
+
+
+def partition_capacity(spec, override=None):
+    """Capacity from an explicit partition-size query, or the configured GPT geometry."""
+    if override is not None:
+        if type(override) is not int or override <= 0:
+            raise Error('--partition-bytes must be a positive integer')
+        return override, 'command-line'
+    if 'first_lba' in spec and 'last_lba' in spec:
+        first, last = spec['first_lba'], spec['last_lba']
+        if type(first) is not int or type(last) is not int or first < 0 or last < first:
+            raise Error('[userdata] first_lba/last_lba are not a valid GPT range')
+        block = spec.get('lba_bytes', 4096)
+        if type(block) is not int or block <= 0:
+            raise Error('[userdata] lba_bytes must be a positive integer')
+        return (last - first + 1) * block, 'gpt'
+    raise Error('[userdata] needs first_lba/last_lba or --partition-bytes from the live target partition')
+
+
+def flash_command(partition, image):
+    return f'fastboot flash {partition} {image}'
+
+
 def build(ctx, dry_run=False):
     log('userdata payload')
     spec = ctx.board.get('userdata')
@@ -90,7 +121,8 @@ def build(ctx, dry_run=False):
     if platform.system() == 'Darwin':
         tool('hdiutil', 'the disk images are attached with macOS hdiutil')
     source = Ipsw(ctx)
-    capacity = (spec['last_lba'] - spec['first_lba'] + 1) * spec.get('lba_bytes', 4096)
+    partition = partition_name(spec)
+    capacity, capacity_source = partition_capacity(spec, getattr(ctx.args, 'partition_bytes', None))
     windows = []
     for window in spec.get('windows', []):
         try:
@@ -107,6 +139,7 @@ def build(ctx, dry_run=False):
         for window in windows:
             name, size, _ = source.info(window['component'])
             log(f'userdata: {window["name"]} would be extracted from {name} ({size >> 20} MiB)')
+        log(f'userdata: target partition {partition} capacity {capacity} bytes (source: {capacity_source})')
         log('userdata: dry run, nothing extracted or written')
         return None
     sources = [(window['name'], source.disk_image(window['component'])) for window in windows]
@@ -131,9 +164,9 @@ def build(ctx, dry_run=False):
     if len(layout) + len(objects) > 8 or len(layout) > 4 or len(objects) > 4:
         raise Error('the root manifest holds at most 4 windows and 4 data objects')
     total = cursor
-    log(f'userdata: image {total} bytes ({total / 2**30:.2f} GiB) in a partition of {capacity} bytes')
+    log(f'userdata: image {total} bytes ({total / 2**30:.2f} GiB) in partition {partition} ({capacity} bytes)')
     if total > capacity:
-        raise Error('the image is larger than the userdata partition')
+        raise Error(f'the image is larger than partition {partition}')
     for name, dmg in sources:
         log(f'userdata: {name} from {dmg.name}')
     out, image, report = paths(ctx)
@@ -174,12 +207,18 @@ def build(ctx, dry_run=False):
         header[4064:4096] = hashlib.sha256(bytes(header[:4064])).digest()
         target.seek(0)
         target.write(header)
-    data = {'image_bytes': total, 'image_sha256': sha256_file(image), 'manifest_sha256': hashlib.sha256(bytes(header)).hexdigest(),
+    data = {'partition': partition, 'partition_bytes': capacity, 'partition_bytes_source': capacity_source,
+            'image_bytes': total, 'image_sha256': sha256_file(image), 'manifest_sha256': hashlib.sha256(bytes(header)).hexdigest(),
             'windows': [{'name': n, 'offset': o, 'size': s, 'sha256': d.hex()} for n, o, s, d in entries],
             'objects': [{'name': n, 'offset': o, 'size': s, 'sha256': d.hex()} for n, o, s, d in object_entries],
-            'userdata_bytes': capacity, 'flash_command': f'fastboot flash userdata {image}',
+            'userdata_bytes': capacity,
+            'partition_type_command': f'fastboot getvar partition-type:{partition}',
+            'partition_size_command': f'fastboot getvar partition-size:{partition}',
+            'flash_command': flash_command(partition, image),
             'source': 'remote' if source.remote else 'local', 'hardware_tested': False}
     report.write_text(json.dumps(data, indent=2) + '\n')
     log(f'userdata: {image}')
+    log(f'verify {partition} exists with: {data["partition_type_command"]}')
+    log(f'verify its capacity with: {data["partition_size_command"]}')
     log(f'flash it yourself with: {data["flash_command"]}')
     return image

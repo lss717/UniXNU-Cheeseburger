@@ -5,8 +5,9 @@
 
 The same device ships with different storage sizes, so the size is chosen per build:
   --gib N        a container of exactly N GiB;
-  --auto         sized from the tablet's userdata partition: asks a tablet in fastboot (`fastboot getvar partition-size:userdata`, read only) or takes
-                 --userdata-bytes, and leaves out the root image (build/userdata-root/userdata-root.json), a 4 MiB guard, the log reserve
+  --auto         sized from the target partition named in the root report: asks a tablet in fastboot
+                 (`fastboot getvar partition-size:<partition>`, read only) or takes --userdata-bytes, and leaves out the root image
+                 (build/userdata-root/userdata-root.json), a 4 MiB guard, the log reserve
                  (--reserve-mib, the log-reserve value of the image, default 1024; 0 = none) and the store's own header and bitmap, then
                  rounds down to a whole GiB and keeps one more GiB free.
 The container is grown on this Mac (a sparse raw image attached without mounting, `diskutil apfs resizeContainer`), then packed again: the output
@@ -35,22 +36,37 @@ GUARD_BLOCKS = 1024                      # NativeUfs keeps the store this far (4
 MAX_GIB = 1024                           # packed_ramdisk.MAX_LOGICAL
 
 
-def userdata_bytes_from_fastboot():
-    result = subprocess.run(['fastboot', 'getvar', 'partition-size:userdata'], capture_output=True, text=True, timeout=30)
-    match = re.search(r'partition-size:userdata:\s*(0x[0-9a-fA-F]+|\d+)', result.stdout + result.stderr)
+def root_report():
+    path = ROOT / 'build/userdata-root/userdata-root.json'
+    return path, json.loads(path.read_text()) if path.exists() else {}
+
+
+def target_partition(override=None):
+    if override:
+        return override
+    _, report = root_report()
+    partition = report.get('partition')
+    if not isinstance(partition, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', partition):
+        sys.exit('The target partition is unknown: the root report has no valid partition; pass --partition NAME')
+    return partition
+
+
+def userdata_bytes_from_fastboot(partition):
+    name = f'partition-size:{partition}'
+    result = subprocess.run(['fastboot', 'getvar', name], capture_output=True, text=True, timeout=30)
+    match = re.search(re.escape(name) + r':\s*(0x[0-9a-fA-F]+|\d+)', result.stdout + result.stderr)
     if not match:
-        sys.exit('No tablet in fastboot answered partition-size:userdata; give --gib N or --userdata-bytes BYTES')
+        sys.exit(f'No tablet in fastboot answered {name}; give --gib N or --userdata-bytes BYTES')
     return int(match.group(1), 0)
 
 
 def root_image_bytes():
-    report = ROOT / 'build/userdata-root/userdata-root.json'
-    if report.exists():
-        for key in ('image_bytes', 'bytes', 'size'):
-            value = json.loads(report.read_text()).get(key)
-            if isinstance(value, int):
-                return value
-    image = ROOT / 'build/userdata-root/userdata-root.img'
+    report, data = root_report()
+    for key in ('image_bytes', 'bytes', 'size'):
+        value = data.get(key)
+        if isinstance(value, int):
+            return value
+    image = report.with_name('userdata-root.img')
     if image.exists():
         return image.stat().st_size
     sys.exit('The root image size is unknown: build/userdata-root/userdata-root.json is missing')
@@ -138,6 +154,7 @@ def main():
     size.add_argument('--gib', type=int)
     size.add_argument('--auto', action='store_true')
     parser.add_argument('--userdata-bytes', type=lambda v: int(v, 0))
+    parser.add_argument('--partition', help='partition name for --auto (default: the root report partition)')
     parser.add_argument('--reserve-mib', type=int, default=1024)
     parser.add_argument('base', type=Path)
     parser.add_argument('output', type=Path)
@@ -145,7 +162,8 @@ def main():
     if args.output.exists():
         sys.exit('Refuse to overwrite ' + str(args.output))
     if args.auto:
-        gib = auto_gib(args.userdata_bytes or userdata_bytes_from_fastboot(), args.reserve_mib)
+        partition = target_partition(args.partition)
+        gib = auto_gib(args.userdata_bytes or userdata_bytes_from_fastboot(partition), args.reserve_mib)
     else:
         gib = args.gib
     if not 3 <= gib <= MAX_GIB:

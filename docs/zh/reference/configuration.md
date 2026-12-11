@@ -98,8 +98,9 @@ kernel_args = ["-v", "serial=3", "debug=0x14e"]
 
 | 键 | 类型 | 含义 |
 | --- | --- | --- |
-| `first_lba` | 整数 | userdata GPT 条目起始 LBA |
-| `last_lba` | 整数 | userdata GPT 条目结束 LBA |
+| `partition` | 字符串 | 接收镜像的 fastboot 分区名，默认 `userdata` |
+| `first_lba` | 整数 | 目标 GPT 条目起始 LBA |
+| `last_lba` | 整数 | 目标 GPT 条目结束 LBA |
 | `lba_bytes` | 整数 | 逻辑块大小 |
 | `windows` | 数组 | `{ name, component }` 条目 |
 

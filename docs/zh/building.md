@@ -235,6 +235,7 @@ Linux 路径使用相同的选定 profile、归档配方和预链接检查。随
 | `--ipsw PATH_OR_URL` | 目标 IPSW，本地或远程。 |
 | `--skip-preflight` | 跳过固件步骤的板级预检脚本。 |
 | `--dry-run` | 仅 userdata：检查大小和哈希，不写文件。 |
+| `--partition-bytes BYTES` | 仅 userdata：`board.toml` 没有 GPT 范围时，指定实际目标分区容量。 |
 
 环境变量 `UNIXNU_DEVICE`、`UNIXNU_OUT`、`UNIXNU_UEFI`、`UNIXNU_EDK2`、`UNIXNU_KERNELCACHE`、`UNIXNU_DTB`、`UNIXNU_IPSW`、`UNIXNU_UNIQUE_CHIP_ID` 和 `JOBS` 提供相同取值。
 
@@ -324,7 +325,7 @@ macOS 配置（`--os macos-27`）用 `scripts/make-macos-data-seed.py` 从系统
 
 ### userdata
 
-userdata 步骤构建 `userdata` 分区的原始镜像，保存 IPSW 中未修改的 `OS` 和 `SystemOS` 磁盘镜像，前置 `SHNGROOT` manifest。macOS 上磁盘镜像用 `hdiutil` 只读挂载；Linux 上由 `scripts/unixnu/udif.py` 解码，LZFSE 块用 `lzfse` 解压。两者得到相同的字节。输出为 `out/<device>/<os_profile>/<config>/userdata/userdata-root.img` 和 `userdata-root.json`，报告会打印 `fastboot flash userdata` 命令。
+userdata 步骤构建 `[userdata] partition` 指定分区的原始镜像，保存 IPSW 中未修改的 `OS` 和 `SystemOS` 磁盘镜像，前置 `SHNGROOT` manifest。macOS 上磁盘镜像用 `hdiutil` 只读挂载；Linux 上由 `scripts/unixnu/udif.py` 解码，LZFSE 块用 `lzfse` 解压。两者得到相同的字节。输出为 `out/<device>/<os_profile>/<config>/userdata/userdata-root.img` 和 `userdata-root.json`。报告记录目标分区，并打印检查实际分区类型、容量以及 `fastboot flash <partition>` 的命令。一加 5 目标使用 `userdata_ios`，不会改动 Android 的 `userdata`。
 
 ### bootimg
 
