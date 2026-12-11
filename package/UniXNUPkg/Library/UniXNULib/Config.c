@@ -1506,6 +1506,32 @@ ApplyRoot (
 }
 
 STATIC
+VOID
+ConnectStorageDrivers (
+  VOID
+  )
+{
+  EFI_GUID  *Protocols[] = { &gEfiBlockIoProtocolGuid, &gEfiDiskIoProtocolGuid };
+  UINTN     ProtocolIndex;
+
+  for (ProtocolIndex = 0; ProtocolIndex < ARRAY_SIZE (Protocols); ProtocolIndex++) {
+    EFI_HANDLE  *Handles = NULL;
+    UINTN       Count = 0;
+    EFI_STATUS  Status;
+    UINTN       Index;
+
+    Status = gBS->LocateHandleBuffer (ByProtocol, Protocols[ProtocolIndex], NULL, &Count, &Handles);
+    if (EFI_ERROR (Status)) {
+      continue;
+    }
+    for (Index = 0; Index < Count; Index++) {
+      gBS->ConnectController (Handles[Index], NULL, NULL, TRUE);
+    }
+    FreePool (Handles);
+  }
+}
+
+STATIC
 BOOLEAN
 TryVolume (
   IN UNIXNU_CONFIG   *Config,
@@ -1564,6 +1590,7 @@ UniXNUConfigLoad (
   }
 
   if (!Loaded && (Config->Error[0] == '\0')) {
+    ConnectStorageDrivers ();
     Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
     if (!EFI_ERROR (Status)) {
       for (Index = 0; Index < Count && !Loaded && Config->Error[0] == '\0'; Index++) {
