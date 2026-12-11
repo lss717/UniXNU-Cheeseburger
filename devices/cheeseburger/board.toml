@@ -75,8 +75,8 @@ partition = "userdata_ios"
 log_tail_mib = 32
 
 [payload]
-volume = "CHEESEBURGR"
-size_mib = 192
+volume = "OP5ESP"
+size_mib = 76
 loader = "firmware"
 title = "IOS16"
 subtitle = "ios16.6.1"
