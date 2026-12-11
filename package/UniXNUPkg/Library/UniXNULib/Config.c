@@ -1552,7 +1552,6 @@ TryVolume (
 
   Status = UniXNUReadFile (Volume, (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath), (VOID **)&Text, &Size);
   if (EFI_ERROR (Status)) {
-    SetBootDiagnosticCode (L'R');
     return FALSE;
   }
 
@@ -1560,12 +1559,10 @@ TryVolume (
   Status         = TomlParse (Text, Size, &Root, Error, sizeof (Error));
   FreePool (Text);
   if (EFI_ERROR (Status)) {
-    SetBootDiagnosticCode (L'E');
     ConfigError (Config, "unixnu.toml %a", Error);
     return FALSE;
   }
 
-  SetBootDiagnosticCode (L'L');
   UniXNULog ("config: loaded %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
   ApplyRoot (Config, Root);
   TomlFree (Root);
@@ -1592,6 +1589,23 @@ SetBootDiagnosticCode (
     sizeof (Text),
     Text
     );
+}
+
+STATIC
+CHAR16
+GetBootDiagnosticCode (
+  VOID
+  )
+{
+  CHAR16      Text[2];
+  UINTN       Size = sizeof (Text);
+  EFI_STATUS  Status;
+
+  Status = gRT->GetVariable ((CHAR16 *)mBootDiagName, (EFI_GUID *)&mBootDiagGuid, NULL, &Size, Text);
+  if (EFI_ERROR (Status) || (Size < sizeof (CHAR16))) {
+    return L'?';
+  }
+  return Text[0];
 }
 
 STATIC
@@ -1651,7 +1665,6 @@ UniXNUConfigLoad (
     ConnectStorageDrivers ();
     Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
     if (!EFI_ERROR (Status) && (Count > 0)) {
-      SetBootDiagnosticCode (L'T');
       for (Index = 0; Index < Count && !Loaded && Config->Error[0] == '\0'; Index++) {
         Loaded = TryVolume (Config, Handles[Index]);
       }
@@ -1663,8 +1676,22 @@ UniXNUConfigLoad (
   }
 
   if (Loaded) {
+    SetBootDiagnosticCode (L'L');
     UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
   } else {
+    CHAR16  StorageCode = GetBootDiagnosticCode ();
+    if (Config->Error[0] != '\0') {
+      SetBootDiagnosticCode (L'E');
+    } else if (StorageCode == L'O') {
+      SetBootDiagnosticCode (L'Q');
+    } else if (StorageCode == L'V') {
+      SetBootDiagnosticCode (L'V');
+    } else if (StorageCode == L'M') {
+      SetBootDiagnosticCode (L'M');
+    } else {
+      SetBootDiagnosticCode (L'R');
+    }
+
     //
     // Built-in fallback. A parse error of a real file is kept in Error so the
     // menu can show it.
