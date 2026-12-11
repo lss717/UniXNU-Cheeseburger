@@ -41,7 +41,6 @@
 ../../../../../patches/xnu/offline-owner-systemos-mount.patch
 ../../../../../patches/xnu/offline-owner-z-air-init.patch
 ../../../../../patches/xnu/offline-pgz-alignment-probe.patch
-../../../../../patches/xnu/pgz-aligned-validation.patch
 ../../../../../patches/xnu/public-entitlements-header.patch
 ../../../../../patches/xnu/published-freezer-condition.patch
 ../../../../../patches/xnu/source-corecrypto14-bootstrap.patch
