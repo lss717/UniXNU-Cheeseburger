@@ -20,6 +20,8 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/DiskIo.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/UniXNUMenuPlugin.h>
 #include <Protocol/UniXNULoader.h>
