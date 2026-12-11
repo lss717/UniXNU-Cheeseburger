@@ -1,0 +1,24 @@
+/dts-v1/;
+
+/include/ "msm8998.dtsi"
+
+/ {
+    model = "OnePlus 5";
+    compatible = "oneplus,cheeseburger", "qcom,msm8998";
+    chassis-type = "handset";
+
+    chosen {
+        unixnu,board-id = "oneplus,cheeseburger";
+    };
+
+    #address-cells = <2>;
+    #size-cells = <2>;
+
+    /* Replace with the measured DRAM split before enabling more than the
+     * minimum managed window. The payload currently owns a conservative
+     * 1 GiB span declared in board.toml. */
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x0 0x80000000 0x0 0x80000000>;
+    };
+};

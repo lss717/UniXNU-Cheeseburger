@@ -25,7 +25,7 @@ def common():
     for kind in LOCAL_KINDS:
         p.add_argument(f'--local-{kind}', metavar='DIR', help=f'use DIR as the {kind} directory (beats --local)')
     p.add_argument('--local-module', action='append', metavar='[KIND:]NAME=PATH', help='use PATH for one module (beats everything)')
-    p.add_argument('--uefi', metavar='DIR', help='Mu-Silicium checkout for the device (uefi-sheng); or UNIXNU_UEFI')
+    p.add_argument('--uefi', metavar='DIR', help='firmware checkout override; otherwise [firmware].repository is fetched; or UNIXNU_UEFI')
     p.add_argument('--clang-bin', metavar='DIR', help='EDK II clang, lld-link, llvm-lib and llvm-rc directory; or CLANG_BIN')
     p.add_argument('--edk2', metavar='DIR', help='Mu_Basecore checkout; or UNIXNU_EDK2')
     p.add_argument('--kernel-sdk', metavar='DIR', help='exported iPhoneOS SDK for kernel and prelink; or UNIXNU_KERNEL_SDK')
@@ -58,7 +58,7 @@ def parser():
     c = common()
     d = sub.add_parser('defconfig', parents=[c], help='select configs/NAME in the device repository')
     d.add_argument('name', nargs='?', help='defconfig name; omit to list')
-    f = sub.add_parser('fetch', parents=[c], help='update module submodules, shallow-fetch git sources and write unixnu.lock')
+    f = sub.add_parser('fetch', parents=[c], help='open external repository submodules, shallow-fetch git sources and write unixnu.lock')
     f.add_argument('names', nargs='*', help='sources to fetch (default: all)')
     f.add_argument('--update', action='store_true', help='ignore the lock and move to the newest ref')
     sub.add_parser('tree', parents=[c], help='assemble the build tree')
@@ -92,20 +92,16 @@ def parser():
 
 
 def need_uefi(ctx):
-    uefi = ctx.option('uefi', 'UNIXNU_UEFI')
-    if not uefi:
-        raise Error('the firmware needs a Mu-Silicium checkout: --uefi DIR (or UNIXNU_UEFI)')
-    if not (uefi / 'Resources/Scripts/mkbootimg.py').is_file():
-        raise Error(f'{uefi} is not a Mu-Silicium checkout')
-    return uefi
+    requested = ctx.option('uefi', 'UNIXNU_UEFI')
+    return firmware.resolve(ctx, requested)
 
 
 REFERENCES = {'kernel': ('xnu', 'libplatform', 'libdispatch', 'AvailabilityVersions', 'libpthread', 'corecrypto-2023', 'IOStorageFamily', 'IOHIDFamily'), 'package': ('edk2',), 'firmware': ('edk2',)}
 
 
 def prepare(ctx, steps=()):
-    """Update module submodules, resolve modules, fetch the git references and assemble the tree."""
-    feeds.update_submodules(ctx)
+    """Open external repository submodules, resolve modules, fetch git references and assemble the tree."""
+    feeds.update_external_submodules(ctx)
     modules = feeds.resolve(ctx)
     wanted = {name for step in steps for name in REFERENCES.get(step, ())}
     feeds.fetch(ctx, modules, only={m.name for m in modules.values() if m.origin == 'git' and (m.kind != 'refer' or m.name in wanted)})
@@ -148,7 +144,7 @@ def cmd_fetch(ctx):
         if soc_commits and ctx.soc.commit != previous:
             feeds.lock_write(ctx, {**feeds.lock_read(ctx), **soc_commits})
             ctx.board = profiles.load(ctx, allow_fetch=True)
-    feeds.update_submodules(ctx)
+    feeds.update_external_submodules(ctx)
     modules = feeds.resolve(ctx)
     commits = {**soc_commits, **feeds.fetch(ctx, modules, update=ctx.args.update, only=wanted)}
     if commits:
@@ -171,7 +167,7 @@ def cmd_build(ctx):
     if 'payload' in steps:
         payload.begin_build(ctx)
     if 'firmware' in steps:
-        need_uefi(ctx)   # fail before fetching anything
+        ctx.uefi = need_uefi(ctx)   # fail or fetch before assembling the tree
         firmware.preflight_toolchain(ctx)
     modules = prepare(ctx, steps + (['kernel'] if 'prelink' in steps else []))
     if 'kernel' in steps:
@@ -198,11 +194,12 @@ def cmd_build(ctx):
     if 'payload' in steps:
         if source_gpu_abi and builds_kernel:
             kernel.require_adreno_abi(expand(ctx.args.kernel or ctx.work / 'kernel/kernel.macho'), source_gpu_abi)
-        ctx.uefi = ctx.option('uefi', 'UNIXNU_UEFI')
+        if not getattr(ctx, 'uefi', None):
+            ctx.uefi = ctx.option('uefi', 'UNIXNU_UEFI')
         payload.build(ctx)
         payload.finish_build(ctx)
     if 'firmware' in steps:
-        firmware.build(ctx, modules, need_uefi(ctx), package.edk2_dir(ctx, modules), ctx.args.target)
+        firmware.build(ctx, modules, ctx.uefi, package.edk2_dir(ctx, modules), ctx.args.target)
 
 
 def cmd_bootimg(ctx):

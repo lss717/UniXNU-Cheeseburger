@@ -1,0 +1,98 @@
+"""Keep the repository default aligned with the OnePlus 5 / iPhone 8 Plus target."""
+from pathlib import Path
+import sys
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+PROFILE = ROOT / 'profiles/os/ios-16.6.1-20G81/profile.toml'
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+
+class CheeseburgerTargetTests(unittest.TestCase):
+    def test_catalog_default_points_to_ios_16_6_1(self):
+        catalog = tomllib.loads((ROOT / 'devices.toml').read_text(encoding='utf-8'))
+        device = next(item for item in catalog['device'] if item['name'] == 'cheeseburger')
+        self.assertEqual(device['soc'], 'MSM8998')
+        self.assertEqual(device['os_profile'], 'ios-16.6.1-20G81')
+        self.assertEqual(device['repository'], 'local:devices/cheeseburger')
+        self.assertEqual(device['revision'], 'working-tree')
+        self.assertIn('iPhone 8 Plus', device['title'])
+
+    def test_embedded_board_uses_new_profile_and_external_soc(self):
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertEqual(board['board']['os_profile'], 'ios-16.6.1-20G81')
+        self.assertFalse(board['board'].get('example', False))
+        self.assertEqual(board['kernel']['config_fragments'][-1], 'os:configs/ios.config')
+        feeds = tomllib.loads((ROOT / 'devices/cheeseburger/feeds.toml').read_text(encoding='utf-8'))
+        self.assertEqual(feeds['source'][0]['kind'], 'soc')
+        self.assertEqual(feeds['source'][0]['git'], 'https://github.com/lss717/UniXNU-msm8998-common.git')
+        self.assertEqual(feeds['source'][0]['commit'], '8227828eb1706b51aea9762bd46006328d91db26')
+
+    def test_firmware_uses_pinned_edk2_msm8998_backend(self):
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        firmware = board['firmware']
+        self.assertEqual(firmware['backend'], 'edk2-msm8998')
+        self.assertEqual(firmware['repository'], 'https://github.com/lss717/edk2-msm8998.git')
+        self.assertEqual(firmware['branch'], 'unixnu-cheeseburger')
+        self.assertEqual(firmware['commit'], 'f3ca800eaf67a0450ee3445560da463cc0eab05c')
+        self.assertEqual(firmware['fd'], 'workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd')
+        self.assertEqual(firmware['size'], 0x600000)
+
+    def test_firmware_fd_template_uses_release_mode(self):
+        from types import SimpleNamespace
+        from unixnu import firmware
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        ctx = SimpleNamespace(board=board, work=ROOT / 'out/fixture')
+        path = firmware.fd_path(ctx, ROOT / 'uefi-checkout', 'RELEASE')
+        self.assertEqual(path, ROOT / 'uefi-checkout/workspace/Build/cheeseburger/RELEASE_CLANG38/FV/MSM8998PKG_UEFI.fd')
+
+    def test_profile_uses_iphone_8_plus_global_identity(self):
+        profile = tomllib.loads(PROFILE.read_text(encoding='utf-8'))
+        self.assertEqual(profile['os']['xnu_version'], '8796.141.3')
+        self.assertEqual(profile['os']['darwin'], '22.6.0')
+        self.assertEqual(profile['ipsw']['version'], '16.6.1')
+        self.assertEqual(profile['ipsw']['build'], '20G81')
+        self.assertEqual(profile['ipsw']['product'], 'iPhone10,2')
+        self.assertEqual(profile['ipsw']['device_class'], 'd21ap')
+        self.assertEqual(profile['ipsw']['chip_id'], 32789)
+        self.assertEqual(profile['ipsw']['board_id'], 4)
+        self.assertTrue(profile['ipsw']['url'].endswith('iPhone_5.5_P3_16.6.1_20G81_Restore.ipsw'))
+        self.assertEqual(profile['kernel']['prelink']['kernelcache_sha256'],
+                         'c0235ada3c3e9f721b31a9aa2ca7c62c63cc088e325b79af6cf9c4b8c41831cf')
+        self.assertEqual(profile['adt']['root']['string']['model'], 'iPhone10,2')
+        self.assertEqual(profile['adt']['product']['string']['product-name'], 'iPhone 8 Plus')
+        self.assertEqual(profile['adt']['product']['string']['artwork-device-idiom'], 'phone')
+
+    def test_embedded_device_is_the_fallback(self):
+        from unittest.mock import patch
+        from unixnu.cli import parser
+        from unixnu.config import Context
+        from unixnu.feeds import Module
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            soc = root / 'msm8998'
+            soc.mkdir()
+            (soc / 'soc.toml').write_text('[soc]\nname = "MSM8998"\n', encoding='utf-8')
+            module = Module('soc', 'msm8998', soc, 'test')
+            with patch('unixnu.feeds.resolve_soc', return_value=module):
+                ctx = Context(parser().parse_args(['status', '--out', str(root / 'out')]))
+            self.assertEqual(ctx.device.resolve(), (ROOT / 'devices/cheeseburger').resolve())
+            self.assertEqual(ctx.soc.path, soc)
+
+    def test_ci_and_readme_name_the_new_default(self):
+        workflow = (ROOT / '.github/workflows/macos.yml').read_text(encoding='utf-8')
+        self.assertIn('UNIXNU_DEVICE: ${{ github.workspace }}/devices/cheeseburger', workflow)
+        self.assertIn('default: cheeseburger_defconfig', workflow)
+        self.assertIn('default: ios-16.6.1-20G81', workflow)
+        self.assertNotIn('Check out the device repository', workflow)
+        for name in ('README.md', 'README.zh-CN.md'):
+            text = (ROOT / name).read_text(encoding='utf-8')
+            with self.subTest(name=name):
+                self.assertIn('iOS 16.6.1', text)
+                self.assertTrue('OnePlus 5' in text or '一加 5' in text)
+
+
+if __name__ == '__main__':
+    unittest.main()

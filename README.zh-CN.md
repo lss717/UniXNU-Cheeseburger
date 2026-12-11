@@ -23,11 +23,11 @@
 
 > **迁移通知：** 请按[迁移指南](https://unixnu.com/zh/porting/migration)更新设备仓库，接入共享 SoC 支持并统一组件名称。
 
-一个独立项目，通过 UEFI 在非 Apple ARM64 硬件上运行 iOS 与 macOS。UniXNU 类似 OpenCore，是通用的 UEFI 环境和驱动加载系统：通过统一的 UEFI 层加载设备所需的驱动并启动系统。
+一个独立项目，通过 UEFI 在非 Apple ARM64 硬件上运行 iOS 与 macOS。UniXNU 类似 OpenCore，是通用的 UEFI 环境和驱动加载系统：通过统一的 UEFI 层加载设备所需的驱动并启动系统。当前默认目标是一加 5（cheeseburger，MSM8998），使用 iPhone 8 Plus 的 iOS 16.6.1（20G81）用户态。
 
 UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持、OS 配置和可复用组件。SoC 仓库提供公共平台支持，设备仓库提供板级配置和硬件集成。
 
-**🎉 News:** Adreno740 和 AdrenoMetal 实现 A740/SM8550 GPU 加速。详见 [Adreno 740 驱动文档](https://unixnu.com/zh/drivers/adreno740)。
+**当前目标：** 一加 5 / cheeseburger / MSM8998，使用 iPhone 8 Plus iOS 16.6.1（20G81）用户态和 A540 GPU 移植路径。
 
 文档：[unixnu.com](https://unixnu.com/zh/)。从[移植设备](https://unixnu.com/zh/porting/)或[构建与启动](https://unixnu.com/zh/building)开始。
 
@@ -35,18 +35,18 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 
 | 仓库 | 内容 |
 | --- | --- |
-| [UniXNU](https://github.com/UniXNU/UniXNU) | 构建工具、组件目录、ARM64 支持、OS 配置、UEFI package、文档 |
-| [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | SM8550 共享支持 |
-| [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | 小米平板 6S Pro |
-| [uefi-sheng](https://github.com/UniXNU/uefi-sheng) | 小米平板 6S Pro 的 UEFI 固件 |
+| [UniXNU-msm8998](https://github.com/lss717/UniXNU-msm8998) | 构建工具、组件目录与源码、ARM64 支持、OS 配置、UEFI package、文档 |
+| `devices/cheeseburger/` | 由本仓库维护的一加 5 板级配置、DTS、打包和设备运行时 |
+| [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | 外部 MSM8998 SoC 支持，固定到 `8227828eb1706b51aea9762bd46006328d91db26` |
+| [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | 一加 5 的外部 MSM8998 UEFI 后端，固定到 `unixnu-cheeseburger` 分支的 `f3ca800eaf67a0450ee3445560da463cc0eab05c` |
 
-克隆时使用 `--recurse-submodules`。
+主仓库直接管理组件源码和一加 5 设备树。MSM8998 UEFI 集成仍是独立输入。默认 CI 目标是 `devices/cheeseburger`，使用 `cheeseburger_defconfig` 和 OS profile `ios-16.6.1-20G81`。
 
 ## 参与贡献
 
 见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-macOS 27 配置的内核补丁（union 根卷、4K 内核上的代码签名页、24 MHz 时基、实时与 mmap 修正、禁止执行）和 Data 种子里的账户设置参考了由 UniXNU 引导的 [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM)。
+`devices/cheeseburger` 是本仓库自行维护的干净实现。`DinnerABC/UniXNU-cheeseburger` 的 `ios-16.7.16` 分支仅作为参考资料，不复制其中的设备代码，也不把旧分支结果当作 iOS 16.6.1 目标的实机证据。
 
 ## 许可证
 

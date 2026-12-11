@@ -21,11 +21,11 @@
 
 > **Migration notice:** Update your device repository for shared SoC support and canonical component names. Follow the [migration guide](https://unixnu.com/porting/migration).
 
-An independent project to run iOS and macOS on non-Apple ARM64 hardware through UEFI. Like OpenCore, UniXNU is a general UEFI environment and driver loading system: it loads the drivers a device needs and boots the OS through a common UEFI layer.
+An independent project to run iOS and macOS on non-Apple ARM64 hardware through UEFI. Like OpenCore, UniXNU is a general UEFI environment and driver loading system: it loads the drivers a device needs and boots the OS through a common UEFI layer. The current default target is the OnePlus 5 (cheeseburger, MSM8998) with the iPhone 8 Plus iOS 16.6.1 (20G81) userland.
 
 UniXNU provides shared build tools, ARM64 support, OS profiles and reusable components for ports across SoCs and devices. SoC repositories supply common platform support, and device repositories supply board configuration and hardware integration.
 
-**🎉 News:** Adreno740 and AdrenoMetal implement GPU acceleration for A740/SM8550. See the [Adreno 740 driver documentation](https://unixnu.com/drivers/adreno740).
+**Current target:** OnePlus 5 / cheeseburger / MSM8998, using the iPhone 8 Plus iOS 16.6.1 (20G81) userland and the A540 GPU bring-up path.
 
 Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](https://unixnu.com/porting/) or [Build and boot](https://unixnu.com/building).
 
@@ -33,18 +33,18 @@ Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](http
 
 | Repository | Contents |
 | --- | --- |
-| [UniXNU](https://github.com/UniXNU/UniXNU) | Build tools, component catalog, ARM64 support, OS profiles, UEFI package, documentation |
-| [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support |
-| [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | Xiaomi Pad 6S Pro |
-| [uefi-sheng](https://github.com/UniXNU/uefi-sheng) | UEFI firmware for the Xiaomi Pad 6S Pro |
+| [UniXNU-msm8998](https://github.com/lss717/UniXNU-msm8998) | Build tools, component catalog and source, ARM64 support, OS profiles, UEFI package, documentation |
+| `devices/cheeseburger/` | OnePlus 5 board configuration, DTS, packaging and device-specific runtime work, maintained in this repository |
+| [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | External MSM8998 SoC support pinned to `8227828eb1706b51aea9762bd46006328d91db26` |
+| [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | External MSM8998 UEFI backend for cheeseburger, pinned to `f3ca800eaf67a0450ee3445560da463cc0eab05c` on `unixnu-cheeseburger` |
 
-Clone with `--recurse-submodules`.
+The main repository contains both its component sources and the OnePlus 5 device tree directly. MSM8998 UEFI integration remains a separate input. The default CI target is `devices/cheeseburger` with `cheeseburger_defconfig` and OS profile `ios-16.6.1-20G81`.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The macOS 27 profile follows [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM), the DroidVM port booted with UniXNU, for its kernel patches (the union root volume, code signature pages on a 4K kernel, the 24 MHz timebase, the realtime and mmap fixes, exec denial) and for the account setup in the Data seed.
+`devices/cheeseburger` is a clean in-tree implementation. The `ios-16.7.16` branch of `DinnerABC/UniXNU-cheeseburger` is reference material only; its device code is not copied or treated as evidence for the iOS 16.6.1 target.
 
 ## License
 

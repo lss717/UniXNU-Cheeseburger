@@ -1,0 +1,776 @@
+#!/usr/bin/env python3
+"""Exercise the loader's input records (LoaderInputs.h): the HOB and device tree readers that locate the payload
+RAM disk, the memory type of a range, and the release of verified inputs into the excluded-range table."""
+import ctypes
+import mmap
+from pathlib import Path
+import random
+import struct
+import subprocess
+import tempfile
+
+driver = Path(__file__).resolve().parents[1] / 'DarwinBootPkg/Driver'
+RESERVED, LOADER_CODE, LOADER_DATA, BS_CODE, BS_DATA, RT_CODE, RT_DATA, FREE = range(8)
+ACPI_RECLAIM, ACPI_NVS, MMIO = 9, 10, 11
+USABLE = {FREE, LOADER_CODE, LOADER_DATA}
+RELEASABLE = USABLE | {BS_DATA, RESERVED}
+LOCATED, VERIFIED, INSIDE, USABLE_BIT, OUTSIDE_USABLE = 1, 2, 4, 8, 16
+NONE = 0xFFFFFFFF
+STRIDE = 48
+MIB = 1 << 20
+MAX = (1 << 64) - 1
+GUID = bytes.fromhex('e682eeda9080724ebfb978c13cd4e359')  # DAEE82E6-8090-4E72-BFB9-78C13CD4E359 as stored
+
+
+def pack(descriptors, stride=STRIDE):
+    return b''.join(struct.pack('<I4xQQQQ', kind, start, 0, size >> 12, 0) + bytes(stride - 40) for kind, start, size in descriptors)
+
+
+def merged(ranges):
+    out = []
+    for start, end in sorted(ranges):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return out
+
+
+def reference_exclusions(usable, base, size):
+    out, cursor = [], base
+    for start, end in merged(usable):
+        start, end = max(start, base), min(end, base + size)
+        if start >= end:
+            continue
+        if start > cursor:
+            out.append((cursor, start - cursor))
+        cursor = max(cursor, end)
+    if cursor < base + size:
+        out.append((cursor, base + size - cursor))
+    return out
+
+
+def reference_type(descriptors, start, end):
+    """The one type that covers [start, end), found by walking pages."""
+    if start >= end:
+        return NONE
+    kinds = set()
+    cursor = start
+    while cursor < end:
+        owner = [(kind, a + n) for kind, a, n in descriptors if n and a <= cursor < a + n]
+        if not owner:
+            return NONE
+        kinds.add(owner[0][0])
+        cursor = owner[0][1]
+    return kinds.pop() if len(kinds) == 1 else NONE
+
+
+def fdt(nodes, version=17, last=16, total_pad=0, magic=0xD00DFEED):
+    """nodes: nested (name, [(property, value)], [children]) from the root."""
+    strings, offsets, structure = b'', {}, b''
+
+    def name_offset(name):
+        nonlocal strings
+        if name not in offsets:
+            offsets[name] = len(strings)
+            strings += name.encode() + b'\0'
+        return offsets[name]
+
+    def emit(entry):
+        nonlocal structure
+        name, properties, children = entry
+        structure += struct.pack('>I', 1) + name.encode() + b'\0' + bytes(-(len(name) + 1) % 4)
+        for key, value in properties:
+            structure += struct.pack('>III', 3, len(value), name_offset(key)) + value + bytes(-len(value) % 4)
+        for child in children:
+            emit(child)
+        structure += struct.pack('>I', 2)
+
+    emit(nodes)
+    structure += struct.pack('>I', 9)
+    reserve = bytes(16)
+    off_struct = 40 + len(reserve)
+    off_strings = off_struct + len(structure)
+    total = off_strings + len(strings) + total_pad
+    header = struct.pack('>10I', magic, total, off_struct, off_strings, 40, version, last, 0, len(strings), len(structure))
+    return header + reserve + structure + strings + bytes(total_pad)
+
+
+def hob_list(address, entries, end=True):
+    """entries: (type, payload). The first is the hand-off table, whose end address is filled in."""
+    body = b''
+    for kind, payload in entries:
+        length = 8 + len(payload) + (-len(payload) % 8)
+        body += struct.pack('<HHI', kind, length, 0) + payload + bytes(-len(payload) % 8)
+    table = bytearray(struct.pack('<HHI', 1, 56, 0) + struct.pack('<II5Q', 9, 0, 0, 0, 0, 0, address + 56 + len(body)))
+    return bytes(table) + body + (struct.pack('<HHI', 0xFFFF, 8, 0) if end else b'')
+
+
+with tempfile.TemporaryDirectory(prefix='darwinboot-inputs-') as temporary:
+    work = Path(temporary)
+    (work / 'test.c').write_text('''
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint8_t UINT8; typedef uint16_t UINT16; typedef uint32_t UINT32; typedef uint64_t UINT64;
+typedef size_t UINTN; typedef int BOOLEAN; typedef char CHAR8;
+#define STATIC static
+#define CONST const
+#define VOID void
+#define TRUE 1
+#define FALSE 0
+#define MAX_UINT64 UINT64_MAX
+#define EFI_PAGE_SIZE 4096
+#define CompareMem memcmp
+#define ZeroMem(p, n) memset((p), 0, (n))
+enum { EfiReservedMemoryType, EfiLoaderCode, EfiLoaderData, EfiBootServicesCode, EfiBootServicesData,
+       EfiRuntimeServicesCode, EfiRuntimeServicesData, EfiConventionalMemory };
+typedef struct { UINT32 Type; UINT64 PhysicalStart; UINT64 VirtualStart; UINT64 NumberOfPages; UINT64 Attribute; } EFI_MEMORY_DESCRIPTOR;
+static UINT16 ReadUnaligned16(const UINT16 *p) { UINT16 v; memcpy(&v, p, 2); return v; }
+static UINT64 ReadUnaligned64(const UINT64 *p) { UINT64 v; memcpy(&v, p, 8); return v; }
+static void WriteUnaligned32(UINT32 *p, UINT32 v) { memcpy(p, &v, 4); }
+static void WriteUnaligned64(UINT64 *p, UINT64 v) { memcpy(p, &v, 8); }
+#include "LoaderInputs.h"
+int hob_value(const UINT8 *hob, size_t limit, const UINT8 *guid, UINT64 *value) { return DarwinHobValue(hob, limit, guid, value); }
+size_t hob_size(const UINT8 *hob, UINT64 address, UINT64 limit) { return DarwinHobListSize(hob, address, limit); }
+size_t hob_scan_size(const UINT8 *hob, size_t limit) { return DarwinHobScanSize(hob, limit); }
+int fdt_initrd(const UINT8 *fdt, UINT64 *start, UINT64 *end) { return DarwinFdtInitrd(fdt, start, end); }
+UINT32 range_type(const void *map, size_t size, size_t stride, UINT64 start, UINT64 end) {
+  return DarwinRangeType(map, size, stride, start, end);
+}
+// inputs: the two records as base, size, state triples; out: the records as the device tree property holds them.
+size_t describe(void *map, size_t size, size_t capacity, size_t stride, UINT64 base, UINT64 window, int release,
+                const UINT64 *inputs, UINT8 *out) {
+  DARWIN_LOADER_INPUT records[DARWIN_INPUT_COUNT];
+  memset(records, 0xa5, sizeof(records));
+  for (int i = 0; i < DARWIN_INPUT_COUNT; i++) {
+    records[i].Base = inputs[3 * i]; records[i].Size = inputs[3 * i + 1]; records[i].State = (UINT32)inputs[3 * i + 2];
+  }
+  DarwinDescribeInputs(map, &size, capacity, stride, base, window, release, records);
+  DarwinWriteInputs(out, records);
+  return size;
+}
+size_t exclusions(const void *map, size_t size, size_t stride, UINT64 base, UINT64 window, UINT8 *table,
+                  size_t capacity, UINT64 *excluded) {
+  return DarwinWindowExclusions(map, size, stride, base, window, table, capacity, excluded);
+}
+UINT64 run_end(const void *map, size_t size, size_t stride, int free_only, UINT64 address, UINT64 limit) {
+  return DarwinRunEnd(map, size, stride, free_only, address, limit);
+}
+size_t describe_and_release_outside(void *map, size_t size, size_t capacity, size_t stride, UINT64 base, UINT64 window,
+                                    int release_inside, int release_outside, const UINT64 *inputs, UINT8 *out, int *released_out) {
+  DARWIN_LOADER_INPUT records[DARWIN_INPUT_COUNT];
+  memset(records, 0xa5, sizeof(records));
+  for (int i = 0; i < DARWIN_INPUT_COUNT; i++) {
+    records[i].Base = inputs[3 * i]; records[i].Size = inputs[3 * i + 1]; records[i].State = (UINT32)inputs[3 * i + 2];
+  }
+  DarwinDescribeInputs(map, &size, capacity, stride, base, window, release_inside, records);
+  int rel = 0;
+  if (release_outside) {
+    rel = DarwinReleaseOutsidePayload(map, &size, capacity, stride, base, window, records) ? 1 : 0;
+  }
+  if (released_out) *released_out = rel;
+  DarwinWriteInputs(out, records);
+  return size;
+}
+size_t outside_ranges(const void *map, size_t size, size_t stride, UINT64 base, UINT64 window, UINT8 *table,
+                      size_t capacity, UINT64 *bytes) {
+  return DarwinOutsideRanges(map, size, stride, base, window, 0x10000, 0x100000, table, capacity, bytes);
+}
+size_t outside_bs_excl(const void *map, size_t size, size_t stride, UINT64 base, UINT64 window,
+                       const UINT64 *ex_pairs, size_t ex_count, UINT8 *table, size_t capacity, UINT64 *bytes) {
+  DARWIN_PHYS_RANGE ex[4];
+  size_t n = ex_count < 4 ? ex_count : 4;
+  for (size_t i = 0; i < n; i++) { ex[i].Base = ex_pairs[2 * i]; ex[i].Size = ex_pairs[2 * i + 1]; }
+  return DarwinOutsideRangesEx(map, size, stride, base, window, EFI_PAGE_SIZE, EFI_PAGE_SIZE, TRUE,
+                               n ? ex : NULL, n, table, capacity, bytes);
+}
+int boot_arg_disabled(const CHAR8 *cmdline, const CHAR8 *token) {
+  return DarwinBootArgDisabled(cmdline, token) ? 1 : 0;
+}
+int packed_fat_geom(const UINT8 *base, UINT64 raw, UINT64 *logical, UINT32 *chunks) {
+  return DarwinPackedFatGeometry(base, raw, logical, chunks) ? 1 : 0;
+}
+int packed_fat_chunk(const UINT8 *base, UINT64 raw, UINT32 chunks, UINT32 idx, UINT32 *off, UINT32 *len) {
+  return DarwinPackedFatChunk(base, raw, chunks, idx, off, len) ? 1 : 0;
+}
+UINT64 release_splash_tail(void *map, size_t *map_size, size_t cap, size_t stride, UINT64 base, UINT64 size, const UINT8 *fdt, UINT64 vbase, UINT64 vbytes, UINT64 align) {
+  return DarwinReleaseOutsideSplashTail(map, map_size, cap, stride, base, size, fdt, vbase, vbytes, align);
+}
+size_t fdt_unused_pil(const UINT8 *fdt, UINT64 *out_pairs, size_t max_ranges) {
+  DARWIN_PHYS_RANGE r[16];
+  size_t limit = max_ranges < 16 ? max_ranges : 16;
+  size_t n = DarwinFdtUnusedPil(fdt, r, limit);
+  for (size_t i = 0; i < n; i++) { out_pairs[2 * i] = r[i].Base; out_pairs[2 * i + 1] = r[i].Size; }
+  return n;
+}
+UINT64 release_reserved_ranges(void *map, size_t *map_size, size_t cap, size_t stride, UINT64 base, UINT64 size, const UINT64 *pairs, size_t count) {
+  DARWIN_PHYS_RANGE r[8];
+  size_t n = count < 8 ? count : 8;
+  for (size_t i = 0; i < n; i++) { r[i].Base = pairs[2 * i]; r[i].Size = pairs[2 * i + 1]; }
+  return DarwinReleaseOutsideReservedRanges(map, map_size, cap, stride, base, size, r, n);
+}
+size_t record_size(void) { return sizeof(DARWIN_LOADER_INPUT); }
+''')
+    library = work / 'inputs.dylib'
+    subprocess.run(['clang', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-fsanitize=undefined',
+                    '-fno-sanitize-recover=all', '-shared', '-fPIC', '-I', str(driver), str(work / 'test.c'), '-o', str(library)], check=True)
+    lib = ctypes.CDLL(str(library))
+    u64, size_t = ctypes.c_uint64, ctypes.c_size_t
+    lib.hob_value.argtypes = [ctypes.c_char_p, size_t, ctypes.c_char_p, ctypes.POINTER(u64)]
+    lib.hob_size.restype = size_t
+    lib.hob_size.argtypes = [ctypes.c_char_p, u64, u64]
+    lib.hob_scan_size.restype = size_t
+    lib.hob_scan_size.argtypes = [ctypes.c_char_p, size_t]
+    lib.fdt_initrd.argtypes = [ctypes.c_char_p, ctypes.POINTER(u64), ctypes.POINTER(u64)]
+    lib.range_type.restype = ctypes.c_uint32
+    lib.range_type.argtypes = [ctypes.c_char_p, size_t, size_t, u64, u64]
+    lib.describe.restype = size_t
+    lib.describe.argtypes = [ctypes.c_char_p, size_t, size_t, size_t, u64, u64, ctypes.c_int, ctypes.POINTER(u64), ctypes.c_char_p]
+    lib.exclusions.restype = size_t
+    lib.exclusions.argtypes = [ctypes.c_char_p, size_t, size_t, u64, u64, ctypes.c_char_p, size_t, ctypes.POINTER(u64)]
+    lib.run_end.restype = u64
+    lib.run_end.argtypes = [ctypes.c_char_p, size_t, size_t, ctypes.c_int, u64, u64]
+    lib.describe_and_release_outside.restype = size_t
+    lib.describe_and_release_outside.argtypes = [
+        ctypes.c_char_p, size_t, size_t, size_t, u64, u64, ctypes.c_int, ctypes.c_int,
+        ctypes.POINTER(u64), ctypes.c_char_p, ctypes.POINTER(ctypes.c_int),
+    ]
+    lib.outside_ranges.restype = size_t
+    lib.outside_ranges.argtypes = [ctypes.c_char_p, size_t, size_t, u64, u64, ctypes.c_char_p, size_t, ctypes.POINTER(u64)]
+    lib.outside_bs_excl.restype = size_t
+    lib.outside_bs_excl.argtypes = [ctypes.c_char_p, size_t, size_t, u64, u64, ctypes.POINTER(u64), size_t, ctypes.c_char_p, size_t, ctypes.POINTER(u64)]
+    lib.boot_arg_disabled.restype = ctypes.c_int
+    lib.boot_arg_disabled.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    u32 = ctypes.c_uint32
+    lib.packed_fat_geom.restype = ctypes.c_int
+    lib.packed_fat_geom.argtypes = [ctypes.c_char_p, u64, ctypes.POINTER(u64), ctypes.POINTER(u32)]
+    lib.packed_fat_chunk.restype = ctypes.c_int
+    lib.packed_fat_chunk.argtypes = [ctypes.c_char_p, u64, u32, u32, ctypes.POINTER(u32), ctypes.POINTER(u32)]
+    lib.release_splash_tail.restype = u64
+    lib.release_splash_tail.argtypes = [ctypes.c_char_p, ctypes.POINTER(size_t), size_t, size_t, u64, u64, ctypes.c_char_p, u64, u64, u64]
+    lib.fdt_unused_pil.restype = size_t
+    lib.fdt_unused_pil.argtypes = [ctypes.c_char_p, ctypes.POINTER(u64), size_t]
+    lib.release_reserved_ranges.restype = u64
+    lib.release_reserved_ranges.argtypes = [ctypes.c_char_p, ctypes.POINTER(size_t), size_t, size_t, u64, u64, ctypes.POINTER(u64), size_t]
+    lib.record_size.restype = size_t
+    assert lib.record_size() == 32
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mprotect.argtypes = [ctypes.c_void_p, size_t, ctypes.c_int]
+    guarded = []
+
+    def exact(blob):
+        """A copy that ends at an inaccessible page, so a read past the end of the blob stops the test."""
+        page = mmap.PAGESIZE
+        size = (len(blob) + page - 1) // page * page + page
+        region = mmap.mmap(-1, size)
+        address = ctypes.addressof(ctypes.c_char.from_buffer(region))
+        assert libc.mprotect(address + size - page, page, 0) == 0
+        ctypes.memmove(address + size - page - len(blob), blob, len(blob))
+        guarded.append(region)
+        return ctypes.cast(address + size - page - len(blob), ctypes.c_char_p)
+
+    # --- The entry argument HOB ---
+    def hob_value(blob, address=0x9F000000, limit=1 << 24):
+        size = lib.hob_size(exact(blob), address, limit)
+        value = u64(0xDEAD)
+        if not size:
+            return None
+        assert size <= len(blob)
+        return value.value if lib.hob_value(exact(blob), size, GUID, ctypes.byref(value)) else None
+
+    other = bytes(range(16))
+    assert hob_value(hob_list(0x9F000000, [(3, bytes(40)), (4, other + struct.pack('<Q', 1)), (4, GUID + struct.pack('<Q', 0xA7C00000))])) == 0xA7C00000
+    assert hob_value(hob_list(0x9F000000, [(4, GUID + struct.pack('<QQ', 0x81A00000, 7))])) == 0x81A00000, 'longer data: the first eight bytes'
+    assert hob_value(hob_list(0x9F000000, [(3, bytes(40)), (4, other + struct.pack('<Q', 1))])) is None, 'no such HOB'
+    assert hob_value(hob_list(0x9F000000, [(4, GUID)])) is None, 'no data'
+    assert hob_value(hob_list(0x9F000000, [(0xFFFF, b''), (4, GUID + struct.pack('<Q', 5))])) is None, 'behind the end of the list'
+    assert hob_value(hob_list(0x9F000000, [(4, GUID + struct.pack('<Q', 5))]), address=0x9F000100) is None, 'end address before the list'
+    assert hob_value(hob_list(0x9F000000, [(4, GUID + struct.pack('<Q', 5))]), limit=64) is None, 'list longer than the limit'
+    assert hob_value(b'\x03\x00' + hob_list(0x9F000000, [(4, GUID + struct.pack('<Q', 5))])[2:]) is None, 'no hand-off table in front'
+
+    # Relocated DXE HOB list: PHIT->EfiEndOfHobList still points to SEC address (below or far above buffer)
+    def hob_value_scan(blob, limit=1 << 24):
+        size = lib.hob_scan_size(exact(blob), limit)
+        value = u64(0xDEAD)
+        if not size:
+            return None
+        assert size <= len(blob)
+        return value.value if lib.hob_value(exact(blob), size, GUID, ctypes.byref(value)) else None
+
+    reloc_blob = hob_list(0xBAB00000, [(3, bytes(40)), (4, other + struct.pack('<Q', 1)), (4, GUID + struct.pack('<Q', 0xB3454000))])
+    assert lib.hob_size(exact(reloc_blob), 0xC6A00000, 1 << 24) == 0, 'raw DarwinHobListSize rejects relocated list'
+    assert hob_value_scan(reloc_blob) == 0xB3454000, 'DarwinHobScanSize recovers relocated HOB list (stale End < Address)'
+    reloc_high = hob_list(0xF0000000, [(4, GUID + struct.pack('<Q', 0xB3454000))])
+    assert hob_value_scan(reloc_high) == 0xB3454000, 'DarwinHobScanSize recovers relocated HOB list (stale End >> Address)'
+    bad_ver = bytearray(reloc_blob)
+    struct.pack_into('<I', bad_ver, 8, 7)
+    assert lib.hob_scan_size(exact(bytes(bad_ver)), 1 << 24) == 0, 'reject bad PHIT version'
+    unterm = hob_list(0xBAB00000, [(4, GUID + struct.pack('<Q', 0xB3454000))], end=False)
+    assert lib.hob_scan_size(exact(unterm), len(unterm)) == 0, 'reject unterminated HOB list at limit'
+    assert lib.hob_scan_size(exact(reloc_blob), 64) == 0, 'reject list exceeding limit'
+    cut = bytearray(hob_list(0x9F000000, [(4, GUID + struct.pack('<Q', 5))]))
+    struct.pack_into('<Q', cut, 48, 0x9F000000 + 56 + 16)  # the list ends inside the HOB
+    assert hob_value(bytes(cut)) is None, 'a HOB that reaches behind the end of the list'
+    broken = bytearray(hob_list(0x9F000000, [(3, bytes(40)), (4, GUID + struct.pack('<Q', 5))]))
+    struct.pack_into('<H', broken, 58, 4)  # a HOB shorter than its header
+    assert hob_value(bytes(broken)) is None
+    struct.pack_into('<H', broken, 58, 0x4000)  # a HOB that leaves the list
+    assert hob_value(bytes(broken)) is None
+
+    # --- The first-stage loader's device tree ---
+    def initrd(blob):
+        start, end = u64(), u64()
+        return (start.value, end.value) if lib.fdt_initrd(exact(blob), ctypes.byref(start), ctypes.byref(end)) else None
+
+    def tree(chosen_properties, **options):
+        return fdt(('', [('model', b'board\0')], [('memory', [('reg', bytes(16))], []),
+                                                 ('chosen', chosen_properties, [('inner', [('x', bytes(4))], [])]),
+                                                 ('soc', [], [('uart', [('status', b'okay\0')], [])])]), **options)
+
+    be32, be64 = (lambda value: struct.pack('>I', value)), (lambda value: struct.pack('>Q', value))
+    both = [('bootargs', b'console=tty0\0'), ('linux,initrd-start', be64(0xAB800000)), ('linux,initrd-end', be64(0xB8000000))]
+    assert initrd(tree(both)) == (0xAB800000, 0xB8000000)
+    assert initrd(tree(list(reversed(both)))) == (0xAB800000, 0xB8000000)
+    assert initrd(tree([('linux,initrd-start', be32(0xB6D7A000)), ('linux,initrd-end', be32(0xB7FFF394))])) == (0xB6D7A000, 0xB7FFF394)
+    assert initrd(tree([('linux,initrd-start', be32(0x1000)), ('linux,initrd-end', be64(0x8C0000000))])) == (0x1000, 0x8C0000000)
+    assert initrd(tree(both, total_pad=4096)) == (0xAB800000, 0xB8000000)
+    refused_trees = {
+        'no start': tree(both[:1] + both[2:]), 'no end': tree(both[:2]), 'no properties': tree([]),
+        'end before start': tree([('linux,initrd-start', be64(0x2000)), ('linux,initrd-end', be64(0x1000))]),
+        'empty': tree([('linux,initrd-start', be64(0x2000)), ('linux,initrd-end', be64(0x2000))]),
+        'two starts': tree(both + [('linux,initrd-start', be64(1))]),
+        'three-byte cell': tree([('linux,initrd-start', b'\0\0\1'), ('linux,initrd-end', be64(0x2000))]),
+        'sixteen-byte cell': tree([('linux,initrd-start', bytes(16)), ('linux,initrd-end', be64(0x2000))]),
+        'bad magic': tree(both, magic=0xD00DFEEE), 'version 16': tree(both, version=16),
+        'not backward compatible': tree(both, last=18),
+        'properties in the root': fdt(('', both, [('chosen', [], [])])),
+        'properties below chosen': fdt(('', [], [('chosen', [], [('inner', both, [])])])),
+        'chosen below another node': fdt(('', [], [('soc', [], [('chosen', both, [])])])),
+        'another name': fdt(('', [], [('chosen@0', both, [])])),
+    }
+    for name, blob in refused_trees.items():
+        assert initrd(blob) is None, name
+    # Every truncation and every corrupted header word of a good tree is refused or read without leaving the blob
+    # (the copy ends at an inaccessible page); a result, when there is one, comes from intact bytes.
+    good = tree(both)
+    total, off_struct, off_strings = struct.unpack_from('>III', good, 4)
+    for cut in range(40, len(good), 7):
+        clipped = bytearray(good[:cut])
+        struct.pack_into('>I', clipped, 4, cut)
+        assert initrd(bytes(clipped)) in (None, (0xAB800000, 0xB8000000)), cut
+    for word in range(1, 10):
+        for value in (0, 1, 39, 40, 41, len(good) - 1, len(good), 0x7FFFFFFF, 0xFFFFFFFF):
+            if word == 1 and value > len(good):
+                continue  # the total size is the only bound the reader has for memory it does not own
+            damaged = bytearray(good)
+            struct.pack_into('>I', damaged, 4 * word, value)
+            assert initrd(bytes(damaged)) in (None, (0xAB800000, 0xB8000000)), (word, value)
+    assert initrd(struct.pack('>10I', 0xD00DFEED, 0x4000001, 56, 56, 40, 17, 16, 0, 0, 0)) is None, 'larger than the limit'
+    random.seed(20261110)
+    for round_ in range(300):
+        damaged = bytearray(good)
+        for _ in range(random.randrange(1, 4)):
+            damaged[random.randrange(off_struct, len(good))] = random.choice([0, 1, 2, 3, 4, 9, 0xFF, random.randrange(256)])
+        initrd(bytes(damaged))  # must not read outside the blob
+
+    # --- The type of a range ---
+    def range_type(descriptors, start, end):
+        blob = pack(descriptors)
+        return lib.range_type(blob, len(blob), STRIDE, start, end)
+
+    low = [(RESERVED, 0xA8000000, 0x10000000), (RESERVED, 0xB8000000, 0x02B00000), (FREE, 0xBAB00000, 0x0D1C0000),
+           (BS_DATA, 0xA7000000, 0x00600000), (RT_DATA, 0xA7601000, 0x1000)]
+    assert range_type(low, 0xAB800000, 0xB8000000) == RESERVED
+    assert range_type(low, 0xAB800000, 0xB9000000) == RESERVED, 'two descriptors of one type'
+    assert range_type(low, 0xB7FFF000, 0xBAB01000) == NONE, 'two types'
+    assert range_type(low, 0xA7FFF000, 0xA8001000) == NONE, 'a part no descriptor covers'
+    assert range_type(low, 0xA7601000, 0xA7602000) == RT_DATA
+    assert range_type(low, 0x1000, 0x2000) == NONE and range_type(low, 0xA8000000, 0xA8000000) == NONE
+    assert range_type(low, 0xAB800123, 0xAB800124) == RESERVED, 'a range inside one page'
+    assert range_type([(FREE, 0x1000, MAX & ~0xfff)], 0x1000, 0x2000) == NONE, 'a descriptor that leaves the address space'
+
+    # --- Records and release ---
+    def describe(descriptors, base, window, release, inputs, slack=2 * STRIDE, stride=STRIDE):
+        """Returns the records (base, size, type, state, usable) and the loader's copy of the map."""
+        blob = pack(descriptors, stride)
+        capacity = len(blob) + slack
+        buffer = ctypes.create_string_buffer(blob + b'\xee' * slack, capacity)
+        flat = (u64 * 6)(*[value for record in inputs for value in record])
+        out = ctypes.create_string_buffer(b'\xee' * 66, 66)
+        size = lib.describe(buffer, len(blob), capacity, stride, base, window, int(release), flat,
+                            ctypes.cast(ctypes.addressof(out) + 1, ctypes.c_char_p))
+        assert out.raw[0] == 0xee and out.raw[65] == 0xee, 'record overrun'
+        assert len(blob) <= size <= capacity and (size - len(blob)) % stride == 0
+        assert buffer.raw[:len(blob)] == blob, "the firmware's descriptors are never changed"
+        assert buffer.raw[size:] == b'\xee' * (capacity - size), 'write behind the copy'
+        return [struct.unpack_from('<QQIIQ', out.raw, 1 + 32 * index) for index in range(2)], buffer.raw[:size]
+
+    def table_of(copy, base, window, capacity=64):
+        excluded = u64()
+        table = ctypes.create_string_buffer(16 * capacity)
+        count = lib.exclusions(copy, len(copy), STRIDE, base, window, table, capacity, ctypes.byref(excluded))
+        return [struct.unpack_from('<QQ', table.raw, 16 * index) for index in range(count)]
+
+    # The sheng layout (test-memory-window.py) with the payload RAM disk where a first-stage loader of this
+    # family puts it, at the top of the reserved load region of the low bank, and the initrd as a pool buffer in
+    # boot services data at the top of bank 1.
+    sheng = [
+        (FREE, 0x8C0000000, 0x130000000),
+        (BS_DATA, 0x9F0000000, 0x04000000), (FREE, 0x9F4000000, 0x03000000), (RT_DATA, 0x9F7000000, 0x00100000),
+        (FREE, 0x9F7100000, 0x00F00000), (LOADER_DATA, 0x9F8000000, 0x02000000), (RT_CODE, 0x9FA000000, 0x00200000),
+        (BS_CODE, 0x9FA200000, 0x05E00000),
+        (FREE, 0x880000000, 0x20000000), (FREE, 0x8A0000000, 0x1B300000),
+        (FREE, 0xBAB00000, 0x0D1C0000), (RESERVED, 0xA8000000, 0x10000000), (RESERVED, 0xB8000000, 0x02B00000),
+        (FREE, 0xC7CC0000, 0x05040000), (FREE, 0xCCF80000, 0x0B080000), (FREE, 0xE671D000, 0x190E3000), (MMIO, 0x14680000, 0x2A000),
+    ]
+    base, window = 0x880004000, 0x180000000
+    before = table_of(pack(sheng), base, window)
+    assert before == [(0x8BB300000, 0x04D00000), (0x9F0000000, 0x04000000), (0x9F7000000, 0x00100000), (0x9FA000000, 0x06004000)]
+    disk = (0xAB800000, 0x0C800000, LOCATED | VERIFIED)
+    buffer_base, buffer_size = 0x9F1234018, 19828880  # a pool buffer: its head lies in front of it in the first page
+    pool = (buffer_base, buffer_size, LOCATED | VERIFIED)
+    first, last = (buffer_base + 0xfff) & ~0xfff, (buffer_base + buffer_size) & ~0xfff
+    records, copy = describe(sheng, base, window, True, [disk, pool])
+    # The RAM disk lies outside the window: recorded, nothing released for it.
+    assert records[0] == (0xAB800000, 0x0C800000, RESERVED, LOCATED | VERIFIED, 0)
+    assert records[1] == (buffer_base, buffer_size, BS_DATA, LOCATED | VERIFIED | INSIDE | USABLE_BIT, last - first)
+    assert len(copy) == len(pack(sheng)) + STRIDE, 'one descriptor added'
+    assert struct.unpack_from('<I4xQQQQ', copy, len(copy) - STRIDE) == (LOADER_DATA, first, 0, (last - first) >> 12, 0)
+    after = table_of(copy, base, window)
+    assert after == [(0x8BB300000, 0x04D00000), (0x9F0000000, first - 0x9F0000000), (last, 0x9F4000000 - last),
+                     (0x9F7000000, 0x00100000), (0x9FA000000, 0x06004000)]
+    assert sum(n for _, n in before) - sum(n for _, n in after) == last - first == 4840 * 4096
+    # The partial pages at both ends of the buffer, where the pool's own head and tail lie, stay excluded.
+    assert first > buffer_base and last < buffer_base + buffer_size
+    # Without the table (a single-run window) the records are written and the copy is unchanged.
+    records, copy = describe(sheng, base, window, False, [disk, pool])
+    assert records[1] == (buffer_base, buffer_size, BS_DATA, LOCATED | VERIFIED | INSIDE, 0) and copy == pack(sheng)
+    # An input that is located but not verified is never released.
+    records, copy = describe(sheng, base, window, True, [disk, (buffer_base, buffer_size, LOCATED)])
+    assert records[1] == (buffer_base, buffer_size, BS_DATA, LOCATED | INSIDE, 0) and copy == pack(sheng)
+    # A state without the located bit, or stray bits, is cleared.
+    records, copy = describe(sheng, base, window, True, [(0, 0, 0), (buffer_base, buffer_size, VERIFIED | INSIDE | USABLE_BIT)])
+    assert records == [(0, 0, NONE, 0, 0), (buffer_base, buffer_size, NONE, 0, 0)] and copy == pack(sheng)
+    # No room in the copy: the input stays excluded and says so.
+    for slack in (0, STRIDE - 1):
+        records, copy = describe(sheng, base, window, True, [disk, pool], slack=slack)
+        assert records[1] == (buffer_base, buffer_size, BS_DATA, LOCATED | VERIFIED | INSIDE, 0) and copy == pack(sheng)
+    # Descriptors of exactly the structure's size take the added one as well.
+    records, copy = describe([(BS_DATA, 0x9F0000000, 0x04000000)], base, window, True, [disk, pool], stride=40, slack=40)
+    assert records[1][3] & USABLE_BIT and len(copy) == 80 and struct.unpack_from('<I', copy, 40)[0] == LOADER_DATA
+    # A RAM disk inside the window, in memory the platform reserved for it, is released whole; one that only
+    # reaches into the window is released up to the window's edge.
+    inside = [(FREE, 0x880000000, 0x20000000), (RESERVED, 0x8A0000000, 0x10000000), (FREE, 0x8B0000000, 0x0B300000),
+              (FREE, 0x8C0000000, 0x140000000)]
+    records, copy = describe(inside, base, window, True, [(0x8A3800000, 0x0C800000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert records[0] == (0x8A3800000, 0x0C800000, RESERVED, LOCATED | VERIFIED | INSIDE | USABLE_BIT, 0x0C800000)
+    assert table_of(copy, base, window) == [(0x8A0000000, 0x03800000), (0x8BB300000, 0x04D00000), (0xA00000000, 0x4000)]
+    records, copy = describe([(RESERVED, 0x87F000000, 0x02000000), (FREE, 0x881000000, 0x17F000000)], base, window, True,
+                             [(0x87F800000, 0x01000000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert records[0] == (0x87F800000, 0x01000000, RESERVED, LOCATED | VERIFIED | USABLE_BIT, 0x880800000 - base)
+    assert table_of(copy, base, window) == [(0x880800000, 0x00800000), (0xA00000000, 0x4000)]
+    # Types with a meaning of their own are never released, verified or not; mixed types neither.
+    for kind in (BS_CODE, RT_CODE, RT_DATA, ACPI_RECLAIM, ACPI_NVS, MMIO, 8, 12, 13, 14, 15, 0x80000001):
+        records, copy = describe([(kind, 0x8A0000000, 0x10000000)], base, window, True, [(0x8A3800000, 0x0C800000, LOCATED | VERIFIED), (0, 0, 0)])
+        assert records[0] == (0x8A3800000, 0x0C800000, kind, LOCATED | VERIFIED | INSIDE, 0) and len(copy) == STRIDE, kind
+    records, copy = describe([(RESERVED, 0x8A0000000, 0x08000000), (BS_DATA, 0x8A8000000, 0x08000000)], base, window, True,
+                             [(0x8A3800000, 0x0C800000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert records[0][2:] == (NONE, LOCATED | VERIFIED | INSIDE, 0) and len(copy) == 2 * STRIDE
+    # Memory that is usable anyway needs no descriptor.
+    records, copy = describe([(LOADER_DATA, 0x8A0000000, 0x10000000)], base, window, True, [(0x8A3800800, 0x0C000000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert records[0][2:] == (LOADER_DATA, LOCATED | VERIFIED | INSIDE | USABLE_BIT, 0x0C000000 - 0x1000) and len(copy) == STRIDE
+    # Ranges that are smaller than a page, or that wrap, release nothing.
+    for start, length in ((0x9F1234018, 0x800), (0x9F1234800, 0x1000), (MAX - 0x7ff, 0x400), (0x9F1234000, MAX - 0x100000000)):
+        records, copy = describe(sheng, base, window, True, [(0, 0, 0), (start, length, LOCATED | VERIFIED)])
+        assert not records[1][3] & USABLE_BIT and records[1][4] == 0 and copy == pack(sheng), hex(start)
+    # The head check of the final map is not affected by a released input.
+    blob = describe(sheng, base, window, True, [disk, pool])[1]
+    assert lib.run_end(blob, len(blob), STRIDE, 0, base, base + 0x11000000) == base + 0x11000000
+
+    # Random maps and inputs against a model: the table is the complement of the usable memory, where the whole
+    # pages of each verified input of a releasable type are usable too, and no other byte ever becomes usable.
+    released = 0
+    for round_ in range(1200):
+        descriptors, cursor = [], 0x80000000 + random.randrange(0, 64) * 0x1000
+        for _ in range(random.randrange(1, 30)):
+            cursor += random.choice([0, 0, 0, 0x1000, 0x200000, 0x4000000])
+            length = random.choice([0x1000, 0x3000, 0x200000, 0x600000, 0x1000000, 0x8000000])
+            descriptors.append((random.choice([FREE, FREE, LOADER_DATA, BS_CODE, BS_DATA, BS_DATA, RT_DATA, RESERVED, RESERVED, ACPI_NVS]), cursor, length))
+            cursor += length
+        end = cursor
+        random.shuffle(descriptors)
+        # The window starts near a descriptor more often than not, so that inputs fall inside it and across its edges.
+        anchor = random.choice(descriptors)[1] & ~0xfff
+        base = max(0x1000, anchor - random.choice([0, 0x1000, 0x800000, 0x10000000])) if random.random() < 0.8 else \
+            0x80000000 + random.randrange(0, 0x8000) * 0x1000
+        window = random.choice([0x10000000, 0x20000000, 0x40000000])
+        inputs = []
+        near = [entry for entry in descriptors if entry[1] < base + window and entry[1] + entry[2] > base]
+        for _ in range(2):
+            kind, start, length = random.choice(near if near and random.random() < 0.8 else descriptors)
+            lead = random.choice([0, 0x18, 0x800, 0x1000, 0x1018])
+            size = random.choice([0x10, 0x1000, 0x2345, length // 2, length // 2, length - min(lead, length - 1), length, length + 0x1000, 2 * length])
+            state = random.choice([LOCATED | VERIFIED, LOCATED | VERIFIED, LOCATED | VERIFIED, LOCATED, 0, VERIFIED])
+            inputs.append((start + min(lead, length - 1), max(size, 1), state))
+        release = random.random() < 0.8
+        records, copy = describe(descriptors, base, window, release, inputs)
+        usable = [[a, a + n] for kind, a, n in descriptors if kind in USABLE]
+        for (start, size, state), record in zip(inputs, records):
+            if not state & LOCATED:
+                assert record[2:] == (NONE, 0, 0)
+                continue
+            kind = reference_type(descriptors, start, start + size)
+            lo, hi = max((start + 0xfff) & ~0xfff, base), min((start + size) & ~0xfff, base + window)
+            give = release and state & VERIFIED and kind in RELEASABLE and lo < hi
+            inside = base <= start and start + size <= base + window
+            assert record == (start, size, kind, (state & 3) | (INSIDE if inside else 0) | (USABLE_BIT if give else 0), hi - lo if give else 0), round_
+            if give:
+                usable.append([lo, hi])
+                released += kind not in USABLE
+        assert table_of(copy, base, window) == reference_exclusions(usable, base, window), round_
+    assert released > 100, released
+    # --- M6.0 R2 tests: DarwinReleaseOutsidePayload + DarwinBootArgDisabled + DarwinOutsideRanges merge ---
+    def run_outside(blob, b, w, cap=16):
+        tbl = ctypes.create_string_buffer(16 * cap)
+        tot = u64(0)
+        n = lib.outside_ranges(blob, len(blob), STRIDE, b, w, tbl, cap, ctypes.byref(tot))
+        pairs = [struct.unpack_from('<QQ', tbl.raw, 16 * i) for i in range(n)]
+        assert tot.value == sum(sz for _, sz in pairs)
+        return pairs
+
+    def describe_out(descs, b, w, rel_in, rel_out, inps, extra_slots=4):
+        blob = pack(descs)
+        cap = len(blob) + extra_slots * STRIDE
+        buf = ctypes.create_string_buffer(blob, cap)
+        arr = (u64 * 6)(*[v for item in inps for v in item])
+        out = ctypes.create_string_buffer(64)
+        rel_flag = ctypes.c_int(0)
+        new_sz = lib.describe_and_release_outside(buf, len(blob), cap, STRIDE, b, w, int(rel_in), int(rel_out), arr, out, ctypes.byref(rel_flag))
+        recs = [struct.unpack_from('<QQIIQ', out.raw, 32 * i) for i in range(2)]
+        return recs, buf.raw[:new_sz], bool(rel_flag.value)
+
+    # 1. Boot-arg kill-switch token matching
+    for cmd, exp in (
+        (b'', 0),
+        (b'log=1 gpu-dcvs-min=8', 0),
+        (b'payload-disk-outside=1', 0),
+        (b'xpayload-disk-outside=0', 0),
+        (b'payload-disk-outside=01', 0),
+        (b'payload-disk-outside=0', 1),
+        (b'log=1 payload-disk-outside=0 autoreset=360', 1),
+        (b'\tpayload-disk-outside=0\t', 1),
+    ):
+        assert lib.boot_arg_disabled(cmd, b'payload-disk-outside=0') == exp, (cmd, exp)
+
+    # 2. sheng R1+R2 layout: "Kernel" 0xA8000000..0xB8000000 split by 75 MiB RESERVED payload disk merges into ONE 256 MiB run!
+    sheng_r1 = [
+        (FREE, 0xA8000000, 0x02000000),      # R1 free before initrd
+        (RESERVED, 0xAA000000, 0x04B00000),  # 75 MiB payload disk (Inputs[0])
+        (FREE, 0xAEB00000, 0x09500000),      # R1 free after initrd
+        (RESERVED, 0xB8000000, 0x02B00000),  # GOP splash
+        (FREE, 0xBAB00000, 0x12200000),      # DXE Heap + gap
+        (FREE, 0x880000000, 0x180000000),    # High 6 GiB bank
+    ]
+    sheng_inps = [(0xAA000000, 0x04B00000, LOCATED | VERIFIED), (0xB0000000, 0x01400000, LOCATED | VERIFIED)]
+    recs_on, copy_on, rel_on = describe_out(sheng_r1, 0x880004000, 0x180000000, True, True, sheng_inps)
+    assert rel_on and recs_on[0] == (0xAA000000, 0x04B00000, RESERVED, LOCATED | VERIFIED | OUTSIDE_USABLE, 0x04B00000), recs_on[0]
+    assert not (recs_on[1][3] & OUTSIDE_USABLE), 'INITRD must NEVER be released outside the window'
+    assert run_outside(copy_on, 0x880004000, 0x180000000) == [(0xA8000000, 0x10000000), (0xBAB00000, 0x12200000)]
+
+    # 3. Kill-switch off (release_outside=False): payload disk stays excluded from outside runs
+    recs_off, copy_off, rel_off = describe_out(sheng_r1, 0x880004000, 0x180000000, True, False, sheng_inps)
+    assert not rel_off and not (recs_off[0][3] & OUTSIDE_USABLE) and recs_off[0][4] == 0
+    assert run_outside(copy_off, 0x880004000, 0x180000000) == [(0xA8000000, 0x02000000), (0xAEB00000, 0x09500000), (0xBAB00000, 0x12200000)]
+
+    # 4. Unverified or non-releasable (RT_DATA, ACPI_NVS, MMIO) or capacity-full -> refused cleanly
+    recs_unv, copy_unv, rel_unv = describe_out(sheng_r1, 0x880004000, 0x180000000, True, True, [(0xAA000000, 0x04B00000, LOCATED), (0, 0, 0)])
+    assert not rel_unv and len(copy_unv) == len(pack(sheng_r1))
+    for bad_kind in (RT_CODE, RT_DATA, ACPI_RECLAIM, ACPI_NVS, MMIO, BS_CODE):
+        _, copy_bad, rel_bad = describe_out([(bad_kind, 0xAA000000, 0x04B00000)], 0x880004000, 0x180000000, True, True, [(0xAA000000, 0x04B00000, LOCATED | VERIFIED), (0, 0, 0)])
+        assert not rel_bad and len(copy_bad) == STRIDE, bad_kind
+    _, copy_full, rel_full = describe_out(sheng_r1, 0x880004000, 0x180000000, True, True, sheng_inps, extra_slots=0)
+    assert not rel_full and len(copy_full) == len(pack(sheng_r1))
+
+    # 5. Window-straddling payload disk: clips cleanly without altering DescribeWindow exclusions
+    straddle = [(RESERVED, 0x87E000000, 0x04000000)]  # [0x87E000000..0x882000000), window starts at 0x880000000
+    recs_st, copy_st, rel_st = describe_out(straddle, 0x880000000, 0x10000000, True, True, [(0x87E000000, 0x04000000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert rel_st and recs_st[0][3] == (LOCATED | VERIFIED | USABLE_BIT | OUTSIDE_USABLE) and recs_st[0][4] == 0x04000000
+    assert run_outside(copy_st, 0x880000000, 0x10000000) == [(0x87E000000, 0x02000000)]
+    assert table_of(copy_st, 0x880000000, 0x10000000) == [(0x882000000, 0x0E000000)]
+
+    # 6. UNXNFAT1 packed FAT geometry & full chunk table validation
+    logical_bytes = 256 * 1024 * 1024
+    chunk_count = 256
+    hdr = b'UNXNFAT1' + struct.pack('<QII', logical_bytes, 1024 * 1024, chunk_count)
+    table_end = 24 + chunk_count * 8
+    entries = b''.join(struct.pack('<II', table_end + i * 16, 16) for i in range(chunk_count))
+    raw_blob = hdr + entries + b'\x00' * (chunk_count * 16)
+    out_log, out_cnt = u64(0), u32(0)
+    assert lib.packed_fat_geom(raw_blob, len(raw_blob), ctypes.byref(out_log), ctypes.byref(out_cnt)) == 1
+    assert out_log.value == logical_bytes and out_cnt.value == chunk_count
+    co, cl = u32(0), u32(0)
+    assert lib.packed_fat_chunk(raw_blob, len(raw_blob), chunk_count, 0, ctypes.byref(co), ctypes.byref(cl)) == 1
+    assert (co.value, cl.value) == (table_end, 16)
+    assert lib.packed_fat_chunk(raw_blob, len(raw_blob), chunk_count, chunk_count - 1, ctypes.byref(co), ctypes.byref(cl)) == 1
+    assert lib.packed_fat_chunk(raw_blob, len(raw_blob), chunk_count, chunk_count, ctypes.byref(co), ctypes.byref(cl)) == 0
+    assert lib.packed_fat_geom(b'BADMAGIC' + raw_blob[8:], len(raw_blob), ctypes.byref(out_log), ctypes.byref(out_cnt)) == 0
+    assert lib.packed_fat_geom(raw_blob, table_end - 1, ctypes.byref(out_log), ctypes.byref(out_cnt)) == 0
+    bad_mid = hdr + entries[:10 * 8] + struct.pack('<II', table_end + 9 * 16 + 8, 16) + entries[11 * 8:] + b'\x00' * (chunk_count * 16)
+    assert lib.packed_fat_geom(bad_mid, len(bad_mid), ctypes.byref(out_log), ctypes.byref(out_cnt)) == 0
+    bad_oob = hdr + entries[:5 * 8] + struct.pack('<II', len(raw_blob) - 4, 16) + entries[6 * 8:] + b'\x00' * (chunk_count * 16)
+    assert lib.packed_fat_geom(bad_oob, len(bad_oob), ctypes.byref(out_log), ctypes.byref(out_cnt)) == 0
+
+    def build_reserved_fdt(nodes, memreserves=(), addr_cells=2, size_cells=2):
+        strs = bytearray()
+        def s_off(nm):
+            b = nm.encode('ascii') + b'\x00'
+            i = strs.find(b)
+            if i < 0: i = len(strs); strs.extend(b)
+            return i
+        dt = bytearray()
+        def bn(nm):
+            dt.extend(struct.pack('>I', 1) + nm.encode('ascii') + b'\x00')
+            while len(dt) % 4: dt.append(0)
+        def en(): dt.extend(struct.pack('>I', 2))
+        def pr(nm, val):
+            dt.extend(struct.pack('>III', 3, len(val), s_off(nm)) + val)
+            while len(dt) % 4: dt.append(0)
+        bn(''); bn('reserved-memory')
+        if addr_cells is not None: pr('#address-cells', struct.pack('>I', addr_cells))
+        if size_cells is not None: pr('#size-cells', struct.pack('>I', size_cells))
+        for nm, a, sz, st, lbl in nodes:
+            bn(nm); pr('reg', struct.pack('>QQ', a, sz))
+            if st is not None: pr('status', st.encode('ascii') + b'\x00')
+            if lbl is not None: pr('label', lbl.encode('ascii') + b'\x00')
+            en()
+        en(); en(); dt.extend(struct.pack('>I', 9))
+        rsv = b''.join(struct.pack('>QQ', a, sz) for a, sz in memreserves) + struct.pack('>QQ', 0, 0)
+        off_rsv = 40
+        off_s = off_rsv + len(rsv)
+        off_str = off_s + len(dt)
+        tot = off_str + len(strs)
+        return struct.pack('>IIIIIIIIII', 0xD00DFEED, tot, off_s, off_str, off_rsv, 17, 16, 0, len(strs), len(dt)) + rsv + dt + strs
+
+    # 7. FDT-bounded splash tail reclaim
+    splash_fdt = build_reserved_fdt([('splash_region@b8000000', 0xB8000000, 0x02B00000, None, 'cont_splash_region')])
+    sp_map = pack([(RESERVED, 0xB8000000, 0x03000000)])
+    sp_buf = ctypes.create_string_buffer(sp_map, len(sp_map) + 4 * STRIDE)
+    sp_sz = size_t(len(sp_map))
+    added = lib.release_splash_tail(sp_buf, ctypes.byref(sp_sz), len(sp_buf), STRIDE,
+                                    0x880004000, 0x180000000, splash_fdt, 0xB8000000, 3048 * 2032 * 4, 2 * 1024 * 1024)
+    assert added == 0x01300000, hex(added)
+    assert run_outside(sp_buf.raw[:sp_sz.value], 0x880004000, 0x180000000) == [(0xB9800000, 0x01300000)]
+    sp_buf2 = ctypes.create_string_buffer(sp_map, len(sp_map) + 4 * STRIDE)
+    sp_sz2 = size_t(len(sp_map))
+    assert lib.release_splash_tail(sp_buf2, ctypes.byref(sp_sz2), len(sp_buf2), STRIDE,
+                                   0x880004000, 0x180000000, splash_fdt, 0xB8000000, 4 * 1024 * 1024, 2 * 1024 * 1024) == 0x01300000
+    empty_fdt = build_reserved_fdt([])
+    assert lib.release_splash_tail(sp_buf2, ctypes.byref(sp_sz2), len(sp_buf2), STRIDE,
+                                   0x880004000, 0x180000000, empty_fdt, 0xB8000000, 3048 * 2032 * 4, 2 * 1024 * 1024) == 0
+
+    # 8. Opt-in unused PIL carveouts + overlap subtraction against other reserved nodes & /memreserve/
+    def build_pil_fdt(mpss_disabled, extra_nodes=(), memreserves=()):
+        nodes = [
+            ('gunyah_hyp_region@80000000', 0x80000000, 0xA00000, None, None),
+            ('mpss_region@89800000', 0x8A800000, 0x10800000, 'disabled' if mpss_disabled else 'okay', None),
+            ('q6_mpss_dtb_region@9b000000', 0x9B000000, 0x80000, None, None),
+            ('camera_region@9b300000', 0x9B300000, 0x800000, None, None),
+            ('video_region@9bb00000', 0x9BB00000, 0x700000, None, None),
+            ('cvp_region@9c200000', 0x9C200000, 0x700000, None, None),
+            ('cdsp_region@9c900000', 0x9C900000, 0x2000000, None, None),
+            ('q6_cdsp_dtb_region@9e900000', 0x9E900000, 0x80000, None, None),
+            ('adspslpi_region@9ea00000', 0x9EA00000, 0x4680000, None, None),
+            ('mpss_dsm_region@d4d00000', 0xD4D00000, 0x3300000, None, None),
+            ('qtee_region@d8300000', 0xD8300000, 0x500000, None, None),
+        ] + list(extra_nodes)
+        return build_reserved_fdt(nodes, memreserves=memreserves)
+
+    pil_pairs = (u64 * 24)()
+    n_dis = lib.fdt_unused_pil(build_pil_fdt(True), pil_pairs, 12)
+    got_dis = [(pil_pairs[2 * i], pil_pairs[2 * i + 1]) for i in range(n_dis)]
+    assert got_dis == [
+        (0x9B300000, 0x800000), (0x9C200000, 0x700000), (0x9C900000, 0x2000000),
+        (0x9E900000, 0x80000), (0x9B000000, 0x80000), (0xD4D00000, 0x3300000),
+    ], [(hex(a), hex(b)) for a, b in got_dis]
+    assert sum(b for _, b in got_dis) == 99 * 1024 * 1024
+
+    n_en = lib.fdt_unused_pil(build_pil_fdt(False), pil_pairs, 12)
+    got_en = [(pil_pairs[2 * i], pil_pairs[2 * i + 1]) for i in range(n_en)]
+    assert len(got_en) == 4 and sum(b for _, b in got_en) == int(47.5 * 1024 * 1024)
+
+    ov_fdt = build_pil_fdt(
+        True,
+        extra_nodes=[('tz_overlap@9d000000', 0x9D000000, 0x400000, None, None)],
+        memreserves=[(0x9B300000, 0x200000)],
+    )
+    n_ov = lib.fdt_unused_pil(ov_fdt, pil_pairs, 12)
+    got_ov = [(pil_pairs[2 * i], pil_pairs[2 * i + 1]) for i in range(n_ov)]
+    assert (0x9B500000, 0x600000) in got_ov, [(hex(a), hex(b)) for a, b in got_ov]
+    assert (0x9C900000, 0x700000) in got_ov and (0x9D400000, 0x1500000) in got_ov, [(hex(a), hex(b)) for a, b in got_ov]
+    assert sum(b for _, b in got_ov) == 99 * 1024 * 1024 - 0x600000
+
+    pil_map = pack([(RESERVED, a, b) for a, b in got_dis[:-1]] + [(RT_DATA, got_dis[-1][0], got_dis[-1][1])])
+    pil_buf = ctypes.create_string_buffer(pil_map, len(pil_map) + 12 * STRIDE)
+    pil_sz = size_t(len(pil_map))
+    pil_arr = (u64 * 12)(*[v for pair in got_dis for v in pair])
+    pil_added = lib.release_reserved_ranges(pil_buf, ctypes.byref(pil_sz), len(pil_buf), STRIDE,
+                                            0x880004000, 0x180000000, pil_arr, len(got_dis))
+    assert pil_added == 48 * 1024 * 1024, hex(pil_added)
+
+    # 9. Multi-tuple reg (32-byte reg with 2 tuples) subtraction & missing FDT_END fail-closed check
+    def build_multi_reg_fdt(include_end=True):
+        strs = bytearray()
+        def s_off(nm):
+            b = nm.encode('ascii') + b'\x00'
+            i = strs.find(b)
+            if i < 0: i = len(strs); strs.extend(b)
+            return i
+        dt = bytearray()
+        def bn(nm):
+            dt.extend(struct.pack('>I', 1) + nm.encode('ascii') + b'\x00')
+            while len(dt) % 4: dt.append(0)
+        def en(): dt.extend(struct.pack('>I', 2))
+        def pr(nm, val):
+            dt.extend(struct.pack('>III', 3, len(val), s_off(nm)) + val)
+            while len(dt) % 4: dt.append(0)
+        bn(''); bn('reserved-memory')
+        pr('#address-cells', struct.pack('>I', 2)); pr('#size-cells', struct.pack('>I', 2))
+        bn('cdsp_region@9c900000'); pr('reg', struct.pack('>QQ', 0x9C900000, 0x2000000)); en()
+        # Second tuple overlaps middle of cdsp_region; MUST be parsed & subtracted
+        bn('multi_tz@80000000'); pr('reg', struct.pack('>QQQQ', 0x80000000, 0x100000, 0x9D000000, 0x400000)); en()
+        en(); en()
+        if include_end: dt.extend(struct.pack('>I', 9))
+        rsv = struct.pack('>QQ', 0, 0)
+        off_rsv, off_s = 40, 56
+        off_str = off_s + len(dt)
+        tot = off_str + len(strs)
+        return struct.pack('>IIIIIIIIII', 0xD00DFEED, tot, off_s, off_str, off_rsv, 17, 16, 0, len(strs), len(dt)) + rsv + dt + strs
+
+    n_mt = lib.fdt_unused_pil(build_multi_reg_fdt(True), pil_pairs, 12)
+    got_mt = [(pil_pairs[2 * i], pil_pairs[2 * i + 1]) for i in range(n_mt)]
+    assert got_mt == [(0x9C900000, 0x700000), (0x9D400000, 0x1500000)], [(hex(a), hex(b)) for a, b in got_mt]
+    assert lib.fdt_unused_pil(build_multi_reg_fdt(False), pil_pairs, 12) == 0
+
+    # 10. Combined outside-bs=1 + payload-disk-outside=0 / unverified payload rollback test
+    comb_map = [(BS_DATA, 0xAA000000, 0x04B00000), (BS_DATA, 0xB0000000, 0x01000000)]
+    recs_rb, copy_rb, rel_rb = describe_out(comb_map, 0x880004000, 0x180000000, True, False,
+                                            [(0xAA000000, 0x04B00000, LOCATED | VERIFIED), (0, 0, 0)])
+    assert not rel_rb
+    ex_arr = (u64 * 2)(0xAA000000, 0x04B00000)
+    out_tbl = ctypes.create_string_buffer(16 * 8)
+    out_tot = u64(0)
+    cnt_rb = lib.outside_bs_excl(copy_rb, len(copy_rb), STRIDE, 0x880004000, 0x180000000, ex_arr, 1, out_tbl, 8, ctypes.byref(out_tot))
+    got_rb = [struct.unpack_from('<QQ', out_tbl.raw, 16 * i) for i in range(cnt_rb)]
+    assert got_rb == [(0xB0000000, 0x01000000)], [(hex(a), hex(b)) for a, b in got_rb]
+
+    # 11. Bad #address-cells=1 or missing #size-cells in /reserved-memory MUST fail closed (return 0)
+    bad_cells_fdt = build_reserved_fdt([('camera_region@a0000000', 0xA0000000, 0x1000000, 'okay', None)], addr_cells=1, size_cells=2)
+    pil_out = (ctypes.c_uint64 * 16)()
+    assert lib.fdt_unused_pil(bad_cells_fdt, pil_out, 8) == 0
+    missing_cells_fdt = build_reserved_fdt([('camera_region@a0000000', 0xA0000000, 0x1000000, 'okay', None)], addr_cells=2, size_cells=None)
+    assert lib.fdt_unused_pil(missing_cells_fdt, pil_out, 8) == 0
+
+    print(f'PASS: entry argument HOB, device tree initrd range ({len(refused_trees)} refusals, truncated and damaged trees), '
+          f'range types, input records and release into the table, 1200 random maps against the model ({released} releases)')

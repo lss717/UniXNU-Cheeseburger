@@ -10,14 +10,14 @@ Build the device firmware with `./unixnu build firmware --uefi ../uefi-<device>`
 
 Read [Requirements](/guide/requirements), then choose a port from
 [Devices](/devices/). New ports follow [Port a device](/porting/steps) first.
-Obtain the port's device and UEFI repositories, including their submodules.
+Obtain the port's device and UEFI repositories. The UniXNU repository contains its component sources directly; external device and UEFI repositories may still use submodules.
 Set the repository URLs and defconfig for the selected port:
 
 ```sh
 DEVICE_REPOSITORY=https://github.com/your-org/UniXNU-myboard
 UEFI_REPOSITORY=https://github.com/your-org/uefi-myboard
 DEFCONFIG=myboard_defconfig
-git clone --recurse-submodules https://github.com/UniXNU/UniXNU
+git clone https://github.com/UniXNU/UniXNU
 git clone --recurse-submodules "$DEVICE_REPOSITORY" UniXNU-device
 git clone --recurse-submodules "$UEFI_REPOSITORY" uefi-device
 cd UniXNU
@@ -231,7 +231,7 @@ The Linux path uses the same selected profiles, archive recipes and prelink chec
 | `--out DIR` | Output root. Default `out/` in this repository. |
 | `-j N` | Parallel jobs. Default is `JOBS` or the CPU count. |
 | `--target DEBUG\|RELEASE` | EDK II build target. Default `DEBUG`. |
-| `--uefi DIR` | Mu-Silicium checkout for the device. |
+| `--uefi DIR` | Firmware checkout override. Without it, `[firmware].repository` is fetched automatically. |
 | `--edk2 DIR` | Mu_Basecore checkout. |
 | `--kernelcache FILE` | Original decompressed kernelcache. |
 | `--kernel FILE` | Prelinked kernel Mach-O for the payload. |

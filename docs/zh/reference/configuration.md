@@ -127,12 +127,20 @@ kernel_args = ["-v", "serial=3", "debug=0x14e"]
 
 | 键 | 类型 | 含义 |
 | --- | --- | --- |
+| `backend` | 字符串 | `mu-silicium`（默认）或 `edk2-msm8998` |
+| `repository` | 字符串 | 未传 `--uefi` 时自动拉取的外部固件 Git 仓库 |
+| `branch` | 字符串 | 固件仓库分支或 ref |
+| `commit` | 字符串 | 固定的固件 commit |
+| `local` / `path` | 字符串 | 相对设备仓库的本地固件 checkout |
+| `script` | 字符串 | `edk2-msm8998` 后端使用的构建脚本 |
+| `device` | 字符串 | 传给 `edk2-msm8998` 构建脚本的设备名 |
 | `config` | 字符串 | Mu-Silicium `Resources/Configs/<name>.toml` |
-| `dsc` | 字符串 | 仓库中的 DSC 路径 |
-| `fd` | 字符串 | 固件卷路径，`{target}` 替换 |
-| `packages` | 数组 | `PACKAGES_PATH` 条目 |
-| `preflight` | 数组 | 构建树预检脚本 |
-| `patches` | 数组 | 构建期间应用到 edk2 的补丁 |
+| `dsc` | 字符串 | Mu-Silicium 仓库中的 DSC 路径 |
+| `fd` | 字符串 | 固件卷路径，支持 `{target}`、`{mode}`、`{uefi}` 和 `{work}` |
+| `size` | 整数 | 预期固件卷字节数 |
+| `packages` | 数组 | Mu-Silicium `PACKAGES_PATH` 条目 |
+| `preflight` | 数组 | Mu-Silicium 构建树预检脚本 |
+| `patches` | 数组 | Mu-Silicium 构建期间应用到 edk2 的补丁 |
 | `submodules` | 数组 | 需要初始化的 Mu-Silicium 子模块 |
 
 ### [firmware.defines]

@@ -1,0 +1,8 @@
+# Shared MSM8998 platform support. Keep the commit pinned so a device build
+# cannot silently change its SoC contract.
+
+[[source]]
+name = "msm8998"
+kind = "soc"
+git = "https://github.com/lss717/UniXNU-msm8998-common.git"
+commit = "8227828eb1706b51aea9762bd46006328d91db26"

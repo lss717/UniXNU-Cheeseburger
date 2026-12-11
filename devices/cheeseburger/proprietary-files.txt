@@ -1,0 +1,2 @@
+# Add device firmware files with their source, destination and SHA-256.
+# Do not commit extracted firmware.

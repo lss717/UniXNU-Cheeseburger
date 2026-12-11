@@ -7,7 +7,7 @@ migration:
   link: /porting/migration
 hero:
   text: Run iOS and macOS on non-Apple ARM64 hardware
-  tagline: A general UEFI environment and driver loading system, similar to OpenCore, with a device tree platform, patches for XNU and a build that produces a bootable image.
+  tagline: A general UEFI environment and driver loading system, similar to OpenCore. The current default target is the OnePlus 5 (cheeseburger, MSM8998) with the iPhone 8 Plus iOS 16.6.1 (20G81) userland.
   image:
     src: /logo-light.svg
     alt: UniXNU logo

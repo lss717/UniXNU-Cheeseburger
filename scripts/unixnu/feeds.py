@@ -8,11 +8,12 @@ taken in this order, first one that exists wins:
   3. --local DIR                     (DIR/<kind>/NAME, same layout as this repository)
   4. a "local" entry in feeds.toml or the ignored local.toml of the device repository
   5. the device repository's own directories
-  6. this repository's own directories, including module submodules
+  6. this repository's own vendored component directories
   7. a git source from feeds.toml: shallow, blobless, sparse checkout of the module path
 
-Module submodules are checked out by `git submodule update --init --recursive`. Feed sources are
-separate checkouts. Nothing fetched or linked is copied into either repository.
+Component source trees under this repository are maintained directly in the main checkout.
+Device and SoC submodules are checked out before resolution. Feed sources are separate checkouts;
+nothing fetched or linked is copied into either repository.
 """
 import hashlib
 import re
@@ -206,9 +207,9 @@ def resolve(ctx):
     return result
 
 
-def update_submodules(ctx):
-    """Check out module submodules recorded by this repository and the device repository."""
-    bases = [ctx.root, ctx.device]
+def update_external_submodules(ctx):
+    """Check out submodules recorded by the external device and SoC repositories."""
+    bases = [ctx.device]
     if getattr(ctx, 'soc', None):
         bases.append(ctx.soc.path)
     for base in bases:
@@ -336,8 +337,8 @@ def fetch(ctx, modules, update=False, only=None):
             run(['git', '-C', directory, 'fetch', '-q', '--depth', '1', 'origin', target])
         git(directory, 'checkout', '-q', '--detach', 'FETCH_HEAD')
         if entry.get('submodules'):
-            # Upstream trees such as edk2 need their own submodules. UniXNU module submodules are
-            # updated from the root and device repositories by update_submodules().
+            # Upstream trees such as edk2 need their own submodules. External device and SoC
+            # submodules are updated by update_external_submodules().
             run(['git', '-C', directory, 'submodule', 'update', '--init', '--depth', '1', '--', *entry['submodules']])
         _attach(members, directory, git(directory, 'rev-parse', 'HEAD').strip(), commits)
     return commits

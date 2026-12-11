@@ -130,12 +130,20 @@ profile list belongs in the override of the profile that uses it.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `backend` | string | `mu-silicium` (default) or `edk2-msm8998` |
+| `repository` | string | External firmware Git repository fetched when `--uefi` is absent |
+| `branch` | string | Firmware repository branch or ref |
+| `commit` | string | Pinned firmware commit |
+| `local` / `path` | string | Local firmware checkout relative to the device repository |
+| `script` | string | Build script for the `edk2-msm8998` backend |
+| `device` | string | Device name passed to the `edk2-msm8998` build script |
 | `config` | string | Mu-Silicium `Resources/Configs/<name>.toml` |
-| `dsc` | string | DSC path in the checkout |
-| `fd` | string | Firmware volume path, `{target}` replaced |
-| `packages` | array | `PACKAGES_PATH` entries |
-| `preflight` | array | Preflight scripts in the build tree |
-| `patches` | array | Patches applied to edk2 for the build |
+| `dsc` | string | DSC path in the Mu-Silicium checkout |
+| `fd` | string | Firmware volume path; supports `{target}`, `{mode}`, `{uefi}` and `{work}` |
+| `size` | integer | Expected firmware volume size in bytes |
+| `packages` | array | Mu-Silicium `PACKAGES_PATH` entries |
+| `preflight` | array | Mu-Silicium preflight scripts in the build tree |
+| `patches` | array | Mu-Silicium patches applied to edk2 for the build |
 | `submodules` | array | Mu-Silicium submodules to initialize |
 
 ### [firmware.defines]

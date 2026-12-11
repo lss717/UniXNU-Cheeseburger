@@ -1,0 +1,81 @@
+schema_version = 2
+
+[board]
+name = "cheeseburger"
+soc = "MSM8998"
+soc_source = "msm8998"
+os_profile = "ios-16.6.1-20G81"
+description = "OnePlus 5 using the iPhone 8 Plus iOS 16.6.1 (20G81) target"
+kit = "cheeseburger"
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "VerifiedRoot",
+  "RamBlock",
+]
+
+[kernel]
+defconfig = "cheeseburger_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/msm8998.config",
+  "os:configs/ios.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+]
+# Device-specific archive recipes are added only after their ABI and hardware
+# inputs are independently validated.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:RamBlock",
+  "component:AppleKeyStoreState",
+]
+
+[device_tree]
+source = "device:dts/cheeseburger.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+backend = "edk2-msm8998"
+name = "edk2-msm8998"
+repository = "https://github.com/lss717/edk2-msm8998.git"
+branch = "unixnu-cheeseburger"
+commit = "f3ca800eaf67a0450ee3445560da463cc0eab05c"
+script = "build.sh"
+device = "cheeseburger"
+fd = "workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd"
+size = 0x600000
+
+[payload]
+volume = "CHEESEBURGR"
+size_mib = 192
+loader = "firmware"
+title = "OnePlus 5 - iPhone 8 Plus iOS 16.6.1"
+kernel_args = ["-v", "keepsyms=1", "cpus=1", "debug=0x8"]
+
+[payload.adt]
+chip_id = "124"
+unique_chip_id = "required"
+owned_memory_size = "0x40000000"
+packed_data_ramdisk = true
+persistent_data = false
+
+[adt.root.string]
+"unixnu,board-id" = "oneplus,cheeseburger"
+
+[adt.defaults.u32]
+sleep-disabled = 1
+"kern.maxvnodes" = 10000

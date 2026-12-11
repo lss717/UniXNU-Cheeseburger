@@ -9,14 +9,14 @@
 ## 1. 准备主机和仓库 {#quick-start}
 
 阅读[前置条件](/zh/guide/requirements)，从[设备列表](/zh/devices/)选择移植。
-新设备先按[移植流程](/zh/porting/steps)操作。获取设备和 UEFI 仓库及其 submodule。
+新设备先按[移植流程](/zh/porting/steps)操作。获取设备和 UEFI 仓库；UniXNU 主仓库已直接管理组件源码，外部设备和 UEFI 仓库仍可使用 submodule。
 设置目标移植的仓库地址与 defconfig：
 
 ```sh
 DEVICE_REPOSITORY=https://github.com/your-org/UniXNU-myboard
 UEFI_REPOSITORY=https://github.com/your-org/uefi-myboard
 DEFCONFIG=myboard_defconfig
-git clone --recurse-submodules https://github.com/UniXNU/UniXNU
+git clone https://github.com/UniXNU/UniXNU
 git clone --recurse-submodules "$DEVICE_REPOSITORY" UniXNU-device
 git clone --recurse-submodules "$UEFI_REPOSITORY" uefi-device
 cd UniXNU
@@ -221,7 +221,7 @@ Linux 路径使用相同的选定 profile、归档配方和预链接检查。随
 | `--out DIR` | 输出根目录，默认是本仓库的 `out/`。 |
 | `-j N` | 并行任务数，默认取 `JOBS` 或 CPU 数量。 |
 | `--target DEBUG\|RELEASE` | EDK II 构建目标，默认 `DEBUG`。 |
-| `--uefi DIR` | 设备的 Mu-Silicium 仓库。 |
+| `--uefi DIR` | 固件仓库覆盖路径。未提供时自动拉取 `[firmware].repository`。 |
 | `--edk2 DIR` | Mu_Basecore 仓库。 |
 | `--kernelcache FILE` | 原始解压 kernelcache。 |
 | `--kernel FILE` | 负载使用的预链接内核。 |

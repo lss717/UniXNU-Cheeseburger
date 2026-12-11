@@ -59,6 +59,9 @@ def repository_identity(url):
 def source_identity(ctx, module):
     if module.source and module.source.get('git'):
         return repository_identity(module.source['git'])
+    spec = getattr(module, 'spec', None)
+    if module.origin == 'base' and spec and spec.get('repository'):
+        return repository_identity(spec['repository'])
     if module.path:
         try:
             top = Path(git(module.path, 'rev-parse', '--show-toplevel').strip()).resolve()

@@ -1,4 +1,10 @@
-"""Device UEFI firmware: the EDK II build of a Mu-Silicium checkout (uefi-sheng), driven by board.toml [firmware]."""
+"""Device UEFI firmware backends.
+
+The Mu-Silicium backend builds a checkout whose layout is Resources/Configs and
+the shared EDK II tree.  The edk2-msm8998 backend drives a legacy MSM8998
+checkout through its own build.sh and then exposes the generated firmware
+volume to the UniXNU boot-image step.
+"""
 import os
 import shlex
 import shutil
@@ -6,6 +12,46 @@ from pathlib import Path
 
 from .config import load_toml
 from .util import Error, clang_bin, git, log, run, tool, validate_clang_bin
+
+BACKENDS = ('mu-silicium', 'edk2-msm8998')
+
+
+def _device_path(ctx, value):
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (ctx.device / path).resolve()
+
+
+def resolve(ctx, requested=None):
+    """Return a firmware checkout, fetching [firmware].repository when configured."""
+    fw = ctx.board.get('firmware')
+    if not fw:
+        raise Error('board.toml has no [firmware]')
+    if requested:
+        path = Path(requested).expanduser().resolve()
+        if not path.is_dir():
+            raise Error(f'firmware checkout is not a directory: {path}')
+        return path
+    local = fw.get('local') or fw.get('path')
+    if local:
+        path = _device_path(ctx, local)
+        if not path.is_dir():
+            raise Error(f'firmware checkout is not a directory: {path}')
+        return path
+    repository = fw.get('repository')
+    if repository:
+        from .feeds import Module, fetch
+        name = fw.get('name') or Path(repository.rstrip('/')).stem
+        source = {'name': name, 'kind': 'firmware', 'git': repository}
+        if fw.get('commit'):
+            source['commit'] = fw['commit']
+        if fw.get('branch'):
+            source['ref'] = fw['branch']
+        module = Module('firmware', name, None, 'git', source)
+        fetch(ctx, {('firmware', name): module})
+        if module.path is None or not module.path.is_dir():
+            raise Error(f'could not resolve firmware repository {repository}')
+        return module.path
+    raise Error('firmware needs --uefi DIR, UNIXNU_UEFI, [firmware].local, or [firmware].repository')
 
 
 def uefi_config(ctx, uefi):
@@ -17,7 +63,9 @@ def uefi_config(ctx, uefi):
 
 def fd_path(ctx, uefi, target='DEBUG'):
     fw = ctx.board['firmware']
-    return uefi / fw['fd'].format(target=target)
+    values = {'target': target, 'mode': target.upper(), 'uefi': str(uefi), 'work': str(ctx.work)}
+    value = Path(fw['fd'].format(**values))
+    return value if value.is_absolute() else uefi / value
 
 
 def preflight_toolchain(ctx):
@@ -27,6 +75,42 @@ def preflight_toolchain(ctx):
 
 
 def build(ctx, modules, uefi, edk2, target='DEBUG'):
+    fw = ctx.board.get('firmware')
+    if not fw:
+        raise Error('board.toml has no [firmware]')
+    backend = fw.get('backend', 'mu-silicium')
+    if backend == 'mu-silicium':
+        return build_mu_silicium(ctx, modules, uefi, edk2, target)
+    if backend == 'edk2-msm8998':
+        return build_edk2_msm8998(ctx, uefi, target)
+    raise Error(f'unknown firmware backend {backend!r}; expected one of {", ".join(BACKENDS)}')
+
+
+def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
+    fw = ctx.board['firmware']
+    log(f'firmware: edk2-msm8998 {uefi}')
+    for name in ('bash', 'git', 'python3', 'make'):
+        tool(name)
+    output = ctx.work / 'firmware'
+    output.mkdir(parents=True, exist_ok=True)
+    command = ['bash', fw.get('script', 'build.sh'), '--device', fw.get('device', ctx.name),
+               '--release', target, '--skip-rootfs-gen', '--outputdir', str(output)]
+    env = dict(os.environ, UNIXNU_TREE=str(ctx.tree))
+    if getattr(ctx, 'firmware_clang_bin', None):
+        env['CLANG_BIN'] = ctx.firmware_clang_bin
+    env.setdefault('SOURCE_DATE_EPOCH', git(uefi, 'log', '-1', '--format=%ct').strip())
+    run(command, cwd=uefi, env=env, log_file=ctx.logs / 'firmware.log')
+    fd = fd_path(ctx, uefi, target)
+    if not fd.is_file():
+        raise Error(f'{fd} missing after edk2-msm8998 build')
+    expected = fw.get('size')
+    if expected and fd.stat().st_size != expected:
+        raise Error(f'{fd} is {fd.stat().st_size:#x} bytes; [firmware].size is {expected:#x}')
+    log(f'firmware: {fd}')
+    return fd
+
+
+def build_mu_silicium(ctx, modules, uefi, edk2, target='DEBUG'):
     log(f'firmware: {uefi.name}')
     fw, config = uefi_config(ctx, uefi)
     for name in ('clang', 'python3', 'make'):

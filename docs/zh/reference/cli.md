@@ -24,7 +24,7 @@ unixnu defconfig [NAME]
 unixnu fetch [NAME...] [--update]
 ```
 
-更新本仓库和设备仓库的模块子模块，然后拉取 git 源码。指定名称时只拉取这些源码。`--update` 解析 ref 时忽略已有锁记录，格式 2 中显式指定的 source commit 优先。commit 写入设备仓库的 `unixnu.lock`。
+初始化外部设备仓库和 SoC 仓库声明的子模块，然后拉取 git 源码。指定名称时只拉取这些源码。`--update` 解析 ref 时忽略已有锁记录，格式 2 中显式指定的 source commit 优先。commit 写入设备仓库的 `unixnu.lock`。
 
 ### tree
 

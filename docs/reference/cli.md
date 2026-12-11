@@ -24,7 +24,7 @@ Lists `configs/*_defconfig` in the device repository. With a name, merges the or
 unixnu fetch [NAME...] [--update]
 ```
 
-Updates the module submodules of this repository and the device repository, then fetches git sources. With names, fetches only those sources. `--update` ignores the recorded lock when resolving refs. Explicit format 2 source commits retain priority. Writes the commits to `unixnu.lock` in the device repository.
+Initializes submodules recorded by the external device and SoC repositories, then fetches git sources. With names, fetches only those sources. `--update` ignores the recorded lock when resolving refs. Explicit format 2 source commits retain priority. Writes the commits to `unixnu.lock` in the device repository.
 
 ### tree
 

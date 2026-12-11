@@ -130,7 +130,7 @@ const zhTasks = taskSidebars('/zh/', true)
 export default withMermaid(defineConfig({
   lang: 'en-US',
   title: 'UniXNU',
-  description: 'Run iOS and macOS on non-Apple ARM64 hardware through UEFI.',
+  description: 'UniXNU current target: OnePlus 5 (MSM8998) with the iPhone 8 Plus iOS 16.6.1 userland.',
   cleanUrls: true,
   lastUpdated: true,
   locales: {
@@ -179,7 +179,7 @@ export default withMermaid(defineConfig({
     ['meta', { name: 'theme-color', content: '#0b0c0f' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'UniXNU' }],
-    ['meta', { property: 'og:description', content: 'Run iOS and macOS on non-Apple ARM64 hardware through UEFI.' }],
+    ['meta', { property: 'og:description', content: 'UniXNU current target: OnePlus 5 (MSM8998) with the iPhone 8 Plus iOS 16.6.1 userland.' }],
   ],
   themeConfig: {
     logo: {
