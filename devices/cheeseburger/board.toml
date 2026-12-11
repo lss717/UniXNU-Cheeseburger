@@ -34,14 +34,6 @@ patch_series = [
 ]
 # Device-specific archive recipes are added only after their ABI and hardware
 # inputs are independently validated.
-archives = [
-  "build-corecrypto-14.py",
-  "build-corecrypto-14.py --namespace",
-  "component:ArmDTPlatform",
-  "component:ArmCpu",
-  "component:RamBlock",
-  "component:AppleKeyStoreState",
-]
 
 [device_tree]
 source = "device:dts/cheeseburger.dts"
