@@ -47,6 +47,7 @@ def main():
         raise SystemExit(f'template kernel is not valid gzip firmware: {error}') from error
     if not unpacker.eof or not unpacker.unused_data:
         raise SystemExit('template kernel is not firmware gzip followed by an appended DTB')
+    dtb = unpacker.unused_data
     if len(ramdisk) > old_ramdisk_size:
         raise SystemExit(f'payload is {len(ramdisk)} bytes, template capacity is {old_ramdisk_size}')
 
@@ -62,7 +63,7 @@ def main():
     unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
     check_firmware = unpacker.decompress(check_kernel)
     check_ramdisk = output[ramdisk_start:ramdisk_start + len(ramdisk)]
-    if check_kernel != kernel or check_firmware != firmware or unpacker.unused_data != unpacker.unused_data or check_ramdisk != ramdisk:
+    if check_kernel != kernel or check_firmware != firmware or unpacker.unused_data != dtb or check_ramdisk != ramdisk:
         raise SystemExit('output section verification failed')
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +73,7 @@ def main():
         'template_sha256': hashlib.sha256(data).hexdigest(),
         'kernel_sha256': hashlib.sha256(kernel).hexdigest(),
         'firmware_sha256': hashlib.sha256(firmware).hexdigest(),
-        'appended_dtb_bytes': len(unpacker.unused_data),
+        'appended_dtb_bytes': len(dtb),
         'ramdisk_sha256': hashlib.sha256(ramdisk).hexdigest(),
         'ramdisk_bytes': len(ramdisk),
         'header_version': version,
