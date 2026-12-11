@@ -57,7 +57,7 @@ def main():
     output += ramdisk + b'\0' * (align(len(ramdisk), page) - len(ramdisk))
 
     out_fields = struct.unpack_from('<8s10I', output, 0)
-    if out_fields[0] != b'ANDROID!' or out_fields[4] != len(ramdisk):
+    if out_fields[0] != b'ANDROID!' or out_fields[3] != len(ramdisk):
         raise SystemExit('output header verification failed')
     check_kernel = output[page:page + kernel_size]
     unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
