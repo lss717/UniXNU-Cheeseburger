@@ -74,7 +74,7 @@ def git(repo, *args, capture=True):
     return run(['git', '-C', repo, *args], capture=capture)
 
 
-CLANGPDB_TOOLS = ('clang', 'lld-link', 'llvm-lib', 'llvm-rc')
+CLANGPDB_TOOLS = ('clang', 'lld-link', 'llvm-lib', 'llvm-rc', 'llvm-ar', 'llvm-objcopy')
 
 
 def validate_clang_bin(directory):
