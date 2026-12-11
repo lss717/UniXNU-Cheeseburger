@@ -12,6 +12,7 @@ kit = "cheeseburger"
 include = [
   "ArmDTPlatform",
   "ArmCpu",
+  "SoftwareAES",
   "XnuPrelink",
   "DarwinBoot",
   "AppleKeyStoreState",
