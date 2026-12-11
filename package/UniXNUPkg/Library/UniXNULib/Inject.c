@@ -368,7 +368,7 @@ UniXNUPrepareDeviceTree (
       return EFI_NOT_FOUND;
     }
 
-    BaseSize = Fdt32ToCpu (((FDT_HEADER *)Base)->TotalSize);
+    BaseSize = FdtTotalSize (Base);
   } else {
     Status = UniXNUReadFile (Entry->Volume, Entry->Dtb, &Base, &BaseSize);
     if (EFI_ERROR (Status)) {
@@ -434,7 +434,7 @@ UniXNUPrepareDeviceTree (
 
   UniXNULog (
     "dt: installed %u bytes, %u global + %u entry patch(es)",
-    Fdt32ToCpu (((FDT_HEADER *)Tree)->TotalSize),
+    FdtTotalSize (Tree),
     (UINT32)Config->PatchCount,
     (UINT32)Entry->PatchCount
     );
@@ -444,7 +444,7 @@ UniXNUPrepareDeviceTree (
   }
 
   if (FdtSize != NULL) {
-    *FdtSize = Fdt32ToCpu (((FDT_HEADER *)Tree)->TotalSize);
+    *FdtSize = FdtTotalSize (Tree);
   }
 
   return EFI_SUCCESS;
