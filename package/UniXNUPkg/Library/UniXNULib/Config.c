@@ -25,6 +25,12 @@
 #define UNIXNU_KITS_DIR    "Kits"
 #define UNIXNU_KIT_MANIFEST  L"Kit.toml"
 
+STATIC
+VOID
+SetBootDiagnosticCode (
+  IN CHAR16  Code
+  );
+
 //
 // Used when no configuration file is found. Parsed with the same code path
 // as a file; removable-media loaders found on other volumes are added in
