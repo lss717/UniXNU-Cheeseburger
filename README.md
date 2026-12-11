@@ -38,7 +38,7 @@ Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](http
 | [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | External MSM8998 SoC support pinned to `8227828eb1706b51aea9762bd46006328d91db26` |
 | [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | External MSM8998 UEFI backend for cheeseburger, pinned to `f3ca800eaf67a0450ee3445560da463cc0eab05c` on `unixnu-cheeseburger` |
 
-The main repository contains both its component sources and the OnePlus 5 device tree directly. MSM8998 UEFI integration remains a separate input. The default CI target is `devices/cheeseburger` with `cheeseburger_defconfig` and OS profile `ios-16.6.1-20G81`.
+The main repository contains both its component sources and the OnePlus 5 device tree directly. MSM8998 UEFI integration remains a separate input. The default CI target is `devices/cheeseburger` with `cheeseburger_defconfig` and OS profile `ios-16.6.1-20G81`. The root image targets the dedicated `userdata_ios` partition; Android's original `userdata` partition is left untouched.
 
 ## Contributing
 

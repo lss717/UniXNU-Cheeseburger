@@ -245,6 +245,7 @@ The Linux path uses the same selected profiles, archive recipes and prelink chec
 | `--ipsw PATH_OR_URL` | Target IPSW, local or remote. |
 | `--skip-preflight` | Skips the board preflight scripts of the firmware step. |
 | `--dry-run` | Userdata only: check sizes and pins, write nothing. |
+| `--partition-bytes BYTES` | Userdata only: live target partition capacity when `board.toml` has no GPT range. |
 
 The environment variables `UNIXNU_DEVICE`, `UNIXNU_OUT`, `UNIXNU_UEFI`, `UNIXNU_EDK2`, `UNIXNU_KERNELCACHE`, `UNIXNU_DTB`, `UNIXNU_IPSW`, `UNIXNU_UNIQUE_CHIP_ID` and `JOBS` supply the same values.
 
@@ -336,9 +337,9 @@ Without a seed the build stops and prints the `sudo` command, with the output pa
 
 ### userdata
 
-The userdata step builds the raw image for the `userdata` partition. It holds the unchanged `OS` and `SystemOS` disk images of the IPSW behind the `SHNGROOT` manifest. On macOS the disk images are attached read-only with `hdiutil`; on Linux `scripts/unixnu/udif.py` decodes them, with `lzfse` for LZFSE chunks. Both give the same bytes. The output is `out/<device>/<os_profile>/<config>/userdata/userdata-root.img` with `userdata-root.json`.
+The userdata step builds the raw image for the partition named by `[userdata] partition`. It holds the unchanged `OS` and `SystemOS` disk images of the IPSW behind the `SHNGROOT` manifest. On macOS the disk images are attached read-only with `hdiutil`; on Linux `scripts/unixnu/udif.py` decodes them, with `lzfse` for LZFSE chunks. Both give the same bytes. The output is `out/<device>/<os_profile>/<config>/userdata/userdata-root.img` with `userdata-root.json`.
 
-The report prints the `fastboot flash userdata` command.
+The report records the target partition and prints commands for checking its live type and capacity and for `fastboot flash <partition>`. The OnePlus 5 target uses `userdata_ios`; Android's `userdata` is not touched.
 
 ### bootimg
 

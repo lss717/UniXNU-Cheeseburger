@@ -12,6 +12,7 @@ Clean, project-maintained OnePlus 5 (`cheeseburger`, MSM8998) device repository 
 | OS profile | `ios-16.6.1-20G81` |
 | SoC support | `lss717/UniXNU-msm8998-common@8227828e` |
 | Firmware | `lss717/edk2-msm8998@f3ca800e`, branch `unixnu-cheeseburger` |
+| Root-image partition | `userdata_ios`; do not flash Android's `userdata` |
 
 This repository is a clean scaffold. It intentionally does not copy the DinnerABC device code or claim the previous hardware validation as its own. The previous iOS 16 branch is reference material only.
 

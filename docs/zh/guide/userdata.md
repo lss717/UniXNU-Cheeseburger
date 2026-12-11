@@ -10,12 +10,13 @@ userdata 镜像为 XNU 提供根文件系统。它保存目标 IPSW 中未修改
 
 ```toml
 [userdata]
+partition = "userdata_ios"
 first_lba = 0x2f3840
 last_lba = 0x3d0abfa
 lba_bytes = 4096
 ```
 
-`first_lba` 和 `last_lba` 来自设备上名为 `userdata` 的 GPT 条目，`lba_bytes` 是分区逻辑块大小。
+`partition` 是 fastboot 写入目标。需要保留 Android 的板级配置必须使用独立分区；一加 5 目标使用 `userdata_ios`，不能写 Android 原有的 `userdata`。`first_lba` 和 `last_lba` 来自该目标分区的 GPT 条目，`lba_bytes` 是其逻辑块大小。板级配置没有 GPT 范围时，先用 `fastboot getvar partition-size:userdata_ios` 读取实际容量，再把数值通过 `--partition-bytes BYTES` 传给构建命令。
 
 OS 配置列出磁盘镜像：
 
@@ -36,11 +37,13 @@ IPSW 没有某个 `optional = true` 的窗口时跳过它。macOS profile 还列
 ```sh
 ./unixnu build userdata --ipsw /path/to/restore.ipsw --dry-run
 ./unixnu build userdata --ipsw /path/to/restore.ipsw
+# board.toml 没有 first_lba/last_lba 时：
+./unixnu build userdata --ipsw /path/to/restore.ipsw --partition-bytes 0x容量
 ```
 
 步骤按 `[userdata] windows` 提取 IPSW 组件，在 macOS 上解密 AEA 镜像，在 macOS 上用 `hdiutil`、在 Linux 上用 `scripts/unixnu/udif.py` 读取每个磁盘镜像，写出原始镜像到 `out/<device>/<os_profile>/<config>/userdata/userdata-root.img`。
 
-报告 `userdata-root.json` 记录窗口偏移、大小、哈希、分区容量和刷写命令。
+报告 `userdata-root.json` 记录目标分区名、分区容量、窗口偏移、大小、哈希，以及查询实际分区并刷写的命令。
 
 先检查 dry-run 的分区容量和窗口布局，确认输入正确后再运行第二条命令。完成后应得到镜像及报告。
 
@@ -76,8 +79,9 @@ python3 scripts/seed-data-grow.py --gib 8 /path/to/data.dbr /path/to/data-grow.d
 接受范围为 3 至 1024 GiB。
 
 `--auto` 还读取脚本树中的 `build/userdata-root/userdata-root.json`（或 `.img`），
-并通过 fastboot 查询 userdata 容量。使用前在该位置提供同一目标的报告。
-`--userdata-bytes BYTES` 替代容量查询，`--reserve-mib` 指定日志保留区，默认 1024 MiB。
+并通过 fastboot 查询该报告记录的目标分区容量。使用前在该位置提供同一目标的报告。
+`--partition NAME` 可覆盖报告中的分区名，`--userdata-bytes BYTES` 替代容量查询，
+`--reserve-mib` 指定日志保留区，默认 1024 MiB。
 
 卷 UUID 保留，seed 大小变化会改变持久化身份并初始化新的 Data store。
 随镜像记录所选大小和根卷报告。其他设备先适配并验证 [UFS 指南](/zh/porting/ufs)中的存储分配。
@@ -86,16 +90,16 @@ python3 scripts/seed-data-grow.py --gib 8 /path/to/data.dbr /path/to/data-grow.d
 
 ## 5. 刷写并启动 {#刷写}
 
-刷写 `userdata` 会覆盖该分区。执行前确认目标设备、分区布局和报告中的镜像路径，并保存需要保留的分区数据。
+刷写会覆盖配置的目标分区。一加 5 的目标是 `userdata_ios`，不要替换成 Android 的 `userdata`。执行前保存目标分区中需要保留的数据，并核对镜像大小和实际分区容量。
 
 ```sh
-fastboot devices
-fastboot flash userdata out/<device>/<os_profile>/<config>/userdata/userdata-root.img
+python3 scripts/flash-userdata.py out/<device>/<os_profile>/<config>/userdata/userdata-root.json
+python3 scripts/flash-userdata.py out/<device>/<os_profile>/<config>/userdata/userdata-root.json --flash
 ```
 
-刷写成功后，按[启动镜像](/zh/guide/boot#启动)启动匹配的 boot image，记录根卷挂载结果。
+第一条命令只读：检查报告、镜像大小和 SHA-256，确认 `partition-type:userdata_ios` 与 `partition-size:userdata_ios`，并在分区缺失、容量不一致或镜像放不下时停止。第二条命令仅在全部检查通过后刷写。本板报告中的原始命令是 `fastboot flash userdata_ios <image>`。
 
-驱动把命令写入报告。设备仓库可以提供封装脚本，在刷写前检查镜像和分区。
+刷写成功后，按[启动镜像](/zh/guide/boot#启动)启动匹配的 boot image，记录根卷挂载结果。
 
 ## 布局
 

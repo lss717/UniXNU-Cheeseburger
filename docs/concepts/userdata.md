@@ -79,12 +79,16 @@ The persistent store serves the disk from a window at the end of the userdata pa
 
 | Field | Meaning |
 | --- | --- |
+| `partition` | Fastboot target partition name |
+| `partition_bytes` | Capacity used by the build |
+| `partition_bytes_source` | `gpt` or `command-line` |
 | `image_bytes` | Total image size |
 | `image_sha256` | Image hash |
 | `manifest_sha256` | Manifest hash |
 | `windows` | Name, offset, size and hash of each window |
-| `userdata_bytes` | Partition capacity |
-| `flash_command` | `fastboot flash userdata <image>` |
+| `partition_type_command` | `fastboot getvar partition-type:<partition>` |
+| `partition_size_command` | `fastboot getvar partition-size:<partition>` |
+| `flash_command` | `fastboot flash <partition> <image>` |
 | `source` | Local or remote IPSW |
 | `hardware_tested` | Qualification state |
 

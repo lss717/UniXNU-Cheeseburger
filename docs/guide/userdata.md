@@ -10,12 +10,13 @@ Prepare the selected IPSW and the device GPT values. On Linux, install the [Linu
 
 ```toml
 [userdata]
+partition = "userdata_ios"
 first_lba = 0x2f3840
 last_lba = 0x3d0abfa
 lba_bytes = 4096
 ```
 
-`first_lba` and `last_lba` come from the GPT entry named `userdata` on the device. `lba_bytes` is the logical block size of the partition.
+`partition` is the fastboot target name. Boards that keep Android intact must name a dedicated partition; the OnePlus 5 target uses `userdata_ios`, never Android's `userdata`. `first_lba` and `last_lba` come from that target's GPT entry, and `lba_bytes` is its logical block size. If the board omits the GPT range, read the live capacity with `fastboot getvar partition-size:userdata_ios` and pass `--partition-bytes BYTES` to the build command.
 
 The OS profile lists the disk images:
 
@@ -36,11 +37,13 @@ The image size is the sum of the windows, each aligned to 1 MiB, plus the 1 MiB 
 ```sh
 ./unixnu build userdata --ipsw /path/to/restore.ipsw --dry-run
 ./unixnu build userdata --ipsw /path/to/restore.ipsw
+# Without first_lba/last_lba in board.toml:
+./unixnu build userdata --ipsw /path/to/restore.ipsw --partition-bytes 0xCAPACITY
 ```
 
 The step extracts the IPSW components named in `[userdata] windows`, decrypts AEA images on macOS, reads each disk image with `hdiutil` on macOS or `scripts/unixnu/udif.py` on Linux, and writes a raw image to `out/<device>/<os_profile>/<config>/userdata/userdata-root.img`.
 
-The report `userdata-root.json` records the window offsets, sizes and hashes, the partition capacity and the flash command.
+The report `userdata-root.json` records the target partition name, its capacity, the window offsets, sizes and hashes, and commands that query the live partition and flash it.
 
 Review the dry-run capacity and window layout before running the second command. Completion produces the image and its report.
 
@@ -78,9 +81,10 @@ range is 3 to 1024 GiB.
 
 `--auto` additionally reads the script tree's
 `build/userdata-root/userdata-root.json` (or `.img`) and queries fastboot for
-userdata capacity. Supply that report from the same target before using this
-mode. `--userdata-bytes BYTES` replaces the capacity query; `--reserve-mib`
-selects the log reserve. The default reserve is 1024 MiB.
+the target partition named in that report. Supply the report from the same
+target before using this mode. `--partition NAME` overrides the report name;
+`--userdata-bytes BYTES` replaces the capacity query; `--reserve-mib` selects
+the log reserve. The default reserve is 1024 MiB.
 
 The volume UUID is preserved, but changing the seed size changes its persistence
 identity and initializes a new Data store. Record the selected size and root
@@ -91,16 +95,16 @@ allocation described in [UFS porting](/porting/ufs).
 
 ## 5. Flash and boot {#flash}
 
-Flashing `userdata` overwrites that partition. Confirm the target device, its partition geometry and the report's image path, and save any data needed from that partition before running the command.
+Flashing overwrites the configured target partition. The OnePlus 5 target is `userdata_ios`; do not substitute Android's `userdata`. Save anything needed from the target and verify the image size and live partition capacity first.
 
 ```sh
-fastboot devices
-fastboot flash userdata out/<device>/<os_profile>/<config>/userdata/userdata-root.img
+python3 scripts/flash-userdata.py out/<device>/<os_profile>/<config>/userdata/userdata-root.json
+python3 scripts/flash-userdata.py out/<device>/<os_profile>/<config>/userdata/userdata-root.json --flash
 ```
 
-After a successful flash, [boot the matching image](/guide/boot#start-the-image) and record the root-mount result.
+The first command is read-only: it checks the report, image size and SHA-256, confirms `partition-type:userdata_ios` and `partition-size:userdata_ios`, and refuses a missing partition, a capacity mismatch or an image that does not fit. The second command flashes only after those checks pass. The raw report command is `fastboot flash userdata_ios <image>` for this board.
 
-The driver prints the command in the report. The device repository can provide a wrapper script that checks the image and partition before flashing.
+After a successful flash, [boot the matching image](/guide/boot#start-the-image) and record the root-mount result.
 
 ## Layout
 

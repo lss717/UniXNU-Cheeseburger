@@ -101,8 +101,9 @@ profile list belongs in the override of the profile that uses it.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `first_lba` | integer | First LBA of the userdata GPT entry |
-| `last_lba` | integer | Last LBA of the userdata GPT entry |
+| `partition` | string | Fastboot partition that receives the image; defaults to `userdata` |
+| `first_lba` | integer | First LBA of the configured target GPT entry |
+| `last_lba` | integer | Last LBA of the configured target GPT entry |
 | `lba_bytes` | integer | Logical block size |
 | `windows` | array | `{ name, component }` entries |
 
