@@ -26,6 +26,28 @@ The v0 Linux reader builder accepts `--os-version VALUE` for bootloaders that
 require an OS version and patch level in the Android header. Its default uses
 the release image's value.
 
+## OnePlus 5 USB COM and persistent logs {#cheeseburger-logs}
+
+The OnePlus 5 (`cheeseburger`) image builder reserves the final 32 MiB of `userdata_ios` and records the offset and length in the build report. The device-side UFS log writer and USB CDC sender still require integration. The host tools below require a compatible producer. End-to-end capture on the current target is unverified.
+
+The device-side policy is in `kits/BootLog/SinkPolicy.h`. The disk worker may pause after at least eight completed log-bearing Bulk-IN transfers and two seconds of healthy streaming. Disk logging resumes on deconfiguration, host close, a fault, or 1.5 seconds without a successful completion. The policy has host-side tests; it still needs the MSM8998 CDC sender to publish real completion state and the UFS log worker to call it.
+
+The renderer in `kits/BootLog/ScreenStatus.h` places two squares in the upper-left corner. The left square shows the disk ring and the right square shows USB COM. Gray means unavailable, yellow means ready without data, green means a successful disk write or current USB transfer activity, blue means disk writes are paused, and red means a channel fault. The display layer provides rectangle filling. The current OnePlus 5 build still needs the renderer bound to the framebuffer and live device status.
+
+- **Live USB COM** uses a USB CDC ACM port. The receiver sets DTR and RTS and decodes binary `UXL1` frames. Use the port shown in Windows Device Manager. This mode requires Python's `pyserial`.
+- **Persistent logs** can be read over ADB in Recovery or decoded from a saved tail. The tool calculates the final 32 MiB from the live partition capacity and reads the partition without writing it. It uses the boot ID and slot sequence to avoid mixing `SHLOG001` v3 records from different boots.
+
+Run these commands in Windows PowerShell 7 with your COM port and ADB serial:
+
+~~~powershell
+python scripts/cheeseburger-logs.py com COM7 boot.log --seconds 120
+python scripts/cheeseburger-logs.py tail --serial DEVICE --raw-output ring.bin ring.log
+python scripts/cheeseburger-logs.py tail --input ring.bin ring-offline.log
+~~~
+
+See the [OnePlus 5 log reservation](/guide/userdata#cheeseburger-log-tail) for the partition boundary.
+
+
 ## 1. Include the firmware log exporter {#firmware-setup}
 
 Prepare the firmware checkout using [UEFI integration](/porting/uefi-firmware).

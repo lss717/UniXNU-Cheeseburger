@@ -33,3 +33,21 @@ This repository is a clean scaffold. It intentionally does not copy the DinnerAB
 - Device-specific XNU patches are not yet added.
 - DRAM, UFS, display, input and GPU resources still need measured board data.
 - No hardware success is claimed for this clean repository.
+
+## Log capture
+
+The userdata builder reserves the final 32 MiB of `userdata_ios` and reports its
+offset in `userdata-root.json`. The flash helper checks that the image ends
+before this range. Board-side UFS log writing and USB CDC transmission still
+require device integration.
+
+Once the device produces compatible logs, run these commands from PowerShell
+7 on Windows. Install pyserial for live COM capture and use the serial shown
+by Device Manager. For disk capture, boot Recovery and use the serial shown
+by ADB. The tail command reads the partition without writing it.
+
+```powershell
+python scripts/cheeseburger-logs.py com COM7 boot.log --seconds 120
+python scripts/cheeseburger-logs.py tail --serial DEVICE --raw-output ring.bin ring.log
+python scripts/cheeseburger-logs.py tail --input ring.bin ring-offline.log
+```

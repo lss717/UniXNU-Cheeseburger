@@ -23,6 +23,28 @@ python3 ../UniXNU-sheng/scripts/read-sheng-log.py --prev previous.bin --out prev
 v0 Linux 读取器的构建脚本支持 `--os-version VALUE`，用于要求 Android 启动头包含 OS
 版本和补丁级别的 bootloader。默认沿用发行镜像的字段值。
 
+## 一加 5 的 USB COM 和持久化日志 {#cheeseburger-logs}
+
+一加 5（`cheeseburger`）的构建工具在 `userdata_ios` 末尾预留 32 MiB，并在构建报告中记录偏移和长度。手机端 UFS 日志写入器和 USB CDC 发送端仍待接入。下面的主机工具需要设备端先生成兼容日志，当前目标的端到端抓取尚未验证。
+
+设备端切换策略位于 `kits/BootLog/SinkPolicy.h`。USB 完成至少 8 次携带日志的 Bulk-IN 传输，并保持健康至少 2 秒后，日志 worker 才可暂停尾环写入。USB 未配置、主机关闭端口、传输故障或 1.5 秒无成功完成时恢复写入。该策略已通过主机测试，仍需 MSM8998 的 USB 发送端提供真实传输状态，并由 UFS 日志 worker 调用。
+
+屏幕状态绘制接口位于 `kits/BootLog/ScreenStatus.h`。左上角左块表示尾环，右块表示 USB COM。灰色表示未就绪，黄色表示已就绪但尚无有效数据，绿色表示尾环已有成功写入或 USB 正在传输，蓝色表示尾环被 USB 接管后暂停，红色表示通道故障。绘制由显示层提供矩形填充接口，当前一加 5 构建仍待绑定显示层和真实日志状态。
+
+- **实时 USB COM**：设备通过 USB CDC ACM 在 Windows 上枚举为 COM 口。采集工具打开指定端口、置位 DTR/RTS 并解码二进制 `UXL1` 帧。使用设备管理器中的实际端口号。此模式需要 Python 的 `pyserial`。
+- **持久化日志**：从 Recovery 用 ADB 读取 `userdata_ios` 尾部 32 MiB，或解码已保存的尾部副本。工具按真机分区容量计算读取位置，按启动 ID 和序号解析 `SHLOG001` v3 日志，避免混入上次启动的槽。整个流程只读设备分区。
+
+在 Windows 本机用 PowerShell 7 执行，替换示例端口和 ADB 序列号：
+
+~~~powershell
+python scripts/cheeseburger-logs.py com COM7 boot.log --seconds 120
+python scripts/cheeseburger-logs.py tail --serial DEVICE --raw-output ring.bin ring.log
+python scripts/cheeseburger-logs.py tail --input ring.bin ring-offline.log
+~~~
+
+分区边界见[一加 5 日志预留区](/zh/guide/userdata#cheeseburger-log-tail)。
+
+
 ## 1. 集成固件日志导出器 {#firmware-setup}
 
 按 [UEFI 集成](/zh/porting/uefi-firmware)准备固件仓库。

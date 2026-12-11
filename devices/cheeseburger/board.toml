@@ -64,6 +64,7 @@ size = 0x600000
 # and pass --partition-bytes when board.toml has no first_lba/last_lba values.
 [userdata]
 partition = "userdata_ios"
+log_tail_mib = 32
 
 [payload]
 volume = "CHEESEBURGR"
