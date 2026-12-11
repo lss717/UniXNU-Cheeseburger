@@ -5,9 +5,13 @@ the shared EDK II tree.  The edk2-msm8998 backend drives a legacy MSM8998
 checkout through its own build.sh and then exposes the generated firmware
 volume to the UniXNU boot-image step.
 """
+import hashlib
+import json
 import os
 import shlex
 import shutil
+import struct
+import zlib
 from pathlib import Path
 
 from .config import load_toml
@@ -86,6 +90,95 @@ def build(ctx, modules, uefi, edk2, target='DEBUG'):
     raise Error(f'unknown firmware backend {backend!r}; expected one of {", ".join(BACKENDS)}')
 
 
+def _range(name, start, size):
+    return {'name': name, 'start': start, 'size': size, 'end': start + size}
+
+
+def _overlaps(left, right):
+    return left['size'] > 0 and right['size'] > 0 and left['start'] < right['end'] and right['start'] < left['end']
+
+
+def verify_boot_image(ctx, path, fd):
+    """Unpack an edk2-msm8998 Android boot image and validate its declared load windows."""
+    data = Path(path).read_bytes()
+    if data[:8] != b'ANDROID!':
+        raise Error(f'{path}: Android boot image magic missing')
+    if len(data) < 4096:
+        raise Error(f'{path}: truncated Android boot header')
+    (kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, second_size, second_addr,
+     tags_addr, page_size, header_version, _os_version) = struct.unpack_from('<10I', data, 8)
+    if header_version not in (0, 1, 2):
+        raise Error(f'{path}: unsupported Android boot header version {header_version}')
+    if page_size not in (2048, 4096):
+        raise Error(f'{path}: unsupported Android boot page size {page_size}')
+    kernel_offset = page_size
+    ramdisk_offset = kernel_offset + ((kernel_size + page_size - 1) // page_size) * page_size
+    second_offset = ramdisk_offset + ((ramdisk_size + page_size - 1) // page_size) * page_size
+    if second_offset + ((second_size + page_size - 1) // page_size) * page_size > len(data):
+        raise Error(f'{path}: declared sections exceed the image size')
+    kernel = data[kernel_offset:kernel_offset + kernel_size]
+    ramdisk = data[ramdisk_offset:ramdisk_offset + ramdisk_size]
+    firmware = Path(fd).read_bytes()
+    unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    combined = unpacker.decompress(kernel)
+    if not unpacker.eof:
+        raise Error(f'{path}: kernel gzip stream is incomplete')
+    if combined[:len(firmware)] != firmware:
+        raise Error(f'{path}: kernel gzip does not carry the selected firmware volume')
+    dtb = unpacker.unused_data
+    if len(dtb) < 8 or dtb[:4] != b'\xd0\x0d\xfe\xed':
+        raise Error(f'{path}: kernel gzip is not followed by an FDT blob')
+    kernel_window = _range('kernel', kernel_addr, kernel_size)
+    ramdisk_window = _range('ramdisk', ramdisk_addr, ramdisk_size)
+    fw = ctx.board['firmware']
+    fd_base = fw.get('fd_base')
+    fd_size = fw.get('size')
+    dtb_store = fw.get('dtb_store')
+    reserved = []
+    if isinstance(fd_base, int) and isinstance(fd_size, int):
+        reserved.append(_range('firmware-fd', fd_base, fd_size))
+    if isinstance(dtb_store, int):
+        reserved.append(_range('firmware-dtb-store', dtb_store, 8))
+    empty_marker = ramdisk_size <= 1
+    errors = []
+    if not empty_marker and ramdisk_size % 512:
+        errors.append(f'ramdisk size {ramdisk_size} is not 512-byte aligned for CheeseburgerBootMemoryDxe')
+    if not empty_marker and ramdisk_addr == 0:
+        errors.append('non-empty ramdisk has no declared load address')
+    if not empty_marker and _overlaps(kernel_window, ramdisk_window):
+        errors.append(f"kernel [{kernel_window['start']:#x},{kernel_window['end']:#x}) overlaps ramdisk "
+                      f"[{ramdisk_window['start']:#x},{ramdisk_window['end']:#x})")
+    for region in (kernel_window, ramdisk_window):
+        if empty_marker and region['name'] == 'ramdisk':
+            continue
+        for item in reserved:
+            if _overlaps(region, item):
+                errors.append(f"{region['name']} overlaps {item['name']}")
+    report = {
+        'ok': not errors,
+        'image': str(path),
+        'image_bytes': len(data),
+        'image_sha256': hashlib.sha256(data).hexdigest(),
+        'header_version': header_version,
+        'page_size': page_size,
+        'kernel': {**kernel_window, 'sha256': hashlib.sha256(kernel).hexdigest()},
+        'ramdisk': {**ramdisk_window, 'sha256': hashlib.sha256(ramdisk).hexdigest(),
+                    'empty_marker': empty_marker, 'sector_aligned': ramdisk_size % 512 == 0},
+        'second': {'size': second_size, 'address': second_addr},
+        'tags_address': tags_addr,
+        'firmware': {'path': str(fd), 'size': len(firmware), 'sha256': hashlib.sha256(firmware).hexdigest()},
+        'firmware_dtb_bytes': len(dtb),
+        'reserved': reserved,
+        'errors': errors,
+    }
+    report_path = Path(path).with_name('boot-preflight.json')
+    report_path.write_text(json.dumps(report, indent=2) + '\n')
+    if errors:
+        raise Error(f'{path}: boot image preflight failed:\n  ' + '\n  '.join(errors))
+    log(f'boot preflight: {report_path}')
+    return report
+
+
 def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
     fw = ctx.board['firmware']
     log(f'firmware: edk2-msm8998 {uefi}')
@@ -109,6 +202,9 @@ def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
     if expected and fd.stat().st_size != expected:
         raise Error(f'{fd} is {fd.stat().st_size:#x} bytes; [firmware].size is {expected:#x}')
     log(f'firmware: {fd}')
+    boot = output / f'boot-{fw.get("device", ctx.name)}.img'
+    if boot.is_file():
+        verify_boot_image(ctx, boot, fd)
     return fd
 
 

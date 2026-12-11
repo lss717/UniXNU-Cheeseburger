@@ -58,6 +58,10 @@ script = "build.sh"
 device = "cheeseburger"
 fd = "workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd"
 size = 0x600000
+# From cheeseburger.fdf and CheeseburgerBootMemoryDxe: the firmware image and
+# the live-DTB pointer are reserved and must not overlap the boot image sections.
+fd_base = 0xd0000000
+dtb_store = 0x83300000
 
 # Keep Android's normal userdata partition untouched. UniXNU's root image is
 # flashed to this dedicated partition. Measure its capacity from the live GPT
