@@ -473,19 +473,18 @@ soc = "SM8150"
 
 [[device]]
 name = "cheeseburger"
-repository = "DinnerABC/UniXNU-cheeseburger"
-title = "OnePlus 5 (cheeseburger)"
-title_zh = "一加 5（cheeseburger）"
+repository = "local:devices/cheeseburger"
+title = "OnePlus 5 (cheeseburger) - iPhone 8 Plus iOS 16.6.1"
+title_zh = "一加 5（cheeseburger）- iPhone 8 Plus iOS 16.6.1"
 format = 2
 legacy_page = "preserve"
 soc = "MSM8998"
-summary = "Root, PID 1 and RAM Data; watchdogd SIGTRAP under investigation"
-repository_id = 1429226388
-revision = "199a50c23e5bcd7832c6080bfc498927ed76a254"
+summary = "OnePlus 5 with the iPhone 8 Plus iOS 16.6.1 (20G81) userland target"
+revision = "working-tree"
 board = "cheeseburger"
-os_profile = "ipados-17.7.11-21H461"
+os_profile = "ios-16.6.1-20G81"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState", "VerifiedRoot", "RamBlock"]
-record_state = "available"
+record_state = "local"
 
 [[device]]
 name = "cheeseburger-lss717"

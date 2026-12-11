@@ -1,0 +1,63 @@
+schema_version = 1
+
+[device]
+name = "cheeseburger"
+soc = "MSM8998"
+os_profile = "ios-16.6.1-20G81"
+summary = "Clean OnePlus 5 device repository targeting the iPhone 8 Plus iOS 16.6.1 (20G81) userland."
+
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", "patches/**"]
+inputs = ["Pinned lss717/UniXNU-msm8998-common@8227828e and lss717/edk2-msm8998@f3ca800e."]
+configuration = ["The board selects the iOS 16.6.1 OS profile, local device DTS, external MSM8998 SoC support and the external EDK2 firmware backend."]
+procedure = ["./unixnu defconfig cheeseburger_defconfig --os ios-16.6.1-20G81", "./unixnu fetch", "./unixnu status --json"]
+findings = ["This clean scaffold replaces the previous DinnerABC-derived device tree and contains only project-maintained device files."]
+completion = ["Configuration, SoC, OS profile, firmware source and patch order resolve without missing inputs."]
+limits = ["Hardware-specific storage, display, input and GPU recipes are intentionally not claimed yet."]
+next_action = ["Add board drivers and measured firmware inputs after validation."]
+evidence = [{kind="source", reference="board.toml", result="Clean format-2 OnePlus 5 configuration with pinned external SoC and firmware repositories."}]
+
+[[area]]
+id = "firmware"
+status = "implemented"
+components = ["DarwinBoot"]
+paths = ["board.toml"]
+inputs = ["lss717/edk2-msm8998 unixnu-cheeseburger f3ca800e"]
+configuration = ["[firmware] uses backend = edk2-msm8998, device = cheeseburger and the generated MSM8998PKG_UEFI.fd."]
+procedure = ["./unixnu build firmware"]
+findings = ["The backend calls the external build.sh, skips its SimpleInit rootfs and returns the firmware volume for UniXNU boot-image packaging."]
+completion = ["Firmware volume is generated at the declared path and size."]
+limits = ["Not built on the current Windows host; run on macOS or Linux."]
+next_action = ["Run firmware build and boot-image verification on a supported host."]
+evidence = []
+
+[[area]]
+id = "kernel"
+status = "planned"
+components = ["XnuPrelink"]
+paths = ["configs/**", "patches/**"]
+inputs = ["iPhone 8 Plus iOS 16.6.1 20G81 kernelcache and device-specific hardware data."]
+configuration = ["The OS profile supplies XNU 8796.141.3, iPhone10,2 identity and pinned Apple inputs."]
+procedure = ["./unixnu fetch", "./unixnu tree", "./unixnu build kernel"]
+findings = ["The clean device repository does not inherit DinnerABC patch or archive code."]
+completion = ["All required patches apply and the prelinked kernel validates."]
+limits = ["MSM8998-specific iOS 16 XNU integration is not yet implemented."]
+next_action = ["Add only patches with a recorded prerequisite order and runtime consumer."]
+evidence = []
+
+[[area]]
+id = "hardware"
+status = "planned"
+components = []
+paths = ["dts/**"]
+inputs = ["Measured OnePlus 5 DRAM, panel, touch, UFS and peripheral resources."]
+configuration = ["Only the common MSM8998 platform and a conservative memory node are currently described."]
+procedure = ["Capture and review the real device tree before enabling additional hardware."]
+findings = ["No hardware support is claimed by this scaffold."]
+completion = ["Each enabled subsystem has a board resource, driver and hardware evidence."]
+limits = ["Storage, display, input, GPU, USB, audio and power are not claimed."]
+next_action = ["Collect board measurements and add drivers incrementally."]
+evidence = []

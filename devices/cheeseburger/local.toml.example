@@ -1,0 +1,5 @@
+# Optional local source overrides for this device repository.
+# [local]
+# drivers = "/path/to/drivers"
+# kits = "/path/to/kits"
+# patches = "/path/to/patches"

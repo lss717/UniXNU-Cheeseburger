@@ -1,6 +1,6 @@
 # 仓库布局
 
-UniXNU 组装独立的 SoC、设备和组件仓库。
+UniXNU 在主仓库中维护共享组件源码，并组装独立的 SoC、设备和 UEFI 仓库。
 
 ```text
 UniXNU/
@@ -10,6 +10,7 @@ UniXNU/
   scripts/unixnu/
   profiles/arch/arm64/
   profiles/os/
+  devices/
   drivers/
   kits/
   patches/
@@ -23,7 +24,7 @@ UniXNU/
 | `UniXNU` | 构建工具、组件目录、ARM64 支持、OS 配置、模板、UEFI package 和文档站 |
 | `UniXNU-<soc>-common` | SoC 共享配置、DTSI、平台操作和补丁系列 |
 | `UniXNU-<device>` | 板级 DTS、外设、组件选择、分区和打包 |
-| 组件仓库 | 驱动、库、加载器和工具 |
+| `drivers/`、`kits/` | 由主仓库直接管理的共享驱动、库、加载器和工具 |
 | `uefi-<device>` | UEFI 平台集成 |
 | [`UniXNU/LLM-Docs`](https://github.com/UniXNU/LLM-Docs) | GPU 与显示栈进度跟踪、开发指南、启动参数、测试报告、已知边界及原生 Metal 架构文档 |
 
@@ -33,7 +34,7 @@ UniXNU/
 ## 源码
 
 组件目录记录规范 ID、源码版本、依赖、构建命令、输出和运行时标识符。解析器从目录、
-设备 feeds、子模块和本地覆盖中选择源码。解析优先级见[配置参考](/zh/reference/configuration)。
+设备 feeds、主仓库组件和本地覆盖中选择源码。解析优先级见[配置参考](/zh/reference/configuration)。
 
 | 类型 | 组装路径 | 内容 |
 | --- | --- | --- |
@@ -44,6 +45,7 @@ UniXNU/
 | `package` | `package/` | UEFI package |
 | `refer` | `refer/<name>` | 外部源码 |
 | `soc` | 所选配置根目录 | SoC 配置和共享硬件支持 |
+| `device` | `devices/<device>` | 板级配置、DTS 和设备专属配方 |
 
 格式 2 按 ARM64、SoC、OS、设备顺序应用配置。组装目标为
 `out/<device>/<os_profile>/<config>/tree`。模块使用链接，脚本被复制，设备 `package/`
@@ -52,7 +54,7 @@ UniXNU/
 ## 组件开发
 
 1. 阅读 `AGENTS.md`，搜索 `components.toml` 并检查现有接口。
-2. 将共享控制器或协议代码放在组件仓库。
+2. 将共享控制器或协议代码放在主仓库的 `drivers/` 或 `kits/` 下。
 3. 将 SoC 操作和资源放在 SoC 仓库，板级策略放在设备仓库。
 4. 记录源码身份、版本、依赖、构建命令、输出和运行时标识符。
 5. 同步更新使用者、README、根目录 `AGENTS.md` 和中英文站点页面。
@@ -81,6 +83,6 @@ UniXNU/
 
 ## 设备记录与源码所有权
 
-主仓库的子模块提供共享组件，板级驱动子模块由设备仓库维护。组件目录用于发现和选择。
+共享组件由主仓库直接管理；板级驱动源码由设备仓库维护，并可继续使用自己的子模块或 feeds。组件目录用于发现和选择。
 官方设备的 `porting.toml` 供维护者和 agent 共用，设备页按 `devices.toml` 固定版本生成。
 代码改动需要更新对应部分的经验或证据。参见[记录指南](/zh/porting/records)。

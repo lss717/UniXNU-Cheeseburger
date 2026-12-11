@@ -1,6 +1,6 @@
 # Repository layout
 
-UniXNU assembles independent SoC, device, and component repositories.
+UniXNU maintains shared component sources in-tree and assembles external SoC, device, and UEFI repositories.
 
 ```text
 UniXNU/
@@ -10,6 +10,7 @@ UniXNU/
   scripts/unixnu/
   profiles/arch/arm64/
   profiles/os/
+  devices/
   drivers/
   kits/
   patches/
@@ -23,7 +24,7 @@ UniXNU/
 | `UniXNU` | Build tools, component catalog, ARM64 support, OS profiles, template, UEFI package, documentation site |
 | `UniXNU-<soc>-common` | Shared SoC configuration, DTSI, platform operations, patch series |
 | `UniXNU-<device>` | Board DTS, peripherals, selected components, partitions, packaging |
-| Component repositories | Drivers, libraries, loaders, tools |
+| `drivers/`, `kits/` | Shared drivers, libraries, loaders, and tools maintained directly in this repository |
 | `uefi-<device>` | UEFI platform integration |
 | [`UniXNU/LLM-Docs`](https://github.com/UniXNU/LLM-Docs) | GPU and display progress tracker, guides, boot arguments, test reports, known limits, and native-metal architecture docs |
 
@@ -35,7 +36,7 @@ README and root `AGENTS.md` linking to its relevant pages.
 
 The component catalog records canonical IDs, source revisions, dependencies,
 build commands, outputs, and runtime identifiers. The resolver selects sources
-from the catalog, device feeds, submodules, and local overrides. See the
+from the catalog, in-tree components, device feeds, and local overrides. See the
 [configuration reference](/reference/configuration) for resolution precedence.
 
 | Kind | Assembled path | Contents |
@@ -47,6 +48,7 @@ from the catalog, device feeds, submodules, and local overrides. See the
 | `package` | `package/` | UEFI package |
 | `refer` | `refer/<name>` | External source |
 | `soc` | Selected profile root | SoC profile and shared hardware support |
+| `device` | `devices/<device>` | Board configuration, DTS and device-specific recipes |
 
 Format 2 applies ARM64, SoC, OS, and device profiles. The assembled target is
 `out/<device>/<os_profile>/<config>/tree`. Modules are linked, scripts are copied,
@@ -56,7 +58,7 @@ files stay in the target output tree.
 ## Component work
 
 1. Read `AGENTS.md`, search `components.toml`, and inspect existing interfaces.
-2. Put shared controller or protocol code in its component repository.
+2. Put shared controller or protocol code under `drivers/` or `kits/` in this repository.
 3. Put SoC operations and resources in the SoC repository and board policy in the device repository.
 4. Record source identity, revision, dependencies, build command, outputs, and runtime identifiers.
 5. Update consumers, README, root `AGENTS.md`, and English/Chinese site pages together.
@@ -86,8 +88,8 @@ Commit messages describe changes. Documentation describes current behavior.
 
 ## Device records and source ownership
 
-Main-repository submodules provide shared components. Device repositories own
-board driver submodules. The catalog supports discovery and selection. Official
+Shared components are tracked directly in this repository. Device repositories own
+board-specific driver sources and may still use their own submodules or feeds. The catalog supports discovery and selection. Official
 devices maintain `porting.toml` for maintainers and agents; the site renders the
 revision pinned in `devices.toml`. Code changes update the corresponding findings
 or evidence. See the [record guide](/porting/records).

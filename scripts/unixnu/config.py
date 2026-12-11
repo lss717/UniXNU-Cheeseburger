@@ -123,6 +123,10 @@ class Context:
         state = self._load_state()
         device = args.device or os.environ.get('UNIXNU_DEVICE') or state.get('device')
         if not device:
+            embedded = ROOT / 'devices/cheeseburger'
+            if (embedded / 'board.toml').is_file():
+                device = embedded
+        if not device:
             raise Error('no device repository: pass -D DIR (or set UNIXNU_DEVICE); it is remembered afterwards')
         self.device = expand(device)
         if not (self.device / 'board.toml').is_file():

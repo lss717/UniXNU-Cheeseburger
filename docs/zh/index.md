@@ -7,7 +7,7 @@ migration:
   link: /zh/porting/migration
 hero:
   text: 在非 Apple ARM64 硬件上运行 iOS 与 macOS
-  tagline: 类似 OpenCore 的通用 UEFI 环境和驱动加载系统，配合设备树平台、针对 XNU 的补丁，以及可编译出可启动镜像的构建流程。
+  tagline: 类似 OpenCore 的通用 UEFI 环境和驱动加载系统。当前默认目标是一加 5（cheeseburger，MSM8998），使用 iPhone 8 Plus iOS 16.6.1（20G81）用户态。
   image:
     src: /logo-light.svg
     alt: UniXNU 标志

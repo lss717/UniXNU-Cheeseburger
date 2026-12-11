@@ -35,7 +35,6 @@ jobs:
         with:
           repository: UniXNU/UniXNU
           path: UniXNU
-          submodules: recursive
       - uses: actions/checkout@v4
         with:
           repository: REPLACE/uefi-example   # this board's firmware checkout

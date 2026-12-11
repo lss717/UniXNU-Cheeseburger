@@ -1,0 +1,91 @@
+["os"]
+"name" = "ios-16.6.1-20G81"
+"darwin" = "22.6.0"
+"xnu_version" = "8796.141.3"
+"xnu_revision" = "1b191cb58250d0705d8a51287127505aa4bc0789"
+"driverkit_tag" = "xnu-8796.101.5"
+"trustcache_tag" = "xnu-8796.101.5"
+"target" = "arm64-apple-ios16.0"
+"sdk" = "16.0"
+"abi" = ["IOGPUFamily", "IOHIDFamily", "IOMobileGraphicsFamily"]
+
+["ipsw"]
+"url" = "https://updates.cdn-apple.com/2023SummerFCS/fullrestores/042-44608/A7EDB45C-7089-455F-94F4-B34285DCB33F/iPhone_5.5_P3_16.6.1_20G81_Restore.ipsw"
+"product" = "iPhone10,2"
+"version" = "16.6.1"
+"build" = "20G81"
+"device_class" = "d21ap"
+"chip_id" = 32789
+"board_id" = 4
+"fetch" = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemOS"]
+
+["ipsw"."sha256"]
+"kernelcache.release.iphone10" = "54c7c8abbb418012ed103d7498feab9237d0aea86f2e3302e00e3eb14cc15081"
+"DeviceTree.d21ap.im4p" = "3c78c8a9c33e99f9ba185fae190fb2df9d51985cfbe08c148afb3d0929dbf98f"
+"096-57032-083.dmg.trustcache" = "d698962fd3380f31a3ea60e03532a897be5e9e0449d531d4808d23e0990c6d5a"
+
+["kernel"]
+
+["kernel"."prelink"]
+"tool" = "kits/XnuPrelink/emit_prelink.py"
+"kernel" = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
+# sha256 of the decompressed arm64 kernelcache of iPhone10,2 16.6.1 (20G81).
+"kernelcache_sha256" = "c0235ada3c3e9f721b31a9aa2ca7c62c63cc088e325b79af6cf9c4b8c41831cf"
+"slide" = "-0x1000000"
+"roots" = ["com.apple.AppleFSCompression.AppleFSCompressionTypeZlib", "com.apple.driver.AppleARMPlatform", "com.apple.driver.AppleARMWatchdogTimer", "com.apple.driver.AppleAudioClockLibs", "com.apple.driver.AppleEffaceableStorage", "com.apple.driver.AppleIISController", "com.apple.driver.AppleM2ScalerCSCDriver", "com.apple.driver.AppleMobileFileIntegrity", "com.apple.driver.ApplePMGR", "com.apple.driver.IODARTFamily", "com.apple.filesystems.apfs", "com.apple.iokit.CoreAnalyticsFamily", "com.apple.iokit.IOAVFamily", "com.apple.iokit.IOAudio2Family", "com.apple.iokit.IOCECFamily", "com.apple.iokit.IOCryptoAcceleratorFamily", "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOHDCPFamily", "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOReportFamily", "com.apple.iokit.IOSlowAdaptiveClockingFamily", "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOSurface", "com.apple.kec.Libm", "com.apple.kec.corecrypto", "com.apple.kext.AppleMatch", "com.apple.kext.CoreTrust", "com.apple.security.AppleImage4", "com.apple.security.sandbox", "com.apple.iokit.IOHIDFamily"]
+
+["payload"]
+"trust_cache_sha256" = ["d698962fd3380f31a3ea60e03532a897be5e9e0449d531d4808d23e0990c6d5a"]
+
+["adt"]
+
+["adt"."root"]
+
+["adt"."root"."string"]
+"model" = "iPhone10,2"
+"target-type" = "D21"
+"compatible" = "D21AP"
+
+["adt"."chosen"]
+
+["adt"."chosen"."string"]
+"osenvironment" = "main"
+"crypto-hash-method" = "sha2-384"
+
+["adt"."chosen"."u32"]
+"certificate-production-status" = 0
+"effective-production-status-ap" = 0
+"certificate-security-mode" = 1
+"effective-security-mode-sep" = 1
+"amfi-only-platform-code" = 1
+"display-scale" = 3
+
+["adt"."product"]
+
+["adt"."product"."string"]
+"product-name" = "iPhone 8 Plus"
+"product-description" = "iPhone 8 Plus"
+"artwork-device-idiom" = "phone"
+"artwork-display-gamut" = "P3"
+"compatible-device-fallback" = "iPhone9,2"
+
+["adt"."product"."u32"]
+"artwork-device-subtype" = 2208
+"artwork-scale-factor" = 3
+
+["adt"."buttons"]
+
+["adt"."buttons"."strings"]
+"button-names" = ["hold", "voldown", "volup"]
+
+["adt"."buttons"."u32"]
+"home-button-type" = 2
+"opposed-power-vol-buttons" = 1
+
+["adt"."defaults"]
+
+["adt"."defaults"."u32"]
+"kern.maxvnodes" = 10000
+
+[userdata]
+windows = [{ name = "OS", component = "OS" }, { name = "SystemOS", component = "Cryptex1,SystemOS", optional = true }]
