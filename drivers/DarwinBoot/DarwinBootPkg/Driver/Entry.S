@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
+#if __has_include(<AsmMacroLib.h>)
 #include <AsmMacroLib.h>
+#else
+#include <AsmMacroIoLibV8.h>
+#endif
 
 ASM_FUNC(DarwinCurrentEl)
   mrs x0, CurrentEL
