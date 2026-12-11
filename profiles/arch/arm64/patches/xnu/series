@@ -36,6 +36,7 @@
 ../../../../../patches/xnu/non-apple-cache-monitor.patch
 ../../../../../patches/xnu/non-apple-iommu-bootstrap.patch
 ../../../../../patches/xnu/non-apple-pmap-field.patch
+../../../../../patches/xnu/arm64-nonapple-pmap-stub.patch
 ../../../../../patches/xnu/null-root-media.patch
 ../../../../../patches/xnu/offline-component-load-probes.patch
 ../../../../../patches/xnu/offline-legacy-start.patch
