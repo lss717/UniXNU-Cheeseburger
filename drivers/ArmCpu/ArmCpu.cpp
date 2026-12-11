@@ -62,7 +62,9 @@ volatile struct armcpu_sleep_stats armcpu_sleep_stats;
 volatile int32_t armcpu_sleep_last_cpu_off_rc = 0;
 }
 // The board XNU patch's hook in ml_arm_sleep (osfmk/arm64/cpu.c): called on each core on its way to sleep, the boot core last.
-// Keep the platform-sleep interface linkable while no XNU-side hook is exported.\n// A future strong definition from the kernel will replace this weak default.\nextern "C" void (*arm64_platform_sleep_hook) (boolean_t boot_cpu) __attribute__((weak)) = nullptr;
+// Keep the platform-sleep interface linkable while no XNU-side hook is exported.
+// A future strong definition from the kernel will replace this weak default.
+extern \"C\" void (*arm64_platform_sleep_hook) (boolean_t boot_cpu) __attribute__((weak)) = nullptr;
 extern "C" void ml_arm_sleep (void) __attribute__ ((noreturn));
 extern "C" boolean_t ml_is_quiescing (void);
 
