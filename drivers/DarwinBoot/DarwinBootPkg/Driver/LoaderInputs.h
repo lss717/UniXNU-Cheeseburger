@@ -317,6 +317,63 @@ DarwinBootArgDisabled (CONST CHAR8 *CommandLine, CONST CHAR8 *Token)
   return FALSE;
 }
 
+
+// Read a numeric value from a whitespace-delimited NAME=VALUE argument. VALUE is
+// hexadecimal with an optional 0x prefix; a name without '=' or value is absent.
+STATIC
+BOOLEAN
+DarwinBootArgU64 (CONST CHAR8 *CommandLine, CONST CHAR8 *Name, UINT64 *Value)
+{
+  UINTN  NameLen;
+  UINTN  Pos;
+  UINTN  Match;
+  UINTN  Digits;
+  UINT64 Result;
+
+  if ((CommandLine == NULL) || (Name == NULL) || (Value == NULL)) { return FALSE; }
+  NameLen = 0;
+  while (Name[NameLen] != 0) { NameLen++; }
+  Pos = 0;
+  while (CommandLine[Pos] != 0) {
+    while ((CommandLine[Pos] == ' ') || (CommandLine[Pos] == '\t')) { Pos++; }
+    if (CommandLine[Pos] == 0) { break; }
+    Match = 0;
+    while ((Match < NameLen) && (CommandLine[Pos + Match] == Name[Match])) { Match++; }
+    if ((Match == NameLen) && (CommandLine[Pos + NameLen] == '=')) {
+      Pos += NameLen + 1;
+      if ((CommandLine[Pos] == '0') && ((CommandLine[Pos + 1] == 'x') || (CommandLine[Pos + 1] == 'X'))) {
+        Pos += 2;
+      }
+      Result = 0;
+      Digits = 0;
+      while (CommandLine[Pos] != 0) {
+        UINT8 Ch = (UINT8)CommandLine[Pos];
+        UINT8 Nibble;
+        if ((Ch >= '0') && (Ch <= '9')) {
+          Nibble = (UINT8)(Ch - '0');
+        } else if ((Ch >= 'a') && (Ch <= 'f')) {
+          Nibble = (UINT8)(Ch - 'a' + 10);
+        } else if ((Ch >= 'A') && (Ch <= 'F')) {
+          Nibble = (UINT8)(Ch - 'A' + 10);
+        } else {
+          break;
+        }
+        if (Result > (MAX_UINT64 >> 4)) { return FALSE; }
+        Result = (Result << 4) | Nibble;
+        Digits++;
+        Pos++;
+      }
+      if (Digits != 0) {
+        *Value = Result;
+        return TRUE;
+      }
+      return FALSE;
+    }
+    while ((CommandLine[Pos] != 0) && (CommandLine[Pos] != ' ') && (CommandLine[Pos] != '\t')) { Pos++; }
+  }
+  return FALSE;
+}
+
 // Completes the records from a memory map as the firmware returned it: the type of each located input and
 // whether it lies inside the window [Base, Base + Size). With Release, the whole pages of a verified input of a
 // releasable type that lie inside the window become usable memory in the loader's copy of the map, so the
