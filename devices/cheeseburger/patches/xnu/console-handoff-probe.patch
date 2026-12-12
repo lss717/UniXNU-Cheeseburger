@@ -1,20 +1,33 @@
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index 384118e..44db60a 100644
+index 384118e..b2960cf 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -2922,6 +2922,15 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2788,6 +2788,20 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+ 	}
+ }
+ 
++static void
++cheeseburger_console_probe(const struct vc_info *v)
++{
++	unsigned int enabled = 0;
++
++	if (!PE_parse_boot_argn("console-diag-hold", &enabled, sizeof(enabled))) {
++		return;
++	}
++	kprintf("\nCHEESEBURGER-CONSOLE base=0x%llx %ux%u row=%u depth=%u\n",
++	    (uint64_t)v->v_baseaddr, v->v_width, v->v_height,
++	    v->v_rowbytes, v->v_depth);
++	delay(5 * 1000 * 1000);
++}
++
+ void
+ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ {
+@@ -2922,6 +2936,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
-+			{
-+				unsigned int console_probe = 0;
-+				if (PE_parse_boot_argn("console-diag-hold", &console_probe, sizeof(console_probe))) {
-+					kprintf("\nCHEESEBURGER-CONSOLE base=0x%llx %ux%u row=%u depth=%u\n",
-+					    (uint64_t)vinfo.v_baseaddr, vinfo.v_width, vinfo.v_height,
-+					    vinfo.v_rowbytes, vinfo.v_depth);
-+					delay(5 * 1000 * 1000);
-+				}
-+			}
++			cheeseburger_console_probe(&vinfo);
  		}
  	}
  
