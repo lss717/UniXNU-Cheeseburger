@@ -142,6 +142,8 @@ def build(ctx, kernel=None):
             ('entry_probe_reset_occurrence', 'entry_probe_reset_occurrence'),
             ('entry_probe_reset_on_success', 'entry_probe_reset_on_success'),
             ('paint_framebuffer', 'entry_probe_paint_framebuffer'),
+            ('persist_record', 'entry_probe_persist_record'),
+            ('record_build', 'entry_probe_record_build'),
             ('panic_screen', 'entry_probe_panic_screen')):
         value = getattr(args, attribute, None)
         if value is not None:
@@ -217,6 +219,9 @@ def build(ctx, kernel=None):
                 probe.append('--reset-on-success')
             if probe_spec.get('paint_framebuffer'):
                 probe.append('--paint-framebuffer')
+        if probe_spec.get('persist_record') is not None:
+            probe += ['--persist-record', hex(int(probe_spec['persist_record']))]
+            probe += ['--record-build', hex(int(probe_spec.get('record_build', 0)))]
         run(['python3', ctx.tree / 'scripts/patch-xnu-entry-probe.py', payloads / 'kernel.macho', *screen, *probe],
             cwd=ctx.tree, env=dict(os.environ, UNIXNU_UEFI=str(ctx.uefi or ctx.tree / 'scripts/data/uefi-font')), log_file=ctx.logs / 'payload-patch.log')
         # The probes rewrite instructions inside __text, which the source corecrypto POST hashes.
