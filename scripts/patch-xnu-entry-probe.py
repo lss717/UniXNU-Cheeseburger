@@ -46,7 +46,8 @@ PANIC_VA = 0xFFFFFFF00BF69B04      # _panic
 VINFO_VA = 0xFFFFFFF00C0A2970      # _vinfo
 PANIC_CAVE_END = 0xFFFFFFF00B9D0FF0
 CAVE_SIZE = 0x60
-CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D05C0, 4: 0xFFFFFFF00B9D0620}
+CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D0700, 4: 0xFFFFFFF00B9D0620}
+CAVE_SIZES = {1: 0x60, 2: 0x60, 3: 0x100, 4: 0x60}
 TIMEBASE = 19200000
 
 # 24x24 px status square in the bottom-right corner (12px gap, 24px edge margin):
@@ -88,23 +89,51 @@ SOURCES = {
 .global _start
 _start:
   mov x0, #0x300000
+  ldr x5, [x20, #0x28]
+  cbz x5, 4f
+  mov x0, x5
+  bl ml_static_ptovirt
+  cbz x0, 4f
+  ldr x2, [x20, #0x38]
+  ldr x7, [x20, #0x40]
+  ldr x8, [x20, #0x48]
+  subs x7, x7, #156
+  b.lo 4f
+  subs x8, x8, #84
+  b.lo 4f
+  madd x0, x8, x2, x0
+  add x0, x0, x7, lsl #2
+  mov w6, #0xFFFF
+  movk w6, #0xFF00, lsl #16
+  mov x7, #24
+1:
+  mov x8, #96
+3:
+  subs x8, x8, #4
+  str w6, [x0, x8]
+  b.ne 3b
+  add x0, x0, x2
+  subs x7, x7, #1
+  b.ne 1b
+  dsb sy
+4:
   mrs x1, cntpct_el0
   ldr x2, ={ticks}
   add x2, x1, x2
-1:
+5:
   isb
   mrs x1, cntpct_el0
   cmp x1, x2
-  b.lo 1b
+  b.lo 5b
   movz w0, #0x0009
   movk w0, #0x8400, lsl #16
   mov x1, xzr
   mov x2, xzr
   mov x3, xzr
   smc #0
-2:
+6:
   wfe
-  b 2b
+  b 6b
 """ + ".ltorg\n",
     4: """.text
 .global _start
@@ -337,8 +366,9 @@ def rebase(kernel, data):
         AFTER_MMU_VA = MMU_ENABLE_VA + 0x20
     # Native 4 KiB kernels can move or reuse the historical padding. Choose a
     # nearby zero run wide enough for all four probe caves, never overwrite code.
-    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZE]) for va in CAVES.values()):
-        need = CAVE_SIZE * len(CAVES)
+    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZES[stage]]) for stage, va in CAVES.items()):
+        need = sum(CAVE_SIZES.values())
+        stride = max(CAVE_SIZES.values())
         start = None
         for candidate in range(START_FIRST_CPU - 0x40000, START_FIRST_CPU + 0x40000, 4):
             try:
@@ -346,11 +376,14 @@ def rebase(kernel, data):
             except SystemExit:
                 start = None
                 continue
-            if not any(data[at:at + CAVE_SIZE]):
+            if not any(data[at:at + stride]):
                 if start is None:
                     start = candidate
-                if candidate + CAVE_SIZE - start >= need:
-                    CAVES = {stage: start + (stage - 1) * CAVE_SIZE for stage in CAVES}
+                if candidate + stride - start >= need:
+                    cursor = start
+                    for stage in sorted(CAVES):
+                        CAVES[stage] = cursor
+                        cursor += CAVE_SIZES[stage]
                     break
             else:
                 start = None
@@ -458,8 +491,8 @@ _start:
     for va, value in expected.items():
         if word(va) != value:
             raise SystemExit(f'{va:#x} holds {word(va):#010x}, expected {value:#010x}: not the kernel these probes are for')
-    for va in CAVES.values():
-        if any(data[file_offset(va):file_offset(va) + CAVE_SIZE]):
+    for stage, va in CAVES.items():
+        if any(data[file_offset(va):file_offset(va) + CAVE_SIZES[stage]]):
             raise SystemExit(f'Padding at {va:#x} is not empty')
 
     # (site, cave stage, symbols the cave is linked with)
@@ -473,8 +506,11 @@ _start:
         sites.append((call_va, 4, {'callee': callee, 'target': call_va + 4}))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
-        sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4}))
-        description = f'stage 3 reset {args.reset_delay} s after the MMU is on'
+        if '_ml_static_ptovirt' not in kernel_names:
+            raise SystemExit('Stage 3 needs the kernel ml_static_ptovirt symbol')
+        sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4,
+                                       'ml_static_ptovirt': kernel_names['_ml_static_ptovirt']}))
+        description = f'stage 3 cyan framebuffer block and reset {args.reset_delay} s after the MMU is on'
 
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
@@ -483,7 +519,7 @@ _start:
                 source = source.replace('  bl callee\n', '  bl callee\n  cbnz x0, 3f\n', 1)
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
-            if len(code) > CAVE_SIZE:
+            if len(code) > CAVE_SIZES[stage]:
                 raise SystemExit(f'Stage {stage} code is too large')
             data[file_offset(CAVES[stage]):file_offset(CAVES[stage]) + len(code)] = code
     for site, stage, _ in sites:
@@ -491,7 +527,7 @@ _start:
     if args.panic_screen:
         # Native 4 KiB kernels use different page-end padding. Select a separate
         # empty run near the entry that can hold the panic renderer.
-        probe_caves = [(CAVES[stage], CAVES[stage] + CAVE_SIZE) for _, stage, _ in sites]
+        probe_caves = [(CAVES[stage], CAVES[stage] + CAVE_SIZES[stage]) for _, stage, _ in sites]
         PANIC_CAVE = None
         best_size = 0
         branch_limit = (1 << 25) * 4
