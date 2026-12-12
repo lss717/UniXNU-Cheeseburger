@@ -56,7 +56,6 @@ constexpr uint32_t kDmaBytes = kDataOffset + kDataBytes;
 constexpr uint32_t kRegCapability = 0x00;
 constexpr uint32_t kRegInterruptStatus = 0x20;
 constexpr uint32_t kRegInterruptEnable = 0x24;
-constexpr uint32_t kRegHostControllerStatus = 0x30;
 constexpr uint32_t kRegHostControllerEnable = 0x34;
 constexpr uint32_t kRegUtralBaseLow = 0x50;
 constexpr uint32_t kRegUtralBaseHigh = 0x54;
@@ -124,14 +123,6 @@ uint32_t getBigEndian32(const uint8_t *bytes)
            (static_cast<uint32_t>(bytes[1]) << 16) |
            (static_cast<uint32_t>(bytes[2]) << 8) |
            static_cast<uint32_t>(bytes[3]);
-}
-
-void putBigEndian32(uint8_t *bytes, uint32_t value)
-{
-    bytes[0] = static_cast<uint8_t>(value >> 24);
-    bytes[1] = static_cast<uint8_t>(value >> 16);
-    bytes[2] = static_cast<uint8_t>(value >> 8);
-    bytes[3] = static_cast<uint8_t>(value);
 }
 
 void putLittleEndian32(uint8_t *bytes, uint32_t value)
