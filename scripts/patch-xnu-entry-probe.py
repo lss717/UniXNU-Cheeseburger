@@ -654,7 +654,7 @@ _start:
   add x2, x1, x2
   mov x0, x19
   mov w3, #3
-  mov w4, #1
+  mov w4, #0
   bl PMAP_MAP_BD_WCOMB
   {write}
   ldr x5, ={success_ticks}
@@ -685,7 +685,7 @@ _start:
   add x2, x1, x2
   mov x0, x19
   mov w3, #3
-  mov w4, #1
+  mov w4, #0
   bl PMAP_MAP_BD_WCOMB
   mov x0, x19
   ldr x5, ={success_ticks}
