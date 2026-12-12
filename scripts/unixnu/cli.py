@@ -63,6 +63,10 @@ def common():
                    help='payload: reset only when the selected callee returns zero')
     p.add_argument('--entry-probe-panic-screen', action='store_true', default=None,
                    help='payload: include the panic-screen renderer')
+    p.add_argument('--entry-probe-panic-after', metavar='SYMBOL',
+                   help='payload: panic and park after this call, using the framebuffer message renderer')
+    p.add_argument('--entry-probe-panic-message', metavar='TEXT',
+                   help='payload: message shown by --entry-probe-panic-after')
     p.add_argument('--entry-probe-paint-framebuffer', action='store_true', default=None,
                    help='payload: map and paint the GOP framebuffer after --entry-probe-reset-after')
     p.add_argument('--entry-probe-persist-record', metavar='PA', type=lambda value: int(value, 0),

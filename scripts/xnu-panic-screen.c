@@ -38,6 +38,9 @@ struct ctx {
 #ifndef PANIC_TEXT
 #define PANIC_TEXT 0UL
 #endif
+#ifndef ML_IO_MAP
+#define ML_IO_MAP 0UL
+#endif
 #define PANIC_TEXT_BYTES 2048   /* boot_progress_panic_text: a data abort's message with every register, then the frames */
 
 __attribute__((noreturn)) static void park (void)
@@ -45,6 +48,17 @@ __attribute__((noreturn)) static void park (void)
   for (;;) {
     __asm__ volatile ("wfe");
   }
+}
+
+static u8 *map_framebuffer (u64 physical, u64 bytes)
+{
+  u64 mapped;
+  u64 size = (bytes + 0xfffUL) & ~0xfffUL;
+  if (!ML_IO_MAP || !physical || !size) {
+    return 0;
+  }
+  mapped = ((u64 (*)(u64, u64, u32))ML_IO_MAP)(physical & ~3UL, size, 6);
+  return (u8 *)mapped;
 }
 
 static void put (struct ctx *g, u8 c)
@@ -236,14 +250,16 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
   if (g.base == 0 || (u64)g.base < 0xffff000000000000ULL || v->v_depth != 32) {
     volatile u64 *state = (volatile u64 *)PE_STATE;
     u64 fb = state[1];
-    if (fb >= 0xffff000000000000ULL) {
-      g.base = (u8 *)fb;
-    } else {
-      g.base = (u8 *)fb;
-    }
     g.rb = state[2];
     g.w = state[3];
     g.h = state[4];
+    if (fb >= 0xffff000000000000ULL) {
+      g.base = (u8 *)fb;
+    } else if (g.rb && g.h) {
+      g.base = map_framebuffer(fb, g.rb * g.h);
+    } else {
+      g.base = 0;
+    }
     if (state[5] != 32) {
       g.base = 0;
     }

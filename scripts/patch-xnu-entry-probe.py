@@ -146,6 +146,21 @@ _start:
   b 1b
 """
 
+PANIC_AFTER = """.text
+.global _start
+_start:
+  bl callee
+  ldr x0, =message
+  bl panic
+2:
+  wfe
+  b 2b
+.ltorg
+.align 3
+message:
+  .asciz "{message}"
+"""
+
 
 def kernel_symbols(kernel):
     """Address -> name for the kernel's symbols, from llvm-nm."""
@@ -208,7 +223,8 @@ def assemble_c(source, va, workdir, symbols):
     for macro, name, width in (('MAX_MEM', '_max_mem', 8),
                                ('PAGE_TOTAL', '_vm_page_pages', 4),
                                ('PAGE_FREE', '_vm_page_free_count', 4),
-                               ('PE_STATE', '_PE_state', 8)):
+                               ('PE_STATE', '_PE_state', 8),
+                               ('ML_IO_MAP', '_ml_io_map_unmappable', 8)):
         address = symbols.get(name)
         if address is None or address % width or not any(
                 base <= address and address + width <= base + size
@@ -414,6 +430,8 @@ def main():
     parser.add_argument('--reset-after', metavar='SYMBOL', help='place the reset after this call in arm_init instead of stage 3')
     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
+    parser.add_argument('--panic-after', metavar='SYMBOL', help='call panic() after this call in arm_init and park on the rendered message')
+    parser.add_argument('--panic-message', default='CHEESEBURGER CHECKPOINT', help='message for --panic-after')
     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
     parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
     parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
@@ -425,6 +443,12 @@ def main():
     args = parser.parse_args()
     if args.reset_before and not args.reset_after:
         raise SystemExit('--reset-before requires --reset-after')
+    if args.panic_after and (args.reset_after or args.reset_before or args.paint_framebuffer or args.persist_record):
+        raise SystemExit('--panic-after cannot be combined with reset, paint or persistent-record probes')
+    if args.panic_after and not args.panic_screen:
+        raise SystemExit('--panic-after requires --panic-screen')
+    if len(args.panic_message.encode()) > 120:
+        raise SystemExit('--panic-message is limited to 120 bytes')
     data = bytearray(args.kernel.read_bytes())
     load_segments(data)
     if args.watchdog_wait:
@@ -481,10 +505,13 @@ _start:
         CAVES[4] = PAINT_CAVE
     if args.persist_record:
         CAVES[2] = PAINT_CAVE
+    if args.panic_after:
+        CAVES[5] = PAINT_CAVE
 
     def cave_size(stage):
         return PAINT_CAVE_SIZE if ((args.paint_framebuffer and stage == 4) or
-                                   (args.persist_record and stage == 2)) else CAVE_SIZE
+                                   (args.persist_record and stage == 2) or
+                                   (args.panic_after and stage == 5)) else CAVE_SIZE
 
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
     for va, value in expected.items():
@@ -497,7 +524,14 @@ _start:
     # (site, cave stage, symbols the cave is linked with)
     sites = [(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
              (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
-    if args.no_reset:
+    if args.panic_after:
+        symbols = kernel_symbols(args.kernel)
+        call_va, callee = find_call(data, symbols, args.function, args.panic_after, args.occurrence)
+        if '_panic' not in kernel_names:
+            raise SystemExit('--panic-after needs the kernel panic symbol')
+        sites.append((call_va, 5, {'callee': callee, 'panic': kernel_names['_panic']}))
+        description = f'panic after call #{args.occurrence} to {args.panic_after} in {args.function} (at {call_va:#x})'
+    elif args.no_reset:
         description = 'no reset probe'
     elif args.reset_after:
         symbols = kernel_symbols(args.kernel)
@@ -515,7 +549,11 @@ _start:
 
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
-            source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+            if stage == 5:
+                message = args.panic_message.replace('\\', '\\\\').replace('"', '\\"')
+                source = PANIC_AFTER.format(message=message)
+            else:
+                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
             if args.persist_record and stage == 2:
                 argsreg = 'x20'
                 record = f'''

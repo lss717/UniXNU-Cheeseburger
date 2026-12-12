@@ -216,7 +216,16 @@ python3 scripts/patch-xnu-entry-probe.py <kernel> --panic-screen --no-reset
 
 The main UniXNU repository supplies the entry probe and `xnu-panic-screen.c`. Tree assembly copies them into every device build tree. Panic rendering uses Mu-Silicium’s `Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h`. Set `uefi` under `[build]` in `unixnu.local.toml`, or run `./unixnu payload --uefi /path/to/Mu-Silicium`. Set `UNIXNU_UEFI` when running the script directly.
 
-The panic screen writes the formatted panic message and registers to the framebuffer and keeps the image visible. `--no-reset` stops the automatic reset, so the screen stays for a photograph.
+The panic screen writes the formatted panic message and registers to the framebuffer and keeps the image visible. `--no-reset` stops the automatic reset, so the screen stays for a photograph. If the framebuffer still carries the loader's physical address, the renderer maps it with `ml_io_map_unmappable()` before drawing.
+
+For a fixed checkpoint message, select a call and panic immediately after it returns:
+
+```sh
+python3 scripts/patch-xnu-entry-probe.py kernel.macho --panic-screen --no-reset \
+  --panic-after _arm_vm_init --panic-message "ARM_VM_INIT RETURN"
+```
+
+The selected callee runs normally, then the renderer maps the GOP framebuffer, draws the message, and parks. This produces a stable photograph without relying on RAM surviving a reboot or normal video-console initialization.
 
 ### Green bar at handoff {#green-bar}
 
