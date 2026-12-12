@@ -334,7 +334,27 @@ def rebase(kernel, data):
             raise SystemExit('Require one verified SCTLR/ISB/CPACR entry sequence')
         MMU_ENABLE_VA = matches[0]
         AFTER_MMU_VA = MMU_ENABLE_VA + 0x20
-    if '_panic' in names and '_vinfo' in names:
+    # Native 4 KiB kernels can move or reuse the historical padding. Choose a
+    # nearby zero run wide enough for all four probe caves, never overwrite code.
+    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZE]) for va in CAVES.values()):
+        need = CAVE_SIZE * len(CAVES)
+        start = None
+        for candidate in range(START_FIRST_CPU - 0x40000, START_FIRST_CPU + 0x40000, 4):
+            try:
+                at = file_offset(candidate)
+            except SystemExit:
+                start = None
+                continue
+            if not any(data[at:at + CAVE_SIZE]):
+                if start is None:
+                    start = candidate
+                if candidate + CAVE_SIZE - start >= need:
+                    CAVES = {stage: start + (stage - 1) * CAVE_SIZE for stage in CAVES}
+                    break
+            else:
+                start = None
+        else:
+            raise SystemExit('No nearby empty padding for the entry probe caves')    if '_panic' in names and '_vinfo' in names:
         PANIC_VA = names['_panic']
         # Board diagnostics seed this ABI-compatible prefix from valid console
         # mappings, then pin it to their retained GOP mapping. Ordinary source
