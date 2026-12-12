@@ -497,9 +497,10 @@ _start:
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
         if args.paint_framebuffer:
-            if '_ml_io_map_unmappable' not in kernel_names:
-                raise SystemExit('Framebuffer paint needs the kernel ml_io_map_unmappable symbol')
+            if '_ml_io_map_unmappable' not in kernel_names or '_PE_state' not in kernel_names:
+                raise SystemExit('Framebuffer paint needs the kernel ml_io_map_unmappable and PE_state symbols')
             stage4_symbols['ml_io_map_unmappable'] = kernel_names['_ml_io_map_unmappable']
+            stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -514,10 +515,11 @@ _start:
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
             if stage == 4 and args.paint_framebuffer:
                 paint = """
-  ldr x5, [x20, #0x28]
+  ldr x9, =PE_STATE
+  ldr x5, [x9, #8]
   cbz x5, 7f
-  ldr x2, [x20, #0x38]
-  ldr x8, [x20, #0x48]
+  ldr x2, [x9, #16]
+  ldr x8, [x9, #32]
   mul x1, x2, x8
   add x1, x1, #0xfff
   and x1, x1, #~0xfff
@@ -525,9 +527,10 @@ _start:
   mov x2, #0x7
   bl ml_io_map_unmappable
   cbz x0, 7f
-  ldr x2, [x20, #0x38]
-  ldr x7, [x20, #0x40]
-  ldr x8, [x20, #0x48]
+  ldr x9, =PE_STATE
+  ldr x2, [x9, #16]
+  ldr x7, [x9, #24]
+  ldr x8, [x9, #32]
   subs x7, x7, #156
   b.lo 7f
   subs x8, x8, #84
