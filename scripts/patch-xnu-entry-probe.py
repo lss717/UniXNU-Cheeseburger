@@ -465,7 +465,7 @@ def main():
         raise SystemExit('--reset-before requires --reset-after')
     if args.panic_after and (args.reset_after or args.reset_before or args.paint_framebuffer or args.persist_record):
         raise SystemExit('--panic-after cannot be combined with reset, paint or persistent-record probes')
-    if args.console_after and (args.no_reset or args.reset_after or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
+    if args.console_after and (args.reset_after or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
         raise SystemExit('--console-after cannot be combined with another probe')
     if args.panic_after and not args.panic_screen:
         raise SystemExit('--panic-after requires --panic-screen')
