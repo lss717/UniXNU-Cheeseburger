@@ -1391,7 +1391,15 @@ Boot (
     if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
       RecordAddress = 0x1E0000000ULL;
     } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
-      RecordAddress = (RequestedRecordAddress > 1) ? RequestedRecordAddress : 0xAC000000ULL;
+      if (RequestedRecordAddress == 1) {
+        RecordAddress = 0xAC000000ULL;
+      } else if (RequestedRecordAddress == 2) {
+        // Linux's ramoops console reuses the head of this reservation. Keep our
+        // diagnostic record in the final page so it survives an Android boot.
+        RecordAddress = 0xAC1FF000ULL;
+      } else {
+        RecordAddress = RequestedRecordAddress;
+      }
     }
     if (RecordAddress != 0) {
     volatile UINT64 *Record = (volatile UINT64 *)(UINTN)RecordAddress;

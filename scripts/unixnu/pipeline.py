@@ -9,8 +9,6 @@ from pathlib import Path
 from . import payload
 from .util import Error, git, log, sha256_file
 
-MAX_COMMAND_LINE = 1000
-
 
 def outputs(ctx):
     return {'boot.img': ctx.work / 'boot/boot.img', 'payload.img': payload.paths(ctx)[1], 'kernel.macho': ctx.work / 'kernel/kernel.macho'}
@@ -57,8 +55,9 @@ def verify(ctx, files, manifest):
         if sha256_file(path) != recorded['outputs'][name]['sha256']:
             raise Error(f'{name} differs from the manifest')
     length = len(command_line(ctx))
-    if length >= MAX_COMMAND_LINE:
-        raise Error(f'kernel command line is {length} bytes; the limit is {MAX_COMMAND_LINE - 1}')
+    limit = int(ctx.board.get('payload', {}).get('command_line_length', 1001)) - 1
+    if length > limit:
+        raise Error(f'kernel command line is {length} bytes; the limit is {limit}')
     partition = ctx.board.get('package', {}).get('boot_partition_bytes')
     size = files['boot.img'].stat().st_size
     if partition and size > partition:

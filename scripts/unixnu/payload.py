@@ -42,15 +42,17 @@ def require_complete(ctx):
         raise Error('the latest payload build did not complete; rerun unixnu build payload successfully before bootimg')
 
 
-def check_args(arguments):
+def check_args(arguments, capacity=1001):
     for value in arguments:
         # A value may hold ':' and '=' (exec-env=NAME:VAR=VALUE); no space, quote or shell character.
         if not re.fullmatch(r'[A-Za-z0-9_.\-]+(=[A-Za-z0-9_.,/\-:=]+)?', value):
             raise Error(f'unsupported kernel argument: {value}')
     line = ' '.join(arguments)
-    # DarwinBoot copies the command line into a 1024-byte buffer and refuses a longer one.
-    if len(line) > 1000:
-        raise Error(f'the kernel command line is {len(line)} bytes; the limit is 1000')
+    # boot_args.CommandLine carries the terminating NUL in this many bytes. The
+    # board default keeps the historical 1000-byte data allowance.
+    limit = capacity - 1
+    if len(line) > limit:
+        raise Error(f'the kernel command line is {len(line)} bytes; the limit is {limit}')
     return line
 
 
@@ -164,7 +166,7 @@ def build(ctx, kernel=None):
     # (autoreset above all, which brings an unattended run back to fastboot) are the last to go if the line is ever cut short.
     names = {item.split('=', 1)[0] for item in extra}
     arguments = extra + [item for item in spec.get('kernel_args', []) if item.split('=', 1)[0] not in names]
-    line = check_args(arguments)
+    line = check_args(arguments, int(spec.get("command_line_length", 1001)))
     log(f'kernel args: {line}')
     check_native_root(kernel, arguments, bool(ctx.board.get('adt', {}).get('defaults', {}).get('u32', {}).get('vmm-present')))
     owner_trust = getattr(args, 'owner_trust_cache', None)
