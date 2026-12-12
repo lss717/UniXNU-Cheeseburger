@@ -78,6 +78,7 @@ log_tail_mib = 32
 volume = "OP5ESP"
 size_mib = 76
 loader = "firmware"
+timeout = 30
 title = "IOS16"
 subtitle = "ios16.6.1"
 kernel_args = ["-v", "keepsyms=1", "cpus=1", "debug=0x8"]
