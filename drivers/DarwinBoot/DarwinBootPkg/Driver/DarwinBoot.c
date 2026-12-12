@@ -1397,6 +1397,10 @@ Boot (
         // Linux's ramoops console reuses the head of this reservation. Keep our
         // diagnostic record in the final page so it survives an Android boot.
         RecordAddress = 0xAC1FF000ULL;
+      } else if (RequestedRecordAddress == 3) {
+        RecordAddress = 0xAC2FF000ULL; // final page of the 1 MiB param reservation
+      } else if (RequestedRecordAddress == 4) {
+        RecordAddress = 0xAC4FF000ULL; // safe page inside the 11 MiB MTP reservation
       } else {
         RecordAddress = RequestedRecordAddress;
       }
