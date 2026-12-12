@@ -434,6 +434,7 @@ def main():
     parser.add_argument('--panic-message', default='CHEESEBURGER CHECKPOINT', help='message for --panic-after')
     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
     parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
+    parser.add_argument('--paint-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and paint a cyan block')
     parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
     parser.add_argument('--record-build', type=lambda value: int(value, 0), default=0, help='64-bit build marker stored in the persistent record')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
@@ -497,11 +498,13 @@ _start:
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
-    if args.persist_record and args.paint_framebuffer:
+    if args.persist_record and (args.paint_framebuffer or args.paint_framebuffer_known):
         parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
-    if args.paint_framebuffer and (args.no_reset or not args.reset_after or args.reset_before):
-        parser.error('--paint-framebuffer requires --reset-after without --no-reset/--reset-before')
-    if args.paint_framebuffer:
+    if (args.paint_framebuffer or args.paint_framebuffer_known) and (args.no_reset or not args.reset_after or args.reset_before):
+        parser.error('framebuffer paint requires --reset-after without --no-reset/--reset-before')
+    if args.paint_framebuffer and args.paint_framebuffer_known:
+        parser.error('--paint-framebuffer and --paint-framebuffer-known are mutually exclusive')
+    if args.paint_framebuffer or args.paint_framebuffer_known:
         CAVES[4] = PAINT_CAVE
     if args.persist_record:
         CAVES[2] = PAINT_CAVE
@@ -509,7 +512,7 @@ _start:
         CAVES[5] = PAINT_CAVE
 
     def cave_size(stage):
-        return PAINT_CAVE_SIZE if ((args.paint_framebuffer and stage == 4) or
+        return PAINT_CAVE_SIZE if (((args.paint_framebuffer or args.paint_framebuffer_known) and stage == 4) or
                                    (args.persist_record and stage == 2) or
                                    (args.panic_after and stage == 5)) else CAVE_SIZE
 
@@ -537,11 +540,14 @@ _start:
         symbols = kernel_symbols(args.kernel)
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
-        if args.paint_framebuffer:
-            if '_PE_state' not in kernel_names or '_ml_io_map_unmappable' not in kernel_names:
-                raise SystemExit('Framebuffer paint needs the kernel PE_state and ml_io_map_unmappable symbols')
-            stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
+        if args.paint_framebuffer or args.paint_framebuffer_known:
+            if '_ml_io_map_unmappable' not in kernel_names:
+                raise SystemExit('Framebuffer paint needs the kernel ml_io_map_unmappable symbol')
             stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
+            if args.paint_framebuffer:
+                if '_PE_state' not in kernel_names:
+                    raise SystemExit('Framebuffer paint needs the kernel PE_state symbol')
+                stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -620,6 +626,39 @@ _start:
 7:
 """
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
+            if stage == 4 and args.paint_framebuffer_known:
+                paint = """
+  movz x0, #0x0000
+  movk x0, #0x9d40, lsl #16
+  movz x1, #0x7e90
+  lsl x1, x1, #8
+  mov w2, #7
+  bl ML_IO_MAP
+  ldr x5, ={fail_ticks}
+  cbz x0, 7f
+  ldr x5, ={success_ticks}
+  movz x2, #4320
+  movz x7, #924
+  movz x8, #1836
+  madd x0, x8, x2, x0
+  add x0, x0, x7, lsl #2
+  mov w6, #0xFFFF
+  movk w6, #0xFF00, lsl #16
+  mov x7, #24
+8:
+  mov x8, #96
+9:
+  subs x8, x8, #4
+  str w6, [x0, x8]
+  b.ne 9b
+  add x0, x0, x2
+  subs x7, x7, #1
+  b.ne 8b
+  dsb sy
+7:
+""".format(fail_ticks=TIMEBASE * 5, success_ticks=TIMEBASE * 20)
+                source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
+                source = source.replace(f'  ldr x2, ={TIMEBASE * args.reset_delay}\n', f'  ldr x2, ={TIMEBASE * args.reset_delay}\n  mov x2, x5\n', 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
             if len(code) > cave_size(stage):
                 raise SystemExit(f'Stage {stage} code is too large')
