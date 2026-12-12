@@ -591,7 +591,7 @@ _start:
   mul x1, x2, x8
   add x1, x1, #0xfff
   and x1, x1, #~0xfff
-  mov w2, #6
+  mov w2, #7
   bl ML_IO_MAP
   cbz x0, 7f
   ldr x9, =PE_STATE
