@@ -98,6 +98,7 @@ _start:
   mrs x1, cntpct_el0
   cmp x1, x2
   b.lo 1b
+{reboot}
   movz w0, #0x0009
   movk w0, #0x8400, lsl #16
   mov x1, xzr
@@ -522,8 +523,6 @@ _start:
 
     if args.persist_record and (args.paint_framebuffer or args.paint_framebuffer_known):
         parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
-    if args.reboot_bootloader and not args.persist_record:
-        parser.error('--reboot-bootloader requires --persist-record')
     framebuffer_probes = args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known
     if any(framebuffer_probes) and (args.no_reset or not args.reset_after or args.reset_before):
         parser.error('framebuffer probes require --reset-after without --no-reset/--reset-before')
@@ -591,7 +590,13 @@ _start:
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
-        sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4}))
+        stage3_symbols = {'target': AFTER_MMU_VA + 4}
+        if args.reboot_bootloader:
+            if '_ml_map_high_window' not in kernel_names or '_pmap_map_bd_with_options' not in kernel_names:
+                raise SystemExit('--reboot-bootloader needs ml_map_high_window and pmap_map_bd_with_options')
+            stage3_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
+            stage3_symbols['PMAP_MAP_BD_WCOMB'] = kernel_names['_pmap_map_bd_with_options']
+        sites.append((AFTER_MMU_VA, 3, stage3_symbols))
         description = f'stage 3 reset {args.reset_delay} s after the MMU is on'
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -603,7 +608,31 @@ _start:
                 message = args.console_message.replace('\\', '\\\\').replace('"', '\\"')
                 source = CONSOLE_AFTER.format(message=message)
             else:
-                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+                reboot = ''
+                if stage == 3 and args.reboot_bootloader:
+                    reboot = '''
+  movz x0, #0xf000
+  movk x0, #0x146b, lsl #16
+  mov x1, #0x1000
+  bl ML_MAP_HIGH
+  cbz x0, 9f
+  mov x19, x0
+  mov x1, x0
+  movz x0, #0xf000
+  movk x0, #0x146b, lsl #16
+  mov x1, x0
+  add x2, x1, #0x1000
+  mov x0, x19
+  mov w3, #3
+  mov w4, #0
+  bl PMAP_MAP_BD_WCOMB
+  movz w1, #0x5500
+  movk w1, #0x7766, lsl #16
+  str w1, [x19, #0x65c]
+  dsb sy
+9:
+'''
+                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
             if args.persist_record and stage == 2:
                 argsreg = 'x20'
                 record = f'''
@@ -624,14 +653,6 @@ _start:
   str w8, [x7, #40]
   ldr w8, [{argsreg}, #0x50]
   str w8, [x7, #44]
-  dsb sy
-'''
-                if args.reboot_bootloader:
-                    record += '''
-  ldr x7, =0x146bf65c
-  movz w8, #0x5500
-  movk w8, #0x7766, lsl #16
-  str w8, [x7]
   dsb sy
 '''
                 source = source.replace('  msr SCTLR_EL1, x0\n', record + '  msr SCTLR_EL1, x0\n', 1)
