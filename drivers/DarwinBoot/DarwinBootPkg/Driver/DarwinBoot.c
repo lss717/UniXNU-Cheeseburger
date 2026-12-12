@@ -1404,6 +1404,8 @@ Boot (
     UINT64 RequestedRecordAddress;
     if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
       RecordAddress = 0x1E0000000ULL;
+    } else if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read-console=1")) {
+      RecordAddress = 0xAC17E000ULL;
     } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
       if (RequestedRecordAddress == 1) {
         RecordAddress = 0xAC000000ULL;
@@ -1428,7 +1430,30 @@ Boot (
     UINT32             Height;
     UINT32             Depth;
 
-    if (Record[0] == 0x3130474F4C5A4843ULL) {
+    if (Record[0] == 0x0000000043474244ULL) {
+      // Linux persistent_ram_buffer: sig, start, size, then text.
+      volatile UINT32 *Words = (volatile UINT32 *)(UINTN)RecordAddress;
+      UINT32           Start = Words[1];
+      UINT32           Size = Words[2];
+      CHAR16           Text[96];
+      CONST CHAR8      *Source = (CONST CHAR8 *)(UINTN)(RecordAddress + 12 + Start);
+      UINTN            Copy = 80;
+      UINTN            Index;
+      if ((Start > Size) || (Size > 256 * 1024 - 12)) {
+        UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE INVALID %u/%u", Start, Size);
+        DiagDraw (Diag, 0);
+      } else {
+        if (Copy > Size - Start) { Copy = Size - Start; }
+        for (Index = 0; Index < Copy && Source[Index] != 0; Index++) {
+          Text[Index] = (CHAR16)(UINT8)Source[Index];
+        }
+        Text[Index] = 0;
+        UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE OK %u BYTES", Size);
+        DiagDraw (Diag, 0);
+        DiagDraw (Text, 1);
+        Print (L"DARWINBOOT: RAM CONSOLE start=%u size=%u text=%a\n", Start, Size, Source);
+      }
+    } else if (Record[0] == 0x3130474F4C5A4843ULL) {
       Stage = (UINT32)Record[2];
       RowBytes = (UINT32)Record[4];
       Width = (UINT32)(Record[4] >> 32);
