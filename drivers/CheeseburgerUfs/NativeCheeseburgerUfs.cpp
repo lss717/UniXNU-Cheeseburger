@@ -150,7 +150,7 @@ bool CheeseburgerUfs::start(IOService *provider)
     }
 
     mapping_ = memory->map(kIOMapInhibitCache);
-    if (mapping_ == nullptr || mapping_->getVirtualAddress() == nullptr) {
+    if (mapping_ == nullptr || mapping_->getVirtualAddress() == 0) {
         IOLog("CheeseburgerUfs: %s window did not map\n",
               role_ == UfsNodeRole::Controller ? "controller" : "phy");
         ++cheeseburger_ufs_failures;
