@@ -79,10 +79,7 @@ volume = "OP5ESP"
 size_mib = 76
 loader = "firmware"
 timeout = 30
-entry_probe_reset_delay = 6
-entry_probe_reset_after = "_load_init_program"
-entry_probe_reset_in = "_bsdinit_task"
-entry_probe_reset_occurrence = 1
+panic_screen = true
 title = "IOS16"
 subtitle = "ios16.6.1"
 kernel_args = ["-v", "keepsyms=1", "cpus=1", "debug=0x8"]
