@@ -541,13 +541,15 @@ _start:
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
         if args.paint_framebuffer or args.paint_framebuffer_known:
-            if '_ml_io_map_unmappable' not in kernel_names:
-                raise SystemExit('Framebuffer paint needs the kernel ml_io_map_unmappable symbol')
-            stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
             if args.paint_framebuffer:
-                if '_PE_state' not in kernel_names:
-                    raise SystemExit('Framebuffer paint needs the kernel PE_state symbol')
+                if '_ml_io_map_unmappable' not in kernel_names or '_PE_state' not in kernel_names:
+                    raise SystemExit('Framebuffer paint needs PE_state and ml_io_map_unmappable')
+                stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
                 stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
+            if args.paint_framebuffer_known:
+                if '_ml_map_high_window' not in kernel_names:
+                    raise SystemExit('Known framebuffer paint needs ml_map_high_window')
+                stage4_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -632,8 +634,7 @@ _start:
   movk x0, #0x9d40, lsl #16
   movz x1, #0x7e90
   lsl x1, x1, #8
-  mov w2, #7
-  bl ML_IO_MAP
+  bl ML_MAP_HIGH
   ldr x5, ={fail_ticks}
   cbz x0, 7f
   ldr x5, ={success_ticks}
