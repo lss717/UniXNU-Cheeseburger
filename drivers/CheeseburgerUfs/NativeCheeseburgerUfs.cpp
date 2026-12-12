@@ -513,13 +513,8 @@ bool CheeseburgerUfs::start(IOService *provider)
         __atomic_store_n(&cheeseburger_ufs_controller_ready, 1, __ATOMIC_RELEASE);
         setProperty("ufs-node-role", "controller");
 
-        uint32_t logProbe = 0;
-        if (PE_parse_boot_argn("cheeseburger-ufs-log", &logProbe, sizeof(logProbe)) && logProbe == 1) {
-            setProperty("ufs-log-requested", true);
-            (void)startTransport();
-        } else {
-            setProperty("ufs-no-register-access", true);
-        }
+        setProperty("ufs-log-requested", true);
+        (void)startTransport();
     } else {
         cheeseburger_ufs_phy_base = base_;
         cheeseburger_ufs_phy_bytes = bytes_;
