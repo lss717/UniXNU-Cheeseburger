@@ -612,6 +612,7 @@ _start:
   b.lo 7f
   madd x0, x8, x2, x0
   add x0, x0, x7, lsl #2
+  mov x9, x0
   mov w6, #0xFFFF
   movk w6, #0xFF00, lsl #16
   mov x7, #24
@@ -624,6 +625,14 @@ _start:
   add x0, x0, x2
   subs x7, x7, #1
   b.ne 8b
+  mov x10, #24
+10:
+  dc civac, x9
+  add x11, x9, #64
+  dc civac, x11
+  add x9, x9, x2
+  subs x10, x10, #1
+  b.ne 10b
   dsb sy
 7:
 """
