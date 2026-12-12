@@ -644,8 +644,7 @@ _start:
   movz x1, #0x7e90
   lsl x1, x1, #8
   bl ML_MAP_HIGH
-  ldr x5, ={fail_ticks}
-  cbz x0, 7f
+  cbz x0, 6f
   ldr x5, ={success_ticks}
   movz x2, #4320
   movz x7, #924
@@ -666,7 +665,12 @@ _start:
   b.ne 8b
   dsb sy
 7:
-""".format(fail_ticks=TIMEBASE * 5, success_ticks=TIMEBASE * 20)
+  b 8f
+6:
+  wfe
+  b 6b
+8:
+""".format(success_ticks=TIMEBASE * 20)
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
                 source = source.replace(f'  ldr x2, ={TIMEBASE * args.reset_delay}\n', f'  ldr x2, ={TIMEBASE * args.reset_delay}\n  mov x2, x5\n', 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
