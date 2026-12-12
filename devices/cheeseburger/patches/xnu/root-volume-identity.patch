@@ -1,7 +1,16 @@
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1198,5 +1198,104 @@ bsd_init(void)
+@@ -406,3 +406,8 @@ void set_rootvnode(vnode_t);
+ void set_rootvnode(vnode_t);
+ 
++#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
++int native_cheeseburger_root_control(void);
++int native_cheeseburger_root_probe(vnode_t root);
++#endif
++
+ extern lck_rw_t rootvnode_rw_lock;
+@@ -1198,5 +1198,103 @@ bsd_init(void)
  }
  
 +#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
@@ -40,7 +49,6 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +	int uuid_match = 0;
 +	int device_selected = 0;
 +	int readonly = 0;
-+	const char *devname_c = devvp ? devname(dev, S_IFBLK) : NULL;
 +
 +	if (devvp) {
 +		vnode_put(devvp);
@@ -61,10 +69,10 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +			    sizeof(native_cheeseburger_root_uuid)) == 0;
 +		}
 +	}
-+	if (devname_c) {
-+		strlcpy(native_cheeseburger_root_dev, devname_c,
++	if (rootdevice[0] != '\0') {
++		strlcpy(native_cheeseburger_root_dev, rootdevice,
 +		    sizeof(native_cheeseburger_root_dev));
-+		device_selected = dev == rootdev && rootdevice[0] != '\0';
++		device_selected = dev == rootdev;
 +	}
 +	native_cheeseburger_root_fs_apfs = fs_apfs;
 +	native_cheeseburger_root_uuid_supported = uuid_supported;
