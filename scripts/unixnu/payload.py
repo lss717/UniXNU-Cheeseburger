@@ -144,6 +144,7 @@ def build(ctx, kernel=None):
             ('paint_framebuffer', 'entry_probe_paint_framebuffer'),
             ('paint_framebuffer_known', 'entry_probe_paint_framebuffer_known'),
             ('map_framebuffer_known', 'entry_probe_map_framebuffer_known'),
+            ('write_framebuffer_known', 'entry_probe_write_framebuffer_known'),
             ('persist_record', 'entry_probe_persist_record'),
             ('record_build', 'entry_probe_record_build'),
             ('panic_screen', 'entry_probe_panic_screen'),
@@ -232,6 +233,8 @@ def build(ctx, kernel=None):
                 probe.append('--paint-framebuffer-known')
             if probe_spec.get('map_framebuffer_known'):
                 probe.append('--map-framebuffer-known')
+            if probe_spec.get('write_framebuffer_known'):
+                probe.append('--write-framebuffer-known')
         if probe_spec.get('persist_record') is not None:
             probe += ['--persist-record', hex(int(probe_spec['persist_record']))]
             probe += ['--record-build', hex(int(probe_spec.get('record_build', 0)))]

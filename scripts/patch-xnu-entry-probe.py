@@ -436,6 +436,7 @@ def main():
     parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
     parser.add_argument('--paint-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and paint a cyan block')
     parser.add_argument('--map-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer but do not write it')
+    parser.add_argument('--write-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and write one pixel')
     parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
     parser.add_argument('--record-build', type=lambda value: int(value, 0), default=0, help='64-bit build marker stored in the persistent record')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
@@ -501,7 +502,7 @@ _start:
 
     if args.persist_record and (args.paint_framebuffer or args.paint_framebuffer_known):
         parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
-    framebuffer_probes = args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known
+    framebuffer_probes = args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known
     if any(framebuffer_probes) and (args.no_reset or not args.reset_after or args.reset_before):
         parser.error('framebuffer probes require --reset-after without --no-reset/--reset-before')
     if sum(bool(item) for item in framebuffer_probes) > 1:
@@ -548,7 +549,7 @@ _start:
                     raise SystemExit('Framebuffer paint needs PE_state and ml_io_map_unmappable')
                 stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
                 stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
-            if args.paint_framebuffer_known or args.map_framebuffer_known:
+            if args.paint_framebuffer_known or args.map_framebuffer_known or args.write_framebuffer_known:
                 if '_ml_map_high_window' not in kernel_names or '_pmap_map_bd_with_options' not in kernel_names:
                     raise SystemExit('Known framebuffer mapping needs ml_map_high_window and pmap_map_bd_with_options')
                 stage4_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
@@ -640,7 +641,7 @@ _start:
 7:
 """
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
-            if stage == 4 and args.map_framebuffer_known:
+            if stage == 4 and (args.map_framebuffer_known or args.write_framebuffer_known):
                 paint = """
   movz x0, #0x0000
   movk x0, #0x9d40, lsl #16
@@ -663,13 +664,15 @@ _start:
   mov w3, #3
   mov w4, #1
   bl PMAP_MAP_BD_WCOMB
+  {write}
   ldr x5, ={success_ticks}
   b 7f
 6:
   wfe
   b 6b
 7:
-""".format(success_ticks=TIMEBASE * 20)
+""".format(success_ticks=TIMEBASE * 20,
+        write=('mov w6, #0xFFFF\n  movk w6, #0xFF00, lsl #16\n  str w6, [x19, #432400]\n  dsb sy' if args.write_framebuffer_known else ''))
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
                 source = source.replace(f'  ldr x2, ={TIMEBASE * args.reset_delay}\n', f'  ldr x2, ={TIMEBASE * args.reset_delay}\n  mov x2, x5\n', 1)
             if stage == 4 and args.paint_framebuffer_known:
