@@ -67,6 +67,10 @@ def common():
                    help='payload: panic and park after this call, using the framebuffer message renderer')
     p.add_argument('--entry-probe-panic-message', metavar='TEXT',
                    help='payload: message shown by --entry-probe-panic-after')
+    p.add_argument('--entry-probe-console-after', metavar='SYMBOL',
+                   help='payload: kprintf and park after this call')
+    p.add_argument('--entry-probe-console-message', metavar='TEXT',
+                   help='payload: text printed by --entry-probe-console-after')
     p.add_argument('--entry-probe-paint-framebuffer', action='store_true', default=None,
                    help='payload: map and paint the GOP framebuffer after --entry-probe-reset-after')
     p.add_argument('--entry-probe-paint-framebuffer-known', action='store_true', default=None,
