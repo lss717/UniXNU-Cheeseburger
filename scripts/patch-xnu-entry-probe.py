@@ -532,16 +532,28 @@ _start:
         CAVES[4] = PAINT_CAVE
     if args.persist_record:
         CAVES[2] = PAINT_CAVE
+    if args.reboot_bootloader:
+        for candidate in range(PAINT_CAVE + PAINT_CAVE_SIZE, PAINT_CAVE + 0x40000, 4):
+            try:
+                at = file_offset(candidate)
+            except SystemExit:
+                continue
+            if not any(data[at:at + PAINT_CAVE_SIZE]):
+                CAVES[3] = candidate
+                break
+        else:
+            raise SystemExit('No empty cave for the reboot-to-bootloader path')
     if args.panic_after:
         CAVES[5] = PAINT_CAVE
     if args.console_after:
         CAVES[6] = PAINT_CAVE
 
     def cave_size(stage):
-        return PAINT_CAVE_SIZE if ((any(framebuffer_probes) and stage == 4) or
+        return PAINT_CAVE_SIZE if (((args.reboot_bootloader and stage == 3) or
+                                   (any(framebuffer_probes) and stage == 4) or
                                    (args.persist_record and stage == 2) or
                                    (args.panic_after and stage == 5) or
-                                   (args.console_after and stage == 6)) else CAVE_SIZE
+                                   (args.console_after and stage == 6))) else CAVE_SIZE
 
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
     for va, value in expected.items():
