@@ -1364,6 +1364,27 @@ Boot (
             Inputs[DARWIN_INPUT_INITRD].Size, (INT32)Inputs[DARWIN_INPUT_INITRD].Type, Inputs[DARWIN_INPUT_INITRD].State));
   }
   DEBUG ((DEBUG_ERROR, "video    base 0x%lx  %lux%lu  row %lu bytes  %lu bpp\n", Video[0], Video[3], Video[4], Video[2], Video[5]));
+  if (DarwinBootArgDisabled (CommandLine, "darwin-diag-hold=1")) {
+    CHAR16 Diag[128];
+
+    UnicodeSPrint (Diag, sizeof (Diag), L"DARWINBOOT HANDOFF HOLD");
+    DiagDraw (Diag, 0);
+    UnicodeSPrint (Diag, sizeof (Diag), L"VIDEO PA %lx %lux%lu ROW %lu BPP %lu",
+                   Video[0], Video[3], Video[4], Video[2], Video[5]);
+    DiagDraw (Diag, 1);
+    UnicodeSPrint (Diag, sizeof (Diag), L"KERNEL VA %lx PA %lx", Kernel.Base, Address);
+    DiagDraw (Diag, 2);
+    UnicodeSPrint (Diag, sizeof (Diag), L"ENTRY PA %lx ARGS PA %lx",
+                   Address + Kernel.Entry - Kernel.Base, ArgsAddress);
+    DiagDraw (Diag, 3);
+    UnicodeSPrint (Diag, sizeof (Diag), L"WINDOW %lx USED %lx BOOT SERVICES ACTIVE",
+                   WindowSize, (UINT64)Used);
+    DiagDraw (Diag, 4);
+    Print (L"DARWINBOOT: DIAG HOLD video 0x%lx %lux%lu row %lu bpp %lu kernel pa 0x%lx entry pa 0x%lx args 0x%lx window 0x%lx\n",
+           Video[0], Video[3], Video[4], Video[2], Video[5], Address,
+           Address + Kernel.Entry - Kernel.Base, ArgsAddress, (UINT64)WindowSize);
+    gBS->Stall (30 * 1000 * 1000);
+  }
   DEBUG ((DEBUG_ERROR, "entry words %08x %08x %08x %08x\n",
           ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base)),
           ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 4)),

@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--template', required=True, type=Path,
                         help='known-bootable v1 boot image with the firmware/DTB kernel section')
     parser.add_argument('--ramdisk', required=True, type=Path, help='unixnu payload.img FAT volume')
+    parser.add_argument('--firmware', type=Path, help='optional replacement MSM8998PKG_UEFI.fd; the template DTB is preserved')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
 
@@ -39,30 +40,35 @@ def main():
     template_end = ramdisk_start + align(old_ramdisk_size, page)
     if template_end != len(data):
         raise SystemExit('template has unexpected trailing bytes')
-    kernel = data[kernel_start:kernel_start + kernel_size]
+    template_kernel = data[kernel_start:kernel_start + kernel_size]
     try:
         unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        firmware = unpacker.decompress(kernel)
+        template_firmware = unpacker.decompress(template_kernel)
     except zlib.error as error:
         raise SystemExit(f'template kernel is not valid gzip firmware: {error}') from error
     if not unpacker.eof or not unpacker.unused_data:
         raise SystemExit('template kernel is not firmware gzip followed by an appended DTB')
     dtb = unpacker.unused_data
+    firmware = args.firmware.read_bytes() if args.firmware else template_firmware
+    compressor = zlib.compressobj(9, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    kernel = compressor.compress(firmware) + compressor.flush() + dtb
     if len(ramdisk) > old_ramdisk_size:
         raise SystemExit(f'payload is {len(ramdisk)} bytes, template capacity is {old_ramdisk_size}')
 
     header = bytearray(data[:page])
+    struct.pack_into('<I', header, 8, len(kernel))
     struct.pack_into('<I', header, 16, len(ramdisk))
-    output = bytes(header) + kernel + b'\0' * (align(kernel_size, page) - kernel_size)
+    output_ramdisk_start = kernel_start + align(len(kernel), page)
+    output = bytes(header) + kernel + b'\0' * (align(len(kernel), page) - len(kernel))
     output += ramdisk + b'\0' * (align(len(ramdisk), page) - len(ramdisk))
 
     out_fields = struct.unpack_from('<8s10I', output, 0)
-    if out_fields[0] != b'ANDROID!' or out_fields[3] != len(ramdisk):
+    if out_fields[0] != b'ANDROID!' or out_fields[1] != len(kernel) or out_fields[3] != len(ramdisk):
         raise SystemExit('output header verification failed')
-    check_kernel = output[page:page + kernel_size]
+    check_kernel = output[page:page + len(kernel)]
     unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
     check_firmware = unpacker.decompress(check_kernel)
-    check_ramdisk = output[ramdisk_start:ramdisk_start + len(ramdisk)]
+    check_ramdisk = output[output_ramdisk_start:output_ramdisk_start + len(ramdisk)]
     if check_kernel != kernel or check_firmware != firmware or unpacker.unused_data != dtb or check_ramdisk != ramdisk:
         raise SystemExit('output section verification failed')
 
@@ -73,6 +79,7 @@ def main():
         'template_sha256': hashlib.sha256(data).hexdigest(),
         'kernel_sha256': hashlib.sha256(kernel).hexdigest(),
         'firmware_sha256': hashlib.sha256(firmware).hexdigest(),
+        'firmware_source': str(args.firmware) if args.firmware else 'template',
         'appended_dtb_bytes': len(dtb),
         'ramdisk_sha256': hashlib.sha256(ramdisk).hexdigest(),
         'ramdisk_bytes': len(ramdisk),
