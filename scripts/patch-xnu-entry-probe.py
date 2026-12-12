@@ -484,8 +484,30 @@ _start:
     for site, stage, _ in sites:
         struct.pack_into('<I', data, file_offset(site), branch(site, CAVES[stage]))
     if args.panic_screen:
-        # Right after the last probe cave in use, so the padding is shared as tightly as possible.
-        PANIC_CAVE = max(CAVES[stage] for _, stage, _ in sites) + CAVE_SIZE
+        # Native 4 KiB kernels use different page-end padding. Select a separate
+        # empty run near the entry that can hold the panic renderer.
+        probe_caves = [(CAVES[stage], CAVES[stage] + CAVE_SIZE) for _, stage, _ in sites]
+        PANIC_CAVE = None
+        best_size = 0
+        start = None
+        for candidate in range(START_FIRST_CPU - 0x40000, START_FIRST_CPU + 0x40000, 4):
+            try:
+                at = file_offset(candidate)
+            except SystemExit:
+                start = None
+                continue
+            if not any(data[at:at + 4]):
+                if start is None:
+                    start = candidate
+                continue
+            if start is not None:
+                size = candidate - start
+                if size > best_size and all(candidate <= lo or start >= hi for lo, hi in probe_caves):
+                    PANIC_CAVE, best_size = start, size
+                start = None
+        if PANIC_CAVE is None:
+            raise SystemExit('No separate empty padding for the panic screen')
+        PANIC_CAVE_END = PANIC_CAVE + best_size
         if word(PANIC_VA) in (0, 0xFFFFFFFF) or any(data[file_offset(PANIC_CAVE):file_offset(PANIC_CAVE_END)]):
             raise SystemExit('panic() or the panic screen padding is not as expected')
         with tempfile.TemporaryDirectory() as tmp:
