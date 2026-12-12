@@ -83,6 +83,8 @@ def common():
                    help='payload: write an early checkpoint record at physical address PA')
     p.add_argument('--entry-probe-record-build', metavar='HEX', type=lambda value: int(value, 0),
                    help='payload: 64-bit build marker in the persistent record')
+    p.add_argument('--entry-probe-reboot-bootloader', action='store_true', default=None,
+                   help='payload: set the msm8998 IMEM restart reason to bootloader before reset')
     return p
 
 
