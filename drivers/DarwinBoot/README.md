@@ -53,3 +53,13 @@ policies. The loader checks its envelope and supplies its physical range as
 anchor compiled into the source storage runtime. This handoff is independent
 of the Data RAM disk, GPU addon and Apple trust cache. The new handoff has not
 yet been built or exercised.
+## Handoff display calibration
+
+`darwin-diag-hold=1` is an explicit bring-up switch. Before `ExitBootServices`,
+DarwinBoot draws the physical framebuffer base, resolution, row stride, kernel
+physical/virtual addresses, entry address, argument address and window size
+with its large diagnostic font, then holds for 30 seconds and continues.
+Without that switch the normal handoff path is unchanged.
+
+The OnePlus 5 packer accepts `--firmware MSM8998PKG_UEFI.fd` to replace the
+firmware payload while preserving the known-good appended DTB.
