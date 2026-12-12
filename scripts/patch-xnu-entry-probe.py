@@ -672,7 +672,7 @@ _start:
   b 6b
 7:
 """.format(success_ticks=TIMEBASE * 20,
-        write=('mov w6, #0xFFFF\n  movk w6, #0xFF00, lsl #16\n  str w6, [x19, #432400]\n  dsb sy' if args.write_framebuffer_known else ''))
+        write=('mov w6, #0xFFFF\n  movk w6, #0xFF00, lsl #16\n  ldr x9, =432400\n  add x0, x19, x9\n  str w6, [x0]\n  dsb sy' if args.write_framebuffer_known else ''))
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
                 source = source.replace(f'  ldr x2, ={TIMEBASE * args.reset_delay}\n', f'  ldr x2, ={TIMEBASE * args.reset_delay}\n  mov x2, x5\n', 1)
             if stage == 4 and args.paint_framebuffer_known:
