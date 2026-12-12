@@ -629,14 +629,6 @@ _start:
   add x0, x0, x2
   subs x7, x7, #1
   b.ne 8b
-  mov x10, #24
-10:
-  dc civac, x9
-  add x11, x9, #64
-  dc civac, x11
-  add x9, x9, x2
-  subs x10, x10, #1
-  b.ne 10b
   dsb sy
 7:
 """
