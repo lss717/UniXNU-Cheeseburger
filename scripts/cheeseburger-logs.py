@@ -71,9 +71,14 @@ def read_tail(adb, serial):
     blocks, remainder = divmod(size, BLOCK)
     if remainder or blocks <= TAIL_BLOCKS:
         raise ValueError('userdata_ios has no valid aligned 32 MiB log tail')
-    return subprocess.check_output(
+    data = subprocess.check_output(
         [*command, 'exec-out', 'dd', f'if={PARTITION}', f'bs={BLOCK}',
          f'skip={blocks - TAIL_BLOCKS}', f'count={TAIL_BLOCKS}'], timeout=300)
+    expected = TAIL_BLOCKS * BLOCK
+    if len(data) < expected:
+        raise ValueError(f'userdata_ios log read returned {len(data)} of {expected} bytes')
+    # Some recovery-toolbox dd builds append their transfer summary to stdout.
+    return data[:expected]
 
 
 def decode_tail(window, boot_id=None):
@@ -92,7 +97,7 @@ def decode_tail(window, boot_id=None):
     for index in range(count):
         start = (first + index * blocks) * BLOCK
         data = window[start:start + slot_size]
-        match = STAMP.fullmatch(data[:128].split(b'\n', 1)[0].rstrip(b'\r\x00'))
+        match = STAMP.fullmatch(data[:128].split(b'\n', 1)[0].strip())
         if not match or int(match[1], 16) != boot:
             continue
         length = int(match[3])
