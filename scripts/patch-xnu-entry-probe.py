@@ -538,9 +538,10 @@ _start:
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
         if args.paint_framebuffer:
-            if '_vinfo' not in kernel_names:
-                raise SystemExit('Framebuffer paint needs the kernel vinfo symbol')
-            stage4_symbols['VINFO'] = kernel_names['_vinfo']
+            if '_PE_state' not in kernel_names or '_ml_io_map_unmappable' not in kernel_names:
+                raise SystemExit('Framebuffer paint needs the kernel PE_state and ml_io_map_unmappable symbols')
+            stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
+            stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -582,17 +583,26 @@ _start:
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
             if stage == 4 and args.paint_framebuffer:
                 paint = """
-  ldr x9, =VINFO
-  ldr x5, [x9, #16]
-  cbz x5, 7f
-  ldr x2, [x9, #12]
-  ldr x7, [x9, #4]
-  ldr x8, [x9, #0]
+  ldr x9, =PE_STATE
+  ldr x0, [x9, #8]
+  cbz x0, 7f
+  ldr x2, [x9, #16]
+  ldr x8, [x9, #32]
+  mul x1, x2, x8
+  add x1, x1, #0xfff
+  and x1, x1, #~0xfff
+  mov w2, #6
+  bl ML_IO_MAP
+  cbz x0, 7f
+  ldr x9, =PE_STATE
+  ldr x2, [x9, #16]
+  ldr x7, [x9, #24]
+  ldr x8, [x9, #32]
   subs x7, x7, #156
   b.lo 7f
   subs x8, x8, #84
   b.lo 7f
-  madd x0, x8, x2, x5
+  madd x0, x8, x2, x0
   add x0, x0, x7, lsl #2
   mov w6, #0xFFFF
   movk w6, #0xFF00, lsl #16
