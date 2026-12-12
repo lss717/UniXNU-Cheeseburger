@@ -497,9 +497,9 @@ _start:
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
         if args.paint_framebuffer:
-            if '_PE_current_console' not in kernel_names:
-                raise SystemExit('Framebuffer paint needs the kernel PE_current_console symbol')
-            stage4_symbols['PE_current_console'] = kernel_names['_PE_current_console']
+            if '_vinfo' not in kernel_names:
+                raise SystemExit('Framebuffer paint needs the kernel vinfo symbol')
+            stage4_symbols['VINFO'] = kernel_names['_vinfo']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -514,15 +514,12 @@ _start:
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
             if stage == 4 and args.paint_framebuffer:
                 paint = """
-  sub sp, sp, #160
-  mov x0, sp
-  bl PE_current_console
-  cbz w0, 7f
-  ldr x5, [sp, #0]
+  ldr x9, =VINFO
+  ldr x5, [x9, #16]
   cbz x5, 7f
-  ldr x2, [sp, #8]
-  ldr x7, [sp, #16]
-  ldr x8, [sp, #24]
+  ldr x2, [x9, #12]
+  ldr x7, [x9, #4]
+  ldr x8, [x9, #0]
   subs x7, x7, #156
   b.lo 7f
   subs x8, x8, #84
@@ -543,7 +540,6 @@ _start:
   b.ne 8b
   dsb sy
 7:
-  add sp, sp, #160
 """
                 source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
