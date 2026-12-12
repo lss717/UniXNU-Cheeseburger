@@ -134,6 +134,7 @@ kernel_args = [
 chip_id = "124"
 unique_chip_id = "required"
 owned_memory_size = "0x40000000"
+root_match_volume_uuid = "6994ADCC-C7A6-4730-83E4-2A0685CE0D79"
 packed_data_ramdisk = true
 persistent_data = false
 
