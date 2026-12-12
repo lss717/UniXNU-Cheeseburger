@@ -2,3 +2,4 @@
 # iOS 16 / XNU 8796 prerequisite order and runtime consumer.
 root-volume-identity.patch
 console-handoff-probe.patch
+early-framebuffer-fallback.patch

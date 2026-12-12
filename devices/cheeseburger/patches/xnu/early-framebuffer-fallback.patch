@@ -1,0 +1,24 @@
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -2875,6 +2875,25 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 				newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
++				if (newVideoVirt == 0) {
++					/*
++					 * Before STARTUP_SUB_KMEM, io_map() has no vm_map to allocate
++					 * from and returns zero.  The high window is available at that
++					 * point; remap the same range as device memory so framebuffer
++					 * writes reach the display controller.
++					 */
++					vm_offset_t phys = trunc_page(new_vinfo.v_physaddr);
++					vm_size_t mapSize = round_page(new_vinfo.v_physaddr + newMapSize) - phys;
++					newVideoVirt = ml_map_high_window(phys, mapSize);
++					if (newVideoVirt != 0) {
++						(void)pmap_map_bd_with_options(newVideoVirt, phys,
++						    phys + mapSize, VM_PROT_DEFAULT, PMAP_MAP_BD_DEVICE);
++						newVideoVirt += new_vinfo.v_physaddr - phys;
++					}
++				}
+ 			}
+ 			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
+ 		}
