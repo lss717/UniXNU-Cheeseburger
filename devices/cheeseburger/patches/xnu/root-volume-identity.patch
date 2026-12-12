@@ -10,7 +10,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +#endif
 +
  extern lck_rw_t rootvnode_rw_lock;
-@@ -1198,5 +1198,104 @@ bsd_init(void)
+@@ -1198,5 +1198,105 @@ bsd_init(void)
  }
  
 +#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
