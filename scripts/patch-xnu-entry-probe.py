@@ -480,8 +480,8 @@ _start:
         for site, stage, symbols in sites:
             source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
             if stage == 4 and args.reset_on_success and not args.reset_before:
-                source = source.replace('  bl callee\\n', '  bl callee\\n  cbnz x0, 3f\\n', 1)
-                source = source.replace('2:\\n  wfe\\n  b 2b\\n', '2:\\n  wfe\\n  b 2b\\n3:\\n  wfe\\n  b 3b\\n', 1)
+                source = source.replace('  bl callee\n', '  bl callee\n  cbnz x0, 3f\n', 1)
+                source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
             if len(code) > CAVE_SIZE:
                 raise SystemExit(f'Stage {stage} code is too large')
