@@ -82,7 +82,52 @@ timeout = 30
 panic_screen = true
 title = "IOS16"
 subtitle = "ios16.6.1"
-kernel_args = ["-v", "keepsyms=1", "cpus=1", "debug=0x8"]
+kernel_args = [
+  "sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-gop=1",
+  "-lpm",
+  "h103-log-secs=60",
+  "lp=4",
+  "offline-legacy-register=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-retire=1",
+  "offline-legacy-unit-scale=3",
+  "sheng-disable-watchdogd=1",
+  "sheng-log=1",
+  "native-cpufreq-early=2",
+  "native-skip-root-auth=1",
+  "amfi_get_out_of_my_way=1",
+  "amfi=0x94",
+  "amfi_allow_any_signature=1",
+  "cs_enforcement_disable=1",
+  "native-skip-exec-signature=1",
+  "launchd_unsecure_cache=1",
+  "dyld_flags=0x8a",
+  "max_task_pmem=0",
+  "-apfs_shared_datavolume",
+  "cpus=8",
+  "sheng-smp=1",
+  "sheng-smp-gic=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "cheeseburger-usb=2",
+  "sheng-data-persist=0",
+  "allow-root-hash-mismatch=1",
+  "sheng-pmgr=2",
+  "cheeseburger-usb-delay=60",
+  "sheng-vsync=60",
+  "offline-legacy-dot-pitch=163",
+  "sheng-aks-publish",
+  "sheng-gpu-addon",
+  "sheng-no-lc=1",
+  "sheng-gpu-power=7",
+  "cheeseburger-touch=1",
+  "cheeseburger-touch-bringup=7",
+  "offline-hid-home=1",
+  "h109-tick=0",
+]
 
 [payload.adt]
 chip_id = "124"
