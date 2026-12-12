@@ -199,10 +199,10 @@ def build(ctx, kernel=None):
             probe += ['--reset-after', spec['entry_probe_reset_after'], '--in', spec.get('entry_probe_reset_in', '_arm_init'),
                       '--occurrence', str(int(spec.get('entry_probe_reset_occurrence', 1)))]
             if spec.get('entry_probe_reset_before'):
-            if spec.get('entry_probe_reset_on_success'):
-                probe.append('--reset-on-success')
                 # At the call site, without making the call (and without the delay).
                 probe.append('--reset-before')
+            if spec.get('entry_probe_reset_on_success'):
+                probe.append('--reset-on-success')
         run(['python3', ctx.tree / 'scripts/patch-xnu-entry-probe.py', payloads / 'kernel.macho', *screen, *probe],
             cwd=ctx.tree, env=dict(os.environ, UNIXNU_UEFI=str(ctx.uefi or ctx.tree / 'scripts/data/uefi-font')), log_file=ctx.logs / 'payload-patch.log')
         # The probes rewrite instructions inside __text, which the source corecrypto POST hashes.
