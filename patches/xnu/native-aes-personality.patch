@@ -36,6 +36,20 @@ diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 +    "     'IOProbeScore'    = 1000:32;"
 +    "   }"
 +#endif
+++#if defined(XNU_CHEESEBURGER_UFS) && XNU_CHEESEBURGER_UFS
++    "   ,{"
++    "     'IOClass'         = CheeseburgerUfs;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'qcom,msm8998-ufshc';"
++    "     'IOProbeScore'    = 2000:32;"
++    "   }"
++    "   ,{"
++    "     'IOClass'         = CheeseburgerUfs;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'qcom,msm8998-qmp-ufs-phy';"
++    "     'IOProbeScore'    = 2000:32;"
++    "   }"
++#endif
 +#if defined(XNU_NATIVE_UFS) && XNU_NATIVE_UFS
 +    "   ,{"
 +    "     'IOClass'         = NativeUfs;"
