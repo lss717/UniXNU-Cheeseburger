@@ -1385,6 +1385,37 @@ Boot (
            Address + Kernel.Entry - Kernel.Base, ArgsAddress, (UINT64)WindowSize);
     gBS->Stall (30 * 1000 * 1000);
   }
+  if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
+    volatile UINT64 *Record = (volatile UINT64 *)(UINTN)0x1E0000000ULL;
+    CHAR16             Diag[128];
+    UINT32             Stage;
+    UINT32             RowBytes;
+    UINT32             Width;
+    UINT32             Height;
+    UINT32             Depth;
+
+    if (Record[0] == 0x3130474F4C5A4843ULL) {
+      Stage = (UINT32)Record[2];
+      RowBytes = (UINT32)Record[4];
+      Width = (UINT32)(Record[4] >> 32);
+      Height = (UINT32)Record[5];
+      Depth = (UINT32)(Record[5] >> 32);
+      UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD MAGIC OK");
+      DiagDraw (Diag, 0);
+      UnicodeSPrint (Diag, sizeof (Diag), L"BUILD %lx STAGE %u", Record[1], Stage);
+      DiagDraw (Diag, 1);
+      UnicodeSPrint (Diag, sizeof (Diag), L"FB PA %lx %ux%u ROW %u DEPTH %u",
+                     Record[3], Width, Height, RowBytes, Depth);
+      DiagDraw (Diag, 2);
+      Print (L"DARWINBOOT: RAM RECORD build=0x%lx stage=%u fb=0x%lx %lux%lu row=%u depth=%u\n",
+             Record[1], Stage, Record[3], Width, Height, RowBytes, Depth);
+    } else {
+      UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD EMPTY MAGIC %lx", Record[0]);
+      DiagDraw (Diag, 0);
+      Print (L"DARWINBOOT: RAM RECORD empty magic=0x%lx\n", Record[0]);
+    }
+    gBS->Stall (30 * 1000 * 1000);
+  }
   DEBUG ((DEBUG_ERROR, "entry words %08x %08x %08x %08x\n",
           ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base)),
           ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 4)),

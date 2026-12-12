@@ -65,6 +65,10 @@ def common():
                    help='payload: include the panic-screen renderer')
     p.add_argument('--entry-probe-paint-framebuffer', action='store_true', default=None,
                    help='payload: map and paint the GOP framebuffer after --entry-probe-reset-after')
+    p.add_argument('--entry-probe-persist-record', metavar='PA', type=lambda value: int(value, 0),
+                   help='payload: write an early checkpoint record at physical address PA')
+    p.add_argument('--entry-probe-record-build', metavar='HEX', type=lambda value: int(value, 0),
+                   help='payload: 64-bit build marker in the persistent record')
     return p
 
 

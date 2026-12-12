@@ -416,6 +416,8 @@ def main():
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
     parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
+    parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
+    parser.add_argument('--record-build', type=lambda value: int(value, 0), default=0, help='64-bit build marker stored in the persistent record')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--reset-on-success', action='store_true', help='with --reset-after, reset only when the callee returns zero; park otherwise')
@@ -471,13 +473,18 @@ _start:
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
+    if args.persist_record and args.paint_framebuffer:
+        parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
     if args.paint_framebuffer and (args.no_reset or not args.reset_after or args.reset_before):
         parser.error('--paint-framebuffer requires --reset-after without --no-reset/--reset-before')
     if args.paint_framebuffer:
         CAVES[4] = PAINT_CAVE
+    if args.persist_record:
+        CAVES[2] = PAINT_CAVE
 
     def cave_size(stage):
-        return PAINT_CAVE_SIZE if (args.paint_framebuffer and stage == 4) else CAVE_SIZE
+        return PAINT_CAVE_SIZE if ((args.paint_framebuffer and stage == 4) or
+                                   (args.persist_record and stage == 2)) else CAVE_SIZE
 
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
     for va, value in expected.items():
@@ -509,6 +516,29 @@ _start:
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
             source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+            if args.persist_record and stage == 2:
+                argsreg = 'x20'
+                record = f'''
+  ldr x7, ={args.persist_record:#x}
+  ldr x8, =0x3130474f4c5a4843
+  str x8, [x7, #0]
+  ldr x8, ={args.record_build:#x}
+  str x8, [x7, #8]
+  mov w8, #{stage}
+  str w8, [x7, #16]
+  ldr x8, [{argsreg}, #0x28]
+  str x8, [x7, #24]
+  ldr w8, [{argsreg}, #0x38]
+  str w8, [x7, #32]
+  ldr w8, [{argsreg}, #0x40]
+  str w8, [x7, #36]
+  ldr w8, [{argsreg}, #0x48]
+  str w8, [x7, #40]
+  ldr w8, [{argsreg}, #0x50]
+  str w8, [x7, #44]
+  dsb sy
+'''
+                source = source.replace('  msr SCTLR_EL1, x0\n', record + '  msr SCTLR_EL1, x0\n', 1)
             if stage == 4 and args.reset_on_success and not args.reset_before:
                 source = source.replace('  bl callee\n', '  bl callee\n  cbnz x0, 3f\n', 1)
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
