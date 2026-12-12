@@ -46,8 +46,9 @@ PANIC_VA = 0xFFFFFFF00BF69B04      # _panic
 VINFO_VA = 0xFFFFFFF00C0A2970      # _vinfo
 PANIC_CAVE_END = 0xFFFFFFF00B9D0FF0
 CAVE_SIZE = 0x60
-CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D0700, 4: 0xFFFFFFF00B9D0620}
-CAVE_SIZES = {1: 0x60, 2: 0x60, 3: 0x100, 4: 0x60}
+CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D05C0, 4: 0xFFFFFFF00B9D0620}
+PAINT_CAVE = 0xFFFFFFF00B9D0680
+PAINT_CAVE_SIZE = 0x200
 TIMEBASE = 19200000
 
 # 24x24 px status square in the bottom-right corner (12px gap, 24px edge margin):
@@ -89,51 +90,23 @@ SOURCES = {
 .global _start
 _start:
   mov x0, #0x300000
-  ldr x5, [x20, #0x28]
-  cbz x5, 4f
-  mov x0, x5
-  bl ml_static_ptovirt
-  cbz x0, 4f
-  ldr x2, [x20, #0x38]
-  ldr x7, [x20, #0x40]
-  ldr x8, [x20, #0x48]
-  subs x7, x7, #156
-  b.lo 4f
-  subs x8, x8, #84
-  b.lo 4f
-  madd x0, x8, x2, x0
-  add x0, x0, x7, lsl #2
-  mov w6, #0xFFFF
-  movk w6, #0xFF00, lsl #16
-  mov x7, #24
-1:
-  mov x8, #96
-3:
-  subs x8, x8, #4
-  str w6, [x0, x8]
-  b.ne 3b
-  add x0, x0, x2
-  subs x7, x7, #1
-  b.ne 1b
-  dsb sy
-4:
   mrs x1, cntpct_el0
   ldr x2, ={ticks}
   add x2, x1, x2
-5:
+1:
   isb
   mrs x1, cntpct_el0
   cmp x1, x2
-  b.lo 5b
+  b.lo 1b
   movz w0, #0x0009
   movk w0, #0x8400, lsl #16
   mov x1, xzr
   mov x2, xzr
   mov x3, xzr
   smc #0
-6:
+2:
   wfe
-  b 6b
+  b 2b
 """ + ".ltorg\n",
     4: """.text
 .global _start
@@ -334,7 +307,7 @@ def rebase(kernel, data):
     _panic and _vinfo come from the symbol table when the kernel has one (the plain source
     kernel does); the retained candidate layout is the unshifted case.
     """
-    global ENTRY_VA, START_FIRST_CPU, MMU_ENABLE_VA, AFTER_MMU_VA, PANIC_VA, VINFO_VA, PANIC_CAVE_END, CAVES
+    global ENTRY_VA, START_FIRST_CPU, MMU_ENABLE_VA, AFTER_MMU_VA, PANIC_VA, VINFO_VA, PANIC_CAVE_END, CAVES, PAINT_CAVE
     delta = unixthread_pc(data) - ENTRY_VA
     if delta:
         ENTRY_VA += delta
@@ -343,6 +316,7 @@ def rebase(kernel, data):
         AFTER_MMU_VA += delta
         PANIC_CAVE_END += delta
         CAVES = {stage: va + delta for stage, va in CAVES.items()}
+        PAINT_CAVE += delta
         PANIC_VA += delta
         VINFO_VA += delta
     names = {name: va for va, name in kernel_symbols(kernel).items()}
@@ -366,9 +340,8 @@ def rebase(kernel, data):
         AFTER_MMU_VA = MMU_ENABLE_VA + 0x20
     # Native 4 KiB kernels can move or reuse the historical padding. Choose a
     # nearby zero run wide enough for all four probe caves, never overwrite code.
-    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZES[stage]]) for stage, va in CAVES.items()):
-        need = sum(CAVE_SIZES.values())
-        stride = max(CAVE_SIZES.values())
+    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZE]) for va in CAVES.values()):
+        need = CAVE_SIZE * len(CAVES)
         start = None
         for candidate in range(START_FIRST_CPU - 0x40000, START_FIRST_CPU + 0x40000, 4):
             try:
@@ -376,19 +349,29 @@ def rebase(kernel, data):
             except SystemExit:
                 start = None
                 continue
-            if not any(data[at:at + stride]):
+            if not any(data[at:at + CAVE_SIZE]):
                 if start is None:
                     start = candidate
-                if candidate + stride - start >= need:
-                    cursor = start
-                    for stage in sorted(CAVES):
-                        CAVES[stage] = cursor
-                        cursor += CAVE_SIZES[stage]
+                if candidate + CAVE_SIZE - start >= need:
+                    CAVES = {stage: start + (stage - 1) * CAVE_SIZE for stage in CAVES}
                     break
             else:
                 start = None
         else:
             raise SystemExit('No nearby empty padding for the entry probe caves')
+    paint_start = max(va + CAVE_SIZE for va in CAVES.values())
+    for candidate in range(paint_start, paint_start + 0x40000, 4):
+        try:
+            at = file_offset(candidate)
+        except SystemExit:
+            continue
+        if not any(data[at:at + PAINT_CAVE_SIZE]) and all(
+                candidate + PAINT_CAVE_SIZE <= lo or candidate >= hi
+                for lo, hi in ((va, va + CAVE_SIZE) for va in CAVES.values())):
+            PAINT_CAVE = candidate
+            break
+    else:
+        raise SystemExit('No nearby empty padding for the framebuffer paint cave')
     if '_panic' in names and '_vinfo' in names:
         PANIC_VA = names['_panic']
         # Board diagnostics seed this ABI-compatible prefix from valid console
@@ -432,6 +415,7 @@ def main():
     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
+    parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--reset-on-success', action='store_true', help='with --reset-after, reset only when the callee returns zero; park otherwise')
@@ -487,12 +471,20 @@ _start:
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
+    if args.paint_framebuffer and (args.no_reset or not args.reset_after or args.reset_before):
+        parser.error('--paint-framebuffer requires --reset-after without --no-reset/--reset-before')
+    if args.paint_framebuffer:
+        CAVES[4] = PAINT_CAVE
+
+    def cave_size(stage):
+        return PAINT_CAVE_SIZE if (args.paint_framebuffer and stage == 4) else CAVE_SIZE
+
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
     for va, value in expected.items():
         if word(va) != value:
             raise SystemExit(f'{va:#x} holds {word(va):#010x}, expected {value:#010x}: not the kernel these probes are for')
     for stage, va in CAVES.items():
-        if any(data[file_offset(va):file_offset(va) + CAVE_SIZES[stage]]):
+        if any(data[file_offset(va):file_offset(va) + cave_size(stage)]):
             raise SystemExit(f'Padding at {va:#x} is not empty')
 
     # (site, cave stage, symbols the cave is linked with)
@@ -503,14 +495,16 @@ _start:
     elif args.reset_after:
         symbols = kernel_symbols(args.kernel)
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
-        sites.append((call_va, 4, {'callee': callee, 'target': call_va + 4}))
+        stage4_symbols = {'callee': callee, 'target': call_va + 4}
+        if args.paint_framebuffer:
+            if '_ml_io_map_unmappable' not in kernel_names:
+                raise SystemExit('Framebuffer paint needs the kernel ml_io_map_unmappable symbol')
+            stage4_symbols['ml_io_map_unmappable'] = kernel_names['_ml_io_map_unmappable']
+        sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
-        if '_ml_static_ptovirt' not in kernel_names:
-            raise SystemExit('Stage 3 needs the kernel ml_static_ptovirt symbol')
-        sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4,
-                                       'ml_static_ptovirt': kernel_names['_ml_static_ptovirt']}))
-        description = f'stage 3 cyan framebuffer block and reset {args.reset_delay} s after the MMU is on'
+        sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4}))
+        description = f'stage 3 reset {args.reset_delay} s after the MMU is on'
 
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
@@ -518,8 +512,46 @@ _start:
             if stage == 4 and args.reset_on_success and not args.reset_before:
                 source = source.replace('  bl callee\n', '  bl callee\n  cbnz x0, 3f\n', 1)
                 source = source.replace('2:\n  wfe\n  b 2b\n', '2:\n  wfe\n  b 2b\n3:\n  wfe\n  b 3b\n', 1)
+            if stage == 4 and args.paint_framebuffer:
+                paint = """
+  ldr x5, [x20, #0x28]
+  cbz x5, 7f
+  ldr x2, [x20, #0x38]
+  ldr x8, [x20, #0x48]
+  mul x1, x2, x8
+  add x1, x1, #0xfff
+  and x1, x1, #~0xfff
+  mov x0, x5
+  mov x2, #0x7
+  bl ml_io_map_unmappable
+  cbz x0, 7f
+  ldr x2, [x20, #0x38]
+  ldr x7, [x20, #0x40]
+  ldr x8, [x20, #0x48]
+  subs x7, x7, #156
+  b.lo 7f
+  subs x8, x8, #84
+  b.lo 7f
+  madd x0, x8, x2, x0
+  add x0, x0, x7, lsl #2
+  mov w6, #0xFFFF
+  movk w6, #0xFF00, lsl #16
+  mov x7, #24
+8:
+  mov x8, #96
+9:
+  subs x8, x8, #4
+  str w6, [x0, x8]
+  b.ne 9b
+  add x0, x0, x2
+  subs x7, x7, #1
+  b.ne 8b
+  dsb sy
+7:
+"""
+                source = source.replace('  bl callee\n', '  bl callee\n' + paint, 1)
             code = assemble(source, CAVES[stage], symbols, Path(tmp))
-            if len(code) > CAVE_SIZES[stage]:
+            if len(code) > cave_size(stage):
                 raise SystemExit(f'Stage {stage} code is too large')
             data[file_offset(CAVES[stage]):file_offset(CAVES[stage]) + len(code)] = code
     for site, stage, _ in sites:
@@ -527,7 +559,7 @@ _start:
     if args.panic_screen:
         # Native 4 KiB kernels use different page-end padding. Select a separate
         # empty run near the entry that can hold the panic renderer.
-        probe_caves = [(CAVES[stage], CAVES[stage] + CAVE_SIZES[stage]) for _, stage, _ in sites]
+        probe_caves = [(CAVES[stage], CAVES[stage] + cave_size(stage)) for _, stage, _ in sites]
         PANIC_CAVE = None
         best_size = 0
         branch_limit = (1 << 25) * 4
