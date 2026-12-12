@@ -129,6 +129,7 @@ kernel_args = [
   "cheeseburger-touch-bringup=7",
   "offline-hid-home=1",
   "h109-tick=0",
+  "cheeseburger-ufs-log=1",
 ]
 
 [payload.adt]

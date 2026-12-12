@@ -10,11 +10,20 @@ struct CheeseburgerUfsWindow {
 };
 
 extern "C" {
-/* Published only after the matching platform-device window has been mapped.
- * These interfaces expose discovery state; they do not claim that the UFS
- * link, doorbells, command queues or storage media are usable. */
+/* Published only after the matching platform-device window has been mapped. */
 bool cheeseburger_ufs_controller_window(CheeseburgerUfsWindow *window);
 bool cheeseburger_ufs_phy_window(CheeseburgerUfsWindow *window);
+
+/* Warm-link diagnostic state. transport_failure is zero only after a NOP and
+ * one bounded marker write/readback succeed; values 1..8 identify the first
+ * failed stage. The marker is confined to the measured userdata_ios log tail. */
+extern volatile uint32_t cheeseburger_ufs_transport_attempts;
+extern volatile uint32_t cheeseburger_ufs_link_ready;
+extern volatile uint32_t cheeseburger_ufs_nop_ready;
+extern volatile uint32_t cheeseburger_ufs_marker_write;
+extern volatile uint32_t cheeseburger_ufs_marker_readback;
+extern volatile uint32_t cheeseburger_ufs_transport_failure;
+extern volatile uint64_t cheeseburger_ufs_marker_lba;
 }
 
 #endif
