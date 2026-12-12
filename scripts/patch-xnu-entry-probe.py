@@ -205,7 +205,9 @@ def assemble_c(source, va, workdir, symbols):
     definitions = []
     for macro, name, width in (('MAX_MEM', '_max_mem', 8),
                                ('PAGE_TOTAL', '_vm_page_pages', 4),
-                               ('PAGE_FREE', '_vm_page_free_count', 4)):
+                               ('PAGE_FREE', '_vm_page_free_count', 4),
+                               ('PE_STATE', '_PE_state', 8),
+                               ('PHYSTOKV', '_phystokv', 8)):
         address = symbols.get(name)
         if address is None or address % width or not any(
                 base <= address and address + width <= base + size

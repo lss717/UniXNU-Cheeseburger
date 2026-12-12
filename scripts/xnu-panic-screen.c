@@ -226,7 +226,32 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
   g.rb   = v->v_rowbytes;
   g.w    = v->v_width;
   g.h    = v->v_height;
-  if (g.base == 0 || v->v_depth != 32 || fmt == 0) {
+#ifndef PE_STATE
+#define PE_STATE 0UL
+#endif
+#ifndef PHYSTOKV
+#define PHYSTOKV 0UL
+#endif
+  /* vinfo is normally installed by the native console. Without a native
+   * display driver it can still be empty; PE_state.video retains the
+   * bootloader framebuffer. Prefer a valid kernel VA, otherwise map its
+   * physical address through the kernel physmap. */
+  if (g.base == 0 || (u64)g.base < 0xffff000000000000ULL || v->v_depth != 32) {
+    volatile u64 *state = (volatile u64 *)PE_STATE;
+    u64 fb = state[1];
+    if (fb >= 0xffff000000000000ULL) {
+      g.base = (u8 *)fb;
+    } else if (fb && PHYSTOKV) {
+      g.base = (u8 *)((u64 (*)(u64))PHYSTOKV)(fb);
+    }
+    g.rb = state[2];
+    g.w = state[3];
+    g.h = state[4];
+    if (state[5] != 32) {
+      g.base = 0;
+    }
+  }
+  if (g.base == 0 || g.rb == 0 || g.w == 0 || g.h == 0 || fmt == 0) {
     park ();
   }
 
