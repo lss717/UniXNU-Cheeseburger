@@ -71,6 +71,8 @@ def common():
                    help='payload: map and paint the GOP framebuffer after --entry-probe-reset-after')
     p.add_argument('--entry-probe-paint-framebuffer-known', action='store_true', default=None,
                    help='payload: map the known OnePlus 5 GOP framebuffer and paint a status block')
+    p.add_argument('--entry-probe-map-framebuffer-known', action='store_true', default=None,
+                   help='payload: map the known OnePlus 5 GOP framebuffer without writing it')
     p.add_argument('--entry-probe-persist-record', metavar='PA', type=lambda value: int(value, 0),
                    help='payload: write an early checkpoint record at physical address PA')
     p.add_argument('--entry-probe-record-build', metavar='HEX', type=lambda value: int(value, 0),
