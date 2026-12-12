@@ -545,10 +545,12 @@ _start:
         stage4_symbols = {'callee': callee, 'target': call_va + 4}
         if any(framebuffer_probes):
             if args.paint_framebuffer:
-                if '_ml_io_map_unmappable' not in kernel_names or '_PE_state' not in kernel_names:
-                    raise SystemExit('Framebuffer paint needs PE_state and ml_io_map_unmappable')
-                stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
+                if ('_PE_state' not in kernel_names or '_ml_map_high_window' not in kernel_names or
+                        '_pmap_map_bd_with_options' not in kernel_names):
+                    raise SystemExit('Framebuffer paint needs PE_state, ml_map_high_window and pmap_map_bd_with_options')
                 stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
+                stage4_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
+                stage4_symbols['PMAP_MAP_BD_WCOMB'] = kernel_names['_pmap_map_bd_with_options']
             if args.paint_framebuffer_known or args.map_framebuffer_known or args.write_framebuffer_known:
                 if '_ml_map_high_window' not in kernel_names or '_pmap_map_bd_with_options' not in kernel_names:
                     raise SystemExit('Known framebuffer mapping needs ml_map_high_window and pmap_map_bd_with_options')
@@ -598,14 +600,24 @@ _start:
   ldr x9, =PE_STATE
   ldr x0, [x9, #8]
   cbz x0, 7f
-  ldr x2, [x9, #16]
-  ldr x8, [x9, #32]
-  mul x1, x2, x8
-  add x1, x1, #0xfff
-  and x1, x1, #~0xfff
-  mov w2, #7
-  bl ML_IO_MAP
+  and x0, x0, #~3
+  ldr x1, [x9, #16]
+  ldr x2, [x9, #32]
+  mul x1, x1, x2
+  bl ML_MAP_HIGH
   cbz x0, 7f
+  mov x19, x0
+  ldr x9, =PE_STATE
+  ldr x1, [x9, #8]
+  and x1, x1, #~3
+  ldr x2, [x9, #16]
+  ldr x3, [x9, #32]
+  mul x2, x2, x3
+  add x2, x1, x2
+  mov x0, x19
+  mov w3, #3
+  mov w4, #0
+  bl PMAP_MAP_BD_WCOMB
   ldr x9, =PE_STATE
   ldr x2, [x9, #16]
   ldr x7, [x9, #24]
@@ -614,9 +626,8 @@ _start:
   b.lo 7f
   subs x8, x8, #84
   b.lo 7f
-  madd x0, x8, x2, x0
+  madd x0, x8, x2, x19
   add x0, x0, x7, lsl #2
-  mov x9, x0
   mov w6, #0xFFFF
   movk w6, #0xFF00, lsl #16
   mov x7, #24
