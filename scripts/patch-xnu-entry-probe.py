@@ -146,6 +146,21 @@ _start:
   b 1b
 """
 
+CONSOLE_AFTER = """.text
+.global _start
+_start:
+  bl callee
+  ldr x0, =message
+  bl kprintf
+2:
+  wfe
+  b 2b
+.ltorg
+.align 3
+message:
+  .asciz "{message}"
+"""
+
 PANIC_AFTER = """.text
 .global _start
 _start:
@@ -432,6 +447,8 @@ def main():
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
     parser.add_argument('--panic-after', metavar='SYMBOL', help='call panic() after this call in arm_init and park on the rendered message')
     parser.add_argument('--panic-message', default='CHEESEBURGER CHECKPOINT', help='message for --panic-after')
+    parser.add_argument('--console-after', metavar='SYMBOL', help='print a message with kprintf after this call and park')
+    parser.add_argument('--console-message', default='CHEESEBURGER CONSOLE', help='message for --console-after')
     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
     parser.add_argument('--paint-framebuffer', action='store_true', help='with --reset-after: map and paint a cyan GOP framebuffer block')
     parser.add_argument('--paint-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and paint a cyan block')
@@ -448,6 +465,8 @@ def main():
         raise SystemExit('--reset-before requires --reset-after')
     if args.panic_after and (args.reset_after or args.reset_before or args.paint_framebuffer or args.persist_record):
         raise SystemExit('--panic-after cannot be combined with reset, paint or persistent-record probes')
+    if args.console_after and (args.no_reset or args.reset_after or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
+        raise SystemExit('--console-after cannot be combined with another probe')
     if args.panic_after and not args.panic_screen:
         raise SystemExit('--panic-after requires --panic-screen')
     if len(args.panic_message.encode()) > 120:
@@ -513,11 +532,14 @@ _start:
         CAVES[2] = PAINT_CAVE
     if args.panic_after:
         CAVES[5] = PAINT_CAVE
+    if args.console_after:
+        CAVES[6] = PAINT_CAVE
 
     def cave_size(stage):
         return PAINT_CAVE_SIZE if ((any(framebuffer_probes) and stage == 4) or
                                    (args.persist_record and stage == 2) or
-                                   (args.panic_after and stage == 5)) else CAVE_SIZE
+                                   (args.panic_after and stage == 5) or
+                                   (args.console_after and stage == 6)) else CAVE_SIZE
 
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
     for va, value in expected.items():
@@ -530,7 +552,14 @@ _start:
     # (site, cave stage, symbols the cave is linked with)
     sites = [(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
              (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
-    if args.panic_after:
+    if args.console_after:
+        symbols = kernel_symbols(args.kernel)
+        call_va, callee = find_call(data, symbols, args.function, args.console_after, args.occurrence)
+        if '_kprintf' not in kernel_names:
+            raise SystemExit('--console-after needs the kernel kprintf symbol')
+        sites.append((call_va, 6, {'callee': callee, 'kprintf': kernel_names['_kprintf']}))
+        description = f'kprintf after call #{args.occurrence} to {args.console_after} in {args.function} (at {call_va:#x})'
+    elif args.panic_after:
         symbols = kernel_symbols(args.kernel)
         call_va, callee = find_call(data, symbols, args.function, args.panic_after, args.occurrence)
         if '_panic' not in kernel_names:
@@ -567,6 +596,9 @@ _start:
             if stage == 5:
                 message = args.panic_message.replace('\\', '\\\\').replace('"', '\\"')
                 source = PANIC_AFTER.format(message=message)
+            elif stage == 6:
+                message = args.console_message.replace('\\', '\\\\').replace('"', '\\"')
+                source = CONSOLE_AFTER.format(message=message)
             else:
                 source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
             if args.persist_record and stage == 2:

@@ -149,7 +149,9 @@ def build(ctx, kernel=None):
             ('record_build', 'entry_probe_record_build'),
             ('panic_screen', 'entry_probe_panic_screen'),
             ('panic_after', 'entry_probe_panic_after'),
-            ('panic_message', 'entry_probe_panic_message')):
+            ('panic_message', 'entry_probe_panic_message'),
+            ('console_after', 'entry_probe_console_after'),
+            ('console_message', 'entry_probe_console_message')):
         value = getattr(args, attribute, None)
         if value is not None:
             probe_spec[key] = value
@@ -210,7 +212,7 @@ def build(ctx, kernel=None):
     shutil.copyfile(kernel, payloads / 'kernel.macho')
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
     if (probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay') or
-            probe_spec.get('panic_after')):
+            probe_spec.get('panic_after') or probe_spec.get('console_after')):
         probe = (['--reset-delay', str(int(probe_spec['entry_probe_reset_delay']))]
                  if probe_spec.get('entry_probe_reset_delay') else ['--no-reset'])
         screen = ['--panic-screen'] if probe_spec.get('panic_screen') or probe_spec.get('panic_after') else []
@@ -218,6 +220,10 @@ def build(ctx, kernel=None):
             probe += ['--panic-after', probe_spec['panic_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
                       '--occurrence', str(int(probe_spec.get('entry_probe_reset_occurrence', 1))),
                       '--panic-message', str(probe_spec.get('panic_message') or 'CHEESEBURGER CHECKPOINT')]
+        if probe_spec.get('console_after'):
+            probe += ['--console-after', probe_spec['console_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
+                      '--occurrence', str(int(probe_spec.get('entry_probe_reset_occurrence', 1))),
+                      '--console-message', str(probe_spec.get('console_message') or 'CHEESEBURGER CONSOLE')]
         if probe_spec.get('entry_probe_reset_delay') and probe_spec.get('entry_probe_reset_after'):
             # Stage 4 in place of stage 3: reset after the Nth call to SYMBOL in FUNCTION.
             probe += ['--reset-after', probe_spec['entry_probe_reset_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
