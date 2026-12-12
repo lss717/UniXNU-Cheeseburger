@@ -1363,6 +1363,10 @@ Boot (
       }
       __asm__ volatile ("dsb sy" ::: "memory");
       gBS->Stall (1000 * 1000);
+      if (PrimeMode >= 3) {
+        *(volatile UINT32 *)(UINTN)0x146BF65CULL = 0x77665500U;
+        __asm__ volatile ("dsb sy" ::: "memory");
+      }
       if (PrimeMode >= 2) {
         gST->RuntimeServices->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
         CpuDeadLoop ();
