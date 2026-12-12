@@ -1,0 +1,17 @@
+diff --git a/pexpert/pexpert/arm64/boot.h b/pexpert/pexpert/arm64/boot.h
+--- a/pexpert/pexpert/arm64/boot.h
++++ b/pexpert/pexpert/arm64/boot.h
+@@ -23,7 +23,12 @@
+  * This value matches iBoot's IBOOT_MAX_ENV_VAR_DATA_SIZE.
+  * There are no iBoot headers so have to duplicate it here for now.
+  */
+-#define BOOT_LINE_LENGTH        608
++/*
++ * Cheeseburger's DarwinBoot writes the OnePlus 5 command line into a
++ * 1024-byte boot_args field. Keep the XNU boot_args ABI aligned so bootFlags
++ * and memSizeActual remain at offsets 0x470 and 0x478.
++ */
++#define BOOT_LINE_LENGTH        1024
+ 
+ /*
+  * Video information..
