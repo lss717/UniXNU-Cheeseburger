@@ -1404,7 +1404,7 @@ Boot (
     UINT64 RequestedRecordAddress;
     if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
       RecordAddress = 0x1E0000000ULL;
-    } else if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read-console=1")) {
+    } else if (DarwinBootArgDisabled (CommandLine, "diag-read-console=1")) {
       RecordAddress = 0xAC17E000ULL;
     } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
       if (RequestedRecordAddress == 1) {
