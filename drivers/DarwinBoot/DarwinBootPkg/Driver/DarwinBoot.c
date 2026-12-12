@@ -1441,7 +1441,7 @@ Boot (
     UINT32             Height;
     UINT32             Depth;
 
-    if (Record[0] == 0x0000000043474244ULL) {
+    if (*(volatile UINT32 *)(UINTN)RecordAddress == 0x43474244U) {
       // Linux persistent_ram_buffer: sig, start, size, then text.
       volatile UINT32 *Words = (volatile UINT32 *)(UINTN)RecordAddress;
       UINT32           Start = Words[1];
