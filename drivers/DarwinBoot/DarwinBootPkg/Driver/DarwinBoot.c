@@ -1344,6 +1344,20 @@ Boot (
          Video[0], Video[1], Video[2], Video[3], Video[4], Video[5]);
   Print (L"DARWINBOOT: command line: %a\n", CommandLine);
   Print (L"DARWINBOOT: inputs validated; exiting boot services\n");
+  if (DarwinBootArgDisabled (CommandLine, "diag-prime-ram=1")) {
+    // The OnePlus Android ramoops driver places its 256 KiB console zone after
+    // 382 4 KiB dump records: 0xAC000000 + 0x17E000. Prime a valid persistent
+    // RAM buffer so the next Linux boot exposes this text through pstore.
+    volatile UINT32                 *Persistent;
+    CONST CHAR8                     Message[] = "CB-UEFI handoff checkpoint\n";
+    UINT32                          MessageBytes = sizeof (Message) - 1;
+    Persistent = (volatile UINT32 *)(UINTN)0xAC17E000ULL;
+    Persistent[0] = 0x43474244U; // PERSISTENT_RAM_SIG (DBGC)
+    Persistent[1] = 0;           // start
+    Persistent[2] = MessageBytes;
+    CopyMem ((VOID *)(UINTN)(0xAC17E000ULL + 12), (VOID *)Message, MessageBytes);
+    gBS->Stall (1000 * 1000);
+  }
 
   //
   // The same facts in large type over the whole screen. The firmware's log
