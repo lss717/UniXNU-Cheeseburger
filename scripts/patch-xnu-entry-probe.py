@@ -354,7 +354,8 @@ def rebase(kernel, data):
             else:
                 start = None
         else:
-            raise SystemExit('No nearby empty padding for the entry probe caves')    if '_panic' in names and '_vinfo' in names:
+            raise SystemExit('No nearby empty padding for the entry probe caves')
+    if '_panic' in names and '_vinfo' in names:
         PANIC_VA = names['_panic']
         # Board diagnostics seed this ABI-compatible prefix from valid console
         # mappings, then pin it to their retained GOP mapping. Ordinary source
