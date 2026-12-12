@@ -1,5 +1,6 @@
 # Device-specific XNU patches will be added here with an explicit owner,
 # iOS 16 / XNU 8796 prerequisite order and runtime consumer.
+boot-args-abi.patch
 root-volume-identity.patch
 console-handoff-probe.patch
 early-framebuffer-fallback.patch
