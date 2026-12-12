@@ -1385,8 +1385,15 @@ Boot (
            Address + Kernel.Entry - Kernel.Base, ArgsAddress, (UINT64)WindowSize);
     gBS->Stall (30 * 1000 * 1000);
   }
-  if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
-    volatile UINT64 *Record = (volatile UINT64 *)(UINTN)0x1E0000000ULL;
+  {
+    UINT64 RecordAddress = 0;
+    if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
+      RecordAddress = 0x1E0000000ULL;
+    } else if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read-ramoops=1")) {
+      RecordAddress = 0xAC000000ULL;
+    }
+    if (RecordAddress != 0) {
+    volatile UINT64 *Record = (volatile UINT64 *)(UINTN)RecordAddress;
     CHAR16             Diag[128];
     UINT32             Stage;
     UINT32             RowBytes;
@@ -1415,6 +1422,7 @@ Boot (
       Print (L"DARWINBOOT: RAM RECORD empty magic=0x%lx\n", Record[0]);
     }
     gBS->Stall (30 * 1000 * 1000);
+    }
   }
   DEBUG ((DEBUG_ERROR, "entry words %08x %08x %08x %08x\n",
           ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base)),
