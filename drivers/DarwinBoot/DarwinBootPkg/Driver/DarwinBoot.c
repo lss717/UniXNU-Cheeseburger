@@ -1364,7 +1364,7 @@ Boot (
       __asm__ volatile ("dsb sy" ::: "memory");
       gBS->Stall (1000 * 1000);
       if (PrimeMode >= 2) {
-        gRT->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
+        gST->RuntimeServices->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
         CpuDeadLoop ();
       }
     }
