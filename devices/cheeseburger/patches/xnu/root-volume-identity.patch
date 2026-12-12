@@ -1,10 +1,10 @@
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1135,6 +1135,104 @@ bsd_init(void)
+@@ -1198,5 +1198,104 @@ bsd_init(void)
  }
  
- #if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
++#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
 +static const uint8_t native_cheeseburger_root_uuid[16] = {
 +	0x69, 0x94, 0xad, 0xcc, 0xc7, 0xa6, 0x47, 0x30,
 +	0x83, 0xe4, 0x2a, 0x06, 0x85, 0xce, 0x0d, 0x79
@@ -103,10 +103,10 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +}
 +#endif
 +
+ #if defined(XNU_OWNER_ROOT_AUDIT) && XNU_OWNER_ROOT_AUDIT
  #if defined(XNU_OWNER_ROOT_TRUST) && XNU_OWNER_ROOT_TRUST
  volatile int native_owner_root_trust_enabled = 1;
- #else
-@@ -1470,6 +1538,12 @@ bsd_init(void)
+@@ -1019,6 +1118,12 @@ bsd_init(void)
  	set_rootvnode(init_rootvnode);
  	lck_rw_unlock_exclusive(&rootvnode_rw_lock);
  	init_rootvnode = NULLVP;  /* use rootvnode after this point */
