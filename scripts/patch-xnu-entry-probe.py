@@ -547,9 +547,10 @@ _start:
                 stage4_symbols['ML_IO_MAP'] = kernel_names['_ml_io_map_unmappable']
                 stage4_symbols['PE_STATE'] = kernel_names['_PE_state']
             if args.paint_framebuffer_known:
-                if '_ml_map_high_window' not in kernel_names:
-                    raise SystemExit('Known framebuffer paint needs ml_map_high_window')
+                if '_ml_map_high_window' not in kernel_names or '_pmap_map_bd_with_options' not in kernel_names:
+                    raise SystemExit('Known framebuffer paint needs ml_map_high_window and pmap_map_bd_with_options')
                 stage4_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
+                stage4_symbols['PMAP_MAP_BD_WCOMB'] = kernel_names['_pmap_map_bd_with_options']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
@@ -645,6 +646,19 @@ _start:
   lsl x1, x1, #8
   bl ML_MAP_HIGH
   cbz x0, 6f
+  mov x19, x0
+  movz x0, #0x0000
+  movk x0, #0x9d40, lsl #16
+  ldr x0, =0x9d400000
+  mov x1, x0
+  movz x2, #0x7e90
+  lsl x2, x2, #8
+  add x2, x1, x2
+  mov x0, x19
+  mov w3, #3
+  mov w4, #1
+  bl PMAP_MAP_BD_WCOMB
+  mov x0, x19
   ldr x5, ={success_ticks}
   movz x2, #4320
   movz x7, #924
