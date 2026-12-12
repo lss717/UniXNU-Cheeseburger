@@ -81,6 +81,7 @@ volume = "OP5ESP"
 size_mib = 76
 loader = "firmware"
 timeout = 5
+command_line_length = 1024
 title = "IOS16"
 subtitle = "ios16.6.1"
 kernel_args = [
