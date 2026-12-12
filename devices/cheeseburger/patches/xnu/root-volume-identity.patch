@@ -1,0 +1,121 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1135,6 +1135,104 @@ bsd_init(void)
+ }
+ 
+ #if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
++static const uint8_t native_cheeseburger_root_uuid[16] = {
++	0x69, 0x94, 0xad, 0xcc, 0xc7, 0xa6, 0x47, 0x30,
++	0x83, 0xe4, 0x2a, 0x06, 0x85, 0xce, 0x0d, 0x79
++};
++
++volatile uint32_t native_cheeseburger_root_fs_apfs;
++volatile uint32_t native_cheeseburger_root_uuid_supported;
++volatile uint32_t native_cheeseburger_root_uuid_match;
++volatile uint32_t native_cheeseburger_root_device_selected;
++volatile uint32_t native_cheeseburger_root_readonly;
++volatile uint32_t native_cheeseburger_root_probe_result = 0xffffffffu;
++uint8_t native_cheeseburger_root_actual_uuid[16];
++char native_cheeseburger_root_fs[MFSTYPENAMELEN];
++char native_cheeseburger_root_dev[DEVMAXNAMESIZE];
++
++__attribute__((noinline)) int
++native_cheeseburger_root_control(void)
++{
++	return 0;
++}
++
++__attribute__((noinline)) int
++native_cheeseburger_root_probe(vnode_t root)
++{
++	mount_t mp = root ? root->v_mount : NULL;
++	vnode_t devvp = mp ? vfs_devvp(mp) : NULL;
++	dev_t dev = devvp ? vnode_specrdev(devvp) : NODEV;
++	struct vfs_attr va;
++	unsigned int panic_probe = 0;
++	int error = EINVAL;
++	int fs_apfs = 0;
++	int uuid_supported = 0;
++	int uuid_match = 0;
++	int device_selected = 0;
++	int readonly = 0;
++	const char *devname_c = devvp ? devname(dev, S_IFBLK) : NULL;
++
++	if (devvp) {
++		vnode_put(devvp);
++	}
++	if (mp) {
++		fs_apfs = strcmp(mp->mnt_vfsstat.f_fstypename, "apfs") == 0;
++		strlcpy(native_cheeseburger_root_fs, mp->mnt_vfsstat.f_fstypename,
++		    sizeof(native_cheeseburger_root_fs));
++		readonly = (vfs_flags(mp) & MNT_RDONLY) != 0;
++		VFSATTR_INIT(&va);
++		VFSATTR_WANTED(&va, f_uuid);
++		error = vfs_getattr(mp, &va, vfs_context_kernel());
++		if (error == 0 && VFSATTR_IS_SUPPORTED(&va, f_uuid)) {
++			uuid_supported = 1;
++			memcpy(native_cheeseburger_root_actual_uuid, va.f_uuid,
++			    sizeof(native_cheeseburger_root_actual_uuid));
++			uuid_match = memcmp(va.f_uuid, native_cheeseburger_root_uuid,
++			    sizeof(native_cheeseburger_root_uuid)) == 0;
++		}
++	}
++	if (devname_c) {
++		strlcpy(native_cheeseburger_root_dev, devname_c,
++		    sizeof(native_cheeseburger_root_dev));
++		device_selected = dev == rootdev && rootdevice[0] != '\0';
++	}
++	native_cheeseburger_root_fs_apfs = fs_apfs;
++	native_cheeseburger_root_uuid_supported = uuid_supported;
++	native_cheeseburger_root_uuid_match = uuid_match;
++	native_cheeseburger_root_device_selected = device_selected;
++	native_cheeseburger_root_readonly = readonly;
++	native_cheeseburger_root_probe_result =
++	    (fs_apfs && uuid_match && device_selected && readonly) ? 0 : 1;
++
++	if (PE_parse_boot_argn("root-probe-panic", &panic_probe,
++	    sizeof(panic_probe))) {
++		panic("CHEESEBURGER-ROOT fs=%s dev=%s rootdev=%s uuid="
++		    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
++		    "%02x%02x%02x%02x%02x%02x result=%u",
++		    native_cheeseburger_root_fs, native_cheeseburger_root_dev,
++		    rootdevice,
++		    native_cheeseburger_root_actual_uuid[0],
++		    native_cheeseburger_root_actual_uuid[1],
++		    native_cheeseburger_root_actual_uuid[2],
++		    native_cheeseburger_root_actual_uuid[3],
++		    native_cheeseburger_root_actual_uuid[4],
++		    native_cheeseburger_root_actual_uuid[5],
++		    native_cheeseburger_root_actual_uuid[6],
++		    native_cheeseburger_root_actual_uuid[7],
++		    native_cheeseburger_root_actual_uuid[8],
++		    native_cheeseburger_root_actual_uuid[9],
++		    native_cheeseburger_root_actual_uuid[10],
++		    native_cheeseburger_root_actual_uuid[11],
++		    native_cheeseburger_root_actual_uuid[12],
++		    native_cheeseburger_root_actual_uuid[13],
++		    native_cheeseburger_root_actual_uuid[14],
++		    native_cheeseburger_root_actual_uuid[15],
++		    native_cheeseburger_root_probe_result);
++	}
++	return native_cheeseburger_root_probe_result;
++}
++#endif
++
+ #if defined(XNU_OWNER_ROOT_TRUST) && XNU_OWNER_ROOT_TRUST
+ volatile int native_owner_root_trust_enabled = 1;
+ #else
+@@ -1470,6 +1538,12 @@ bsd_init(void)
+ 	set_rootvnode(init_rootvnode);
+ 	lck_rw_unlock_exclusive(&rootvnode_rw_lock);
+ 	init_rootvnode = NULLVP;  /* use rootvnode after this point */
++#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
++	native_cheeseburger_root_control();
++	if (rootvnode != NULLVP) {
++		native_cheeseburger_root_probe(rootvnode);
++	}
++#endif
+ 
+ 
+ 	if (!bsd_rooted_ramdisk()) {

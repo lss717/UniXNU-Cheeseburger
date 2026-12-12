@@ -134,6 +134,17 @@ def build(ctx, kernel=None):
     if not spec:
         raise Error('board.toml has no [payload]')
     args = ctx.args
+    probe_spec = dict(spec)
+    for key, attribute in (
+            ('entry_probe_reset_delay', 'entry_probe_reset_delay'),
+            ('entry_probe_reset_after', 'entry_probe_reset_after'),
+            ('entry_probe_reset_in', 'entry_probe_reset_in'),
+            ('entry_probe_reset_occurrence', 'entry_probe_reset_occurrence'),
+            ('entry_probe_reset_on_success', 'entry_probe_reset_on_success'),
+            ('panic_screen', 'entry_probe_panic_screen')):
+        value = getattr(args, attribute, None)
+        if value is not None:
+            probe_spec[key] = value
     kernel = expand(kernel or getattr(args, 'kernel', None) or ctx.work / 'kernel/kernel.macho')
     if not kernel.is_file():
         raise Error(f'kernel not found: {kernel}; run "unixnu build kernel" or pass --kernel FILE')
@@ -190,18 +201,18 @@ def build(ctx, kernel=None):
     payloads.mkdir(parents=True)
     shutil.copyfile(kernel, payloads / 'kernel.macho')
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
-    if spec.get('panic_screen') or spec.get('entry_probe_reset_delay'):
-        probe = (['--reset-delay', str(int(spec['entry_probe_reset_delay']))]
-                 if spec.get('entry_probe_reset_delay') else ['--no-reset'])
-        screen = ['--panic-screen'] if spec.get('panic_screen') else []
-        if spec.get('entry_probe_reset_delay') and spec.get('entry_probe_reset_after'):
+    if probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay'):
+        probe = (['--reset-delay', str(int(probe_spec['entry_probe_reset_delay']))]
+                 if probe_spec.get('entry_probe_reset_delay') else ['--no-reset'])
+        screen = ['--panic-screen'] if probe_spec.get('panic_screen') else []
+        if probe_spec.get('entry_probe_reset_delay') and probe_spec.get('entry_probe_reset_after'):
             # Stage 4 in place of stage 3: reset after the Nth call to SYMBOL in FUNCTION.
-            probe += ['--reset-after', spec['entry_probe_reset_after'], '--in', spec.get('entry_probe_reset_in', '_arm_init'),
-                      '--occurrence', str(int(spec.get('entry_probe_reset_occurrence', 1)))]
-            if spec.get('entry_probe_reset_before'):
+            probe += ['--reset-after', probe_spec['entry_probe_reset_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
+                      '--occurrence', str(int(probe_spec.get('entry_probe_reset_occurrence', 1)))]
+            if probe_spec.get('entry_probe_reset_before'):
                 # At the call site, without making the call (and without the delay).
                 probe.append('--reset-before')
-            if spec.get('entry_probe_reset_on_success'):
+            if probe_spec.get('entry_probe_reset_on_success'):
                 probe.append('--reset-on-success')
         run(['python3', ctx.tree / 'scripts/patch-xnu-entry-probe.py', payloads / 'kernel.macho', *screen, *probe],
             cwd=ctx.tree, env=dict(os.environ, UNIXNU_UEFI=str(ctx.uefi or ctx.tree / 'scripts/data/uefi-font')), log_file=ctx.logs / 'payload-patch.log')
@@ -286,7 +297,7 @@ def build(ctx, kernel=None):
     data_report = {'kernel_sha256': sha256_file(kernel), 'payload_kernel_sha256': sha256_file(payloads / 'kernel.macho'),
                    'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line,
                    'trust_cache_sha256': sha256_file(trust) if trust else None, 'gpu_addon_sha256': sha256_file(addon) if addon else None,
-                   'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(spec.get('panic_screen')),
+                   'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(probe_spec.get('panic_screen')),
                    'payload_sha256': sha256_file(image), 'payload_bytes': image.stat().st_size, 'hardware_tested': False}
     report.write_text(json.dumps(data_report, indent=2) + '\n')
     shutil.rmtree(stage)

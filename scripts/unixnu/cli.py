@@ -51,6 +51,18 @@ def common():
                    help='userdata: add a data object the kernel reads itself (policy table, firmware), '
                         'the bytes of FILE from OFFSET on (repeatable)')
     p.add_argument('--target', choices=('DEBUG', 'RELEASE'), help='EDK II build target')
+    p.add_argument('--entry-probe-reset-delay', type=int,
+                   help='payload: override entry_probe_reset_delay for this build')
+    p.add_argument('--entry-probe-reset-after', metavar='SYMBOL',
+                   help='payload: reset after this call instead of after MMU enable')
+    p.add_argument('--entry-probe-reset-in', metavar='FUNCTION',
+                   help='payload: function containing --entry-probe-reset-after (default _arm_init)')
+    p.add_argument('--entry-probe-reset-occurrence', type=int,
+                   help='payload: which call to --entry-probe-reset-after to use')
+    p.add_argument('--entry-probe-reset-on-success', action='store_true', default=None,
+                   help='payload: reset only when the selected callee returns zero')
+    p.add_argument('--entry-probe-panic-screen', action='store_true', default=None,
+                   help='payload: include the panic-screen renderer')
     return p
 
 
