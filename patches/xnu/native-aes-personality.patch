@@ -1,7 +1,7 @@
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
-@@ -39,4 +39,48 @@
+@@ -39,4 +39,62 @@
      "     'IOProviderClass' = IOPlatformExpertDevice;"
      "     'IOProbeScore'    = 0:32;"
      "   }"
@@ -36,7 +36,7 @@ diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 +    "     'IOProbeScore'    = 1000:32;"
 +    "   }"
 +#endif
-++#if defined(XNU_CHEESEBURGER_UFS) && XNU_CHEESEBURGER_UFS
++#if defined(XNU_CHEESEBURGER_UFS) && XNU_CHEESEBURGER_UFS
 +    "   ,{"
 +    "     'IOClass'         = CheeseburgerUfs;"
 +    "     'IOProviderClass' = IOPlatformDevice;"
