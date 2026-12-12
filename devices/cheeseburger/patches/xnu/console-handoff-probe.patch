@@ -1,8 +1,8 @@
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index 384118e..b2960cf 100644
+index 384118e..1b8962a 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -2788,6 +2788,20 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+@@ -2788,6 +2788,33 @@ vc_initialize(__unused struct vc_info * vinfo_p)
  	}
  }
  
@@ -10,6 +10,8 @@ index 384118e..b2960cf 100644
 +cheeseburger_console_probe(const struct vc_info *v)
 +{
 +	unsigned int enabled = 0;
++	volatile uint32_t *fb;
++	unsigned int x, y, width, height;
 +
 +	if (!PE_parse_boot_argn("console-diag-hold", &enabled, sizeof(enabled))) {
 +		return;
@@ -17,13 +19,24 @@ index 384118e..b2960cf 100644
 +	kprintf("\nCHEESEBURGER-CONSOLE base=0x%llx %ux%u row=%u depth=%u\n",
 +	    (uint64_t)v->v_baseaddr, v->v_width, v->v_height,
 +	    v->v_rowbytes, v->v_depth);
++	if ((v->v_depth == 32) && (v->v_baseaddr != 0) &&
++	    (v->v_rowbytes >= v->v_width * 4) && (v->v_width >= 176) && (v->v_height >= 96)) {
++		fb = (volatile uint32_t *)(uintptr_t)v->v_baseaddr;
++		width = 160;
++		height = 80;
++		for (y = 0; y < height; y++) {
++			for (x = 0; x < width; x++) {
++				fb[(v->v_height - 88 + y) * (v->v_rowbytes / 4) + 8 + x] = 0xFF00FFFF;
++			}
++		}
++	}
 +	delay(5 * 1000 * 1000);
 +}
 +
  void
  initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  {
-@@ -2922,6 +2936,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2922,6 +2949,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
