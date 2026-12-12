@@ -1356,6 +1356,10 @@ Boot (
     Persistent[1] = 0;           // start
     Persistent[2] = MessageBytes;
     CopyMem ((VOID *)(UINTN)(0xAC17E000ULL + 12), (VOID *)Message, MessageBytes);
+    for (UINTN Flush = 0; Flush < 12 + MessageBytes; Flush += 64) {
+      __asm__ volatile ("dc civac, %0" :: "r" (0xAC17E000ULL + Flush) : "memory");
+    }
+    __asm__ volatile ("dsb sy" ::: "memory");
     gBS->Stall (1000 * 1000);
   }
 
