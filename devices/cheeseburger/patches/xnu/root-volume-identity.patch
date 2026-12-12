@@ -10,7 +10,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +#endif
 +
  extern lck_rw_t rootvnode_rw_lock;
-@@ -1198,5 +1198,103 @@ bsd_init(void)
+@@ -1198,5 +1198,104 @@ bsd_init(void)
  }
  
 +#if defined(XNU_CHEESEBURGER_ROOT_PROBE) && XNU_CHEESEBURGER_ROOT_PROBE
@@ -25,6 +25,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +volatile uint32_t native_cheeseburger_root_device_selected;
 +volatile uint32_t native_cheeseburger_root_readonly;
 +volatile uint32_t native_cheeseburger_root_probe_result = 0xffffffffu;
++volatile uint32_t native_cheeseburger_root_control_count;
 +uint8_t native_cheeseburger_root_actual_uuid[16];
 +char native_cheeseburger_root_fs[MFSTYPENAMELEN];
 +char native_cheeseburger_root_dev[DEVMAXNAMESIZE];
@@ -32,6 +33,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +__attribute__((noinline)) int
 +native_cheeseburger_root_control(void)
 +{
++	__atomic_fetch_add(&native_cheeseburger_root_control_count, 1, __ATOMIC_RELAXED);
 +	return 0;
 +}
 +
