@@ -1387,10 +1387,11 @@ Boot (
   }
   {
     UINT64 RecordAddress = 0;
+    UINT64 RequestedRecordAddress;
     if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
       RecordAddress = 0x1E0000000ULL;
-    } else if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read-ramoops=1")) {
-      RecordAddress = 0xAC000000ULL;
+    } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
+      RecordAddress = (RequestedRecordAddress > 1) ? RequestedRecordAddress : 0xAC000000ULL;
     }
     if (RecordAddress != 0) {
     volatile UINT64 *Record = (volatile UINT64 *)(UINTN)RecordAddress;
