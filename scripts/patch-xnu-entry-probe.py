@@ -456,6 +456,7 @@ def main():
     parser.add_argument('--write-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and write one pixel')
     parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
     parser.add_argument('--record-build', type=lambda value: int(value, 0), default=0, help='64-bit build marker stored in the persistent record')
+    parser.add_argument('--reboot-bootloader', action='store_true', help='set the msm8998 IMEM restart reason to bootloader before the timed reset')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--reset-on-success', action='store_true', help='with --reset-after, reset only when the callee returns zero; park otherwise')
@@ -521,6 +522,8 @@ _start:
 
     if args.persist_record and (args.paint_framebuffer or args.paint_framebuffer_known):
         parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
+    if args.reboot_bootloader and not args.persist_record:
+        parser.error('--reboot-bootloader requires --persist-record')
     framebuffer_probes = args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known
     if any(framebuffer_probes) and (args.no_reset or not args.reset_after or args.reset_before):
         parser.error('framebuffer probes require --reset-after without --no-reset/--reset-before')
@@ -621,6 +624,14 @@ _start:
   str w8, [x7, #40]
   ldr w8, [{argsreg}, #0x50]
   str w8, [x7, #44]
+  dsb sy
+'''
+                if args.reboot_bootloader:
+                    record += '''
+  ldr x7, =0x146bf65c
+  movz w8, #0x5500
+  movk w8, #0x7766, lsl #16
+  str w8, [x7]
   dsb sy
 '''
                 source = source.replace('  msr SCTLR_EL1, x0\n', record + '  msr SCTLR_EL1, x0\n', 1)
