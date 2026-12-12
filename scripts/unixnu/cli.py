@@ -63,6 +63,8 @@ def common():
                    help='payload: reset only when the selected callee returns zero')
     p.add_argument('--entry-probe-panic-screen', action='store_true', default=None,
                    help='payload: include the panic-screen renderer')
+    p.add_argument('--entry-probe-paint-framebuffer', action='store_true', default=None,
+                   help='payload: map and paint the GOP framebuffer after --entry-probe-reset-after')
     return p
 
 
