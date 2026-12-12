@@ -456,6 +456,8 @@ def main():
     parser.add_argument('--map-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer but do not write it')
     parser.add_argument('--write-framebuffer-known', action='store_true', help='with --reset-after: map the known OnePlus 5 GOP framebuffer and write one pixel')
     parser.add_argument('--persist-record', metavar='PA', type=lambda value: int(value, 0), help='write a boot checkpoint record at this physical address')
+    parser.add_argument('--persist-console', metavar='PA', type=lambda value: int(value, 0), help='prime a Linux persistent-RAM console zone with a text checkpoint')
+    parser.add_argument('--persist-console-message', default='CHEESEBURGER CONSOLE CHECKPOINT', help='text stored by --persist-console')
     parser.add_argument('--record-build', type=lambda value: int(value, 0), default=0, help='64-bit build marker stored in the persistent record')
     parser.add_argument('--reboot-bootloader', action='store_true', help='set the msm8998 IMEM restart reason to bootloader before the timed reset')
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
@@ -521,8 +523,12 @@ _start:
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
-    if args.persist_record and (args.paint_framebuffer or args.paint_framebuffer_known):
-        parser.error('--persist-record and --paint-framebuffer select the same large cave; use separate diagnostic runs')
+    if args.persist_record and args.persist_console:
+        parser.error('select only one persistent-record format')
+    if (args.persist_record or args.persist_console) and (args.paint_framebuffer or args.paint_framebuffer_known):
+        parser.error('persistent records and --paint-framebuffer select the same large cave; use separate diagnostic runs')
+    if args.persist_console and len(args.persist_console_message.encode()) > 768:
+        parser.error('--persist-console-message is limited to 768 bytes')
     framebuffer_probes = args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known
     if any(framebuffer_probes) and (args.no_reset or not args.reset_after or args.reset_before):
         parser.error('framebuffer probes require --reset-after without --no-reset/--reset-before')
@@ -530,7 +536,7 @@ _start:
         parser.error('select only one framebuffer probe')
     if any(framebuffer_probes):
         CAVES[4] = PAINT_CAVE
-    if args.persist_record:
+    if args.persist_record or args.persist_console:
         CAVES[2] = PAINT_CAVE
     if args.reboot_bootloader:
         for candidate in range(PAINT_CAVE + PAINT_CAVE_SIZE, PAINT_CAVE + 0x40000, 4):
@@ -551,7 +557,7 @@ _start:
     def cave_size(stage):
         return PAINT_CAVE_SIZE if (((args.reboot_bootloader and stage == 3) or
                                    (any(framebuffer_probes) and stage == 4) or
-                                   (args.persist_record and stage == 2) or
+                                   ((args.persist_record or args.persist_console) and stage == 2) or
                                    (args.panic_after and stage == 5) or
                                    (args.console_after and stage == 6))) else CAVE_SIZE
 
@@ -667,6 +673,28 @@ _start:
   str w8, [x7, #44]
   dsb sy
 '''
+                source = source.replace('  msr SCTLR_EL1, x0\n', record + '  msr SCTLR_EL1, x0\n', 1)
+            if args.persist_console and stage == 2:
+                message = args.persist_console_message.encode() + b'\n'
+                lines = [
+                    f'  ldr x7, ={args.persist_console:#x}',
+                    '  mov w8, #0x4244',
+                    '  movk w8, #0x4347, lsl #16', # 0x43474244: persistent_ram signature
+                    '  str w8, [x7, #0]',
+                    '  str wzr, [x7, #4]',
+                    f'  mov w8, #{len(message)}',
+                    '  str w8, [x7, #8]',
+                ]
+                for offset in range(0, len(message), 8):
+                    chunk = message[offset:offset + 8]
+                    value = int.from_bytes(chunk.ljust(8, b'\0'), 'little')
+                    lines.append(f'  ldr x8, ={value:#x}')
+                    lines.append(f'  str x8, [x7, #{12 + offset}]')
+                for offset in range(0, 12 + len(message), 64):
+                    lines.append(f'  add x9, x7, #{offset}')
+                    lines.append('  dc civac, x9')
+                lines.extend(['  dsb sy'])
+                record = '\n'.join(lines) + '\n'
                 source = source.replace('  msr SCTLR_EL1, x0\n', record + '  msr SCTLR_EL1, x0\n', 1)
             if stage == 4 and args.reset_on_success and not args.reset_before:
                 source = source.replace('  bl callee\n', '  bl callee\n  cbnz x0, 3f\n', 1)

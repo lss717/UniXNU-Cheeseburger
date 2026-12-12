@@ -148,6 +148,8 @@ def build(ctx, kernel=None):
             ('map_framebuffer_known', 'entry_probe_map_framebuffer_known'),
             ('write_framebuffer_known', 'entry_probe_write_framebuffer_known'),
             ('persist_record', 'entry_probe_persist_record'),
+            ('persist_console', 'entry_probe_persist_console'),
+            ('persist_console_message', 'entry_probe_persist_console_message'),
             ('record_build', 'entry_probe_record_build'),
             ('reboot_bootloader', 'entry_probe_reboot_bootloader'),
             ('panic_screen', 'entry_probe_panic_screen'),
@@ -247,6 +249,10 @@ def build(ctx, kernel=None):
         if probe_spec.get('persist_record') is not None:
             probe += ['--persist-record', hex(int(probe_spec['persist_record']))]
             probe += ['--record-build', hex(int(probe_spec.get('record_build', 0)))]
+        if probe_spec.get('persist_console') is not None:
+            probe += ['--persist-console', hex(int(probe_spec['persist_console']))]
+            probe += ['--persist-console-message', str(probe_spec.get('persist_console_message') or 'CHEESEBURGER CONSOLE CHECKPOINT')]
+        if probe_spec.get('persist_record') is not None or probe_spec.get('persist_console') is not None:
             if probe_spec.get('reboot_bootloader'):
                 probe.append('--reboot-bootloader')
         run(['python3', ctx.tree / 'scripts/patch-xnu-entry-probe.py', payloads / 'kernel.macho', *screen, *probe],

@@ -81,6 +81,10 @@ def common():
                    help='payload: map the known OnePlus 5 GOP framebuffer and write one pixel')
     p.add_argument('--entry-probe-persist-record', metavar='PA', type=lambda value: int(value, 0),
                    help='payload: write an early checkpoint record at physical address PA')
+    p.add_argument('--entry-probe-persist-console', metavar='PA', type=lambda value: int(value, 0),
+                   help='payload: prime a Linux persistent-RAM console zone at physical address PA')
+    p.add_argument('--entry-probe-persist-console-message', metavar='TEXT',
+                   help='payload: text stored by --entry-probe-persist-console')
     p.add_argument('--entry-probe-record-build', metavar='HEX', type=lambda value: int(value, 0),
                    help='payload: 64-bit build marker in the persistent record')
     p.add_argument('--entry-probe-reboot-bootloader', action='store_true', default=None,
