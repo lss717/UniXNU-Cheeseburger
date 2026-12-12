@@ -199,6 +199,8 @@ def build(ctx, kernel=None):
             probe += ['--reset-after', spec['entry_probe_reset_after'], '--in', spec.get('entry_probe_reset_in', '_arm_init'),
                       '--occurrence', str(int(spec.get('entry_probe_reset_occurrence', 1)))]
             if spec.get('entry_probe_reset_before'):
+            if spec.get('entry_probe_reset_on_success'):
+                probe.append('--reset-on-success')
                 # At the call site, without making the call (and without the delay).
                 probe.append('--reset-before')
         run(['python3', ctx.tree / 'scripts/patch-xnu-entry-probe.py', payloads / 'kernel.macho', *screen, *probe],
