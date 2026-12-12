@@ -57,7 +57,7 @@ static u8 *map_framebuffer (u64 physical, u64 bytes)
   if (!ML_IO_MAP || !physical || !size) {
     return 0;
   }
-  mapped = ((u64 (*)(u64, u64, u32))ML_IO_MAP)(physical & ~3UL, size, 6);
+  mapped = ((u64 (*)(u64, u64, u32))ML_IO_MAP)(physical & ~3UL, size, 7);
   return (u8 *)mapped;
 }
 
