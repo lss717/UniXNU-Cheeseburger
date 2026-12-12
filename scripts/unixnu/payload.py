@@ -144,7 +144,9 @@ def build(ctx, kernel=None):
             ('paint_framebuffer', 'entry_probe_paint_framebuffer'),
             ('persist_record', 'entry_probe_persist_record'),
             ('record_build', 'entry_probe_record_build'),
-            ('panic_screen', 'entry_probe_panic_screen')):
+            ('panic_screen', 'entry_probe_panic_screen'),
+            ('panic_after', 'entry_probe_panic_after'),
+            ('panic_message', 'entry_probe_panic_message')):
         value = getattr(args, attribute, None)
         if value is not None:
             probe_spec[key] = value
@@ -204,10 +206,15 @@ def build(ctx, kernel=None):
     payloads.mkdir(parents=True)
     shutil.copyfile(kernel, payloads / 'kernel.macho')
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
-    if probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay'):
+    if (probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay') or
+            probe_spec.get('panic_after')):
         probe = (['--reset-delay', str(int(probe_spec['entry_probe_reset_delay']))]
                  if probe_spec.get('entry_probe_reset_delay') else ['--no-reset'])
-        screen = ['--panic-screen'] if probe_spec.get('panic_screen') else []
+        screen = ['--panic-screen'] if probe_spec.get('panic_screen') or probe_spec.get('panic_after') else []
+        if probe_spec.get('panic_after'):
+            probe += ['--panic-after', probe_spec['panic_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
+                      '--occurrence', str(int(probe_spec.get('entry_probe_reset_occurrence', 1))),
+                      '--panic-message', str(probe_spec.get('panic_message') or 'CHEESEBURGER CHECKPOINT')]
         if probe_spec.get('entry_probe_reset_delay') and probe_spec.get('entry_probe_reset_after'):
             # Stage 4 in place of stage 3: reset after the Nth call to SYMBOL in FUNCTION.
             probe += ['--reset-after', probe_spec['entry_probe_reset_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
@@ -305,7 +312,7 @@ def build(ctx, kernel=None):
     data_report = {'kernel_sha256': sha256_file(kernel), 'payload_kernel_sha256': sha256_file(payloads / 'kernel.macho'),
                    'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line,
                    'trust_cache_sha256': sha256_file(trust) if trust else None, 'gpu_addon_sha256': sha256_file(addon) if addon else None,
-                   'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(probe_spec.get('panic_screen')),
+                   'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(probe_spec.get('panic_screen')), 'panic_after': probe_spec.get('panic_after'), 'panic_message': probe_spec.get('panic_message'),
                    'payload_sha256': sha256_file(image), 'payload_bytes': image.stat().st_size, 'hardware_tested': False}
     report.write_text(json.dumps(data_report, indent=2) + '\n')
     shutil.rmtree(stage)
