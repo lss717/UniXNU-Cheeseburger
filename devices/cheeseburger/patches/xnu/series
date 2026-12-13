@@ -4,3 +4,4 @@ boot-args-abi.patch
 root-volume-identity.patch
 console-handoff-probe.patch
 early-framebuffer-fallback.patch
+msm8998-cpu-topology.patch

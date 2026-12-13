@@ -1,0 +1,20 @@
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index 75b7954..b1c494f 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -91,8 +91,13 @@
+ #include <pexpert/arm64/BCM2837.h>
+ 
+ #define MAX_L2_CLINE                   6
+-#define MAX_CPUS                       4
+-#define MAX_CPU_CLUSTERS               1
++/* OnePlus 5 MSM8998: four CPUs per physical cluster, regs 0-3 and 0x100-0x103. */
++#define MAX_CPUS                       8
++#define MAX_CPU_CLUSTERS               2
++#define MAX_CPU_CLUSTER_PHY_ID         1
++/* MPIDR Affinity1 distinguishes the two clusters; keep __ARM_AMP__ unset so the
++ * existing SMP pset/scheduler behavior is not changed by this topology repair. */
++#define HAS_CLUSTER                    1
+ 
+ #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
+ #endif  /* ARM64_BOARD_CONFIG_BCM2837 */
