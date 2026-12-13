@@ -147,6 +147,7 @@ def build(ctx, kernel=None):
             ('entry_probe_reset_delay', 'entry_probe_reset_delay'),
             ('entry_probe_no_reset', 'entry_probe_no_reset'),
             ('entry_probe_reset_after', 'entry_probe_reset_after'),
+            ('entry_probe_reset_after_address', 'entry_probe_reset_after_address'),
             ('entry_probe_reset_in', 'entry_probe_reset_in'),
             ('entry_probe_reset_occurrence', 'entry_probe_reset_occurrence'),
             ('entry_probe_reset_on_success', 'entry_probe_reset_on_success'),
@@ -226,6 +227,7 @@ def build(ctx, kernel=None):
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
     if (probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay') or
             probe_spec.get('entry_probe_no_reset') or
+            probe_spec.get('entry_probe_reset_after_address') is not None or
             probe_spec.get('panic_after') or probe_spec.get('console_after')):
         probe = entry_probe_mode(probe_spec)
         screen = ['--panic-screen'] if probe_spec.get('panic_screen') or probe_spec.get('panic_after') else []
@@ -237,6 +239,8 @@ def build(ctx, kernel=None):
             probe += ['--console-after', probe_spec['console_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
                       '--occurrence', str(int(probe_spec.get('entry_probe_reset_occurrence', 1))),
                       '--console-message', str(probe_spec.get('console_message') or 'CHEESEBURGER CONSOLE')]
+        if probe_spec.get('entry_probe_reset_after_address') is not None:
+            probe += ['--reset-after-address', hex(int(probe_spec['entry_probe_reset_after_address']))]
         if probe_spec.get('entry_probe_reset_delay') and probe_spec.get('entry_probe_reset_after'):
             # Stage 4 in place of stage 3: reset after the Nth call to SYMBOL in FUNCTION.
             probe += ['--reset-after', probe_spec['entry_probe_reset_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),

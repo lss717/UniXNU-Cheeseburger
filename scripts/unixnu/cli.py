@@ -57,6 +57,8 @@ def common():
                    help='payload: keep the entry/MMU paint stages but do not install a reset probe')
     p.add_argument('--entry-probe-reset-after', metavar='SYMBOL',
                    help='payload: reset after this call instead of after MMU enable')
+    p.add_argument('--entry-probe-reset-after-address', metavar='VA', type=lambda value: int(value, 0),
+                   help='payload: replay the instruction at VA and reset immediately after it')
     p.add_argument('--entry-probe-reset-in', metavar='FUNCTION',
                    help='payload: function containing --entry-probe-reset-after (default _arm_init)')
     p.add_argument('--entry-probe-reset-occurrence', type=int,
