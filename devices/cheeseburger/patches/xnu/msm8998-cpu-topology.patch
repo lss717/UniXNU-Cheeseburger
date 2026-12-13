@@ -1,5 +1,3 @@
-diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
-index 75b7954..b1c494f 100644
 --- a/pexpert/pexpert/arm64/board_config.h
 +++ b/pexpert/pexpert/arm64/board_config.h
 @@ -91,8 +91,13 @@
@@ -12,9 +10,67 @@ index 75b7954..b1c494f 100644
 +#define MAX_CPUS                       8
 +#define MAX_CPU_CLUSTERS               2
 +#define MAX_CPU_CLUSTER_PHY_ID         1
-+/* MPIDR Affinity1 distinguishes the two clusters; keep __ARM_AMP__ unset so the
-+ * existing SMP pset/scheduler behavior is not changed by this topology repair. */
-+#define HAS_CLUSTER                    1
++/* Use MPIDR Affinity1 to identify the two physical clusters. HAS_CLUSTER stays
++ * unset because it also selects Apple-only CPU_OVRD system-register paths. */
++#define HAS_MPIDR_CLUSTER              1
  
  #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
  #endif  /* ARM64_BOARD_CONFIG_BCM2837 */
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -143,7 +143,7 @@
+ 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
+ 	add		x19, x19, EXT(ResetHandlerData)@pageoff
+ 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ 	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
+ #else
+ 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -95,7 +95,7 @@
+ #define MPIDR_CPU_ID(mpidr_el1_val)             (((mpidr_el1_val) & MPIDR_AFF0_MASK) >> MPIDR_AFF0_SHIFT)
+ #define MPIDR_CLUSTER_ID(mpidr_el1_val)         (((mpidr_el1_val) & MPIDR_AFF1_MASK) >> MPIDR_AFF1_SHIFT)
+ 
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ static uint8_t cluster_initialized = 0;
+ #endif
+ 
+@@ -1037,7 +1037,7 @@
+ 		 * on the value provided by EDT. Instead, use the MPIDR value to see if we have
+ 		 * seen this exact cluster before. If so, then reuse that cluster ID for this CPU.
+ 		 */
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ 		uint32_t phys_cluster_id = MPIDR_CLUSTER_ID(cpu->phys_id);
+ #else
+ 		uint32_t phys_cluster_id = (cpu->cluster_type == CLUSTER_TYPE_P);
+@@ -1071,7 +1071,7 @@
+ 			ml_read_reg_range(child, "cpm-impl-reg", &cluster->cpm_IMPL_pa, &cluster->cpm_IMPL_len);
+ 		}
+ 
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ 		if (MPIDR_CPU_ID(cpu->phys_id) > cluster_max_cpu_phys_id[phys_cluster_id]) {
+ 			cluster_max_cpu_phys_id[phys_cluster_id] = MPIDR_CPU_ID(cpu->phys_id);
+ 		}
+@@ -1091,7 +1091,7 @@
+ 
+ 	}
+ 
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ 	/*
+ 	 * Build the cluster offset array, ensuring that the region reserved
+ 	 * for each physical cluster contains enough entries to be indexed
+@@ -1409,7 +1409,7 @@
+ 	this_cpu_datap->cpu_l3_id = in_processor_info->l3_cache_id;
+ 	this_cpu_datap->cpu_l3_size = in_processor_info->l3_cache_size;
+ 
+-#if HAS_CLUSTER
++#if HAS_CLUSTER || HAS_MPIDR_CLUSTER
+ 	this_cpu_datap->cluster_master = !OSTestAndSet(this_cpu_datap->cpu_cluster_id, &cluster_initialized);
+ #else /* HAS_CLUSTER */
+ 	this_cpu_datap->cluster_master = is_boot_cpu;
