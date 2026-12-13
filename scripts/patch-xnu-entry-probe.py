@@ -25,6 +25,10 @@ channels. The stage code lives in the zero padding after the kernel entry
                                         did the kernel get past that call?
                                         With --reset-before --reset-before-delay, the
                                         same timed reset stops just before the call.
+  stage 4 (--reset-after-address VA)    replay one non-PC-relative instruction at
+                                        VA in the cave, then run the same wait and
+                                        reset. This brackets straight-line code that
+                                        contains no call to use with --reset-after.
 
 The bars are the 1/16th bands of the frame buffer below the green one that
 DarwinBoot paints (band index = stage). Each patch site is checked against its
@@ -138,6 +142,29 @@ _start:
 RESET_BEFORE_DELAY = """.text
 .global _start
 _start:
+  mrs x1, cntpct_el0
+  ldr x2, ={ticks}
+  add x2, x1, x2
+1:
+  isb
+  mrs x1, cntpct_el0
+  cmp x1, x2
+  b.lo 1b
+  movz w0, #0x0009
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+2:
+  wfe
+  b 2b
+""" + ".ltorg\n"
+
+RESET_AFTER_INSTRUCTION = """.text
+.global _start
+_start:
+  .word {instruction:#010x}
   mrs x1, cntpct_el0
   ldr x2, ={ticks}
   add x2, x1, x2
@@ -451,6 +478,19 @@ def branch(from_va, to_va):
     return 0x14000000 | (delta & 0x3FFFFFF)
 
 
+def replayable_instruction(word):
+    """Whether copying one instruction to the stage-4 cave preserves its meaning."""
+    # Reject PC-relative branches, ADR/ADRP and literal loads.
+    return not (
+        (word & 0x7C000000) == 0x14000000 or  # B/BL
+        (word & 0xFF000010) == 0x54000000 or  # B.cond
+        (word & 0x7E000000) == 0x34000000 or  # CBZ/CBNZ
+        (word & 0x7E000000) == 0x36000000 or  # TBZ/TBNZ
+        (word & 0x9F000000) == 0x10000000 or  # ADR/ADRP
+        (word & 0x3B000000) == 0x18000000     # LDR/PRFM literal
+    )
+
+
 def assemble(source, va, symbols, workdir):
     asm, obj, elf, binary = (workdir / name for name in ('cave.S', 'cave.o', 'cave.elf', 'cave.bin'))
     asm.write_text(source)
@@ -468,6 +508,7 @@ def main():
     parser.add_argument('kernel', type=Path, help='the COPY of the kernel to patch in place')
     parser.add_argument('--reset-delay', type=int, default=6, help='seconds before the reset')
     parser.add_argument('--reset-after', metavar='SYMBOL', help='place the reset after this call in arm_init instead of stage 3')
+    parser.add_argument('--reset-after-address', metavar='VA', type=lambda value: int(value, 0), help='replay one non-PC-relative instruction at VA, then place the same reset after it')
     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
     parser.add_argument('--reset-before-delay', action='store_true', help='with --reset-before, keep --reset-delay and the normal reset implementation instead of resetting immediately')
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
@@ -490,13 +531,22 @@ def main():
     parser.add_argument('--reset-on-success', action='store_true', help='with --reset-after, reset only when the callee returns zero; park otherwise')
     parser.add_argument('--in', dest='function', default='_arm_init', help='function that makes the call (default _arm_init)')
     args = parser.parse_args()
+    if args.reset_after and args.reset_after_address is not None:
+        raise SystemExit('--reset-after and --reset-after-address are mutually exclusive')
+    if args.reset_after_address is not None:
+        if args.reset_before or args.reset_before_delay or args.reset_on_success or args.no_reset:
+            raise SystemExit('--reset-after-address cannot be combined with reset-before, reset-on-success or no-reset')
+        if (args.panic_after or args.console_after or args.watchdog_wait or args.reboot_bootloader or
+                args.paint_framebuffer or args.paint_framebuffer_known or args.map_framebuffer_known or
+                args.write_framebuffer_known or args.persist_record or args.persist_console):
+            raise SystemExit('--reset-after-address cannot be combined with another probe type')
     if args.reset_before and not args.reset_after:
         raise SystemExit('--reset-before requires --reset-after')
     if args.reset_before_delay and not args.reset_before:
         raise SystemExit('--reset-before-delay requires --reset-before')
-    if args.panic_after and (args.reset_after or args.reset_before or args.paint_framebuffer or args.persist_record):
+    if args.panic_after and (args.reset_after or args.reset_after_address is not None or args.reset_before or args.paint_framebuffer or args.persist_record):
         raise SystemExit('--panic-after cannot be combined with reset, paint or persistent-record probes')
-    if args.console_after and (args.reset_after or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
+    if args.console_after and (args.reset_after or args.reset_after_address is not None or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
         raise SystemExit('--console-after cannot be combined with another probe')
     if args.panic_after and not args.panic_screen:
         raise SystemExit('--panic-after requires --panic-screen')
@@ -597,6 +647,7 @@ _start:
             raise SystemExit(f'Padding at {va:#x} is not empty')
 
     # (site, cave stage, symbols the cave is linked with)
+    displaced_instruction = None
     sites = [(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
              (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
     if args.console_after:
@@ -634,6 +685,15 @@ _start:
                 stage4_symbols['PMAP_MAP_BD_WCOMB'] = kernel_names['_pmap_map_bd_with_options']
         sites.append((call_va, 4, stage4_symbols))
         description = f'stage 4 {"delayed reset before" if (args.reset_before and args.reset_before_delay) else ("reset before" if args.reset_before else "reset after")} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
+    elif args.reset_after_address is not None:
+        instruction_va = args.reset_after_address
+        if instruction_va % 4:
+            raise SystemExit('--reset-after-address must be 4-byte aligned')
+        displaced_instruction = word(instruction_va)
+        if not replayable_instruction(displaced_instruction):
+            raise SystemExit(f'{instruction_va:#x} holds a PC-relative instruction {displaced_instruction:#010x}; refusing relocation')
+        sites.append((instruction_va, 4, {}))
+        description = f'stage 4 delayed reset after replaying instruction at {instruction_va:#x} ({displaced_instruction:#010x})'
     else:
         stage3_symbols = {'target': AFTER_MMU_VA + 4}
         if args.reboot_bootloader:
@@ -677,7 +737,9 @@ _start:
   dsb sy
 9:
 '''
-                if stage == 4 and args.reset_before:
+                if stage == 4 and args.reset_after_address is not None:
+                    source = RESET_AFTER_INSTRUCTION.format(instruction=displaced_instruction, ticks=TIMEBASE * args.reset_delay)
+                elif stage == 4 and args.reset_before:
                     source = (RESET_BEFORE_DELAY if args.reset_before_delay else RESET_BEFORE).format(ticks=TIMEBASE * args.reset_delay)
                 else:
                     source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
