@@ -16,6 +16,7 @@
 ../../../../../patches/xnu/mockfs-typed-allocation.patch
 ../../../../../patches/xnu/native-4k-bootstrap-capacity.patch
 ../../../../../patches/xnu/native-4k-signature-hash-cache.patch
+../../../../../patches/xnu/native-prelink-slid-top.patch
 ../../../../../patches/xnu/native-4k-user-abi.patch
 ../../../../../patches/xnu/native-aes-personality.patch
 ../../../../../patches/xnu/enable-native-arm-asm.patch

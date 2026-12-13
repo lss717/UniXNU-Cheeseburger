@@ -1,0 +1,14 @@
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2215,7 +2215,9 @@
+ 		assert(segDATACONSTB == segTEXTB + segSizeTEXT);
+ 		assert(segTEXTEXECB == segDATACONSTB + segSizeDATACONST);
+ 		vm_kernel_etext = segTEXTB + segSizeTEXT + segSizeDATACONST + segSizeTEXTEXEC;
+-		vm_kernel_slid_top = vm_prelink_einfo;
++		/* Static prelink code and data may be placed after __PRELINK_INFO. */
++		vm_kernel_slid_top = MAX(vm_prelink_einfo,
++		    MAX(vm_prelink_etext, vm_prelink_edata));
+ 	}
+ 
+ 	dynamic_memory_begin = ROUND_TWIG(dynamic_memory_begin);
