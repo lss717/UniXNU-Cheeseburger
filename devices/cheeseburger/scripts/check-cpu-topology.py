@@ -64,7 +64,8 @@ def macros(board_config):
     end = text.index("#endif", start)
     block = text[start:end]
     values = {}
-    for name in ("MAX_CPUS", "MAX_CPU_CLUSTERS", "MAX_CPU_CLUSTER_PHY_ID", "HAS_CLUSTER", "__ARM_AMP__"):
+    for name in ("MAX_CPUS", "MAX_CPU_CLUSTERS", "MAX_CPU_CLUSTER_PHY_ID", "HAS_CLUSTER",
+                 "HAS_MPIDR_CLUSTER", "__ARM_AMP__"):
         match = re.search(rf"^#define\s+{re.escape(name)}\s+([0-9]+)", block, re.MULTILINE)
         values[name] = int(match.group(1)) if match else None
     return values, block
@@ -134,12 +135,14 @@ parser.add_argument("--machine-routines", required=True, type=Path)
 parser.add_argument("--report", type=Path)
 args = parser.parse_args()
 values, block = macros(args.board_config)
-required = ("MAX_CPUS", "MAX_CPU_CLUSTERS", "MAX_CPU_CLUSTER_PHY_ID", "HAS_CLUSTER")
+required = ("MAX_CPUS", "MAX_CPU_CLUSTERS", "MAX_CPU_CLUSTER_PHY_ID", "HAS_MPIDR_CLUSTER")
 missing = [name for name in required if values[name] is None]
 if missing:
     raise SystemExit(f"missing BCM2837 macro(s): {', '.join(missing)}")
-if values["HAS_CLUSTER"] != 1:
-    raise SystemExit("HAS_CLUSTER must be 1 for MPIDR Affinity1 cluster lookup")
+if values["HAS_MPIDR_CLUSTER"] != 1:
+    raise SystemExit("HAS_MPIDR_CLUSTER must be 1 for MPIDR Affinity1 cluster lookup")
+if values["HAS_CLUSTER"] not in (None, 0):
+    raise SystemExit("HAS_CLUSTER must stay unset to avoid Apple-only CPU_OVRD paths")
 if values["MAX_CPU_CLUSTER_PHY_ID"] != values["MAX_CPU_CLUSTERS"] - 1:
     raise SystemExit("MAX_CPU_CLUSTER_PHY_ID must cover every physical cluster")
 if values["__ARM_AMP__"] is not None:
@@ -147,10 +150,10 @@ if values["__ARM_AMP__"] is not None:
 start_text = args.start_asm.read_text(encoding="utf-8")
 mpidr_section = start_text[start_text.index("mrs\t\tx15, MPIDR_EL1"):]
 mpidr_section = mpidr_section[:mpidr_section.index("ldr\t\tx1,")]
-if "#if HAS_CLUSTER" not in mpidr_section or "#0xFFFF" not in mpidr_section:
+if "#if HAS_CLUSTER || HAS_MPIDR_CLUSTER" not in mpidr_section or "#0xFFFF" not in mpidr_section:
     raise SystemExit("start.s does not use HAS_CLUSTER/Affinity1+AFF0 CPU matching")
 machine_text = args.machine_routines.read_text(encoding="utf-8")
-if "#if HAS_CLUSTER" not in machine_text or "phys_cluster_id = MPIDR_CLUSTER_ID(cpu->phys_id)" not in machine_text:
+if "#if HAS_CLUSTER || HAS_MPIDR_CLUSTER" not in machine_text or "phys_cluster_id = MPIDR_CLUSTER_ID(cpu->phys_id)" not in machine_text:
     raise SystemExit("machine_routines.c does not select MPIDR Affinity1 under HAS_CLUSTER")
 if "assert(phys_cluster_id <= MAX_CPU_CLUSTER_PHY_ID)" not in machine_text:
     raise SystemExit("physical-cluster assertion was removed")
@@ -160,8 +163,9 @@ if [row["reg"] for row in rows] != expected_regs:
     raise SystemExit(f"unexpected CPU regs: {[row['reg'] for row in rows]}")
 if [row["cluster_type"] for row in rows] != ["P", "P", "P", "P", "E", "E", "E", "E"]:
     raise SystemExit("P/E raw values changed")
-one = simulate(rows, 1, values["HAS_CLUSTER"], values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
-eight = simulate(rows, 8, values["HAS_CLUSTER"], values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
+uses_mpidr_cluster = values["HAS_CLUSTER"] == 1 or values["HAS_MPIDR_CLUSTER"] == 1
+one = simulate(rows, 1, uses_mpidr_cluster, values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
+eight = simulate(rows, 8, uses_mpidr_cluster, values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
 if one["cluster_count"] != 1 or one["cpus"][0]["phys_cluster_id"] != 0:
     raise SystemExit(f"unexpected cpus=1 topology: {one}")
 if eight["cluster_count"] != 2 or eight["per_cluster_cpu_counts"] != {"0": 4, "1": 4}:
