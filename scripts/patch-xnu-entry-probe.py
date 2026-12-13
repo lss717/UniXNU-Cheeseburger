@@ -424,12 +424,18 @@ def rebase(kernel, data):
             raise SystemExit('Require one verified SCTLR/ISB/CPACR entry sequence')
         MMU_ENABLE_VA = matches[0]
         AFTER_MMU_VA = MMU_ENABLE_VA + 0x20
-    # Native 4 KiB kernels can move or reuse the historical padding. Choose a
-    # nearby zero run wide enough for all four probe caves, never overwrite code.
-    if any(any(data[file_offset(va):file_offset(va) + CAVE_SIZE]) for va in CAVES.values()):
+    # Native 4 KiB kernels can move or reuse the historical padding. The
+    # assembler may align a cave's input section to eight bytes, so every cave
+    # base must be eight-byte aligned; otherwise the linked BL target is four
+    # bytes before the intended symbol. Choose an aligned zero run wide enough
+    # for all four probes and never overwrite code.
+    if (any(va % 8 for va in CAVES.values()) or
+            any(any(data[file_offset(va):file_offset(va) + CAVE_SIZE]) for va in CAVES.values())):
         need = CAVE_SIZE * len(CAVES)
+        low = (START_FIRST_CPU - 0x40000 + 7) & ~7
+        high = START_FIRST_CPU + 0x40000
         start = None
-        for candidate in range(START_FIRST_CPU - 0x40000, START_FIRST_CPU + 0x40000, 4):
+        for candidate in range(low, high, 8):
             try:
                 at = file_offset(candidate)
             except SystemExit:
@@ -444,7 +450,7 @@ def rebase(kernel, data):
             else:
                 start = None
         else:
-            raise SystemExit('No nearby empty padding for the entry probe caves')
+            raise SystemExit('No nearby aligned empty padding for the entry probe caves')
     paint_start = max(va + CAVE_SIZE for va in CAVES.values())
     for candidate in range(paint_start, paint_start + 0x40000, 4):
         try:
@@ -519,13 +525,29 @@ def relocate_instruction(word, from_va, to_va):
 
 
 def assemble(source, va, symbols, workdir):
-    asm, obj, elf, binary = (workdir / name for name in ('cave.S', 'cave.o', 'cave.elf', 'cave.bin'))
+    asm, obj, elf, binary, script = (workdir / name for name in (
+        'cave.S', 'cave.o', 'cave.elf', 'cave.bin', 'cave.ld'))
     asm.write_text(source)
     clang = tool('clang')
     lld = tool('ld.lld')
     objcopy = tool('llvm-objcopy')
+    nm = tool('llvm-nm')
+    # -Ttext may round _start up to a stronger section alignment. The caller
+    # copies the returned binary at va, so an implicit four-byte shift would
+    # retarget BL instructions to the preceding address. Pin the section VMA
+    # exactly and verify the linked entry before returning any code.
+    script.write_text(
+        f'SECTIONS {{ . = {va:#x}; .text : {{ *(.text*) *(.rodata*) }} '
+        '/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.ARM.*) } }\n')
     subprocess.run([clang, '--target=aarch64-none-elf', '-c', asm, '-o', obj], check=True)
-    subprocess.run([lld, f'-Ttext={va:#x}', *[f'--defsym={name}={value:#x}' for name, value in symbols.items()], '-e', '_start', obj, '-o', elf], check=True)
+    subprocess.run([lld, '-T', script, *[f'--defsym={name}={value:#x}' for name, value in symbols.items()], '-e', '_start', obj, '-o', elf], check=True)
+    starts = {}
+    for line in subprocess.run([nm, '-n', elf], capture_output=True, text=True, check=True).stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            starts[parts[2]] = int(parts[0], 16)
+    if starts.get('_start') != va:
+        raise SystemExit(f'cave entry linked at {starts.get("_start", -1):#x}, expected {va:#x}')
     subprocess.run([objcopy, '-O', 'binary', elf, binary], check=True)
     return binary.read_bytes()
 
