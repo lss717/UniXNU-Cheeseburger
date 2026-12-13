@@ -118,6 +118,10 @@ class EmitTests(unittest.TestCase):
         self.assertEqual(report['module_entrypoints']['test.component']['start_va'], 0x7000)
         kmod = backed_offset(macho(output)['segments'], 0x9000 + 156, 8, len(output))
         self.assertEqual(struct.unpack_from('<Q', output, kmod)[0], 0x6000)
+        start_stop = backed_offset(macho(output)['segments'], 0x9000 + 180, 16, len(output))
+        self.assertEqual(struct.unpack_from('<2Q', output, start_stop), (0x7000, 0x7000))
+        self.assertEqual(report['module_entrypoints']['test.component']['start_va'], 0x7000)
+        self.assertEqual(report['module_entrypoints']['test.component']['stop_va'], 0x7000)
         segments = macho(output)['segments']
         at = backed_offset(segments, 0x7000, 0x1000, len(output))
         self.assertEqual(output[at:at + 0x1000], original[0x2000:0x3000])

@@ -233,9 +233,20 @@ def emit(native_data, original_data, roots, slide, early_security_init=None):
         if address:
             if address != entries[identifier]['_PrelinkExecutableLoadAddr']:
                 raise ValueError('Original kmod address disagrees with its component header')
-            struct.pack_into('<Q', output, new_offset(va + slide + 156, 8), address + slide)
+            slid_address = address + slide
+            if slid_address < address:
+                raise ValueError('kmod address slide overflows')
+            struct.pack_into('<Q', output, new_offset(va + slide + 156, 8), slid_address)
+        start_slid = start + slide if start else 0
+        stop_slid = stop + slide if stop else 0
+        if (start and start_slid < start) or (stop and stop_slid < stop):
+            raise ValueError('kmod entrypoint slide overflows')
+        if start:
+            struct.pack_into('<Q', output, new_offset(va + slide + 180, 8), start_slid)
+        if stop:
+            struct.pack_into('<Q', output, new_offset(va + slide + 188, 8), stop_slid)
         report['module_entrypoints'][identifier] = {'kmod_info_va': va + slide,
-            'start_va': start + slide if start else 0, 'stop_va': stop + slide if stop else 0}
+            'start_va': start_slid, 'stop_va': stop_slid}
     headers = sorted(entries[name]['_PrelinkExecutableLoadAddr'] + slide for name in report['components'])
     prelink_text = next(s for s in new_segments if s['name'] == '__PRELINK_TEXT')
     index_size = len(headers) * 8
