@@ -1,0 +1,120 @@
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / 'out/feeds/xnu-c465a9f8/pexpert/gen/bootargs.c'
+DRIVER = ROOT / 'drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp'
+
+
+def extract_definition(text, name):
+    for match in re.finditer(rf'\b{name}\s*\(', text):
+        brace = text.find('{', match.end())
+        semicolon = text.find(';', match.end())
+        if brace < 0 or (semicolon >= 0 and semicolon < brace):
+            continue
+        line_start = text.rfind('\n', 0, match.start()) + 1
+        previous_line_start = text.rfind('\n', 0, max(0, line_start - 1)) + 1
+        prefix = text[previous_line_start:line_start].strip()
+        return_types = {'static boolean_t', 'boolean_t', 'static int', 'int'}
+        if prefix not in return_types:
+            continue
+        start = previous_line_start
+        break
+    else:
+        raise ValueError(f'definition not found: {name}')
+
+    depth = 1
+    index = brace + 1
+    while depth:
+        if text[index] == '{':
+            depth += 1
+        elif text[index] == '}':
+            depth -= 1
+        index += 1
+    return text[start:index]
+
+
+class TargetBootArgTests(unittest.TestCase):
+    def test_driver_requires_forced_string_parser_and_untruncated_buffer(self):
+        source = DRIVER.read_text(encoding='utf-8')
+        self.assertIn('PE_parse_boot_arg_str("cufs"', source)
+        self.assertNotIn('PE_parse_boot_argn("cufs"', source)
+        self.assertRegex(source, r'char challengeNonce_\[\d+\] = \{\};')
+        size = int(re.search(r'char challengeNonce_\[(\d+)\] = \{\};', source).group(1))
+        self.assertGreater(size, 33)
+
+    @unittest.skipUnless(SOURCE.is_file() and shutil.which('clang'), 'target XNU bootargs source and clang are required')
+    def test_target_xnu_parser_nonce_forms(self):
+        text = SOURCE.read_text(encoding='utf-8')
+        functions = [
+            'PE_parse_boot_argn_internal', 'PE_parse_boot_argn', 'PE_parse_boot_arg_str',
+            'isargsep', 'argstrcpy', 'argstrcpy2', 'argnumcpy', 'getval',
+        ]
+        struct_start = text.index('struct i24 {')
+        struct_end = text.index('};', struct_start) + 2
+        extracted = text[struct_start:struct_end] + '\n\n' + '\n\n'.join(
+            extract_definition(text, name) for name in functions
+        )
+        harness = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int boolean_t;
+typedef boolean_t (*argsep_func_t)(char);
+#define NUM 0
+#define STR 1
+#define TRUE 1
+#define FALSE 0
+static boolean_t isargsep(char);
+static int argstrcpy(char *, char *);
+static int argstrcpy2(char *, char *, unsigned);
+static int argnumcpy(long long, void *, unsigned);
+static int getval(char *, long long *, argsep_func_t, boolean_t);
+static boolean_t PE_parse_boot_argn_internal(char *, const char *, void *, int, boolean_t);
+static char g_args[1024];
+static char *PE_boot_args(void) { return g_args; }
+__EXTRACTED__
+int main(void) {
+    const char *current = "79adf530968266d2f44a25e57de6e681";
+    const char *all_digits = "12345678901234567890123456789012";
+    const char *leading_zero_octal = "00000000123456701234567012345670";
+    char a[65], b[65], long_value[65];
+    snprintf(g_args, sizeof(g_args), "cpus=1 cufs=%s tail=1", current);
+    memset(a, 0xcc, sizeof(a));
+    if (!PE_parse_boot_argn("cufs", a, sizeof(a)) || memcmp(a, current, 33)) return 1;
+    memset(a, 0xcc, sizeof(a));
+    if (!PE_parse_boot_arg_str("cufs", a, sizeof(a)) || memcmp(a, current, 33)) return 2;
+    snprintf(g_args, sizeof(g_args), "cufs=%s", all_digits);
+    memset(a, 0xcc, sizeof(a)); memset(b, 0xcc, sizeof(b));
+    if (!PE_parse_boot_argn("cufs", a, sizeof(a)) || !memcmp(a, all_digits, 33)) return 3;
+    if (!PE_parse_boot_arg_str("cufs", b, sizeof(b)) || memcmp(b, all_digits, 33)) return 4;
+    snprintf(g_args, sizeof(g_args), "cufs=%s", leading_zero_octal);
+    memset(a, 0xcc, sizeof(a)); memset(b, 0xcc, sizeof(b));
+    if (!PE_parse_boot_argn("cufs", a, sizeof(a)) || !memcmp(a, leading_zero_octal, 33)) return 5;
+    if (!PE_parse_boot_arg_str("cufs", b, sizeof(b)) || memcmp(b, leading_zero_octal, 33)) return 6;
+    snprintf(g_args, sizeof(g_args), "cufs=%sff", all_digits);
+    memset(long_value, 0, sizeof(long_value));
+    if (!PE_parse_boot_arg_str("cufs", long_value, sizeof(long_value)) || long_value[32] == 0) return 7;
+    puts("PASS: target XNU parser handles current, leading-zero and all-digit nonce as forced strings");
+    return 0;
+}
+'''.replace('__EXTRACTED__', extracted)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'bootargs-target.c'
+            binary = Path(directory) / 'bootargs-target'
+            source.write_text(harness, encoding='utf-8')
+            subprocess.run([
+                shutil.which('clang'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+                str(source), '-o', str(binary)
+            ], check=True, timeout=60)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, check=True, timeout=30)
+            self.assertIn('PASS:', result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

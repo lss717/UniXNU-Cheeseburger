@@ -211,7 +211,7 @@ private:
     uint32_t oldInterruptEnable_ = 0;
     bool queueInstalled_ = false;
     bool challengeEnabled_ = false;
-    char challengeNonce_[33] = {};
+    char challengeNonce_[65] = {};
 
     uint32_t read32(uint32_t offset)
     {
@@ -536,7 +536,7 @@ bool CheeseburgerUfs::start(IOService *provider)
     setNumberProperty(this, "ufs-window-base", base_);
     setNumberProperty(this, "ufs-window-bytes", bytes_);
 
-    challengeEnabled_ = PE_parse_boot_argn("cufs", challengeNonce_, sizeof(challengeNonce_));
+    challengeEnabled_ = PE_parse_boot_arg_str("cufs", challengeNonce_, sizeof(challengeNonce_));
     if (challengeEnabled_ && !ufs::valid_nonce(challengeNonce_)) {
         challengeEnabled_ = false;
         challengeNonce_[0] = '\0';
