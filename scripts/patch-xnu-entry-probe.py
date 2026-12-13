@@ -25,10 +25,11 @@ channels. The stage code lives in the zero padding after the kernel entry
                                         did the kernel get past that call?
                                         With --reset-before --reset-before-delay, the
                                         same timed reset stops just before the call.
-  stage 4 (--reset-after-address VA)    replay one non-PC-relative instruction at
-                                        VA in the cave, then run the same wait and
-                                        reset. This brackets straight-line code that
-                                        contains no call to use with --reset-after.
+  stage 4 (--reset-after-address VA)    replay one instruction at VA in the cave,
+                                        then run the same wait and reset. ADR/ADRP
+                                        are relocated to preserve their target page;
+                                        other PC-relative forms are rejected. This
+                                        brackets straight-line code without calls.
 
 The bars are the 1/16th bands of the frame buffer below the green one that
 DarwinBoot paints (band index = stage). Each patch site is checked against its
@@ -480,15 +481,39 @@ def branch(from_va, to_va):
 
 def replayable_instruction(word):
     """Whether copying one instruction to the stage-4 cave preserves its meaning."""
-    # Reject PC-relative branches, ADR/ADRP and literal loads.
+    # Reject PC-relative branches and literal loads; ADR/ADRP use relocate_instruction.
     return not (
         (word & 0x7C000000) == 0x14000000 or  # B/BL
         (word & 0xFF000010) == 0x54000000 or  # B.cond
         (word & 0x7E000000) == 0x34000000 or  # CBZ/CBNZ
         (word & 0x7E000000) == 0x36000000 or  # TBZ/TBNZ
-        (word & 0x9F000000) == 0x10000000 or  # ADR/ADRP
         (word & 0x3B000000) == 0x18000000     # LDR/PRFM literal
     )
+
+
+def relocate_instruction(word, from_va, to_va):
+    """Return a copy of an instruction that is valid at to_va, or None."""
+    if (word & 0x1F000000) == 0x10000000:  # ADR/ADRP
+        immlo = (word >> 29) & 0x3
+        immhi = (word >> 5) & 0x7FFFF
+        immediate = (immhi << 2) | immlo
+        if immediate & (1 << 20):
+            immediate -= 1 << 21
+        is_page = bool(word & 0x80000000)
+        if is_page:
+            target = (from_va & ~0xFFF) + (immediate << 12)
+            new_immediate = (target - (to_va & ~0xFFF)) >> 12
+            if (target - (to_va & ~0xFFF)) & 0xFFF:
+                return None
+        else:
+            target = from_va + immediate
+            new_immediate = target - to_va
+        if not -(1 << 20) <= new_immediate < (1 << 20):
+            return None
+        return ((word & ~(0x60000000 | 0x00FFFFE0)) |
+                ((new_immediate & 0x3) << 29) |
+                (((new_immediate >> 2) & 0x7FFFF) << 5))
+    return word if replayable_instruction(word) else None
 
 
 def assemble(source, va, symbols, workdir):
@@ -508,7 +533,7 @@ def main():
     parser.add_argument('kernel', type=Path, help='the COPY of the kernel to patch in place')
     parser.add_argument('--reset-delay', type=int, default=6, help='seconds before the reset')
     parser.add_argument('--reset-after', metavar='SYMBOL', help='place the reset after this call in arm_init instead of stage 3')
-    parser.add_argument('--reset-after-address', metavar='VA', type=lambda value: int(value, 0), help='replay one non-PC-relative instruction at VA, then place the same reset after it')
+    parser.add_argument('--reset-after-address', metavar='VA', type=lambda value: int(value, 0), help='replay one instruction at VA (relocating ADR/ADRP), then place the same reset after it')
     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
     parser.add_argument('--reset-before-delay', action='store_true', help='with --reset-before, keep --reset-delay and the normal reset implementation instead of resetting immediately')
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
@@ -647,6 +672,7 @@ _start:
             raise SystemExit(f'Padding at {va:#x} is not empty')
 
     # (site, cave stage, symbols the cave is linked with)
+    original_instruction = None
     displaced_instruction = None
     sites = [(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
              (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
@@ -689,11 +715,16 @@ _start:
         instruction_va = args.reset_after_address
         if instruction_va % 4:
             raise SystemExit('--reset-after-address must be 4-byte aligned')
-        displaced_instruction = word(instruction_va)
-        if not replayable_instruction(displaced_instruction):
-            raise SystemExit(f'{instruction_va:#x} holds a PC-relative instruction {displaced_instruction:#010x}; refusing relocation')
+        original_instruction = word(instruction_va)
+        displaced_instruction = relocate_instruction(original_instruction, instruction_va, CAVES[4])
+        if displaced_instruction is None:
+            raise SystemExit(f'{instruction_va:#x} holds an instruction {original_instruction:#010x} that cannot be relocated safely')
         sites.append((instruction_va, 4, {}))
-        description = f'stage 4 delayed reset after replaying instruction at {instruction_va:#x} ({displaced_instruction:#010x})'
+        if displaced_instruction == original_instruction:
+            description = f'stage 4 delayed reset after replaying instruction at {instruction_va:#x} ({original_instruction:#010x})'
+        else:
+            description = (f'stage 4 delayed reset after relocating instruction at {instruction_va:#x} '
+                           f'({original_instruction:#010x} -> {displaced_instruction:#010x})')
     else:
         stage3_symbols = {'target': AFTER_MMU_VA + 4}
         if args.reboot_bootloader:
