@@ -17,7 +17,7 @@ diagnostic transport.
 The UFS writer is disabled unless the diagnostic boot arguments are present:
 
 ```text
-cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=<32 lowercase-or-uppercase hex>
+cufs=<32 lowercase-or-uppercase hex>
 ```
 
 When enabled, the controller-start path completes a NOP OUT, reads the exact

@@ -17,6 +17,10 @@ import tempfile
 from pathlib import Path
 
 from . import kernel as kernel_step
+from .command_line import (
+    DARWINBOOT_COMMAND_LINE_BYTES, CommandLineError, check_args as check_command_args,
+    compact_ufs_nonce,
+)
 from .util import Error, expand, log, run, sha256_file, tool
 
 EPOCH = 315532800   # 1980-01-01, the first FAT timestamp; keeps the volume reproducible
@@ -43,17 +47,12 @@ def require_complete(ctx):
 
 
 def check_args(arguments, capacity=1001):
-    for value in arguments:
-        # A value may hold ':' and '=' (exec-env=NAME:VAR=VALUE); no space, quote or shell character.
-        if not re.fullmatch(r'[A-Za-z0-9_.\-]+(=[A-Za-z0-9_.,/\-:=]+)?', value):
-            raise Error(f'unsupported kernel argument: {value}')
-    line = ' '.join(arguments)
-    # boot_args.CommandLine carries the terminating NUL in this many bytes. The
-    # board default keeps the historical 1000-byte data allowance.
-    limit = capacity - 1
-    if len(line) > limit:
-        raise Error(f'the kernel command line is {len(line)} bytes; the limit is {limit}')
-    return line
+    try:
+        line = check_command_args(arguments, capacity)
+        compact_ufs_nonce(line)
+        return line
+    except CommandLineError as error:
+        raise Error(str(error)) from error
 
 
 def check_data_input(ctx, data):
@@ -168,8 +167,9 @@ def build(ctx, kernel=None):
     # (autoreset above all, which brings an unattended run back to fastboot) are the last to go if the line is ever cut short.
     names = {item.split('=', 1)[0] for item in extra}
     arguments = extra + [item for item in spec.get('kernel_args', []) if item.split('=', 1)[0] not in names]
-    line = check_args(arguments, int(spec.get("command_line_length", 1001)))
-    log(f'kernel args: {line}')
+    line_capacity = int(spec.get("command_line_length", 1001))
+    line = check_args(arguments, line_capacity)
+    log(f'kernel args: {len(line.encode("ascii"))} bytes + NUL / {line_capacity} bytes: {line}')
     check_native_root(kernel, arguments, bool(ctx.board.get('adt', {}).get('defaults', {}).get('u32', {}).get('vmm-present')))
     owner_trust = getattr(args, 'owner_trust_cache', None)
     trust = expand(owner_trust or args.trust_cache) if (owner_trust or getattr(args, 'trust_cache', None)) else None
@@ -336,7 +336,8 @@ def build(ctx, kernel=None):
         raise Error(f'the payload files take {content >> 20} MiB; raise size_mib (now {size}) in board.toml [payload]')
     write_volume(stage, image, spec.get('volume', 'UNIXNU')[:11], size)
     data_report = {'kernel_sha256': sha256_file(kernel), 'payload_kernel_sha256': sha256_file(payloads / 'kernel.macho'),
-                   'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line,
+                   'adt_sha256': sha256_file(payloads / 'kernel.macho.adt'), 'kernel_args': line, 'kernel_args_bytes_without_nul': len(line.encode('ascii')),
+                   'kernel_args_bytes_with_nul': len(line.encode('ascii')) + 1, 'kernel_args_limit_bytes': line_capacity,
                    'trust_cache_sha256': sha256_file(trust) if trust else None, 'gpu_addon_sha256': sha256_file(addon) if addon else None,
                    'data_ramdisk_sha256': sha256_file(data) if data else None, 'skip_setup': bool(getattr(args, 'skip_setup', False)), 'panic_screen': bool(probe_spec.get('panic_screen')), 'panic_after': probe_spec.get('panic_after'), 'panic_message': probe_spec.get('panic_message'),
                    'payload_sha256': sha256_file(image), 'payload_bytes': image.stat().st_size, 'hardware_tested': False}

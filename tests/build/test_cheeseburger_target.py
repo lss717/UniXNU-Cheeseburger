@@ -23,12 +23,26 @@ class CheeseburgerTargetTests(unittest.TestCase):
     def test_embedded_board_uses_new_profile_and_external_soc(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertEqual(board['board']['os_profile'], 'ios-16.6.1-20G81')
+        self.assertEqual(board['payload']['command_line_length'], 1024)
         self.assertFalse(board['board'].get('example', False))
         self.assertEqual(board['kernel']['config_fragments'][-1], 'os:configs/ios.config')
         feeds = tomllib.loads((ROOT / 'devices/cheeseburger/feeds.toml').read_text(encoding='utf-8'))
         self.assertEqual(feeds['source'][0]['kind'], 'soc')
         self.assertEqual(feeds['source'][0]['git'], 'https://github.com/lss717/UniXNU-msm8998-common.git')
         self.assertEqual(feeds['source'][0]['commit'], '8227828eb1706b51aea9762bd46006328d91db26')
+
+    def test_compact_ufs_nonce_fits_the_final_command_line(self):
+        from unixnu.command_line import CommandLineError, compact_ufs_nonce
+        from unixnu.payload import check_args as payload_check_args
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        nonce = '668f2993f5c22c0535f8891978d7a01b'
+        arguments = [value.replace('cpus=8', 'cpus=1') for value in board['payload']['kernel_args']]
+        arguments.append('cufs=' + nonce)
+        line = payload_check_args(arguments, board['payload']['command_line_length'])
+        self.assertLessEqual(len(line.encode('ascii')) + 1, board['payload']['command_line_length'])
+        self.assertIn('cufs=' + nonce, line)
+        with self.assertRaises(CommandLineError):
+            compact_ufs_nonce('cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=' + nonce)
 
     def test_firmware_uses_pinned_edk2_msm8998_backend(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))

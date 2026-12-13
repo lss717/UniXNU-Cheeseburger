@@ -3,9 +3,19 @@
 import argparse
 import hashlib
 import json
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from unixnu.command_line import (  # noqa: E402
+    DARWINBOOT_COMMAND_LINE_BYTES, CommandLineError, validate_entries,
+)
 
 PAGE = 2048
 KERNEL_ADDR = 0x10000000
@@ -17,6 +27,26 @@ def align(value, boundary):
     return (value + boundary - 1) & -boundary
 
 
+def validate_payload_command_lines(payload, capacity):
+    """Read the final payload FAT entry and enforce DarwinBoot's fixed buffer."""
+    mcopy = shutil.which('mcopy')
+    if not mcopy:
+        raise SystemExit('mcopy is required to validate the final payload command line')
+    with tempfile.TemporaryDirectory(prefix='cheeseburger-args-') as directory:
+        config = Path(directory) / 'unixnu.toml'
+        result = subprocess.run([
+            mcopy, '-o', '-i', str(payload), '::/EFI/UniXNU/unixnu.toml', str(config),
+        ], capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f'cannot read unixnu.toml from payload: {result.stderr.strip() or result.stdout.strip()}')
+        try:
+            text = config.read_bytes().decode('ascii')
+            document = tomllib.loads(text)
+            return validate_entries(document, capacity)
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError, CommandLineError) as error:
+            raise SystemExit(f'invalid unixnu.toml command line: {error}') from error
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--template', required=True, type=Path,
@@ -24,8 +54,11 @@ def main():
     parser.add_argument('--ramdisk', required=True, type=Path, help='unixnu payload.img FAT volume')
     parser.add_argument('--firmware', type=Path, help='optional replacement MSM8998PKG_UEFI.fd; the template DTB is preserved')
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--command-line-capacity', type=int, default=DARWINBOOT_COMMAND_LINE_BYTES,
+                        help='DarwinBoot CommandLine bytes including the terminating NUL (default: 1024)')
     args = parser.parse_args()
 
+    command_lines = validate_payload_command_lines(args.ramdisk, args.command_line_capacity)
     data = args.template.read_bytes()
     ramdisk = args.ramdisk.read_bytes()
     if data[:8] != b'ANDROID!' or len(data) < 48:
@@ -90,6 +123,8 @@ def main():
         'tags_address': hex(tags),
         'image_sha256': hashlib.sha256(output).hexdigest(),
         'image_bytes': len(output),
+        'command_line_limit_bytes': args.command_line_capacity,
+        'command_lines': command_lines,
     }
     args.output.with_suffix(args.output.suffix + '.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
