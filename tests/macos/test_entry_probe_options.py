@@ -17,6 +17,12 @@ class EntryProbeOptionTests(unittest.TestCase):
             'entry_probe_no_reset': True,
         }), ['--no-reset'])
 
+    def test_reset_after_address_is_exposed_for_exact_post_mmu_checkpoints(self):
+        args = parser().parse_args([
+            'payload', '--entry-probe-reset-after-address', '0xfffffff0073d7354',
+        ])
+        self.assertEqual(args.entry_probe_reset_after_address, 0xfffffff0073d7354)
+
     def test_reset_delay_remains_the_default_probe_mode(self):
         self.assertEqual(entry_probe_mode({'entry_probe_reset_delay': 6}),
                          ['--reset-delay', '6'])
