@@ -2,6 +2,8 @@
 """Compile the generic platform expert against the actual source-kernel ABI."""
 import argparse
 import json
+import os
+import re
 import tomllib
 from pathlib import Path
 import subprocess
@@ -85,6 +87,11 @@ while index < len(arguments):
 command.extend(['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                 '-Wno-c99-designator', '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-I', str(ROOT / '.cache/xnu-work/osfmk')])
+if component == 'CheeseburgerUfs':
+    build_id = os.environ.get('UNIXNU_BUILD_REVISION', '')
+    if not re.fullmatch(r'[0-9a-f]{40}(?:\+dirty)?', build_id):
+        raise SystemExit('CheeseburgerUfs requires a source revision (40 hex, optional +dirty)')
+    command += [f'-DCHEESEBURGER_UFS_BUILD_ID="{build_id}"']
 if component in ('NativeVirtioBlock', 'NativeRamBlock', 'NativeUfs'):
     command += ['-I', str(ROOT / 'build/storage-abi/include')]
     if args.verified_root:
