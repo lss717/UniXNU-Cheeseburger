@@ -80,8 +80,6 @@ constexpr uint32_t kFatalStatus = 0x71880;
 // From the live 4 KiB GPT: userdata_ios occupies LBAs 16863040..29763578 and
 // its final 8192 logical blocks are the existing SHLOG001 reservation. This
 // diagnostic uses only the final block, leaving the GPT and SHNGROOT intact.
-constexpr uint64_t kLogTailFirstLba = ufs::kTargetTailFirstLba;
-constexpr uint32_t kLogTailBlocks = ufs::kTargetTailBlocks;
 constexpr uint64_t kMarkerLba = ufs::kTargetMarkerLba;
 constexpr uint32_t kLogicalBlockBytes = ufs::kTargetBlockBytes;
 static_assert(ufs::kTargetControllerBase == 0x1da4000ULL, "UFS controller base changed");
@@ -147,12 +145,6 @@ void putLittleEndian32(uint8_t *bytes, uint32_t value)
     bytes[1] = static_cast<uint8_t>(value >> 8);
     bytes[2] = static_cast<uint8_t>(value >> 16);
     bytes[3] = static_cast<uint8_t>(value >> 24);
-}
-
-void putLittleEndian64(uint8_t *bytes, uint64_t value)
-{
-    putLittleEndian32(bytes, static_cast<uint32_t>(value));
-    putLittleEndian32(bytes + 4, static_cast<uint32_t>(value >> 32));
 }
 
 bool validateScsiResponse(const uint8_t *response, uint32_t lun, uint8_t opcode,
