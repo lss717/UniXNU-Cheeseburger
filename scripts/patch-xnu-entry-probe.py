@@ -554,6 +554,7 @@ def main():
     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--reset-on-success', action='store_true', help='with --reset-after, reset only when the callee returns zero; park otherwise')
+    parser.add_argument('--zero-x8', action='store_true', help='clear x8 immediately before the PSCI reset SMC to test reset-time register residue')
     parser.add_argument('--in', dest='function', default='_arm_init', help='function that makes the call (default _arm_init)')
     args = parser.parse_args()
     if args.reset_after and args.reset_after_address is not None:
@@ -565,6 +566,8 @@ def main():
                 args.paint_framebuffer or args.paint_framebuffer_known or args.map_framebuffer_known or
                 args.write_framebuffer_known or args.persist_record or args.persist_console):
             raise SystemExit('--reset-after-address cannot be combined with another probe type')
+    if args.zero_x8 and args.no_reset:
+        raise SystemExit('--zero-x8 requires a reset probe')
     if args.reset_before and not args.reset_after:
         raise SystemExit('--reset-before requires --reset-after')
     if args.reset_before_delay and not args.reset_before:
@@ -774,6 +777,11 @@ _start:
                     source = (RESET_BEFORE_DELAY if args.reset_before_delay else RESET_BEFORE).format(ticks=TIMEBASE * args.reset_delay)
                 else:
                     source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
+                if args.zero_x8:
+                    reset_tail = '  mov x3, xzr\n  smc #0\n'
+                    if reset_tail not in source:
+                        raise SystemExit('--zero-x8 cannot find the reset SMC sequence')
+                    source = source.replace(reset_tail, '  mov x3, xzr\n  mov x8, xzr\n  smc #0\n', 1)
             if args.persist_record and stage == 2:
                 argsreg = 'x20'
                 record = f'''
