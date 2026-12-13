@@ -23,6 +23,8 @@ channels. The stage code lives in the zero padding after the kernel entry
                                         Nth call, --occurrence). It replaces
                                         stage 3, so one run asks one question:
                                         did the kernel get past that call?
+                                        With --reset-before --reset-before-delay, the
+                                        same timed reset stops just before the call.
 
 The bars are the 1/16th bands of the frame buffer below the green one that
 DarwinBoot paints (band index = stage). Each patch site is checked against its
@@ -132,6 +134,28 @@ _start:
   b 2b
 """ + ".ltorg\n",
 }
+
+RESET_BEFORE_DELAY = """.text
+.global _start
+_start:
+  mrs x1, cntpct_el0
+  ldr x2, ={ticks}
+  add x2, x1, x2
+1:
+  isb
+  mrs x1, cntpct_el0
+  cmp x1, x2
+  b.lo 1b
+  movz w0, #0x0009
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+2:
+  wfe
+  b 2b
+""" + ".ltorg\n"
 
 RESET_BEFORE = """.text
 .global _start
@@ -445,6 +469,7 @@ def main():
     parser.add_argument('--reset-delay', type=int, default=6, help='seconds before the reset')
     parser.add_argument('--reset-after', metavar='SYMBOL', help='place the reset after this call in arm_init instead of stage 3')
     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
+    parser.add_argument('--reset-before-delay', action='store_true', help='with --reset-before, keep --reset-delay and the normal reset implementation instead of resetting immediately')
     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
     parser.add_argument('--panic-after', metavar='SYMBOL', help='call panic() after this call in arm_init and park on the rendered message')
     parser.add_argument('--panic-message', default='CHEESEBURGER CHECKPOINT', help='message for --panic-after')
@@ -467,6 +492,8 @@ def main():
     args = parser.parse_args()
     if args.reset_before and not args.reset_after:
         raise SystemExit('--reset-before requires --reset-after')
+    if args.reset_before_delay and not args.reset_before:
+        raise SystemExit('--reset-before-delay requires --reset-before')
     if args.panic_after and (args.reset_after or args.reset_before or args.paint_framebuffer or args.persist_record):
         raise SystemExit('--panic-after cannot be combined with reset, paint or persistent-record probes')
     if args.console_after and (args.reset_after or args.reset_before or any((args.paint_framebuffer, args.paint_framebuffer_known, args.map_framebuffer_known, args.write_framebuffer_known, args.persist_record, args.panic_after))):
@@ -606,7 +633,7 @@ _start:
                 stage4_symbols['ML_MAP_HIGH'] = kernel_names['_ml_map_high_window']
                 stage4_symbols['PMAP_MAP_BD_WCOMB'] = kernel_names['_pmap_map_bd_with_options']
         sites.append((call_va, 4, stage4_symbols))
-        description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
+        description = f'stage 4 {"delayed reset before" if (args.reset_before and args.reset_before_delay) else ("reset before" if args.reset_before else "reset after")} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
         stage3_symbols = {'target': AFTER_MMU_VA + 4}
         if args.reboot_bootloader:
@@ -650,7 +677,10 @@ _start:
   dsb sy
 9:
 '''
-                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
+                if stage == 4 and args.reset_before:
+                    source = (RESET_BEFORE_DELAY if args.reset_before_delay else RESET_BEFORE).format(ticks=TIMEBASE * args.reset_delay)
+                else:
+                    source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
             if args.persist_record and stage == 2:
                 argsreg = 'x20'
                 record = f'''
