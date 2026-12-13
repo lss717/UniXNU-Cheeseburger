@@ -53,6 +53,8 @@ def common():
     p.add_argument('--target', choices=('DEBUG', 'RELEASE'), help='EDK II build target')
     p.add_argument('--entry-probe-reset-delay', type=int,
                    help='payload: override entry_probe_reset_delay for this build')
+    p.add_argument('--entry-probe-no-reset', action='store_true', default=None,
+                   help='payload: keep the entry/MMU paint stages but do not install a reset probe')
     p.add_argument('--entry-probe-reset-after', metavar='SYMBOL',
                    help='payload: reset after this call instead of after MMU enable')
     p.add_argument('--entry-probe-reset-in', metavar='FUNCTION',

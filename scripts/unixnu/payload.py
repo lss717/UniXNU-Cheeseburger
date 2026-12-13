@@ -129,6 +129,13 @@ def skip_setup_seed(ctx, base, tool_path, tool_args=()):
     return seed
 
 
+def entry_probe_mode(probe_spec):
+    if probe_spec.get('entry_probe_no_reset'):
+        return ['--no-reset']
+    delay = probe_spec.get('entry_probe_reset_delay')
+    return ['--reset-delay', str(int(delay))] if delay else ['--no-reset']
+
+
 def build(ctx, kernel=None):
     log('payload')
     spec = ctx.board.get('payload')
@@ -138,6 +145,7 @@ def build(ctx, kernel=None):
     probe_spec = dict(spec)
     for key, attribute in (
             ('entry_probe_reset_delay', 'entry_probe_reset_delay'),
+            ('entry_probe_no_reset', 'entry_probe_no_reset'),
             ('entry_probe_reset_after', 'entry_probe_reset_after'),
             ('entry_probe_reset_in', 'entry_probe_reset_in'),
             ('entry_probe_reset_occurrence', 'entry_probe_reset_occurrence'),
@@ -217,9 +225,9 @@ def build(ctx, kernel=None):
     shutil.copyfile(kernel, payloads / 'kernel.macho')
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
     if (probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay') or
+            probe_spec.get('entry_probe_no_reset') or
             probe_spec.get('panic_after') or probe_spec.get('console_after')):
-        probe = (['--reset-delay', str(int(probe_spec['entry_probe_reset_delay']))]
-                 if probe_spec.get('entry_probe_reset_delay') else ['--no-reset'])
+        probe = entry_probe_mode(probe_spec)
         screen = ['--panic-screen'] if probe_spec.get('panic_screen') or probe_spec.get('panic_after') else []
         if probe_spec.get('panic_after'):
             probe += ['--panic-after', probe_spec['panic_after'], '--in', probe_spec.get('entry_probe_reset_in', '_arm_init'),
