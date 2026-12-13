@@ -777,7 +777,7 @@ _start:
                     source = (RESET_BEFORE_DELAY if args.reset_before_delay else RESET_BEFORE).format(ticks=TIMEBASE * args.reset_delay)
                 else:
                     source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay, reboot=reboot)
-                if args.zero_x8:
+                if args.zero_x8 and stage in (3, 4):
                     reset_tail = '  mov x3, xzr\n  smc #0\n'
                     if reset_tail not in source:
                         raise SystemExit('--zero-x8 cannot find the reset SMC sequence')
