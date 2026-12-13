@@ -6,7 +6,7 @@
 ## 诊断传输
 
 热链路诊断只在启动参数
-`cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=<32 位十六进制>` 同时存在时运行。
+`cufs=<32 位十六进制>` 同时存在时运行。
 它固定使用 LUN 0 和 4096 字节逻辑块；唯一可写目标是 `userdata_ios` 的 32 MiB
 SHLOG 保留区之外、但仍在保留区边界内的最后一块，绝对 LBA `29763578`。
 

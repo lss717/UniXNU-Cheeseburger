@@ -7,7 +7,7 @@ their measured register windows.
 ## Diagnostic transport
 
 The warm-link diagnostic is gated by
-`cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=<32 hex>`. It uses LUN 0
+`cufs=<32 hex>`. It uses LUN 0
 with 4096-byte logical blocks. The only writable target is the ring-external
 final block of the 32 MiB `userdata_ios` SHLOG reservation at absolute LBA
 29763578.

@@ -84,7 +84,7 @@ The payload checks the command line before writing the volume:
 
 - Every argument matches `[A-Za-z0-9_.\-]+` with an optional `=value` of `[A-Za-z0-9_.,\-]+`.
 - An extra `--kernel-arg NAME=VALUE` replaces the board argument with the same name.
-- The joined line is at most 1000 bytes. DarwinBoot copies it into a 1024-byte buffer.
+- The joined line is at most 1000 bytes by default. `[payload].command_line_length` is the DarwinBoot buffer capacity including the terminating NUL; for example cheeseburger sets 1024 and therefore accepts at most 1023 ASCII characters. The final payload packer rereads `unixnu.toml` from the FAT image and enforces the same bound.
 
 The command line is stored in `unixnu.toml` as `args`. DarwinBoot copies it into `boot_args` without modification.
 

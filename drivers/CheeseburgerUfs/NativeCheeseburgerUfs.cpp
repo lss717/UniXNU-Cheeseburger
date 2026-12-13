@@ -4,8 +4,8 @@
 //
 // Firmware leaves the UFS controller enabled. This driver first publishes the
 // measured controller/PHY windows without MMIO. With
-// cheeseburger-ufs-challenge=1 plus cheeseburger-ufs-nonce=<32 hex> it adopts the
-// live link using a private UTRL/UCD/DMA allocation, completes a NOP OUT, reads
+// cufs=<32 hex> it adopts the live link using a private UTRL/UCD/DMA allocation,
+// completes a NOP OUT, reads
 // and validates an exact challenge in the reserved diagnostic block, and only
 // then writes a response carrying the build identity and the early topology
 // stage. It verifies the response with READ(10). No other page is written.
@@ -536,17 +536,12 @@ bool CheeseburgerUfs::start(IOService *provider)
     setNumberProperty(this, "ufs-window-base", base_);
     setNumberProperty(this, "ufs-window-bytes", bytes_);
 
-    unsigned challengeRequested = 0;
-    challengeEnabled_ = PE_parse_boot_argn("cheeseburger-ufs-challenge",
-        &challengeRequested, sizeof(challengeRequested)) && challengeRequested == 1;
-    if (challengeEnabled_) {
-        if (!PE_parse_boot_argn("cheeseburger-ufs-nonce", challengeNonce_, sizeof(challengeNonce_)) ||
-            !ufs::valid_nonce(challengeNonce_)) {
-            challengeEnabled_ = false;
-            challengeNonce_[0] = '\0';
-            __atomic_store_n(&cheeseburger_ufs_transport_failure, 13, __ATOMIC_RELEASE);
-            setProperty("ufs-challenge-request-invalid", true);
-        }
+    challengeEnabled_ = PE_parse_boot_argn("cufs", challengeNonce_, sizeof(challengeNonce_));
+    if (challengeEnabled_ && !ufs::valid_nonce(challengeNonce_)) {
+        challengeEnabled_ = false;
+        challengeNonce_[0] = '\0';
+        __atomic_store_n(&cheeseburger_ufs_transport_failure, 13, __ATOMIC_RELEASE);
+        setProperty("ufs-challenge-request-invalid", true);
     }
     setProperty("ufs-challenge-requested", challengeEnabled_);
 
