@@ -1,21 +1,22 @@
 # CheeseburgerUfs
 
-`CheeseburgerUfs` 是一加 5（`cheeseburger`，MSM8998）的 UFS 发现组件。
+`CheeseburgerUfs` 绑定一加 5（`cheeseburger`，MSM8998）的
+`qcom,msm8998-ufshc` 与 `qcom,msm8998-qmp-ufs-phy` 资源，并发布实测寄存器窗口。
 
-## 当前边界
+## 诊断传输
 
-组件只匹配真实的 `qcom,msm8998-ufshc` 与 `qcom,msm8998-qmp-ufs-phy`
-平台节点，验证由父节点 `reg/ranges` 解析出的寄存器窗口，并以禁止缓存的方式
-映射，发布物理基地址和长度。
+热链路诊断只在启动参数
+`cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=<32 位十六进制>` 同时存在时运行。
+它固定使用 LUN 0 和 4096 字节逻辑块；唯一可写目标是 `userdata_ios` 的 32 MiB
+SHLOG 保留区之外、但仍在保留区边界内的最后一块，绝对 LBA `29763578`。
 
-它不读写控制器寄存器、不取得时钟/复位/PHY 上电控制、不分配 DMA、不提交
-UFS 命令、不识别 LUN、不解析 GPT，也不发布 `IOBlockStorageDevice`。因此探测
-成功只表示平台资源已找到并映射，不代表 UFS 链路、存储或根卷可用。
+写入前，XNU 通过 READ(10) 读取完整 4096 字节，并逐项验证挑战校验值、启动参数中的
+nonce、设备与分区名、UFS 控制器窗口、分区和尾环边界、LBA、块大小。任一不匹配都
+不写入。匹配后写入 `CBRESP01` 应答，包含源码构建版本、挑战校验值、writer 已执行位
+和共享的 `cheeseburger_topology_return_stage`；随后 XNU 再 READ(10) 比对。
 
-## 后续里程碑
+阶段号只会在普通控制流从 `ml_parse_cpu_topology()` 返回后置位。应答阶段为 0 只能
+证明 writer 执行，不能证明拓扑解析返回；只有 recovery 独立读回带 `TOPO` 阶段的应答
+才是正证据。如果原挑战完全未变，因为 UFS writer 位于较晚的 IOKit，结果仍是不确定。
 
-1. 明确板级时钟、复位和 PHY 上电的所有权。
-2. 在不假设固件交接状态的前提下验证 HCE/HCS。
-3. 建立请求/PRDT 环，并用 NOP 或 READ CAPACITY 验证一次真实完成。
-4. 读取已知 LUN 块，核对 GPT 和 `userdata_ios` 窗口。
-5. 最后才接入块设备发布和根卷挂载路径。
+该诊断不发布 `IOBlockStorageDevice`，也不声明根存储可用。

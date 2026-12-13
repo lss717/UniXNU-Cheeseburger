@@ -1,0 +1,21 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -108,6 +108,9 @@
+ int             pc_trace_cnt = PC_TRACE_BUF_SIZE;
+ int             debug_task;
+ 
++#define CHEESEBURGER_TOPOLOGY_RETURN_MAGIC 0x4f504f54U /* little-endian "TOPO" */
++volatile uint32_t cheeseburger_topology_return_stage = 0;
++
+ SECURITY_READ_ONLY_LATE(bool) static_kernelcache = false;
+ 
+ #if HAS_BP_RET
+@@ -423,6 +426,8 @@
+ #endif
+ 
+ 	ml_parse_cpu_topology();
++	__atomic_store_n(&cheeseburger_topology_return_stage,
++	    CHEESEBURGER_TOPOLOGY_RETURN_MAGIC, __ATOMIC_RELEASE);
+ 
+ 
+ 	master_cpu = ml_get_boot_cpu_number();

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import components, ipsw, patches
 from .config import load_toml
-from .util import Error, expand, log, run, sha256_file, tool
+from .util import Error, expand, git, log, run, sha256_file, tool
 
 
 def xnu_env(ctx):
@@ -248,6 +248,10 @@ def build(ctx, modules):
     env = dict(os.environ)
     # ar records each member's mtime; without this the archives change on every build and the release reference never hits its cache.
     env['ZERO_AR_DATE'] = '1'
+    build_revision = git(ctx.root, 'rev-parse', 'HEAD').strip()
+    if git(ctx.root, 'status', '--porcelain', '--untracked-files=all').strip():
+        build_revision += '+dirty'
+    env['UNIXNU_BUILD_REVISION'] = build_revision
     if platform.system() == 'Linux':
         for name in ('git', 'make', 'cmake', 'ninja', 'unifdef'):
             tool(name, 'run sudo scripts/linux/setup-toolchain.py')

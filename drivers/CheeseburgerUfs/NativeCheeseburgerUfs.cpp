@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
-// MSM8998 UFS discovery and a bounded warm-link diagnostic write for OnePlus 5.
+// MSM8998 UFS discovery and a bounded warm-link challenge/response for OnePlus 5.
 //
 // Firmware leaves the UFS controller enabled. This driver first publishes the
-// measured controller/PHY windows without MMIO. With cheeseburger-ufs-log=1 it
-// adopts that live link using a private UTRL/UCD/DMA allocation, completes a
-// NOP OUT, writes one 4 KiB diagnostic record into the reserved log page at the
-// end of userdata_ios, and verifies it with READ(10). It never writes GPT,
-// SHNGROOT, Android data, or any page outside that measured log page.
+// measured controller/PHY windows without MMIO. With
+// cheeseburger-ufs-challenge=1 plus cheeseburger-ufs-nonce=<32 hex> it adopts the
+// live link using a private UTRL/UCD/DMA allocation, completes a NOP OUT, reads
+// and validates an exact challenge in the reserved diagnostic block, and only
+// then writes a response carrying the build identity and the early topology
+// stage. It verifies the response with READ(10). No other page is written.
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
@@ -20,6 +21,11 @@
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include "CheeseburgerUfs.h"
+#include "CheeseburgerUfsProtocol.h"
+
+#ifndef CHEESEBURGER_UFS_BUILD_ID
+#define CHEESEBURGER_UFS_BUILD_ID "unqualified"
+#endif
 
 extern "C" {
 volatile uint32_t cheeseburger_ufs_probe_count = 0;
@@ -31,12 +37,15 @@ volatile uint32_t cheeseburger_ufs_link_ready = 0;
 volatile uint32_t cheeseburger_ufs_nop_ready = 0;
 volatile uint32_t cheeseburger_ufs_marker_write = 0;
 volatile uint32_t cheeseburger_ufs_marker_readback = 0;
+volatile uint32_t cheeseburger_ufs_challenge_valid = 0;
+volatile uint32_t cheeseburger_ufs_response_stage = 0;
 volatile uint32_t cheeseburger_ufs_transport_failure = 0;
 volatile uint64_t cheeseburger_ufs_controller_base = 0;
 volatile uint64_t cheeseburger_ufs_controller_bytes = 0;
 volatile uint64_t cheeseburger_ufs_phy_base = 0;
 volatile uint64_t cheeseburger_ufs_phy_bytes = 0;
 volatile uint64_t cheeseburger_ufs_marker_lba = 0;
+extern volatile uint32_t cheeseburger_topology_return_stage;
 }
 
 namespace {
@@ -45,6 +54,10 @@ enum class UfsNodeRole {
     Controller,
     Phy,
 };
+
+namespace ufs = cheeseburger_ufs_protocol;
+
+constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
 
 constexpr uint32_t kUcdOffset = 0x1000;
 constexpr uint32_t kResponseOffset = 0x200;
@@ -67,10 +80,13 @@ constexpr uint32_t kFatalStatus = 0x71880;
 // From the live 4 KiB GPT: userdata_ios occupies LBAs 16863040..29763578 and
 // its final 8192 logical blocks are the existing SHLOG001 reservation. This
 // diagnostic uses only the final block, leaving the GPT and SHNGROOT intact.
-constexpr uint64_t kLogTailFirstLba = 29755387ULL;
-constexpr uint32_t kLogTailBlocks = 8192;
-constexpr uint64_t kMarkerLba = kLogTailFirstLba + kLogTailBlocks - 1;
-constexpr uint32_t kLogicalBlockBytes = 4096;
+constexpr uint64_t kLogTailFirstLba = ufs::kTargetTailFirstLba;
+constexpr uint32_t kLogTailBlocks = ufs::kTargetTailBlocks;
+constexpr uint64_t kMarkerLba = ufs::kTargetMarkerLba;
+constexpr uint32_t kLogicalBlockBytes = ufs::kTargetBlockBytes;
+static_assert(ufs::kTargetControllerBase == 0x1da4000ULL, "UFS controller base changed");
+static_assert(ufs::kTargetControllerBytes == 0x2500ULL, "UFS controller window changed");
+static_assert(ufs::kTargetLun == 0, "SCSI challenge transport expects LUN 0");
 
 bool compatibleContains(IOService *provider, const char *needle)
 {
@@ -202,6 +218,8 @@ private:
     uint32_t oldBaseHigh_ = 0;
     uint32_t oldInterruptEnable_ = 0;
     bool queueInstalled_ = false;
+    bool challengeEnabled_ = false;
+    char challengeNonce_[33] = {};
 
     uint32_t read32(uint32_t offset)
     {
@@ -286,13 +304,13 @@ private:
         return false;
     }
 
-    bool issueRead(uint64_t block, void *destination)
+    bool issueRead(uint64_t block, void *destination, uint32_t lun)
     {
         bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
         uint8_t *command = dmaBytes_ + kUcdOffset;
         command[0] = 1;
         command[1] = 0x40;
-        command[2] = 0;
+        command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
         putLittleEndian32(command + 12, kLogicalBlockBytes);
         fillRead10(command + 16, block, 1);
@@ -306,14 +324,14 @@ private:
         return true;
     }
 
-    bool issueWrite(uint64_t block, const void *source)
+    bool issueWrite(uint64_t block, const void *source, uint32_t lun)
     {
         bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
         memcpy(dmaBytes_ + kDataOffset, source, kLogicalBlockBytes);
         uint8_t *command = dmaBytes_ + kUcdOffset;
         command[0] = 1;
         command[1] = 0x20;
-        command[2] = 0;
+        command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
         putLittleEndian32(command + 12, kLogicalBlockBytes);
         fillWrite10(command + 16, block, 1);
@@ -408,33 +426,53 @@ private:
         }
         __atomic_store_n(&cheeseburger_ufs_nop_ready, 1, __ATOMIC_RELEASE);
 
-        uint8_t record[kLogicalBlockBytes];
-        bzero(record, sizeof(record));
-        memcpy(record, "CBUFSLOG", 8);
-        putLittleEndian32(record + 8, 1);
-        putLittleEndian32(record + 12, 2);
-        putLittleEndian64(record + 16, 0x89ad155ULL);
-        putLittleEndian64(record + 24, kMarkerLba);
-        putLittleEndian32(record + 32, kLogicalBlockBytes);
+        uint8_t challenge[kLogicalBlockBytes];
+        uint8_t response[kLogicalBlockBytes];
+        uint8_t readback[kLogicalBlockBytes];
 
         IOLockLock(lock_);
-        const bool wrote = issueWrite(kMarkerLba, record);
-        __atomic_store_n(&cheeseburger_ufs_marker_write, wrote ? 1U : 0U, __ATOMIC_RELEASE);
-        uint8_t readback[kLogicalBlockBytes];
-        const bool verified = wrote && issueRead(kMarkerLba, readback) &&
-                              memcmp(readback, record, sizeof(record)) == 0;
+        if (issueRead(kMarkerLba, challenge, ufs::kTargetLun) == false) {
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 9, __ATOMIC_RELEASE);
+            IOLockUnlock(lock_);
+            restoreQueue();
+            return false;
+        }
+        if (ufs::challenge_valid(challenge, challengeNonce_, base_, bytes_) == false) {
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 10, __ATOMIC_RELEASE);
+            IOLockUnlock(lock_);
+            setProperty("ufs-challenge-rejected", true);
+            setNumberProperty(this, "ufs-challenge-checksum", ufs::get_le32(challenge + ufs::kChecksumOffset));
+            restoreQueue();
+            return false;
+        }
+        __atomic_store_n(&cheeseburger_ufs_challenge_valid, 1, __ATOMIC_RELEASE);
+        const uint32_t stage = __atomic_load_n(&cheeseburger_topology_return_stage, __ATOMIC_ACQUIRE);
+        if (ufs::build_response(response, challenge, kBuildId, stage) == false ||
+            issueWrite(kMarkerLba, response, ufs::kTargetLun) == false) {
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 11, __ATOMIC_RELEASE);
+            IOLockUnlock(lock_);
+            restoreQueue();
+            return false;
+        }
+        __atomic_store_n(&cheeseburger_ufs_marker_write, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&cheeseburger_ufs_response_stage, stage, __ATOMIC_RELEASE);
+        const bool verified = issueRead(kMarkerLba, readback, ufs::kTargetLun) &&
+            memcmp(readback, response, sizeof(response)) == 0 &&
+            ufs::response_valid(readback, challenge, kBuildId, stage, false);
         __atomic_store_n(&cheeseburger_ufs_marker_readback, verified ? 1U : 0U, __ATOMIC_RELEASE);
         IOLockUnlock(lock_);
 
         if (verified == false) {
-            __atomic_store_n(&cheeseburger_ufs_transport_failure, 8, __ATOMIC_RELEASE);
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 12, __ATOMIC_RELEASE);
             restoreQueue();
             return false;
         }
         setNumberProperty(this, "ufs-marker-lba", kMarkerLba);
+        setNumberProperty(this, "ufs-response-stage", stage);
         setProperty("ufs-marker-verified", true);
-        IOLog("CheeseburgerUfs: diagnostic marker write/readback verified at LBA %llu\n",
-              static_cast<unsigned long long>(kMarkerLba));
+        setProperty("ufs-response-written", true);
+        IOLog("CheeseburgerUfs: challenge response verified at LBA %llu stage %x build %s\n",
+              static_cast<unsigned long long>(kMarkerLba), stage, kBuildId);
         return true;
     }
 
@@ -506,6 +544,20 @@ bool CheeseburgerUfs::start(IOService *provider)
     setNumberProperty(this, "ufs-window-base", base_);
     setNumberProperty(this, "ufs-window-bytes", bytes_);
 
+    unsigned challengeRequested = 0;
+    challengeEnabled_ = PE_parse_boot_argn("cheeseburger-ufs-challenge",
+        &challengeRequested, sizeof(challengeRequested)) && challengeRequested == 1;
+    if (challengeEnabled_) {
+        if (!PE_parse_boot_argn("cheeseburger-ufs-nonce", challengeNonce_, sizeof(challengeNonce_)) ||
+            !ufs::valid_nonce(challengeNonce_)) {
+            challengeEnabled_ = false;
+            challengeNonce_[0] = '\0';
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 13, __ATOMIC_RELEASE);
+            setProperty("ufs-challenge-request-invalid", true);
+        }
+    }
+    setProperty("ufs-challenge-requested", challengeEnabled_);
+
     if (role_ == UfsNodeRole::Controller) {
         cheeseburger_ufs_controller_base = base_;
         cheeseburger_ufs_controller_bytes = bytes_;
@@ -513,8 +565,9 @@ bool CheeseburgerUfs::start(IOService *provider)
         __atomic_store_n(&cheeseburger_ufs_controller_ready, 1, __ATOMIC_RELEASE);
         setProperty("ufs-node-role", "controller");
 
-        setProperty("ufs-log-requested", true);
-        (void)startTransport();
+        if (challengeEnabled_) {
+            (void)startTransport();
+        }
     } else {
         cheeseburger_ufs_phy_base = base_;
         cheeseburger_ufs_phy_bytes = bytes_;
