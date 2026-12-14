@@ -58,6 +58,9 @@
 "certificate-security-mode" = 1
 "effective-security-mode-sep" = 1
 "amfi-only-platform-code" = 1
+# Diagnostic bring-up: make PE_i_can_has_debugger() true so AMFI accepts
+# cs_enforcement_disable; final builds must not rely on this.
+"debug-enabled" = 1
 "mix-n-match-prevention-status" = 0
 "display-scale" = 3
 
