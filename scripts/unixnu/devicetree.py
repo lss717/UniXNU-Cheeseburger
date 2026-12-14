@@ -203,10 +203,21 @@ def arm_io_window(hardware):
 
 
 STRINGS = {'compatible', 'device_type', 'reg-names', 'interrupt-names', 'clock-names', 'method'}
-U32 = {'phandle', 'linux,phandle', '#interrupt-cells', '#iommu-cells', '#clock-cells', 'clock-frequency', 'timebase-frequency', 'transport-encoding', 'transport-speed'}
+U32 = {'phandle', 'linux,phandle', 'AAPL,phandle', '#interrupt-cells', '#iommu-cells', '#clock-cells', 'clock-frequency', 'timebase-frequency', 'transport-encoding', 'transport-speed'}
 U64 = {'redistributor-stride'}
 FLAGS = {'interrupt-controller', 'dma-coherent'}
 REFERENCES = {'interrupt-parent': None, 'iommus': '#iommu-cells', 'clocks': '#clock-cells'}
+PHANDLE_KEYS = ('phandle', 'linux,phandle', 'AAPL,phandle')
+
+
+def fdt_phandle(entry):
+    """Return one validated FDT handle, accepting both DTS and Apple spellings."""
+    values = [entry.scalar(key) for key in PHANDLE_KEYS if key in entry.properties]
+    if not values:
+        return None
+    if any(not value for value in values) or len(set(values)) != 1:
+        raise Error(f'{entry.name}: phandle/linux,phandle/AAPL,phandle must agree and be nonzero')
+    return values[0]
 
 
 def hardware_properties(entry, handles, base=0):
@@ -253,6 +264,11 @@ def hardware_properties(entry, handles, base=0):
         elif key == 'reg':
             pairs = [(physical(entry.parent, address, size) - base, size) for address, size in registers(entry)]
             properties.append((key, b''.join(struct.pack('<QQ', *pair) for pair in pairs)))
+    handle = fdt_phandle(entry)
+    if handle is not None and not any(key == 'AAPL,phandle' for key, _ in properties):
+        # XNU's AddPHandle and IODTFindInterruptParent read Apple's spelling;
+        # retain the FDT property while exporting the same handle for IOKit.
+        properties.append(('AAPL,phandle', struct.pack('<I', handle)))
     return properties
 
 
@@ -292,9 +308,9 @@ def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon
     entries = list(root.walk())
     handles = {}
     for entry in entries:
-        if 'phandle' in entry.properties:
-            handle = entry.scalar('phandle')
-            if not handle or handle in handles:
+        handle = fdt_phandle(entry)
+        if handle is not None:
+            if handle in handles:
                 raise Error('FDT phandles must be unique and nonzero')
             handles[handle] = entry
     payload, platform = config.get('payload', {}), config.get('adt', {})
@@ -437,3 +453,4 @@ def compile_hardware(ctx):
         command += ['-i', resolve_path(ctx, directory)]
     run([*command, source], log_file=ctx.logs / 'device-tree.log')
     return output
+
