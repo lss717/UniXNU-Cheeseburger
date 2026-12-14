@@ -390,7 +390,8 @@ def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon
     mappings += [('TrustCache', bytes(16))] if trust else []
     mappings += [('GpuAddon', bytes(16))] if addon else []
     mappings += [('RootPolicies', bytes(16))] if root_policies else []
-    children = [node('chosen', chosen, [node('memory-map', mappings), node('manifest-properties'), *chosen_children])]
+    manifest_properties = platform_node('manifest-properties', platform.get('manifest_properties', {}))
+    children = [node('chosen', chosen, [node('memory-map', mappings), manifest_properties, *chosen_children])]
     cpus = next((entry for entry in root.children if entry.name == 'cpus'), None)
     if cpus is None:
         raise Error('Hardware DTS requires /cpus')
@@ -453,4 +454,3 @@ def compile_hardware(ctx):
         command += ['-i', resolve_path(ctx, directory)]
     run([*command, source], log_file=ctx.logs / 'device-tree.log')
     return output
-

@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from unixnu.devicetree import FdtNode, hardware_properties
+from unixnu.devicetree import FdtNode, hardware_properties, platform_node
 from unixnu.util import Error
 
 
@@ -52,6 +52,12 @@ class DevicetreePhandle(unittest.TestCase):
         with self.assertRaisesRegex(Error, 'must agree and be nonzero'):
             hardware_properties(provider, {1: provider, 2: provider})
 
+    def test_manifest_properties_bytes_are_not_dropped(self):
+        value = bytes(range(48)).hex()
+        encoded = platform_node('manifest-properties', {'bytes': {'BNCH': value}})
+        self.assertIn(b'BNCH', encoded)
+        self.assertIn(bytes(range(48)), encoded)
+
     def test_zero_phandle_is_rejected(self):
         provider = FdtNode('intc', properties=properties([
             ('phandle', cells(0)),
@@ -64,4 +70,3 @@ class DevicetreePhandle(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
