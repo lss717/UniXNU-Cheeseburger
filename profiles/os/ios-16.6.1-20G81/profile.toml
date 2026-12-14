@@ -58,6 +58,7 @@
 "certificate-security-mode" = 1
 "effective-security-mode-sep" = 1
 "amfi-only-platform-code" = 1
+"mix-n-match-prevention-status" = 0
 "display-scale" = 3
 
 ["adt"."product"]
@@ -89,3 +90,4 @@
 
 [userdata]
 windows = [{ name = "OS", component = "OS" }, { name = "SystemOS", component = "Cryptex1,SystemOS", optional = true }]
+
