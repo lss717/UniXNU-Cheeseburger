@@ -9,7 +9,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  #include <kern/sched_prim.h>
  #include <kern/assert.h>
  #include <kern/locks.h>
-@@ -1663,6 +1664,64 @@
+@@ -1663,7 +1664,66 @@
  	// By default all OS_REASON are fatal
  	return true;
  }
@@ -76,7 +76,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1682,6 +1741,17 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1682,7 +1741,17 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
