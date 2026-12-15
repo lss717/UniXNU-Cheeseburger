@@ -69,11 +69,13 @@ class CheeseburgerTargetTests(unittest.TestCase):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-panic-policy-probe.patch', series)
         patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-panic-policy-probe.patch').read_text(encoding='utf-8')
-        self.assertIn('cb_policy_probe_arm_timer', patch)
+        self.assertIn('cb_policy_probe_note_launchd', patch)
         self.assertIn('cb_policy_probe_note_exec', patch)
         self.assertIn('CB-POLICY-PROBE fired=%u dem=%u exec=%u', patch)
+        self.assertIn('elapsed_ms=%llu', patch)
         self.assertIn('thread_call_enter_delayed', patch)
-        self.assertIn('clock_interval_to_deadline(30, 1000000000U', patch)
+        self.assertIn('clock_interval_to_deadline(20, 1000000000U', patch)
+        self.assertIn('absolutetime_to_nanoseconds', patch)
         self.assertIn('cb_policy_probe_note_exec(p)', patch)
 
     def test_firmware_fd_template_uses_release_mode(self):
