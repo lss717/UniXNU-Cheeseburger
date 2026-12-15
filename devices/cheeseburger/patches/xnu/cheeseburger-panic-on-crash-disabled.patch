@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,14 +1663,27 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,14 +1663,35 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
