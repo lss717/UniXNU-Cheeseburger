@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7013,8 +7013,256 @@
+@@ -7013,8 +7013,265 @@
   *		word width of the kernel. Once the self-exec completes, the
   *		initproc might be different.
   */
@@ -50,11 +50,10 @@
 +#error The owner composition requires the original native union-mount implementation
 +#endif
 +	const char *mountpoint = "/";
++	const char *environment = "DYLD_SHARED_CACHE_DIR=/System/Library/Caches/com.apple.dyld/";
 +#else
 +	const char *mountpoint = "/private/preboot";
-+#endif
-+#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
-+	const char *environment = "DYLD_SHARED_CACHE_DIR=/private/preboot/System/Library/Caches/com.apple.dyld";
++	const char *environment = "DYLD_SHARED_CACHE_DIR=/private/preboot/System/Library/Caches/com.apple.dyld/";
 +#endif
 +	vnode_t original_os_root = rootvnode;
 +	native_owner_cache_original_root = (uintptr_t)original_os_root;
@@ -63,6 +62,8 @@
 +	dev_t root_device = device_vnode ? vnode_specrdev(device_vnode) : NODEV;
 +	dev_t selected = NODEV;
 +	vnode_t mounted_root = NULLVP;
++	vnode_t dyld_cache = NULLVP;
++	off_t dyld_cache_size = 0;
 +	int error = EAUTH, root_authorized = 0, cache_authorized = 0;
 +	int32_t result = 0;
 +	user64_addr_t spec = scratch + 0x160;
@@ -71,13 +72,11 @@
 +	uint64_t mount_flags = MNT_RDONLY;
 +	uint16_t mount_mode = 1;
 +	uint32_t anonymous_owner = 99;
-+#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
 +#if defined(XNU_OWNER_CRYPTEX_FILES) && XNU_OWNER_CRYPTEX_FILES
 +	const char *fallback = "DYLD_FALLBACK_LIBRARY_PATH=/private/preboot/usr/lib";
 +	user64_addr_t environment_vector[3] = {scratch + 0x400, scratch + 0x600, USER_ADDR_NULL};
 +#else
 +	user64_addr_t environment_vector[2] = {scratch + 0x400, USER_ADDR_NULL};
-+#endif
 +#endif
 +	struct mount_args request = {.type = scratch + 0x100, .path = scratch + 0x120,
 +	    .flags = MNT_RDONLY, .data = scratch + 0x200};
@@ -131,18 +130,28 @@
 +#endif
 +	if (!cache_authorized) { error = 0xE005; goto done; }
 +	native_owner_cache_stage = 5;
-+#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
++	error = vnode_lookup("/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
++	    0, &dyld_cache, vfs_context_current());
++	if (error) { error = 0xE009; goto done; }
++	error = vnode_size(dyld_cache, &dyld_cache_size, vfs_context_current());
++	if (error || vnode_vtype(dyld_cache) != VREG || vnode_mount(dyld_cache) != cache_mount ||
++	    dyld_cache_size < 0x60000) {
++		vnode_put(dyld_cache);
++		dyld_cache = NULLVP;
++		error = 0xE00A;
++		goto done;
++	}
++	vnode_put(dyld_cache);
++	dyld_cache = NULLVP;
 +	if ((error = copyout(environment, environment_vector[0], strlen(environment) + 1)) != 0 ||
 +	    (error = copyout(environment_vector, scratch + 0x500, sizeof(environment_vector))) != 0) goto done;
 +#if defined(XNU_OWNER_CRYPTEX_FILES) && XNU_OWNER_CRYPTEX_FILES
 +	if ((error = copyout(fallback, scratch + 0x600, strlen(fallback) + 1)) != 0) goto done;
 +#endif
 +	*envp = scratch + 0x500;
-+#else
-+	*envp = USER_ADDR_NULL;
-+#endif
 +	native_owner_cache_stage = 6;
 +done:
++	if (dyld_cache) vnode_put(dyld_cache);
 +	if (mounted_root) vnode_put(mounted_root);
 +	int root_recheck = root_authorized && native_verified_block_root_authorized(root_device);
 +	native_owner_cache_root_recheck = root_recheck;
@@ -258,7 +267,7 @@
  {
  	int retval[2];
  	int error;
-@@ -7086,7 +7329,7 @@
+@@ -7086,7 +7338,7 @@
  	 */
  	init_exec_args.fname = argv0;
  	init_exec_args.argp = scratch_addr;
@@ -267,7 +276,7 @@
  
  	/*
  	 * So that init task is set with uid,gid 0 token
-@@ -7148,6 +7391,15 @@
+@@ -7148,6 +7400,15 @@
  	mach_vm_size_t map_page_size = vm_map_page_size(map);
  
  	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
@@ -283,7 +292,7 @@
  #if CONFIG_MEMORYSTATUS
  	(void) memorystatus_init_at_boot_snapshot();
  #endif /* CONFIG_MEMORYSTATUS */
-@@ -7162,7 +7414,7 @@
+@@ -7162,7 +7423,7 @@
  
  		if (is_release_suffix) {
  			printf("load_init_program: attempting to load /sbin/launchd\n");
@@ -292,7 +301,7 @@
  			if (!error) {
  				return;
  			}
-@@ -7173,7 +7425,7 @@
+@@ -7173,7 +7434,7 @@
  			strlcat(launchd_path, launchd_suffix, sizeof(launchd_path));
  
  			printf("load_init_program: attempting to load %s\n", launchd_path);
@@ -301,7 +310,7 @@
  			if (!error) {
  				return;
  			} else if (error != ENOENT) {
-@@ -7186,7 +7438,7 @@
+@@ -7186,7 +7447,7 @@
  	error = ENOENT;
  	for (i = 0; i < sizeof(init_programs) / sizeof(init_programs[0]); i++) {
  		printf("load_init_program: attempting to load %s\n", init_programs[i]);
