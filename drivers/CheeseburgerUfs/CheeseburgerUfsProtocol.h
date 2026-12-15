@@ -297,6 +297,103 @@ static inline bool response_valid(const uint8_t *record, const uint8_t *challeng
 	return checksum_valid(record) && zero_tail(record, kResponseUsedBytes);
 }
 
+// SHNGROOT is the UniXNU userdata manifest.  Each flag-1, 512-byte-block
+// entry is a whole disk image (the OS image has its own GPT; SystemOS is a
+// whole-disk APFS container), so it must be published as its own
+// IOBlockStorageDevice rather than as a partition of the phone GPT.
+constexpr size_t kShngrootManifestBytes = 4096;
+constexpr size_t kShngrootDigestOffset = 4064;
+constexpr size_t kShngrootHeaderBytes = 24;
+constexpr size_t kShngrootEntryBytes = 128;
+constexpr uint32_t kShngrootWindowBlockBytes = 512;
+constexpr uint32_t kShngrootWindowFlagReadOnly = 1;
+constexpr unsigned kMaxShngrootWindows = 4;
+
+struct ShngrootWindow {
+	char name[32];
+	uint64_t offset;
+	uint64_t bytes;
+	uint32_t block_bytes;
+	uint32_t flags;
+};
+
+struct ShngrootManifest {
+	uint32_t version;
+	uint32_t count;
+	uint64_t image_bytes;
+	uint32_t window_count;
+	ShngrootWindow windows[kMaxShngrootWindows];
+};
+
+static inline bool shngroot_name_valid(const uint8_t *entry)
+{
+	size_t length = 0;
+	while (length + 1 < 32 && entry[length] >= 0x20 && entry[length] <= 0x7e) {
+		++length;
+	}
+	if (length == 0 || entry[length] != 0) {
+		return false;
+	}
+	for (size_t i = length + 1; i < 32; ++i) {
+		if (entry[i] != 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static inline bool parse_shngroot_manifest(const uint8_t *manifest,
+    uint64_t userdata_bytes, ShngrootManifest *out)
+{
+	if (manifest == nullptr || out == nullptr ||
+	    memcmp(manifest, "SHNGROOT", 8) != 0) {
+		return false;
+	}
+	const uint32_t version = get_le32(manifest + 8);
+	const uint32_t count = get_le32(manifest + 12);
+	if ((version != 1 && version != 2) ||
+	    (version == 1 && (count == 0 || count > 4)) ||
+	    (version == 2 && (count == 0 || count > 8))) {
+		return false;
+	}
+	const uint64_t image_bytes = get_le64(manifest + 16);
+	if (image_bytes == 0 || image_bytes > userdata_bytes) {
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+	out->version = version;
+	out->count = count;
+	out->image_bytes = image_bytes;
+
+	for (uint32_t i = 0; i < count; ++i) {
+		const uint8_t *entry = manifest + kShngrootHeaderBytes +
+		    static_cast<size_t>(i) * kShngrootEntryBytes;
+		const uint64_t offset = get_le64(entry + 32);
+		const uint64_t bytes = get_le64(entry + 40);
+		const uint32_t block_bytes = get_le32(entry + 48);
+		const uint32_t flags = get_le32(entry + 52);
+		if (block_bytes != kShngrootWindowBlockBytes ||
+		    flags != kShngrootWindowFlagReadOnly) {
+			continue;
+		}
+		if (!shngroot_name_valid(entry) || bytes == 0 ||
+		    (offset & (kShngrootWindowBlockBytes - 1)) != 0 ||
+		    (bytes & (kShngrootWindowBlockBytes - 1)) != 0 ||
+		    offset < kShngrootManifestBytes || offset >= image_bytes ||
+		    bytes > image_bytes - offset ||
+		    out->window_count >= kMaxShngrootWindows) {
+			return false;
+		}
+		ShngrootWindow &window = out->windows[out->window_count++];
+		memcpy(window.name, entry, sizeof(window.name));
+		window.offset = offset;
+		window.bytes = bytes;
+		window.block_bytes = block_bytes;
+		window.flags = flags;
+	}
+	return out->window_count != 0;
+}
+
 } // namespace cheeseburger_ufs_protocol
 
 #endif
