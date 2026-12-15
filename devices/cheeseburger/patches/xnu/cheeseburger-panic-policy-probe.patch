@@ -79,7 +79,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	cb_policy_probe_call = thread_call_allocate((thread_call_func_t)cb_policy_probe_panic, NULL);
 +	if (cb_policy_probe_call != NULL) {
 +		uint64_t deadline = 0;
-+		clock_interval_to_deadline(150, 1000000000U, &deadline);
++		clock_interval_to_deadline(240, 1000000000U, &deadline);
 +		thread_call_enter_delayed(cb_policy_probe_call, deadline);
 +	}
 +}
@@ -104,7 +104,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1682,7 +1769,22 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1682,7 +1769,30 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -123,6 +123,14 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +			cb_policy_probe_last_reason_code = (unsigned long long)p->p_exit_reason->osr_code;
 +		}
 +		cb_policy_probe_last_elapsed_ms = cb_policy_probe_elapsed_ms();
++		if (demotions == 2) {
++			thread_call_t reschedule = __atomic_load_n(&cb_policy_probe_call, __ATOMIC_ACQUIRE);
++			if (reschedule != NULL) {
++				uint64_t deadline = 0;
++				clock_interval_to_deadline(20, 1000000000U, &deadline);
++				thread_call_enter_delayed(reschedule, deadline);
++			}
++		}
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
