@@ -233,11 +233,22 @@ int main(void) {
         source = OWNER_MOUNT_PATCH.read_text(encoding='utf-8')
         self.assertIn('DYLD_SHARED_CACHE_DIR=/System/Library/Caches/com.apple.dyld/', source)
         self.assertIn('DYLD_SHARED_CACHE_DIR=/private/preboot/System/Library/Caches/com.apple.dyld/', source)
-        self.assertIn('"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64"', source)
+        self.assertIn('const char *cache_file = "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64";', source)
+        self.assertIn('const char *cache_file = "/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64";', source)
         self.assertIn('vnode_mount(dyld_cache) != cache_mount', source)
         self.assertIn('dyld_cache_size < 0x60000', source)
         self.assertIn('error = 0xE009', source)
         self.assertIn('error = 0xE00A', source)
+
+
+    def test_cheeseburger_uses_preboot_owner_carrier_instead_of_root_union(self):
+        config = (ROOT / 'devices/cheeseburger/configs/cheeseburger_defconfig').read_text(encoding='utf-8')
+        self.assertIn('CONFIG_XNU_OWNER_CACHE_CARRIER=y', config)
+        self.assertIn('# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set', config)
+        carrier = (ROOT / 'patches/xnu/offline-owner-cache-carrier.patch').read_text(encoding='utf-8')
+        self.assertIn('const char *root_uuid = XNU_OWNER_ROOT_VOLUME_UUID;', carrier)
+        self.assertIn('const char *cache_uuid = XNU_OWNER_CACHE_VOLUME_UUID;', carrier)
+        self.assertIn('const char *directory = "/private/preboot/System/Library/Caches/com.apple.dyld";', carrier)
 
 if __name__ == '__main__':
     unittest.main()
