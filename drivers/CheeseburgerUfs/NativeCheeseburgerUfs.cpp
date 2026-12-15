@@ -29,6 +29,7 @@
 #include <libkern/c++/OSString.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/types.h>
 #include "CheeseburgerUfs.h"
 #include "CheeseburgerUfsProtocol.h"
