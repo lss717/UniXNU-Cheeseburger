@@ -198,8 +198,8 @@ bool NativeLegacyDisplay::startHardware() {
     primary = true;
     native_legacy_gop_base = video.v_baseAddr;
     native_legacy_gop_bytes = length;
-    native_legacy_gop_width = video.v_width;
-    native_legacy_gop_height = video.v_height;
+    native_legacy_gop_width = (uint32_t)video.v_width;
+    native_legacy_gop_height = (uint32_t)video.v_height;
     return true;
 }
 
@@ -404,7 +404,8 @@ void NativeLegacyDisplay::kickSwapQueue() {
             if (source && source->getVirtualAddress() && source->getLength() >= allocation && mapping->getVirtualAddress()) {
                 __asm__ volatile("dsb sy" ::: "memory");
                 ok = native_legacy_copy_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
-                    mapping->getLength(), video.v_rowBytes, source->getVirtualAddress(), source->getLength(),
+                    mapping->getLength(), video.v_rowBytes,
+                    reinterpret_cast<const void *>((uintptr_t)source->getVirtualAddress()), source->getLength(),
                     stride, width, height) != 0;
                 __asm__ volatile("dsb sy" ::: "memory");
                 if (ok) native_legacy_transfer_bytes = (uint64_t)width * height * 4;
