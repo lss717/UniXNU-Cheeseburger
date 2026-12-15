@@ -1,0 +1,577 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1664,6 +1664,241 @@
+ }
+ 
+ /*
++ * Cheeseburger userland/framebuffer observation (non-fatal).
++ *
++ * The production panic_on_crash_disabled policy below is kept as-is.  This
++ * block replaces the earlier active panic snapshot with counters that are
++ * painted onto the handoff framebuffer by a few detached thread_call
++ * callbacks.  It never panics and never stops the system: it records how
++ * far backboardd and SpringBoard get and asks video_console.c to draw two
++ * distinct CPU patterns during normal scheduling, then stops drawing them.
++ */
++extern int cheeseburger_fb_paint_pattern(unsigned int which);
++extern int cheeseburger_fb_status(const char *text);
++
++#define CB_OBS_TARGET_COUNT 2
++
++struct cb_obs_target {
++	const char *name;
++	volatile unsigned int attempts;
++	volatile unsigned int successes;
++	volatile unsigned int exits;
++	volatile unsigned int alive;
++	volatile int last_pid;
++	volatile unsigned int first_exit_ns;
++	volatile unsigned long long first_exit_code;
++	volatile unsigned long long first_exit_ms;
++	volatile unsigned int last_exit_ns;
++	volatile unsigned long long last_exit_code;
++	volatile unsigned long long last_exit_ms;
++};
++
++static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
++	{ "backboardd" },
++	{ "SpringBoard" },
++};
++
++volatile unsigned int cb_obs_launchd_seen = 0;
++volatile unsigned int cb_obs_exec_total = 0;
++volatile unsigned int cb_obs_demotions = 0;
++volatile unsigned int cb_obs_frame_a_drawn = 0;
++volatile unsigned int cb_obs_frame_b_drawn = 0;
++volatile unsigned int cb_obs_test_stopped = 0;
++volatile unsigned int cb_obs_status_count = 0;
++static uint64_t cb_obs_launchd_ticks;
++static char cb_obs_last_demoted_name[32] = "none";
++static int cb_obs_last_demoted_pid;
++static unsigned int cb_obs_last_demoted_ns;
++static unsigned long long cb_obs_last_demoted_code;
++static unsigned long long cb_obs_last_demoted_ms;
++
++static void cb_obs_frame_a(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_frame_b(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_status(thread_call_param_t param0, thread_call_param_t param1);
++
++static unsigned long long
++cb_obs_elapsed_ms(void)
++{
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0) {
++		return 0;
++	}
++	uint64_t now = mach_absolute_time();
++	uint64_t launched = cb_obs_launchd_ticks;
++	if (now <= launched) {
++		return 0;
++	}
++	uint64_t elapsed_ns = 0;
++	absolutetime_to_nanoseconds(now - launched, &elapsed_ns);
++	return elapsed_ns / 1000000ULL;
++}
++
++static struct cb_obs_target *
++cb_obs_find(const char *name)
++{
++	for (unsigned int i = 0; i < CB_OBS_TARGET_COUNT; i++) {
++		if (strcmp(name, cb_obs_targets[i].name) == 0) {
++			return &cb_obs_targets[i];
++		}
++	}
++	return NULL;
++}
++
++static void
++cb_obs_note_demotion(proc_t p)
++{
++	unsigned int ns = 0;
++	unsigned long long code = 0;
++
++	if (p->p_exit_reason != OS_REASON_NULL) {
++		ns = (unsigned int)p->p_exit_reason->osr_namespace;
++		code = (unsigned long long)p->p_exit_reason->osr_code;
++	}
++	__atomic_add_fetch(&cb_obs_demotions, 1, __ATOMIC_ACQ_REL);
++	strlcpy(cb_obs_last_demoted_name, p->p_name, sizeof(cb_obs_last_demoted_name));
++	cb_obs_last_demoted_pid = proc_getpid(p);
++	cb_obs_last_demoted_ns = ns;
++	cb_obs_last_demoted_code = code;
++	cb_obs_last_demoted_ms = cb_obs_elapsed_ms();
++}
++
++void
++cb_obs_note_launchd(void)
++{
++	static const unsigned int frame_delays[2] = { 5, 6 };
++	static const unsigned int status_delays[] = { 10, 30, 60, 100, 150, 210, 270 };
++
++	cb_obs_launchd_ticks = mach_absolute_time();
++	__atomic_store_n(&cb_obs_launchd_seen, 1, __ATOMIC_RELEASE);
++	for (unsigned int i = 0; i < 2; i++) {
++		thread_call_func_t fn = (i == 0) ? cb_obs_frame_a : cb_obs_frame_b;
++		thread_call_t call = thread_call_allocate(fn, NULL);
++		if (call != NULL) {
++			uint64_t deadline = 0;
++			clock_interval_to_deadline(frame_delays[i], 1000000000U, &deadline);
++			thread_call_enter_delayed(call, deadline);
++		}
++	}
++	for (unsigned int i = 0; i < sizeof(status_delays) / sizeof(status_delays[0]); i++) {
++		thread_call_t call = thread_call_allocate(cb_obs_status, NULL);
++		if (call != NULL) {
++			uint64_t deadline = 0;
++			clock_interval_to_deadline(status_delays[i], 1000000000U, &deadline);
++			thread_call_enter_delayed(call, deadline);
++		}
++	}
++}
++
++void
++cb_obs_note_exec_attempt(proc_t p)
++{
++	struct cb_obs_target *t;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) != 0) {
++		__atomic_add_fetch(&cb_obs_exec_total, 1, __ATOMIC_RELAXED);
++	}
++	t = cb_obs_find(p->p_name);
++	if (t != NULL) {
++		__atomic_add_fetch(&t->attempts, 1, __ATOMIC_RELAXED);
++		t->last_pid = proc_getpid(p);
++	}
++}
++
++void
++cb_obs_note_exec_success(proc_t p)
++{
++	struct cb_obs_target *t = cb_obs_find(p->p_name);
++
++	if (t != NULL) {
++		__atomic_add_fetch(&t->successes, 1, __ATOMIC_RELAXED);
++		t->last_pid = proc_getpid(p);
++		__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
++	}
++}
++
++void
++cb_obs_note_exit(proc_t p)
++{
++	struct cb_obs_target *t = cb_obs_find(p->p_name);
++	unsigned int ns = 0;
++	unsigned long long code = 0;
++	unsigned int exits;
++	unsigned long long ms;
++
++	if (t == NULL) {
++		return;
++	}
++	if (p->p_exit_reason != OS_REASON_NULL) {
++		ns = (unsigned int)p->p_exit_reason->osr_namespace;
++		code = (unsigned long long)p->p_exit_reason->osr_code;
++	}
++	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
++	ms = cb_obs_elapsed_ms();
++	if (exits == 1) {
++		t->first_exit_ns = ns;
++		t->first_exit_code = code;
++		t->first_exit_ms = ms;
++	}
++	t->last_exit_ns = ns;
++	t->last_exit_code = code;
++	t->last_exit_ms = ms;
++	if (t->last_pid == proc_getpid(p)) {
++		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
++	}
++}
++
++static void
++cb_obs_frame_a(thread_call_param_t param0, thread_call_param_t param1)
++{
++	(void)param0;
++	(void)param1;
++	cb_obs_frame_a_drawn = (unsigned int)cheeseburger_fb_paint_pattern(1);
++}
++
++static void
++cb_obs_frame_b(thread_call_param_t param0, thread_call_param_t param1)
++{
++	(void)param0;
++	(void)param1;
++	cb_obs_frame_b_drawn = (unsigned int)cheeseburger_fb_paint_pattern(2);
++	cb_obs_test_stopped = 1;
++}
++
++static void
++cb_obs_status(thread_call_param_t param0, thread_call_param_t param1)
++{
++	char text[768];
++	struct cb_obs_target *bb = &cb_obs_targets[0];
++	struct cb_obs_target *sb = &cb_obs_targets[1];
++	unsigned int bb_ok = bb->successes;
++	unsigned int sb_ok = sb->successes;
++
++	(void)param0;
++	(void)param1;
++	snprintf(text, sizeof(text),
++	    "CB-OBS %lluMS UP=%u XEC=%u DEM=%u TEST=%u%u STOP=%u\n"
++	    "BB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
++	    "BB EX0=%u/%llX AT=%lluMS\n"
++	    "SB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
++	    "SB EX0=%u/%llX AT=%lluMS\n"
++	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS",
++	    cb_obs_elapsed_ms(),
++	    __atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_exec_total, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_demotions, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_frame_a_drawn, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_frame_b_drawn, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_test_stopped, __ATOMIC_ACQUIRE),
++	    bb->attempts, bb_ok, bb->exits, bb_ok > 0 ? bb_ok - 1 : 0, bb->alive,
++	    bb->first_exit_ns, bb->first_exit_code, bb->first_exit_ms,
++	    sb->attempts, sb_ok, sb->exits, sb_ok > 0 ? sb_ok - 1 : 0, sb->alive,
++	    sb->first_exit_ns, sb->first_exit_code, sb->first_exit_ms,
++	    cb_obs_last_demoted_name, cb_obs_last_demoted_pid,
++	    cb_obs_last_demoted_ns, cb_obs_last_demoted_code, cb_obs_last_demoted_ms);
++	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
++	(void)cheeseburger_fb_status(text);
++}
++
++/*
+  * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
+  * board has no native IOWatchdog backend, so watchdogd is an unqualified
+  * development process.  Reading the switch from /defaults avoids spending
+@@ -1683,6 +1918,7 @@
+ 	}
+ 
+ 	if (panic_on_crash_disabled) {
++		cb_obs_note_demotion(p);
+ 		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
+ 		    p->p_name, proc_getpid(p));
+ 		return false;
+@@ -1891,6 +2127,7 @@
+ 	int kr = 0;
+ 	int create_corpse = FALSE;
+ 
++	cb_obs_note_exit(p);
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+ 	}
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7790,6 +7790,10 @@
+ }
+ #endif
+ 
++extern void cb_obs_note_launchd(void);
++extern void cb_obs_note_exec_attempt(proc_t p);
++extern void cb_obs_note_exec_success(proc_t p);
++
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
+ {
+@@ -7870,7 +7874,11 @@
+ 	 */
+ 	set_security_token(p);
+ 
+-	return execve(p, &init_exec_args, retval);
++	error = execve(p, &init_exec_args, retval);
++	if (error == 0) {
++		cb_obs_note_launchd();
++	}
++	return error;
+ }
+ 
+ static const char * init_programs[] = {
+@@ -8399,7 +8407,9 @@
+ 	int spawn = (imgp->ip_flags & IMGPF_SPAWN);
+ 	const int vfexec = 0;
+ 	os_reason_t signature_failure_reason = OS_REASON_NULL;
+-
++	boolean_t cb_obs_failed = FALSE;
++
++	cb_obs_note_exec_attempt(p);
+ 	/*
+ 	 * Override inherited code signing flags with the
+ 	 * ones for the process that is being successfully
+@@ -8647,6 +8657,7 @@
+ 			    SIGKILL, signature_failure_reason);
+ 			signature_failure_reason = OS_REASON_NULL;
+ 			error = 0;
++			cb_obs_failed = TRUE;
+ 		} else {
+ 			assert(signature_failure_reason != OS_REASON_NULL);
+ 			psignal_with_reason(p, SIGKILL, signature_failure_reason);
+@@ -8660,6 +8671,9 @@
+ 
+ 	/* If we hit this, we likely would have leaked an exit reason */
+ 	assert(signature_failure_reason == OS_REASON_NULL);
++	if (error == 0 && !cb_obs_failed) {
++		cb_obs_note_exec_success(p);
++	}
+ 	return error;
+ }
+ 
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -94,6 +94,7 @@
+ #include <kern/kern_types.h>
+ #include <kern/kalloc.h>
+ #include <kern/debug.h>
++#include <kern/misc_protos.h>
+ #include <kern/thread_call.h>
+ 
+ #include <vm/pmap.h>
+@@ -3341,3 +3342,248 @@
+ }
+ 
+ #endif /* defined(XNU_TARGET_OS_OSX) */
++
++/*
++ * Cheeseburger bring-up: CPU framebuffer probe and status overlay.
++ *
++ * These helpers draw straight into the firmware-handoff framebuffer that
++ * pe_init_platform() copied into PE_state.video.  The existing console
++ * mapping installed by initialize_screen() is preferred when it describes
++ * the same geometry; otherwise the handoff range is mapped as device
++ * memory exactly like the panic renderer's fallback path.  Callers are
++ * detached delayed thread_call callbacks, so no locks are taken here.
++ */
++#define CB_FB_HANDOFF_BASE   0x9D400000ULL
++#define CB_FB_HANDOFF_WIDTH  1080u
++#define CB_FB_HANDOFF_HEIGHT 1920u
++#define CB_FB_HANDOFF_ROW    4320u
++#define CB_FB_HANDOFF_DEPTH  32u
++#define CB_FB_TEXT_SCALE     2u
++#define CB_FB_LINE_HEIGHT    38u
++#define CB_FB_STATUS_X       32u
++#define CB_FB_STATUS_Y       292u
++#define CB_FB_PATTERN_X      80u
++#define CB_FB_PATTERN_Y      720u
++#define CB_FB_PATTERN_W      360u
++#define CB_FB_PATTERN_H      240u
++
++static int cb_fb_state;
++static volatile uint32_t *cb_fb_pixels;
++static unsigned int cb_fb_w;
++static unsigned int cb_fb_h;
++static unsigned int cb_fb_stride_px;
++static unsigned int cb_fb_map_bytes;
++static unsigned long long cb_fb_handoff_base;
++static unsigned int cb_fb_source;
++static unsigned int cb_fb_expected;
++
++static int
++cheeseburger_fb_prepare(void)
++{
++	unsigned int w, h, row, depth, map_bytes;
++	unsigned long long base, bytes;
++	vm_offset_t mapped;
++
++	if (cb_fb_state != 0) {
++		return cb_fb_state > 0;
++	}
++	cb_fb_state = -1;
++
++	base = (unsigned long long)PE_state.video.v_baseAddr;
++	w = (unsigned int)PE_state.video.v_width;
++	h = (unsigned int)PE_state.video.v_height;
++	row = (unsigned int)PE_state.video.v_rowBytes;
++	depth = (unsigned int)PE_state.video.v_depth;
++	cb_fb_handoff_base = base;
++
++	if (base == 0 || w == 0 || h == 0 || depth != 32 || row < w * 4) {
++		return 0;
++	}
++	if (w < CB_FB_PATTERN_X + CB_FB_PATTERN_W ||
++	    h < CB_FB_PATTERN_Y + CB_FB_PATTERN_H + 16 ||
++	    row > (1u << 20)) {
++		return 0;
++	}
++	bytes = (unsigned long long)row * h;
++	if (bytes == 0 || bytes > (64ULL << 20)) {
++		return 0;
++	}
++	map_bytes = (unsigned int)round_page((vm_size_t)bytes);
++	if (map_bytes == 0 || (unsigned long long)map_bytes < bytes) {
++		return 0;
++	}
++	cb_fb_w = w;
++	cb_fb_h = h;
++	cb_fb_stride_px = row / 4;
++	cb_fb_map_bytes = map_bytes;
++	cb_fb_expected = (base == CB_FB_HANDOFF_BASE &&
++	    w == CB_FB_HANDOFF_WIDTH && h == CB_FB_HANDOFF_HEIGHT &&
++	    row == CB_FB_HANDOFF_ROW && depth == CB_FB_HANDOFF_DEPTH);
++
++	if (vinfo.v_depth == 32 && vinfo.v_width == w && vinfo.v_height == h &&
++	    vinfo.v_rowbytes == row && vinfo.v_baseaddr >= VM_MIN_KERNEL_ADDRESS) {
++		cb_fb_pixels = (volatile uint32_t *)(uintptr_t)vinfo.v_baseaddr;
++		cb_fb_source = 1;
++		cb_fb_state = 1;
++		return 1;
++	}
++	if (base >= VM_MIN_KERNEL_ADDRESS) {
++		cb_fb_pixels = (volatile uint32_t *)(uintptr_t)base;
++		cb_fb_source = 2;
++		cb_fb_state = 1;
++		return 1;
++	}
++	mapped = ml_io_map_unmappable((vm_offset_t)(base & ~3ULL),
++	    (vm_size_t)map_bytes, VM_WIMG_IO);
++	if (mapped == 0) {
++		return 0;
++	}
++	cb_fb_pixels = (volatile uint32_t *)(uintptr_t)(mapped + (base & 3ULL));
++	cb_fb_source = 3;
++	cb_fb_state = 1;
++	return 1;
++}
++
++static void
++cheeseburger_fb_fill(unsigned int x, unsigned int y, unsigned int w,
++    unsigned int h, uint32_t color)
++{
++	unsigned int iy, ix;
++
++	if (cb_fb_pixels == NULL || x >= cb_fb_w || y >= cb_fb_h) {
++		return;
++	}
++	if (w > cb_fb_w - x) {
++		w = cb_fb_w - x;
++	}
++	if (h > cb_fb_h - y) {
++		h = cb_fb_h - y;
++	}
++	for (iy = 0; iy < h; iy++) {
++		volatile uint32_t *row = cb_fb_pixels +
++		    (unsigned long)(y + iy) * cb_fb_stride_px + x;
++		for (ix = 0; ix < w; ix++) {
++			row[ix] = color;
++		}
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++static void
++cheeseburger_fb_text(unsigned int x, unsigned int y, uint32_t color,
++    const char *s)
++{
++	if (cb_fb_pixels == NULL || s == NULL) {
++		return;
++	}
++	while (*s != '\0') {
++		unsigned char ch;
++		const unsigned char *glyph;
++		unsigned int gy, gx, sy, sx;
++
++		if (*s == '\n') {
++			x = CB_FB_STATUS_X;
++			y += CB_FB_LINE_HEIGHT;
++			s++;
++			continue;
++		}
++		ch = (unsigned char)*s++;
++		if (ch < 32 || ch > 126) {
++			x += 8 * CB_FB_TEXT_SCALE;
++			continue;
++		}
++		if (y >= cb_fb_h || x >= cb_fb_w) {
++			continue;
++		}
++		glyph = iso_font + (unsigned int)ch * ISO_CHAR_HEIGHT;
++		for (gy = 0; gy < ISO_CHAR_HEIGHT; gy++) {
++			unsigned char bits = glyph[gy];
++			for (gx = 0; gx < 8; gx++) {
++				uint32_t pixel = (bits & (1u << gx)) ? color : 0u;
++				for (sy = 0; sy < CB_FB_TEXT_SCALE; sy++) {
++					unsigned int py = y + gy * CB_FB_TEXT_SCALE + sy;
++					if (py >= cb_fb_h) {
++						continue;
++					}
++					for (sx = 0; sx < CB_FB_TEXT_SCALE; sx++) {
++						unsigned int px = x + gx * CB_FB_TEXT_SCALE + sx;
++						if (px < cb_fb_w) {
++							cb_fb_pixels[(unsigned long)py * cb_fb_stride_px + px] = pixel;
++						}
++					}
++				}
++			}
++		}
++		x += 8 * CB_FB_TEXT_SCALE;
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++int
++cheeseburger_fb_paint_pattern(unsigned int which)
++{
++	unsigned int x = CB_FB_PATTERN_X;
++	unsigned int y = CB_FB_PATTERN_Y;
++	unsigned int w = CB_FB_PATTERN_W;
++	unsigned int h = CB_FB_PATTERN_H;
++	unsigned int iy, ix;
++
++	if (!cheeseburger_fb_prepare()) {
++		return 0;
++	}
++	if (x + w > cb_fb_w || y + h > cb_fb_h) {
++		return 0;
++	}
++	if (which == 1) {
++		for (iy = 0; iy < h; iy++) {
++			volatile uint32_t *row = cb_fb_pixels +
++			    (unsigned long)(y + iy) * cb_fb_stride_px + x;
++			for (ix = 0; ix < w; ix++) {
++				row[ix] = 0xFFFFFF00u; /* yellow */
++			}
++		}
++	} else if (which == 2) {
++		for (iy = 0; iy < h; iy++) {
++			volatile uint32_t *row = cb_fb_pixels +
++			    (unsigned long)(y + iy) * cb_fb_stride_px + x;
++			for (ix = 0; ix < w; ix++) {
++				unsigned int cell = ((ix / 24u) + (iy / 24u)) & 1u;
++				row[ix] = cell ? 0xFF00FFFFu : 0xFFFF00FFu;
++			}
++		}
++	} else {
++		return 0;
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++	return 1;
++}
++
++int
++cheeseburger_fb_status(const char *text)
++{
++	char header[160];
++	unsigned int lines = 1;
++	unsigned int area_h;
++	const char *p;
++
++	if (!cheeseburger_fb_prepare()) {
++		return 0;
++	}
++	for (p = text; p != NULL && *p != '\0'; p++) {
++		if (*p == '\n') {
++			lines++;
++		}
++	}
++	area_h = lines * CB_FB_LINE_HEIGHT + 12;
++	cheeseburger_fb_fill(0, CB_FB_STATUS_Y - 6, cb_fb_w, area_h, 0);
++	snprintf(header, sizeof(header),
++	    "FB %08llX %ux%u R%u D32 M%u OK%u S%u",
++	    cb_fb_handoff_base, cb_fb_w, cb_fb_h,
++	    cb_fb_stride_px * 4, cb_fb_map_bytes, cb_fb_expected, cb_fb_source);
++	cheeseburger_fb_text(CB_FB_STATUS_X, CB_FB_STATUS_Y, 0xFFFFFFFFu, header);
++	if (text != NULL) {
++		cheeseburger_fb_text(CB_FB_STATUS_X, CB_FB_STATUS_Y + CB_FB_LINE_HEIGHT,
++		    0xFFFFFFFFu, text);
++	}
++	return 1;
++}
