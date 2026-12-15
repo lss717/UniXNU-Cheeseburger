@@ -196,5 +196,21 @@ int main(void) {
         self.assertIn('kernel_thread_start(&CheeseburgerUfs::publishRootWindowsThread', source)
         self.assertIn('parent_->readWindowSectors(firstSector_ + block + done, chunk,', source)
 
+
+    def test_ufs_exposes_gated_unverified_owner_volume_hooks(self):
+        source = DRIVER.read_text(encoding='utf-8')
+        for symbol in (
+            'native_verified_block_root_authorized',
+            'native_verified_block_volume_device',
+            'native_verified_block_manifest_sha384',
+        ):
+            self.assertIn('int ' + symbol + '(', source)
+        self.assertIn('PE_parse_boot_argn("cb-skip-cs"', source)
+        self.assertIn('setProperty("ufs-unverified-root-allowed", gAllowUnverifiedRoot);', source)
+        self.assertIn('entry->getProperty("SHNGROOTWindow")', source)
+        self.assertIn('properties->setObject("UUID", wanted)', source)
+        self.assertIn('media->getProperty("UUID")', source)
+        self.assertIn('SHA384_Update(&context, tag, sizeof(tag));', source)
+
 if __name__ == '__main__':
     unittest.main()
