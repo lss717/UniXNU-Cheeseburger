@@ -69,8 +69,8 @@ extern "C" void native_legacy_display_probe(void) {
     if (PE_current_console(&video) || !validGopVideo(video)) { native_legacy_stage = 4; return; }
     native_legacy_gop_base = video.v_baseAddr;
     native_legacy_gop_bytes = (uint64_t)video.v_rowBytes * video.v_height;
-    native_legacy_gop_width = video.v_width;
-    native_legacy_gop_height = video.v_height;
+    native_legacy_gop_width = (uint32_t)video.v_width;
+    native_legacy_gop_height = (uint32_t)video.v_height;
     IOService *display = native_legacy_display_allocate();
     if (!display) { native_legacy_stage = 5; return; }
     native_legacy_object = (uint64_t)(uintptr_t)display;
@@ -103,8 +103,8 @@ extern "C" void native_legacy_display_late_probe(void) {
     }
     native_legacy_gop_base = video.v_baseAddr;
     native_legacy_gop_bytes = (uint64_t)video.v_rowBytes * video.v_height;
-    native_legacy_gop_width = video.v_width;
-    native_legacy_gop_height = video.v_height;
+    native_legacy_gop_width = (uint32_t)video.v_width;
+    native_legacy_gop_height = (uint32_t)video.v_height;
 
     IOPlatformDevice *nub = new IOPlatformDevice;
     IOService *parent = IOService::getResourceService();
