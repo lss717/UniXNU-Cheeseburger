@@ -75,6 +75,56 @@ int main(int argc, char **argv)
 	CHECK(!ufs::response_valid(altered, challenge, build_id, ufs::kTopologyReturnStage, true));
 	CHECK(ufs::response_valid(altered, challenge, build_id, 0, false));
 
+
+	uint8_t root[ufs::kShngrootManifestBytes] = {};
+	std::memcpy(root, "SHNGROOT", 8);
+	ufs::put_le32(root + 8, 1);
+	ufs::put_le32(root + 12, 2);
+	ufs::put_le64(root + 16, 0x400000);
+	uint8_t *entry = root + ufs::kShngrootHeaderBytes;
+	std::memcpy(entry, "OS", 2);
+	ufs::put_le64(entry + 32, 0x100000);
+	ufs::put_le64(entry + 40, 0x100000);
+	ufs::put_le32(entry + 48, ufs::kShngrootWindowBlockBytes);
+	ufs::put_le32(entry + 52, ufs::kShngrootWindowFlagReadOnly);
+	entry += ufs::kShngrootEntryBytes;
+	std::memcpy(entry, "SystemOS", 8);
+	ufs::put_le64(entry + 32, 0x200000);
+	ufs::put_le64(entry + 40, 0x100000);
+	ufs::put_le32(entry + 48, ufs::kShngrootWindowBlockBytes);
+	ufs::put_le32(entry + 52, ufs::kShngrootWindowFlagReadOnly);
+	ufs::ShngrootManifest root_manifest;
+	CHECK(ufs::parse_shngroot_manifest(root, 0x400000, &root_manifest));
+	CHECK(root_manifest.version == 1);
+	CHECK(root_manifest.count == 2);
+	CHECK(root_manifest.window_count == 2);
+	CHECK(std::strcmp(root_manifest.windows[0].name, "OS") == 0);
+	CHECK(root_manifest.windows[0].offset == 0x100000);
+	CHECK(root_manifest.windows[0].bytes == 0x100000);
+	CHECK(std::strcmp(root_manifest.windows[1].name, "SystemOS") == 0);
+
+	std::memcpy(altered, root, sizeof(root));
+	altered[0] ^= 1;
+	CHECK(!ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	std::memcpy(altered, root, sizeof(root));
+	ufs::put_le32(altered + 8, 3);
+	CHECK(!ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	std::memcpy(altered, root, sizeof(root));
+	ufs::put_le64(altered + ufs::kShngrootHeaderBytes + 32, 0x100001);
+	CHECK(!ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	std::memcpy(altered, root, sizeof(root));
+	ufs::put_le64(altered + ufs::kShngrootHeaderBytes + 40, 0x400000);
+	CHECK(!ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	std::memcpy(altered, root, sizeof(root));
+	altered[ufs::kShngrootHeaderBytes + 1] = 0x7f;
+	CHECK(!ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	std::memcpy(altered, root, sizeof(root));
+	ufs::put_le32(altered + ufs::kShngrootHeaderBytes + 48, 4096);
+	ufs::put_le32(altered + ufs::kShngrootHeaderBytes + 52, 3);
+	CHECK(ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
+	CHECK(root_manifest.window_count == 1);
+	CHECK(std::strcmp(root_manifest.windows[0].name, "SystemOS") == 0);
+
 	CHECK(write_file(out_dir + "/challenge.bin", challenge, sizeof(challenge)));
 	CHECK(write_file(out_dir + "/response-stage-zero.bin", response_zero, sizeof(response_zero)));
 	CHECK(write_file(out_dir + "/response-topology.bin", response_topology, sizeof(response_topology)));
