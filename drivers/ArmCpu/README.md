@@ -17,7 +17,7 @@ CPU_SUSPEND state is entered. `armcpu-edge=1` calls `ml_cpu_init_completed`
 after the last core started, which lets the Edge scheduler build its cluster
 matrix; `armcpu_cpu_init_completed` reports it.
 
-The per-core SGI/PPI enable mask contains SGI 0 and architectural timer PPI 27.
+The per-core SGI/PPI enable mask contains SGI 0 and both the architectural timer PPI 27 and the Qualcomm MSM8998 timer PPI 19.
 The periodic interrupt self-probe sends the enabled SGI 0 and consumes its
 acknowledgement while normal interrupts are masked.
 

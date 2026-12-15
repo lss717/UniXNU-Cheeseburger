@@ -109,7 +109,17 @@ static bool gSleepEnabled = false;                         // platform-sleep=1
 static bool gSleepHvc = false;                             // the PSCI conduit, from /psci
 static uint32_t gSleepWakeAfterS = 0;                      // platform-sleep-wake-after=<seconds>; 0 none
 static const struct armcpu_sleep_board *volatile gSleepBoard = nullptr;
+// The ARM generic timer PPI numbers differ by platform: the architectural
+// numbers are 26 (hyp), 27 (virtual), 29 (secure physical) and 30 (non-secure
+// physical), but Qualcomm MSM8998 wires the timer to PPI 1/2/3/0
+// (INTID 17/18/19/16): vendor cheeseburger DTB has
+// interrupts = <1 1 8>, <1 2 8>, <1 3 8>, <1 0 8>. Enable and accept both the
+// architectural virtual timer PPI (27) and the Qualcomm one (19).
 static const uint32_t kVirtualTimerPpi = 27;
+static const uint32_t kVirtualTimerPpiQualcomm = 19;
+static inline bool isVirtualTimerPpi (uint32_t intid) {
+  return intid == kVirtualTimerPpi || intid == kVirtualTimerPpiQualcomm;
+}
 static bool psciConduit (bool *hvc);
 static void armcpuPlatformSleep (boolean_t bootCpu);
 
@@ -158,8 +168,8 @@ public:
 
 OSDefineMetaClassAndStructors (ArmCpu, IOCPU)
 
-// Redistributor ISENABLER0: the kernel's SGI 0 and virtual timer PPI 27.
-static const uint32_t kSgiPpiEnable = 1U | (1U << 27);
+// Redistributor ISENABLER0: the kernel's SGI 0 and virtual timer PPI 27 (architectural) or 19 (Qualcomm MSM8998).
+static const uint32_t kSgiPpiEnable = 1U | (1U << kVirtualTimerPpi) | (1U << kVirtualTimerPpiQualcomm);
 
 static const uint32_t kIpiSpiBase = 1008;   // INTIDs 1008..1015 stand for 'IPI to logical core 0..7'
 
@@ -866,7 +876,7 @@ void ArmCpu::interrupt (void)
     // Only an interrupt that never stops coming (a level line nobody clears) is a fault: a million in one drain.
     ++drained;
     if(diagnosePower && drained>1000000)panic("ArmCpu: IRQ drain exceeds 1000000 id=%llx timer=%llu IPI=%llu",id,armcpu_timer_interrupts,armcpu_ipi_interrupts);
-    if ((id & 0xffffff) == 27) {
+    if (isVirtualTimerPpi (static_cast<uint32_t> (id & 0xffffff))) {
       armcpu_timer_interrupts = armcpu_timer_interrupts + 1;
       armcpu_core_timer[logicalId & 7] = armcpu_core_timer[logicalId & 7] + 1;
       timerTaken (core, core.wakeOpen != 0);
@@ -1165,7 +1175,7 @@ static void sleepBootWait (void)
     __asm__ volatile ("mrs %0, icc_hppir1_el1" : "=r" (hppir));
     intid = static_cast<uint32_t> (hppir & 0xffffff);
     if (intid >= 1020) { continue; }
-    if (intid == kVirtualTimerPpi) {
+    if (isVirtualTimerPpi (intid)) {
       uint32_t pending[ARMCPU_SLEEP_SPI_WORDS] = {};
       for (unsigned w = 1; w < words; w++) { pending[w] = read32 (gDist, 0x200 + 4 * w); }   // ISPENDR
       const uint32_t source = armcpu_sleep_pending_source (pending, keep);
