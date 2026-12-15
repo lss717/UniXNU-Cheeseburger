@@ -211,6 +211,10 @@ int main(void) {
         self.assertIn('properties->setObject("UUID", wanted)', source)
         self.assertIn('media->getProperty("UUID")', source)
         self.assertIn('SHA384_Update(&context, tag, sizeof(tag));', source)
+        self.assertIn('for (unsigned attempt = 0; attempt < 100; ++attempt)', source)
+        self.assertIn('IOSleep(100);', source)
+        self.assertIn('cheeseburger_ufs_owner_volume_scan_attempts', source)
+        self.assertIn('cheeseburger_ufs_owner_volume_uuid_matches', source)
 
 if __name__ == '__main__':
     unittest.main()

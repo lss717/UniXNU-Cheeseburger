@@ -86,6 +86,11 @@ namespace ufs = cheeseburger_ufs_protocol;
 
 constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
 bool gAllowUnverifiedRoot = false;
+volatile uint32_t cheeseburger_ufs_owner_volume_scan_attempts = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_media_seen = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_uuid_matches = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_window_matches = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_device_matches = 0;
 
 constexpr uint32_t kUcdOffset = 0x1000;
 constexpr uint32_t kResponseOffset = 0x200;
@@ -1038,42 +1043,74 @@ extern "C" int native_verified_block_volume_device(const char *uuid, dev_t *devi
     }
     *device = NODEV;
     path[0] = '\0';
-    OSDictionary *matching = IOService::serviceMatching("IOMedia");
-    OSDictionary *properties = OSDictionary::withCapacity(1);
-    OSString *wanted = OSString::withCString(uuid);
-    const bool ready = matching != nullptr && properties != nullptr && wanted != nullptr &&
-        properties->setObject("UUID", wanted) &&
-        matching->setObject("IOPropertyMatch", properties);
-    if (wanted != nullptr) wanted->release();
-    if (properties != nullptr) properties->release();
-    OSIterator *iterator = ready ? IOService::getMatchingServices(matching) : nullptr;
-    if (matching != nullptr) matching->release();
-    if (iterator == nullptr) return 0;
+    __atomic_store_n(&cheeseburger_ufs_owner_volume_scan_attempts, 0, __ATOMIC_RELEASE);
+    // APFS publishes the SystemOS volume asynchronously after the underlying
+    // SHNGROOT block window starts. launchd is loaded immediately after the OS
+    // root mount, so wait for that publication instead of treating the first
+    // empty registry scan as a permanent UUID mismatch.
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        __atomic_store_n(&cheeseburger_ufs_owner_volume_scan_attempts, attempt + 1,
+                         __ATOMIC_RELEASE);
+        OSDictionary *matching = IOService::serviceMatching("IOMedia");
+        OSDictionary *properties = OSDictionary::withCapacity(1);
+        OSString *wanted = OSString::withCString(uuid);
+        const bool ready = matching != nullptr && properties != nullptr && wanted != nullptr &&
+            properties->setObject("UUID", wanted) &&
+            matching->setObject("IOPropertyMatch", properties);
+        if (wanted != nullptr) wanted->release();
+        if (properties != nullptr) properties->release();
+        OSIterator *iterator = ready ? IOService::getMatchingServices(matching) : nullptr;
+        if (matching != nullptr) matching->release();
+        if (iterator == nullptr) {
+            if (attempt + 1 < 100) IOSleep(100);
+            continue;
+        }
 
-    unsigned matches = 0;
-    dev_t candidate = NODEV;
-    char candidatePath[64] = {};
-    while (OSObject *object = iterator->getNextObject()) {
-        IORegistryEntry *media = OSDynamicCast(IORegistryEntry, object);
-        OSString *name = nullptr;
-        if (media == nullptr || ++matches != 1) {
-            continue;
+        unsigned mediaSeen = 0;
+        unsigned uuidMatches = 0;
+        unsigned windowMatches = 0;
+        unsigned deviceMatches = 0;
+        dev_t candidate = NODEV;
+        char candidatePath[64] = {};
+        while (OSObject *object = iterator->getNextObject()) {
+            IORegistryEntry *media = OSDynamicCast(IORegistryEntry, object);
+            if (media == nullptr) continue;
+            ++mediaSeen;
+            OSString *identity = OSDynamicCast(OSString, media->getProperty("UUID"));
+            if (identity == nullptr || identity->getCStringNoCopy() == nullptr ||
+                strcmp(identity->getCStringNoCopy(), uuid) != 0) continue;
+            ++uuidMatches;
+            if (!mediaOnShngrootWindow(media)) continue;
+            ++windowMatches;
+            OSString *name = nullptr;
+            if (!mediaDevice(media, &candidate, &name) ||
+                name->getLength() >= sizeof(candidatePath) - 6 ||
+                name->getLength() >= size - 6) {
+                candidate = NODEV;
+                continue;
+            }
+            ++deviceMatches;
+            snprintf(candidatePath, sizeof(candidatePath), "/dev/%s", name->getCStringNoCopy());
         }
-        if (!mediaOnShngrootWindow(media) || !mediaDevice(media, &candidate, &name) ||
-            name->getLength() >= sizeof(candidatePath) - 6 || name->getLength() >= size - 6) {
-            candidate = NODEV;
-            continue;
+        iterator->release();
+        __atomic_store_n(&cheeseburger_ufs_owner_volume_media_seen, mediaSeen,
+                         __ATOMIC_RELEASE);
+        __atomic_store_n(&cheeseburger_ufs_owner_volume_uuid_matches, uuidMatches,
+                         __ATOMIC_RELEASE);
+        __atomic_store_n(&cheeseburger_ufs_owner_volume_window_matches, windowMatches,
+                         __ATOMIC_RELEASE);
+        __atomic_store_n(&cheeseburger_ufs_owner_volume_device_matches, deviceMatches,
+                         __ATOMIC_RELEASE);
+        if (uuidMatches == 1 && candidate != NODEV && deviceMatches == 1) {
+            *device = candidate;
+            copy_cstring(path, size, candidatePath);
+            IOLog("CheeseburgerUfs: unverified volume %s at %s after %u scan(s)\n",
+                  uuid, candidatePath, attempt + 1);
+            return 1;
         }
-        snprintf(candidatePath, sizeof(candidatePath), "/dev/%s", name->getCStringNoCopy());
+        if (attempt + 1 < 100) IOSleep(100);
     }
-    iterator->release();
-    if (matches != 1 || candidate == NODEV) {
-        return 0;
-    }
-    *device = candidate;
-    copy_cstring(path, size, candidatePath);
-    IOLog("CheeseburgerUfs: unverified volume %s at %s\n", uuid, candidatePath);
-    return 1;
+    return 0;
 }
 
 extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *uuid,
