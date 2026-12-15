@@ -83,6 +83,9 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('DEM LAST=%s[%d] R=%u/%llX AT=%lluMS', patch)
         self.assertIn('cheeseburger_fb_paint_pattern', patch)
         self.assertIn('cheeseburger_fb_status', patch)
+        self.assertIn('DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d', patch)
+        self.assertIn('native_legacy_transfer_ok', patch)
+        self.assertIn('Once the display service has copied a real frame', patch)
         self.assertIn('ml_io_map_unmappable', patch)
         self.assertIn('VM_WIMG_IO', patch)
         self.assertIn('#define CB_FB_HANDOFF_BASE   0x9D400000ULL', patch)
@@ -96,6 +99,20 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('cb_policy_probe_panic', patch)
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
+
+    def test_pure_cpu_legacy_display_build_is_wired(self):
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertIn('GopFramebuffer', board['components']['include'])
+        self.assertIn('build-cheeseburger-legacy-display.py', board['kernel']['archives'])
+        config = (ROOT / 'devices/cheeseburger/configs/cheeseburger_defconfig').read_text(encoding='utf-8')
+        self.assertIn('CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y', config)
+        catalog = tomllib.loads((ROOT / 'components.toml').read_text(encoding='utf-8'))
+        framebuffer = next(item for item in catalog['component'] if item['id'] == 'GopFramebuffer')
+        self.assertIn('ios-16.6.1-20G81', framebuffer['os_abi'])
+        self.assertTrue((ROOT / 'scripts/audit-cheeseburger-legacy-display.py').is_file())
+        self.assertTrue((ROOT / 'scripts/build-cheeseburger-legacy-display.py').is_file())
+        self.assertTrue((ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').is_file())
+        self.assertTrue((ROOT / 'devices/cheeseburger/package/LegacyDisplayProbe.cpp').is_file())
 
     def test_firmware_fd_template_uses_release_mode(self):
         from types import SimpleNamespace

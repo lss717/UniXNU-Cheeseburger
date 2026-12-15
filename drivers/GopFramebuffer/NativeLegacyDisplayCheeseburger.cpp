@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Pure-CPU GopFramebuffer backend for the exact iOS 16.6.1 / 20G81
+// IOMobileFramebufferLegacy class. Original family code and metadata remain
+// unchanged; only the already-audited vtable slots are overridden.
+#include "OriginalLegacyFramebufferABI.h"
+#include "NativeLegacyRequest.h"
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOUserClient.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/pwr_mgt/IOPM.h>
+#include <IOKit/pwr_mgt/IOPMpowerState.h>
+#include <kern/clock.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
+#include <pexpert/pexpert.h>
+
+extern "C" uint64_t mach_continuous_time(void);
+extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
+extern "C" uint64_t native_legacy_surface_width(OSObject *), native_legacy_surface_height(OSObject *);
+extern "C" uint64_t native_legacy_surface_stride(OSObject *), native_legacy_surface_allocation(OSObject *);
+extern "C" uint32_t native_legacy_surface_format(OSObject *), native_legacy_surface_planes(OSObject *);
+extern "C" void native_legacy_vsync_notify(void *display, uint64_t timestamp, uint64_t continuousTime, uint64_t interval);
+extern "C" bool native_legacy_set_refresh_properties(void *display);
+
+// Bounded screen-visible and image-embedded observations (generic symbols).
+extern "C" {
+volatile uint32_t native_legacy_stage;
+volatile int native_legacy_meta_status = -1;
+volatile uint32_t native_legacy_init_result;
+volatile uint32_t native_legacy_probe_match;
+volatile uint32_t native_legacy_start_result;
+volatile uint32_t native_legacy_registration_calls;
+volatile uint32_t native_legacy_client_calls;
+volatile int native_legacy_client_status = -1;
+volatile uint32_t native_legacy_swap_validation_calls;
+volatile uint32_t native_legacy_swap_validation_accepted;
+volatile uint32_t native_legacy_transfer_calls;
+volatile uint32_t native_legacy_transfer_ok;
+volatile int native_legacy_transfer_status = -1;
+volatile uint64_t native_legacy_transfer_bytes;
+volatile uint32_t native_legacy_retirement_calls;
+volatile uint32_t native_legacy_vsync_calls;
+volatile uint32_t native_legacy_pm_calls;
+volatile int native_legacy_pm_status = -1;
+volatile uint64_t native_legacy_gop_base;
+volatile uint64_t native_legacy_gop_bytes;
+volatile uint32_t native_legacy_gop_width;
+volatile uint32_t native_legacy_gop_height;
+volatile uint64_t native_legacy_object;
+volatile uint32_t native_legacy_object_size;
+volatile uint32_t native_legacy_parent_match;
+}
+
+class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+    OSDeclareDefaultStructors(NativeLegacyDisplay)
+    IOMemoryMap *mapping;
+    IOTimerEventSource *vsyncTimer;
+    uint64_t vsyncInterval;
+    uint64_t vsyncNext;
+    unsigned vsyncHz;
+    bool logicalPM;
+    bool primary;
+    const OriginalLegacySwapRequest *validated[8];
+
+    static unsigned refreshHz() {
+        unsigned hz = 0;
+        if (PE_parse_boot_argn("vsync", &hz, sizeof(hz)) && hz) return hz;
+        hz = 0;
+        if (PE_parse_boot_argn("sheng-vsync", &hz, sizeof(hz)) && hz) return hz;
+        return 0;
+    }
+    bool isValidated(const OriginalLegacySwapRequest *request) const {
+        if (!request) return false;
+        for (unsigned i = 0; i < 8; ++i) if (validated[i] == request) return true;
+        return false;
+    }
+    void addValidated(const OriginalLegacySwapRequest *request) {
+        if (!request || isValidated(request)) return;
+        for (unsigned i = 0; i < 8; ++i) if (!validated[i]) { validated[i] = request; return; }
+        validated[0] = request;
+    }
+    void removeValidated(const OriginalLegacySwapRequest *request) {
+        for (unsigned i = 0; i < 8; ++i) if (validated[i] == request) validated[i] = nullptr;
+    }
+    void publishOneLayer() {
+        OSDictionary *layers = OSDictionary::withCapacity(1);
+        OSNumber *count = OSNumber::withNumber(1ULL, 32);
+        if (layers && count && layers->setObject("MaxNumLayers", count)) setProperty("IOMFBNumLayers", layers);
+        OSSafeReleaseNULL(count);
+        OSSafeReleaseNULL(layers);
+    }
+    void announcePoweredByFirmware() {
+        OriginalLegacyStateRequest request = {1, 0, 0, 1, 1, {0, 0, 0}};
+        (void)applyStateRequest(&request, false);
+    }
+    static void vsyncFired(OSObject *owner, IOTimerEventSource *) {
+        static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();
+    }
+    void vsyncTick() {
+        if (!vsyncTimer) return;
+        const uint64_t now = mach_absolute_time();
+        const void *head = nullptr;
+        memcpy(&head, reinterpret_cast<const unsigned char *>(this) + kLegacyVsyncClients, sizeof(head));
+        if (head) {
+            native_legacy_vsync_notify(this, now, mach_continuous_time(), vsyncInterval);
+            native_legacy_vsync_calls = native_legacy_vsync_calls + 1;
+        }
+        vsyncNext += vsyncInterval;
+        if (vsyncNext <= now) vsyncNext = now + vsyncInterval;
+        vsyncTimer->wakeAtTime(vsyncNext);
+    }
+    void startVsync() {
+        if (vsyncTimer) return;
+        const unsigned hz = refreshHz();
+        if (!hz || hz > 240) return;
+        IOWorkLoop *loop = getWorkLoop();
+        if (!loop) return;
+        IOTimerEventSource *timer = IOTimerEventSource::timerEventSource(this, &NativeLegacyDisplay::vsyncFired);
+        if (!timer) return;
+        if (loop->addEventSource(timer) != kIOReturnSuccess) { timer->release(); return; }
+        nanoseconds_to_absolutetime(1000000000ULL / hz, &vsyncInterval);
+        vsyncHz = hz;
+        vsyncTimer = timer;
+        vsyncNext = mach_absolute_time() + vsyncInterval;
+        vsyncTimer->wakeAtTime(vsyncNext);
+    }
+    void stopVsync() {
+        if (!vsyncTimer) return;
+        vsyncTimer->cancelTimeout();
+        if (IOWorkLoop *loop = getWorkLoop()) loop->removeEventSource(vsyncTimer);
+        OSSafeReleaseNULL(vsyncTimer);
+        vsyncInterval = 0;
+        vsyncNext = 0;
+        vsyncHz = 0;
+    }
+
+public:
+    void free() override;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    void registerService(IOOptionBits options = 0) override;
+    IOReturn setPowerState(unsigned long ordinal, IOService *device) override;
+    IOReturn newUserClient(task_t task, void *security, UInt32 type, IOUserClient **client) override;
+    bool isMainDisplay() override;
+    IOReturn getDotPitch(uint32_t *pitch) override;
+    IOReturn supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) override;
+    bool startHardware() override;
+    void kickSwapQueue() override;
+    bool validateSwap(const OriginalLegacySwapRequest *request) override;
+    bool getRefreshAttributes(uint64_t *words, bool fixed) override;
+    IOReturn collectCompletionReports(uint32_t swapID, void *reports, uint32_t *count, uint32_t capacity) override;
+
+#define LEAF(n) __attribute__((noreturn, noinline)) void opaque##n() override { \
+    panic("NativeLegacyDisplay: unqualified 20G81 slot %u caller %p", n, __builtin_return_address(0)); \
+}
+    NATIVE_LEGACY_LEAVES(LEAF)
+#undef LEAF
+};
+
+OSDefineMetaClassAndStructors(NativeLegacyDisplay, IOMobileFramebufferLegacy)
+
+void NativeLegacyDisplay::free() {
+    stopVsync();
+    if (logicalPM) { PMstop(); logicalPM = false; }
+    primary = false;
+    OSSafeReleaseNULL(mapping);
+    for (unsigned i = 0; i < 8; ++i) validated[i] = nullptr;
+    IOMobileFramebufferLegacy::free();
+}
+
+bool NativeLegacyDisplay::startHardware() {
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("offline-legacy-gop", &enabled, sizeof(enabled)) || enabled != 1) return false;
+    PE_Video video = {};
+    IOService *provider = getProvider();
+    if (!provider || PE_current_console(&video) || !video.v_baseAddr || !video.v_width || !video.v_height
+        || video.v_depth != 32 || video.v_rotate || video.v_width > 16384 || video.v_height > 16384
+        || video.v_rowBytes < (uint64_t)video.v_width * 4
+        || video.v_rowBytes > UINT64_MAX / video.v_height) return false;
+    IOMemoryMap *candidate = provider->mapDeviceMemoryWithIndex(0, kIOMapInhibitCache);
+    if (!candidate) return false;
+    const uint64_t length = (uint64_t)video.v_rowBytes * video.v_height;
+    bool valid = candidate->getVirtualAddress()
+        && candidate->getPhysicalAddress() == video.v_baseAddr
+        && candidate->getLength() == length;
+    if (valid) {
+        installBootDimensions((uint32_t)video.v_width, (uint32_t)video.v_height);
+        uint32_t width = 0, height = 0;
+        getDisplayDimensions(&width, &height);
+        valid = width == video.v_width && height == video.v_height;
+    }
+    if (!valid) { candidate->release(); return false; }
+    OSSafeReleaseNULL(mapping);
+    mapping = candidate;
+    primary = true;
+    native_legacy_gop_base = video.v_baseAddr;
+    native_legacy_gop_bytes = length;
+    native_legacy_gop_width = video.v_width;
+    native_legacy_gop_height = video.v_height;
+    return true;
+}
+
+bool NativeLegacyDisplay::start(IOService *provider) {
+    if (!IOMobileFramebufferLegacy::start(provider)) return false;
+    primary = true;
+    announcePoweredByFirmware();
+    publishOneLayer();
+    static IOPMPowerState states[2] = {};
+    states[0].version = 1;
+    states[1].version = 1;
+    states[1].capabilityFlags = kIOPMDeviceUsable;
+    PMinit();
+    logicalPM = initialized;
+    if (logicalPM && provider) {
+        provider->joinPMtree(this);
+        IOReturn status = registerPowerDriver(this, states, 2);
+        native_legacy_pm_calls = native_legacy_pm_calls + 1;
+        if (status == kIOReturnSuccess) {
+            status = changePowerStateToPriv(1);
+            native_legacy_pm_calls = native_legacy_pm_calls + 1;
+        }
+        native_legacy_pm_status = status;
+        if (status != kIOReturnSuccess) { PMstop(); logicalPM = false; }
+    }
+    startVsync();
+    native_legacy_start_result = mapping ? 1 : 0;
+    return mapping != nullptr;
+}
+
+void NativeLegacyDisplay::stop(IOService *provider) {
+    stopVsync();
+    if (logicalPM) { PMstop(); logicalPM = false; }
+    for (unsigned i = 0; i < 8; ++i) validated[i] = nullptr;
+    primary = false;
+    IOMobileFramebufferLegacy::stop(provider);
+    OSSafeReleaseNULL(mapping);
+}
+
+void NativeLegacyDisplay::registerService(IOOptionBits options) {
+    if (primary) (void)native_legacy_set_refresh_properties(this);
+    IOService::registerService(options);
+    native_legacy_registration_calls = native_legacy_registration_calls + 1;
+}
+
+IOReturn NativeLegacyDisplay::setPowerState(unsigned long ordinal, IOService *device) {
+    if (logicalPM && (ordinal > 1 || !mapping)) {
+        native_legacy_pm_calls = native_legacy_pm_calls + 1;
+        native_legacy_pm_status = kIOReturnUnsupported;
+        return kIOReturnUnsupported;
+    }
+    IOReturn status = IOMobileFramebufferLegacy::setPowerState(ordinal, device);
+    native_legacy_pm_calls = native_legacy_pm_calls + 1;
+    native_legacy_pm_status = status;
+    return status;
+}
+
+IOReturn NativeLegacyDisplay::newUserClient(task_t task, void *security, UInt32 type, IOUserClient **client) {
+    native_legacy_client_calls = native_legacy_client_calls + 1;
+    IOReturn status = IOMobileFramebufferLegacy::newUserClient(task, security, type, client);
+    native_legacy_client_status = status;
+    return status;
+}
+
+bool NativeLegacyDisplay::isMainDisplay() {
+    return true;
+}
+
+IOReturn NativeLegacyDisplay::getDotPitch(uint32_t *pitch) {
+    if (!pitch) return kIOReturnBadArgument;
+    *pitch = 0;
+    IOService *provider = getProvider();
+    if (!provider) return kIOReturnNotReady;
+    OSObject *property = provider->getProperty("dot-pitch");
+    if (!property) return kIOReturnNotFound;
+    OSData *data = OSDynamicCast(OSData, property);
+    if (!data || data->getLength() != sizeof(*pitch)) return kIOReturnBadArgument;
+    memcpy(pitch, data->getBytesNoCopy(), sizeof(*pitch));
+    return kIOReturnSuccess;
+}
+
+IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) {
+    if (!count || !key || !mask) return kIOReturnBadArgument;
+    (void)index;
+    *count = 0;
+    *mask = 0;
+    bzero(key, 64);
+    return kIOReturnUnsupported;
+}
+
+IOReturn NativeLegacyDisplay::collectCompletionReports(uint32_t swapID, void *reports, uint32_t *count, uint32_t capacity) {
+    (void)swapID;
+    (void)reports;
+    (void)capacity;
+    if (count) *count = 0;
+    return kIOReturnUnsupported;
+}
+
+bool NativeLegacyDisplay::getRefreshAttributes(uint64_t *words, bool fixed) {
+    if (!IOMobileFramebufferLegacy::getRefreshAttributes(words, fixed) || !words) return false;
+    const unsigned hz = refreshHz();
+    if (hz <= 60 || hz > 240) return true;
+    const uint64_t interval = (1ULL << 32) / hz;
+    uint64_t machTime = 0;
+    nanoseconds_to_absolutetime(interval * 1000000000ULL >> 32, &machTime);
+    words[0] = interval;
+    words[1] = machTime;
+    if (fixed) {
+        words[2] = interval;
+        words[3] = machTime;
+    }
+    return true;
+}
+
+bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request) {
+    native_legacy_swap_validation_calls = native_legacy_swap_validation_calls + 1;
+    bool accepted = false;
+    if (request && mapping) {
+        const auto *bytes = reinterpret_cast<const unsigned char *>(request);
+        auto word = [&](unsigned offset) {
+            uint32_t value = 0;
+            memcpy(&value, bytes + offset, 4);
+            return value;
+        };
+        OSObject *surfaces[4] = {};
+        memcpy(surfaces, bytes + kRequestSurfaces, sizeof(surfaces));
+        uint32_t width = 0, height = 0;
+        getDisplayDimensions(&width, &height);
+        const uint32_t updated = word(kRequestMasks), disabled = word(kRequestMasks + 4), background = word(kRequestMasks + 8);
+        const bool singleLayer = native_legacy_single_layer_state(updated, disabled, background);
+        const bool blankState = native_legacy_blank_state(updated, disabled, background);
+        bool geometry = width && height && word(kRequestDims) == width && word(kRequestDims + 4) == height;
+        if (geometry) {
+            uint32_t r0[4] = {}, r1[4] = {};
+            memcpy(r0, bytes + kRequestRect0, sizeof(r0));
+            memcpy(r1, bytes + kRequestRect1, sizeof(r1));
+            geometry = r0[0] == 0 && r0[1] == 0 && r0[2] == width && r0[3] == height
+                && r1[0] == 0 && r1[1] == 0 && r1[2] == width && r1[3] == height;
+        }
+        const bool options = word(kRequestOptions) == 0 && word(kRequestOptions + 4) == 0 && word(kRequestOptions + 8) == 0;
+        const bool noExtra = !surfaces[1] && !surfaces[2] && !surfaces[3];
+        if (geometry && options && singleLayer && surfaces[0] && noExtra && surfaces[0]->metaCast("IOSurface")) {
+            OSObject *surface = surfaces[0];
+            IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+            const uint32_t format = native_legacy_surface_format(surface), planes = native_legacy_surface_planes(surface);
+            const uint64_t stride = native_legacy_surface_stride(surface), allocation = native_legacy_surface_allocation(surface);
+            const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
+            accepted = native_legacy_surface_width(surface) >= width && native_legacy_surface_height(surface) >= height
+                && bgra && memory && memory->metaCast("IOMemoryDescriptor")
+                && native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength());
+        } else if (geometry && options && blankState && !surfaces[0] && noExtra) {
+            accepted = true;
+        }
+    }
+    if (accepted) {
+        addValidated(request);
+        native_legacy_swap_validation_accepted = native_legacy_swap_validation_accepted + 1;
+    } else {
+        removeValidated(request);
+    }
+    return accepted;
+}
+
+void NativeLegacyDisplay::kickSwapQueue() {
+    if (!mapping) return;
+    for (unsigned spin = 0; spin < 8; ++spin) {
+        const OriginalLegacySwapRequest *request = readySwapRequest();
+        if (!request || !isValidated(request)) break;
+        OSObject *surfaces[4] = {};
+        memcpy(surfaces, reinterpret_cast<const unsigned char *>(request) + kRequestSurfaces, sizeof(surfaces));
+        OSObject *surface = surfaces[0];
+        PE_Video video = {};
+        uint32_t width = 0, height = 0;
+        getDisplayDimensions(&width, &height);
+        native_legacy_transfer_calls = native_legacy_transfer_calls + 1;
+        if (PE_current_console(&video) || !video.v_baseAddr || video.v_width != width || video.v_height != height
+            || video.v_depth != 32 || video.v_rotate || video.v_rowBytes < (uint64_t)width * 4
+            || (uint64_t)video.v_rowBytes * height > mapping->getLength()) {
+            native_legacy_transfer_status = kIOReturnNotReady;
+            break;
+        }
+        bool ok = false;
+        if (!surface) {
+            ok = native_legacy_fill_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
+                mapping->getLength(), video.v_rowBytes, width, height, 0xFF000000U) != 0;
+            __asm__ volatile("dsb sy" ::: "memory");
+        } else {
+            IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+            const uint64_t stride = native_legacy_surface_stride(surface);
+            const uint64_t allocation = native_legacy_surface_allocation(surface);
+            if (!memory || !memory->metaCast("IOMemoryDescriptor")
+                || !native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength())) {
+                native_legacy_transfer_status = kIOReturnBadArgument;
+                break;
+            }
+            IOReturn prepare = memory->prepare();
+            if (prepare != kIOReturnSuccess) {
+                native_legacy_transfer_status = prepare;
+                break;
+            }
+            IOMemoryMap *source = memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
+            if (source && source->getVirtualAddress() && source->getLength() >= allocation && mapping->getVirtualAddress()) {
+                __asm__ volatile("dsb sy" ::: "memory");
+                ok = native_legacy_copy_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
+                    mapping->getLength(), video.v_rowBytes, source->getVirtualAddress(), source->getLength(),
+                    stride, width, height) != 0;
+                __asm__ volatile("dsb sy" ::: "memory");
+                if (ok) native_legacy_transfer_bytes = (uint64_t)width * height * 4;
+            }
+            OSSafeReleaseNULL(source);
+            memory->complete();
+        }
+        if (!ok) {
+            native_legacy_transfer_status = kIOReturnIOError;
+            break;
+        }
+        native_legacy_transfer_status = kIOReturnSuccess;
+        native_legacy_transfer_ok = native_legacy_transfer_ok + 1;
+        if (!activateOnlyReadySwap(request)) break;
+        IOMobileFramebufferLegacy::completeCurrentSwap();
+        removeValidated(request);
+        native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
+    }
+}
+
+IOService *native_legacy_display_allocate(void) {
+    return new NativeLegacyDisplay;
+}
