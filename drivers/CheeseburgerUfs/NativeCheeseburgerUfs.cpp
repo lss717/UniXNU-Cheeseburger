@@ -139,12 +139,12 @@ uint32_t getBigEndian32(const uint8_t *bytes)
            static_cast<uint32_t>(bytes[3]);
 }
 
-void putLittleEndian32(uint8_t *bytes, uint32_t value)
+void putBigEndian32(uint8_t *bytes, uint32_t value)
 {
-    bytes[0] = static_cast<uint8_t>(value);
-    bytes[1] = static_cast<uint8_t>(value >> 8);
-    bytes[2] = static_cast<uint8_t>(value >> 16);
-    bytes[3] = static_cast<uint8_t>(value >> 24);
+    bytes[0] = static_cast<uint8_t>(value >> 24);
+    bytes[1] = static_cast<uint8_t>(value >> 16);
+    bytes[2] = static_cast<uint8_t>(value >> 8);
+    bytes[3] = static_cast<uint8_t>(value);
 }
 
 bool validateScsiResponse(const uint8_t *response, uint32_t lun, uint8_t opcode,
@@ -278,7 +278,7 @@ private:
 
         uint32_t *descriptor = reinterpret_cast<uint32_t *>(dmaBytes_);
         bzero(descriptor, 32);
-        descriptor[0] = 0x10000000U | (direction << 25);
+        descriptor[0] = 0x11000000U | (direction << 25); // UFS storage, interrupt on completion, direction
         descriptor[2] = 15;
         descriptor[4] = static_cast<uint32_t>(dmaPhysical_ + kUcdOffset);
         descriptor[5] = static_cast<uint32_t>((dmaPhysical_ + kUcdOffset) >> 32);
@@ -321,7 +321,7 @@ private:
         command[1] = 0x40;
         command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
-        putLittleEndian32(command + 12, kLogicalBlockBytes);
+        putBigEndian32(command + 12, kLogicalBlockBytes);
         fillRead10(command + 16, block, 1);
         if (submit(2, kLogicalBlockBytes) == false) {
             return false;
@@ -342,7 +342,7 @@ private:
         command[1] = 0x20;
         command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
-        putLittleEndian32(command + 12, kLogicalBlockBytes);
+        putBigEndian32(command + 12, kLogicalBlockBytes);
         fillWrite10(command + 16, block, 1);
         return submit(1, kLogicalBlockBytes) &&
                validateScsiResponse(command + kResponseOffset, 0, 0x2a, kLogicalBlockBytes);
@@ -356,7 +356,7 @@ private:
         command[1] = 0x40;
         command[2] = static_cast<uint8_t>(ufs::kTargetLun);
         command[3] = 1;
-        putLittleEndian32(command + 12, 8);
+        putBigEndian32(command + 12, 8);
         fillReadCapacity10(command + 16);
         if (submit(2, 8) == false) {
             return false;

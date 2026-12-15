@@ -63,6 +63,12 @@ class TargetBootArgTests(unittest.TestCase):
         self.assertIn('issueReadCapacity(', diag_body)
         self.assertGreaterEqual(diag_body.count('issueRead('), 2)
         self.assertNotIn('issueWrite(', diag_body)
+        self.assertIn('void putBigEndian32(uint8_t *bytes, uint32_t value)', source)
+        self.assertNotIn('putLittleEndian32', source)
+        self.assertEqual(source.count('putBigEndian32(command + 12, kLogicalBlockBytes);'), 2)
+        self.assertEqual(source.count('putBigEndian32(command + 12, 8);'), 1)
+        self.assertIn('descriptor[0] = 0x11000000U | (direction << 25);', source)
+
     @unittest.skipUnless(SOURCE.is_file() and shutil.which('clang'), 'target XNU bootargs source and clang are required')
     def test_target_xnu_parser_nonce_forms(self):
         text = SOURCE.read_text(encoding='utf-8')
