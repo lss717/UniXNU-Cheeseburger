@@ -18,6 +18,7 @@
 #include <pexpert/pexpert.h>
 
 extern "C" uint64_t mach_continuous_time(void);
+extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
 extern "C" uint64_t native_legacy_surface_width(OSObject *), native_legacy_surface_height(OSObject *);
 extern "C" uint64_t native_legacy_surface_stride(OSObject *), native_legacy_surface_allocation(OSObject *);
