@@ -88,6 +88,15 @@ class TargetBootArgTests(unittest.TestCase):
         self.assertIn('fillRead10(command + 16, block, count);', source)
         self.assertIn('issueReadBlocks(block + doneBlocks, chunk, ufs::kTargetLun)', source)
         self.assertIn('buffer->writeBytes(offset, dmaBytes_ + kDataOffset, bytes)', source)
+        bindings = (ROOT / 'scripts/data/ios16-20g81-storage-bindings.S').read_text(encoding='utf-8')
+        for symbol in (
+            '__ZN20IOBlockStorageDeviceC2EPK11OSMetaClass',
+            '__ZN20IOBlockStorageDeviceD2Ev',
+            '__ZN20IOBlockStorageDevice10gMetaClassE',
+            '__ZTV20IOBlockStorageDevice',
+        ):
+            self.assertIn('.globl ' + symbol, bindings)
+            self.assertIn('.set ' + symbol + ', 0x', bindings)
 
     @unittest.skipUnless(SOURCE.is_file() and shutil.which('clang'), 'target XNU bootargs source and clang are required')
     def test_target_xnu_parser_nonce_forms(self):
