@@ -323,7 +323,7 @@ def main():
     getters = {}
     for name, spec in IOSURFACE_GETTERS.items():
         expect_encoding(spec['address'], spec['encoding'], f'IOSurface {name} getter')
-        getters[name] = dict(final_address=spec['address'], encoding=spec['encoding'],
+        getters[name] = dict(final_address=hex(spec['address']), encoding=spec['encoding'],
                              field=spec['field'], wide=spec['wide'])
 
     require(LEGACY_METACLASS == 0xfffffff00bb458c0, 'Legacy metaclass constant mismatch')
