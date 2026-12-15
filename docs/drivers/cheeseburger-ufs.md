@@ -4,6 +4,23 @@
 `qcom,msm8998-ufshc` and `qcom,msm8998-qmp-ufs-phy` resources and publishes
 their measured register windows.
 
+## Read-only root media
+
+With `cufsroot=1`, the controller path brings up the private UTRL/UCD/DMA queue,
+validates READ CAPACITY(10) on LUN 0 (4096-byte logical blocks) and publishes
+the whole LUN 0 as a write-protected `IOBlockStorageDevice`. `doAsyncReadWrite()`
+accepts only `kIODirectionIn` and chunks requests into up to 32-block READ(10)
+commands; no SCSI WRITE(10) is issued. IOStorageFamily can then construct the
+block storage driver, GUID partition scheme and APFS provider chain, allowing
+`/chosen/root-matching` (`IOMedia` property `UUID`) to select the APFS System
+volume. The driver's `IOBlockStorageDevice` imports are bound to the pinned
+20G81 prelinked `IOStorageFamily` addresses in
+`scripts/data/ios16-20g81-storage-bindings.S`; static ABI checks do not replace
+actual hardware I/O or root-mount verification.
+
+`cufsro=1` remains the read-only transport diagnostic: it reports READ
+CAPACITY(10) and READ(10) of LBA 0/1 through the instrumented panic screen.
+
 ## Diagnostic transport
 
 The warm-link diagnostic is gated by
@@ -26,6 +43,3 @@ the writer ran but not that topology parsing returned. A response carrying the
 `TOPO` stage is positive evidence only after an independent recovery readback;
 an unchanged challenge remains inconclusive because the UFS writer starts late
 in IOKit.
-
-This qualification does not publish `IOBlockStorageDevice` or claim root
-storage support.
