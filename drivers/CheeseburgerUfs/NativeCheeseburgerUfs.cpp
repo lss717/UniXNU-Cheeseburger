@@ -18,7 +18,6 @@
 #include <kern/task.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
-#include <kern/panic.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include "CheeseburgerUfs.h"
