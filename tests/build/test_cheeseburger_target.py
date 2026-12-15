@@ -54,6 +54,17 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertEqual(firmware['fd'], 'workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd')
         self.assertEqual(firmware['size'], 0x600000)
 
+    def test_watchdog_panic_demotion_uses_adt_without_growing_command_line(self):
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertEqual(board['adt']['defaults']['bytes']['panic-on-crash-disabled'], '01')
+        self.assertNotIn('panic_on_crash_disabled', ' '.join(board['payload']['kernel_args']))
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertIn('cheeseburger-panic-on-crash-disabled.patch', series)
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-panic-on-crash-disabled.patch').read_text(encoding='utf-8')
+        self.assertIn('TUNABLE_DT(bool, panic_on_crash_disabled, "/defaults"', patch)
+        self.assertIn('if (p == initproc)', patch)
+        self.assertIn('panic_on_crash_disabled', patch)
+
     def test_firmware_fd_template_uses_release_mode(self):
         from types import SimpleNamespace
         from unixnu import firmware
