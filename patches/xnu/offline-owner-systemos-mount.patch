@@ -88,10 +88,10 @@
 +	if (device_vnode) vnode_put(device_vnode);
 +	root_authorized = (vfs_flags(root_mount) & MNT_RDONLY) && root_device != NODEV &&
 +	    native_verified_block_root_authorized(root_device);
-+	if (!root_authorized) goto done;
++	if (!root_authorized) { error = 0xE001; goto done; }
 +	native_owner_cache_stage = 1;
 +	if (!native_verified_block_volume_device(volume, &selected, device_path,
-+	    sizeof(device_path))) goto done;
++	    sizeof(device_path))) { error = 0xE002; goto done; }
 +	strlcpy(native_owner_cache_device_path, device_path, sizeof(native_owner_cache_device_path));
 +	native_owner_cache_selected_device = selected;
 +	native_owner_cache_stage = 2;
@@ -129,7 +129,7 @@
 +#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
 +	cache_authorized = cache_authorized && native_union;
 +#endif
-+	if (!cache_authorized) { error = EAUTH; goto done; }
++	if (!cache_authorized) { error = 0xE005; goto done; }
 +	native_owner_cache_stage = 5;
 +#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
 +	if ((error = copyout(environment, environment_vector[0], strlen(environment) + 1)) != 0 ||
@@ -146,11 +146,11 @@
 +	if (mounted_root) vnode_put(mounted_root);
 +	int root_recheck = root_authorized && native_verified_block_root_authorized(root_device);
 +	native_owner_cache_root_recheck = root_recheck;
-+	if (!root_recheck) error = EAUTH;
++	if (!root_recheck) error = 0xE007;
 +#if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
 +	if (!error && cache_authorized && root_recheck &&
 +	    !native_owner_publish_boot_manifest(root_device, XNU_OWNER_ROOT_VOLUME_UUID,
-+	        selected, volume)) error = EAUTH;
++	        selected, volume)) error = 0xE008;
 +#endif
 +#if defined(XNU_OWNER_CACHE_STARTUP) && XNU_OWNER_CACHE_STARTUP
 +	if (!error && cache_authorized && root_recheck) {
@@ -274,7 +274,7 @@
 +	user_addr_t init_envp = USER_ADDR_NULL;
 +#if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
 +	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
-+	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
++	if (cache_error) panic("offline owner SystemOS mount failed: %d stage=%d mount=%d sel=%d got=%d auth=%d root=%d union=%d flags=%llx", cache_error, native_owner_cache_stage, native_owner_cache_mount_status, native_owner_cache_selected_device, native_owner_cache_mounted_device, native_owner_cache_authorized, native_owner_cache_root_recheck, native_owner_cache_native_union, (unsigned long long)native_owner_cache_actual_mount_flags);
 +#endif
 +#if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
 +	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);
