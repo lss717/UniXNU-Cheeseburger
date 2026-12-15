@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1664,6 +1664,241 @@
+@@ -1664,6 +1664,243 @@
  }
  
  /*
@@ -16,6 +16,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 + */
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
++extern volatile int native_mobile_graphics_load_status;
 +
 +#define CB_OBS_TARGET_COUNT 2
 +
@@ -216,7 +217,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	(void)param0;
 +	(void)param1;
 +	snprintf(text, sizeof(text),
-+	    "CB-OBS %lluMS UP=%u XEC=%u DEM=%u TEST=%u%u STOP=%u\n"
++	    "CB-OBS %lluMS UP=%u XEC=%u DEM=%u TEST=%u%u STOP=%u MOG=%d\n"
 +	    "BB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
 +	    "BB EX0=%u/%llX AT=%lluMS\n"
 +	    "SB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
@@ -229,6 +230,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    __atomic_load_n(&cb_obs_frame_a_drawn, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_frame_b_drawn, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_test_stopped, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_mobile_graphics_load_status, __ATOMIC_ACQUIRE),
 +	    bb->attempts, bb_ok, bb->exits, bb_ok > 0 ? bb_ok - 1 : 0, bb->alive,
 +	    bb->first_exit_ns, bb->first_exit_code, bb->first_exit_ms,
 +	    sb->attempts, sb_ok, sb->exits, sb_ok > 0 ? sb_ok - 1 : 0, sb->alive,
@@ -243,7 +245,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
   * development process.  Reading the switch from /defaults avoids spending
-@@ -1683,6 +1918,7 @@
+@@ -1683,6 +1920,7 @@
  	}
  
  	if (panic_on_crash_disabled) {
@@ -251,7 +253,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2127,7 @@
+@@ -1891,6 +2129,7 @@
  	int kr = 0;
  	int create_corpse = FALSE;
  
