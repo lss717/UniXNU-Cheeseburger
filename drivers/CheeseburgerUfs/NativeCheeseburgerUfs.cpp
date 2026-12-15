@@ -20,7 +20,10 @@
 #include <IOKit/storage/IOBlockStorageDevice.h>
 #include <kern/task.h>
 #include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include "CheeseburgerUfs.h"
@@ -31,6 +34,10 @@
 #endif
 
 extern "C" {
+extern kern_return_t kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *);
+extern void thread_deallocate(thread_t);
+extern thread_t current_thread(void);
+extern kern_return_t thread_terminate(thread_t);
 volatile uint32_t cheeseburger_ufs_probe_count = 0;
 volatile uint32_t cheeseburger_ufs_controller_ready = 0;
 volatile uint32_t cheeseburger_ufs_phy_ready = 0;
@@ -48,6 +55,12 @@ volatile uint64_t cheeseburger_ufs_controller_bytes = 0;
 volatile uint64_t cheeseburger_ufs_phy_base = 0;
 volatile uint64_t cheeseburger_ufs_phy_bytes = 0;
 volatile uint64_t cheeseburger_ufs_marker_lba = 0;
+volatile uint64_t cheeseburger_ufs_media_requests = 0;
+volatile uint64_t cheeseburger_ufs_media_blocks = 0;
+volatile uint64_t cheeseburger_ufs_media_failures = 0;
+volatile uint64_t cheeseburger_ufs_media_last_block = 0;
+volatile uint64_t cheeseburger_ufs_media_last_blocks = 0;
+volatile uint32_t cheeseburger_ufs_media_last_error = 0;
 extern volatile uint32_t cheeseburger_topology_return_stage;
 }
 
@@ -212,6 +225,80 @@ uint64_t fnv1a64(const uint8_t *bytes, size_t length)
     }
     return hash;
 }
+
+unsigned matchingServiceCount(OSDictionary *matching)
+{
+    if (matching == nullptr) {
+        return 0;
+    }
+    OSIterator *iterator = IOService::getMatchingServices(matching);
+    matching->release();
+    if (iterator == nullptr) {
+        return 0;
+    }
+    unsigned count = 0;
+    while (iterator->getNextObject() != nullptr) {
+        ++count;
+    }
+    iterator->release();
+    return count;
+}
+
+unsigned classServiceCount(const char *className)
+{
+    return matchingServiceCount(IOService::serviceMatching(className));
+}
+
+unsigned rootUuidMediaCount()
+{
+    OSDictionary *matching = IOService::serviceMatching("IOMedia");
+    OSDictionary *properties = OSDictionary::withCapacity(1);
+    OSString *uuid = OSString::withCString("6994ADCC-C7A6-4730-83E4-2A0685CE0D79");
+    if (matching == nullptr || properties == nullptr || uuid == nullptr) {
+        if (uuid != nullptr) uuid->release();
+        if (properties != nullptr) properties->release();
+        if (matching != nullptr) matching->release();
+        return 0;
+    }
+    const bool ready = properties->setObject("UUID", uuid) &&
+                       matching->setObject("IOPropertyMatch", properties);
+    uuid->release();
+    properties->release();
+    if (!ready) {
+        matching->release();
+        return 0;
+    }
+    return matchingServiceCount(matching);
+}
+
+void rootMediaDiagnosticThread(void *argument, wait_result_t)
+{
+    (void)argument;
+    unsigned delaySeconds = 0;
+    if (!PE_parse_boot_argn("cufsroot", &delaySeconds, sizeof(delaySeconds)) ||
+        delaySeconds < 2) {
+        thread_terminate(current_thread());
+    }
+    if (delaySeconds > 300) {
+        delaySeconds = 300;
+    }
+    IOSleep(delaySeconds * 1000);
+    const unsigned drivers = classServiceCount("IOBlockStorageDriver");
+    const unsigned media = classServiceCount("IOMedia");
+    const unsigned apfsScheme = classServiceCount("AppleAPFSContainerScheme");
+    const unsigned apfsContainer = classServiceCount("AppleAPFSContainer");
+    const unsigned apfsVolume = classServiceCount("AppleAPFSVolume");
+    const unsigned root = rootUuidMediaCount();
+    panic("CUFSDIAG rq=%llu blks=%llu fail=%llu last=%llx n=%llu err=%x drv=%u media=%u apfs=%u/%u/%u root=%u",
+          static_cast<unsigned long long>(__atomic_load_n(&cheeseburger_ufs_media_requests, __ATOMIC_ACQUIRE)),
+          static_cast<unsigned long long>(__atomic_load_n(&cheeseburger_ufs_media_blocks, __ATOMIC_ACQUIRE)),
+          static_cast<unsigned long long>(__atomic_load_n(&cheeseburger_ufs_media_failures, __ATOMIC_ACQUIRE)),
+          static_cast<unsigned long long>(__atomic_load_n(&cheeseburger_ufs_media_last_block, __ATOMIC_ACQUIRE)),
+          static_cast<unsigned long long>(__atomic_load_n(&cheeseburger_ufs_media_last_blocks, __ATOMIC_ACQUIRE)),
+          static_cast<unsigned>(__atomic_load_n(&cheeseburger_ufs_media_last_error, __ATOMIC_ACQUIRE)),
+          drivers, media, apfsScheme, apfsContainer, apfsVolume, root);
+    thread_terminate(current_thread());
+}
 }
 
 class CheeseburgerUfs : public IOBlockStorageDevice {
@@ -234,6 +321,7 @@ private:
     bool challengeEnabled_ = false;
     bool readOnlyDiag_ = false;
     bool rootStorageEnabled_ = false;
+    uint32_t rootDiagnosticSeconds_ = 0;
     bool online_ = false;
     uint64_t capacityBlocks_ = 0;
     uint32_t blockBytes_ = 0;
@@ -744,6 +832,7 @@ bool CheeseburgerUfs::start(IOService *provider)
     unsigned rootStorage = 0;
     if (PE_parse_boot_argn("cufsroot", &rootStorage, sizeof(rootStorage))) {
         rootStorageEnabled_ = rootStorage != 0;
+        rootDiagnosticSeconds_ = rootStorage >= 2 ? rootStorage : 0;
     }
     setProperty("ufs-root-storage-requested", rootStorageEnabled_);
 
@@ -765,6 +854,12 @@ bool CheeseburgerUfs::start(IOService *provider)
             }
         }
         registerService();
+        if (rootStorageEnabled_ && rootDiagnosticSeconds_ >= 2) {
+            thread_t thread = nullptr;
+            if (kernel_thread_start(&rootMediaDiagnosticThread, nullptr, &thread) == KERN_SUCCESS) {
+                thread_deallocate(thread);
+            }
+        }
     } else {
         cheeseburger_ufs_phy_base = base_;
         cheeseburger_ufs_phy_bytes = bytes_;
@@ -779,19 +874,30 @@ bool CheeseburgerUfs::start(IOService *provider)
 IOReturn CheeseburgerUfs::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 nblks,
                                            IOStorageAttributes *attributes, IOStorageCompletion *completion)
 {
+    __atomic_fetch_add(&cheeseburger_ufs_media_requests, 1ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&cheeseburger_ufs_media_last_block, static_cast<uint64_t>(block), __ATOMIC_RELEASE);
+    __atomic_store_n(&cheeseburger_ufs_media_last_blocks, static_cast<uint64_t>(nblks), __ATOMIC_RELEASE);
     if (buffer == nullptr || completion == nullptr || completion->action == nullptr || nblks == 0 ||
         blockBytes_ == 0 || block >= capacityBlocks_ || nblks > capacityBlocks_ - block ||
         nblks > UINT64_MAX / blockBytes_) {
+        __atomic_store_n(&cheeseburger_ufs_media_last_error,
+                         static_cast<uint32_t>(kIOReturnBadArgument), __ATOMIC_RELEASE);
         return kIOReturnBadArgument;
     }
     if (buffer->getDirection() != kIODirectionIn) {
+        __atomic_store_n(&cheeseburger_ufs_media_last_error,
+                         static_cast<uint32_t>(kIOReturnNotWritable), __ATOMIC_RELEASE);
         return kIOReturnNotWritable;
     }
     const uint64_t requestedBytes = nblks * blockBytes_;
     if (static_cast<uint64_t>(buffer->getLength()) < requestedBytes) {
+        __atomic_store_n(&cheeseburger_ufs_media_last_error,
+                         static_cast<uint32_t>(kIOReturnBadArgument), __ATOMIC_RELEASE);
         return kIOReturnBadArgument;
     }
     if (!online_ || lock_ == nullptr) {
+        __atomic_store_n(&cheeseburger_ufs_media_last_error,
+                         static_cast<uint32_t>(kIOReturnNotReady), __ATOMIC_RELEASE);
         return kIOReturnNotReady;
     }
 
@@ -814,6 +920,13 @@ IOReturn CheeseburgerUfs::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 bl
         doneBlocks += chunk;
     }
     IOLockUnlock(lock_);
+    __atomic_fetch_add(&cheeseburger_ufs_media_blocks, doneBlocks, __ATOMIC_RELAXED);
+    if (status != kIOReturnSuccess) {
+        __atomic_fetch_add(&cheeseburger_ufs_media_failures, 1ULL, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&cheeseburger_ufs_media_last_error,
+                     status == kIOReturnSuccess ? 0U : static_cast<uint32_t>(status),
+                     __ATOMIC_RELEASE);
     completion->action(completion->target, completion->parameter, status,
                        static_cast<UInt64>(doneBlocks) * blockBytes_);
     return kIOReturnSuccess;

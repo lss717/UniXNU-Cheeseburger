@@ -167,5 +167,18 @@ int main(void) {
             self.assertIn('PASS:', result.stdout)
 
 
+    def test_ufs_root_media_diagnostic_is_gated_and_read_only(self):
+        source = DRIVER.read_text(encoding='utf-8')
+        self.assertIn('rootDiagnosticSeconds_ = rootStorage >= 2 ? rootStorage : 0;', source)
+        self.assertIn('if (rootStorageEnabled_ && rootDiagnosticSeconds_ >= 2)', source)
+        self.assertIn('kernel_thread_start(&rootMediaDiagnosticThread', source)
+        self.assertIn('IOSleep(delaySeconds * 1000);', source)
+        self.assertIn('classServiceCount("IOBlockStorageDriver")', source)
+        self.assertIn('classServiceCount("AppleAPFSContainerScheme")', source)
+        self.assertIn('rootUuidMediaCount()', source)
+        self.assertIn('CUFSDIAG rq=%llu blks=%llu fail=%llu', source)
+        self.assertIn('__atomic_fetch_add(&cheeseburger_ufs_media_requests', source)
+        self.assertIn('static_cast<uint32_t>(kIOReturnNotWritable)', source)
+        self.assertIn('if (buffer->getDirection() != kIODirectionIn)', source)
 if __name__ == '__main__':
     unittest.main()
