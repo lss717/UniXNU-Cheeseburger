@@ -86,6 +86,9 @@ size_mib = 76
 loader = "firmware"
 timeout = 5
 command_line_length = 1024
+# Unchanged original 20G81 StaticTrustCache + Cryptex1,SystemTrustCache modules,
+# bundled by scripts/build-cheeseburger-original-trust.py for DarwinBoot.
+trust_cache_sha256 = ["1d6e4d01d02890335776af06132d35d2d6573ec25cd6d3062886aaa914c2da46"]
 title = "IOS16"
 subtitle = "ios16.6.1"
 kernel_args = [

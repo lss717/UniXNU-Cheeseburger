@@ -23,12 +23,68 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def valid_trust_caches(data):
+    if len(data) < 8:
+        return False
+    count = struct.unpack_from('<I', data)[0]
+    if not 0 < count <= 128:
+        return False
+    for index in range(count):
+        start = struct.unpack_from('<I', data, 4 + index * 4)[0]
+        end = (struct.unpack_from('<I', data, 8 + index * 4)[0]
+               if index + 1 < count else len(data))
+        if (start < 4 + count * 4 or start & 3 or end > len(data) or
+                end - start < 24 or struct.unpack_from('<I', data, start)[0] != 2):
+            return False
+        entries = struct.unpack_from('<I', data, start + 20)[0]
+        if end - start != 24 + entries * 24:
+            return False
+        for entry in range(entries):
+            at = start + 24 + entry * 24
+            if not 1 <= data[at + 20] <= 4 or (
+                    entry and data[at - 24:at - 4] >= data[at:at + 20]):
+                return False
+    return True
+
+
+def parse_adt(data, at=0):
+    if at + 8 > len(data):
+        raise ValueError('truncated ADT node')
+    property_count, child_count = struct.unpack_from('<II', data, at)
+    at += 8
+    properties = {}
+    for _ in range(property_count):
+        if at + 36 > len(data):
+            raise ValueError('truncated ADT property')
+        raw_name, size = struct.unpack_from('<32sI', data, at)
+        at += 36
+        if at + size > len(data):
+            raise ValueError('truncated ADT property value')
+        properties[raw_name.split(b'\0')[0].decode('ascii')] = data[at:at + size]
+        at += (size + 3) & ~3
+    children = {}
+    for _ in range(child_count):
+        child, at = parse_adt(data, at)
+        children[child['properties']['name'].split(b'\0')[0].decode('ascii')] = child
+    return {'properties': properties, 'children': children}, at
+
+
+def adt_trust_cache_mapping(blob):
+    root, end = parse_adt(blob)
+    if end != len(blob):
+        return False
+    chosen = root['children'].get('chosen', {}).get('children', {})
+    memory_map = chosen.get('memory-map', {}).get('properties', {})
+    return 'TrustCache' in memory_map
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--boot', required=True, type=Path)
     parser.add_argument('--payload-source', type=Path)
     parser.add_argument('--kernel-source', type=Path)
     parser.add_argument('--adt-source', type=Path)
+    parser.add_argument('--trust-cache-source', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--command-line-capacity', type=int, default=DARWINBOOT_COMMAND_LINE_BYTES)
     args = parser.parse_args()
@@ -70,6 +126,7 @@ def main():
             'kernel': directory / 'kernel.macho',
             'adt': directory / 'kernel.macho.adt',
             'config': directory / 'unixnu.toml',
+            'trustcache': directory / 'kernel.macho.trustcache',
         }
         for remote, local in (
                 ('::/EFI/UniXNU/Payloads/kernel.macho', files['kernel']),
@@ -85,6 +142,21 @@ def main():
             raise SystemExit('embedded kernel differs from --kernel-source')
         if args.adt_source and embedded_adt != args.adt_source.read_bytes():
             raise SystemExit('embedded ADT differs from --adt-source')
+        trust_cache = None
+        if args.trust_cache_source:
+            result = subprocess.run([mcopy, '-o', '-i', str(payload_path),
+                                     '::/EFI/UniXNU/Payloads/kernel.macho.trustcache',
+                                     str(files['trustcache'])], capture_output=True, text=True)
+            if result.returncode:
+                raise SystemExit('embedded payload lacks kernel.macho.trustcache: ' +
+                                 (result.stderr.strip() or result.stdout.strip()))
+            trust_cache = files['trustcache'].read_bytes()
+            if trust_cache != args.trust_cache_source.read_bytes():
+                raise SystemExit('embedded trust cache differs from --trust-cache-source')
+            if not valid_trust_caches(trust_cache):
+                raise SystemExit('embedded trust cache would be rejected by DarwinBoot ValidTrustCaches')
+        if args.trust_cache_source and not adt_trust_cache_mapping(embedded_adt):
+            raise SystemExit('embedded ADT lacks /chosen/memory-map/TrustCache')
         try:
             config = tomllib.loads(files['config'].read_text(encoding='ascii'))
             command_lines = validate_entries(config, args.command_line_capacity)
@@ -108,6 +180,11 @@ def main():
         'kernel_matches_source': not args.kernel_source or embedded_kernel == args.kernel_source.read_bytes(),
         'embedded_adt_sha256': sha256(embedded_adt),
         'adt_matches_source': not args.adt_source or embedded_adt == args.adt_source.read_bytes(),
+        'adt_trust_cache_mapping': adt_trust_cache_mapping(embedded_adt),
+        'trust_cache_source_sha256': sha256(args.trust_cache_source.read_bytes()) if args.trust_cache_source else None,
+        'embedded_trust_cache_sha256': sha256(trust_cache) if trust_cache is not None else None,
+        'trust_cache_matches_source': not args.trust_cache_source or trust_cache == args.trust_cache_source.read_bytes(),
+        'trust_cache_valid_for_darwinboot': bool(trust_cache is not None and valid_trust_caches(trust_cache)),
         'command_line_capacity_bytes': args.command_line_capacity,
         'command_lines': command_lines,
     }
