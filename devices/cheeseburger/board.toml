@@ -161,3 +161,10 @@ persistent_data = false
 vmm-present = 1
 sleep-disabled = 1
 "kern.maxvnodes" = 10000
+
+# Development bring-up: demote non-initproc critical-process crash panics
+# (notably watchdogd without a native IOWatchdog backend).  Keep this in the
+# one-byte ADT defaults table so the DarwinBoot command line stays at 1020
+# bytes including NUL.  launchd itself remains unconditionally critical.
+[adt.defaults.bytes]
+"panic-on-crash-disabled" = "01"

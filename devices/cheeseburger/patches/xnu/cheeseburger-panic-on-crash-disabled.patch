@@ -1,0 +1,41 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1663,14 +1663,27 @@ _proc_is_fatal_reason(os_reason_t reason)
+ 	return true;
+ }
+ 
++/*
++ * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
++ * board has no native IOWatchdog backend, so watchdogd is an unqualified
++ * development process.  Reading the switch from /defaults avoids spending
++ * bytes in DarwinBoot's fixed 1024-byte command line; the upstream boot-arg
++ * name still overrides the board default.  launchd remains unconditionally
++ * critical.
++ */
++static TUNABLE_DT(bool, panic_on_crash_disabled, "/defaults",
++    "panic-on-crash-disabled", "panic_on_crash_disabled", false, TUNABLE_DT_NONE);
++
+ static bool
+ proc_should_trigger_panic(proc_t p, int rv)
+ {
+-	if (p == initproc || (p->p_crash_behavior & POSIX_SPAWN_PANIC_ON_EXIT) != 0) {
+-		/* Always panic for launchd or equivalents */
++	if (p == initproc) {
++		/* Always panic for launchd */
+ 		return true;
+ 	}
+ 
++	if (panic_on_crash_disabled) {
++		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
++		    p->p_name, proc_getpid(p));
++		return false;
++	}
++
++	if ((p->p_crash_behavior & POSIX_SPAWN_PANIC_ON_EXIT) != 0) {
++		return true;
++	}
++
+ 	if ((p->p_crash_behavior & POSIX_SPAWN_PANIC_ON_SPAWN_FAIL) != 0) {
+ 		return true;
+ 	}
