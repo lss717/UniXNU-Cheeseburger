@@ -12,6 +12,7 @@
 // With cufsroot=1 it verifies READ CAPACITY(10) and publishes the whole LUN 0
 // as a read-only IOBlockStorageDevice for IOStorageFamily and APFS discovery.
 
+#include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
@@ -28,6 +29,7 @@
 #include <libkern/c++/OSString.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include <sys/types.h>
 #include "CheeseburgerUfs.h"
 #include "CheeseburgerUfsProtocol.h"
 
@@ -82,6 +84,7 @@ enum class UfsNodeRole {
 namespace ufs = cheeseburger_ufs_protocol;
 
 constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
+bool gAllowUnverifiedRoot = false;
 
 constexpr uint32_t kUcdOffset = 0x1000;
 constexpr uint32_t kResponseOffset = 0x200;
@@ -969,6 +972,148 @@ public:
 
 OSDefineMetaClassAndStructors(CheeseburgerShngrootWindow, IOBlockStorageDevice)
 
+#if !defined(NATIVE_VERIFIED_BLOCK) || !NATIVE_VERIFIED_BLOCK
+static bool mediaOnShngrootWindow(IORegistryEntry *media)
+{
+    for (IORegistryEntry *entry = media; entry != nullptr;
+         entry = entry->getParentEntry(gIOServicePlane)) {
+        if (OSDynamicCast(OSString, entry->getProperty("SHNGROOTWindow")) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool mediaDevice(IORegistryEntry *media, dev_t *device, OSString **name)
+{
+    OSString *bsd = OSDynamicCast(OSString, media->getProperty(kIOBSDNameKey));
+    OSNumber *majorNumber = OSDynamicCast(OSNumber, media->getProperty(kIOBSDMajorKey));
+    OSNumber *minorNumber = OSDynamicCast(OSNumber, media->getProperty(kIOBSDMinorKey));
+    if (bsd == nullptr || majorNumber == nullptr || minorNumber == nullptr ||
+        bsd->getLength() == 0 || majorNumber->unsigned64BitValue() > 255 ||
+        minorNumber->unsigned64BitValue() > 0xffffff) {
+        return false;
+    }
+    *device = static_cast<dev_t>(makedev(majorNumber->unsigned32BitValue(),
+                                         minorNumber->unsigned32BitValue()));
+    if (name != nullptr) {
+        *name = bsd;
+    }
+    return true;
+}
+
+extern "C" int native_verified_block_root_authorized(dev_t device)
+{
+    if (!gAllowUnverifiedRoot || device == NODEV) {
+        return 0;
+    }
+    OSDictionary *matching = IOService::serviceMatching("IOMedia");
+    OSIterator *iterator = matching != nullptr ? IOService::getMatchingServices(matching) : nullptr;
+    if (matching != nullptr) {
+        matching->release();
+    }
+    if (iterator == nullptr) {
+        return 0;
+    }
+    int found = 0;
+    while (OSObject *object = iterator->getNextObject()) {
+        IORegistryEntry *media = OSDynamicCast(IORegistryEntry, object);
+        dev_t candidate = NODEV;
+        if (media != nullptr && mediaDevice(media, &candidate, nullptr) && candidate == device) {
+            found = mediaOnShngrootWindow(media) ? 1 : 0;
+            break;
+        }
+    }
+    iterator->release();
+    return found;
+}
+
+extern "C" int native_verified_block_volume_device(const char *uuid, dev_t *device,
+                                                    char *path, size_t size)
+{
+    if (!gAllowUnverifiedRoot || uuid == nullptr || device == nullptr || path == nullptr ||
+        size < 6 || strlen(uuid) != 36) {
+        return 0;
+    }
+    *device = NODEV;
+    path[0] = '\0';
+    OSDictionary *matching = IOService::serviceMatching("IOMedia");
+    OSDictionary *properties = OSDictionary::withCapacity(1);
+    OSString *wanted = OSString::withCString(uuid);
+    const bool ready = matching != nullptr && properties != nullptr && wanted != nullptr &&
+        properties->setObject("UUID", wanted) &&
+        matching->setObject("IOPropertyMatch", properties);
+    if (wanted != nullptr) wanted->release();
+    if (properties != nullptr) properties->release();
+    OSIterator *iterator = ready ? IOService::getMatchingServices(matching) : nullptr;
+    if (matching != nullptr) matching->release();
+    if (iterator == nullptr) return 0;
+
+    unsigned matches = 0;
+    dev_t candidate = NODEV;
+    char candidatePath[64] = {};
+    while (OSObject *object = iterator->getNextObject()) {
+        IORegistryEntry *media = OSDynamicCast(IORegistryEntry, object);
+        OSString *name = nullptr;
+        if (media == nullptr || ++matches != 1) {
+            continue;
+        }
+        if (!mediaOnShngrootWindow(media) || !mediaDevice(media, &candidate, &name) ||
+            name->getLength() >= sizeof(candidatePath) - 6 || name->getLength() >= size - 6) {
+            candidate = NODEV;
+            continue;
+        }
+        snprintf(candidatePath, sizeof(candidatePath), "/dev/%s", name->getCStringNoCopy());
+    }
+    iterator->release();
+    if (matches != 1 || candidate == NODEV) {
+        return 0;
+    }
+    *device = candidate;
+    copy_cstring(path, size, candidatePath);
+    IOLog("CheeseburgerUfs: unverified volume %s at %s\n", uuid, candidatePath);
+    return 1;
+}
+
+extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *uuid,
+                                                      uint8_t digest[48])
+{
+    static const char tag[] = "UniXNU.cheeseburger.unverified-volume.v1";
+    if (digest == nullptr) {
+        return 0;
+    }
+    bzero(digest, 48);
+    if (!gAllowUnverifiedRoot || uuid == nullptr || strlen(uuid) != 36 || device == NODEV) {
+        return 0;
+    }
+    OSDictionary *matching = IOService::serviceMatching("IOMedia");
+    OSIterator *iterator = matching != nullptr ? IOService::getMatchingServices(matching) : nullptr;
+    if (matching != nullptr) matching->release();
+    if (iterator == nullptr) return 0;
+    bool found = false;
+    while (OSObject *object = iterator->getNextObject()) {
+        IORegistryEntry *media = OSDynamicCast(IORegistryEntry, object);
+        dev_t candidate = NODEV;
+        if (media == nullptr || !mediaDevice(media, &candidate, nullptr) || candidate != device) {
+            continue;
+        }
+        OSString *identity = OSDynamicCast(OSString, media->getProperty("UUID"));
+        found = identity != nullptr && identity->getCStringNoCopy() != nullptr &&
+            strcmp(identity->getCStringNoCopy(), uuid) == 0 && mediaOnShngrootWindow(media);
+        break;
+    }
+    iterator->release();
+    if (!found) return 0;
+    SHA384_CTX context;
+    SHA384_Init(&context);
+    SHA384_Update(&context, tag, sizeof(tag));
+    SHA384_Update(&context, uuid, 36);
+    SHA384_Final(digest, &context);
+    return 1;
+}
+#endif
+
+
 
 bool CheeseburgerUfs::readShngrootManifest()
 {
@@ -1127,6 +1272,10 @@ bool CheeseburgerUfs::start(IOService *provider)
         rootDiagnosticSeconds_ = rootStorage >= 2 ? rootStorage : 0;
     }
     setProperty("ufs-root-storage-requested", rootStorageEnabled_);
+    unsigned unverifiedRoot = 0;
+    gAllowUnverifiedRoot = PE_parse_boot_argn("cb-skip-cs", &unverifiedRoot,
+        sizeof(unverifiedRoot)) && unverifiedRoot != 0;
+    setProperty("ufs-unverified-root-allowed", gAllowUnverifiedRoot);
 
     if (role_ == UfsNodeRole::Controller) {
         cheeseburger_ufs_controller_base = base_;

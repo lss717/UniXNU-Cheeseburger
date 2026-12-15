@@ -297,14 +297,19 @@ if [ "$OWNER_ROOT_PROBE" = 1 ] && { [ "${XNU_SOURCE_CORECRYPTO14:-0}" != 1 ] || 
   echo 'The owner crypto probe requires the qualified original prelinked crypto provider' >&2
   exit 1
 fi
+CHEESEBURGER_UNVERIFIED_OWNER=${XNU_CHEESEBURGER_UNVERIFIED_OWNER:-0}
+if [ "$CHEESEBURGER_UNVERIFIED_OWNER" != 0 ] && [ "$CHEESEBURGER_UNVERIFIED_OWNER" != 1 ]; then
+  echo 'XNU_CHEESEBURGER_UNVERIFIED_OWNER must be 0 or 1' >&2
+  exit 1
+fi
 OWNER_ROOT_AUDIT=${XNU_OWNER_ROOT_AUDIT:-0}
 if [ "$OWNER_ROOT_AUDIT" != 0 ] && [ "$OWNER_ROOT_AUDIT" != 1 ]; then
   echo 'XNU_OWNER_ROOT_AUDIT must be 0 or 1' >&2
   exit 1
 fi
 # Source storage verifies its root windows with the source corecrypto adapter instead of the probe.
-if [ "$OWNER_ROOT_AUDIT" = 1 ] && [ "$OWNER_ROOT_PROBE" != 1 ] && [ "${XNU_SOURCE_STORAGE:-0}" != 1 ]; then
-  echo 'The root-binding audit requires real owner-verified block crypto' >&2
+if [ "$OWNER_ROOT_AUDIT" = 1 ] && [ "$OWNER_ROOT_PROBE" != 1 ] && [ "${XNU_SOURCE_STORAGE:-0}" != 1 ] && [ "$CHEESEBURGER_UNVERIFIED_OWNER" != 1 ]; then
+  echo 'The root-binding audit requires real owner-verified block crypto or the explicit cheeseburger unverified-owner bring-up' >&2
   exit 1
 fi
 OWNER_ROOT_TRUST=${XNU_OWNER_ROOT_TRUST:-0}
@@ -313,8 +318,8 @@ if [ "$OWNER_ROOT_TRUST" != 0 ] && [ "$OWNER_ROOT_TRUST" != 1 ]; then
   exit 1
 fi
 if [ "$OWNER_ROOT_TRUST" = 1 ] && { [ "$OWNER_ROOT_AUDIT" != 1 ] || \
-   { [ "${XNU_NATIVE_VIRTIO_BLOCK:-0}" != 1 ] && [ "${XNU_SOURCE_STORAGE:-0}" != 1 ]; }; }; then
-  echo 'Owner root acceptance requires actual mounted-media binding and verified block storage' >&2
+   { [ "${XNU_NATIVE_VIRTIO_BLOCK:-0}" != 1 ] && [ "${XNU_SOURCE_STORAGE:-0}" != 1 ] && [ "$CHEESEBURGER_UNVERIFIED_OWNER" != 1 ]; }; }; then
+  echo 'Owner root acceptance requires actual mounted-media binding and verified block storage or the explicit cheeseburger unverified-owner bring-up' >&2
   exit 1
 fi
 ADRENO_FIRMWARE_PROBE=${XNU_ADRENO_FIRMWARE_PROBE:-0}
