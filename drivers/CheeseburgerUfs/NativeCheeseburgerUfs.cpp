@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
-// MSM8998 UFS discovery and a bounded warm-link challenge/response for OnePlus 5.
+// MSM8998 UFS discovery, read-only block publication and bounded challenge/response.
 //
 // Firmware leaves the UFS controller enabled. This driver first publishes the
 // measured controller/PHY windows without MMIO. With
@@ -9,12 +9,15 @@
 // and validates an exact challenge in the reserved diagnostic block, and only
 // then writes a response carrying the build identity and the early topology
 // stage. It verifies the response with READ(10). No other page is written.
+// With cufsroot=1 it verifies READ CAPACITY(10) and publishes the whole LUN 0
+// as a read-only IOBlockStorageDevice for IOStorageFamily and APFS discovery.
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOService.h>
+#include <IOKit/storage/IOBlockStorageDevice.h>
 #include <kern/task.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
@@ -82,6 +85,8 @@ constexpr uint32_t kFatalStatus = 0x71880;
 // diagnostic uses only the final block, leaving the GPT and SHNGROOT intact.
 constexpr uint64_t kMarkerLba = ufs::kTargetMarkerLba;
 constexpr uint32_t kLogicalBlockBytes = ufs::kTargetBlockBytes;
+constexpr uint32_t kMaxReadBlocks = kDataBytes / kLogicalBlockBytes;
+static_assert(kMaxReadBlocks == 32, "read-only block transfer chunk changed");
 static_assert(ufs::kTargetControllerBase == 0x1da4000ULL, "UFS controller base changed");
 static_assert(ufs::kTargetControllerBytes == 0x2500ULL, "UFS controller window changed");
 static_assert(ufs::kTargetLun == 0, "SCSI challenge transport expects LUN 0");
@@ -209,7 +214,7 @@ uint64_t fnv1a64(const uint8_t *bytes, size_t length)
 }
 }
 
-class CheeseburgerUfs : public IOService {
+class CheeseburgerUfs : public IOBlockStorageDevice {
     OSDeclareDefaultStructors(CheeseburgerUfs)
 private:
     UfsNodeRole role_ = UfsNodeRole::Unknown;
@@ -228,6 +233,10 @@ private:
     bool queueInstalled_ = false;
     bool challengeEnabled_ = false;
     bool readOnlyDiag_ = false;
+    bool rootStorageEnabled_ = false;
+    bool online_ = false;
+    uint64_t capacityBlocks_ = 0;
+    uint32_t blockBytes_ = 0;
     char challengeNonce_[65] = {};
 
     uint32_t read32(uint32_t offset)
@@ -313,20 +322,30 @@ private:
         return false;
     }
 
-    bool issueRead(uint64_t block, void *destination, uint32_t lun)
+    bool issueReadBlocks(uint64_t block, uint32_t count, uint32_t lun)
     {
+        if (count == 0 || count > kMaxReadBlocks || block > 0xffffffffULL ||
+            block + count - 1 > 0xffffffffULL) {
+            return false;
+        }
+        const uint32_t transferBytes = count * kLogicalBlockBytes;
         bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
         uint8_t *command = dmaBytes_ + kUcdOffset;
         command[0] = 1;
         command[1] = 0x40;
         command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
-        putBigEndian32(command + 12, kLogicalBlockBytes);
-        fillRead10(command + 16, block, 1);
-        if (submit(2, kLogicalBlockBytes) == false) {
+        putBigEndian32(command + 12, transferBytes);
+        fillRead10(command + 16, block, count);
+        if (submit(2, transferBytes) == false) {
             return false;
         }
-        if (validateScsiResponse(command + kResponseOffset, 0, 0x28, kLogicalBlockBytes) == false) {
+        return validateScsiResponse(command + kResponseOffset, lun, 0x28, transferBytes);
+    }
+
+    bool issueRead(uint64_t block, void *destination, uint32_t lun)
+    {
+        if (!issueReadBlocks(block, 1, lun)) {
             return false;
         }
         memcpy(destination, dmaBytes_ + kDataOffset, kLogicalBlockBytes);
@@ -539,14 +558,116 @@ private:
         return true;
     }
 
+    bool configureRootStorage()
+    {
+        if (!bringUpTransport()) {
+            return false;
+        }
+        uint64_t lastLba = 0;
+        uint32_t blockBytes = 0;
+        if (!issueReadCapacity(&lastLba, &blockBytes) ||
+            blockBytes != kLogicalBlockBytes || lastLba < 2) {
+            __atomic_store_n(&cheeseburger_ufs_transport_failure, 15, __ATOMIC_RELEASE);
+            restoreQueue();
+            return false;
+        }
+        capacityBlocks_ = lastLba + 1;
+        blockBytes_ = blockBytes;
+        setNumberProperty(this, "ufs-capacity-blocks", capacityBlocks_);
+        setNumberProperty(this, "ufs-block-bytes", blockBytes_);
+        setProperty("ufs-read-only-media", true);
+        online_ = true;
+        return true;
+    }
+
 public:
     IOService *probe(IOService *provider, SInt32 *score) override;
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
     void free() override;
+    IOReturn doEjectMedia() override { return kIOReturnUnsupported; }
+    IOReturn doFormatMedia(UInt64) override { return kIOReturnNotWritable; }
+    UInt32 doGetFormatCapacities(UInt64 *, UInt32) const override { return 0; }
+    char *getVendorString() override { return const_cast<char *>("Qualcomm"); }
+    char *getProductString() override { return const_cast<char *>("Cheeseburger UFS read-only"); }
+    char *getRevisionString() override { return const_cast<char *>("1.0"); }
+    char *getAdditionalDeviceInfoString() override { return const_cast<char *>("MSM8998 UFSHCI 2.0, 4 KiB LUN 0"); }
+    IOReturn reportBlockSize(UInt64 *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        if (!online_) {
+            return kIOReturnNotReady;
+        }
+        *value = blockBytes_;
+        return kIOReturnSuccess;
+    }
+    IOReturn reportEjectability(bool *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        *value = false;
+        return kIOReturnSuccess;
+    }
+    IOReturn reportMaxValidBlock(UInt64 *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        if (!online_ || capacityBlocks_ == 0) {
+            return kIOReturnNotReady;
+        }
+        *value = capacityBlocks_ - 1;
+        return kIOReturnSuccess;
+    }
+    IOReturn reportMediaState(bool *present, bool *changed = nullptr) override
+    {
+        if (present == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        *present = online_;
+        if (changed != nullptr) {
+            *changed = false;
+        }
+        return kIOReturnSuccess;
+    }
+    IOReturn reportRemovability(bool *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        *value = false;
+        return kIOReturnSuccess;
+    }
+    IOReturn reportWriteProtection(bool *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        *value = true;
+        return kIOReturnSuccess;
+    }
+    IOReturn getWriteCacheState(bool *value) override
+    {
+        if (value == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        *value = false;
+        return kIOReturnSuccess;
+    }
+    IOReturn setWriteCacheState(bool) override { return kIOReturnUnsupported; }
+    IOReturn doSynchronizeCache() override { return online_ ? kIOReturnSuccess : kIOReturnNotReady; }
+    IOReturn doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions) override
+    {
+        return doSynchronizeCache();
+    }
+    IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 nblks,
+                              IOStorageAttributes *attributes, IOStorageCompletion *completion) override;
 };
 
-OSDefineMetaClassAndStructors(CheeseburgerUfs, IOService)
+OSDefineMetaClassAndStructors(CheeseburgerUfs, IOBlockStorageDevice)
 
 IOService *CheeseburgerUfs::probe(IOService *provider, SInt32 *score)
 {
@@ -563,14 +684,14 @@ IOService *CheeseburgerUfs::probe(IOService *provider, SInt32 *score)
 
 bool CheeseburgerUfs::start(IOService *provider)
 {
-    if (!IOService::start(provider)) {
+    if (!IOBlockStorageDevice::start(provider)) {
         return false;
     }
 
     role_ = nodeRole(provider);
     if (role_ == UfsNodeRole::Unknown) {
         ++cheeseburger_ufs_failures;
-        IOService::stop(provider);
+        IOBlockStorageDevice::stop(provider);
         return false;
     }
 
@@ -579,7 +700,7 @@ bool CheeseburgerUfs::start(IOService *provider)
         IOLog("CheeseburgerUfs: %s has no usable reg window\n",
               role_ == UfsNodeRole::Controller ? "controller" : "phy");
         ++cheeseburger_ufs_failures;
-        IOService::stop(provider);
+        IOBlockStorageDevice::stop(provider);
         return false;
     }
 
@@ -591,7 +712,7 @@ bool CheeseburgerUfs::start(IOService *provider)
               static_cast<unsigned long long>(base_),
               static_cast<unsigned long long>(bytes_));
         ++cheeseburger_ufs_failures;
-        IOService::stop(provider);
+        IOBlockStorageDevice::stop(provider);
         return false;
     }
 
@@ -600,7 +721,7 @@ bool CheeseburgerUfs::start(IOService *provider)
         IOLog("CheeseburgerUfs: %s window did not map\n",
               role_ == UfsNodeRole::Controller ? "controller" : "phy");
         ++cheeseburger_ufs_failures;
-        IOService::stop(provider);
+        IOBlockStorageDevice::stop(provider);
         return false;
     }
 
@@ -620,6 +741,11 @@ bool CheeseburgerUfs::start(IOService *provider)
         readOnlyDiag_ = readOnlyDiag != 0;
     }
     setProperty("ufs-readonly-requested", readOnlyDiag_);
+    unsigned rootStorage = 0;
+    if (PE_parse_boot_argn("cufsroot", &rootStorage, sizeof(rootStorage))) {
+        rootStorageEnabled_ = rootStorage != 0;
+    }
+    setProperty("ufs-root-storage-requested", rootStorageEnabled_);
 
     if (role_ == UfsNodeRole::Controller) {
         cheeseburger_ufs_controller_base = base_;
@@ -632,7 +758,13 @@ bool CheeseburgerUfs::start(IOService *provider)
             (void)runReadOnlyDiagnostic();
         } else if (challengeEnabled_) {
             (void)startTransport();
+        } else if (rootStorageEnabled_) {
+            if (!configureRootStorage()) {
+                ++cheeseburger_ufs_failures;
+                panic("CUFSROOT FAIL code=%x", static_cast<unsigned>(cheeseburger_ufs_transport_failure));
+            }
         }
+        registerService();
     } else {
         cheeseburger_ufs_phy_base = base_;
         cheeseburger_ufs_phy_bytes = bytes_;
@@ -641,12 +773,55 @@ bool CheeseburgerUfs::start(IOService *provider)
         setProperty("ufs-no-register-access", true);
     }
 
-    registerService();
     return true;
+}
+
+IOReturn CheeseburgerUfs::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 nblks,
+                                           IOStorageAttributes *attributes, IOStorageCompletion *completion)
+{
+    if (buffer == nullptr || completion == nullptr || completion->action == nullptr || nblks == 0 ||
+        blockBytes_ == 0 || block >= capacityBlocks_ || nblks > capacityBlocks_ - block ||
+        nblks > UINT64_MAX / blockBytes_) {
+        return kIOReturnBadArgument;
+    }
+    if (buffer->getDirection() != kIODirectionIn) {
+        return kIOReturnNotWritable;
+    }
+    const uint64_t requestedBytes = nblks * blockBytes_;
+    if (static_cast<uint64_t>(buffer->getLength()) < requestedBytes) {
+        return kIOReturnBadArgument;
+    }
+    if (!online_ || lock_ == nullptr) {
+        return kIOReturnNotReady;
+    }
+
+    IOReturn status = kIOReturnSuccess;
+    uint64_t doneBlocks = 0;
+    IOLockLock(lock_);
+    while (doneBlocks < nblks) {
+        const uint64_t remaining = nblks - doneBlocks;
+        const uint32_t chunk = remaining > kMaxReadBlocks ? kMaxReadBlocks : static_cast<uint32_t>(remaining);
+        if (!issueReadBlocks(block + doneBlocks, chunk, ufs::kTargetLun)) {
+            status = kIOReturnIOError;
+            break;
+        }
+        const IOByteCount offset = static_cast<IOByteCount>(doneBlocks) * blockBytes_;
+        const IOByteCount bytes = static_cast<IOByteCount>(chunk) * blockBytes_;
+        if (buffer->writeBytes(offset, dmaBytes_ + kDataOffset, bytes) != bytes) {
+            status = kIOReturnIOError;
+            break;
+        }
+        doneBlocks += chunk;
+    }
+    IOLockUnlock(lock_);
+    completion->action(completion->target, completion->parameter, status,
+                       static_cast<UInt64>(doneBlocks) * blockBytes_);
+    return kIOReturnSuccess;
 }
 
 void CheeseburgerUfs::stop(IOService *provider)
 {
+    online_ = false;
     restoreQueue();
     if (dma_ != nullptr) {
         dma_->release();
@@ -675,7 +850,7 @@ void CheeseburgerUfs::stop(IOService *provider)
     role_ = UfsNodeRole::Unknown;
     base_ = 0;
     bytes_ = 0;
-    IOService::stop(provider);
+    IOBlockStorageDevice::stop(provider);
 }
 
 void CheeseburgerUfs::free()
@@ -692,7 +867,7 @@ void CheeseburgerUfs::free()
         IOLockFree(lock_);
         lock_ = nullptr;
     }
-    IOService::free();
+    IOBlockStorageDevice::free();
 }
 
 extern "C" bool cheeseburger_ufs_controller_window(CheeseburgerUfsWindow *window)
