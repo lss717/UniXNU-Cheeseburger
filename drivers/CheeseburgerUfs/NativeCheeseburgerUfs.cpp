@@ -574,7 +574,7 @@ bool CheeseburgerUfs::start(IOService *provider)
         return false;
     }
 
-    IODeviceMemory *memory = getDeviceMemoryWithIndex(0);
+    IODeviceMemory *memory = provider != nullptr ? provider->getDeviceMemoryWithIndex(0) : nullptr;
     if (memory == nullptr || memory->getLength() == 0) {
         IOLog("CheeseburgerUfs: %s has no usable reg window\n",
               role_ == UfsNodeRole::Controller ? "controller" : "phy");

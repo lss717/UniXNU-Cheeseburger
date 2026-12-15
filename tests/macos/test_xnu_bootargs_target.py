@@ -47,6 +47,22 @@ class TargetBootArgTests(unittest.TestCase):
         size = int(re.search(r'char challengeNonce_\[(\d+)\] = \{\};', source).group(1))
         self.assertGreater(size, 33)
 
+    def test_ufs_start_uses_provider_device_memory_and_readonly_path_avoids_writes(self):
+        source = DRIVER.read_text(encoding='utf-8')
+        self.assertIn('IODeviceMemory *memory = provider != nullptr ? provider->getDeviceMemoryWithIndex(0) : nullptr;', source)
+        self.assertNotIn('IODeviceMemory *memory = getDeviceMemoryWithIndex(0);', source)
+        start_at = source.index('bool CheeseburgerUfs::start(IOService *provider)')
+        stop_at = source.index('void CheeseburgerUfs::stop(IOService *provider)', start_at)
+        start_body = source[start_at:stop_at]
+        self.assertLess(start_body.index('if (readOnlyDiag_)'), start_body.index('else if (challengeEnabled_)'))
+        diag_at = source.index('bool runReadOnlyDiagnostic()')
+        marker = '\n    bool startTransport()'
+        # Read-only diagnostic is defined after startTransport; stop at the public: marker that ends it.
+        diag_end = source.index('\npublic:', diag_at)
+        diag_body = source[diag_at:diag_end]
+        self.assertIn('issueReadCapacity(', diag_body)
+        self.assertGreaterEqual(diag_body.count('issueRead('), 2)
+        self.assertNotIn('issueWrite(', diag_body)
     @unittest.skipUnless(SOURCE.is_file() and shutil.which('clang'), 'target XNU bootargs source and clang are required')
     def test_target_xnu_parser_nonce_forms(self):
         text = SOURCE.read_text(encoding='utf-8')
