@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'out/feeds/xnu-c465a9f8/pexpert/gen/bootargs.c'
 DRIVER = ROOT / 'drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp'
+OWNER_MANIFEST_PATCH = ROOT / 'patches/xnu/offline-owner-boot-manifest.patch'
 
 
 def extract_definition(text, name):
@@ -215,6 +216,16 @@ int main(void) {
         self.assertIn('IOSleep(100);', source)
         self.assertIn('cheeseburger_ufs_owner_volume_scan_attempts', source)
         self.assertIn('cheeseburger_ufs_owner_volume_uuid_matches', source)
+
+
+    def test_owner_boot_manifest_accepts_only_an_identical_preload(self):
+        source = OWNER_MANIFEST_PATCH.read_text(encoding='utf-8')
+        self.assertIn('bool storedMatches = stored && stored->getLength() == sizeof(digest)', source)
+        self.assertIn('!memcmp(stored->getBytesNoCopy(), digest, sizeof(digest))', source)
+        self.assertIn('if (stored) {', source)
+        self.assertIn('if ((stored && !storedMatches) || (storedTag && (!tagMatches || !stored)))', source)
+        self.assertIn('chosen->setProperty("owner-boot-manifest-domain", tag)', source)
+        self.assertIn('IOGetBootManifestHash', source)
 
 if __name__ == '__main__':
     unittest.main()
