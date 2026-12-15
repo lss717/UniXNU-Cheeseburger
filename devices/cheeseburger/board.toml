@@ -143,5 +143,6 @@ persistent_data = false
 "unixnu,board-id" = "oneplus,cheeseburger"
 
 [adt.defaults.u32]
+vmm-present = 1
 sleep-disabled = 1
 "kern.maxvnodes" = 10000
