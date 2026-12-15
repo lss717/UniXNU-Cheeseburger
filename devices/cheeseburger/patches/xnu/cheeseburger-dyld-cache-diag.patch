@@ -1,0 +1,75 @@
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4820,6 +4820,11 @@
+ 	/* Authenticate before publishing the signed object or taking its locks. */
+ 	error = cs_native4k_prepare(vp, &tmp_blob);
+ 	if (error != 0) {
++		panic("CBCACHE sign fail err=%d file=%s shift=%u page=%u limit=%x base=%lld", error,
++		    vp->v_name, tmp_blob.csb_hash_pageshift,
++		    tmp_blob.csb_cd ? ntohl(tmp_blob.csb_cd->pageSize) : 0,
++		    tmp_blob.csb_cd ? ntohl(tmp_blob.csb_cd->codeLimit) : 0,
++		    tmp_blob.csb_base_offset);
+ 		goto out;
+ 	}
+ #endif
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -2223,6 +2223,7 @@
+ unsigned long native_owner_cache_carrier_rejects = 0;
+ volatile dev_t native_owner_cache_carrier_root_device = NODEV;
+ volatile dev_t native_owner_cache_carrier_file_device = NODEV;
++volatile int native_owner_cache_carrier_stage = 0;
+ 
+ static boolean_t
+ native_owner_shared_cache_carrier(vnode_t process_root, vnode_t file)
+@@ -2240,8 +2241,10 @@
+ 	dev_t root_device = NODEV, cache_device = NODEV, expected = NODEV;
+ 	char device_path[64];
+ 	boolean_t authorized = FALSE;
++	native_owner_cache_carrier_stage = 1;
+ 	if (process_root != rootvnode || !file || vnode_vtype(file) != VREG) goto out;
+ 	mount_t root_mount = vnode_mount(process_root), cache_mount = vnode_mount(file);
++	native_owner_cache_carrier_stage = 2;
+ 	if (!root_mount || !cache_mount || root_mount == cache_mount ||
+ 	    !(vfs_flags(root_mount) & MNT_RDONLY) || !(vfs_flags(cache_mount) & MNT_RDONLY) ||
+ 	    strcmp(vfs_statfs(root_mount)->f_fstypename, "apfs") ||
+@@ -2256,12 +2259,15 @@
+ 		cache_device = vnode_specrdev(device_vnode);
+ 		vnode_put(device_vnode);
+ 	}
++	native_owner_cache_carrier_stage = 3;
+ 	if (root_device == NODEV || cache_device == NODEV ||
+ 	    !native_verified_block_volume_device(root_uuid, &expected, device_path, sizeof(device_path)) ||
+ 	    expected != root_device ||
+ 	    !native_verified_block_volume_device(cache_uuid, &expected, device_path, sizeof(device_path)) ||
+ 	    expected != cache_device) goto out;
++	native_owner_cache_carrier_stage = 4;
+ 	if (vnode_lookup(directory, 0, &expected_parent, vfs_context_current())) goto out;
++	native_owner_cache_carrier_stage = 5;
+ 	authorized = vnode_vtype(expected_parent) == VDIR && vnode_mount(expected_parent) == cache_mount &&
+ 	    vnode_parent(file) == expected_parent && native_verified_block_root_authorized(root_device);
+ out:
+@@ -2804,6 +2810,11 @@
+ 	    files, mappings_count, mappings,
+ 	    &sr_file_mappings, &shared_region, rdir_vp);
+ 	if (error != 0) {
++		panic("CBCACHE setup err=%d files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x",
++		    error, files_count, mappings_count,
++		    native_owner_cache_carrier_accepts, native_owner_cache_carrier_rejects,
++		    native_owner_cache_carrier_stage, native_owner_cache_carrier_root_device,
++		    native_owner_cache_carrier_file_device);
+ 		vnode_put(rdir_vp);
+ 		return error;
+ 	}
+@@ -2811,6 +2822,11 @@
+ 	/* map the file(s) into that shared region's submap */
+ 	kr = vm_shared_region_map_file(shared_region, files_count, sr_file_mappings);
+ 	if (kr != KERN_SUCCESS) {
++		panic("CBCACHE vm map kr=%#x files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x",
++		    kr, files_count, mappings_count,
++		    native_owner_cache_carrier_accepts, native_owner_cache_carrier_rejects,
++		    native_owner_cache_carrier_stage, native_owner_cache_carrier_root_device,
++		    native_owner_cache_carrier_file_device);
+ 		SHARED_REGION_TRACE_ERROR(("shared_region: %p [%d(%s)] map(): "
+ 		    "vm_shared_region_map_file() failed kr=0x%x\n",
+ 		    (void *)VM_KERNEL_ADDRPERM(current_thread()),

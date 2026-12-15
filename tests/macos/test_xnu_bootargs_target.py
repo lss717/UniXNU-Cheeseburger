@@ -250,5 +250,14 @@ int main(void) {
         self.assertIn('const char *cache_uuid = XNU_OWNER_CACHE_VOLUME_UUID;', carrier)
         self.assertIn('const char *directory = "/private/preboot/System/Library/Caches/com.apple.dyld";', carrier)
 
+
+    def test_dyld_cache_diagnostics_cover_signature_and_shared_region(self):
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-dyld-cache-diag.patch').read_text(encoding='utf-8')
+        for text in ('CBCACHE sign fail err=%d file=%s shift=%u page=%u limit=%x base=%lld',
+                     'CBCACHE setup err=%d files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x',
+                     'CBCACHE vm map kr=%#x files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x',
+                     'native_owner_cache_carrier_stage = 5'):
+            self.assertIn(text, patch)
+
 if __name__ == '__main__':
     unittest.main()
