@@ -39,6 +39,11 @@
 #endif
 
 extern "C" {
+volatile uint32_t cheeseburger_ufs_owner_volume_scan_attempts = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_media_seen = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_uuid_matches = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_window_matches = 0;
+volatile uint32_t cheeseburger_ufs_owner_volume_device_matches = 0;
 extern kern_return_t kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *);
 extern void thread_deallocate(thread_t);
 extern thread_t current_thread(void);
@@ -86,11 +91,6 @@ namespace ufs = cheeseburger_ufs_protocol;
 
 constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
 bool gAllowUnverifiedRoot = false;
-volatile uint32_t cheeseburger_ufs_owner_volume_scan_attempts = 0;
-volatile uint32_t cheeseburger_ufs_owner_volume_media_seen = 0;
-volatile uint32_t cheeseburger_ufs_owner_volume_uuid_matches = 0;
-volatile uint32_t cheeseburger_ufs_owner_volume_window_matches = 0;
-volatile uint32_t cheeseburger_ufs_owner_volume_device_matches = 0;
 
 constexpr uint32_t kUcdOffset = 0x1000;
 constexpr uint32_t kResponseOffset = 0x200;
