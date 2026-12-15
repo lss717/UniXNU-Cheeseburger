@@ -92,7 +92,7 @@ if component == 'CheeseburgerUfs':
     if not re.fullmatch(r'[0-9a-f]{40}(?:\+dirty)?', build_id):
         raise SystemExit('CheeseburgerUfs requires a source revision (40 hex, optional +dirty)')
     command += [f'-DCHEESEBURGER_UFS_BUILD_ID="{build_id}"']
-if component in ('NativeVirtioBlock', 'NativeRamBlock', 'NativeUfs'):
+if component in ('NativeVirtioBlock', 'NativeRamBlock', 'NativeUfs', 'CheeseburgerUfs'):
     command += ['-I', str(ROOT / 'build/storage-abi/include')]
     if args.verified_root:
         command += ['-I', str(ROOT / 'kits/VerifiedRoot/include'), '-DNATIVE_VERIFIED_BLOCK=1']
