@@ -18,6 +18,7 @@
 #include <kern/task.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
+#include <kern/panic.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include "CheeseburgerUfs.h"
@@ -191,6 +192,22 @@ void fillWrite10(uint8_t cdb[16], uint64_t block, uint32_t count)
     cdb[8] = static_cast<uint8_t>(count);
     cdb[9] = 0x08; // FUA
 }
+
+void fillReadCapacity10(uint8_t cdb[16])
+{
+    bzero(cdb, 16);
+    cdb[0] = 0x25;
+}
+
+uint64_t fnv1a64(const uint8_t *bytes, size_t length)
+{
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < length; ++i) {
+        hash ^= bytes[i];
+        hash *= 0x100000001b3ULL;
+    }
+    return hash;
+}
 }
 
 class CheeseburgerUfs : public IOService {
@@ -211,6 +228,7 @@ private:
     uint32_t oldInterruptEnable_ = 0;
     bool queueInstalled_ = false;
     bool challengeEnabled_ = false;
+    bool readOnlyDiag_ = false;
     char challengeNonce_[65] = {};
 
     uint32_t read32(uint32_t offset)
@@ -331,6 +349,28 @@ private:
                validateScsiResponse(command + kResponseOffset, 0, 0x2a, kLogicalBlockBytes);
     }
 
+    bool issueReadCapacity(uint64_t *lastLba, uint32_t *blockBytes)
+    {
+        bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
+        uint8_t *command = dmaBytes_ + kUcdOffset;
+        command[0] = 1;
+        command[1] = 0x40;
+        command[2] = static_cast<uint8_t>(ufs::kTargetLun);
+        command[3] = 1;
+        putLittleEndian32(command + 12, 8);
+        fillReadCapacity10(command + 16);
+        if (submit(2, 8) == false) {
+            return false;
+        }
+        if (validateScsiResponse(command + kResponseOffset, 0, 0x25, 8) == false) {
+            return false;
+        }
+        const uint8_t *data = dmaBytes_ + kDataOffset;
+        *lastLba = getBigEndian32(data);
+        *blockBytes = getBigEndian32(data + 4);
+        return true;
+    }
+
     void restoreQueue()
     {
         if (queueInstalled_ == false) {
@@ -346,7 +386,7 @@ private:
         queueInstalled_ = false;
     }
 
-    bool startTransport()
+    bool bringUpTransport()
     {
         if (mapping_ == nullptr || controller_ == 0) {
             return false;
@@ -417,6 +457,14 @@ private:
             return false;
         }
         __atomic_store_n(&cheeseburger_ufs_nop_ready, 1, __ATOMIC_RELEASE);
+        return true;
+    }
+
+    bool startTransport()
+    {
+        if (!bringUpTransport()) {
+            return false;
+        }
 
         uint8_t challenge[kLogicalBlockBytes];
         uint8_t response[kLogicalBlockBytes];
@@ -465,6 +513,30 @@ private:
         setProperty("ufs-response-written", true);
         IOLog("CheeseburgerUfs: challenge response verified at LBA %llu stage %x build %s\n",
               static_cast<unsigned long long>(kMarkerLba), stage, kBuildId);
+        return true;
+    }
+
+    bool runReadOnlyDiagnostic()
+    {
+        if (!bringUpTransport()) {
+            panic("CUFSRO FAIL bringup=%x", static_cast<unsigned>(cheeseburger_ufs_transport_failure));
+        }
+        uint64_t lastLba = 0;
+        uint32_t blockBytes = 0;
+        const bool capok = issueReadCapacity(&lastLba, &blockBytes);
+        uint8_t block0[kLogicalBlockBytes];
+        uint8_t block1[kLogicalBlockBytes];
+        const bool read0 = issueRead(0, block0, ufs::kTargetLun);
+        const bool read1 = issueRead(1, block1, ufs::kTargetLun);
+        const uint64_t fnv0 = read0 ? fnv1a64(block0, kLogicalBlockBytes) : 0;
+        const uint64_t fnv1 = read1 ? fnv1a64(block1, kLogicalBlockBytes) : 0;
+        const unsigned status = (capok ? 1U : 0U) | (read0 ? 2U : 0U) | (read1 ? 4U : 0U);
+        panic("CUFSRO st=%x last=%llx blk=%x fnv0=%llx fnv1=%llx",
+              status,
+              static_cast<unsigned long long>(lastLba),
+              static_cast<unsigned>(blockBytes),
+              static_cast<unsigned long long>(fnv0),
+              static_cast<unsigned long long>(fnv1));
         return true;
     }
 
@@ -544,6 +616,11 @@ bool CheeseburgerUfs::start(IOService *provider)
         setProperty("ufs-challenge-request-invalid", true);
     }
     setProperty("ufs-challenge-requested", challengeEnabled_);
+    unsigned readOnlyDiag = 0;
+    if (PE_parse_boot_argn("cufsro", &readOnlyDiag, sizeof(readOnlyDiag))) {
+        readOnlyDiag_ = readOnlyDiag != 0;
+    }
+    setProperty("ufs-readonly-requested", readOnlyDiag_);
 
     if (role_ == UfsNodeRole::Controller) {
         cheeseburger_ufs_controller_base = base_;
@@ -552,7 +629,9 @@ bool CheeseburgerUfs::start(IOService *provider)
         __atomic_store_n(&cheeseburger_ufs_controller_ready, 1, __ATOMIC_RELEASE);
         setProperty("ufs-node-role", "controller");
 
-        if (challengeEnabled_) {
+        if (readOnlyDiag_) {
+            (void)runReadOnlyDiagnostic();
+        } else if (challengeEnabled_) {
             (void)startTransport();
         }
     } else {

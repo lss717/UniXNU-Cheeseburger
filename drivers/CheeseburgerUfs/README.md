@@ -36,3 +36,13 @@ is positive evidence only when it appears in an independently read response.
 This diagnostic does not publish an `IOBlockStorageDevice` and does not claim
 root-storage support. Tests use the separately qualified, ring-external
 reserved tail block and never write GPT, the filesystem or another partition.
+
+## Read-only diagnostic
+
+`cufsro=1` runs a read-only transport check on the controller node: bring up the
+private UTLR/UCD/DMA queue, NOP OUT, SCSI READ CAPACITY(10) on LUN 0, then
+READ(10) of LBA 0 (protective MBR) and LBA 1 (primary GPT header). It never
+issues WRITE(10). The results are reported through `panic()`
+(`CUFSRO st=<flags> last=<last LBA> blk=<block bytes> fnv0=<FNV-1a of LBA0> fnv1=<FNV-1a of LBA1>`)
+so an instrumented panic screen can show them. `st` bits: 1 READ CAPACITY ok,
+2 READ LBA0 ok, 4 READ LBA1 ok.
