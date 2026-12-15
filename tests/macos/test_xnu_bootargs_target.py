@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'out/feeds/xnu-c465a9f8/pexpert/gen/bootargs.c'
 DRIVER = ROOT / 'drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp'
 OWNER_MANIFEST_PATCH = ROOT / 'patches/xnu/offline-owner-boot-manifest.patch'
+OWNER_MOUNT_PATCH = ROOT / 'patches/xnu/offline-owner-systemos-mount.patch'
 
 
 def extract_definition(text, name):
@@ -226,6 +227,17 @@ int main(void) {
         self.assertIn('if ((stored && !storedMatches) || (storedTag && (!tagMatches || !stored)))', source)
         self.assertIn('chosen->setProperty("owner-boot-manifest-domain", tag)', source)
         self.assertIn('IOGetBootManifestHash', source)
+
+
+    def test_owner_union_sets_cache_dir_and_validates_primary_cache_file(self):
+        source = OWNER_MOUNT_PATCH.read_text(encoding='utf-8')
+        self.assertIn('DYLD_SHARED_CACHE_DIR=/System/Library/Caches/com.apple.dyld/', source)
+        self.assertIn('DYLD_SHARED_CACHE_DIR=/private/preboot/System/Library/Caches/com.apple.dyld/', source)
+        self.assertIn('"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64"', source)
+        self.assertIn('vnode_mount(dyld_cache) != cache_mount', source)
+        self.assertIn('dyld_cache_size < 0x60000', source)
+        self.assertIn('error = 0xE009', source)
+        self.assertIn('error = 0xE00A', source)
 
 if __name__ == '__main__':
     unittest.main()
