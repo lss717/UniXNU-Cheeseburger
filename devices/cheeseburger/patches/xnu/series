@@ -8,3 +8,4 @@ msm8998-cpu-topology.patch
 cheeseburger-topology-stage.patch
 cheeseburger-skip-exec-policy.patch
 cheeseburger-dyld-cache-diag.patch
+cheeseburger-dyld-preflight-diag.patch
