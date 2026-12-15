@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile the generic platform expert against the actual source-kernel ABI."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -119,5 +120,30 @@ if result.returncode:
 check_object(destination.read_bytes(), component)
 archive = out / ('lib' + identifier + '.a')
 archive.unlink(missing_ok=True)
-subprocess.run(['xcrun', 'ar', 'rcs', archive, destination], check=True)
+if component == 'CheeseburgerUfs':
+    bindings_source = ROOT / 'scripts/data/ios16-20g81-storage-bindings.S'
+    if not bindings_source.is_file():
+        raise SystemExit('CheeseburgerUfs requires the pinned 20G81 IOBlockStorageDevice bindings')
+    defined = set(re.findall(r'^\.globl\s+(\S+)', bindings_source.read_text(encoding='utf-8'), re.M))
+    nm_output = subprocess.check_output(['xcrun', 'nm', '-u', str(destination)], text=True)
+    undefined = {line.split()[-1] for line in nm_output.splitlines() if line.split()}
+    if '___cxa_pure_virtual' in undefined:
+        raise SystemExit('CheeseburgerUfs: concrete IOBlockStorageDevice vtable has a pure virtual slot')
+    storage_undefined = {name for name in undefined if 'IOBlockStorageDevice' in name}
+    unbound = sorted(storage_undefined - defined)
+    if unbound:
+        raise SystemExit('CheeseburgerUfs: unbound IOBlockStorageDevice imports: ' + ', '.join(unbound))
+    bindings_object = out / 'storage-bindings.o'
+    subprocess.run(['xcrun', 'clang', '-target', TRIPLE, '-Werror', '-Wno-incompatible-sysroot',
+                    '-c', str(bindings_source), '-o', str(bindings_object)], check=True)
+    subprocess.run(['xcrun', 'ar', 'rcs', archive, destination, bindings_object], check=True)
+    (out / 'bindings.json').write_text(json.dumps(dict(
+        binding_source='scripts/data/ios16-20g81-storage-bindings.S',
+        binding_source_sha256=hashlib.sha256(bindings_source.read_bytes()).hexdigest(),
+        compiled_object_sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
+        undefined_storage_imports=sorted(storage_undefined),
+        pure_virtual_undefined=False,
+        actual_io_qualified=False), indent=2) + '\n')
+else:
+    subprocess.run(['xcrun', 'ar', 'rcs', archive, destination], check=True)
 print(f'{identifier}: -Werror build and {TRIPLE} object audit passed')
