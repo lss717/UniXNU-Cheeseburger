@@ -23,6 +23,11 @@ MATH_LITERAL_POOLS = (
     ('0000c1c00000807fff799f501344d33f', 1088, '22b9e038ad1cbdef1265a71f9213354287637a561eaa52f9ec25f90d10bd0a7c'),
     ('0000c1c00000807f0000000084aec68f', 212, '43ef8598a507444b21d8a2abbe4065554baaa3b6a29dbe390465cc0ba0dfbe28'),
     ('9b1a86a049faa8bd053f4e7b9dee213e', 56, 'e874aeba59eebdebdf68d18b1196d1ca6aeee12b110985a856f8fe404e0c76ee'),
+    # com.apple.kec.Libm 20G81: 1228-byte in-code float/double constant table
+    # between the ret at __TEXT_EXEC+0x1050 and the next function at +0x1520.
+    # None of these words are instructions; leaving them unmasked makes
+    # instruction_inventory misread float bit patterns as ADR/ADRP/BR targets.
+    ('0000807f0000004100008040db0f493f', 1228, '73df5b757c53532583e3686b7d93df11ec1f5dd8c201d05502654a7812cc385f'),
 )
 COALESCED = {'__PRELINK_TEXT': '__TEXT', '__PLK_TEXT_EXEC': '__TEXT_EXEC',
              '__PLK_DATA_CONST': '__DATA_CONST', '__PRELINK_DATA': '__DATA'}
