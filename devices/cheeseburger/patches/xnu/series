@@ -6,3 +6,4 @@ console-handoff-probe.patch
 early-framebuffer-fallback.patch
 msm8998-cpu-topology.patch
 cheeseburger-topology-stage.patch
+cheeseburger-skip-exec-policy.patch

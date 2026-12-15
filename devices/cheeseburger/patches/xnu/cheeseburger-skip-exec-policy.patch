@@ -1,0 +1,27 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8413,6 +8413,23 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	/*
+ 	 * image activation may be failed due to policy
+ 	 * which is unexpected but security framework does not
+ 	 * approve of exec, kill and return immediately.
+ 	 */
++	/* Bring-up bypass for an unsealed source-built root. The policy answer
++	 * comes from AMFI, which asks a trust cache this port does not ship yet;
++	 * with cb-skip-cs=1 the answer is recorded and the image is allowed to
++	 * run. Without the boot argument the original refusal path is unchanged. */
++	unsigned cb_skip_cs = 0;
++	PE_parse_boot_argn("cb-skip-cs", &cb_skip_cs, sizeof(cb_skip_cs));
++	if (cb_skip_cs != 0) {
++		if (imgp->ip_mac_return != 0) {
++			printf("cheeseburger: exec policy answered %d, skipped by cb-skip-cs\n",
++			    imgp->ip_mac_return);
++			imgp->ip_mac_return = 0;
++		}
++		if (imgp->ip_cs_error != OS_REASON_NULL) {
++			printf("cheeseburger: exec code signing error skipped by cb-skip-cs\n");
++			imgp->ip_cs_error = OS_REASON_NULL;
++		}
++	}
+ 	if (imgp->ip_mac_return != 0) {
