@@ -148,6 +148,12 @@ persistent_data = false
 [adt.root.string]
 "unixnu,board-id" = "oneplus,cheeseburger"
 
+# The iOS profile supplies an early development boot-manifest-hash for
+# AppleImage4. Use this device's owner-set digest here so the later owner
+# publication accepts the preloaded identity without replacing it.
+[adt.chosen.bytes]
+"boot-manifest-hash" = "b1d1e400cd3f5219ec9e4a0173f61b3d6a76d8802326f01c13415f0e93dad70a24a6cabff4a820c120006645556f013b"
+
 [adt.defaults.u32]
 vmm-present = 1
 sleep-disabled = 1

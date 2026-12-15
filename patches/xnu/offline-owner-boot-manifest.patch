@@ -1,6 +1,6 @@
 --- a/iokit/bsddev/IOKitBSDInit.cpp
 +++ b/iokit/bsddev/IOKitBSDInit.cpp
-@@ -566,6 +566,69 @@
+@@ -566,6 +566,98 @@
  	return result;
  }
  
@@ -39,11 +39,40 @@
 +	SHA384_Final(digest, &context);
 +	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
 +	if (!chosen) { native_owner_boot_manifest_status = 2; return 0; }
-+	// Never replace an existing firmware/Apple identity with an owner identity.
-+	if (chosen->getProperty("boot-manifest-hash") || chosen->getProperty("owner-boot-manifest-domain")) {
++	// Never replace an existing firmware/Apple identity. The iOS bring-up ADT
++	// preloads the same owner digest so AppleImage4 can read it before launchd;
++	// accept only that exact value and add the owner domain tag without rewriting
++	// the hash.
++	OSData *stored = OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash"));
++	OSData *storedTag = OSDynamicCast(OSData, chosen->getProperty("owner-boot-manifest-domain"));
++	bool storedMatches = stored && stored->getLength() == sizeof(digest) &&
++	    stored->getBytesNoCopy() && !memcmp(stored->getBytesNoCopy(), digest, sizeof(digest));
++	bool tagMatches = !storedTag || (storedTag->getLength() == sizeof(domain) &&
++	    storedTag->getBytesNoCopy() && !memcmp(storedTag->getBytesNoCopy(), domain, sizeof(domain)));
++	if ((stored && !storedMatches) || (storedTag && (!tagMatches || !stored))) {
 +		chosen->release();
 +		native_owner_boot_manifest_status = 3;
 +		return 0;
++	}
++	if (stored) {
++		bool tagged = true;
++		if (!storedTag) {
++			OSData *tag = OSData::withBytes(domain, sizeof(domain));
++			tagged = tag && chosen->setProperty("owner-boot-manifest-domain", tag);
++			OSSafeReleaseNULL(tag);
++		}
++		uint8_t actual[48];
++		size_t actualSize = sizeof(actual);
++		bool result = tagged && IOGetBootManifestHash(reinterpret_cast<char *>(actual), &actualSize) &&
++		    actualSize == sizeof(digest) && !memcmp(actual, digest, sizeof(digest));
++		if (!result) {
++			if (!storedTag) chosen->removeProperty("owner-boot-manifest-domain");
++		} else {
++			memcpy(native_owner_boot_manifest_hash, actual, sizeof(actual));
++		}
++		chosen->release();
++		native_owner_boot_manifest_status = result ? 0 : 4;
++		return result;
 +	}
 +	OSData *value = OSData::withBytes(digest, sizeof(digest));
 +	OSData *tag = OSData::withBytes(domain, sizeof(domain));
