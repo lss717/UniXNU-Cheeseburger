@@ -1,0 +1,400 @@
+diff --git a/bsd/kern/kern_descrip.c b/bsd/kern/kern_descrip.c
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -126,6 +126,10 @@
+ #include <os/atomic_private.h>
+ #include <os/overflow.h>
+ #include <IOKit/IOBSD.h>
++
++extern volatile unsigned long native_dyld_cache_probe_fcntl_calls;
++extern volatile int native_dyld_cache_probe_fcntl_ret;
++extern volatile int native_dyld_cache_probe_blob_stage;
+ 
+ #define IPC_OBJECT_COPYIN_FLAGS_ALLOW_IMMOVABLE_SEND 0x1
+ kern_return_t ipc_object_copyin(ipc_space_t, mach_port_name_t,
+@@ -2750,6 +2754,7 @@
+ 	user_addr_t argp;
+ 	boolean_t is64bit;
+ 	int has_entitlement = 0;
++	boolean_t dyld_cache_probe = FALSE;
+ 
+ 	AUDIT_ARG(fd, uap->fd);
+ 	AUDIT_ARG(cmd, uap->cmd);
+@@ -3866,6 +3871,19 @@
+ 			goto outdrop;
+ 		}
+ 
++		if (cmd == F_ADDFILESIGS_RETURN && proc_getpid(p) == 1) {
++			const char *probe_name = vnode_getname(vp);
++			if (probe_name != NULL && strnstr(probe_name, "dyld_shared_cache_arm64", strlen(probe_name)) != NULL) {
++				dyld_cache_probe = TRUE;
++				native_dyld_cache_probe_fcntl_calls++;
++				native_dyld_cache_probe_fcntl_ret = -1;
++				native_dyld_cache_probe_blob_stage = 0;
++			}
++			if (probe_name != NULL) {
++				vnode_putname(probe_name);
++			}
++		}
++
+ 		if (IS_64BIT_PROCESS(p)) {
+ 			error = copyin(argp, &fs, sizeof_fs);
+ 		} else {
+@@ -4034,6 +4052,10 @@
+ 			}
+ 		}
+ 
++		if (dyld_cache_probe) {
++			native_dyld_cache_probe_fcntl_ret = 0;
++			dyld_cache_probe = FALSE;
++		}
+ 		(void) vnode_put(vp);
+ 		break;
+ 	}
+@@ -5223,6 +5245,15 @@
+ 	}
+ 
+ outdrop:
++	if (dyld_cache_probe) {
++		native_dyld_cache_probe_fcntl_ret = error;
++		dyld_cache_probe = FALSE;
++		if (error != 0) {
++			panic("CBCACHE fcntl err=%d stage=%d calls=%lu", error,
++			    native_dyld_cache_probe_blob_stage,
++			    native_dyld_cache_probe_fcntl_calls);
++		}
++	}
+ 	return sys_fcntl_outdrop(p, fd, fp, vp, error);
+ 
+ out:
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1772,6 +1772,19 @@
+ #endif /* (DEVELOPMENT || DEBUG) && CONFIG_COREDUMP */
+ }
+ 
++extern volatile unsigned long native_dyld_cache_probe_open_calls;
++extern volatile unsigned long native_dyld_cache_probe_preboot_dir;
++extern volatile unsigned long native_dyld_cache_probe_default_dir;
++extern volatile unsigned long native_dyld_cache_probe_file_opens;
++extern volatile int native_dyld_cache_probe_open_ret;
++extern volatile unsigned long native_dyld_cache_probe_fcntl_calls;
++extern volatile int native_dyld_cache_probe_fcntl_ret;
++extern volatile int native_dyld_cache_probe_blob_stage;
++extern volatile unsigned long native_dyld_cache_probe_sr_calls;
++extern volatile int native_dyld_cache_probe_sr_ret;
++extern volatile unsigned long native_dyld_cache_probe_check_calls;
++extern volatile int native_dyld_cache_probe_check_ret;
++
+ static void
+ proc_handle_critical_exit(proc_t p, int rv)
+ {
+@@ -1822,13 +1835,25 @@
+ 	sync(p, (void *)NULL, (int *)NULL);
+ 
+ 	if (p->p_exit_reason == OS_REASON_NULL) {
+-		panic_with_options(0, NULL, DEBUGGER_OPTION_INITPROC_PANIC, "%s -- no exit reason available -- (signal %d, exit status %d %s)",
+-		    prefix_str, WTERMSIG(rv), WEXITSTATUS(rv), ((proc_getcsflags(p) & CS_KILLED) ? "CS_KILLED" : ""));
++		panic_with_options(0, NULL, DEBUGGER_OPTION_INITPROC_PANIC, "%s -- no exit reason available -- (signal %d, exit status %d %s) [C a=%lu p=%lu d=%lu f=%lu o=%d c=%lu e=%d b=%d s=%lu r=%d k=%lu q=%d]",
++		    prefix_str, WTERMSIG(rv), WEXITSTATUS(rv), ((proc_getcsflags(p) & CS_KILLED) ? "CS_KILLED" : ""),
++		    native_dyld_cache_probe_open_calls, native_dyld_cache_probe_preboot_dir,
++		    native_dyld_cache_probe_default_dir, native_dyld_cache_probe_file_opens,
++		    native_dyld_cache_probe_open_ret, native_dyld_cache_probe_fcntl_calls,
++		    native_dyld_cache_probe_fcntl_ret, native_dyld_cache_probe_blob_stage,
++		    native_dyld_cache_probe_sr_calls, native_dyld_cache_probe_sr_ret,
++		    native_dyld_cache_probe_check_calls, native_dyld_cache_probe_check_ret);
+ 	} else {
+-		panic_with_options(0, NULL, DEBUGGER_OPTION_INITPROC_PANIC, "%s %s -- exit reason namespace %d subcode 0x%llx description: %." LAUNCHD_PANIC_REASON_STRING_MAXLEN "s",
++		panic_with_options(0, NULL, DEBUGGER_OPTION_INITPROC_PANIC, "%s %s -- exit reason namespace %d subcode 0x%llx description: %." LAUNCHD_PANIC_REASON_STRING_MAXLEN "s [C a=%lu p=%lu d=%lu f=%lu o=%d c=%lu e=%d b=%d s=%lu r=%d k=%lu q=%d]",
+ 		    ((proc_getcsflags(p) & CS_KILLED) ? "CS_KILLED" : ""),
+ 		    prefix_str, p->p_exit_reason->osr_namespace, p->p_exit_reason->osr_code,
+-		    exit_reason_desc ? exit_reason_desc : "none");
++		    exit_reason_desc ? exit_reason_desc : "none",
++		    native_dyld_cache_probe_open_calls, native_dyld_cache_probe_preboot_dir,
++		    native_dyld_cache_probe_default_dir, native_dyld_cache_probe_file_opens,
++		    native_dyld_cache_probe_open_ret, native_dyld_cache_probe_fcntl_calls,
++		    native_dyld_cache_probe_fcntl_ret, native_dyld_cache_probe_blob_stage,
++		    native_dyld_cache_probe_sr_calls, native_dyld_cache_probe_sr_ret,
++		    native_dyld_cache_probe_check_calls, native_dyld_cache_probe_check_ret);
+ 	}
+ }
+ 
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4595,6 +4595,8 @@
+ 	return 0;
+ }
+ 
++extern volatile int native_dyld_cache_probe_blob_stage;
++
+ int
+ ubc_cs_blob_add(
+ 	struct vnode    *vp,
+@@ -4620,6 +4622,8 @@
+ 	kern_return_t kr = KERN_DENIED;
+ 	errno_t error = -1;
+ 
++	native_dyld_cache_probe_blob_stage = 1;
++
+ #if HAS_APPLE_PAC
+ 	void *signed_entitlements = NULL;
+ #if CODE_SIGNING_MONITOR
+@@ -4644,6 +4648,7 @@
+ 		printf("unable to create a validated cs_blob object: %d\n", error);
+ 		return error;
+ 	}
++	native_dyld_cache_probe_blob_stage = 2;
+ 
+ 	tmp_blob.csb_cpu_type = cputype;
+ 	tmp_blob.csb_cpu_subtype = cpusubtype & ~CPU_SUBTYPE_MASK;
+@@ -4654,6 +4659,7 @@
+ 	if (error != 0) {
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 3;
+ 
+ 	/*
+ 	 * There is a strong design pattern we have to follow carefully within this
+@@ -4705,6 +4711,7 @@
+ #endif /* HAS_APPLE_PAC */
+ 
+ #endif /* CODE_SIGNING_MONITOR */
++	native_dyld_cache_probe_blob_stage = 4;
+ 
+ #if CONFIG_MACF
+ 	unsigned int cs_flags = tmp_blob.csb_flags;
+@@ -4752,6 +4759,7 @@
+ 		goto out;
+ 	}
+ #endif /* CONFIG_MACF */
++	native_dyld_cache_probe_blob_stage = 5;
+ 
+ #if CODE_SIGNING_MONITOR
+ 	error = verify_code_signature_monitor(&tmp_blob);
+@@ -4759,24 +4767,28 @@
+ 		goto out;
+ 	}
+ #endif
++	native_dyld_cache_probe_blob_stage = 6;
+ 
+ 	/* Perform 2nd stage reconstitution */
+ 	error = reconstitute_code_signature_2nd_stage(&tmp_blob);
+ 	if (error != 0) {
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 7;
+ 
+ 	/* Setup any multi-level hashing for the code signature */
+ 	error = setup_multilevel_hashing(&tmp_blob);
+ 	if (error != 0) {
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 8;
+ 
+ 	/* Ensure security critical auxiliary blobs still exist */
+ 	error = validate_auxiliary_signed_blobs(&tmp_blob);
+ 	if (error != 0) {
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 9;
+ 
+ 	/*
+ 	 * Accelerate the entitlement queries for this code signature. This must
+@@ -4790,6 +4802,7 @@
+ 	if (error != 0) {
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 10;
+ 
+ 	/*
+ 	 * Parse and set the Team ID for this code signature. This only needs to
+@@ -4800,6 +4813,7 @@
+ 	if ((tmp_blob.csb_flags & CS_PLATFORM_BINARY) == 0) {
+ 		tmp_blob.csb_teamid = csblob_parse_teamid(&tmp_blob);
+ 	}
++	native_dyld_cache_probe_blob_stage = 11;
+ 
+ 	/*
+ 	 * Validate the code signing blob's coverage. Ideally, we can just do this
+@@ -4815,6 +4829,7 @@
+ 		error = EINVAL;
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 12;
+ 
+ #if defined(XNU_NATIVE_CS_HASH_CACHE) && XNU_NATIVE_CS_HASH_CACHE
+ 	/* Authenticate before publishing the signed object or taking its locks. */
+@@ -4827,6 +4842,7 @@
+ 		    tmp_blob.csb_base_offset);
+ 		goto out;
+ 	}
++	native_dyld_cache_probe_blob_stage = 13;
+ #endif
+ 
+ 	/*
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -2048,6 +2048,21 @@
+ SYSCTL_INT(_vm, OID_AUTO, shared_region_persistence, CTLFLAG_RW | CTLFLAG_LOCKED,
+     &shared_region_persistence, 0, "");
+ 
++volatile unsigned long native_dyld_cache_probe_open_calls = 0;
++volatile unsigned long native_dyld_cache_probe_preboot_dir = 0;
++volatile unsigned long native_dyld_cache_probe_default_dir = 0;
++volatile unsigned long native_dyld_cache_probe_file_opens = 0;
++volatile int native_dyld_cache_probe_open_ret = -1;
++volatile unsigned long native_dyld_cache_probe_fcntl_calls = 0;
++volatile int native_dyld_cache_probe_fcntl_ret = -1;
++volatile int native_dyld_cache_probe_blob_stage = 0;
++volatile unsigned long native_dyld_cache_probe_sr_calls = 0;
++volatile int native_dyld_cache_probe_sr_ret = -1;
++volatile int native_dyld_cache_probe_setup_ret = -1;
++volatile int native_dyld_cache_probe_vm_map_ret = -1;
++volatile unsigned long native_dyld_cache_probe_check_calls = 0;
++volatile int native_dyld_cache_probe_check_ret = -1;
++
+ /*
+  * shared_region_check_np:
+  *
+@@ -2172,6 +2187,11 @@
+ 		(void *)VM_KERNEL_ADDRPERM(current_thread()),
+ 		proc_getpid(p), p->p_comm,
+ 		(uint64_t)uap->start_address, (uint64_t)start_address, error));
++
++	if (proc_getpid(p) == 1 && uap->start_address != 0) {
++		native_dyld_cache_probe_check_calls++;
++		native_dyld_cache_probe_check_ret = error;
++	}
+ 
+ 	return error;
+ }
+@@ -2809,6 +2829,7 @@
+ 	error = shared_region_map_and_slide_setup(p, files_count,
+ 	    files, mappings_count, mappings,
+ 	    &sr_file_mappings, &shared_region, rdir_vp);
++	native_dyld_cache_probe_setup_ret = error;
+ 	if (error != 0) {
+ 		panic("CBCACHE setup err=%d files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x",
+ 		    error, files_count, mappings_count,
+@@ -2821,6 +2842,7 @@
+ 
+ 	/* map the file(s) into that shared region's submap */
+ 	kr = vm_shared_region_map_file(shared_region, files_count, sr_file_mappings);
++	native_dyld_cache_probe_vm_map_ret = (int)kr;
+ 	if (kr != KERN_SUCCESS) {
+ 		panic("CBCACHE vm map kr=%#x files=%u maps=%u carrier=%lu/%lu stage=%d rootdev=%x filedev=%x",
+ 		    kr, files_count, mappings_count,
+@@ -2979,6 +3001,10 @@
+ 	files_count = uap->files_count;
+ 	mappings_count = uap->mappings_count;
+ 
++	if (proc_getpid(p) == 1) {
++		native_dyld_cache_probe_sr_calls++;
++	}
++
+ 	if (files_count == 0) {
+ 		SHARED_REGION_TRACE_INFO(
+ 			("shared_region: %p [%d(%s)] map(): "
+@@ -3083,6 +3109,13 @@
+ 
+ 	kr = _shared_region_map_and_slide(p, files_count, shared_files, mappings_count, mappings);
+ done:
++	if (proc_getpid(p) == 1) {
++		native_dyld_cache_probe_sr_ret = (int)kr;
++		if (kr != KERN_SUCCESS) {
++			panic("CBCACHE sr kr=%#x files=%u maps=%u",
++			    (unsigned int)kr, files_count, mappings_count);
++		}
++	}
+ 	kfree_data(shared_files, files_count * sizeof(shared_files[0]));
+ 	kfree_data(mappings, mappings_count * sizeof(mappings[0]));
+ 	return kr;
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -5070,20 +5070,78 @@
+ 	return open_nocancel(p, (struct open_nocancel_args *)uap, retval);
+ }
+ 
++extern volatile unsigned long native_dyld_cache_probe_open_calls;
++extern volatile unsigned long native_dyld_cache_probe_preboot_dir;
++extern volatile unsigned long native_dyld_cache_probe_default_dir;
++extern volatile unsigned long native_dyld_cache_probe_file_opens;
++extern volatile int native_dyld_cache_probe_open_ret;
++extern volatile int native_dyld_cache_probe_sr_calls;
++
++static int
++native_dyld_cache_probe_open(proc_t p, user_addr_t upath)
++{
++	char path[128];
++	size_t len = 0;
++
++	if (proc_getpid(p) != 1 || upath == 0 || native_dyld_cache_probe_sr_calls != 0) {
++		return 0;
++	}
++	if (copyinstr(upath, path, sizeof(path), &len) != 0) {
++		return 0;
++	}
++	if (strnstr(path, "com.apple.dyld", strlen(path)) != NULL) {
++		native_dyld_cache_probe_open_calls++;
++		if (strnstr(path, "/private/preboot", strlen(path)) != NULL) {
++			native_dyld_cache_probe_preboot_dir++;
++		} else {
++			native_dyld_cache_probe_default_dir++;
++		}
++		return 1;
++	}
++	if (strnstr(path, "dyld_shared_cache_arm64", strlen(path)) != NULL) {
++		native_dyld_cache_probe_open_calls++;
++		native_dyld_cache_probe_file_opens++;
++		return 1;
++	}
++	return 0;
++}
++
+ int
+-open_nocancel(__unused proc_t p, struct open_nocancel_args *uap,
++open_nocancel(proc_t p, struct open_nocancel_args *uap,
+     int32_t *retval)
+ {
+-	return openat_internal(vfs_context_current(), uap->path, uap->flags,
++	int probe = native_dyld_cache_probe_open(p, uap->path);
++	int error = openat_internal(vfs_context_current(), uap->path, uap->flags,
+ 	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
++	if (probe) {
++		native_dyld_cache_probe_open_ret = error;
++		if (error != 0) {
++			panic("CBCACHE open err=%d p=%lu d=%lu f=%lu", error,
++			    native_dyld_cache_probe_preboot_dir,
++			    native_dyld_cache_probe_default_dir,
++			    native_dyld_cache_probe_file_opens);
++		}
++	}
++	return error;
+ }
+ 
+ int
+-openat_nocancel(__unused proc_t p, struct openat_nocancel_args *uap,
++openat_nocancel(proc_t p, struct openat_nocancel_args *uap,
+     int32_t *retval)
+ {
+-	return openat_internal(vfs_context_current(), uap->path, uap->flags,
++	int probe = native_dyld_cache_probe_open(p, uap->path);
++	int error = openat_internal(vfs_context_current(), uap->path, uap->flags,
+ 	           uap->mode, uap->fd, UIO_USERSPACE, retval);
++	if (probe) {
++		native_dyld_cache_probe_open_ret = error;
++		if (error != 0) {
++			panic("CBCACHE open err=%d p=%lu d=%lu f=%lu", error,
++			    native_dyld_cache_probe_preboot_dir,
++			    native_dyld_cache_probe_default_dir,
++			    native_dyld_cache_probe_file_opens);
++		}
++	}
++	return error;
+ }
+ 
+ int

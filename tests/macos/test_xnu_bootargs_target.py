@@ -259,5 +259,21 @@ int main(void) {
                      'native_owner_cache_carrier_stage = 5'):
             self.assertIn(text, patch)
 
+    def test_dyld_preflight_diagnostics_cover_open_fcntl_and_mapping(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertLess(series.index('cheeseburger-dyld-cache-diag.patch'),
+                        series.index('cheeseburger-dyld-preflight-diag.patch'))
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-dyld-preflight-diag.patch').read_text(encoding='utf-8')
+        for text in ('native_dyld_cache_probe_open(proc_t p, user_addr_t upath)',
+                     'native_dyld_cache_probe_preboot_dir++',
+                     'native_dyld_cache_probe_default_dir++',
+                     'native_dyld_cache_probe_file_opens++',
+                     'native_dyld_cache_probe_fcntl_calls++',
+                     'CBCACHE fcntl err=%d stage=%d calls=%lu',
+                     'CBCACHE sr kr=%#x files=%u maps=%u',
+                     'native_dyld_cache_probe_blob_stage = 13',
+                     '[C a=%lu p=%lu d=%lu f=%lu o=%d c=%lu e=%d b=%d s=%lu r=%d k=%lu q=%d]'):
+            self.assertIn(text, patch)
+
 if __name__ == '__main__':
     unittest.main()
