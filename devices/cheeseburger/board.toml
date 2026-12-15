@@ -19,6 +19,7 @@ include = [
   "VerifiedRoot",
   "RamBlock",
   "CheeseburgerUfs",
+  "GopFramebuffer",
 ]
 
 [kernel]
@@ -48,6 +49,7 @@ archives = [
   "component:RamBlock",
   "component:CheeseburgerUfs",
   "component:AppleKeyStoreState",
+  "build-cheeseburger-legacy-display.py",
 ]
 
 [root]

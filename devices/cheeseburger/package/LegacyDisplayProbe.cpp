@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Minimal life-cycle integration of the pure-CPU 20G81 IOMobileFramebufferLegacy
+// subclass on OnePlus 5. Called after IOMobileGraphicsFamily has loaded and
+// again after IOKitBSDInit published the real IOSurface root.
+#include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOLib.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
+#include <pexpert/pexpert.h>
+#include <mach/kmod.h>
+
+extern "C" kmod_info_t g_kernel_kmod_info;
+extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
+extern "C" void native_legacy_display_static_init(void);
+extern "C" IOService *native_legacy_display_allocate(void);
+
+extern "C" {
+volatile uint32_t native_legacy_stage;
+volatile int native_legacy_meta_status;
+volatile uint32_t native_legacy_init_result;
+volatile uint32_t native_legacy_probe_match;
+volatile uint32_t native_legacy_start_result;
+volatile uint32_t native_legacy_registration_calls;
+volatile uint32_t native_legacy_client_calls;
+volatile int native_legacy_client_status;
+volatile uint32_t native_legacy_swap_validation_calls;
+volatile uint32_t native_legacy_swap_validation_accepted;
+volatile uint32_t native_legacy_transfer_calls;
+volatile uint32_t native_legacy_transfer_ok;
+volatile int native_legacy_transfer_status;
+volatile uint64_t native_legacy_transfer_bytes;
+volatile uint32_t native_legacy_retirement_calls;
+volatile uint32_t native_legacy_vsync_calls;
+volatile uint32_t native_legacy_pm_calls;
+volatile int native_legacy_pm_status;
+volatile uint64_t native_legacy_gop_base;
+volatile uint64_t native_legacy_gop_bytes;
+volatile uint32_t native_legacy_gop_width;
+volatile uint32_t native_legacy_gop_height;
+volatile uint64_t native_legacy_object;
+volatile uint32_t native_legacy_object_size;
+volatile uint32_t native_legacy_parent_match;
+}
+
+static IOService *pendingLegacyDisplay;
+static IOService *activeLegacyDisplay;
+static IOService *activeNub;
+
+static bool validGopVideo(const PE_Video &video) {
+    return video.v_baseAddr && video.v_width && video.v_height && video.v_depth == 32
+        && !video.v_rotate && video.v_width <= 16384 && video.v_height <= 16384
+        && video.v_rowBytes >= (uint64_t)video.v_width * 4
+        && video.v_rowBytes <= UINT64_MAX / video.v_height;
+}
+
+extern "C" void native_legacy_display_probe(void) {
+    unsigned enabled = 0;
+    if (native_legacy_stage || !PE_parse_boot_argn("offline-legacy-register", &enabled, sizeof(enabled)) || enabled != 1) return;
+    native_legacy_stage = 1;
+    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+    if (!handle) { native_legacy_stage = 2; return; }
+    native_legacy_display_static_init();
+    native_legacy_meta_status = OSMetaClass::postModLoad(handle);
+    if (native_legacy_meta_status) { native_legacy_stage = 3; return; }
+    PE_Video video = {};
+    if (PE_current_console(&video) || !validGopVideo(video)) { native_legacy_stage = 4; return; }
+    native_legacy_gop_base = video.v_baseAddr;
+    native_legacy_gop_bytes = (uint64_t)video.v_rowBytes * video.v_height;
+    native_legacy_gop_width = video.v_width;
+    native_legacy_gop_height = video.v_height;
+    IOService *display = native_legacy_display_allocate();
+    if (!display) { native_legacy_stage = 5; return; }
+    native_legacy_object = (uint64_t)(uintptr_t)display;
+    native_legacy_object_size = display->getMetaClass()->getClassSize();
+    native_legacy_parent_match = (display->metaCast("IOMobileFramebufferLegacy")
+        && display->metaCast("IOMobileFramebuffer") && display->metaCast("IOService")) ? 1 : 0;
+    native_legacy_init_result = display->init() ? 1 : 0;
+    if (!native_legacy_init_result) { native_legacy_stage = 6; display->release(); return; }
+    pendingLegacyDisplay = display;
+    native_legacy_stage = 7;
+}
+
+extern "C" void native_legacy_display_late_probe(void) {
+    if (!pendingLegacyDisplay) return;
+    IOService *display = pendingLegacyDisplay;
+    pendingLegacyDisplay = nullptr;
+    native_legacy_stage = 8;
+    (void)OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
+    OSDictionary *matching = IOService::nameMatching("IOCoreSurfaceRoot");
+    IOService *surface = matching ? IOService::waitForMatchingService(matching, 5000000000ULL) : nullptr;
+    const bool surfaceReady = surface != nullptr;
+    OSSafeReleaseNULL(surface);
+    OSSafeReleaseNULL(matching);
+    if (!surfaceReady) { native_legacy_stage = 9; display->release(); return; }
+    PE_Video video = {};
+    if (PE_current_console(&video) || !validGopVideo(video)) {
+        native_legacy_stage = 10;
+        display->release();
+        return;
+    }
+    native_legacy_gop_base = video.v_baseAddr;
+    native_legacy_gop_bytes = (uint64_t)video.v_rowBytes * video.v_height;
+    native_legacy_gop_width = video.v_width;
+    native_legacy_gop_height = video.v_height;
+
+    IOPlatformDevice *nub = new IOPlatformDevice;
+    IOService *parent = IOService::getResourceService();
+    IODeviceMemory *memory = IODeviceMemory::withRange(
+        (IOPhysicalAddress)video.v_baseAddr, (IOByteCount)((uint64_t)video.v_rowBytes * video.v_height));
+    OSArray *ranges = OSArray::withCapacity(1);
+    IORegistryEntry *tree = IORegistryEntry::fromPath("/arm-io", gIODTPlane);
+    const char type[] = "display-subsystem";
+    OSData *typeData = OSData::withBytes(type, sizeof(type));
+    unsigned pitch = 0;
+    const bool havePitch = PE_parse_boot_argn("offline-legacy-dot-pitch", &pitch, sizeof(pitch)) && pitch != 0;
+    bool nubAttached = false, nubStarted = false, treeAttached = false, attached = false, started = false;
+    if (nub && parent && memory && ranges && tree && typeData && nub->init() && ranges->setObject(memory)) {
+        nub->setDeviceMemory(ranges);
+        nub->setName("NativeGOPFramebuffer");
+        if (havePitch) {
+            OSData *pitchData = OSData::withBytes(&pitch, sizeof(pitch));
+            if (pitchData) { nub->setProperty("dot-pitch", pitchData); pitchData->release(); }
+        }
+        nubAttached = nub->attach(parent);
+        if (nubAttached) nubStarted = nub->start(parent);
+        if (nubStarted && nub->setProperty("device_type", typeData)) {
+            nub->setName("gop-display", gIODTPlane);
+            treeAttached = nub->attachToParent(tree, gIODTPlane);
+        }
+        SInt32 score = 0;
+        native_legacy_probe_match = (treeAttached && display->probe(nub, &score) == display) ? 1 : 0;
+        if (native_legacy_probe_match) attached = display->attach(nub);
+        if (attached) {
+            started = display->start(nub);
+            native_legacy_start_result = started ? 1 : 0;
+        }
+    }
+    if (started) {
+        activeLegacyDisplay = display;
+        activeNub = nub;
+        native_legacy_stage = 11;
+    } else {
+        if (attached) display->detach(nub);
+        if (treeAttached) nub->detachFromParent(tree, gIODTPlane);
+        if (nubStarted) nub->stop(parent);
+        if (nubAttached) nub->detach(parent);
+        OSSafeReleaseNULL(nub);
+        display->release();
+        native_legacy_stage = 12;
+    }
+    OSSafeReleaseNULL(typeData);
+    OSSafeReleaseNULL(tree);
+    OSSafeReleaseNULL(ranges);
+    OSSafeReleaseNULL(memory);
+}
