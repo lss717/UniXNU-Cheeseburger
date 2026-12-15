@@ -131,14 +131,12 @@ def locate_kernelcache(explicit):
     candidates = []
     if explicit:
         candidates.append(Path(explicit))
-    candidates += [
-        Path.cwd() / 'out/ipsw/20G81/kernelcache.decompressed',
-        ROOT / 'out/ipsw/20G81/kernelcache.decompressed',
-        ROOT / 'ipsw/20G81/kernelcache.decompressed',
-        ROOT.parent / 'ipsw/20G81/kernelcache.decompressed',
-        ROOT.parents[1] / 'ipsw/20G81/kernelcache.decompressed',
-        Path(r'C:\Users\ls\AppData\Local\Temp\cheeseburger-20G81-kernelcache.decompressed'),
-    ]
+    for base in [Path.cwd(), ROOT, *Path.cwd().parents, *ROOT.parents]:
+        candidates += [
+            base / 'ipsw/20G81/kernelcache.decompressed',
+            base / 'out/ipsw/20G81/kernelcache.decompressed',
+        ]
+    candidates.append(Path(r'C:\Users\ls\AppData\Local\Temp\cheeseburger-20G81-kernelcache.decompressed'))
     for candidate in candidates:
         if candidate.is_file():
             return candidate
