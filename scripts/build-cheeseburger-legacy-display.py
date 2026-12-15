@@ -294,7 +294,8 @@ def main():
         '_native_legacy_request_state': int(abi['original_addresses']['request_state_helper'], 16),
     }
     for name, spec in abi['iosurface_getters'].items():
-        explicit['_native_legacy_surface_' + name] = int(spec['final_address'], 16)
+        address = spec['final_address']
+        explicit['_native_legacy_surface_' + name] = address if isinstance(address, int) else int(address, 16)
     bindings = dict(explicit)
     suffix_to_slot = {}
     native_bad = []
