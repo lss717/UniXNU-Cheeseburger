@@ -1,0 +1,164 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -130,6 +130,125 @@
+ 
+ #define ASYNC_REF_COUNT         (sizeof(io_async_ref_t) / sizeof(natural_t))
+ #define ASYNC_REF64_COUNT       (sizeof(io_async_ref64_t) / sizeof(io_user_reference_t))
++
++
++extern "C" {
++#define UNIXNU_UIOC_DIAG_SLOTS 16
++struct unixnu_uioc_diag_slot {
++	IOUserClient *client;
++	uintptr_t vtable;
++	uint32_t selector;
++	uint32_t retain_before;
++	int32_t ipc_before;
++	uint32_t pid;
++	uint32_t active;
++	uint32_t reported;
++	char class_name[32];
++};
++static struct unixnu_uioc_diag_slot unixnu_uioc_diag[UNIXNU_UIOC_DIAG_SLOTS];
++static volatile uint32_t unixnu_uioc_diag_next = 0;
++volatile uint32_t unixnu_uioc_bad_count = 0;
++volatile uint32_t unixnu_uioc_last_selector = 0;
++volatile uint32_t unixnu_uioc_last_pid = 0;
++volatile uint32_t unixnu_uioc_rc_before = 0;
++volatile uint32_t unixnu_uioc_rc_after = 0;
++volatile int32_t unixnu_uioc_ipc_before = 0;
++volatile int32_t unixnu_uioc_ipc_after = 0;
++volatile uint64_t unixnu_uioc_vtable_before = 0;
++volatile uint64_t unixnu_uioc_vtable_after = 0;
++char unixnu_uioc_last_class[32] = "none";
++}
++
++static void
++unixnu_uioc_copy_name(char *dst, const char *src)
++{
++	size_t i = 0;
++	if (src != NULL) {
++		for (; i + 1 < 32 && src[i] != 0; ++i) {
++			dst[i] = src[i];
++		}
++	}
++	dst[i] = 0;
++}
++
++static void
++unixnu_uioc_note_method(IOUserClient *client, uint32_t selector)
++{
++	if (client == NULL) {
++		return;
++	}
++	uint32_t idx = __atomic_fetch_add(&unixnu_uioc_diag_next, 1, __ATOMIC_RELAXED) % UNIXNU_UIOC_DIAG_SLOTS;
++	struct unixnu_uioc_diag_slot *slot = &unixnu_uioc_diag[idx];
++	__atomic_store_n(&slot->active, 0U, __ATOMIC_RELEASE);
++	slot->client = client;
++	slot->vtable = *reinterpret_cast<volatile uintptr_t *>(client);
++	slot->selector = selector;
++	slot->retain_before = *reinterpret_cast<volatile uint32_t *>(reinterpret_cast<uint8_t *>(client) + 8);
++	slot->ipc_before = client->__ipc;
++	slot->pid = static_cast<uint32_t>(proc_selfpid());
++	slot->reported = 0U;
++	const char *name = "?";
++	const OSMetaClass *meta = client->getMetaClass();
++	if (meta != NULL && meta->getClassName() != NULL) {
++		name = meta->getClassName();
++	}
++	unixnu_uioc_copy_name(slot->class_name, name);
++	__atomic_store_n(&slot->active, 1U, __ATOMIC_RELEASE);
++}
++
++static bool
++unixnu_uioc_connection_still_valid(io_object_t obj)
++{
++	if (obj == NULL) {
++		return false;
++	}
++	IOUserClient *client = reinterpret_cast<IOUserClient *>(obj);
++	uintptr_t vtable = *reinterpret_cast<volatile uintptr_t *>(client);
++	uint32_t next = __atomic_load_n(&unixnu_uioc_diag_next, __ATOMIC_ACQUIRE);
++	struct unixnu_uioc_diag_slot *match = NULL;
++	for (uint32_t n = 0; n < UNIXNU_UIOC_DIAG_SLOTS; ++n) {
++		uint32_t idx = (next + UNIXNU_UIOC_DIAG_SLOTS - 1 - n) % UNIXNU_UIOC_DIAG_SLOTS;
++		struct unixnu_uioc_diag_slot *slot = &unixnu_uioc_diag[idx];
++		if (__atomic_load_n(&slot->active, __ATOMIC_ACQUIRE) && slot->client == client) {
++			match = slot;
++			break;
++		}
++	}
++	if (match != NULL && match->vtable == vtable) {
++		return true;
++	}
++	if (match == NULL && vtable != 0 &&
++	    vtable != static_cast<uintptr_t>(0xffffffff00000000ULL)) {
++		return true;
++	}
++	if (match != NULL && !match->reported) {
++		match->reported = 1U;
++		unixnu_uioc_last_selector = match->selector;
++		unixnu_uioc_last_pid = match->pid;
++		unixnu_uioc_rc_before = match->retain_before;
++		unixnu_uioc_ipc_before = match->ipc_before;
++		unixnu_uioc_vtable_before = match->vtable;
++		unixnu_uioc_copy_name(unixnu_uioc_last_class, match->class_name);
++	} else if (match == NULL) {
++		unixnu_uioc_last_selector = 0;
++		unixnu_uioc_last_pid = 0;
++		unixnu_uioc_rc_before = 0;
++		unixnu_uioc_ipc_before = 0;
++		unixnu_uioc_vtable_before = 0;
++		unixnu_uioc_copy_name(unixnu_uioc_last_class, "untracked");
++	}
++	__atomic_add_fetch(&unixnu_uioc_bad_count, 1, __ATOMIC_RELEASE);
++	unixnu_uioc_vtable_after = vtable;
++	unixnu_uioc_rc_after = *reinterpret_cast<volatile uint32_t *>(reinterpret_cast<uint8_t *>(client) + 8);
++	unixnu_uioc_ipc_after = client->__ipc;
++	IOLog("UniXNULog-UIOC bad class=%s pid=%u sel=%x vt=%llx->%llx rc=%x->%x ipc=%d->%d\n",
++	    unixnu_uioc_last_class, unixnu_uioc_last_pid, unixnu_uioc_last_selector,
++	    static_cast<unsigned long long>(unixnu_uioc_vtable_before),
++	    static_cast<unsigned long long>(unixnu_uioc_vtable_after),
++	    unixnu_uioc_rc_before, unixnu_uioc_rc_after,
++	    unixnu_uioc_ipc_before, unixnu_uioc_ipc_after);
++	return false;
++}
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+@@ -609,6 +728,10 @@
+ 		return;
+ 	}
+ 
++	if (!unixnu_uioc_connection_still_valid(obj)) {
++		return;
++	}
++
+ 	if ((uc = OSDynamicCast(IOUserClient, obj))) {
+ 		if (1 == OSDecrementAtomic(&uc->__ipc) && uc->isInactive()) {
+ 			IOLockLock(gIOObjectPortLock);
+@@ -4842,6 +4965,7 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	unixnu_uioc_note_method(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -4949,6 +5073,7 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	unixnu_uioc_note_method(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -5055,6 +5180,7 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	unixnu_uioc_note_method(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;

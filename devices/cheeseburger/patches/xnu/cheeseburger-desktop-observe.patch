@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,648 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,681 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -75,6 +75,16 @@ index 84b9a67..9681617 100644
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
++extern volatile unsigned int unixnu_uioc_bad_count;
++extern volatile unsigned int unixnu_uioc_last_selector;
++extern volatile unsigned int unixnu_uioc_last_pid;
++extern volatile unsigned int unixnu_uioc_rc_before;
++extern volatile unsigned int unixnu_uioc_rc_after;
++extern volatile int unixnu_uioc_ipc_before;
++extern volatile int unixnu_uioc_ipc_after;
++extern volatile unsigned long long unixnu_uioc_vtable_before;
++extern volatile unsigned long long unixnu_uioc_vtable_after;
++extern char unixnu_uioc_last_class[32];
 +/* 20G81 pure-CPU Legacy display telemetry (NativeLegacyDisplayCheeseburger.cpp). */
 +extern volatile unsigned int native_legacy_stage;
 +extern volatile int native_legacy_meta_status;
@@ -696,10 +706,33 @@ index 84b9a67..9681617 100644
 +	cb_obs_append_desc(text, sizeof(text), &used, "FDR", fdr->first_exit_desc);
 +	cb_obs_append_desc(text, sizeof(text), &used, "BIC", bics->first_exit_desc);
 +	cb_obs_append_err(text, sizeof(text), &used);
++	if (__atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE) != 0 &&
++	    (size_t)used < sizeof(text)) {
++		int uioc = snprintf(text + used, sizeof(text) - (size_t)used,
++		    "UIOC bad=%u cls=%s pid=%u sel=%x rc=%x->%x ipc=%d->%d vt=%016llX->%016llX\n",
++		    __atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE),
++		    unixnu_uioc_last_class,
++		    __atomic_load_n(&unixnu_uioc_last_pid, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&unixnu_uioc_last_selector, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&unixnu_uioc_rc_before, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&unixnu_uioc_rc_after, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&unixnu_uioc_ipc_before, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&unixnu_uioc_ipc_after, __ATOMIC_ACQUIRE),
++		    (unsigned long long)__atomic_load_n(&unixnu_uioc_vtable_before, __ATOMIC_ACQUIRE),
++		    (unsigned long long)__atomic_load_n(&unixnu_uioc_vtable_after, __ATOMIC_ACQUIRE));
++		if (uioc > 0) {
++			if ((size_t)uioc >= sizeof(text) - (size_t)used) {
++				used = (int)sizeof(text) - 1;
++			} else {
++				used += uioc;
++			}
++		}
++	}
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
 +	 * the panel: stop painting status text over SpringBoard. */
-+	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0) {
++	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE) != 0) {
 +		(void)cheeseburger_fb_status(text);
 +	}
 +}
@@ -707,7 +740,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2229,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2262,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -715,7 +748,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2438,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2471,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
