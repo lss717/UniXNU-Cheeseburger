@@ -32,7 +32,7 @@ BASE_VPTR = 0xfffffff00aeed2b0
 SERVICE_VPTR = 0xfffffff00aeedb40
 USERCLIENT_VPTR = 0xfffffff00aeec328
 LEGACY_METACLASS = 0xfffffff00bb458c0
-LEGACY_CTOR = 0xfffffff009d19bc8
+LEGACY_CTOR = 0xfffffff009d19bbc
 LEGACY_DTOR = 0xfffffff009d19c08
 
 LEGACY_SLOTS = 338
@@ -68,7 +68,7 @@ LEGACY_METHODS = {
 }
 
 ORIGINAL_BINDINGS = {
-    'legacy_ctor': 0xfffffff009d19bc8,
+    'legacy_ctor': 0xfffffff009d19bbc,
     'legacy_dtor': 0xfffffff009d19c08,
     'legacy_metaclass': 0xfffffff00bb458c0,
     'legacy_vtable_symbol': 0xfffffff00aeef790,
@@ -231,8 +231,12 @@ def main():
         return final_address + immediate * 4
 
     # Constructor stores the exact Legacy vtable and calls the protected Service ctor.
-    expect_words(LEGACY_CTOR, [0xd0008ea8, 0x911e4108, 0x91004108, 0xf90007e8], 'Legacy constructor header')
-    require(branch_target(LEGACY_CTOR + 0x24) == 0xfffffff009d0f86c, 'Legacy protected Service ctor call')
+    # The true constructor entry is the sub sp/stp x29,x30/add x29 prologue at
+    # 0x9d19bbc; 0x9d19bc8 is four instructions into the body (the vptr setup).
+    expect_words(LEGACY_CTOR, [0xd100c3ff, 0xa9027bfd, 0x910083fd, 0xd0008ea8,
+                                 0x911e4108, 0x91004108, 0xf90007e8, 0xf81f83a0],
+                 'Legacy constructor prologue')
+    require(branch_target(LEGACY_CTOR + 0x30) == 0xfffffff009d0f86c, 'Legacy protected Service ctor call')
     expect_words(LEGACY_DTOR, [0xd10083ff, 0xa9017bfd, 0x910043fd, 0xf90007e0], 'Legacy destructor header')
     require(branch_target(LEGACY_DTOR + 0x18) == 0xfffffff009d0f8b8, 'Legacy protected Service dtor call')
 
