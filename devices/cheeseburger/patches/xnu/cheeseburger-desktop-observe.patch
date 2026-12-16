@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,552 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,648 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -171,6 +171,12 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_bt_count = 0;
 +volatile int cb_obs_bt_error = 0;
 +static volatile unsigned int cb_obs_bt_attempts = 0;
++#define CB_OBS_ERR_BYTES 240
++#define CB_OBS_ERR_COLS 60
++#define CB_OBS_ERR_LINES 4
++volatile unsigned int cb_obs_err_len = 0;
++volatile unsigned int cb_obs_err_writes = 0;
++static char cb_obs_err_buf[CB_OBS_ERR_BYTES + 1];
 +static char cb_obs_last_demoted_name[32] = "none";
 +static int cb_obs_last_demoted_pid;
 +static unsigned int cb_obs_last_demoted_ns;
@@ -343,6 +349,48 @@ index 84b9a67..9681617 100644
 +}
 +
 +void
++cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
++{
++	char tmp[CB_OBS_ERR_BYTES];
++	user_addr_t src;
++	size_t take, skip, i, len;
++	unsigned char c;
++
++	if (p == NULL || p->p_name == NULL || (fd != 1 && fd != 2) ||
++	    buf == USER_ADDR_NULL || nbyte == 0 ||
++	    strcmp(p->p_name, "backboardd") != 0) {
++		return;
++	}
++	take = (nbyte > sizeof(tmp)) ? sizeof(tmp) : (size_t)nbyte;
++	skip = (size_t)nbyte - take;
++	src = buf + skip;
++	if (copyin(src, tmp, take) != 0) {
++		return;
++	}
++	len = __atomic_load_n(&cb_obs_err_len, __ATOMIC_ACQUIRE);
++	if (len > CB_OBS_ERR_BYTES) {
++		len = CB_OBS_ERR_BYTES;
++	}
++	for (i = 0; i < take; i++) {
++		c = (unsigned char)tmp[i];
++		if (c == '\n' || c == '\r') {
++			c = '|';
++		} else if (c < 0x20 || c > 0x7e) {
++			c = '.';
++		}
++		if (len == CB_OBS_ERR_BYTES) {
++			memmove(cb_obs_err_buf, cb_obs_err_buf + 1,
++			    CB_OBS_ERR_BYTES - 1);
++			len--;
++		}
++		cb_obs_err_buf[len++] = (char)c;
++	}
++	cb_obs_err_buf[len] = '\0';
++	__atomic_store_n(&cb_obs_err_len, (unsigned int)len, __ATOMIC_RELEASE);
++	__atomic_add_fetch(&cb_obs_err_writes, 1, __ATOMIC_RELAXED);
++}
++
++void
 +cb_obs_note_exit(proc_t p)
 +{
 +	struct cb_obs_target *t = cb_obs_find(p->p_name);
@@ -430,6 +478,53 @@ index 84b9a67..9681617 100644
 +	if ((size_t)n >= size - offset) {
 +		*used = (int)(size - 1);
 +	} else {
++		*used += n;
++	}
++}
++
++static void
++cb_obs_append_err(char *text, size_t size, int *used)
++{
++	unsigned int len, writes, i, off;
++	char chunk[CB_OBS_ERR_COLS + 1];
++	size_t take;
++	int n;
++
++	if (text == NULL || used == NULL || *used < 0 || (size_t)*used >= size) {
++		return;
++	}
++	len = __atomic_load_n(&cb_obs_err_len, __ATOMIC_ACQUIRE);
++	writes = __atomic_load_n(&cb_obs_err_writes, __ATOMIC_ACQUIRE);
++	if (len == 0) {
++		return;
++	}
++	n = snprintf(text + *used, size - (size_t)*used, "ERR L=%u W=%u\n",
++	    len, writes);
++	if (n < 0) {
++		return;
++	}
++	if ((size_t)n >= size - (size_t)*used) {
++		*used = (int)(size - 1);
++		return;
++	}
++	*used += n;
++	for (i = 0; i < CB_OBS_ERR_LINES && i * CB_OBS_ERR_COLS < len; i++) {
++		off = i * CB_OBS_ERR_COLS;
++		take = len - off;
++		if (take > CB_OBS_ERR_COLS) {
++			take = CB_OBS_ERR_COLS;
++		}
++		memcpy(chunk, cb_obs_err_buf + off, take);
++		chunk[take] = '\0';
++		n = snprintf(text + *used, size - (size_t)*used,
++		    "ERR%u=%s\n", i, chunk);
++		if (n < 0) {
++			return;
++		}
++		if ((size_t)n >= size - (size_t)*used) {
++			*used = (int)(size - 1);
++			return;
++		}
 +		*used += n;
 +	}
 +}
@@ -600,6 +695,7 @@ index 84b9a67..9681617 100644
 +	cb_obs_append_desc(text, sizeof(text), &used, "SB", sb->first_exit_desc);
 +	cb_obs_append_desc(text, sizeof(text), &used, "FDR", fdr->first_exit_desc);
 +	cb_obs_append_desc(text, sizeof(text), &used, "BIC", bics->first_exit_desc);
++	cb_obs_append_err(text, sizeof(text), &used);
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
 +	 * the panel: stop painting status text over SpringBoard. */
@@ -888,3 +984,43 @@ index dbe250b..9500002 100644
 +	}
 +	return 1;
 +}
+diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -674,6 +674,8 @@
+ 	return error;
+ }
+ 
++extern void cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte);
++
+ int
+ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+     off_t offset, int flags, guardid_t *puguard, user_ssize_t *retval)
+@@ -682,6 +684,7 @@
+ 	uio_t uio;
+ 	int spacetype = IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
+ 
++	cb_obs_note_write(p, fd, buf, nbyte);
+ 	if (nbyte > INT_MAX) {
+ 		*retval = 0;
+ 		return EINVAL;
+@@ -761,6 +764,7 @@
+ 	uio_t uio = NULL;
+ 	int error;
+ 	struct user_iovec *iovp;
++	int cb_i;
+ 
+ 	if (iovcnt <= 0 || iovcnt > UIO_MAXIOV || offset < 0) {
+ 		error = EINVAL;
+@@ -783,6 +787,11 @@
+ 
+ 	if (error) {
+ 		goto out;
+ 	}
++
++	for (cb_i = 0; cb_i < iovcnt; cb_i++) {
++		cb_obs_note_write(p, fd, iovp[cb_i].iov_base,
++		    iovp[cb_i].iov_len);
++	}
+ 
+ 	error = writev_internal(p, fd, uio, flags, puguard, retval);
