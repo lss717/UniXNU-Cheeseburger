@@ -110,7 +110,7 @@ struct UniXNULogUsbHeader {
 #endif
 
 #if defined(__cplusplus)
-static_assert(sizeof(UniXNULogMetaHeader) == UNIXNU_LOG_META_BYTES, "UNXNLG1 header must be 4096 bytes");
+static_assert(sizeof(UniXNULogMetaHeader) == UNIXNU_LOG_BLOCK_BYTES, "UNXNLG1 header must be 4096 bytes");
 static_assert(sizeof(UniXNULogSlotHeader) == UNIXNU_LOG_SLOT_HEADER_BYTES, "UNXLSLOT header must be 256 bytes");
 static_assert(sizeof(UniXNULogUsbHeader) == UNIXNU_LOG_USB_HEADER_BYTES, "UXNL1 header must be 32 bytes");
 extern "C" {

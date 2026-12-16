@@ -2,7 +2,7 @@ diff --git a/bsd/sys/msgbuf.h b/bsd/sys/msgbuf.h
 index 000000000..111111111 100644
 --- a/bsd/sys/msgbuf.h
 +++ b/bsd/sys/msgbuf.h
-@@ -77,6 +77,15 @@ struct  msgbuf {
+@@ -77,7 +77,16 @@ struct  msgbuf {
  extern void log_putc(char);
  extern void log_putc_locked(struct msgbuf *, char);
  extern int log_dmesg(user_addr_t, uint32_t, int32_t *);
@@ -30,7 +30,7 @@ index 111111111..222222222 100644
  SECURITY_READ_ONLY_LATE(uint8_t) __firehose_buffer_kernel_chunk_count =
      FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT;
  SECURITY_READ_ONLY_LATE(uint8_t) __firehose_num_kernel_io_pages =
-@@ -570,9 +571,73 @@ log_putc_locked(struct msgbuf *mbp, char c)
+@@ -570,10 +571,99 @@ log_putc_locked(struct msgbuf *mbp, char c)
  	mbp->msg_bufc[mbp->msg_bufx++] = c;
  	if (mbp->msg_bufx >= mbp->msg_size) {
  		mbp->msg_bufx = 0;
