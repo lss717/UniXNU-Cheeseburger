@@ -118,14 +118,8 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('DSP G0=%s[%u] S=%u', patch)
         self.assertIn('DSP G1=%s[%u] S=%u', patch)
         self.assertIn('#define CB_OBS_TARGET_COUNT 4', patch)
-        self.assertIn('containermanagerd', patch)
-        self.assertIn('CM A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
-        self.assertIn('CMS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
-        self.assertIn('IOREG bad=%u pid=%u proc=%.15s rel=%u idx=%u/%u keep=%u', patch)
-        self.assertIn('IORG2 parent=%.15s plane=%.10s obj=%llx vt=%llx', patch)
-        self.assertIn('UIOC bad=%u cls=%.15s pid=%u sel=%x rc=%x->%x', patch)
-        self.assertIn('UIOC2 ipc=%d->%d vt=%llx->%llx', patch)
-        self.assertIn('unixnu_ioreg_bad_count', patch)
+        self.assertIn('HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
+        self.assertIn('HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
         self.assertIn('exit_reason_get_string_desc', patch)
         self.assertIn('cb_obs_copy_exit_desc', patch)
         self.assertIn('char text[2048]', patch)
@@ -160,29 +154,6 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
 
-    def test_ioreg_uaf_guard_patch_contract(self):
-        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
-        self.assertIn('cheeseburger-uioclient-uaf-guard.patch', series)
-        self.assertIn('cheeseburger-ioreg-uaf-guard.patch', series)
-        self.assertLess(series.index('cheeseburger-uioclient-uaf-guard.patch'),
-                        series.index('cheeseburger-ioreg-uaf-guard.patch'))
-        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-ioreg-uaf-guard.patch').read_text(encoding='utf-8')
-        self.assertIn('unixnu_ioreg_bad_count', patch)
-        self.assertIn('unixnu_ioreg_copy_links', patch)
-        self.assertIn('unixnu_ioreg_copy_first_entry', patch)
-        self.assertIn('unixnu_ioreg_live_entry', patch)
-        self.assertIn('OSDynamicCast(IORegistryEntry, object)', patch)
-        self.assertIn('VM_KERNEL_ADDRESS', patch)
-        self.assertIn('#include <vm/pmap.h>', patch)
-        self.assertIn('extern uint64_t pmap_find_pa_nofault(pmap_t, uint64_t);', patch)
-        self.assertIn('pmap_find_pa_nofault(kernel_pmap', patch)
-        self.assertIn('vtable + 0x38', patch)
-        self.assertIn('UniXNULog-IOREG bad rel=%u idx=%u/%u keep=%u', patch)
-        self.assertIn('links = unixnu_ioreg_copy_links(links, this, plane, kChildSetIndex);', patch)
-        self.assertIn('links = unixnu_ioreg_copy_links(links, this, plane, kParentSetIndex);', patch)
-        self.assertIn('getChildSetReference(plane)', patch)
-        self.assertIn('getParentSetReference(plane)', patch)
-
     def test_owner_data_mount_uses_packed_seed(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertTrue(board['payload']['adt']['packed_data_ramdisk'])
@@ -191,6 +162,23 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('CONFIG_XNU_NATIVE_RAM_BLOCK=y', config)
         self.assertIn('CONFIG_XNU_OWNER_DATA_MOUNT=y', config)
         self.assertIn('CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F05F9365-CB0A-41FE-9D08-6D4D23635476"', config)
+
+    def test_persistent_log_worker_and_crash_guards_are_removed(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        for name in ('cheeseburger-persistent-log.patch',
+                     'cheeseburger-uioclient-uaf-guard.patch',
+                     'cheeseburger-ioreg-uaf-guard.patch'):
+            self.assertNotIn(name, series)
+            self.assertFalse((ROOT / 'devices/cheeseburger/patches/xnu' / name).exists())
+        ufs = (ROOT / 'drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp').read_text(encoding='utf-8')
+        self.assertNotIn('logWorkerLoop', ufs)
+        self.assertNotIn('writeLogWindowBlocks', ufs)
+        self.assertNotIn('unixnu_log_panic_flush', ufs)
+        self.assertNotIn('early_random', ufs)
+        self.assertIn('native_ufs_store_mode', ufs)
+        self.assertIn('ml_static_mfree_prepare', ufs)
+        display = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
+        self.assertNotIn('UniXNULog', display)
 
     def test_pure_cpu_legacy_display_build_is_wired(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))

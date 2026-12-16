@@ -3,9 +3,8 @@
 
 The report and board configuration name the target partition (for cheeseburger this is
 `userdata_ios`).  This helper refuses a missing/blank partition, a capacity mismatch, an
-image whose size or SHA-256 differs from the report, an image overlapping the
-[logging] ring window, or an image larger than the live partition.  Without
---flash it performs the checks and prints the exact flash command.
+image whose size or SHA-256 differs from the report, or an image larger than the live
+partition.  Without --flash it performs the checks and prints the exact flash command.
 """
 import argparse
 import hashlib
@@ -94,41 +93,6 @@ def main():
         sys.exit(f'report capacity mismatch for {partition}: report={reported_bytes}, device={live_bytes}')
     if image_bytes > live_bytes:
         sys.exit(f'image is larger than {partition}: image={image_bytes}, device={live_bytes}')
-
-    window = report.get('logging_window')
-    legacy_tail = report.get('log_tail')
-    if window is not None and legacy_tail is not None:
-        sys.exit('build report has both logging_window and legacy log_tail')
-    if window is not None:
-        if not isinstance(window, dict):
-            sys.exit('invalid logging_window in the build report')
-        offset, size, block = window.get('offset'), window.get('size'), window.get('block_size')
-        geometry = window.get('geometry')
-        if (type(offset) is not int or type(size) is not int or block != 4096
-                or offset <= 0 or size <= 0 or offset % block or size % block
-                or offset + size != live_bytes or not isinstance(geometry, dict)):
-            sys.exit(f'invalid logging_window for live partition {partition}')
-        if (geometry.get('magic') != 'UNXNLG1' or geometry.get('version') != 1):
-            sys.exit('logging_window has an unknown ring format')
-        metadata, slot_blocks, slot_count, total = (
-            geometry.get('metadata_blocks'), geometry.get('slot_blocks'),
-            geometry.get('slot_count'), size // block)
-        if (type(metadata) is not int or type(slot_blocks) is not int or type(slot_count) is not int
-                or metadata <= 0 or slot_blocks <= 0 or slot_count <= 0
-                or metadata + slot_blocks * slot_count != total):
-            sys.exit('logging_window geometry does not fit the reserved region')
-        if image_bytes + block > offset:
-            sys.exit(f'image would overlap the logging window guard block of {partition}')
-    elif legacy_tail is not None:
-        if not isinstance(legacy_tail, dict):
-            sys.exit('invalid log tail in the build report')
-        offset, size = legacy_tail.get('offset'), legacy_tail.get('size')
-        if (type(offset) is not int or type(size) is not int
-                or offset <= 0 or size <= 0 or offset % 4096 or size % 4096
-                or offset + size != live_bytes):
-            sys.exit(f'invalid log tail for live partition {partition}')
-        if image_bytes > offset:
-            sys.exit(f'image would overlap the reserved log tail of {partition}')
 
     command = [args.fastboot]
     if args.serial:

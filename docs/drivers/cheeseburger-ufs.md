@@ -25,9 +25,10 @@ CAPACITY(10) and READ(10) of LBA 0/1 through the instrumented panic screen.
 
 The warm-link diagnostic is gated by
 `cufs=<32 hex>`. It uses LUN 0
-with 4096-byte logical blocks. The only writable target is the ring-external
-final block of the 32 MiB `userdata_ios` SHLOG reservation at absolute LBA
-29763578.
+with 4096-byte logical blocks. The only writable target is the final block of
+the fixed `userdata_ios` partition at absolute LBA 29763578, outside the
+current root image. This opt-in diagnostic is not a log persistence path and
+the image builder does not reserve a log tail.
 
 Before writing, XNU reads all 4096 bytes and validates the challenge checksum,
 nonce supplied through the boot argument, target device and partition names,

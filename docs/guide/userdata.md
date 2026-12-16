@@ -32,13 +32,6 @@ A window with `optional = true` is skipped when the IPSW does not have it. The m
 
 The image size is the sum of the windows, each aligned to 1 MiB, plus the 1 MiB header region. The step rejects an image larger than the partition.
 
-### OnePlus 5 log reservation {#cheeseburger-log-tail}
-
-The `cheeseburger` board sets `log_tail_mib = 32` under `[userdata]`. The reserved region starts 33,554,432 bytes before the end of the actual partition. The builder rejects root images that extend past that offset and records the boundary as `log_tail.offset` and `log_tail.size` in `userdata-root.json`. The flash helper verifies the report and image boundary against the live capacity.
-
-The space is reserved for the device-side log writer, which still requires integration on this target. See [OnePlus 5 log capture](/porting/log-capture#cheeseburger-logs) for collection and decoding.
-
-
 ## 2. Preview and build the image {#build}
 
 ```sh

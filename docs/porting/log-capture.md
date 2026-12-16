@@ -26,26 +26,20 @@ The v0 Linux reader builder accepts `--os-version VALUE` for bootloaders that
 require an OS version and patch level in the Android header. Its default uses
 the release image's value.
 
-## OnePlus 5 USB COM and persistent logs {#cheeseburger-logs}
+## OnePlus 5 USB COM capture {#cheeseburger-logs}
 
-The OnePlus 5 (`cheeseburger`) image builder reserves the final 32 MiB of `userdata_ios` and records the offset and length in the build report. The device-side UFS log writer and USB CDC sender still require integration. The host tools below require a compatible producer. End-to-end capture on the current target is unverified.
+The OnePlus 5 (`cheeseburger`) target uses a live USB CDC ACM log channel only. It does not reserve a persistent log window or a tail in `userdata_ios`; the root image and `flash-userdata.py` use the ordinary partition capacity. Logging configuration affects only the boot payload and does not change the root image layout.
 
-The device-side policy is in `kits/BootLog/SinkPolicy.h`. The disk worker may pause after at least eight completed log-bearing Bulk-IN transfers and two seconds of healthy streaming. Disk logging resumes on deconfiguration, host close, a fault, or 1.5 seconds without a successful completion. The policy has host-side tests; it still needs the MSM8998 CDC sender to publish real completion state and the UFS log worker to call it.
+The bounded memory ring, transport-independent session bookkeeping and `UXNL1` framing are in `kits/UniXNULog/`. Frames have a 32-byte little-endian header, up to 1984 payload bytes, a CRC-16/CCITT-FALSE payload check, and `boot_id`, `sequence` and `dropped_bytes` fields. The device-side MSM8998 CDC ACM/DWC3 sender is not connected yet, so live capture on hardware remains unverified. The existing `cheeseburger-usb=2` and `cheeseburger-usb-delay=60` boot arguments do not implement this sender.
 
-The renderer in `kits/BootLog/ScreenStatus.h` places two squares in the upper-left corner. The left square shows the disk ring and the right square shows USB COM. Gray means unavailable, yellow means ready without data, green means a successful disk write or current USB transfer activity, blue means disk writes are paused, and red means a channel fault. The display layer provides rectangle filling. The current OnePlus 5 build still needs the renderer bound to the framebuffer and live device status.
-
-- **Live USB COM** uses a USB CDC ACM port. The receiver sets DTR and RTS and decodes binary `UXL1` frames. Use the port shown in Windows Device Manager. This mode requires Python's `pyserial`.
-- **Persistent logs** can be read over ADB in Recovery or decoded from a saved tail. The tool calculates the final 32 MiB from the live partition capacity and reads the partition without writing it. It uses the boot ID and slot sequence to avoid mixing `SHLOG001` v3 records from different boots.
-
-Run these commands in Windows PowerShell 7 with your COM port and ADB serial:
+Install Python's `pyserial`, select the port shown in Windows Device Manager, open it at 115200 baud and assert DTR and RTS:
 
 ~~~powershell
-python scripts/cheeseburger-logs.py com COM7 boot.log --seconds 120
-python scripts/cheeseburger-logs.py tail --serial DEVICE --raw-output ring.bin ring.log
-python scripts/cheeseburger-logs.py tail --input ring.bin ring-offline.log
+python ./unixnu log com COM7 --seconds 120 --output live-COM7.log --raw-output live-COM7.bin
+python ./unixnu log decode --input live-COM7.bin --output decoded.log
 ~~~
 
-See the [OnePlus 5 log reservation](/guide/userdata#cheeseburger-log-tail) for the partition boundary.
+`log com` writes decoded text and a `.jsonl` sidecar with boot ID, sequence, frame type and dropped-byte counters. Use a separate output name for each boot. A missing host or disconnected port must not block boot or display initialization.
 
 
 ## 1. Include the firmware log exporter {#firmware-setup}

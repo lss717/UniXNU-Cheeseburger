@@ -36,18 +36,17 @@ This repository is a clean scaffold. It intentionally does not copy the DinnerAB
 
 ## Log capture
 
-The userdata builder reserves the final 32 MiB of `userdata_ios` and reports its
-offset in `userdata-root.json`. The flash helper checks that the image ends
-before this range. Board-side UFS log writing and USB CDC transmission still
-require device integration.
+The target uses a live USB CDC ACM log channel only. It does not reserve a log
+tail or persistent storage window in `userdata_ios`; logging configuration is
+passed to the kernel through `/chosen/unixnu-log`. The bounded memory ring and
+`UXNL1` framing live in `kits/UniXNULog/`. The MSM8998 USB CDC sender is not
+wired yet, so hardware capture remains unverified.
 
-Once the device produces compatible logs, run these commands from PowerShell
-7 on Windows. Install pyserial for live COM capture and use the serial shown
-by Device Manager. For disk capture, boot Recovery and use the serial shown
-by ADB. The tail command reads the partition without writing it.
+Once the device enumerates as a CDC ACM port, install pyserial and run from
+PowerShell 7 in the repository root. Replace COM7 with the port shown by
+Device Manager and use a new output name for each boot.
 
 ```powershell
-python scripts/cheeseburger-logs.py com COM7 boot.log --seconds 120
-python scripts/cheeseburger-logs.py tail --serial DEVICE --raw-output ring.bin ring.log
-python scripts/cheeseburger-logs.py tail --input ring.bin ring-offline.log
+python ./unixnu log com COM7 --seconds 120 --output live-COM7.log --raw-output live-COM7.bin
+python ./unixnu log decode --input live-COM7.bin --output decoded.log
 ```

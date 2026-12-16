@@ -32,13 +32,6 @@ IPSW 没有某个 `optional = true` 的窗口时跳过它。macOS profile 还列
 
 镜像大小为各窗口按 1 MiB 对齐后的总和，加上 1 MiB 头部区域。步骤拒绝超过分区容量的镜像。
 
-### 一加 5 日志预留区 {#cheeseburger-log-tail}
-
-`cheeseburger` 的 `[userdata]` 配置使用 `log_tail_mib = 32`。最后 32 MiB 的起始偏移为实际分区容量减去 33,554,432 字节。打包器会拒绝超出该偏移的根镜像，并在 `userdata-root.json` 中用 `log_tail.offset` 和 `log_tail.size` 记录边界。刷写辅助工具会用真机容量再次核对报告和镜像边界。
-
-预留空间为设备端日志写入器保留，当前一加 5 目标仍待接入该写入器。读取和解码流程见[一加 5 日志抓取](/zh/porting/log-capture#cheeseburger-logs)。
-
-
 ## 2. 预检并构建镜像 {#构建}
 
 ```sh
