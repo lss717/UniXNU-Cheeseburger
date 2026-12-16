@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1664,6 +1664,286 @@
+@@ -1664,6 +1664,304 @@
  }
  
  /*
@@ -25,8 +25,13 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +extern volatile unsigned int native_legacy_start_result;
 +extern volatile unsigned int native_legacy_registration_calls;
 +extern volatile unsigned int native_legacy_client_calls;
++extern volatile int native_legacy_client_status;
 +extern volatile unsigned int native_legacy_swap_validation_calls;
 +extern volatile unsigned int native_legacy_swap_validation_accepted;
++extern volatile unsigned int native_legacy_swap_validation_reason;
++extern volatile unsigned int native_legacy_swap_last_masks[3];
++extern volatile unsigned int native_legacy_swap_last_dims[2];
++extern volatile unsigned int native_legacy_swap_last_surface[4];
 +extern volatile unsigned int native_legacy_transfer_calls;
 +extern volatile unsigned int native_legacy_transfer_ok;
 +extern volatile unsigned int native_legacy_retirement_calls;
@@ -246,8 +251,10 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    "SB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
 +	    "SB EX0=%u/%llX AT=%lluMS\n"
 +	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS\n"
-+	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d\n"
-+	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu",
++	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d\n"
++	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
++	    "DSP M=%08X/%08X/%08X D=%ux%u\n"
++	    "DSP S=%ux%u F=%X P=%u",
 +	    cb_obs_elapsed_ms(),
 +	    __atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_exec_total, __ATOMIC_ACQUIRE),
@@ -270,12 +277,23 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    __atomic_load_n(&native_legacy_registration_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_client_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_pm_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_client_status, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE));
++	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_masks[0], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_masks[1], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_masks[2], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_dims[0], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_dims[1], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_surface[0], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_surface[1], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_surface[2], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_surface[3], __ATOMIC_ACQUIRE));
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
 +	 * the panel: stop painting status text over SpringBoard. */
@@ -288,7 +306,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
   * development process.  Reading the switch from /defaults avoids spending
-@@ -1683,6 +1963,7 @@
+@@ -1683,6 +1981,7 @@
  	}
  
  	if (panic_on_crash_disabled) {
@@ -296,7 +314,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2172,7 @@
+@@ -1891,6 +2190,7 @@
  	int kr = 0;
  	int create_corpse = FALSE;
  
