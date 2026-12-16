@@ -77,6 +77,9 @@ def generate_header(audit):
     request = audit['request_constants']
     fields = audit['object_fields']
     named = {
+        177: ' virtual int swap_prepare(void *,void *);\n',
+        178: ' virtual int swap_submit(void *,IOUserClient *);\n',
+        182: ' virtual int externalMethodGate(uint32_t);\n',
         184: ' virtual bool isMainDisplay();\n',
         188: ' virtual IOReturn getDotPitch(uint32_t *);\n',
         212: ' virtual IOReturn supportedFrameInfo(uint32_t,uint32_t *,char *,uint32_t *)=0;\n',
@@ -110,6 +113,7 @@ def generate_header(audit):
         f'static constexpr unsigned kLegacyReadyHead={controller["ready_head"]},kLegacyReadyTail={controller["ready_tail"]};\n',
         f'static constexpr unsigned kLegacyPendingHead={controller["pending_head"]},kLegacyPendingTail={controller["pending_tail"]};\n',
         f'static constexpr unsigned kLegacyWidth={fields["width"]},kLegacyHeight={fields["height"]};\n',
+        f'static constexpr unsigned kLegacyScheduling={fields["scheduling"]},kLegacyPower={fields["scanout_power"]};\n',
         f'static constexpr unsigned kRequestRect0={request["rect0"]},kRequestRect1={request["rect1"]};\n',
         f'static constexpr unsigned kRequestMasks={request["masks"]},kRequestOptions={request["options"]},kRequestDims={request["dims"]};\n',
         f'static constexpr unsigned kRequestSurfaces={request["surfaces"]},kRequestNext={request["next"]},kRequestPrev={request["previous"]};\n',
@@ -277,9 +281,9 @@ def main():
     pure = set(abi['abstract_slots'])
     owned = [index for index, name in enumerate(compiled)
              if name.startswith(('__ZN19NativeLegacyDisplay', '__ZNK19NativeLegacyDisplay'))]
-    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 184, 188, 211, 212,
-                     242, 243, 274, 276, 282, 287, 292, 293, 321, 322, 329}
-    required_owned = {84, 86, 87, 141, 155, 184, 188, 212, 274, 276, 282, 287, 321} | pure
+    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 177, 178, 182, 184, 188, 211, 212,
+                     242, 243, 274, 276, 282, 287, 292, 293, 321, 322, 329, 336}
+    required_owned = {84, 86, 87, 141, 155, 177, 178, 182, 184, 188, 212, 274, 276, 282, 287, 321, 336} | pure
     require(set(owned) <= allowed_owned,
             'unexpected owned dispatch slots: ' + str(sorted(set(owned) - allowed_owned)))
     require(required_owned <= set(owned),
@@ -292,6 +296,9 @@ def main():
         '_native_legacy_vsync_notify': int(abi['original_addresses']['vsync_sender'], 16),
         '_native_legacy_set_refresh_properties': int(abi['original_addresses']['set_refresh_properties'], 16),
         '_native_legacy_request_state': int(abi['original_addresses']['request_state_helper'], 16),
+        '_native_legacy_original_swap_prepare': int(abi['original_addresses']['swap_prepare'], 16),
+        '_native_legacy_original_swap_submit': int(abi['original_addresses']['swap_submit'], 16),
+        '_native_legacy_original_apply_state_request': int(abi['original_addresses']['apply_state_request'], 16),
     }
     for name, spec in abi['iosurface_getters'].items():
         address = spec['final_address']

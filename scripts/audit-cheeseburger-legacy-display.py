@@ -53,6 +53,9 @@ LEGACY_METHODS = {
     111: 'getWorkLoop',
     141: 'newUserClient',
     155: 'setPowerState',
+    177: 'swap_prepare',
+    178: 'swap_submit',
+    182: 'externalMethodGate',
     184: 'isMainDisplay',
     188: 'getDotPitch',
     212: 'supportedFrameInfo',
@@ -76,6 +79,9 @@ ORIGINAL_BINDINGS = {
     'submission_move_helper': 0xfffffff009d2c738,
     'vsync_sender': 0xfffffff009d29838,
     'set_refresh_properties': 0xfffffff009d31610,
+    'swap_prepare': 0xfffffff009d219d0,
+    'swap_submit': 0xfffffff009d22930,
+    'apply_state_request': 0xfffffff009d2a1d8,
 }
 
 IOSURFACE_GETTERS = {
@@ -264,6 +270,9 @@ def main():
     require_method_slot(111, 0xfffffff009d202bc, 'Legacy getWorkLoop')
     require_method_slot(141, 0xfffffff009d1c840, 'Legacy newUserClient')
     require_method_slot(155, 0xfffffff009d2a390, 'Legacy setPowerState')
+    require_method_slot(177, 0xfffffff009d219d0, 'swap_prepare')
+    require_method_slot(178, 0xfffffff009d22930, 'swap_submit')
+    require_method_slot(182, 0xfffffff009d32684, 'externalMethodGate')
     require_method_slot(184, 0xfffffff009d20264, 'isMainDisplay')
     require_method_slot(188, 0xfffffff009d2b128, 'getDotPitch')
     require_method_slot(246, 0xfffffff009d327ac, 'getDisplayDimensions')
@@ -274,6 +283,8 @@ def main():
     require_method_slot(287, 0xfffffff009d314b4, 'getRefreshAttributes')
     require_method_slot(296, 0xfffffff009d2f4a0, 'verifySwapHelper')
     require_method_slot(336, 0xfffffff009d2a1d8, 'applyStateRequest')
+    expect_words(0xfffffff009d32684, [0xd10043ff, 0xf90007e0, 0x52800000, 0x910043ff, 0xd65f03c0],
+                 'external method gate returns zero')
 
     # Start calls startHardware through slot 274; the base kick is empty.
     expect_words(0xfffffff009d1b5d4, [0xf9400008, 0xf9444908, 0xd63f0100], 'start -> startHardware')
