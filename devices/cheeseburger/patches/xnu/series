@@ -12,3 +12,4 @@ cheeseburger-dyld-preflight-diag.patch
 cheeseburger-panic-on-crash-disabled.patch
 cheeseburger-cryptex-union.patch
 cheeseburger-desktop-observe.patch
+cheeseburger-persistent-log.patch

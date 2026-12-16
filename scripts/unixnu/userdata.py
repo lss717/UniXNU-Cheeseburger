@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import udif
 from .ipsw import Ipsw
+from .logconfig import settings as logging_settings, window as logging_window_shape
 from .util import Error, log, run, sha256_file, tool
 
 MIB = 1 << 20
@@ -109,17 +110,16 @@ def partition_capacity(spec, override=None):
     raise Error('[userdata] needs first_lba/last_lba or --partition-bytes from the live target partition')
 
 
-def log_tail(spec, capacity):
-    """Describe space at the partition end that the root image must leave free."""
-    size_mib = spec.get('log_tail_mib', 0)
-    if type(size_mib) is not int or size_mib < 0:
-        raise Error('[userdata] log_tail_mib must be a nonnegative integer')
-    if not size_mib:
-        return None
-    size = size_mib * MIB
-    if size >= capacity or capacity % 4096:
-        raise Error('the log tail requires a larger, 4 KiB-aligned partition')
-    return {'offset': capacity - size, 'size': size}
+def logging_window(board, capacity):
+    """Build the [logging] view reserved at the end of userdata_ios."""
+    spec = board.get('userdata', {})
+    if 'log_tail_mib' in spec:
+        raise Error('[userdata] log_tail_mib was replaced by the single [logging] ring_mib setting')
+    try:
+        config = logging_settings(board)
+        return logging_window_shape(config, capacity)
+    except ValueError as error:
+        raise Error(str(error)) from error
 
 
 def flash_command(partition, image):
@@ -136,10 +136,12 @@ def build(ctx, dry_run=False):
     source = Ipsw(ctx)
     partition = partition_name(spec)
     capacity, capacity_source = partition_capacity(spec, getattr(ctx.args, 'partition_bytes', None))
-    tail = log_tail(spec, capacity)
-    image_limit = tail['offset'] if tail else capacity
+    tail = logging_window(ctx.board, capacity)
+    # Keep one complete guard block between the root image and the log window.
+    image_limit = tail['offset'] - 4096 if tail else capacity
     if tail:
-        log(f'userdata: reserving {tail["size"]} bytes at offset {tail["offset"]} for the log ring')
+        log(f'userdata: reserving {tail["size"]} bytes at offset {tail["offset"]} for the log ring '
+            f'({tail["geometry"]["slot_count"]} slots of {tail["geometry"]["slot_blocks"]} blocks)')
     windows = []
     for window in spec.get('windows', []):
         try:
@@ -234,7 +236,7 @@ def build(ctx, dry_run=False):
             'flash_command': flash_command(partition, image),
             'source': 'remote' if source.remote else 'local', 'hardware_tested': False}
     if tail:
-        data['log_tail'] = tail
+        data['logging_window'] = tail
     report.write_text(json.dumps(data, indent=2) + '\n')
     log(f'userdata: {image}')
     log(f'verify {partition} exists with: {data["partition_type_command"]}')

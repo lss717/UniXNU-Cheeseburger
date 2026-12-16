@@ -6,7 +6,7 @@ import platform
 import shutil
 import sys
 
-from . import bootimg, components, feeds, firmware, ipsw, kernel, package, patches, payload, pipeline, profiles, runtime, toolchain, tree, userdata, vendor_boot
+from . import bootimg, components, feeds, firmware, ipsw, kernel, log as log_command, package, patches, payload, pipeline, profiles, runtime, toolchain, tree, userdata, vendor_boot
 from .config import LOCAL_KINDS, Context, parse_config
 from .util import Error, expand, git, log
 
@@ -132,6 +132,7 @@ def parser():
     k = sub.add_parser('release', parents=[c], help='dependencies, patches, build steps and boot image of the device in one run, with a manifest')
     k.add_argument('--no-deps', action='store_true', help='skip fetching sources and the IPSW members')
     k.add_argument('--check', action='store_true', help='fetch, resolve and list the patch series, then stop before any build step')
+    log_command.add_parser(sub)
     return top
 
 
@@ -410,6 +411,9 @@ def main(argv=None):
         print('unixnu: developed and tested on macOS and Linux only; the kernel step needs Xcode or the Linux toolchain, '
               'and --skip-setup needs hdiutil', file=sys.stderr)
     args = parser().parse_args(argv)
+    if args.command == 'log':
+        log_command.run(args)
+        return
     if args.command in STEPS + OPTIONAL_STEPS + ('prelink',):
         args.command = 'build'
     try:

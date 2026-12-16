@@ -16,6 +16,8 @@
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
+#include "../../kits/UniXNULog/UniXNULogRuntime.h"
+#include "../../kits/UniXNULog/UniXNULogScreenStatus.h"
 
 extern "C" uint64_t mach_continuous_time(void);
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -93,6 +95,86 @@ volatile uint32_t native_legacy_gop_height;
 volatile uint64_t native_legacy_object;
 volatile uint32_t native_legacy_object_size;
 volatile uint32_t native_legacy_parent_match;
+}
+
+namespace {
+constexpr unsigned kSwapClientSlots = 8;
+const void *gSwapClientRequests[kSwapClientSlots] = {};
+char gSwapClientNames[kSwapClientSlots][9] = {};
+bool gDesktopFrameNoted = false;
+
+void rememberSwapClient(const void *request)
+{
+    if (request == nullptr) return;
+    unsigned slot = kSwapClientSlots - 1;
+    for (unsigned i = 0; i < kSwapClientSlots; ++i) {
+        if (__atomic_load_n(&gSwapClientRequests[i], __ATOMIC_ACQUIRE) == nullptr) {
+            slot = i;
+            break;
+        }
+    }
+    char name[16] = {};
+    proc_selfname(name, static_cast<int>(sizeof(name)));
+    memcpy(gSwapClientNames[slot], name, 8);
+    gSwapClientNames[slot][8] = 0;
+    __atomic_store_n(const_cast<const void **>(&gSwapClientRequests[slot]), request, __ATOMIC_RELEASE);
+}
+
+bool desktopClientRequest(const void *request)
+{
+    if (request == nullptr) return false;
+    for (unsigned i = 0; i < kSwapClientSlots; ++i) {
+        if (__atomic_load_n(&gSwapClientRequests[i], __ATOMIC_ACQUIRE) == request) {
+            return memcmp(gSwapClientNames[i], "backboard", 8) == 0 ||
+                   memcmp(gSwapClientNames[i], "SpringBo", 8) == 0;
+        }
+    }
+    return false;
+}
+
+struct ScanoutRectContext {
+    volatile uint8_t *base;
+    uint64_t stride;
+};
+
+void fillScanoutRect(void *context, uint32_t x, uint32_t y, uint32_t width,
+                     uint32_t height, uint32_t rgb)
+{
+    if (context == nullptr || width == 0 || height == 0) return;
+    ScanoutRectContext *scanout = static_cast<ScanoutRectContext *>(context);
+    const uint32_t pixel = 0xFF000000u | (rgb & 0x00FFFFFFu);
+    for (uint32_t row = 0; row < height; ++row) {
+        volatile uint32_t *line = reinterpret_cast<volatile uint32_t *>(
+            scanout->base + static_cast<uint64_t>(y + row) * scanout->stride);
+        for (uint32_t column = 0; column < width; ++column) {
+            line[x + column] = pixel;
+        }
+    }
+}
+
+void drawLogStatus(volatile void *destination, uint64_t stride, uint32_t width, uint32_t height)
+{
+    UniXNULogRuntimeStatus status = {};
+    if (unixnu_log_get_status(&status) != 0 || status.debug == 0) return;
+    BootLogDiskStatus disk = {status.disk_ready != 0, status.disk_wrote != 0, status.disk_fault != 0};
+    BootLogUsbStatus usb = {};
+    usb.session = status.usb_session;
+    usb.completions = status.usb_completions;
+    usb.last_completion_ms = status.usb_last_completion_ms;
+    usb.configured = status.usb_configured != 0;
+    usb.host_open = status.usb_host_open != 0;
+    usb.fault = status.usb_fault != 0;
+    BootLogSinkPolicy policy = {};
+    policy.disk_paused = status.disk_paused != 0;
+    UniXNULogPolicyConfig config = {status.policy_stable_ms, status.policy_stall_ms,
+                                     status.policy_min_completions};
+    uint64_t uptime = 0, uptimeNs = 0;
+    clock_get_uptime(&uptime);
+    absolutetime_to_nanoseconds(uptime, &uptimeNs);
+    ScanoutRectContext context = {reinterpret_cast<volatile uint8_t *>(destination), stride};
+    (void)BootLogDrawStatusConfigured(fillScanoutRect, &context, width, height, disk, usb,
+                                      &policy, uptimeNs / 1000000ULL, config);
+}
 }
 
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
@@ -380,6 +462,7 @@ int NativeLegacyDisplay::swap_submit(void *request, IOUserClient *client) {
     sampleRawState();
     const int status = native_legacy_original_swap_submit(this, request, client);
     native_legacy_swap_submit_status = status;
+    if (status == 0) rememberSwapClient(request);
     sampleRawState();
     return status;
 }
@@ -588,6 +671,8 @@ void NativeLegacyDisplay::kickSwapQueue() {
             break;
         }
         bool ok = false;
+        bool desktopCandidate = surface != nullptr && desktopClientRequest(request);
+        bool nonBlackDesktopFrame = false;
         if (!surface) {
             ok = native_legacy_fill_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
                 mapping->getLength(), video.v_rowBytes, width, height, 0xFF000000U) != 0;
@@ -615,6 +700,14 @@ void NativeLegacyDisplay::kickSwapQueue() {
                     stride, width, height) != 0;
                 __asm__ volatile("dsb sy" ::: "memory");
                 if (ok) native_legacy_transfer_bytes = (uint64_t)width * height * 4;
+                if (ok && desktopCandidate && !gDesktopFrameNoted) {
+                    uint64_t scan[5] = {};
+                    if (native_legacy_frame_scan(
+                            reinterpret_cast<const void *>((uintptr_t)source->getVirtualAddress()),
+                            source->getLength(), stride, width, height, scan) != 0 && scan[0] != 0) {
+                        nonBlackDesktopFrame = true;
+                    }
+                }
             }
             OSSafeReleaseNULL(source);
             memory->complete();
@@ -623,10 +716,16 @@ void NativeLegacyDisplay::kickSwapQueue() {
             native_legacy_transfer_status = kIOReturnIOError;
             break;
         }
+        drawLogStatus(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
+                      video.v_rowBytes, width, height);
         native_legacy_transfer_status = kIOReturnSuccess;
         native_legacy_transfer_ok = native_legacy_transfer_ok + 1;
         if (!activateOnlyReadySwap(request)) break;
         IOMobileFramebufferLegacy::completeCurrentSwap();
+        if (desktopCandidate && nonBlackDesktopFrame && !gDesktopFrameNoted) {
+            gDesktopFrameNoted = true;
+            unixnu_log_note_desktop_first_frame();
+        }
         removeValidated(request);
         native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
     }
