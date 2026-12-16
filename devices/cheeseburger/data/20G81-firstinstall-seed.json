@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "description": "First-install packed APFS Data seed generated from the current iOS 16.6.1 20G81 OS volume",
+  "build": "20G81",
+  "first_install": true,
+  "skip_setup": false,
+  "source": {
+    "os_raw_path": "/Users/lss/ios16/userdata-analysis-20261215/OS.raw",
+    "os_raw_sha256": "e73ad63b0b782f5e80e8b5ef9384751e34467ff32765d635e0dc2609146a9178",
+    "os_volume_uuid": "6994ADCC-C7A6-4730-83E4-2A0685CE0D79",
+    "os_volume_mount": "/tmp/ios20g81-os"
+  },
+  "generation": {
+    "make_data_seed_command": "python3 scripts/make-data-seed.py /tmp/ios20g81-os /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-3g.dbr --gib 3 --build 20G81",
+    "grow_command": "python3 scripts/seed-data-grow.py --gib 40 /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-3g.dbr /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-40g.dbr"
+  },
+  "base_seed": {
+    "file": "cheeseburger-20G81-firstinstall-3g.dbr",
+    "logical_bytes": 3221225472,
+    "packed_bytes": 1024128,
+    "packed_sha256": "db8c3c091650ce5903c58a3394749fd3ee2af731c4ecdf98e9ec0c1ba7484d1a",
+    "seed_identity_sha256": "45096bec6e50c1daa48e78ab253db12d2dcbf7d979355523fd8621a9e32d6a25"
+  },
+  "final_seed": {
+    "file": "cheeseburger-20G81-firstinstall-40g.dbr",
+    "logical_bytes": 42949672960,
+    "packed_bytes": 1065152,
+    "packed_sha256": "1ac4d9d52cc99e061a4419e4fd87c465b2ef562c18964423f1b527e984653f46",
+    "seed_identity_sha256": "3ae574563b70d07ec792841f904c32789fcba246b0b8eaf1da9c6589e3df8784",
+    "container_uuid": "E4673FBC-D1C1-4CC6-AA76-B3E92DDC5E5A",
+    "volume_uuid": "070B0F49-A207-4F38-9742-4BE211E24AA7",
+    "volume_name": "Data"
+  }
+}

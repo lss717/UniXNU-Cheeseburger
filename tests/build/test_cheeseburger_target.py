@@ -1,4 +1,5 @@
 """Keep the repository default aligned with the OnePlus 5 / iPhone 8 Plus target."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -154,14 +155,31 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
 
-    def test_owner_data_mount_uses_packed_seed(self):
+    def test_owner_data_mount_uses_current_20g81_seed(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertTrue(board['payload']['adt']['packed_data_ramdisk'])
         self.assertFalse(board['payload']['adt']['persistent_data'])
         config = (ROOT / 'devices/cheeseburger/configs/cheeseburger_defconfig').read_text(encoding='utf-8')
         self.assertIn('CONFIG_XNU_NATIVE_RAM_BLOCK=y', config)
         self.assertIn('CONFIG_XNU_OWNER_DATA_MOUNT=y', config)
-        self.assertIn('CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F05F9365-CB0A-41FE-9D08-6D4D23635476"', config)
+        self.assertIn('CONFIG_XNU_OWNER_DATA_VOLUME_UUID="070B0F49-A207-4F38-9742-4BE211E24AA7"', config)
+        self.assertNotIn('H965', config)
+        self.assertNotIn('F05F9365-CB0A-41FE-9D08-6D4D23635476', config)
+        metadata = json.loads(
+            (ROOT / 'devices/cheeseburger/data/20G81-firstinstall-seed.json').read_text(encoding='utf-8'))
+        self.assertEqual(metadata['build'], '20G81')
+        self.assertTrue(metadata['first_install'])
+        self.assertFalse(metadata['skip_setup'])
+        self.assertEqual(metadata['source']['os_raw_sha256'],
+                         'e73ad63b0b782f5e80e8b5ef9384751e34467ff32765d635e0dc2609146a9178')
+        self.assertEqual(metadata['source']['os_volume_uuid'], board['root']['os_volume_uuid'])
+        self.assertEqual(metadata['final_seed']['volume_uuid'], '070B0F49-A207-4F38-9742-4BE211E24AA7')
+        self.assertEqual(metadata['final_seed']['packed_bytes'], 1065152)
+        self.assertEqual(metadata['final_seed']['packed_sha256'],
+                         '1ac4d9d52cc99e061a4419e4fd87c465b2ef562c18964423f1b527e984653f46')
+        self.assertEqual(metadata['final_seed']['container_uuid'], 'E4673FBC-D1C1-4CC6-AA76-B3E92DDC5E5A')
+        self.assertEqual(metadata['final_seed']['seed_identity_sha256'],
+                         '3ae574563b70d07ec792841f904c32789fcba246b0b8eaf1da9c6589e3df8784')
 
     def test_persistent_log_worker_and_crash_guards_are_removed(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()

@@ -50,3 +50,29 @@ Device Manager and use a new output name for each boot.
 python ./unixnu log com COM7 --seconds 120 --output live-COM7.log --raw-output live-COM7.bin
 python ./unixnu log decode --input live-COM7.bin --output decoded.log
 ```
+
+## Data seed
+
+The writable Data seed baseline is generated from the current 20G81 OS volume;
+it does not depend on the historical H965 diagnostic image. The exact source,
+commands and digests are recorded in
+`data/20G81-firstinstall-seed.json`. The 40 GiB packed seed is intentionally
+not committed (`.dbr` files are ignored), so keep the first-install artifact
+after generating it and pass it with `--data-ramdisk`:
+
+```sh
+hdiutil attach -readonly -nobrowse -mountpoint /tmp/ios20g81-os \
+  /Users/lss/ios16/userdata-analysis-20261215/OS.raw
+python3 scripts/make-data-seed.py /tmp/ios20g81-os \
+  /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-3g.dbr \
+  --gib 3 --build 20G81
+python3 scripts/seed-data-grow.py --gib 40 \
+  /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-3g.dbr \
+  /Users/lss/ios16/20G81-data-seed/cheeseburger-20G81-firstinstall-40g.dbr
+```
+
+The seed's APFS container UUID is
+`E4673FBC-D1C1-4CC6-AA76-B3E92DDC5E5A`, and its Data volume UUID is
+`070B0F49-A207-4F38-9742-4BE211E24AA7`. The final packed image is 1,065,152
+bytes with SHA-256
+`1ac4d9d52cc99e061a4419e4fd87c465b2ef562c18964423f1b527e984653f46`.
