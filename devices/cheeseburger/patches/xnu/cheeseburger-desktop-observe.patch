@@ -55,10 +55,10 @@ index 4513258..cb1ea01 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..560845e 100644
+index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,512 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,552 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -166,6 +166,11 @@ index 84b9a67..560845e 100644
 +volatile unsigned int cb_obs_test_stopped = 0;
 +volatile unsigned int cb_obs_status_count = 0;
 +static uint64_t cb_obs_launchd_ticks;
++#define CB_OBS_BT_FRAMES 12
++static uintptr_t cb_obs_bt[CB_OBS_BT_FRAMES];
++volatile unsigned int cb_obs_bt_count = 0;
++volatile int cb_obs_bt_error = 0;
++static volatile unsigned int cb_obs_bt_attempts = 0;
 +static char cb_obs_last_demoted_name[32] = "none";
 +static int cb_obs_last_demoted_pid;
 +static unsigned int cb_obs_last_demoted_ns;
@@ -323,6 +328,20 @@ index 84b9a67..560845e 100644
 +	dst[n] = '\0';
 +}
 +
++static void
++cb_obs_capture_bt(void)
++{
++	struct backtrace_user_info info = BTUINFO_INIT;
++	unsigned int count;
++
++	if (__atomic_exchange_n(&cb_obs_bt_attempts, 1, __ATOMIC_ACQ_REL) != 0) {
++		return;
++	}
++	count = backtrace_user(cb_obs_bt, CB_OBS_BT_FRAMES, NULL, &info);
++	__atomic_store_n(&cb_obs_bt_error, info.btui_error, __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_bt_count, count, __ATOMIC_RELEASE);
++}
++
 +void
 +cb_obs_note_exit(proc_t p)
 +{
@@ -340,6 +359,9 @@ index 84b9a67..560845e 100644
 +		ns = (unsigned int)p->p_exit_reason->osr_namespace;
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
 +		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
++	}
++	if (t == &cb_obs_targets[0] && (ns != 0 || code != 0)) {
++		cb_obs_capture_bt();
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -486,12 +508,16 @@ index 84b9a67..560845e 100644
 +		    "DSP W=%08X/%08X/%08X/%08X\n"
 +		    "DSP AS=%u ZD=%u ZP=%u\n"
 +		    "DSP AR=%u/%u/%u/%u/%u\n"
-+		    "DSP PS=%u/%u WH=%ux%u VT=%u VW=%d/%d\n"
++		    "DSP PS=%u/%u WH=%ux%u VT=%u VW=%d/%d BT=%u/%d\n"
 +		    "DSP AZ=%u/%u ASR=%d DP=%u/%d\n"
 +		    "DSP C0=%s[%u]/%u C1=%s[%u]/%u\n"
 +		    "DSP C2=%s[%u]/%u\n"
 +		    "DSP G0=%s[%u] S=%u\n"
-+		    "DSP G1=%s[%u] S=%u\n",
++		    "DSP G1=%s[%u] S=%u\n"
++		    "BT0=%016llX/%016llX/%016llX\n"
++		    "BT1=%016llX/%016llX/%016llX\n"
++		    "BT2=%016llX/%016llX/%016llX\n"
++		    "BT3=%016llX/%016llX/%016llX\n",
 +		    __atomic_load_n(&native_legacy_swap_last_masks[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[2], __ATOMIC_ACQUIRE),
@@ -528,6 +554,8 @@ index 84b9a67..560845e 100644
 +		    __atomic_load_n(&native_legacy_live_height, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_timer_ticks, __ATOMIC_ACQUIRE),
 +		    native_owner_view_stage, native_owner_view_status,
++		    __atomic_load_n(&cb_obs_bt_count, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&cb_obs_bt_error, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_after[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_after[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_request_status, __ATOMIC_ACQUIRE),
@@ -547,7 +575,19 @@ index 84b9a67..560845e 100644
 +		    __atomic_load_n(&native_legacy_gate_first_selector, __ATOMIC_ACQUIRE),
 +		    native_legacy_gate_last_name,
 +		    __atomic_load_n(&native_legacy_gate_last_pid, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_external_last_selector, __ATOMIC_ACQUIRE));
++		    __atomic_load_n(&native_legacy_external_last_selector, __ATOMIC_ACQUIRE),
++		    (unsigned long long)cb_obs_bt[0],
++		    (unsigned long long)cb_obs_bt[1],
++		    (unsigned long long)cb_obs_bt[2],
++		    (unsigned long long)cb_obs_bt[3],
++		    (unsigned long long)cb_obs_bt[4],
++		    (unsigned long long)cb_obs_bt[5],
++		    (unsigned long long)cb_obs_bt[6],
++		    (unsigned long long)cb_obs_bt[7],
++		    (unsigned long long)cb_obs_bt[8],
++		    (unsigned long long)cb_obs_bt[9],
++		    (unsigned long long)cb_obs_bt[10],
++		    (unsigned long long)cb_obs_bt[11]);
 +		if (tail > 0) {
 +			if ((size_t)tail >= sizeof(text) - (size_t)used) {
 +				used = (int)sizeof(text) - 1;
@@ -571,7 +611,7 @@ index 84b9a67..560845e 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2189,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2229,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -579,7 +619,7 @@ index 84b9a67..560845e 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2398,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2438,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -588,7 +628,7 @@ index 84b9a67..560845e 100644
  		proc_handle_critical_exit(p, rv);
  	}
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index dbe250b..642987e 100644
+index dbe250b..9500002 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -94,6 +94,7 @@
@@ -624,7 +664,7 @@ index dbe250b..642987e 100644
 +#define CB_FB_STATUS_X       32u
 +#define CB_FB_STATUS_Y       292u
 +#define CB_FB_PATTERN_X      80u
-+#define CB_FB_PATTERN_Y      1520u
++#define CB_FB_PATTERN_Y      1640u
 +#define CB_FB_PATTERN_W      360u
 +#define CB_FB_PATTERN_H      240u
 +
