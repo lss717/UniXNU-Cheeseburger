@@ -21,7 +21,6 @@
 #include <IOKit/IOService.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
 #include <kern/clock.h>
-#include <kern/misc_protos.h>
 #include <kern/sched_prim.h>
 #include <kern/task.h>
 #include <mach/mach_time.h>
