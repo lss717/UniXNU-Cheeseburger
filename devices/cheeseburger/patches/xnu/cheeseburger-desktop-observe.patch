@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1664,6 +1664,401 @@
+@@ -1664,6 +1664,509 @@
  }
  
  /*
@@ -69,11 +69,13 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +extern volatile unsigned long long native_legacy_transfer_bytes;
 +extern volatile unsigned int native_legacy_vsync_calls;
 +extern volatile int native_legacy_pm_status;
++extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
-+#define CB_OBS_TARGET_COUNT 2
++#define CB_OBS_TARGET_COUNT 4
 +
 +struct cb_obs_target {
 +	const char *name;
++	unsigned int prefix_match;
 +	volatile unsigned int attempts;
 +	volatile unsigned int successes;
 +	volatile unsigned int exits;
@@ -85,11 +87,15 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	volatile unsigned int last_exit_ns;
 +	volatile unsigned long long last_exit_code;
 +	volatile unsigned long long last_exit_ms;
++	char first_exit_desc[96];
++	char last_exit_desc[96];
 +};
 +
 +static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
-+	{ "backboardd" },
-+	{ "SpringBoard" },
++	{ "backboardd", 0 },
++	{ "SpringBoard", 0 },
++	{ "IOMFB_FDR", 1 },
++	{ "IOMFB_bi", 1 },
 +};
 +
 +volatile unsigned int cb_obs_launchd_seen = 0;
@@ -130,7 +136,11 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +cb_obs_find(const char *name)
 +{
 +	for (unsigned int i = 0; i < CB_OBS_TARGET_COUNT; i++) {
-+		if (strcmp(name, cb_obs_targets[i].name) == 0) {
++		size_t name_len = strlen(cb_obs_targets[i].name);
++		bool matches = cb_obs_targets[i].prefix_match ?
++		    strncmp(name, cb_obs_targets[i].name, name_len) == 0 :
++		    strcmp(name, cb_obs_targets[i].name) == 0;
++		if (matches) {
 +			return &cb_obs_targets[i];
 +		}
 +	}
@@ -209,6 +219,50 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	}
 +}
 +
++static void
++cb_obs_copy_exit_desc(os_reason_t reason, char *dst, size_t cap)
++{
++	char *src;
++	char *base;
++	uint64_t src_addr;
++	uint64_t base_addr;
++	size_t available;
++	size_t n = 0;
++
++	if (dst == NULL || cap == 0) {
++		return;
++	}
++	dst[0] = '\0';
++	if (reason == OS_REASON_NULL || reason->osr_kcd_buf == NULL ||
++	    reason->osr_bufsize == 0) {
++		return;
++	}
++	src = exit_reason_get_string_desc(reason);
++	base = reason->osr_kcd_buf;
++	if (src == NULL) {
++		return;
++	}
++	src_addr = (uint64_t)src;
++	base_addr = (uint64_t)base;
++	if (src_addr < base_addr) {
++		return;
++	}
++	available = (size_t)reason->osr_bufsize;
++	if (src_addr - base_addr >= available) {
++		return;
++	}
++	available -= (size_t)(src_addr - base_addr);
++	if (cap > available) {
++		cap = available;
++	}
++	while (n + 1 < cap && src[n] != '\0') {
++		unsigned char c = (unsigned char)src[n];
++		dst[n] = (c >= 0x20 && c < 0x7f) ? (char)c : ' ';
++		n++;
++	}
++	dst[n] = '\0';
++}
++
 +void
 +cb_obs_note_exit(proc_t p)
 +{
@@ -217,6 +271,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	unsigned long long code = 0;
 +	unsigned int exits;
 +	unsigned long long ms;
++	char desc[96] = {};
 +
 +	if (t == NULL) {
 +		return;
@@ -224,6 +279,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	if (p->p_exit_reason != OS_REASON_NULL) {
 +		ns = (unsigned int)p->p_exit_reason->osr_namespace;
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
++		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -231,10 +287,12 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		t->first_exit_ns = ns;
 +		t->first_exit_code = code;
 +		t->first_exit_ms = ms;
++		strlcpy(t->first_exit_desc, desc, sizeof(t->first_exit_desc));
 +	}
 +	t->last_exit_ns = ns;
 +	t->last_exit_code = code;
 +	t->last_exit_ms = ms;
++	strlcpy(t->last_exit_desc, desc, sizeof(t->last_exit_desc));
 +	if (t->last_pid == proc_getpid(p)) {
 +		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
 +	}
@@ -266,13 +324,46 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +}
 +
 +static void
++cb_obs_append_desc(char *text, size_t size, int *used, const char *label, const char *desc)
++{
++	size_t len;
++	size_t offset;
++	int n;
++
++	if (text == NULL || used == NULL || label == NULL || desc == NULL ||
++	    desc[0] == '\0' || *used < 0 || (size_t)*used >= size) {
++		return;
++	}
++	len = strlen(desc);
++	offset = (size_t)*used;
++	if (len > 52) {
++		n = snprintf(text + offset, size - offset, "%sS=%.52s\n%sT=%s\n",
++		    label, desc, label, desc + len - 52);
++	} else {
++		n = snprintf(text + offset, size - offset, "%s=%s\n", label, desc);
++	}
++	if (n < 0) {
++		return;
++	}
++	if ((size_t)n >= size - offset) {
++		*used = (int)(size - 1);
++	} else {
++		*used += n;
++	}
++}
++
++static void
 +cb_obs_status(thread_call_param_t param0, thread_call_param_t param1)
 +{
-+	char text[1280];
++	char text[2048];
 +	struct cb_obs_target *bb = &cb_obs_targets[0];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
++	struct cb_obs_target *fdr = &cb_obs_targets[2];
++	struct cb_obs_target *bics = &cb_obs_targets[3];
 +	unsigned int bb_ok = bb->successes;
 +	unsigned int sb_ok = sb->successes;
++	unsigned int fdr_ok = fdr->successes;
++	unsigned int bics_ok = bics->successes;
 +	int used;
 +
 +	(void)param0;
@@ -282,6 +373,8 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    "BB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS\n"
++	    "HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
++	    "HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
 +	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d\n"
 +	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n",
 +	    cb_obs_elapsed_ms(),
@@ -300,6 +393,10 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    sb->last_exit_ns, sb->last_exit_code, sb->last_exit_ms,
 +	    cb_obs_last_demoted_name, cb_obs_last_demoted_pid,
 +	    cb_obs_last_demoted_ns, cb_obs_last_demoted_code, cb_obs_last_demoted_ms,
++	    fdr->attempts, fdr_ok, fdr->exits, fdr_ok > 0 ? fdr_ok - 1 : 0, fdr->alive,
++	    fdr->first_exit_ns, fdr->first_exit_code, fdr->first_exit_ms,
++	    bics->attempts, bics_ok, bics->exits, bics_ok > 0 ? bics_ok - 1 : 0, bics->alive,
++	    bics->first_exit_ns, bics->first_exit_code, bics->first_exit_ms,
 +	    __atomic_load_n(&native_legacy_stage, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_meta_status, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_init_result, __ATOMIC_ACQUIRE),
@@ -320,7 +417,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		used = 0;
 +	}
 +	if ((size_t)used < sizeof(text)) {
-+		(void)snprintf(text + used, sizeof(text) - (size_t)used,
++		int tail = snprintf(text + used, sizeof(text) - (size_t)used,
 +		    "DSP M=%08X/%08X/%08X D=%ux%u\n"
 +		    "DSP S=%ux%u F=%X P=%u\n"
 +		    "DSP EX=%u LS=%u\n"
@@ -334,7 +431,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    "DSP C0=%s[%u]/%u C1=%s[%u]/%u\n"
 +		    "DSP C2=%s[%u]/%u\n"
 +		    "DSP G0=%s[%u] S=%u\n"
-+		    "DSP G1=%s[%u] S=%u",
++		    "DSP G1=%s[%u] S=%u\n",
 +		    __atomic_load_n(&native_legacy_swap_last_masks[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[2], __ATOMIC_ACQUIRE),
@@ -390,7 +487,18 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    native_legacy_gate_last_name,
 +		    __atomic_load_n(&native_legacy_gate_last_pid, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_external_last_selector, __ATOMIC_ACQUIRE));
++		if (tail > 0) {
++			if ((size_t)tail >= sizeof(text) - (size_t)used) {
++				used = (int)sizeof(text) - 1;
++			} else {
++				used += tail;
++			}
++		}
 +	}
++	cb_obs_append_desc(text, sizeof(text), &used, "BB", bb->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "SB", sb->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "FDR", fdr->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "BIC", bics->first_exit_desc);
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
 +	 * the panel: stop painting status text over SpringBoard. */
@@ -403,7 +511,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
   * development process.  Reading the switch from /defaults avoids spending
-@@ -1683,6 +2078,7 @@
+@@ -1683,6 +2186,7 @@
  	}
  
  	if (panic_on_crash_disabled) {
@@ -411,7 +519,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2287,7 @@
+@@ -1891,6 +2395,7 @@
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -511,7 +619,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 +#define CB_FB_STATUS_X       32u
 +#define CB_FB_STATUS_Y       292u
 +#define CB_FB_PATTERN_X      80u
-+#define CB_FB_PATTERN_Y      1120u
++#define CB_FB_PATTERN_Y      1520u
 +#define CB_FB_PATTERN_W      360u
 +#define CB_FB_PATTERN_H      240u
 +
