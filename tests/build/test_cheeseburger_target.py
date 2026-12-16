@@ -154,6 +154,15 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
 
+    def test_owner_data_mount_uses_packed_seed(self):
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertTrue(board['payload']['adt']['packed_data_ramdisk'])
+        self.assertFalse(board['payload']['adt']['persistent_data'])
+        config = (ROOT / 'devices/cheeseburger/configs/cheeseburger_defconfig').read_text(encoding='utf-8')
+        self.assertIn('CONFIG_XNU_NATIVE_RAM_BLOCK=y', config)
+        self.assertIn('CONFIG_XNU_OWNER_DATA_MOUNT=y', config)
+        self.assertIn('CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F05F9365-CB0A-41FE-9D08-6D4D23635476"', config)
+
     def test_pure_cpu_legacy_display_build_is_wired(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('GopFramebuffer', board['components']['include'])
