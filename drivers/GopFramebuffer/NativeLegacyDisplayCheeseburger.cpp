@@ -25,6 +25,9 @@ extern "C" uint64_t native_legacy_surface_stride(OSObject *), native_legacy_surf
 extern "C" uint32_t native_legacy_surface_format(OSObject *), native_legacy_surface_planes(OSObject *);
 extern "C" void native_legacy_vsync_notify(void *display, uint64_t timestamp, uint64_t continuousTime, uint64_t interval);
 extern "C" bool native_legacy_set_refresh_properties(void *display);
+extern "C" IOReturn native_legacy_original_apply_state_request(void *, const OriginalLegacyStateRequest *, bool);
+extern "C" int native_legacy_original_swap_prepare(void *, void *, void *);
+extern "C" int native_legacy_original_swap_submit(void *, void *, IOUserClient *);
 
 // Bounded screen-visible and image-embedded observations (generic symbols).
 extern "C" {
@@ -36,6 +39,24 @@ volatile uint32_t native_legacy_start_result;
 volatile uint32_t native_legacy_registration_calls;
 volatile uint32_t native_legacy_client_calls;
 volatile int native_legacy_client_status = -1;
+volatile uint32_t native_legacy_external_gate_calls;
+volatile uint32_t native_legacy_external_last_selector;
+volatile uint64_t native_legacy_external_selector_bits[2];
+volatile uint32_t native_legacy_swap_prepare_calls;
+volatile int native_legacy_swap_prepare_status = -1;
+volatile uint32_t native_legacy_swap_submit_calls;
+volatile int native_legacy_swap_submit_status = -1;
+volatile uint32_t native_legacy_swap_submit_id;
+volatile uint32_t native_legacy_swap_submit_words[8];
+volatile uint32_t native_legacy_state_request_calls;
+volatile uint32_t native_legacy_state_request_last[5];
+volatile int native_legacy_state_request_status = -1;
+volatile uint32_t native_legacy_state_after[2];
+volatile uint32_t native_legacy_state_display_zero_calls;
+volatile uint32_t native_legacy_state_power_zero_calls;
+volatile uint32_t native_legacy_live_scheduling;
+volatile uint32_t native_legacy_live_power;
+volatile uint32_t native_legacy_timer_ticks;
 volatile uint32_t native_legacy_swap_validation_calls;
 volatile uint32_t native_legacy_swap_validation_accepted;
 volatile uint32_t native_legacy_swap_validation_reason;
@@ -90,6 +111,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     void removeValidated(const OriginalLegacySwapRequest *request) {
         for (unsigned i = 0; i < 8; ++i) if (validated[i] == request) validated[i] = nullptr;
     }
+    void sampleRawState() {
+        uint32_t scheduling = 0, power = 0;
+        memcpy(&scheduling, reinterpret_cast<const unsigned char *>(this) + kLegacyScheduling, sizeof(scheduling));
+        memcpy(&power, reinterpret_cast<const unsigned char *>(this) + kLegacyPower, sizeof(power));
+        native_legacy_live_scheduling = scheduling;
+        native_legacy_live_power = power;
+    }
     void publishOneLayer() {
         OSDictionary *layers = OSDictionary::withCapacity(1);
         OSNumber *count = OSNumber::withNumber(1ULL, 32);
@@ -102,11 +130,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         // be nonzero before the family's submit path will call validateSwap.
         OriginalLegacyStateRequest request = {0, 1, 0, 1, 0, {0, 0, 0}};
         (void)applyStateRequest(&request, false);
+        sampleRawState();
     }
     static void vsyncFired(OSObject *owner, IOTimerEventSource *) {
         static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();
     }
     void vsyncTick() {
+        native_legacy_timer_ticks = native_legacy_timer_ticks + 1;
+        sampleRawState();
         if (!vsyncTimer) return;
         const uint64_t now = mach_absolute_time();
         const void *head = nullptr;
@@ -151,6 +182,10 @@ public:
     void registerService(IOOptionBits options = 0) override;
     IOReturn setPowerState(unsigned long ordinal, IOService *device) override;
     IOReturn newUserClient(task_t task, void *security, UInt32 type, IOUserClient **client) override;
+    int externalMethodGate(uint32_t selector) override;
+    int swap_prepare(void *first, void *second) override;
+    int swap_submit(void *request, IOUserClient *client) override;
+    IOReturn applyStateRequest(const OriginalLegacyStateRequest *request, bool suppress) override;
     bool isMainDisplay() override;
     IOReturn getDotPitch(uint32_t *pitch) override;
     IOReturn supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) override;
@@ -233,6 +268,7 @@ bool NativeLegacyDisplay::start(IOService *provider) {
         if (status != kIOReturnSuccess) { PMstop(); logicalPM = false; }
     }
     startVsync();
+    sampleRawState();
     native_legacy_start_result = mapping ? 1 : 0;
     return mapping != nullptr;
 }
@@ -268,6 +304,70 @@ IOReturn NativeLegacyDisplay::newUserClient(task_t task, void *security, UInt32 
     native_legacy_client_calls = native_legacy_client_calls + 1;
     IOReturn status = IOMobileFramebufferLegacy::newUserClient(task, security, type, client);
     native_legacy_client_status = status;
+    return status;
+}
+
+int NativeLegacyDisplay::externalMethodGate(uint32_t selector) {
+    native_legacy_external_gate_calls = native_legacy_external_gate_calls + 1;
+    native_legacy_external_last_selector = selector;
+    if (selector < 128) {
+        const unsigned word = selector >> 6;
+        const uint64_t bit = 1ULL << (selector & 63);
+        __atomic_fetch_or(&native_legacy_external_selector_bits[word], bit, __ATOMIC_RELAXED);
+    }
+    sampleRawState();
+    return 0;
+}
+
+int NativeLegacyDisplay::swap_prepare(void *first, void *second) {
+    native_legacy_swap_prepare_calls = native_legacy_swap_prepare_calls + 1;
+    sampleRawState();
+    const int status = native_legacy_original_swap_prepare(this, first, second);
+    native_legacy_swap_prepare_status = status;
+    sampleRawState();
+    return status;
+}
+
+int NativeLegacyDisplay::swap_submit(void *request, IOUserClient *client) {
+    native_legacy_swap_submit_calls = native_legacy_swap_submit_calls + 1;
+    uint32_t words[8] = {};
+    uint32_t swapId = 0;
+    if (request) {
+        memcpy(words, request, sizeof(words));
+        memcpy(&swapId, reinterpret_cast<const unsigned char *>(request) + 0x50, sizeof(swapId));
+    }
+    for (unsigned i = 0; i < 8; ++i) native_legacy_swap_submit_words[i] = words[i];
+    native_legacy_swap_submit_id = swapId;
+    sampleRawState();
+    const int status = native_legacy_original_swap_submit(this, request, client);
+    native_legacy_swap_submit_status = status;
+    sampleRawState();
+    return status;
+}
+
+IOReturn NativeLegacyDisplay::applyStateRequest(const OriginalLegacyStateRequest *request, bool suppress) {
+    native_legacy_state_request_calls = native_legacy_state_request_calls + 1;
+    if (request) {
+        native_legacy_state_request_last[0] = request->skipDisplay;
+        native_legacy_state_request_last[1] = request->display;
+        native_legacy_state_request_last[2] = request->skipPower;
+        native_legacy_state_request_last[3] = request->power;
+        native_legacy_state_request_last[4] = request->suppressApply;
+        if (!request->skipDisplay && !request->display) {
+            native_legacy_state_display_zero_calls = native_legacy_state_display_zero_calls + 1;
+        }
+        if (!request->skipPower && !request->power) {
+            native_legacy_state_power_zero_calls = native_legacy_state_power_zero_calls + 1;
+        }
+    } else {
+        for (unsigned i = 0; i < 5; ++i) native_legacy_state_request_last[i] = 0;
+    }
+    sampleRawState();
+    const IOReturn status = native_legacy_original_apply_state_request(this, request, suppress);
+    native_legacy_state_request_status = status;
+    sampleRawState();
+    native_legacy_state_after[0] = native_legacy_live_scheduling;
+    native_legacy_state_after[1] = native_legacy_live_power;
     return status;
 }
 
