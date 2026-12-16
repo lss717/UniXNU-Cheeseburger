@@ -2,15 +2,14 @@
 #define UNIXNU_LOG_USB_H
 
 #include "UniXNULogFormat.h"
-#include "UniXNULogPolicy.h"
-#include "UniXNULogRuntime.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Transport-independent CDC session bookkeeping.  A DWC3/CDC ACM transport
- * calls configured/closed/fault/bulk-in; this layer never touches hardware. */
+/* Transport-independent CDC ACM session bookkeeping.  The DWC3/CDC ACM
+ * transport is responsible for writing completed Bulk-IN frames; this layer
+ * only tracks the current session, completion count and drop accounting. */
 struct UniXNULogUsbSession {
     uint32_t boot_id;
     uint32_t next_sequence;
@@ -32,14 +31,6 @@ UniXNULogUsbSessionInit(struct UniXNULogUsbSession *session, uint32_t boot_id)
 }
 
 static inline void
-UniXNULogUsbSessionPublish(const struct UniXNULogUsbSession *session)
-{
-    unixnu_log_usb_publish_status(session->session, session->completions,
-        session->last_completion_ms, session->configured, session->host_open,
-        session->fault);
-}
-
-static inline void
 UniXNULogUsbSessionConfigured(struct UniXNULogUsbSession *session,
                               uint64_t now_ms, uint64_t new_session)
 {
@@ -49,7 +40,6 @@ UniXNULogUsbSessionConfigured(struct UniXNULogUsbSession *session,
     session->session = new_session;
     session->completions = 0;
     session->last_completion_ms = now_ms;
-    UniXNULogUsbSessionPublish(session);
 }
 
 static inline void
@@ -57,7 +47,6 @@ UniXNULogUsbSessionHostOpen(struct UniXNULogUsbSession *session, uint64_t now_ms
 {
     session->host_open = 1;
     session->last_completion_ms = now_ms;
-    UniXNULogUsbSessionPublish(session);
 }
 
 static inline void
@@ -66,7 +55,6 @@ UniXNULogUsbSessionClosed(struct UniXNULogUsbSession *session, uint64_t now_ms)
     session->configured = 0;
     session->host_open = 0;
     session->last_completion_ms = now_ms;
-    UniXNULogUsbSessionPublish(session);
 }
 
 static inline void
@@ -74,7 +62,6 @@ UniXNULogUsbSessionFault(struct UniXNULogUsbSession *session, uint64_t now_ms)
 {
     session->fault = 1;
     session->last_completion_ms = now_ms;
-    UniXNULogUsbSessionPublish(session);
 }
 
 static inline void
@@ -84,8 +71,6 @@ UniXNULogUsbSessionBulkInComplete(struct UniXNULogUsbSession *session,
     session->completions += 1;
     session->last_completion_ms = now_ms;
     session->fault = 0;
-    UniXNULogUsbSessionPublish(session);
-    unixnu_log_usb_note_bulk_in(now_ms);
 }
 
 static inline void

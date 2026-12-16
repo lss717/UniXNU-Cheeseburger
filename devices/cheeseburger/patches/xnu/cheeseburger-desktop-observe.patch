@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,718 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,648 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -75,27 +75,6 @@ index 84b9a67..9681617 100644
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
-+extern volatile unsigned int unixnu_uioc_bad_count;
-+extern volatile unsigned int unixnu_uioc_last_selector;
-+extern volatile unsigned int unixnu_uioc_last_pid;
-+extern volatile unsigned int unixnu_uioc_rc_before;
-+extern volatile unsigned int unixnu_uioc_rc_after;
-+extern volatile int unixnu_uioc_ipc_before;
-+extern volatile int unixnu_uioc_ipc_after;
-+extern volatile unsigned long long unixnu_uioc_vtable_before;
-+extern volatile unsigned long long unixnu_uioc_vtable_after;
-+extern char unixnu_uioc_last_class[32];
-+extern volatile unsigned int unixnu_ioreg_bad_count;
-+extern volatile unsigned int unixnu_ioreg_last_pid;
-+extern volatile unsigned int unixnu_ioreg_last_relation;
-+extern volatile unsigned int unixnu_ioreg_last_index;
-+extern volatile unsigned int unixnu_ioreg_last_count;
-+extern volatile unsigned int unixnu_ioreg_last_kept;
-+extern volatile unsigned long long unixnu_ioreg_last_object;
-+extern volatile unsigned long long unixnu_ioreg_last_vtable;
-+extern char unixnu_ioreg_last_parent[32];
-+extern char unixnu_ioreg_last_plane[32];
-+extern char unixnu_ioreg_last_proc[32];
 +/* 20G81 pure-CPU Legacy display telemetry (NativeLegacyDisplayCheeseburger.cpp). */
 +extern volatile unsigned int native_legacy_stage;
 +extern volatile int native_legacy_meta_status;
@@ -175,8 +154,8 @@ index 84b9a67..9681617 100644
 +static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
 +	{ "backboardd", 0 },
 +	{ "SpringBoard", 0 },
-+	{ "containermanagerd", 0 },
-+	{ "containermanagerd_system", 0 },
++	{ "IOMFB_FDR", 1 },
++	{ "IOMFB_bi", 1 },
 +};
 +
 +volatile unsigned int cb_obs_launchd_seen = 0;
@@ -379,7 +358,7 @@ index 84b9a67..9681617 100644
 +
 +	if (p == NULL || p->p_name == NULL || (fd != 1 && fd != 2) ||
 +	    buf == USER_ADDR_NULL || nbyte == 0 ||
-+	    strncmp(p->p_name, "containermanagerd", 16) != 0) {
++	    strcmp(p->p_name, "backboardd") != 0) {
 +		return;
 +	}
 +	take = (nbyte > sizeof(tmp)) ? sizeof(tmp) : (size_t)nbyte;
@@ -429,8 +408,7 @@ index 84b9a67..9681617 100644
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
 +		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
 +	}
-+	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[2] ||
-+	    t == &cb_obs_targets[3]) && (ns != 0 || code != 0)) {
++	if (t == &cb_obs_targets[0] && (ns != 0 || code != 0)) {
 +		cb_obs_capture_bt();
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
@@ -557,12 +535,12 @@ index 84b9a67..9681617 100644
 +	char text[2048];
 +	struct cb_obs_target *bb = &cb_obs_targets[0];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
-+	struct cb_obs_target *cm = &cb_obs_targets[2];
-+	struct cb_obs_target *cms = &cb_obs_targets[3];
++	struct cb_obs_target *fdr = &cb_obs_targets[2];
++	struct cb_obs_target *bics = &cb_obs_targets[3];
 +	unsigned int bb_ok = bb->successes;
 +	unsigned int sb_ok = sb->successes;
-+	unsigned int cm_ok = cm->successes;
-+	unsigned int cms_ok = cms->successes;
++	unsigned int fdr_ok = fdr->successes;
++	unsigned int bics_ok = bics->successes;
 +	int used;
 +
 +	(void)param0;
@@ -572,8 +550,8 @@ index 84b9a67..9681617 100644
 +	    "BB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS\n"
-+	    "CM A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
-+	    "CMS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
++	    "HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
++	    "HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
 +	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d\n"
 +	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n",
 +	    cb_obs_elapsed_ms(),
@@ -592,10 +570,10 @@ index 84b9a67..9681617 100644
 +	    sb->last_exit_ns, sb->last_exit_code, sb->last_exit_ms,
 +	    cb_obs_last_demoted_name, cb_obs_last_demoted_pid,
 +	    cb_obs_last_demoted_ns, cb_obs_last_demoted_code, cb_obs_last_demoted_ms,
-+	    cm->attempts, cm_ok, cm->exits, cm_ok > 0 ? cm_ok - 1 : 0, cm->alive,
-+	    cm->first_exit_ns, cm->first_exit_code, cm->first_exit_ms,
-+	    cms->attempts, cms_ok, cms->exits, cms_ok > 0 ? cms_ok - 1 : 0, cms->alive,
-+	    cms->first_exit_ns, cms->first_exit_code, cms->first_exit_ms,
++	    fdr->attempts, fdr_ok, fdr->exits, fdr_ok > 0 ? fdr_ok - 1 : 0, fdr->alive,
++	    fdr->first_exit_ns, fdr->first_exit_code, fdr->first_exit_ms,
++	    bics->attempts, bics_ok, bics->exits, bics_ok > 0 ? bics_ok - 1 : 0, bics->alive,
++	    bics->first_exit_ns, bics->first_exit_code, bics->first_exit_ms,
 +	    __atomic_load_n(&native_legacy_stage, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_meta_status, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_init_result, __ATOMIC_ACQUIRE),
@@ -615,57 +593,6 @@ index 84b9a67..9681617 100644
 +	if (used < 0) {
 +		used = 0;
 +	}
-+	if (__atomic_load_n(&unixnu_ioreg_bad_count, __ATOMIC_ACQUIRE) != 0 &&
-+	    (size_t)used < sizeof(text)) {
-+		int ioreg = snprintf(text + used, sizeof(text) - (size_t)used,
-+		    "IOREG bad=%u pid=%u proc=%.15s rel=%u idx=%u/%u keep=%u\n"
-+		    "IORG2 parent=%.15s plane=%.10s obj=%llx vt=%llx\n",
-+		    __atomic_load_n(&unixnu_ioreg_bad_count, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_ioreg_last_pid, __ATOMIC_ACQUIRE),
-+		    unixnu_ioreg_last_proc,
-+		    __atomic_load_n(&unixnu_ioreg_last_relation, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_ioreg_last_index, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_ioreg_last_count, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_ioreg_last_kept, __ATOMIC_ACQUIRE),
-+		    unixnu_ioreg_last_parent, unixnu_ioreg_last_plane,
-+		    (unsigned long long)__atomic_load_n(&unixnu_ioreg_last_object, __ATOMIC_ACQUIRE),
-+		    (unsigned long long)__atomic_load_n(&unixnu_ioreg_last_vtable, __ATOMIC_ACQUIRE));
-+		if (ioreg > 0) {
-+			if ((size_t)ioreg >= sizeof(text) - (size_t)used) {
-+				used = (int)sizeof(text) - 1;
-+			} else {
-+				used += ioreg;
-+			}
-+		}
-+	}
-+	if (__atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE) != 0 &&
-+	    (size_t)used < sizeof(text)) {
-+		int uioc = snprintf(text + used, sizeof(text) - (size_t)used,
-+		    "UIOC bad=%u cls=%.15s pid=%u sel=%x rc=%x->%x\n"
-+		    "UIOC2 ipc=%d->%d vt=%llx->%llx\n",
-+		    __atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE),
-+		    unixnu_uioc_last_class,
-+		    __atomic_load_n(&unixnu_uioc_last_pid, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_uioc_last_selector, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_uioc_rc_before, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_uioc_rc_after, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_uioc_ipc_before, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&unixnu_uioc_ipc_after, __ATOMIC_ACQUIRE),
-+		    (unsigned long long)__atomic_load_n(&unixnu_uioc_vtable_before, __ATOMIC_ACQUIRE),
-+		    (unsigned long long)__atomic_load_n(&unixnu_uioc_vtable_after, __ATOMIC_ACQUIRE));
-+		if (uioc > 0) {
-+			if ((size_t)uioc >= sizeof(text) - (size_t)used) {
-+				used = (int)sizeof(text) - 1;
-+			} else {
-+				used += uioc;
-+			}
-+		}
-+	}
-+	cb_obs_append_desc(text, sizeof(text), &used, "BB", bb->first_exit_desc);
-+	cb_obs_append_desc(text, sizeof(text), &used, "SB", sb->first_exit_desc);
-+	cb_obs_append_desc(text, sizeof(text), &used, "CM", cm->first_exit_desc);
-+	cb_obs_append_desc(text, sizeof(text), &used, "CMS", cms->first_exit_desc);
-+	cb_obs_append_err(text, sizeof(text), &used);
 +	if ((size_t)used < sizeof(text)) {
 +		int tail = snprintf(text + used, sizeof(text) - (size_t)used,
 +		    "DSP M=%08X/%08X/%08X D=%ux%u\n"
@@ -764,12 +691,15 @@ index 84b9a67..9681617 100644
 +			}
 +		}
 +	}
++	cb_obs_append_desc(text, sizeof(text), &used, "BB", bb->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "SB", sb->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "FDR", fdr->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "BIC", bics->first_exit_desc);
++	cb_obs_append_err(text, sizeof(text), &used);
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
 +	 * the panel: stop painting status text over SpringBoard. */
-+	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0 ||
-+	    __atomic_load_n(&unixnu_uioc_bad_count, __ATOMIC_ACQUIRE) != 0 ||
-+	    __atomic_load_n(&unixnu_ioreg_bad_count, __ATOMIC_ACQUIRE) != 0) {
++	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0) {
 +		(void)cheeseburger_fb_status(text);
 +	}
 +}
@@ -777,7 +707,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2395,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2229,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -785,7 +715,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2604,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2438,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  

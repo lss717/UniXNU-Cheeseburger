@@ -49,8 +49,10 @@ The driver rereads the response with READ(10).
 The response stage is meaningful even when it is zero: a zero stage proves the
 writer ran but does not prove that topology parsing returned. The `TOPO` stage
 is positive evidence only when it appears in an independently read response.
-Tests use the separately qualified, ring-external reserved tail block and never
-write GPT, the filesystem or another partition.
+Tests use the separately qualified final block of `userdata_ios`, outside the
+current root image, and never write GPT, the filesystem or another partition.
+This opt-in diagnostic is not a log persistence path; the image builder does
+not reserve a log tail.
 
 ## Read-only diagnostic
 
