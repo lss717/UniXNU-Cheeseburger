@@ -1,0 +1,23 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6311,6 +6311,11 @@
+ 	} else {
+ 		io_object_t ref_current_task = iokit_lookup_connect_ref_current_task((mach_port_name_t) ref);
+ 		if ((userClient = OSDynamicCast(IOUserClient, ref_current_task))) {
++			/* Keep a local reference across the external trap.  A 20G81 user
++			 * client can finalize itself while its trap is running; the old
++			 * path then re-cast already-freed storage in
++			 * iokit_remove_connect_reference and took a data abort. */
++			userClient->retain();
+ 			IOExternalTrap *trap = NULL;
+ 			IOService *target = NULL;
+ 
+@@ -6333,6 +6338,7 @@
+ 			}
+ 
+ 			iokit_remove_connect_reference(userClient);
++			userClient->release();
+ 		} else {
+ 			OSSafeReleaseNULL(ref_current_task);
+ 		}
