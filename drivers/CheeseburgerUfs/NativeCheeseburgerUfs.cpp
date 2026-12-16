@@ -56,6 +56,8 @@ volatile uint32_t cheeseburger_ufs_owner_volume_uuid_matches = 0;
 volatile uint32_t cheeseburger_ufs_owner_volume_window_matches = 0;
 volatile uint32_t cheeseburger_ufs_owner_volume_device_matches = 0;
 extern kern_return_t kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *);
+    extern uint64_t early_random(void);
+    extern bool ml_static_mfree_prepare(vm_offset_t, vm_size_t);
 extern void thread_deallocate(thread_t);
 extern thread_t current_thread(void);
 extern kern_return_t thread_terminate(thread_t);
@@ -2162,4 +2164,11 @@ extern "C" int native_ufs_store_sync(void)
 extern "C" unsigned native_ufs_store_gpt_check(void)
 {
     return 0;
+}
+
+/* The iOS 16.6.1 profile does not carry payload-addon-release.patch; return
+ * false so NativeRamBlock keeps the packed seed pages resident. */
+extern "C" bool ml_static_mfree_prepare(vm_offset_t, vm_size_t)
+{
+    return false;
 }
