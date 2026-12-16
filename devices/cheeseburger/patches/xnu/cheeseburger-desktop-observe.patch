@@ -1,10 +1,68 @@
-diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
---- a/bsd/kern/kern_exit.c
-+++ b/bsd/kern/kern_exit.c
-@@ -1664,6 +1664,509 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 4513258..cb1ea01 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7868,6 +7868,10 @@ done:
+ }
+ #endif
+ 
++extern void cb_obs_note_launchd(void);
++extern void cb_obs_note_exec_attempt(proc_t p);
++extern void cb_obs_note_exec_success(proc_t p);
++
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
+ {
+@@ -7948,7 +7952,11 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path,
+ 	 */
+ 	set_security_token(p);
+ 
+-	return execve(p, &init_exec_args, retval);
++	error = execve(p, &init_exec_args, retval);
++	if (error == 0) {
++		cb_obs_note_launchd();
++	}
++	return error;
  }
  
- /*
+ static const char * init_programs[] = {
+@@ -8477,7 +8485,9 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	int spawn = (imgp->ip_flags & IMGPF_SPAWN);
+ 	const int vfexec = 0;
+ 	os_reason_t signature_failure_reason = OS_REASON_NULL;
++	boolean_t cb_obs_failed = FALSE;
+ 
++	cb_obs_note_exec_attempt(p);
+ 	/*
+ 	 * Override inherited code signing flags with the
+ 	 * ones for the process that is being successfully
+@@ -8725,6 +8735,7 @@ done:
+ 			    SIGKILL, signature_failure_reason);
+ 			signature_failure_reason = OS_REASON_NULL;
+ 			error = 0;
++			cb_obs_failed = TRUE;
+ 		} else {
+ 			assert(signature_failure_reason != OS_REASON_NULL);
+ 			psignal_with_reason(p, SIGKILL, signature_failure_reason);
+@@ -8738,6 +8749,9 @@ done:
+ 
+ 	/* If we hit this, we likely would have leaked an exit reason */
+ 	assert(signature_failure_reason == OS_REASON_NULL);
++	if (error == 0 && !cb_obs_failed) {
++		cb_obs_note_exec_success(p);
++	}
+ 	return error;
+ }
+ 
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index 84b9a67..560845e 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1663,6 +1663,512 @@ _proc_is_fatal_reason(os_reason_t reason)
+ 	return true;
+ }
+ 
++/*
 + * Cheeseburger userland/framebuffer observation (non-fatal).
 + *
 + * The production panic_on_crash_disabled policy below is kept as-is.  This
@@ -69,6 +127,8 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +extern volatile unsigned long long native_legacy_transfer_bytes;
 +extern volatile unsigned int native_legacy_vsync_calls;
 +extern volatile int native_legacy_pm_status;
++extern volatile int native_owner_view_stage;
++extern volatile int native_owner_view_status;
 +extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
 +#define CB_OBS_TARGET_COUNT 4
@@ -426,7 +486,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    "DSP W=%08X/%08X/%08X/%08X\n"
 +		    "DSP AS=%u ZD=%u ZP=%u\n"
 +		    "DSP AR=%u/%u/%u/%u/%u\n"
-+		    "DSP PS=%u/%u WH=%ux%u VT=%u\n"
++		    "DSP PS=%u/%u WH=%ux%u VT=%u VW=%d/%d\n"
 +		    "DSP AZ=%u/%u ASR=%d DP=%u/%d\n"
 +		    "DSP C0=%s[%u]/%u C1=%s[%u]/%u\n"
 +		    "DSP C2=%s[%u]/%u\n"
@@ -467,6 +527,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    __atomic_load_n(&native_legacy_live_width, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_live_height, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_timer_ticks, __ATOMIC_ACQUIRE),
++		    native_owner_view_stage, native_owner_view_status,
 +		    __atomic_load_n(&native_legacy_state_after[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_after[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_request_status, __ATOMIC_ACQUIRE),
@@ -507,11 +568,10 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	}
 +}
 +
-+/*
+ /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-  * development process.  Reading the switch from /defaults avoids spending
-@@ -1683,6 +2186,7 @@
+@@ -1683,6 +2189,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -519,7 +579,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2395,7 @@
+@@ -1891,6 +2398,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -527,63 +587,8 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
  	}
-diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
---- a/bsd/kern/kern_exec.c
-+++ b/bsd/kern/kern_exec.c
-@@ -7790,6 +7790,10 @@
- }
- #endif
- 
-+extern void cb_obs_note_launchd(void);
-+extern void cb_obs_note_exec_attempt(proc_t p);
-+extern void cb_obs_note_exec_success(proc_t p);
-+
- static int
- load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
- {
-@@ -7870,7 +7874,11 @@
- 	 */
- 	set_security_token(p);
- 
--	return execve(p, &init_exec_args, retval);
-+	error = execve(p, &init_exec_args, retval);
-+	if (error == 0) {
-+		cb_obs_note_launchd();
-+	}
-+	return error;
- }
- 
- static const char * init_programs[] = {
-@@ -8399,7 +8407,9 @@
- 	int spawn = (imgp->ip_flags & IMGPF_SPAWN);
- 	const int vfexec = 0;
- 	os_reason_t signature_failure_reason = OS_REASON_NULL;
--
-+	boolean_t cb_obs_failed = FALSE;
-+
-+	cb_obs_note_exec_attempt(p);
- 	/*
- 	 * Override inherited code signing flags with the
- 	 * ones for the process that is being successfully
-@@ -8647,6 +8657,7 @@
- 			    SIGKILL, signature_failure_reason);
- 			signature_failure_reason = OS_REASON_NULL;
- 			error = 0;
-+			cb_obs_failed = TRUE;
- 		} else {
- 			assert(signature_failure_reason != OS_REASON_NULL);
- 			psignal_with_reason(p, SIGKILL, signature_failure_reason);
-@@ -8660,6 +8671,9 @@
- 
- 	/* If we hit this, we likely would have leaked an exit reason */
- 	assert(signature_failure_reason == OS_REASON_NULL);
-+	if (error == 0 && !cb_obs_failed) {
-+		cb_obs_note_exec_success(p);
-+	}
- 	return error;
- }
- 
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index dbe250b..642987e 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -94,6 +94,7 @@
@@ -594,7 +599,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,248 @@
+@@ -3341,3 +3342,248 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */

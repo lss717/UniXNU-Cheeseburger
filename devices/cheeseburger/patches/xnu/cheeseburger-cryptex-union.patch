@@ -1,0 +1,96 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 13eb246..4513258 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -6781,6 +6781,81 @@ native_owner_cache_checkpoint(int status, int authorized)
+ 	__asm__ volatile("" : : "r"(status), "r"(authorized) : "memory");
+ }
+ 
++#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
++extern volatile int native_bindfs_boot_mount;
++volatile int native_owner_view_stage = 0;
++volatile int native_owner_view_status = -1;
++
++static int
++native_owner_view_mount(proc_t p, user_addr_t scratch, const char *source, const char *point)
++{
++	struct mount_args request = {.type = scratch + 0x700, .path = scratch + 0x720,
++	    .flags = MNT_RDONLY | MNT_UNION, .data = scratch + 0x800};
++	int32_t result = 0;
++	int error;
++
++	if ((error = copyout("bindfs", request.type, 7)) != 0 ||
++	    (error = copyout(point, request.path, strlen(point) + 1)) != 0 ||
++	    (error = copyout(source, request.data, strlen(source) + 1)) != 0) {
++		return error;
++	}
++	native_bindfs_boot_mount = 1;
++	error = mount(p, &request, &result);
++	native_bindfs_boot_mount = 0;
++	return error;
++}
++
++static int
++native_owner_view_probe(const char *path)
++{
++	vnode_t probe = NULLVP;
++	int error = vnode_lookup(path, 0, &probe, vfs_context_current());
++
++	if (error) {
++		return error;
++	}
++	if (vnode_vtype(probe) != VREG) {
++		error = EIO;
++	}
++	vnode_put(probe);
++	return error;
++}
++
++static void
++native_owner_view_prepare(proc_t p, user_addr_t scratch)
++{
++	int error = 0;
++
++	native_owner_view_stage = 1;
++	if ((error = native_owner_view_mount(p, scratch, "/private/preboot/System", "/System")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 2;
++	if ((error = native_owner_view_probe("/System/Library/PrivateFrameworks/UIKitCore.framework/Info.plist")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 3;
++	if ((error = native_owner_view_probe("/System/Library/Frameworks/WebKit.framework/Info.plist")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 4;
++	if ((error = native_owner_view_mount(p, scratch, "/private/preboot/usr", "/usr")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 5;
++	if ((error = native_owner_view_probe("/usr/lib/dyld")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 6;
++	if ((error = native_owner_view_probe("/usr/lib/libobjc-trampolines.dylib")) != 0) {
++		goto done;
++	}
++	native_owner_view_stage = 7;
++done:
++	native_owner_view_status = error;
++}
++#endif
++
+ static int
+ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+ {
+@@ -6891,6 +6966,9 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+ 	    (error = copyout(environment_vector, scratch + 0x500, sizeof(environment_vector))) != 0) goto done;
+ #if defined(XNU_OWNER_CRYPTEX_FILES) && XNU_OWNER_CRYPTEX_FILES
+ 	if ((error = copyout(fallback, scratch + 0x600, strlen(fallback) + 1)) != 0) goto done;
++#endif
++#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
++	native_owner_view_prepare(p, scratch);
+ #endif
+ 	*envp = scratch + 0x500;
+ 	native_owner_cache_stage = 6;
