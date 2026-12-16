@@ -38,6 +38,10 @@ volatile uint32_t native_legacy_client_calls;
 volatile int native_legacy_client_status = -1;
 volatile uint32_t native_legacy_swap_validation_calls;
 volatile uint32_t native_legacy_swap_validation_accepted;
+volatile uint32_t native_legacy_swap_validation_reason;
+volatile uint32_t native_legacy_swap_last_masks[3];
+volatile uint32_t native_legacy_swap_last_dims[2];
+volatile uint32_t native_legacy_swap_last_surface[4];
 volatile uint32_t native_legacy_transfer_calls;
 volatile uint32_t native_legacy_transfer_ok;
 volatile int native_legacy_transfer_status = -1;
@@ -94,7 +98,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         OSSafeReleaseNULL(layers);
     }
     void announcePoweredByFirmware() {
-        OriginalLegacyStateRequest request = {1, 0, 0, 1, 1, {0, 0, 0}};
+        // 20G81 +0x1474 (display/scheduling) and +0x1478 (power) must both
+        // be nonzero before the family's submit path will call validateSwap.
+        OriginalLegacyStateRequest request = {0, 1, 0, 1, 0, {0, 0, 0}};
         (void)applyStateRequest(&request, false);
     }
     static void vsyncFired(OSObject *owner, IOTimerEventSource *) {
@@ -318,6 +324,16 @@ bool NativeLegacyDisplay::getRefreshAttributes(uint64_t *words, bool fixed) {
 bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request) {
     native_legacy_swap_validation_calls = native_legacy_swap_validation_calls + 1;
     bool accepted = false;
+    uint32_t reason = 1;
+    native_legacy_swap_last_masks[0] = 0;
+    native_legacy_swap_last_masks[1] = 0;
+    native_legacy_swap_last_masks[2] = 0;
+    native_legacy_swap_last_dims[0] = 0;
+    native_legacy_swap_last_dims[1] = 0;
+    native_legacy_swap_last_surface[0] = 0;
+    native_legacy_swap_last_surface[1] = 0;
+    native_legacy_swap_last_surface[2] = 0;
+    native_legacy_swap_last_surface[3] = 0;
     if (request && mapping) {
         const auto *bytes = reinterpret_cast<const unsigned char *>(request);
         auto word = [&](unsigned offset) {
@@ -325,14 +341,21 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
             memcpy(&value, bytes + offset, 4);
             return value;
         };
+        const uint32_t updated = word(kRequestMasks), disabled = word(kRequestMasks + 4), background = word(kRequestMasks + 8);
+        native_legacy_swap_last_masks[0] = updated;
+        native_legacy_swap_last_masks[1] = disabled;
+        native_legacy_swap_last_masks[2] = background;
+        const uint32_t reqWidth = word(kRequestDims), reqHeight = word(kRequestDims + 4);
+        native_legacy_swap_last_dims[0] = reqWidth;
+        native_legacy_swap_last_dims[1] = reqHeight;
         OSObject *surfaces[4] = {};
         memcpy(surfaces, bytes + kRequestSurfaces, sizeof(surfaces));
+        OSObject *surface = surfaces[0];
         uint32_t width = 0, height = 0;
         getDisplayDimensions(&width, &height);
-        const uint32_t updated = word(kRequestMasks), disabled = word(kRequestMasks + 4), background = word(kRequestMasks + 8);
         const bool singleLayer = native_legacy_single_layer_state(updated, disabled, background);
         const bool blankState = native_legacy_blank_state(updated, disabled, background);
-        bool geometry = width && height && word(kRequestDims) == width && word(kRequestDims + 4) == height;
+        bool geometry = width && height && reqWidth == width && reqHeight == height;
         if (geometry) {
             uint32_t r0[4] = {}, r1[4] = {};
             memcpy(r0, bytes + kRequestRect0, sizeof(r0));
@@ -342,19 +365,47 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
         }
         const bool options = word(kRequestOptions) == 0 && word(kRequestOptions + 4) == 0 && word(kRequestOptions + 8) == 0;
         const bool noExtra = !surfaces[1] && !surfaces[2] && !surfaces[3];
-        if (geometry && options && singleLayer && surfaces[0] && noExtra && surfaces[0]->metaCast("IOSurface")) {
-            OSObject *surface = surfaces[0];
-            IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
-            const uint32_t format = native_legacy_surface_format(surface), planes = native_legacy_surface_planes(surface);
-            const uint64_t stride = native_legacy_surface_stride(surface), allocation = native_legacy_surface_allocation(surface);
-            const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
-            accepted = native_legacy_surface_width(surface) >= width && native_legacy_surface_height(surface) >= height
-                && bgra && memory && memory->metaCast("IOMemoryDescriptor")
-                && native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength());
-        } else if (geometry && options && blankState && !surfaces[0] && noExtra) {
+        if (!(singleLayer || blankState)) {
+            reason = 2;
+        } else if (!geometry) {
+            reason = 3;
+        } else if (!options) {
+            reason = 4;
+        } else if (!noExtra) {
+            reason = 5;
+        } else if (surface) {
+            if (!singleLayer) {
+                reason = 5;
+            } else if (!surface->metaCast("IOSurface")) {
+                reason = 6;
+            } else {
+                const uint32_t surfaceWidth = native_legacy_surface_width(surface);
+                const uint32_t surfaceHeight = native_legacy_surface_height(surface);
+                const uint32_t format = native_legacy_surface_format(surface), planes = native_legacy_surface_planes(surface);
+                native_legacy_swap_last_surface[0] = surfaceWidth;
+                native_legacy_swap_last_surface[1] = surfaceHeight;
+                native_legacy_swap_last_surface[2] = format;
+                native_legacy_swap_last_surface[3] = planes;
+                IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+                const uint64_t stride = native_legacy_surface_stride(surface), allocation = native_legacy_surface_allocation(surface);
+                const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
+                if (surfaceWidth >= width && surfaceHeight >= height && bgra
+                    && memory && memory->metaCast("IOMemoryDescriptor")
+                    && native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength())) {
+                    accepted = true;
+                    reason = 0;
+                } else {
+                    reason = 7;
+                }
+            }
+        } else if (blankState) {
             accepted = true;
+            reason = 0;
+        } else {
+            reason = 5;
         }
     }
+    native_legacy_swap_validation_reason = reason;
     if (accepted) {
         addValidated(request);
         native_legacy_swap_validation_accepted = native_legacy_swap_validation_accepted + 1;
