@@ -10,4 +10,5 @@ cheeseburger-skip-exec-policy.patch
 cheeseburger-dyld-cache-diag.patch
 cheeseburger-dyld-preflight-diag.patch
 cheeseburger-panic-on-crash-disabled.patch
+cheeseburger-cryptex-union.patch
 cheeseburger-desktop-observe.patch
