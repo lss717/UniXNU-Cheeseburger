@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1664,6 +1664,371 @@
+@@ -1664,6 +1664,401 @@
  }
  
  /*
@@ -29,6 +29,19 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +extern volatile unsigned int native_legacy_external_gate_calls;
 +extern volatile unsigned int native_legacy_external_last_selector;
 +extern volatile unsigned long long native_legacy_external_selector_bits[2];
++extern char native_legacy_client_names[4][9];
++extern char native_legacy_gate_first_name[9];
++extern char native_legacy_gate_last_name[9];
++extern volatile unsigned int native_legacy_client_pids[4];
++extern volatile unsigned int native_legacy_client_types[4];
++extern volatile unsigned int native_legacy_gate_first_pid;
++extern volatile unsigned int native_legacy_gate_last_pid;
++extern volatile unsigned int native_legacy_gate_first_selector;
++extern volatile unsigned int native_legacy_dot_pitch_calls;
++extern volatile unsigned int native_legacy_dot_pitch_value;
++extern volatile int native_legacy_dot_pitch_status;
++extern volatile unsigned int native_legacy_live_width;
++extern volatile unsigned int native_legacy_live_height;
 +extern volatile unsigned int native_legacy_swap_prepare_calls;
 +extern volatile int native_legacy_swap_prepare_status;
 +extern volatile unsigned int native_legacy_swap_submit_calls;
@@ -266,10 +279,8 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	(void)param1;
 +	used = snprintf(text, sizeof(text),
 +	    "CB-OBS %lluMS UP=%u XEC=%u DEM=%u TEST=%u%u STOP=%u MOG=%d\n"
-+	    "BB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
-+	    "BB EX0=%u/%llX AT=%lluMS\n"
-+	    "SB ATT=%u OK=%u EX=%u RST=%u ALV=%u\n"
-+	    "SB EX0=%u/%llX AT=%lluMS\n"
++	    "BB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
++	    "SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS\n"
 +	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d\n"
 +	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n",
@@ -283,8 +294,10 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    __atomic_load_n(&native_mobile_graphics_load_status, __ATOMIC_ACQUIRE),
 +	    bb->attempts, bb_ok, bb->exits, bb_ok > 0 ? bb_ok - 1 : 0, bb->alive,
 +	    bb->first_exit_ns, bb->first_exit_code, bb->first_exit_ms,
++	    bb->last_exit_ns, bb->last_exit_code, bb->last_exit_ms,
 +	    sb->attempts, sb_ok, sb->exits, sb_ok > 0 ? sb_ok - 1 : 0, sb->alive,
 +	    sb->first_exit_ns, sb->first_exit_code, sb->first_exit_ms,
++	    sb->last_exit_ns, sb->last_exit_code, sb->last_exit_ms,
 +	    cb_obs_last_demoted_name, cb_obs_last_demoted_pid,
 +	    cb_obs_last_demoted_ns, cb_obs_last_demoted_code, cb_obs_last_demoted_ms,
 +	    __atomic_load_n(&native_legacy_stage, __ATOMIC_ACQUIRE),
@@ -314,11 +327,14 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    "DSP EXS=%016llX/%016llX\n"
 +		    "DSP SP=%u/%d SW=%u/%d ID=%X\n"
 +		    "DSP W=%08X/%08X/%08X/%08X\n"
-+		    "DSP W2=%08X/%08X/%08X/%08X\n"
 +		    "DSP AS=%u ZD=%u ZP=%u\n"
 +		    "DSP AR=%u/%u/%u/%u/%u\n"
-+		    "DSP PS=%u/%u VT=%u VS=%u\n"
-+		    "DSP AZ=%u/%u ASR=%d",
++		    "DSP PS=%u/%u WH=%ux%u VT=%u\n"
++		    "DSP AZ=%u/%u ASR=%d DP=%u/%d\n"
++		    "DSP C0=%s[%u]/%u C1=%s[%u]/%u\n"
++		    "DSP C2=%s[%u]/%u\n"
++		    "DSP G0=%s[%u] S=%u\n"
++		    "DSP G1=%s[%u] S=%u",
 +		    __atomic_load_n(&native_legacy_swap_last_masks[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_masks[2], __ATOMIC_ACQUIRE),
@@ -341,10 +357,6 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    __atomic_load_n(&native_legacy_swap_submit_words[1], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_submit_words[2], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_submit_words[3], __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_submit_words[4], __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_submit_words[5], __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_submit_words[6], __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_submit_words[7], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_request_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_display_zero_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_power_zero_calls, __ATOMIC_ACQUIRE),
@@ -355,11 +367,29 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    __atomic_load_n(&native_legacy_state_request_last[4], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_live_scheduling, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_live_power, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_live_width, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_live_height, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_timer_ticks, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_vsync_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_after[0], __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_state_after[1], __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_state_request_status, __ATOMIC_ACQUIRE));
++		    __atomic_load_n(&native_legacy_state_request_status, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_dot_pitch_value, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_dot_pitch_status, __ATOMIC_ACQUIRE),
++		    native_legacy_client_names[0],
++		    __atomic_load_n(&native_legacy_client_pids[0], __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_client_types[0], __ATOMIC_ACQUIRE),
++		    native_legacy_client_names[1],
++		    __atomic_load_n(&native_legacy_client_pids[1], __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_client_types[1], __ATOMIC_ACQUIRE),
++		    native_legacy_client_names[2],
++		    __atomic_load_n(&native_legacy_client_pids[2], __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_client_types[2], __ATOMIC_ACQUIRE),
++		    native_legacy_gate_first_name,
++		    __atomic_load_n(&native_legacy_gate_first_pid, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_gate_first_selector, __ATOMIC_ACQUIRE),
++		    native_legacy_gate_last_name,
++		    __atomic_load_n(&native_legacy_gate_last_pid, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_external_last_selector, __ATOMIC_ACQUIRE));
 +	}
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
@@ -373,7 +403,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
   * development process.  Reading the switch from /defaults avoids spending
-@@ -1683,6 +2048,7 @@
+@@ -1683,6 +2078,7 @@
  	}
  
  	if (panic_on_crash_disabled) {
@@ -381,7 +411,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2257,7 @@
+@@ -1891,6 +2287,7 @@
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -481,7 +511,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 +#define CB_FB_STATUS_X       32u
 +#define CB_FB_STATUS_Y       292u
 +#define CB_FB_PATTERN_X      80u
-+#define CB_FB_PATTERN_Y      1100u
++#define CB_FB_PATTERN_Y      1120u
 +#define CB_FB_PATTERN_W      360u
 +#define CB_FB_PATTERN_H      240u
 +

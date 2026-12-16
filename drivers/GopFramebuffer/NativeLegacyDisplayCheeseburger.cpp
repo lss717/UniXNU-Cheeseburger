@@ -28,6 +28,8 @@ extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" IOReturn native_legacy_original_apply_state_request(void *, const OriginalLegacyStateRequest *, bool);
 extern "C" int native_legacy_original_swap_prepare(void *, void *, void *);
 extern "C" int native_legacy_original_swap_submit(void *, void *, IOUserClient *);
+extern "C" int proc_selfpid(void);
+extern "C" void proc_selfname(char *, int);
 
 // Bounded screen-visible and image-embedded observations (generic symbols).
 extern "C" {
@@ -42,6 +44,19 @@ volatile int native_legacy_client_status = -1;
 volatile uint32_t native_legacy_external_gate_calls;
 volatile uint32_t native_legacy_external_last_selector;
 volatile uint64_t native_legacy_external_selector_bits[2];
+char native_legacy_client_names[4][9];
+char native_legacy_gate_first_name[9];
+char native_legacy_gate_last_name[9];
+volatile uint32_t native_legacy_client_pids[4];
+volatile uint32_t native_legacy_client_types[4];
+volatile uint32_t native_legacy_gate_first_pid;
+volatile uint32_t native_legacy_gate_last_pid;
+volatile uint32_t native_legacy_gate_first_selector;
+volatile uint32_t native_legacy_dot_pitch_calls;
+volatile uint32_t native_legacy_dot_pitch_value;
+volatile int native_legacy_dot_pitch_status = -1;
+volatile uint32_t native_legacy_live_width;
+volatile uint32_t native_legacy_live_height;
 volatile uint32_t native_legacy_swap_prepare_calls;
 volatile int native_legacy_swap_prepare_status = -1;
 volatile uint32_t native_legacy_swap_submit_calls;
@@ -112,11 +127,15 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         for (unsigned i = 0; i < 8; ++i) if (validated[i] == request) validated[i] = nullptr;
     }
     void sampleRawState() {
-        uint32_t scheduling = 0, power = 0;
+        uint32_t scheduling = 0, power = 0, width = 0, height = 0;
         memcpy(&scheduling, reinterpret_cast<const unsigned char *>(this) + kLegacyScheduling, sizeof(scheduling));
         memcpy(&power, reinterpret_cast<const unsigned char *>(this) + kLegacyPower, sizeof(power));
+        memcpy(&width, reinterpret_cast<const unsigned char *>(this) + kLegacyWidth, sizeof(width));
+        memcpy(&height, reinterpret_cast<const unsigned char *>(this) + kLegacyHeight, sizeof(height));
         native_legacy_live_scheduling = scheduling;
         native_legacy_live_power = power;
+        native_legacy_live_width = width;
+        native_legacy_live_height = height;
     }
     void publishOneLayer() {
         OSDictionary *layers = OSDictionary::withCapacity(1);
@@ -283,7 +302,8 @@ void NativeLegacyDisplay::stop(IOService *provider) {
 }
 
 void NativeLegacyDisplay::registerService(IOOptionBits options) {
-    if (primary) (void)native_legacy_set_refresh_properties(this);
+    const unsigned hz = refreshHz();
+    if (primary && hz > 60 && hz <= 240) (void)native_legacy_set_refresh_properties(this);
     IOService::registerService(options);
     native_legacy_registration_calls = native_legacy_registration_calls + 1;
 }
@@ -301,15 +321,34 @@ IOReturn NativeLegacyDisplay::setPowerState(unsigned long ordinal, IOService *de
 }
 
 IOReturn NativeLegacyDisplay::newUserClient(task_t task, void *security, UInt32 type, IOUserClient **client) {
+    const unsigned index = native_legacy_client_calls & 3;
     native_legacy_client_calls = native_legacy_client_calls + 1;
+    char name[16] = {};
+    proc_selfname(name, (int)sizeof(name));
+    memcpy(native_legacy_client_names[index], name, 9);
+    native_legacy_client_names[index][8] = 0;
+    native_legacy_client_pids[index] = (uint32_t)proc_selfpid();
+    native_legacy_client_types[index] = type;
     IOReturn status = IOMobileFramebufferLegacy::newUserClient(task, security, type, client);
     native_legacy_client_status = status;
     return status;
 }
 
 int NativeLegacyDisplay::externalMethodGate(uint32_t selector) {
+    const uint32_t pid = (uint32_t)proc_selfpid();
+    char name[16] = {};
+    proc_selfname(name, (int)sizeof(name));
     native_legacy_external_gate_calls = native_legacy_external_gate_calls + 1;
     native_legacy_external_last_selector = selector;
+    native_legacy_gate_last_pid = pid;
+    memcpy(native_legacy_gate_last_name, name, 9);
+    native_legacy_gate_last_name[8] = 0;
+    if (native_legacy_external_gate_calls == 1) {
+        native_legacy_gate_first_pid = pid;
+        native_legacy_gate_first_selector = selector;
+        memcpy(native_legacy_gate_first_name, name, 9);
+        native_legacy_gate_first_name[8] = 0;
+    }
     if (selector < 128) {
         const unsigned word = selector >> 6;
         const uint64_t bit = 1ULL << (selector & 63);
@@ -376,16 +415,31 @@ bool NativeLegacyDisplay::isMainDisplay() {
 }
 
 IOReturn NativeLegacyDisplay::getDotPitch(uint32_t *pitch) {
-    if (!pitch) return kIOReturnBadArgument;
-    *pitch = 0;
-    IOService *provider = getProvider();
-    if (!provider) return kIOReturnNotReady;
-    OSObject *property = provider->getProperty("dot-pitch");
-    if (!property) return kIOReturnNotFound;
-    OSData *data = OSDynamicCast(OSData, property);
-    if (!data || data->getLength() != sizeof(*pitch)) return kIOReturnBadArgument;
-    memcpy(pitch, data->getBytesNoCopy(), sizeof(*pitch));
-    return kIOReturnSuccess;
+    IOReturn status = kIOReturnBadArgument;
+    if (pitch) {
+        *pitch = 0;
+        IOService *provider = getProvider();
+        if (!provider) {
+            status = kIOReturnNotReady;
+        } else {
+            OSObject *property = provider->getProperty("dot-pitch");
+            if (!property) {
+                status = kIOReturnNotFound;
+            } else {
+                OSData *data = OSDynamicCast(OSData, property);
+                if (!data || data->getLength() != sizeof(*pitch)) {
+                    status = kIOReturnBadArgument;
+                } else {
+                    memcpy(pitch, data->getBytesNoCopy(), sizeof(*pitch));
+                    status = kIOReturnSuccess;
+                }
+            }
+        }
+    }
+    native_legacy_dot_pitch_calls = native_legacy_dot_pitch_calls + 1;
+    native_legacy_dot_pitch_value = pitch ? *pitch : 0;
+    native_legacy_dot_pitch_status = status;
+    return status;
 }
 
 IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) {
