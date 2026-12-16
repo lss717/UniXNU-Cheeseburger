@@ -13,4 +13,4 @@ cheeseburger-panic-on-crash-disabled.patch
 cheeseburger-cryptex-union.patch
 cheeseburger-desktop-observe.patch
 cheeseburger-persistent-log.patch
-cheeseburger-userclient-trap-retain.patch
+cheeseburger-uioclient-uaf-guard.patch
