@@ -512,7 +512,6 @@ private:
     void configureLogging();
     bool allocateLogBuffers();
     bool initializeLogState();
-    bool issueWriteBlocksFromDma(uint64_t block, uint32_t count, uint32_t lun);
     bool writeLogWindowBlocks(uint64_t block, uint32_t count, const void *source,
                               bool nonblocking);
     void writeLogSnapshot(bool panic, bool nonblocking);
@@ -971,7 +970,339 @@ public:
 };
 
 OSDefineMetaClassAndStructors(CheeseburgerUfs, IOBlockStorageDevice)
-$impl
+
+void CheeseburgerUfs::configureLogging()
+{
+    loggingEnabled_ = false;
+    logSinks_ = 0;
+    __atomic_store_n(&gLogDebug, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDiskReady, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDiskWrote, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDiskPaused, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDiskFault, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDesktopFirstFrame, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDesktopWithoutUsbStop, 0, __ATOMIC_RELEASE);
+
+    const UniXNULogAdtConfig config = readLoggingAdt();
+    if (config.debug == 0) {
+        return;
+    }
+    __atomic_store_n(&gLogDebug, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogPolicyStableMs, static_cast<uint64_t>(config.usb_stable_ms), __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogPolicyStallMs, static_cast<uint64_t>(config.usb_stall_ms), __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogPolicyMinCompletions, static_cast<uint64_t>(config.usb_min_completions), __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogStopAfterDesktopPolicy, config.stop_disk_after_desktop, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogPanicFlushPolicy, config.panic_flush, __ATOMIC_RELEASE);
+    logSinks_ = config.sinks;
+    logIntervalMs_ = static_cast<uint64_t>(config.interval_ms);
+
+    if ((config.ring_bytes % UNIXNU_LOG_BLOCK_BYTES) != 0 ||
+        config.ring_bytes < static_cast<uint64_t>(kLogMetadataBlocks + kLogSlotBlocks) * UNIXNU_LOG_BLOCK_BYTES ||
+        config.ring_bytes > kPartitionBlocks * UNIXNU_LOG_BLOCK_BYTES) {
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        return;
+    }
+    const uint64_t blocks = config.ring_bytes / UNIXNU_LOG_BLOCK_BYTES;
+    if (blocks <= kLogMetadataBlocks || ((blocks - kLogMetadataBlocks) % kLogSlotBlocks) != 0 ||
+        blocks > 0xffffffffULL) {
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        return;
+    }
+    const uint64_t firstLba = kPartitionLastLba + 1 - blocks;
+    if (shngroot_.image_bytes == 0 || shngroot_.image_bytes + UNIXNU_LOG_BLOCK_BYTES > firstLba * UNIXNU_LOG_BLOCK_BYTES) {
+        IOLog("UniXNULog: refusing window at LBA %llu: image_bytes=%llu guard failed\n",
+              static_cast<unsigned long long>(firstLba),
+              static_cast<unsigned long long>(shngroot_.image_bytes));
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        return;
+    }
+    logRingBlocks_ = static_cast<uint32_t>(blocks);
+    logSlotCount_ = static_cast<uint32_t>((blocks - kLogMetadataBlocks) / kLogSlotBlocks);
+    logWindowFirstLba_ = firstLba;
+    loggingEnabled_ = true;
+    if (logSinks_ & UNIXNU_LOG_SINK_DISK) {
+        __atomic_store_n(&gLogDiskReady, 1, __ATOMIC_RELEASE);
+    }
+    setNumberProperty(this, "unixnu-log-window-first-lba", logWindowFirstLba_);
+    setNumberProperty(this, "unixnu-log-window-bytes", config.ring_bytes);
+    setNumberProperty(this, "unixnu-log-slot-count", static_cast<uint64_t>(logSlotCount_));
+}
+
+bool CheeseburgerUfs::allocateLogBuffers()
+{
+    if (logSlot_ == nullptr) {
+        logSlot_ = static_cast<uint8_t *>(IOMalloc(UNIXNU_LOG_SLOT_BYTES));
+    }
+    if (logMeta_ == nullptr) {
+        logMeta_ = static_cast<uint8_t *>(IOMalloc(UNIXNU_LOG_BLOCK_BYTES));
+    }
+    if (logStateLock_ == nullptr) {
+        logStateLock_ = IOLockAlloc();
+    }
+    return logSlot_ != nullptr && logMeta_ != nullptr && logStateLock_ != nullptr;
+}
+
+bool CheeseburgerUfs::writeLogWindowBlocks(uint64_t block, uint32_t count, const void *source,
+                                           bool nonblocking)
+{
+    if (!online_ || lock_ == nullptr || dmaBytes_ == nullptr || source == nullptr ||
+        !loggingEnabled_ || logWindowFirstLba_ == 0 || count == 0 ||
+        count > kMaxReadBlocks || logRingBlocks_ == 0 ||
+        block < logWindowFirstLba_ ||
+        block - logWindowFirstLba_ > logRingBlocks_ ||
+        count > logRingBlocks_ - (block - logWindowFirstLba_)) {
+        return false;
+    }
+    if (nonblocking) {
+        if (!IOLockTryLock(lock_)) {
+            return false;
+        }
+    } else {
+        IOLockLock(lock_);
+    }
+    memcpy(dmaBytes_ + kDataOffset, source, static_cast<size_t>(count) * kLogicalBlockBytes);
+    const bool ok = issueWriteBlocksFromDma(block, count, ufs::kTargetLun);
+    IOLockUnlock(lock_);
+    if (!ok) {
+        __atomic_fetch_add(&gLogDiskFailures, 1ULL, __ATOMIC_RELAXED);
+    }
+    return ok;
+}
+
+bool CheeseburgerUfs::initializeLogState()
+{
+    if (!loggingEnabled_ || logSlot_ == nullptr || logMeta_ == nullptr || logStateLock_ == nullptr ||
+        logWindowFirstLba_ == 0 || logSlotCount_ == 0) {
+        return false;
+    }
+    uint8_t *copy0 = logSlot_ + UNIXNU_LOG_SLOT_HEADER_BYTES;
+    uint8_t *copy1 = copy0 + UNIXNU_LOG_BLOCK_BYTES;
+    IOLockLock(lock_);
+    const bool read0 = issueRead(logWindowFirstLba_, copy0, ufs::kTargetLun);
+    const bool read1 = issueRead(logWindowFirstLba_ + 1, copy1, ufs::kTargetLun);
+    IOLockUnlock(lock_);
+
+    const UniXNULogMetaHeader *h0 = reinterpret_cast<const UniXNULogMetaHeader *>(copy0);
+    const UniXNULogMetaHeader *h1 = reinterpret_cast<const UniXNULogMetaHeader *>(copy1);
+    auto headerValid = [this](bool read, const UniXNULogMetaHeader *header) {
+        return read && unixnu_log_meta_valid(header) &&
+            header->block_size == UNIXNU_LOG_BLOCK_BYTES &&
+            header->total_blocks == logRingBlocks_ &&
+            header->metadata_blocks == kLogMetadataBlocks &&
+            header->slot_first_block == kLogMetadataBlocks &&
+            header->slot_blocks == kLogSlotBlocks &&
+            header->slot_count == logSlotCount_;
+    };
+    const bool valid0 = headerValid(read0, h0);
+    const bool valid1 = headerValid(read1, h1);
+    const UniXNULogMetaHeader *previous = nullptr;
+    if (valid0 && valid1) {
+        previous = h1->write_sequence > h0->write_sequence ? h1 : h0;
+    } else if (valid0) {
+        previous = h0;
+    } else if (valid1) {
+        previous = h1;
+    }
+
+    uint64_t previousBoot = 0;
+    if (previous != nullptr) {
+        previousBoot = previous->boot_id;
+        logWriteSequence_ = previous->write_sequence + 1;
+        logNextSlot_ = (previous->newest_slot + 1) % previous->slot_count;
+    } else {
+        logWriteSequence_ = 1;
+        logNextSlot_ = 0;
+    }
+
+    const uint64_t seed = early_random() ^ mach_absolute_time() ^ reinterpret_cast<uintptr_t>(this);
+    uint32_t boot = static_cast<uint32_t>(seed ^ (seed >> 32));
+    if (boot == 0) boot = 1;
+    if (static_cast<uint64_t>(boot) == previousBoot) boot++;
+    if (boot == 0) boot = 1;
+    logBootId_ = boot;
+    logNextSequence_ = 1;
+    logCursor_ = 0;
+    logStateInitialized_ = true;
+    return true;
+}
+
+void CheeseburgerUfs::writeLogSnapshot(bool panic, bool nonblocking)
+{
+    if (!loggingEnabled_ || !logStateInitialized_ || logSlot_ == nullptr || logMeta_ == nullptr ||
+        logStateLock_ == nullptr || !online_) {
+        return;
+    }
+    if (__atomic_load_n(&gLogDesktopWithoutUsbStop, __ATOMIC_ACQUIRE)) {
+        logDesktopStop_ = true;
+        return;
+    }
+    if (panic && __atomic_load_n(&gLogPanicFlushPolicy, __ATOMIC_ACQUIRE) == 0) {
+        return;
+    }
+    if (nonblocking) {
+        if (!IOLockTryLock(logStateLock_)) {
+            return;
+        }
+    } else {
+        IOLockLock(logStateLock_);
+    }
+
+    uint64_t uptime = 0;
+    clock_get_uptime(&uptime);
+    uint64_t uptimeNs = 0;
+    absolutetime_to_nanoseconds(uptime, &uptimeNs);
+    const uint64_t nowMs = uptimeNs / 1000000ULL;
+
+    if (!panic) {
+        BootLogUsbStatus usb = {};
+        usb.session = __atomic_load_n(&gLogUsbSession, __ATOMIC_ACQUIRE);
+        usb.completions = __atomic_load_n(&gLogUsbCompletions, __ATOMIC_ACQUIRE);
+        usb.last_completion_ms = __atomic_load_n(&gLogUsbLastCompletionMs, __ATOMIC_ACQUIRE);
+        usb.configured = __atomic_load_n(&gLogUsbConfigured, __ATOMIC_ACQUIRE) != 0;
+        usb.host_open = __atomic_load_n(&gLogUsbHostOpen, __ATOMIC_ACQUIRE) != 0;
+        usb.fault = __atomic_load_n(&gLogUsbFault, __ATOMIC_ACQUIRE) != 0;
+        UniXNULogPolicyConfig policyConfig = {
+            __atomic_load_n(&gLogPolicyStableMs, __ATOMIC_ACQUIRE),
+            __atomic_load_n(&gLogPolicyStallMs, __ATOMIC_ACQUIRE),
+            __atomic_load_n(&gLogPolicyMinCompletions, __ATOMIC_ACQUIRE),
+        };
+        if (!BootLogShouldWriteDiskConfigured(&logPolicy_, usb, nowMs, false, policyConfig)) {
+            __atomic_store_n(&gLogDiskPaused, 1, __ATOMIC_RELEASE);
+            IOLockUnlock(logStateLock_);
+            return;
+        }
+        __atomic_store_n(&gLogDiskPaused, logPolicy_.disk_paused ? 1U : 0U, __ATOMIC_RELEASE);
+    }
+
+    bzero(logSlot_, UNIXNU_LOG_SLOT_BYTES);
+    uint8_t *payload = logSlot_ + UNIXNU_LOG_SLOT_HEADER_BYTES;
+    uint32_t snapshotFlags = 0;
+    uint64_t nextCursor = logCursor_;
+    uint64_t dropped = 0;
+    const size_t length = unixnu_msgbuf_snapshot(
+        reinterpret_cast<char *>(payload), UNIXNU_LOG_SLOT_PAYLOAD_MAX,
+        panic ? 0 : logCursor_, &snapshotFlags, &nextCursor, &dropped);
+    if (length == 0 && !panic) {
+        IOLockUnlock(logStateLock_);
+        return;
+    }
+    uint32_t slotFlags = 0;
+    if (panic) {
+        slotFlags |= UNIXNU_LOG_FLAG_PANIC | UNIXNU_LOG_FLAG_FULL;
+    } else if (snapshotFlags & UNIXNU_MSGBUF_SNAPSHOT_FULL) {
+        slotFlags |= UNIXNU_LOG_FLAG_FULL;
+    } else {
+        slotFlags |= UNIXNU_LOG_FLAG_INCREMENTAL;
+    }
+    if (snapshotFlags & UNIXNU_MSGBUF_SNAPSHOT_GAP) {
+        slotFlags |= UNIXNU_LOG_FLAG_GAP;
+    }
+
+    UniXNULogSlotHeader *slot = reinterpret_cast<UniXNULogSlotHeader *>(logSlot_);
+    memcpy(slot->magic, UNIXNU_LOG_SLOT_MAGIC, 8);
+    slot->version = UNIXNU_LOG_SLOT_VERSION;
+    slot->boot_id = logBootId_;
+    slot->sequence = logNextSequence_;
+    slot->uptime_ms = nowMs;
+    slot->payload_offset = UNIXNU_LOG_SLOT_HEADER_BYTES;
+    slot->flags = slotFlags;
+    slot->dropped_bytes = dropped;
+    unixnu_log_finalize_slot(slot, unixnu_log_crc32(payload, length), static_cast<uint32_t>(length));
+
+    const uint64_t slotBlock = logWindowFirstLba_ + kLogMetadataBlocks +
+        static_cast<uint64_t>(logNextSlot_) * kLogSlotBlocks;
+    if (!writeLogWindowBlocks(slotBlock, kLogSlotBlocks, logSlot_, nonblocking)) {
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        IOLockUnlock(logStateLock_);
+        return;
+    }
+
+    bzero(logMeta_, UNIXNU_LOG_BLOCK_BYTES);
+    UniXNULogMetaHeader *meta = reinterpret_cast<UniXNULogMetaHeader *>(logMeta_);
+    memcpy(meta->magic, UNIXNU_LOG_META_MAGIC, 8);
+    meta->version = UNIXNU_LOG_RING_VERSION;
+    meta->block_size = UNIXNU_LOG_BLOCK_BYTES;
+    meta->total_blocks = logRingBlocks_;
+    meta->metadata_blocks = kLogMetadataBlocks;
+    meta->slot_first_block = kLogMetadataBlocks;
+    meta->slot_blocks = kLogSlotBlocks;
+    meta->slot_count = logSlotCount_;
+    meta->boot_id = logBootId_;
+    meta->write_sequence = logWriteSequence_;
+    meta->newest_slot = logNextSlot_;
+    meta->last_committed_seq = logNextSequence_;
+    meta->flags = 0;
+    unixnu_log_finalize_meta(meta);
+
+    const bool headerA = writeLogWindowBlocks(logWindowFirstLba_, 1, logMeta_, nonblocking);
+    const bool headerB = headerA && writeLogWindowBlocks(logWindowFirstLba_ + 1, 1, logMeta_, nonblocking);
+    if (!headerA) {
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        IOLockUnlock(logStateLock_);
+        return;
+    }
+    logWriteSequence_++;
+    logNextSlot_ = (logNextSlot_ + 1) % logSlotCount_;
+    logNextSequence_++;
+    logCursor_ = nextCursor;
+    __atomic_fetch_add(&gLogDiskWrites, 1ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&gLogDiskWrote, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&gLogDiskFault, headerB ? 0U : 1U, __ATOMIC_RELEASE);
+    IOLockUnlock(logStateLock_);
+}
+
+void CheeseburgerUfs::panicLogFlush()
+{
+    if (ml_at_interrupt_context()) {
+        return;
+    }
+    writeLogSnapshot(true, true);
+}
+
+void CheeseburgerUfs::logWorkerLoop()
+{
+    if (!initializeLogState()) {
+        __atomic_store_n(&gLogDiskFault, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&gLogDiskReady, 0, __ATOMIC_RELEASE);
+        return;
+    }
+    IOLog("UniXNULog: debug=1 sinks=%u ring=%u blocks slots=%u first-lba=%llu interval=%llu ms\n",
+          logSinks_, logRingBlocks_, logSlotCount_,
+          static_cast<unsigned long long>(logWindowFirstLba_),
+          static_cast<unsigned long long>(logIntervalMs_));
+    while (!__atomic_load_n(&logStop_, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&gLogDesktopWithoutUsbStop, __ATOMIC_ACQUIRE)) {
+            logDesktopStop_ = true;
+            break;
+        }
+        writeLogSnapshot(false, false);
+        if (__atomic_load_n(&logStop_, __ATOMIC_ACQUIRE)) {
+            break;
+        }
+        uint64_t waitMs = logIntervalMs_;
+        if (__atomic_load_n(&gLogDiskFault, __ATOMIC_ACQUIRE) && waitMs < 5000) {
+            waitMs = 5000;
+        }
+        if (waitMs == 0) waitMs = 60000;
+        uint64_t delta = 0;
+        nanoseconds_to_absolutetime(waitMs * 1000000ULL, &delta);
+        const uint64_t deadline = mach_absolute_time() + delta;
+        uint32_t *stopEvent = const_cast<uint32_t *>(&logStop_);
+        assert_wait_deadline(reinterpret_cast<event_t>(stopEvent), THREAD_UNINT, deadline);
+        (void)thread_block(THREAD_CONTINUE_NULL);
+    }
+    __atomic_store_n(&gLogDiskReady, 0, __ATOMIC_RELEASE);
+}
+
+void CheeseburgerUfs::logWorkerThread(void *argument, wait_result_t)
+{
+    CheeseburgerUfs *self = static_cast<CheeseburgerUfs *>(argument);
+    if (self != nullptr) {
+        self->logWorkerLoop();
+        self->release();
+    }
+    thread_terminate(current_thread());
+}
 class CheeseburgerShngrootWindow : public IOBlockStorageDevice {
     OSDeclareDefaultStructors(CheeseburgerShngrootWindow)
 private:
@@ -1636,7 +1967,7 @@ IOReturn CheeseburgerUfs::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 bl
 void CheeseburgerUfs::stop(IOService *provider)
 {
     __atomic_store_n(&logStop_, 1, __ATOMIC_RELEASE);
-    thread_wakeup(reinterpret_cast<event_t>(&logStop_));
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&logStop_)));
     __atomic_store_n(&gLogDiskReady, 0, __ATOMIC_RELEASE);
     online_ = false;
     restoreQueue();
