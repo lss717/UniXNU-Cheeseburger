@@ -2124,3 +2124,42 @@ extern "C" bool cheeseburger_ufs_phy_window(CheeseburgerUfsWindow *window)
     window->bytes = cheeseburger_ufs_phy_bytes;
     return true;
 }
+
+/* This board uses a packed, read-only Data seed (persistent_data=false).
+ * NativeRamBlock's persistence hooks are declared weak_import; provide
+ * explicit mode=0 functions so the kernel link resolves them while keeping
+ * the Data volume volatile and never touching a persistent store window. */
+extern "C" unsigned native_ufs_store_mode(void)
+{
+    return 0;
+}
+
+extern "C" int native_ufs_store_open(uint64_t, uint64_t *, const char **)
+{
+    return 0;
+}
+
+extern "C" int native_ufs_store_read(uint64_t, uint32_t, void *)
+{
+    return 0;
+}
+
+extern "C" int native_ufs_store_write(uint64_t, uint32_t, const void *)
+{
+    return 0;
+}
+
+extern "C" int native_ufs_store_write_cached(uint64_t, uint32_t, const void *)
+{
+    return 0;
+}
+
+extern "C" int native_ufs_store_sync(void)
+{
+    return 0;
+}
+
+extern "C" unsigned native_ufs_store_gpt_check(void)
+{
+    return 0;
+}
