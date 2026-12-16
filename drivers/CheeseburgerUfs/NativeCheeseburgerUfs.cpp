@@ -131,6 +131,8 @@ constexpr uint32_t kLogicalBlockBytes = ufs::kTargetBlockBytes;
 constexpr uint32_t kMaxReadBlocks = kDataBytes / kLogicalBlockBytes;
 constexpr uint32_t kRootWindowSectorBytes = ufs::kShngrootWindowBlockBytes;
 constexpr uint32_t kRootWindowTransferSectors = 128;
+constexpr uint32_t kMsgSnapshotFull = 1u << 0;
+constexpr uint32_t kMsgSnapshotGap = 1u << 1;
 constexpr uint32_t kLogMetadataBlocks = UNIXNU_LOG_METADATA_BLOCKS;
 constexpr uint32_t kLogSlotBlocks = UNIXNU_LOG_SLOT_BLOCKS;
 constexpr uint32_t kLogSlotBytes = UNIXNU_LOG_SLOT_BYTES;
@@ -1189,12 +1191,12 @@ void CheeseburgerUfs::writeLogSnapshot(bool panic, bool nonblocking)
     uint32_t slotFlags = 0;
     if (panic) {
         slotFlags |= UNIXNU_LOG_FLAG_PANIC | UNIXNU_LOG_FLAG_FULL;
-    } else if (snapshotFlags & UNIXNU_MSGBUF_SNAPSHOT_FULL) {
+    } else if (snapshotFlags & kMsgSnapshotFull) {
         slotFlags |= UNIXNU_LOG_FLAG_FULL;
     } else {
         slotFlags |= UNIXNU_LOG_FLAG_INCREMENTAL;
     }
-    if (snapshotFlags & UNIXNU_MSGBUF_SNAPSHOT_GAP) {
+    if (snapshotFlags & kMsgSnapshotGap) {
         slotFlags |= UNIXNU_LOG_FLAG_GAP;
     }
 
