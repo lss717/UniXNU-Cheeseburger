@@ -1,15 +1,16 @@
 diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
 --- a/iokit/Kernel/IORegistryEntry.cpp
 +++ b/iokit/Kernel/IORegistryEntry.cpp
-@@ -38,6 +38,7 @@
+@@ -38,6 +38,8 @@
  #include <stdatomic.h>
  #include <IOKit/assert.h>
  #include <machine/atomic.h>
 +#include <mach/vm_param.h>
++#include <vm/pmap.h>
  
  #include "IOKitKernelInternal.h"
  
-@@ -109,6 +110,172 @@
+@@ -109,6 +111,195 @@
  
  OSDefineMetaClassAndStructors(IORegistryPlane, OSObject)
  
@@ -27,6 +28,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
 +char unixnu_ioreg_last_proc[32] = "none";
 +extern int proc_selfpid(void);
 +extern void proc_selfname(char *, int);
++extern uint64_t pmap_find_pa_nofault(pmap_t, uint64_t);
 +}
 +
 +static void
@@ -62,21 +64,35 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
 +static bool
 +unixnu_ioreg_object_is_live(OSObject *object, uintptr_t *vtable_out)
 +{
-+	uintptr_t vtable;
++	uintptr_t object_addr, raw_vtable, vtable;
 +	if (vtable_out != NULL) {
 +		*vtable_out = 0;
 +	}
-+	if (object == NULL || !VM_KERNEL_ADDRESS((uintptr_t)object)) {
++	if (object == NULL) {
 +		return false;
 +	}
-+	vtable = *reinterpret_cast<volatile uintptr_t *>(object);
++	object_addr = VM_KERNEL_STRIP_UPTR((uintptr_t)object);
++	if (!VM_KERNEL_ADDRESS(object_addr)) {
++		return false;
++	}
++	if (pmap_find_pa_nofault(kernel_pmap, (addr64_t)object_addr) == 0) {
++		return false;
++	}
++	raw_vtable = *reinterpret_cast<volatile uintptr_t *>(object);
 +	if (vtable_out != NULL) {
-+		*vtable_out = vtable;
++		*vtable_out = raw_vtable;
 +	}
-+	if (!VM_KERNEL_ADDRESS(vtable)) {
++	vtable = VM_KERNEL_STRIP_UPTR(raw_vtable);
++	if (!VM_KERNEL_ADDRESS(vtable) || (vtable & 7ULL) != 0) {
 +		return false;
 +	}
-+	return (VM_KERNEL_STRIP_UPTR(vtable) & 7ULL) == 0;
++	if (pmap_find_pa_nofault(kernel_pmap, (addr64_t)vtable) == 0) {
++		return false;
++	}
++	if (pmap_find_pa_nofault(kernel_pmap, (addr64_t)(vtable + 0x38)) == 0) {
++		return false;
++	}
++	return true;
 +}
 +
 +static void
@@ -117,8 +133,16 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
 +static IORegistryEntry *
 +unixnu_ioreg_live_entry(OSObject *object, uintptr_t *vtable_out)
 +{
++	uintptr_t current;
 +	if (!unixnu_ioreg_object_is_live(object, vtable_out)) {
 +		return NULL;
++	}
++	if (vtable_out != NULL) {
++		current = *reinterpret_cast<volatile uintptr_t *>(object);
++		if (current != *vtable_out) {
++			*vtable_out = current;
++			return NULL;
++		}
 +	}
 +	return OSDynamicCast(IORegistryEntry, object);
 +}
@@ -182,7 +206,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  
  static SInt32                   gIORegistryGenerationCount;
  
-@@ -1442,9 +1609,19 @@
+@@ -1442,9 +1633,19 @@
  	if (set) {
  		path = *opath;
  
@@ -205,7 +229,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  			cmp = path;
  
  			if (*cmp != '@') {
-@@ -1780,7 +1957,7 @@
+@@ -1780,7 +1981,7 @@
  	if (NULL == links) {
  		links = OSArray::withCapacity( 1 );
  	} else {
@@ -214,7 +238,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	}
  	UNLOCK;
  
-@@ -1802,8 +1979,8 @@
+@@ -1802,8 +2003,8 @@
  	RLOCK;
  
  	if ((links = getParentSetReference( plane ))) {
@@ -225,7 +249,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	}
  
  	UNLOCK;
-@@ -1850,7 +2027,7 @@
+@@ -1850,7 +2051,7 @@
  	if (NULL == links) {
  		links = OSArray::withCapacity( 1 );
  	} else {
@@ -234,7 +258,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	}
  	UNLOCK;
  
-@@ -1889,8 +2066,8 @@
+@@ -1889,8 +2090,8 @@
  	RLOCK;
  
  	if ((links = getChildSetReference( plane ))) {
@@ -245,7 +269,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	}
  
  	UNLOCK;
-@@ -1932,7 +2109,8 @@
+@@ -1932,7 +2133,8 @@
  	}
  
  	RLOCK;
@@ -255,7 +279,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	UNLOCK;
  	if (array) {
  		for (index = 0;
-@@ -1958,7 +2136,8 @@
+@@ -1958,7 +2160,8 @@
  	}
  
  	RLOCK;
@@ -265,7 +289,7 @@ diff --git a/iokit/Kernel/IORegistryEntry.cpp b/iokit/Kernel/IORegistryEntry.cpp
  	UNLOCK;
  	if (array) {
  		for (index = 0;
-@@ -2305,14 +2484,28 @@
+@@ -2305,14 +2508,28 @@
  			break;
  		}
  		if (1 == count) {
