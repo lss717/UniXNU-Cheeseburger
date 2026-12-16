@@ -80,7 +80,23 @@ dtb_store = 0x83300000
 # and pass --partition-bytes when board.toml has no first_lba/last_lba values.
 [userdata]
 partition = "userdata_ios"
-log_tail_mib = 32
+
+# Single source of truth for UniXNULog.  The payload builder translates this
+# table into /chosen/unixnu-log and the userdata builder reserves its ring at
+# the end of userdata_ios.  debug=false disables every sink and allocates no
+# logging window.
+[logging]
+debug = true
+sinks = ["disk", "usb"]
+ring_mib = 32
+slot_kib = 128
+interval_ms = 60000
+usb_attach_delay_ms = 60000
+usb_stable_ms = 2000
+usb_stall_ms = 1500
+usb_min_completions = 8
+panic_flush = true
+stop_disk_after_desktop_without_usb = true
 
 [payload]
 volume = "OP5ESP"

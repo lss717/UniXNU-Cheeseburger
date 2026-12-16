@@ -1,0 +1,154 @@
+diff --git a/bsd/sys/msgbuf.h b/bsd/sys/msgbuf.h
+index 000000000..111111111 100644
+--- a/bsd/sys/msgbuf.h
++++ b/bsd/sys/msgbuf.h
+@@ -77,6 +77,15 @@ struct  msgbuf {
+ extern void log_putc(char);
+ extern void log_putc_locked(struct msgbuf *, char);
+ extern int log_dmesg(user_addr_t, uint32_t, int32_t *);
++enum {
++	UNIXNU_MSGBUF_SNAPSHOT_FULL = 1u << 0,
++	UNIXNU_MSGBUF_SNAPSHOT_GAP  = 1u << 1,
++};
++/* Copy an incremental or full tail snapshot of msgbuf.  `cursor` is the
++ * previous monotonic total-write count; zero requests a full snapshot.
++ * Returns bytes copied and updates the caller's next cursor. */
++extern size_t unixnu_msgbuf_snapshot(char *out, size_t capacity, uint64_t cursor,
++    uint32_t *snapshot_flags, uint64_t *next_cursor, uint64_t *dropped_bytes);
+ __END_DECLS
+ #endif /* XNU_KERNEL_PRIVATE */
+ 
+diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
+index 111111111..222222222 100644
+--- a/bsd/kern/subr_log.c
++++ b/bsd/kern/subr_log.c
+@@ -110,6 +110,7 @@ extern void oslogwakeup(void);
+ extern bool os_log_disabled(void);
+ 
+ SECURITY_READ_ONLY_LATE(vm_offset_t) kernel_firehose_addr = 0;
++static uint64_t unixnu_msgbuf_total_written = 0;
+ SECURITY_READ_ONLY_LATE(uint8_t) __firehose_buffer_kernel_chunk_count =
+     FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT;
+ SECURITY_READ_ONLY_LATE(uint8_t) __firehose_num_kernel_io_pages =
+@@ -570,9 +571,73 @@ log_putc_locked(struct msgbuf *mbp, char c)
+ 	mbp->msg_bufc[mbp->msg_bufx++] = c;
+ 	if (mbp->msg_bufx >= mbp->msg_size) {
+ 		mbp->msg_bufx = 0;
+ 	}
++	if (mbp == msgbufp && unixnu_msgbuf_total_written != UINT64_MAX) {
++		unixnu_msgbuf_total_written++;
++	}
+ }
+ 
++size_t
++unixnu_msgbuf_snapshot(char *out, size_t capacity, uint64_t cursor,
++    uint32_t *snapshot_flags, uint64_t *next_cursor, uint64_t *dropped_bytes)
++{
++	size_t result = 0;
++	uint32_t flags = 0;
++	uint64_t total, dropped = 0;
++	struct msgbuf *mbp;
++	size_t size, head, available, wanted = 0;
++	bool full = false;
++
++	if (snapshot_flags != NULL) {
++		*snapshot_flags = 0;
++	}
++	if (next_cursor != NULL) {
++		*next_cursor = cursor;
++	}
++	if (dropped_bytes != NULL) {
++		*dropped_bytes = 0;
++	}
++	if (out == NULL || capacity == 0) {
++		return 0;
++	}
++
++	bsd_log_lock_safe();
++	mbp = msgbufp;
++	if (mbp == NULL || mbp->msg_bufc == NULL || mbp->msg_size <= 0) {
++		bsd_log_unlock();
++		return 0;
++	}
++	total = unixnu_msgbuf_total_written;
++	size = (size_t)mbp->msg_size;
++	head = (size_t)mbp->msg_bufx;
++	if (head >= size) {
++		head %= size;
++	}
++	available = (size_t)(total < (uint64_t)size ? total : (uint64_t)size);
++
++	if (cursor == 0) {
++		full = true;
++	} else if (cursor < total) {
++		uint64_t delta = total - cursor;
++		if (delta > (uint64_t)available || delta > (uint64_t)capacity) {
++			if (delta > (uint64_t)available) {
++				dropped = delta - (uint64_t)available;
++			}
++			full = true;
++			flags |= UNIXNU_MSGBUF_SNAPSHOT_GAP;
++		} else {
++			wanted = (size_t)delta;
++		}
++	} else if (cursor > total) {
++		full = true;
++		flags |= UNIXNU_MSGBUF_SNAPSHOT_GAP;
++	}
++
++	if (full) {
++		wanted = available < capacity ? available : capacity;
++		if (cursor != 0 && available > wanted && dropped == 0) {
++			dropped = (uint64_t)(available - wanted);
++		}
++		flags |= UNIXNU_MSGBUF_SNAPSHOT_FULL;
++	}
++	if (wanted != 0) {
++		size_t start = head >= wanted ? head - wanted : size - (wanted - head);
++		size_t first = size - start;
++		size_t part = wanted < first ? wanted : first;
++		bcopy(mbp->msg_bufc + start, out, part);
++		if (part < wanted) {
++			bcopy(mbp->msg_bufc, out + part, wanted - part);
++		}
++		result = wanted;
++	}
++	bsd_log_unlock();
++	if (snapshot_flags != NULL) {
++		*snapshot_flags = flags;
++	}
++	if (next_cursor != NULL) {
++		*next_cursor = total;
++	}
++	if (dropped_bytes != NULL) {
++		*dropped_bytes = dropped;
++	}
++	return result;
++}
++
+ /*
+  * log_putc
+  *
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 222222222..333333333 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -95,6 +95,8 @@ extern volatile struct xnu_hw_shmem_dbg_command_info *hwsd_info;
+ 
+ #include <san/kcov.h>
+ 
++extern void unixnu_log_panic_flush(void);
++
+ /*
+  * NOTE: panic_with_thread_context() should be called with an explicit thread reference held on the passed thread.
+  */
+@@ -1072,6 +1074,9 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+ {
+ #pragma clang diagnostic pop
+ 
++	/* Best-effort persistent PANIC snapshot before the debugger halts CPUs. */
++	unixnu_log_panic_flush();
++
+ #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
+ 	read_lbr();
+ #endif

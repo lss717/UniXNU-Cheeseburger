@@ -8,6 +8,7 @@ import uuid
 import zlib
 
 from .util import Error, run, tool
+from .logconfig import adt_node as logging_adt_node
 
 
 def node(name, properties=(), children=()):
@@ -386,6 +387,9 @@ def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon
         if child not in PROPERTY_TYPES and not isinstance(value, dict):
             raise Error(f'ADT node chosen: {child} is neither a property type nor a child node')
     chosen_children = [platform_node(child, value) for child, value in chosen_table.items() if child not in PROPERTY_TYPES]
+    logging_node = logging_adt_node(config)
+    if logging_node is not None:
+        chosen_children.append(platform_node('unixnu-log', logging_node))
     mappings = [('PackedRAMDisk' if options.get('packed_data_ramdisk') else 'RAMDisk', bytes(16))] if data else []
     mappings += [('TrustCache', bytes(16))] if trust else []
     mappings += [('GpuAddon', bytes(16))] if addon else []
