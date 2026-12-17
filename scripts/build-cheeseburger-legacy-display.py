@@ -262,6 +262,12 @@ def main():
     compile_source(record, driver, obj)
     probe_obj = OUT / 'LegacyDisplayProbe.o'
     compile_source(record, probe, probe_obj)
+    keystore_probe = ROOT / 'devices/cheeseburger/package/KeyStoreProbe.cpp'
+    require(keystore_probe.is_file(), 'cheeseburger KeyStoreProbe.cpp missing')
+    keystore_obj = OUT / 'KeyStoreProbe.o'
+    compile_source(record, keystore_probe, keystore_obj)
+    keyevents_obj = ROOT / 'build/apple-key-store-state/NativeKeyStoreEvents.o'
+    require(keyevents_obj.is_file(), 'AppleKeyStoreState object missing; run build-arm-driver.py AppleKeyStoreState first')
 
     raw = obj.read_bytes()
     image, symbols = object_symbols(raw)
@@ -384,6 +390,27 @@ def main():
         return blob[section['fileoff']:section['fileoff'] + section['size']]
     require(text_section(raw) == text_section(late_raw), 'late staging changed owned executable instructions')
 
+    keyevents_raw = keyevents_obj.read_bytes()
+    keyevents_symbols = object_symbols(keyevents_raw)[1]
+    keyevents_init_symbol = '__GLOBAL__sub_I_NativeKeyStoreEvents.cpp'
+    require(any(name == keyevents_init_symbol for name, _, _ in keyevents_symbols),
+            'AppleKeyStoreState class-registration initializer missing')
+    keyevents_late = OUT / 'NativeKeyStoreEvents.late.o'
+    keyevents_late.unlink(missing_ok=True)
+    run([llvm_objcopy, '--remove-section=__DATA,__mod_init_func',
+         f'--globalize-symbol={keyevents_init_symbol}', keyevents_obj, keyevents_late])
+    keyevents_late_raw = keyevents_late.read_bytes()
+    keyevents_late_image, keyevents_late_symbols = object_symbols(keyevents_late_raw)
+    require(not any(section['name'] == '__mod_init_func'
+                    for segment in keyevents_late_image['segments'] for section in segment['sections']),
+            'AppleKeyStoreState late object still carries __mod_init_func')
+    keyevents_init_record = next(record for record in keyevents_late_symbols
+                                 if record[0] == keyevents_init_symbol)
+    require(keyevents_init_record[2] & 0x0e == 0x0e and keyevents_init_record[2] & 0xe0 == 0,
+            'AppleKeyStoreState initializer is not exported text in the late object')
+    require(text_section(keyevents_raw) == text_section(keyevents_late_raw),
+            'AppleKeyStoreState late staging changed executable instructions')
+
     asm_lines = []
     for name, value in sorted(bindings.items()):
         asm_lines.append(f'.globl {name}\n.set {name}, {value:#x}\n')
@@ -398,7 +425,7 @@ def main():
 
     archive = OUT / 'libNativeLegacyDisplay.late.a'
     archive.unlink(missing_ok=True)
-    run(['xcrun', 'ar', 'rcs', archive, late, assembly_obj, probe_obj])
+    run(['xcrun', 'ar', 'rcs', archive, late, assembly_obj, probe_obj, keystore_obj, keyevents_late])
 
     def relative_source(path):
         try:
@@ -412,6 +439,8 @@ def main():
         driver,
         ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
         probe,
+        keystore_probe,
+        ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
         ROOT / 'scripts/audit-cheeseburger-legacy-display.py',
     ]
     source_hashes = {}
@@ -427,6 +456,8 @@ def main():
         compiled_object_sha256=sha256(obj),
         late_object_sha256=sha256(late),
         probe_object_sha256=sha256(probe_obj),
+        keystore_probe_object_sha256=sha256(keystore_obj),
+        keyevents_late_object_sha256=sha256(keyevents_late),
         bindings_object_sha256=sha256(assembly_obj),
         source_sha256=source_hashes,
         bindings={name: hex(value) for name, value in sorted(bindings.items())},
