@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..a36ad50 100644
+index 84b9a67..d3ec914 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -179,7 +179,7 @@ index 84b9a67..a36ad50 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1667,3128 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1667,3183 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -462,6 +462,7 @@ index 84b9a67..a36ad50 100644
 +
 +#define CB_OBS_DB_PATH_BYTES 192
 +#define CB_OBS_DB_FD_SLOTS 48
++#define CB_OBS_DB_GEN_SLOTS 64
 +#define CB_OBS_DB_OP_NONE 0
 +#define CB_OBS_DB_OP_OPEN 1
 +#define CB_OBS_DB_OP_CREATE 2
@@ -537,9 +538,17 @@ index 84b9a67..a36ad50 100644
 +};
 +
 +static struct cb_obs_db_fd cb_obs_db_fds[CB_OBS_DB_FD_SLOTS];
++struct cb_obs_db_gen_latest {
++	unsigned int generation;
++	struct cb_obs_db_event event;
++};
++static struct cb_obs_db_gen_latest
++    cb_obs_db_gen_latest[CB_OBS_DB_GEN_SLOTS];
 +static struct cb_obs_db_stats cb_obs_db_stats;
 +static struct cb_obs_db_event cb_obs_db_first_failure;
 +static struct cb_obs_db_event cb_obs_db_latest;
++static struct cb_obs_db_event cb_obs_db_first_dprotected_ok;
++static struct cb_obs_db_event cb_obs_db_first_create_ok;
 +static volatile unsigned int cb_obs_display_page = 1;
 +
 +#define CB_OBS_ERR_BYTES 240
@@ -1473,6 +1482,9 @@ index 84b9a67..a36ad50 100644
 +	if (strnstr(path, ".csstore", len) != NULL) {
 +		return 1;
 +	}
++	if (strnstr(path, "Library/Caches/ls-", len) != NULL) {
++		return 1;
++	}
 +	return strnstr(path, "SystemDataOnly-", len) != NULL;
 +}
 +
@@ -1601,6 +1613,16 @@ index 84b9a67..a36ad50 100644
 +	cb_obs_db_stats.last_uid = event->uid;
 +	cb_obs_db_stats.last_fd = event->fd;
 +	cb_obs_db_latest = *event;
++	if (event->generation != 0) {
++		struct cb_obs_db_gen_latest *slot =
++		    &cb_obs_db_gen_latest[event->generation %
++		    CB_OBS_DB_GEN_SLOTS];
++		if (slot->generation != event->generation ||
++		    event->when_ms >= slot->event.when_ms) {
++			slot->generation = event->generation;
++			slot->event = *event;
++		}
++	}
 +	if (actual_failure && !cb_obs_db_first_failure.valid) {
 +		cb_obs_db_first_failure = *event;
 +	}
@@ -1659,6 +1681,14 @@ index 84b9a67..a36ad50 100644
 +		if (is_create) {
 +			cb_obs_db_stats.creates++;
 +			should_refresh = 1;
++		}
++		if (open_class >= 0) {
++			if (!cb_obs_db_first_dprotected_ok.valid) {
++				cb_obs_db_first_dprotected_ok = event;
++			}
++			if (is_create && !cb_obs_db_first_create_ok.valid) {
++				cb_obs_db_first_create_ok = event;
++			}
 +		}
 +		cb_obs_db_store_fd_locked(p, fd, path, open_class, dpflags,
 +		    (unsigned int)flags, now, &event, start_ms);
@@ -2805,15 +2835,44 @@ index 84b9a67..a36ad50 100644
 +	struct cb_obs_db_stats stats;
 +	struct cb_obs_db_event first_failure;
 +	struct cb_obs_db_event latest;
++	struct cb_obs_db_event first_create;
 +};
 +
 +static void
 +cb_obs_db_snapshot_display(struct cb_obs_db_view *view)
 +{
++	unsigned int i;
++	unsigned int abnormal_generation = 0;
++	unsigned long long abnormal_earliest = 0;
++
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	view->stats = cb_obs_db_stats;
 +	view->first_failure = cb_obs_db_first_failure;
 +	view->latest = cb_obs_db_latest;
++	view->first_create = cb_obs_db_first_create_ok.valid ?
++	    cb_obs_db_first_create_ok : cb_obs_db_first_dprotected_ok;
++	for (i = 0; i < CB_OBS_LS_ROLE_COUNT; i++) {
++		if (!cb_obs_ls_first_abnormal[i].valid ||
++		    cb_obs_ls_first_abnormal[i].generation == 0) {
++			continue;
++		}
++		if (abnormal_generation == 0 ||
++		    cb_obs_ls_first_abnormal[i].when_ms < abnormal_earliest) {
++			abnormal_generation =
++			    cb_obs_ls_first_abnormal[i].generation;
++			abnormal_earliest =
++			    cb_obs_ls_first_abnormal[i].when_ms;
++		}
++	}
++	if (abnormal_generation != 0) {
++		struct cb_obs_db_gen_latest *slot =
++		    &cb_obs_db_gen_latest[abnormal_generation %
++		    CB_OBS_DB_GEN_SLOTS];
++		if (slot->generation == abnormal_generation &&
++		    slot->event.valid) {
++			view->latest = slot->event;
++		}
++	}
 +	lck_mtx_unlock(&cb_obs_ls_lock);
 +}
 +
@@ -3102,16 +3161,12 @@ index 84b9a67..a36ad50 100644
 +		    "DBF", &db.first_failure);
 +		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
 +		    "DBL", &db.latest);
++		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
++		    "DBS", &db.first_create);
 +		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
 +		    "X1", "SEGV", &ls_segv);
 +		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
 +		    "X2", "ABRT", &ls_abrt);
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
-+		    &cb_obs_sb_sample, "SBS", false);
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
-+		    &cb_obs_ls_sample, "LSS", true);
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
-+		    &cb_obs_mg_sample, "MGS", true);
 +		cb_obs_text_line(text, sizeof(text), &used, &lines,
 +		    "CB-LIVE LSC C=%llu/%llums RD=%u/%lluB/%u",
 +		    cb_obs_ls_sample.cpu_user_ms, cb_obs_ls_sample.cpu_sys_ms,
@@ -3308,7 +3363,7 @@ index 84b9a67..a36ad50 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +4809,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +4864,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -3316,7 +3371,7 @@ index 84b9a67..a36ad50 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +5018,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +5073,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
