@@ -78,6 +78,12 @@ volatile uint32_t native_legacy_swap_validation_reason;
 volatile uint32_t native_legacy_swap_last_masks[3];
 volatile uint32_t native_legacy_swap_last_dims[2];
 volatile uint32_t native_legacy_swap_last_surface[4];
+volatile uint64_t native_legacy_swap_last_stride;
+volatile uint64_t native_legacy_swap_last_allocation;
+volatile uint64_t native_legacy_swap_last_descriptor_length;
+volatile uint32_t native_legacy_swap_last_descriptor_present;
+volatile uint32_t native_legacy_swap_last_descriptor_metacast;
+volatile uint32_t native_legacy_swap_last_bounds_ok;
 volatile uint32_t native_legacy_transfer_calls;
 volatile uint32_t native_legacy_transfer_ok;
 volatile int native_legacy_transfer_status = -1;
@@ -489,6 +495,12 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
     native_legacy_swap_last_surface[1] = 0;
     native_legacy_swap_last_surface[2] = 0;
     native_legacy_swap_last_surface[3] = 0;
+    native_legacy_swap_last_stride = 0;
+    native_legacy_swap_last_allocation = 0;
+    native_legacy_swap_last_descriptor_length = 0;
+    native_legacy_swap_last_descriptor_present = 0;
+    native_legacy_swap_last_descriptor_metacast = 0;
+    native_legacy_swap_last_bounds_ok = 0;
     if (request && mapping) {
         const auto *bytes = reinterpret_cast<const unsigned char *>(request);
         auto word = [&](unsigned offset) {
@@ -542,11 +554,21 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
                 native_legacy_swap_last_surface[2] = format;
                 native_legacy_swap_last_surface[3] = planes;
                 IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
-                const uint64_t stride = native_legacy_surface_stride(surface), allocation = native_legacy_surface_allocation(surface);
+                const uint64_t stride = native_legacy_surface_stride(surface);
+                const uint64_t allocation = native_legacy_surface_allocation(surface);
+                const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
+                const bool descriptorPresent = memory != nullptr;
+                const bool descriptorMetaCast = descriptorPresent && memory->metaCast("IOMemoryDescriptor");
+                const bool boundsOk = descriptorMetaCast
+                    && native_legacy_surface_bounds(width, height, stride, allocation, descriptorLength);
                 const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
-                if (surfaceWidth >= width && surfaceHeight >= height && bgra
-                    && memory && memory->metaCast("IOMemoryDescriptor")
-                    && native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength())) {
+                native_legacy_swap_last_stride = stride;
+                native_legacy_swap_last_allocation = allocation;
+                native_legacy_swap_last_descriptor_length = descriptorLength;
+                native_legacy_swap_last_descriptor_present = descriptorPresent ? 1U : 0U;
+                native_legacy_swap_last_descriptor_metacast = descriptorMetaCast ? 1U : 0U;
+                native_legacy_swap_last_bounds_ok = boundsOk ? 1U : 0U;
+                if (surfaceWidth >= width && surfaceHeight >= height && bgra && boundsOk) {
                     accepted = true;
                     reason = 0;
                 } else {
