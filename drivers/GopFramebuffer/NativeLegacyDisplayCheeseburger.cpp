@@ -29,6 +29,7 @@ extern "C" IOReturn native_legacy_original_apply_state_request(void *, const Ori
 extern "C" int native_legacy_original_swap_prepare(void *, void *, void *);
 extern "C" int native_legacy_original_swap_submit(void *, void *, IOUserClient *);
 extern "C" int proc_selfpid(void);
+extern "C" void cb_obs_redraw_status(void);
 extern "C" void proc_selfname(char *, int);
 
 // Bounded screen-visible and image-embedded observations (generic symbols).
@@ -596,6 +597,7 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
 
 void NativeLegacyDisplay::kickSwapQueue() {
     if (!mapping) return;
+    bool transferred = false;
     for (unsigned spin = 0; spin < 8; ++spin) {
         const OriginalLegacySwapRequest *request = readySwapRequest();
         if (!request || !isValidated(request)) break;
@@ -650,11 +652,13 @@ void NativeLegacyDisplay::kickSwapQueue() {
         }
         native_legacy_transfer_status = kIOReturnSuccess;
         native_legacy_transfer_ok = native_legacy_transfer_ok + 1;
+        transferred = true;
         if (!activateOnlyReadySwap(request)) break;
         IOMobileFramebufferLegacy::completeCurrentSwap();
         removeValidated(request);
         native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
     }
+    if (transferred) cb_obs_redraw_status();
 }
 
 IOService *native_legacy_display_allocate(void) {
