@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,1073 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,1099 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -80,6 +80,7 @@ index 84b9a67..9681617 100644
 +void cb_obs_redraw_status(void);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
++extern int cheeseburger_fb_heartbeat(unsigned int seconds);
 +extern volatile int native_mobile_graphics_load_status;
 +/* 20G81 pure-CPU Legacy display telemetry (NativeLegacyDisplayCheeseburger.cpp). */
 +extern volatile unsigned int native_legacy_stage;
@@ -185,6 +186,7 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_frame_b_drawn = 0;
 +volatile unsigned int cb_obs_test_stopped = 0;
 +volatile unsigned int cb_obs_status_count = 0;
++volatile unsigned int cb_obs_heartbeat_count = 0;
 +static uint64_t cb_obs_launchd_ticks;
 +#define CB_OBS_BT_FRAMES 12
 +static uintptr_t cb_obs_bt[CB_OBS_BT_FRAMES];
@@ -234,6 +236,8 @@ index 84b9a67..9681617 100644
 +static void cb_obs_frame_a(thread_call_param_t param0, thread_call_param_t param1);
 +static void cb_obs_frame_b(thread_call_param_t param0, thread_call_param_t param1);
 +static void cb_obs_status(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1);
++static thread_call_t cb_obs_heartbeat_call;
 +
 +static unsigned long long
 +cb_obs_elapsed_ms(void)
@@ -318,6 +322,28 @@ index 84b9a67..9681617 100644
 +			clock_interval_to_deadline(status_delays[i], 1000000000U, &deadline);
 +			thread_call_enter_delayed(call, deadline);
 +		}
++	}
++	cb_obs_heartbeat_call = thread_call_allocate(cb_obs_heartbeat, NULL);
++	if (cb_obs_heartbeat_call != NULL) {
++		uint64_t deadline = 0;
++		clock_interval_to_deadline(1, 1000000000U, &deadline);
++		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
++	}
++}
++
++static void
++cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1)
++{
++	unsigned int seconds;
++	uint64_t deadline = 0;
++
++	(void)param0;
++	(void)param1;
++	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
++	(void)cheeseburger_fb_heartbeat(seconds);
++	if (cb_obs_heartbeat_call != NULL) {
++		clock_interval_to_deadline(1, 1000000000U, &deadline);
++		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
 +	}
 +}
 +
@@ -1132,7 +1158,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2750,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2776,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -1140,7 +1166,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2959,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2985,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -1160,7 +1186,7 @@ index dbe250b..9500002 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,248 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,264 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -1407,6 +1433,22 @@ index dbe250b..9500002 100644
 +		cheeseburger_fb_text(CB_FB_STATUS_X, CB_FB_STATUS_Y + CB_FB_LINE_HEIGHT,
 +		    0xFFFFFFFFu, text);
 +	}
++	return 1;
++}
++
++int
++cheeseburger_fb_heartbeat(unsigned int seconds)
++{
++	char text[24];
++	unsigned int blink = seconds & 1U;
++
++	if (!cheeseburger_fb_prepare()) {
++		return 0;
++	}
++	cheeseburger_fb_fill(20, 16, 540, 64, 0);
++	cheeseburger_fb_fill(32, 34, 24, 24, blink ? 0xFFFFFFFFu : 0x00000000u);
++	snprintf(text, sizeof(text), "HB %06uS", seconds);
++	cheeseburger_fb_text(72, 34, 0xFFFFFFFFu, text);
 +	return 1;
 +}
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
