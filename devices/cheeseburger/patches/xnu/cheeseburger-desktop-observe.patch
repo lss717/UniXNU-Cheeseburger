@@ -55,10 +55,18 @@ index 4513258..cb1ea01 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..9681617 100644
+index 84b9a67..bd15fbc 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,1099 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -74,6 +74,7 @@
+ 
+ #include <machine/reg.h>
+ #include <machine/psl.h>
++#include <stdarg.h>
+ #include <stdatomic.h>
+ 
+ #include <sys/param.h>
+@@ -1663,6 +1664,1310 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -74,10 +82,13 @@ index 84b9a67..9681617 100644
 + */
 +extern void cb_vm_shared_region_get_slide_info(struct task *task,
 +    uint32_t *slide, uint64_t *base);
++extern void cb_obs_task_cpu_time(task_t task, uint64_t *user_ms,
++    uint64_t *system_ms);
 +extern thread_t get_firstthread(task_t);
 +extern unsigned int cb_obs_snapshot_threads(task_t task, thread_t *threads,
 +    uint64_t *tids, unsigned int capacity, uint64_t skip_tid, unsigned int *totalp);
 +void cb_obs_redraw_status(void);
++void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern int cheeseburger_fb_heartbeat(unsigned int seconds);
@@ -147,6 +158,8 @@ index 84b9a67..9681617 100644
 +extern volatile int native_gestalt_cache_status;
 +extern volatile int native_ls_store_status;
 +extern volatile unsigned int native_lookup_count;
++extern volatile unsigned int native_lookup_err_count;
++extern volatile unsigned int native_lookup_ok_count;
 +extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
 +#define CB_OBS_TARGET_COUNT 6
@@ -193,28 +206,46 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_bt_count = 0;
 +volatile int cb_obs_bt_error = 0;
 +static volatile unsigned int cb_obs_bt_attempts = 0;
-+static uintptr_t cb_obs_sb_bt[CB_OBS_BT_FRAMES];
-+volatile unsigned int cb_obs_sb_bt_count = 0;
-+volatile int cb_obs_sb_bt_error = 0;
-+static volatile unsigned int cb_obs_sb_bt_attempts = 0;
-+volatile unsigned int cb_obs_sb_slide = 0;
-+volatile unsigned long long cb_obs_sb_base = 0;
-+static uintptr_t cb_obs_ls_bt[CB_OBS_BT_FRAMES];
-+volatile unsigned int cb_obs_ls_bt_count = 0;
-+volatile int cb_obs_ls_bt_error = 0;
-+static volatile unsigned int cb_obs_ls_bt_attempts = 0;
-+volatile unsigned int cb_obs_ls_slide = 0;
-+volatile unsigned long long cb_obs_ls_base = 0;
-+#define CB_OBS_LS_THREADS 18
-+#define CB_OBS_LS_FRAMES 20
-+static uintptr_t cb_obs_ls_thread_bt[CB_OBS_LS_THREADS][CB_OBS_LS_FRAMES];
-+volatile unsigned long long cb_obs_ls_thread_tid[CB_OBS_LS_THREADS];
-+volatile unsigned int cb_obs_ls_thread_count[CB_OBS_LS_THREADS];
-+volatile unsigned int cb_obs_ls_thread_total = 0;
-+volatile unsigned int cb_obs_ls_thread_sampled = 0;
-+volatile unsigned int cb_obs_ls_sample_count = 0;
-+volatile unsigned long long cb_obs_ls_sample_ms = 0;
-+static volatile unsigned int cb_obs_ls_thread_attempts = 0;
++#define CB_OBS_SAMPLE_THREADS 32
++#define CB_OBS_SAMPLE_FRAMES 20
++struct cb_obs_sample {
++	uintptr_t main_bt[CB_OBS_SAMPLE_FRAMES];
++	uintptr_t worker_bt[CB_OBS_SAMPLE_THREADS][CB_OBS_SAMPLE_FRAMES];
++	unsigned long long worker_tid[CB_OBS_SAMPLE_THREADS];
++	unsigned int worker_frames[CB_OBS_SAMPLE_THREADS];
++	int worker_error[CB_OBS_SAMPLE_THREADS];
++	unsigned int seq;
++	unsigned long long ms;
++	int pid;
++	unsigned long long main_tid;
++	unsigned int main_frames;
++	int main_error;
++	unsigned int slide;
++	unsigned long long base;
++	unsigned long long cpu_user_ms;
++	unsigned long long cpu_sys_ms;
++	unsigned int total_threads;
++	unsigned int worker_sampled;
++	unsigned int worker_errors;
++};
++static struct cb_obs_sample cb_obs_sb_sample;
++static struct cb_obs_sample cb_obs_ls_sample;
++static struct cb_obs_sample cb_obs_mg_sample;
++struct cb_obs_io_stats {
++	unsigned int calls;
++	unsigned int errors;
++	unsigned long long bytes;
++	unsigned long long last_ok_ms;
++};
++static struct cb_obs_io_stats cb_obs_ls_io;
++static struct cb_obs_io_stats cb_obs_mg_io;
++volatile unsigned int cb_obs_sample_round = 0;
++volatile unsigned long long cb_obs_sample_ms = 0;
++static volatile unsigned int cb_obs_sample_busy = 0;
++static volatile unsigned int cb_obs_redraw_busy = 0;
++static volatile unsigned long long cb_obs_last_redraw_ms = 0;
++static volatile unsigned int cb_obs_last_transfer_ok = 0;
++static volatile unsigned long long cb_obs_last_transfer_ms = 0;
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
 +#define CB_OBS_ERR_LINES 4
@@ -236,6 +267,8 @@ index 84b9a67..9681617 100644
 +static void cb_obs_frame_a(thread_call_param_t param0, thread_call_param_t param1);
 +static void cb_obs_frame_b(thread_call_param_t param0, thread_call_param_t param1);
 +static void cb_obs_status(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_sample(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_redraw_status_force(void);
 +static void cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1);
 +static thread_call_t cb_obs_heartbeat_call;
 +
@@ -302,7 +335,10 @@ index 84b9a67..9681617 100644
 +cb_obs_note_launchd(void)
 +{
 +	static const unsigned int frame_delays[2] = { 5, 6 };
-+	static const unsigned int status_delays[] = { 10, 30, 60, 100, 150, 210, 270 };
++	static const unsigned int status_delays[] = { 10, 30, 60, 90 };
++	static const unsigned int sample_delays[] = {
++		100, 210, 330, 450, 570, 690, 810, 930, 1050, 1170
++	};
 +
 +	cb_obs_launchd_ticks = mach_absolute_time();
 +	__atomic_store_n(&cb_obs_launchd_seen, 1, __ATOMIC_RELEASE);
@@ -323,11 +359,34 @@ index 84b9a67..9681617 100644
 +			thread_call_enter_delayed(call, deadline);
 +		}
 +	}
++	for (unsigned int i = 0; i < sizeof(sample_delays) / sizeof(sample_delays[0]); i++) {
++		thread_call_t call = thread_call_allocate(cb_obs_sample,
++		    (thread_call_param_t)(uintptr_t)(i + 1));
++		if (call != NULL) {
++			uint64_t deadline = 0;
++			clock_interval_to_deadline(sample_delays[i], 1000000000U, &deadline);
++			thread_call_enter_delayed(call, deadline);
++		}
++	}
 +	cb_obs_heartbeat_call = thread_call_allocate(cb_obs_heartbeat, NULL);
 +	if (cb_obs_heartbeat_call != NULL) {
 +		uint64_t deadline = 0;
 +		clock_interval_to_deadline(1, 1000000000U, &deadline);
 +		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
++	}
++}
++
++static void
++cb_obs_observe_transfer(void)
++{
++	unsigned int ok = __atomic_load_n(&native_legacy_transfer_ok,
++	    __ATOMIC_ACQUIRE);
++	unsigned int previous = __atomic_exchange_n(&cb_obs_last_transfer_ok,
++	    ok, __ATOMIC_ACQ_REL);
++
++	if (ok != previous) {
++		__atomic_store_n(&cb_obs_last_transfer_ms, cb_obs_elapsed_ms(),
++		    __ATOMIC_RELEASE);
 +	}
 +}
 +
@@ -340,11 +399,131 @@ index 84b9a67..9681617 100644
 +	(void)param0;
 +	(void)param1;
 +	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
++	cb_obs_observe_transfer();
 +	(void)cheeseburger_fb_heartbeat(seconds);
 +	if (cb_obs_heartbeat_call != NULL) {
 +		clock_interval_to_deadline(1, 1000000000U, &deadline);
 +		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
 +	}
++}
++
++static void
++cb_obs_sample_process(struct cb_obs_target *target,
++    struct cb_obs_sample *sample, unsigned int sample_no,
++    unsigned long long elapsed_ms, bool workers)
++{
++	uint32_t slide = 0;
++	uint64_t base = 0;
++	uint64_t user_ms = 0;
++	uint64_t system_ms = 0;
++
++	sample->seq = 0;
++	memset(sample->main_bt, 0, sizeof(sample->main_bt));
++	memset(sample->worker_bt, 0, sizeof(sample->worker_bt));
++	memset(sample->worker_tid, 0, sizeof(sample->worker_tid));
++	memset(sample->worker_frames, 0, sizeof(sample->worker_frames));
++	memset(sample->worker_error, 0, sizeof(sample->worker_error));
++	sample->ms = elapsed_ms;
++	sample->pid = 0;
++	sample->main_tid = 0;
++	sample->main_frames = 0;
++	sample->main_error = -101;
++	sample->slide = 0;
++	sample->base = 0;
++	sample->cpu_user_ms = 0;
++	sample->cpu_sys_ms = 0;
++	sample->total_threads = 0;
++	sample->worker_sampled = 0;
++	sample->worker_errors = 0;
++
++	if (target->alive == 0 || target->last_pid <= 0) {
++		sample->seq = sample_no;
++		return;
++	}
++	proc_t p = proc_find(target->last_pid);
++	if (p == NULL) {
++		sample->seq = sample_no;
++		return;
++	}
++	task_t task = proc_task(p);
++	sample->pid = proc_getpid(p);
++	cb_vm_shared_region_get_slide_info(task, &slide, &base);
++	sample->slide = slide;
++	sample->base = (unsigned long long)base;
++	cb_obs_task_cpu_time(task, &user_ms, &system_ms);
++	sample->cpu_user_ms = (unsigned long long)user_ms;
++	sample->cpu_sys_ms = (unsigned long long)system_ms;
++
++	thread_t main_thread = get_firstthread(task);
++	if (main_thread != NULL) {
++		struct backtrace_user_info info = BTUINFO_INIT;
++		struct backtrace_control ctl = { .btc_user_thread = main_thread };
++		unsigned int frames = backtrace_user(sample->main_bt,
++		    CB_OBS_SAMPLE_FRAMES, &ctl, &info);
++		sample->main_tid = thread_tid(main_thread);
++		sample->main_frames = frames;
++		sample->main_error = info.btui_error;
++		thread_deallocate(main_thread);
++	} else {
++		sample->main_error = -102;
++	}
++
++	if (workers) {
++		thread_t threads[CB_OBS_SAMPLE_THREADS];
++		uint64_t tids[CB_OBS_SAMPLE_THREADS];
++		unsigned int total = 0;
++		unsigned int sampled = cb_obs_snapshot_threads(task, threads,
++		    tids, CB_OBS_SAMPLE_THREADS,
++		    sample->main_tid, &total);
++		unsigned int errors = 0;
++		for (unsigned int i = 0; i < sampled; i++) {
++			struct backtrace_user_info info = BTUINFO_INIT;
++			struct backtrace_control ctl = { .btc_user_thread = threads[i] };
++			unsigned int frames = backtrace_user(sample->worker_bt[i],
++			    CB_OBS_SAMPLE_FRAMES, &ctl, &info);
++			sample->worker_tid[i] = tids[i];
++			sample->worker_frames[i] = frames;
++			sample->worker_error[i] = info.btui_error;
++			if (info.btui_error != 0) {
++				errors++;
++			}
++			thread_deallocate(threads[i]);
++		}
++		sample->total_threads = total;
++		if (sample->main_tid != 0 && sample->total_threads > 0) {
++			sample->total_threads--;
++		}
++		sample->worker_sampled = sampled;
++		sample->worker_errors = errors;
++	}
++	proc_rele(p);
++	sample->seq = sample_no;
++}
++
++static void
++cb_obs_sample(thread_call_param_t param0, thread_call_param_t param1)
++{
++	unsigned int sample_no = (unsigned int)(uintptr_t)param0;
++	unsigned long long elapsed_ms;
++
++	(void)param1;
++	if (sample_no == 0 ||
++	    __atomic_exchange_n(&cb_obs_sample_busy, 1, __ATOMIC_ACQ_REL) != 0) {
++		return;
++	}
++	elapsed_ms = cb_obs_elapsed_ms();
++	cb_obs_observe_transfer();
++	/* MobileGestaltHelper has priority; lsd and SpringBoard follow. */
++	cb_obs_sample_process(&cb_obs_targets[5], &cb_obs_mg_sample,
++	    sample_no, elapsed_ms, true);
++	cb_obs_sample_process(&cb_obs_targets[4], &cb_obs_ls_sample,
++	    sample_no, elapsed_ms, true);
++	cb_obs_sample_process(&cb_obs_targets[1], &cb_obs_sb_sample,
++	    sample_no, elapsed_ms, false);
++	__atomic_store_n(&cb_obs_sample_ms, elapsed_ms, __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_sample_round, sample_no, __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_sample_busy, 0, __ATOMIC_RELEASE);
++	cb_obs_redraw_status_force();
 +}
 +
 +void
@@ -424,36 +603,17 @@ index 84b9a67..9681617 100644
 +cb_obs_capture_bt_for(struct cb_obs_target *t)
 +{
 +	struct backtrace_user_info info = BTUINFO_INIT;
-+	uintptr_t *dst;
-+	volatile unsigned int *attempts;
-+	volatile unsigned int *countp;
-+	volatile int *errorp;
 +	unsigned int count;
 +
-+	if (t == &cb_obs_targets[0]) {
-+		dst = cb_obs_bt;
-+		attempts = &cb_obs_bt_attempts;
-+		countp = &cb_obs_bt_count;
-+		errorp = &cb_obs_bt_error;
-+	} else if (t == &cb_obs_targets[1]) {
-+		dst = cb_obs_sb_bt;
-+		attempts = &cb_obs_sb_bt_attempts;
-+		countp = &cb_obs_sb_bt_count;
-+		errorp = &cb_obs_sb_bt_error;
-+	} else if (t == &cb_obs_targets[4]) {
-+		dst = cb_obs_ls_bt;
-+		attempts = &cb_obs_ls_bt_attempts;
-+		countp = &cb_obs_ls_bt_count;
-+		errorp = &cb_obs_ls_bt_error;
-+	} else {
++	if (t != &cb_obs_targets[0]) {
 +		return;
 +	}
-+	if (__atomic_exchange_n(attempts, 1, __ATOMIC_ACQ_REL) != 0) {
++	if (__atomic_exchange_n(&cb_obs_bt_attempts, 1, __ATOMIC_ACQ_REL) != 0) {
 +		return;
 +	}
-+	count = backtrace_user(dst, CB_OBS_BT_FRAMES, NULL, &info);
-+	__atomic_store_n(errorp, info.btui_error, __ATOMIC_RELEASE);
-+	__atomic_store_n(countp, count, __ATOMIC_RELEASE);
++	count = backtrace_user(cb_obs_bt, CB_OBS_BT_FRAMES, NULL, &info);
++	__atomic_store_n(&cb_obs_bt_error, info.btui_error, __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_bt_count, count, __ATOMIC_RELEASE);
 +}
 +
 +static void
@@ -524,6 +684,34 @@ index 84b9a67..9681617 100644
 +}
 +
 +void
++cb_obs_note_read(proc_t p, int error, user_ssize_t count)
++{
++	struct cb_obs_io_stats *stats;
++
++	if (p == NULL || p->p_name == NULL) {
++		return;
++	}
++	if (strcmp(p->p_name, "lsd") == 0) {
++		stats = &cb_obs_ls_io;
++	} else if (strcmp(p->p_name, "MobileGestaltHelper") == 0) {
++		stats = &cb_obs_mg_io;
++	} else {
++		return;
++	}
++	__atomic_add_fetch(&stats->calls, 1, __ATOMIC_RELAXED);
++	if (error != 0) {
++		__atomic_add_fetch(&stats->errors, 1, __ATOMIC_RELAXED);
++		return;
++	}
++	if (count > 0) {
++		__atomic_add_fetch(&stats->bytes, (unsigned long long)count,
++		    __ATOMIC_RELAXED);
++		__atomic_store_n(&stats->last_ok_ms, cb_obs_elapsed_ms(),
++		    __ATOMIC_RELEASE);
++	}
++}
++
++void
 +cb_obs_note_exit(proc_t p)
 +{
 +	struct cb_obs_target *t = cb_obs_find(p->p_name);
@@ -541,23 +729,8 @@ index 84b9a67..9681617 100644
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
 +		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
 +	}
-+	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1] ||
-+	    t == &cb_obs_targets[4]) && (ns != 0 || code != 0)) {
++	if (t == &cb_obs_targets[0] && (ns != 0 || code != 0)) {
 +		cb_obs_capture_bt_for(t);
-+	}
-+	if (t == &cb_obs_targets[1] || t == &cb_obs_targets[4]) {
-+		uint32_t slide = 0;
-+		uint64_t base = 0;
-+		cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &base);
-+		if (t == &cb_obs_targets[1]) {
-+			__atomic_store_n(&cb_obs_sb_slide, slide, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_sb_base, (unsigned long long)base,
-+			    __ATOMIC_RELEASE);
-+		} else {
-+			__atomic_store_n(&cb_obs_ls_slide, slide, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_ls_base, (unsigned long long)base,
-+			    __ATOMIC_RELEASE);
-+		}
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -695,89 +868,7 @@ index 84b9a67..9681617 100644
 +	unsigned long long elapsed_ms;
 +
 +	elapsed_ms = cb_obs_elapsed_ms();
-+	if (elapsed_ms >= 90000 &&
-+	    __atomic_load_n(&sb->exits, __ATOMIC_ACQUIRE) == 0 &&
-+	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE) != 0 &&
-+	    sb->last_pid > 0 &&
-+	    __atomic_load_n(&cb_obs_sb_bt_count, __ATOMIC_ACQUIRE) == 0) {
-+		proc_t p = proc_find(sb->last_pid);
-+		if (p != NULL) {
-+			thread_t thread = get_firstthread(proc_task(p));
-+			if (thread != NULL) {
-+				struct backtrace_user_info info = BTUINFO_INIT;
-+				struct backtrace_control ctl = { .btc_user_thread = thread };
-+				uint32_t slide = 0;
-+				uint64_t base = 0;
-+				unsigned int count = backtrace_user(cb_obs_sb_bt,
-+				    CB_OBS_BT_FRAMES, &ctl, &info);
-+				__atomic_store_n(&cb_obs_sb_bt_error, info.btui_error,
-+				    __ATOMIC_RELEASE);
-+				__atomic_store_n(&cb_obs_sb_bt_count, count,
-+				    __ATOMIC_RELEASE);
-+				cb_vm_shared_region_get_slide_info(proc_task(p),
-+				    &slide, &base);
-+				__atomic_store_n(&cb_obs_sb_slide, slide,
-+				    __ATOMIC_RELEASE);
-+				__atomic_store_n(&cb_obs_sb_base,
-+				    (unsigned long long)base, __ATOMIC_RELEASE);
-+				thread_deallocate(thread);
-+				cb_obs_redraw_status();
-+			}
-+			proc_rele(p);
-+		}
-+	}
-+	{
-+		unsigned int sample_no = __atomic_load_n(&cb_obs_ls_sample_count, __ATOMIC_ACQUIRE);
-+		bool capture_ls = false;
-+
-+		if (sample_no == 0 && elapsed_ms >= 90000) {
-+			capture_ls = true;
-+		} else if (sample_no == 1 && elapsed_ms >= 180000) {
-+			capture_ls = true;
-+		}
-+		if (capture_ls &&
-+	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE) != 0 &&
-+	    ls->last_pid > 0 &&
-+	    __atomic_exchange_n(&cb_obs_ls_thread_attempts, 1,
-+	    __ATOMIC_ACQ_REL) == 0) {
-+		proc_t p = proc_find(ls->last_pid);
-+		if (p != NULL) {
-+			task_t task = proc_task(p);
-+			thread_t skip = get_firstthread(task);
-+			uint64_t skip_tid = skip != NULL ? thread_tid(skip) : 0;
-+			thread_t threads[CB_OBS_LS_THREADS];
-+			uint64_t tids[CB_OBS_LS_THREADS];
-+			unsigned int sampled;
-+			unsigned int total = 0;
-+			if (skip != NULL) {
-+				thread_deallocate(skip);
-+			}
-+			sampled = cb_obs_snapshot_threads(task, threads, tids,
-+			    CB_OBS_LS_THREADS, skip_tid, &total);
-+			for (unsigned int i = 0; i < sampled; i++) {
-+				struct backtrace_user_info info = BTUINFO_INIT;
-+				struct backtrace_control ctl = { .btc_user_thread = threads[i] };
-+				for (unsigned int j = 0; j < CB_OBS_LS_FRAMES; j++) {
-+					__atomic_store_n(&cb_obs_ls_thread_bt[i][j], 0, __ATOMIC_RELAXED);
-+				}
-+				unsigned int frames = backtrace_user(cb_obs_ls_thread_bt[i],
-+				    CB_OBS_LS_FRAMES, &ctl, &info);
-+				__atomic_store_n(&cb_obs_ls_thread_tid[i], tids[i],
-+				    __ATOMIC_RELEASE);
-+				__atomic_store_n(&cb_obs_ls_thread_count[i], frames,
-+				    __ATOMIC_RELEASE);
-+				thread_deallocate(threads[i]);
-+			}
-+			__atomic_store_n(&cb_obs_ls_thread_total, total, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_ls_thread_sampled, sampled, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_ls_sample_ms, elapsed_ms, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_ls_sample_count, sample_no + 1, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_ls_thread_attempts, 0, __ATOMIC_RELEASE);
-+			proc_rele(p);
-+			cb_obs_redraw_status();
-+		}
-+		}
-+	}
++	cb_obs_observe_transfer();
 +
 +	(void)param0;
 +	(void)param1;
@@ -951,214 +1042,342 @@ index 84b9a67..9681617 100644
 +		(void)cheeseburger_fb_status(text);
 +	}
 +}
-+void
-+cb_obs_redraw_status(void)
++#define CB_OBS_TEXT_COLS 65
++#define CB_OBS_TEXT_LINES 41
++#define CB_OBS_REDRAW_MIN_MS 5000ULL
++
++static void
++cb_obs_text_line(char *text, size_t size, int *used, unsigned int *lines,
++    const char *fmt, ...)
++{
++	char line[CB_OBS_TEXT_COLS + 1];
++	va_list ap;
++	int n;
++
++	if (*lines >= CB_OBS_TEXT_LINES || (size_t)*used + 2 >= size) {
++		return;
++	}
++	va_start(ap, fmt);
++	n = vsnprintf(line, sizeof(line), fmt, ap);
++	va_end(ap);
++	if (n < 0) {
++		return;
++	}
++	if (n >= (int)sizeof(line)) {
++		n = CB_OBS_TEXT_COLS;
++	}
++	if ((size_t)*used + (size_t)n + 1 >= size) {
++		return;
++	}
++	memcpy(text + *used, line, (size_t)n);
++	*used += n;
++	text[(*used)++] = '\n';
++	text[*used] = '\0';
++	(*lines)++;
++}
++
++static void
++cb_obs_format_addrs(char *dst, size_t size, const uintptr_t *bt,
++    unsigned int start, unsigned int count)
++{
++	size_t off = 0;
++	unsigned int i;
++
++	if (size == 0) {
++		return;
++	}
++	dst[0] = '\0';
++	for (i = 0; i < count; i++) {
++		int n = snprintf(dst + off, size - off, "%s%08llX",
++		    i == 0 ? "" : "/",
++		    cb_obs_cache_off(bt[start + i]));
++		if (n < 0 || (size_t)n >= size - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++}
++
++static void
++cb_obs_append_thread(char *text, size_t size, int *used,
++    unsigned int *lines, const char *tag, uint64_t tid, unsigned int frames,
++    int error, const uintptr_t *bt)
++{
++	char addrs[64];
++	unsigned int rows;
++	unsigned int row;
++
++	if (frames > CB_OBS_SAMPLE_FRAMES) {
++		frames = CB_OBS_SAMPLE_FRAMES;
++	}
++	if (frames == 0) {
++		cb_obs_text_line(text, size, used, lines, "%s%llu f0/e%d",
++		    tag, (unsigned long long)tid, error);
++		return;
++	}
++	rows = (frames + 4) / 5;
++	for (row = 0; row < rows && row < 4; row++) {
++		unsigned int start = row * 5;
++		unsigned int count = frames - start;
++		if (count > 5) {
++			count = 5;
++		}
++		cb_obs_format_addrs(addrs, sizeof(addrs), bt, start, count);
++		if (row == 0) {
++			cb_obs_text_line(text, size, used, lines,
++			    "%s%llu f%u/e%d: %s", tag,
++			    (unsigned long long)tid, frames, error, addrs);
++		} else {
++			const char *mark = row == 1 ? "+" : row == 2 ? "++" : "+++";
++			cb_obs_text_line(text, size, used, lines,
++			    "%s%llu%s: %s", tag, (unsigned long long)tid,
++			    mark, addrs);
++		}
++	}
++}
++
++static unsigned int
++cb_obs_pick_workers(const struct cb_obs_sample *sample, unsigned int *picked,
++    unsigned int limit)
++{
++	bool taken[CB_OBS_SAMPLE_THREADS] = {};
++	unsigned int available = sample->worker_sampled;
++	unsigned int count = 0;
++	unsigned int k;
++
++	if (available > CB_OBS_SAMPLE_THREADS) {
++		available = CB_OBS_SAMPLE_THREADS;
++	}
++	for (k = 0; k < limit; k++) {
++		int best = -1;
++		unsigned int best_frames = 0;
++		int best_error = 0;
++		unsigned int i;
++
++		for (i = 0; i < available; i++) {
++			unsigned int frames = sample->worker_frames[i];
++			int error = sample->worker_error[i];
++			if (taken[i] || (frames == 0 && error == 0)) {
++				continue;
++			}
++			if (best < 0 || frames > best_frames ||
++			    (frames == best_frames && error != 0 && best_error == 0)) {
++				best = (int)i;
++				best_frames = frames;
++				best_error = error;
++			}
++		}
++		if (best < 0) {
++			break;
++		}
++		taken[best] = true;
++		picked[count++] = (unsigned int)best;
++	}
++	return count;
++}
++
++static void
++cb_obs_sample_summary(char *text, size_t size, int *used,
++    unsigned int *lines, const struct cb_obs_sample *sample,
++    const char *label, bool workers)
++{
++	unsigned int seq = sample->seq;
++	unsigned long long ms = sample->ms;
++	int pid = sample->pid;
++	unsigned long long main_tid = sample->main_tid;
++	unsigned int main_frames = sample->main_frames;
++	int main_error = sample->main_error;
++	unsigned int total = sample->total_threads;
++	unsigned int sampled = sample->worker_sampled;
++	unsigned int errors = sample->worker_errors;
++	unsigned int slide = sample->slide;
++
++	if (seq == 0) {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s #-- T=0S P=0/0 F=0/-101 SL=00000000", label);
++		return;
++	}
++	if (workers) {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s #%02u T=%lluS P=%d/%llu F=%u/%d W=%u/%u E=%u SL=%08X",
++		    label, seq, ms / 1000ULL, pid, main_tid, main_frames,
++		    main_error, total, sampled, errors, slide);
++	} else {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s #%02u T=%lluS P=%d/%llu F=%u/%d SL=%08X",
++		    label, seq, ms / 1000ULL, pid, main_tid, main_frames,
++		    main_error, slide);
++	}
++}
++
++static void
++cb_obs_sample_stacks(char *text, size_t size, int *used,
++    unsigned int *lines, const struct cb_obs_sample *sample,
++    const char *main_tag, const char *worker_tag, unsigned int max_workers)
++{
++	unsigned int picked[4] = {};
++	unsigned int count;
++	unsigned int i;
++
++	if (sample->seq == 0 || sample->pid == 0) {
++		return;
++	}
++	cb_obs_append_thread(text, size, used, lines, main_tag,
++	    sample->main_tid, sample->main_frames, sample->main_error,
++	    sample->main_bt);
++	count = cb_obs_pick_workers(sample, picked, max_workers);
++	if (count > 4) {
++		count = 4;
++	}
++	for (i = 0; i < count; i++) {
++		unsigned int index = picked[i];
++		cb_obs_append_thread(text, size, used, lines, worker_tag,
++		    sample->worker_tid[index], sample->worker_frames[index],
++		    sample->worker_error[index], sample->worker_bt[index]);
++	}
++}
++
++static void
++cb_obs_redraw_status_internal(bool force)
 +{
 +	char text[3072];
-+	char sbtext[157] = {};
-+	char sbdesc[96] = {};
-+	struct cb_obs_target *bb = &cb_obs_targets[0];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
 +	struct cb_obs_target *ls = &cb_obs_targets[4];
 +	struct cb_obs_target *mg = &cb_obs_targets[5];
-+	unsigned int sb_len = __atomic_load_n(&cb_obs_sb_err_len, __ATOMIC_ACQUIRE);
-+	unsigned int sb_start = sb_len > 156 ? sb_len - 156 : 0;
-+	unsigned int sb_copy = sb_len > sb_start ? sb_len - sb_start : 0;
-+	unsigned int sampled = __atomic_load_n(&cb_obs_ls_thread_sampled, __ATOMIC_ACQUIRE);
-+	int used;
++	unsigned long long now;
++	unsigned long long last;
++	int used = 0;
++	unsigned int lines = 0;
 +
-+	if (sb_copy > 156) {
-+		sb_copy = 156;
++	if (__atomic_load_n(&cb_obs_sample_busy, __ATOMIC_ACQUIRE) != 0) {
++		return;
 +	}
-+	if (sb_copy != 0) {
-+		memcpy(sbtext, cb_obs_sb_err_buf + sb_start, sb_copy);
++	if (__atomic_exchange_n(&cb_obs_redraw_busy, 1, __ATOMIC_ACQ_REL) != 0) {
++		return;
 +	}
-+	sbtext[sb_copy] = '\0';
-+	strlcpy(sbdesc, sb->first_exit_desc, sizeof(sbdesc));
-+	if (sampled > CB_OBS_LS_THREADS) {
-+		sampled = CB_OBS_LS_THREADS;
++	cb_obs_observe_transfer();
++	now = cb_obs_elapsed_ms();
++	last = __atomic_load_n(&cb_obs_last_redraw_ms, __ATOMIC_ACQUIRE);
++	if (!force && last != 0 && now >= last &&
++	    now - last < CB_OBS_REDRAW_MIN_MS) {
++		__atomic_store_n(&cb_obs_redraw_busy, 0, __ATOMIC_RELEASE);
++		return;
 +	}
++	__atomic_store_n(&cb_obs_last_redraw_ms, now, __ATOMIC_RELEASE);
++	text[0] = '\0';
 +
-+	used = snprintf(text, sizeof(text),
-+	    "CB-LIVE V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
-+	    "CB-LIVE BB A=%u O=%u X=%u R=%u V=%u\n"
-+	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
-+	    "CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu\n"
-+	    "CB-LIVE MG A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu\n"
-+	    "CB-LIVE SBD C=%u E=%d\n"
-+	    "CB-LIVE SBF=%.52s\n"
-+	    "CB-LIVE LST N=%u S=%u T=%lluS\n",
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE V=%u/%u X=%u/%u R=%u VR=%u",
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&bb->attempts, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&bb->exits, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE) > 0 ?
-+	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
-+	    __atomic_load_n(&bb->alive, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE XF=%u/%u LAST=%lluS BY=%llu",
++	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_last_transfer_ms, __ATOMIC_ACQUIRE) / 1000ULL,
++	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u",
++	    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE AKS=%u/%d/%u/%u",
++	    __atomic_load_n(&native_keyevents_stage, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_keyevents_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_aks_opens, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_aks_calls, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u",
 +	    __atomic_load_n(&sb->attempts, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&sb->exits, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) > 0 ?
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
-+	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&sb->first_exit_ns, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&sb->first_exit_code, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&sb->first_exit_ms, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u",
 +	    __atomic_load_n(&ls->attempts, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&ls->exits, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) > 0 ?
 +	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->last_uid, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->first_exit_ns, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->first_exit_code, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->first_exit_ms, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->last_uid, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE MG A=%u O=%u X=%u R=%u V=%u U=%u",
 +	    __atomic_load_n(&mg->attempts, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&mg->exits, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE) > 0 ?
 +	    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +	    __atomic_load_n(&mg->alive, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&mg->last_uid, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&mg->first_exit_ns, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&mg->first_exit_code, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&mg->first_exit_ms, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&cb_obs_sb_bt_count, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&cb_obs_sb_bt_error, __ATOMIC_ACQUIRE),
-+	    sbdesc,
-+	    __atomic_load_n(&cb_obs_ls_thread_total, __ATOMIC_ACQUIRE),
-+	    sampled,
-+	    __atomic_load_n(&cb_obs_ls_sample_ms, __ATOMIC_ACQUIRE) / 1000ULL);
-+	if (used < 0 || (size_t)used >= sizeof(text)) {
-+		used = (int)sizeof(text) - 1;
-+		text[used] = '\0';
-+	}
-+	for (unsigned int i = 0; i < sampled && (size_t)used < sizeof(text); i++) {
-+		int n = snprintf(text + used, sizeof(text) - (size_t)used,
-+		    "LT%02u %llu: %08llX/%08llX/%08llX/%08llX/%08llX/%08llX\n",
-+		    i,
-+		    __atomic_load_n(&cb_obs_ls_thread_tid[i], __ATOMIC_ACQUIRE),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][0], __ATOMIC_ACQUIRE)),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][1], __ATOMIC_ACQUIRE)),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][2], __ATOMIC_ACQUIRE)),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][3], __ATOMIC_ACQUIRE)),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][4], __ATOMIC_ACQUIRE)),
-+		    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][5], __ATOMIC_ACQUIRE)));
-+		if (n < 0) {
-+			break;
-+		}
-+		if ((size_t)n >= sizeof(text) - (size_t)used) {
-+			used = (int)sizeof(text) - 1;
-+			text[used] = '\0';
-+			break;
-+		}
-+		used += n;
-+		if ((size_t)used < sizeof(text)) {
-+			unsigned long long more =
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][6], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][7], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][8], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][9], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][10], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][11], __ATOMIC_ACQUIRE);
-+			if (more != 0) {
-+				n = snprintf(text + used, sizeof(text) - (size_t)used,
-+				    "LT%02u+ %llu: %08llX/%08llX/%08llX/%08llX/%08llX/%08llX\n",
-+				    i,
-+				    __atomic_load_n(&cb_obs_ls_thread_tid[i], __ATOMIC_ACQUIRE),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][6], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][7], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][8], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][9], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][10], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][11], __ATOMIC_ACQUIRE)));
-+				if (n < 0) {
-+					break;
-+				}
-+				if ((size_t)n >= sizeof(text) - (size_t)used) {
-+					used = (int)sizeof(text) - 1;
-+					text[used] = '\0';
-+					break;
-+				}
-+				used += n;
-+			}
-+		}
-+		if ((size_t)used < sizeof(text)) {
-+			unsigned long long more2 =
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][12], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][13], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][14], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][15], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][16], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][17], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][18], __ATOMIC_ACQUIRE) |
-+			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][19], __ATOMIC_ACQUIRE);
-+			if (more2 != 0) {
-+				n = snprintf(text + used, sizeof(text) - (size_t)used,
-+				    "LT%02u++ %llu: %08llX/%08llX/%08llX/%08llX/%08llX/%08llX/%08llX/%08llX\n",
-+				    i,
-+				    __atomic_load_n(&cb_obs_ls_thread_tid[i], __ATOMIC_ACQUIRE),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][12], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][13], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][14], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][15], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][16], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][17], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][18], __ATOMIC_ACQUIRE)),
-+				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][19], __ATOMIC_ACQUIRE)));
-+				if (n < 0) {
-+					break;
-+				}
-+				if ((size_t)n >= sizeof(text) - (size_t)used) {
-+					used = (int)sizeof(text) - 1;
-+					text[used] = '\0';
-+					break;
-+				}
-+				used += n;
-+			}
-+		}
-+	}
-+	if ((size_t)used < sizeof(text)) {
-+		int n = snprintf(text + used, sizeof(text) - (size_t)used,
-+		    "CB-LIVE LSA C=%d/%d G=%d D=%d N=%u O=%d/%d\n"
-+		    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u AKS=%u/%d/%u/%u\n",
-+		    __atomic_load_n(&native_cryptex_os_stage, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_cryptex_os_status, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_gestalt_cache_status, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_ls_store_status, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_owner_view_stage, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_owner_view_status, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_keyevents_stage, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_keyevents_status, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_aks_opens, __ATOMIC_ACQUIRE),
-+		    __atomic_load_n(&native_aks_calls, __ATOMIC_ACQUIRE));
-+		if (n < 0) {
-+			text[used] = '\0';
-+		} else if ((size_t)n >= sizeof(text) - (size_t)used) {
-+			text[sizeof(text) - 1] = '\0';
-+		}
-+	}
++	    __atomic_load_n(&mg->last_uid, __ATOMIC_ACQUIRE));
++
++	cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++	    &cb_obs_sb_sample, "SBS", false);
++	cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++	    &cb_obs_ls_sample, "LSS", true);
++	cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++	    &cb_obs_mg_sample, "MGS", true);
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE LSC C=%llu/%llums RD=%u/%lluB/%u",
++	    cb_obs_ls_sample.cpu_user_ms, cb_obs_ls_sample.cpu_sys_ms,
++	    __atomic_load_n(&cb_obs_ls_io.calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_io.bytes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_io.errors, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE MGC C=%llu/%llums RD=%u/%lluB/%u",
++	    cb_obs_mg_sample.cpu_user_ms, cb_obs_mg_sample.cpu_sys_ms,
++	    __atomic_load_n(&cb_obs_mg_io.calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_mg_io.bytes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_mg_io.errors, __ATOMIC_ACQUIRE));
++	cb_obs_text_line(text, sizeof(text), &used, &lines,
++	    "CB-LIVE LSA C=%d/%d G=%d D=%d O=%d/%d LK O=%u E=%u U=%u",
++	    __atomic_load_n(&native_cryptex_os_stage, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_cryptex_os_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_gestalt_cache_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_ls_store_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_owner_view_stage, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_owner_view_status, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_lookup_ok_count, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_lookup_err_count, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE));
++
++	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++	    &cb_obs_sb_sample, "SM", "SW", 0);
++	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++	    &cb_obs_ls_sample, "LM", "LW", 1);
++	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++	    &cb_obs_mg_sample, "GM", "GW", 3);
++
 +	(void)cheeseburger_fb_status(text);
++	__atomic_store_n(&cb_obs_redraw_busy, 0, __ATOMIC_RELEASE);
++}
++
++void
++cb_obs_redraw_status(void)
++{
++	cb_obs_redraw_status_internal(false);
++}
++
++static void
++cb_obs_redraw_status_force(void)
++{
++	cb_obs_redraw_status_internal(true);
 +}
 +
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2776,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2988,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -1166,7 +1385,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2985,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +3197,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -1174,8 +1393,90 @@ index 84b9a67..9681617 100644
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
  	}
+diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
+index 9de68e1..0c60b9e 100644
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -298,6 +298,8 @@ fp_readv(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags,
+  *		EINVAL
+  *	fo_read:???
+  */
++extern void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
++
+ __private_extern__ int
+ dofileread(vfs_context_t ctx, struct fileproc *fp,
+     user_addr_t bufp, user_size_t nbyte, off_t offset, int flags,
+@@ -334,6 +336,7 @@ readv_internal(struct proc *p, int fd, uio_t uio, int flags,
+ 
+ 	if ((error = preparefileread(p, &fp, fd, flags & FOF_OFFSET))) {
+ 		*retval = 0;
++		cb_obs_note_read(p, error, 0);
+ 		return error;
+ 	}
+ 
+@@ -341,6 +344,7 @@ readv_internal(struct proc *p, int fd, uio_t uio, int flags,
+ 	context.vc_ucred = fp->fp_glob->fg_cred;
+ 
+ 	error = fp_readv(&context, fp, uio, flags, retval);
++	cb_obs_note_read(p, error, error == 0 ? *retval : 0);
+ 
+ 	fp_drop(p, fd, fp, 0);
+ 	return error;
+@@ -356,6 +360,7 @@ read_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+ 
+ 	if (nbyte > INT_MAX) {
+ 		*retval = 0;
++		cb_obs_note_read(p, EINVAL, 0);
+ 		return EINVAL;
+ 	}
+ 
+@@ -364,6 +369,7 @@ read_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+ 
+ 	if (uio_addiov(uio, buf, nbyte) != 0) {
+ 		*retval = 0;
++		cb_obs_note_read(p, EINVAL, 0);
+ 		return EINVAL;
+ 	}
+ 
+@@ -674,6 +680,8 @@ writev_internal(struct proc *p, int fd, uio_t uio, int flags,
+ 	return error;
+ }
+ 
++extern void cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte);
++
+ int
+ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+     off_t offset, int flags, guardid_t *puguard, user_ssize_t *retval)
+@@ -682,6 +690,7 @@ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+ 	uio_t uio;
+ 	int spacetype = IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
+ 
++	cb_obs_note_write(p, fd, buf, nbyte);
+ 	if (nbyte > INT_MAX) {
+ 		*retval = 0;
+ 		return EINVAL;
+@@ -761,6 +770,7 @@ writev_uio(struct proc *p, int fd,
+ 	uio_t uio = NULL;
+ 	int error;
+ 	struct user_iovec *iovp;
++	int cb_i;
+ 
+ 	if (iovcnt <= 0 || iovcnt > UIO_MAXIOV || offset < 0) {
+ 		error = EINVAL;
+@@ -785,6 +795,11 @@ writev_uio(struct proc *p, int fd,
+ 		goto out;
+ 	}
+ 
++	for (cb_i = 0; cb_i < iovcnt; cb_i++) {
++		cb_obs_note_write(p, fd, iovp[cb_i].iov_base,
++		    iovp[cb_i].iov_len);
++	}
++
+ 	error = writev_internal(p, fd, uio, flags, puguard, retval);
+ 
+ out:
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index dbe250b..9500002 100644
+index dbe250b..9db313c 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -94,6 +94,7 @@
@@ -1451,91 +1752,14 @@ index dbe250b..9500002 100644
 +	cheeseburger_fb_text(72, 34, 0xFFFFFFFFu, text);
 +	return 1;
 +}
-diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
---- a/bsd/kern/sys_generic.c
-+++ b/bsd/kern/sys_generic.c
-@@ -674,6 +674,8 @@
- 	return error;
- }
- 
-+extern void cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte);
-+
- int
- write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
-     off_t offset, int flags, guardid_t *puguard, user_ssize_t *retval)
-@@ -682,6 +684,7 @@
- 	uio_t uio;
- 	int spacetype = IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
- 
-+	cb_obs_note_write(p, fd, buf, nbyte);
- 	if (nbyte > INT_MAX) {
- 		*retval = 0;
- 		return EINVAL;
-@@ -761,6 +764,7 @@
- 	uio_t uio = NULL;
- 	int error;
- 	struct user_iovec *iovp;
-+	int cb_i;
- 
- 	if (iovcnt <= 0 || iovcnt > UIO_MAXIOV || offset < 0) {
- 		error = EINVAL;
-@@ -783,6 +787,11 @@
- 
- 	if (error) {
- 		goto out;
- 	}
-+
-+	for (cb_i = 0; cb_i < iovcnt; cb_i++) {
-+		cb_obs_note_write(p, fd, iovp[cb_i].iov_base,
-+		    iovp[cb_i].iov_len);
-+	}
- 
- 	error = writev_internal(p, fd, uio, flags, puguard, retval);
-diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
---- a/osfmk/vm/vm_shared_region.c
-+++ b/osfmk/vm/vm_shared_region.c
-@@ -3875,7 +3875,32 @@ vm_shared_region_root_dir(
- 	void *vnode;
- 
- 	vm_shared_region_lock();
- 	vnode = sr->sr_root_dir;
- 	vm_shared_region_unlock();
- 	return vnode;
- }
-+
-+void
-+cb_vm_shared_region_get_slide_info(struct task *task, uint32_t *slide,
-+    uint64_t *base)
-+{
-+	vm_shared_region_t sr;
-+
-+	if (slide != NULL) {
-+		*slide = 0;
-+	}
-+	if (base != NULL) {
-+		*base = 0;
-+	}
-+	sr = vm_shared_region_get(task);
-+	if (sr != NULL) {
-+		if (slide != NULL) {
-+			*slide = sr->sr_slide;
-+		}
-+		if (base != NULL) {
-+			*base = (uint64_t)(sr->sr_base_address + sr->sr_first_mapping);
-+		}
-+		vm_shared_region_deallocate(sr);
-+	}
-+}
-+
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
+index 8d6fc13..33e84ff 100644
 --- a/osfmk/kern/bsd_kern.c
 +++ b/osfmk/kern/bsd_kern.c
-@@ -252,7 +252,38 @@ get_firstthread(task_t task)
- 	thread_reference(thread);
- 	task_unlock(task);
+@@ -254,6 +254,70 @@ get_firstthread(task_t task)
  	return thread;
  }
-+
+ 
 +unsigned int
 +cb_obs_snapshot_threads(task_t task, thread_t *threads, uint64_t *tids,
 +    unsigned int capacity, uint64_t skip_tid, unsigned int *totalp)
@@ -1566,6 +1790,73 @@ diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
 +	*totalp = total;
 +	return sampled;
 +}
- 
++
++void
++cb_obs_task_cpu_time(task_t task, uint64_t *user_ms, uint64_t *system_ms)
++{
++	struct recount_times_mach times;
++	uint64_t user_ns = 0;
++	uint64_t system_ns = 0;
++
++	if (user_ms != NULL) {
++		*user_ms = 0;
++	}
++	if (system_ms != NULL) {
++		*system_ms = 0;
++	}
++	if (task == TASK_NULL) {
++		return;
++	}
++	task_lock(task);
++	if (!task->active) {
++		task_unlock(task);
++		return;
++	}
++	times = recount_task_times(task);
++	task_unlock(task);
++	absolutetime_to_nanoseconds(times.rtm_user, &user_ns);
++	absolutetime_to_nanoseconds(times.rtm_system, &system_ns);
++	if (user_ms != NULL) {
++		*user_ms = user_ns / 1000000ULL;
++	}
++	if (system_ms != NULL) {
++		*system_ms = system_ns / 1000000ULL;
++	}
++}
++
  kern_return_t
  get_signalact(
+ 	task_t          task,
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+index a45ef94..bc1644c 100644
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -3883,3 +3883,28 @@ vm_shared_region_root_dir(
+ 	vm_shared_region_unlock();
+ 	return vnode;
+ }
++
++void
++cb_vm_shared_region_get_slide_info(struct task *task, uint32_t *slide,
++    uint64_t *base)
++{
++	vm_shared_region_t sr;
++
++	if (slide != NULL) {
++		*slide = 0;
++	}
++	if (base != NULL) {
++		*base = 0;
++	}
++	sr = vm_shared_region_get(task);
++	if (sr != NULL) {
++		if (slide != NULL) {
++			*slide = sr->sr_slide;
++		}
++		if (base != NULL) {
++			*base = (uint64_t)(sr->sr_base_address + sr->sr_first_mapping);
++		}
++		vm_shared_region_deallocate(sr);
++	}
++}
++
