@@ -26,8 +26,6 @@ volatile uint64_t native_keyevents_service;
 volatile uint32_t native_aks_opens;
 volatile uint32_t native_aks_calls;
 volatile uint32_t native_aks_refused_opens;
-}
-
 
 bool
 native_aks_state_enabled(void)
@@ -189,3 +187,4 @@ native_keystore_probe(void)
 {
     native_keyevents_probe();
 }
+}  // extern "C"
