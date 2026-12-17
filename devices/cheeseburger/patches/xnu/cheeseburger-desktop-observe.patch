@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,782 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,806 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -72,6 +72,7 @@ index 84b9a67..9681617 100644
 + * far backboardd and SpringBoard get and asks video_console.c to draw two
 + * distinct CPU patterns during normal scheduling, then stops drawing them.
 + */
++#include <vm/vm_shared_region.h>
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
@@ -181,6 +182,8 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_sb_bt_count = 0;
 +volatile int cb_obs_sb_bt_error = 0;
 +static volatile unsigned int cb_obs_sb_bt_attempts = 0;
++volatile unsigned int cb_obs_sb_slide = 0;
++volatile unsigned long long cb_obs_sb_base = 0;
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
 +#define CB_OBS_ERR_LINES 4
@@ -461,6 +464,16 @@ index 84b9a67..9681617 100644
 +	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1]) &&
 +	    (ns != 0 || code != 0)) {
 +		cb_obs_capture_bt_for(t);
++	}
++	if (t == &cb_obs_targets[1]) {
++		vm_shared_region_t sr = vm_shared_region_get(proc_task(p));
++		if (sr != NULL) {
++			__atomic_store_n(&cb_obs_sb_slide, sr->sr_slide, __ATOMIC_RELEASE);
++			__atomic_store_n(&cb_obs_sb_base,
++			    (unsigned long long)(sr->sr_base_address + sr->sr_first_mapping),
++			    __ATOMIC_RELEASE);
++			vm_shared_region_deallocate(sr);
++		}
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -791,6 +804,9 @@ index 84b9a67..9681617 100644
 +	    "CB-LIVE SBF=%.52s\n"
 +	    "CB-LIVE SBT0=%016llX/%016llX/%016llX\n"
 +	    "CB-LIVE SBT1=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE SBT2=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE SBT3=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE SSR S=%08X B=%016llX\n"
 +	    "CB-LIVE SE0=%.52s\n"
 +	    "CB-LIVE SE1=%.52s\n"
 +	    "CB-LIVE SE2=%.52s\n"
@@ -826,6 +842,14 @@ index 84b9a67..9681617 100644
 +	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[3], __ATOMIC_ACQUIRE),
 +	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[4], __ATOMIC_ACQUIRE),
 +	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[5], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[6], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[7], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[8], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[9], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[10], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[11], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_sb_slide, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_sb_base, __ATOMIC_ACQUIRE),
 +	    sbtext,
 +	    sbtext + 52,
 +	    sbtext + 104,
