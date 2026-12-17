@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,814 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,805 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -72,15 +72,8 @@ index 84b9a67..9681617 100644
 + * far backboardd and SpringBoard get and asks video_console.c to draw two
 + * distinct CPU patterns during normal scheduling, then stops drawing them.
 + */
-+#ifndef MACH_KERNEL_PRIVATE
-+#define MACH_KERNEL_PRIVATE 1
-+#define CB_OBS_UNDEF_MACH_KERNEL_PRIVATE 1
-+#endif
-+#include <vm/vm_shared_region.h>
-+#ifdef CB_OBS_UNDEF_MACH_KERNEL_PRIVATE
-+#undef CB_OBS_UNDEF_MACH_KERNEL_PRIVATE
-+#undef MACH_KERNEL_PRIVATE
-+#endif
++extern void cb_vm_shared_region_get_slide_info(struct task *task,
++    uint32_t *slide, uint64_t *base);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
@@ -474,14 +467,12 @@ index 84b9a67..9681617 100644
 +		cb_obs_capture_bt_for(t);
 +	}
 +	if (t == &cb_obs_targets[1]) {
-+		vm_shared_region_t sr = vm_shared_region_get(proc_task(p));
-+		if (sr != NULL) {
-+			__atomic_store_n(&cb_obs_sb_slide, sr->sr_slide, __ATOMIC_RELEASE);
-+			__atomic_store_n(&cb_obs_sb_base,
-+			    (unsigned long long)(sr->sr_base_address + sr->sr_first_mapping),
-+			    __ATOMIC_RELEASE);
-+			vm_shared_region_deallocate(sr);
-+		}
++		uint32_t slide = 0;
++		uint64_t base = 0;
++		cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &base);
++		__atomic_store_n(&cb_obs_sb_slide, slide, __ATOMIC_RELEASE);
++		__atomic_store_n(&cb_obs_sb_base, (unsigned long long)base,
++		    __ATOMIC_RELEASE);
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -1190,3 +1181,38 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 +	}
  
  	error = writev_internal(p, fd, uio, flags, puguard, retval);
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -3875,7 +3875,31 @@ vm_shared_region_root_dir(
+ 	void *vnode;
+ 
+ 	vm_shared_region_lock();
+ 	vnode = sr->sr_root_dir;
+ 	vm_shared_region_unlock();
+ 	return vnode;
+ }
++
++void
++cb_vm_shared_region_get_slide_info(struct task *task, uint32_t *slide,
++    uint64_t *base)
++{
++	vm_shared_region_t sr;
++
++	if (slide != NULL) {
++		*slide = 0;
++	}
++	if (base != NULL) {
++		*base = 0;
++	}
++	sr = vm_shared_region_get(task);
++	if (sr != NULL) {
++		if (slide != NULL) {
++			*slide = sr->sr_slide;
++		}
++		if (base != NULL) {
++			*base = (uint64_t)(sr->sr_base_address + sr->sr_first_mapping);
++		}
++		vm_shared_region_deallocate(sr);
++	}
++}
