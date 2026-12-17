@@ -262,7 +262,7 @@ def main():
     compile_source(record, driver, obj)
     probe_obj = OUT / 'LegacyDisplayProbe.o'
     compile_source(record, probe, probe_obj)
-    keystore_probe = ROOT / 'devices/cheeseburger/package/KeyStoreProbe.cpp'
+    keystore_probe = find_probe().with_name('KeyStoreProbe.cpp')
     require(keystore_probe.is_file(), 'cheeseburger KeyStoreProbe.cpp missing')
     keystore_obj = OUT / 'KeyStoreProbe.o'
     compile_source(record, keystore_probe, keystore_obj)
