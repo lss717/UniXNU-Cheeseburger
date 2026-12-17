@@ -288,6 +288,25 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('*mask = 0;', display_source)
         self.assertIn('kLegacyScheduling', build_script)
         self.assertTrue((ROOT / 'devices/cheeseburger/package/LegacyDisplayProbe.cpp').is_file())
+        keystore_probe = ROOT / 'devices/cheeseburger/package/KeyStoreProbe.cpp'
+        self.assertTrue(keystore_probe.is_file())
+        probe_source = (ROOT / 'devices/cheeseburger/package/LegacyDisplayProbe.cpp').read_text(encoding='utf-8')
+        self.assertIn('native_keystore_probe();', probe_source)
+        keystore_source = keystore_probe.read_text(encoding='utf-8')
+        for symbol in ('native_aks_state_enabled', 'native_aks_lock_state', 'native_aks_device_id',
+                       'native_aks_opened', 'native_aks_call', 'native_keyevents_open_refused',
+                       'native_keyevents_allocate', 'OSMetaClass::preModLoad', 'OSMetaClass::postModLoad'):
+            self.assertIn(symbol, keystore_source)
+        self.assertIn('sheng-aks-publish', keystore_source)
+        self.assertIn('/chosen', keystore_source)
+        self.assertIn('unique-chip-id', keystore_source)
+        self.assertIn('NativeKeyStoreEvents.late.o', build_script)
+        self.assertIn('KeyStoreProbe.o', build_script)
+        self.assertIn('__GLOBAL__sub_I_NativeKeyStoreEvents.cpp', build_script)
+        self.assertIn('--remove-section=__DATA,__mod_init_func', build_script)
+        self.assertIn('drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp', build_script)
+        observe = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-desktop-observe.patch').read_text(encoding='utf-8')
+        self.assertIn('CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u AKS=%u/%d/%u/%u', observe)
 
     def test_firmware_fd_template_uses_release_mode(self):
         from types import SimpleNamespace

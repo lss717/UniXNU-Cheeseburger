@@ -128,7 +128,7 @@ index 84b9a67..9681617 100644
 +extern volatile unsigned long long native_legacy_swap_last_descriptor_length;
 +extern volatile unsigned int native_legacy_swap_last_descriptor_present;
 +extern volatile unsigned int native_legacy_swap_last_descriptor_metacast;
-+extern volatile unsigned int native_legacy_swap_last_bounds_ok;
++extern volatile unsigned int native_legacy_swap_last_bounds_ok; extern volatile unsigned int native_keyevents_stage; extern volatile int native_keyevents_status; extern volatile unsigned int native_aks_opens; extern volatile unsigned int native_aks_calls;
 +extern volatile unsigned int native_legacy_transfer_calls;
 +extern volatile unsigned int native_legacy_transfer_ok;
 +extern volatile unsigned int native_legacy_retirement_calls;
@@ -809,7 +809,7 @@ index 84b9a67..9681617 100644
 +	    "CB-LIVE SE0=%.52s\n"
 +	    "CB-LIVE SE1=%.52s\n"
 +	    "CB-LIVE SE2=%.52s\n"
-+	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u\n",
++	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u AKS=%u/%d/%u/%u\n",
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
@@ -857,7 +857,7 @@ index 84b9a67..9681617 100644
 +	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE));
++	    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE), __atomic_load_n(&native_keyevents_stage, __ATOMIC_ACQUIRE), __atomic_load_n(&native_keyevents_status, __ATOMIC_ACQUIRE), __atomic_load_n(&native_aks_opens, __ATOMIC_ACQUIRE), __atomic_load_n(&native_aks_calls, __ATOMIC_ACQUIRE));
 +	(void)cheeseburger_fb_status(text);
 +}
 +

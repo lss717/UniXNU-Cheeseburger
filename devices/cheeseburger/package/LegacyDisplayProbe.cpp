@@ -16,6 +16,7 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void native_legacy_display_static_init(void);
 extern "C" IOService *native_legacy_display_allocate(void);
+extern "C" void native_keystore_probe(void);
 
 extern "C" {
 extern volatile uint32_t native_legacy_stage;
@@ -84,6 +85,7 @@ extern "C" void native_legacy_display_probe(void) {
 }
 
 extern "C" void native_legacy_display_late_probe(void) {
+    native_keystore_probe();
     if (!pendingLegacyDisplay) return;
     IOService *display = pendingLegacyDisplay;
     pendingLegacyDisplay = nullptr;
