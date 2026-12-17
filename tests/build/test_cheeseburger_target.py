@@ -148,6 +148,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu', patch)
         self.assertIn('CB-LIVE LBT0=%016llX/%016llX/%016llX', patch)
         self.assertIn('CB-LIVE LSR C=%u E=%d S=%08X B=%016llX', patch)
+        self.assertIn('CB-LIVE LSA C=%d/%d G=%d D=%d N=%u O=%d/%d', patch)
         self.assertIn('HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
         self.assertIn('HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu', patch)
         self.assertIn('exit_reason_get_string_desc', patch)
