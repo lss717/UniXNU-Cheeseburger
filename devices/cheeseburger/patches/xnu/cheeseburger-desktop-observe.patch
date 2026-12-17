@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,841 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,961 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -141,7 +141,7 @@ index 84b9a67..9681617 100644
 +extern volatile int native_owner_view_status;
 +extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
-+#define CB_OBS_TARGET_COUNT 4
++#define CB_OBS_TARGET_COUNT 5
 +
 +struct cb_obs_target {
 +	const char *name;
@@ -151,6 +151,7 @@ index 84b9a67..9681617 100644
 +	volatile unsigned int exits;
 +	volatile unsigned int alive;
 +	volatile int last_pid;
++	volatile unsigned int last_uid;
 +	volatile unsigned int first_exit_ns;
 +	volatile unsigned long long first_exit_code;
 +	volatile unsigned long long first_exit_ms;
@@ -166,6 +167,7 @@ index 84b9a67..9681617 100644
 +	{ "SpringBoard", 0 },
 +	{ "IOMFB_FDR", 1 },
 +	{ "IOMFB_bi", 1 },
++	{ "lsd", 0 },
 +};
 +
 +volatile unsigned int cb_obs_launchd_seen = 0;
@@ -187,6 +189,12 @@ index 84b9a67..9681617 100644
 +static volatile unsigned int cb_obs_sb_bt_attempts = 0;
 +volatile unsigned int cb_obs_sb_slide = 0;
 +volatile unsigned long long cb_obs_sb_base = 0;
++static uintptr_t cb_obs_ls_bt[CB_OBS_BT_FRAMES];
++volatile unsigned int cb_obs_ls_bt_count = 0;
++volatile int cb_obs_ls_bt_error = 0;
++static volatile unsigned int cb_obs_ls_bt_attempts = 0;
++volatile unsigned int cb_obs_ls_slide = 0;
++volatile unsigned long long cb_obs_ls_base = 0;
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
 +#define CB_OBS_ERR_LINES 4
@@ -196,6 +204,9 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_sb_err_len = 0;
 +volatile unsigned int cb_obs_sb_err_writes = 0;
 +static char cb_obs_sb_err_buf[CB_OBS_ERR_BYTES + 1];
++volatile unsigned int cb_obs_ls_err_len = 0;
++volatile unsigned int cb_obs_ls_err_writes = 0;
++static char cb_obs_ls_err_buf[CB_OBS_ERR_BYTES + 1];
 +static char cb_obs_last_demoted_name[32] = "none";
 +static int cb_obs_last_demoted_pid;
 +static unsigned int cb_obs_last_demoted_ns;
@@ -294,6 +305,7 @@ index 84b9a67..9681617 100644
 +	if (t != NULL) {
 +		__atomic_add_fetch(&t->attempts, 1, __ATOMIC_RELAXED);
 +		t->last_pid = proc_getpid(p);
++		__atomic_store_n(&t->last_uid, proc_getuid(p), __ATOMIC_RELAXED);
 +	}
 +}
 +
@@ -305,6 +317,7 @@ index 84b9a67..9681617 100644
 +	if (t != NULL) {
 +		__atomic_add_fetch(&t->successes, 1, __ATOMIC_RELAXED);
 +		t->last_pid = proc_getpid(p);
++		__atomic_store_n(&t->last_uid, proc_getuid(p), __ATOMIC_RELAXED);
 +		__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
 +	}
 +}
@@ -373,6 +386,11 @@ index 84b9a67..9681617 100644
 +		attempts = &cb_obs_sb_bt_attempts;
 +		countp = &cb_obs_sb_bt_count;
 +		errorp = &cb_obs_sb_bt_error;
++	} else if (t == &cb_obs_targets[4]) {
++		dst = cb_obs_ls_bt;
++		attempts = &cb_obs_ls_bt_attempts;
++		countp = &cb_obs_ls_bt_count;
++		errorp = &cb_obs_ls_bt_error;
 +	} else {
 +		return;
 +	}
@@ -417,7 +435,7 @@ index 84b9a67..9681617 100644
 +cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
 +{
 +	char tmp[CB_OBS_ERR_BYTES];
-+	bool backboard, springboard;
++	bool backboard, springboard, lsd;
 +	user_addr_t src;
 +	size_t take, skip;
 +
@@ -427,7 +445,8 @@ index 84b9a67..9681617 100644
 +	}
 +	backboard = strcmp(p->p_name, "backboardd") == 0;
 +	springboard = strcmp(p->p_name, "SpringBoard") == 0;
-+	if (!backboard && !springboard) {
++	lsd = strcmp(p->p_name, "lsd") == 0;
++	if (!backboard && !springboard && !lsd) {
 +		return;
 +	}
 +	take = (nbyte > sizeof(tmp)) ? sizeof(tmp) : (size_t)nbyte;
@@ -443,6 +462,10 @@ index 84b9a67..9681617 100644
 +	if (springboard) {
 +		cb_obs_append_err_buffer(cb_obs_sb_err_buf, &cb_obs_sb_err_len,
 +		    &cb_obs_sb_err_writes, tmp, take);
++	}
++	if (lsd) {
++		cb_obs_append_err_buffer(cb_obs_ls_err_buf, &cb_obs_ls_err_len,
++		    &cb_obs_ls_err_writes, tmp, take);
 +	}
 +}
 +
@@ -464,17 +487,23 @@ index 84b9a67..9681617 100644
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
 +		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
 +	}
-+	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1]) &&
-+	    (ns != 0 || code != 0)) {
++	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1] ||
++	    t == &cb_obs_targets[4]) && (ns != 0 || code != 0)) {
 +		cb_obs_capture_bt_for(t);
 +	}
-+	if (t == &cb_obs_targets[1]) {
++	if (t == &cb_obs_targets[1] || t == &cb_obs_targets[4]) {
 +		uint32_t slide = 0;
 +		uint64_t base = 0;
 +		cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &base);
-+		__atomic_store_n(&cb_obs_sb_slide, slide, __ATOMIC_RELEASE);
-+		__atomic_store_n(&cb_obs_sb_base, (unsigned long long)base,
-+		    __ATOMIC_RELEASE);
++		if (t == &cb_obs_targets[1]) {
++			__atomic_store_n(&cb_obs_sb_slide, slide, __ATOMIC_RELEASE);
++			__atomic_store_n(&cb_obs_sb_base, (unsigned long long)base,
++			    __ATOMIC_RELEASE);
++		} else {
++			__atomic_store_n(&cb_obs_ls_slide, slide, __ATOMIC_RELEASE);
++			__atomic_store_n(&cb_obs_ls_base, (unsigned long long)base,
++			    __ATOMIC_RELEASE);
++		}
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -602,10 +631,12 @@ index 84b9a67..9681617 100644
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
 +	struct cb_obs_target *fdr = &cb_obs_targets[2];
 +	struct cb_obs_target *bics = &cb_obs_targets[3];
++	struct cb_obs_target *ls = &cb_obs_targets[4];
 +	unsigned int bb_ok = bb->successes;
 +	unsigned int sb_ok = sb->successes;
 +	unsigned int fdr_ok = fdr->successes;
 +	unsigned int bics_ok = bics->successes;
++	unsigned int ls_ok = ls->successes;
 +	int used;
 +	unsigned long long elapsed_ms;
 +
@@ -641,6 +672,36 @@ index 84b9a67..9681617 100644
 +			proc_rele(p);
 +		}
 +	}
++	if (elapsed_ms >= 90000 &&
++	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE) != 0 &&
++	    ls->last_pid > 0 &&
++	    __atomic_load_n(&cb_obs_ls_bt_count, __ATOMIC_ACQUIRE) == 0) {
++		proc_t p = proc_find(ls->last_pid);
++		if (p != NULL) {
++			thread_t thread = get_firstthread(proc_task(p));
++			if (thread != NULL) {
++				struct backtrace_user_info info = BTUINFO_INIT;
++				struct backtrace_control ctl = { .btc_user_thread = thread };
++				uint32_t slide = 0;
++				uint64_t base = 0;
++				unsigned int count = backtrace_user(cb_obs_ls_bt,
++				    CB_OBS_BT_FRAMES, &ctl, &info);
++				__atomic_store_n(&cb_obs_ls_bt_error, info.btui_error,
++				    __ATOMIC_RELEASE);
++				__atomic_store_n(&cb_obs_ls_bt_count, count,
++				    __ATOMIC_RELEASE);
++				cb_vm_shared_region_get_slide_info(proc_task(p),
++				    &slide, &base);
++				__atomic_store_n(&cb_obs_ls_slide, slide,
++				    __ATOMIC_RELEASE);
++				__atomic_store_n(&cb_obs_ls_base,
++				    (unsigned long long)base, __ATOMIC_RELEASE);
++				thread_deallocate(thread);
++				cb_obs_redraw_status();
++			}
++			proc_rele(p);
++		}
++	}
 +
 +	(void)param0;
 +	(void)param1;
@@ -648,6 +709,7 @@ index 84b9a67..9681617 100644
 +	    "CB-OBS %lluMS UP=%u XEC=%u DEM=%u TEST=%u%u STOP=%u MOG=%d\n"
 +	    "BB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
++	    "LS A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu L=%u/%llX@%llu\n"
 +	    "DEM LAST=%s[%d] R=%u/%llX AT=%lluMS\n"
 +	    "HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
 +	    "HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
@@ -668,6 +730,9 @@ index 84b9a67..9681617 100644
 +	    sb->attempts, sb_ok, sb->exits, sb_ok > 0 ? sb_ok - 1 : 0, sb->alive,
 +	    sb->first_exit_ns, sb->first_exit_code, sb->first_exit_ms,
 +	    sb->last_exit_ns, sb->last_exit_code, sb->last_exit_ms,
++	    ls->attempts, ls_ok, ls->exits, ls_ok > 0 ? ls_ok - 1 : 0, ls->alive,
++	    ls->last_uid, ls->first_exit_ns, ls->first_exit_code, ls->first_exit_ms,
++	    ls->last_exit_ns, ls->last_exit_code, ls->last_exit_ms,
 +	    cb_obs_last_demoted_name, cb_obs_last_demoted_pid,
 +	    cb_obs_last_demoted_ns, cb_obs_last_demoted_code, cb_obs_last_demoted_ms,
 +	    fdr->attempts, fdr_ok, fdr->exits, fdr_ok > 0 ? fdr_ok - 1 : 0, fdr->alive,
@@ -801,6 +866,7 @@ index 84b9a67..9681617 100644
 +	cb_obs_append_desc(text, sizeof(text), &used, "SB", sb->first_exit_desc);
 +	cb_obs_append_desc(text, sizeof(text), &used, "FDR", fdr->first_exit_desc);
 +	cb_obs_append_desc(text, sizeof(text), &used, "BIC", bics->first_exit_desc);
++	cb_obs_append_desc(text, sizeof(text), &used, "LSD", ls->first_exit_desc);
 +	cb_obs_append_err(text, sizeof(text), &used);
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
 +	/* Once the display service has copied a real frame, the compositor owns
@@ -813,14 +879,20 @@ index 84b9a67..9681617 100644
 +void
 +cb_obs_redraw_status(void)
 +{
-+	char text[1280];
++	char text[2048];
 +	char sbtext[157] = {};
 +	char sbdesc[96] = {};
++	char lstext[157] = {};
++	char lsdesc[96] = {};
 +	struct cb_obs_target *bb = &cb_obs_targets[0];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
++	struct cb_obs_target *ls = &cb_obs_targets[4];
 +	unsigned int sb_len = __atomic_load_n(&cb_obs_sb_err_len, __ATOMIC_ACQUIRE);
 +	unsigned int sb_start = sb_len > 156 ? sb_len - 156 : 0;
 +	unsigned int sb_copy = sb_len > sb_start ? sb_len - sb_start : 0;
++	unsigned int ls_len = __atomic_load_n(&cb_obs_ls_err_len, __ATOMIC_ACQUIRE);
++	unsigned int ls_start = ls_len > 156 ? ls_len - 156 : 0;
++	unsigned int ls_copy = ls_len > ls_start ? ls_len - ls_start : 0;
 +
 +	if (sb_copy > 156) {
 +		sb_copy = 156;
@@ -829,12 +901,21 @@ index 84b9a67..9681617 100644
 +		memcpy(sbtext, cb_obs_sb_err_buf + sb_start, sb_copy);
 +	}
 +	sbtext[sb_copy] = '\0';
++	if (ls_copy > 156) {
++		ls_copy = 156;
++	}
++	if (ls_copy != 0) {
++		memcpy(lstext, cb_obs_ls_err_buf + ls_start, ls_copy);
++	}
++	lstext[ls_copy] = '\0';
 +	strlcpy(sbdesc, sb->first_exit_desc, sizeof(sbdesc));
++	strlcpy(lsdesc, ls->first_exit_desc, sizeof(lsdesc));
 +
 +	snprintf(text, sizeof(text),
 +	    "CB-LIVE V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
 +	    "CB-LIVE BB A=%u O=%u X=%u R=%u V=%u\n"
 +	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
++	    "CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu\n"
 +	    "CB-LIVE SBD C=%u E=%d\n"
 +	    "CB-LIVE SBF=%.52s\n"
 +	    "CB-LIVE SBT0=%016llX/%016llX/%016llX\n"
@@ -845,6 +926,15 @@ index 84b9a67..9681617 100644
 +	    "CB-LIVE SE0=%.52s\n"
 +	    "CB-LIVE SE1=%.52s\n"
 +	    "CB-LIVE SE2=%.52s\n"
++	    "CB-LIVE LBT0=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE LBT1=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE LBT2=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE LBT3=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE LSR C=%u E=%d S=%08X B=%016llX\n"
++	    "CB-LIVE LSF=%.52s\n"
++	    "CB-LIVE LE0=%.52s\n"
++	    "CB-LIVE LE1=%.52s\n"
++	    "CB-LIVE LE2=%.52s\n"
 +	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u AKS=%u/%d/%u/%u\n",
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
@@ -868,6 +958,16 @@ index 84b9a67..9681617 100644
 +	    __atomic_load_n(&sb->first_exit_ns, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&sb->first_exit_code, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&sb->first_exit_ms, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->attempts, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->exits, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) > 0 ?
++	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) - 1 : 0,
++	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->last_uid, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->first_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->first_exit_code, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&ls->first_exit_ms, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_sb_bt_count, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_sb_bt_error, __ATOMIC_ACQUIRE),
 +	    sbdesc,
@@ -888,6 +988,26 @@ index 84b9a67..9681617 100644
 +	    sbtext,
 +	    sbtext + 52,
 +	    sbtext + 104,
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[0], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[1], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[2], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[3], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[4], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[5], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[6], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[7], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[8], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[9], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[10], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_ls_bt[11], __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_bt_count, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_bt_error, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_slide, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_ls_base, __ATOMIC_ACQUIRE),
++	    lsdesc,
++	    lstext,
++	    lstext + 52,
++	    lstext + 104,
 +	    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
@@ -900,7 +1020,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2265,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2638,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -908,7 +1028,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2474,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2847,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
