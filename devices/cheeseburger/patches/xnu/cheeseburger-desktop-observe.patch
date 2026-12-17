@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,988 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,977 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -75,6 +75,8 @@ index 84b9a67..9681617 100644
 +extern void cb_vm_shared_region_get_slide_info(struct task *task,
 +    uint32_t *slide, uint64_t *base);
 +extern thread_t get_firstthread(task_t);
++extern unsigned int cb_obs_snapshot_threads(task_t task, thread_t *threads,
++    uint64_t *tids, unsigned int capacity, uint64_t skip_tid, unsigned int *totalp);
 +void cb_obs_redraw_status(void);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
@@ -707,26 +709,13 @@ index 84b9a67..9681617 100644
 +			uint64_t skip_tid = skip != NULL ? thread_tid(skip) : 0;
 +			thread_t threads[CB_OBS_LS_THREADS];
 +			uint64_t tids[CB_OBS_LS_THREADS];
-+			unsigned int sampled = 0;
++			unsigned int sampled;
 +			unsigned int total = 0;
 +			if (skip != NULL) {
 +				thread_deallocate(skip);
 +			}
-+			thread_t thread_iter;
-+			task_lock(task);
-+			queue_iterate(&task->threads, thread_iter, thread_t, task_threads) {
-+				total++;
-+				if (thread_tid(thread_iter) == skip_tid) {
-+					continue;
-+				}
-+				if (sampled < CB_OBS_LS_THREADS) {
-+					thread_reference(thread_iter);
-+					threads[sampled] = thread_iter;
-+					tids[sampled] = thread_tid(thread_iter);
-+					sampled++;
-+				}
-+			}
-+			task_unlock(task);
++			sampled = cb_obs_snapshot_threads(task, threads, tids,
++			    CB_OBS_LS_THREADS, skip_tid, &total);
 +			for (unsigned int i = 0; i < sampled; i++) {
 +				struct backtrace_user_info info = BTUINFO_INIT;
 +				struct backtrace_control ctl = { .btc_user_thread = threads[i] };
@@ -1047,7 +1036,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2665,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2654,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -1055,7 +1044,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2874,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2863,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -1399,3 +1388,46 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 +		vm_shared_region_deallocate(sr);
 +	}
 +}
+
+diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
+--- a/osfmk/kern/bsd_kern.c
++++ b/osfmk/kern/bsd_kern.c
+@@ -252,7 +252,38 @@ get_firstthread(task_t task)
+ 	thread_reference(thread);
+ 	task_unlock(task);
+ 	return thread;
+ }
++
++unsigned int
++cb_obs_snapshot_threads(task_t task, thread_t *threads, uint64_t *tids,
++    unsigned int capacity, uint64_t skip_tid, unsigned int *totalp)
++{
++	thread_t thread_iter;
++	unsigned int total = 0;
++	unsigned int sampled = 0;
++
++	task_lock(task);
++	if (!task->active) {
++		task_unlock(task);
++		*totalp = 0;
++		return 0;
++	}
++	queue_iterate(&task->threads, thread_iter, thread_t, task_threads) {
++		total++;
++		if (thread_tid(thread_iter) == skip_tid) {
++			continue;
++		}
++		if (sampled < capacity) {
++			thread_reference(thread_iter);
++			threads[sampled] = thread_iter;
++			tids[sampled] = thread_tid(thread_iter);
++			sampled++;
++		}
++	}
++	task_unlock(task);
++	*totalp = total;
++	return sampled;
++}
+ 
+ kern_return_t
+ get_signalact(
