@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,977 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,1037 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -203,12 +203,15 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_ls_slide = 0;
 +volatile unsigned long long cb_obs_ls_base = 0;
 +#define CB_OBS_LS_THREADS 18
-+#define CB_OBS_LS_FRAMES 6
++#define CB_OBS_LS_FRAMES 12
 +static uintptr_t cb_obs_ls_thread_bt[CB_OBS_LS_THREADS][CB_OBS_LS_FRAMES];
 +volatile unsigned long long cb_obs_ls_thread_tid[CB_OBS_LS_THREADS];
 +volatile unsigned int cb_obs_ls_thread_count[CB_OBS_LS_THREADS];
 +volatile unsigned int cb_obs_ls_thread_total = 0;
 +volatile unsigned int cb_obs_ls_thread_sampled = 0;
++volatile unsigned int cb_obs_ls_sample_count = 0;
++volatile unsigned long long cb_obs_ls_sample_ms = 0;
++volatile unsigned long long cb_obs_ls_sample_xfer = ~0ULL;
 +static volatile unsigned int cb_obs_ls_thread_attempts = 0;
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
@@ -697,7 +700,21 @@ index 84b9a67..9681617 100644
 +			proc_rele(p);
 +		}
 +	}
-+	if (elapsed_ms >= 90000 &&
++	{
++		unsigned int sample_no = __atomic_load_n(&cb_obs_ls_sample_count, __ATOMIC_ACQUIRE);
++		unsigned long long xfer_now = __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE);
++		bool capture_ls = false;
++
++		if (sample_no == 0 && elapsed_ms >= 90000) {
++			capture_ls = true;
++		} else if (sample_no == 1 && elapsed_ms >= 180000) {
++			if (xfer_now == __atomic_load_n(&cb_obs_ls_sample_xfer, __ATOMIC_ACQUIRE)) {
++				capture_ls = true;
++			} else {
++				__atomic_store_n(&cb_obs_ls_sample_count, 2, __ATOMIC_RELEASE);
++			}
++		}
++		if (capture_ls &&
 +	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE) != 0 &&
 +	    ls->last_pid > 0 &&
 +	    __atomic_exchange_n(&cb_obs_ls_thread_attempts, 1,
@@ -719,6 +736,9 @@ index 84b9a67..9681617 100644
 +			for (unsigned int i = 0; i < sampled; i++) {
 +				struct backtrace_user_info info = BTUINFO_INIT;
 +				struct backtrace_control ctl = { .btc_user_thread = threads[i] };
++				for (unsigned int j = 0; j < CB_OBS_LS_FRAMES; j++) {
++					__atomic_store_n(&cb_obs_ls_thread_bt[i][j], 0, __ATOMIC_RELAXED);
++				}
 +				unsigned int frames = backtrace_user(cb_obs_ls_thread_bt[i],
 +				    CB_OBS_LS_FRAMES, &ctl, &info);
 +				__atomic_store_n(&cb_obs_ls_thread_tid[i], tids[i],
@@ -729,8 +749,17 @@ index 84b9a67..9681617 100644
 +			}
 +			__atomic_store_n(&cb_obs_ls_thread_total, total, __ATOMIC_RELEASE);
 +			__atomic_store_n(&cb_obs_ls_thread_sampled, sampled, __ATOMIC_RELEASE);
++			__atomic_store_n(&cb_obs_ls_sample_ms, elapsed_ms, __ATOMIC_RELEASE);
++			if (sample_no == 0) {
++				__atomic_store_n(&cb_obs_ls_sample_xfer, xfer_now, __ATOMIC_RELEASE);
++			}
++			__atomic_store_n(&cb_obs_ls_sample_count, sample_no + 1, __ATOMIC_RELEASE);
++			__atomic_store_n(&cb_obs_ls_thread_attempts, 0, __ATOMIC_RELEASE);
 +			proc_rele(p);
-+			cb_obs_redraw_status();
++			if (sample_no == 0 ||
++			    xfer_now == __atomic_load_n(&cb_obs_ls_sample_xfer, __ATOMIC_ACQUIRE)) {
++				cb_obs_redraw_status();
++			}
 +		}
 +	}
 +
@@ -940,7 +969,7 @@ index 84b9a67..9681617 100644
 +	    "CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u E=%u/%llX@%llu\n"
 +	    "CB-LIVE SBD C=%u E=%d\n"
 +	    "CB-LIVE SBF=%.52s\n"
-+	    "CB-LIVE LST N=%u S=%u\n",
++	    "CB-LIVE LST N=%u S=%u T=%lluS\n",
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
@@ -977,7 +1006,8 @@ index 84b9a67..9681617 100644
 +	    __atomic_load_n(&cb_obs_sb_bt_error, __ATOMIC_ACQUIRE),
 +	    sbdesc,
 +	    __atomic_load_n(&cb_obs_ls_thread_total, __ATOMIC_ACQUIRE),
-+	    sampled);
++	    sampled,
++	    __atomic_load_n(&cb_obs_ls_sample_ms, __ATOMIC_ACQUIRE) / 1000ULL);
 +	if (used < 0 || (size_t)used >= sizeof(text)) {
 +		used = (int)sizeof(text) - 1;
 +		text[used] = '\0';
@@ -1002,6 +1032,36 @@ index 84b9a67..9681617 100644
 +			break;
 +		}
 +		used += n;
++		if ((size_t)used < sizeof(text)) {
++			unsigned long long more =
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][6], __ATOMIC_ACQUIRE) |
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][7], __ATOMIC_ACQUIRE) |
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][8], __ATOMIC_ACQUIRE) |
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][9], __ATOMIC_ACQUIRE) |
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][10], __ATOMIC_ACQUIRE) |
++			    (unsigned long long)__atomic_load_n(&cb_obs_ls_thread_bt[i][11], __ATOMIC_ACQUIRE);
++			if (more != 0) {
++				n = snprintf(text + used, sizeof(text) - (size_t)used,
++				    "LT%02u+ %llu: %08llX/%08llX/%08llX/%08llX/%08llX/%08llX\n",
++				    i,
++				    __atomic_load_n(&cb_obs_ls_thread_tid[i], __ATOMIC_ACQUIRE),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][6], __ATOMIC_ACQUIRE)),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][7], __ATOMIC_ACQUIRE)),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][8], __ATOMIC_ACQUIRE)),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][9], __ATOMIC_ACQUIRE)),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][10], __ATOMIC_ACQUIRE)),
++				    cb_obs_cache_off(__atomic_load_n(&cb_obs_ls_thread_bt[i][11], __ATOMIC_ACQUIRE)));
++				if (n < 0) {
++					break;
++				}
++				if ((size_t)n >= sizeof(text) - (size_t)used) {
++					used = (int)sizeof(text) - 1;
++					text[used] = '\0';
++					break;
++				}
++				used += n;
++			}
++		}
 +	}
 +	if ((size_t)used < sizeof(text)) {
 +		int n = snprintf(text + used, sizeof(text) - (size_t)used,
@@ -1036,7 +1096,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2654,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2714,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -1044,7 +1104,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2863,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2923,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -1356,7 +1416,7 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 --- a/osfmk/vm/vm_shared_region.c
 +++ b/osfmk/vm/vm_shared_region.c
-@@ -3875,7 +3875,31 @@ vm_shared_region_root_dir(
+@@ -3875,7 +3875,30 @@ vm_shared_region_root_dir(
  	void *vnode;
  
  	vm_shared_region_lock();
@@ -1388,7 +1448,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 +		vm_shared_region_deallocate(sr);
 +	}
 +}
-
++
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
 --- a/osfmk/kern/bsd_kern.c
 +++ b/osfmk/kern/bsd_kern.c
