@@ -1,5 +1,5 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index 4513258..cb1ea01 100644
+index 4513258..9652cfd 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
 @@ -7868,6 +7868,10 @@ done:
@@ -7,8 +7,8 @@ index 4513258..cb1ea01 100644
  #endif
  
 +extern void cb_obs_note_launchd(void);
-+extern void cb_obs_note_exec_attempt(proc_t p);
-+extern void cb_obs_note_exec_success(proc_t p);
++extern void cb_obs_note_exec_attempt(proc_t p, unsigned int lsd_role);
++extern void cb_obs_note_exec_success(proc_t p, unsigned int lsd_role);
 +
  static int
  load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
@@ -26,17 +26,84 @@ index 4513258..cb1ea01 100644
  }
  
  static const char * init_programs[] = {
-@@ -8477,7 +8485,9 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -8465,6 +8473,65 @@ proc_process_signature(proc_t p, os_reason_t *signature_failure_reason)
+ 	return error;
+ }
+ 
++static bool
++cb_obs_imgp_has_token(struct image_params *imgp, const char *token,
++    bool environment)
++{
++	const char *cursor;
++	const char *end;
++	const size_t token_len = strlen(token);
++	int count;
++
++	if (imgp == NULL || token == NULL) {
++		return false;
++	}
++	if (environment) {
++		cursor = imgp->ip_endargv;
++		end = imgp->ip_endenvv;
++		count = imgp->ip_envc;
++	} else {
++		cursor = imgp->ip_startargv;
++		end = imgp->ip_endargv;
++		count = imgp->ip_argc;
++	}
++	if (cursor == NULL || end == NULL || cursor >= end || count <= 0) {
++		return false;
++	}
++	while (count-- > 0 && cursor < end) {
++		size_t available = (size_t)(end - cursor);
++		size_t length = strnlen(cursor, available);
++
++		if (length == token_len &&
++		    memcmp(cursor, token, token_len) == 0) {
++			return true;
++		}
++		if (length >= available) {
++			break;
++		}
++		cursor += length + 1;
++	}
++	return false;
++}
++
++static unsigned int
++cb_obs_lsd_role(proc_t p, struct image_params *imgp)
++{
++	if (p == NULL || p->p_name == NULL || strcmp(p->p_name, "lsd") != 0) {
++		return 0;
++	}
++	if (cb_obs_imgp_has_token(imgp, "systemSessionDaemon", false) ||
++	    cb_obs_imgp_has_token(imgp, "runAsRoot", false) ||
++	    cb_obs_imgp_has_token(imgp,
++	    "XPC_SERVICE_NAME=com.apple.lsd.system", true)) {
++		return 2;
++	}
++	if (cb_obs_imgp_has_token(imgp,
++	    "XPC_SERVICE_NAME=com.apple.lsd", true)) {
++		return 1;
++	}
++	return proc_getuid(p) == 501 ? 1 : 0;
++}
++
+ static int
+ process_signature(proc_t p, struct image_params *imgp)
+ {
+@@ -8477,7 +8544,10 @@ process_signature(proc_t p, struct image_params *imgp)
  	int spawn = (imgp->ip_flags & IMGPF_SPAWN);
  	const int vfexec = 0;
  	os_reason_t signature_failure_reason = OS_REASON_NULL;
 +	boolean_t cb_obs_failed = FALSE;
++	unsigned int cb_obs_lsd_role_id = cb_obs_lsd_role(p, imgp);
  
-+	cb_obs_note_exec_attempt(p);
++	cb_obs_note_exec_attempt(p, cb_obs_lsd_role_id);
  	/*
  	 * Override inherited code signing flags with the
  	 * ones for the process that is being successfully
-@@ -8725,6 +8735,7 @@ done:
+@@ -8725,6 +8795,7 @@ done:
  			    SIGKILL, signature_failure_reason);
  			signature_failure_reason = OS_REASON_NULL;
  			error = 0;
@@ -44,18 +111,18 @@ index 4513258..cb1ea01 100644
  		} else {
  			assert(signature_failure_reason != OS_REASON_NULL);
  			psignal_with_reason(p, SIGKILL, signature_failure_reason);
-@@ -8738,6 +8749,9 @@ done:
+@@ -8738,6 +8809,9 @@ done:
  
  	/* If we hit this, we likely would have leaked an exit reason */
  	assert(signature_failure_reason == OS_REASON_NULL);
 +	if (error == 0 && !cb_obs_failed) {
-+		cb_obs_note_exec_success(p);
++		cb_obs_note_exec_success(p, cb_obs_lsd_role_id);
 +	}
  	return error;
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..bd15fbc 100644
+index 84b9a67..43fb2bf 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -66,7 +133,7 @@ index 84b9a67..bd15fbc 100644
  #include <stdatomic.h>
  
  #include <sys/param.h>
-@@ -1663,6 +1664,1310 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1664,2140 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -246,6 +313,93 @@ index 84b9a67..bd15fbc 100644
 +static volatile unsigned long long cb_obs_last_redraw_ms = 0;
 +static volatile unsigned int cb_obs_last_transfer_ok = 0;
 +static volatile unsigned long long cb_obs_last_transfer_ms = 0;
++
++#define CB_OBS_LS_ROLE_UNKNOWN 0
++#define CB_OBS_LS_ROLE_MOBILE 1
++#define CB_OBS_LS_ROLE_SYSTEM 2
++#define CB_OBS_LS_ROLE_COUNT 3
++#define CB_OBS_LS_INSTANCES 64
++#define CB_OBS_LS_EXIT_FRAMES 20
++#define CB_OBS_LS_EXIT_ERR_BYTES 120
++#define CB_OBS_LS_EXIT_DESC_BYTES 96
++#define CB_OBS_EXIT_REFRESH_MIN_MS 2000ULL
++#define CB_OBS_LS_EXIT_NO_CAPTURE (-103)
++#define CB_OBS_LS_EXIT_CAPTURE_PENDING (-104)
++#define CB_OBS_LS_EXIT_CAPTURE_NO_THREAD (-105)
++
++static LCK_GRP_DECLARE(cb_obs_ls_lock_grp, "cb_obs_ls");
++static LCK_MTX_DECLARE(cb_obs_ls_lock, &cb_obs_ls_lock_grp);
++
++struct cb_obs_ls_instance {
++	unsigned long long uniqueid;
++	int pidversion;
++	int pid;
++	unsigned int uid;
++	unsigned int role;
++	unsigned int generation;
++	unsigned int started;
++	unsigned int active;
++	unsigned long long start_ms;
++};
++
++struct cb_obs_ls_role_stats {
++	unsigned int attempts;
++	unsigned int starts;
++	unsigned int exits;
++	unsigned int abnormal;
++	unsigned int alive;
++	int last_pid;
++	unsigned int last_uid;
++	unsigned long long last_uniqueid;
++	int last_pidversion;
++	unsigned int last_generation;
++};
++
++struct cb_obs_ls_exit_record {
++	unsigned int valid;
++	unsigned int role;
++	unsigned int generation;
++	unsigned long long uniqueid;
++	int pidversion;
++	int pid;
++	unsigned int uid;
++	unsigned long long when_ms;
++	unsigned long long runtime_ms;
++	unsigned int runtime_known;
++	int raw_rv;
++	int exit_kind;
++	int exit_code;
++	int term_signal;
++	unsigned int reason_ns;
++	unsigned long long reason_code;
++	char reason_desc[CB_OBS_LS_EXIT_DESC_BYTES];
++	unsigned int err_len;
++	unsigned int err_writes;
++	char err_tail[CB_OBS_LS_EXIT_ERR_BYTES];
++	unsigned int slide;
++	unsigned long long slide_base;
++	unsigned int sample_source;
++	int sample_pid;
++	unsigned long long thread_tid;
++	unsigned int thread_frames;
++	int thread_error;
++	uintptr_t thread_bt[CB_OBS_LS_EXIT_FRAMES];
++};
++
++static struct cb_obs_ls_instance cb_obs_ls_instances[CB_OBS_LS_INSTANCES];
++static struct cb_obs_ls_role_stats cb_obs_ls_roles[CB_OBS_LS_ROLE_COUNT];
++static struct cb_obs_ls_exit_record
++    cb_obs_ls_first_exit[CB_OBS_LS_ROLE_COUNT];
++static struct cb_obs_ls_exit_record
++    cb_obs_ls_first_abnormal[CB_OBS_LS_ROLE_COUNT];
++static struct cb_obs_ls_exit_record
++    cb_obs_ls_latest_exit[CB_OBS_LS_ROLE_COUNT];
++static unsigned int cb_obs_ls_generation_next = 0;
++static thread_call_t cb_obs_exit_refresh_call;
++static volatile unsigned int cb_obs_exit_refresh_pending = 0;
++static volatile unsigned int cb_obs_exit_event_seq = 0;
++static volatile unsigned long long cb_obs_exit_refresh_last_ms = 0;
++
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
 +#define CB_OBS_ERR_LINES 4
@@ -270,6 +424,12 @@ index 84b9a67..bd15fbc 100644
 +static void cb_obs_sample(thread_call_param_t param0, thread_call_param_t param1);
 +static void cb_obs_redraw_status_force(void);
 +static void cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_exit_refresh(thread_call_param_t param0, thread_call_param_t param1);
++static void cb_obs_ls_register_attempt(proc_t p, unsigned int role);
++static void cb_obs_ls_note_start(proc_t p, unsigned int role);
++static void cb_obs_ls_note_exit(proc_t p, int rv,
++    unsigned long long when_ms, const char *desc);
++static void cb_obs_ls_schedule_refresh(void);
 +static thread_call_t cb_obs_heartbeat_call;
 +
 +static unsigned long long
@@ -374,6 +534,7 @@ index 84b9a67..bd15fbc 100644
 +		clock_interval_to_deadline(1, 1000000000U, &deadline);
 +		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
 +	}
++	cb_obs_exit_refresh_call = thread_call_allocate(cb_obs_exit_refresh, NULL);
 +}
 +
 +static void
@@ -526,8 +687,525 @@ index 84b9a67..bd15fbc 100644
 +	cb_obs_redraw_status_force();
 +}
 +
++static unsigned int
++cb_obs_ls_next_generation_locked(void)
++{
++	cb_obs_ls_generation_next++;
++	if (cb_obs_ls_generation_next == 0) {
++		cb_obs_ls_generation_next = 1;
++	}
++	return cb_obs_ls_generation_next;
++}
++
++static struct cb_obs_ls_instance *
++cb_obs_ls_find_instance_locked(unsigned long long uniqueid, int pidversion)
++{
++	unsigned int i;
++
++	for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++		struct cb_obs_ls_instance *slot = &cb_obs_ls_instances[i];
++		if (slot->generation != 0 &&
++		    slot->uniqueid == uniqueid &&
++		    slot->pidversion == pidversion) {
++			return slot;
++		}
++	}
++	return NULL;
++}
++
++static struct cb_obs_ls_instance *
++cb_obs_ls_find_active_by_uniqueid_locked(unsigned long long uniqueid)
++{
++	struct cb_obs_ls_instance *found = NULL;
++	unsigned int i;
++
++	for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++		struct cb_obs_ls_instance *slot = &cb_obs_ls_instances[i];
++		if (slot->active && slot->started &&
++		    slot->uniqueid == uniqueid) {
++			if (found != NULL) {
++				return NULL;
++			}
++			found = slot;
++		}
++	}
++	return found;
++}
++
++static struct cb_obs_ls_instance *
++cb_obs_ls_alloc_instance_locked(unsigned long long uniqueid, int pidversion,
++    int pid, unsigned int uid, unsigned int role)
++{
++	struct cb_obs_ls_instance *slot = NULL;
++	unsigned int i;
++
++	slot = cb_obs_ls_find_instance_locked(uniqueid, pidversion);
++	if (slot != NULL) {
++		slot->pid = pid;
++		slot->uid = uid;
++		return slot;
++	}
++	for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++		if (cb_obs_ls_instances[i].generation == 0) {
++			slot = &cb_obs_ls_instances[i];
++			break;
++		}
++	}
++	if (slot == NULL) {
++		for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++			if (!cb_obs_ls_instances[i].active) {
++				slot = &cb_obs_ls_instances[i];
++				break;
++			}
++		}
++	}
++	if (slot == NULL) {
++		slot = &cb_obs_ls_instances[0];
++		for (i = 1; i < CB_OBS_LS_INSTANCES; i++) {
++			if (cb_obs_ls_instances[i].generation <
++			    slot->generation) {
++				slot = &cb_obs_ls_instances[i];
++			}
++		}
++	}
++	if (slot->active && slot->role < CB_OBS_LS_ROLE_COUNT &&
++	    cb_obs_ls_roles[slot->role].alive > 0) {
++		cb_obs_ls_roles[slot->role].alive--;
++	}
++	memset(slot, 0, sizeof(*slot));
++	slot->uniqueid = uniqueid;
++	slot->pidversion = pidversion;
++	slot->pid = pid;
++	slot->uid = uid;
++	slot->role = role < CB_OBS_LS_ROLE_COUNT ?
++	    role : CB_OBS_LS_ROLE_UNKNOWN;
++	slot->generation = cb_obs_ls_next_generation_locked();
++	return slot;
++}
++
++static void
++cb_obs_ls_sync_target_alive_locked(void)
++{
++	struct cb_obs_target *t = &cb_obs_targets[4];
++	struct cb_obs_ls_instance *latest = NULL;
++	unsigned int i;
++
++	for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++		struct cb_obs_ls_instance *slot = &cb_obs_ls_instances[i];
++		if (slot->active && slot->started &&
++		    (latest == NULL || slot->generation > latest->generation)) {
++			latest = slot;
++		}
++	}
++	if (latest != NULL) {
++		t->last_pid = latest->pid;
++		__atomic_store_n(&t->last_uid, latest->uid, __ATOMIC_RELEASE);
++		__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
++	} else {
++		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
++	}
++}
++
++static void
++cb_obs_ls_register_attempt(proc_t p, unsigned int role)
++{
++	struct cb_obs_ls_instance *slot;
++	struct cb_obs_ls_role_stats *stats;
++	unsigned long long uniqueid;
++	int pidversion;
++	int pid;
++	unsigned int uid;
++
++	if (p == NULL || p->p_name == NULL) {
++		return;
++	}
++	if (role >= CB_OBS_LS_ROLE_COUNT) {
++		role = CB_OBS_LS_ROLE_UNKNOWN;
++	}
++	uniqueid = proc_uniqueid(p);
++	pidversion = proc_pidversion(p);
++	pid = proc_getpid(p);
++	uid = proc_getuid(p);
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_ls_alloc_instance_locked(uniqueid, pidversion, pid, uid,
++	    role);
++	if (slot->started && !slot->active) {
++		slot->started = 0;
++		slot->start_ms = 0;
++		slot->generation = cb_obs_ls_next_generation_locked();
++	}
++	if (!slot->started) {
++		if (role == CB_OBS_LS_ROLE_UNKNOWN &&
++		    slot->role != CB_OBS_LS_ROLE_UNKNOWN) {
++			role = slot->role;
++		} else {
++			slot->role = role;
++		}
++	}
++	stats = &cb_obs_ls_roles[role];
++	stats->attempts++;
++	stats->last_pid = pid;
++	stats->last_uid = uid;
++	stats->last_uniqueid = uniqueid;
++	stats->last_pidversion = pidversion;
++	stats->last_generation = slot->generation;
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++static void
++cb_obs_ls_note_start(proc_t p, unsigned int role)
++{
++	struct cb_obs_ls_instance *slot;
++	struct cb_obs_ls_role_stats *stats;
++	unsigned long long uniqueid;
++	int pidversion;
++	int pid;
++	unsigned int uid;
++	unsigned int i;
++	unsigned long long now;
++
++	if (p == NULL) {
++		return;
++	}
++	if (role >= CB_OBS_LS_ROLE_COUNT) {
++		role = CB_OBS_LS_ROLE_UNKNOWN;
++	}
++	uniqueid = proc_uniqueid(p);
++	pidversion = proc_pidversion(p);
++	pid = proc_getpid(p);
++	uid = proc_getuid(p);
++	now = cb_obs_elapsed_ms();
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_ls_alloc_instance_locked(uniqueid, pidversion, pid, uid,
++	    role);
++	if (role != CB_OBS_LS_ROLE_UNKNOWN && slot->role != role) {
++		if (slot->role < CB_OBS_LS_ROLE_COUNT &&
++		    cb_obs_ls_roles[slot->role].attempts > 0) {
++			cb_obs_ls_roles[slot->role].attempts--;
++		}
++		cb_obs_ls_roles[role].attempts++;
++		slot->role = role;
++	} else if (role == CB_OBS_LS_ROLE_UNKNOWN &&
++	    slot->role != CB_OBS_LS_ROLE_UNKNOWN) {
++		role = slot->role;
++	}
++	for (i = 0; i < CB_OBS_LS_INSTANCES; i++) {
++		struct cb_obs_ls_instance *other = &cb_obs_ls_instances[i];
++		if (other != slot && other->active &&
++		    other->uniqueid == uniqueid) {
++			other->active = 0;
++			if (other->role < CB_OBS_LS_ROLE_COUNT &&
++			    cb_obs_ls_roles[other->role].alive > 0) {
++				cb_obs_ls_roles[other->role].alive--;
++			}
++		}
++	}
++	if (slot->started && slot->active) {
++		cb_obs_ls_sync_target_alive_locked();
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	if (slot->started && !slot->active) {
++		slot->started = 0;
++		slot->start_ms = 0;
++		slot->generation = cb_obs_ls_next_generation_locked();
++	}
++	slot->pid = pid;
++	slot->uid = uid;
++	slot->role = role;
++	slot->started = 1;
++	slot->active = 1;
++	slot->start_ms = now;
++	stats = &cb_obs_ls_roles[role];
++	stats->starts++;
++	stats->alive++;
++	stats->last_pid = pid;
++	stats->last_uid = uid;
++	stats->last_uniqueid = uniqueid;
++	stats->last_pidversion = pidversion;
++	stats->last_generation = slot->generation;
++	cb_obs_ls_sync_target_alive_locked();
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++static void
++cb_obs_ls_snapshot_stderr(char *dst, size_t cap, unsigned int *lenp,
++    unsigned int *writep)
++{
++	unsigned int len;
++	unsigned int writes;
++	unsigned int take;
++
++	if (dst == NULL || cap == 0) {
++		return;
++	}
++	dst[0] = '\0';
++	len = __atomic_load_n(&cb_obs_ls_err_len, __ATOMIC_ACQUIRE);
++	writes = __atomic_load_n(&cb_obs_ls_err_writes, __ATOMIC_ACQUIRE);
++	if (len > CB_OBS_ERR_BYTES) {
++		len = CB_OBS_ERR_BYTES;
++	}
++	take = len;
++	if (take > cap - 1) {
++		take = (unsigned int)cap - 1;
++	}
++	if (take > 0) {
++		memcpy(dst, cb_obs_ls_err_buf + len - take, take);
++	}
++	dst[take] = '\0';
++	if (lenp != NULL) {
++		*lenp = take;
++	}
++	if (writep != NULL) {
++		*writep = writes;
++	}
++}
++
++static unsigned int
++cb_obs_ls_exit_abnormal(const struct cb_obs_ls_exit_record *record)
++{
++	if (record->exit_kind == 2) {
++		return 1;
++	}
++	if (record->exit_kind == 1 && record->exit_code != 0) {
++		return 1;
++	}
++	return record->exit_kind == 3;
++}
++
++static void
++cb_obs_ls_fill_exit_record(struct cb_obs_ls_exit_record *record, proc_t p,
++    int rv, unsigned long long when_ms, const char *desc)
++{
++	memset(record, 0, sizeof(*record));
++	record->valid = 1;
++	record->uniqueid = proc_uniqueid(p);
++	record->pidversion = proc_pidversion(p);
++	record->pid = proc_getpid(p);
++	record->uid = proc_getuid(p);
++	record->when_ms = when_ms;
++	record->raw_rv = rv;
++	if (WIFEXITED(rv)) {
++		record->exit_kind = 1;
++		record->exit_code = WEXITSTATUS(rv);
++	} else if (WIFSIGNALED(rv)) {
++		record->exit_kind = 2;
++		record->term_signal = WTERMSIG(rv);
++	} else {
++		record->exit_kind = 3;
++	}
++	if (p->p_exit_reason != OS_REASON_NULL) {
++		record->reason_ns =
++		    (unsigned int)p->p_exit_reason->osr_namespace;
++		record->reason_code =
++		    (unsigned long long)p->p_exit_reason->osr_code;
++	}
++	if (desc != NULL) {
++		strlcpy(record->reason_desc, desc, sizeof(record->reason_desc));
++	}
++	cb_obs_ls_snapshot_stderr(record->err_tail, sizeof(record->err_tail),
++	    &record->err_len, &record->err_writes);
++	record->thread_error = CB_OBS_LS_EXIT_NO_CAPTURE;
++}
++
++static void
++cb_obs_ls_schedule_refresh(void)
++{
++	if (cb_obs_exit_refresh_call == NULL) {
++		return;
++	}
++	__atomic_add_fetch(&cb_obs_exit_event_seq, 1, __ATOMIC_RELAXED);
++	if (__atomic_exchange_n(&cb_obs_exit_refresh_pending, 1,
++	    __ATOMIC_ACQ_REL) != 0) {
++		return;
++	}
++	(void)thread_call_enter(cb_obs_exit_refresh_call);
++}
++
++static void
++cb_obs_exit_refresh(thread_call_param_t param0, thread_call_param_t param1)
++{
++	unsigned long long now;
++	unsigned long long last;
++	unsigned long long previous_redraw;
++	unsigned int seq;
++	uint64_t deadline;
++	unsigned long long delay_ms;
++
++	(void)param0;
++	(void)param1;
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0) {
++		__atomic_store_n(&cb_obs_exit_refresh_pending, 0,
++		    __ATOMIC_RELEASE);
++		return;
++	}
++	now = cb_obs_elapsed_ms();
++	last = __atomic_load_n(&cb_obs_exit_refresh_last_ms, __ATOMIC_ACQUIRE);
++	if (last != 0 && now < last + CB_OBS_EXIT_REFRESH_MIN_MS) {
++		delay_ms = last + CB_OBS_EXIT_REFRESH_MIN_MS - now;
++		if (delay_ms == 0) {
++			delay_ms = 1;
++		}
++		clock_interval_to_deadline((uint32_t)delay_ms, 1000000U,
++		    &deadline);
++		thread_call_enter_delayed(cb_obs_exit_refresh_call, deadline);
++		return;
++	}
++	if (__atomic_load_n(&cb_obs_sample_busy, __ATOMIC_ACQUIRE) != 0 ||
++	    __atomic_load_n(&cb_obs_redraw_busy, __ATOMIC_ACQUIRE) != 0) {
++		clock_interval_to_deadline(100, 1000000U, &deadline);
++		thread_call_enter_delayed(cb_obs_exit_refresh_call, deadline);
++		return;
++	}
++	__atomic_store_n(&cb_obs_exit_refresh_last_ms, now, __ATOMIC_RELEASE);
++	seq = __atomic_load_n(&cb_obs_exit_event_seq, __ATOMIC_ACQUIRE);
++	previous_redraw = __atomic_load_n(&cb_obs_last_redraw_ms,
++	    __ATOMIC_ACQUIRE);
++	cb_obs_redraw_status_force();
++	if (__atomic_load_n(&cb_obs_last_redraw_ms, __ATOMIC_ACQUIRE) ==
++	    previous_redraw) {
++		deadline = 0;
++		clock_interval_to_deadline(100, 1000000U, &deadline);
++		thread_call_enter_delayed(cb_obs_exit_refresh_call, deadline);
++		return;
++	}
++	if (__atomic_load_n(&cb_obs_exit_event_seq, __ATOMIC_ACQUIRE) != seq) {
++		deadline = 0;
++		clock_interval_to_deadline((uint32_t)CB_OBS_EXIT_REFRESH_MIN_MS,
++		    1000000U, &deadline);
++		thread_call_enter_delayed(cb_obs_exit_refresh_call, deadline);
++		return;
++	}
++	__atomic_store_n(&cb_obs_exit_refresh_pending, 0, __ATOMIC_RELEASE);
++}
++
++static void
++cb_obs_ls_note_exit(proc_t p, int rv, unsigned long long when_ms,
++    const char *desc)
++{
++	struct cb_obs_ls_exit_record record;
++	struct cb_obs_ls_instance *instance;
++	struct cb_obs_ls_role_stats *stats;
++	uintptr_t bt[CB_OBS_LS_EXIT_FRAMES];
++	unsigned int role = CB_OBS_LS_ROLE_UNKNOWN;
++	unsigned int generation = 0;
++	unsigned int i;
++	unsigned int capture = 0;
++	unsigned int abnormal;
++	unsigned long long start_ms = 0;
++	unsigned long long slide_base = 0;
++	unsigned long long tid = 0;
++	unsigned int slide = 0;
++	unsigned int frames = 0;
++	int bt_error = CB_OBS_LS_EXIT_CAPTURE_NO_THREAD;
++	int sample_source;
++	int sample_pid;
++
++	if (p == NULL) {
++		return;
++	}
++	sample_source = current_proc() == p ? 1 : 2;
++	sample_pid = current_proc() != NULL ? proc_getpid(current_proc()) : 0;
++	cb_obs_ls_fill_exit_record(&record, p, rv, when_ms, desc);
++	lck_mtx_lock(&cb_obs_ls_lock);
++	instance = cb_obs_ls_find_instance_locked(record.uniqueid,
++	    record.pidversion);
++	if (instance == NULL || !instance->active || !instance->started) {
++		struct cb_obs_ls_instance *fallback =
++		    cb_obs_ls_find_active_by_uniqueid_locked(record.uniqueid);
++		if (fallback != NULL) {
++			instance = fallback;
++		}
++	}
++	if (instance != NULL && instance->active && instance->started) {
++		role = instance->role;
++		generation = instance->generation;
++		start_ms = instance->start_ms;
++		instance->active = 0;
++		if (role < CB_OBS_LS_ROLE_COUNT &&
++		    cb_obs_ls_roles[role].alive > 0) {
++			cb_obs_ls_roles[role].alive--;
++		}
++		record.runtime_known = 1;
++		if (when_ms >= start_ms) {
++			record.runtime_ms = when_ms - start_ms;
++		} else {
++			record.runtime_ms = 0;
++		}
++	} else {
++		role = CB_OBS_LS_ROLE_UNKNOWN;
++		generation = 0;
++		record.runtime_known = 0;
++	}
++	if (role >= CB_OBS_LS_ROLE_COUNT) {
++		role = CB_OBS_LS_ROLE_UNKNOWN;
++	}
++	record.role = role;
++	record.generation = generation;
++	abnormal = cb_obs_ls_exit_abnormal(&record);
++	stats = &cb_obs_ls_roles[role];
++	stats->exits++;
++	stats->last_pid = record.pid;
++	stats->last_uid = record.uid;
++	stats->last_uniqueid = record.uniqueid;
++	stats->last_pidversion = record.pidversion;
++	stats->last_generation = generation;
++	if (!cb_obs_ls_first_exit[role].valid) {
++		cb_obs_ls_first_exit[role] = record;
++	}
++	cb_obs_ls_latest_exit[role] = record;
++	if (abnormal) {
++		if (stats->abnormal == 0 &&
++		    !cb_obs_ls_first_abnormal[role].valid) {
++			record.sample_source = (unsigned int)sample_source;
++			record.sample_pid = sample_pid;
++			record.thread_error = CB_OBS_LS_EXIT_CAPTURE_PENDING;
++			cb_obs_ls_first_abnormal[role] = record;
++			capture = 1;
++		}
++		stats->abnormal++;
++	}
++	cb_obs_ls_sync_target_alive_locked();
++	lck_mtx_unlock(&cb_obs_ls_lock);
++
++	if (capture) {
++		thread_t current = current_thread();
++		struct backtrace_user_info info = BTUINFO_INIT;
++		memset(bt, 0, sizeof(bt));
++		if (current != THREAD_NULL) {
++			tid = thread_tid(current);
++			frames = backtrace_user(bt, CB_OBS_LS_EXIT_FRAMES, NULL,
++			    &info);
++			bt_error = info.btui_error;
++		}
++		cb_vm_shared_region_get_slide_info(proc_task(p), &slide,
++		    &slide_base);
++		lck_mtx_lock(&cb_obs_ls_lock);
++		if (cb_obs_ls_first_abnormal[role].valid &&
++		    cb_obs_ls_first_abnormal[role].uniqueid == record.uniqueid &&
++		    cb_obs_ls_first_abnormal[role].pidversion == record.pidversion &&
++		    cb_obs_ls_first_abnormal[role].generation == generation &&
++		    cb_obs_ls_first_abnormal[role].when_ms == when_ms) {
++			cb_obs_ls_first_abnormal[role].sample_source =
++			    (unsigned int)sample_source;
++			cb_obs_ls_first_abnormal[role].sample_pid = sample_pid;
++			cb_obs_ls_first_abnormal[role].slide = slide;
++			cb_obs_ls_first_abnormal[role].slide_base = slide_base;
++			cb_obs_ls_first_abnormal[role].thread_tid = tid;
++			cb_obs_ls_first_abnormal[role].thread_frames = frames;
++			cb_obs_ls_first_abnormal[role].thread_error = bt_error;
++			for (i = 0; i < CB_OBS_LS_EXIT_FRAMES; i++) {
++				cb_obs_ls_first_abnormal[role].thread_bt[i] =
++				    bt[i];
++			}
++		}
++		lck_mtx_unlock(&cb_obs_ls_lock);
++	}
++	cb_obs_ls_schedule_refresh();
++}
++
 +void
-+cb_obs_note_exec_attempt(proc_t p)
++cb_obs_note_exec_attempt(proc_t p, unsigned int lsd_role)
 +{
 +	struct cb_obs_target *t;
 +
@@ -539,11 +1217,14 @@ index 84b9a67..bd15fbc 100644
 +		__atomic_add_fetch(&t->attempts, 1, __ATOMIC_RELAXED);
 +		t->last_pid = proc_getpid(p);
 +		__atomic_store_n(&t->last_uid, proc_getuid(p), __ATOMIC_RELAXED);
++		if (t == &cb_obs_targets[4]) {
++			cb_obs_ls_register_attempt(p, lsd_role);
++		}
 +	}
 +}
 +
 +void
-+cb_obs_note_exec_success(proc_t p)
++cb_obs_note_exec_success(proc_t p, unsigned int lsd_role)
 +{
 +	struct cb_obs_target *t = cb_obs_find(p->p_name);
 +
@@ -551,7 +1232,11 @@ index 84b9a67..bd15fbc 100644
 +		__atomic_add_fetch(&t->successes, 1, __ATOMIC_RELAXED);
 +		t->last_pid = proc_getpid(p);
 +		__atomic_store_n(&t->last_uid, proc_getuid(p), __ATOMIC_RELAXED);
-+		__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
++		if (t == &cb_obs_targets[4]) {
++			cb_obs_ls_note_start(p, lsd_role);
++		} else {
++			__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
++		}
 +	}
 +}
 +
@@ -712,7 +1397,7 @@ index 84b9a67..bd15fbc 100644
 +}
 +
 +void
-+cb_obs_note_exit(proc_t p)
++cb_obs_note_exit(proc_t p, int rv)
 +{
 +	struct cb_obs_target *t = cb_obs_find(p->p_name);
 +	unsigned int ns = 0;
@@ -744,7 +1429,9 @@ index 84b9a67..bd15fbc 100644
 +	t->last_exit_code = code;
 +	t->last_exit_ms = ms;
 +	strlcpy(t->last_exit_desc, desc, sizeof(t->last_exit_desc));
-+	if (t->last_pid == proc_getpid(p)) {
++	if (t == &cb_obs_targets[4]) {
++		cb_obs_ls_note_exit(p, rv, ms, desc);
++	} else if (t->last_pid == proc_getpid(p)) {
 +		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
 +	}
 +}
@@ -1237,17 +1924,148 @@ index 84b9a67..bd15fbc 100644
 +	}
 +}
 +
++static const unsigned int cb_obs_ls_display_order[CB_OBS_LS_ROLE_COUNT] = {
++	CB_OBS_LS_ROLE_MOBILE, CB_OBS_LS_ROLE_SYSTEM,
++	CB_OBS_LS_ROLE_UNKNOWN
++};
++
++struct cb_obs_ls_role_view {
++	unsigned int attempts;
++	unsigned int starts;
++	unsigned int exits;
++	unsigned int alive;
++	unsigned int abnormal;
++	char latest[24];
++	char first_abnormal[24];
++};
++
++static char
++cb_obs_ls_role_char(unsigned int role)
++{
++	if (role == CB_OBS_LS_ROLE_MOBILE) {
++		return 'M';
++	}
++	if (role == CB_OBS_LS_ROLE_SYSTEM) {
++		return 'S';
++	}
++	return 'U';
++}
++
++static void
++cb_obs_ls_brief(const struct cb_obs_ls_exit_record *record, char *dst,
++    size_t size)
++{
++	if (dst == NULL || size == 0) {
++		return;
++	}
++	if (record == NULL || !record->valid) {
++		strlcpy(dst, "none", size);
++	} else if (record->exit_kind == 1) {
++		snprintf(dst, size, "E%d@%lluS", record->exit_code,
++		    record->when_ms / 1000ULL);
++	} else if (record->exit_kind == 2) {
++		snprintf(dst, size, "S%d@%lluS", record->term_signal,
++		    record->when_ms / 1000ULL);
++	} else {
++		snprintf(dst, size, "O%X@%lluS", (unsigned int)record->raw_rv,
++		    record->when_ms / 1000ULL);
++	}
++}
++
++static void
++cb_obs_ls_runtime_text(const struct cb_obs_ls_exit_record *record, char *dst,
++    size_t size)
++{
++	if (dst == NULL || size == 0) {
++		return;
++	}
++	if (record != NULL && record->runtime_known) {
++		snprintf(dst, size, "%lluS", record->runtime_ms / 1000ULL);
++	} else {
++		strlcpy(dst, "?", size);
++	}
++}
++
++static const char *
++cb_obs_ls_source_text(unsigned int source)
++{
++	if (source == 1) {
++		return "EXIT";
++	}
++	if (source == 2) {
++		return "CALL";
++	}
++	return "NONE";
++}
++
++static void
++cb_obs_ls_snapshot_display(struct cb_obs_ls_role_view *views,
++    struct cb_obs_ls_exit_record *first_exit,
++    struct cb_obs_ls_exit_record *latest_exit,
++    struct cb_obs_ls_exit_record *first_abnormal)
++{
++	unsigned int i;
++	unsigned int d;
++
++	memset(first_exit, 0, sizeof(*first_exit));
++	memset(latest_exit, 0, sizeof(*latest_exit));
++	memset(first_abnormal, 0, sizeof(*first_abnormal));
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_LS_ROLE_COUNT; i++) {
++		views[i].attempts = cb_obs_ls_roles[i].attempts;
++		views[i].starts = cb_obs_ls_roles[i].starts;
++		views[i].exits = cb_obs_ls_roles[i].exits;
++		views[i].alive = cb_obs_ls_roles[i].alive;
++		views[i].abnormal = cb_obs_ls_roles[i].abnormal;
++		cb_obs_ls_brief(&cb_obs_ls_latest_exit[i], views[i].latest,
++		    sizeof(views[i].latest));
++		cb_obs_ls_brief(&cb_obs_ls_first_abnormal[i],
++		    views[i].first_abnormal, sizeof(views[i].first_abnormal));
++	}
++	for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
++		unsigned int role = cb_obs_ls_display_order[d];
++		if (cb_obs_ls_first_exit[role].valid &&
++		    (!first_exit->valid ||
++		    cb_obs_ls_first_exit[role].when_ms < first_exit->when_ms)) {
++			*first_exit = cb_obs_ls_first_exit[role];
++		}
++		if (cb_obs_ls_latest_exit[role].valid &&
++		    (!latest_exit->valid ||
++		    cb_obs_ls_latest_exit[role].when_ms > latest_exit->when_ms)) {
++			*latest_exit = cb_obs_ls_latest_exit[role];
++		}
++		if (cb_obs_ls_first_abnormal[role].valid &&
++		    (!first_abnormal->valid ||
++		    cb_obs_ls_first_abnormal[role].when_ms <
++		    first_abnormal->when_ms)) {
++			*first_abnormal = cb_obs_ls_first_abnormal[role];
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
 +static void
 +cb_obs_redraw_status_internal(bool force)
 +{
 +	char text[3072];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
-+	struct cb_obs_target *ls = &cb_obs_targets[4];
 +	struct cb_obs_target *mg = &cb_obs_targets[5];
++	struct cb_obs_ls_role_view ls_view[CB_OBS_LS_ROLE_COUNT];
++	struct cb_obs_ls_exit_record ls_first;
++	struct cb_obs_ls_exit_record ls_latest;
++	struct cb_obs_ls_exit_record ls_abnormal;
++	char ls_runtime[24];
++	char ls_brief[24];
++	unsigned int ls_attempts = 0;
++	unsigned int ls_starts = 0;
++	unsigned int ls_exits = 0;
++	unsigned int ls_alive = 0;
++	unsigned int ls_abnormal_count = 0;
 +	unsigned long long now;
 +	unsigned long long last;
 +	int used = 0;
 +	unsigned int lines = 0;
++	unsigned int d;
 +
 +	if (__atomic_load_n(&cb_obs_sample_busy, __ATOMIC_ACQUIRE) != 0) {
 +		return;
@@ -1265,6 +2083,15 @@ index 84b9a67..bd15fbc 100644
 +	}
 +	__atomic_store_n(&cb_obs_last_redraw_ms, now, __ATOMIC_RELEASE);
 +	text[0] = '\0';
++	cb_obs_ls_snapshot_display(ls_view, &ls_first, &ls_latest,
++	    &ls_abnormal);
++	for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
++		ls_attempts += ls_view[d].attempts;
++		ls_starts += ls_view[d].starts;
++		ls_exits += ls_view[d].exits;
++		ls_alive += ls_view[d].alive;
++		ls_abnormal_count += ls_view[d].abnormal;
++	}
 +
 +	cb_obs_text_line(text, sizeof(text), &used, &lines,
 +	    "CB-LIVE V=%u/%u X=%u/%u R=%u VR=%u",
@@ -1303,14 +2130,8 @@ index 84b9a67..bd15fbc 100644
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE));
 +	cb_obs_text_line(text, sizeof(text), &used, &lines,
-+	    "CB-LIVE LS A=%u O=%u X=%u R=%u V=%u U=%u",
-+	    __atomic_load_n(&ls->attempts, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->exits, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) > 0 ?
-+	    __atomic_load_n(&ls->successes, __ATOMIC_ACQUIRE) - 1 : 0,
-+	    __atomic_load_n(&ls->alive, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&ls->last_uid, __ATOMIC_ACQUIRE));
++	    "CB-LIVE LS A=%u S=%u X=%u V=%u B=%u",
++	    ls_attempts, ls_starts, ls_exits, ls_alive, ls_abnormal_count);
 +	cb_obs_text_line(text, sizeof(text), &used, &lines,
 +	    "CB-LIVE MG A=%u O=%u X=%u R=%u V=%u U=%u",
 +	    __atomic_load_n(&mg->attempts, __ATOMIC_ACQUIRE),
@@ -1320,6 +2141,79 @@ index 84b9a67..bd15fbc 100644
 +	    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +	    __atomic_load_n(&mg->alive, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&mg->last_uid, __ATOMIC_ACQUIRE));
++
++	for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
++		unsigned int role = cb_obs_ls_display_order[d];
++		char role_char = cb_obs_ls_role_char(role);
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LSE %c A=%u S=%u X=%u V=%u B=%u L=%s FA=%s",
++		    role_char, ls_view[role].attempts,
++		    ls_view[role].starts, ls_view[role].exits,
++		    ls_view[role].alive, ls_view[role].abnormal,
++		    ls_view[role].latest, ls_view[role].first_abnormal);
++	}
++	if (ls_first.valid) {
++		char role_char = cb_obs_ls_role_char(ls_first.role);
++		cb_obs_ls_brief(&ls_first, ls_brief, sizeof(ls_brief));
++		cb_obs_ls_runtime_text(&ls_first, ls_runtime,
++		    sizeof(ls_runtime));
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXF %c %s p=%d u=%u rv=%X r=%s n=%u/%X",
++		    role_char, ls_brief, ls_first.pid, ls_first.uid,
++		    ls_first.raw_rv, ls_runtime, ls_first.reason_ns,
++		    (unsigned int)ls_first.reason_code);
++	} else {
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXF none");
++	}
++	if (ls_latest.valid) {
++		char role_char = cb_obs_ls_role_char(ls_latest.role);
++		cb_obs_ls_brief(&ls_latest, ls_brief, sizeof(ls_brief));
++		cb_obs_ls_runtime_text(&ls_latest, ls_runtime,
++		    sizeof(ls_runtime));
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXL %c %s p=%d u=%u rv=%X r=%s n=%u/%X",
++		    role_char, ls_brief, ls_latest.pid, ls_latest.uid,
++		    ls_latest.raw_rv, ls_runtime, ls_latest.reason_ns,
++		    (unsigned int)ls_latest.reason_code);
++	} else {
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXL none");
++	}
++	if (ls_abnormal.valid) {
++		char role_char = cb_obs_ls_role_char(ls_abnormal.role);
++		char tag[4] = { 'L', 'X', role_char, '\0' };
++		const char *stderr_tail;
++
++		cb_obs_ls_brief(&ls_abnormal, ls_brief, sizeof(ls_brief));
++		cb_obs_ls_runtime_text(&ls_abnormal, ls_runtime,
++		    sizeof(ls_runtime));
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXA %c %s p=%d u=%u g=%u rv=%X r=%s src=%s",
++		    role_char, ls_brief, ls_abnormal.pid, ls_abnormal.uid,
++		    ls_abnormal.generation, ls_abnormal.raw_rv, ls_runtime,
++		    cb_obs_ls_source_text(ls_abnormal.sample_source));
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXR %c ns=%u c=%llX d=%.32s", role_char,
++		    ls_abnormal.reason_ns, ls_abnormal.reason_code,
++		    ls_abnormal.reason_desc[0] != '\0' ?
++		    ls_abnormal.reason_desc : "none");
++		if (ls_abnormal.err_len > 52) {
++			stderr_tail = ls_abnormal.err_tail +
++			    ls_abnormal.err_len - 52;
++		} else {
++			stderr_tail = ls_abnormal.err_tail;
++		}
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXT %c e=%.52s", role_char,
++		    ls_abnormal.err_len == 0 ? "none" : stderr_tail);
++		cb_obs_append_thread(text, sizeof(text), &used, &lines, tag,
++		    ls_abnormal.thread_tid, ls_abnormal.thread_frames,
++		    ls_abnormal.thread_error, ls_abnormal.thread_bt);
++	} else {
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "LXA none");
++	}
 +
 +	cb_obs_sample_summary(text, sizeof(text), &used, &lines,
 +	    &cb_obs_sb_sample, "SBS", false);
@@ -1354,9 +2248,12 @@ index 84b9a67..bd15fbc 100644
 +	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
 +	    &cb_obs_sb_sample, "SM", "SW", 0);
 +	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
-+	    &cb_obs_ls_sample, "LM", "LW", 1);
++	    &cb_obs_ls_sample, "LM", "LW", 0);
 +	cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
-+	    &cb_obs_mg_sample, "GM", "GW", 3);
++	    &cb_obs_mg_sample, "GM", "GW", 1);
++	while (lines < CB_OBS_TEXT_LINES) {
++		cb_obs_text_line(text, sizeof(text), &used, &lines, "%s", "");
++	}
 +
 +	(void)cheeseburger_fb_status(text);
 +	__atomic_store_n(&cb_obs_redraw_busy, 0, __ATOMIC_RELEASE);
@@ -1377,7 +2274,7 @@ index 84b9a67..bd15fbc 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2988,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +3818,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -1385,11 +2282,11 @@ index 84b9a67..bd15fbc 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +3197,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +4027,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
-+	cb_obs_note_exit(p);
++	cb_obs_note_exit(p, rv);
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
  	}
