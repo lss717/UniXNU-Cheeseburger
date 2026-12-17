@@ -1,0 +1,262 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index 3019155..ddbab8d 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -71,6 +71,146 @@ extern "C" {
+ #include "IOServicePrivate.h"
+ #include "IOKitKernelInternal.h"
+ 
++/*
++ * Cheeseburger read-only CoreAnalytics/entitlement diagnostic.
++ *
++ * These globals are recorded by copyClientEntitlement, is_io_service_open_extended and
++ * the io_connect_method MIG entry points.  The lines are appended to the arm64
++ * kernel-data-abort panic text so a temporary Data-on boot reports the last entitlement
++ * lookup and user-client state without changing control flow or object lifetime.
++ */
++extern "C" uint64_t proc_getcsflags(proc_t);
++extern "C" {
++char cb_diag_ent_line[200] = "CB-ENT not-called";
++char cb_diag_ca_line[200] = "CB-CA not-seen";
++char cb_diag_open_line[200] = "CB-OPEN not-seen";
++char cb_diag_conn_lines[2][200] = { "CB-CONN0 empty", "CB-CONN1 empty" };
++}
++volatile unsigned int cb_diag_conn_seq = 0;
++volatile unsigned int cb_diag_ent_calls = 0;
++
++static unsigned int
++cb_diag_next_seq(volatile unsigned int *seq)
++{
++	return __atomic_add_fetch(seq, 1, __ATOMIC_RELAXED);
++}
++
++static void
++cb_diag_copy_name(char *dst, size_t size, const char *src)
++{
++	size_t i = 0;
++
++	if (size == 0) {
++		return;
++	}
++	if (src != NULL) {
++		while ((i + 1) < size && src[i] != '\0') {
++			dst[i] = src[i];
++			i++;
++		}
++	}
++	dst[i] = '\0';
++}
++
++static bool
++cb_diag_streq(const char *a, const char *b)
++{
++	if (a == NULL || b == NULL) {
++		return false;
++	}
++	while (*a != '\0' && *a == *b) {
++		a++;
++		b++;
++	}
++	return *a == *b;
++}
++
++static void
++cb_diag_proc_name(proc_t p, char *dst, size_t size)
++{
++	int pid;
++
++	if (size == 0) {
++		return;
++	}
++	dst[0] = '\0';
++	pid = (p != NULL) ? proc_pid(p) : 0;
++	if (pid > 0) {
++		proc_name(pid, dst, (int)size);
++		dst[size - 1] = '\0';
++	} else {
++		cb_diag_copy_name(dst, size, (p != NULL) ? "pid0" : "null");
++	}
++}
++
++static void
++cb_diag_note_open(IOService *service, IOReturn res, IOUserClient *client, task_t owning_task)
++{
++	char svc[24];
++	char cli[24];
++	char proc[24];
++	const OSMetaClass *svc_meta;
++	const OSMetaClass *cli_meta;
++	proc_t p;
++	unsigned int pid;
++	unsigned long long client_reserved = 0;
++	unsigned int client_rc = 0;
++	int client_ipc = 0;
++
++	svc_meta = (service != NULL) ? service->getMetaClass() : NULL;
++	cb_diag_copy_name(svc, sizeof(svc), (svc_meta != NULL) ? svc_meta->getClassName() : "null");
++	cli_meta = (client != NULL) ? client->getMetaClass() : NULL;
++	cb_diag_copy_name(cli, sizeof(cli), (cli_meta != NULL) ? cli_meta->getClassName() : "null");
++	p = (proc_t)get_bsdtask_info(owning_task);
++	pid = (p != NULL) ? (unsigned int)proc_pid(p) : 0;
++	cb_diag_proc_name(p, proc, sizeof(proc));
++	if (client != NULL) {
++		client_reserved = (unsigned long long)(uintptr_t)client->reserved;
++		client_rc = (unsigned int)client->getRetainCount();
++		client_ipc = (int)client->__ipc;
++	}
++	snprintf(cb_diag_open_line, sizeof(cb_diag_open_line),
++	    "CB-OPEN svc=%s res=%x cli=%s ptr=%llx resv=%llx rc=%u ipc=%d pid=%u proc=%s",
++	    svc, (unsigned int)res, cli, (unsigned long long)(uintptr_t)client,
++	    client_reserved, client_rc, client_ipc, pid, proc);
++	if (cb_diag_streq(svc, "CoreAnalyticsHub") ||
++	    cb_diag_streq(cli, "CoreAnalyticsUserClient")) {
++		snprintf(cb_diag_ca_line, sizeof(cb_diag_ca_line),
++		    "CB-CA svc=%s res=%x cli=%s ptr=%llx resv=%llx rc=%u ipc=%d pid=%u proc=%s",
++		    svc, (unsigned int)res, cli, (unsigned long long)(uintptr_t)client,
++		    client_reserved, client_rc, client_ipc, pid, proc);
++	}
++}
++
++static void
++cb_diag_note_connect(IOUserClient *client, uint32_t selector)
++{
++	char cls[24];
++	char proc[24];
++	const OSMetaClass *meta;
++	proc_t p;
++	unsigned int pid;
++	unsigned int seq;
++	unsigned int idx;
++
++	if (client == NULL) {
++		return;
++	}
++	seq = cb_diag_next_seq(&cb_diag_conn_seq);
++	meta = client->getMetaClass();
++	cb_diag_copy_name(cls, sizeof(cls), (meta != NULL) ? meta->getClassName() : "null");
++	p = (proc_t)get_bsdtask_info(current_task());
++	pid = (p != NULL) ? (unsigned int)proc_pid(p) : 0;
++	cb_diag_proc_name(p, proc, sizeof(proc));
++	idx = (seq - 1U) & 1U;
++	snprintf(cb_diag_conn_lines[idx], sizeof(cb_diag_conn_lines[idx]),
++	    "CB-CONN seq=%u cls=%s sel=%x ipc=%d rc=%u resv=%llx ina=%u pid=%u proc=%s",
++	    seq, cls, (unsigned int)selector, (int)client->__ipc,
++	    (unsigned int)client->getRetainCount(),
++	    (unsigned long long)(uintptr_t)client->reserved,
++	    client->isInactive() ? 1U : 0U, pid, proc);
++}
++
+ #define SCALAR64(x) ((io_user_scalar_t)((unsigned int)x))
+ #define SCALAR32(x) ((uint32_t )x)
+ #define ARG32(x)    ((void *)(uintptr_t)SCALAR32(x))
+@@ -1503,12 +1643,43 @@ IOUserClient::copyClientEntitlement( task_t task,
+ 		return NULL;
+ 	}
+ 	proc_t proc = (proc_t)get_bsdtask_info(task);
++	bool cb_ent = cb_diag_streq(entitlement, "com.apple.iokit.CoreAnalytics.user");
++	unsigned int cb_ent_seq = 0;
++	code_signing_config_t cb_cs = 0;
++	uint64_t cb_pcs = 0;
++	char cb_pname[24];
++	unsigned int cb_pid;
++
++	if (cb_ent) {
++		cb_ent_seq = cb_diag_next_seq(&cb_diag_ent_calls);
++		cb_pid = (proc != NULL) ? (unsigned int)proc_pid(proc) : 0;
++		cb_diag_proc_name(proc, cb_pname, sizeof(cb_pname));
++		code_signing_configuration(NULL, &cb_cs);
++		cb_pcs = (proc != NULL) ? proc_getcsflags(proc) : 0;
++		snprintf(cb_diag_ent_line, sizeof(cb_diag_ent_line),
++		    "CB-ENT seq=%u amfi=%llx cs=%x pcs=%llx pid=%u proc=%s ret=pending",
++		    cb_ent_seq, (unsigned long long)(uintptr_t)amfi,
++		    (unsigned int)cb_cs, (unsigned long long)cb_pcs,
++		    cb_pid, cb_pname);
++	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+ 		&entitlement_object);
+ 
++	if (cb_ent) {
++		cb_pid = (proc != NULL) ? (unsigned int)proc_pid(proc) : 0;
++		cb_diag_proc_name(proc, cb_pname, sizeof(cb_pname));
++		snprintf(cb_diag_ent_line, sizeof(cb_diag_ent_line),
++		    "CB-ENT seq=%u amfi=%llx cs=%x pcs=%llx pid=%u proc=%s ret=%x obj=%llx true=%u",
++		    cb_ent_seq, (unsigned long long)(uintptr_t)amfi,
++		    (unsigned int)cb_cs, (unsigned long long)cb_pcs,
++		    cb_pid, cb_pname, (unsigned int)ret,
++		    (unsigned long long)(uintptr_t)entitlement_object,
++		    ((const OSObject *)entitlement_object == kOSBooleanTrue) ? 1U : 0U);
++	}
++
+ 	if (ret != KERN_SUCCESS) {
+ 		return NULL;
+ 	}
+@@ -4332,6 +4503,7 @@ is_io_service_open_extended(
+ #endif
+ 		res = service->newUserClient( owningTask, (void *) owningTask,
+ 		    connect_type, propertiesDict, &client );
++		cb_diag_note_open(service, res, client, owningTask);
+ 
+ 		if (propertiesDict) {
+ 			propertiesDict->release();
+@@ -4842,6 +5014,7 @@ is_io_connect_method_var_output
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	cb_diag_note_connect(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -4949,6 +5122,7 @@ is_io_connect_method
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	cb_diag_note_connect(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -5055,6 +5229,7 @@ is_io_connect_async_method
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
++	cb_diag_note_connect(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index c40c6ea..bbed75a 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -124,6 +124,12 @@ _Static_assert(ARM64_KDBG_CODE_GUEST <= UINT16_MAX, "arm64 KDBG trace codes out
+ 
+ void panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss) __abortlike;
+ 
++/* Cheeseburger read-only CoreAnalytics/entitlement diagnostic lines. */
++extern char cb_diag_ent_line[200];
++extern char cb_diag_ca_line[200];
++extern char cb_diag_open_line[200];
++extern char cb_diag_conn_lines[2][200];
++
+ void sleh_synchronous_sp1(arm_context_t *, uint32_t, vm_offset_t) __abortlike;
+ void sleh_synchronous(arm_context_t *, uint32_t, vm_offset_t);
+ 
+@@ -481,7 +487,7 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+ 		    VALUE(state->far));
+ 	}
+ 
+-	panic_plain("%s at pc 0x%016llx, lr 0x%016llx (saved state: %p%s)\n"
++	panic_plain("%s\n%s\n%s\n%s\n%s\n%s at pc 0x%016llx, lr 0x%016llx (saved state: %p%s)\n"
+ 	    "\t  x0:  0x%016llx x1:  0x%016llx  x2:  0x%016llx  x3:  0x%016llx\n"
+ 	    "\t  x4:  0x%016llx x5:  0x%016llx  x6:  0x%016llx  x7:  0x%016llx\n"
+ 	    "\t  x8:  0x%016llx x9:  0x%016llx  x10: 0x%016llx  x11: 0x%016llx\n"
+@@ -491,6 +497,8 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+ 	    "\t  x24: 0x%016llx x25: 0x%016llx  x26: 0x%016llx  x27: 0x%016llx\n"
+ 	    "\t  x28: 0x%016llx fp:  0x%016llx  lr:  0x%016llx  sp:  0x%016llx\n"
+ 	    "\t  pc:  0x%016llx cpsr: 0x%08x         esr: 0x%08x          far: 0x%016llx\n",
++	    cb_diag_ent_line, cb_diag_ca_line, cb_diag_open_line,
++	    cb_diag_conn_lines[0], cb_diag_conn_lines[1],
+ 	    msg, state->pc, state->lr, ss, (ss_valid ? "" : " INVALID"),
+ 	    state->x[0], state->x[1], state->x[2], state->x[3],
+ 	    state->x[4], state->x[5], state->x[6], state->x[7],

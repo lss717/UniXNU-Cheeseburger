@@ -155,6 +155,22 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
 
+    def test_coreanalytics_diag_patch_contract(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertIn('cheeseburger-ca-diag.patch', series)
+        self.assertGreater(series.index('cheeseburger-ca-diag.patch'), series.index('cheeseburger-desktop-observe.patch'))
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-ca-diag.patch').read_text(encoding='utf-8')
+        self.assertIn('com.apple.iokit.CoreAnalytics.user', patch)
+        self.assertIn('copyClientEntitlement', patch)
+        self.assertIn('is_io_service_open_extended', patch)
+        self.assertIn('is_io_connect_method', patch)
+        self.assertIn('panic_with_thread_kernel_state', patch)
+        self.assertIn('CB-ENT seq=%u amfi=%llx cs=%x pcs=%llx', patch)
+        self.assertIn('CB-CA svc=%s res=%x cli=%s', patch)
+        self.assertIn('CB-CONN seq=%u cls=%s sel=%x', patch)
+        self.assertIn('cb_diag_note_open(service, res, client, owningTask);', patch)
+        self.assertIn('cb_diag_note_connect(client, selector);', patch)
+
     def test_owner_data_mount_uses_current_20g81_seed(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertTrue(board['payload']['adt']['packed_data_ramdisk'])
