@@ -158,20 +158,27 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..bc95b6d 100644
+index 84b9a67..a36ad50 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -74,6 +74,10 @@
+@@ -74,6 +74,7 @@
  
  #include <machine/reg.h>
  #include <machine/psl.h>
-+#if defined(__arm64__)
-+#include <mach/arm/thread_status.h>
-+#endif
 +#include <stdarg.h>
  #include <stdatomic.h>
  
  #include <sys/param.h>
+@@ -117,6 +118,9 @@
+ #include <mach/mach_types.h>
+ #include <mach/task.h>
+ #include <mach/thread_act.h>
++#if defined(__arm64__)
++#include <mach/arm/thread_status.h>
++#endif
+ 
+ #include <kern/exc_resource.h>
+ #include <kern/kern_types.h>
 @@ -1663,6 +1667,3128 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
