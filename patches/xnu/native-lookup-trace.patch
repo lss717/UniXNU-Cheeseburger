@@ -1,17 +1,21 @@
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index 3db098f..16d6bbe 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -100,6 +100,47 @@
+@@ -100,6 +100,78 @@
  #if NAMEDRSRCFORK
  #include <sys/xattr.h>
  #endif
 +/*
-+ * Board bring-up diagnostic: the distinct lookups that failed for MobileSafari (S) and lsd (L), errno and path (its last 96 characters
-+ * when longer), read by the boot log. Localization folders, Trial and logging preferences are left out: they fail by design.
++ * Board bring-up diagnostic: failed lookups for MobileSafari (S), lsd (L),
++ * and MobileGestaltHelper (G), with errno and the last 96 path characters.
++ * Localization folders, Trial, and logging preferences fail by design and are
++ * omitted from the deduplicated log. Separate counters keep successful lookup
++ * progress distinct from failures and from unique log entries.
 + */
 +char native_lookup_log[160][112];
 +volatile unsigned native_lookup_count;
++volatile unsigned native_lookup_err_count;
++volatile unsigned native_lookup_ok_count;
 +static bool
 +native_lookup_has(const char *text, const char *part)
 +{
@@ -23,13 +27,39 @@ index 3db098f..16d6bbe 100644
 +	}
 +	return false;
 +}
++static char
++native_lookup_process_tag(void)
++{
++	char name[MAXCOMLEN + 1];
++	name[0] = '\0';
++	proc_selfname(name, sizeof(name));
++	if (!strcmp(name, "MobileSafari")) {
++		return 'S';
++	}
++	if (!strcmp(name, "lsd")) {
++		return 'L';
++	}
++	if (!strcmp(name, "MobileGestaltHelper")) {
++		return 'G';
++	}
++	return 0;
++}
++static void
++native_lookup_ok(void)
++{
++	if (native_lookup_process_tag() != 0) {
++		os_atomic_inc_orig(&native_lookup_ok_count, relaxed);
++	}
++}
 +static void
 +native_lookup_note(const char *path, int error)
 +{
-+	char name[MAXCOMLEN + 1];
-+	proc_selfname(name, sizeof(name));
-+	const char tag = !strcmp(name, "MobileSafari") ? 'S' : !strcmp(name, "lsd") ? 'L' : 0;
-+	if (!tag || native_lookup_has(path, ".lproj") || native_lookup_has(path, "/Trial/") ||
++	const char tag = native_lookup_process_tag();
++	if (!tag || path == NULL || error == 0) {
++		return;
++	}
++	os_atomic_inc_orig(&native_lookup_err_count, relaxed);
++	if (native_lookup_has(path, ".lproj") || native_lookup_has(path, "/Trial/") ||
 +	    native_lookup_has(path, "/Preferences/Logging/")) {
 +		return;
 +	}
@@ -50,3 +80,51 @@ index 3db098f..16d6bbe 100644
  /*
   * The minimum volfs-style pathname is 9.
   * Example:  "/.vol/1/2"
+@@ -1136,6 +1208,7 @@ lookup(struct nameidata *ndp)
+ 			goto bad;
+ 		}
+ 
++		native_lookup_ok();
+ 		return 0;
+ 	}
+ dirloop:
+@@ -1408,6 +1481,7 @@ returned_from_lookup_path:
+ 		/* namei() will handle symlinks */
+ 		if ((dp->v_type == VLNK) &&
+ 		    ((cnp->cn_flags & FOLLOW) || (ndp->ni_flag & NAMEI_TRAILINGSLASH) || *ndp->ni_next == '/')) {
++			native_lookup_ok();
+ 			return 0;
+ 		}
+ 
+@@ -1422,6 +1496,7 @@ returned_from_lookup_path:
+ 		goto dirloop;
+ 	}
+ 
++	native_lookup_ok();
+ 	return 0;
+ bad2:
+ 	if (ndp->ni_dvp) {
+@@ -1434,6 +1509,7 @@ bad2:
+ 	if (kdebug_enable) {
+ 		kdebug_lookup(dp, cnp);
+ 	}
++	native_lookup_note(cnp->cn_pnbuf, error);
+ 	return error;
+ 
+ bad:
+@@ -1445,6 +1521,7 @@ bad:
+ 	if (kdebug_enable) {
+ 		kdebug_lookup(dp, cnp);
+ 	}
++	native_lookup_note(cnp->cn_pnbuf, error);
+ 	return error;
+ }
+ 
+@@ -1903,6 +1980,7 @@ bad2:
+ bad:
+ 	*vpp = NULL;
+ 
++	native_lookup_note(cnp->cn_pnbuf, error);
+ 	return error;
+ }
+ 
