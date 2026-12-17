@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,701 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,782 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -177,12 +177,19 @@ index 84b9a67..9681617 100644
 +volatile unsigned int cb_obs_bt_count = 0;
 +volatile int cb_obs_bt_error = 0;
 +static volatile unsigned int cb_obs_bt_attempts = 0;
++static uintptr_t cb_obs_sb_bt[CB_OBS_BT_FRAMES];
++volatile unsigned int cb_obs_sb_bt_count = 0;
++volatile int cb_obs_sb_bt_error = 0;
++static volatile unsigned int cb_obs_sb_bt_attempts = 0;
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
 +#define CB_OBS_ERR_LINES 4
 +volatile unsigned int cb_obs_err_len = 0;
 +volatile unsigned int cb_obs_err_writes = 0;
 +static char cb_obs_err_buf[CB_OBS_ERR_BYTES + 1];
++volatile unsigned int cb_obs_sb_err_len = 0;
++volatile unsigned int cb_obs_sb_err_writes = 0;
++static char cb_obs_sb_err_buf[CB_OBS_ERR_BYTES + 1];
 +static char cb_obs_last_demoted_name[32] = "none";
 +static int cb_obs_last_demoted_pid;
 +static unsigned int cb_obs_last_demoted_ns;
@@ -341,30 +348,80 @@ index 84b9a67..9681617 100644
 +}
 +
 +static void
-+cb_obs_capture_bt(void)
++cb_obs_capture_bt_for(struct cb_obs_target *t)
 +{
 +	struct backtrace_user_info info = BTUINFO_INIT;
++	uintptr_t *dst;
++	volatile unsigned int *attempts;
++	volatile unsigned int *countp;
++	volatile int *errorp;
 +	unsigned int count;
 +
-+	if (__atomic_exchange_n(&cb_obs_bt_attempts, 1, __ATOMIC_ACQ_REL) != 0) {
++	if (t == &cb_obs_targets[0]) {
++		dst = cb_obs_bt;
++		attempts = &cb_obs_bt_attempts;
++		countp = &cb_obs_bt_count;
++		errorp = &cb_obs_bt_error;
++	} else if (t == &cb_obs_targets[1]) {
++		dst = cb_obs_sb_bt;
++		attempts = &cb_obs_sb_bt_attempts;
++		countp = &cb_obs_sb_bt_count;
++		errorp = &cb_obs_sb_bt_error;
++	} else {
 +		return;
 +	}
-+	count = backtrace_user(cb_obs_bt, CB_OBS_BT_FRAMES, NULL, &info);
-+	__atomic_store_n(&cb_obs_bt_error, info.btui_error, __ATOMIC_RELEASE);
-+	__atomic_store_n(&cb_obs_bt_count, count, __ATOMIC_RELEASE);
++	if (__atomic_exchange_n(attempts, 1, __ATOMIC_ACQ_REL) != 0) {
++		return;
++	}
++	count = backtrace_user(dst, CB_OBS_BT_FRAMES, NULL, &info);
++	__atomic_store_n(errorp, info.btui_error, __ATOMIC_RELEASE);
++	__atomic_store_n(countp, count, __ATOMIC_RELEASE);
++}
++
++static void
++cb_obs_append_err_buffer(char *buf, volatile unsigned int *lenp,
++    volatile unsigned int *writesp, const char *src, size_t n)
++{
++	size_t len = __atomic_load_n(lenp, __ATOMIC_ACQUIRE);
++	size_t i;
++	unsigned char c;
++
++	if (len > CB_OBS_ERR_BYTES) {
++		len = CB_OBS_ERR_BYTES;
++	}
++	for (i = 0; i < n; i++) {
++		c = (unsigned char)src[i];
++		if (c == '\n' || c == '\r') {
++			c = '|';
++		} else if (c < 0x20 || c > 0x7e) {
++			c = '.';
++		}
++		if (len == CB_OBS_ERR_BYTES) {
++			memmove(buf, buf + 1, CB_OBS_ERR_BYTES - 1);
++			len--;
++		}
++		buf[len++] = (char)c;
++	}
++	buf[len] = '\0';
++	__atomic_store_n(lenp, (unsigned int)len, __ATOMIC_RELEASE);
++	__atomic_add_fetch(writesp, 1, __ATOMIC_RELAXED);
 +}
 +
 +void
 +cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
 +{
 +	char tmp[CB_OBS_ERR_BYTES];
++	bool backboard, springboard;
 +	user_addr_t src;
-+	size_t take, skip, i, len;
-+	unsigned char c;
++	size_t take, skip;
 +
 +	if (p == NULL || p->p_name == NULL || (fd != 1 && fd != 2) ||
-+	    buf == USER_ADDR_NULL || nbyte == 0 ||
-+	    strcmp(p->p_name, "backboardd") != 0) {
++	    buf == USER_ADDR_NULL || nbyte == 0) {
++		return;
++	}
++	backboard = strcmp(p->p_name, "backboardd") == 0;
++	springboard = strcmp(p->p_name, "SpringBoard") == 0;
++	if (!backboard && !springboard) {
 +		return;
 +	}
 +	take = (nbyte > sizeof(tmp)) ? sizeof(tmp) : (size_t)nbyte;
@@ -373,27 +430,14 @@ index 84b9a67..9681617 100644
 +	if (copyin(src, tmp, take) != 0) {
 +		return;
 +	}
-+	len = __atomic_load_n(&cb_obs_err_len, __ATOMIC_ACQUIRE);
-+	if (len > CB_OBS_ERR_BYTES) {
-+		len = CB_OBS_ERR_BYTES;
++	if (backboard) {
++		cb_obs_append_err_buffer(cb_obs_err_buf, &cb_obs_err_len,
++		    &cb_obs_err_writes, tmp, take);
 +	}
-+	for (i = 0; i < take; i++) {
-+		c = (unsigned char)tmp[i];
-+		if (c == '\n' || c == '\r') {
-+			c = '|';
-+		} else if (c < 0x20 || c > 0x7e) {
-+			c = '.';
-+		}
-+		if (len == CB_OBS_ERR_BYTES) {
-+			memmove(cb_obs_err_buf, cb_obs_err_buf + 1,
-+			    CB_OBS_ERR_BYTES - 1);
-+			len--;
-+		}
-+		cb_obs_err_buf[len++] = (char)c;
++	if (springboard) {
++		cb_obs_append_err_buffer(cb_obs_sb_err_buf, &cb_obs_sb_err_len,
++		    &cb_obs_sb_err_writes, tmp, take);
 +	}
-+	cb_obs_err_buf[len] = '\0';
-+	__atomic_store_n(&cb_obs_err_len, (unsigned int)len, __ATOMIC_RELEASE);
-+	__atomic_add_fetch(&cb_obs_err_writes, 1, __ATOMIC_RELAXED);
 +}
 +
 +void
@@ -414,8 +458,9 @@ index 84b9a67..9681617 100644
 +		code = (unsigned long long)p->p_exit_reason->osr_code;
 +		cb_obs_copy_exit_desc(p->p_exit_reason, desc, sizeof(desc));
 +	}
-+	if (t == &cb_obs_targets[0] && (ns != 0 || code != 0)) {
-+		cb_obs_capture_bt();
++	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1]) &&
++	    (ns != 0 || code != 0)) {
++		cb_obs_capture_bt_for(t);
 +	}
 +	exits = __atomic_add_fetch(&t->exits, 1, __ATOMIC_ACQ_REL);
 +	ms = cb_obs_elapsed_ms();
@@ -720,14 +765,35 @@ index 84b9a67..9681617 100644
 +void
 +cb_obs_redraw_status(void)
 +{
-+	char text[512];
++	char text[1280];
++	char sbtext[157] = {};
++	char sbdesc[96] = {};
 +	struct cb_obs_target *bb = &cb_obs_targets[0];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
++	unsigned int sb_len = __atomic_load_n(&cb_obs_sb_err_len, __ATOMIC_ACQUIRE);
++	unsigned int sb_start = sb_len > 156 ? sb_len - 156 : 0;
++	unsigned int sb_copy = sb_len > sb_start ? sb_len - sb_start : 0;
++
++	if (sb_copy > 156) {
++		sb_copy = 156;
++	}
++	if (sb_copy != 0) {
++		memcpy(sbtext, cb_obs_sb_err_buf + sb_start, sb_copy);
++	}
++	sbtext[sb_copy] = '\0';
++	strlcpy(sbdesc, sb->first_exit_desc, sizeof(sbdesc));
 +
 +	snprintf(text, sizeof(text),
 +	    "CB-LIVE V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
 +	    "CB-LIVE BB A=%u O=%u X=%u R=%u V=%u\n"
-+	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u\n"
++	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
++	    "CB-LIVE SBD C=%u E=%d\n"
++	    "CB-LIVE SBF=%.52s\n"
++	    "CB-LIVE SBT0=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE SBT1=%016llX/%016llX/%016llX\n"
++	    "CB-LIVE SE0=%.52s\n"
++	    "CB-LIVE SE1=%.52s\n"
++	    "CB-LIVE SE2=%.52s\n"
 +	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u\n",
 +	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
@@ -748,6 +814,21 @@ index 84b9a67..9681617 100644
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) > 0 ?
 +	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->first_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->first_exit_code, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->first_exit_ms, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_sb_bt_count, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&cb_obs_sb_bt_error, __ATOMIC_ACQUIRE),
++	    sbdesc,
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[0], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[1], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[2], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[3], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[4], __ATOMIC_ACQUIRE),
++	    (unsigned long long)__atomic_load_n(&cb_obs_sb_bt[5], __ATOMIC_ACQUIRE),
++	    sbtext,
++	    sbtext + 52,
++	    sbtext + 104,
 +	    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
