@@ -559,8 +559,10 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
                 const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
                 const bool descriptorPresent = memory != nullptr;
                 const bool descriptorMetaCast = descriptorPresent && memory->metaCast("IOMemoryDescriptor");
+                // 20G81's IOSurface allocation field can be zero even when the backing
+                // descriptor is valid; use the descriptor extent actually mapped.
                 const bool boundsOk = descriptorMetaCast
-                    && native_legacy_surface_bounds(width, height, stride, allocation, descriptorLength);
+                    && native_legacy_surface_bounds(width, height, stride, descriptorLength, descriptorLength);
                 const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
                 native_legacy_swap_last_stride = stride;
                 native_legacy_swap_last_allocation = allocation;
@@ -618,9 +620,9 @@ void NativeLegacyDisplay::kickSwapQueue() {
         } else {
             IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
             const uint64_t stride = native_legacy_surface_stride(surface);
-            const uint64_t allocation = native_legacy_surface_allocation(surface);
+            const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
             if (!memory || !memory->metaCast("IOMemoryDescriptor")
-                || !native_legacy_surface_bounds(width, height, stride, allocation, memory->getLength())) {
+                || !native_legacy_surface_bounds(width, height, stride, descriptorLength, descriptorLength)) {
                 native_legacy_transfer_status = kIOReturnBadArgument;
                 break;
             }
@@ -630,7 +632,7 @@ void NativeLegacyDisplay::kickSwapQueue() {
                 break;
             }
             IOMemoryMap *source = memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
-            if (source && source->getVirtualAddress() && source->getLength() >= allocation && mapping->getVirtualAddress()) {
+            if (source && source->getVirtualAddress() && source->getLength() >= descriptorLength && mapping->getVirtualAddress()) {
                 __asm__ volatile("dsb sy" ::: "memory");
                 ok = native_legacy_copy_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
                     mapping->getLength(), video.v_rowBytes,
