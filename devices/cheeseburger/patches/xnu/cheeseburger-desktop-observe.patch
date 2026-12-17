@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..d3ec914 100644
+index 84b9a67..0085c44 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -179,7 +179,7 @@ index 84b9a67..d3ec914 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1667,3183 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1667,3898 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -460,9 +460,17 @@ index 84b9a67..d3ec914 100644
 +static volatile unsigned int cb_obs_exit_event_seq = 0;
 +static volatile unsigned long long cb_obs_exit_refresh_last_ms = 0;
 +
-+#define CB_OBS_DB_PATH_BYTES 192
++#define CB_OBS_DB_PATH_BYTES 384
 +#define CB_OBS_DB_FD_SLOTS 48
 +#define CB_OBS_DB_GEN_SLOTS 64
++#define CB_OBS_VFS_PROBE_SLOTS 8
++#define CB_OBS_VFS_COMP_BYTES 64
++#define CB_OBS_VFS_READY_GRACE_MS 2000ULL
++#define CB_OBS_DB_PATHF_TRUNC 0x1U
++#define CB_OBS_DB_PATHF_COPYERR 0x2U
++#define CB_OBS_VFS_PENDING (-9999)
++#define CB_OBS_VFS_NO_ATTEMPT (-9998)
++#define CB_OBS_VFS_FLAG_COMP_TRUNC 0x1U
 +#define CB_OBS_DB_OP_NONE 0
 +#define CB_OBS_DB_OP_OPEN 1
 +#define CB_OBS_DB_OP_CREATE 2
@@ -474,6 +482,7 @@ index 84b9a67..d3ec914 100644
 +#define CB_OBS_DB_OP_SETATTR 8
 +#define CB_OBS_DB_OP_CLOSE 9
 +#define CB_OBS_DB_OP_RENAME 10
++#define CB_OBS_DB_OP_RMDIR 11
 +
 +struct cb_obs_db_fd {
 +	unsigned int valid;
@@ -488,6 +497,7 @@ index 84b9a67..d3ec914 100644
 +	unsigned int open_flags;
 +	unsigned long long opened_ms;
 +	unsigned long long start_ms;
++	unsigned int path_flags;
 +	char path[CB_OBS_DB_PATH_BYTES];
 +};
 +
@@ -508,8 +518,44 @@ index 84b9a67..d3ec914 100644
 +	unsigned int dpflags;
 +	unsigned int open_flags;
 +	unsigned int rename_flags;
++	unsigned int path_flags;
++	unsigned int path2_flags;
++	unsigned int vfs_valid;
++	unsigned long long tid;
++	unsigned int namei_attempts;
++	int namei_error;
++	unsigned int parent_obtained;
++	unsigned int create_attempted;
++	int create_error;
++	unsigned int open_attempted;
++	int open_error;
++	int final_error;
++	unsigned int vfs_flags;
++	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +	char path[CB_OBS_DB_PATH_BYTES];
 +	char path2[CB_OBS_DB_PATH_BYTES];
++};
++
++struct cb_obs_vfs_probe {
++	unsigned int active;
++	unsigned int ready;
++	unsigned int generation;
++	int pid;
++	unsigned long long tid;
++	int fmode;
++	unsigned long long when_ms;
++	unsigned int path_flags;
++	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int namei_attempts;
++	int namei_error;
++	unsigned int parent_obtained;
++	unsigned int create_attempted;
++	int create_error;
++	unsigned int open_attempted;
++	int open_error;
++	int final_error;
++	unsigned int vfs_flags;
++	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +};
 +
 +struct cb_obs_db_stats {
@@ -527,6 +573,7 @@ index 84b9a67..d3ec914 100644
 +	unsigned int attrs;
 +	unsigned int closes;
 +	unsigned int renames;
++	unsigned int rmdirs;
 +	unsigned long long bytes;
 +	int last_dp_class;
 +	unsigned int last_dp_flags;
@@ -544,6 +591,9 @@ index 84b9a67..d3ec914 100644
 +};
 +static struct cb_obs_db_gen_latest
 +    cb_obs_db_gen_latest[CB_OBS_DB_GEN_SLOTS];
++static struct cb_obs_vfs_probe cb_obs_vfs_probes[CB_OBS_VFS_PROBE_SLOTS];
++static volatile unsigned int cb_obs_vfs_active_count = 0;
++static unsigned int cb_obs_db_vfs_gen = 0;
 +static struct cb_obs_db_stats cb_obs_db_stats;
 +static struct cb_obs_db_event cb_obs_db_first_failure;
 +static struct cb_obs_db_event cb_obs_db_latest;
@@ -1072,6 +1122,9 @@ index 84b9a67..d3ec914 100644
 +	slot->started = 1;
 +	slot->active = 1;
 +	slot->start_ms = now;
++	if (role == CB_OBS_LS_ROLE_MOBILE && cb_obs_db_vfs_gen == 0) {
++		cb_obs_db_vfs_gen = slot->generation;
++	}
 +	stats = &cb_obs_ls_roles[role];
 +	stats->starts++;
 +	stats->alive++;
@@ -1489,10 +1542,30 @@ index 84b9a67..d3ec914 100644
 +}
 +
 +static int
-+cb_obs_db_copy_user_path(user_addr_t upath, char *dst, size_t size)
++cb_obs_db_caches_path(const char *path)
++{
++	if (path == NULL || path[0] == '\0') {
++		return 0;
++	}
++	return strnstr(path, "Library/Caches", strlen(path)) != NULL;
++}
++
++static int
++cb_obs_db_dir_path_relevant(const char *path)
++{
++	return cb_obs_db_path_relevant(path) || cb_obs_db_caches_path(path);
++}
++
++static int
++cb_obs_db_copy_path_addr(user_addr_t upath, int user_space, char *dst,
++    size_t size, unsigned int *flagsp)
 +{
 +	size_t len = 0;
++	int error = 0;
 +
++	if (flagsp != NULL) {
++		*flagsp = 0;
++	}
 +	if (dst == NULL || size == 0) {
 +		return 0;
 +	}
@@ -1500,12 +1573,43 @@ index 84b9a67..d3ec914 100644
 +	if (upath == 0) {
 +		return 0;
 +	}
-+	if (copyinstr(upath, dst, size, &len) != 0) {
-+		dst[0] = '\0';
-+		return 0;
++	if (user_space) {
++		error = copyinstr(upath, dst, size, &len);
++	} else {
++		const char *src = (const char *)(uintptr_t)upath;
++		len = strlen(src);
++		if (len >= size) {
++			memcpy(dst, src, size - 1);
++			dst[size - 1] = '\0';
++			if (flagsp != NULL) {
++				*flagsp |= CB_OBS_DB_PATHF_TRUNC;
++			}
++			return 1;
++		}
++		strlcpy(dst, src, size);
 +	}
 +	dst[size - 1] = '\0';
-+	return 1;
++	if (error != 0) {
++		if (flagsp != NULL) {
++			*flagsp |= CB_OBS_DB_PATHF_COPYERR;
++		}
++		if (error == ENAMETOOLONG) {
++			if (flagsp != NULL) {
++				*flagsp |= CB_OBS_DB_PATHF_TRUNC;
++			}
++		} else {
++			dst[0] = '\0';
++			return 0;
++		}
++	}
++	return dst[0] != '\0';
++}
++
++static int
++cb_obs_db_copy_user_path(user_addr_t upath, char *dst, size_t size,
++    unsigned int *flagsp)
++{
++	return cb_obs_db_copy_path_addr(upath, 1, dst, size, flagsp);
 +}
 +
 +static void
@@ -1602,7 +1706,256 @@ index 84b9a67..d3ec914 100644
 +	slot->open_flags = open_flags;
 +	slot->opened_ms = when_ms;
 +	slot->start_ms = start_ms;
++	slot->path_flags = event->path_flags;
 +	strlcpy(slot->path, path, sizeof(slot->path));
++}
++
++unsigned int
++cb_obs_vfs_open_begin(proc_t p, user_addr_t upath, int user_space, int fmode)
++{
++	struct cb_obs_ls_instance *instance;
++	struct cb_obs_vfs_probe *slot = NULL;
++	struct cb_obs_vfs_probe *oldest = NULL;
++	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
++	unsigned int chosen = CB_OBS_VFS_PROBE_SLOTS;
++	unsigned int i;
++	unsigned long long tid;
++	unsigned long long now;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
++	    (fmode & O_CREAT) == 0 || !cb_obs_db_is_mobile_lsd(p)) {
++		return 0;
++	}
++	if (!cb_obs_db_copy_path_addr(upath, user_space, path, sizeof(path),
++	    &path_flags) || !cb_obs_db_path_relevant(path)) {
++		return 0;
++	}
++	now = cb_obs_elapsed_ms();
++	tid = (unsigned long long)thread_tid(current_thread());
++	lck_mtx_lock(&cb_obs_ls_lock);
++	instance = cb_obs_ls_find_instance_locked(proc_uniqueid(p),
++	    proc_pidversion(p));
++	if (instance == NULL || !instance->active || !instance->started ||
++	    cb_obs_db_vfs_gen == 0 ||
++	    instance->generation != cb_obs_db_vfs_gen) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return 0;
++	}
++	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
++		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
++		if (!candidate->active && !candidate->ready) {
++			slot = candidate;
++			chosen = i;
++			break;
++		}
++		if (!candidate->active && candidate->ready &&
++		    now >= candidate->when_ms &&
++		    now - candidate->when_ms >= CB_OBS_VFS_READY_GRACE_MS &&
++		    (oldest == NULL ||
++		    candidate->when_ms < oldest->when_ms)) {
++			oldest = candidate;
++			chosen = i;
++		}
++	}
++	if (slot == NULL) {
++		slot = oldest;
++	}
++	if (slot == NULL || chosen >= CB_OBS_VFS_PROBE_SLOTS) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return 0;
++	}
++	memset(slot, 0, sizeof(*slot));
++	slot->active = 1;
++	slot->generation = instance->generation;
++	slot->pid = proc_getpid(p);
++	slot->tid = tid;
++	slot->fmode = fmode;
++	slot->when_ms = now;
++	slot->path_flags = path_flags;
++	strlcpy(slot->path, path, sizeof(slot->path));
++	slot->namei_error = CB_OBS_VFS_PENDING;
++	slot->create_error = CB_OBS_VFS_NO_ATTEMPT;
++	slot->open_error = CB_OBS_VFS_NO_ATTEMPT;
++	slot->final_error = CB_OBS_VFS_PENDING;
++	__atomic_add_fetch(&cb_obs_vfs_active_count, 1, __ATOMIC_ACQ_REL);
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	return chosen + 1;
++}
++
++void
++cb_obs_vfs_lookup_failed(const char *name, size_t namelen, int error,
++    int parent_obtained)
++{
++	struct cb_obs_vfs_probe *slot = NULL;
++	unsigned long long tid;
++	unsigned int i;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&cb_obs_vfs_active_count, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	tid = (unsigned long long)thread_tid(current_thread());
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
++		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
++		if (candidate->active && candidate->tid == tid &&
++		    (slot == NULL || candidate->when_ms >= slot->when_ms)) {
++			slot = candidate;
++		}
++	}
++	if (slot != NULL) {
++		size_t take;
++
++		slot->namei_error = error;
++		slot->parent_obtained = parent_obtained ? 1U : 0U;
++		if (name != NULL && namelen > 0) {
++			take = namelen;
++			if (take >= sizeof(slot->failed_component)) {
++				take = sizeof(slot->failed_component) - 1;
++				slot->vfs_flags |= CB_OBS_VFS_FLAG_COMP_TRUNC;
++			}
++			memcpy(slot->failed_component, name, take);
++			slot->failed_component[take] = '\0';
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_vfs_namei_result(unsigned int token, int error, int parent_obtained)
++{
++	struct cb_obs_vfs_probe *slot;
++
++	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
++		return;
++	}
++	slot = &cb_obs_vfs_probes[token - 1];
++	lck_mtx_lock(&cb_obs_ls_lock);
++	if (slot->active) {
++		slot->namei_attempts++;
++		slot->namei_error = error;
++		if (parent_obtained) {
++			slot->parent_obtained = 1;
++		}
++		if (error == 0) {
++			slot->failed_component[0] = '\0';
++			slot->vfs_flags &= ~CB_OBS_VFS_FLAG_COMP_TRUNC;
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_vfs_create_result(unsigned int token, int error, int did_open)
++{
++	struct cb_obs_vfs_probe *slot;
++
++	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
++		return;
++	}
++	slot = &cb_obs_vfs_probes[token - 1];
++	lck_mtx_lock(&cb_obs_ls_lock);
++	if (slot->active) {
++		slot->create_attempted = 1;
++		slot->create_error = error;
++		if (did_open) {
++			slot->open_attempted = 1;
++			slot->open_error = error;
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_vfs_open_result(unsigned int token, int error)
++{
++	struct cb_obs_vfs_probe *slot;
++
++	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
++		return;
++	}
++	slot = &cb_obs_vfs_probes[token - 1];
++	lck_mtx_lock(&cb_obs_ls_lock);
++	if (slot->active) {
++		slot->open_attempted = 1;
++		slot->open_error = error;
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_vfs_open_finish(unsigned int token, int final_error)
++{
++	struct cb_obs_vfs_probe *slot;
++
++	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
++		return;
++	}
++	slot = &cb_obs_vfs_probes[token - 1];
++	lck_mtx_lock(&cb_obs_ls_lock);
++	if (slot->active) {
++		slot->final_error = final_error;
++		slot->active = 0;
++		slot->ready = 1;
++		__atomic_sub_fetch(&cb_obs_vfs_active_count, 1,
++		    __ATOMIC_ACQ_REL);
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++static void
++cb_obs_db_attach_vfs_probe_locked(proc_t p, const char *path,
++    struct cb_obs_db_event *event)
++{
++	struct cb_obs_vfs_probe *best = NULL;
++	unsigned long long tid;
++	unsigned int i;
++
++	(void)p;
++	event->vfs_valid = 0;
++	event->namei_error = CB_OBS_VFS_NO_ATTEMPT;
++	event->create_error = CB_OBS_VFS_NO_ATTEMPT;
++	event->open_error = CB_OBS_VFS_NO_ATTEMPT;
++	event->final_error = CB_OBS_VFS_NO_ATTEMPT;
++	tid = (unsigned long long)thread_tid(current_thread());
++	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
++		struct cb_obs_vfs_probe *slot = &cb_obs_vfs_probes[i];
++		bool same_path;
++
++		if (!slot->ready || slot->generation == 0 ||
++		    slot->generation != event->generation ||
++		    slot->tid != tid) {
++			continue;
++		}
++		if ((slot->path_flags | event->path_flags) &
++		    CB_OBS_DB_PATHF_TRUNC) {
++			same_path = strncmp(slot->path, path,
++			    sizeof(slot->path) - 1) == 0;
++		} else {
++			same_path = strcmp(slot->path, path) == 0;
++		}
++		if (same_path &&
++		    (best == NULL || slot->when_ms >= best->when_ms)) {
++			best = slot;
++		}
++	}
++	if (best != NULL) {
++		event->vfs_valid = 1;
++		event->tid = best->tid;
++		event->namei_attempts = best->namei_attempts;
++		event->namei_error = best->namei_error;
++		event->parent_obtained = best->parent_obtained;
++		event->create_attempted = best->create_attempted;
++		event->create_error = best->create_error;
++		event->open_attempted = best->open_attempted;
++		event->open_error = best->open_error;
++		event->final_error = best->final_error;
++		event->vfs_flags = best->vfs_flags;
++		strlcpy(event->failed_component, best->failed_component,
++		    sizeof(event->failed_component));
++		best->ready = 0;
++	}
 +}
 +
 +static void
@@ -1623,8 +1976,11 @@ index 84b9a67..d3ec914 100644
 +			slot->event = *event;
 +		}
 +	}
-+	if (actual_failure && !cb_obs_db_first_failure.valid) {
-+		cb_obs_db_first_failure = *event;
++	if (actual_failure) {
++		cb_obs_db_stats.failures++;
++		if (!cb_obs_db_first_failure.valid) {
++			cb_obs_db_first_failure = *event;
++		}
 +	}
 +}
 +
@@ -1634,6 +1990,7 @@ index 84b9a67..d3ec914 100644
 +{
 +	struct cb_obs_db_event event;
 +	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
 +	unsigned long long now;
 +	unsigned long long start_ms = 0;
 +	int is_create;
@@ -1646,7 +2003,8 @@ index 84b9a67..d3ec914 100644
 +	    !cb_obs_db_is_mobile_lsd(p)) {
 +		return;
 +	}
-+	if (!cb_obs_db_copy_user_path(upath, path, sizeof(path)) ||
++	if (!cb_obs_db_copy_user_path(upath, path, sizeof(path),
++	    &path_flags) ||
 +	    !cb_obs_db_path_relevant(path)) {
 +		return;
 +	}
@@ -1666,9 +2024,11 @@ index 84b9a67..d3ec914 100644
 +	    (unsigned int)open_class : 255U;
 +	event.dpflags = (unsigned int)dpflags;
 +	event.open_flags = (unsigned int)flags;
++	event.path_flags = path_flags;
 +	strlcpy(event.path, path, sizeof(event.path));
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	cb_obs_db_fill_identity_locked(p, now, &event, &start_ms);
++	cb_obs_db_attach_vfs_probe_locked(p, path, &event);
 +	cb_obs_db_stats.opens++;
 +	if (open_class >= 0) {
 +		cb_obs_db_stats.dprotected++;
@@ -1711,6 +2071,7 @@ index 84b9a67..d3ec914 100644
 +{
 +	struct cb_obs_db_event event;
 +	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
 +	unsigned long long now;
 +	unsigned long long start_ms = 0;
 +	int is_probe;
@@ -1720,8 +2081,9 @@ index 84b9a67..d3ec914 100644
 +	    !cb_obs_db_is_mobile_lsd(p)) {
 +		return;
 +	}
-+	if (!cb_obs_db_copy_user_path(upath, path, sizeof(path)) ||
-+	    !cb_obs_db_path_relevant(path)) {
++	if (!cb_obs_db_copy_user_path(upath, path, sizeof(path),
++	    &path_flags) ||
++	    !cb_obs_db_dir_path_relevant(path)) {
 +		return;
 +	}
 +	now = cb_obs_elapsed_ms();
@@ -1734,6 +2096,7 @@ index 84b9a67..d3ec914 100644
 +	event.fd = -1;
 +	event.error = error;
 +	event.open_flags = (unsigned int)flags;
++	event.path_flags = path_flags;
 +	strlcpy(event.path, path, sizeof(event.path));
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	cb_obs_db_fill_identity_locked(p, now, &event, &start_ms);
@@ -1795,6 +2158,7 @@ index 84b9a67..d3ec914 100644
 +	    (unsigned int)slot->open_class : 255U;
 +	event.dpflags = slot->dpflags;
 +	event.open_flags = slot->open_flags;
++	event.path_flags = slot->path_flags;
 +	strlcpy(event.path, slot->path, sizeof(event.path));
 +	cb_obs_db_stats.writes++;
 +	if (written_ull != 0) {
@@ -1843,6 +2207,7 @@ index 84b9a67..d3ec914 100644
 +	event.fd = fd;
 +	event.error = error;
 +	event.requested = (unsigned int)flags;
++	event.path_flags = slot->path_flags;
 +	strlcpy(event.path, slot->path, sizeof(event.path));
 +	cb_obs_db_stats.fsyncs++;
 +	cb_obs_db_record_locked(&event, error != 0);
@@ -1856,6 +2221,7 @@ index 84b9a67..d3ec914 100644
 +	struct cb_obs_db_event event;
 +	struct cb_obs_db_fd *slot = NULL;
 +	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
 +	unsigned long long now;
 +	unsigned long long start_ms = 0;
 +	int have_path;
@@ -1864,7 +2230,8 @@ index 84b9a67..d3ec914 100644
 +	    !cb_obs_db_is_mobile_lsd(p)) {
 +		return;
 +	}
-+	have_path = cb_obs_db_copy_user_path(upath, path, sizeof(path));
++	have_path = cb_obs_db_copy_user_path(upath, path, sizeof(path),
++	    &path_flags);
 +	now = cb_obs_elapsed_ms();
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	if (fd >= 0) {
@@ -1886,9 +2253,11 @@ index 84b9a67..d3ec914 100644
 +		event.generation = slot->generation;
 +		event.pid = slot->pid;
 +		event.uid = slot->uid;
++		event.path_flags = slot->path_flags;
 +		strlcpy(event.path, slot->path, sizeof(event.path));
 +	} else {
 +		cb_obs_db_fill_identity_locked(p, now, &event, &start_ms);
++		event.path_flags = path_flags;
 +		strlcpy(event.path, path, sizeof(event.path));
 +	}
 +	cb_obs_db_stats.attrs++;
@@ -1925,6 +2294,7 @@ index 84b9a67..d3ec914 100644
 +	event.uid = slot->uid;
 +	event.fd = fd;
 +	event.error = error;
++	event.path_flags = slot->path_flags;
 +	strlcpy(event.path, slot->path, sizeof(event.path));
 +	cb_obs_db_stats.closes++;
 +	cb_obs_db_record_locked(&event, error != 0);
@@ -1942,6 +2312,8 @@ index 84b9a67..d3ec914 100644
 +	struct cb_obs_db_event event;
 +	char from_path[CB_OBS_DB_PATH_BYTES];
 +	char to_path[CB_OBS_DB_PATH_BYTES];
++	unsigned int from_flags = 0;
++	unsigned int to_flags = 0;
 +	unsigned long long now;
 +	unsigned long long start_ms = 0;
 +	int have_from;
@@ -1952,10 +2324,11 @@ index 84b9a67..d3ec914 100644
 +		return;
 +	}
 +	have_from = cb_obs_db_copy_user_path(from, from_path,
-+	    sizeof(from_path));
-+	have_to = cb_obs_db_copy_user_path(to, to_path, sizeof(to_path));
-+	if ((!have_from || !cb_obs_db_path_relevant(from_path)) &&
-+	    (!have_to || !cb_obs_db_path_relevant(to_path))) {
++	    sizeof(from_path), &from_flags);
++	have_to = cb_obs_db_copy_user_path(to, to_path, sizeof(to_path),
++	    &to_flags);
++	if ((!have_from || !cb_obs_db_dir_path_relevant(from_path)) &&
++	    (!have_to || !cb_obs_db_dir_path_relevant(to_path))) {
 +		return;
 +	}
 +	now = cb_obs_elapsed_ms();
@@ -1967,6 +2340,8 @@ index 84b9a67..d3ec914 100644
 +	event.error = error;
 +	event.rename_flags = flags;
 +	event.requested = flags;
++	event.path2_flags = from_flags;
++	event.path_flags = to_flags;
 +	if (have_from) {
 +		strlcpy(event.path2, from_path, sizeof(event.path2));
 +	}
@@ -1976,6 +2351,42 @@ index 84b9a67..d3ec914 100644
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	cb_obs_db_fill_identity_locked(p, now, &event, &start_ms);
 +	cb_obs_db_stats.renames++;
++	cb_obs_db_record_locked(&event, error != 0);
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	cb_obs_ls_schedule_refresh();
++}
++
++void
++cb_obs_db_note_rmdir_upath(proc_t p, user_addr_t upath, int flags, int error)
++{
++	struct cb_obs_db_event event;
++	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
++	unsigned long long now;
++	unsigned long long start_ms = 0;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
++	    !cb_obs_db_is_mobile_lsd(p)) {
++		return;
++	}
++	if (!cb_obs_db_copy_user_path(upath, path, sizeof(path),
++	    &path_flags) ||
++	    !cb_obs_db_dir_path_relevant(path)) {
++		return;
++	}
++	now = cb_obs_elapsed_ms();
++	memset(&event, 0, sizeof(event));
++	event.valid = 1;
++	event.op = CB_OBS_DB_OP_RMDIR;
++	event.when_ms = now;
++	event.fd = -1;
++	event.error = error;
++	event.open_flags = (unsigned int)flags;
++	event.path_flags = path_flags;
++	strlcpy(event.path, path, sizeof(event.path));
++	lck_mtx_lock(&cb_obs_ls_lock);
++	cb_obs_db_fill_identity_locked(p, now, &event, &start_ms);
++	cb_obs_db_stats.rmdirs++;
 +	cb_obs_db_record_locked(&event, error != 0);
 +	lck_mtx_unlock(&cb_obs_ls_lock);
 +	cb_obs_ls_schedule_refresh();
@@ -2900,6 +3311,8 @@ index 84b9a67..d3ec914 100644
 +		return "CLS";
 +	case CB_OBS_DB_OP_RENAME:
 +		return "REN";
++	case CB_OBS_DB_OP_RMDIR:
++		return "RMD";
 +	default:
 +		return "NON";
 +	}
@@ -3006,6 +3419,220 @@ index 84b9a67..d3ec914 100644
 +}
 +
 +static void
++cb_obs_db_split_path(const char *path, char *parent, size_t psize,
++    char *base, size_t bsize, unsigned int *absolute)
++{
++	const char *slash;
++	size_t n;
++
++	if (parent != NULL && psize != 0) {
++		parent[0] = '\0';
++	}
++	if (base != NULL && bsize != 0) {
++		base[0] = '\0';
++	}
++	if (absolute != NULL) {
++		*absolute = 0;
++	}
++	if (path == NULL || path[0] == '\0') {
++		if (parent != NULL && psize != 0) {
++			strlcpy(parent, "<empty>", psize);
++		}
++		if (base != NULL && bsize != 0) {
++			strlcpy(base, "<empty>", bsize);
++		}
++		return;
++	}
++	if (absolute != NULL) {
++		*absolute = path[0] == '/' ? 1U : 0U;
++	}
++	slash = strrchr(path, '/');
++	if (slash == NULL) {
++		if (parent != NULL && psize != 0) {
++			strlcpy(parent, ".", psize);
++		}
++		if (base != NULL && bsize != 0) {
++			strlcpy(base, path, bsize);
++		}
++		return;
++	}
++	if (parent != NULL && psize != 0) {
++		n = (size_t)(slash - path);
++		if (n == 0) {
++			strlcpy(parent, "/", psize);
++		} else {
++			if (n >= psize) {
++				n = psize - 1;
++			}
++			memcpy(parent, path, n);
++			parent[n] = '\0';
++		}
++	}
++	if (base != NULL && bsize != 0) {
++		if (slash[1] == '\0') {
++			strlcpy(base, "<root>", bsize);
++		} else {
++			strlcpy(base, slash + 1, bsize);
++		}
++	}
++}
++
++static int
++cb_obs_db_parent_span(const char *path, const char **src, size_t *len)
++{
++	const char *slash;
++
++	if (src == NULL || len == NULL) {
++		return 0;
++	}
++	if (path == NULL || path[0] == '\0') {
++		*src = "<empty>";
++		*len = sizeof("<empty>") - 1;
++		return 1;
++	}
++	slash = strrchr(path, '/');
++	if (slash == NULL) {
++		*src = ".";
++		*len = 1;
++		return 1;
++	}
++	if (slash == path) {
++		*src = "/";
++		*len = 1;
++		return 1;
++	}
++	*src = path;
++	*len = (size_t)(slash - path);
++	return 1;
++}
++
++static int
++cb_obs_db_parents_equal(const char *a, const char *b)
++{
++	const char *asrc;
++	const char *bsrc;
++	size_t alen;
++	size_t blen;
++
++	if (!cb_obs_db_parent_span(a, &asrc, &alen) ||
++	    !cb_obs_db_parent_span(b, &bsrc, &blen)) {
++		return 0;
++	}
++	return alen == blen && memcmp(asrc, bsrc, alen) == 0;
++}
++
++static void
++cb_obs_db_wrap_label(char *text, size_t size, int *used, unsigned int *lines,
++    const char *label, const char *value, unsigned int max_lines)
++{
++	char cont[24];
++	size_t label_len;
++	size_t avail;
++	size_t take;
++	unsigned int row = 0;
++	const char *cursor = value;
++
++	if (label == NULL) {
++		return;
++	}
++	if (value == NULL || value[0] == '\0') {
++		cb_obs_text_line(text, size, used, lines, "%s<none>", label);
++		return;
++	}
++	label_len = strlen(label);
++	if (label_len > 0 && label[label_len - 1] == ':') {
++		snprintf(cont, sizeof(cont), "%.*s+:", (int)label_len - 1,
++		    label);
++	} else {
++		snprintf(cont, sizeof(cont), "%s+", label);
++	}
++	{
++		size_t prefix_len = strlen(cont);
++		if (prefix_len < label_len) {
++			prefix_len = label_len;
++		}
++		avail = prefix_len < CB_OBS_TEXT_COLS ?
++		    CB_OBS_TEXT_COLS - prefix_len : 12;
++	}
++	if (avail < 12) {
++		avail = 12;
++	}
++	while (cursor != NULL && cursor[0] != '\0' && row < max_lines) {
++		size_t remaining = strlen(cursor);
++		take = remaining > avail ? avail : remaining;
++		cb_obs_text_line(text, size, used, lines, "%s%.*s",
++		    row == 0 ? label : cont, (int)take, cursor);
++		cursor += take;
++		row++;
++	}
++	if (cursor != NULL && cursor[0] != '\0') {
++		cb_obs_text_line(text, size, used, lines, "%s<more>", cont);
++	}
++}
++
++static void
++cb_obs_vfs_err_text(int value, int attempted, char *dst, size_t size)
++{
++	if (!attempted || value == CB_OBS_VFS_PENDING ||
++	    value == CB_OBS_VFS_NO_ATTEMPT) {
++		strlcpy(dst, "-", size);
++	} else {
++		snprintf(dst, size, "%d", value);
++	}
++}
++
++static void
++cb_obs_db_stage_line(char *text, size_t size, int *used, unsigned int *lines,
++    const char *label, const struct cb_obs_db_event *event, bool brief)
++{
++	char e[16];
++	char c[16];
++	char o[16];
++	char f[16];
++	char p;
++	char ct = event->vfs_flags & CB_OBS_VFS_FLAG_COMP_TRUNC ? 'Y' : 'N';
++
++	if (!event->valid || !event->vfs_valid) {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s VFS none", label);
++		return;
++	}
++	cb_obs_vfs_err_text(event->namei_error,
++	    event->namei_attempts != 0, e, sizeof(e));
++	cb_obs_vfs_err_text(event->create_error,
++	    event->create_attempted != 0, c, sizeof(c));
++	cb_obs_vfs_err_text(event->open_error,
++	    event->open_attempted != 0, o, sizeof(o));
++	cb_obs_vfs_err_text(event->final_error, 1, f, sizeof(f));
++	p = event->parent_obtained ? 'Y' : 'N';
++	if (brief) {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s VFS n=%u e=%s p=%c c=%s o=%s f=%s",
++		    label, event->namei_attempts, e, p, c, o, f);
++	} else {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s VFS n=%u e=%s p=%c c=%s o=%s f=%s ct=%c",
++		    label, event->namei_attempts, e, p, c, o, f, ct);
++	}
++}
++
++static void
++cb_obs_db_event_brief_line(char *text, size_t size, int *used,
++    unsigned int *lines, const char *label,
++    const struct cb_obs_db_event *event)
++{
++	if (!event->valid) {
++		cb_obs_text_line(text, size, used, lines, "%s none", label);
++		return;
++	}
++	cb_obs_text_line(text, size, used, lines,
++	    "%s t=%lluS a=%lluS g=%u p=%d f=%d op=%s fl=%X e=%d",
++	    label, event->when_ms / 1000ULL, event->age_ms / 1000ULL,
++	    event->generation, event->pid, event->fd,
++	    cb_obs_db_op_text(event->op), event->open_flags, event->error);
++}
++
++static void
 +cb_obs_ls_signal_display(char *text, size_t size, int *used,
 +    unsigned int *lines, const char *id, const char *name,
 +    const struct cb_obs_ls_exit_record *record)
@@ -3066,8 +3693,14 @@ index 84b9a67..d3ec914 100644
 +static unsigned int
 +cb_obs_page_for_heartbeat(unsigned int seconds)
 +{
-+	unsigned int phase = (seconds / 10U) % 3U;
-+	return phase == 2U ? 2U : 1U;
++	unsigned int phase = (seconds / 10U) % 4U;
++	if (phase < 2U) {
++		return 1U;
++	}
++	if (phase == 2U) {
++		return 2U;
++	}
++	return 3U;
 +}
 +
 +static void
@@ -3128,7 +3761,7 @@ index 84b9a67..d3ec914 100644
 +
 +	if (page == 1U) {
 +		cb_obs_text_line(text, sizeof(text), &used, &lines,
-+		    "CB-LIVE PG1/2 LS A=%u S=%u X=%u V=%u B=%u",
++		    "CB-LIVE PG1/3 LS A=%u S=%u X=%u V=%u B=%u",
 +		    ls_attempts, ls_starts, ls_exits, ls_alive,
 +		    ls_abnormal_count);
 +		for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
@@ -3150,9 +3783,9 @@ index 84b9a67..d3ec914 100644
 +		    db.stats.writes, db.stats.bytes / 1024ULL,
 +		    db.stats.short_writes, db.stats.fsyncs, db.stats.attrs);
 +		cb_obs_text_line(text, sizeof(text), &used, &lines,
-+		    "DB META cl=%u rn=%u P=%u F=%u",
-+		    db.stats.closes, db.stats.renames, db.stats.probes,
-+		    db.stats.failures);
++		    "DB META cl=%u rn=%u rm=%u P=%u F=%u",
++		    db.stats.closes, db.stats.renames, db.stats.rmdirs,
++		    db.stats.probes, db.stats.failures);
 +		cb_obs_text_line(text, sizeof(text), &used, &lines,
 +		    "DB DPC n=%u cls=%d dp=%X rc=%d",
 +		    db.stats.dprotected, db.stats.last_dp_class,
@@ -3163,6 +3796,10 @@ index 84b9a67..d3ec914 100644
 +		    "DBL", &db.latest);
 +		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
 +		    "DBS", &db.first_create);
++		cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
++		    "DBV F", &db.first_failure, true);
++		cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
++		    "DBV S", &db.first_create, true);
 +		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
 +		    "X1", "SEGV", &ls_segv);
 +		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
@@ -3190,9 +3827,9 @@ index 84b9a67..d3ec914 100644
 +		    __atomic_load_n(&native_lookup_ok_count, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_lookup_err_count, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE));
-+	} else {
++	} else if (page == 2U) {
 +		cb_obs_text_line(text, sizeof(text), &used, &lines,
-+		    "CB-LIVE PG2/2 V=%u/%u X=%u/%u R=%u VR=%u",
++		    "CB-LIVE PG2/3 V=%u/%u X=%u/%u R=%u VR=%u",
 +		    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
@@ -3338,6 +3975,84 @@ index 84b9a67..d3ec914 100644
 +		    &cb_obs_ls_sample, "LM", "LW", 0);
 +		cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
 +		    &cb_obs_mg_sample, "GM", "GW", 1);
++	} else {
++		char parent[CB_OBS_DB_PATH_BYTES];
++		char base[CB_OBS_DB_PATH_BYTES];
++		unsigned int abs_f = 0;
++		unsigned int abs_s = 0;
++		unsigned int same_parent = 0;
++
++		abs_f = db.first_failure.valid &&
++		    db.first_failure.path[0] == '/';
++		abs_s = db.first_create.valid &&
++		    db.first_create.path[0] == '/';
++		if (db.first_failure.valid && db.first_create.valid &&
++		    !(db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
++		    !(db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
++		    cb_obs_db_parents_equal(db.first_failure.path,
++		    db.first_create.path)) {
++			same_parent = 1;
++		}
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "CB-LIVE PG3/3 DB PATH/STAGE");
++		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    "DBP F_abs=%c S_abs=%c same=%c Ftr=%c Fce=%c Str=%c Sce=%c",
++		    abs_f ? 'Y' : 'N', abs_s ? 'Y' : 'N',
++		    same_parent ? 'Y' : 'N',
++		    (db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
++		    'Y' : 'N',
++		    (db.first_failure.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
++		    'Y' : 'N',
++		    (db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
++		    'Y' : 'N',
++		    (db.first_create.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
++		    'Y' : 'N');
++		if (db.first_failure.valid) {
++			cb_obs_db_split_path(db.first_failure.path, parent,
++			    sizeof(parent), base, sizeof(base), NULL);
++			cb_obs_db_event_brief_line(text, sizeof(text), &used,
++			    &lines, "DBF", &db.first_failure);
++			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			    "DBF P:", parent, 7);
++			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			    "DBF B:", base, 5);
++			cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
++			    "DBF", &db.first_failure, false);
++			if (db.first_failure.failed_component[0] != '\0') {
++				cb_obs_db_wrap_label(text, sizeof(text), &used,
++				    &lines, "DBF C:",
++				    db.first_failure.failed_component, 1);
++			} else {
++				cb_obs_text_line(text, sizeof(text), &used,
++				    &lines, "DBF C:none");
++			}
++		} else {
++			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			    "DBF none");
++		}
++		if (db.first_create.valid) {
++			cb_obs_db_split_path(db.first_create.path, parent,
++			    sizeof(parent), base, sizeof(base), NULL);
++			cb_obs_db_event_brief_line(text, sizeof(text), &used,
++			    &lines, "DBS", &db.first_create);
++			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			    "DBS P:", parent, 7);
++			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			    "DBS B:", base, 5);
++			cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
++			    "DBS", &db.first_create, false);
++			if (db.first_create.failed_component[0] != '\0') {
++				cb_obs_db_wrap_label(text, sizeof(text), &used,
++				    &lines, "DBS C:",
++				    db.first_create.failed_component, 1);
++			} else {
++				cb_obs_text_line(text, sizeof(text), &used,
++				    &lines, "DBS C:none");
++			}
++		} else {
++			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			    "DBS none");
++		}
 +	}
 +	while (lines < CB_OBS_TEXT_LINES) {
 +		cb_obs_text_line(text, sizeof(text), &used, &lines, "%s", "");
@@ -3363,7 +4078,7 @@ index 84b9a67..d3ec914 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +4864,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +5579,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -3371,7 +4086,7 @@ index 84b9a67..d3ec914 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +5073,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +5788,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -3546,8 +4261,39 @@ index 522b05f..d0cf84f 100644
  	file_drop(uap->fd);
  	if (vp != NULL) {
  		vnode_put(vp);
+diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
+index accd4b0..3e4832f 100644
+--- a/bsd/vfs/vfs_lookup.c
++++ b/bsd/vfs/vfs_lookup.c
+@@ -111,6 +111,8 @@ char native_lookup_log[160][112];
+ volatile unsigned native_lookup_count;
+ volatile unsigned native_lookup_err_count;
+ volatile unsigned native_lookup_ok_count;
++extern void cb_obs_vfs_lookup_failed(const char *name, size_t namelen,
++    int error, int parent_obtained);
+ static bool
+ native_lookup_has(const char *text, const char *part)
+ {
+@@ -1499,6 +1501,8 @@ returned_from_lookup_path:
+ 	native_lookup_ok();
+ 	return 0;
+ bad2:
++	cb_obs_vfs_lookup_failed(cnp->cn_nameptr, cnp->cn_namelen, error,
++	    dp != NULLVP);
+ 	if (ndp->ni_dvp) {
+ 		vnode_put(ndp->ni_dvp);
+ 	}
+@@ -1513,6 +1517,8 @@ bad2:
+ 	return error;
+ 
+ bad:
++	cb_obs_vfs_lookup_failed(cnp->cn_nameptr, cnp->cn_namelen, error,
++	    dp != NULLVP);
+ 	if (dp) {
+ 		vnode_put(dp);
+ 	}
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
-index 9ad2298..90df90e 100644
+index 9ad2298..4acea6a 100644
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
 @@ -4945,6 +4945,9 @@ open_extended(proc_t p, struct open_extended_args *uap, int32_t *retval)
@@ -3634,7 +4380,38 @@ index 9ad2298..90df90e 100644
  	if (probe) {
  		native_dyld_cache_probe_open_ret = error;
  		if (error != 0) {
-@@ -7856,6 +7881,9 @@ fchmod1(__unused proc_t p, int fd, struct vnode_attr *vap)
+@@ -6349,8 +6374,11 @@ unlink(__unused proc_t p, struct unlink_args *uap, __unused int32_t *retval)
+ 	           uap->path, UIO_USERSPACE, 0);
+ }
+ 
++extern void cb_obs_db_note_rmdir_upath(proc_t p, user_addr_t path,
++    int flags, int error);
++
+ int
+-unlinkat(__unused proc_t p, struct unlinkat_args *uap, __unused int32_t *retval)
++unlinkat(proc_t p, struct unlinkat_args *uap, __unused int32_t *retval)
+ {
+ 	if (uap->flag & ~(AT_REMOVEDIR | AT_REMOVEDIR_DATALESS)) {
+ 		return EINVAL;
+@@ -6358,12 +6386,15 @@ unlinkat(__unused proc_t p, struct unlinkat_args *uap, __unused int32_t *retval)
+ 
+ 	if (uap->flag & (AT_REMOVEDIR | AT_REMOVEDIR_DATALESS)) {
+ 		int unlink_flags = 0;
++		int error;
+ 
+ 		if (uap->flag & AT_REMOVEDIR_DATALESS) {
+ 			unlink_flags |= VNODE_REMOVE_DATALESS_DIR;
+ 		}
+-		return rmdirat_internal(vfs_context_current(), uap->fd,
+-		           uap->path, UIO_USERSPACE, unlink_flags);
++		error = rmdirat_internal(vfs_context_current(), uap->fd,
++		    uap->path, UIO_USERSPACE, unlink_flags);
++		cb_obs_db_note_rmdir_upath(p, uap->path, unlink_flags, error);
++		return error;
+ 	} else {
+ 		return unlinkat_internal(vfs_context_current(), uap->fd,
+ 		           NULLVP, uap->path, UIO_USERSPACE, 0);
+@@ -7856,6 +7887,9 @@ fchmod1(__unused proc_t p, int fd, struct vnode_attr *vap)
   *                !0                      errno value
   *
   */
@@ -3644,7 +4421,7 @@ index 9ad2298..90df90e 100644
  int
  fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *retval)
  {
-@@ -7869,10 +7897,12 @@ fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *re
+@@ -7869,10 +7903,12 @@ fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *re
  	    uap->gid, uap->xsecurity);
  
  	if (error) {
@@ -3657,7 +4434,7 @@ index 9ad2298..90df90e 100644
  
  	if (xsecdst != NULL) {
  		kauth_filesec_free(xsecdst);
-@@ -7884,11 +7914,14 @@ int
+@@ -7884,11 +7920,14 @@ int
  fchmod(proc_t p, struct fchmod_args *uap, __unused int32_t *retval)
  {
  	struct vnode_attr va;
@@ -3673,7 +4450,7 @@ index 9ad2298..90df90e 100644
  }
  
  
-@@ -8008,7 +8041,7 @@ fchownat(__unused proc_t p, struct fchownat_args *uap, __unused int32_t *retval)
+@@ -8008,7 +8047,7 @@ fchownat(__unused proc_t p, struct fchownat_args *uap, __unused int32_t *retval)
   */
  /* ARGSUSED */
  int
@@ -3682,7 +4459,7 @@ index 9ad2298..90df90e 100644
  {
  	struct vnode_attr va;
  	vfs_context_t ctx = vfs_context_current();
-@@ -8076,6 +8109,7 @@ fchown(__unused proc_t p, struct fchown_args *uap, __unused int32_t *retval)
+@@ -8076,6 +8115,7 @@ fchown(__unused proc_t p, struct fchown_args *uap, __unused int32_t *retval)
  #endif
  
  out:
@@ -3690,7 +4467,7 @@ index 9ad2298..90df90e 100644
  	(void)vnode_put(vp);
  	file_drop(uap->fd);
  	return error;
-@@ -8480,6 +8514,8 @@ fdatasync(proc_t p, struct fdatasync_args *uap, __unused int32_t *retval)
+@@ -8480,6 +8520,8 @@ fdatasync(proc_t p, struct fdatasync_args *uap, __unused int32_t *retval)
   * Notes:	We use struct fsync_args because it is a short name, and all
   *		caller argument structures are otherwise identical.
   */
@@ -3699,7 +4476,7 @@ index 9ad2298..90df90e 100644
  static int
  fsync_common(proc_t p, struct fsync_args *uap, int flags)
  {
-@@ -8501,6 +8537,7 @@ fsync_common(proc_t p, struct fsync_args *uap, int flags)
+@@ -8501,6 +8543,7 @@ fsync_common(proc_t p, struct fsync_args *uap, int flags)
  	AUDIT_ARG(vnpath, vp, ARG_VNODE1);
  
  	error = VNOP_FSYNC(vp, flags, ctx);
@@ -3707,7 +4484,7 @@ index 9ad2298..90df90e 100644
  
  #if NAMEDRSRCFORK
  	/* Sync resource fork shadow file if necessary. */
-@@ -9734,16 +9771,27 @@ out1:
+@@ -9734,16 +9777,27 @@ out1:
  	return error;
  }
  
@@ -3739,7 +4516,7 @@ index 9ad2298..90df90e 100644
  	if (uap->flags & ~(RENAME_SECLUDE | RENAME_EXCL | RENAME_SWAP | RENAME_NOFOLLOW_ANY)) {
  		return EINVAL;
  	}
-@@ -9752,15 +9800,21 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
+@@ -9752,15 +9806,21 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
  		return EINVAL;
  	}
  
@@ -3766,7 +4543,7 @@ index 9ad2298..90df90e 100644
  }
  
  /*
-@@ -9938,24 +9992,30 @@ int
+@@ -9938,24 +9998,30 @@ int
  mkdir(proc_t p, struct mkdir_args *uap, __unused int32_t *retval)
  {
  	struct vnode_attr va;
@@ -3801,6 +4578,140 @@ index 9ad2298..90df90e 100644
  }
  
  static int
+@@ -10245,10 +10311,13 @@ err_out:
+  */
+ /* ARGSUSED */
+ int
+-rmdir(__unused proc_t p, struct rmdir_args *uap, __unused int32_t *retval)
++rmdir(proc_t p, struct rmdir_args *uap, __unused int32_t *retval)
+ {
+-	return rmdirat_internal(vfs_context_current(), AT_FDCWD,
+-	           CAST_USER_ADDR_T(uap->path), UIO_USERSPACE, 0);
++	int error = rmdirat_internal(vfs_context_current(), AT_FDCWD,
++	    CAST_USER_ADDR_T(uap->path), UIO_USERSPACE, 0);
++
++	cb_obs_db_note_rmdir_upath(p, CAST_USER_ADDR_T(uap->path), 0, error);
++	return error;
+ }
+ 
+ /* Get direntry length padded to 8 byte alignment */
+diff --git a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
+index 5b51e9c..acbf008 100644
+--- a/bsd/vfs/vfs_vnops.c
++++ b/bsd/vfs/vfs_vnops.c
+@@ -371,6 +371,15 @@ out:
+  * XXX:		We should enummerate the possible errno values here, and where
+  *		in the code they originated.
+  */
++extern unsigned int cb_obs_vfs_open_begin(proc_t p, user_addr_t upath,
++    int user_space, int fmode);
++extern void cb_obs_vfs_namei_result(unsigned int token, int error,
++    int parent_obtained);
++extern void cb_obs_vfs_create_result(unsigned int token, int error,
++    int did_open);
++extern void cb_obs_vfs_open_result(unsigned int token, int error);
++extern void cb_obs_vfs_open_finish(unsigned int token, int final_error);
++
+ int
+ vn_open_auth(struct nameidata *ndp, int *fmodep, struct vnode_attr *vap, vnode_t authvp)
+ {
+@@ -385,6 +394,8 @@ vn_open_auth(struct nameidata *ndp, int *fmodep, struct vnode_attr *vap, vnode_t
+ 	boolean_t need_vnop_open;
+ 	boolean_t batched;
+ 	boolean_t ref_failed;
++	unsigned int cb_probe_token = 0;
++	boolean_t cb_probe_started = FALSE;
+ 	int nretries = 0;
+ 
+ again:
+@@ -400,7 +411,8 @@ again:
+ 	if (VATTR_IS_ACTIVE(vap, va_dataprotect_flags)) {
+ 		if ((authvp != NULLVP)
+ 		    && !ISSET(vap->va_dataprotect_flags, VA_DP_AUTHENTICATE)) {
+-			return EINVAL;
++			error = EINVAL;
++			goto out;
+ 		}
+ 		// If raw encrypted mode is requested, handle that here
+ 		if (ISSET(vap->va_dataprotect_flags, VA_DP_RAWENCRYPTED)) {
+@@ -413,6 +425,13 @@ again:
+ 		goto out;
+ 	}
+ 
++	if (!cb_probe_started) {
++		cb_probe_started = TRUE;
++		cb_probe_token = cb_obs_vfs_open_begin(vfs_context_proc(ctx),
++		    ndp->ni_dirp,
++		    UIO_SEG_IS_USER_SPACE(ndp->ni_segflg) ? 1 : 0, fmode);
++	}
++
+ 	/*
+ 	 * O_CREAT
+ 	 */
+@@ -442,9 +461,13 @@ again:
+ 		}
+ 
+ continue_create_lookup:
+-		if ((error = namei(ndp))) {
++		error = namei(ndp);
++		if (error) {
++			cb_obs_vfs_namei_result(cb_probe_token, error, 0);
+ 			goto out;
+ 		}
++		cb_obs_vfs_namei_result(cb_probe_token, 0,
++		    ndp->ni_dvp != NULLVP);
+ 
+ 		dvp = ndp->ni_dvp;
+ 		vp = ndp->ni_vp;
+@@ -479,6 +502,8 @@ continue_create_lookup:
+ 				}
+ 				goto continue_create_lookup;
+ 			}
++			cb_obs_vfs_create_result(cb_probe_token, error,
++			    did_open);
+ 
+ 			nameidone(ndp);
+ 			if (dvp) {
+@@ -512,6 +537,7 @@ continue_create_lookup:
+ 			 */
+ 			if (error == 0 && batched && (vnode_mount(dvp) == vnode_mount(vp))) {
+ 				error = VNOP_COMPOUND_OPEN(dvp, &ndp->ni_vp, ndp, 0, fmode, NULL, NULL, ctx);
++				cb_obs_vfs_open_result(cb_probe_token, error);
+ 
+ 				if (error == 0) {
+ 					vp = ndp->ni_vp;
+@@ -655,6 +681,7 @@ continue_create_lookup:
+ 		}
+ 
+ 		error = VNOP_OPEN(vp, fmode, ctx);
++		cb_obs_vfs_open_result(cb_probe_token, error);
+ 		if (error) {
+ 			/*
+ 			 * Some file systems fail in vnop_open call with absense of both
+@@ -663,6 +690,7 @@ continue_create_lookup:
+ 			 */
+ 			if ((fmode & (FREAD | FWRITE | FEXEC)) == FEXEC) {
+ 				error = VNOP_OPEN(vp, fmode | FREAD, ctx);
++				cb_obs_vfs_open_result(cb_probe_token, error);
+ 			}
+ 			if (error) {
+ 				goto bad;
+@@ -698,6 +726,7 @@ continue_create_lookup:
+ 	}
+ 
+ 	*fmodep = fmode;
++	cb_obs_vfs_open_finish(cb_probe_token, 0);
+ 	return 0;
+ 
+ bad:
+@@ -751,6 +780,7 @@ bad:
+ 	}
+ 
+ out:
++	cb_obs_vfs_open_finish(cb_probe_token, error);
+ 	return error;
+ }
+ 
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 index dbe250b..9db313c 100644
 --- a/osfmk/console/video_console.c
