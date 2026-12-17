@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,648 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,661 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -121,6 +121,12 @@ index 84b9a67..9681617 100644
 +extern volatile unsigned int native_legacy_swap_last_masks[3];
 +extern volatile unsigned int native_legacy_swap_last_dims[2];
 +extern volatile unsigned int native_legacy_swap_last_surface[4];
++extern volatile unsigned long long native_legacy_swap_last_stride;
++extern volatile unsigned long long native_legacy_swap_last_allocation;
++extern volatile unsigned long long native_legacy_swap_last_descriptor_length;
++extern volatile unsigned int native_legacy_swap_last_descriptor_present;
++extern volatile unsigned int native_legacy_swap_last_descriptor_metacast;
++extern volatile unsigned int native_legacy_swap_last_bounds_ok;
 +extern volatile unsigned int native_legacy_transfer_calls;
 +extern volatile unsigned int native_legacy_transfer_ok;
 +extern volatile unsigned int native_legacy_retirement_calls;
@@ -553,7 +559,8 @@ index 84b9a67..9681617 100644
 +	    "HP FDR A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
 +	    "HP BICS A=%u O=%u X=%u R=%u V=%u E=%u/%llX@%llu\n"
 +	    "DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d\n"
-+	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n",
++	    "DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
++	    "DSP R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u\n",
 +	    cb_obs_elapsed_ms(),
 +	    __atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&cb_obs_exec_total, __ATOMIC_ACQUIRE),
@@ -589,7 +596,13 @@ index 84b9a67..9681617 100644
 +	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_ACQUIRE),
 +	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE));
++	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE));
 +	if (used < 0) {
 +		used = 0;
 +	}
