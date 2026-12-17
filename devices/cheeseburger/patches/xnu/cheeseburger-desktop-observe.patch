@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,661 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,701 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -715,6 +715,46 @@ index 84b9a67..9681617 100644
 +	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0) {
 +		(void)cheeseburger_fb_status(text);
 +	}
++}
++
++void
++cb_obs_redraw_status(void)
++{
++	char text[512];
++	struct cb_obs_target *bb = &cb_obs_targets[0];
++	struct cb_obs_target *sb = &cb_obs_targets[1];
++
++	snprintf(text, sizeof(text),
++	    "CB-LIVE V=%u/%u X=%u/%u R=%u BY=%llu VR=%u\n"
++	    "CB-LIVE BB A=%u O=%u X=%u R=%u V=%u\n"
++	    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u\n"
++	    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u\n",
++	    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&bb->attempts, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&bb->exits, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE) > 0 ?
++	    __atomic_load_n(&bb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
++	    __atomic_load_n(&bb->alive, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->attempts, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->exits, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) > 0 ?
++	    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
++	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE));
++	(void)cheeseburger_fb_status(text);
 +}
 +
  /*
