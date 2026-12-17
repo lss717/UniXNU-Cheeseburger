@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,805 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,841 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -74,6 +74,8 @@ index 84b9a67..9681617 100644
 + */
 +extern void cb_vm_shared_region_get_slide_info(struct task *task,
 +    uint32_t *slide, uint64_t *base);
++extern thread_t get_firstthread(task_t);
++void cb_obs_redraw_status(void);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
@@ -605,6 +607,40 @@ index 84b9a67..9681617 100644
 +	unsigned int fdr_ok = fdr->successes;
 +	unsigned int bics_ok = bics->successes;
 +	int used;
++	unsigned long long elapsed_ms;
++
++	elapsed_ms = cb_obs_elapsed_ms();
++	if (elapsed_ms >= 90000 &&
++	    __atomic_load_n(&sb->exits, __ATOMIC_ACQUIRE) == 0 &&
++	    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE) != 0 &&
++	    sb->last_pid > 0 &&
++	    __atomic_load_n(&cb_obs_sb_bt_count, __ATOMIC_ACQUIRE) == 0) {
++		proc_t p = proc_find(sb->last_pid);
++		if (p != NULL) {
++			thread_t thread = get_firstthread(proc_task(p));
++			if (thread != NULL) {
++				struct backtrace_user_info info = BTUINFO_INIT;
++				struct backtrace_control ctl = { .btc_user_thread = thread };
++				uint32_t slide = 0;
++				uint64_t base = 0;
++				unsigned int count = backtrace_user(cb_obs_sb_bt,
++				    CB_OBS_BT_FRAMES, &ctl, &info);
++				__atomic_store_n(&cb_obs_sb_bt_error, info.btui_error,
++				    __ATOMIC_RELEASE);
++				__atomic_store_n(&cb_obs_sb_bt_count, count,
++				    __ATOMIC_RELEASE);
++				cb_vm_shared_region_get_slide_info(proc_task(p),
++				    &slide, &base);
++				__atomic_store_n(&cb_obs_sb_slide, slide,
++				    __ATOMIC_RELEASE);
++				__atomic_store_n(&cb_obs_sb_base,
++				    (unsigned long long)base, __ATOMIC_RELEASE);
++				thread_deallocate(thread);
++				cb_obs_redraw_status();
++			}
++			proc_rele(p);
++		}
++	}
 +
 +	(void)param0;
 +	(void)param1;
@@ -864,7 +900,7 @@ index 84b9a67..9681617 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +2229,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +2265,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -872,7 +908,7 @@ index 84b9a67..9681617 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +2438,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +2474,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
