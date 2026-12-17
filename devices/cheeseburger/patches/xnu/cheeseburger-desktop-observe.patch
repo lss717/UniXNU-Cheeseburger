@@ -58,7 +58,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 index 84b9a67..9681617 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1663,6 +1663,806 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1663,814 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -72,7 +72,15 @@ index 84b9a67..9681617 100644
 + * far backboardd and SpringBoard get and asks video_console.c to draw two
 + * distinct CPU patterns during normal scheduling, then stops drawing them.
 + */
++#ifndef MACH_KERNEL_PRIVATE
++#define MACH_KERNEL_PRIVATE 1
++#define CB_OBS_UNDEF_MACH_KERNEL_PRIVATE 1
++#endif
 +#include <vm/vm_shared_region.h>
++#ifdef CB_OBS_UNDEF_MACH_KERNEL_PRIVATE
++#undef CB_OBS_UNDEF_MACH_KERNEL_PRIVATE
++#undef MACH_KERNEL_PRIVATE
++#endif
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
 +extern volatile int native_mobile_graphics_load_status;
