@@ -76,13 +76,15 @@ def generate_header(audit):
     controller = audit['controller_fields']
     request = audit['request_constants']
     fields = audit['object_fields']
+    # 20G81 user-client selector 0x4a calls slot 212 with (index, count*,
+    # 64-byte key buffer). x4 is leftover call state, not a mask parameter.
     named = {
         177: ' virtual int swap_prepare(void *,void *);\n',
         178: ' virtual int swap_submit(void *,IOUserClient *);\n',
         182: ' virtual int externalMethodGate(uint32_t);\n',
         184: ' virtual bool isMainDisplay();\n',
         188: ' virtual IOReturn getDotPitch(uint32_t *);\n',
-        212: ' virtual IOReturn supportedFrameInfo(uint32_t,uint32_t *,char *,uint32_t *)=0;\n',
+        212: ' virtual IOReturn supportedFrameInfo(uint32_t,uint32_t *,char *)=0;\n',
         246: ' virtual void getDisplayDimensions(uint32_t *,uint32_t *);\n',
         274: ' virtual bool startHardware();\n',
         276: ' virtual void kickSwapQueue();\n',

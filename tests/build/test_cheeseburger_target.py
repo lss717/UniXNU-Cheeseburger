@@ -250,6 +250,11 @@ class CheeseburgerTargetTests(unittest.TestCase):
         build_script = (ROOT / 'scripts/build-cheeseburger-legacy-display.py').read_text(encoding='utf-8')
         self.assertIn('virtual int swap_submit(void *,IOUserClient *)', build_script)
         self.assertIn('virtual int externalMethodGate(uint32_t)', build_script)
+        self.assertIn('virtual IOReturn supportedFrameInfo(uint32_t,uint32_t *,char *)=0;', build_script)
+        self.assertNotIn('supportedFrameInfo(uint32_t,uint32_t *,char *,uint32_t *)', build_script)
+        self.assertIn('IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key) {', display_source)
+        self.assertNotIn('supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask)', display_source)
+        self.assertNotIn('*mask = 0;', display_source)
         self.assertIn('kLegacyScheduling', build_script)
         self.assertTrue((ROOT / 'devices/cheeseburger/package/LegacyDisplayProbe.cpp').is_file())
 

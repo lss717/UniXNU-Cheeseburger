@@ -207,7 +207,7 @@ public:
     IOReturn applyStateRequest(const OriginalLegacyStateRequest *request, bool suppress) override;
     bool isMainDisplay() override;
     IOReturn getDotPitch(uint32_t *pitch) override;
-    IOReturn supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) override;
+    IOReturn supportedFrameInfo(uint32_t index, uint32_t *count, char *key) override;
     bool startHardware() override;
     void kickSwapQueue() override;
     bool validateSwap(const OriginalLegacySwapRequest *request) override;
@@ -442,11 +442,12 @@ IOReturn NativeLegacyDisplay::getDotPitch(uint32_t *pitch) {
     return status;
 }
 
-IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key, uint32_t *mask) {
-    if (!count || !key || !mask) return kIOReturnBadArgument;
+// 20G81 selector 0x4a passes only (index, count*, 64-byte key buffer). x4 is
+// the caller's IOUserClient state and must never be written as a mask pointer.
+IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key) {
+    if (!count || !key) return kIOReturnBadArgument;
     (void)index;
     *count = 0;
-    *mask = 0;
     bzero(key, 64);
     return kIOReturnUnsupported;
 }
