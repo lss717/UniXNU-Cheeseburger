@@ -138,8 +138,8 @@ enum : uint32_t {
     kLegacySampleBlank = 4U,
     kLegacySampleSrcFail = 8U,
     kLegacySampleDstFail = 16U,
-    kLegacyDiagWidth = 294U,
-    kLegacyDiagHeight = 66U
+    kLegacyDiagWidth = 710U,
+    kLegacyDiagHeight = 118U
 };
 static uint64_t legacy_previous_src_hash = 0, legacy_previous_dst_hash = 0;
 static uint32_t legacy_previous_src_points = 0, legacy_previous_dst_points = 0;

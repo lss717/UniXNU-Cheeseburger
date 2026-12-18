@@ -7836,7 +7836,7 @@ index 5b51e9c..abc9a40 100644
  }
  
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index dbe250b..432f37f 100644
+index dbe250b..afd57e7 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -94,6 +94,7 @@
@@ -7847,7 +7847,7 @@ index dbe250b..432f37f 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,382 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,396 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -7896,9 +7896,10 @@ index dbe250b..432f37f 100644
 + * excluded from NativeLegacyDisplayCheeseburger's source/destination grid. */
 +#define CB_FB_COMPACT_X      6u
 +#define CB_FB_COMPACT_Y      6u
-+#define CB_FB_COMPACT_W      288u
-+#define CB_FB_COMPACT_H      60u
-+#define CB_FB_COMPACT_LINE   20u
++#define CB_FB_COMPACT_W      704u
++#define CB_FB_COMPACT_H      112u
++#define CB_FB_COMPACT_LINE   36u
++#define CB_FB_COMPACT_SCALE  2u
 +#define CB_FB_PATTERN_X      80u
 +#define CB_FB_PATTERN_Y      1640u
 +#define CB_FB_PATTERN_W      360u
@@ -8056,13 +8057,15 @@ index dbe250b..432f37f 100644
 +	__asm__ volatile("dsb sy" ::: "memory");
 +}
 +
-+/* Scale-1 single-line glyphs for the compact overlay; only foreground pixels
++/* Scaled single-line glyphs for the compact overlay; only foreground pixels
 + * are stored (the caller clears exactly the compact rectangle first). */
 +static void
 +cheeseburger_fb_text_small(unsigned int x, unsigned int y, uint32_t color,
 +    unsigned int max_x, const char *s)
 +{
-+	if (cb_fb_pixels == NULL || s == NULL) {
++	unsigned int scale = CB_FB_COMPACT_SCALE;
++
++	if (cb_fb_pixels == NULL || s == NULL || scale == 0) {
 +		return;
 +	}
 +	if (max_x > cb_fb_w) {
@@ -8071,23 +8074,34 @@ index dbe250b..432f37f 100644
 +	while (*s != '\0' && x < max_x) {
 +		unsigned char ch = (unsigned char)*s++;
 +		const unsigned char *glyph;
-+		unsigned int gy, gx;
++		unsigned int gy, gx, sy, sx;
 +		if (ch < 32 || ch > 126) {
-+			x += 8;
++			x += 8 * scale;
 +			continue;
 +		}
 +		glyph = iso_font + (unsigned int)ch * ISO_CHAR_HEIGHT;
 +		for (gy = 0; gy < ISO_CHAR_HEIGHT; gy++) {
 +			unsigned char bits = glyph[gy];
 +			for (gx = 0; gx < 8; gx++) {
-+				unsigned int px = x + gx;
-+				unsigned int py = y + gy;
-+				if ((bits & (1u << gx)) && px < max_x && py < cb_fb_h) {
-+					cb_fb_pixels[(unsigned long)py * cb_fb_stride_px + px] = color;
++				if ((bits & (1u << gx)) == 0) {
++					continue;
++				}
++				for (sy = 0; sy < scale; sy++) {
++					unsigned int py = y + gy * scale + sy;
++					if (py >= cb_fb_h) {
++						continue;
++					}
++					for (sx = 0; sx < scale; sx++) {
++						unsigned int px = x + gx * scale + sx;
++						if (px < max_x) {
++							cb_fb_pixels[(unsigned long)py *
++							    cb_fb_stride_px + px] = color;
++						}
++					}
 +				}
 +			}
 +		}
-+		x += 8;
++		x += 8 * scale;
 +	}
 +	__asm__ volatile("dsb sy" ::: "memory");
 +}
@@ -8183,8 +8197,8 @@ index dbe250b..432f37f 100644
 +	/* One page in sixteen rotates through backboardd, SpringBoard and lsd
 +	 * stacks, the B2 continuation, raw frame counters, ulock owner data
 +	 * and read-only memory status. Phase zero retains the compact source/
-+	 * destination percentage view. The 36-character rows fit 288x60; no
-+	 * large status page is ever painted. */
++	 * destination percentage view. The 2x glyphs leave 44 characters per
++	 * row in the 704x112 block; no large status page is ever painted. */
 +	if (!cb_obs_compact_stack_lines(seconds, line1, sizeof(line1),
 +	    line2, sizeof(line2), line3, sizeof(line3))) {
 +		state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
