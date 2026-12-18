@@ -120,6 +120,18 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('pset_unlock(pset);', patch)
         self.assertIn('thread_select() calls this while holding pset->sched_lock', patch)
 
+    def test_non_amp_two_cluster_board_uses_one_scheduler_pset(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        name = 'cheeseburger-single-scheduler-pset.patch'
+        self.assertIn(name, series)
+        self.assertLess(series.index('msm8998-cpu-topology.patch'), series.index(name))
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu' / name).read_text(encoding='utf-8')
+        self.assertIn('#if HAS_MPIDR_CLUSTER && !__AMP__', patch)
+        self.assertIn('uint32_t scheduler_cluster_id = 0;', patch)
+        self.assertIn('pset = pset_find(scheduler_cluster_id, NULL);', patch)
+        self.assertIn('pset_create(&pset_node0, pset_cluster_type, scheduler_cluster_id, scheduler_cluster_id);', patch)
+        self.assertIn('scheduler has one hierarchy root', patch)
+
     def test_desktop_observe_patch_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-desktop-observe.patch', series)
