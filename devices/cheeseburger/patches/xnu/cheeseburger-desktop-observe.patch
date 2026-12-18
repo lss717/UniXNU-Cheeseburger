@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..051b0d5 100644
+index 84b9a67..4d2f8d9 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..051b0d5 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6568 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6592 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -4733,7 +4733,9 @@ index 84b9a67..051b0d5 100644
 +
 +static void
 +cb_obs_pick_tracked_workers(const struct cb_obs_sample *sample,
-+    unsigned long long *tracked, unsigned int slots, unsigned int *picked)
++    unsigned long long *tracked, unsigned int slots,
++    unsigned long long priority_owner, unsigned long long priority_waiter,
++    unsigned int *picked)
 +{
 +	bool used[CB_OBS_SAMPLE_THREADS] = {};
 +	unsigned int available = sample->worker_sampled;
@@ -4745,11 +4747,20 @@ index 84b9a67..051b0d5 100644
 +	for (k = 0; k < slots; k++) {
 +		int found = -1;
 +		unsigned int i;
++		unsigned long long desired = tracked[k];
 +
 +		picked[k] = CB_OBS_SAMPLE_THREADS;
-+		if (tracked[k] != 0) {
++		if (k == 0 && priority_owner != 0 &&
++		    priority_owner != sample->main_tid) {
++			desired = priority_owner;
++		} else if (k == 1 && priority_waiter != 0 &&
++		    priority_waiter != sample->main_tid &&
++		    priority_waiter != priority_owner) {
++			desired = priority_waiter;
++		}
++		if (desired != 0) {
 +			for (i = 0; i < available; i++) {
-+				if (!used[i] && sample->worker_tid[i] == tracked[k]) {
++				if (!used[i] && sample->worker_tid[i] == desired) {
 +					found = (int)i;
 +					break;
 +				}
@@ -4838,13 +4849,25 @@ index 84b9a67..051b0d5 100644
 +	unsigned int bb_pick[4] = {};
 +	unsigned int sb_pick[2] = {};
 +	unsigned int ls_pick[2] = {};
++	unsigned long long sb_owner = __atomic_load_n(
++	    &cb_obs_ulock_latest_unfair[CB_OBS_ULOCK_ROLE_SB].owner_tid,
++	    __ATOMIC_ACQUIRE);
++	unsigned long long sb_waiter = __atomic_load_n(
++	    &cb_obs_ulock_latest_unfair[CB_OBS_ULOCK_ROLE_SB].waiter_tid,
++	    __ATOMIC_ACQUIRE);
++	unsigned long long ls_owner = __atomic_load_n(
++	    &cb_obs_ulock_latest_unfair[CB_OBS_ULOCK_ROLE_LS].owner_tid,
++	    __ATOMIC_ACQUIRE);
++	unsigned long long ls_waiter = __atomic_load_n(
++	    &cb_obs_ulock_latest_unfair[CB_OBS_ULOCK_ROLE_LS].waiter_tid,
++	    __ATOMIC_ACQUIRE);
 +
 +	cb_obs_pick_tracked_workers(&cb_obs_bb_sample, cb_obs_track_bb, 4,
-+	    bb_pick);
++	    0, 0, bb_pick);
 +	cb_obs_pick_tracked_workers(&cb_obs_sb_sample, cb_obs_track_sb, 2,
-+	    sb_pick);
++	    sb_owner, sb_waiter, sb_pick);
 +	cb_obs_pick_tracked_workers(&cb_obs_ls_sample, cb_obs_track_ls, 2,
-+	    ls_pick);
++	    ls_owner, ls_waiter, ls_pick);
 +	__atomic_add_fetch(&cb_obs_compact_stack_seq, 1, __ATOMIC_ACQ_REL);
 +	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[0],
 +	    &cb_obs_bb_sample, false, 0, 0);
@@ -4853,7 +4876,7 @@ index 84b9a67..051b0d5 100644
 +	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[2],
 +	    &cb_obs_bb_sample, true, bb_pick[1], 0);
 +	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[3],
-+	    &cb_obs_bb_sample, true, bb_pick[1], CB_OBS_COMPACT_ARMS);
++	    &cb_obs_bb_sample, true, bb_pick[0], CB_OBS_COMPACT_ARMS);
 +	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[4],
 +	    &cb_obs_bb_sample, true, bb_pick[2], 0);
 +	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[5],
@@ -4969,8 +4992,9 @@ index 84b9a67..051b0d5 100644
 +		snprintf(dst, size, "%c none", role);
 +		return;
 +	}
-+	snprintf(dst, size, "%c%d k%08X o%llu a%llX@%llu",
-+	    role, event->pid, event->operation,
++	snprintf(dst, size, "%c%d w%llu k%08X o%llu a%llX@%llu",
++	    role, event->pid, (unsigned long long)event->waiter_tid,
++	    event->operation,
 +	    (unsigned long long)event->owner_tid,
 +	    (unsigned long long)event->addr,
 +	    event->when_ms / 1000ULL);
@@ -5038,7 +5062,7 @@ index 84b9a67..051b0d5 100644
 +    size_t line3_size)
 +{
 +	static const char *const tags[CB_OBS_COMPACT_STACK_SLOTS] = {
-+	    "B0", "B1", "B2", "B2+", "B3", "B4",
++	    "B0", "B1", "B2", "B1+", "B3", "B4",
 +	    "S0", "S1", "S2", "L0", "L1", "L2"
 +	};
 +	struct cb_obs_compact_stack snap;
@@ -6760,7 +6784,7 @@ index 84b9a67..051b0d5 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8252,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8276,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -6768,7 +6792,7 @@ index 84b9a67..051b0d5 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8461,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8485,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -7836,7 +7860,7 @@ index 5b51e9c..abc9a40 100644
  }
  
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index dbe250b..afd57e7 100644
+index dbe250b..414e1ae 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -94,6 +94,7 @@
@@ -7896,7 +7920,7 @@ index dbe250b..afd57e7 100644
 + * excluded from NativeLegacyDisplayCheeseburger's source/destination grid. */
 +#define CB_FB_COMPACT_X      6u
 +#define CB_FB_COMPACT_Y      6u
-+#define CB_FB_COMPACT_W      704u
++#define CB_FB_COMPACT_W      720u
 +#define CB_FB_COMPACT_H      112u
 +#define CB_FB_COMPACT_LINE   36u
 +#define CB_FB_COMPACT_SCALE  2u
@@ -8195,10 +8219,10 @@ index dbe250b..afd57e7 100644
 +		return 0;
 +	}
 +	/* One page in sixteen rotates through backboardd, SpringBoard and lsd
-+	 * stacks, the B2 continuation, raw frame counters, ulock owner data
++	 * stacks, the B1 continuation, raw frame counters, ulock owner data
 +	 * and read-only memory status. Phase zero retains the compact source/
-+	 * destination percentage view. The 2x glyphs leave 44 characters per
-+	 * row in the 704x112 block; no large status page is ever painted. */
++	 * destination percentage view. The 2x glyphs leave 45 characters per
++	 * row in the 720x112 block; no large status page is ever painted. */
 +	if (!cb_obs_compact_stack_lines(seconds, line1, sizeof(line1),
 +	    line2, sizeof(line2), line3, sizeof(line3))) {
 +		state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
