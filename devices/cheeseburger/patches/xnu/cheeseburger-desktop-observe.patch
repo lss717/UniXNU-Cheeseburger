@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..b248dd3 100644
+index 84b9a67..ff69868 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..b248dd3 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,4813 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,5162 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -509,15 +509,27 @@ index 84b9a67..b248dd3 100644
 +#define CB_OBS_DB_OP_RENAME 10
 +#define CB_OBS_DB_OP_RMDIR 11
 +#define CB_OBS_DB_OP_UNLINK 12
-+#define CB_OBS_MUT_SLOTS 16
-+#define CB_OBS_MUT_KEY_COUNT 3
++#define CB_OBS_DB_OP_MOUNT 13
++#define CB_OBS_DB_OP_UNMOUNT 14
++#define CB_OBS_MUT_SLOTS 32
++#define CB_OBS_MUT_KEY_COUNT 9
 +#define CB_OBS_MUT_KEY_ROOT 0
-+#define CB_OBS_MUT_KEY_LIB 1
-+#define CB_OBS_MUT_KEY_CACHE 2
++#define CB_OBS_MUT_KEY_PARENT 1
++#define CB_OBS_MUT_KEY_PARENT_SUB 2
++#define CB_OBS_MUT_KEY_SUB 3
++#define CB_OBS_MUT_KEY_LIB 4
++#define CB_OBS_MUT_KEY_CACHE 5
++#define CB_OBS_MUT_KEY_GRAND 6
++#define CB_OBS_MUT_KEY_CONTAINERS 7
++#define CB_OBS_MUT_KEY_ANCESTOR 8
 +#define CB_OBS_MUT_KEY_NONE 255U
++#define CB_OBS_MUT_ANCESTOR_MAX 6
 +#define CB_OBS_MUT_PROC_BYTES 17
 +#define CB_OBS_MUT_VIEW_PATH 160
 +#define CB_OBS_MUT_VIEW_RECENT 4
++#define CB_OBS_VFS_CHAIN_DAEMON 0x1U
++#define CB_OBS_VFS_CHAIN_DATA 0x2U
++#define CB_OBS_VFS_CHAIN_CONTAINERS 0x4U
 +
 +struct cb_obs_vfs_ident {
 +	unsigned long long ptr;
@@ -582,6 +594,10 @@ index 84b9a67..b248dd3 100644
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
 +	struct cb_obs_vfs_ident ok_parent_id;
++	unsigned int chain_flags;
++	struct cb_obs_vfs_ident chain_daemon_id;
++	struct cb_obs_vfs_ident chain_data_id;
++	struct cb_obs_vfs_ident chain_containers_id;
 +	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +	char path[CB_OBS_DB_PATH_BYTES];
 +	char path2[CB_OBS_DB_PATH_BYTES];
@@ -617,6 +633,10 @@ index 84b9a67..b248dd3 100644
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
 +	struct cb_obs_vfs_ident ok_parent_id;
++	unsigned int chain_flags;
++	struct cb_obs_vfs_ident chain_daemon_id;
++	struct cb_obs_vfs_ident chain_data_id;
++	struct cb_obs_vfs_ident chain_containers_id;
 +	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +};
 +
@@ -720,6 +740,11 @@ index 84b9a67..b248dd3 100644
 +static volatile unsigned int cb_obs_mut_frozen = 0;
 +static char cb_obs_db_container_prefix[CB_OBS_DB_PATH_BYTES];
 +static unsigned int cb_obs_db_container_prefix_len = 0;
++static char cb_obs_db_parent_prefix[CB_OBS_DB_PATH_BYTES];
++static unsigned int cb_obs_db_parent_prefix_len = 0;
++static char cb_obs_db_ancestor_path[CB_OBS_MUT_ANCESTOR_MAX][CB_OBS_DB_PATH_BYTES];
++static unsigned int cb_obs_db_ancestor_len[CB_OBS_MUT_ANCESTOR_MAX];
++static unsigned int cb_obs_db_ancestor_count = 0;
 +static volatile unsigned int cb_obs_db_container_ready = 0;
 +static struct cb_obs_mut_view cb_obs_mut_view;
 +
@@ -1727,11 +1752,38 @@ index 84b9a67..b248dd3 100644
 +	return dst[0] != '\0';
 +}
 +
++static int cb_obs_db_path_normalize(const char *in, char *out, size_t cap,
++    unsigned int *flagsp);
++
 +static int
 +cb_obs_db_copy_user_path(user_addr_t upath, char *dst, size_t size,
 +    unsigned int *flagsp)
 +{
-+	return cb_obs_db_copy_path_addr(upath, 1, dst, size, flagsp);
++	char raw[CB_OBS_DB_PATH_BYTES];
++	unsigned int flags = 0;
++	unsigned int norm_flags = 0;
++
++	if (!cb_obs_db_copy_path_addr(upath, 1, raw, sizeof(raw), &flags)) {
++		if (flagsp != NULL) {
++			*flagsp |= flags;
++		}
++		return 0;
++	}
++	if (raw[0] == '/') {
++		if (!cb_obs_db_path_normalize(raw, dst, size, &norm_flags)) {
++			if (flagsp != NULL) {
++				*flagsp |= flags | norm_flags;
++			}
++			return 0;
++		}
++		flags |= norm_flags;
++	} else {
++		strlcpy(dst, raw, size);
++	}
++	if (flagsp != NULL) {
++		*flagsp |= flags;
++	}
++	return dst[0] != '\0';
 +}
 +
 +static void
@@ -1832,6 +1884,26 @@ index 84b9a67..b248dd3 100644
 +	strlcpy(slot->path, path, sizeof(slot->path));
 +}
 +
++static void
++cb_obs_db_path_alias_var(char *path, size_t cap, unsigned int *flagsp)
++{
++	size_t len;
++
++	if (path == NULL || cap < 2) {
++		return;
++	}
++	if (strcmp(path, "/var") != 0 && strncmp(path, "/var/", 5) != 0) {
++		return;
++	}
++	len = strlen(path);
++	if (len + 8 < cap) {
++		memmove(path + 8, path, len + 1);
++		memcpy(path, "/private", 8);
++	} else if (flagsp != NULL) {
++		*flagsp |= CB_OBS_DB_PATHF_TRUNC;
++	}
++}
++
 +static int
 +cb_obs_db_path_normalize(const char *in, char *out, size_t cap,
 +    unsigned int *flagsp)
@@ -1895,6 +1967,7 @@ index 84b9a67..b248dd3 100644
 +		out[0] = '/';
 +		out[1] = '\0';
 +	}
++	cb_obs_db_path_alias_var(out, cap, flagsp);
 +	return 1;
 +}
 +
@@ -2027,6 +2100,77 @@ index 84b9a67..b248dd3 100644
 +}
 +
 +static int
++cb_obs_db_path_in_subtree(const char *path, const char *base, size_t blen)
++{
++	size_t plen;
++
++	if (path == NULL || base == NULL || blen == 0) {
++		return 0;
++	}
++	plen = strlen(path);
++	if (plen < blen || memcmp(path, base, blen) != 0) {
++		return 0;
++	}
++	return plen == blen || path[blen] == '/';
++}
++
++static int
++cb_obs_db_path_equal(const char *path, const char *base, size_t blen)
++{
++	return path != NULL && base != NULL &&
++	    strlen(path) == blen && memcmp(path, base, blen) == 0;
++}
++
++static void
++cb_obs_db_setup_mut_scope_locked(const char *prefix)
++{
++	char tmp[CB_OBS_DB_PATH_BYTES];
++	unsigned int n = 0;
++
++	cb_obs_db_parent_prefix[0] = '\0';
++	cb_obs_db_parent_prefix_len = 0;
++	cb_obs_db_ancestor_count = 0;
++	if (prefix == NULL || prefix[0] != '/') {
++		return;
++	}
++	strlcpy(tmp, prefix, sizeof(tmp));
++	while (n < CB_OBS_MUT_ANCESTOR_MAX) {
++		char *slash;
++		size_t len = strlen(tmp);
++
++		if (len <= 1) {
++			break;
++		}
++		slash = strrchr(tmp, '/');
++		if (slash == NULL) {
++			break;
++		}
++		if (slash == tmp) {
++			if (tmp[1] == '\0') {
++				break;
++			}
++			tmp[1] = '\0';
++		} else {
++			*slash = '\0';
++		}
++		strlcpy(cb_obs_db_ancestor_path[n], tmp,
++		    sizeof(cb_obs_db_ancestor_path[n]));
++		cb_obs_db_ancestor_len[n] = (unsigned int)strlen(tmp);
++		n++;
++		if (strcmp(tmp, "/private/var") == 0) {
++			break;
++		}
++	}
++	cb_obs_db_ancestor_count = n;
++	if (n > 0) {
++		strlcpy(cb_obs_db_parent_prefix,
++		    cb_obs_db_ancestor_path[0],
++		    sizeof(cb_obs_db_parent_prefix));
++		cb_obs_db_parent_prefix_len = cb_obs_db_ancestor_len[0];
++	}
++}
++
++static int
 +cb_obs_db_capture_container_prefix_locked(const char *path)
 +{
 +	const char *mark;
@@ -2052,47 +2196,65 @@ index 84b9a67..b248dd3 100644
 +	memcpy(cb_obs_db_container_prefix, path, plen);
 +	cb_obs_db_container_prefix[plen] = '\0';
 +	cb_obs_db_container_prefix_len = (unsigned int)plen;
++	cb_obs_db_setup_mut_scope_locked(cb_obs_db_container_prefix);
 +	__atomic_store_n(&cb_obs_db_container_ready, 1, __ATOMIC_RELEASE);
 +	return 1;
 +}
 +
-+static int
-+cb_obs_mut_path_in_prefix(const char *path, const char *prefix, size_t plen)
-+{
-+	if (path == NULL || prefix == NULL || plen == 0) {
-+		return 0;
-+	}
-+	if (strncmp(path, prefix, plen) != 0) {
-+		return 0;
-+	}
-+	return path[plen] == '\0' || path[plen] == '/';
-+}
-+
 +static unsigned int
-+cb_obs_mut_key_for_path(const char *path, const char *prefix, size_t plen)
++cb_obs_mut_key_for_path(const char *path)
 +{
 +	size_t len;
++	unsigned int i;
 +
-+	if (path == NULL || prefix == NULL || plen == 0) {
++	if (path == NULL || path[0] != '/' ||
++	    cb_obs_db_container_prefix_len == 0) {
 +		return CB_OBS_MUT_KEY_NONE;
 +	}
 +	len = strlen(path);
-+	if (len < plen || strncmp(path, prefix, plen) != 0) {
-+		return CB_OBS_MUT_KEY_NONE;
++	if (cb_obs_db_path_in_subtree(path, cb_obs_db_container_prefix,
++	    cb_obs_db_container_prefix_len)) {
++		const char *rest;
++		if (len == cb_obs_db_container_prefix_len) {
++			return CB_OBS_MUT_KEY_ROOT;
++		}
++		rest = path + cb_obs_db_container_prefix_len;
++		if (strcmp(rest, "/Library") == 0) {
++			return CB_OBS_MUT_KEY_LIB;
++		}
++		if (strcmp(rest, "/Library/Caches") == 0) {
++			return CB_OBS_MUT_KEY_CACHE;
++		}
++		return CB_OBS_MUT_KEY_SUB;
 +	}
-+	if (len == plen) {
-+		return CB_OBS_MUT_KEY_ROOT;
++	if (cb_obs_db_parent_prefix_len != 0 &&
++	    cb_obs_db_path_in_subtree(path, cb_obs_db_parent_prefix,
++	    cb_obs_db_parent_prefix_len)) {
++		if (len == cb_obs_db_parent_prefix_len) {
++			return CB_OBS_MUT_KEY_PARENT;
++		}
++		return CB_OBS_MUT_KEY_PARENT_SUB;
 +	}
-+	if (path[plen] != '/') {
-+		return CB_OBS_MUT_KEY_NONE;
-+	}
-+	if (strcmp(path + plen, "/Library") == 0) {
-+		return CB_OBS_MUT_KEY_LIB;
-+	}
-+	if (strcmp(path + plen, "/Library/Caches") == 0) {
-+		return CB_OBS_MUT_KEY_CACHE;
++	for (i = 1; i < cb_obs_db_ancestor_count; i++) {
++		if (!cb_obs_db_path_equal(path, cb_obs_db_ancestor_path[i],
++		    cb_obs_db_ancestor_len[i])) {
++			continue;
++		}
++		if (i == 1) {
++			return CB_OBS_MUT_KEY_GRAND;
++		}
++		if (i == 2) {
++			return CB_OBS_MUT_KEY_CONTAINERS;
++		}
++		return CB_OBS_MUT_KEY_ANCESTOR;
 +	}
 +	return CB_OBS_MUT_KEY_NONE;
++}
++
++static int
++cb_obs_mut_path_relevant(const char *path)
++{
++	return cb_obs_mut_key_for_path(path) != CB_OBS_MUT_KEY_NONE;
 +}
 +
 +static void
@@ -2110,12 +2272,13 @@ index 84b9a67..b248dd3 100644
 +		return;
 +	}
 +	if ((path_flags & CB_OBS_DB_PATHF_UNRESOLVED) == 0) {
-+		k1 = cb_obs_mut_key_for_path(path, cb_obs_db_container_prefix,
-+		    cb_obs_db_container_prefix_len);
++		k1 = cb_obs_mut_key_for_path(path);
 +	}
 +	if ((path2_flags & CB_OBS_DB_PATHF_UNRESOLVED) == 0) {
-+		k2 = cb_obs_mut_key_for_path(path2, cb_obs_db_container_prefix,
-+		    cb_obs_db_container_prefix_len);
++		k2 = cb_obs_mut_key_for_path(path2);
++	}
++	if (k1 == CB_OBS_MUT_KEY_NONE && k2 == CB_OBS_MUT_KEY_NONE) {
++		return;
 +	}
 +	key = k1 != CB_OBS_MUT_KEY_NONE ? k1 : k2;
 +	seq = (unsigned int)++cb_obs_mut_seq;
@@ -2294,6 +2457,11 @@ index 84b9a67..b248dd3 100644
 +		memset(&slot->ni_dvp_id, 0, sizeof(slot->ni_dvp_id));
 +		memset(&slot->ni_vp_id, 0, sizeof(slot->ni_vp_id));
 +		memset(&slot->ok_parent_id, 0, sizeof(slot->ok_parent_id));
++		slot->chain_flags = 0;
++		memset(&slot->chain_daemon_id, 0, sizeof(slot->chain_daemon_id));
++		memset(&slot->chain_data_id, 0, sizeof(slot->chain_data_id));
++		memset(&slot->chain_containers_id, 0,
++		    sizeof(slot->chain_containers_id));
 +		slot->vfs_flags = 0;
 +		slot->failed_component[0] = '\0';
 +	}
@@ -2379,6 +2547,74 @@ index 84b9a67..b248dd3 100644
 +	lck_mtx_unlock(&cb_obs_ls_lock);
 +}
 +
++static int
++cb_obs_vfs_name_equals(const char *name, size_t namelen, const char *literal)
++{
++	size_t llen = strlen(literal);
++
++	return name != NULL && namelen == llen &&
++	    memcmp(name, literal, llen) == 0;
++}
++
++void
++cb_obs_vfs_lookup_ok(void *owner, const char *name, size_t namelen,
++    vnode_t dvp, vnode_t vp)
++{
++	struct cb_obs_vfs_probe *slot = NULL;
++	struct cb_obs_vfs_ident dvp_id;
++	struct cb_obs_vfs_ident vp_id;
++	unsigned long long tid;
++	unsigned long long owner_id;
++	unsigned int i;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&cb_obs_vfs_active_count, __ATOMIC_ACQUIRE) == 0 ||
++	    name == NULL || namelen == 0) {
++		return;
++	}
++	memset(&dvp_id, 0, sizeof(dvp_id));
++	memset(&vp_id, 0, sizeof(vp_id));
++	if (dvp != NULLVP) {
++		cb_obs_vfs_ident_read(dvp, &dvp_id);
++	}
++	if (vp != NULLVP) {
++		cb_obs_vfs_ident_read(vp, &vp_id);
++	}
++	tid = (unsigned long long)thread_tid(current_thread());
++	owner_id = (unsigned long long)(uintptr_t)owner;
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
++		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
++		if (candidate->active && candidate->owner == owner_id &&
++		    candidate->tid == tid) {
++			slot = candidate;
++			break;
++		}
++	}
++	if (slot != NULL) {
++		if (cb_obs_vfs_name_equals(name, namelen, "InternalDaemon")) {
++			slot->chain_daemon_id = vp_id;
++			if (dvp != NULLVP) {
++				slot->chain_data_id = dvp_id;
++				slot->chain_flags |= CB_OBS_VFS_CHAIN_DATA;
++			}
++			slot->chain_flags |= CB_OBS_VFS_CHAIN_DAEMON;
++		} else if (cb_obs_vfs_name_equals(name, namelen, "Data")) {
++			slot->chain_data_id = vp_id;
++			slot->chain_flags |= CB_OBS_VFS_CHAIN_DATA;
++			if (dvp != NULLVP) {
++				slot->chain_containers_id = dvp_id;
++				slot->chain_flags |= CB_OBS_VFS_CHAIN_CONTAINERS;
++			}
++		} else if (cb_obs_vfs_name_equals(name, namelen,
++		    "Containers")) {
++			slot->chain_containers_id = vp_id;
++			slot->chain_flags |= CB_OBS_VFS_CHAIN_CONTAINERS;
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
 +void
 +cb_obs_vfs_namei_result(unsigned int token, int error, int parent_obtained,
 +    vnode_t parent_vp)
@@ -2394,7 +2630,12 @@ index 84b9a67..b248dd3 100644
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	if (slot->active) {
 +		slot->namei_error = error;
-+		slot->parent_obtained = parent_obtained ? 1U : 0U;
++		if (error != 0 &&
++		    slot->lookup_branch != CB_OBS_LOOKUP_BRANCH_NONE) {
++			/* lookup_failed already recorded the authoritative parent. */
++		} else {
++			slot->parent_obtained = parent_obtained ? 1U : 0U;
++		}
 +		if (error == 0) {
 +			slot->failed_component[0] = '\0';
 +			slot->vfs_flags &= ~CB_OBS_VFS_FLAG_COMP_TRUNC;
@@ -2530,6 +2771,10 @@ index 84b9a67..b248dd3 100644
 +		event->ni_dvp_id = best->ni_dvp_id;
 +		event->ni_vp_id = best->ni_vp_id;
 +		event->ok_parent_id = best->ok_parent_id;
++		event->chain_flags = best->chain_flags;
++		event->chain_daemon_id = best->chain_daemon_id;
++		event->chain_data_id = best->chain_data_id;
++		event->chain_containers_id = best->chain_containers_id;
 +		strlcpy(event->failed_component, best->failed_component,
 +		    sizeof(event->failed_component));
 +		best->ready = 0;
@@ -2655,8 +2900,6 @@ index 84b9a67..b248dd3 100644
 +	char path_b[CB_OBS_DB_PATH_BYTES];
 +	unsigned int flags_a = 0;
 +	unsigned int flags_b = 0;
-+	unsigned int prefix_len = 0;
-+	const char *prefix = NULL;
 +	int have_a;
 +	int have_b = 0;
 +	int is_lsd;
@@ -2686,19 +2929,15 @@ index 84b9a67..b248dd3 100644
 +		return;
 +	}
 +	if (__atomic_load_n(&cb_obs_db_container_ready, __ATOMIC_ACQUIRE) != 0) {
-+		prefix = cb_obs_db_container_prefix;
-+		prefix_len = cb_obs_db_container_prefix_len;
-+		if (prefix_len != 0) {
-+			if (have_a &&
-+			    (flags_a & CB_OBS_DB_PATHF_UNRESOLVED) == 0 &&
-+			    cb_obs_mut_path_in_prefix(path_a, prefix, prefix_len)) {
-+				mut_match = 1;
-+			}
-+			if (have_b &&
-+			    (flags_b & CB_OBS_DB_PATHF_UNRESOLVED) == 0 &&
-+			    cb_obs_mut_path_in_prefix(path_b, prefix, prefix_len)) {
-+				mut_match = 1;
-+			}
++		if (have_a &&
++		    (flags_a & CB_OBS_DB_PATHF_UNRESOLVED) == 0 &&
++		    cb_obs_mut_path_relevant(path_a)) {
++			mut_match = 1;
++		}
++		if (have_b &&
++		    (flags_b & CB_OBS_DB_PATHF_UNRESOLVED) == 0 &&
++		    cb_obs_mut_path_relevant(path_b)) {
++			mut_match = 1;
 +		}
 +	}
 +	if (is_lsd && op != CB_OBS_DB_OP_UNLINK) {
@@ -2996,6 +3235,34 @@ index 84b9a67..b248dd3 100644
 +{
 +	cb_obs_db_note_dir_event(p, CB_OBS_DB_OP_UNLINK, fd, upath,
 +	    AT_FDCWD, 0, (unsigned int)flags, error);
++}
++
++void
++cb_obs_db_note_mount_upath(proc_t p, user_addr_t upath, int is_unmount,
++    int error)
++{
++	char path[CB_OBS_DB_PATH_BYTES];
++	unsigned int path_flags = 0;
++	unsigned int op;
++	unsigned long long now;
++
++	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&cb_obs_db_container_ready, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	if (!cb_obs_db_resolve_dir_path(p, AT_FDCWD, upath, path,
++	    sizeof(path), &path_flags) ||
++	    (path_flags & CB_OBS_DB_PATHF_UNRESOLVED) != 0 ||
++	    !cb_obs_mut_path_relevant(path)) {
++		return;
++	}
++	op = is_unmount ? CB_OBS_DB_OP_UNMOUNT : CB_OBS_DB_OP_MOUNT;
++	now = cb_obs_elapsed_ms();
++	lck_mtx_lock(&cb_obs_ls_lock);
++	cb_obs_mut_record_locked(p, op, 0, error, now, path, path_flags,
++	    NULL, 0);
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	cb_obs_ls_schedule_refresh();
 +}
 +
 +
@@ -4010,6 +4277,10 @@ index 84b9a67..b248dd3 100644
 +		return "RMD";
 +	case CB_OBS_DB_OP_UNLINK:
 +		return "UNL";
++	case CB_OBS_DB_OP_MOUNT:
++		return "MNT";
++	case CB_OBS_DB_OP_UNMOUNT:
++		return "UMN";
 +	default:
 +		return "NON";
 +	}
@@ -4410,6 +4681,30 @@ index 84b9a67..b248dd3 100644
 +}
 +
 +static void
++cb_obs_db_chain_line(char *text, size_t size, int *used,
++    unsigned int *lines, const char *label,
++    const struct cb_obs_db_event *event)
++{
++	unsigned int dn = 0;
++	unsigned int da = 0;
++	unsigned int co = 0;
++	unsigned int mount = 0;
++
++	if (event == NULL || !event->valid ||
++	    (event->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) == 0) {
++		cb_obs_text_line(text, size, used, lines, "%s CH none", label);
++		return;
++	}
++	dn = cb_obs_ident_low32(event->chain_daemon_id.vid);
++	da = cb_obs_ident_low32(event->chain_data_id.vid);
++	co = cb_obs_ident_low32(event->chain_containers_id.vid);
++	mount = cb_obs_ident_low32(event->chain_daemon_id.mount);
++	cb_obs_text_line(text, size, used, lines,
++	    "%s CH dn=%08X da=%08X co=%08X m=%08X",
++	    label, dn, da, co, mount);
++}
++
++static void
 +cb_obs_db_ident_compare_line(char *text, size_t size, int *used,
 +    unsigned int *lines, const struct cb_obs_db_event *failure,
 +    const struct cb_obs_db_event *success)
@@ -4417,6 +4712,9 @@ index 84b9a67..b248dd3 100644
 +	unsigned long long fm = 0;
 +	unsigned long long sm = 0;
 +	char same = 'U';
++	char dn = 'U';
++	char da = 'U';
++	char co = 'U';
 +
 +	if (failure != NULL && failure->valid && failure->vfs_valid) {
 +		if (failure->dp_valid) {
@@ -4432,9 +4730,56 @@ index 84b9a67..b248dd3 100644
 +	if (fm != 0 && sm != 0) {
 +		same = fm == sm ? 'Y' : 'N';
 +	}
++	if (failure != NULL && failure->valid &&
++	    success != NULL && success->valid) {
++		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) != 0 &&
++		    (success->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) != 0) {
++			dn = failure->chain_daemon_id.vid ==
++			    success->chain_daemon_id.vid ? 'Y' : 'N';
++		}
++		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_DATA) != 0 &&
++		    (success->chain_flags & CB_OBS_VFS_CHAIN_DATA) != 0) {
++			da = failure->chain_data_id.vid ==
++			    success->chain_data_id.vid ? 'Y' : 'N';
++		}
++		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_CONTAINERS) != 0 &&
++		    (success->chain_flags & CB_OBS_VFS_CHAIN_CONTAINERS) != 0) {
++			co = failure->chain_containers_id.vid ==
++			    success->chain_containers_id.vid ? 'Y' : 'N';
++		}
++	}
 +	cb_obs_text_line(text, size, used, lines,
 +	    "DBM mnt same=%c F=%08X S=%08X", same,
 +	    cb_obs_ident_low32(fm), cb_obs_ident_low32(sm));
++	cb_obs_text_line(text, size, used, lines,
++	    "DBM ch dn=%c da=%c co=%c", dn, da, co);
++}
++
++static const char *
++cb_obs_mut_key_name(unsigned int key)
++{
++	switch (key) {
++	case CB_OBS_MUT_KEY_ROOT:
++		return "KROOT";
++	case CB_OBS_MUT_KEY_PARENT:
++		return "KPAR";
++	case CB_OBS_MUT_KEY_PARENT_SUB:
++		return "KPSUB";
++	case CB_OBS_MUT_KEY_SUB:
++		return "KSUB";
++	case CB_OBS_MUT_KEY_LIB:
++		return "KLIB";
++	case CB_OBS_MUT_KEY_CACHE:
++		return "KCAC";
++	case CB_OBS_MUT_KEY_GRAND:
++		return "KGRD";
++	case CB_OBS_MUT_KEY_CONTAINERS:
++		return "KCON";
++	case CB_OBS_MUT_KEY_ANCESTOR:
++		return "KANC";
++	default:
++		return "KSUB";
++	}
 +}
 +
 +static const char *
@@ -4472,7 +4817,7 @@ index 84b9a67..b248dd3 100644
 +    const struct cb_obs_mut_view_event *event)
 +{
 +	const char *name = cb_obs_mut_key_name(slot);
-+	char plabel[16];
++	char tail[57];
 +	char tlabel[16];
 +
 +	if (event == NULL || !event->valid) {
@@ -4480,13 +4825,13 @@ index 84b9a67..b248dd3 100644
 +		return;
 +	}
 +	cb_obs_mut_meta_line(text, size, used, lines, name, event);
-+	snprintf(plabel, sizeof(plabel), "%s P:", name);
-+	cb_obs_db_wrap_label(text, size, used, lines, plabel,
-+	    event->path, 2);
++	cb_obs_db_path_tail(event->path, tail, sizeof(tail));
++	cb_obs_text_line(text, size, used, lines, "%s P:%s", name, tail);
 +	if (event->path2[0] != '\0') {
 +		snprintf(tlabel, sizeof(tlabel), "%s T:", name);
-+		cb_obs_db_wrap_label(text, size, used, lines, tlabel,
-+		    event->path2, 2);
++		cb_obs_db_path_tail(event->path2, tail, sizeof(tail));
++		cb_obs_text_line(text, size, used, lines, "%s%s",
++		    tlabel, tail);
 +	}
 +}
 +
@@ -4939,6 +5284,8 @@ index 84b9a67..b248dd3 100644
 +			}
 +			cb_obs_db_vfs_detail_lines(text, sizeof(text), &used,
 +			    &lines, "DBF", &db.first_failure);
++			cb_obs_db_chain_line(text, sizeof(text), &used, &lines,
++			    "DBF", &db.first_failure);
 +		} else {
 +			cb_obs_text_line(text, sizeof(text), &used, &lines,
 +			    "DBF none");
@@ -4971,6 +5318,8 @@ index 84b9a67..b248dd3 100644
 +				cb_obs_text_line(text, sizeof(text), &used, &lines,
 +				    "DBS ID none");
 +			}
++			cb_obs_db_chain_line(text, sizeof(text), &used, &lines,
++			    "DBS", &db.first_create);
 +		} else {
 +			cb_obs_text_line(text, sizeof(text), &used, &lines,
 +			    "DBS none");
@@ -5005,7 +5354,7 @@ index 84b9a67..b248dd3 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +6497,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +6846,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -5013,7 +5362,7 @@ index 84b9a67..b248dd3 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +6706,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +7055,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -5189,10 +5538,10 @@ index 522b05f..d0cf84f 100644
  	if (vp != NULL) {
  		vnode_put(vp);
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index accd4b0..d91b710 100644
+index accd4b0..d4afb53 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -111,6 +111,19 @@ char native_lookup_log[160][112];
+@@ -111,6 +111,21 @@ char native_lookup_log[160][112];
  volatile unsigned native_lookup_count;
  volatile unsigned native_lookup_err_count;
  volatile unsigned native_lookup_ok_count;
@@ -5209,10 +5558,33 @@ index accd4b0..d91b710 100644
 +extern void cb_obs_vfs_lookup_failed(void *owner, unsigned int branch,
 +    unsigned int source, int error, const char *name, size_t namelen,
 +    vnode_t dp, vnode_t ni_dvp, vnode_t ni_vp);
++extern void cb_obs_vfs_lookup_ok(void *owner, const char *name,
++    size_t namelen, vnode_t dvp, vnode_t vp);
  static bool
  native_lookup_has(const char *text, const char *part)
  {
-@@ -1168,6 +1181,7 @@ lookup(struct nameidata *ndp)
+@@ -875,7 +890,11 @@ lookup_handle_found_vnode(struct nameidata *ndp, struct componentname *cnp, int
+ 	vnode_t dp;
+ 	int error;
+ 	char *cp;
++	const char *cb_lookup_name;
++	size_t cb_lookup_namelen;
+ 
++	cb_lookup_name = cnp->cn_nameptr;
++	cb_lookup_namelen = cnp->cn_namelen;
+ 	dp = ndp->ni_vp;
+ 	*keep_going = 0;
+ 
+@@ -910,6 +929,8 @@ lookup_handle_found_vnode(struct nameidata *ndp, struct componentname *cnp, int
+ 	if (error) {
+ 		goto out;
+ 	}
++	cb_obs_vfs_lookup_ok((void *)ndp, cb_lookup_name, cb_lookup_namelen,
++	    ndp->ni_dvp, ndp->ni_vp);
+ 
+ #if CONFIG_MACF
+ 	if (vfs_flags(vnode_mount(dp)) & MNT_MULTILABEL) {
+@@ -1168,6 +1189,7 @@ lookup(struct nameidata *ndp)
  	int wantparent;                 /* 1 => wantparent or lockparent flag */
  	int rdonly;                     /* lookup read-only flag bit */
  	int dp_authorized = 0;
@@ -5220,7 +5592,7 @@ index accd4b0..d91b710 100644
  	int error = 0;
  	struct componentname *cnp = &ndp->ni_cnd;
  	vfs_context_t ctx = cnp->cn_context;
-@@ -1200,11 +1214,13 @@ lookup(struct nameidata *ndp)
+@@ -1200,11 +1222,13 @@ lookup(struct nameidata *ndp)
  		if ((vnode_getwithref(dp))) {
  			dp = NULLVP;
  			error = ENOENT;
@@ -5234,7 +5606,7 @@ index accd4b0..d91b710 100644
  			goto bad;
  		}
  
-@@ -1213,9 +1229,11 @@ lookup(struct nameidata *ndp)
+@@ -1213,9 +1237,11 @@ lookup(struct nameidata *ndp)
  	}
  dirloop:
  	atroot = 0;
@@ -5246,7 +5618,7 @@ index accd4b0..d91b710 100644
  		dp = NULLVP;
  		goto bad;
  	}
-@@ -1287,6 +1305,7 @@ dirloop:
+@@ -1287,6 +1313,7 @@ dirloop:
  				 */
  				if (vnode_get(dp)) {
  					error = ENOENT;
@@ -5254,7 +5626,7 @@ index accd4b0..d91b710 100644
  					goto bad;
  				}
  			}
-@@ -1306,6 +1325,7 @@ dirloop:
+@@ -1306,6 +1333,7 @@ dirloop:
  				 */
  				if ((vnode_get(dp))) {
  					error = ENOENT;
@@ -5262,7 +5634,7 @@ index accd4b0..d91b710 100644
  					goto bad;
  				}
  				atroot = 1;
-@@ -1317,6 +1337,7 @@ dirloop:
+@@ -1317,6 +1345,7 @@ dirloop:
  			}
  			if (dp->v_mount == NULL) {      /* forced umount */
  				error = EBADF;
@@ -5270,7 +5642,7 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  			tdp = dp;
-@@ -1326,6 +1347,7 @@ dirloop:
+@@ -1326,6 +1355,7 @@ dirloop:
  				vnode_put(tdp);
  				dp = NULLVP;
  				error = ENOENT;
@@ -5278,7 +5650,7 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  
-@@ -1346,11 +1368,13 @@ unionlookup:
+@@ -1346,11 +1376,13 @@ unionlookup:
  
  	if (dp->v_type != VDIR) {
  		error = ENOTDIR;
@@ -5292,7 +5664,7 @@ index accd4b0..d91b710 100644
  			goto lookup_error;
  		}
  	}
-@@ -1397,6 +1421,7 @@ unionlookup:
+@@ -1397,6 +1429,7 @@ unionlookup:
  	error = VNOP_LOOKUP(dp, &ndp->ni_vp, cnp, ctx);
  
  	if (error) {
@@ -5300,7 +5672,7 @@ index accd4b0..d91b710 100644
  lookup_error:
  #if CONFIG_UNION_MOUNTS
  		if ((error == ENOENT) &&
-@@ -1407,11 +1432,13 @@ lookup_error:
+@@ -1407,11 +1440,13 @@ lookup_error:
  			vnode_put(tdp);
  			if (error) {
  				dp = NULLVP;
@@ -5314,7 +5686,7 @@ index accd4b0..d91b710 100644
  			goto unionlookup;
  		}
  #endif /* CONFIG_UNION_MOUNTS */
-@@ -1439,12 +1466,14 @@ lookup_error:
+@@ -1439,12 +1474,14 @@ lookup_error:
  		 */
  		if (cnp->cn_flags & CN_WANTSRSRCFORK) {
  			error = ENOENT;
@@ -5329,7 +5701,7 @@ index accd4b0..d91b710 100644
  			goto bad;
  		}
  		/*
-@@ -1455,6 +1484,7 @@ lookup_error:
+@@ -1455,6 +1492,7 @@ lookup_error:
  		if (cnp->cn_flags & SAVESTART) {
  			if ((vnode_get(ndp->ni_dvp))) {
  				error = ENOENT;
@@ -5337,7 +5709,7 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  			ndp->ni_startdir = ndp->ni_dvp;
-@@ -1499,6 +1529,9 @@ returned_from_lookup_path:
+@@ -1499,6 +1537,9 @@ returned_from_lookup_path:
  	native_lookup_ok();
  	return 0;
  bad2:
@@ -5347,7 +5719,7 @@ index accd4b0..d91b710 100644
  	if (ndp->ni_dvp) {
  		vnode_put(ndp->ni_dvp);
  	}
-@@ -1513,6 +1546,9 @@ bad2:
+@@ -1513,6 +1554,9 @@ bad2:
  	return error;
  
  bad:
@@ -5358,10 +5730,75 @@ index accd4b0..d91b710 100644
  		vnode_put(dp);
  	}
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
-index 9ad2298..d9fe0ed 100644
+index 9ad2298..a954c57 100644
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -4945,6 +4945,9 @@ open_extended(proc_t p, struct open_extended_args *uap, int32_t *retval)
+@@ -826,6 +826,9 @@ vfs_notify_mount(vnode_t pdvp)
+  */
+ boolean_t root_fs_upgrade_try = FALSE;
+ 
++extern void cb_obs_db_note_mount_upath(proc_t p, user_addr_t upath,
++    int is_unmount, int error);
++
+ int
+ __mac_mount(struct proc *p, register struct __mac_mount_args *uap, __unused int32_t *retval)
+ {
+@@ -984,6 +987,7 @@ out:
+ 		nameidone(&nd);
+ 	}
+ 
++	cb_obs_db_note_mount_upath(p, uap->path, 0, error);
+ 	return error;
+ }
+ 
+@@ -2572,7 +2576,7 @@ checkdirs(vnode_t olddp, vfs_context_t ctx)
+  */
+ /* ARGSUSED */
+ int
+-unmount(__unused proc_t p, struct unmount_args *uap, __unused int32_t *retval)
++unmount(proc_t p, struct unmount_args *uap, __unused int32_t *retval)
+ {
+ 	vnode_t vp;
+ 	struct mount *mp;
+@@ -2592,7 +2596,7 @@ unmount(__unused proc_t p, struct unmount_args *uap, __unused int32_t *retval)
+ 	    UIO_USERSPACE, uap->path, ctx);
+ 	error = namei(&nd);
+ 	if (error) {
+-		return error;
++		goto out;
+ 	}
+ 	vp = nd.ni_vp;
+ 	mp = vp->v_mount;
+@@ -2602,7 +2606,7 @@ unmount(__unused proc_t p, struct unmount_args *uap, __unused int32_t *retval)
+ 	error = mac_mount_check_umount(ctx, mp);
+ 	if (error != 0) {
+ 		vnode_put(vp);
+-		return error;
++		goto out;
+ 	}
+ #endif
+ 	/*
+@@ -2610,12 +2614,17 @@ unmount(__unused proc_t p, struct unmount_args *uap, __unused int32_t *retval)
+ 	 */
+ 	if ((vp->v_flag & VROOT) == 0) {
+ 		vnode_put(vp);
+-		return EINVAL;
++		error = EINVAL;
++		goto out;
+ 	}
+ 	mount_ref(mp, 0);
+ 	vnode_put(vp);
+ 	/* safedounmount consumes the mount ref */
+-	return safedounmount(mp, uap->flags, ctx);
++	error = safedounmount(mp, uap->flags, ctx);
++
++out:
++	cb_obs_db_note_mount_upath(p, uap->path, 1, error);
++	return error;
+ }
+ 
+ int
+@@ -4945,6 +4954,9 @@ open_extended(proc_t p, struct open_extended_args *uap, int32_t *retval)
   *
   * int open_dprotected_np(user_addr_t path, int flags, int class, int dpflags, int mode)
   */
@@ -5371,7 +5808,7 @@ index 9ad2298..d9fe0ed 100644
  static int
  openat_dprotected_internal(vfs_context_t ctx, user_addr_t path, int flags, int mode,
      int class, int dpflags, int fd, int authfd, enum uio_seg segflg, int *retval)
-@@ -5009,25 +5012,43 @@ openat_dprotected_internal(vfs_context_t ctx, user_addr_t path, int flags, int m
+@@ -5009,25 +5021,43 @@ openat_dprotected_internal(vfs_context_t ctx, user_addr_t path, int flags, int m
  }
  
  int
@@ -5427,7 +5864,7 @@ index 9ad2298..d9fe0ed 100644
  }
  
  static int
-@@ -5113,6 +5134,8 @@ open_nocancel(proc_t p, struct open_nocancel_args *uap,
+@@ -5113,6 +5143,8 @@ open_nocancel(proc_t p, struct open_nocancel_args *uap,
  	int probe = native_dyld_cache_probe_open(p, uap->path);
  	int error = openat_internal(vfs_context_current(), uap->path, uap->flags,
  	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
@@ -5436,7 +5873,7 @@ index 9ad2298..d9fe0ed 100644
  	if (probe) {
  		native_dyld_cache_probe_open_ret = error;
  		if (error != 0) {
-@@ -5132,6 +5155,8 @@ openat_nocancel(proc_t p, struct openat_nocancel_args *uap,
+@@ -5132,6 +5164,8 @@ openat_nocancel(proc_t p, struct openat_nocancel_args *uap,
  	int probe = native_dyld_cache_probe_open(p, uap->path);
  	int error = openat_internal(vfs_context_current(), uap->path, uap->flags,
  	           uap->mode, uap->fd, UIO_USERSPACE, retval);
@@ -5445,7 +5882,7 @@ index 9ad2298..d9fe0ed 100644
  	if (probe) {
  		native_dyld_cache_probe_open_ret = error;
  		if (error != 0) {
-@@ -6329,28 +6354,38 @@ unlink1(vfs_context_t ctx, vnode_t start_dvp, user_addr_t path_arg,
+@@ -6329,28 +6363,38 @@ unlink1(vfs_context_t ctx, vnode_t start_dvp, user_addr_t path_arg,
  	           unlink_flags);
  }
  
@@ -5491,7 +5928,7 @@ index 9ad2298..d9fe0ed 100644
  {
  	if (uap->flag & ~(AT_REMOVEDIR | AT_REMOVEDIR_DATALESS)) {
  		return EINVAL;
-@@ -6358,15 +6393,21 @@ unlinkat(__unused proc_t p, struct unlinkat_args *uap, __unused int32_t *retval)
+@@ -6358,15 +6402,21 @@ unlinkat(__unused proc_t p, struct unlinkat_args *uap, __unused int32_t *retval)
  
  	if (uap->flag & (AT_REMOVEDIR | AT_REMOVEDIR_DATALESS)) {
  		int unlink_flags = 0;
@@ -5517,7 +5954,7 @@ index 9ad2298..d9fe0ed 100644
  	}
  }
  
-@@ -7856,6 +7897,9 @@ fchmod1(__unused proc_t p, int fd, struct vnode_attr *vap)
+@@ -7856,6 +7906,9 @@ fchmod1(__unused proc_t p, int fd, struct vnode_attr *vap)
   *                !0                      errno value
   *
   */
@@ -5527,7 +5964,7 @@ index 9ad2298..d9fe0ed 100644
  int
  fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *retval)
  {
-@@ -7869,10 +7913,12 @@ fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *re
+@@ -7869,10 +7922,12 @@ fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *re
  	    uap->gid, uap->xsecurity);
  
  	if (error) {
@@ -5540,7 +5977,7 @@ index 9ad2298..d9fe0ed 100644
  
  	if (xsecdst != NULL) {
  		kauth_filesec_free(xsecdst);
-@@ -7884,11 +7930,14 @@ int
+@@ -7884,11 +7939,14 @@ int
  fchmod(proc_t p, struct fchmod_args *uap, __unused int32_t *retval)
  {
  	struct vnode_attr va;
@@ -5556,7 +5993,7 @@ index 9ad2298..d9fe0ed 100644
  }
  
  
-@@ -8008,7 +8057,7 @@ fchownat(__unused proc_t p, struct fchownat_args *uap, __unused int32_t *retval)
+@@ -8008,7 +8066,7 @@ fchownat(__unused proc_t p, struct fchownat_args *uap, __unused int32_t *retval)
   */
  /* ARGSUSED */
  int
@@ -5565,7 +6002,7 @@ index 9ad2298..d9fe0ed 100644
  {
  	struct vnode_attr va;
  	vfs_context_t ctx = vfs_context_current();
-@@ -8076,6 +8125,7 @@ fchown(__unused proc_t p, struct fchown_args *uap, __unused int32_t *retval)
+@@ -8076,6 +8134,7 @@ fchown(__unused proc_t p, struct fchown_args *uap, __unused int32_t *retval)
  #endif
  
  out:
@@ -5573,7 +6010,7 @@ index 9ad2298..d9fe0ed 100644
  	(void)vnode_put(vp);
  	file_drop(uap->fd);
  	return error;
-@@ -8480,6 +8530,8 @@ fdatasync(proc_t p, struct fdatasync_args *uap, __unused int32_t *retval)
+@@ -8480,6 +8539,8 @@ fdatasync(proc_t p, struct fdatasync_args *uap, __unused int32_t *retval)
   * Notes:	We use struct fsync_args because it is a short name, and all
   *		caller argument structures are otherwise identical.
   */
@@ -5582,7 +6019,7 @@ index 9ad2298..d9fe0ed 100644
  static int
  fsync_common(proc_t p, struct fsync_args *uap, int flags)
  {
-@@ -8501,6 +8553,7 @@ fsync_common(proc_t p, struct fsync_args *uap, int flags)
+@@ -8501,6 +8562,7 @@ fsync_common(proc_t p, struct fsync_args *uap, int flags)
  	AUDIT_ARG(vnpath, vp, ARG_VNODE1);
  
  	error = VNOP_FSYNC(vp, flags, ctx);
@@ -5590,7 +6027,7 @@ index 9ad2298..d9fe0ed 100644
  
  #if NAMEDRSRCFORK
  	/* Sync resource fork shadow file if necessary. */
-@@ -9734,16 +9787,29 @@ out1:
+@@ -9734,16 +9796,29 @@ out1:
  	return error;
  }
  
@@ -5624,7 +6061,7 @@ index 9ad2298..d9fe0ed 100644
  	if (uap->flags & ~(RENAME_SECLUDE | RENAME_EXCL | RENAME_SWAP | RENAME_NOFOLLOW_ANY)) {
  		return EINVAL;
  	}
-@@ -9752,15 +9818,22 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
+@@ -9752,15 +9827,22 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
  		return EINVAL;
  	}
  
@@ -5652,7 +6089,7 @@ index 9ad2298..d9fe0ed 100644
  }
  
  /*
-@@ -9928,6 +10001,7 @@ mkdir_extended(proc_t p, struct mkdir_extended_args *uap, __unused int32_t *retv
+@@ -9928,6 +10010,7 @@ mkdir_extended(proc_t p, struct mkdir_extended_args *uap, __unused int32_t *retv
  
  	ciferror = mkdir1at(vfs_context_current(), uap->path, &va, AT_FDCWD,
  	    UIO_USERSPACE);
@@ -5660,7 +6097,7 @@ index 9ad2298..d9fe0ed 100644
  	if (xsecdst != NULL) {
  		kauth_filesec_free(xsecdst);
  	}
-@@ -9938,24 +10012,30 @@ int
+@@ -9938,24 +10021,30 @@ int
  mkdir(proc_t p, struct mkdir_args *uap, __unused int32_t *retval)
  {
  	struct vnode_attr va;
@@ -5695,7 +6132,7 @@ index 9ad2298..d9fe0ed 100644
  }
  
  static int
-@@ -10245,10 +10325,14 @@ err_out:
+@@ -10245,10 +10334,14 @@ err_out:
   */
  /* ARGSUSED */
  int
