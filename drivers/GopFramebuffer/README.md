@@ -14,6 +14,31 @@ On macOS the first accepted swap hands the panel over: the kernel's progress met
 
 Build and interface details: [documentation](https://unixnu.com/drivers/gop-framebuffer). Component sources and dependencies: [catalog](https://unixnu.com/reference/components).
 
+## Cheeseburger legacy CPU observations
+
+The board-specific Cheeseburger legacy display path keeps large diagnostic text
+and painted patterns off by default. Its only overlay is a compact top-left
+block containing:
+
+- `HB` heartbeat seconds, `XF` transfer calls/successes and `FR` the sampled
+  frame/retirement association;
+- `S`/`D` non-black percentages from a 32x32 grid of the source and copied
+  destination, `C` frame-to-frame sampled-content change counts and `U` status
+  bits (`1` source sampled, `2` destination sampled, `4` blank frame, `8`
+  source unavailable, `16` destination unavailable);
+- `P` submitting PID plus the first eight name bytes and `M` MobileGestaltHelper
+  exit count / raw `rv` / reason namespace / reason code.
+
+`NativeLegacyRequest.h` samples before the CPU copy and the destination after a
+successful copy, before any diagnostic paint. It uses each buffer's real stride
+and four-byte pixel layout and omits the reserved overlay rectangle. The
+sampling helper keeps a 64-bit FNV-1a digest for change counting without a
+large stack frame. `NativeLegacyDisplayCheeseburger.cpp` gates sampling with the
+in-flight transfer counter and a diagnostic draw epoch, so an overlapping
+heartbeat marks the destination sample unavailable instead of contaminating it.
+`Test/request-state.c` covers the sampler's grid, stride, exclusion, format and
+failure cases.
+
 ## Frame diagnostics
 
 `gpu-trace=1` records display arrival, fence and latch in the kernel GPU ring. Repeated pending display queries are coalesced. See [GPU frame diagnostics](https://unixnu.com/porting/gpu-diagnostics) for fields and decoding.

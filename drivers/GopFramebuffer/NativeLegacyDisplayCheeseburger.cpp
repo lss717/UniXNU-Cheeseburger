@@ -100,6 +100,88 @@ volatile uint32_t native_legacy_gop_height;
 volatile uint64_t native_legacy_object;
 volatile uint32_t native_legacy_object_size;
 volatile uint32_t native_legacy_parent_match;
+// Bounded CPU-frame sampling (NativeLegacyRequest.h). The reserved rectangle
+// matches the compact top-left overlay in cheeseburger-desktop-observe.patch.
+volatile uint32_t native_legacy_present_busy = 0;
+volatile uint32_t native_legacy_diag_epoch = 0;
+volatile uint32_t native_legacy_sample_frames = 0;
+volatile uint32_t native_legacy_sample_frame = 0;
+volatile uint32_t native_legacy_sample_retire = 0;
+volatile uint32_t native_legacy_sample_state = 0;
+volatile uint32_t native_legacy_sample_points = 0;
+volatile uint32_t native_legacy_sample_src_nonblack = 0;
+volatile uint32_t native_legacy_sample_dst_nonblack = 0;
+volatile uint32_t native_legacy_sample_src_changes = 0;
+volatile uint32_t native_legacy_sample_dst_changes = 0;
+volatile uint32_t native_legacy_sample_src_fail = 0;
+volatile uint32_t native_legacy_sample_dst_fail = 0;
+volatile uint32_t native_legacy_sample_match = 0;
+volatile uint64_t native_legacy_sample_src_hash = 0;
+volatile uint64_t native_legacy_sample_dst_hash = 0;
+volatile uint32_t native_legacy_sample_src_format = 0;
+volatile uint64_t native_legacy_sample_src_stride = 0;
+volatile uint64_t native_legacy_sample_dst_stride = 0;
+volatile uint32_t native_legacy_sample_submit_pid = 0;
+char native_legacy_sample_submit_name[16] = {};
+}
+
+enum : uint32_t {
+    kLegacySampleSrcOk = 1U,
+    kLegacySampleDstOk = 2U,
+    kLegacySampleBlank = 4U,
+    kLegacySampleSrcFail = 8U,
+    kLegacySampleDstFail = 16U,
+    kLegacyDiagWidth = 254U,
+    kLegacyDiagHeight = 66U
+};
+static uint64_t legacy_previous_src_hash = 0, legacy_previous_dst_hash = 0;
+static uint32_t legacy_previous_src_points = 0, legacy_previous_dst_points = 0;
+static bool legacy_previous_src_valid = false, legacy_previous_dst_valid = false;
+
+static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
+    uint32_t srcPoints, uint64_t srcHash, uint32_t srcFormat,
+    uint64_t srcStride, uint32_t dstNonblack, uint32_t dstPoints,
+    uint64_t dstHash, uint64_t dstStride, uint32_t frame, uint32_t retire) {
+    const bool srcOk = (state & kLegacySampleSrcOk) != 0;
+    const bool dstOk = (state & kLegacySampleDstOk) != 0;
+    const bool blank = (state & kLegacySampleBlank) != 0;
+    if (srcOk) {
+        if (legacy_previous_src_valid && legacy_previous_src_points == srcPoints &&
+            legacy_previous_src_hash != srcHash) {
+            __atomic_add_fetch(&native_legacy_sample_src_changes, 1, __ATOMIC_RELAXED);
+        }
+        legacy_previous_src_valid = true;
+        legacy_previous_src_points = srcPoints;
+        legacy_previous_src_hash = srcHash;
+    } else if (!blank) {
+        __atomic_add_fetch(&native_legacy_sample_src_fail, 1, __ATOMIC_RELAXED);
+    }
+    if (dstOk) {
+        if (legacy_previous_dst_valid && legacy_previous_dst_points == dstPoints &&
+            legacy_previous_dst_hash != dstHash) {
+            __atomic_add_fetch(&native_legacy_sample_dst_changes, 1, __ATOMIC_RELAXED);
+        }
+        legacy_previous_dst_valid = true;
+        legacy_previous_dst_points = dstPoints;
+        legacy_previous_dst_hash = dstHash;
+    } else {
+        __atomic_add_fetch(&native_legacy_sample_dst_fail, 1, __ATOMIC_RELAXED);
+    }
+    __atomic_fetch_add(&native_legacy_sample_frames, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_sample_frame, frame, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_sample_retire, retire, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_points, dstOk ? dstPoints : srcPoints, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_src_nonblack, srcOk ? srcNonblack : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_dst_nonblack, dstOk ? dstNonblack : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_src_hash, srcOk ? srcHash : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_dst_hash, dstOk ? dstHash : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_src_format, srcOk ? srcFormat : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_src_stride, srcOk ? srcStride : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_dst_stride, dstOk ? dstStride : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_match,
+        (srcOk && dstOk && srcPoints == dstPoints && srcHash == dstHash) ? 1U : 0U,
+        __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_sample_state, state, __ATOMIC_RELEASE);
 }
 
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
@@ -376,6 +458,13 @@ int NativeLegacyDisplay::swap_prepare(void *first, void *second) {
 
 int NativeLegacyDisplay::swap_submit(void *request, IOUserClient *client) {
     native_legacy_swap_submit_calls = native_legacy_swap_submit_calls + 1;
+    char submitName[16] = {};
+    proc_selfname(submitName, (int)sizeof(submitName));
+    submitName[sizeof(submitName) - 1] = 0;
+    for (unsigned i = 0; i < sizeof(submitName); ++i) {
+        __atomic_store_n(&native_legacy_sample_submit_name[i], submitName[i], __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&native_legacy_sample_submit_pid, (uint32_t)proc_selfpid(), __ATOMIC_RELEASE);
     uint32_t words[8] = {};
     uint32_t swapId = 0;
     if (request) {
@@ -597,6 +686,7 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
 
 void NativeLegacyDisplay::kickSwapQueue() {
     if (!mapping) return;
+    __atomic_add_fetch(&native_legacy_present_busy, 1, __ATOMIC_ACQ_REL);
     bool transferred = false;
     for (unsigned spin = 0; spin < 8; ++spin) {
         const OriginalLegacySwapRequest *request = readySwapRequest();
@@ -614,14 +704,30 @@ void NativeLegacyDisplay::kickSwapQueue() {
             native_legacy_transfer_status = kIOReturnNotReady;
             break;
         }
+        uint32_t sampleState = 0, srcNonblack = 0, srcPoints = 0, srcFormat = 0;
+        uint32_t dstNonblack = 0, dstPoints = 0;
+        uint64_t srcHash = 0, dstHash = 0, srcStride = 0, dstStride = video.v_rowBytes;
+        const uint32_t diagEpoch = __atomic_load_n(&native_legacy_diag_epoch, __ATOMIC_ACQUIRE);
         bool ok = false;
         if (!surface) {
             ok = native_legacy_fill_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
                 mapping->getLength(), video.v_rowBytes, width, height, 0xFF000000U) != 0;
             __asm__ volatile("dsb sy" ::: "memory");
+            if (ok) {
+                sampleState |= kLegacySampleBlank;
+                if (native_legacy_sample_grid((const volatile void *)(uintptr_t)mapping->getVirtualAddress(),
+                    mapping->getLength(), video.v_rowBytes, width, height, video.v_depth >> 3,
+                    kLegacyDiagWidth, kLegacyDiagHeight, &dstNonblack, &dstPoints, &dstHash)) {
+                    sampleState |= kLegacySampleDstOk;
+                } else {
+                    sampleState |= kLegacySampleDstFail;
+                }
+            }
         } else {
             IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
             const uint64_t stride = native_legacy_surface_stride(surface);
+            srcStride = stride;
+            srcFormat = native_legacy_surface_format(surface);
             const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
             if (!memory || !memory->metaCast("IOMemoryDescriptor")
                 || !native_legacy_surface_bounds(width, height, stride, descriptorLength, descriptorLength)) {
@@ -636,15 +742,37 @@ void NativeLegacyDisplay::kickSwapQueue() {
             IOMemoryMap *source = memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
             if (source && source->getVirtualAddress() && source->getLength() >= descriptorLength && mapping->getVirtualAddress()) {
                 __asm__ volatile("dsb sy" ::: "memory");
+                const uint32_t srcBpp = native_legacy_sample_bpp(srcFormat);
+                if (native_legacy_sample_grid((const volatile void *)(uintptr_t)source->getVirtualAddress(),
+                    source->getLength(), stride, width, height, srcBpp,
+                    kLegacyDiagWidth, kLegacyDiagHeight, &srcNonblack, &srcPoints, &srcHash)) {
+                    sampleState |= kLegacySampleSrcOk;
+                } else {
+                    sampleState |= kLegacySampleSrcFail;
+                }
                 ok = native_legacy_copy_pixels(reinterpret_cast<volatile void *>(mapping->getVirtualAddress()),
                     mapping->getLength(), video.v_rowBytes,
                     reinterpret_cast<const void *>((uintptr_t)source->getVirtualAddress()), source->getLength(),
                     stride, width, height) != 0;
                 __asm__ volatile("dsb sy" ::: "memory");
+                if (ok) {
+                    if (native_legacy_sample_grid((const volatile void *)(uintptr_t)mapping->getVirtualAddress(),
+                        mapping->getLength(), video.v_rowBytes, width, height, video.v_depth >> 3,
+                        kLegacyDiagWidth, kLegacyDiagHeight, &dstNonblack, &dstPoints, &dstHash)) {
+                        sampleState |= kLegacySampleDstOk;
+                    } else {
+                        sampleState |= kLegacySampleDstFail;
+                    }
+                }
                 if (ok) native_legacy_transfer_bytes = (uint64_t)width * height * 4;
             }
             OSSafeReleaseNULL(source);
             memory->complete();
+        }
+        if (__atomic_load_n(&native_legacy_diag_epoch, __ATOMIC_ACQUIRE) != diagEpoch) {
+            sampleState = (sampleState & ~kLegacySampleDstOk) | kLegacySampleDstFail;
+            dstNonblack = dstPoints = 0;
+            dstHash = 0;
         }
         if (!ok) {
             native_legacy_transfer_status = kIOReturnIOError;
@@ -652,12 +780,19 @@ void NativeLegacyDisplay::kickSwapQueue() {
         }
         native_legacy_transfer_status = kIOReturnSuccess;
         native_legacy_transfer_ok = native_legacy_transfer_ok + 1;
+        const uint32_t frame = native_legacy_transfer_ok;
         transferred = true;
+        legacyPublishSample(sampleState, srcNonblack, srcPoints, srcHash, srcFormat, srcStride,
+            dstNonblack, dstPoints, dstHash, dstStride, frame, native_legacy_retirement_calls);
         if (!activateOnlyReadySwap(request)) break;
         IOMobileFramebufferLegacy::completeCurrentSwap();
         removeValidated(request);
         native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
+        if (__atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE) == frame) {
+            __atomic_store_n(&native_legacy_sample_retire, native_legacy_retirement_calls, __ATOMIC_RELEASE);
+        }
     }
+    __atomic_sub_fetch(&native_legacy_present_busy, 1, __ATOMIC_ACQ_REL);
     if (transferred) cb_obs_redraw_status();
 }
 
