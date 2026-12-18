@@ -109,6 +109,17 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('if (p == initproc)', patch)
         self.assertIn('panic_on_crash_disabled', patch)
 
+    def test_multipset_clutch_steal_drops_pset_lock(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        name = 'cheeseburger-sched-clutch-steal-unlock.patch'
+        self.assertIn(name, series)
+        self.assertLess(series.index('msm8998-cpu-topology.patch'), series.index(name))
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu' / name).read_text(encoding='utf-8')
+        self.assertIn('+sched_clutch_steal_thread(processor_set_t pset)', patch)
+        self.assertIn('-sched_clutch_steal_thread(__unused processor_set_t pset)', patch)
+        self.assertIn('pset_unlock(pset);', patch)
+        self.assertIn('thread_select() calls this while holding pset->sched_lock', patch)
+
     def test_desktop_observe_patch_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-desktop-observe.patch', series)

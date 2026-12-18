@@ -1,0 +1,18 @@
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -3107,6 +3107,12 @@ sched_clutch_processor_queue_remove(
+ static thread_t
+-sched_clutch_steal_thread(__unused processor_set_t pset)
++sched_clutch_steal_thread(processor_set_t pset)
+ {
+-	/* Thread stealing is not enabled for single cluster clutch scheduler platforms */
++	/*
++	 * thread_select() calls this while holding pset->sched_lock and expects
++	 * it to return with that lock dropped, as the Edge implementation does.
++	 * This non-Edge scheduler never steals, but it must still honor that
++	 * contract or thread_select() relocks the pset owned by this thread.
++	 */
++	pset_unlock(pset);
+ 	return THREAD_NULL;
+ }
