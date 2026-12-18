@@ -7,6 +7,7 @@ early-framebuffer-fallback.patch
 msm8998-cpu-topology.patch
 cheeseburger-topology-stage.patch
 cheeseburger-sched-clutch-steal-unlock.patch
+cheeseburger-single-scheduler-pset.patch
 cheeseburger-skip-exec-policy.patch
 cheeseburger-dyld-cache-diag.patch
 cheeseburger-dyld-preflight-diag.patch

@@ -1,0 +1,37 @@
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1414,9 +1414,22 @@
+ #else /* HAS_CLUSTER */
+ 	this_cpu_datap->cluster_master = is_boot_cpu;
+ #endif /* HAS_CLUSTER */
++#if HAS_MPIDR_CLUSTER && !__AMP__
++	/*
++	 * MPIDR Affinity1 keeps the two physical clusters distinct in cpu_data for
++	 * reset-vector lookup, but this target is non-AMP and the non-Edge clutch
++	 * scheduler has one hierarchy root. Its clutch buckets cannot be shared by
++	 * two psets: sched_clutch_root_init() sets every root to cluster 0 and
++	 * sched_clutch_processor_enqueue() rejects a second root on that bucket.
++	 * Keep distinct physical cluster IDs above, but use one SMP pset for all CPUs.
++	 */
++	uint32_t scheduler_cluster_id = 0;
++#else
++	uint32_t scheduler_cluster_id = in_processor_info->cluster_id;
++#endif
+ 	lck_mtx_lock(&pset_create_lock);
+-	pset = pset_find(in_processor_info->cluster_id, NULL);
+-	kprintf("[%d]%s>pset_find(cluster_id=%d) returned pset %d\n", current_processor()->cpu_id, __FUNCTION__, in_processor_info->cluster_id, pset ? pset->pset_id : -1);
++	pset = pset_find(scheduler_cluster_id, NULL);
++	kprintf("[%d]%s>pset_find(cluster_id=%d) returned pset %d\n", current_processor()->cpu_id, __FUNCTION__, scheduler_cluster_id, pset ? pset->pset_id : -1);
+ 	if (pset == NULL) {
+ #if __AMP__
+ 		pset_cluster_type_t pset_cluster_type = this_cpu_datap->cpu_cluster_type == CLUSTER_TYPE_E ? PSET_AMP_E : PSET_AMP_P;
+@@ -1425,7 +1438,7 @@
+ 		kprintf("[%d]%s>pset_create(cluster_id=%d) returned pset %d\n", current_processor()->cpu_id, __FUNCTION__, this_cpu_datap->cpu_cluster_id, pset->pset_id);
+ #else /* __AMP__ */
+ 		pset_cluster_type_t pset_cluster_type = PSET_SMP;
+-		pset = pset_create(&pset_node0, pset_cluster_type, this_cpu_datap->cpu_cluster_id, this_cpu_datap->cpu_cluster_id);
++		pset = pset_create(&pset_node0, pset_cluster_type, scheduler_cluster_id, scheduler_cluster_id);
+ 		assert(pset != PROCESSOR_SET_NULL);
+ #endif /* __AMP__ */
+ 	}
