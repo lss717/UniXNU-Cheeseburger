@@ -61,7 +61,8 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertEqual(adt['owned_memory_size'], '0x100000000')
         self.assertEqual(adt['owned_memory_excluded_ranges'], 64)
         dts = (ROOT / 'devices/cheeseburger/dts/cheeseburger.dts').read_text(encoding='utf-8')
-        self.assertIn('reg = <0x0 0x40000000 0x1 0x7d8c0000>;', dts)
+        self.assertIn('reg = <0x0 0x80000000 0x1 0xfccc0000>;', dts)
+        self.assertIn('0x80000000..0x27CCC0000', dts)
         for cpu, kind in ((0, 'E'), (1, 'E'), (2, 'E'), (3, 'E'),
                           (100, 'P'), (101, 'P'), (102, 'P'), (103, 'P')):
             self.assertRegex(dts, rf'cpu@{cpu}\s+\{{ unixnu,cluster-type = "{kind}"; \}};')
