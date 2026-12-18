@@ -294,7 +294,9 @@ def assemble_c(source, va, workdir, symbols):
                                ('PAGE_TOTAL', '_vm_page_pages', 4),
                                ('PAGE_FREE', '_vm_page_free_count', 4),
                                ('PE_STATE', '_PE_state', 8),
-                               ('ML_IO_MAP', '_ml_io_map_unmappable', 8)):
+                               # Function entry addresses only need instruction alignment (4 bytes); code-size
+                               # changes can legitimately move this symbol to an address ending in 4 or c.
+                               ('ML_IO_MAP', '_ml_io_map_unmappable', 4)):
         address = symbols.get(name)
         if address is None or address % width or not any(
                 base <= address and address + width <= base + size
