@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..d9274cd 100644
+index 84b9a67..aae31c7 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..d9274cd 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,5221 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,5199 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -2408,26 +2408,6 @@ index 84b9a67..d9274cd 100644
 +	}
 +}
 +
-+static int
-+cb_obs_vfs_probe_active_matches(unsigned long long owner_id,
-+    unsigned long long tid)
-+{
-+	unsigned int i;
-+	int found = 0;
-+
-+	lck_mtx_lock(&cb_obs_ls_lock);
-+	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
-+		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
-+		if (candidate->active && candidate->owner == owner_id &&
-+		    candidate->tid == tid) {
-+			found = 1;
-+			break;
-+		}
-+	}
-+	lck_mtx_unlock(&cb_obs_ls_lock);
-+	return found;
-+}
-+
 +unsigned int
 +cb_obs_vfs_open_begin(proc_t p, user_addr_t upath, int user_space, int fmode,
 +    void *owner)
@@ -2547,11 +2527,9 @@ index 84b9a67..d9274cd 100644
 +	struct cb_obs_vfs_ident dp_id;
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
-+	struct cb_obs_vfs_chain failed_chain;
 +	unsigned long long tid;
 +	unsigned long long owner_id;
 +	unsigned int i;
-+	int have_chain = 0;
 +
 +	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
 +	    __atomic_load_n(&cb_obs_vfs_active_count, __ATOMIC_ACQUIRE) == 0) {
@@ -2559,12 +2537,6 @@ index 84b9a67..d9274cd 100644
 +	}
 +	tid = (unsigned long long)thread_tid(current_thread());
 +	owner_id = (unsigned long long)(uintptr_t)owner;
-+	memset(&failed_chain, 0, sizeof(failed_chain));
-+	if (branch == CB_OBS_LOOKUP_BRANCH_BAD && dp != NULLVP &&
-+	    cb_obs_vfs_probe_active_matches(owner_id, tid)) {
-+		cb_obs_vfs_chain_capture(dp, &failed_chain);
-+		have_chain = 1;
-+	}
 +	memset(&dp_id, 0, sizeof(dp_id));
 +	memset(&ni_dvp_id, 0, sizeof(ni_dvp_id));
 +	memset(&ni_vp_id, 0, sizeof(ni_vp_id));
@@ -2590,43 +2562,47 @@ index 84b9a67..d9274cd 100644
 +			break;
 +		}
 +	}
-+	if (slot != NULL) {
-+		if (error == ERECYCLE) {
-+			slot->lookup_retries++;
-+			lck_mtx_unlock(&cb_obs_ls_lock);
-+			return;
++	if (slot == NULL) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	if (error == ERECYCLE) {
++		slot->lookup_retries++;
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	slot->namei_error = error;
++	slot->parent_obtained = dp != NULLVP ? 1U : 0U;
++	slot->lookup_branch = branch;
++	slot->lookup_source = source;
++	slot->dp_valid = dp != NULLVP ? 1U : 0U;
++	slot->ni_dvp_valid = (ni_dvp != NULLVP &&
++	    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_dvp == dp)) ?
++	    1U : 0U;
++	slot->ni_vp_valid = (ni_vp != NULLVP &&
++	    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_vp == dp)) ?
++	    1U : 0U;
++	slot->dp_id = dp_id;
++	slot->ni_dvp_id = ni_dvp_id;
++	slot->ni_vp_id = ni_vp_id;
++	if (branch != CB_OBS_LOOKUP_BRANCH_BAD || dp == NULLVP) {
++		memset(&slot->chain, 0, sizeof(slot->chain));
++	}
++	slot->failed_component[0] = '\0';
++	slot->vfs_flags &= ~CB_OBS_VFS_FLAG_COMP_TRUNC;
++	if (name != NULL && namelen > 0) {
++		size_t take = namelen;
++		if (take >= sizeof(slot->failed_component)) {
++			take = sizeof(slot->failed_component) - 1;
++			slot->vfs_flags |= CB_OBS_VFS_FLAG_COMP_TRUNC;
 +		}
-+		slot->namei_error = error;
-+		slot->parent_obtained = dp != NULLVP ? 1U : 0U;
-+		slot->lookup_branch = branch;
-+		slot->lookup_source = source;
-+		slot->dp_valid = dp != NULLVP ? 1U : 0U;
-+		slot->ni_dvp_valid = (ni_dvp != NULLVP &&
-+		    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_dvp == dp)) ?
-+		    1U : 0U;
-+		slot->ni_vp_valid = (ni_vp != NULLVP &&
-+		    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_vp == dp)) ?
-+		    1U : 0U;
-+		slot->dp_id = dp_id;
-+		slot->ni_dvp_id = ni_dvp_id;
-+		slot->ni_vp_id = ni_vp_id;
-+		slot->chain = failed_chain;
-+		if (!have_chain) {
-+			slot->chain.stop = CB_OBS_VFS_CHAIN_STOP_NONE;
-+		}
-+		slot->failed_component[0] = '\0';
-+		slot->vfs_flags &= ~CB_OBS_VFS_FLAG_COMP_TRUNC;
-+		if (name != NULL && namelen > 0) {
-+			size_t take = namelen;
-+			if (take >= sizeof(slot->failed_component)) {
-+				take = sizeof(slot->failed_component) - 1;
-+				slot->vfs_flags |= CB_OBS_VFS_FLAG_COMP_TRUNC;
-+			}
-+			memcpy(slot->failed_component, name, take);
-+			slot->failed_component[take] = '\0';
-+		}
++		memcpy(slot->failed_component, name, take);
++		slot->failed_component[take] = '\0';
 +	}
 +	lck_mtx_unlock(&cb_obs_ls_lock);
++	if (branch == CB_OBS_LOOKUP_BRANCH_BAD && dp != NULLVP) {
++		cb_obs_vfs_chain_capture(dp, &slot->chain);
++	}
 +}
 +
 +void
@@ -2635,17 +2611,19 @@ index 84b9a67..d9274cd 100644
 +{
 +	struct cb_obs_vfs_probe *slot;
 +	struct cb_obs_vfs_ident parent_id;
-+	struct cb_obs_vfs_chain ok_chain;
 +
 +	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
 +		return;
 +	}
-+	memset(&ok_chain, 0, sizeof(ok_chain));
-+	if (error == 0 && parent_obtained && parent_vp != NULLVP) {
-+		cb_obs_vfs_chain_capture(parent_vp, &ok_chain);
++	slot = &cb_obs_vfs_probes[token - 1];
++	if (error == 0) {
++		if (slot->active && parent_obtained && parent_vp != NULLVP) {
++			cb_obs_vfs_chain_capture(parent_vp, &slot->chain);
++		} else {
++			memset(&slot->chain, 0, sizeof(slot->chain));
++		}
 +	}
 +	cb_obs_vfs_ident_read(parent_vp, &parent_id);
-+	slot = &cb_obs_vfs_probes[token - 1];
 +	lck_mtx_lock(&cb_obs_ls_lock);
 +	if (slot->active) {
 +		slot->namei_error = error;
@@ -2667,7 +2645,6 @@ index 84b9a67..d9274cd 100644
 +			memset(&slot->ni_dvp_id, 0, sizeof(slot->ni_dvp_id));
 +			memset(&slot->ni_vp_id, 0, sizeof(slot->ni_vp_id));
 +			slot->ok_parent_id = parent_id;
-+			slot->chain = ok_chain;
 +		} else {
 +			memset(&slot->ok_parent_id, 0, sizeof(slot->ok_parent_id));
 +		}
@@ -5015,19 +4992,20 @@ index 84b9a67..d9274cd 100644
 +	return 4U;
 +}
 +
++static char cb_obs_redraw_text[3072];
++static struct cb_obs_ls_role_view cb_obs_redraw_ls_view[CB_OBS_LS_ROLE_COUNT];
++static struct cb_obs_ls_exit_record cb_obs_redraw_ls_first;
++static struct cb_obs_ls_exit_record cb_obs_redraw_ls_latest;
++static struct cb_obs_ls_exit_record cb_obs_redraw_ls_segv;
++static struct cb_obs_ls_exit_record cb_obs_redraw_ls_abrt;
++static struct cb_obs_ls_exit_record cb_obs_redraw_ls_abnormal;
++static struct cb_obs_db_view cb_obs_redraw_db;
++
 +static void
 +cb_obs_redraw_status_internal(bool force)
 +{
-+	char text[3072];
 +	struct cb_obs_target *sb = &cb_obs_targets[1];
 +	struct cb_obs_target *mg = &cb_obs_targets[5];
-+	struct cb_obs_ls_role_view ls_view[CB_OBS_LS_ROLE_COUNT];
-+	struct cb_obs_ls_exit_record ls_first;
-+	struct cb_obs_ls_exit_record ls_latest;
-+	struct cb_obs_ls_exit_record ls_segv;
-+	struct cb_obs_ls_exit_record ls_abrt;
-+	struct cb_obs_ls_exit_record ls_abnormal;
-+	struct cb_obs_db_view db;
 +	char ls_runtime[24];
 +	char ls_brief[24];
 +	unsigned int ls_attempts = 0;
@@ -5057,81 +5035,81 @@ index 84b9a67..d9274cd 100644
 +		return;
 +	}
 +	__atomic_store_n(&cb_obs_last_redraw_ms, now, __ATOMIC_RELEASE);
-+	text[0] = '\0';
++	cb_obs_redraw_text[0] = '\0';
 +	page = cb_obs_page_for_heartbeat(
 +	    __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE));
 +	if (page == 4U) {
 +		cb_obs_mut_snapshot_display(&cb_obs_mut_view);
 +	}
-+	cb_obs_ls_snapshot_display(ls_view, &ls_first, &ls_latest,
-+	    &ls_segv, &ls_abrt);
-+	cb_obs_db_snapshot_display(&db);
++	cb_obs_ls_snapshot_display(cb_obs_redraw_ls_view, &cb_obs_redraw_ls_first, &cb_obs_redraw_ls_latest,
++	    &cb_obs_redraw_ls_segv, &cb_obs_redraw_ls_abrt);
++	cb_obs_db_snapshot_display(&cb_obs_redraw_db);
 +	for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
-+		ls_attempts += ls_view[d].attempts;
-+		ls_starts += ls_view[d].starts;
-+		ls_exits += ls_view[d].exits;
-+		ls_alive += ls_view[d].alive;
-+		ls_abnormal_count += ls_view[d].abnormal;
++		ls_attempts += cb_obs_redraw_ls_view[d].attempts;
++		ls_starts += cb_obs_redraw_ls_view[d].starts;
++		ls_exits += cb_obs_redraw_ls_view[d].exits;
++		ls_alive += cb_obs_redraw_ls_view[d].alive;
++		ls_abnormal_count += cb_obs_redraw_ls_view[d].abnormal;
 +	}
 +
 +	if (page == 1U) {
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE PG1/4 LS A=%u S=%u X=%u V=%u B=%u",
 +		    ls_attempts, ls_starts, ls_exits, ls_alive,
 +		    ls_abnormal_count);
 +		for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
 +			unsigned int role = cb_obs_ls_display_order[d];
 +			char role_char = cb_obs_ls_role_char(role);
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LSE %c A=%u S=%u X=%u V=%u B=%u L=%s FA=%s",
-+			    role_char, ls_view[role].attempts,
-+			    ls_view[role].starts, ls_view[role].exits,
-+			    ls_view[role].alive, ls_view[role].abnormal,
-+			    ls_view[role].latest, ls_view[role].first_abnormal);
++			    role_char, cb_obs_redraw_ls_view[role].attempts,
++			    cb_obs_redraw_ls_view[role].starts, cb_obs_redraw_ls_view[role].exits,
++			    cb_obs_redraw_ls_view[role].alive, cb_obs_redraw_ls_view[role].abnormal,
++			    cb_obs_redraw_ls_view[role].latest, cb_obs_redraw_ls_view[role].first_abnormal);
 +		}
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DB OPEN n=%u ok=%u cr=%u mk=%u/%u",
-+		    db.stats.opens, db.stats.opens_ok, db.stats.creates,
-+		    db.stats.mkdir_ok, db.stats.mkdir_calls);
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    cb_obs_redraw_db.stats.opens, cb_obs_redraw_db.stats.opens_ok, cb_obs_redraw_db.stats.creates,
++		    cb_obs_redraw_db.stats.mkdir_ok, cb_obs_redraw_db.stats.mkdir_calls);
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DB IO wr=%u byK=%llu sw=%u fs=%u at=%u",
-+		    db.stats.writes, db.stats.bytes / 1024ULL,
-+		    db.stats.short_writes, db.stats.fsyncs, db.stats.attrs);
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    cb_obs_redraw_db.stats.writes, cb_obs_redraw_db.stats.bytes / 1024ULL,
++		    cb_obs_redraw_db.stats.short_writes, cb_obs_redraw_db.stats.fsyncs, cb_obs_redraw_db.stats.attrs);
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DB META cl=%u rn=%u rm=%u P=%u F=%u",
-+		    db.stats.closes, db.stats.renames, db.stats.rmdirs,
-+		    db.stats.probes, db.stats.failures);
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    cb_obs_redraw_db.stats.closes, cb_obs_redraw_db.stats.renames, cb_obs_redraw_db.stats.rmdirs,
++		    cb_obs_redraw_db.stats.probes, cb_obs_redraw_db.stats.failures);
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DB DPC n=%u cls=%d dp=%X rc=%d",
-+		    db.stats.dprotected, db.stats.last_dp_class,
-+		    db.stats.last_dp_flags, db.stats.last_dp_rc);
-+		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
-+		    "DBF", &db.first_failure);
-+		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
-+		    "DBL", &db.latest);
-+		cb_obs_db_event_display(text, sizeof(text), &used, &lines,
-+		    "DBS", &db.first_create);
-+		cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
-+		    "DBV F", &db.first_failure, true);
-+		cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
-+		    "DBV S", &db.first_create, true);
-+		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
-+		    "X1", "SEGV", &ls_segv);
-+		cb_obs_ls_signal_display(text, sizeof(text), &used, &lines,
-+		    "X2", "ABRT", &ls_abrt);
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		    cb_obs_redraw_db.stats.dprotected, cb_obs_redraw_db.stats.last_dp_class,
++		    cb_obs_redraw_db.stats.last_dp_flags, cb_obs_redraw_db.stats.last_dp_rc);
++		cb_obs_db_event_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "DBF", &cb_obs_redraw_db.first_failure);
++		cb_obs_db_event_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "DBL", &cb_obs_redraw_db.latest);
++		cb_obs_db_event_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "DBS", &cb_obs_redraw_db.first_create);
++		cb_obs_db_stage_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "DBV F", &cb_obs_redraw_db.first_failure, true);
++		cb_obs_db_stage_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "DBV S", &cb_obs_redraw_db.first_create, true);
++		cb_obs_ls_signal_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "X1", "SEGV", &cb_obs_redraw_ls_segv);
++		cb_obs_ls_signal_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "X2", "ABRT", &cb_obs_redraw_ls_abrt);
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE LSC C=%llu/%llums RD=%u/%lluB/%u",
 +		    cb_obs_ls_sample.cpu_user_ms, cb_obs_ls_sample.cpu_sys_ms,
 +		    __atomic_load_n(&cb_obs_ls_io.calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_ls_io.bytes, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_ls_io.errors, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE MGC C=%llu/%llums RD=%u/%lluB/%u",
 +		    cb_obs_mg_sample.cpu_user_ms, cb_obs_mg_sample.cpu_sys_ms,
 +		    __atomic_load_n(&cb_obs_mg_io.calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_mg_io.bytes, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_mg_io.errors, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE LSA C=%d/%d G=%d D=%d O=%d/%d LK O=%u E=%u U=%u",
 +		    __atomic_load_n(&native_cryptex_os_stage, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_cryptex_os_status, __ATOMIC_ACQUIRE),
@@ -5143,7 +5121,7 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&native_lookup_err_count, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE));
 +	} else if (page == 2U) {
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE PG2/4 V=%u/%u X=%u/%u R=%u VR=%u",
 +		    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
@@ -5151,13 +5129,13 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE XF=%u/%u LAST=%lluS BY=%llu",
 +		    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_last_transfer_ms, __ATOMIC_ACQUIRE) / 1000ULL,
 +		    __atomic_load_n(&native_legacy_transfer_bytes, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u",
 +		    __atomic_load_n(&native_legacy_swap_last_stride, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE),
@@ -5165,13 +5143,13 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE AKS=%u/%d/%u/%u",
 +		    __atomic_load_n(&native_keyevents_stage, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_keyevents_status, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_aks_opens, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_aks_calls, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u",
 +		    __atomic_load_n(&sb->attempts, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE),
@@ -5179,7 +5157,7 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) > 0 ?
 +		    __atomic_load_n(&sb->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +		    __atomic_load_n(&sb->alive, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE MG A=%u O=%u X=%u R=%u V=%u U=%u",
 +		    __atomic_load_n(&mg->attempts, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE),
@@ -5188,7 +5166,7 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&mg->successes, __ATOMIC_ACQUIRE) - 1 : 0,
 +		    __atomic_load_n(&mg->alive, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&mg->last_uid, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE LSA C=%d/%d G=%d D=%d O=%d/%d LK O=%u E=%u U=%u",
 +		    __atomic_load_n(&native_cryptex_os_stage, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_cryptex_os_status, __ATOMIC_ACQUIRE),
@@ -5199,96 +5177,96 @@ index 84b9a67..d9274cd 100644
 +		    __atomic_load_n(&native_lookup_ok_count, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_lookup_err_count, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE LSC C=%llu/%llums RD=%u/%lluB/%u",
 +		    cb_obs_ls_sample.cpu_user_ms, cb_obs_ls_sample.cpu_sys_ms,
 +		    __atomic_load_n(&cb_obs_ls_io.calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_ls_io.bytes, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_ls_io.errors, __ATOMIC_ACQUIRE));
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE MGC C=%llu/%llums RD=%u/%lluB/%u",
 +		    cb_obs_mg_sample.cpu_user_ms, cb_obs_mg_sample.cpu_sys_ms,
 +		    __atomic_load_n(&cb_obs_mg_io.calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_mg_io.bytes, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&cb_obs_mg_io.errors, __ATOMIC_ACQUIRE));
-+		if (ls_first.valid) {
-+			char role_char = cb_obs_ls_role_char(ls_first.role);
-+			cb_obs_ls_brief(&ls_first, ls_brief, sizeof(ls_brief));
-+			cb_obs_ls_runtime_text(&ls_first, ls_runtime,
++		if (cb_obs_redraw_ls_first.valid) {
++			char role_char = cb_obs_ls_role_char(cb_obs_redraw_ls_first.role);
++			cb_obs_ls_brief(&cb_obs_redraw_ls_first, ls_brief, sizeof(ls_brief));
++			cb_obs_ls_runtime_text(&cb_obs_redraw_ls_first, ls_runtime,
 +			    sizeof(ls_runtime));
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXF %c %s p=%d u=%u rv=%X r=%s n=%u/%X",
-+			    role_char, ls_brief, ls_first.pid, ls_first.uid,
-+			    ls_first.raw_rv, ls_runtime, ls_first.reason_ns,
-+			    (unsigned int)ls_first.reason_code);
++			    role_char, ls_brief, cb_obs_redraw_ls_first.pid, cb_obs_redraw_ls_first.uid,
++			    cb_obs_redraw_ls_first.raw_rv, ls_runtime, cb_obs_redraw_ls_first.reason_ns,
++			    (unsigned int)cb_obs_redraw_ls_first.reason_code);
 +		} else {
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXF none");
 +		}
-+		if (ls_latest.valid) {
-+			char role_char = cb_obs_ls_role_char(ls_latest.role);
-+			cb_obs_ls_brief(&ls_latest, ls_brief, sizeof(ls_brief));
-+			cb_obs_ls_runtime_text(&ls_latest, ls_runtime,
++		if (cb_obs_redraw_ls_latest.valid) {
++			char role_char = cb_obs_ls_role_char(cb_obs_redraw_ls_latest.role);
++			cb_obs_ls_brief(&cb_obs_redraw_ls_latest, ls_brief, sizeof(ls_brief));
++			cb_obs_ls_runtime_text(&cb_obs_redraw_ls_latest, ls_runtime,
 +			    sizeof(ls_runtime));
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXL %c %s p=%d u=%u rv=%X r=%s n=%u/%X",
-+			    role_char, ls_brief, ls_latest.pid, ls_latest.uid,
-+			    ls_latest.raw_rv, ls_runtime, ls_latest.reason_ns,
-+			    (unsigned int)ls_latest.reason_code);
++			    role_char, ls_brief, cb_obs_redraw_ls_latest.pid, cb_obs_redraw_ls_latest.uid,
++			    cb_obs_redraw_ls_latest.raw_rv, ls_runtime, cb_obs_redraw_ls_latest.reason_ns,
++			    (unsigned int)cb_obs_redraw_ls_latest.reason_code);
 +		} else {
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXL none");
 +		}
-+		ls_abnormal = ls_segv;
-+		if (ls_abrt.valid && (!ls_abnormal.valid ||
-+		    ls_abrt.when_ms < ls_abnormal.when_ms)) {
-+			ls_abnormal = ls_abrt;
++		cb_obs_redraw_ls_abnormal = cb_obs_redraw_ls_segv;
++		if (cb_obs_redraw_ls_abrt.valid && (!cb_obs_redraw_ls_abnormal.valid ||
++		    cb_obs_redraw_ls_abrt.when_ms < cb_obs_redraw_ls_abnormal.when_ms)) {
++			cb_obs_redraw_ls_abnormal = cb_obs_redraw_ls_abrt;
 +		}
-+		if (ls_abnormal.valid) {
-+			char role_char = cb_obs_ls_role_char(ls_abnormal.role);
++		if (cb_obs_redraw_ls_abnormal.valid) {
++			char role_char = cb_obs_ls_role_char(cb_obs_redraw_ls_abnormal.role);
 +			char tag[4] = { 'L', 'X', role_char, '\0' };
 +			const char *stderr_tail;
 +
-+			cb_obs_ls_brief(&ls_abnormal, ls_brief,
++			cb_obs_ls_brief(&cb_obs_redraw_ls_abnormal, ls_brief,
 +			    sizeof(ls_brief));
-+			cb_obs_ls_runtime_text(&ls_abnormal, ls_runtime,
++			cb_obs_ls_runtime_text(&cb_obs_redraw_ls_abnormal, ls_runtime,
 +			    sizeof(ls_runtime));
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXA %c %s p=%d u=%u g=%u rv=%X r=%s src=%s",
-+			    role_char, ls_brief, ls_abnormal.pid,
-+			    ls_abnormal.uid, ls_abnormal.generation,
-+			    ls_abnormal.raw_rv, ls_runtime,
-+			    cb_obs_ls_source_text(ls_abnormal.sample_source));
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			    role_char, ls_brief, cb_obs_redraw_ls_abnormal.pid,
++			    cb_obs_redraw_ls_abnormal.uid, cb_obs_redraw_ls_abnormal.generation,
++			    cb_obs_redraw_ls_abnormal.raw_rv, ls_runtime,
++			    cb_obs_ls_source_text(cb_obs_redraw_ls_abnormal.sample_source));
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXR %c ns=%u c=%llX d=%.32s", role_char,
-+			    ls_abnormal.reason_ns, ls_abnormal.reason_code,
-+			    ls_abnormal.reason_desc[0] != '\0' ?
-+			    ls_abnormal.reason_desc : "none");
-+			stderr_tail = ls_abnormal.err_len > 52 ?
-+			    ls_abnormal.err_tail + ls_abnormal.err_len - 52 :
-+			    ls_abnormal.err_tail;
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			    cb_obs_redraw_ls_abnormal.reason_ns, cb_obs_redraw_ls_abnormal.reason_code,
++			    cb_obs_redraw_ls_abnormal.reason_desc[0] != '\0' ?
++			    cb_obs_redraw_ls_abnormal.reason_desc : "none");
++			stderr_tail = cb_obs_redraw_ls_abnormal.err_len > 52 ?
++			    cb_obs_redraw_ls_abnormal.err_tail + cb_obs_redraw_ls_abnormal.err_len - 52 :
++			    cb_obs_redraw_ls_abnormal.err_tail;
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXT %c e=%.52s", role_char,
-+			    ls_abnormal.err_len == 0 ? "none" : stderr_tail);
-+			cb_obs_append_thread(text, sizeof(text), &used, &lines,
-+			    tag, ls_abnormal.thread_tid,
-+			    ls_abnormal.thread_frames,
-+			    ls_abnormal.thread_error, ls_abnormal.thread_bt);
++			    cb_obs_redraw_ls_abnormal.err_len == 0 ? "none" : stderr_tail);
++			cb_obs_append_thread(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++			    tag, cb_obs_redraw_ls_abnormal.thread_tid,
++			    cb_obs_redraw_ls_abnormal.thread_frames,
++			    cb_obs_redraw_ls_abnormal.thread_error, cb_obs_redraw_ls_abnormal.thread_bt);
 +		} else {
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "LXA none");
 +		}
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++		cb_obs_sample_summary(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_sb_sample, "SBS", false);
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++		cb_obs_sample_summary(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_ls_sample, "LSS", true);
-+		cb_obs_sample_summary(text, sizeof(text), &used, &lines,
++		cb_obs_sample_summary(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_mg_sample, "MGS", true);
-+		cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++		cb_obs_sample_stacks(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_sb_sample, "SM", "SW", 0);
-+		cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++		cb_obs_sample_stacks(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_ls_sample, "LM", "LW", 0);
-+		cb_obs_sample_stacks(text, sizeof(text), &used, &lines,
++		cb_obs_sample_stacks(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_mg_sample, "GM", "GW", 1);
 +	} else if (page == 3U) {
 +		char parent[CB_OBS_DB_PATH_BYTES];
@@ -5297,103 +5275,103 @@ index 84b9a67..d9274cd 100644
 +		unsigned int abs_s = 0;
 +		unsigned int same_parent = 0;
 +
-+		abs_f = db.first_failure.valid &&
-+		    db.first_failure.path[0] == '/';
-+		abs_s = db.first_create.valid &&
-+		    db.first_create.path[0] == '/';
-+		if (db.first_failure.valid && db.first_create.valid &&
-+		    !(db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
-+		    !(db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
-+		    cb_obs_db_parents_equal(db.first_failure.path,
-+		    db.first_create.path)) {
++		abs_f = cb_obs_redraw_db.first_failure.valid &&
++		    cb_obs_redraw_db.first_failure.path[0] == '/';
++		abs_s = cb_obs_redraw_db.first_create.valid &&
++		    cb_obs_redraw_db.first_create.path[0] == '/';
++		if (cb_obs_redraw_db.first_failure.valid && cb_obs_redraw_db.first_create.valid &&
++		    !(cb_obs_redraw_db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
++		    !(cb_obs_redraw_db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) &&
++		    cb_obs_db_parents_equal(cb_obs_redraw_db.first_failure.path,
++		    cb_obs_redraw_db.first_create.path)) {
 +			same_parent = 1;
 +		}
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE PG3/4 DB PATH/STAGE");
-+		cb_obs_text_line(text, sizeof(text), &used, &lines,
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DBP F_abs=%c S_abs=%c same=%c Ftr=%c Fce=%c Str=%c Sce=%c",
 +		    abs_f ? 'Y' : 'N', abs_s ? 'Y' : 'N',
 +		    same_parent ? 'Y' : 'N',
-+		    (db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
++		    (cb_obs_redraw_db.first_failure.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
 +		    'Y' : 'N',
-+		    (db.first_failure.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
++		    (cb_obs_redraw_db.first_failure.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
 +		    'Y' : 'N',
-+		    (db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
++		    (cb_obs_redraw_db.first_create.path_flags & CB_OBS_DB_PATHF_TRUNC) ?
 +		    'Y' : 'N',
-+		    (db.first_create.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
++		    (cb_obs_redraw_db.first_create.path_flags & CB_OBS_DB_PATHF_COPYERR) ?
 +		    'Y' : 'N');
-+		if (db.first_failure.valid) {
-+			cb_obs_db_split_path(db.first_failure.path, parent,
++		if (cb_obs_redraw_db.first_failure.valid) {
++			cb_obs_db_split_path(cb_obs_redraw_db.first_failure.path, parent,
 +			    sizeof(parent), base, sizeof(base), NULL);
-+			cb_obs_db_event_brief_line(text, sizeof(text), &used,
-+			    &lines, "DBF", &db.first_failure);
-+			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			cb_obs_db_event_brief_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
++			    &lines, "DBF", &cb_obs_redraw_db.first_failure);
++			cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBF P:", parent, 7);
-+			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBF B:", base, 5);
-+			cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
-+			    "DBF", &db.first_failure, false);
-+			if (db.first_failure.failed_component[0] != '\0') {
-+				cb_obs_db_wrap_label(text, sizeof(text), &used,
++			cb_obs_db_stage_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++			    "DBF", &cb_obs_redraw_db.first_failure, false);
++			if (cb_obs_redraw_db.first_failure.failed_component[0] != '\0') {
++				cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
 +				    &lines, "DBF C:",
-+				    db.first_failure.failed_component, 1);
++				    cb_obs_redraw_db.first_failure.failed_component, 1);
 +			} else {
-+				cb_obs_text_line(text, sizeof(text), &used,
++				cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
 +				    &lines, "DBF C:none");
 +			}
-+			cb_obs_db_vfs_detail_lines(text, sizeof(text), &used,
-+			    &lines, "DBF", &db.first_failure);
-+			cb_obs_db_chain_line(text, sizeof(text), &used, &lines,
-+			    "DBF", &db.first_failure);
++			cb_obs_db_vfs_detail_lines(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
++			    &lines, "DBF", &cb_obs_redraw_db.first_failure);
++			cb_obs_db_chain_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++			    "DBF", &cb_obs_redraw_db.first_failure);
 +		} else {
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBF none");
 +		}
-+		if (db.first_create.valid) {
-+			cb_obs_db_split_path(db.first_create.path, parent,
++		if (cb_obs_redraw_db.first_create.valid) {
++			cb_obs_db_split_path(cb_obs_redraw_db.first_create.path, parent,
 +			    sizeof(parent), base, sizeof(base), NULL);
-+			cb_obs_db_event_brief_line(text, sizeof(text), &used,
-+			    &lines, "DBS", &db.first_create);
-+			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			cb_obs_db_event_brief_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
++			    &lines, "DBS", &cb_obs_redraw_db.first_create);
++			cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBS P:", parent, 7);
-+			cb_obs_db_wrap_label(text, sizeof(text), &used, &lines,
++			cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBS B:", base, 5);
-+			cb_obs_db_stage_line(text, sizeof(text), &used, &lines,
-+			    "DBS", &db.first_create, false);
-+			if (db.first_create.failed_component[0] != '\0') {
-+				cb_obs_db_wrap_label(text, sizeof(text), &used,
++			cb_obs_db_stage_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++			    "DBS", &cb_obs_redraw_db.first_create, false);
++			if (cb_obs_redraw_db.first_create.failed_component[0] != '\0') {
++				cb_obs_db_wrap_label(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
 +				    &lines, "DBS C:",
-+				    db.first_create.failed_component, 1);
++				    cb_obs_redraw_db.first_create.failed_component, 1);
 +			} else {
-+				cb_obs_text_line(text, sizeof(text), &used,
++				cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used,
 +				    &lines, "DBS C:none");
 +			}
-+			if (db.first_create.vfs_valid) {
-+				cb_obs_text_line(text, sizeof(text), &used, &lines,
++			if (cb_obs_redraw_db.first_create.vfs_valid) {
++				cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +				    "DBS ID pv=%08X m=%08X",
-+				    cb_obs_ident_low32(db.first_create.ok_parent_id.vid),
-+				    cb_obs_ident_low32(db.first_create.ok_parent_id.mount));
++				    cb_obs_ident_low32(cb_obs_redraw_db.first_create.ok_parent_id.vid),
++				    cb_obs_ident_low32(cb_obs_redraw_db.first_create.ok_parent_id.mount));
 +			} else {
-+				cb_obs_text_line(text, sizeof(text), &used, &lines,
++				cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +				    "DBS ID none");
 +			}
-+			cb_obs_db_chain_line(text, sizeof(text), &used, &lines,
-+			    "DBS", &db.first_create);
++			cb_obs_db_chain_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++			    "DBS", &cb_obs_redraw_db.first_create);
 +		} else {
-+			cb_obs_text_line(text, sizeof(text), &used, &lines,
++			cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +			    "DBS none");
 +		}
-+		cb_obs_db_ident_compare_line(text, sizeof(text), &used, &lines,
-+		    &db.first_failure, &db.first_create);
++		cb_obs_db_ident_compare_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    &cb_obs_redraw_db.first_failure, &cb_obs_redraw_db.first_create);
 +	} else {
-+		cb_obs_mut_display(text, sizeof(text), &used, &lines,
++		cb_obs_mut_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_mut_view);
 +	}
 +	while (lines < CB_OBS_TEXT_LINES) {
-+		cb_obs_text_line(text, sizeof(text), &used, &lines, "%s", "");
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines, "%s", "");
 +	}
 +
-+	(void)cheeseburger_fb_status(text);
++	(void)cheeseburger_fb_status(cb_obs_redraw_text);
 +	__atomic_store_n(&cb_obs_display_page, page, __ATOMIC_RELEASE);
 +	__atomic_store_n(&cb_obs_redraw_busy, 0, __ATOMIC_RELEASE);
 +}
@@ -5413,7 +5391,7 @@ index 84b9a67..d9274cd 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +6905,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +6883,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -5421,7 +5399,7 @@ index 84b9a67..d9274cd 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +7114,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +7092,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
