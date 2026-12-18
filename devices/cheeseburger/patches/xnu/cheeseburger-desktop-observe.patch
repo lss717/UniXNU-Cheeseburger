@@ -7297,23 +7297,23 @@ index dbe250b..9db313c 100644
 + * detached delayed thread_call callbacks, so no locks are taken here.
 + */
 +extern volatile unsigned int native_legacy_present_busy;
-++extern volatile unsigned int native_legacy_diag_epoch;
-++extern volatile unsigned int native_legacy_transfer_calls;
-++extern volatile unsigned int native_legacy_transfer_ok;
-++extern volatile unsigned int native_legacy_sample_frame;
-++extern volatile unsigned int native_legacy_sample_retire;
-++extern volatile unsigned int native_legacy_sample_state;
-++extern volatile unsigned int native_legacy_sample_points;
-++extern volatile unsigned int native_legacy_sample_src_nonblack;
-++extern volatile unsigned int native_legacy_sample_dst_nonblack;
-++extern volatile unsigned int native_legacy_sample_src_changes;
-++extern volatile unsigned int native_legacy_sample_dst_changes;
-++extern volatile unsigned int native_legacy_sample_submit_pid;
-++extern char native_legacy_sample_submit_name[16];
-++extern volatile unsigned int cb_obs_mg_exits;
-++extern volatile int cb_obs_mg_exit_rv;
-++extern volatile unsigned int cb_obs_mg_exit_ns;
-++extern volatile unsigned long long cb_obs_mg_exit_code;
++extern volatile unsigned int native_legacy_diag_epoch;
++extern volatile unsigned int native_legacy_transfer_calls;
++extern volatile unsigned int native_legacy_transfer_ok;
++extern volatile unsigned int native_legacy_sample_frame;
++extern volatile unsigned int native_legacy_sample_retire;
++extern volatile unsigned int native_legacy_sample_state;
++extern volatile unsigned int native_legacy_sample_points;
++extern volatile unsigned int native_legacy_sample_src_nonblack;
++extern volatile unsigned int native_legacy_sample_dst_nonblack;
++extern volatile unsigned int native_legacy_sample_src_changes;
++extern volatile unsigned int native_legacy_sample_dst_changes;
++extern volatile unsigned int native_legacy_sample_submit_pid;
++extern char native_legacy_sample_submit_name[16];
++extern volatile unsigned int cb_obs_mg_exits;
++extern volatile int cb_obs_mg_exit_rv;
++extern volatile unsigned int cb_obs_mg_exit_ns;
++extern volatile unsigned long long cb_obs_mg_exit_code;
 +#define CB_FB_HANDOFF_BASE   0x9D400000ULL
 +#define CB_FB_HANDOFF_WIDTH  1080u
 +#define CB_FB_HANDOFF_HEIGHT 1920u
