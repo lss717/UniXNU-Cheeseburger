@@ -868,6 +868,14 @@ if re.search(r'\s_native_legacy_gop_map$',symbols,re.M):
         ('map',8),('virtual',8),('physical',8),('bytes',8),('width',4),('height',4)))
 if re.search(r'\s_native_legacy_transfer_calls$',symbols,re.M):
     legacy_globals+=tuple(('_native_legacy_'+name,size) for name,size in (('transfer_calls',4),('transfer_status',4),('transfer_bytes',8),('transfer_request',8)))
+if re.search(r'\s_native_legacy_sample_frames$',symbols,re.M):
+    legacy_globals+=tuple(('_native_legacy_'+name,4) for name in (
+        'present_busy','diag_epoch','sample_frames','sample_frame','sample_retire','sample_state','sample_points',
+        'sample_src_nonblack','sample_dst_nonblack','sample_src_changes','sample_dst_changes','sample_src_fail',
+        'sample_dst_fail','sample_match','sample_src_format','sample_submit_pid'))
+    legacy_globals+=tuple(('_native_legacy_'+name,8) for name in (
+        'sample_src_hash','sample_dst_hash','sample_src_stride','sample_dst_stride'))
+    legacy_globals+=(('_native_legacy_sample_submit_name',16),)
 if re.search(r'\s_native_legacy_retirement_calls$',symbols,re.M):
     legacy_globals+=tuple(('_native_legacy_'+name,size) for name,size in (('retirement_calls',4),('retired_generation',4),('presented_generation',4),('retired_frames',4),('retired_current',8),('retired_pending',8)))
 if re.search(r'\s_native_legacy_swap_validation_calls$',symbols,re.M):

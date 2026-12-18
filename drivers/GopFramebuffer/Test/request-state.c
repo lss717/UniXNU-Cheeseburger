@@ -91,5 +91,29 @@ int main(void) {
         assert(!native_legacy_copy_pixels(target,60,20,(const void *)(UINTPTR_MAX-16),51,17,3,3));
         assert(!memcmp(before,target,sizeof(target)));
     }
+
+    {
+        enum { W=64, H=64, SSTRIDE=288, DSTRIDE=320 };
+        static unsigned char source[H*SSTRIDE], dest[H*DSTRIDE];
+        memset(source,0,sizeof(source));memset(dest,0,sizeof(dest));
+        for(unsigned y=0;y<H;++y){memset(source+y*SSTRIDE+W*4,0x5a,SSTRIDE-W*4);memset(dest+y*DSTRIDE+W*4,0x3c,DSTRIDE-W*4);}
+        source[0]=0xff; /* inside the reserved diagnostic area: excluded */
+        uint32_t nb=99,pts=99;uint64_t h1=0,h2=0;
+        assert(native_legacy_sample_bpp(0x42475241U)==4&&native_legacy_sample_bpp(0x26424741U)==4&&!native_legacy_sample_bpp(0));
+        assert(native_legacy_sample_grid(source,sizeof(source),SSTRIDE,W,H,4,32,32,&nb,&pts,&h1));
+        assert(nb==0&&pts==768);
+        source[32*SSTRIDE+32*4]=1;memcpy(dest+32*DSTRIDE+32*4,source+32*SSTRIDE+32*4,4);
+        assert(native_legacy_sample_grid(source,sizeof(source),SSTRIDE,W,H,4,32,32,&nb,&pts,&h1));
+        uint32_t dnb=0,dpts=0;assert(native_legacy_sample_grid(dest,sizeof(dest),DSTRIDE,W,H,4,32,32,&dnb,&dpts,&h2));
+        assert(nb==1&&pts==768&&dnb==1&&dpts==768&&h1==h2);
+        uint64_t hbefore=h1;
+        source[32*SSTRIDE+34*4]=2;memcpy(dest+32*DSTRIDE+34*4,source+32*SSTRIDE+34*4,4);
+        assert(native_legacy_sample_grid(source,sizeof(source),SSTRIDE,W,H,4,32,32,&nb,&pts,&h1)&&nb==2&&h1!=hbefore);
+        hbefore=h1;source[32*SSTRIDE+36*4+3]=0xff;
+        assert(native_legacy_sample_grid(source,sizeof(source),SSTRIDE,W,H,4,32,32,&nb,&pts,&h1)&&nb==2&&h1!=hbefore);
+        assert(!native_legacy_sample_grid(source,sizeof(source)-1,SSTRIDE,W,H,4,32,32,&nb,&pts,&h1)&&!pts&&!h1);
+        assert(!native_legacy_sample_grid(NULL,sizeof(source),SSTRIDE,W,H,4,32,32,&nb,&pts,&h1));
+        assert(!native_legacy_sample_grid(source,sizeof(source),SSTRIDE,W,H,0,32,32,&nb,&pts,&h1));
+    }
     return 0;
 }

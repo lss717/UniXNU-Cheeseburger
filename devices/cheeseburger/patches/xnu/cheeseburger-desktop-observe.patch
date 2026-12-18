@@ -191,7 +191,7 @@ index 84b9a67..8c02bab 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6033 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6048 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -274,6 +274,18 @@ index 84b9a67..8c02bab 100644
 +extern volatile unsigned int native_legacy_transfer_ok;
 +extern volatile unsigned int native_legacy_retirement_calls;
 +extern volatile unsigned long long native_legacy_transfer_bytes;
++extern volatile unsigned int native_legacy_present_busy;
++extern volatile unsigned int native_legacy_diag_epoch;
++extern volatile unsigned int native_legacy_sample_frame;
++extern volatile unsigned int native_legacy_sample_retire;
++extern volatile unsigned int native_legacy_sample_state;
++extern volatile unsigned int native_legacy_sample_points;
++extern volatile unsigned int native_legacy_sample_src_nonblack;
++extern volatile unsigned int native_legacy_sample_dst_nonblack;
++extern volatile unsigned int native_legacy_sample_src_changes;
++extern volatile unsigned int native_legacy_sample_dst_changes;
++extern volatile unsigned int native_legacy_sample_submit_pid;
++extern char native_legacy_sample_submit_name[16];
 +extern volatile unsigned int native_legacy_vsync_calls;
 +extern volatile int native_legacy_pm_status;
 +extern volatile int native_owner_view_stage;
@@ -327,6 +339,10 @@ index 84b9a67..8c02bab 100644
 +volatile unsigned int cb_obs_test_stopped = 0;
 +volatile unsigned int cb_obs_status_count = 0;
 +volatile unsigned int cb_obs_heartbeat_count = 0;
++volatile unsigned int cb_obs_mg_exits = 0;
++volatile int cb_obs_mg_exit_rv = 0;
++volatile unsigned int cb_obs_mg_exit_ns = 0;
++volatile unsigned long long cb_obs_mg_exit_code = 0;
 +static uint64_t cb_obs_launchd_ticks;
 +#define CB_OBS_BT_FRAMES 12
 +static uintptr_t cb_obs_bt[CB_OBS_BT_FRAMES];
@@ -4144,6 +4160,12 @@ index 84b9a67..8c02bab 100644
 +	t->last_exit_code = code;
 +	t->last_exit_ms = ms;
 +	strlcpy(t->last_exit_desc, desc, sizeof(t->last_exit_desc));
++	if (t == &cb_obs_targets[5]) {
++		__atomic_store_n(&cb_obs_mg_exits, exits, __ATOMIC_RELEASE);
++		__atomic_store_n(&cb_obs_mg_exit_rv, rv, __ATOMIC_RELEASE);
++		__atomic_store_n(&cb_obs_mg_exit_ns, ns, __ATOMIC_RELEASE);
++		__atomic_store_n(&cb_obs_mg_exit_code, code, __ATOMIC_RELEASE);
++	}
 +	if (t == &cb_obs_targets[4]) {
 +		cb_obs_ls_note_exit(p, rv, ms, desc);
 +	} else if (t->last_pid == proc_getpid(p)) {
@@ -4156,11 +4178,9 @@ index 84b9a67..8c02bab 100644
 +{
 +	(void)param0;
 +	(void)param1;
-+	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) != 0) {
-+		cb_obs_test_stopped = 1;
-+		return;
-+	}
-+	cb_obs_frame_a_drawn = (unsigned int)cheeseburger_fb_paint_pattern(1);
++	/* Large painted patterns are disabled by default; keep the timer benign. */
++	cb_obs_frame_a_drawn = 0;
++	cb_obs_test_stopped = 1;
 +}
 +
 +static void
@@ -4168,11 +4188,7 @@ index 84b9a67..8c02bab 100644
 +{
 +	(void)param0;
 +	(void)param1;
-+	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) != 0) {
-+		cb_obs_test_stopped = 1;
-+		return;
-+	}
-+	cb_obs_frame_b_drawn = (unsigned int)cheeseburger_fb_paint_pattern(2);
++	cb_obs_frame_b_drawn = 0;
 +	cb_obs_test_stopped = 1;
 +}
 +
@@ -4438,11 +4454,8 @@ index 84b9a67..8c02bab 100644
 +	cb_obs_append_desc(text, sizeof(text), &used, "LSD", ls->first_exit_desc);
 +	cb_obs_append_err(text, sizeof(text), &used);
 +	__atomic_add_fetch(&cb_obs_status_count, 1, __ATOMIC_RELAXED);
-+	/* Once the display service has copied a real frame, the compositor owns
-+	 * the panel: stop painting status text over SpringBoard. */
-+	if (__atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE) == 0) {
-+		(void)cheeseburger_fb_status(text);
-+	}
++	/* Full-page diagnostics are disabled by default. Only the tiny compact
++	 * heartbeat may draw, so timer paths cannot leave a black status page. */
 +}
 +#define CB_OBS_TEXT_COLS 65
 +#define CB_OBS_TEXT_LINES 41
@@ -6205,7 +6218,9 @@ index 84b9a67..8c02bab 100644
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines, "%s", "");
 +	}
 +
-+	(void)cheeseburger_fb_status(cb_obs_redraw_text);
++	/* Transfer, sample, timer and forced refreshes deliberately do not paint
++	 * the large status page. cheeseburger_fb_heartbeat() owns the sole tiny
++	 * compact overlay and preserves the underlying frame everywhere else. */
 +	__atomic_store_n(&cb_obs_display_page, page, __ATOMIC_RELEASE);
 +	__atomic_store_n(&cb_obs_redraw_busy, 0, __ATOMIC_RELEASE);
 +}
@@ -7266,7 +7281,7 @@ index dbe250b..9db313c 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,264 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,353 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -7290,6 +7305,13 @@ index dbe250b..9db313c 100644
 +#define CB_FB_LINE_HEIGHT    38u
 +#define CB_FB_STATUS_X       32u
 +#define CB_FB_STATUS_Y       292u
++/* The sole default overlay: a compact top-left block whose rectangle is
++ * excluded from NativeLegacyDisplayCheeseburger's source/destination grid. */
++#define CB_FB_COMPACT_X      6u
++#define CB_FB_COMPACT_Y      6u
++#define CB_FB_COMPACT_W      248u
++#define CB_FB_COMPACT_H      60u
++#define CB_FB_COMPACT_LINE   20u
 +#define CB_FB_PATTERN_X      80u
 +#define CB_FB_PATTERN_Y      1640u
 +#define CB_FB_PATTERN_W      360u
@@ -7447,6 +7469,42 @@ index dbe250b..9db313c 100644
 +	__asm__ volatile("dsb sy" ::: "memory");
 +}
 +
++/* Scale-1 single-line glyphs for the compact overlay; only foreground pixels
++ * are stored (the caller clears exactly the compact rectangle first). */
++static void
++cheeseburger_fb_text_small(unsigned int x, unsigned int y, uint32_t color,
++    unsigned int max_x, const char *s)
++{
++	if (cb_fb_pixels == NULL || s == NULL) {
++		return;
++	}
++	if (max_x > cb_fb_w) {
++		max_x = cb_fb_w;
++	}
++	while (*s != '\0' && x < max_x) {
++		unsigned char ch = (unsigned char)*s++;
++		const unsigned char *glyph;
++		unsigned int gy, gx;
++		if (ch < 32 || ch > 126) {
++			x += 8;
++			continue;
++		}
++		glyph = iso_font + (unsigned int)ch * ISO_CHAR_HEIGHT;
++		for (gy = 0; gy < ISO_CHAR_HEIGHT; gy++) {
++			unsigned char bits = glyph[gy];
++			for (gx = 0; gx < 8; gx++) {
++				unsigned int px = x + gx;
++				unsigned int py = y + gy;
++				if ((bits & (1u << gx)) && px < max_x && py < cb_fb_h) {
++					cb_fb_pixels[(unsigned long)py * cb_fb_stride_px + px] = color;
++				}
++			}
++		}
++		x += 8;
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
 +int
 +cheeseburger_fb_paint_pattern(unsigned int which)
 +{
@@ -7519,16 +7577,62 @@ index dbe250b..9db313c 100644
 +int
 +cheeseburger_fb_heartbeat(unsigned int seconds)
 +{
-+	char text[24];
-+	unsigned int blink = seconds & 1U;
++	char line1[64], line2[96], line3[128], pname[9] = "?";
++	char srate[8] = "--", drate[8] = "--";
++	unsigned int state, points, snb, dnb, sch, dch, pid, i;
++	unsigned int mgx, mgns;
++	unsigned long long mgcode;
++	int mgrv;
 +
++	/* Never draw over an in-flight copy/sample. The driver also checks the
++	 * epoch around destination sampling, so a racing heartbeat marks that
++	 * sample unavailable instead of being mistaken for surface pixels. */
++	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) != 0) {
++		return 0;
++	}
 +	if (!cheeseburger_fb_prepare()) {
 +		return 0;
 +	}
-+	cheeseburger_fb_fill(20, 16, 540, 64, 0);
-+	cheeseburger_fb_fill(32, 34, 24, 24, blink ? 0xFFFFFFFFu : 0x00000000u);
-+	snprintf(text, sizeof(text), "HB %06uS", seconds);
-+	cheeseburger_fb_text(72, 34, 0xFFFFFFFFu, text);
++	state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
++	points = __atomic_load_n(&native_legacy_sample_points, __ATOMIC_ACQUIRE);
++	snb = __atomic_load_n(&native_legacy_sample_src_nonblack, __ATOMIC_ACQUIRE);
++	dnb = __atomic_load_n(&native_legacy_sample_dst_nonblack, __ATOMIC_ACQUIRE);
++	sch = __atomic_load_n(&native_legacy_sample_src_changes, __ATOMIC_ACQUIRE);
++	dch = __atomic_load_n(&native_legacy_sample_dst_changes, __ATOMIC_ACQUIRE);
++	pid = __atomic_load_n(&native_legacy_sample_submit_pid, __ATOMIC_ACQUIRE);
++	for (i = 0; i < 8; i++) {
++		pname[i] = __atomic_load_n(&native_legacy_sample_submit_name[i], __ATOMIC_ACQUIRE);
++	}
++	pname[8] = '\0';
++	if ((state & 1U) && points != 0) {
++		snprintf(srate, sizeof(srate), "%u%%", (snb * 100U + points / 2) / points);
++	}
++	if ((state & 2U) && points != 0) {
++		snprintf(drate, sizeof(drate), "%u%%", (dnb * 100U + points / 2) / points);
++	}
++	mgx = __atomic_load_n(&cb_obs_mg_exits, __ATOMIC_ACQUIRE);
++	mgrv = __atomic_load_n(&cb_obs_mg_exit_rv, __ATOMIC_ACQUIRE);
++	mgns = __atomic_load_n(&cb_obs_mg_exit_ns, __ATOMIC_ACQUIRE);
++	mgcode = __atomic_load_n(&cb_obs_mg_exit_code, __ATOMIC_ACQUIRE);
++	snprintf(line1, sizeof(line1), "HB%06u XF%u/%u FR%u/%u", seconds,
++	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&native_legacy_sample_retire, __ATOMIC_ACQUIRE));
++	snprintf(line2, sizeof(line2), "S%s D%s C%u/%u U%X", srate, drate, sch, dch, state);
++	snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
++	    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
++	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
++	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
++	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y, 0xFFFFFFFFu,
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line1);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y + CB_FB_COMPACT_LINE,
++	    0xFFFFFFFFu, CB_FB_COMPACT_X + CB_FB_COMPACT_W, line2);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
++	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
++	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
 +	return 1;
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c

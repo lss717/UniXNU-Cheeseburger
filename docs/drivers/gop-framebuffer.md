@@ -14,6 +14,21 @@ The implementation reads the firmware framebuffer through PE_current_console and
 
 Direct display fixes each swap's target at its first successful GPU fence query. Busy or unavailable queries retry after 200 microseconds. A 250-millisecond wait records a slow frame and continues waiting. The previous frame remains displayed until completion or swap cancellation; cancellation clears the retry timer and target.
 
+## Legacy CPU frame sampling
+
+The Cheeseburger legacy CPU backend disables full-page diagnostic overlays and
+painted test patterns by default. A compact top-left heartbeat reports transfer
+and retirement counters plus 32x32 source/destination samples: non-black
+percentage, frame-to-frame content-change count and sample status. Sampling
+uses the source format and real strides, skips the diagnostic rectangle, takes
+the source before the copy and the destination after it, and records a digest
+instead of allocating a frame-sized buffer. A diagnostic draw epoch rejects
+samples if the tiny heartbeat overlaps a transfer.
+
+`MobileGestaltHelper` is observed without keeping it resident; its last exit
+count, raw `rv`, reason namespace and reason code are exported and shown in the
+compact block.
+
 ## Integration
 
 The catalog records implementation scope, hardware and OS requirements, board dependencies, revision, build stage, outputs, and runtime identifiers. The selected profile orders build commands by dependency.

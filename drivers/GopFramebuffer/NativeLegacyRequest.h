@@ -112,6 +112,49 @@ static inline int native_legacy_frame_colors(const void *source, uint64_t source
     }
     return 1;
 }
+
+// Bounded source/destination sampling for the CPU legacy display path: 32x32 points,
+// honoring each buffer's real stride and four-byte pixel format. Points in the
+// reserved diagnostic rectangle are omitted so the tiny overlay cannot bias the
+// result. A pixel counts as non-black when its first three bytes are not all zero;
+// the FNV-1a digest covers all four raw bytes for frame-to-frame change detection.
+#define NATIVE_LEGACY_SAMPLE_GRID 32U
+static inline uint32_t native_legacy_sample_bpp(uint32_t format) {
+    if (format == 0x42475241U || format == 0x26424741U) return 4;
+    return 0;
+}
+static inline int native_legacy_sample_grid(const volatile void *source,
+    uint64_t sourceBytes, uint64_t sourceStride, uint32_t width,
+    uint32_t height, uint32_t bytesPerPixel, uint32_t excludeWidth,
+    uint32_t excludeHeight, uint32_t *nonblack, uint32_t *sampled,
+    uint64_t *digest) {
+    if (nonblack) *nonblack=0;
+    if (sampled) *sampled=0;
+    if (digest) *digest=0;
+    uintptr_t src=(uintptr_t)source;
+    if (!src || !nonblack || !sampled || !digest || bytesPerPixel!=4 ||
+        !native_legacy_surface_bounds(width,height,sourceStride,sourceBytes,sourceBytes) ||
+        sourceBytes>UINTPTR_MAX || src>UINTPTR_MAX-sourceBytes) return 0;
+    uint32_t n=0,points=0;
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for (uint32_t gy=0;gy<NATIVE_LEGACY_SAMPLE_GRID;gy++) {
+        uint32_t y=(uint32_t)(((uint64_t)gy*height)/NATIVE_LEGACY_SAMPLE_GRID);
+        const volatile unsigned char *row=(const volatile unsigned char *)(src+(uint64_t)y*sourceStride);
+        for (uint32_t gx=0;gx<NATIVE_LEGACY_SAMPLE_GRID;gx++) {
+            uint32_t x=(uint32_t)(((uint64_t)gx*width)/NATIVE_LEGACY_SAMPLE_GRID);
+            if (x<excludeWidth && y<excludeHeight) continue;
+            const volatile unsigned char *p=row+(uint64_t)x*bytesPerPixel;
+            uint32_t value=(uint32_t)p[0] | ((uint32_t)p[1]<<8) |
+                ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
+            if (value & 0x00ffffffU) n++;
+            hash^=(uint64_t)value;hash*=UINT64_C(1099511628211);
+            points++;
+        }
+    }
+    if (!points) return 0;
+    *nonblack=n;*sampled=points;*digest=hash;
+    return 1;
+}
 static inline int native_legacy_copy_pixels(volatile void *destination,
     uint64_t destinationBytes, uint64_t destinationStride, const void *source,
     uint64_t sourceBytes, uint64_t sourceStride, uint32_t width, uint32_t height) {
