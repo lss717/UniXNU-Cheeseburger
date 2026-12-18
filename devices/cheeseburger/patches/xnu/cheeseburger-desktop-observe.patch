@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..aae31c7 100644
+index 84b9a67..8c02bab 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..aae31c7 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,5199 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6023 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -482,6 +482,9 @@ index 84b9a67..aae31c7 100644
 +#define CB_OBS_DB_PATHF_COPYERR 0x2U
 +#define CB_OBS_DB_PATHF_AT 0x4U
 +#define CB_OBS_DB_PATHF_UNRESOLVED 0x8U
++#define CB_OBS_DB_PATHF_DIRFD_CWD 0x10U
++#define CB_OBS_DB_PATHF_DIRFD_FILE 0x20U
++#define CB_OBS_DB_PATHF_DIRFD_PATH 0x40U
 +#define CB_OBS_VFS_PENDING (-9999)
 +#define CB_OBS_VFS_NO_ATTEMPT (-9998)
 +#define CB_OBS_VFS_FLAG_COMP_TRUNC 0x1U
@@ -543,6 +546,88 @@ index 84b9a67..aae31c7 100644
 +	unsigned int len;
 +	unsigned int stop;
 +	struct cb_obs_vfs_ident id[CB_OBS_VFS_CHAIN_MAX];
++};
++
++#define CB_OBS_RENAME_ACTIVE_SLOTS 8
++#define CB_OBS_RENAME_RING_SLOTS 8
++#define CB_OBS_RENAME_VIEW_RECENT 2
++#define CB_OBS_RENAME_NAME_BYTES 64
++#define CB_OBS_RENAME_PROC_BYTES 17
++#define CB_OBS_RENAME_NO_ERR (-9999)
++#define CB_OBS_RENAME_SIDE_SRC 0U
++#define CB_OBS_RENAME_SIDE_DST 1U
++#define CB_OBS_RENAME_VNOP_RENAME 1U
++#define CB_OBS_RENAME_VNOP_RENAMEX 2U
++#define CB_OBS_RENAME_VNOP_COMPOUND 3U
++#define CB_OBS_RENAME_VNOP_MASK_RENAME 0x1U
++#define CB_OBS_RENAME_VNOP_MASK_RENAMEX 0x2U
++#define CB_OBS_RENAME_VNOP_MASK_COMPOUND 0x4U
++
++struct cb_obs_rename_event {
++	unsigned int valid;
++	unsigned long long seq;
++	unsigned long long when_ms;
++	unsigned long long tid;
++	int pid;
++	unsigned int uid;
++	char proc[CB_OBS_RENAME_PROC_BYTES];
++	unsigned int flags;
++	unsigned int attempts;
++	int src_parent_level;
++	int dst_parent_level;
++	int src_child_level;
++	int dst_child_level;
++	unsigned int src_parent_valid;
++	unsigned int dst_parent_valid;
++	unsigned int src_child_valid;
++	unsigned int dst_child_valid;
++	struct cb_obs_vfs_ident src_parent_id;
++	struct cb_obs_vfs_ident dst_parent_id;
++	struct cb_obs_vfs_ident src_child_id;
++	struct cb_obs_vfs_ident dst_child_id;
++	unsigned int src_lookup_done;
++	unsigned int dst_lookup_done;
++	int src_lookup_error;
++	int dst_lookup_error;
++	unsigned int src_lookup_branch;
++	unsigned int dst_lookup_branch;
++	unsigned int src_lookup_source;
++	unsigned int dst_lookup_source;
++	unsigned int src_name_len;
++	unsigned int dst_name_len;
++	unsigned long long src_name_hash;
++	unsigned long long dst_name_hash;
++	char src_name[CB_OBS_RENAME_NAME_BYTES];
++	char dst_name[CB_OBS_RENAME_NAME_BYTES];
++	unsigned int auth_done;
++	int auth_error;
++	unsigned int vnop_mask;
++	unsigned int vnop_last_kind;
++	int vnop_error;
++	int final_error;
++};
++
++struct cb_obs_rename_active {
++	struct cb_obs_rename_event event;
++	void *fromnd;
++	void *tond;
++	unsigned int active;
++};
++
++struct cb_obs_rename_view {
++	unsigned int active_count;
++	unsigned int total_events;
++	unsigned int unres_total;
++	unsigned int unres_copy;
++	unsigned int unres_cwd;
++	unsigned int unres_file;
++	unsigned int unres_path;
++	unsigned int unres_other;
++	struct cb_obs_rename_event first_eilseq;
++	struct cb_obs_rename_event last_success;
++	struct cb_obs_rename_event first_failure;
++	unsigned int recent_count;
++	struct cb_obs_rename_event recent[CB_OBS_RENAME_VIEW_RECENT];
 +};
 +
 +struct cb_obs_db_fd {
@@ -750,6 +835,25 @@ index 84b9a67..aae31c7 100644
 +static unsigned int cb_obs_db_ancestor_count = 0;
 +static volatile unsigned int cb_obs_db_container_ready = 0;
 +static struct cb_obs_mut_view cb_obs_mut_view;
++static struct cb_obs_rename_active
++    cb_obs_rename_actives[CB_OBS_RENAME_ACTIVE_SLOTS];
++static struct cb_obs_rename_event
++    cb_obs_rename_ring[CB_OBS_RENAME_RING_SLOTS];
++static struct cb_obs_rename_event cb_obs_rename_first_eilseq;
++static struct cb_obs_rename_event cb_obs_rename_last_success;
++static struct cb_obs_rename_event cb_obs_rename_first_failure;
++static unsigned int cb_obs_rename_ring_next = 0;
++static unsigned int cb_obs_rename_ring_total = 0;
++static unsigned long long cb_obs_rename_seq = 0;
++static volatile unsigned int cb_obs_rename_active_count = 0;
++static volatile unsigned int cb_obs_rename_anchor_ready = 0;
++static struct cb_obs_vfs_chain cb_obs_rename_anchor_chain;
++static unsigned int cb_obs_mut_unres_copy = 0;
++static unsigned int cb_obs_mut_unres_cwd = 0;
++static unsigned int cb_obs_mut_unres_file = 0;
++static unsigned int cb_obs_mut_unres_path = 0;
++static unsigned int cb_obs_mut_unres_other = 0;
++static struct cb_obs_rename_view cb_obs_rename_view;
 +
 +#define CB_OBS_ERR_BYTES 240
 +#define CB_OBS_ERR_COLS 60
@@ -1975,13 +2079,17 @@ index 84b9a67..aae31c7 100644
 +}
 +
 +static int
-+cb_obs_db_dirfd_base(proc_t p, int fd, char *dst, size_t size)
++cb_obs_db_dirfd_base(proc_t p, int fd, char *dst, size_t size,
++    unsigned int *reasonp)
 +{
 +	vnode_t vp = NULLVP;
 +	int got = 0;
 +	int len;
 +	int error;
 +
++	if (reasonp != NULL) {
++		*reasonp = 0;
++	}
 +	if (dst == NULL || size < 2) {
 +		return 0;
 +	}
@@ -2007,16 +2115,26 @@ index 84b9a67..aae31c7 100644
 +		if (held) {
 +			if (vnode_getwithref(vp) == 0) {
 +				got = 1;
++			} else if (reasonp != NULL) {
++				*reasonp |= CB_OBS_DB_PATHF_DIRFD_CWD;
 +			}
 +			vnode_rele(vp);
++		} else if (reasonp != NULL) {
++			*reasonp |= CB_OBS_DB_PATHF_DIRFD_CWD;
 +		}
 +	} else if (fd >= 0) {
 +		if (file_vnode(fd, &vp) == 0) {
 +			if (vnode_getwithref(vp) == 0) {
 +				got = 1;
++			} else if (reasonp != NULL) {
++				*reasonp |= CB_OBS_DB_PATHF_DIRFD_FILE;
 +			}
 +			file_drop(fd);
++		} else if (reasonp != NULL) {
++			*reasonp |= CB_OBS_DB_PATHF_DIRFD_FILE;
 +		}
++	} else if (reasonp != NULL) {
++		*reasonp |= CB_OBS_DB_PATHF_DIRFD_FILE;
 +	}
 +	if (!got) {
 +		return 0;
@@ -2025,6 +2143,9 @@ index 84b9a67..aae31c7 100644
 +	error = vn_getpath(vp, dst, &len);
 +	vnode_put(vp);
 +	if (error != 0) {
++		if (reasonp != NULL) {
++			*reasonp |= CB_OBS_DB_PATHF_DIRFD_PATH;
++		}
 +		dst[0] = '\0';
 +		return 0;
 +	}
@@ -2040,6 +2161,7 @@ index 84b9a67..aae31c7 100644
 +	char base[CB_OBS_DB_PATH_BYTES];
 +	char combined[CB_OBS_DB_PATH_BYTES];
 +	unsigned int flags = 0;
++	unsigned int base_reason = 0;
 +	size_t blen;
 +	size_t rlen;
 +
@@ -2051,10 +2173,18 @@ index 84b9a67..aae31c7 100644
 +	}
 +	dst[0] = '\0';
 +	if (!cb_obs_db_copy_user_path(upath, raw, sizeof(raw), &flags)) {
++		flags |= CB_OBS_DB_PATHF_UNRESOLVED;
++		if (flagsp != NULL) {
++			*flagsp |= flags;
++		}
 +		return 0;
 +	}
 +	if (raw[0] == '/') {
 +		if (!cb_obs_db_path_normalize(raw, dst, dstsize, &flags)) {
++			flags |= CB_OBS_DB_PATHF_UNRESOLVED;
++			if (flagsp != NULL) {
++				*flagsp |= flags;
++			}
 +			return 0;
 +		}
 +		if (flagsp != NULL) {
@@ -2063,9 +2193,9 @@ index 84b9a67..aae31c7 100644
 +		return 1;
 +	}
 +	flags |= CB_OBS_DB_PATHF_AT;
-+	if (!cb_obs_db_dirfd_base(p, fd, base, sizeof(base))) {
++	if (!cb_obs_db_dirfd_base(p, fd, base, sizeof(base), &base_reason)) {
 +		strlcpy(dst, raw, dstsize);
-+		flags |= CB_OBS_DB_PATHF_UNRESOLVED;
++		flags |= CB_OBS_DB_PATHF_UNRESOLVED | base_reason;
 +		if (flagsp != NULL) {
 +			*flagsp |= flags;
 +		}
@@ -2094,6 +2224,10 @@ index 84b9a67..aae31c7 100644
 +		strlcat(combined, raw, sizeof(combined));
 +	}
 +	if (!cb_obs_db_path_normalize(combined, dst, dstsize, &flags)) {
++		flags |= CB_OBS_DB_PATHF_UNRESOLVED;
++		if (flagsp != NULL) {
++			*flagsp |= flags;
++		}
 +		return 0;
 +	}
 +	if (flagsp != NULL) {
@@ -2406,6 +2540,494 @@ index 84b9a67..aae31c7 100644
 +	if (!borrowed && cur != NULLVP) {
 +		vnode_put(cur);
 +	}
++}
++
++static void
++cb_obs_rename_capture_name(const char *name, size_t namelen, char *dst,
++    unsigned int *lenp, unsigned long long *hashp)
++{
++	unsigned long long hash = 1469598103934665603ULL;
++	size_t i;
++	size_t take;
++
++	if (name == NULL) {
++		namelen = 0;
++	}
++	for (i = 0; i < namelen; i++) {
++		hash ^= (unsigned char)name[i];
++		hash *= 1099511628211ULL;
++	}
++	if (dst != NULL) {
++		take = namelen;
++		if (take >= CB_OBS_RENAME_NAME_BYTES) {
++			take = CB_OBS_RENAME_NAME_BYTES - 1;
++		}
++		if (take != 0 && name != NULL) {
++			memcpy(dst, name, take);
++		}
++		dst[take] = '\0';
++	}
++	if (lenp != NULL) {
++		*lenp = (unsigned int)namelen;
++	}
++	if (hashp != NULL) {
++		*hashp = hash;
++	}
++}
++
++static int
++cb_obs_rename_anchor_level(const struct cb_obs_vfs_ident *id)
++{
++	const struct cb_obs_vfs_chain *chain = &cb_obs_rename_anchor_chain;
++	unsigned int i;
++
++	if (id == NULL || id->ptr == 0 ||
++	    __atomic_load_n(&cb_obs_rename_anchor_ready, __ATOMIC_ACQUIRE) == 0) {
++		return -1;
++	}
++	for (i = 0; i < chain->len && i < CB_OBS_VFS_CHAIN_MAX; i++) {
++		if (chain->id[i].ptr == id->ptr &&
++		    chain->id[i].vid == id->vid &&
++		    chain->id[i].mount == id->mount) {
++			return (int)i;
++		}
++	}
++	return -1;
++}
++
++static struct cb_obs_rename_active *
++cb_obs_rename_find_token_locked(unsigned int token)
++{
++	if (token == 0 || token > CB_OBS_RENAME_ACTIVE_SLOTS) {
++		return NULL;
++	}
++	if (!cb_obs_rename_actives[token - 1].active) {
++		return NULL;
++	}
++	return &cb_obs_rename_actives[token - 1];
++}
++
++unsigned int
++cb_obs_db_rename_begin(proc_t p, void *fromnd, void *tond, unsigned int flags)
++{
++	struct cb_obs_rename_active *slot = NULL;
++	struct cb_obs_rename_event *ev;
++	unsigned long long now;
++	unsigned long long tid;
++	unsigned int i;
++
++	if (__atomic_load_n(&cb_obs_rename_anchor_ready, __ATOMIC_ACQUIRE) == 0) {
++		return 0;
++	}
++	now = cb_obs_elapsed_ms();
++	tid = (unsigned long long)thread_tid(current_thread());
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_RENAME_ACTIVE_SLOTS; i++) {
++		if (!cb_obs_rename_actives[i].active) {
++			slot = &cb_obs_rename_actives[i];
++			break;
++		}
++	}
++	if (slot == NULL) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return 0;
++	}
++	memset(slot, 0, sizeof(*slot));
++	slot->active = 1;
++	slot->fromnd = fromnd;
++	slot->tond = tond;
++	ev = &slot->event;
++	ev->when_ms = now;
++	ev->tid = tid;
++	ev->pid = p != NULL ? proc_getpid(p) : 0;
++	ev->uid = p != NULL ? proc_getuid(p) : 0;
++	if (p != NULL && p->p_name != NULL) {
++		strlcpy(ev->proc, p->p_name, sizeof(ev->proc));
++	} else {
++		strlcpy(ev->proc, "kernel", sizeof(ev->proc));
++	}
++	ev->flags = flags;
++	ev->src_parent_level = -1;
++	ev->dst_parent_level = -1;
++	ev->src_child_level = -1;
++	ev->dst_child_level = -1;
++	ev->src_lookup_error = CB_OBS_RENAME_NO_ERR;
++	ev->dst_lookup_error = CB_OBS_RENAME_NO_ERR;
++	ev->auth_error = CB_OBS_RENAME_NO_ERR;
++	ev->vnop_error = CB_OBS_RENAME_NO_ERR;
++	ev->final_error = CB_OBS_RENAME_NO_ERR;
++	__atomic_add_fetch(&cb_obs_rename_active_count, 1, __ATOMIC_ACQ_REL);
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	return i + 1;
++}
++
++void
++cb_obs_db_rename_attempt(unsigned int token)
++{
++	struct cb_obs_rename_active *slot;
++	struct cb_obs_rename_event *ev;
++
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_rename_find_token_locked(token);
++	if (slot != NULL) {
++		ev = &slot->event;
++		ev->attempts++;
++		ev->src_lookup_done = 0;
++		ev->dst_lookup_done = 0;
++		ev->src_lookup_error = CB_OBS_RENAME_NO_ERR;
++		ev->dst_lookup_error = CB_OBS_RENAME_NO_ERR;
++		ev->src_lookup_branch = 0;
++		ev->dst_lookup_branch = 0;
++		ev->src_lookup_source = 0;
++		ev->dst_lookup_source = 0;
++		ev->src_parent_level = -1;
++		ev->dst_parent_level = -1;
++		ev->src_child_level = -1;
++		ev->dst_child_level = -1;
++		ev->src_parent_valid = 0;
++		ev->dst_parent_valid = 0;
++		ev->src_child_valid = 0;
++		ev->dst_child_valid = 0;
++		memset(&ev->src_parent_id, 0, sizeof(ev->src_parent_id));
++		memset(&ev->dst_parent_id, 0, sizeof(ev->dst_parent_id));
++		memset(&ev->src_child_id, 0, sizeof(ev->src_child_id));
++		memset(&ev->dst_child_id, 0, sizeof(ev->dst_child_id));
++		ev->src_name_len = 0;
++		ev->dst_name_len = 0;
++		ev->src_name_hash = 0;
++		ev->dst_name_hash = 0;
++		ev->src_name[0] = '\0';
++		ev->dst_name[0] = '\0';
++		ev->auth_done = 0;
++		ev->auth_error = CB_OBS_RENAME_NO_ERR;
++		ev->vnop_mask = 0;
++		ev->vnop_last_kind = 0;
++		ev->vnop_error = CB_OBS_RENAME_NO_ERR;
++		ev->final_error = CB_OBS_RENAME_NO_ERR;
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_rename_trace_lookup_failed(void *owner, unsigned int branch,
++    unsigned int source, int error, const char *name, size_t namelen,
++    vnode_t dp, vnode_t ni_dvp, vnode_t ni_vp)
++{
++	struct cb_obs_rename_active *slot = NULL;
++	struct cb_obs_vfs_ident dp_id;
++	struct cb_obs_vfs_ident ni_dvp_id;
++	struct cb_obs_vfs_ident ni_vp_id;
++	unsigned long long tid;
++	unsigned int i;
++	unsigned int side = 0;
++	unsigned int use_dp = 0;
++	unsigned int use_nd = 0;
++	unsigned int use_nv = 0;
++
++	if (__atomic_load_n(&cb_obs_rename_anchor_ready, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&cb_obs_rename_active_count, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	tid = (unsigned long long)thread_tid(current_thread());
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_RENAME_ACTIVE_SLOTS; i++) {
++		struct cb_obs_rename_active *candidate = &cb_obs_rename_actives[i];
++		if (!candidate->active || candidate->event.tid != tid) {
++			continue;
++		}
++		if (candidate->fromnd == owner) {
++			slot = candidate;
++			side = CB_OBS_RENAME_SIDE_SRC;
++			break;
++		}
++		if (candidate->tond == owner) {
++			slot = candidate;
++			side = CB_OBS_RENAME_SIDE_DST;
++			break;
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	if (slot == NULL) {
++		return;
++	}
++	memset(&dp_id, 0, sizeof(dp_id));
++	memset(&ni_dvp_id, 0, sizeof(ni_dvp_id));
++	memset(&ni_vp_id, 0, sizeof(ni_vp_id));
++	if (dp != NULLVP &&
++	    (branch != CB_OBS_LOOKUP_BRANCH_BAD2 ||
++	    dp == ni_dvp || dp == ni_vp)) {
++		cb_obs_vfs_ident_read(dp, &dp_id);
++		use_dp = dp_id.ptr != 0;
++	}
++	if (ni_dvp != NULLVP &&
++	    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_dvp == dp)) {
++		cb_obs_vfs_ident_read(ni_dvp, &ni_dvp_id);
++		use_nd = ni_dvp_id.ptr != 0;
++	}
++	if (ni_vp != NULLVP &&
++	    (branch == CB_OBS_LOOKUP_BRANCH_BAD2 || ni_vp == dp)) {
++		cb_obs_vfs_ident_read(ni_vp, &ni_vp_id);
++		use_nv = ni_vp_id.ptr != 0;
++	}
++	lck_mtx_lock(&cb_obs_ls_lock);
++	if (!slot->active || slot->event.tid != tid) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	if (side == CB_OBS_RENAME_SIDE_SRC) {
++		slot->event.src_lookup_done = 1;
++		slot->event.src_lookup_error = error;
++		slot->event.src_lookup_branch = branch;
++		slot->event.src_lookup_source = source;
++		cb_obs_rename_capture_name(name, namelen,
++		    slot->event.src_name, &slot->event.src_name_len,
++		    &slot->event.src_name_hash);
++		if (use_dp) {
++			slot->event.src_parent_id = dp_id;
++			slot->event.src_parent_valid = 1;
++			slot->event.src_parent_level =
++			    cb_obs_rename_anchor_level(&dp_id);
++		} else if (use_nd) {
++			slot->event.src_parent_id = ni_dvp_id;
++			slot->event.src_parent_valid = 1;
++			slot->event.src_parent_level =
++			    cb_obs_rename_anchor_level(&ni_dvp_id);
++		}
++		if (use_nv) {
++			slot->event.src_child_id = ni_vp_id;
++			slot->event.src_child_valid = 1;
++			slot->event.src_child_level =
++			    cb_obs_rename_anchor_level(&ni_vp_id);
++		}
++	} else {
++		slot->event.dst_lookup_done = 1;
++		slot->event.dst_lookup_error = error;
++		slot->event.dst_lookup_branch = branch;
++		slot->event.dst_lookup_source = source;
++		cb_obs_rename_capture_name(name, namelen,
++		    slot->event.dst_name, &slot->event.dst_name_len,
++		    &slot->event.dst_name_hash);
++		if (use_dp) {
++			slot->event.dst_parent_id = dp_id;
++			slot->event.dst_parent_valid = 1;
++			slot->event.dst_parent_level =
++			    cb_obs_rename_anchor_level(&dp_id);
++		} else if (use_nd) {
++			slot->event.dst_parent_id = ni_dvp_id;
++			slot->event.dst_parent_valid = 1;
++			slot->event.dst_parent_level =
++			    cb_obs_rename_anchor_level(&ni_dvp_id);
++		}
++		if (use_nv) {
++			slot->event.dst_child_id = ni_vp_id;
++			slot->event.dst_child_valid = 1;
++			slot->event.dst_child_level =
++			    cb_obs_rename_anchor_level(&ni_vp_id);
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_db_rename_lookup_result(unsigned int token, unsigned int side,
++    int error, struct nameidata *ndp)
++{
++	struct cb_obs_rename_active *slot;
++	struct cb_obs_vfs_ident parent_id;
++	struct cb_obs_vfs_ident child_id;
++	unsigned int have_parent = 0;
++	unsigned int have_child = 0;
++
++	if (token == 0 || token > CB_OBS_RENAME_ACTIVE_SLOTS) {
++		return;
++	}
++	memset(&parent_id, 0, sizeof(parent_id));
++	memset(&child_id, 0, sizeof(child_id));
++	if (error == 0 && ndp != NULL) {
++		if (ndp->ni_dvp != NULLVP) {
++			cb_obs_vfs_ident_read(ndp->ni_dvp, &parent_id);
++			have_parent = parent_id.ptr != 0;
++		}
++		if (ndp->ni_vp != NULLVP) {
++			cb_obs_vfs_ident_read(ndp->ni_vp, &child_id);
++			have_child = child_id.ptr != 0;
++		}
++	}
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_rename_find_token_locked(token);
++	if (slot != NULL) {
++		if (error == 0 && ndp != NULL) {
++			cb_obs_rename_capture_name(ndp->ni_cnd.cn_nameptr,
++			    ndp->ni_cnd.cn_namelen,
++			    side == CB_OBS_RENAME_SIDE_SRC ?
++			    slot->event.src_name : slot->event.dst_name,
++			    side == CB_OBS_RENAME_SIDE_SRC ?
++			    &slot->event.src_name_len : &slot->event.dst_name_len,
++			    side == CB_OBS_RENAME_SIDE_SRC ?
++			    &slot->event.src_name_hash : &slot->event.dst_name_hash);
++			if (side == CB_OBS_RENAME_SIDE_SRC) {
++				slot->event.src_lookup_done = 1;
++				slot->event.src_lookup_error = 0;
++				if (have_parent) {
++					slot->event.src_parent_id = parent_id;
++					slot->event.src_parent_valid = 1;
++					slot->event.src_parent_level =
++					    cb_obs_rename_anchor_level(&parent_id);
++				}
++				if (have_child) {
++					slot->event.src_child_id = child_id;
++					slot->event.src_child_valid = 1;
++					slot->event.src_child_level =
++					    cb_obs_rename_anchor_level(&child_id);
++				}
++			} else {
++				slot->event.dst_lookup_done = 1;
++				slot->event.dst_lookup_error = 0;
++				if (have_parent) {
++					slot->event.dst_parent_id = parent_id;
++					slot->event.dst_parent_valid = 1;
++					slot->event.dst_parent_level =
++					    cb_obs_rename_anchor_level(&parent_id);
++				}
++				if (have_child) {
++					slot->event.dst_child_id = child_id;
++					slot->event.dst_child_valid = 1;
++					slot->event.dst_child_level =
++					    cb_obs_rename_anchor_level(&child_id);
++				}
++			}
++		} else {
++			if (side == CB_OBS_RENAME_SIDE_SRC) {
++				slot->event.src_lookup_done = 1;
++				if (slot->event.src_lookup_error ==
++				    CB_OBS_RENAME_NO_ERR) {
++					slot->event.src_lookup_error = error;
++				}
++			} else {
++				slot->event.dst_lookup_done = 1;
++				if (slot->event.dst_lookup_error ==
++				    CB_OBS_RENAME_NO_ERR) {
++					slot->event.dst_lookup_error = error;
++				}
++			}
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_db_rename_auth_result(unsigned int token, int error)
++{
++	struct cb_obs_rename_active *slot;
++
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_rename_find_token_locked(token);
++	if (slot != NULL) {
++		slot->event.auth_done = 1;
++		slot->event.auth_error = error;
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++void
++cb_obs_db_rename_vnop_result(unsigned int kind, int error)
++{
++	struct cb_obs_rename_active *slot = NULL;
++	unsigned long long tid;
++	unsigned int i;
++
++	if (__atomic_load_n(&cb_obs_rename_active_count, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	tid = (unsigned long long)thread_tid(current_thread());
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_RENAME_ACTIVE_SLOTS; i++) {
++		struct cb_obs_rename_active *candidate = &cb_obs_rename_actives[i];
++		if (candidate->active && candidate->event.tid == tid) {
++			slot = candidate;
++			break;
++		}
++	}
++	if (slot != NULL) {
++		if (kind == CB_OBS_RENAME_VNOP_RENAME) {
++			slot->event.vnop_mask |= CB_OBS_RENAME_VNOP_MASK_RENAME;
++		} else if (kind == CB_OBS_RENAME_VNOP_RENAMEX) {
++			slot->event.vnop_mask |= CB_OBS_RENAME_VNOP_MASK_RENAMEX;
++		} else if (kind == CB_OBS_RENAME_VNOP_COMPOUND) {
++			slot->event.vnop_mask |= CB_OBS_RENAME_VNOP_MASK_COMPOUND;
++		}
++		slot->event.vnop_last_kind = kind;
++		slot->event.vnop_error = error;
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++static int
++cb_obs_rename_event_has_eilseq(const struct cb_obs_rename_event *event)
++{
++	if (event->src_lookup_done && event->src_lookup_error == EILSEQ) {
++		return 1;
++	}
++	if (event->dst_lookup_done && event->dst_lookup_error == EILSEQ) {
++		return 1;
++	}
++	if (event->auth_done && event->auth_error == EILSEQ) {
++		return 1;
++	}
++	if (event->vnop_mask != 0 && event->vnop_error == EILSEQ) {
++		return 1;
++	}
++	return event->final_error == EILSEQ;
++}
++
++void
++cb_obs_db_rename_finish(unsigned int token, int final_error)
++{
++	struct cb_obs_rename_active *slot;
++	struct cb_obs_rename_event *rec;
++	unsigned int relevant;
++	unsigned int has_eilseq;
++	unsigned long long seq;
++
++	lck_mtx_lock(&cb_obs_ls_lock);
++	slot = cb_obs_rename_find_token_locked(token);
++	if (slot == NULL) {
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	relevant = slot->event.src_parent_level >= 0 ||
++	    slot->event.dst_parent_level >= 0 ||
++	    slot->event.src_child_level >= 0 ||
++	    slot->event.dst_child_level >= 0;
++	if (!relevant) {
++		memset(slot, 0, sizeof(*slot));
++		__atomic_sub_fetch(&cb_obs_rename_active_count, 1,
++		    __ATOMIC_ACQ_REL);
++		lck_mtx_unlock(&cb_obs_ls_lock);
++		return;
++	}
++	slot->event.valid = 1;
++	seq = ++cb_obs_rename_seq;
++	slot->event.seq = seq;
++	slot->event.final_error = final_error;
++	has_eilseq = cb_obs_rename_event_has_eilseq(&slot->event);
++	rec = &cb_obs_rename_ring[cb_obs_rename_ring_next];
++	memcpy(rec, &slot->event, sizeof(*rec));
++	cb_obs_rename_ring_next =
++	    (cb_obs_rename_ring_next + 1) % CB_OBS_RENAME_RING_SLOTS;
++	cb_obs_rename_ring_total++;
++	if (has_eilseq && !cb_obs_rename_first_eilseq.valid) {
++		cb_obs_rename_first_eilseq = *rec;
++	}
++	if (final_error == 0) {
++		cb_obs_rename_last_success = *rec;
++	} else if (!cb_obs_rename_first_failure.valid) {
++		cb_obs_rename_first_failure = *rec;
++	}
++	memset(slot, 0, sizeof(*slot));
++	__atomic_sub_fetch(&cb_obs_rename_active_count, 1, __ATOMIC_ACQ_REL);
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	cb_obs_ls_schedule_refresh();
 +}
 +
 +unsigned int
@@ -2868,6 +3490,13 @@ index 84b9a67..aae31c7 100644
 +			if (is_create && !cb_obs_db_first_create_ok.valid) {
 +				cb_obs_db_first_create_ok = event;
 +				cb_obs_db_capture_container_prefix_locked(event.path);
++				if (event.chain.len > 0 &&
++				    __atomic_load_n(&cb_obs_rename_anchor_ready,
++				    __ATOMIC_ACQUIRE) == 0) {
++					cb_obs_rename_anchor_chain = event.chain;
++					__atomic_store_n(&cb_obs_rename_anchor_ready, 1,
++					    __ATOMIC_RELEASE);
++				}
 +			}
 +		}
 +		cb_obs_db_store_fd_locked(p, fd, path, open_class, dpflags,
@@ -2883,6 +3512,28 @@ index 84b9a67..aae31c7 100644
 +	lck_mtx_unlock(&cb_obs_ls_lock);
 +	if (actual_failure || should_refresh) {
 +		cb_obs_ls_schedule_refresh();
++	}
++}
++
++static void
++cb_obs_db_note_unres_flags(unsigned int flags)
++{
++	if ((flags & (CB_OBS_DB_PATHF_UNRESOLVED |
++	    CB_OBS_DB_PATHF_COPYERR | CB_OBS_DB_PATHF_TRUNC |
++	    CB_OBS_DB_PATHF_DIRFD_CWD | CB_OBS_DB_PATHF_DIRFD_FILE |
++	    CB_OBS_DB_PATHF_DIRFD_PATH)) == 0) {
++		return;
++	}
++	if ((flags & CB_OBS_DB_PATHF_DIRFD_CWD) != 0) {
++		__atomic_add_fetch(&cb_obs_mut_unres_cwd, 1, __ATOMIC_RELAXED);
++	} else if ((flags & CB_OBS_DB_PATHF_DIRFD_FILE) != 0) {
++		__atomic_add_fetch(&cb_obs_mut_unres_file, 1, __ATOMIC_RELAXED);
++	} else if ((flags & CB_OBS_DB_PATHF_DIRFD_PATH) != 0) {
++		__atomic_add_fetch(&cb_obs_mut_unres_path, 1, __ATOMIC_RELAXED);
++	} else if ((flags & CB_OBS_DB_PATHF_COPYERR) != 0) {
++		__atomic_add_fetch(&cb_obs_mut_unres_copy, 1, __ATOMIC_RELAXED);
++	} else {
++		__atomic_add_fetch(&cb_obs_mut_unres_other, 1, __ATOMIC_RELAXED);
 +	}
 +}
 +
@@ -2918,6 +3569,12 @@ index 84b9a67..aae31c7 100644
 +	if (op == CB_OBS_DB_OP_RENAME) {
 +		have_b = cb_obs_db_resolve_dir_path(p, tofd, to, path_b,
 +		    sizeof(path_b), &flags_b);
++	}
++	if (__atomic_load_n(&cb_obs_db_container_ready, __ATOMIC_ACQUIRE) != 0) {
++		cb_obs_db_note_unres_flags(flags_a);
++		if (op == CB_OBS_DB_OP_RENAME) {
++			cb_obs_db_note_unres_flags(flags_b);
++		}
 +	}
 +	if (!have_a && !have_b) {
 +		return;
@@ -4885,12 +5542,12 @@ index 84b9a67..aae31c7 100644
 +	}
 +	if (view->frozen) {
 +		cb_obs_text_line(text, size, used, lines,
-+		    "CB-LIVE PG4/4 MUT FROZEN tot=%u ring=%u t=%lluS",
++		    "CB-LIVE PG4/5 MUT FROZEN tot=%u ring=%u t=%lluS",
 +		    view->total, view->ring_count,
 +		    view->frozen_at_ms / 1000ULL);
 +	} else {
 +		cb_obs_text_line(text, size, used, lines,
-+		    "CB-LIVE PG4/4 MUT LIVE tot=%u ring=%u",
++		    "CB-LIVE PG4/5 MUT LIVE tot=%u ring=%u",
 +		    view->total, view->ring_count);
 +	}
 +	for (i = 0; i < CB_OBS_MUT_KEY_COUNT; i++) {
@@ -4915,6 +5572,165 @@ index 84b9a67..aae31c7 100644
 +	}
 +	if (view->recent_count == 0) {
 +		cb_obs_text_line(text, size, used, lines, "MUT recent none");
++	}
++}
++
++static void
++cb_obs_rename_snapshot_display(struct cb_obs_rename_view *view)
++{
++	unsigned int recent;
++	unsigned int start;
++	unsigned int i;
++
++	if (view == NULL) {
++		return;
++	}
++	memset(view, 0, sizeof(*view));
++	lck_mtx_lock(&cb_obs_ls_lock);
++	view->active_count =
++	    __atomic_load_n(&cb_obs_rename_active_count, __ATOMIC_ACQUIRE);
++	view->total_events = cb_obs_rename_ring_total;
++	view->unres_copy =
++	    __atomic_load_n(&cb_obs_mut_unres_copy, __ATOMIC_ACQUIRE);
++	view->unres_cwd =
++	    __atomic_load_n(&cb_obs_mut_unres_cwd, __ATOMIC_ACQUIRE);
++	view->unres_file =
++	    __atomic_load_n(&cb_obs_mut_unres_file, __ATOMIC_ACQUIRE);
++	view->unres_path =
++	    __atomic_load_n(&cb_obs_mut_unres_path, __ATOMIC_ACQUIRE);
++	view->unres_other =
++	    __atomic_load_n(&cb_obs_mut_unres_other, __ATOMIC_ACQUIRE);
++	view->first_eilseq = cb_obs_rename_first_eilseq;
++	view->last_success = cb_obs_rename_last_success;
++	view->first_failure = cb_obs_rename_first_failure;
++	recent = cb_obs_rename_ring_total < CB_OBS_RENAME_VIEW_RECENT ?
++	    cb_obs_rename_ring_total : CB_OBS_RENAME_VIEW_RECENT;
++	view->recent_count = recent;
++	start = (cb_obs_rename_ring_next + CB_OBS_RENAME_RING_SLOTS - recent) %
++	    CB_OBS_RENAME_RING_SLOTS;
++	for (i = 0; i < recent; i++) {
++		view->recent[i] =
++		    cb_obs_rename_ring[(start + i) % CB_OBS_RENAME_RING_SLOTS];
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++}
++
++static void
++cb_obs_rename_error_text(int error, int done, char *buf, size_t size)
++{
++	if (!done) {
++		strlcpy(buf, "-", size);
++	} else {
++		snprintf(buf, size, "%d", error);
++	}
++}
++
++static const char *
++cb_obs_rename_vnop_kind_text(unsigned int kind)
++{
++	switch (kind) {
++	case CB_OBS_RENAME_VNOP_RENAME:
++		return "R";
++	case CB_OBS_RENAME_VNOP_RENAMEX:
++		return "X";
++	case CB_OBS_RENAME_VNOP_COMPOUND:
++		return "C";
++	default:
++		return "-";
++	}
++}
++
++static void
++cb_obs_rename_event_lines(char *text, size_t size, int *used,
++    unsigned int *lines, const char *prefix,
++    const struct cb_obs_rename_event *event)
++{
++	char se[12];
++	char de[12];
++	char ve[12];
++	char ae[12];
++	const char *sb;
++	const char *ss;
++	const char *db;
++	const char *ds;
++	const char *sv;
++	const char *dv;
++
++	if (event == NULL || !event->valid) {
++		cb_obs_text_line(text, size, used, lines, "%s none", prefix);
++		return;
++	}
++	cb_obs_rename_error_text(event->src_lookup_error,
++	    event->src_lookup_done, se, sizeof(se));
++	cb_obs_rename_error_text(event->dst_lookup_error,
++	    event->dst_lookup_done, de, sizeof(de));
++	cb_obs_rename_error_text(event->vnop_error,
++	    event->vnop_mask != 0, ve, sizeof(ve));
++	cb_obs_rename_error_text(event->auth_error,
++	    event->auth_done, ae, sizeof(ae));
++	sb = event->src_lookup_branch != 0 ?
++	    cb_obs_lookup_branch_text(event->src_lookup_branch) : "-";
++	ss = event->src_lookup_source != 0 ?
++	    cb_obs_lookup_source_text(event->src_lookup_source) : "-";
++	db = event->dst_lookup_branch != 0 ?
++	    cb_obs_lookup_branch_text(event->dst_lookup_branch) : "-";
++	ds = event->dst_lookup_source != 0 ?
++	    cb_obs_lookup_source_text(event->dst_lookup_source) : "-";
++	sv = event->src_name[0] != '\0' ? event->src_name : "-";
++	dv = event->dst_name[0] != '\0' ? event->dst_name : "-";
++
++	cb_obs_text_line(text, size, used, lines,
++	    "%s t=%lluS p=%d:%.10s tid=%llu fl=%X",
++	    prefix, event->when_ms / 1000ULL, event->pid, event->proc,
++	    event->tid, event->flags);
++	cb_obs_text_line(text, size, used, lines,
++	    "%s S e=%s b=%s s=%s n=%u h=%016llX",
++	    prefix, se, sb, ss, event->src_name_len,
++	    event->src_name_hash);
++	cb_obs_text_line(text, size, used, lines, "%s S val=%.50s",
++	    prefix, sv);
++	cb_obs_text_line(text, size, used, lines,
++	    "%s D e=%s b=%s s=%s n=%u h=%016llX",
++	    prefix, de, db, ds, event->dst_name_len,
++	    event->dst_name_hash);
++	cb_obs_text_line(text, size, used, lines, "%s D val=%.50s",
++	    prefix, dv);
++	cb_obs_text_line(text, size, used, lines,
++	    "%s V m=%X k=%s ve=%s au=%s fin=%d",
++	    prefix, event->vnop_mask,
++	    cb_obs_rename_vnop_kind_text(event->vnop_last_kind),
++	    ve, ae, event->final_error);
++}
++
++static void
++cb_obs_rename_display(char *text, size_t size, int *used,
++    unsigned int *lines, const struct cb_obs_rename_view *view)
++{
++	unsigned int i;
++
++	if (view == NULL) {
++		cb_obs_text_line(text, size, used, lines, "REN none");
++		return;
++	}
++	cb_obs_text_line(text, size, used, lines,
++	    "CB-LIVE PG5/5 RENAME TRACE");
++	cb_obs_text_line(text, size, used, lines, "REN live act=%u tot=%u",
++	    view->active_count, view->total_events);
++	cb_obs_text_line(text, size, used, lines,
++	    "REN UNRES cp=%u cwd=%u fd=%u pth=%u oth=%u",
++	    view->unres_copy, view->unres_cwd, view->unres_file,
++	    view->unres_path, view->unres_other);
++	cb_obs_rename_event_lines(text, size, used, lines, "REN EIL",
++	    &view->first_eilseq);
++	cb_obs_rename_event_lines(text, size, used, lines, "REN OK",
++	    &view->last_success);
++	cb_obs_rename_event_lines(text, size, used, lines, "REN F1",
++	    &view->first_failure);
++	for (i = 0; i < view->recent_count; i++) {
++		char label[10];
++		snprintf(label, sizeof(label), "REN R%u", i);
++		cb_obs_rename_event_lines(text, size, used, lines, label,
++		    &view->recent[i]);
 +	}
 +}
 +
@@ -4979,7 +5795,7 @@ index 84b9a67..aae31c7 100644
 +static unsigned int
 +cb_obs_page_for_heartbeat(unsigned int seconds)
 +{
-+	unsigned int phase = (seconds / 10U) % 5U;
++	unsigned int phase = (seconds / 10U) % 6U;
 +	if (phase < 2U) {
 +		return 1U;
 +	}
@@ -4989,7 +5805,10 @@ index 84b9a67..aae31c7 100644
 +	if (phase == 3U) {
 +		return 3U;
 +	}
-+	return 4U;
++	if (phase == 4U) {
++		return 4U;
++	}
++	return 5U;
 +}
 +
 +static char cb_obs_redraw_text[3072];
@@ -5040,6 +5859,8 @@ index 84b9a67..aae31c7 100644
 +	    __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE));
 +	if (page == 4U) {
 +		cb_obs_mut_snapshot_display(&cb_obs_mut_view);
++	} else if (page == 5U) {
++		cb_obs_rename_snapshot_display(&cb_obs_rename_view);
 +	}
 +	cb_obs_ls_snapshot_display(cb_obs_redraw_ls_view, &cb_obs_redraw_ls_first, &cb_obs_redraw_ls_latest,
 +	    &cb_obs_redraw_ls_segv, &cb_obs_redraw_ls_abrt);
@@ -5054,7 +5875,7 @@ index 84b9a67..aae31c7 100644
 +
 +	if (page == 1U) {
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
-+		    "CB-LIVE PG1/4 LS A=%u S=%u X=%u V=%u B=%u",
++		    "CB-LIVE PG1/5 LS A=%u S=%u X=%u V=%u B=%u",
 +		    ls_attempts, ls_starts, ls_exits, ls_alive,
 +		    ls_abnormal_count);
 +		for (d = 0; d < CB_OBS_LS_ROLE_COUNT; d++) {
@@ -5122,7 +5943,7 @@ index 84b9a67..aae31c7 100644
 +		    __atomic_load_n(&native_lookup_count, __ATOMIC_ACQUIRE));
 +	} else if (page == 2U) {
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
-+		    "CB-LIVE PG2/4 V=%u/%u X=%u/%u R=%u VR=%u",
++		    "CB-LIVE PG2/5 V=%u/%u X=%u/%u R=%u VR=%u",
 +		    __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
@@ -5287,7 +6108,7 @@ index 84b9a67..aae31c7 100644
 +			same_parent = 1;
 +		}
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
-+		    "CB-LIVE PG3/4 DB PATH/STAGE");
++		    "CB-LIVE PG3/5 DB PATH/STAGE");
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "DBP F_abs=%c S_abs=%c same=%c Ftr=%c Fce=%c Str=%c Sce=%c",
 +		    abs_f ? 'Y' : 'N', abs_s ? 'Y' : 'N',
@@ -5363,9 +6184,12 @@ index 84b9a67..aae31c7 100644
 +		}
 +		cb_obs_db_ident_compare_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_redraw_db.first_failure, &cb_obs_redraw_db.first_create);
-+	} else {
++	} else if (page == 4U) {
 +		cb_obs_mut_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    &cb_obs_mut_view);
++	} else {
++		cb_obs_rename_display(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    &cb_obs_rename_view);
 +	}
 +	while (lines < CB_OBS_TEXT_LINES) {
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines, "%s", "");
@@ -5391,7 +6215,7 @@ index 84b9a67..aae31c7 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +6883,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +7707,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -5399,7 +6223,7 @@ index 84b9a67..aae31c7 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +7092,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +7916,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -5522,6 +6346,45 @@ index 9de68e1..3132628 100644
  	error = writev_internal(p, fd, uio, flags, puguard, retval);
  
  out:
+diff --git a/bsd/vfs/kpi_vfs.c b/bsd/vfs/kpi_vfs.c
+index 6bf58c3..c4811ed 100644
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -4343,6 +4343,8 @@ VNOP_LINK(vnode_t vp, vnode_t tdvp, struct componentname * cnp, vfs_context_t ct
+ 	return _err;
+ }
+ 
++extern void cb_obs_db_rename_vnop_result(unsigned int kind, int error);
++
+ errno_t
+ vn_rename(struct vnode *fdvp, struct vnode **fvpp, struct componentname *fcnp, struct vnode_attr *fvap,
+     struct vnode *tdvp, struct vnode **tvpp, struct componentname *tcnp, struct vnode_attr *tvap,
+@@ -4446,21 +4448,25 @@ vn_rename(struct vnode *fdvp, struct vnode **fvpp, struct componentname *fcnp, s
+ 
+ 	if (batched) {
+ 		_err = VNOP_COMPOUND_RENAME(fdvp, fvpp, fcnp, fvap, tdvp, tvpp, tcnp, tvap, flags, ctx);
++		cb_obs_db_rename_vnop_result(3, _err);
+ 		if (_err != 0) {
+ 			printf("VNOP_COMPOUND_RENAME() returned %d\n", _err);
+ 		}
+ 	} else {
+ 		if (flags) {
+ 			_err = VNOP_RENAMEX(fdvp, *fvpp, fcnp, tdvp, *tvpp, tcnp, flags, ctx);
++			cb_obs_db_rename_vnop_result(2, _err);
+ 			if (_err == ENOTSUP && flags == VFS_RENAME_SECLUDE) {
+ 				// Legacy...
+ 				if ((*fvpp)->v_mount->mnt_vtable->vfc_vfsflags & VFC_VFSVNOP_SECLUDE_RENAME) {
+ 					fcnp->cn_flags |= CN_SECLUDE_RENAME;
+ 					_err = VNOP_RENAME(fdvp, *fvpp, fcnp, tdvp, *tvpp, tcnp, ctx);
++					cb_obs_db_rename_vnop_result(1, _err);
+ 				}
+ 			}
+ 		} else {
+ 			_err = VNOP_RENAME(fdvp, *fvpp, fcnp, tdvp, *tvpp, tcnp, ctx);
++			cb_obs_db_rename_vnop_result(1, _err);
+ 		}
+ 	}
+ 
 diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
 index 522b05f..d0cf84f 100644
 --- a/bsd/vfs/vfs_attrlist.c
@@ -5575,10 +6438,10 @@ index 522b05f..d0cf84f 100644
  	if (vp != NULL) {
  		vnode_put(vp);
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index accd4b0..d91b710 100644
+index accd4b0..03ffb08 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -111,6 +111,19 @@ char native_lookup_log[160][112];
+@@ -111,6 +111,22 @@ char native_lookup_log[160][112];
  volatile unsigned native_lookup_count;
  volatile unsigned native_lookup_err_count;
  volatile unsigned native_lookup_ok_count;
@@ -5595,10 +6458,13 @@ index accd4b0..d91b710 100644
 +extern void cb_obs_vfs_lookup_failed(void *owner, unsigned int branch,
 +    unsigned int source, int error, const char *name, size_t namelen,
 +    vnode_t dp, vnode_t ni_dvp, vnode_t ni_vp);
++extern void cb_obs_rename_trace_lookup_failed(void *owner,
++    unsigned int branch, unsigned int source, int error, const char *name,
++    size_t namelen, vnode_t dp, vnode_t ni_dvp, vnode_t ni_vp);
  static bool
  native_lookup_has(const char *text, const char *part)
  {
-@@ -1168,6 +1181,7 @@ lookup(struct nameidata *ndp)
+@@ -1168,6 +1184,7 @@ lookup(struct nameidata *ndp)
  	int wantparent;                 /* 1 => wantparent or lockparent flag */
  	int rdonly;                     /* lookup read-only flag bit */
  	int dp_authorized = 0;
@@ -5606,7 +6472,7 @@ index accd4b0..d91b710 100644
  	int error = 0;
  	struct componentname *cnp = &ndp->ni_cnd;
  	vfs_context_t ctx = cnp->cn_context;
-@@ -1200,11 +1214,13 @@ lookup(struct nameidata *ndp)
+@@ -1200,11 +1217,13 @@ lookup(struct nameidata *ndp)
  		if ((vnode_getwithref(dp))) {
  			dp = NULLVP;
  			error = ENOENT;
@@ -5620,7 +6486,7 @@ index accd4b0..d91b710 100644
  			goto bad;
  		}
  
-@@ -1213,9 +1229,11 @@ lookup(struct nameidata *ndp)
+@@ -1213,9 +1232,11 @@ lookup(struct nameidata *ndp)
  	}
  dirloop:
  	atroot = 0;
@@ -5632,7 +6498,7 @@ index accd4b0..d91b710 100644
  		dp = NULLVP;
  		goto bad;
  	}
-@@ -1287,6 +1305,7 @@ dirloop:
+@@ -1287,6 +1308,7 @@ dirloop:
  				 */
  				if (vnode_get(dp)) {
  					error = ENOENT;
@@ -5640,7 +6506,7 @@ index accd4b0..d91b710 100644
  					goto bad;
  				}
  			}
-@@ -1306,6 +1325,7 @@ dirloop:
+@@ -1306,6 +1328,7 @@ dirloop:
  				 */
  				if ((vnode_get(dp))) {
  					error = ENOENT;
@@ -5648,7 +6514,7 @@ index accd4b0..d91b710 100644
  					goto bad;
  				}
  				atroot = 1;
-@@ -1317,6 +1337,7 @@ dirloop:
+@@ -1317,6 +1340,7 @@ dirloop:
  			}
  			if (dp->v_mount == NULL) {      /* forced umount */
  				error = EBADF;
@@ -5656,7 +6522,7 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  			tdp = dp;
-@@ -1326,6 +1347,7 @@ dirloop:
+@@ -1326,6 +1350,7 @@ dirloop:
  				vnode_put(tdp);
  				dp = NULLVP;
  				error = ENOENT;
@@ -5664,7 +6530,7 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  
-@@ -1346,11 +1368,13 @@ unionlookup:
+@@ -1346,11 +1371,13 @@ unionlookup:
  
  	if (dp->v_type != VDIR) {
  		error = ENOTDIR;
@@ -5678,7 +6544,7 @@ index accd4b0..d91b710 100644
  			goto lookup_error;
  		}
  	}
-@@ -1397,6 +1421,7 @@ unionlookup:
+@@ -1397,6 +1424,7 @@ unionlookup:
  	error = VNOP_LOOKUP(dp, &ndp->ni_vp, cnp, ctx);
  
  	if (error) {
@@ -5686,7 +6552,7 @@ index accd4b0..d91b710 100644
  lookup_error:
  #if CONFIG_UNION_MOUNTS
  		if ((error == ENOENT) &&
-@@ -1407,11 +1432,13 @@ lookup_error:
+@@ -1407,11 +1435,13 @@ lookup_error:
  			vnode_put(tdp);
  			if (error) {
  				dp = NULLVP;
@@ -5700,7 +6566,7 @@ index accd4b0..d91b710 100644
  			goto unionlookup;
  		}
  #endif /* CONFIG_UNION_MOUNTS */
-@@ -1439,12 +1466,14 @@ lookup_error:
+@@ -1439,12 +1469,14 @@ lookup_error:
  		 */
  		if (cnp->cn_flags & CN_WANTSRSRCFORK) {
  			error = ENOENT;
@@ -5715,7 +6581,7 @@ index accd4b0..d91b710 100644
  			goto bad;
  		}
  		/*
-@@ -1455,6 +1484,7 @@ lookup_error:
+@@ -1455,6 +1487,7 @@ lookup_error:
  		if (cnp->cn_flags & SAVESTART) {
  			if ((vnode_get(ndp->ni_dvp))) {
  				error = ENOENT;
@@ -5723,28 +6589,34 @@ index accd4b0..d91b710 100644
  				goto bad;
  			}
  			ndp->ni_startdir = ndp->ni_dvp;
-@@ -1499,6 +1529,9 @@ returned_from_lookup_path:
+@@ -1499,6 +1532,12 @@ returned_from_lookup_path:
  	native_lookup_ok();
  	return 0;
  bad2:
 +	cb_obs_vfs_lookup_failed((void *)ndp, CB_OBS_LOOKUP_BRANCH_BAD2,
 +	    CB_OBS_LOOKUP_SRC_BAD2, error, cnp->cn_nameptr,
 +	    cnp->cn_namelen, dp, ndp->ni_dvp, ndp->ni_vp);
++	cb_obs_rename_trace_lookup_failed((void *)ndp,
++	    CB_OBS_LOOKUP_BRANCH_BAD2, CB_OBS_LOOKUP_SRC_BAD2, error,
++	    cnp->cn_nameptr, cnp->cn_namelen, dp, ndp->ni_dvp, ndp->ni_vp);
  	if (ndp->ni_dvp) {
  		vnode_put(ndp->ni_dvp);
  	}
-@@ -1513,6 +1546,9 @@ bad2:
+@@ -1513,6 +1552,12 @@ bad2:
  	return error;
  
  bad:
 +	cb_obs_vfs_lookup_failed((void *)ndp, CB_OBS_LOOKUP_BRANCH_BAD,
 +	    cb_lookup_source, error, cnp->cn_nameptr,
 +	    cnp->cn_namelen, dp, ndp->ni_dvp, ndp->ni_vp);
++	cb_obs_rename_trace_lookup_failed((void *)ndp,
++	    CB_OBS_LOOKUP_BRANCH_BAD, cb_lookup_source, error,
++	    cnp->cn_nameptr, cnp->cn_namelen, dp, ndp->ni_dvp, ndp->ni_vp);
  	if (dp) {
  		vnode_put(dp);
  	}
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
-index 9ad2298..a954c57 100644
+index 9ad2298..902ae59 100644
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
 @@ -826,6 +826,9 @@ vfs_notify_mount(vnode_t pdvp)
@@ -6041,7 +6913,95 @@ index 9ad2298..a954c57 100644
  
  #if NAMEDRSRCFORK
  	/* Sync resource fork shadow file if necessary. */
-@@ -9734,16 +9796,29 @@ out1:
+@@ -8982,6 +9044,14 @@ rename_submounts_callback(mount_t mp, void *arg)
+  * Rename files.  Source and destination must either both be directories,
+  * or both not be directories.  If target is a directory, it must be empty.
+  */
++extern unsigned int cb_obs_db_rename_begin(proc_t p, void *fromnd,
++    void *tond, unsigned int flags);
++extern void cb_obs_db_rename_attempt(unsigned int token);
++extern void cb_obs_db_rename_lookup_result(unsigned int token,
++    unsigned int side, int error, struct nameidata *ndp);
++extern void cb_obs_db_rename_auth_result(unsigned int token, int error);
++extern void cb_obs_db_rename_finish(unsigned int token, int final_error);
++
+ /* ARGSUSED */
+ static int
+ renameat_internal(vfs_context_t ctx, int fromfd, user_addr_t from,
+@@ -9017,6 +9087,7 @@ renameat_internal(vfs_context_t ctx, int fromfd, user_addr_t from,
+ 	int continuing = 0;
+ 	vfs_rename_flags_t flags = uflags & VFS_RENAME_FLAGS_MASK;
+ 	int32_t nofollow_any = 0;
++	unsigned int cb_rename_token = 0;
+ 	/* carving out a chunk for structs that are too big to be on stack. */
+ 	struct {
+ 		struct nameidata from_node, to_node;
+@@ -9026,11 +9097,14 @@ renameat_internal(vfs_context_t ctx, int fromfd, user_addr_t from,
+ 	__rename_data = kalloc_type(typeof(*__rename_data), Z_WAITOK);
+ 	fromnd = &__rename_data->from_node;
+ 	tond = &__rename_data->to_node;
++	cb_rename_token = cb_obs_db_rename_begin(vfs_context_proc(ctx),
++	    fromnd, tond, uflags);
+ 
+ 	holding_mntlock = 0;
+ 	do_retry = 0;
+ 	retry_count = 0;
+ retry:
++	cb_obs_db_rename_attempt(cb_rename_token);
+ 	fvp = tvp = NULL;
+ 	fdvp = tdvp = NULL;
+ 	fvap = tvap = NULL;
+@@ -9052,8 +9126,11 @@ retry:
+ continue_lookup:
+ 	if ((fromnd->ni_flag & NAMEI_CONTLOOKUP) != 0 || !continuing) {
+ 		if ((error = nameiat(fromnd, fromfd))) {
++			cb_obs_db_rename_lookup_result(cb_rename_token, 0, error,
++			    fromnd);
+ 			goto out1;
+ 		}
++		cb_obs_db_rename_lookup_result(cb_rename_token, 0, 0, fromnd);
+ 		fdvp = fromnd->ni_dvp;
+ 		fvp  = fromnd->ni_vp;
+ 
+@@ -9064,6 +9141,8 @@ continue_lookup:
+ 
+ 	if ((tond->ni_flag & NAMEI_CONTLOOKUP) != 0 || !continuing) {
+ 		if ((error = nameiat(tond, tofd))) {
++			cb_obs_db_rename_lookup_result(cb_rename_token, 1, error,
++			    tond);
+ 			/*
+ 			 * Translate error code for rename("dir1", "dir2/.").
+ 			 */
+@@ -9072,6 +9151,7 @@ continue_lookup:
+ 			}
+ 			goto out1;
+ 		}
++		cb_obs_db_rename_lookup_result(cb_rename_token, 1, 0, tond);
+ 		tdvp = tond->ni_dvp;
+ 		tvp  = tond->ni_vp;
+ 	}
+@@ -9399,6 +9479,7 @@ continue_lookup:
+ 		error = vn_authorize_renamex_with_paths(fdvp, mntrename ? mnt_fvp : fvp,
+ 		    &fromnd->ni_cnd, from_name, tdvp, tvp, &tond->ni_cnd, to_name, ctx,
+ 		    flags, NULL);
++		cb_obs_db_rename_auth_result(cb_rename_token, error);
+ 		if (error) {
+ 			if (error == ENOENT) {
+ 				if (retry_count < MAX_AUTHORIZE_ENOENT_RETRIES) {
+@@ -9666,6 +9747,7 @@ out1:
+ 		error = vn_authorize_renamex_with_paths(fdvp, fvp,
+ 		    &fromnd->ni_cnd, from_name, tdvp, tvp, &tond->ni_cnd, to_name, ctx,
+ 		    flags, NULL);
++		cb_obs_db_rename_auth_result(cb_rename_token, error);
+ 		if (error && error == ENOENT) {
+ 			if (retry_count < MAX_AUTHORIZE_ENOENT_RETRIES) {
+ 				do_retry = 1;
+@@ -9730,20 +9812,34 @@ out1:
+ 		goto retry;
+ 	}
+ 
++	cb_obs_db_rename_finish(cb_rename_token, error);
+ 	kfree_type(typeof(*__rename_data), __rename_data);
  	return error;
  }
  
@@ -6075,7 +7035,7 @@ index 9ad2298..a954c57 100644
  	if (uap->flags & ~(RENAME_SECLUDE | RENAME_EXCL | RENAME_SWAP | RENAME_NOFOLLOW_ANY)) {
  		return EINVAL;
  	}
-@@ -9752,15 +9827,22 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
+@@ -9752,15 +9848,22 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t
  		return EINVAL;
  	}
  
@@ -6103,7 +7063,7 @@ index 9ad2298..a954c57 100644
  }
  
  /*
-@@ -9928,6 +10010,7 @@ mkdir_extended(proc_t p, struct mkdir_extended_args *uap, __unused int32_t *retv
+@@ -9928,6 +10031,7 @@ mkdir_extended(proc_t p, struct mkdir_extended_args *uap, __unused int32_t *retv
  
  	ciferror = mkdir1at(vfs_context_current(), uap->path, &va, AT_FDCWD,
  	    UIO_USERSPACE);
@@ -6111,7 +7071,7 @@ index 9ad2298..a954c57 100644
  	if (xsecdst != NULL) {
  		kauth_filesec_free(xsecdst);
  	}
-@@ -9938,24 +10021,30 @@ int
+@@ -9938,24 +10042,30 @@ int
  mkdir(proc_t p, struct mkdir_args *uap, __unused int32_t *retval)
  {
  	struct vnode_attr va;
@@ -6146,7 +7106,7 @@ index 9ad2298..a954c57 100644
  }
  
  static int
-@@ -10245,10 +10334,14 @@ err_out:
+@@ -10245,10 +10355,14 @@ err_out:
   */
  /* ARGSUSED */
  int
