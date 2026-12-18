@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..d28e7f3 100644
+index 84b9a67..b248dd3 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..d28e7f3 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,4812 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,4813 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -713,6 +713,7 @@ index 84b9a67..d28e7f3 100644
 +static unsigned int cb_obs_mut_active_total = 0;
 +static unsigned int cb_obs_mut_frozen_idx = 0;
 +static unsigned int cb_obs_mut_frozen_total = 0;
++static unsigned long long cb_obs_mut_seq = 0;
 +static unsigned long long cb_obs_mut_end_seq = 0;
 +static unsigned long long cb_obs_mut_frozen_end_seq = 0;
 +static unsigned long long cb_obs_mut_frozen_ms = 0;
@@ -5004,7 +5005,7 @@ index 84b9a67..d28e7f3 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +6496,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +6497,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -5012,7 +5013,7 @@ index 84b9a67..d28e7f3 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +6705,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +6706,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
