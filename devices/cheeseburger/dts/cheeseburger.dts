@@ -14,13 +14,15 @@
         unixnu,board-id = "oneplus,cheeseburger";
     };
 
-    /* Measured OnePlus 5 6 GiB layout: 0x40000000..0x100000000 low RAM and
-     * 0x100000000..0x1BD8C0000 high RAM. The actual DarwinBoot window is
-     * selected from the live UEFI map; board.toml requests 4 GiB with an
-     * exclusion table so reserved firmware and DMA ranges stay unmapped. */
-    memory@40000000 {
+    /* Direct Android dmesg evidence for serial 16149951: 2025920 total 4 KiB
+     * pages and Normal zone 1559744 pages at 0x100000000 describe the 8 GiB
+     * MSM8998 layout. Physical RAM spans 0x80000000..0x27CCC0000 including
+     * firmware/DMA reserved holes; that is the declared hardware range, not
+     * the memory handed to XNU. DarwinBoot still selects a 4 GiB window from
+     * the live UEFI map and board.toml supplies the exclusion table. */
+    memory@80000000 {
         device_type = "memory";
-        reg = <0x0 0x40000000 0x1 0x7d8c0000>;
+        reg = <0x0 0x80000000 0x1 0xfccc0000>;
     };
 
     /* The pinned common DTSI predates the measured Linux-cheeseburger DTB

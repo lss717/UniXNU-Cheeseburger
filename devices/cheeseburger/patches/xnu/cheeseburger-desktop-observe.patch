@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..3869787 100644
+index 84b9a67..7aefc02 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -181,20 +181,17 @@ index 84b9a67..3869787 100644
  #include <sys/syslog.h>
  #include <sys/malloc.h>
  #include <sys/resourcevar.h>
-@@ -117,6 +121,12 @@
+@@ -117,6 +121,9 @@
  #include <mach/mach_types.h>
  #include <mach/task.h>
  #include <mach/thread_act.h>
 +#if defined(__arm64__)
 +#include <mach/arm/thread_status.h>
-+#include <mach/machine.h>
-+#include <arm/machine_routines.h>
-+#include <arm/cpu_data_internal.h>
 +#endif
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1673,6794 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6772 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -328,7 +325,9 @@ index 84b9a67..3869787 100644
 +extern uint32_t vm_page_excluded_pages;
 +#if defined(__arm64__)
 +extern uint32_t processor_avail_count;
-+extern _Atomic unsigned int cluster_type_num_active_cpus[MAX_CPU_TYPES];
++extern void cb_obs_cpu_state(uint64_t *label_e, uint64_t *label_p,
++    uint64_t *online_e, uint64_t *online_p, unsigned int *online,
++    unsigned int *active_e, unsigned int *active_p, unsigned int *logical);
 +#endif
 +#if CONFIG_MEMORYSTATUS
 +extern int memorystatus_get_pressure_status_kdp(void);
@@ -5120,41 +5119,17 @@ index 84b9a67..3869787 100644
 +    size_t line3_size)
 +{
 +#if defined(__arm64__)
-+	const ml_topology_info_t *topology = ml_get_topology_info();
 +	unsigned long long label_e = 0, label_p = 0;
 +	unsigned long long online_e = 0, online_p = 0;
 +	unsigned int online = 0;
-+	unsigned int active_e = __atomic_load_n(
-+	    &cluster_type_num_active_cpus[CLUSTER_TYPE_E], __ATOMIC_RELAXED);
-+	unsigned int active_p = __atomic_load_n(
-+	    &cluster_type_num_active_cpus[CLUSTER_TYPE_P], __ATOMIC_RELAXED);
-+	unsigned int i;
++	unsigned int active_e = 0;
++	unsigned int active_p = 0;
++	unsigned int logical = 0;
 +
-+	if (topology != NULL) {
-+		for (i = 0; i < topology->num_clusters &&
-+		    i < MAX_CPU_CLUSTERS; i++) {
-+			if (topology->clusters[i].cluster_type == CLUSTER_TYPE_E) {
-+				label_e |= topology->clusters[i].cpu_mask;
-+			} else if (topology->clusters[i].cluster_type ==
-+			    CLUSTER_TYPE_P) {
-+				label_p |= topology->clusters[i].cpu_mask;
-+			}
-+		}
-+		for (i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
-+			cpu_data_t *cpu = CpuDataEntries[i].cpu_data_vaddr;
-+			if (cpu != NULL && cpu->cpu_running) {
-+				const unsigned long long bit = 1ULL << i;
-+				online++;
-+				if ((label_e & bit) != 0) {
-+					online_e |= bit;
-+				} else if ((label_p & bit) != 0) {
-+					online_p |= bit;
-+				}
-+			}
-+		}
-+	}
++	cb_obs_cpu_state(&label_e, &label_p, &online_e, &online_p,
++	    &online, &active_e, &active_p, &logical);
 +	snprintf(line1, line1_size, "HB%06u C0 on%u av%u mi%u",
-+	    seconds, online, processor_avail_count, machine_info.logical_cpu);
++	    seconds, online, processor_avail_count, logical);
 +	snprintf(line2, line2_size, "CL E%02llX P%02llX ON E%02llX P%02llX",
 +	    label_e & 0xFFULL, label_p & 0xFFULL,
 +	    online_e & 0xFFULL, online_p & 0xFFULL);
@@ -6989,7 +6964,7 @@ index 84b9a67..3869787 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8481,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8456,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -6997,7 +6972,7 @@ index 84b9a67..3869787 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8690,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8665,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -8486,10 +8461,29 @@ index dbe250b..414e1ae 100644
 +	return 1;
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
-index 8d6fc13..33e84ff 100644
+index 8d6fc13..53f9dad 100644
 --- a/osfmk/kern/bsd_kern.c
 +++ b/osfmk/kern/bsd_kern.c
-@@ -254,6 +254,70 @@ get_firstthread(task_t task)
+@@ -26,6 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ #include <mach/mach_types.h>
++#include <mach/machine.h>
+ #include <mach/machine/vm_param.h>
+ #include <mach/task.h>
+ 
+@@ -54,6 +55,10 @@
+ 
+ #include <machine/limits.h>
+ #include <sys/codesign.h> /* CS_CDHASH_LEN */
++#if defined(__arm64__)
++#include <arm/cpu_data_internal.h>
++#include <arm/machine_routines.h>
++#endif
+ 
+ #undef thread_should_halt
+ 
+@@ -254,6 +259,136 @@ get_firstthread(task_t task)
  	return thread;
  }
  
@@ -8554,6 +8548,72 @@ index 8d6fc13..33e84ff 100644
 +	}
 +	if (system_ms != NULL) {
 +		*system_ms = system_ns / 1000000ULL;
++	}
++}
++
++void
++cb_obs_cpu_state(uint64_t *label_e, uint64_t *label_p,
++    uint64_t *online_e, uint64_t *online_p, unsigned int *online,
++    unsigned int *active_e, unsigned int *active_p,
++    unsigned int *machine_logical)
++{
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	extern _Atomic unsigned int cluster_type_num_active_cpus[MAX_CPU_TYPES];
++	uint64_t labels_e = 0, labels_p = 0;
++	uint64_t running_e = 0, running_p = 0;
++	unsigned int running = 0;
++	unsigned int i;
++
++	if (topology != NULL) {
++		for (i = 0; i < topology->num_clusters &&
++		    i < MAX_CPU_CLUSTERS; i++) {
++			if (topology->clusters[i].cluster_type == CLUSTER_TYPE_E) {
++				labels_e |= topology->clusters[i].cpu_mask;
++			} else if (topology->clusters[i].cluster_type ==
++			    CLUSTER_TYPE_P) {
++				labels_p |= topology->clusters[i].cpu_mask;
++			}
++		}
++		for (i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
++			cpu_data_t *cpu = CpuDataEntries[i].cpu_data_vaddr;
++			if (cpu != NULL && cpu->cpu_running) {
++				const uint64_t bit = 1ULL << i;
++				running++;
++				if ((labels_e & bit) != 0) {
++					running_e |= bit;
++				} else if ((labels_p & bit) != 0) {
++					running_p |= bit;
++				}
++			}
++		}
++	}
++	if (label_e != NULL) {
++		*label_e = labels_e;
++	}
++	if (label_p != NULL) {
++		*label_p = labels_p;
++	}
++	if (online_e != NULL) {
++		*online_e = running_e;
++	}
++	if (online_p != NULL) {
++		*online_p = running_p;
++	}
++	if (online != NULL) {
++		*online = running;
++	}
++	if (active_e != NULL) {
++		*active_e = __atomic_load_n(
++		    &cluster_type_num_active_cpus[CLUSTER_TYPE_E],
++		    __ATOMIC_RELAXED);
++	}
++	if (active_p != NULL) {
++		*active_p = __atomic_load_n(
++		    &cluster_type_num_active_cpus[CLUSTER_TYPE_P],
++		    __ATOMIC_RELAXED);
++	}
++	if (machine_logical != NULL) {
++		*machine_logical = machine_info.logical_cpu;
 +	}
 +}
 +
