@@ -1530,6 +1530,13 @@ extern "C" bool cheeseburger_ufs_phy_window(CheeseburgerUfsWindow *window)
  * NativeRamBlock's persistence hooks are declared weak_import; provide
  * explicit mode=0 functions so the kernel link resolves them while keeping
  * the Data volume volatile and never touching a persistent store window. */
+/* This board's 40 GiB Data seed is explicitly pure memory. Opt the large
+ * NativeRamBlock path into on-demand modified pages without enabling UFS. */
+extern "C" unsigned native_ram_block_volatile_big(void)
+{
+    return 1;
+}
+
 extern "C" unsigned native_ufs_store_mode(void)
 {
     return 0;

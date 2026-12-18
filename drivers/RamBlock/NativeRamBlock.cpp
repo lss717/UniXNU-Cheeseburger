@@ -20,6 +20,7 @@
 #include "SparseDisk.h"
 #include "PersistOverlay.h"
 #include "DirectDisk.h"
+#include "BigVolatileDisk.h"
 
 extern "C" {
 extern unsigned long gPhysBase, gPhysSize;
@@ -27,12 +28,23 @@ extern unsigned long gPhysBase, gPhysSize;
 bool ml_static_mfree_prepare(vm_offset_t, vm_size_t) __attribute__((weak_import));
 void IODTFreeLoaderInfo(const char *, void *, int);
 int native_ram_block_volume_device(const char *, dev_t *, char *, size_t);
+// Board opt-in: only a board whose Data volume is explicitly pure memory implements this. Persistent boards leave it absent,
+// so an absent or failed persistent store can never fall back to volatile large-disk writes.
+unsigned native_ram_block_volatile_big(void) __attribute__((weak_import));
 volatile uint32_t native_ram_block_ready = 0;
 volatile uint64_t native_ram_block_bytes = 0;
 volatile uint64_t native_ram_block_reads = 0;
 volatile uint64_t native_ram_block_writes = 0;
 volatile uint64_t native_ram_block_failures = 0;
 volatile uint64_t native_ram_block_resident_bytes = 0;
+volatile uint64_t native_ram_block_write_bytes = 0;
+volatile uint64_t native_ram_block_refused_writes = 0;
+volatile uint32_t native_ram_block_first_error = 0;
+volatile uint32_t native_ram_block_first_error_write = 0;
+volatile uint64_t native_ram_block_first_error_bytes = 0;
+volatile uint64_t native_ram_block_first_error_seconds = 0;
+volatile uint32_t native_ram_block_volatile_big_state = 0;
+volatile uint64_t native_ram_block_volatile_big_pages = 0;
 volatile uint32_t native_ram_block_sparse = 0;
 volatile uint32_t native_ram_block_seed_released = 0;   // pages of the loader's packed seed returned to the VM
 uint8_t native_ram_block_seed_sha256[32];
@@ -64,6 +76,19 @@ volatile uint64_t native_data_persist_pages = 0, native_data_persist_loaded = 0,
                   native_data_persist_present = 0;
 }
 
+static void ramBlockNoteError(IOReturn status, uint64_t bytes, bool write) {
+  if (!status) return;
+  uint32_t expected = 0;
+  if (__atomic_compare_exchange_n(&native_ram_block_first_error, &expected, static_cast<uint32_t>(status), false,
+                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    native_ram_block_first_error_write = write ? 1 : 0;
+    native_ram_block_first_error_bytes = bytes;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    native_ram_block_first_error_seconds = ns / 1000000000ULL;
+  }
+}
+
 class NativeRamBlock : public IOBlockStorageDevice {
   OSDeclareDefaultStructors(NativeRamBlock)
   IOLock *gate = nullptr;
@@ -71,10 +96,11 @@ class NativeRamBlock : public IOBlockStorageDevice {
   uint64_t capacity = 0;
   bool online = false;
   RamSparseDisk sparse = {};
-  // A disk above 2 GiB keeps only the nonzero pages of its seed (SeedDisk.h), in memory proportional to the content, and is served by the
-  // direct (store-backed) path alone: it needs the persistent store open read-write, or its requests fail.
+  // A disk above 2 GiB keeps only the nonzero pages of its seed (SeedDisk.h), in memory proportional to the content. A persistent
+  // board serves it from the store-backed direct path; an explicitly pure-memory board keeps changed pages in bigVolatile.
   SeedDisk big = {};
-  bool isBig = false;
+  BigVolatileDisk bigVolatile = {};
+  bool isBig = false, volatileBig = false;
   uint8_t seedHash[32] = {};
   persist::Overlay overlay;
   uint8_t *overlayBits = nullptr, *stage = nullptr;   // stage: kStagePages pages, one write or read run
@@ -384,6 +410,10 @@ bool NativeRamBlock::start(IOService *provider)
       big.page=static_cast<uint8_t **>(IOMallocZero((nonzero?nonzero:1)*sizeof(uint8_t *)));
       if(!big.index||!big.page||!seedImportSparse(big,memory,bytes,ops))return false;
       isBig=true;sparse.bytes=logical;
+      if(&native_ram_block_volatile_big && native_ram_block_volatile_big() &&
+         (!&native_ufs_store_mode || native_ufs_store_mode()==0)) {
+        volatileBig=true;
+      }
     }else{
       sparse.bytes=logical;
       sparse.pages=static_cast<uint8_t **>(IOMallocZero((logical/4096)*sizeof(uint8_t *)));
@@ -417,6 +447,8 @@ bool NativeRamBlock::start(IOService *provider)
   memcpy(native_ram_block_seed_sha256,seedHash,32);
   native_ram_block_bytes = logical;
   native_ram_block_sparse=(sparse.pages||isBig)?1:0;
+  native_ram_block_volatile_big_state=volatileBig?1:0;
+  native_ram_block_volatile_big_pages=0;
   native_ram_block_resident_bytes=isBig?big.resident:sparse.pages?sparse.resident:logical;
   // The medium is memory or, with the persistent store, flash: neither seeks. IOMediaBSDClient answers DKIOCISSOLIDSTATE from this
   // dictionary, found from any media above this device; without it XNU treats the disk as rotating (the swap thresholds of a hard
@@ -460,7 +492,8 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
     __atomic_fetch_add(&native_data_io_gate_ticks, waited, __ATOMIC_RELAXED);
     for (uint64_t seen = __atomic_load_n(&native_data_io_max_ticks, __ATOMIC_RELAXED); spent > seen &&
          !__atomic_compare_exchange_n(&native_data_io_max_ticks, &seen, spent, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED);) {}
-    if (result) __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED);
+    if (out && done) __atomic_fetch_add(&native_ram_block_write_bytes, done, __ATOMIC_RELAXED);
+    if (result) { __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED); ramBlockNoteError(result, bytes, out); }
     IOLockLock(gate);
     if (!--inflight && !online) IOLockWakeup(gate, &inflight, false);
     IOLockUnlock(gate);
@@ -468,9 +501,9 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
     return kIOReturnSuccess;
   }
   uint64_t actual;bool noMemory=false;
-  if(isBig && !direct) {
-    // Before the store is attached (APFS probes the disk for its volume UUID long before the kernel asks for the Data volume, which is what
-    // attaches the store) a disk this size is read from its seed alone; it has no volatile mode, so writes wait.
+  if(isBig && !direct && !volatileBig) {
+    // Persistent/read-only large disks serve probes from the seed and wait for their store. Only a board that explicitly
+    // opted into the pure-memory large-disk mode reaches bigVolatile below.
     if(buffer->getDirection()==kIODirectionIn) {
       struct SeedReadOps {
         IOMemoryDescriptor *buffer;
@@ -487,25 +520,35 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
       }
       __atomic_fetch_add(&native_ram_block_reads,1,__ATOMIC_RELAXED);
       IOReturn early=done==bytes?kIOReturnSuccess:kIOReturnIOError;
-      if(early)__atomic_fetch_add(&native_ram_block_failures,1,__ATOMIC_RELAXED);
+      if(early){__atomic_fetch_add(&native_ram_block_failures,1,__ATOMIC_RELAXED);ramBlockNoteError(early,bytes,false);}
       IOLockUnlock(gate);
       completion->action(completion->target,completion->parameter,early,done);
       return kIOReturnSuccess;
     }
+    __atomic_fetch_add(&native_ram_block_refused_writes,1,__ATOMIC_RELAXED);
+    __atomic_fetch_add(&native_ram_block_failures,1,__ATOMIC_RELAXED);
+    ramBlockNoteError(kIOReturnNotReady,bytes,true);
     IOLockUnlock(gate);return kIOReturnNotReady;
   }
   if(sparse.pages||isBig){
     struct Operations {
       IOMemoryDescriptor *buffer;
       uint8_t *allocate(){return static_cast<uint8_t *>(IOMallocZero(4096));}
+      uint8_t *allocatePage(){return allocate();}
+      void freePage(uint8_t *p){IOFree(p,4096);}
+      void *allocateTable(size_t n){return IOMallocZero(n);}
+      void freeTable(void *p,size_t n){IOFree(p,n);}
       uint64_t read(uint64_t at,void *p,uint64_t n){return buffer->readBytes(at,p,n);}
       uint64_t copy(uint64_t at,const void *p,uint64_t n){return buffer->writeBytes(at,p,n);}
     } ops={buffer};
     bool write=buffer->getDirection()==kIODirectionOut;
-    {
-    actual=ramSparseIO(sparse,write,block*512,bytes,ops,noMemory);
+    if(isBig) {
+      actual=bigVolatileIO(big,bigVolatile,write,block*512,bytes,ops,ops,noMemory);
+      native_ram_block_volatile_big_pages=bigVolatile.count;
+    } else {
+      actual=ramSparseIO(sparse,write,block*512,bytes,ops,noMemory);
     }
-    if(!direct && write && actual==bytes && overlay.active && !overlay.readOnly){
+    if(!isBig && !direct && write && actual==bytes && overlay.active && !overlay.readOnly){
       StoreOps store;
       uint64_t firstPage=block*512/4096,lastPage=(block*512+bytes-1)/4096;
       for(uint64_t i=firstPage;i<=lastPage && overlay.active;){
@@ -520,7 +563,7 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
     }
     if(write)__atomic_fetch_add(&native_ram_block_writes,1,__ATOMIC_RELAXED);
     else __atomic_fetch_add(&native_ram_block_reads,1,__ATOMIC_RELAXED);
-    native_ram_block_resident_bytes=isBig?big.resident:sparse.resident;
+    native_ram_block_resident_bytes=isBig?big.resident+bigVolatile.resident:sparse.resident;
   }else if (buffer->getDirection() == kIODirectionIn) {
     actual = buffer->writeBytes(0, memory + block * 512, bytes);
     __atomic_fetch_add(&native_ram_block_reads, 1, __ATOMIC_RELAXED);
@@ -529,7 +572,8 @@ IOReturn NativeRamBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 blo
     __atomic_fetch_add(&native_ram_block_writes, 1, __ATOMIC_RELAXED);
   }
   IOReturn status = actual == bytes ? kIOReturnSuccess : noMemory ? kIOReturnNoMemory : kIOReturnIOError;
-  if (status) __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED);
+  if (status) { __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED); ramBlockNoteError(status, bytes, buffer->getDirection() == kIODirectionOut); }
+  if (buffer->getDirection() == kIODirectionOut && actual) __atomic_fetch_add(&native_ram_block_write_bytes, actual, __ATOMIC_RELAXED);
   const uint64_t left = mach_absolute_time(), spent = left - entered;
   if (buffer->getDirection() == kIODirectionOut) {
     __atomic_fetch_add(&native_data_io_writes, 1, __ATOMIC_RELAXED);
@@ -610,10 +654,17 @@ void NativeRamBlock::free()
   stageCount = 0;
   if (stage) { IOFree(stage, kStagePages * persist::kBlock); stage = nullptr; }
   if (isBig) {
+    struct FreeOps {
+      void freePage(uint8_t *p){IOFree(p,4096);}
+      void freeTable(void *p,size_t n){IOFree(p,n);}
+    } fops;
+    bigVolatile.clear(fops);
+    native_ram_block_volatile_big_pages=0;
+    native_ram_block_volatile_big_state=0;
     for (uint64_t k = 0; k < big.count; ++k) IOFree(big.page[k], 4096);
     if (big.index) IOFree(big.index, (big.capacity ? big.capacity : 1) * sizeof(uint64_t));
     if (big.page) IOFree(big.page, (big.capacity ? big.capacity : 1) * sizeof(uint8_t *));
-    big = {}; isBig = false;
+    big = {}; isBig = false; volatileBig = false;
   }
   if (gate) { IOLockFree(gate); gate = nullptr; }
   if (poolLock) { IOLockFree(poolLock); poolLock = nullptr; }

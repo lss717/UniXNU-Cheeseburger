@@ -191,7 +191,7 @@ index 84b9a67..8c02bab 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6023 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6033 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -285,6 +285,8 @@ index 84b9a67..8c02bab 100644
 +extern volatile unsigned int native_lookup_count;
 +extern volatile unsigned int native_lookup_err_count;
 +extern volatile unsigned int native_lookup_ok_count;
++extern volatile unsigned long long native_ram_block_write_bytes, native_ram_block_refused_writes, native_ram_block_first_error_seconds, native_ram_block_volatile_big_pages;
++extern volatile unsigned int native_ram_block_first_error, native_ram_block_first_error_write, native_ram_block_volatile_big_state;
 +extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
 +#define CB_OBS_TARGET_COUNT 6
@@ -5970,6 +5972,14 @@ index 84b9a67..8c02bab 100644
 +		    __atomic_load_n(&native_keyevents_status, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_aks_opens, __ATOMIC_ACQUIRE),
 +		    __atomic_load_n(&native_aks_calls, __ATOMIC_ACQUIRE));
++		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
++		    "RB WB=%llu RF=%llu E0=%08X T=%lluS B=%u M=%llu",
++		    __atomic_load_n(&native_ram_block_write_bytes, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_ram_block_refused_writes, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_ram_block_first_error, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_ram_block_first_error_seconds, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_ram_block_volatile_big_state, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_ram_block_volatile_big_pages, __ATOMIC_ACQUIRE));
 +		cb_obs_text_line(cb_obs_redraw_text, sizeof(cb_obs_redraw_text), &used, &lines,
 +		    "CB-LIVE SB A=%u O=%u X=%u R=%u V=%u",
 +		    __atomic_load_n(&sb->attempts, __ATOMIC_ACQUIRE),
