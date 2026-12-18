@@ -191,7 +191,7 @@ index 84b9a67..8c02bab 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6048 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6216 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -213,6 +213,10 @@ index 84b9a67..8c02bab 100644
 +extern unsigned int cb_obs_snapshot_threads(task_t task, thread_t *threads,
 +    uint64_t *tids, unsigned int capacity, uint64_t skip_tid, unsigned int *totalp);
 +void cb_obs_redraw_status(void);
++int cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size);
++static void cb_obs_publish_compact_stacks(void);
 +void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
 +extern int cheeseburger_fb_status(const char *text);
@@ -374,6 +378,19 @@ index 84b9a67..8c02bab 100644
 +static struct cb_obs_sample cb_obs_sb_sample;
 +static struct cb_obs_sample cb_obs_ls_sample;
 +static struct cb_obs_sample cb_obs_mg_sample;
++static struct cb_obs_sample cb_obs_bb_sample;
++#define CB_OBS_COMPACT_STACK_SLOTS 6
++#define CB_OBS_COMPACT_ARMS 8
++struct cb_obs_compact_stack {
++	unsigned int seq;
++	unsigned int slide;
++	unsigned long long tid;
++	unsigned int frames;
++	int error;
++	unsigned long long addrs[CB_OBS_COMPACT_ARMS];
++};
++static struct cb_obs_compact_stack cb_obs_compact_stacks[CB_OBS_COMPACT_STACK_SLOTS];
++static volatile unsigned int cb_obs_compact_stack_seq;
 +struct cb_obs_io_stats {
 +	unsigned int calls;
 +	unsigned int errors;
@@ -1152,13 +1169,16 @@ index 84b9a67..8c02bab 100644
 +	}
 +	elapsed_ms = cb_obs_elapsed_ms();
 +	cb_obs_observe_transfer();
-+	/* MobileGestaltHelper has priority; lsd and SpringBoard follow. */
++	/* MobileGestaltHelper first, then the render path and its observers. */
 +	cb_obs_sample_process(&cb_obs_targets[5], &cb_obs_mg_sample,
 +	    sample_no, elapsed_ms, true);
-+	cb_obs_sample_process(&cb_obs_targets[4], &cb_obs_ls_sample,
++	cb_obs_sample_process(&cb_obs_targets[0], &cb_obs_bb_sample,
 +	    sample_no, elapsed_ms, true);
 +	cb_obs_sample_process(&cb_obs_targets[1], &cb_obs_sb_sample,
 +	    sample_no, elapsed_ms, false);
++	cb_obs_sample_process(&cb_obs_targets[4], &cb_obs_ls_sample,
++	    sample_no, elapsed_ms, true);
++	cb_obs_publish_compact_stacks();
 +	__atomic_store_n(&cb_obs_sample_ms, elapsed_ms, __ATOMIC_RELEASE);
 +	__atomic_store_n(&cb_obs_sample_round, sample_no, __ATOMIC_RELEASE);
 +	__atomic_store_n(&cb_obs_sample_busy, 0, __ATOMIC_RELEASE);
@@ -4592,6 +4612,154 @@ index 84b9a67..8c02bab 100644
 +}
 +
 +static void
++cb_obs_fill_compact_stack(struct cb_obs_compact_stack *dst,
++    const struct cb_obs_sample *sample, bool worker, unsigned int pick_no)
++{
++	unsigned int picked[4] = {};
++	unsigned int picked_count;
++	unsigned long long tid = sample->main_tid;
++	unsigned int frames = sample->main_frames;
++	int error = sample->main_error;
++	const uintptr_t *bt = sample->main_bt;
++	unsigned int i;
++
++	memset(dst, 0, sizeof(*dst));
++	dst->seq = sample->seq;
++	dst->slide = sample->slide;
++	if (sample->seq == 0 || sample->pid == 0) {
++		return;
++	}
++	if (worker) {
++		picked_count = cb_obs_pick_workers(sample, picked, 4);
++		if (pick_no >= picked_count) {
++			return;
++		}
++		tid = sample->worker_tid[picked[pick_no]];
++		frames = sample->worker_frames[picked[pick_no]];
++		error = sample->worker_error[picked[pick_no]];
++		bt = sample->worker_bt[picked[pick_no]];
++	}
++	if (frames > CB_OBS_SAMPLE_FRAMES) {
++		frames = CB_OBS_SAMPLE_FRAMES;
++	}
++	dst->tid = tid;
++	dst->frames = frames;
++	dst->error = error;
++	if (frames > CB_OBS_COMPACT_ARMS) {
++		frames = CB_OBS_COMPACT_ARMS;
++	}
++	for (i = 0; i < frames; i++) {
++		dst->addrs[i] = cb_obs_cache_off(bt[i]);
++	}
++}
++
++static void
++cb_obs_publish_compact_stacks(void)
++{
++	__atomic_add_fetch(&cb_obs_compact_stack_seq, 1, __ATOMIC_ACQ_REL);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[0],
++	    &cb_obs_bb_sample, false, 0);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[1],
++	    &cb_obs_bb_sample, true, 0);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[2],
++	    &cb_obs_bb_sample, true, 1);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[3],
++	    &cb_obs_bb_sample, true, 2);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[4],
++	    &cb_obs_bb_sample, true, 3);
++	cb_obs_fill_compact_stack(&cb_obs_compact_stacks[5],
++	    &cb_obs_sb_sample, false, 0);
++	__atomic_add_fetch(&cb_obs_compact_stack_seq, 1, __ATOMIC_ACQ_REL);
++}
++
++static void
++cb_obs_format_compact_addrs(char *dst, size_t size,
++    const struct cb_obs_compact_stack *stack, unsigned int start,
++    unsigned int count)
++{
++	size_t off = 0;
++	unsigned int i;
++
++	if (size == 0) {
++		return;
++	}
++	dst[0] = '\0';
++	for (i = 0; i < count; i++) {
++		int n = snprintf(dst + off, size - off, "%s%08llX",
++		    i == 0 ? "" : "/", stack->addrs[start + i]);
++		if (n < 0 || (size_t)n >= size - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++}
++
++int
++cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	static const char *const tags[CB_OBS_COMPACT_STACK_SLOTS] = {
++	    "B0", "B1", "B2", "B3", "B4", "S0"
++	};
++	struct cb_obs_compact_stack snap;
++	unsigned int phase = (seconds / 10U) % 7U;
++	unsigned int index;
++	unsigned int attempts;
++	unsigned int count;
++	bool stable = false;
++
++	if (phase == 0) {
++		return 0;
++	}
++	index = phase - 1U;
++	for (attempts = 0; attempts < 4; attempts++) {
++		unsigned int seq = __atomic_load_n(&cb_obs_compact_stack_seq,
++		    __ATOMIC_ACQUIRE);
++		if (seq == 0) {
++			return 0;
++		}
++		if (seq & 1U) {
++			continue;
++		}
++		memcpy(&snap, &cb_obs_compact_stacks[index], sizeof(snap));
++		__atomic_thread_fence(__ATOMIC_SEQ_CST);
++		if (__atomic_load_n(&cb_obs_compact_stack_seq,
++		    __ATOMIC_ACQUIRE) == seq) {
++			stable = true;
++			break;
++		}
++	}
++	if (!stable) {
++		return 0;
++	}
++	if (snap.tid == 0) {
++		snprintf(line1, line1_size, "HB%u %s#%02u none",
++		    seconds, tags[index], snap.seq);
++	} else {
++		snprintf(line1, line1_size,
++		    "HB%u %s#%02u S%08X t%llu f%u/e%d", seconds,
++		    tags[index], snap.seq, snap.slide, snap.tid,
++		    snap.frames, snap.error);
++	}
++	line2[0] = '\0';
++	line3[0] = '\0';
++	count = snap.frames;
++	if (count > CB_OBS_COMPACT_ARMS) {
++		count = CB_OBS_COMPACT_ARMS;
++	}
++	if (count != 0) {
++		unsigned int first = count > 4 ? 4 : count;
++		cb_obs_format_compact_addrs(line2, line2_size, &snap, 0, first);
++		if (count > 4) {
++			cb_obs_format_compact_addrs(line3, line3_size, &snap,
++			    4, count - 4);
++		}
++	}
++	return 1;
++}
++
++static void
 +cb_obs_sample_summary(char *text, size_t size, int *used,
 +    unsigned int *lines, const struct cb_obs_sample *sample,
 +    const char *label, bool workers)
@@ -6240,7 +6408,7 @@ index 84b9a67..8c02bab 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +7707,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +7900,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -6248,7 +6416,7 @@ index 84b9a67..8c02bab 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +7916,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8109,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -7281,7 +7449,7 @@ index dbe250b..9db313c 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,371 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,381 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -7314,6 +7482,9 @@ index dbe250b..9db313c 100644
 +extern volatile int cb_obs_mg_exit_rv;
 +extern volatile unsigned int cb_obs_mg_exit_ns;
 +extern volatile unsigned long long cb_obs_mg_exit_code;
++extern int cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size);
 +#define CB_FB_HANDOFF_BASE   0x9D400000ULL
 +#define CB_FB_HANDOFF_WIDTH  1080u
 +#define CB_FB_HANDOFF_HEIGHT 1920u
@@ -7327,7 +7498,7 @@ index dbe250b..9db313c 100644
 + * excluded from NativeLegacyDisplayCheeseburger's source/destination grid. */
 +#define CB_FB_COMPACT_X      6u
 +#define CB_FB_COMPACT_Y      6u
-+#define CB_FB_COMPACT_W      248u
++#define CB_FB_COMPACT_W      288u
 +#define CB_FB_COMPACT_H      60u
 +#define CB_FB_COMPACT_LINE   20u
 +#define CB_FB_PATTERN_X      80u
@@ -7595,7 +7766,7 @@ index dbe250b..9db313c 100644
 +int
 +cheeseburger_fb_heartbeat(unsigned int seconds)
 +{
-+	char line1[64], line2[96], line3[128], pname[9] = "?";
++	char line1[96], line2[96], line3[128], pname[9] = "?";
 +	char srate[8] = "--", drate[8] = "--";
 +	unsigned int state, points, snb, dnb, sch, dch, pid, i;
 +	unsigned int mgx, mgns;
@@ -7611,35 +7782,42 @@ index dbe250b..9db313c 100644
 +	if (!cheeseburger_fb_prepare()) {
 +		return 0;
 +	}
-+	state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
-+	points = __atomic_load_n(&native_legacy_sample_points, __ATOMIC_ACQUIRE);
-+	snb = __atomic_load_n(&native_legacy_sample_src_nonblack, __ATOMIC_ACQUIRE);
-+	dnb = __atomic_load_n(&native_legacy_sample_dst_nonblack, __ATOMIC_ACQUIRE);
-+	sch = __atomic_load_n(&native_legacy_sample_src_changes, __ATOMIC_ACQUIRE);
-+	dch = __atomic_load_n(&native_legacy_sample_dst_changes, __ATOMIC_ACQUIRE);
-+	pid = __atomic_load_n(&native_legacy_sample_submit_pid, __ATOMIC_ACQUIRE);
-+	for (i = 0; i < 8; i++) {
-+		pname[i] = __atomic_load_n(&native_legacy_sample_submit_name[i], __ATOMIC_ACQUIRE);
++	/* One page in seven rotates through backboardd main, four bounded
++	 * backboardd workers and SpringBoard main. The other phases retain the
++	 * compact source/destination/change telemetry. The 36-character rows
++	 * fit the 288x60 block; no large status page is ever painted. */
++	if (!cb_obs_compact_stack_lines(seconds, line1, sizeof(line1),
++	    line2, sizeof(line2), line3, sizeof(line3))) {
++		state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
++		points = __atomic_load_n(&native_legacy_sample_points, __ATOMIC_ACQUIRE);
++		snb = __atomic_load_n(&native_legacy_sample_src_nonblack, __ATOMIC_ACQUIRE);
++		dnb = __atomic_load_n(&native_legacy_sample_dst_nonblack, __ATOMIC_ACQUIRE);
++		sch = __atomic_load_n(&native_legacy_sample_src_changes, __ATOMIC_ACQUIRE);
++		dch = __atomic_load_n(&native_legacy_sample_dst_changes, __ATOMIC_ACQUIRE);
++		pid = __atomic_load_n(&native_legacy_sample_submit_pid, __ATOMIC_ACQUIRE);
++		for (i = 0; i < 8; i++) {
++			pname[i] = __atomic_load_n(&native_legacy_sample_submit_name[i], __ATOMIC_ACQUIRE);
++		}
++		pname[8] = '\0';
++		if ((state & 1U) && points != 0) {
++			snprintf(srate, sizeof(srate), "%u%%", (snb * 100U + points / 2) / points);
++		}
++		if ((state & 2U) && points != 0) {
++			snprintf(drate, sizeof(drate), "%u%%", (dnb * 100U + points / 2) / points);
++		}
++		mgx = __atomic_load_n(&cb_obs_mg_exits, __ATOMIC_ACQUIRE);
++		mgrv = __atomic_load_n(&cb_obs_mg_exit_rv, __ATOMIC_ACQUIRE);
++		mgns = __atomic_load_n(&cb_obs_mg_exit_ns, __ATOMIC_ACQUIRE);
++		mgcode = __atomic_load_n(&cb_obs_mg_exit_code, __ATOMIC_ACQUIRE);
++		snprintf(line1, sizeof(line1), "HB%06u XF%u/%u FR%u/%u", seconds,
++		    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE),
++		    __atomic_load_n(&native_legacy_sample_retire, __ATOMIC_ACQUIRE));
++		snprintf(line2, sizeof(line2), "S%s D%s C%u/%u U%X", srate, drate, sch, dch, state);
++		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
++		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
 +	}
-+	pname[8] = '\0';
-+	if ((state & 1U) && points != 0) {
-+		snprintf(srate, sizeof(srate), "%u%%", (snb * 100U + points / 2) / points);
-+	}
-+	if ((state & 2U) && points != 0) {
-+		snprintf(drate, sizeof(drate), "%u%%", (dnb * 100U + points / 2) / points);
-+	}
-+	mgx = __atomic_load_n(&cb_obs_mg_exits, __ATOMIC_ACQUIRE);
-+	mgrv = __atomic_load_n(&cb_obs_mg_exit_rv, __ATOMIC_ACQUIRE);
-+	mgns = __atomic_load_n(&cb_obs_mg_exit_ns, __ATOMIC_ACQUIRE);
-+	mgcode = __atomic_load_n(&cb_obs_mg_exit_code, __ATOMIC_ACQUIRE);
-+	snprintf(line1, sizeof(line1), "HB%06u XF%u/%u FR%u/%u", seconds,
-+	    __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE),
-+	    __atomic_load_n(&native_legacy_sample_retire, __ATOMIC_ACQUIRE));
-+	snprintf(line2, sizeof(line2), "S%s D%s C%u/%u U%X", srate, drate, sch, dch, state);
-+	snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
-+	    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
 +	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
 +	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
 +	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
