@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..55295fc 100644
+index 84b9a67..d9274cd 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..55295fc 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,5147 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,5221 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -527,14 +527,22 @@ index 84b9a67..55295fc 100644
 +#define CB_OBS_MUT_PROC_BYTES 17
 +#define CB_OBS_MUT_VIEW_PATH 160
 +#define CB_OBS_MUT_VIEW_RECENT 4
-+#define CB_OBS_VFS_CHAIN_DAEMON 0x1U
-+#define CB_OBS_VFS_CHAIN_DATA 0x2U
-+#define CB_OBS_VFS_CHAIN_CONTAINERS 0x4U
++#define CB_OBS_VFS_CHAIN_MAX 6
++#define CB_OBS_VFS_CHAIN_STOP_NONE 0U
++#define CB_OBS_VFS_CHAIN_STOP_DEPTH 1U
++#define CB_OBS_VFS_CHAIN_STOP_PARENT_NULL 2U
++#define CB_OBS_VFS_CHAIN_STOP_START_NULL 3U
 +
 +struct cb_obs_vfs_ident {
 +	unsigned long long ptr;
 +	unsigned long long vid;
 +	unsigned long long mount;
++};
++
++struct cb_obs_vfs_chain {
++	unsigned int len;
++	unsigned int stop;
++	struct cb_obs_vfs_ident id[CB_OBS_VFS_CHAIN_MAX];
 +};
 +
 +struct cb_obs_db_fd {
@@ -594,10 +602,7 @@ index 84b9a67..55295fc 100644
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
 +	struct cb_obs_vfs_ident ok_parent_id;
-+	unsigned int chain_flags;
-+	struct cb_obs_vfs_ident chain_daemon_id;
-+	struct cb_obs_vfs_ident chain_data_id;
-+	struct cb_obs_vfs_ident chain_containers_id;
++	struct cb_obs_vfs_chain chain;
 +	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +	char path[CB_OBS_DB_PATH_BYTES];
 +	char path2[CB_OBS_DB_PATH_BYTES];
@@ -633,10 +638,7 @@ index 84b9a67..55295fc 100644
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
 +	struct cb_obs_vfs_ident ok_parent_id;
-+	unsigned int chain_flags;
-+	struct cb_obs_vfs_ident chain_daemon_id;
-+	struct cb_obs_vfs_ident chain_data_id;
-+	struct cb_obs_vfs_ident chain_containers_id;
++	struct cb_obs_vfs_chain chain;
 +	char failed_component[CB_OBS_VFS_COMP_BYTES];
 +};
 +
@@ -740,6 +742,7 @@ index 84b9a67..55295fc 100644
 +static volatile unsigned int cb_obs_mut_frozen = 0;
 +static char cb_obs_db_container_prefix[CB_OBS_DB_PATH_BYTES];
 +static unsigned int cb_obs_db_container_prefix_len = 0;
++static char cb_obs_db_container_component[64];
 +static char cb_obs_db_parent_prefix[CB_OBS_DB_PATH_BYTES];
 +static unsigned int cb_obs_db_parent_prefix_len = 0;
 +static char cb_obs_db_ancestor_path[CB_OBS_MUT_ANCESTOR_MAX][CB_OBS_DB_PATH_BYTES];
@@ -2196,6 +2199,15 @@ index 84b9a67..55295fc 100644
 +	memcpy(cb_obs_db_container_prefix, path, plen);
 +	cb_obs_db_container_prefix[plen] = '\0';
 +	cb_obs_db_container_prefix_len = (unsigned int)plen;
++	{
++		const char *base = strrchr(cb_obs_db_container_prefix, '/');
++		if (base != NULL && base[1] != '\0') {
++			strlcpy(cb_obs_db_container_component, base + 1,
++			    sizeof(cb_obs_db_container_component));
++		} else {
++			cb_obs_db_container_component[0] = '\0';
++		}
++	}
 +	cb_obs_db_setup_mut_scope_locked(cb_obs_db_container_prefix);
 +	__atomic_store_n(&cb_obs_db_container_ready, 1, __ATOMIC_RELEASE);
 +	return 1;
@@ -2354,6 +2366,68 @@ index 84b9a67..55295fc 100644
 +	id->mount = (unsigned long long)(uintptr_t)vnode_mount(vp);
 +}
 +
++static void
++cb_obs_vfs_chain_capture(vnode_t start, struct cb_obs_vfs_chain *out)
++{
++	vnode_t cur;
++	int borrowed = 1;
++
++	if (out == NULL) {
++		return;
++	}
++	memset(out, 0, sizeof(*out));
++	if (start == NULLVP) {
++		out->stop = CB_OBS_VFS_CHAIN_STOP_START_NULL;
++		return;
++	}
++	cur = start;
++	while (out->len < CB_OBS_VFS_CHAIN_MAX) {
++		vnode_t parent;
++
++		cb_obs_vfs_ident_read(cur, &out->id[out->len]);
++		out->len++;
++		if (out->len >= CB_OBS_VFS_CHAIN_MAX) {
++			out->stop = CB_OBS_VFS_CHAIN_STOP_DEPTH;
++			break;
++		}
++		parent = vnode_getparent(cur);
++		if (!borrowed && cur != NULLVP) {
++			vnode_put(cur);
++		}
++		if (parent == NULLVP) {
++			out->stop = CB_OBS_VFS_CHAIN_STOP_PARENT_NULL;
++			cur = NULLVP;
++			borrowed = 1;
++			break;
++		}
++		cur = parent;
++		borrowed = 0;
++	}
++	if (!borrowed && cur != NULLVP) {
++		vnode_put(cur);
++	}
++}
++
++static int
++cb_obs_vfs_probe_active_matches(unsigned long long owner_id,
++    unsigned long long tid)
++{
++	unsigned int i;
++	int found = 0;
++
++	lck_mtx_lock(&cb_obs_ls_lock);
++	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
++		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
++		if (candidate->active && candidate->owner == owner_id &&
++		    candidate->tid == tid) {
++			found = 1;
++			break;
++		}
++	}
++	lck_mtx_unlock(&cb_obs_ls_lock);
++	return found;
++}
++
 +unsigned int
 +cb_obs_vfs_open_begin(proc_t p, user_addr_t upath, int user_space, int fmode,
 +    void *owner)
@@ -2457,11 +2531,7 @@ index 84b9a67..55295fc 100644
 +		memset(&slot->ni_dvp_id, 0, sizeof(slot->ni_dvp_id));
 +		memset(&slot->ni_vp_id, 0, sizeof(slot->ni_vp_id));
 +		memset(&slot->ok_parent_id, 0, sizeof(slot->ok_parent_id));
-+		slot->chain_flags = 0;
-+		memset(&slot->chain_daemon_id, 0, sizeof(slot->chain_daemon_id));
-+		memset(&slot->chain_data_id, 0, sizeof(slot->chain_data_id));
-+		memset(&slot->chain_containers_id, 0,
-+		    sizeof(slot->chain_containers_id));
++		memset(&slot->chain, 0, sizeof(slot->chain));
 +		slot->vfs_flags = 0;
 +		slot->failed_component[0] = '\0';
 +	}
@@ -2477,9 +2547,11 @@ index 84b9a67..55295fc 100644
 +	struct cb_obs_vfs_ident dp_id;
 +	struct cb_obs_vfs_ident ni_dvp_id;
 +	struct cb_obs_vfs_ident ni_vp_id;
++	struct cb_obs_vfs_chain failed_chain;
 +	unsigned long long tid;
 +	unsigned long long owner_id;
 +	unsigned int i;
++	int have_chain = 0;
 +
 +	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
 +	    __atomic_load_n(&cb_obs_vfs_active_count, __ATOMIC_ACQUIRE) == 0) {
@@ -2487,6 +2559,12 @@ index 84b9a67..55295fc 100644
 +	}
 +	tid = (unsigned long long)thread_tid(current_thread());
 +	owner_id = (unsigned long long)(uintptr_t)owner;
++	memset(&failed_chain, 0, sizeof(failed_chain));
++	if (branch == CB_OBS_LOOKUP_BRANCH_BAD && dp != NULLVP &&
++	    cb_obs_vfs_probe_active_matches(owner_id, tid)) {
++		cb_obs_vfs_chain_capture(dp, &failed_chain);
++		have_chain = 1;
++	}
 +	memset(&dp_id, 0, sizeof(dp_id));
 +	memset(&ni_dvp_id, 0, sizeof(ni_dvp_id));
 +	memset(&ni_vp_id, 0, sizeof(ni_vp_id));
@@ -2532,6 +2610,10 @@ index 84b9a67..55295fc 100644
 +		slot->dp_id = dp_id;
 +		slot->ni_dvp_id = ni_dvp_id;
 +		slot->ni_vp_id = ni_vp_id;
++		slot->chain = failed_chain;
++		if (!have_chain) {
++			slot->chain.stop = CB_OBS_VFS_CHAIN_STOP_NONE;
++		}
 +		slot->failed_component[0] = '\0';
 +		slot->vfs_flags &= ~CB_OBS_VFS_FLAG_COMP_TRUNC;
 +		if (name != NULL && namelen > 0) {
@@ -2547,83 +2629,20 @@ index 84b9a67..55295fc 100644
 +	lck_mtx_unlock(&cb_obs_ls_lock);
 +}
 +
-+static int
-+cb_obs_vfs_name_equals(const char *name, size_t namelen, const char *literal)
-+{
-+	size_t llen = strlen(literal);
-+
-+	return name != NULL && namelen == llen &&
-+	    memcmp(name, literal, llen) == 0;
-+}
-+
-+void
-+cb_obs_vfs_lookup_ok(void *owner, const char *name, size_t namelen,
-+    vnode_t dvp, vnode_t vp)
-+{
-+	struct cb_obs_vfs_probe *slot = NULL;
-+	struct cb_obs_vfs_ident dvp_id;
-+	struct cb_obs_vfs_ident vp_id;
-+	unsigned long long tid;
-+	unsigned long long owner_id;
-+	unsigned int i;
-+
-+	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
-+	    __atomic_load_n(&cb_obs_vfs_active_count, __ATOMIC_ACQUIRE) == 0 ||
-+	    name == NULL || namelen == 0) {
-+		return;
-+	}
-+	memset(&dvp_id, 0, sizeof(dvp_id));
-+	memset(&vp_id, 0, sizeof(vp_id));
-+	if (dvp != NULLVP) {
-+		cb_obs_vfs_ident_read(dvp, &dvp_id);
-+	}
-+	if (vp != NULLVP) {
-+		cb_obs_vfs_ident_read(vp, &vp_id);
-+	}
-+	tid = (unsigned long long)thread_tid(current_thread());
-+	owner_id = (unsigned long long)(uintptr_t)owner;
-+	lck_mtx_lock(&cb_obs_ls_lock);
-+	for (i = 0; i < CB_OBS_VFS_PROBE_SLOTS; i++) {
-+		struct cb_obs_vfs_probe *candidate = &cb_obs_vfs_probes[i];
-+		if (candidate->active && candidate->owner == owner_id &&
-+		    candidate->tid == tid) {
-+			slot = candidate;
-+			break;
-+		}
-+	}
-+	if (slot != NULL) {
-+		if (cb_obs_vfs_name_equals(name, namelen, "InternalDaemon")) {
-+			slot->chain_daemon_id = vp_id;
-+			if (dvp != NULLVP) {
-+				slot->chain_data_id = dvp_id;
-+				slot->chain_flags |= CB_OBS_VFS_CHAIN_DATA;
-+			}
-+			slot->chain_flags |= CB_OBS_VFS_CHAIN_DAEMON;
-+		} else if (cb_obs_vfs_name_equals(name, namelen, "Data")) {
-+			slot->chain_data_id = vp_id;
-+			slot->chain_flags |= CB_OBS_VFS_CHAIN_DATA;
-+			if (dvp != NULLVP) {
-+				slot->chain_containers_id = dvp_id;
-+				slot->chain_flags |= CB_OBS_VFS_CHAIN_CONTAINERS;
-+			}
-+		} else if (cb_obs_vfs_name_equals(name, namelen,
-+		    "Containers")) {
-+			slot->chain_containers_id = vp_id;
-+			slot->chain_flags |= CB_OBS_VFS_CHAIN_CONTAINERS;
-+		}
-+	}
-+	lck_mtx_unlock(&cb_obs_ls_lock);
-+}
-+
 +void
 +cb_obs_vfs_namei_result(unsigned int token, int error, int parent_obtained,
 +    vnode_t parent_vp)
 +{
 +	struct cb_obs_vfs_probe *slot;
 +	struct cb_obs_vfs_ident parent_id;
++	struct cb_obs_vfs_chain ok_chain;
 +
 +	if (token == 0 || token > CB_OBS_VFS_PROBE_SLOTS) {
 +		return;
++	}
++	memset(&ok_chain, 0, sizeof(ok_chain));
++	if (error == 0 && parent_obtained && parent_vp != NULLVP) {
++		cb_obs_vfs_chain_capture(parent_vp, &ok_chain);
 +	}
 +	cb_obs_vfs_ident_read(parent_vp, &parent_id);
 +	slot = &cb_obs_vfs_probes[token - 1];
@@ -2648,6 +2667,7 @@ index 84b9a67..55295fc 100644
 +			memset(&slot->ni_dvp_id, 0, sizeof(slot->ni_dvp_id));
 +			memset(&slot->ni_vp_id, 0, sizeof(slot->ni_vp_id));
 +			slot->ok_parent_id = parent_id;
++			slot->chain = ok_chain;
 +		} else {
 +			memset(&slot->ok_parent_id, 0, sizeof(slot->ok_parent_id));
 +		}
@@ -2771,10 +2791,7 @@ index 84b9a67..55295fc 100644
 +		event->ni_dvp_id = best->ni_dvp_id;
 +		event->ni_vp_id = best->ni_vp_id;
 +		event->ok_parent_id = best->ok_parent_id;
-+		event->chain_flags = best->chain_flags;
-+		event->chain_daemon_id = best->chain_daemon_id;
-+		event->chain_data_id = best->chain_data_id;
-+		event->chain_containers_id = best->chain_containers_id;
++		event->chain = best->chain;
 +		strlcpy(event->failed_component, best->failed_component,
 +		    sizeof(event->failed_component));
 +		best->ready = 0;
@@ -4680,28 +4697,81 @@ index 84b9a67..55295fc 100644
 +	    label, dp_vid, nd_vid, nv_vid, cb_obs_ident_low32(mount));
 +}
 +
++static char
++cb_obs_vfs_chain_stop_char(unsigned int stop)
++{
++	switch (stop) {
++	case CB_OBS_VFS_CHAIN_STOP_DEPTH:
++		return 'D';
++	case CB_OBS_VFS_CHAIN_STOP_PARENT_NULL:
++		return 'P';
++	case CB_OBS_VFS_CHAIN_STOP_START_NULL:
++		return 'N';
++	default:
++		return '-';
++	}
++}
++
 +static void
 +cb_obs_db_chain_line(char *text, size_t size, int *used,
 +    unsigned int *lines, const char *label,
 +    const struct cb_obs_db_event *event)
 +{
-+	unsigned int dn = 0;
-+	unsigned int da = 0;
-+	unsigned int co = 0;
-+	unsigned int mount = 0;
++	unsigned int len = 0;
++	unsigned int stop = CB_OBS_VFS_CHAIN_STOP_NONE;
 +
-+	if (event == NULL || !event->valid ||
-+	    (event->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) == 0) {
-+		cb_obs_text_line(text, size, used, lines, "%s CH none", label);
-+		return;
++	if (event != NULL && event->valid) {
++		len = event->chain.len;
++		stop = event->chain.stop;
 +	}
-+	dn = cb_obs_ident_low32(event->chain_daemon_id.vid);
-+	da = cb_obs_ident_low32(event->chain_data_id.vid);
-+	co = cb_obs_ident_low32(event->chain_containers_id.vid);
-+	mount = cb_obs_ident_low32(event->chain_daemon_id.mount);
-+	cb_obs_text_line(text, size, used, lines,
-+	    "%s CH dn=%08X da=%08X co=%08X m=%08X",
-+	    label, dn, da, co, mount);
++	if (len > 0) {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s CH len=%u st=%c top=%08X/%08X",
++		    label, len, cb_obs_vfs_chain_stop_char(stop),
++		    cb_obs_ident_low32(event->chain.id[0].vid),
++		    cb_obs_ident_low32(event->chain.id[0].mount));
++	} else {
++		cb_obs_text_line(text, size, used, lines,
++		    "%s CH len=0 st=%c", label,
++		    cb_obs_vfs_chain_stop_char(stop));
++	}
++}
++
++static int
++cb_obs_db_failure_compare_index(const struct cb_obs_db_event *failure)
++{
++	const char *comp;
++	size_t len;
++
++	if (failure == NULL || !failure->valid ||
++	    failure->failed_component[0] == '\0') {
++		return -1;
++	}
++	comp = failure->failed_component;
++	len = strlen(comp);
++	if (strcmp(comp, "Caches") == 0) {
++		return 1;
++	}
++	if (strcmp(comp, "Library") == 0) {
++		return 2;
++	}
++	if (cb_obs_db_container_component[0] != '\0' &&
++	    strcmp(comp, cb_obs_db_container_component) == 0) {
++		return 3;
++	}
++	if (strcmp(comp, "InternalDaemon") == 0) {
++		return 4;
++	}
++	if (strcmp(comp, "Data") == 0) {
++		return 5;
++	}
++	if (strnstr(comp, "SystemDataOnly-", len) != NULL ||
++	    strnstr(comp, ".csstore", len) != NULL ||
++	    strnstr(comp, "LaunchServices.error", len) != NULL ||
++	    strnstr(comp, "ls-", len) != NULL) {
++		return 0;
++	}
++	return -1;
 +}
 +
 +static void
@@ -4712,9 +4782,13 @@ index 84b9a67..55295fc 100644
 +	unsigned long long fm = 0;
 +	unsigned long long sm = 0;
 +	char same = 'U';
-+	char dn = 'U';
-+	char da = 'U';
-+	char co = 'U';
++	char ptr_same = 'U';
++	char vid_same = 'U';
++	char mnt_same = 'U';
++	char eq = 'U';
++	unsigned int fv = 0;
++	unsigned int sv = 0;
++	int idx = -1;
 +
 +	if (failure != NULL && failure->valid && failure->vfs_valid) {
 +		if (failure->dp_valid) {
@@ -4730,29 +4804,29 @@ index 84b9a67..55295fc 100644
 +	if (fm != 0 && sm != 0) {
 +		same = fm == sm ? 'Y' : 'N';
 +	}
-+	if (failure != NULL && failure->valid &&
-+	    success != NULL && success->valid) {
-+		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) != 0 &&
-+		    (success->chain_flags & CB_OBS_VFS_CHAIN_DAEMON) != 0) {
-+			dn = failure->chain_daemon_id.vid ==
-+			    success->chain_daemon_id.vid ? 'Y' : 'N';
-+		}
-+		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_DATA) != 0 &&
-+		    (success->chain_flags & CB_OBS_VFS_CHAIN_DATA) != 0) {
-+			da = failure->chain_data_id.vid ==
-+			    success->chain_data_id.vid ? 'Y' : 'N';
-+		}
-+		if ((failure->chain_flags & CB_OBS_VFS_CHAIN_CONTAINERS) != 0 &&
-+		    (success->chain_flags & CB_OBS_VFS_CHAIN_CONTAINERS) != 0) {
-+			co = failure->chain_containers_id.vid ==
-+			    success->chain_containers_id.vid ? 'Y' : 'N';
++	if (failure != NULL && failure->valid && failure->chain.len > 0 &&
++	    success != NULL && success->valid && success->chain.len > 0) {
++		idx = cb_obs_db_failure_compare_index(failure);
++		if (idx >= 0 && (unsigned int)idx < success->chain.len) {
++			const struct cb_obs_vfs_ident *fi =
++			    &failure->chain.id[0];
++			const struct cb_obs_vfs_ident *si =
++			    &success->chain.id[idx];
++			ptr_same = fi->ptr == si->ptr ? 'Y' : 'N';
++			vid_same = fi->vid == si->vid ? 'Y' : 'N';
++			mnt_same = fi->mount == si->mount ? 'Y' : 'N';
++			eq = (ptr_same == 'Y' && vid_same == 'Y' &&
++			    mnt_same == 'Y') ? 'Y' : 'N';
++			fv = cb_obs_ident_low32(fi->vid);
++			sv = cb_obs_ident_low32(si->vid);
 +		}
 +	}
 +	cb_obs_text_line(text, size, used, lines,
 +	    "DBM mnt same=%c F=%08X S=%08X", same,
 +	    cb_obs_ident_low32(fm), cb_obs_ident_low32(sm));
 +	cb_obs_text_line(text, size, used, lines,
-+	    "DBM ch dn=%c da=%c co=%c", dn, da, co);
++	    "DBM CH idx=%d eq=%c P=%c V=%c M=%c fv=%08X sv=%08X",
++	    idx, eq, ptr_same, vid_same, mnt_same, fv, sv);
 +}
 +
 +static const char *
@@ -5339,7 +5413,7 @@ index 84b9a67..55295fc 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +6831,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +6905,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -5347,7 +5421,7 @@ index 84b9a67..55295fc 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +7040,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +7114,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -5523,10 +5597,10 @@ index 522b05f..d0cf84f 100644
  	if (vp != NULL) {
  		vnode_put(vp);
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index accd4b0..d4afb53 100644
+index accd4b0..d91b710 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -111,6 +111,21 @@ char native_lookup_log[160][112];
+@@ -111,6 +111,19 @@ char native_lookup_log[160][112];
  volatile unsigned native_lookup_count;
  volatile unsigned native_lookup_err_count;
  volatile unsigned native_lookup_ok_count;
@@ -5543,33 +5617,10 @@ index accd4b0..d4afb53 100644
 +extern void cb_obs_vfs_lookup_failed(void *owner, unsigned int branch,
 +    unsigned int source, int error, const char *name, size_t namelen,
 +    vnode_t dp, vnode_t ni_dvp, vnode_t ni_vp);
-+extern void cb_obs_vfs_lookup_ok(void *owner, const char *name,
-+    size_t namelen, vnode_t dvp, vnode_t vp);
  static bool
  native_lookup_has(const char *text, const char *part)
  {
-@@ -875,7 +890,11 @@ lookup_handle_found_vnode(struct nameidata *ndp, struct componentname *cnp, int
- 	vnode_t dp;
- 	int error;
- 	char *cp;
-+	const char *cb_lookup_name;
-+	size_t cb_lookup_namelen;
- 
-+	cb_lookup_name = cnp->cn_nameptr;
-+	cb_lookup_namelen = cnp->cn_namelen;
- 	dp = ndp->ni_vp;
- 	*keep_going = 0;
- 
-@@ -910,6 +929,8 @@ lookup_handle_found_vnode(struct nameidata *ndp, struct componentname *cnp, int
- 	if (error) {
- 		goto out;
- 	}
-+	cb_obs_vfs_lookup_ok((void *)ndp, cb_lookup_name, cb_lookup_namelen,
-+	    ndp->ni_dvp, ndp->ni_vp);
- 
- #if CONFIG_MACF
- 	if (vfs_flags(vnode_mount(dp)) & MNT_MULTILABEL) {
-@@ -1168,6 +1189,7 @@ lookup(struct nameidata *ndp)
+@@ -1168,6 +1181,7 @@ lookup(struct nameidata *ndp)
  	int wantparent;                 /* 1 => wantparent or lockparent flag */
  	int rdonly;                     /* lookup read-only flag bit */
  	int dp_authorized = 0;
@@ -5577,7 +5628,7 @@ index accd4b0..d4afb53 100644
  	int error = 0;
  	struct componentname *cnp = &ndp->ni_cnd;
  	vfs_context_t ctx = cnp->cn_context;
-@@ -1200,11 +1222,13 @@ lookup(struct nameidata *ndp)
+@@ -1200,11 +1214,13 @@ lookup(struct nameidata *ndp)
  		if ((vnode_getwithref(dp))) {
  			dp = NULLVP;
  			error = ENOENT;
@@ -5591,7 +5642,7 @@ index accd4b0..d4afb53 100644
  			goto bad;
  		}
  
-@@ -1213,9 +1237,11 @@ lookup(struct nameidata *ndp)
+@@ -1213,9 +1229,11 @@ lookup(struct nameidata *ndp)
  	}
  dirloop:
  	atroot = 0;
@@ -5603,7 +5654,7 @@ index accd4b0..d4afb53 100644
  		dp = NULLVP;
  		goto bad;
  	}
-@@ -1287,6 +1313,7 @@ dirloop:
+@@ -1287,6 +1305,7 @@ dirloop:
  				 */
  				if (vnode_get(dp)) {
  					error = ENOENT;
@@ -5611,7 +5662,7 @@ index accd4b0..d4afb53 100644
  					goto bad;
  				}
  			}
-@@ -1306,6 +1333,7 @@ dirloop:
+@@ -1306,6 +1325,7 @@ dirloop:
  				 */
  				if ((vnode_get(dp))) {
  					error = ENOENT;
@@ -5619,7 +5670,7 @@ index accd4b0..d4afb53 100644
  					goto bad;
  				}
  				atroot = 1;
-@@ -1317,6 +1345,7 @@ dirloop:
+@@ -1317,6 +1337,7 @@ dirloop:
  			}
  			if (dp->v_mount == NULL) {      /* forced umount */
  				error = EBADF;
@@ -5627,7 +5678,7 @@ index accd4b0..d4afb53 100644
  				goto bad;
  			}
  			tdp = dp;
-@@ -1326,6 +1355,7 @@ dirloop:
+@@ -1326,6 +1347,7 @@ dirloop:
  				vnode_put(tdp);
  				dp = NULLVP;
  				error = ENOENT;
@@ -5635,7 +5686,7 @@ index accd4b0..d4afb53 100644
  				goto bad;
  			}
  
-@@ -1346,11 +1376,13 @@ unionlookup:
+@@ -1346,11 +1368,13 @@ unionlookup:
  
  	if (dp->v_type != VDIR) {
  		error = ENOTDIR;
@@ -5649,7 +5700,7 @@ index accd4b0..d4afb53 100644
  			goto lookup_error;
  		}
  	}
-@@ -1397,6 +1429,7 @@ unionlookup:
+@@ -1397,6 +1421,7 @@ unionlookup:
  	error = VNOP_LOOKUP(dp, &ndp->ni_vp, cnp, ctx);
  
  	if (error) {
@@ -5657,7 +5708,7 @@ index accd4b0..d4afb53 100644
  lookup_error:
  #if CONFIG_UNION_MOUNTS
  		if ((error == ENOENT) &&
-@@ -1407,11 +1440,13 @@ lookup_error:
+@@ -1407,11 +1432,13 @@ lookup_error:
  			vnode_put(tdp);
  			if (error) {
  				dp = NULLVP;
@@ -5671,7 +5722,7 @@ index accd4b0..d4afb53 100644
  			goto unionlookup;
  		}
  #endif /* CONFIG_UNION_MOUNTS */
-@@ -1439,12 +1474,14 @@ lookup_error:
+@@ -1439,12 +1466,14 @@ lookup_error:
  		 */
  		if (cnp->cn_flags & CN_WANTSRSRCFORK) {
  			error = ENOENT;
@@ -5686,7 +5737,7 @@ index accd4b0..d4afb53 100644
  			goto bad;
  		}
  		/*
-@@ -1455,6 +1492,7 @@ lookup_error:
+@@ -1455,6 +1484,7 @@ lookup_error:
  		if (cnp->cn_flags & SAVESTART) {
  			if ((vnode_get(ndp->ni_dvp))) {
  				error = ENOENT;
@@ -5694,7 +5745,7 @@ index accd4b0..d4afb53 100644
  				goto bad;
  			}
  			ndp->ni_startdir = ndp->ni_dvp;
-@@ -1499,6 +1537,9 @@ returned_from_lookup_path:
+@@ -1499,6 +1529,9 @@ returned_from_lookup_path:
  	native_lookup_ok();
  	return 0;
  bad2:
@@ -5704,7 +5755,7 @@ index accd4b0..d4afb53 100644
  	if (ndp->ni_dvp) {
  		vnode_put(ndp->ni_dvp);
  	}
-@@ -1513,6 +1554,9 @@ bad2:
+@@ -1513,6 +1546,9 @@ bad2:
  	return error;
  
  bad:
