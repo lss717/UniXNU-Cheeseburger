@@ -8461,7 +8461,7 @@ index dbe250b..414e1ae 100644
 +	return 1;
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
-index 8d6fc13..53f9dad 100644
+index 8d6fc13..58e5211 100644
 --- a/osfmk/kern/bsd_kern.c
 +++ b/osfmk/kern/bsd_kern.c
 @@ -26,6 +26,7 @@
@@ -8483,7 +8483,7 @@ index 8d6fc13..53f9dad 100644
  
  #undef thread_should_halt
  
-@@ -254,6 +259,136 @@ get_firstthread(task_t task)
+@@ -254,6 +259,134 @@ get_firstthread(task_t task)
  	return thread;
  }
  
@@ -8603,14 +8603,12 @@ index 8d6fc13..53f9dad 100644
 +		*online = running;
 +	}
 +	if (active_e != NULL) {
-+		*active_e = __atomic_load_n(
-+		    &cluster_type_num_active_cpus[CLUSTER_TYPE_E],
-+		    __ATOMIC_RELAXED);
++		*active_e = os_atomic_load(
++		    &cluster_type_num_active_cpus[CLUSTER_TYPE_E], relaxed);
 +	}
 +	if (active_p != NULL) {
-+		*active_p = __atomic_load_n(
-+		    &cluster_type_num_active_cpus[CLUSTER_TYPE_P],
-+		    __ATOMIC_RELAXED);
++		*active_p = os_atomic_load(
++		    &cluster_type_num_active_cpus[CLUSTER_TYPE_P], relaxed);
 +	}
 +	if (machine_logical != NULL) {
 +		*machine_logical = machine_info.logical_cpu;
