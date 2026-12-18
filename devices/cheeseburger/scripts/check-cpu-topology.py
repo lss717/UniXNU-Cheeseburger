@@ -50,6 +50,7 @@ def cpu_nodes(adt_path):
             raise SystemExit(f"{path}: reg/cluster-type must be u32")
         char = chr(struct.unpack("<I", cluster_raw)[0])
         rows.append({
+            "cpu_id": len(rows),
             "node": "/" + "/".join(path),
             "state": state.rstrip(b"\0").decode("ascii"),
             "reg": struct.unpack("<I", reg_raw)[0],
@@ -109,6 +110,7 @@ def simulate(rows, cpu_limit, has_cluster, max_cpus, max_clusters, max_phy):
             "cluster_type": row["cluster_type"],
             "phys_cluster_id": phys_cluster,
             "logical_cluster_id": logical_cluster,
+            "cluster_core_id": core,
         })
     offsets = {}
     offset = 0
@@ -161,15 +163,33 @@ rows = cpu_nodes(args.adt)
 expected_regs = [0, 1, 2, 3, 0x100, 0x101, 0x102, 0x103]
 if [row["reg"] for row in rows] != expected_regs:
     raise SystemExit(f"unexpected CPU regs: {[row['reg'] for row in rows]}")
-if [row["cluster_type"] for row in rows] != ["P", "P", "P", "P", "E", "E", "E", "E"]:
+if [row["cluster_type"] for row in rows] != ["E", "E", "E", "E", "P", "P", "P", "P"]:
     raise SystemExit("P/E raw values changed")
 uses_mpidr_cluster = values["HAS_CLUSTER"] == 1 or values["HAS_MPIDR_CLUSTER"] == 1
 one = simulate(rows, 1, uses_mpidr_cluster, values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
 eight = simulate(rows, 8, uses_mpidr_cluster, values["MAX_CPUS"], values["MAX_CPU_CLUSTERS"], values["MAX_CPU_CLUSTER_PHY_ID"])
 if one["cluster_count"] != 1 or one["cpus"][0]["phys_cluster_id"] != 0:
     raise SystemExit(f"unexpected cpus=1 topology: {one}")
+if one["cpus"][0]["cpu_id"] != 0 or one["cpus"][0]["reg"] != 0 or one["cpus"][0]["cluster_type"] != "E":
+    raise SystemExit(f"cpus=1 must keep the boot CPU as efficiency cpu0: {one['cpus'][0]}")
 if eight["cluster_count"] != 2 or eight["per_cluster_cpu_counts"] != {"0": 4, "1": 4}:
     raise SystemExit(f"unexpected cpus=8 topology: {eight}")
+expected_cpus = [
+    {"cpu_id": 0, "reg": 0x0, "cluster_type": "E", "phys_cluster_id": 0, "logical_cluster_id": 0, "cluster_core_id": 0},
+    {"cpu_id": 1, "reg": 0x1, "cluster_type": "E", "phys_cluster_id": 0, "logical_cluster_id": 0, "cluster_core_id": 1},
+    {"cpu_id": 2, "reg": 0x2, "cluster_type": "E", "phys_cluster_id": 0, "logical_cluster_id": 0, "cluster_core_id": 2},
+    {"cpu_id": 3, "reg": 0x3, "cluster_type": "E", "phys_cluster_id": 0, "logical_cluster_id": 0, "cluster_core_id": 3},
+    {"cpu_id": 4, "reg": 0x100, "cluster_type": "P", "phys_cluster_id": 1, "logical_cluster_id": 1, "cluster_core_id": 0},
+    {"cpu_id": 5, "reg": 0x101, "cluster_type": "P", "phys_cluster_id": 1, "logical_cluster_id": 1, "cluster_core_id": 1},
+    {"cpu_id": 6, "reg": 0x102, "cluster_type": "P", "phys_cluster_id": 1, "logical_cluster_id": 1, "cluster_core_id": 2},
+    {"cpu_id": 7, "reg": 0x103, "cluster_type": "P", "phys_cluster_id": 1, "logical_cluster_id": 1, "cluster_core_id": 3},
+]
+actual_cpus = [
+    {key: row[key] for key in ("cpu_id", "reg", "cluster_type", "phys_cluster_id", "logical_cluster_id", "cluster_core_id")}
+    for row in eight["cpus"]
+]
+if actual_cpus != expected_cpus:
+    raise SystemExit(f"unexpected per-CPU EEEEPPPP map:\nactual={actual_cpus}\nexpected={expected_cpus}")
 report = {
     "adt": str(args.adt),
     "board_config": str(args.board_config),

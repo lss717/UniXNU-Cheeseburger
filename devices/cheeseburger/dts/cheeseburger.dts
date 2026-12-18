@@ -14,11 +14,29 @@
         unixnu,board-id = "oneplus,cheeseburger";
     };
 
-    /* Replace with the measured DRAM split before enabling more than the
-     * minimum managed window. The payload currently owns a conservative
-     * 1 GiB span declared in board.toml. */
-    memory@80000000 {
+    /* Measured OnePlus 5 6 GiB layout: 0x40000000..0x100000000 low RAM and
+     * 0x100000000..0x1BD8C0000 high RAM. The actual DarwinBoot window is
+     * selected from the live UEFI map; board.toml requests 4 GiB with an
+     * exclusion table so reserved firmware and DMA ranges stay unmapped. */
+    memory@40000000 {
         device_type = "memory";
-        reg = <0x0 0x80000000 0x0 0x80000000>;
+        reg = <0x0 0x40000000 0x1 0x7d8c0000>;
+    };
+
+    /* The pinned common DTSI predates the measured Linux-cheeseburger DTB
+     * and labels the two Kryo 280 clusters backwards. reg 0..3 with
+     * capacity-dmips-mhz 0x400 are the efficiency cluster; reg 0x100..0x103
+     * with capacity 0x600 are the performance cluster. Override every node
+     * here so the generated ADT carries EEEEPPPP. The hardware cluster IDs
+     * still come from MPIDR Affinity1 for XNU's two-cluster topology. */
+    cpus {
+        cpu@0   { unixnu,cluster-type = "E"; };
+        cpu@1   { unixnu,cluster-type = "E"; };
+        cpu@2   { unixnu,cluster-type = "E"; };
+        cpu@3   { unixnu,cluster-type = "E"; };
+        cpu@100 { unixnu,cluster-type = "P"; };
+        cpu@101 { unixnu,cluster-type = "P"; };
+        cpu@102 { unixnu,cluster-type = "P"; };
+        cpu@103 { unixnu,cluster-type = "P"; };
     };
 };
