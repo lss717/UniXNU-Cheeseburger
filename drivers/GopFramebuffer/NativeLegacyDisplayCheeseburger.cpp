@@ -111,6 +111,13 @@ volatile uint32_t native_legacy_sample_state = 0;
 volatile uint32_t native_legacy_sample_points = 0;
 volatile uint32_t native_legacy_sample_src_nonblack = 0;
 volatile uint32_t native_legacy_sample_dst_nonblack = 0;
+volatile uint32_t native_legacy_sample_src_points = 0;
+volatile uint32_t native_legacy_sample_dst_points = 0;
+volatile uint32_t native_legacy_sample_src_peak = 0;
+volatile uint32_t native_legacy_sample_dst_peak = 0;
+volatile uint32_t native_legacy_sample_blank_frames = 0;
+volatile uint64_t native_legacy_sample_src_first_tick = 0;
+volatile uint64_t native_legacy_sample_dst_first_tick = 0;
 volatile uint32_t native_legacy_sample_src_changes = 0;
 volatile uint32_t native_legacy_sample_dst_changes = 0;
 volatile uint32_t native_legacy_sample_src_fail = 0;
@@ -138,6 +145,21 @@ static uint64_t legacy_previous_src_hash = 0, legacy_previous_dst_hash = 0;
 static uint32_t legacy_previous_src_points = 0, legacy_previous_dst_points = 0;
 static bool legacy_previous_src_valid = false, legacy_previous_dst_valid = false;
 
+static inline void legacyRaisePeak(volatile uint32_t *slot, uint32_t value) {
+    uint32_t current = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    while (current < value &&
+        !__atomic_compare_exchange_n(slot, &current, value, false,
+            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
+
+static inline void legacyNoteFirstNonblack(volatile uint64_t *slot) {
+    uint64_t zero = 0;
+    const uint64_t now = mach_absolute_time();
+    (void)__atomic_compare_exchange_n(slot, &zero, now, false,
+        __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
 static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
     uint32_t srcPoints, uint64_t srcHash, uint32_t srcFormat,
     uint64_t srcStride, uint32_t dstNonblack, uint32_t dstPoints,
@@ -145,6 +167,9 @@ static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
     const bool srcOk = (state & kLegacySampleSrcOk) != 0;
     const bool dstOk = (state & kLegacySampleDstOk) != 0;
     const bool blank = (state & kLegacySampleBlank) != 0;
+    if (blank) {
+        __atomic_add_fetch(&native_legacy_sample_blank_frames, 1, __ATOMIC_RELAXED);
+    }
     if (srcOk) {
         if (legacy_previous_src_valid && legacy_previous_src_points == srcPoints &&
             legacy_previous_src_hash != srcHash) {
@@ -153,8 +178,16 @@ static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
         legacy_previous_src_valid = true;
         legacy_previous_src_points = srcPoints;
         legacy_previous_src_hash = srcHash;
-    } else if (!blank) {
-        __atomic_add_fetch(&native_legacy_sample_src_fail, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&native_legacy_sample_src_points, srcPoints, __ATOMIC_RELAXED);
+        if (srcNonblack != 0) {
+            legacyRaisePeak(&native_legacy_sample_src_peak, srcNonblack);
+            legacyNoteFirstNonblack(&native_legacy_sample_src_first_tick);
+        }
+    } else {
+        if (!blank) {
+            __atomic_add_fetch(&native_legacy_sample_src_fail, 1, __ATOMIC_RELAXED);
+        }
+        __atomic_store_n(&native_legacy_sample_src_points, 0, __ATOMIC_RELAXED);
     }
     if (dstOk) {
         if (legacy_previous_dst_valid && legacy_previous_dst_points == dstPoints &&
@@ -164,8 +197,16 @@ static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
         legacy_previous_dst_valid = true;
         legacy_previous_dst_points = dstPoints;
         legacy_previous_dst_hash = dstHash;
+        __atomic_store_n(&native_legacy_sample_dst_points, dstPoints, __ATOMIC_RELAXED);
+        if (dstNonblack != 0) {
+            legacyRaisePeak(&native_legacy_sample_dst_peak, dstNonblack);
+            legacyNoteFirstNonblack(&native_legacy_sample_dst_first_tick);
+        }
     } else {
-        __atomic_add_fetch(&native_legacy_sample_dst_fail, 1, __ATOMIC_RELAXED);
+        if (!blank) {
+            __atomic_add_fetch(&native_legacy_sample_dst_fail, 1, __ATOMIC_RELAXED);
+        }
+        __atomic_store_n(&native_legacy_sample_dst_points, 0, __ATOMIC_RELAXED);
     }
     __atomic_fetch_add(&native_legacy_sample_frames, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_sample_frame, frame, __ATOMIC_RELAXED);
