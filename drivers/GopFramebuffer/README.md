@@ -37,6 +37,18 @@ recorded unfair-lock wait when both slots are free, and the `U0` page displays
 the waiter, operation, owner, lock address and elapsed time. The backboardd
 continuation page shows frames 8-15 of the first tracked worker.
 
+The nineteen-page rotation also retains raw `F0` frame counters and `M0`
+memory/RamBlock state, and adds:
+
+- `C0`: topology label masks (`CL E/P`), online CPU masks from each CPU's
+  `cpu_running` state, scheduler-available and machine logical counts, active
+  cluster counts, and actual managed/excluded page counts.
+- `J0`: jetsam kill-attempt count, successful-victim count and dropped samples,
+  with the first and latest successful victim's PID, eight-character name,
+  cause, footprint and elapsed time.
+- `I0`: per-core secondary-CPU step values, PSCI return codes, failure mask and
+  the mask of cores that have taken SGI 0.
+
 `NativeLegacyRequest.h` samples before the CPU copy and the destination after a
 successful copy, before any diagnostic paint. It uses each buffer's real stride
 and four-byte pixel layout and omits the reserved overlay rectangle. The

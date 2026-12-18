@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..4d2f8d9 100644
+index 84b9a67..3869787 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -181,17 +181,20 @@ index 84b9a67..4d2f8d9 100644
  #include <sys/syslog.h>
  #include <sys/malloc.h>
  #include <sys/resourcevar.h>
-@@ -117,6 +121,9 @@
+@@ -117,6 +121,12 @@
  #include <mach/mach_types.h>
  #include <mach/task.h>
  #include <mach/thread_act.h>
 +#if defined(__arm64__)
 +#include <mach/arm/thread_status.h>
++#include <mach/machine.h>
++#include <arm/machine_routines.h>
++#include <arm/cpu_data_internal.h>
 +#endif
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6592 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1673,6794 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -299,6 +302,10 @@ index 84b9a67..4d2f8d9 100644
 +extern volatile unsigned int native_legacy_sample_dst_fail;
 +extern volatile unsigned int native_legacy_sample_submit_pid;
 +extern char native_legacy_sample_submit_name[16];
++extern volatile uint32_t armcpu_smp_step[8];
++extern volatile uint32_t armcpu_smp_fail[8];
++extern volatile int32_t armcpu_smp_psci_rc[8];
++extern volatile uint32_t armcpu_core_sgi[8];
 +extern volatile unsigned int native_legacy_vsync_calls;
 +extern volatile int native_legacy_pm_status;
 +extern volatile int native_owner_view_stage;
@@ -317,6 +324,12 @@ index 84b9a67..4d2f8d9 100644
 +extern unsigned int vm_page_inactive_count;
 +extern unsigned int vm_page_wire_count;
 +extern unsigned int vm_page_speculative_count;
++extern uint32_t vm_page_pages;
++extern uint32_t vm_page_excluded_pages;
++#if defined(__arm64__)
++extern uint32_t processor_avail_count;
++extern _Atomic unsigned int cluster_type_num_active_cpus[MAX_CPU_TYPES];
++#endif
 +#if CONFIG_MEMORYSTATUS
 +extern int memorystatus_get_pressure_status_kdp(void);
 +#endif
@@ -398,7 +411,7 @@ index 84b9a67..4d2f8d9 100644
 +static struct cb_obs_sample cb_obs_bb_sample;
 +#define CB_OBS_COMPACT_STACK_SLOTS 12
 +#define CB_OBS_COMPACT_ARMS 8
-+#define CB_OBS_COMPACT_PHASES 16
++#define CB_OBS_COMPACT_PHASES 19
 +struct cb_obs_compact_stack {
 +	unsigned int seq;
 +	unsigned int slide;
@@ -438,6 +451,18 @@ index 84b9a67..4d2f8d9 100644
 +static volatile unsigned int cb_obs_ulock_drops;
 +static volatile unsigned int cb_obs_ulock_busy;
 +volatile unsigned int cb_obs_jetsam_kills;
++struct cb_obs_jetsam_victim {
++	unsigned long long when_ms;
++	unsigned long long footprint;
++	unsigned int cause;
++	int pid;
++	char name[9];
++};
++static struct cb_obs_jetsam_victim cb_obs_jetsam_first;
++static struct cb_obs_jetsam_victim cb_obs_jetsam_latest;
++static volatile unsigned int cb_obs_jetsam_successes;
++static volatile unsigned int cb_obs_jetsam_drops;
++static volatile unsigned int cb_obs_jetsam_busy;
 +struct cb_obs_io_stats {
 +	unsigned int calls;
 +	unsigned int errors;
@@ -1057,6 +1082,39 @@ index 84b9a67..4d2f8d9 100644
 +cb_obs_note_jetsam_kill(void)
 +{
 +	__atomic_add_fetch(&cb_obs_jetsam_kills, 1, __ATOMIC_RELAXED);
++}
++
++void
++cb_obs_note_jetsam_victim(proc_t p, uint32_t cause, uint64_t footprint,
++    int error)
++{
++	struct cb_obs_jetsam_victim victim;
++	unsigned int i;
++	unsigned int successes;
++
++	if (p == NULL || error != 0) {
++		return;
++	}
++	if (__atomic_exchange_n(&cb_obs_jetsam_busy, 1, __ATOMIC_ACQUIRE) != 0) {
++		__atomic_add_fetch(&cb_obs_jetsam_drops, 1, __ATOMIC_RELAXED);
++		return;
++	}
++	memset(&victim, 0, sizeof(victim));
++	victim.when_ms = cb_obs_elapsed_ms();
++	victim.footprint = footprint;
++	victim.cause = cause;
++	victim.pid = proc_getpid(p);
++	for (i = 0; i < sizeof(victim.name) - 1 && p->p_name[i] != '\0'; i++) {
++		victim.name[i] = p->p_name[i];
++	}
++	successes = __atomic_load_n(&cb_obs_jetsam_successes, __ATOMIC_RELAXED);
++	if (successes == 0) {
++		cb_obs_jetsam_first = victim;
++	}
++	cb_obs_jetsam_latest = victim;
++	__atomic_store_n(&cb_obs_jetsam_successes, successes + 1,
++	    __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_jetsam_busy, 0, __ATOMIC_RELEASE);
 +}
 +
 +static unsigned long long
@@ -5056,6 +5114,144 @@ index 84b9a67..4d2f8d9 100644
 +	    rb_pages, rb_writes, rb_refused);
 +}
 +
++static void
++cb_obs_format_compact_cpu(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++#if defined(__arm64__)
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	unsigned long long label_e = 0, label_p = 0;
++	unsigned long long online_e = 0, online_p = 0;
++	unsigned int online = 0;
++	unsigned int active_e = __atomic_load_n(
++	    &cluster_type_num_active_cpus[CLUSTER_TYPE_E], __ATOMIC_RELAXED);
++	unsigned int active_p = __atomic_load_n(
++	    &cluster_type_num_active_cpus[CLUSTER_TYPE_P], __ATOMIC_RELAXED);
++	unsigned int i;
++
++	if (topology != NULL) {
++		for (i = 0; i < topology->num_clusters &&
++		    i < MAX_CPU_CLUSTERS; i++) {
++			if (topology->clusters[i].cluster_type == CLUSTER_TYPE_E) {
++				label_e |= topology->clusters[i].cpu_mask;
++			} else if (topology->clusters[i].cluster_type ==
++			    CLUSTER_TYPE_P) {
++				label_p |= topology->clusters[i].cpu_mask;
++			}
++		}
++		for (i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
++			cpu_data_t *cpu = CpuDataEntries[i].cpu_data_vaddr;
++			if (cpu != NULL && cpu->cpu_running) {
++				const unsigned long long bit = 1ULL << i;
++				online++;
++				if ((label_e & bit) != 0) {
++					online_e |= bit;
++				} else if ((label_p & bit) != 0) {
++					online_p |= bit;
++				}
++			}
++		}
++	}
++	snprintf(line1, line1_size, "HB%06u C0 on%u av%u mi%u",
++	    seconds, online, processor_avail_count, machine_info.logical_cpu);
++	snprintf(line2, line2_size, "CL E%02llX P%02llX ON E%02llX P%02llX",
++	    label_e & 0xFFULL, label_p & 0xFFULL,
++	    online_e & 0xFFULL, online_p & 0xFFULL);
++	snprintf(line3, line3_size, "AC E%u P%u MP%u XP%u",
++	    active_e, active_p, vm_page_pages, vm_page_excluded_pages);
++#else
++	snprintf(line1, line1_size, "HB%06u C0 unsupported", seconds);
++	line2[0] = '\0';
++	line3[0] = '\0';
++#endif
++}
++
++static void
++cb_obs_format_compact_jetsam_victim(char *dst, size_t size, char tag,
++    const struct cb_obs_jetsam_victim *victim)
++{
++	if (victim->pid == 0) {
++		snprintf(dst, size, "%c none", tag);
++		return;
++	}
++	snprintf(dst, size, "%c p%d %.8s c%u %lluM@%llu",
++	    tag, victim->pid, victim->name, victim->cause,
++	    victim->footprint >> 20,
++	    victim->when_ms / 1000ULL);
++}
++
++static void
++cb_obs_format_compact_jetsam(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	struct cb_obs_jetsam_victim first = {};
++	struct cb_obs_jetsam_victim latest = {};
++	unsigned int attempts = __atomic_load_n(&cb_obs_jetsam_kills,
++	    __ATOMIC_ACQUIRE);
++	unsigned int successes;
++	unsigned int drops;
++
++	if (__atomic_exchange_n(&cb_obs_jetsam_busy, 1, __ATOMIC_ACQUIRE) == 0) {
++		successes = __atomic_load_n(&cb_obs_jetsam_successes,
++		    __ATOMIC_ACQUIRE);
++		drops = __atomic_load_n(&cb_obs_jetsam_drops, __ATOMIC_RELAXED);
++		first = cb_obs_jetsam_first;
++		latest = cb_obs_jetsam_latest;
++		__atomic_store_n(&cb_obs_jetsam_busy, 0, __ATOMIC_RELEASE);
++		snprintf(line1, line1_size, "HB%06u J0 a%u ok%u d%u",
++		    seconds, attempts, successes, drops);
++		cb_obs_format_compact_jetsam_victim(line2, line2_size, 'F',
++		    &first);
++		cb_obs_format_compact_jetsam_victim(line3, line3_size, 'L',
++		    &latest);
++	} else {
++		snprintf(line1, line1_size, "HB%06u J0 busy", seconds);
++		line2[0] = '\0';
++		line3[0] = '\0';
++	}
++}
++
++static void
++cb_obs_format_compact_ipi(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	unsigned int step7 = 0;
++	unsigned int failed = 0;
++	unsigned int rc_bad = 0;
++	unsigned int sgi_seen = 0;
++	int32_t rc[8];
++	unsigned int steps[8];
++	unsigned int i;
++
++	for (i = 0; i < 8; i++) {
++		steps[i] = __atomic_load_n(&armcpu_smp_step[i], __ATOMIC_RELAXED);
++		rc[i] = __atomic_load_n(&armcpu_smp_psci_rc[i],
++		    __ATOMIC_RELAXED);
++		if (steps[i] == 7) {
++			step7 |= 1U << i;
++		}
++		if (__atomic_load_n(&armcpu_smp_fail[i], __ATOMIC_RELAXED) != 0) {
++			failed |= 1U << i;
++		}
++		if (rc[i] != 0) {
++			rc_bad |= 1U << i;
++		}
++		if (__atomic_load_n(&armcpu_core_sgi[i], __ATOMIC_RELAXED) != 0) {
++			sgi_seen |= 1U << i;
++		}
++	}
++	snprintf(line1, line1_size, "HB%06u I0 S7%02X F%02X R%02X G%02X",
++	    seconds, step7, failed, rc_bad, sgi_seen);
++	snprintf(line2, line2_size, "step %u/%u/%u/%u/%u/%u/%u/%u",
++	    steps[0], steps[1], steps[2], steps[3],
++	    steps[4], steps[5], steps[6], steps[7]);
++	snprintf(line3, line3_size, "psci %d/%d/%d/%d/%d/%d/%d/%d",
++	    rc[0], rc[1], rc[2], rc[3], rc[4], rc[5], rc[6], rc[7]);
++}
++
 +int
 +cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
@@ -5082,8 +5278,17 @@ index 84b9a67..4d2f8d9 100644
 +		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 2U) {
 +			cb_obs_format_compact_ulock(seconds, line1, line1_size,
 +			    line2, line2_size, line3, line3_size);
-+		} else {
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 3U) {
 +			cb_obs_format_compact_memory(seconds, line1, line1_size,
++			    line2, line2_size, line3, line3_size);
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 4U) {
++			cb_obs_format_compact_cpu(seconds, line1, line1_size,
++			    line2, line2_size, line3, line3_size);
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 5U) {
++			cb_obs_format_compact_jetsam(seconds, line1, line1_size,
++			    line2, line2_size, line3, line3_size);
++		} else {
++			cb_obs_format_compact_ipi(seconds, line1, line1_size,
 +			    line2, line2_size, line3, line3_size);
 +		}
 +		return 1;
@@ -6784,7 +6989,7 @@ index 84b9a67..4d2f8d9 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8276,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8481,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -6792,7 +6997,7 @@ index 84b9a67..4d2f8d9 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8485,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8690,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
@@ -6801,19 +7006,21 @@ index 84b9a67..4d2f8d9 100644
  		proc_handle_critical_exit(p, rv);
  	}
 diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
-index 1750d3a..d6437cc 100644
+index 1750d3a..8a32d66 100644
 --- a/bsd/kern/kern_memorystatus.c
 +++ b/bsd/kern/kern_memorystatus.c
-@@ -78,6 +78,8 @@
+@@ -78,6 +78,10 @@
  #endif /* CONFIG_FREEZE */
  
  #include <kern/kern_memorystatus_internal.h>
 +
 +extern void cb_obs_note_jetsam_kill(void);
++extern void cb_obs_note_jetsam_victim(proc_t p, uint32_t cause,
++    uint64_t footprint, int error);
  #include <sys/kern_memorystatus.h>
  #include <sys/kern_memorystatus_freeze.h>
  #include <sys/kern_memorystatus_notify.h>
-@@ -1559,6 +1561,7 @@ memorystatus_do_kill(proc_t p, uint32_t cause, os_reason_t jetsam_reason, uint64
+@@ -1559,6 +1563,7 @@ memorystatus_do_kill(proc_t p, uint32_t cause, os_reason_t jetsam_reason, uint64
  	int error = 0;
  	__unused pid_t victim_pid = proc_getpid(p);
  	uint64_t footprint = get_task_phys_footprint(proc_task(p));
@@ -6821,6 +7028,16 @@ index 1750d3a..d6437cc 100644
  #if (KDEBUG_LEVEL >= KDEBUG_LEVEL_STANDARD)
  	int32_t memstat_effectivepriority = p->p_memstat_effectivepriority;
  #endif /* (KDEBUG_LEVEL >= KDEBUG_LEVEL_STANDARD) */
+@@ -1606,6 +1611,9 @@ memorystatus_do_kill(proc_t p, uint32_t cause, os_reason_t jetsam_reason, uint64
+ 	os_reason_ref(jetsam_reason);
+ 	error = jetsam_do_kill(p, jetsam_flags, jetsam_reason);
+ 	*footprint_of_killed_proc = ((error == 0) ? footprint : 0);
++	if (error == 0) {
++		cb_obs_note_jetsam_victim(p, cause, footprint, error);
++	}
+ 
+ 	KERNEL_DEBUG_CONSTANT((BSDDBG_CODE(DBG_BSD_MEMSTAT, BSD_MEMSTAT_DO_KILL)) | DBG_FUNC_END,
+ 	    victim_pid, memstat_effectivepriority, vm_page_free_count, error, 0);
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 index 9de68e1..3132628 100644
 --- a/bsd/kern/sys_generic.c

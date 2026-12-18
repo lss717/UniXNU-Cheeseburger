@@ -11,5 +11,7 @@ cheeseburger-dyld-cache-diag.patch
 cheeseburger-dyld-preflight-diag.patch
 cheeseburger-panic-on-crash-disabled.patch
 cheeseburger-cryptex-union.patch
+cheeseburger-window-memory-excluded-ranges.patch
+cheeseburger-memwired-booter-size-accounting.patch
 cheeseburger-desktop-observe.patch
 cheeseburger-ca-diag.patch

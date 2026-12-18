@@ -45,6 +45,48 @@ class CheeseburgerTargetTests(unittest.TestCase):
         with self.assertRaises(CommandLineError):
             compact_ufs_nonce('cheeseburger-ufs-challenge=1 cheeseburger-ufs-nonce=' + nonce)
 
+    def test_eight_core_and_excluded_memory_contract(self):
+        from unixnu.payload import check_args
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        args = board['payload']['kernel_args']
+        self.assertEqual([value for value in args if value.startswith('cpus=')], ['cpus=8'])
+        self.assertEqual([value for value in args if value.startswith('smp=')], ['smp=1'])
+        self.assertIn('armcpu-spi-ipi=0', args)
+        self.assertIn('armcpu-self-ipi=1', args)
+        self.assertNotIn('armcpu-spi-ipi=1', args)
+        armcpu = (ROOT / 'drivers/ArmCpu/ArmCpu.cpp').read_text(encoding='utf-8')
+        self.assertIn('msr icc_sgi1r_el1', armcpu)
+        self.assertIn('write32 (sgi, 0x100, kSgiPpiEnable)', armcpu)
+        adt = board['payload']['adt']
+        self.assertEqual(adt['owned_memory_size'], '0x100000000')
+        self.assertEqual(adt['owned_memory_excluded_ranges'], 64)
+        dts = (ROOT / 'devices/cheeseburger/dts/cheeseburger.dts').read_text(encoding='utf-8')
+        self.assertIn('reg = <0x0 0x40000000 0x1 0x7d8c0000>;', dts)
+        for cpu, kind in ((0, 'E'), (1, 'E'), (2, 'E'), (3, 'E'),
+                          (100, 'P'), (101, 'P'), (102, 'P'), (103, 'P')):
+            self.assertRegex(dts, rf'cpu@{cpu}\s+\{{ unixnu,cluster-type = "{kind}"; \}};')
+        checker = (ROOT / 'devices/cheeseburger/scripts/check-cpu-topology.py').read_text(encoding='utf-8')
+        self.assertIn('["E", "E", "E", "E", "P", "P", "P", "P"]', checker)
+        self.assertIn('unexpected per-CPU EEEEPPPP map', checker)
+        line = check_args(args, board['payload']['command_line_length'])
+        tokens = line.split()
+        self.assertEqual([value for value in tokens if value.startswith('cpus=')], ['cpus=8'])
+        self.assertEqual([value for value in tokens if value.startswith('smp=')], ['smp=1'])
+        self.assertIn('armcpu-spi-ipi=0', tokens)
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        excluded = 'cheeseburger-window-memory-excluded-ranges.patch'
+        memwired = 'cheeseburger-memwired-booter-size-accounting.patch'
+        desktop = 'cheeseburger-desktop-observe.patch'
+        self.assertLess(series.index(excluded), series.index(desktop))
+        self.assertLess(series.index(memwired), series.index(desktop))
+        excluded_text = (ROOT / 'devices/cheeseburger/patches/xnu' / excluded).read_text(encoding='utf-8')
+        self.assertIn('darwinboot-memory-excluded', excluded_text)
+        self.assertIn('arm_vm_excluded_range', excluded_text)
+        self.assertIn('BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 32)', excluded_text)
+        self.assertIn('vm_page_excluded_pages', excluded_text)
+        memwired_text = (ROOT / 'devices/cheeseburger/patches/xnu' / memwired).read_text(encoding='utf-8')
+        self.assertIn('BootArgs->memSizeActual', memwired_text)
+
     def test_firmware_uses_pinned_edk2_msm8998_backend(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         firmware = board['firmware']
@@ -426,7 +468,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('&cb_obs_targets[0], &cb_obs_bb_sample', patch)
         self.assertIn('cb_obs_compact_stack_lines', patch)
         self.assertIn('#define CB_OBS_COMPACT_STACK_SLOTS 12', patch)
-        self.assertIn('#define CB_OBS_COMPACT_PHASES 16', patch)
+        self.assertIn('#define CB_OBS_COMPACT_PHASES 19', patch)
         self.assertIn('(seconds / 10U) % CB_OBS_COMPACT_PHASES', patch)
         self.assertIn('"B0", "B1", "B2", "B1+", "B3", "B4"', patch)
         self.assertIn('&cb_obs_bb_sample, true, bb_pick[0], CB_OBS_COMPACT_ARMS', patch)
@@ -448,6 +490,15 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('HB%06u M0 F%05X A%05X I%05X', patch)
         self.assertIn('W%05X S%05X P%u J%u', patch)
         self.assertIn('R%llu B%llu X%llu', patch)
+        self.assertIn('HB%06u C0 on%u av%u mi%u', patch)
+        self.assertIn('CL E%02llX P%02llX ON E%02llX P%02llX', patch)
+        self.assertIn('AC E%u P%u MP%u XP%u', patch)
+        self.assertIn('cb_obs_note_jetsam_victim', patch)
+        self.assertIn('HB%06u J0 a%u ok%u d%u', patch)
+        self.assertIn('%c p%d %.8s c%u %lluM@%llu', patch)
+        self.assertIn('HB%06u I0 S7%02X F%02X R%02X G%02X', patch)
+        self.assertIn('step %u/%u/%u/%u/%u/%u/%u/%u', patch)
+        self.assertIn('psci %d/%d/%d/%d/%d/%d/%d/%d', patch)
         self.assertIn('&cb_obs_ls_sample, "LSS", true', patch)
         self.assertIn('&cb_obs_mg_sample, "MGS", true', patch)
         self.assertIn('%s%llu f%u/e%d: %s', patch)

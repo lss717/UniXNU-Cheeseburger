@@ -1,0 +1,20 @@
+diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_common.c
+index a6af1b9..f9e1e95 100644
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -1176,6 +1176,15 @@ ml_get_booter_memory_size(void)
+ 		size  = (size + roundsize - 1) & ~(roundsize - 1);
+ 	}
+ 
++	/*
++	 * The booter's memory is what DRAM has beyond the kernel's span. A loader that hands the kernel one span
++	 * with ranges it must not use (/chosen/darwinboot-memory-excluded) puts the usable bytes of the span in
++	 * memSizeActual, which is then smaller than memSize: the booter keeps nothing of the span, and the
++	 * difference would wrap and be subtracted from the wired total of mach_memory_info (zprint).
++	 */
++	if (BootArgs->memSizeActual != 0 && size < BootArgs->memSize) {
++		return 0;
++	}
+ 	size -= BootArgs->memSize;
+ 
+ 	return size;
