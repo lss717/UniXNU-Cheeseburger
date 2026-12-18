@@ -767,6 +767,29 @@ class CheeseburgerTargetTests(unittest.TestCase):
         observe = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-desktop-observe.patch').read_text(encoding='utf-8')
         self.assertIn('CB-LIVE AKS=%u/%d/%u/%u', observe)
 
+    def test_explicit_memory_window_is_not_auto_expanded(self):
+        source = (ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c').read_text(encoding='utf-8')
+        self.assertIn('DarwinBootWindowAutoEnabled (', source)
+        self.assertIn('if (DarwinBootArgDisabled (CommandLine, "window-auto=0")) { return FALSE; }', source)
+        self.assertIn('if (DarwinBootArgDisabled (CommandLine, "window-auto=1")) { return TRUE; }', source)
+        self.assertIn('return !WindowConfigured;', source)
+        self.assertIn('WindowConfigured = (BOOLEAN)(WindowSize != 0);', source)
+        self.assertIn('if (DarwinBootWindowAutoEnabled (CommandLine, WindowConfigured)) {', source)
+        self.assertNotIn('if (!DarwinBootArgDisabled (CommandLine, "window-auto=0")) {', source)
+
+    def test_panic_screen_claims_first_panic_before_clear(self):
+        source = (ROOT / 'scripts/xnu-panic-screen.c').read_text(encoding='utf-8')
+        claim = source.index('__atomic_exchange_n (claim, 0xA5u')
+        marker = source.index('mark[0] = 0xC0FFEE11u;')
+        clear = source.index('for (row = g.y; row < g.h; row++)')
+        self.assertLess(claim, marker)
+        self.assertLess(marker, clear)
+        self.assertIn('if ((row == g.h - 1) && (col < 2)) { continue; }', source)
+        self.assertIn('if ((py == g->h - 1) && (px < 2)) { continue; }', source)
+        self.assertIn('PANIC_TEXT_BYTES - 2', source)
+        patcher = (ROOT / 'scripts/patch-xnu-entry-probe.py').read_text(encoding='utf-8')
+        self.assertIn("'-mno-outline-atomics'", patcher)
+
     def test_firmware_fd_template_uses_release_mode(self):
         from types import SimpleNamespace
         from unixnu import firmware

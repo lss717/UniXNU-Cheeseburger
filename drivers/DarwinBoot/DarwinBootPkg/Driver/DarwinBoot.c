@@ -927,6 +927,21 @@ LocateInputs (
   Inputs[DARWIN_INPUT_PAYLOAD_DISK].State |= DARWIN_INPUT_VERIFIED;
 }
 
+// An explicit darwinboot-memory-size is a contract, not a hint. Dynamic
+// high-memory expansion remains the default only when the device tree did
+// not request a window. The command line can still override either default.
+STATIC
+BOOLEAN
+DarwinBootWindowAutoEnabled (
+  CONST CHAR8 *CommandLine,
+  BOOLEAN      WindowConfigured
+  )
+{
+  if (DarwinBootArgDisabled (CommandLine, "window-auto=0")) { return FALSE; }
+  if (DarwinBootArgDisabled (CommandLine, "window-auto=1")) { return TRUE; }
+  return !WindowConfigured;
+}
+
 STATIC
 EFI_STATUS
 EFIAPI
@@ -956,6 +971,7 @@ Boot (
   UINT64                          TreeAddress;
   UINT64                          Used;
   UINT64                          WindowSize;
+  BOOLEAN                         WindowConfigured;
   UINT64                          RamdiskAddress;
   UINTN                           RamdiskOffset;
   UINTN                           RamdiskBytes;
@@ -1072,6 +1088,7 @@ Boot (
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
   if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
   if (Kernel.Base > MAX_UINT64 - WindowSize) { Status = EFI_LOAD_ERROR; goto Fail; }
   if (Request->Ramdisk != NULL) {
@@ -1142,7 +1159,7 @@ Boot (
     UINT64  ConfigWindowSize;
 
     ConfigWindowSize = WindowSize;
-    if (!DarwinBootArgDisabled (CommandLine, "window-auto=0")) {
+    if (DarwinBootWindowAutoEnabled (CommandLine, WindowConfigured)) {
       EFI_MEMORY_DESCRIPTOR  *AutoMap;
       UINTN                  AutoCap;
       UINTN                  AutoMapSize;
