@@ -18,7 +18,7 @@ Build and interface details: [documentation](https://unixnu.com/drivers/gop-fram
 
 The board-specific Cheeseburger legacy display path keeps large diagnostic text
 and painted patterns off by default. Its only overlay is a compact top-left
-block containing three rows of 2x glyph text (704x112 pixels) so the live
+block containing three rows of 2x glyph text (720x112 pixels) so the live
 status remains legible in photographs without restoring the old full-page
 diagnostic overlay:
 
@@ -30,6 +30,12 @@ diagnostic overlay:
   source unavailable, `16` destination unavailable);
 - `P` submitting PID plus the first eight name bytes and `M` MobileGestaltHelper
   exit count / raw `rv` / reason namespace / reason code.
+
+The rotating stack pages keep fixed backboardd, SpringBoard and lsd TIDs across
+samples. SpringBoard and lsd prefer the owner and waiter TIDs from the latest
+recorded unfair-lock wait when both slots are free, and the `U0` page displays
+the waiter, operation, owner, lock address and elapsed time. The backboardd
+continuation page shows frames 8-15 of the first tracked worker.
 
 `NativeLegacyRequest.h` samples before the CPU copy and the destination after a
 successful copy, before any diagnostic paint. It uses each buffer's real stride
