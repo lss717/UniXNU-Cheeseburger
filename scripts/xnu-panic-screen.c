@@ -66,7 +66,7 @@ static void put (struct ctx *g, u8 c)
   const u32 cell = 6 * SCALE, line = 14 * SCALE;
   u32 row, col, dy, dx;
 
-  if (g->log && g->logn < PANIC_TEXT_BYTES - 1 && c >= 9 && c <= 126) {
+  if (g->log && g->logn < PANIC_TEXT_BYTES - 2 && c >= 9 && c <= 126) {
     g->log[g->logn++] = (c < 32) ? ' ' : c;
     g->log[g->logn] = 0;
   }
@@ -98,7 +98,10 @@ static void put (struct ctx *g, u8 c)
       if ((data >> col) & 1) {
         for (dy = 0; dy < SCALE; dy++) {
           for (dx = 0; dx < SCALE; dx++) {
-            *(volatile u32 *)(g->base + (u64)(g->y + row * SCALE + dy) * g->rb + (u64)(g->x + col * SCALE + dx) * 4) = 0xFFFFFFFFu;
+            const u32 px = g->x + col * SCALE + dx;
+            const u32 py = g->y + row * SCALE + dy;
+            if ((py == g->h - 1) && (px < 2)) { continue; }
+            *(volatile u32 *)(g->base + (u64)py * g->rb + (u64)px * 4) = 0xFFFFFFFFu;
           }
         }
       }
@@ -268,18 +271,28 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
     park ();
   }
 
-  /* First panic wins: a marker in the last row's first two pixels means a panic already drew
-   * the screen; a later panic (another thread or exception) must not overwrite it. */
+  /* First panic wins. The writable progress buffer is normal kernel memory, so its last byte is
+   * an atomic claim; the framebuffer marker is then reserved before the screen is cleared. */
+#if PANIC_TEXT
+  {
+    volatile u8 *claim = (volatile u8 *)(PANIC_TEXT + PANIC_TEXT_BYTES - 1);
+    if (__atomic_exchange_n (claim, 0xA5u, __ATOMIC_ACQ_REL) == 0xA5u) { park (); }
+  }
+#endif
   volatile u32 *mark = (volatile u32 *)(g.base + (u64)(g.h - 1) * g.rb);
   if (mark[0] == 0xC0FFEE11u && mark[1] == 0x5CEEDA7Au) {
     park ();
   }
+  mark[0] = 0xC0FFEE11u;
+  mark[1] = 0x5CEEDA7Au;
+  __asm__ volatile ("dsb sy");
   g.x = 0;
   g.y = g.h / 8;
   g.log = 0;
   g.logn = 0;
   for (row = g.y; row < g.h; row++) {
     for (col = 0; col < g.w; col++) {
+      if ((row == g.h - 1) && (col < 2)) { continue; }
       *(volatile u32 *)(g.base + (u64)row * g.rb + (u64)col * 4) = 0;
     }
   }
@@ -314,8 +327,6 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
   hex (&g, "\npages=", *(volatile const u32 *)PAGE_TOTAL);
   hex (&g, "\nfree=", *(volatile const u32 *)PAGE_FREE);
   /* The raw argument slots are not dumped: the formatted message above already carries them (room for the PANIC_TEXT copy). */
-  mark[0] = 0xC0FFEE11u;
-  mark[1] = 0x5CEEDA7Au;
   __asm__ volatile ("dsb sy");
   park ();
 }
