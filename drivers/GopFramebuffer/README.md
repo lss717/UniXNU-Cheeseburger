@@ -18,7 +18,9 @@ Build and interface details: [documentation](https://unixnu.com/drivers/gop-fram
 
 The board-specific Cheeseburger legacy display path keeps large diagnostic text
 and painted patterns off by default. Its only overlay is a compact top-left
-block containing:
+block containing three rows of 2x glyph text (704x112 pixels) so the live
+status remains legible in photographs without restoring the old full-page
+diagnostic overlay:
 
 - `HB` heartbeat seconds, `XF` transfer calls/successes and `FR` the sampled
   frame/retirement association;
