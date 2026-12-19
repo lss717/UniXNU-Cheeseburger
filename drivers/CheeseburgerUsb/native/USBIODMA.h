@@ -36,7 +36,10 @@ public:
     Memory *allocate(uint32_t length, unsigned alignment) {
         if (!coherent() || !length || !alignment || (alignment & (alignment - 1)) ||
             addressBits() < 32 || addressBits() > 40) return nullptr;
-        uint64_t mask = ((UINT64_C(1) << addressBits()) - 1) & ~UINT64_C(4095);
+        // IOBufferMemoryDescriptor::inTaskWithPhysicalMask expects a full
+        // low-bit address mask (32-bit devices use 0x00000000ffffffff).
+        // Clearing the page offset bits makes XNU derive a bogus alignment.
+        uint64_t mask = (UINT64_C(1) << addressBits()) - 1;
         IOOptionBits options = kIODirectionInOut | kIOMemoryPhysicallyContiguous |
             kIOMemoryMapperNone | kIOMapWriteCombineCache;
         return IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, options, length, mask);
@@ -61,7 +64,8 @@ public:
         if (!coherent() || !bytes || !alignment || (alignment & (alignment - 1))) return nullptr;
         auto *command = new Command;
         if (!command) return nullptr;
-        command->object = IODMACommand::withSpecification(IODMACommand::OutputHost64, 64, bytes,
+        command->object = IODMACommand::withSpecification(IODMACommand::OutputHost64,
+            static_cast<UInt8>(addressBits()), bytes,
             IODMACommand::kUnmapped, bytes, alignment, nullptr);
         if (!command->object) { delete command; return nullptr; }
         return command;
