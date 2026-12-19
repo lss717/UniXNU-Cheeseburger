@@ -235,7 +235,7 @@ index 84b9a67..f85f560 100644
 +extern volatile unsigned int cheeseburger_usb_event_count;
 +extern volatile unsigned int cheeseburger_usb_last_event;
 +extern volatile unsigned int cheeseburger_usb_fault_code;
-+extern volatile unsigned int cheeseburger_usb_ctl_diag[4];
++extern volatile unsigned int cheeseburger_usb_ctl_diag[8];
 +static void cb_obs_publish_compact_stacks(void);
 +void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
@@ -5520,19 +5520,19 @@ index 84b9a67..f85f560 100644
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[1], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[3], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[4], __ATOMIC_ACQUIRE));
-+        snprintf(line3, line3_size, "F%08X V%08X W%08X X%08X",
++        snprintf(line3, line3_size, "F%08X X%08X V%08X P%08X",
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[2], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_fault_code, __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_last_event, __ATOMIC_ACQUIRE),
-+            __atomic_load_n(&cheeseburger_usb_event_count, __ATOMIC_ACQUIRE),
-+            __atomic_load_n(&cheeseburger_usb_fault_code, __ATOMIC_ACQUIRE));
++            __atomic_load_n(&cheeseburger_usb_ctl_diag[7], __ATOMIC_ACQUIRE));
 +    } else {
 +        snprintf(line2, line2_size, "A%08X B%08X D%08X E%08X",
 +            __atomic_load_n(&cheeseburger_usb_poll_count, __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_ctl_diag[0], __ATOMIC_ACQUIRE),
-+            __atomic_load_n(&cheeseburger_usb_ctl_diag[1], __ATOMIC_ACQUIRE),
-+            __atomic_load_n(&cheeseburger_usb_ctl_diag[3], __ATOMIC_ACQUIRE));
++            __atomic_load_n(&cheeseburger_usb_ctl_diag[4], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_ctl_diag[5], __ATOMIC_ACQUIRE));
 +        snprintf(line3, line3_size, "R%08X F%08X C%u%u",
-+            __atomic_load_n(&cheeseburger_usb_bus_regs[12], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_ctl_diag[6], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_ctl_diag[2], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_policy_state, __ATOMIC_ACQUIRE) & 3U,
 +            __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) & 1U);
