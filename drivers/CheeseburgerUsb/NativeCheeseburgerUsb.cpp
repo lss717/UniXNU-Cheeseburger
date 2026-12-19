@@ -47,6 +47,7 @@ volatile uint32_t cheeseburger_usb_irq_count;
 volatile uint32_t cheeseburger_usb_policy_state;
 volatile uint32_t cheeseburger_usb_cdc_requested;
 volatile uint32_t cheeseburger_usb_bus_status;
+volatile uint32_t cheeseburger_usb_bus_regs[12];
 }
 
 namespace {
@@ -88,6 +89,14 @@ constexpr uint32_t kDwc3Dcfg = 0xc700;
 constexpr uint32_t kDwc3Dsts = 0xc70c;
 constexpr uint32_t kDwc3QscratchHsPhyCtrl = 0x10;
 constexpr uint32_t kDwc3QscratchSsPhyCtrl = 0x30;
+constexpr uint32_t kDwc3QscratchGeneralCfg = 0x08;
+// QSCRATCH glue for a USB2-only (HS) DWC3 core, as used by mainline
+// dwc3-qcom for msm8998 oneplus5 ("qcom,select-utmi-as-pipe-clk") and by
+// the downstream dwc3-msm device-mode VBUS override.
+constexpr uint32_t kQscratchPipeUtmiClkSel = 1U << 0;
+constexpr uint32_t kQscratchPipe3PhyStatusSw = 1U << 3;
+constexpr uint32_t kQscratchPipeUtmiClkDis = 1U << 8;
+constexpr uint32_t kQscratchSwSessvldSel = 1U << 28;
 
 constexpr uint32_t kDwc3SynopsysIpMask = 0xffff0000U;
 constexpr uint32_t kDwc3SynopsysIp = 0x55330000U;
@@ -156,6 +165,12 @@ private:
         return value;
     }
 
+    static void write32(uintptr_t base, uint32_t offset, uint32_t value)
+    {
+        *reinterpret_cast<volatile uint32_t *>(base + offset) = value;
+        __asm__ volatile("dmb oshst" ::: "memory");
+    }
+
     IOMemoryMap *mapPhysical(uint64_t address, uint32_t bytes)
     {
         IODeviceMemory *memory = IODeviceMemory::withRange(
@@ -206,6 +221,9 @@ private:
         storeU32(&cheeseburger_usb_policy_state, kCheeseburgerUsbLogPolicyAbsent);
         storeU32(&cheeseburger_usb_cdc_requested, 0);
         storeU32(&cheeseburger_usb_bus_status, 0);
+        for (unsigned i = 0; i < 12; ++i) {
+            storeU32(&cheeseburger_usb_bus_regs[i], 0);
+        }
     }
 
     void readLogPolicy()
@@ -425,6 +443,49 @@ private:
     }
 
 public:
+    // Mainline dwc3-qcom runs this once for USB2-only boards before the
+    // core is brought up. Without it the core's pipe clock input is not
+    // routed from the UTMI PHY and device connect never completes.
+    void selectUtmiAsPipeClock()
+    {
+        if (qscratch_ == 0) {
+            return;
+        }
+        write32(qscratch_, kDwc3QscratchGeneralCfg,
+            read32(qscratch_, kDwc3QscratchGeneralCfg) | kQscratchPipeUtmiClkDis);
+        IODelay(200);
+        write32(qscratch_, kDwc3QscratchGeneralCfg,
+            read32(qscratch_, kDwc3QscratchGeneralCfg) |
+                kQscratchPipeUtmiClkSel | kQscratchPipe3PhyStatusSw);
+        IODelay(200);
+        write32(qscratch_, kDwc3QscratchGeneralCfg,
+            read32(qscratch_, kDwc3QscratchGeneralCfg) & ~kQscratchPipeUtmiClkDis);
+    }
+
+    // Mainline dwc3_qcom_vbus_override_enable(true) and the msm8998
+    // dwc3_override_vbus_status(true) both set these two bits so the
+    // controller sees a valid session and raises the device pull-up.
+    void enableVbusOverride()
+    {
+        if (qscratch_ == 0) {
+            return;
+        }
+        write32(qscratch_, kDwc3QscratchHsPhyCtrl,
+            read32(qscratch_, kDwc3QscratchHsPhyCtrl) |
+                kQscratchUtmiOtgVbusValid | kQscratchSwSessvldSel);
+    }
+
+    UInt32 scratchRead(UInt32 offset) const override
+    {
+        return qscratch_ != 0 ? read32(qscratch_, offset) : 0xffffffffU;
+    }
+
+    void prepareDeviceHandoff() override
+    {
+        selectUtmiAsPipeClock();
+        enableVbusOverride();
+    }
+
     IOService *probe(IOService *provider, SInt32 *score) override
     {
         if (!compatibleContains(provider, "qcom,msm8998-dwc3")) {

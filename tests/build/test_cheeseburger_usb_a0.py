@@ -114,6 +114,20 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('OSKextLoadKextWithIdentifier', provider)
         self.assertIn('com.apple.iokit.IOUSBDeviceFamily', provider)
         self.assertIn('kCheeseburgerUsbErrorDeviceFamilyLoad', provider)
+        # USB2-only QSCRATCH glue: UTMI as pipe clock, VBUS/session override
+        # and the live DWC3 snapshot used by the U1 page.
+        self.assertIn('selectUtmiAsPipeClock', provider)
+        self.assertIn('enableVbusOverride', provider)
+        self.assertIn('kQscratchPipeUtmiClkSel', provider)
+        self.assertIn('kQscratchPipeUtmiClkDis', provider)
+        self.assertIn('kQscratchSwSessvldSel', provider)
+        self.assertIn('kQscratchUtmiOtgVbusValid', provider)
+        self.assertIn('prepareDeviceHandoff', provider)
+        self.assertIn('scratchRead', provider)
+        self.assertIn('cheeseburger_usb_bus_regs', provider)
+        self.assertIn('publishBusRegisters', device)
+        self.assertIn('prepareDeviceHandoff', device)
+        self.assertIn('cheeseburger_usb_bus_regs', device)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
@@ -133,8 +147,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cb_obs_format_compact_usb', observe)
         self.assertIn('cheeseburger_usb_stage', observe)
         self.assertIn('U1 s%u e%u id%08X', observe)
-        self.assertIn('G%03X Q%02X D%u R%u V%u', observe)
-        self.assertIn('W3%08X L%u B%08X A%08X C%u%u', observe)
+        self.assertIn('cheeseburger_usb_bus_regs[12]', observe)
+        self.assertIn('G%08X Y%08X D%08X S%08X', observe)
+        self.assertIn('F%08X L%08X E%08X T%04X N%04X', observe)
+        self.assertIn('Q%08X H%08X Z%08X A%08X', observe)
+        self.assertIn('W3%08X L%u B%08X Q%02X C%u%u', observe)
 
 
 if __name__ == '__main__':

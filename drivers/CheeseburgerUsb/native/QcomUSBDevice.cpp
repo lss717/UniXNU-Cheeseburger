@@ -51,6 +51,27 @@ bool configureDmaPool()
     chosen->release();
     return result;
 }
+// Refresh the always-readable DWC3/QSCRATCH snapshot used by the on-screen
+// U1 diagnostic. Must be called on the work loop; only reads MMIO.
+void publishBusRegisters(QcomUSBController *nub, USB::MMIO &io)
+{
+    UInt32 values[12];
+    values[0] = io.read(DWC3::GCTL);
+    values[1] = io.read(DWC3::GUSB2PHYCFG);
+    values[2] = io.read(DWC3::DCFG);
+    values[3] = io.read(DWC3::DCTL);
+    values[4] = io.read(DWC3::DSTS);
+    values[5] = io.read(DWC3::DALEPENA);
+    values[6] = io.read(DWC3::eventAddressLo(0));
+    values[7] = io.read(DWC3::eventSize(0));
+    values[8] = io.read(DWC3::eventCount(0));
+    values[9] = io.read(DWC3::DEVTEN);
+    values[10] = nub != nullptr ? nub->scratchRead(DWC3::QScratch::HSControl) : 0xffffffffU;
+    values[11] = nub != nullptr ? nub->scratchRead(DWC3::QScratch::General) : 0xffffffffU;
+    for (unsigned i = 0; i < 12; ++i) {
+        __atomic_store_n(&cheeseburger_usb_bus_regs[i], values[i], __ATOMIC_RELEASE);
+    }
+}
 }
 
 struct QcomUSBDevice::State {
@@ -128,6 +149,7 @@ struct QcomUSBDevice::State {
     IOSimpleLock *pinLock=IOSimpleLockAlloc();
     bool ready = false, running = false, stopping = false, fault = false, disconnect = false, released = false;
     UInt64 busResetCount=0;
+    UInt64 registerSampleUS=0;
     UInt32 controlEvents[12]{};
     bool superSpeedCapability=false;
     bool wanted = false, dispatchingSetup = false, draining = false, quiescing = false, dmaPeriodicTurn=false;
@@ -286,6 +308,8 @@ struct QcomUSBDevice::State {
             const auto halt = core.halt();
             if (halt != USB::Result::Success) return rollback(ioResult(halt));
         }
+        owner->setProperty("USBDeviceStartStage","BoardHandoff");
+        nub->prepareDeviceHandoff();
         owner->setProperty("USBDeviceStartStage","SelectDevice");
         if (!core.stopped() || core.select(USB::Role::Device) != USB::Result::Success) return rollback(kIOReturnNotReady);
         owner->setProperty("USBDeviceStartStage","StartConfiguration");
@@ -313,6 +337,7 @@ struct QcomUSBDevice::State {
         owner->setProperty("USBDeviceStartStage","RunDevice");
         status=core.runDevice(maximum);if(status!=USB::Result::Success)return rollback(ioResult(status));
         running = true; if (irq) irq->enable(); timer->setTimeoutMS(5);
+        publishBusRegisters(nub, io);
         owner->setProperty("USBDeviceStartStage","Running");
         return kIOReturnSuccess;
     }
@@ -388,6 +413,11 @@ struct QcomUSBDevice::State {
     }
     void poll() {
         if (!running) return;
+        const UInt64 sampleNow = nowUS();
+        if (sampleNow - registerSampleUS >= 50000) {
+            registerSampleUS = sampleNow;
+            publishBusRegisters(nub, io);
+        }
         if (!nub->accepts(owner, epoch)) { wanted = false; offline(); return; }
         draining = true;
         auto handler = [this](DWC3::Event e) { event(e); };
@@ -947,6 +977,7 @@ IOReturn QcomUSBDevice::goOnBus(bool enabled) {
                 s.io.read(DWC3::endpoint(0)+12),s.io.read(DWC3::endpoint(1)+12)};
             setProperty("USBDeviceBusRegisters",registers,sizeof(registers));
         }
+        publishBusRegisters(s.nub, s.io);
         return kIOReturnSuccess;
     });
     return result;
