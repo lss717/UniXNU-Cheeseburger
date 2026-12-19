@@ -172,8 +172,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_stage', observe)
         self.assertIn('U1 s%u e%u id%08X', observe)
         self.assertIn('G%08X Y%08X D%08X S%08X', observe)
-        self.assertIn('F%08X X%08X V%08X P%08X', observe)
-        for slot in (4, 5, 6, 7):
+        self.assertIn('F%08X X%08X N%08X P%08X', observe)
+        for slot in (4, 5, 6, 7, 8, 10):
             self.assertIn('cheeseburger_usb_ctl_diag[%d]' % slot, observe)
         self.assertIn('cheeseburger_usb_last_event', observe)
         self.assertIn('cheeseburger_usb_event_count', observe)
@@ -202,7 +202,29 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_ctl_diag[5]', device)
         self.assertIn('cheeseburger_usb_ctl_diag[6]', device)
         self.assertIn('cheeseburger_usb_ctl_diag[7]', device)
-        self.assertIn('volatile uint32_t cheeseburger_usb_ctl_diag[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
+        self.assertIn('volatile uint32_t cheeseburger_usb_ctl_diag[12];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
+
+
+    def test_controller_tracker_factory_sits_in_slot_221(self):
+        # readyForHost creates the tracker by calling vtable call offset
+        # 0x6e8 (slot 221) and stores it at controller + 0x1b8; the
+        # standard-request dispatcher reads the same pointer back from
+        # there. Slot 222 is a different Family default hook. Keeping the
+        # factory in 222 yields a second tracker and the dispatcher never
+        # sees the SETUP packet.
+        header = (ROOT / 'drivers/CheeseburgerUsb/native/include/IOKit/usb/IOUSBDeviceController.h').read_text(encoding='utf-8')
+        self.assertIn(
+            '    virtual uintptr_t nativeSlot222(); // 220\n'
+            '    virtual IOUSBDeviceControlRequest *createControlRequestTracker(); // 221\n'
+            '    virtual uintptr_t nativeSlot224(); // 222\n'
+            '    virtual IOReturn io(int, IOMemoryDescriptor *, IOByteCount, IOUSBDeviceCompletion *, UInt64 *, UInt32); // 223\n'
+            '    virtual IOReturn ioIsoc(int, IOMemoryDescriptor *, UInt32, IOUSBDeviceIsocFrame *, IOUSBDeviceIsocCompletion *); // 224\n'
+            '    virtual IOReturn ioGated(_IOUSBDeviceIORequestTag *) = 0; // 225\n', header)
+        device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
+        self.assertIn('reinterpret_cast<const UInt8 *>(this) + 0x1b8', device)
+        self.assertIn('published == s.tracker', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[8]', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[10]', device)
 
 
 if __name__ == '__main__':
