@@ -47,7 +47,7 @@ volatile uint32_t cheeseburger_usb_irq_count;
 volatile uint32_t cheeseburger_usb_policy_state;
 volatile uint32_t cheeseburger_usb_cdc_requested;
 volatile uint32_t cheeseburger_usb_bus_status;
-volatile uint32_t cheeseburger_usb_bus_regs[12];
+volatile uint32_t cheeseburger_usb_bus_regs[16];
 }
 
 namespace {
