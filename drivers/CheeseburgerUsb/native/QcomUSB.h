@@ -52,6 +52,7 @@ public:
     }
     /* Board handoff hooks for the QSCRATCH glue around the DWC3 core. */
     virtual UInt32 scratchRead(UInt32 offset) const { (void)offset; return 0xffffffffU; }
+    virtual UInt32 phyRead(UInt32 offset) const { (void)offset; return 0xffffffffU; }
     virtual void prepareDeviceHandoff() {}
     IOWorkLoop *getWorkLoop() const APPLE_KEXT_OVERRIDE { return fLoop; }
 };

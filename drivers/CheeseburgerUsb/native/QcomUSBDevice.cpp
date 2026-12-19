@@ -55,7 +55,7 @@ bool configureDmaPool()
 // U1 diagnostic. Must be called on the work loop; only reads MMIO.
 void publishBusRegisters(QcomUSBController *nub, USB::MMIO &io)
 {
-    UInt32 values[12];
+    UInt32 values[16];
     values[0] = io.read(DWC3::GCTL);
     values[1] = io.read(DWC3::GUSB2PHYCFG);
     values[2] = io.read(DWC3::DCFG);
@@ -68,7 +68,12 @@ void publishBusRegisters(QcomUSBController *nub, USB::MMIO &io)
     values[9] = io.read(DWC3::DEVTEN);
     values[10] = nub != nullptr ? nub->scratchRead(DWC3::QScratch::HSControl) : 0xffffffffU;
     values[11] = nub != nullptr ? nub->scratchRead(DWC3::QScratch::General) : 0xffffffffU;
-    for (unsigned i = 0; i < 12; ++i) {
+    // QUSB2 PHY snapshot: PLL_STATUS, PORT_TUNE1, PORT_TUNE2, analog ctrl 2.
+    values[12] = nub != nullptr ? nub->phyRead(0x1a0) : 0xffffffffU;
+    values[13] = nub != nullptr ? nub->phyRead(0x23c) : 0xffffffffU;
+    values[14] = nub != nullptr ? nub->phyRead(0x240) : 0xffffffffU;
+    values[15] = nub != nullptr ? nub->phyRead(0x004) : 0xffffffffU;
+    for (unsigned i = 0; i < 16; ++i) {
         __atomic_store_n(&cheeseburger_usb_bus_regs[i], values[i], __ATOMIC_RELEASE);
     }
 }

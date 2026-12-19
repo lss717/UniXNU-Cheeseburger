@@ -124,6 +124,12 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('kQscratchUtmiOtgVbusValid', provider)
         self.assertIn('prepareDeviceHandoff', provider)
         self.assertIn('scratchRead', provider)
+        self.assertIn('phyRead', provider)
+        self.assertIn('reinitQusb2Phy', provider)
+        self.assertIn('kCheeseburgerQusb2Init', provider)
+        self.assertIn('kQusb2PortTune1', provider)
+        self.assertIn('kQusb2PortTune2', provider)
+        self.assertIn('kGccQusb2PhyPrimBcr', provider)
         self.assertIn('cheeseburger_usb_bus_regs', provider)
         self.assertIn('publishBusRegisters', device)
         self.assertIn('prepareDeviceHandoff', device)
@@ -155,8 +161,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_bus_regs[12]', observe)
         self.assertIn('G%08X Y%08X D%08X S%08X', observe)
         self.assertIn('F%08X L%08X E%08X T%04X N%04X', observe)
-        self.assertIn('Q%08X H%08X Z%08X A%08X', observe)
-        self.assertIn('W3%08X L%u B%08X Q%02X C%u%u', observe)
+        self.assertIn('Q%08X H%08X P%08X T%08X', observe)
+        self.assertIn('R%08X U%08X C%u%u', observe)
 
 
 if __name__ == '__main__':
