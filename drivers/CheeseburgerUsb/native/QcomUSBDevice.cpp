@@ -418,6 +418,7 @@ struct QcomUSBDevice::State {
     }
     void poll() {
         if (!running) return;
+        __atomic_add_fetch(&cheeseburger_usb_poll_count, 1, __ATOMIC_RELAXED);
         const UInt64 sampleNow = nowUS();
         if (sampleNow - registerSampleUS >= 50000) {
             registerSampleUS = sampleNow;
