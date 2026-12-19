@@ -14,17 +14,31 @@ from unixnu import logconfig
 
 
 class ConfigurationTests(unittest.TestCase):
-    def test_cheeseburger_logging_is_usb_only_and_has_no_userdata_window(self):
+    def test_cheeseburger_logging_is_usb_only_and_regular_is_explicitly_off(self):
         board = tomllib.loads(
             (ROOT / "devices/cheeseburger/board.toml").read_text(encoding="utf-8"))
         self.assertNotIn("log_tail_mib", board["userdata"])
-        self.assertEqual(board["logging"], {"debug": True, "sinks": ["usb"]})
+        self.assertEqual(board["logging"], {"debug": False, "sinks": ["usb"]})
         settings = logconfig.settings(board)
-        self.assertTrue(settings["debug"])
+        self.assertFalse(settings["debug"])
         self.assertEqual(settings["sinks"], ["usb"])
-        self.assertEqual(settings["sink_mask"], 2)
+        self.assertEqual(settings["sink_mask"], 0)
         self.assertEqual(logconfig.adt_node(board),
+                         {"u32": {"debug": 0, "sinks": 0}})
+
+    def test_debug_enable_requires_explicit_usb_selection(self):
+        settings = logconfig.settings({"logging": {"debug": True, "sinks": ["usb"]}})
+        self.assertTrue(settings["debug"])
+        self.assertEqual(settings["sink_mask"], 2)
+        self.assertEqual(logconfig.adt_node({"logging": {"debug": True, "sinks": ["usb"]}}),
                          {"u32": {"debug": 1, "sinks": 2}})
+
+    def test_absent_or_partial_logging_never_enables_cdc(self):
+        self.assertIsNone(logconfig.settings({}))
+        self.assertIsNone(logconfig.adt_node({}))
+        for spec in ({}, {"debug": True}, {"sinks": ["usb"]}):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                logconfig.settings({"logging": spec})
 
     def test_debug_false_disables_usb_capture(self):
         settings = logconfig.settings({"logging": {"debug": False, "sinks": ["usb"]}})
@@ -32,6 +46,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(settings["sink_mask"], 0)
         node = logconfig.adt_node({"logging": {"debug": False, "sinks": ["usb"]}})
         self.assertEqual(node, {"u32": {"debug": 0, "sinks": 0}})
+        self.assertEqual(logconfig.settings({"logging": {"debug": True, "sinks": []}})["sink_mask"], 0)
 
     def test_persistent_or_unknown_settings_are_rejected(self):
         for spec in (

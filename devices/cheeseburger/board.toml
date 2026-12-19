@@ -19,6 +19,7 @@ include = [
   "VerifiedRoot",
   "RamBlock",
   "CheeseburgerUfs",
+  "CheeseburgerUsb",
   "GopFramebuffer",
 ]
 
@@ -48,6 +49,7 @@ archives = [
   "component:ArmCpu",
   "component:RamBlock",
   "component:CheeseburgerUfs",
+  "component:CheeseburgerUsb",
   "component:AppleKeyStoreState",
   "build-cheeseburger-legacy-display.py",
 ]
@@ -81,12 +83,22 @@ dtb_store = 0x83300000
 [userdata]
 partition = "userdata_ios"
 
-# USB CDC ACM live logging configuration passed to the kernel through
-# /chosen/unixnu-log.  It does not reserve a userdata storage window; the
-# device-side MSM8998 USB CDC sender is not wired yet.
+# Apple USB is always initialized.  CDC ACM is opt-in only when both values
+# are explicit: regular images keep debug=false, while a separately named
+# debug image may explicitly select debug=true and sinks=["usb"].  This table
+# is passed through /chosen/unixnu-log and never reserves a storage window.
 [logging]
-debug = true
+debug = false
 sinks = ["usb"]
+
+# The shared 20G81 prelink list stays in the OS profile.  Board-only Apple
+# USB roots are appended by unixnu.kernel.prelink_roots(), preserving every
+# original root and the profile's kernelcache identity.
+[kernel.prelink]
+roots_append = [
+  "com.apple.driver.AppleUSBDeviceMux",
+  "com.apple.iokit.IOUSBDeviceFamily",
+]
 
 [payload]
 volume = "OP5ESP"
@@ -131,11 +143,9 @@ kernel_args = [
   "smp-gic=1",
   "armcpu-spi-ipi=0",
   "armcpu-self-ipi=1",
-  "cheeseburger-usb=2",
   "sheng-data-persist=0",
   "allow-root-hash-mismatch=1",
   "sheng-pmgr=2",
-  "cheeseburger-usb-delay=60",
   "sheng-vsync=60",
   "offline-legacy-dot-pitch=163",
   "sheng-aks-publish",

@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// OnePlus 5 MSM8998 USB A0 board probe.
+//
+// Firmware has already brought up the single DWC3 controller for fastboot.
+// This initial stage is strictly read-only: it verifies the firmware handoff
+// power/clock/reset and QUSB2 state in GCC, waits a bounded interval for a
+// valid Synopsys core ID, then records hardware parameters, role, VBUS/link
+// state and policy intent.  It does not write the controller, attach an IRQ,
+// submit a transfer or expose CDC.  Failure unwinds only this service.
+
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <string.h>
+
+#include "CheeseburgerUsb.h"
+#include "CheeseburgerUsbPolicy.h"
+
+extern "C" {
+volatile uint32_t cheeseburger_usb_stage;
+volatile uint32_t cheeseburger_usb_error;
+volatile uint32_t cheeseburger_usb_id;
+volatile uint32_t cheeseburger_usb_hwparams[8];
+volatile uint32_t cheeseburger_usb_gcc_checks;
+volatile uint32_t cheeseburger_usb_qusb_status;
+volatile uint32_t cheeseburger_usb_qusb_powerdown;
+volatile uint32_t cheeseburger_usb_qscratch_hs;
+volatile uint32_t cheeseburger_usb_qscratch_ss;
+volatile uint32_t cheeseburger_usb_gctl;
+volatile uint32_t cheeseburger_usb_dcfg;
+volatile uint32_t cheeseburger_usb_dsts;
+volatile uint32_t cheeseburger_usb_role;
+volatile uint32_t cheeseburger_usb_link;
+volatile uint32_t cheeseburger_usb_vbus;
+volatile uint32_t cheeseburger_usb_irq_count;
+volatile uint32_t cheeseburger_usb_policy_state;
+volatile uint32_t cheeseburger_usb_cdc_requested;
+}
+
+namespace {
+
+constexpr uint64_t kDwc3Base = 0x0a800000ULL;
+constexpr uint32_t kDwc3Bytes = 0xcd00U;
+constexpr uint64_t kQscratchBase = 0x0a8f8800ULL;
+constexpr uint32_t kQscratchBytes = 0x400U;
+
+// MSM8998 GCC is always-on SoC clock/reset infrastructure.  The offsets and
+// branch semantics come from mainline Linux drivers/clk/qcom/gcc-msm8998.c,
+// drivers/clk/qcom/clk-branch.h and drivers/clk/qcom/gdsc.c.
+constexpr uint64_t kGccBase = 0x00100000ULL;
+constexpr uint32_t kGccBytes = 0xb0000U;
+constexpr uint32_t kGccCfgNocUsb3Axi = 0x5018;
+constexpr uint32_t kGccAggre1Usb3Axi = 0x82024;
+constexpr uint32_t kGccUsb30Master = 0xf008;
+constexpr uint32_t kGccUsb30Sleep = 0xf00c;
+constexpr uint32_t kGccUsb30MockUtmi = 0xf010;
+constexpr uint32_t kGccUsbPhyCfgAhb2Phy = 0x6a004;
+constexpr uint32_t kGccRx1Usb2Clkref = 0x88014;
+constexpr uint32_t kGccUsb30Gdsc = 0xf004;
+constexpr uint32_t kGccUsb30Bcr = 0xf000;
+constexpr uint32_t kGccUsbPhyCfgAhb2PhyBcr = 0x6a000;
+constexpr uint32_t kGccQusb2PhyPrimBcr = 0x12000;
+
+// MSM8998 QUSB2 PHY.  mainline Linux phy-qcom-qusb2.c: PLL_STATUS=0x1a0
+// (CORE_READY_STATUS bit 0) and PORT_POWERDOWN=0x210 (POWER_DOWN bit 0).
+constexpr uint64_t kQusb2Base = 0x0c012000ULL;
+constexpr uint32_t kQusb2Bytes = 0x2a8U;
+constexpr uint32_t kQusb2PllStatus = 0x1a0;
+constexpr uint32_t kQusb2Powerdown = 0x210;
+
+// Synopsys DWC3 register offsets from mainline Linux dwc3/core.h.
+constexpr uint32_t kDwc3Gctl = 0xc110;
+constexpr uint32_t kDwc3Gsnpsid = 0xc120;
+constexpr uint32_t kDwc3Ghwparams0 = 0xc140;
+constexpr uint32_t kDwc3Dcfg = 0xc700;
+constexpr uint32_t kDwc3Dsts = 0xc70c;
+constexpr uint32_t kDwc3QscratchHsPhyCtrl = 0x10;
+constexpr uint32_t kDwc3QscratchSsPhyCtrl = 0x30;
+
+constexpr uint32_t kDwc3SynopsysIpMask = 0xffff0000U;
+constexpr uint32_t kDwc3SynopsysIp = 0x55330000U;
+constexpr uint32_t kBranchClkOff = 0x80000000U;
+constexpr uint32_t kBranchFsmStatus = 0x70000000U;
+constexpr uint32_t kBranchFsmStatusOn = 0x10000000U;
+constexpr uint32_t kGdscPowerOn = 0x80000000U;
+constexpr uint32_t kQusbCoreReady = 0x1U;
+constexpr uint32_t kQusbPowerDown = 0x1U;
+constexpr uint32_t kQscratchUtmiOtgVbusValid = 1U << 20;
+
+constexpr uint32_t kGccClockCheckCount = 7U;
+constexpr uint32_t kGccGdscCheck = 1U << 7;
+constexpr uint32_t kGccCoreResetCheck = 1U << 8;
+constexpr uint32_t kGccPhyCfgResetCheck = 1U << 9;
+constexpr uint32_t kGccQusbResetCheck = 1U << 10;
+constexpr uint32_t kGccAllChecks = (1U << 11) - 1U;
+
+bool compatibleContains(IOService *provider, const char *needle)
+{
+    if (provider == nullptr || needle == nullptr) {
+        return false;
+    }
+    OSData *compatible = OSDynamicCast(OSData, provider->getProperty("compatible"));
+    if (compatible == nullptr || compatible->getBytesNoCopy() == nullptr) {
+        return false;
+    }
+    const uint8_t *bytes = static_cast<const uint8_t *>(compatible->getBytesNoCopy());
+    const size_t length = compatible->getLength();
+    const size_t needleLength = strlen(needle) + 1;
+    if (needleLength <= 1 || needleLength > length) {
+        return false;
+    }
+    for (size_t at = 0; at + needleLength <= length; ++at) {
+        if (memcmp(bytes + at, needle, needleLength) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void storeU32(volatile uint32_t *destination, uint32_t value)
+{
+    __atomic_store_n(destination, value, __ATOMIC_RELEASE);
+}
+
+}  // namespace
+
+class CheeseburgerUsb : public IOService {
+    OSDeclareDefaultStructors(CheeseburgerUsb)
+private:
+    IOMemoryMap *coreMap_ = nullptr;
+    IOMemoryMap *qscratchMap_ = nullptr;
+    IOMemoryMap *gccMap_ = nullptr;
+    IOMemoryMap *qusbMap_ = nullptr;
+    uintptr_t core_ = 0;
+    uintptr_t qscratch_ = 0;
+    uintptr_t gcc_ = 0;
+    uintptr_t qusb_ = 0;
+
+    static uint32_t read32(uintptr_t base, uint32_t offset)
+    {
+        const uint32_t value = *reinterpret_cast<volatile uint32_t *>(base + offset);
+        __asm__ volatile("dmb oshld" ::: "memory");
+        return value;
+    }
+
+    IOMemoryMap *mapPhysical(uint64_t address, uint32_t bytes)
+    {
+        IODeviceMemory *memory = IODeviceMemory::withRange(
+            static_cast<IOPhysicalAddress>(address), static_cast<IOPhysicalLength>(bytes));
+        if (memory == nullptr) {
+            return nullptr;
+        }
+        IOMemoryMap *mapping = memory->map(kIOMapAnywhere | kIOMapInhibitCache);
+        memory->release();
+        return mapping;
+    }
+
+    void releaseMappings()
+    {
+        if (qusbMap_ != nullptr) { qusbMap_->release(); qusbMap_ = nullptr; }
+        if (gccMap_ != nullptr) { gccMap_->release(); gccMap_ = nullptr; }
+        if (qscratchMap_ != nullptr) { qscratchMap_->release(); qscratchMap_ = nullptr; }
+        if (coreMap_ != nullptr) { coreMap_->release(); coreMap_ = nullptr; }
+        core_ = 0;
+        qscratch_ = 0;
+        gcc_ = 0;
+        qusb_ = 0;
+    }
+
+    void resetDiagnostics()
+    {
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageIdle);
+        storeU32(&cheeseburger_usb_error, kCheeseburgerUsbErrorNone);
+        storeU32(&cheeseburger_usb_id, 0);
+        for (unsigned i = 0; i < 8; ++i) {
+            storeU32(&cheeseburger_usb_hwparams[i], 0);
+        }
+        storeU32(&cheeseburger_usb_gcc_checks, 0);
+        storeU32(&cheeseburger_usb_qusb_status, 0);
+        storeU32(&cheeseburger_usb_qusb_powerdown, 0);
+        storeU32(&cheeseburger_usb_qscratch_hs, 0);
+        storeU32(&cheeseburger_usb_qscratch_ss, 0);
+        storeU32(&cheeseburger_usb_gctl, 0);
+        storeU32(&cheeseburger_usb_dcfg, 0);
+        storeU32(&cheeseburger_usb_dsts, 0);
+        storeU32(&cheeseburger_usb_role, 0);
+        storeU32(&cheeseburger_usb_link, 0);
+        storeU32(&cheeseburger_usb_vbus, 0);
+        storeU32(&cheeseburger_usb_irq_count, 0);
+        storeU32(&cheeseburger_usb_policy_state, kCheeseburgerUsbLogPolicyAbsent);
+        storeU32(&cheeseburger_usb_cdc_requested, 0);
+    }
+
+    void readLogPolicy()
+    {
+        IORegistryEntry *node = IORegistryEntry::fromPath(
+            "/chosen/unixnu-log", gIODTPlane);
+        const int present = node != nullptr;
+        OSData *debug = node != nullptr
+            ? OSDynamicCast(OSData, node->getProperty("debug")) : nullptr;
+        OSData *sinks = node != nullptr
+            ? OSDynamicCast(OSData, node->getProperty("sinks")) : nullptr;
+        const struct CheeseburgerUsbLogPolicy policy =
+            cheeseburger_usb_parse_log_policy(
+                present,
+                debug != nullptr
+                    ? static_cast<const uint8_t *>(debug->getBytesNoCopy()) : nullptr,
+                debug != nullptr ? debug->getLength() : 0,
+                sinks != nullptr
+                    ? static_cast<const uint8_t *>(sinks->getBytesNoCopy()) : nullptr,
+                sinks != nullptr ? sinks->getLength() : 0);
+        storeU32(&cheeseburger_usb_policy_state, policy.state);
+        storeU32(&cheeseburger_usb_cdc_requested, policy.cdc_requested);
+        if (node != nullptr) {
+            node->release();
+        }
+    }
+
+    bool failProbe(uint32_t error)
+    {
+        const uint32_t current = __atomic_load_n(&cheeseburger_usb_error, __ATOMIC_ACQUIRE);
+        if (current == kCheeseburgerUsbErrorNone) {
+            storeU32(&cheeseburger_usb_error, error);
+        }
+        releaseMappings();
+        return false;
+    }
+
+    bool checkGcc()
+    {
+        static const uint32_t clocks[kGccClockCheckCount] = {
+            kGccCfgNocUsb3Axi,
+            kGccAggre1Usb3Axi,
+            kGccUsb30Master,
+            kGccUsb30Sleep,
+            kGccUsb30MockUtmi,
+            kGccUsbPhyCfgAhb2Phy,
+            kGccRx1Usb2Clkref,
+        };
+        uint32_t checks = 0;
+        uint32_t firstError = kCheeseburgerUsbErrorNone;
+
+        for (uint32_t i = 0; i < kGccClockCheckCount; ++i) {
+            const uint32_t value = read32(gcc_, clocks[i]);
+            const bool enabled = (value & 1U) != 0 &&
+                (((value & kBranchClkOff) == 0) ||
+                 ((value & kBranchFsmStatus) == kBranchFsmStatusOn));
+            if (enabled) {
+                checks |= 1U << i;
+            } else if (firstError == kCheeseburgerUsbErrorNone) {
+                firstError = kCheeseburgerUsbErrorClockOff;
+            }
+        }
+
+        const uint32_t gdsc = read32(gcc_, kGccUsb30Gdsc);
+        if ((gdsc & kGdscPowerOn) != 0) {
+            checks |= kGccGdscCheck;
+        } else if (firstError == kCheeseburgerUsbErrorNone) {
+            firstError = kCheeseburgerUsbErrorGdscOff;
+        }
+
+        if ((read32(gcc_, kGccUsb30Bcr) & 1U) == 0) {
+            checks |= kGccCoreResetCheck;
+        } else if (firstError == kCheeseburgerUsbErrorNone) {
+            firstError = kCheeseburgerUsbErrorResetAsserted;
+        }
+        if ((read32(gcc_, kGccUsbPhyCfgAhb2PhyBcr) & 1U) == 0) {
+            checks |= kGccPhyCfgResetCheck;
+        } else if (firstError == kCheeseburgerUsbErrorNone) {
+            firstError = kCheeseburgerUsbErrorResetAsserted;
+        }
+        if ((read32(gcc_, kGccQusb2PhyPrimBcr) & 1U) == 0) {
+            checks |= kGccQusbResetCheck;
+        } else if (firstError == kCheeseburgerUsbErrorNone) {
+            firstError = kCheeseburgerUsbErrorResetAsserted;
+        }
+
+        storeU32(&cheeseburger_usb_gcc_checks, checks);
+        if (checks != kGccAllChecks) {
+            if (firstError == kCheeseburgerUsbErrorNone) {
+                firstError = kCheeseburgerUsbErrorClockOff;
+            }
+            return failProbe(firstError);
+        }
+        return true;
+    }
+
+    bool checkQusb()
+    {
+        uint32_t status = 0;
+        uint32_t powerdown = 0;
+        for (unsigned attempt = 0; attempt < 20; ++attempt) {
+            status = read32(qusb_, kQusb2PllStatus) & 0xffU;
+            powerdown = read32(qusb_, kQusb2Powerdown);
+            if ((status & kQusbCoreReady) != 0 &&
+                (powerdown & kQusbPowerDown) == 0) {
+                storeU32(&cheeseburger_usb_qusb_status, status);
+                storeU32(&cheeseburger_usb_qusb_powerdown, powerdown);
+                return true;
+            }
+            IODelay(1000);
+        }
+        storeU32(&cheeseburger_usb_qusb_status, status);
+        storeU32(&cheeseburger_usb_qusb_powerdown, powerdown);
+        return failProbe(kCheeseburgerUsbErrorQusbNotReady);
+    }
+
+    bool readController()
+    {
+        uint32_t id = 0;
+        for (unsigned attempt = 0; attempt < 20; ++attempt) {
+            id = read32(core_, kDwc3Gsnpsid);
+            if ((id & kDwc3SynopsysIpMask) == kDwc3SynopsysIp) {
+                break;
+            }
+            IODelay(1000);
+        }
+        storeU32(&cheeseburger_usb_id, id);
+        if ((id & kDwc3SynopsysIpMask) != kDwc3SynopsysIp) {
+            return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        }
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageIdValid);
+
+        for (unsigned i = 0; i < 8; ++i) {
+            storeU32(&cheeseburger_usb_hwparams[i],
+                read32(core_, kDwc3Ghwparams0 + i * 4U));
+        }
+        const uint32_t gctl = read32(core_, kDwc3Gctl);
+        const uint32_t dcfg = read32(core_, kDwc3Dcfg);
+        const uint32_t dsts = read32(core_, kDwc3Dsts);
+        const uint32_t qsHs = read32(qscratch_, kDwc3QscratchHsPhyCtrl);
+        const uint32_t qsSs = read32(qscratch_, kDwc3QscratchSsPhyCtrl);
+
+        storeU32(&cheeseburger_usb_gctl, gctl);
+        storeU32(&cheeseburger_usb_dcfg, dcfg);
+        storeU32(&cheeseburger_usb_dsts, dsts);
+        storeU32(&cheeseburger_usb_role, (gctl >> 12) & 3U);
+        storeU32(&cheeseburger_usb_link, (dsts >> 18) & 0xfU);
+        storeU32(&cheeseburger_usb_qscratch_hs, qsHs);
+        storeU32(&cheeseburger_usb_qscratch_ss, qsSs);
+        storeU32(&cheeseburger_usb_vbus,
+            (qsHs & kQscratchUtmiOtgVbusValid) != 0 ? 1U : 0U);
+        storeU32(&cheeseburger_usb_irq_count, 0);
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageSampled);
+        return true;
+    }
+
+public:
+    IOService *probe(IOService *provider, SInt32 *score) override
+    {
+        if (!compatibleContains(provider, "qcom,msm8998-dwc3")) {
+            return nullptr;
+        }
+        if (score != nullptr) {
+            *score = 2000;
+        }
+        return this;
+    }
+
+    bool start(IOService *provider) override
+    {
+        if (!IOService::start(provider)) {
+            return false;
+        }
+        resetDiagnostics();
+        readLogPolicy();
+
+        IODeviceMemory *coreMemory = provider != nullptr
+            ? provider->getDeviceMemoryWithIndex(0) : nullptr;
+        IODeviceMemory *scratchMemory = provider != nullptr
+            ? provider->getDeviceMemoryWithIndex(1) : nullptr;
+        if (coreMemory == nullptr || scratchMemory == nullptr) {
+            return failProbe(kCheeseburgerUsbErrorProviderWindow);
+        }
+        if (coreMemory->getPhysicalAddress() != kDwc3Base ||
+            coreMemory->getLength() < kDwc3Bytes ||
+            scratchMemory->getPhysicalAddress() != kQscratchBase ||
+            scratchMemory->getLength() < kQscratchBytes) {
+            return failProbe(kCheeseburgerUsbErrorWindowGeometry);
+        }
+
+        coreMap_ = coreMemory->map(kIOMapInhibitCache);
+        qscratchMap_ = scratchMemory->map(kIOMapInhibitCache);
+        if (coreMap_ == nullptr || qscratchMap_ == nullptr) {
+            return failProbe(kCheeseburgerUsbErrorMap);
+        }
+        core_ = static_cast<uintptr_t>(coreMap_->getVirtualAddress());
+        qscratch_ = static_cast<uintptr_t>(qscratchMap_->getVirtualAddress());
+        if (core_ == 0 || qscratch_ == 0) {
+            return failProbe(kCheeseburgerUsbErrorMap);
+        }
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageMapped);
+
+        gccMap_ = mapPhysical(kGccBase, kGccBytes);
+        if (gccMap_ == nullptr) {
+            return failProbe(kCheeseburgerUsbErrorGccMap);
+        }
+        gcc_ = static_cast<uintptr_t>(gccMap_->getVirtualAddress());
+        if (gcc_ == 0) {
+            return failProbe(kCheeseburgerUsbErrorMap);
+        }
+        if (!checkGcc()) {
+            return false;
+        }
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageGccReady);
+
+        qusbMap_ = mapPhysical(kQusb2Base, kQusb2Bytes);
+        if (qusbMap_ == nullptr) {
+            return failProbe(kCheeseburgerUsbErrorMap);
+        }
+        qusb_ = static_cast<uintptr_t>(qusbMap_->getVirtualAddress());
+        if (qusb_ == 0) {
+            return failProbe(kCheeseburgerUsbErrorMap);
+        }
+        if (!checkQusb()) {
+            return false;
+        }
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageQusbReady);
+
+        if (!readController()) {
+            return false;
+        }
+        registerService();
+        return true;
+    }
+
+    void stop(IOService *provider) override
+    {
+        releaseMappings();
+        IOService::stop(provider);
+    }
+
+    void free() override
+    {
+        releaseMappings();
+        IOService::free();
+    }
+};
+
+OSDefineMetaClassAndStructors(CheeseburgerUsb, IOService)

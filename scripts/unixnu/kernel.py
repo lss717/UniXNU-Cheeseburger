@@ -342,6 +342,27 @@ def check_prelink_regressions(record, policy):
         raise Error('prelink lacks required absolute adapter branch relocations')
 
 
+def prelink_roots(spec):
+    """Merge board-added prelink roots after the shared profile roots.
+
+    Profile roots remain authoritative and ordered.  A board can append only
+    newer roots with ``roots_append``; replacing ``roots`` would silently drop
+    the OS profile's original closure.
+    """
+    roots = list(spec.get('roots', []))
+    extra = spec.get('roots_append', [])
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not root for root in roots):
+        raise Error('[kernel.prelink] roots must be a list of non-empty names')
+    if not isinstance(extra, list) or any(not isinstance(root, str) or not root for root in extra):
+        raise Error('[kernel.prelink] roots_append must be a list of non-empty names')
+    if len(set(extra)) != len(extra):
+        raise Error('[kernel.prelink] roots_append contains a duplicate root')
+    for root in extra:
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+
 def prelink(ctx, adreno_abi=None):
     """Produce out/<device>/kernel/kernel.macho from the XNU build and the original kernelcache."""
     spec = ctx.board.get('kernel', {}).get('prelink')
@@ -375,7 +396,7 @@ def prelink(ctx, adreno_abi=None):
     # A fileset stays at the native link address and has no slide; the static-prelink format needs one.
     command = ['python3', ctx.tree / spec['tool'], '--kernel', kernel, '--prelinked', cache,
                f'--slide={spec.get("slide", "0")}']
-    for root in spec.get('roots', []):
+    for root in prelink_roots(spec):
         command += ['--root', root]
     if spec.get('early_security_init'):
         command += ['--early-security-init', spec['early_security_init']]

@@ -41,4 +41,58 @@
         cpu@102 { unixnu,cluster-type = "P"; };
         cpu@103 { unixnu,cluster-type = "P"; };
     };
+
+    /* MSM8998 USB2 resources for the normal Apple USB path.  GCC stays an
+     * internal provider reference: 0x00100000 is below the 16 MiB arm-io
+     * window base and XNU's devicetree exporter only publishes nodes that
+     * carry unixnu,adt-name.  The board driver maps this always-on block as a
+     * fixed SoC resource and validates the clock/GDSC/reset state before any
+     * DWC3 MMIO access.  Clock and reset IDs are from qcom,gcc-msm8998.h; the
+     * offsets are from Linux gcc-msm8998.c.  The OnePlus 5 uses USB2 only
+     * (msm8998-oneplus-common.dtsi: select-utmi-as-pipe-clk, maximum-speed
+     * high-speed, peripheral). */
+    soc@0 {
+        gcc: clock-controller@100000 {
+            compatible = "qcom,gcc-msm8998";
+            reg = <0x100000 0xb0000>;
+            #clock-cells = <1>;
+            #reset-cells = <1>;
+            #power-domain-cells = <1>;
+        };
+
+        qusb2phy: phy@c012000 {
+            compatible = "qcom,msm8998-qusb2-phy";
+            reg = <0xc012000 0x2a8>;
+            clocks = <&gcc 121>, <&gcc 170>;
+            clock-names = "cfg_ahb", "ref";
+            resets = <&gcc 106>;
+            reset-names = "phy";
+            status = "okay";
+            unixnu,adt-name = "qusb2phy";
+        };
+    };
+};
+
+/* The parent node from the pinned common DTSI describes the QSCRATCH glue at
+ * 0xa8f8800.  Export the actual DWC3 core and its QSCRATCH window together so
+ * the board probe maps both only after confirming the controller's GCC and
+ * QUSB2 ownership state.  The DWC3 IRQ specifier is SPI 131 (XNU INTID 163),
+ * high-level triggered, but A0 deliberately does not attach it. */
+&usb3 {
+    clocks = <&gcc 32>, <&gcc 116>, <&gcc 71>, <&gcc 118>, <&gcc 117>;
+    clock-names = "cfg_noc", "core", "iface", "sleep", "mock_utmi";
+    resets = <&gcc 18>;
+    reset-names = "core";
+    status = "okay";
+
+    usb@a800000 {
+        compatible = "qcom,msm8998-dwc3", "snps,dwc3";
+        reg = <0xa800000 0xcd00>, <0xa8f8800 0x400>;
+        reg-names = "core", "qscratch";
+        interrupts = <0 131 4>;
+        clocks = <&gcc 32>, <&gcc 116>, <&gcc 71>, <&gcc 118>, <&gcc 117>;
+        clock-names = "cfg_noc", "core", "iface", "sleep", "mock_utmi";
+        status = "okay";
+        unixnu,adt-name = "dwc3";
+    };
 };

@@ -1,7 +1,7 @@
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
-@@ -39,4 +39,62 @@
+@@ -39,4 +39,70 @@
      "     'IOProviderClass' = IOPlatformExpertDevice;"
      "     'IOProbeScore'    = 0:32;"
      "   }"
@@ -47,6 +47,14 @@ diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 +    "     'IOClass'         = CheeseburgerUfs;"
 +    "     'IOProviderClass' = IOPlatformDevice;"
 +    "     'IONameMatch'     = 'qcom,msm8998-qmp-ufs-phy';"
++    "     'IOProbeScore'    = 2000:32;"
++    "   }"
++#endif
++#if defined(XNU_CHEESEBURGER_USB) && XNU_CHEESEBURGER_USB
++    "   ,{"
++    "     'IOClass'         = CheeseburgerUsb;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'qcom,msm8998-dwc3';"
 +    "     'IOProbeScore'    = 2000:32;"
 +    "   }"
 +#endif
