@@ -50,6 +50,7 @@ enum CheeseburgerUsbError {
     kCheeseburgerUsbErrorDeviceFamily = 25,
     kCheeseburgerUsbErrorBusOnline = 26,
     kCheeseburgerUsbErrorDmaPool = 27,
+    kCheeseburgerUsbErrorDeviceFamilyLoad = 28,
 };
 
 extern volatile uint32_t cheeseburger_usb_stage;
