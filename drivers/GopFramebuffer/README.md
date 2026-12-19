@@ -37,7 +37,7 @@ recorded unfair-lock wait when both slots are free, and the `U0` page displays
 the waiter, operation, owner, lock address and elapsed time. The backboardd
 continuation page shows frames 8-15 of the first tracked worker.
 
-The twenty-three-page rotation also retains raw `F0` frame counters and `M0`
+The twenty-four-page rotation also retains raw `F0` frame counters and `M0`
 memory/RamBlock state, and adds:
 
 - `C0`: topology label masks (`CL E/P`), online CPU masks from each CPU's
@@ -66,6 +66,9 @@ memory/RamBlock state, and adds:
 - `T1`: Setup (`SU`) and runningboardd (`RB`) in the same lifecycle format.
   The 20G81 executable names were verified from the OS volume as `Setup`,
   `runningboardd`, `SpringBoard`, and `backboardd`.
+- `E0`: rolling stdout/stderr tails captured from `backboardd` (`BB`), `SpringBoard`
+  (`SB`) and `Setup` (`SU`); each row shows the last printable 33/43/43
+  characters, with `none` when no write was observed.
 
 A blank-state request (updated and disabled masks equal over an opaque black
 background, no surface, matching display dimensions, zero options and no extra
