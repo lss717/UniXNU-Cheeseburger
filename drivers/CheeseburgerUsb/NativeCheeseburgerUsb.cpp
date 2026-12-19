@@ -80,6 +80,26 @@ constexpr uint64_t kQusb2Base = 0x0c012000ULL;
 constexpr uint32_t kQusb2Bytes = 0x2a8U;
 constexpr uint32_t kQusb2PllStatus = 0x1a0;
 constexpr uint32_t kQusb2Powerdown = 0x210;
+// cheeseburger qcom,qusb-phy-init-seq (LineageOS device DT), value/offset pairs.
+constexpr uint32_t kQusb2Pll = 0x000;
+constexpr uint32_t kQusb2PllAnalogControlsTwo = 0x004;
+constexpr uint32_t kQusb2PllCmode = 0x02c;
+constexpr uint32_t kQusb2PllLockDelay = 0x184;
+constexpr uint32_t kQusb2PllClockInverters = 0x18c;
+constexpr uint32_t kQusb2ChgControl2 = 0x21c;
+constexpr uint32_t kQusb2PortTune1 = 0x23c;
+constexpr uint32_t kQusb2PortTune2 = 0x240;
+struct Qusb2InitEntry { uint32_t offset; uint32_t value; };
+constexpr Qusb2InitEntry kCheeseburgerQusb2Init[] = {
+    {kQusb2Pll, 0x80},
+    {kQusb2PllAnalogControlsTwo, 0x13},
+    {kQusb2PllClockInverters, 0x7c},
+    {kQusb2PllCmode, 0x80},
+    {kQusb2PllLockDelay, 0x0a},
+    {kQusb2ChgControl2, 0x9c},
+    {kQusb2PortTune1, 0xf0},
+    {kQusb2PortTune2, 0x0f},
+};
 
 // Synopsys DWC3 register offsets from mainline Linux dwc3/core.h.
 constexpr uint32_t kDwc3Gctl = 0xc110;
@@ -221,7 +241,7 @@ private:
         storeU32(&cheeseburger_usb_policy_state, kCheeseburgerUsbLogPolicyAbsent);
         storeU32(&cheeseburger_usb_cdc_requested, 0);
         storeU32(&cheeseburger_usb_bus_status, 0);
-        for (unsigned i = 0; i < 12; ++i) {
+        for (unsigned i = 0; i < 16; ++i) {
             storeU32(&cheeseburger_usb_bus_regs[i], 0);
         }
     }
@@ -480,8 +500,44 @@ public:
         return qscratch_ != 0 ? read32(qscratch_, offset) : 0xffffffffU;
     }
 
+    UInt32 phyRead(UInt32 offset) const override
+    {
+        return qusb_ != 0 ? read32(qusb_, offset) : 0xffffffffU;
+    }
+
+    // mainline qusb2_phy_init() and downstream qusb_phy_init() assert the
+    // GCC QUSB2PHY reset, power the PHY down, reload the board init sequence
+    // and power it back up on every controller bring-up. UEFI used this PHY
+    // in host mode, so restore the cheeseburger calibration before the role
+    // switch instead of trusting the leftover host state.
+    bool reinitQusb2Phy()
+    {
+        if (qusb_ == 0 || gcc_ == 0) {
+            return false;
+        }
+        write32(gcc_, kGccQusb2PhyPrimBcr, 1U);
+        IODelay(200);
+        write32(gcc_, kGccQusb2PhyPrimBcr, 0U);
+        IODelay(200);
+        write32(qusb_, kQusb2Powerdown,
+            read32(qusb_, kQusb2Powerdown) | kQusbPowerDown);
+        for (const auto &entry : kCheeseburgerQusb2Init) {
+            write32(qusb_, entry.offset, entry.value);
+        }
+        write32(qusb_, kQusb2Powerdown,
+            read32(qusb_, kQusb2Powerdown) & ~kQusbPowerDown);
+        for (unsigned attempt = 0; attempt < 20; ++attempt) {
+            if ((read32(qusb_, kQusb2PllStatus) & kQusbCoreReady) != 0) {
+                return true;
+            }
+            IODelay(1000);
+        }
+        return false;
+    }
+
     void prepareDeviceHandoff() override
     {
+        reinitQusb2Phy();
         selectUtmiAsPipeClock();
         enableVbusOverride();
     }
