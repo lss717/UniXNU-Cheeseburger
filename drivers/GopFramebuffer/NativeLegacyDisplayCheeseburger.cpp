@@ -687,7 +687,8 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
         getDisplayDimensions(&width, &height);
         const bool singleLayer = native_legacy_single_layer_state(updated, disabled, background);
         const bool blankState = native_legacy_blank_state(updated, disabled, background);
-        const bool geometry = width && height && reqWidth == width && reqHeight == height
+        const bool dimsOk = width && height && reqWidth == width && reqHeight == height;
+        const bool geometry = dimsOk
             && rect0[0] == 0 && rect0[1] == 0 && rect0[2] == width && rect0[3] == height
             && rect1[0] == 0 && rect1[1] == 0 && rect1[2] == width && rect1[3] == height;
         const bool options = word(kRequestOptions) == 0 && word(kRequestOptions + 4) == 0 && word(kRequestOptions + 8) == 0;
@@ -726,6 +727,10 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
         }
         if (!(singleLayer || blankState)) {
             reason = 2;
+        } else if (blankState && !surface && dimsOk && options && noExtra) {
+            /* A blank swap carries no surface and may use zero rectangles. */
+            accepted = true;
+            reason = 0;
         } else if (!geometry) {
             reason = 3;
         } else if (!options) {
