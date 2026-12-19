@@ -613,8 +613,16 @@ bool QcomUSBDevice::start(IOService *provider) {
     s.gateAdded = true;
     if (s.loop->addEventSource(s.timer) != kIOReturnSuccess) goto fail;
     s.timerAdded = true;
-    if (s.descriptors.allocate(State::DescriptorBytes, 64) != USB::Result::Success ||
-        s.receive.allocate(65536, 64) != USB::Result::Success) {
+    if (s.descriptors.allocate(State::DescriptorBytes, 64) != USB::Result::Success) {
+        const UInt32 diag = (s.memory.allocationStage << 24) | (s.memory.allocationResult & 0x7fffffU);
+        __atomic_store_n(&cheeseburger_usb_irq_count, diag, __ATOMIC_RELEASE);
+        __atomic_store_n(&cheeseburger_usb_error, kCheeseburgerUsbErrorDeviceDma, __ATOMIC_RELEASE);
+        goto fail;
+    }
+    if (s.receive.allocate(65536, 64) != USB::Result::Success) {
+        const UInt32 diag = (s.memory.allocationStage << 24) | 0x00800000U |
+            (s.memory.allocationResult & 0x7fffffU);
+        __atomic_store_n(&cheeseburger_usb_irq_count, diag, __ATOMIC_RELEASE);
         __atomic_store_n(&cheeseburger_usb_error, kCheeseburgerUsbErrorDeviceDma, __ATOMIC_RELEASE);
         goto fail;
     }

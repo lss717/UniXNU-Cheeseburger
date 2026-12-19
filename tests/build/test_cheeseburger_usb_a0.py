@@ -98,6 +98,9 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         dma = (ROOT / 'drivers/CheeseburgerUsb/native/USBIODMA.h').read_text(encoding='utf-8')
         self.assertIn('uint64_t mask = (UINT64_C(1) << addressBits()) - 1;', dma)
         self.assertIn('static_cast<UInt8>(addressBits())', dma)
+        self.assertIn('inTaskWithOptions', dma)
+        self.assertIn('allocationStage', dma)
+        self.assertIn('cheeseburger_usb_irq_count, diag', device)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
@@ -118,7 +121,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_stage', observe)
         self.assertIn('U1 s%u e%u id%08X', observe)
         self.assertIn('G%03X Q%02X D%u R%u V%u', observe)
-        self.assertIn('W3%08X L%u B%08X I%u C%u%u', observe)
+        self.assertIn('W3%08X L%u B%08X A%08X C%u%u', observe)
 
 
 if __name__ == '__main__':
