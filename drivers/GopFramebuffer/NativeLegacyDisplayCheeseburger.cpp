@@ -93,6 +93,10 @@ volatile uint32_t native_legacy_retirement_calls;
 volatile uint32_t native_legacy_vsync_calls;
 volatile uint32_t native_legacy_pm_calls;
 volatile int native_legacy_pm_status = -1;
+volatile uint32_t native_legacy_kick_calls;
+volatile uint32_t native_legacy_kick_ready;
+volatile uint32_t native_legacy_kick_activate_fail;
+volatile uint32_t native_legacy_queue_mask;
 volatile uint64_t native_legacy_gop_base;
 volatile uint64_t native_legacy_gop_bytes;
 volatile uint32_t native_legacy_gop_width;
@@ -266,6 +270,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         native_legacy_live_power = power;
         native_legacy_live_width = width;
         native_legacy_live_height = height;
+    }
+    uint32_t queueMask() const {
+        const unsigned char *self = reinterpret_cast<const unsigned char *>(this);
+        const void *current = nullptr, *ready = nullptr, *pending = nullptr;
+        memcpy(&current, self + kLegacyCurrentSwap, sizeof(current));
+        memcpy(&ready, self + kLegacyReadyHead, sizeof(ready));
+        memcpy(&pending, self + kLegacyPendingHead, sizeof(pending));
+        return (current ? 1U : 0U) | (ready ? 2U : 0U) | (pending ? 4U : 0U);
     }
     void publishOneLayer() {
         OSDictionary *layers = OSDictionary::withCapacity(1);
@@ -517,6 +529,7 @@ int NativeLegacyDisplay::swap_submit(void *request, IOUserClient *client) {
     sampleRawState();
     const int status = native_legacy_original_swap_submit(this, request, client);
     native_legacy_swap_submit_status = status;
+    __atomic_store_n(&native_legacy_queue_mask, queueMask(), __ATOMIC_RELEASE);
     sampleRawState();
     return status;
 }
@@ -728,10 +741,12 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
 void NativeLegacyDisplay::kickSwapQueue() {
     if (!mapping) return;
     __atomic_add_fetch(&native_legacy_present_busy, 1, __ATOMIC_ACQ_REL);
+    native_legacy_kick_calls = native_legacy_kick_calls + 1;
     bool transferred = false;
     for (unsigned spin = 0; spin < 8; ++spin) {
         const OriginalLegacySwapRequest *request = readySwapRequest();
         if (!request || !isValidated(request)) break;
+        native_legacy_kick_ready = native_legacy_kick_ready + 1;
         OSObject *surfaces[4] = {};
         memcpy(surfaces, reinterpret_cast<const unsigned char *>(request) + kRequestSurfaces, sizeof(surfaces));
         OSObject *surface = surfaces[0];
@@ -825,14 +840,19 @@ void NativeLegacyDisplay::kickSwapQueue() {
         transferred = true;
         legacyPublishSample(sampleState, srcNonblack, srcPoints, srcHash, srcFormat, srcStride,
             dstNonblack, dstPoints, dstHash, dstStride, frame, native_legacy_retirement_calls);
-        if (!activateOnlyReadySwap(request)) break;
+        if (!activateOnlyReadySwap(request)) {
+            native_legacy_kick_activate_fail = native_legacy_kick_activate_fail + 1;
+            break;
+        }
         IOMobileFramebufferLegacy::completeCurrentSwap();
         removeValidated(request);
         native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
         if (__atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE) == frame) {
             __atomic_store_n(&native_legacy_sample_retire, native_legacy_retirement_calls, __ATOMIC_RELEASE);
         }
+        __atomic_store_n(&native_legacy_queue_mask, queueMask(), __ATOMIC_RELEASE);
     }
+    __atomic_store_n(&native_legacy_queue_mask, queueMask(), __ATOMIC_RELEASE);
     __atomic_sub_fetch(&native_legacy_present_busy, 1, __ATOMIC_ACQ_REL);
     if (transferred) cb_obs_redraw_status();
 }

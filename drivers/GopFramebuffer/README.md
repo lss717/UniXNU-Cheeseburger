@@ -37,7 +37,7 @@ recorded unfair-lock wait when both slots are free, and the `U0` page displays
 the waiter, operation, owner, lock address and elapsed time. The backboardd
 continuation page shows frames 8-15 of the first tracked worker.
 
-The nineteen-page rotation also retains raw `F0` frame counters and `M0`
+The twenty-one-page rotation also retains raw `F0` frame counters and `M0`
 memory/RamBlock state, and adds:
 
 - `C0`: topology label masks (`CL E/P`), online CPU masks from each CPU's
@@ -48,6 +48,15 @@ memory/RamBlock state, and adds:
   cause, footprint and elapsed time.
 - `I0`: per-core secondary-CPU step values, PSCI return codes, failure mask and
   the mask of cores that have taken SGI 0.
+- `D0`: swap prepare and submit call/status counters, the last submit ID,
+  validation calls/accepted/reason, retirement calls, `kickSwapQueue` calls and
+  ready/activate failures, the queue-presence mask (`Q` bit 0 current, bit 1
+  ready head, bit 2 pending head), and the 60 Hz timer tick / vsync notify
+  counts.
+- `D1`: state-request call/status, display-zero and power-zero request counts,
+  the latest request flags as `RQ` (skipDisplay, display, skipPower, power,
+  suppressApply), live scheduling/power state before and after the latest
+  request, logical PM calls/status, external-gate and user-client calls.
 
 `NativeLegacyRequest.h` samples before the CPU copy and the destination after a
 successful copy, before any diagnostic paint. It uses each buffer's real stride
