@@ -110,9 +110,10 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_irq_count, diag', device)
         self.assertIn('configureDmaPool()', device)
         self.assertIn('kCheeseburgerUsbErrorDmaPool', device)
-        self.assertIn('OSKextLoadKextWithIdentifier', source)
-        self.assertIn('com.apple.iokit.IOUSBDeviceFamily', source)
-        self.assertIn('kCheeseburgerUsbErrorDeviceFamilyLoad', source)
+        provider = (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8')
+        self.assertIn('OSKextLoadKextWithIdentifier', provider)
+        self.assertIn('com.apple.iokit.IOUSBDeviceFamily', provider)
+        self.assertIn('kCheeseburgerUsbErrorDeviceFamilyLoad', provider)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
