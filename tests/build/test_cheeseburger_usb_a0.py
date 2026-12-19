@@ -95,6 +95,9 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('const auto halt = core.halt();', device)
         self.assertIn('cheeseburger_usb_bus_status', device)
         self.assertIn('setProperty("ConfigurationType"', device)
+        dma = (ROOT / 'drivers/CheeseburgerUsb/native/USBIODMA.h').read_text(encoding='utf-8')
+        self.assertIn('uint64_t mask = (UINT64_C(1) << addressBits()) - 1;', dma)
+        self.assertIn('static_cast<UInt8>(addressBits())', dma)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
