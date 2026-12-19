@@ -50,5 +50,8 @@ public:
     virtual DWC3::Core<USB::MMIO> *deviceCore(IOService *client, UInt64 epoch) const {
         return accepts(client, epoch) ? fCore : nullptr;
     }
+    /* Board handoff hooks for the QSCRATCH glue around the DWC3 core. */
+    virtual UInt32 scratchRead(UInt32 offset) const { (void)offset; return 0xffffffffU; }
+    virtual void prepareDeviceHandoff() {}
     IOWorkLoop *getWorkLoop() const APPLE_KEXT_OVERRIDE { return fLoop; }
 };

@@ -72,6 +72,11 @@ extern volatile uint32_t cheeseburger_usb_irq_count;
 extern volatile uint32_t cheeseburger_usb_policy_state;
 extern volatile uint32_t cheeseburger_usb_cdc_requested;
 extern volatile uint32_t cheeseburger_usb_bus_status;
+/* Live DWC3/QSCRATCH snapshot refreshed by QcomUSBDevice.
+ * [0] GCTL [1] GUSB2PHYCFG [2] DCFG [3] DCTL [4] DSTS [5] DALEPENA
+ * [6] GEVNTADRLO0 [7] GEVNTSIZ0 [8] GEVNTCOUNT0 [9] DEVTEN
+ * [10] QSCRATCH HS_PHY_CTRL [11] QSCRATCH GENERAL_CFG */
+extern volatile uint32_t cheeseburger_usb_bus_regs[12];
 
 #ifdef __cplusplus
 }
