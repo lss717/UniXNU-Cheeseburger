@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..7aefc02 100644
+index 84b9a67..f8d6074 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..7aefc02 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6772 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6876 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -252,6 +252,10 @@ index 84b9a67..7aefc02 100644
 +extern volatile unsigned int native_legacy_swap_submit_calls;
 +extern volatile int native_legacy_swap_submit_status;
 +extern volatile unsigned int native_legacy_swap_submit_id;
++extern volatile unsigned int native_legacy_kick_calls;
++extern volatile unsigned int native_legacy_kick_ready;
++extern volatile unsigned int native_legacy_kick_activate_fail;
++extern volatile unsigned int native_legacy_queue_mask;
 +extern volatile unsigned int native_legacy_swap_submit_words[8];
 +extern volatile unsigned int native_legacy_state_request_calls;
 +extern volatile unsigned int native_legacy_state_request_last[5];
@@ -304,6 +308,7 @@ index 84b9a67..7aefc02 100644
 +extern volatile int32_t armcpu_smp_psci_rc[8];
 +extern volatile uint32_t armcpu_core_sgi[8];
 +extern volatile unsigned int native_legacy_vsync_calls;
++extern volatile unsigned int native_legacy_pm_calls;
 +extern volatile int native_legacy_pm_status;
 +extern volatile int native_owner_view_stage;
 +extern volatile int native_owner_view_status;
@@ -410,7 +415,7 @@ index 84b9a67..7aefc02 100644
 +static struct cb_obs_sample cb_obs_bb_sample;
 +#define CB_OBS_COMPACT_STACK_SLOTS 12
 +#define CB_OBS_COMPACT_ARMS 8
-+#define CB_OBS_COMPACT_PHASES 19
++#define CB_OBS_COMPACT_PHASES 21
 +struct cb_obs_compact_stack {
 +	unsigned int seq;
 +	unsigned int slide;
@@ -5227,6 +5232,99 @@ index 84b9a67..7aefc02 100644
 +	    rc[0], rc[1], rc[2], rc[3], rc[4], rc[5], rc[6], rc[7]);
 +}
 +
++static void
++cb_obs_format_compact_display_pipeline(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	unsigned int prepare = __atomic_load_n(&native_legacy_swap_prepare_calls,
++	    __ATOMIC_ACQUIRE);
++	int prepare_status = __atomic_load_n(&native_legacy_swap_prepare_status,
++	    __ATOMIC_ACQUIRE);
++	unsigned int submit = __atomic_load_n(&native_legacy_swap_submit_calls,
++	    __ATOMIC_ACQUIRE);
++	int submit_status = __atomic_load_n(&native_legacy_swap_submit_status,
++	    __ATOMIC_ACQUIRE);
++	unsigned int submit_id = __atomic_load_n(&native_legacy_swap_submit_id,
++	    __ATOMIC_ACQUIRE);
++	unsigned int vcalls = __atomic_load_n(&native_legacy_swap_validation_calls,
++	    __ATOMIC_ACQUIRE);
++	unsigned int vaccepted = __atomic_load_n(
++	    &native_legacy_swap_validation_accepted, __ATOMIC_ACQUIRE);
++	unsigned int vreason = __atomic_load_n(&native_legacy_swap_validation_reason,
++	    __ATOMIC_ACQUIRE);
++	unsigned int retire = __atomic_load_n(&native_legacy_retirement_calls,
++	    __ATOMIC_ACQUIRE);
++	unsigned int kicks = __atomic_load_n(&native_legacy_kick_calls,
++	    __ATOMIC_ACQUIRE);
++	unsigned int ready = __atomic_load_n(&native_legacy_kick_ready,
++	    __ATOMIC_ACQUIRE);
++	unsigned int activate_fail = __atomic_load_n(
++	    &native_legacy_kick_activate_fail, __ATOMIC_ACQUIRE);
++	unsigned int queue = __atomic_load_n(&native_legacy_queue_mask,
++	    __ATOMIC_ACQUIRE);
++	unsigned int ticks = __atomic_load_n(&native_legacy_timer_ticks,
++	    __ATOMIC_ACQUIRE);
++	unsigned int vsync = __atomic_load_n(&native_legacy_vsync_calls,
++	    __ATOMIC_ACQUIRE);
++
++	snprintf(line1, line1_size, "HB%06u D0 P%u/%d S%u/%d I%X",
++	    seconds, prepare, prepare_status, submit, submit_status, submit_id);
++	snprintf(line2, line2_size, "V%u/%u/%u R%u K%u/%u/%u",
++	    vcalls, vaccepted, vreason, retire, kicks, ready, activate_fail);
++	snprintf(line3, line3_size, "Q%X T%u/%u", queue, ticks, vsync);
++}
++
++static void
++cb_obs_format_compact_display_state(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	unsigned int calls = __atomic_load_n(&native_legacy_state_request_calls,
++	    __ATOMIC_ACQUIRE);
++	int status = __atomic_load_n(&native_legacy_state_request_status,
++	    __ATOMIC_ACQUIRE);
++	unsigned int display_zero = __atomic_load_n(
++	    &native_legacy_state_display_zero_calls, __ATOMIC_ACQUIRE);
++	unsigned int power_zero = __atomic_load_n(
++	    &native_legacy_state_power_zero_calls, __ATOMIC_ACQUIRE);
++	unsigned int live_sched = __atomic_load_n(&native_legacy_live_scheduling,
++	    __ATOMIC_ACQUIRE);
++	unsigned int live_power = __atomic_load_n(&native_legacy_live_power,
++	    __ATOMIC_ACQUIRE);
++	unsigned int after_sched = __atomic_load_n(&native_legacy_state_after[0],
++	    __ATOMIC_ACQUIRE);
++	unsigned int after_power = __atomic_load_n(&native_legacy_state_after[1],
++	    __ATOMIC_ACQUIRE);
++	unsigned int pm_calls = __atomic_load_n(&native_legacy_pm_calls,
++	    __ATOMIC_ACQUIRE);
++	int pm_status = __atomic_load_n(&native_legacy_pm_status,
++	    __ATOMIC_ACQUIRE);
++	unsigned int gate_calls = __atomic_load_n(&native_legacy_external_gate_calls,
++	    __ATOMIC_ACQUIRE);
++	unsigned int last_selector = __atomic_load_n(
++	    &native_legacy_external_last_selector, __ATOMIC_ACQUIRE);
++	unsigned int client_calls = __atomic_load_n(&native_legacy_client_calls,
++	    __ATOMIC_ACQUIRE);
++	int client_status = __atomic_load_n(&native_legacy_client_status,
++	    __ATOMIC_ACQUIRE);
++	unsigned int request_bits = 0;
++	unsigned int i;
++
++	for (i = 0; i < 5; i++) {
++		if (__atomic_load_n(&native_legacy_state_request_last[i],
++		    __ATOMIC_ACQUIRE) != 0) {
++			request_bits |= 1U << i;
++		}
++	}
++	snprintf(line1, line1_size, "HB%06u D1 ST%u/%d Z%u/%u RQ%02X",
++	    seconds, calls, status, display_zero, power_zero, request_bits);
++	snprintf(line2, line2_size, "L%u/%u A%u/%u PM%u/%d",
++	    live_sched, live_power, after_sched, after_power, pm_calls, pm_status);
++	snprintf(line3, line3_size, "EX%u/%X C%u/%d",
++	    gate_calls, last_selector, client_calls, client_status);
++}
++
 +int
 +cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
@@ -5262,9 +5360,15 @@ index 84b9a67..7aefc02 100644
 +		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 5U) {
 +			cb_obs_format_compact_jetsam(seconds, line1, line1_size,
 +			    line2, line2_size, line3, line3_size);
-+		} else {
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 6U) {
 +			cb_obs_format_compact_ipi(seconds, line1, line1_size,
 +			    line2, line2_size, line3, line3_size);
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 7U) {
++			cb_obs_format_compact_display_pipeline(seconds, line1,
++			    line1_size, line2, line2_size, line3, line3_size);
++		} else {
++			cb_obs_format_compact_display_state(seconds, line1,
++			    line1_size, line2, line2_size, line3, line3_size);
 +		}
 +		return 1;
 +	}
@@ -6964,7 +7068,7 @@ index 84b9a67..7aefc02 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8456,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8560,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -6972,7 +7076,7 @@ index 84b9a67..7aefc02 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8665,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8769,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
