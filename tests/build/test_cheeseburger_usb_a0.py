@@ -126,6 +126,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('scratchRead', provider)
         self.assertIn('phyRead', provider)
         self.assertIn('reinitQusb2Phy', provider)
+        self.assertIn('usbBlockReset', provider)
+        self.assertIn('kGccUsb30Bcr, 1U', provider)
         self.assertIn('kCheeseburgerQusb2Init', provider)
         self.assertIn('kQusb2PortTune1', provider)
         self.assertIn('kQusb2PortTune2', provider)

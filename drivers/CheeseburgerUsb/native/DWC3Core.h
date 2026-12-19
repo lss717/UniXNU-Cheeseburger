@@ -158,8 +158,12 @@ public:
         uint32_t uctl = io.read(GUCTL1);
         if (usb2 == UINT32_MAX || pipe == UINT32_MAX || uctl == UINT32_MAX)
             return USB::Result::HardwareError;
-        // Clear PHY auto-suspend before the role change (dwc3_set_prtcap).
-        usb2 &= ~((1u << 6) | (1u << 8));
+        // Clear PHY auto-suspend before the role change (dwc3_set_prtcap)
+        // and pin the USB2 PHY interface to 8-bit UTMI with the 9-cycle
+        // turnaround (dwc3_hs_phy_setup), since a block reset restores the
+        // core defaults for GUSB2PHYCFG as well.
+        usb2 &= ~((1u << 6) | (1u << 8) | (1u << 4) | (1u << 3) | (0xfu << 10));
+        usb2 |= 9u << 10;
         pipe &= ~(1u << 17);
         io.write(GUSB2PHYCFG, usb2);
         io.write(GUSB3PIPECTL, pipe);
@@ -172,7 +176,9 @@ public:
             io.write(DCTL, deviceControl & ~Run);
         }
         ctl &= ~(PortMask | (3u << 4) | (1u << 1));
-        ctl |= role;
+        ctl |= role | U2ExitLfps | U2RstEcn;
+        ctl &= ~(SoftItpSync | PowerDownScaleMask);
+        ctl |= PowerDownScale2;
         io.write(GCTL, ctl); port = next;
         io.write(GUCTL1, uctl | (1u << 17)); // disable SS park mode
         if (next == USB::Role::Device) {

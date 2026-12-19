@@ -535,8 +535,24 @@ public:
         return false;
     }
 
+    // Downstream dwc3_msm_block_reset(core_reset=true) and mainline
+    // dwc3-qcom probe both assert the GCC USB3 block reset. Moving from
+    // UEFI's host role to peripheral requires this USB hardware reset
+    // before the device controller works.
+    void usbBlockReset()
+    {
+        if (gcc_ == 0) {
+            return;
+        }
+        write32(gcc_, kGccUsb30Bcr, 1U);
+        IODelay(1000);
+        write32(gcc_, kGccUsb30Bcr, 0U);
+        IODelay(10000);
+    }
+
     void prepareDeviceHandoff() override
     {
+        usbBlockReset();
         reinitQusb2Phy();
         selectUtmiAsPipeClock();
         enableVbusOverride();
