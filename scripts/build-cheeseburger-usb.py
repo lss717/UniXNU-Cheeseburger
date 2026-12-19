@@ -14,6 +14,7 @@ SOURCES = [
     ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp',
     ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp',
     ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp',
+    ROOT / 'drivers/CheeseburgerUsb/native/CheeseburgerDmaPool.cpp',
 ]
 BINDINGS = ROOT / 'scripts/data/ios16-20g81-usb-bindings.S'
 
