@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import plistlib
 import subprocess
@@ -132,6 +133,99 @@ class SeedWorkdirTest(unittest.TestCase):
 
     def test_skip_setup_with_fresh_directories(self):
         self.stage('seed-data-skip-setup.py')
+
+    def test_auto_dim_only_merges_only_three_keys(self):
+        module = self.module('seed-data-skip-setup.py')
+        seen = {}
+        original = {'SentinelBool': True, 'SentinelInt': 7, 'Nested': {'a': 1}, 'SBDisableAutoDim': False}
+
+        def attach(args):
+            mount = Path(args[args.index('-mountpoint') + 1])
+            prefs = mount / 'mobile/Library/Preferences'
+            prefs.mkdir(parents=True)
+            (prefs / 'com.apple.springboard.plist').write_bytes(plistlib.dumps(original, fmt=plistlib.FMT_BINARY))
+            (prefs / 'com.apple.purplebuddy.plist').write_bytes(b'untouched')
+            seen['mount'] = mount
+            return plistlib.dumps({'system-entities': [{'dev-entry': '/dev/disk99'}]})
+
+        def detach(_args, **_kwargs):
+            prefs = seen['mount'] / 'mobile/Library/Preferences'
+            seen['springboard'] = plistlib.loads((prefs / 'com.apple.springboard.plist').read_bytes())
+            seen['files'] = sorted(path.name for path in prefs.iterdir())
+            seen['purple'] = (prefs / 'com.apple.purplebuddy.plist').read_bytes()
+            return subprocess.CompletedProcess([], 0)
+
+        with patch.object(sys, 'argv', ['skip', '--auto-dim-only', str(self.base), str(self.output)]), \
+                patch.object(module.subprocess, 'check_output', side_effect=attach), \
+                patch.object(module.subprocess, 'run', side_effect=detach):
+            module.main()
+        self.assertEqual(self.output.read_bytes(), b'new packed seed')
+        self.assertEqual(self.base.read_bytes(), b'original seed')
+        springboard = seen['springboard']
+        self.assertIs(springboard['SentinelBool'], True)
+        self.assertEqual(springboard['SentinelInt'], 7)
+        self.assertEqual(springboard['Nested'], {'a': 1})
+        for key in module.AUTO_DIM_KEYS:
+            self.assertIs(springboard[key], True)
+        self.assertEqual(seen['files'], ['com.apple.purplebuddy.plist', 'com.apple.springboard.plist'])
+        self.assertEqual(seen['purple'], b'untouched')
+        report = json.loads((self.output.parent / 'data.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['mode'], 'auto_dim_only')
+        self.assertTrue(report['auto_dim_only'])
+        self.assertFalse(report['skip_setup'])
+        self.assertEqual(report['preferences'], ['com.apple.springboard'])
+
+    def test_auto_dim_only_rejects_conflicting_arguments(self):
+        for extra in (['--no-auto-dim'], ['--build=20G81']):
+            module = self.module('seed-data-skip-setup.py')
+            with patch.object(sys, 'argv', ['skip', '--auto-dim-only', *extra, str(self.base), str(self.output)]), \
+                    self.assertRaises(SystemExit):
+                module.main()
+            self.pack.assert_not_called()
+            self.assertFalse(self.output.exists())
+            self.assertEqual(self.base.read_bytes(), b'original seed')
+
+    def test_auto_dim_only_rejects_invalid_base_and_missing_mobile(self):
+        module = self.module('seed-data-skip-setup.py')
+        module.packed_ramdisk.regions = Mock(side_effect=ValueError('Invalid packed RAM disk header'))
+        with patch.object(sys, 'argv', ['skip', '--auto-dim-only', str(self.base), str(self.output)]), \
+                self.assertRaises(SystemExit):
+            module.main()
+        self.pack.assert_not_called()
+
+        module = self.module('seed-data-skip-setup.py')
+        def empty_attach(_args):
+            return plistlib.dumps({'system-entities': [{'dev-entry': '/dev/disk99'}]})
+        with patch.object(sys, 'argv', ['skip', '--auto-dim-only', str(self.base), str(self.output)]), \
+                patch.object(module.subprocess, 'check_output', side_effect=empty_attach), \
+                patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                self.assertRaises(SystemExit):
+            module.main()
+        self.pack.assert_not_called()
+
+    def test_auto_dim_only_repeated_merge_preserves_other_values(self):
+        module = self.module('seed-data-skip-setup.py')
+        var = self.root / 'var'
+        prefs = var / 'mobile/Library/Preferences'
+        prefs.mkdir(parents=True)
+        path = prefs / 'com.apple.springboard.plist'
+        original = {'SentinelBool': True, 'SBDisableAutoDim': False, 'Nested': {'a': [1, 2, 3]}}
+        path.write_bytes(plistlib.dumps(original, fmt=plistlib.FMT_BINARY))
+        values = {key: True for key in module.AUTO_DIM_KEYS}
+        module.merge_pref(var, 'com.apple.springboard', values)
+        first = plistlib.loads(path.read_bytes())
+        module.merge_pref(var, 'com.apple.springboard', values)
+        second = plistlib.loads(path.read_bytes())
+        self.assertEqual(first, second)
+        self.assertEqual(second['Nested'], {'a': [1, 2, 3]})
+        self.assertIs(second['SentinelBool'], True)
+        for key in module.AUTO_DIM_KEYS:
+            self.assertIs(second[key], True)
+
+    def test_seed_tool_checks_raw_header_without_full_read(self):
+        source = (ROOT / 'scripts/seed-data-skip-setup.py').read_text(encoding='utf-8')
+        self.assertNotIn('raw.read_bytes()', source)
+        self.assertIn('stream.read(4096)', source)
 
     def test_plugin_staging_with_nested_output_directory(self):
         self.stage('add-gpu-plugin-data.py')
