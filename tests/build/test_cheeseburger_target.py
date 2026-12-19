@@ -511,7 +511,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('&cb_obs_targets[0], &cb_obs_bb_sample', patch)
         self.assertIn('cb_obs_compact_stack_lines', patch)
         self.assertIn('#define CB_OBS_COMPACT_STACK_SLOTS 12', patch)
-        self.assertIn('#define CB_OBS_COMPACT_PHASES 24', patch)
+        self.assertIn('#define CB_OBS_COMPACT_PHASES 25', patch)
         self.assertIn('(seconds / 10U) % CB_OBS_COMPACT_PHASES', patch)
         self.assertIn('"B0", "B1", "B2", "B1+", "B3", "B4"', patch)
         self.assertIn('&cb_obs_bb_sample, true, bb_pick[0], CB_OBS_COMPACT_ARMS', patch)

@@ -30,7 +30,7 @@ the release image's value.
 
 The OnePlus 5 (`cheeseburger`) target uses a live USB CDC ACM log channel only. It does not reserve a persistent log window or a tail in `userdata_ios`; the root image and `flash-userdata.py` use the ordinary partition capacity. Logging configuration affects only the boot payload and does not change the root image layout.
 
-The bounded memory ring, transport-independent session bookkeeping and `UXNL1` framing are in `kits/UniXNULog/`. Frames have a 32-byte little-endian header, up to 1984 payload bytes, a CRC-16/CCITT-FALSE payload check, and `boot_id`, `sequence` and `dropped_bytes` fields. The device-side MSM8998 CDC ACM/DWC3 sender is not connected yet, so live capture on hardware remains unverified. The existing `cheeseburger-usb=2` and `cheeseburger-usb-delay=60` boot arguments do not implement this sender.
+The bounded memory ring, transport-independent session bookkeeping and `UXNL1` framing are in `kits/UniXNULog/`. Frames have a 32-byte little-endian header, up to 1984 payload bytes, a CRC-16/CCITT-FALSE payload check, and `boot_id`, `sequence` and `dropped_bytes` fields. The MSM8998 board now has a read-only A0 DWC3/QUSB2 probe; controller enumeration, the Apple Mux session and the CDC ACM sender remain unverified. CDC is opted in only by an explicit `[logging] debug=true, sinks=["usb"]` build, while Apple USB initialization is independent of that switch. The removed `cheeseburger-usb=2` and `cheeseburger-usb-delay=60` boot arguments are not part of the path.
 
 Install Python's `pyserial`, select the port shown in Windows Device Manager, open it at 115200 baud and assert DTR and RTS:
 

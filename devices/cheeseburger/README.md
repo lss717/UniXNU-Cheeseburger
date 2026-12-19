@@ -40,7 +40,9 @@ The target uses a live USB CDC ACM log channel only. It does not reserve a log
 tail or persistent storage window in `userdata_ios`; logging configuration is
 passed to the kernel through `/chosen/unixnu-log`. The bounded memory ring and
 `UXNL1` framing live in `kits/UniXNULog/`. The MSM8998 USB CDC sender is not
-wired yet, so hardware capture remains unverified.
+wired yet, so hardware capture remains unverified. The board now builds a
+read-only A0 DWC3/QUSB2 probe and appends the two Apple USB prelink roots in
+`board.toml`; controller enumeration and Apple Mux remain later stages.
 
 Once the device enumerates as a CDC ACM port, install pyserial and run from
 PowerShell 7 in the repository root. Replace COM7 with the port shown by

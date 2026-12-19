@@ -1,11 +1,6 @@
 """USB-only UniXNULog settings translated into the /chosen/unixnu-log node."""
 
-DEFAULTS = {
-    "debug": True,
-    "sinks": ["usb"],
-}
-
-ALLOWED_KEYS = set(DEFAULTS)
+ALLOWED_KEYS = {"debug", "sinks"}
 SINK_BITS = {"usb": 2}
 
 
@@ -26,10 +21,12 @@ def settings(board):
     unknown = sorted(set(spec) - ALLOWED_KEYS)
     if unknown:
         raise ValueError("unknown [logging] key(s): " + ", ".join(unknown))
-    merged = dict(DEFAULTS)
-    merged.update(spec)
-    debug = _boolean(merged, "debug")
-    sinks = merged["sinks"]
+    missing = sorted(ALLOWED_KEYS - set(spec))
+    if missing:
+        raise ValueError(
+            "[logging] requires explicit key(s): " + ", ".join(missing))
+    debug = _boolean(spec, "debug")
+    sinks = spec["sinks"]
     if not isinstance(sinks, list) or len(set(sinks)) != len(sinks):
         raise ValueError("[logging] sinks must be a list of unique sink names")
     for sink in sinks:
