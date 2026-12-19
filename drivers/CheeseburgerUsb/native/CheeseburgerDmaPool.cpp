@@ -3,7 +3,6 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
-#include <IOKit/IOMemoryMap.h>
 #include <stdint.h>
 #include <string.h>
 
