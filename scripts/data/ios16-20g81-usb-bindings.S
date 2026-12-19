@@ -51,6 +51,7 @@ BIND __ZN21IOUSBDeviceController13nativeSlot220Ev,        0xfffffff009e016b4
 BIND __ZN21IOUSBDeviceController13nativeSlot221Ev,        0xfffffff009e01df8
 BIND __ZN21IOUSBDeviceController13nativeSlot222Ev,        0xfffffff009e06190
 BIND __ZN21IOUSBDeviceController13nativeSlot223Ev,        0xfffffff009dfeff8
+BIND __ZN21IOUSBDeviceController13nativeSlot224Ev,        0xfffffff009dfc818
 BIND __ZN21IOUSBDeviceController13nativeSlot225Ev,        0xfffffff009dff008
 BIND __ZN21IOUSBDeviceController2ioEiP18IOMemoryDescriptoryP21IOUSBDeviceCompletionPyj, 0xfffffff009dff37c
 BIND __ZN21IOUSBDeviceController15allocateRequestEv,    0xfffffff009dff5d4
