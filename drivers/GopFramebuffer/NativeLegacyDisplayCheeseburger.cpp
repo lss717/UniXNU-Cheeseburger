@@ -58,6 +58,9 @@ volatile uint32_t native_legacy_dot_pitch_value;
 volatile int native_legacy_dot_pitch_status = -1;
 volatile uint32_t native_legacy_live_width;
 volatile uint32_t native_legacy_live_height;
+volatile uint32_t native_legacy_refresh_calls;
+volatile uint32_t native_legacy_refresh_fixed_calls;
+volatile uint32_t native_legacy_refresh_ok;
 volatile uint32_t native_legacy_swap_prepare_calls;
 volatile int native_legacy_swap_prepare_status = -1;
 volatile uint32_t native_legacy_swap_submit_calls;
@@ -131,6 +134,10 @@ volatile uint32_t native_legacy_sample_src_changes = 0;
 volatile uint32_t native_legacy_sample_dst_changes = 0;
 volatile uint32_t native_legacy_sample_src_fail = 0;
 volatile uint32_t native_legacy_sample_dst_fail = 0;
+volatile uint64_t native_legacy_first_surface_tick = 0;
+volatile uint64_t native_legacy_last_surface_tick = 0;
+volatile uint64_t native_legacy_first_blank_tick = 0;
+volatile uint64_t native_legacy_last_nonblack_tick = 0;
 volatile uint32_t native_legacy_sample_match = 0;
 volatile uint64_t native_legacy_sample_src_hash = 0;
 volatile uint64_t native_legacy_sample_dst_hash = 0;
@@ -232,6 +239,10 @@ static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
         (srcOk && dstOk && srcPoints == dstPoints && srcHash == dstHash) ? 1U : 0U,
         __ATOMIC_RELEASE);
     __atomic_store_n(&native_legacy_sample_state, state, __ATOMIC_RELEASE);
+    if ((srcOk && srcNonblack != 0) || (dstOk && dstNonblack != 0)) {
+        __atomic_store_n(&native_legacy_last_nonblack_tick, mach_absolute_time(),
+            __ATOMIC_RELEASE);
+    }
 }
 
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
@@ -617,7 +628,13 @@ IOReturn NativeLegacyDisplay::collectCompletionReports(uint32_t swapID, void *re
 }
 
 bool NativeLegacyDisplay::getRefreshAttributes(uint64_t *words, bool fixed) {
-    if (!IOMobileFramebufferLegacy::getRefreshAttributes(words, fixed) || !words) return false;
+    native_legacy_refresh_calls = native_legacy_refresh_calls + 1;
+    if (fixed) native_legacy_refresh_fixed_calls = native_legacy_refresh_fixed_calls + 1;
+    if (!IOMobileFramebufferLegacy::getRefreshAttributes(words, fixed) || !words) {
+        native_legacy_refresh_ok = 0;
+        return false;
+    }
+    native_legacy_refresh_ok = 1;
     const unsigned hz = refreshHz();
     if (hz <= 60 || hz > 240) return true;
     const uint64_t interval = (1ULL << 32) / hz;
@@ -865,6 +882,18 @@ void NativeLegacyDisplay::kickSwapQueue() {
         native_legacy_transfer_status = kIOReturnSuccess;
         native_legacy_transfer_ok = native_legacy_transfer_ok + 1;
         const uint32_t frame = native_legacy_transfer_ok;
+        const uint64_t transfer_tick = mach_absolute_time();
+        if (surface) {
+            uint64_t zero = 0;
+            (void)__atomic_compare_exchange_n(&native_legacy_first_surface_tick,
+                &zero, transfer_tick, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+            __atomic_store_n(&native_legacy_last_surface_tick, transfer_tick,
+                __ATOMIC_RELEASE);
+        } else {
+            uint64_t zero = 0;
+            (void)__atomic_compare_exchange_n(&native_legacy_first_blank_tick,
+                &zero, transfer_tick, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+        }
         transferred = true;
         legacyPublishSample(sampleState, srcNonblack, srcPoints, srcHash, srcFormat, srcStride,
             dstNonblack, dstPoints, dstHash, dstStride, frame, native_legacy_retirement_calls);
