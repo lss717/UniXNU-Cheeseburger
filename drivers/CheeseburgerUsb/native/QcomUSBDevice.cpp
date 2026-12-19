@@ -607,6 +607,11 @@ struct QcomUSBDevice::State {
             if (n.kind == DWC3::ControlNotificationKind::Setup) {
                 if (n.transaction != control.currentTransaction()) return;
                 nativeToken = n.transaction; setup = n.setup; deadline = nowUS() + 5000000;
+                if (__atomic_load_n(&cheeseburger_usb_ctl_diag[8], __ATOMIC_RELAXED) == 0) {
+                    __atomic_store_n(&cheeseburger_usb_ctl_diag[8],
+                        (UInt32(setup.length) & 0xffffU) | (UInt32(setup.value) << 16),
+                        __ATOMIC_RELEASE);
+                }
                 endpoints[0].stalled = endpoints[1].stalled = false;
                 dispatchingSetup = true;
                 tracker->reset();
@@ -1059,9 +1064,16 @@ void QcomUSBDevice::handleControlRequestStateChange(IOUSBDeviceControlRequest::t
     auto &s = *fState;
     s.gated([&] {
         s.trackerState = UInt32(next);
+        // The Family keeps the tracker it received from createControlRequestTracker
+        // at controller + 0x1b8 (readyForHost) and dispatches standard requests
+        // through that same instance. Record whether both sides hold one object.
+        const auto *published = *reinterpret_cast<IOUSBDeviceControlRequest *const *>(
+            reinterpret_cast<const UInt8 *>(this) + 0x1b8);
+        const UInt32 trackerFlags = (published ? 1U : 0U) |
+            (published && published == s.tracker ? 2U : 0U) | (s.tracker ? 4U : 0U);
         __atomic_store_n(&cheeseburger_usb_ctl_diag[0],
             (UInt32(s.trackerState) & 0xffU) | (UInt32(s.control.currentState()) << 8) |
-                ((UInt32(from) & 0xffU) << 16),
+                ((UInt32(from) & 0xffU) << 16) | (trackerFlags << 24),
             __ATOMIC_RELEASE);
         if (!s.running || s.stopping || s.dispatchingSetup || s.nativeToken != s.control.currentTransaction())
             return kIOReturnSuccess;
@@ -1249,6 +1261,7 @@ IOReturn QcomUSBDevice::nativeSlot233(UInt32 speed, UInt32 selector) {
 }
 IOReturn QcomUSBDevice::ioGated(_IOUSBDeviceIORequestTag *tag) {
     if (!fState || !tag) return kIOReturnBadArgument;
+    __atomic_add_fetch(&cheeseburger_usb_ctl_diag[10], 1U, __ATOMIC_RELAXED);
     auto &s = *fState; const unsigned ep = physical(tag->endpoint);
     if(ep==1) {
         __atomic_add_fetch(&cheeseburger_usb_ctl_diag[4], 1U, __ATOMIC_RELAXED);

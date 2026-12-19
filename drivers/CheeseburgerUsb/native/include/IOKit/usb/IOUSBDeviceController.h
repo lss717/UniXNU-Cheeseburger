@@ -73,10 +73,10 @@ public:
     virtual uintptr_t nativeSlot220(); // 218
     virtual uintptr_t nativeSlot221(); // 219
     virtual uintptr_t nativeSlot222(); // 220
-    virtual uintptr_t nativeSlot223(); // 221
-    virtual IOUSBDeviceControlRequest *createControlRequestTracker(); // 222
-    virtual uintptr_t nativeSlot225(); // 223
-    virtual IOReturn io(int, IOMemoryDescriptor *, IOByteCount, IOUSBDeviceCompletion *, UInt64 *, UInt32); // 224
+    virtual IOUSBDeviceControlRequest *createControlRequestTracker(); // 221
+    virtual uintptr_t nativeSlot224(); // 222
+    virtual IOReturn io(int, IOMemoryDescriptor *, IOByteCount, IOUSBDeviceCompletion *, UInt64 *, UInt32); // 223
+    virtual IOReturn ioIsoc(int, IOMemoryDescriptor *, UInt32, IOUSBDeviceIsocFrame *, IOUSBDeviceIsocCompletion *); // 224
     virtual IOReturn ioGated(_IOUSBDeviceIORequestTag *) = 0; // 225
     virtual _IOUSBDeviceIORequestTag *allocateRequest(); // 226
     virtual void freeRequest(_IOUSBDeviceIORequestTag *); // 227
