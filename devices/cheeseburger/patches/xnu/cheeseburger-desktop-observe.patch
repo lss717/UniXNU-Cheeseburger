@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..38130a8 100644
+index 84b9a67..3a5d7e0 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..38130a8 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6967 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,6989 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -262,6 +262,13 @@ index 84b9a67..38130a8 100644
 +extern volatile unsigned int native_legacy_swap_last_extra;
 +extern volatile unsigned long long native_legacy_swap_last_submit_tick;
 +extern volatile unsigned long long native_legacy_swap_last_accept_tick;
++extern volatile unsigned long long native_legacy_first_surface_tick;
++extern volatile unsigned long long native_legacy_last_surface_tick;
++extern volatile unsigned long long native_legacy_first_blank_tick;
++extern volatile unsigned long long native_legacy_last_nonblack_tick;
++extern volatile unsigned int native_legacy_refresh_calls;
++extern volatile unsigned int native_legacy_refresh_fixed_calls;
++extern volatile unsigned int native_legacy_refresh_ok;
 +extern volatile unsigned int native_legacy_state_request_calls;
 +extern volatile unsigned int native_legacy_state_request_last[5];
 +extern volatile int native_legacy_state_request_status;
@@ -344,7 +351,7 @@ index 84b9a67..38130a8 100644
 +#endif
 +extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
 +
-+#define CB_OBS_TARGET_COUNT 6
++#define CB_OBS_TARGET_COUNT 8
 +
 +struct cb_obs_target {
 +	const char *name;
@@ -355,6 +362,8 @@ index 84b9a67..38130a8 100644
 +	volatile unsigned int alive;
 +	volatile int last_pid;
 +	volatile unsigned int last_uid;
++	volatile unsigned long long first_success_ms;
++	volatile unsigned long long last_success_ms;
 +	volatile unsigned int first_exit_ns;
 +	volatile unsigned long long first_exit_code;
 +	volatile unsigned long long first_exit_ms;
@@ -372,6 +381,8 @@ index 84b9a67..38130a8 100644
 +	{ "IOMFB_bi", 1 },
 +	{ "lsd", 0 },
 +	{ "MobileGestaltHelper", 0 },
++	{ "Setup", 0 },
++	{ "runningboardd", 0 },
 +};
 +
 +volatile unsigned int cb_obs_launchd_seen = 0;
@@ -4167,9 +4178,14 @@ index 84b9a67..38130a8 100644
 +	struct cb_obs_target *t = cb_obs_find(p->p_name);
 +
 +	if (t != NULL) {
++		unsigned long long now_ms = cb_obs_elapsed_ms();
 +		__atomic_add_fetch(&t->successes, 1, __ATOMIC_RELAXED);
 +		t->last_pid = proc_getpid(p);
 +		__atomic_store_n(&t->last_uid, proc_getuid(p), __ATOMIC_RELAXED);
++		if (t->first_success_ms == 0) {
++			__atomic_store_n(&t->first_success_ms, now_ms, __ATOMIC_RELEASE);
++		}
++		__atomic_store_n(&t->last_success_ms, now_ms, __ATOMIC_RELEASE);
 +		if (t == &cb_obs_targets[4]) {
 +			cb_obs_ls_note_start(p, lsd_role);
 +		} else {
@@ -5278,14 +5294,27 @@ index 84b9a67..38130a8 100644
 +	unsigned long long last_accept_s = cb_obs_tick_seconds(
 +	    __atomic_load_n(&native_legacy_swap_last_accept_tick,
 +	    __ATOMIC_ACQUIRE));
++	unsigned long long first_surface_s = cb_obs_tick_seconds(
++	    __atomic_load_n(&native_legacy_first_surface_tick,
++	    __ATOMIC_ACQUIRE));
++	unsigned long long last_surface_s = cb_obs_tick_seconds(
++	    __atomic_load_n(&native_legacy_last_surface_tick,
++	    __ATOMIC_ACQUIRE));
++	unsigned long long first_blank_s = cb_obs_tick_seconds(
++	    __atomic_load_n(&native_legacy_first_blank_tick,
++	    __ATOMIC_ACQUIRE));
++	unsigned long long last_nonblack_s = cb_obs_tick_seconds(
++	    __atomic_load_n(&native_legacy_last_nonblack_tick,
++	    __ATOMIC_ACQUIRE));
 +
 +	snprintf(line1, line1_size, "HB%06u D0 P%u/%d S%u/%d I%X",
 +	    seconds, prepare, prepare_status, submit, submit_status, submit_id);
-+	snprintf(line2, line2_size, "V%u/%u/%u R%u K%u/%u/%u @%llu",
++	snprintf(line2, line2_size, "V%u/%u/%u R%u K%u/%u/%u @%llu N%llu",
 +	    vcalls, vaccepted, vreason, retire, kicks, ready, activate_fail,
-+	    last_submit_s);
-+	snprintf(line3, line3_size, "Q%X T%u/%u A%llu",
-+	    queue, ticks, vsync, last_accept_s);
++	    last_submit_s, last_nonblack_s);
++	snprintf(line3, line3_size, "Q%X T%u/%u A%llu F%llu FB%llu L%llu",
++	    queue, ticks, vsync, last_accept_s, first_surface_s,
++	    first_blank_s, last_surface_s);
 +}
 +
 +static void
@@ -5321,6 +5350,12 @@ index 84b9a67..38130a8 100644
 +	    __ATOMIC_ACQUIRE);
 +	int client_status = __atomic_load_n(&native_legacy_client_status,
 +	    __ATOMIC_ACQUIRE);
++	unsigned int refresh_calls = __atomic_load_n(&native_legacy_refresh_calls,
++	    __ATOMIC_ACQUIRE);
++	unsigned int refresh_fixed = __atomic_load_n(
++	    &native_legacy_refresh_fixed_calls, __ATOMIC_ACQUIRE);
++	unsigned int refresh_ok = __atomic_load_n(&native_legacy_refresh_ok,
++	    __ATOMIC_ACQUIRE);
 +	unsigned int request_bits = 0;
 +	unsigned int i;
 +
@@ -5334,80 +5369,67 @@ index 84b9a67..38130a8 100644
 +	    seconds, calls, status, display_zero, power_zero, request_bits);
 +	snprintf(line2, line2_size, "L%u/%u A%u/%u PM%u/%d",
 +	    live_sched, live_power, after_sched, after_power, pm_calls, pm_status);
-+	snprintf(line3, line3_size, "EX%u/%X C%u/%d",
-+	    gate_calls, last_selector, client_calls, client_status);
++	snprintf(line3, line3_size, "EX%u/%X C%u/%d RF%u/%u/%u",
++	    gate_calls, last_selector, client_calls, client_status,
++	    refresh_calls, refresh_fixed, refresh_ok);
 +}
 +
 +static void
-+cb_obs_format_compact_display_geometry(unsigned int seconds, char *line1,
-+    size_t line1_size, char *line2, size_t line2_size, char *line3,
-+    size_t line3_size)
++cb_obs_format_compact_target(char *dst, size_t size, const char *name,
++    const struct cb_obs_target *target)
 +{
-+	unsigned int live_w = __atomic_load_n(&native_legacy_live_width,
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int live_h = __atomic_load_n(&native_legacy_live_height,
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int req_w = __atomic_load_n(&native_legacy_swap_last_dims[0],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int req_h = __atomic_load_n(&native_legacy_swap_last_dims[1],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int r0[4], r1[4], masks[3], opts[3];
-+	unsigned int i;
++	unsigned long long first_s = __atomic_load_n(&target->first_success_ms,
++	    __ATOMIC_ACQUIRE) / 1000ULL;
++	unsigned long long last_exit_s = __atomic_load_n(&target->last_exit_ms,
++	    __ATOMIC_ACQUIRE) / 1000ULL;
 +
-+	for (i = 0; i < 4; i++) {
-+		r0[i] = __atomic_load_n(&native_legacy_swap_last_rects[i],
-+		    __ATOMIC_ACQUIRE);
-+		r1[i] = __atomic_load_n(&native_legacy_swap_last_rects[4 + i],
-+		    __ATOMIC_ACQUIRE);
-+	}
-+	for (i = 0; i < 3; i++) {
-+		masks[i] = __atomic_load_n(&native_legacy_swap_last_masks[i],
-+		    __ATOMIC_ACQUIRE);
-+		opts[i] = __atomic_load_n(&native_legacy_swap_last_options[i],
-+		    __ATOMIC_ACQUIRE);
-+	}
-+	snprintf(line1, line1_size, "HB%06u D2 L%ux%u R%ux%u",
-+	    seconds, live_w, live_h, req_w, req_h);
-+	snprintf(line2, line2_size, "A%u/%u/%u/%u B%u/%u/%u/%u",
-+	    r0[0], r0[1], r0[2], r0[3], r1[0], r1[1], r1[2], r1[3]);
-+	snprintf(line3, line3_size, "M%X/%X/%X O%X/%X/%X",
-+	    masks[0], masks[1], masks[2], opts[0], opts[1], opts[2]);
++	snprintf(dst, size, "%s%d a%u o%u x%u v%u @%llu/%llu",
++	    name, (int)__atomic_load_n(&target->last_pid, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&target->attempts, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&target->successes, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&target->exits, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&target->alive, __ATOMIC_ACQUIRE),
++	    first_s, last_exit_s);
 +}
 +
 +static void
-+cb_obs_format_compact_display_surface(unsigned int seconds, char *line1,
++cb_obs_format_compact_lifecycle_sb_bb(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
 +    size_t line3_size)
 +{
-+	unsigned int sw = __atomic_load_n(&native_legacy_swap_last_surface[0],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int sh = __atomic_load_n(&native_legacy_swap_last_surface[1],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int fmt = __atomic_load_n(&native_legacy_swap_last_surface[2],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int planes = __atomic_load_n(&native_legacy_swap_last_surface[3],
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int present = __atomic_load_n(
-+	    &native_legacy_swap_last_descriptor_present, __ATOMIC_ACQUIRE);
-+	unsigned int meta = __atomic_load_n(
-+	    &native_legacy_swap_last_descriptor_metacast, __ATOMIC_ACQUIRE);
-+	unsigned int bounds = __atomic_load_n(&native_legacy_swap_last_bounds_ok,
-+	    __ATOMIC_ACQUIRE);
-+	unsigned int extra = __atomic_load_n(&native_legacy_swap_last_extra,
-+	    __ATOMIC_ACQUIRE);
-+	unsigned long long stride = __atomic_load_n(
-+	    &native_legacy_swap_last_stride, __ATOMIC_ACQUIRE);
-+	unsigned long long desc_len = __atomic_load_n(
-+	    &native_legacy_swap_last_descriptor_length, __ATOMIC_ACQUIRE);
-+	unsigned long long allocation = __atomic_load_n(
-+	    &native_legacy_swap_last_allocation, __ATOMIC_ACQUIRE);
++	char sb[64], bb[64];
++	struct cb_obs_target *s = &cb_obs_targets[1];
++	struct cb_obs_target *b = &cb_obs_targets[0];
 +
-+	snprintf(line1, line1_size, "HB%06u D3 S%ux%u F%X P%u B%u",
-+	    seconds, sw, sh, fmt, planes, bounds);
-+	snprintf(line2, line2_size, "D%u M%u N%u St%llu",
-+	    present, meta, extra, stride);
-+	snprintf(line3, line3_size, "L%llu A%llu",
-+	    desc_len, allocation);
++	cb_obs_format_compact_target(sb, sizeof(sb), "SB", s);
++	cb_obs_format_compact_target(bb, sizeof(bb), "BB", b);
++	snprintf(line1, line1_size, "HB%06u T0 %s", seconds, sb);
++	snprintf(line2, line2_size, "%s", bb);
++	snprintf(line3, line3_size, "X SB %u/%llX BB %u/%llX",
++	    __atomic_load_n(&s->last_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&s->last_exit_code, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&b->last_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&b->last_exit_code, __ATOMIC_ACQUIRE));
++}
++
++static void
++cb_obs_format_compact_lifecycle_setup_rb(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	char su[64], rb[64];
++	struct cb_obs_target *s = &cb_obs_targets[6];
++	struct cb_obs_target *r = &cb_obs_targets[7];
++
++	cb_obs_format_compact_target(su, sizeof(su), "SU", s);
++	cb_obs_format_compact_target(rb, sizeof(rb), "RB", r);
++	snprintf(line1, line1_size, "HB%06u T1 %s", seconds, su);
++	snprintf(line2, line2_size, "%s", rb);
++	snprintf(line3, line3_size, "X SU %u/%llX RB %u/%llX",
++	    __atomic_load_n(&s->last_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&s->last_exit_code, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&r->last_exit_ns, __ATOMIC_ACQUIRE),
++	    __atomic_load_n(&r->last_exit_code, __ATOMIC_ACQUIRE));
 +}
 +
 +int
@@ -5455,10 +5477,10 @@ index 84b9a67..38130a8 100644
 +			cb_obs_format_compact_display_state(seconds, line1,
 +			    line1_size, line2, line2_size, line3, line3_size);
 +		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 9U) {
-+			cb_obs_format_compact_display_geometry(seconds, line1,
++			cb_obs_format_compact_lifecycle_sb_bb(seconds, line1,
 +			    line1_size, line2, line2_size, line3, line3_size);
 +		} else {
-+			cb_obs_format_compact_display_surface(seconds, line1,
++			cb_obs_format_compact_lifecycle_setup_rb(seconds, line1,
 +			    line1_size, line2, line2_size, line3, line3_size);
 +		}
 +		return 1;
@@ -7159,7 +7181,7 @@ index 84b9a67..38130a8 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8651,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8673,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -7167,7 +7189,7 @@ index 84b9a67..38130a8 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8860,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8882,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  

@@ -52,17 +52,20 @@ memory/RamBlock state, and adds:
   validation calls/accepted/reason, retirement calls, `kickSwapQueue` calls and
   ready/activate failures, the queue-presence mask (`Q` bit 0 current, bit 1
   ready head, bit 2 pending head), and the 60 Hz timer tick / vsync notify
-  counts.
+  counts. `@` is the last submit second, `N` the last nonblack sample second,
+  `A` the last accepted second, `F`/`FB`/`L` the first surface, first blank and
+  last surface seconds on the launchd-relative clock.
 - `D1`: state-request call/status, display-zero and power-zero request counts,
   the latest request flags as `RQ` (skipDisplay, display, skipPower, power,
   suppressApply), live scheduling/power state before and after the latest
-  request, logical PM calls/status, external-gate and user-client calls.
-- `D2`: live display dimensions (`L`), the last swap request dimensions (`R`),
-  both request rectangles (`A`/`B`), the three mask words (`M`) and three option
-  words (`O`) from the most recent `validateSwap` call.
-- `D3`: the last surface's dimensions, format and plane count (`S`), bounds
-  success (`B`), descriptor present/meta (`D`/`M`), extra-surface mask (`N`),
-  stride, descriptor length and allocation.
+  request, logical PM calls/status, external-gate and user-client calls, and
+  `RF` = `getRefreshAttributes` call/fixed-call/last-return counters.
+- `T0`: SpringBoard (`SB`) and backboardd (`BB`) lifecycle summaries: PID,
+  attempts/successes/exits, alive flag, first-success/last-exit seconds, and the
+  last exit namespace/code.
+- `T1`: Setup (`SU`) and runningboardd (`RB`) in the same lifecycle format.
+  The 20G81 executable names were verified from the OS volume as `Setup`,
+  `runningboardd`, `SpringBoard`, and `backboardd`.
 
 A blank-state request (updated and disabled masks equal over an opaque black
 background, no surface, matching display dimensions, zero options and no extra
