@@ -191,7 +191,7 @@ index 84b9a67..f85f560 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,7103 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7104 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -230,7 +230,8 @@ index 84b9a67..f85f560 100644
 +extern volatile unsigned int cheeseburger_usb_policy_state;
 +extern volatile unsigned int cheeseburger_usb_cdc_requested;
 +extern volatile unsigned int cheeseburger_usb_bus_status;
-+extern volatile unsigned int cheeseburger_usb_bus_regs[12];
++extern volatile unsigned int cheeseburger_usb_bus_regs[16];
++extern volatile unsigned int cheeseburger_usb_poll_count;
 +static void cb_obs_publish_compact_stacks(void);
 +void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
@@ -5527,9 +5528,9 @@ index 84b9a67..f85f560 100644
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[10], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[13], __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[14], __ATOMIC_ACQUIRE));
-+        snprintf(line3, line3_size, "R%08X U%08X C%u%u",
++        snprintf(line3, line3_size, "R%08X A%08X C%u%u",
 +            __atomic_load_n(&cheeseburger_usb_bus_regs[12], __ATOMIC_ACQUIRE),
-+            __atomic_load_n(&cheeseburger_usb_bus_regs[15], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_poll_count, __ATOMIC_ACQUIRE),
 +            __atomic_load_n(&cheeseburger_usb_policy_state, __ATOMIC_ACQUIRE) & 3U,
 +            __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) & 1U);
 +    }

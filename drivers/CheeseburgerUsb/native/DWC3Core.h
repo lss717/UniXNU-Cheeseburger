@@ -176,7 +176,7 @@ public:
             io.write(DCTL, deviceControl & ~Run);
         }
         ctl &= ~(PortMask | (3u << 4) | (1u << 1));
-        ctl |= role | U2ExitLfps | U2RstEcn;
+        ctl |= role | U2ExitLfps;
         ctl &= ~(SoftItpSync | PowerDownScaleMask);
         ctl |= PowerDownScale2;
         io.write(GCTL, ctl); port = next;
@@ -222,11 +222,16 @@ public:
         if ((enabled & 3) != 3) return USB::Result::NotReady;
         // DCFG speed values differ from USB::Speed. Disable LPM until the
         // MSM8998 LPM erratum and link power transitions are handled.
+        // Keep DevSpd=4 (SuperSpeed) so the core runs its SS RxDetect
+        // attempt and then falls back to HS on connect-done speed=0; the
+        // previous HS-only DevSpd=0 rounds never saw a host connect.
         cfg &= ~(7u | (127u << 3) | (1u << 22));
-        if (maximum == USB::Speed::Super) cfg |= 4;
+        cfg |= 4;
         io.write(DCFG, cfg);
-        io.write(DEVTEN, (1u << 11) | (1u << 9) | (1u << 6) | (1u << 4) | (1u << 3) | 7u);
-        io.write(eventSize(0), eventBytes);
+        // Enable disconnect / USB reset / connect done only and poll the
+        // event ring (GEVNTSIZ.INTMASK set below).
+        io.write(DEVTEN, 7u);
+        io.write(eventSize(0), eventBytes | EventMask);
         quiesced = false; // from this write onward DMA owns its descriptors
         // A new incarnation starts with both USB3 low-power policies clear.
         // Only the Native Family's qualified policy may enable them later.

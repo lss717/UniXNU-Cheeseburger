@@ -48,6 +48,7 @@ volatile uint32_t cheeseburger_usb_policy_state;
 volatile uint32_t cheeseburger_usb_cdc_requested;
 volatile uint32_t cheeseburger_usb_bus_status;
 volatile uint32_t cheeseburger_usb_bus_regs[16];
+volatile uint32_t cheeseburger_usb_poll_count;
 }
 
 namespace {
@@ -117,6 +118,7 @@ constexpr uint32_t kQscratchPipeUtmiClkSel = 1U << 0;
 constexpr uint32_t kQscratchPipe3PhyStatusSw = 1U << 3;
 constexpr uint32_t kQscratchPipeUtmiClkDis = 1U << 8;
 constexpr uint32_t kQscratchSwSessvldSel = 1U << 28;
+constexpr uint32_t kQscratchLane0PwrPresent = 1U << 24;
 
 constexpr uint32_t kDwc3SynopsysIpMask = 0xffff0000U;
 constexpr uint32_t kDwc3SynopsysIp = 0x55330000U;
@@ -244,6 +246,7 @@ private:
         for (unsigned i = 0; i < 16; ++i) {
             storeU32(&cheeseburger_usb_bus_regs[i], 0);
         }
+        storeU32(&cheeseburger_usb_poll_count, 0);
     }
 
     void readLogPolicy()
@@ -493,6 +496,10 @@ public:
         write32(qscratch_, kDwc3QscratchHsPhyCtrl,
             read32(qscratch_, kDwc3QscratchHsPhyCtrl) |
                 kQscratchUtmiOtgVbusValid | kQscratchSwSessvldSel);
+        // mainline dwc3_qcom_vbus_override_enable(true) also raises
+        // LANE0_PWR_PRESENT on the SS PHY control.
+        write32(qscratch_, kDwc3QscratchSsPhyCtrl,
+            read32(qscratch_, kDwc3QscratchSsPhyCtrl) | kQscratchLane0PwrPresent);
     }
 
     UInt32 scratchRead(UInt32 offset) const override

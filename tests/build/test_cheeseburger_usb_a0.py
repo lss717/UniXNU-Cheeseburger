@@ -122,6 +122,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('kQscratchPipeUtmiClkDis', provider)
         self.assertIn('kQscratchSwSessvldSel', provider)
         self.assertIn('kQscratchUtmiOtgVbusValid', provider)
+        self.assertIn('kQscratchLane0PwrPresent', provider)
+        self.assertIn('kDwc3QscratchSsPhyCtrl', provider)
         self.assertIn('prepareDeviceHandoff', provider)
         self.assertIn('scratchRead', provider)
         self.assertIn('phyRead', provider)
@@ -134,10 +136,14 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('kGccQusb2PhyPrimBcr', provider)
         self.assertIn('cheeseburger_usb_bus_regs', provider)
         self.assertIn('publishBusRegisters', device)
+        self.assertIn('cheeseburger_usb_poll_count', device)
         self.assertIn('prepareDeviceHandoff', device)
         self.assertIn('cheeseburger_usb_bus_regs', device)
         core = (ROOT / 'drivers/CheeseburgerUsb/native/DWC3Core.h').read_text(encoding='utf-8')
         self.assertIn('io.write(GCTL, ctl | CoreSoftReset);', core)
+        self.assertIn('cfg |= 4;', core)
+        self.assertIn('io.write(DEVTEN, 7u);', core)
+        self.assertIn('eventBytes | EventMask', core)
         self.assertIn('io.delay(100000);', core)
         regs = (ROOT / 'drivers/CheeseburgerUsb/native/DWC3Registers.h').read_text(encoding='utf-8')
         self.assertIn('CoreSoftReset = 1u << 11', regs)
@@ -164,7 +170,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('G%08X Y%08X D%08X S%08X', observe)
         self.assertIn('F%08X L%08X E%08X T%04X N%04X', observe)
         self.assertIn('Q%08X H%08X P%08X T%08X', observe)
-        self.assertIn('R%08X U%08X C%u%u', observe)
+        self.assertIn('R%08X A%08X C%u%u', observe)
+        self.assertIn('cheeseburger_usb_poll_count', observe)
 
 
 if __name__ == '__main__':
