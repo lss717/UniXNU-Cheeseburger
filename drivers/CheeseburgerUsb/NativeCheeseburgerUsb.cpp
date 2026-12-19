@@ -49,6 +49,9 @@ volatile uint32_t cheeseburger_usb_cdc_requested;
 volatile uint32_t cheeseburger_usb_bus_status;
 volatile uint32_t cheeseburger_usb_bus_regs[16];
 volatile uint32_t cheeseburger_usb_poll_count;
+volatile uint32_t cheeseburger_usb_event_count;
+volatile uint32_t cheeseburger_usb_last_event;
+volatile uint32_t cheeseburger_usb_fault_code;
 }
 
 namespace {
@@ -247,6 +250,9 @@ private:
             storeU32(&cheeseburger_usb_bus_regs[i], 0);
         }
         storeU32(&cheeseburger_usb_poll_count, 0);
+        storeU32(&cheeseburger_usb_event_count, 0);
+        storeU32(&cheeseburger_usb_last_event, 0);
+        storeU32(&cheeseburger_usb_fault_code, 0);
     }
 
     void readLogPolicy()
