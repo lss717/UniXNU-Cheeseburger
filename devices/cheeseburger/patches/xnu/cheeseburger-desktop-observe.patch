@@ -229,6 +229,7 @@ index 84b9a67..f85f560 100644
 +extern volatile unsigned int cheeseburger_usb_irq_count;
 +extern volatile unsigned int cheeseburger_usb_policy_state;
 +extern volatile unsigned int cheeseburger_usb_cdc_requested;
++extern volatile unsigned int cheeseburger_usb_bus_status;
 +static void cb_obs_publish_compact_stacks(void);
 +void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
@@ -5511,9 +5512,10 @@ index 84b9a67..f85f560 100644
 +        __atomic_load_n(&cheeseburger_usb_qusb_powerdown, __ATOMIC_ACQUIRE) & 1U,
 +        __atomic_load_n(&cheeseburger_usb_role, __ATOMIC_ACQUIRE) & 3U,
 +        __atomic_load_n(&cheeseburger_usb_vbus, __ATOMIC_ACQUIRE) & 1U);
-+    snprintf(line3, line3_size, "W3%08X L%u I%u C%u%u",
++    snprintf(line3, line3_size, "W3%08X L%u B%08X I%u C%u%u",
 +        __atomic_load_n(&cheeseburger_usb_hwparams[3], __ATOMIC_ACQUIRE),
 +        __atomic_load_n(&cheeseburger_usb_link, __ATOMIC_ACQUIRE) & 0xfU,
++        __atomic_load_n(&cheeseburger_usb_bus_status, __ATOMIC_ACQUIRE),
 +        __atomic_load_n(&cheeseburger_usb_irq_count, __ATOMIC_ACQUIRE),
 +        __atomic_load_n(&cheeseburger_usb_policy_state, __ATOMIC_ACQUIRE) & 3U,
 +        __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) & 1U);

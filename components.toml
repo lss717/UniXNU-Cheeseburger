@@ -122,20 +122,20 @@ legacy_name = "NativeMetal"
 [[component]]
 id = "CheeseburgerUsb"
 kind = "driver"
-function = "MSM8998 DWC3 USB2 board probe for OnePlus 5"
+function = "MSM8998 DWC3 native Apple USB device controller and optional CDC ACM console"
 scope = "board"
 repository = "https://github.com/lss717/UniXNU-msm8998.git"
 revision = "4a85aa71ba275e1fe0987af1addd20da3576197d"
 path = "drivers/CheeseburgerUsb"
-hardware = ["Qualcomm MSM8998 DWC3 USB3 controller", "MSM8998 QUSB2 PHY", "GCC USB power and clocks"]
+hardware = ["Qualcomm MSM8998 DWC3 USB controller", "MSM8998 QUSB2 PHY", "GCC USB power and clocks"]
 os_abi = ["ios-16.6.1-20G81"]
 board_dependencies = ["board DTS DWC3 and QUSB2 resources", "firmware fastboot USB handoff", "20G81 prelinked Apple USB stacks"]
 verified_devices = []
 dependencies = []
-source_files = ["NativeCheeseburgerUsb.cpp", "CheeseburgerUsb.h", "CheeseburgerUsbPolicy.h"]
-runtime_identifiers = ["CheeseburgerUsb", "NativeCheeseburgerUsb.cpp", "cheeseburger_usb_stage", "cheeseburger_usb_error", "cheeseburger_usb_id", "cheeseburger_usb_irq_count"]
+source_files = ["NativeCheeseburgerUsb.cpp", "NativeCheeseburgerUsbLog.cpp", "CheeseburgerUsb.h", "CheeseburgerUsbPolicy.h", "native/QcomUSBDevice.cpp", "native/QcomUSBDevice.h", "native/QcomUSBConsole.cpp", "native/QcomUSBConsole.h"]
+runtime_identifiers = ["CheeseburgerUsb", "QcomUSBDevice", "QcomUSBConsole", "NativeCheeseburgerUsb.cpp", "cheeseburger_usb_stage", "cheeseburger_usb_error", "cheeseburger_usb_id", "cheeseburger_usb_irq_count"]
 build_stage = "kernel"
-build = ["build-arm-driver.py", "CheeseburgerUsb"]
+build = ["build-cheeseburger-usb.py"]
 outputs = ["build/cheeseburger-usb/libCheeseburgerUsb.a"]
 
 [[component]]

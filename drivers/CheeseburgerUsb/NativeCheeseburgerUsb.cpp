@@ -15,11 +15,15 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <libkern/c++/OSData.h>
+#include <libkern/c++/OSArray.h>
+#include <IOKit/IOWorkLoop.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <string.h>
 
 #include "CheeseburgerUsb.h"
 #include "CheeseburgerUsbPolicy.h"
+#include "native/QcomUSB.h"
+#include <IOKit/usb/IOUSBDeviceControlRequest.h>
 
 extern "C" {
 volatile uint32_t cheeseburger_usb_stage;
@@ -40,6 +44,7 @@ volatile uint32_t cheeseburger_usb_vbus;
 volatile uint32_t cheeseburger_usb_irq_count;
 volatile uint32_t cheeseburger_usb_policy_state;
 volatile uint32_t cheeseburger_usb_cdc_requested;
+volatile uint32_t cheeseburger_usb_bus_status;
 }
 
 namespace {
@@ -129,7 +134,7 @@ void storeU32(volatile uint32_t *destination, uint32_t value)
 
 }  // namespace
 
-class CheeseburgerUsb : public IOService {
+class CheeseburgerUsb : public QcomUSBController {
     OSDeclareDefaultStructors(CheeseburgerUsb)
 private:
     IOMemoryMap *coreMap_ = nullptr;
@@ -162,6 +167,9 @@ private:
 
     void releaseMappings()
     {
+        delete fCore; fCore = nullptr;
+        delete fRegisters; fRegisters = nullptr;
+        if (fLoop != nullptr) { fLoop->release(); fLoop = nullptr; }
         if (qusbMap_ != nullptr) { qusbMap_->release(); qusbMap_ = nullptr; }
         if (gccMap_ != nullptr) { gccMap_->release(); gccMap_ = nullptr; }
         if (qscratchMap_ != nullptr) { qscratchMap_->release(); qscratchMap_ = nullptr; }
@@ -194,6 +202,7 @@ private:
         storeU32(&cheeseburger_usb_irq_count, 0);
         storeU32(&cheeseburger_usb_policy_state, kCheeseburgerUsbLogPolicyAbsent);
         storeU32(&cheeseburger_usb_cdc_requested, 0);
+        storeU32(&cheeseburger_usb_bus_status, 0);
     }
 
     void readLogPolicy()
@@ -350,6 +359,68 @@ private:
         return true;
     }
 
+    bool bringUpNative(IOService *provider)
+    {
+        IODeviceMemory *coreMemory = provider != nullptr ? provider->getDeviceMemoryWithIndex(0) : nullptr;
+        OSArray *deviceMemory = OSArray::withCapacity(1);
+        if (coreMemory == nullptr || deviceMemory == nullptr || !deviceMemory->setObject(coreMemory)) {
+            OSSafeReleaseNULL(deviceMemory);
+            return failProbe(kCheeseburgerUsbErrorProviderWindow);
+        }
+        setDeviceMemory(deviceMemory);
+        deviceMemory->release();
+        fLoop = IOWorkLoop::workLoop();
+        if (fLoop == nullptr) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        fRegisters = new USB::MMIO(reinterpret_cast<volatile void *>(core_), kDwc3Bytes);
+        if (fRegisters == nullptr) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        fCore = new DWC3::Core<USB::MMIO>(*fRegisters);
+        if (fCore == nullptr) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        if (fCore->probe(kDwc3Bytes, 32) != USB::Result::Success) {
+            return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        }
+        storeU32(&cheeseburger_usb_stage, kCheeseburgerUsbStageProviderReady);
+        fResources.version = 2;
+        fResources.flags = USB::PlatformContract::Clocks | USB::PlatformContract::Rails |
+            USB::PlatformContract::PHY | USB::PlatformContract::Interconnect |
+            USB::PlatformContract::Exclusive | USB::PlatformContract::DMABypass;
+        fResources.coreHz = 60000000;
+        fResources.referenceHz = 19200000;
+        fResources.addressBits = 32;
+        fResources.maximumSpeed = static_cast<uint32_t>(USB::Speed::High);
+        fResources.sourceMicroamps = 0;
+        fResources.reserved = 0;
+        if (!fResources.valid()) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        if (!setProperty("USBRole", "Device") ||
+            !setProperty("USBDevicePersonality", "Native") ||
+            !setProperty("USBDMAMemoryMode", "Uncached") ||
+            !setProperty("USBRoleEpoch", static_cast<UInt64>(1), 64) ||
+            !setProperty("USBConnection", static_cast<UInt64>(1), 64) ||
+            !setProperty("USBOrientation", "Normal") ||
+            !setProperty("USBPowerRole", "Sink")) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        static const char *interruptKeys[] = {"IOInterruptControllers", "IOInterruptSpecifiers"};
+        for (const char *key : interruptKeys) {
+            OSArray *values = OSDynamicCast(OSArray, provider->getProperty(key));
+            if (values != nullptr && values->getCount() != 0) {
+                OSArray *one = OSArray::withCapacity(1);
+                if (one == nullptr || !one->setObject(values->getObject(0)) || !setProperty(key, one)) {
+                    OSSafeReleaseNULL(one);
+                    return failProbe(kCheeseburgerUsbErrorIdInvalid);
+                }
+                one->release();
+            }
+        }
+        const char *configuration = cheeseburger_usb_cdc_requested != 0
+            ? "cheeseburgerConsole" : "cheeseburgerMux";
+        OSData *description = OSData::withBytes(configuration,
+            static_cast<unsigned>(strlen(configuration) + 1));
+        if (description == nullptr || !setProperty("configuration-string", description)) {
+            OSSafeReleaseNULL(description);
+            return failProbe(kCheeseburgerUsbErrorIdInvalid);
+        }
+        description->release();
+        return true;
+    }
+
 public:
     IOService *probe(IOService *provider, SInt32 *score) override
     {
@@ -425,6 +496,9 @@ public:
         if (!readController()) {
             return false;
         }
+        if (!bringUpNative(provider)) {
+            return false;
+        }
         registerService();
         return true;
     }
@@ -442,4 +516,16 @@ public:
     }
 };
 
-OSDefineMetaClassAndStructors(CheeseburgerUsb, IOService)
+// The 20G81 controller family stores the setup packet at +0x10 and enters its
+// packet-processing state 2 after reset.  Keep this tiny adapter explicit here;
+// all remaining request state transitions execute in Apple's original code.
+void IOUSBDeviceControlRequest::inputSetupPacket(UInt8 *setup)
+{
+    if (setup == nullptr) return;
+    UInt8 *bytes = reinterpret_cast<UInt8 *>(this);
+    memcpy(bytes + 0x10, setup, 8);
+    *reinterpret_cast<UInt32 *>(bytes + 0x0c) = 2;
+}
+
+OSDefineMetaClassAndStructors(QcomUSBController, IOService)
+OSDefineMetaClassAndStructors(CheeseburgerUsb, QcomUSBController)

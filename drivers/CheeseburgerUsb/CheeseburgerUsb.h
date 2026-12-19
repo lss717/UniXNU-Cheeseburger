@@ -16,6 +16,17 @@ enum CheeseburgerUsbStage {
     kCheeseburgerUsbStageQusbReady = 3,
     kCheeseburgerUsbStageIdValid = 4,
     kCheeseburgerUsbStageSampled = 5,
+    kCheeseburgerUsbStageProviderReady = 6,
+    kCheeseburgerUsbStageDeviceStart = 10,
+    kCheeseburgerUsbStageDeviceOpened = 11,
+    kCheeseburgerUsbStageDeviceCore = 12,
+    kCheeseburgerUsbStageDeviceDma = 13,
+    kCheeseburgerUsbStageDeviceQueues = 14,
+    kCheeseburgerUsbStageDeviceFamily = 15,
+    kCheeseburgerUsbStageDeviceReady = 16,
+    kCheeseburgerUsbStageBusEntered = 17,
+    kCheeseburgerUsbStageBusOnline = 18,
+    kCheeseburgerUsbStageBusOffline = 19,
 };
 
 /* First failed precondition, retained for the on-screen diagnostic after the
@@ -31,6 +42,13 @@ enum CheeseburgerUsbError {
     kCheeseburgerUsbErrorResetAsserted = 7,
     kCheeseburgerUsbErrorQusbNotReady = 8,
     kCheeseburgerUsbErrorIdInvalid = 9,
+    kCheeseburgerUsbErrorDeviceNoProvider = 20,
+    kCheeseburgerUsbErrorDeviceOpen = 21,
+    kCheeseburgerUsbErrorDeviceCore = 22,
+    kCheeseburgerUsbErrorDeviceDma = 23,
+    kCheeseburgerUsbErrorDeviceQueues = 24,
+    kCheeseburgerUsbErrorDeviceFamily = 25,
+    kCheeseburgerUsbErrorBusOnline = 26,
 };
 
 extern volatile uint32_t cheeseburger_usb_stage;
@@ -51,6 +69,7 @@ extern volatile uint32_t cheeseburger_usb_vbus;
 extern volatile uint32_t cheeseburger_usb_irq_count;
 extern volatile uint32_t cheeseburger_usb_policy_state;
 extern volatile uint32_t cheeseburger_usb_cdc_requested;
+extern volatile uint32_t cheeseburger_usb_bus_status;
 
 #ifdef __cplusplus
 }
