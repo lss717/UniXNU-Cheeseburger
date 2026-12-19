@@ -80,6 +80,9 @@ extern volatile uint32_t cheeseburger_usb_bus_status;
  * [14] PORT_TUNE2(0x240) [15] PLL_ANALOG_CONTROLS_TWO(0x004) */
 extern volatile uint32_t cheeseburger_usb_bus_regs[16];
 extern volatile uint32_t cheeseburger_usb_poll_count;
+extern volatile uint32_t cheeseburger_usb_event_count;
+extern volatile uint32_t cheeseburger_usb_last_event;
+extern volatile uint32_t cheeseburger_usb_fault_code;
 
 #ifdef __cplusplus
 }

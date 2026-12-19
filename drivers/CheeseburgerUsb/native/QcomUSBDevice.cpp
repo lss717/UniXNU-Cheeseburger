@@ -80,6 +80,13 @@ void publishBusRegisters(QcomUSBController *nub, USB::MMIO &io)
 }
 
 struct QcomUSBDevice::State {
+    void markFault(UInt32 code) {
+        if (faultCode == 0) {
+            faultCode = code;
+            __atomic_store_n(&cheeseburger_usb_fault_code, code, __ATOMIC_RELEASE);
+        }
+        fault = true;
+    }
     static constexpr unsigned TRBs = 64, TRBBytes = TRBs * sizeof(DWC3::TRB);
     static constexpr unsigned EventsOffset = 32 * TRBBytes, EventsBytes = 4096;
     static constexpr unsigned SetupOffset = EventsOffset + EventsBytes, DescriptorBytes = SetupOffset + 64;
@@ -156,6 +163,7 @@ struct QcomUSBDevice::State {
     UInt64 busResetCount=0;
     UInt64 registerSampleUS=0;
     UInt32 controlEvents[12]{};
+    UInt32 faultCode = 0;
     bool superSpeedCapability=false;
     bool wanted = false, dispatchingSetup = false, draining = false, quiescing = false, dmaPeriodicTurn=false;
     State(QcomUSBDevice *device, QcomUSBController *provider, USB::MMIO &registers,
@@ -347,7 +355,7 @@ struct QcomUSBDevice::State {
         return kIOReturnSuccess;
     }
     void beginBusReset() {
-        if(!session.advance()) {fault=true;return;}
+        if(!session.advance()) {markFault(10);return;}
         UInt32 stalled=0;
         for(unsigned ep=1;ep<endpointCount;++ep) {
             if(endpoints[ep].stalled)stalled|=1u<<ep;
@@ -355,22 +363,24 @@ struct QcomUSBDevice::State {
         }
         deadline=0;
         const auto result=busReset.begin(nowUS(),stalled);
-        if(result!=USB::Result::Success && result!=USB::Result::Pending) {fault=true;return;}
+        if(result!=USB::Result::Success && result!=USB::Result::Pending) {markFault(11);return;}
         owner->setProperty("USBDeviceBusResetCount",++busResetCount,64);
         postJob({Kind::Reset});
     }
     void event(DWC3::Event event) {
+        __atomic_add_fetch(&cheeseburger_usb_event_count, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&cheeseburger_usb_last_event, event.word, __ATOMIC_RELEASE);
         if (fault || disconnect) return;
         if (event.device()) {
-            if (!event.deviceSpecific()) { fault = true; return; }
+            if (!event.deviceSpecific()) { markFault(1); return; }
             switch (event.type()) {
             case 0: disconnect = true; break;
             case 1: beginBusReset(); break;
             case 2: {
                 const auto status = io.read(DWC3::DSTS);
                 const auto maximum=superSpeedCapability && resources.maximumSpeed==4 ? USB::Speed::Super:USB::Speed::High;
-                if (USB::deviceConnectionSpeed(maximum,status,speed)!=USB::Result::Success ||
-                    (!busReset.active() && control.negotiate(speed)!=USB::Result::Success)) { fault = true; return; }
+                if (USB::deviceConnectionSpeed(maximum,status,speed)!=USB::Result::Success) { markFault(2); return; }
+                if (!busReset.active() && control.negotiate(speed)!=USB::Result::Success) { markFault(3); return; }
                 for (unsigned ep = 0; ep < 2; ++ep) endpoints[ep].config = {ep, DWC3::EndpointType::Control,
                     speed, speed == USB::Speed::Super ? 512u : 64u, 0, 0};
                 postJob({Kind::Connect}); break;
@@ -383,7 +393,7 @@ struct QcomUSBDevice::State {
             }
             case 4: if (session.suspend(false)) postJob({Kind::Resume}); break;
             case 6: if (session.suspend(true)) suspend(); break;
-            case 9: case 11: fault = true; break;
+            case 9: case 11: markFault(4); break;
             default: break;
             }
             return;
@@ -395,7 +405,7 @@ struct QcomUSBDevice::State {
             if(busReset.stoppingControl() && control.currentState()==DWC3::ControlState::Stopped)return;
             DWC3::ControlNotification note;
             auto r = control.handle(event, epoch, note);
-            if (r != USB::Result::Success && r != USB::Result::Pending) { fault = true; return; }
+            if (r != USB::Result::Success && r != USB::Result::Pending) { markFault(5); return; }
             controlEvent(note);
         } else if (endpoints[ep].config.type==DWC3::EndpointType::Isochronous && endpoints[ep].iso) {
             auto *ring=endpoints[ep].iso;
@@ -427,11 +437,11 @@ struct QcomUSBDevice::State {
         if (!nub->accepts(owner, epoch)) { wanted = false; offline(); return; }
         draining = true;
         auto handler = [this](DWC3::Event e) { event(e); };
-        if (core.drainEvents(events(), handler) != USB::Result::Success) fault = true;
+        if (core.drainEvents(events(), handler) != USB::Result::Success) markFault(8);
         draining = false;
         if(!fault && busReset.active()) {
             const auto result=busReset.finish(nowUS(),speed==USB::Speed::Unknown ? USB::Speed::High:speed);
-            if(result!=USB::Result::Success && result!=USB::Result::Pending)fault=true;
+            if(result!=USB::Result::Success && result!=USB::Result::Pending) markFault(9);
             if(result==USB::Result::Success) {
                 for(unsigned ep=0;ep<endpointCount;++ep)endpoints[ep].stalled=false;
                 gate->commandWakeup(&requests);
@@ -880,7 +890,7 @@ void QcomUSBDevice::timer(OSObject *owner, IOTimerEventSource *) {
     auto *self = static_cast<QcomUSBDevice *>(owner); auto *s = self->fState;
     if (!s || s->stopping || !s->running) return;
     s->poll();
-    if (s->deadline && nowUS() >= s->deadline) { s->fault = true; s->wanted = false; s->offline(); }
+    if (s->deadline && nowUS() >= s->deadline) { s->markFault(14); s->wanted = false; s->offline(); }
     if (s->running) s->timer->setTimeoutMS(5);
 }
 void QcomUSBDevice::worker(void *arg, void *) {
