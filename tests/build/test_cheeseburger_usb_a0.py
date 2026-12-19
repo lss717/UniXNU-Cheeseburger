@@ -128,6 +128,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('publishBusRegisters', device)
         self.assertIn('prepareDeviceHandoff', device)
         self.assertIn('cheeseburger_usb_bus_regs', device)
+        core = (ROOT / 'drivers/CheeseburgerUsb/native/DWC3Core.h').read_text(encoding='utf-8')
+        self.assertIn('io.write(GCTL, ctl | CoreSoftReset);', core)
+        self.assertIn('io.delay(100000);', core)
+        regs = (ROOT / 'drivers/CheeseburgerUsb/native/DWC3Registers.h').read_text(encoding='utf-8')
+        self.assertIn('CoreSoftReset = 1u << 11', regs)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
