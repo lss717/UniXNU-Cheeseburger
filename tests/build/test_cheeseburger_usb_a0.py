@@ -171,9 +171,10 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cb_obs_format_compact_usb', observe)
         self.assertIn('cheeseburger_usb_stage', observe)
         self.assertIn('U1 s%u e%u id%08X', observe)
-        self.assertIn('cheeseburger_usb_bus_regs[12]', observe)
         self.assertIn('G%08X Y%08X D%08X S%08X', observe)
-        self.assertIn('F%08X V%08X W%08X X%08X', observe)
+        self.assertIn('F%08X X%08X V%08X P%08X', observe)
+        for slot in (4, 5, 6, 7):
+            self.assertIn('cheeseburger_usb_ctl_diag[%d]' % slot, observe)
         self.assertIn('cheeseburger_usb_last_event', observe)
         self.assertIn('cheeseburger_usb_event_count', observe)
         self.assertIn('cheeseburger_usb_fault_code', observe)
@@ -181,6 +182,27 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('R%08X F%08X C%u%u', observe)
         self.assertIn('cheeseburger_usb_ctl_diag', observe)
         self.assertIn('cheeseburger_usb_poll_count', observe)
+
+
+    def test_control_request_state_change_uses_the_family_notification_slot(self):
+        # The Family notifies the controller through the vtable slot right
+        # after nativeSlot214; its default is an empty ret. A one-slot shift
+        # leaves that hook as a no-op and lands our override on the state
+        # machine helper instead, so the tracker never reports its states.
+        header = (ROOT / 'drivers/CheeseburgerUsb/native/include/IOKit/usb/IOUSBDeviceController.h').read_text(encoding='utf-8')
+        self.assertIn(
+            '    virtual uintptr_t nativeSlot214(); // 212\n'
+            '    virtual void handleControlRequestStateChange(IOUSBDeviceControlRequest::tControlRequestState,\n'
+            '        IOUSBDeviceControlRequest::tControlRequestState); // 213\n'
+            '    virtual uintptr_t nativeSlot215(); // 214\n', header)
+        device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
+        self.assertIn('tControlRequestState from,', device)
+        self.assertIn('((UInt32(from) & 0xffU) << 16)', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[4]', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[5]', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[6]', device)
+        self.assertIn('cheeseburger_usb_ctl_diag[7]', device)
+        self.assertIn('volatile uint32_t cheeseburger_usb_ctl_diag[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

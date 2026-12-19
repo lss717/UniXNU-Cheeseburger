@@ -64,9 +64,9 @@ public:
     virtual uintptr_t nativeSlot212(); // 210
     virtual uintptr_t nativeSlot213(); // 211
     virtual uintptr_t nativeSlot214(); // 212
-    virtual uintptr_t nativeSlot215(); // 213
     virtual void handleControlRequestStateChange(IOUSBDeviceControlRequest::tControlRequestState,
-        IOUSBDeviceControlRequest::tControlRequestState); // 214
+        IOUSBDeviceControlRequest::tControlRequestState); // 213
+    virtual uintptr_t nativeSlot215(); // 214
     virtual uintptr_t nativeSlot217(); // 215
     virtual uintptr_t nativeSlot218(); // 216
     virtual uintptr_t nativeSlot219(); // 217

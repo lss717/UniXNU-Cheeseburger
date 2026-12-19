@@ -1053,14 +1053,15 @@ IOUSBDeviceControlRequest *QcomUSBDevice::createControlRequestTracker() {
     if (tracker && !fState->tracker) { tracker->retain(); fState->tracker = tracker; }
     return tracker;
 }
-void QcomUSBDevice::handleControlRequestStateChange(IOUSBDeviceControlRequest::tControlRequestState,
+void QcomUSBDevice::handleControlRequestStateChange(IOUSBDeviceControlRequest::tControlRequestState from,
                                                    IOUSBDeviceControlRequest::tControlRequestState next) {
     if (!fState) return;
     auto &s = *fState;
     s.gated([&] {
         s.trackerState = UInt32(next);
         __atomic_store_n(&cheeseburger_usb_ctl_diag[0],
-            (UInt32(s.trackerState) & 0xffU) | (UInt32(s.control.currentState()) << 8),
+            (UInt32(s.trackerState) & 0xffU) | (UInt32(s.control.currentState()) << 8) |
+                ((UInt32(from) & 0xffU) << 16),
             __ATOMIC_RELEASE);
         if (!s.running || s.stopping || s.dispatchingSetup || s.nativeToken != s.control.currentTransaction())
             return kIOReturnSuccess;
@@ -1250,12 +1251,21 @@ IOReturn QcomUSBDevice::ioGated(_IOUSBDeviceIORequestTag *tag) {
     if (!fState || !tag) return kIOReturnBadArgument;
     auto &s = *fState; const unsigned ep = physical(tag->endpoint);
     if(ep==1) {
+        __atomic_add_fetch(&cheeseburger_usb_ctl_diag[4], 1U, __ATOMIC_RELAXED);
+        __atomic_store_n(&cheeseburger_usb_ctl_diag[6],
+            (tag->dma ? 1U : 0U) | (tag->buffer ? 2U : 0U) |
+                ((UInt32(tag->endpoint) & 0xffU) << 8) |
+                ((static_cast<UInt32>(tag->lengthOrFrameCount) & 0xffffU) << 16),
+            __ATOMIC_RELEASE);
         setProperty("USBDeviceNativeIOEndpoint",static_cast<UInt32>(tag->endpoint),32);
         setProperty("USBDeviceNativeIOStatus",static_cast<UInt32>(kIOReturnNotReady),32);
         setProperty("USBDeviceNativeIOHasDMA",tag->dma!=nullptr);
     }
-    if (ep >= s.endpointCount || !ep || tag->dma) return kIOReturnUnsupported;
-    return s.gated([&] {
+    if (ep >= s.endpointCount || !ep || tag->dma) {
+        if (ep == 1) __atomic_store_n(&cheeseburger_usb_ctl_diag[5], UInt32(kIOReturnUnsupported), __ATOMIC_RELEASE);
+        return kIOReturnUnsupported;
+    }
+    const IOReturn gated = s.gated([&] {
         if(ep==1) {
             const UInt32 flags=UInt32(s.ready) | UInt32(s.running)<<1 | UInt32(s.endpoints[ep].enabled)<<2 |
                 UInt32(s.endpoints[ep].aborting)<<3 | UInt32(s.quiescing)<<4 | UInt32(s.fault)<<5;
@@ -1301,10 +1311,13 @@ IOReturn QcomUSBDevice::ioGated(_IOUSBDeviceIORequestTag *tag) {
         if (result == USB::Result::Success) s.notifyRequests();
         return ioResult(result);
     });
+    if (ep == 1) __atomic_store_n(&cheeseburger_usb_ctl_diag[5], UInt32(gated), __ATOMIC_RELEASE);
+    return gated;
 }
 IOReturn QcomUSBDevice::submitPrepared(unsigned ep, const DWC3::DMASegment *segments,
                                      unsigned count, UInt32 length, UInt64 cookie) {
     if (!fState || !cookie || ep >= fState->endpointCount) return kIOReturnBadArgument;
+    if (ep == 1) __atomic_add_fetch(&cheeseburger_usb_ctl_diag[7], 1U, __ATOMIC_RELAXED);
     auto &s = *fState;
     return s.gated([&] {
         if (!s.accepts() || !s.running || s.session.suspended() || !s.endpoints[ep].enabled) return kIOReturnNotReady;
