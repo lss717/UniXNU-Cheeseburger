@@ -158,7 +158,7 @@ index 4513258..9652cfd 100644
  }
  
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index 84b9a67..3a5d7e0 100644
+index 84b9a67..f85f560 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
 @@ -74,6 +74,7 @@
@@ -191,7 +191,7 @@ index 84b9a67..3a5d7e0 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,6989 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7042 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -431,7 +431,7 @@ index 84b9a67..3a5d7e0 100644
 +static struct cb_obs_sample cb_obs_bb_sample;
 +#define CB_OBS_COMPACT_STACK_SLOTS 12
 +#define CB_OBS_COMPACT_ARMS 8
-+#define CB_OBS_COMPACT_PHASES 23
++#define CB_OBS_COMPACT_PHASES 24
 +struct cb_obs_compact_stack {
 +	unsigned int seq;
 +	unsigned int slide;
@@ -994,6 +994,9 @@ index 84b9a67..3a5d7e0 100644
 +volatile unsigned int cb_obs_ls_err_len = 0;
 +volatile unsigned int cb_obs_ls_err_writes = 0;
 +static char cb_obs_ls_err_buf[CB_OBS_ERR_BYTES + 1];
++volatile unsigned int cb_obs_setup_err_len = 0;
++volatile unsigned int cb_obs_setup_err_writes = 0;
++static char cb_obs_setup_err_buf[CB_OBS_ERR_BYTES + 1];
 +static char cb_obs_last_demoted_name[32] = "none";
 +static int cb_obs_last_demoted_pid;
 +static unsigned int cb_obs_last_demoted_ns;
@@ -4288,7 +4291,7 @@ index 84b9a67..3a5d7e0 100644
 +cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
 +{
 +	char tmp[CB_OBS_ERR_BYTES];
-+	bool backboard, springboard, lsd;
++	bool backboard, springboard, setup, lsd;
 +	user_addr_t src;
 +	size_t take, skip;
 +
@@ -4298,8 +4301,9 @@ index 84b9a67..3a5d7e0 100644
 +	}
 +	backboard = strcmp(p->p_name, "backboardd") == 0;
 +	springboard = strcmp(p->p_name, "SpringBoard") == 0;
++	setup = strcmp(p->p_name, "Setup") == 0;
 +	lsd = strcmp(p->p_name, "lsd") == 0;
-+	if (!backboard && !springboard && !lsd) {
++	if (!backboard && !springboard && !setup && !lsd) {
 +		return;
 +	}
 +	take = (nbyte > sizeof(tmp)) ? sizeof(tmp) : (size_t)nbyte;
@@ -4315,6 +4319,10 @@ index 84b9a67..3a5d7e0 100644
 +	if (springboard) {
 +		cb_obs_append_err_buffer(cb_obs_sb_err_buf, &cb_obs_sb_err_len,
 +		    &cb_obs_sb_err_writes, tmp, take);
++	}
++	if (setup) {
++		cb_obs_append_err_buffer(cb_obs_setup_err_buf, &cb_obs_setup_err_len,
++		    &cb_obs_setup_err_writes, tmp, take);
 +	}
 +	if (lsd) {
 +		cb_obs_append_err_buffer(cb_obs_ls_err_buf, &cb_obs_ls_err_len,
@@ -5432,6 +5440,48 @@ index 84b9a67..3a5d7e0 100644
 +	    __atomic_load_n(&r->last_exit_code, __ATOMIC_ACQUIRE));
 +}
 +
++static void
++cb_obs_tail_copy(char *dst, size_t size, const char *src,
++    volatile unsigned int *lenp, size_t limit)
++{
++	unsigned int len = __atomic_load_n(lenp, __ATOMIC_ACQUIRE);
++	size_t take;
++	size_t off;
++
++	if (size == 0) {
++		return;
++	}
++	if (len == 0) {
++		strlcpy(dst, "none", size);
++		return;
++	}
++	if (len > CB_OBS_ERR_BYTES) {
++		len = CB_OBS_ERR_BYTES;
++	}
++	take = len < limit ? len : limit;
++	if (take >= size) {
++		take = size - 1;
++	}
++	off = len - take;
++	memcpy(dst, src + off, take);
++	dst[take] = '\0';
++}
++
++static void
++cb_obs_format_compact_error_tail(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size)
++{
++	char bb[34], sb[46], su[46];
++
++	cb_obs_tail_copy(bb, sizeof(bb), cb_obs_err_buf, &cb_obs_err_len, 31);
++	cb_obs_tail_copy(sb, sizeof(sb), cb_obs_sb_err_buf, &cb_obs_sb_err_len, 43);
++	cb_obs_tail_copy(su, sizeof(su), cb_obs_setup_err_buf, &cb_obs_setup_err_len, 43);
++	snprintf(line1, line1_size, "HB%06u E0 BB%s", seconds, bb);
++	snprintf(line2, line2_size, "SB%s", sb);
++	snprintf(line3, line3_size, "SU%s", su);
++}
++
 +int
 +cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
@@ -5479,8 +5529,11 @@ index 84b9a67..3a5d7e0 100644
 +		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 9U) {
 +			cb_obs_format_compact_lifecycle_sb_bb(seconds, line1,
 +			    line1_size, line2, line2_size, line3, line3_size);
-+		} else {
++		} else if (phase == CB_OBS_COMPACT_STACK_SLOTS + 10U) {
 +			cb_obs_format_compact_lifecycle_setup_rb(seconds, line1,
++			    line1_size, line2, line2_size, line3, line3_size);
++		} else {
++			cb_obs_format_compact_error_tail(seconds, line1,
 +			    line1_size, line2, line2_size, line3, line3_size);
 +		}
 +		return 1;
@@ -7181,7 +7234,7 @@ index 84b9a67..3a5d7e0 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8673,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8726,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -7189,7 +7242,7 @@ index 84b9a67..3a5d7e0 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8882,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8935,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
