@@ -136,15 +136,33 @@ public:
         allocatedEndpoints = activeEndpoints = 0; configurationReady = false;
         uint32_t ctl = io.read(GCTL);
         if (ctl == UINT32_MAX) return USB::Result::HardwareError;
+        const uint32_t role = next == USB::Role::Host ? PortHost : PortDevice;
         // Firmware keeps calibrated PHYs and clocks alive. Do not reset the
         // QMP/QUSB2 analog block or invent efuse trim values on a warm handoff.
-        ctl &= ~(PortMask | (3u << 4) | (1u << 1));
-        ctl |= next == USB::Role::Host ? PortHost : PortDevice;
+        // A DRD role switch still needs the GCTL.CoreSoftReset pulse before
+        // PRTCAPDIR changes (Linux dwc3 __dwc3_set_mode does this whenever the
+        // current role changes). UEFI left the core in host mode; without the
+        // pulse the device block never takes over the PHY/link from the host.
+        if ((ctl & PortMask) != role) {
+            io.write(GCTL, ctl | CoreSoftReset);
+            io.delay(100000);
+            ctl = io.read(GCTL);
+            if (ctl == UINT32_MAX) return USB::Result::HardwareError;
+            io.write(GCTL, ctl & ~CoreSoftReset);
+            io.delay(1000);
+            ctl = io.read(GCTL);
+            if (ctl == UINT32_MAX) return USB::Result::HardwareError;
+        }
         uint32_t usb2 = io.read(GUSB2PHYCFG);
         uint32_t pipe = io.read(GUSB3PIPECTL);
         uint32_t uctl = io.read(GUCTL1);
         if (usb2 == UINT32_MAX || pipe == UINT32_MAX || uctl == UINT32_MAX)
             return USB::Result::HardwareError;
+        // Clear PHY auto-suspend before the role change (dwc3_set_prtcap).
+        usb2 &= ~((1u << 6) | (1u << 8));
+        pipe &= ~(1u << 17);
+        io.write(GUSB2PHYCFG, usb2);
+        io.write(GUSB3PIPECTL, pipe);
         uint32_t deviceControl = 0;
         if (next == USB::Role::Device) {
             deviceControl = io.read(DCTL);
@@ -153,9 +171,9 @@ public:
             // changing PRTCAPDIR, before we can issue the device soft reset.
             io.write(DCTL, deviceControl & ~Run);
         }
+        ctl &= ~(PortMask | (3u << 4) | (1u << 1));
+        ctl |= role;
         io.write(GCTL, ctl); port = next;
-        io.write(GUSB2PHYCFG, usb2 & ~((1u << 6) | (1u << 8)));
-        io.write(GUSB3PIPECTL, pipe & ~(1u << 17));
         io.write(GUCTL1, uctl | (1u << 17)); // disable SS park mode
         if (next == USB::Role::Device) {
             io.write(DCTL, (deviceControl & ~Run) | SoftReset);

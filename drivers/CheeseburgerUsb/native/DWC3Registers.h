@@ -14,6 +14,7 @@ constexpr uint32_t DCFG = 0xc700, DCTL = 0xc704, DEVTEN = 0xc708, DSTS = 0xc70c;
 constexpr uint32_t DGCMDPAR = 0xc710, DGCMD = 0xc714;
 constexpr uint32_t DALEPENA = 0xc720;
 constexpr uint32_t PortMask = 3u << 12, PortHost = 1u << 12, PortDevice = 2u << 12;
+constexpr uint32_t CoreSoftReset = 1u << 11, U2ExitLfps = 1u << 2;
 constexpr uint32_t Run = 1u << 31, SoftReset = 1u << 30, Halted = 1u << 22;
 constexpr uint32_t CommandActive = 1u << 10, CommandForce = 1u << 11;
 constexpr uint32_t CommandInterrupt = 1u << 8;
