@@ -64,6 +64,11 @@ volatile uint32_t native_legacy_swap_submit_calls;
 volatile int native_legacy_swap_submit_status = -1;
 volatile uint32_t native_legacy_swap_submit_id;
 volatile uint32_t native_legacy_swap_submit_words[8];
+volatile uint32_t native_legacy_swap_last_rects[8];
+volatile uint32_t native_legacy_swap_last_options[3];
+volatile uint32_t native_legacy_swap_last_extra;
+volatile uint64_t native_legacy_swap_last_submit_tick;
+volatile uint64_t native_legacy_swap_last_accept_tick;
 volatile uint32_t native_legacy_state_request_calls;
 volatile uint32_t native_legacy_state_request_last[5];
 volatile int native_legacy_state_request_status = -1;
@@ -511,6 +516,7 @@ int NativeLegacyDisplay::swap_prepare(void *first, void *second) {
 
 int NativeLegacyDisplay::swap_submit(void *request, IOUserClient *client) {
     native_legacy_swap_submit_calls = native_legacy_swap_submit_calls + 1;
+    __atomic_store_n(&native_legacy_swap_last_submit_tick, mach_absolute_time(), __ATOMIC_RELEASE);
     char submitName[16] = {};
     proc_selfname(submitName, (int)sizeof(submitName));
     submitName[sizeof(submitName) - 1] = 0;
@@ -645,6 +651,9 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
     native_legacy_swap_last_descriptor_present = 0;
     native_legacy_swap_last_descriptor_metacast = 0;
     native_legacy_swap_last_bounds_ok = 0;
+    for (unsigned i = 0; i < 8; ++i) native_legacy_swap_last_rects[i] = 0;
+    for (unsigned i = 0; i < 3; ++i) native_legacy_swap_last_options[i] = 0;
+    native_legacy_swap_last_extra = 0;
     if (request && mapping) {
         const auto *bytes = reinterpret_cast<const unsigned char *>(request);
         auto word = [&](unsigned offset) {
@@ -662,20 +671,59 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
         OSObject *surfaces[4] = {};
         memcpy(surfaces, bytes + kRequestSurfaces, sizeof(surfaces));
         OSObject *surface = surfaces[0];
+        uint32_t rect0[4] = {}, rect1[4] = {};
+        memcpy(rect0, bytes + kRequestRect0, sizeof(rect0));
+        memcpy(rect1, bytes + kRequestRect1, sizeof(rect1));
+        for (unsigned i = 0; i < 4; ++i) {
+            native_legacy_swap_last_rects[i] = rect0[i];
+            native_legacy_swap_last_rects[4 + i] = rect1[i];
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            native_legacy_swap_last_options[i] = word(kRequestOptions + i * 4);
+        }
+        native_legacy_swap_last_extra = (surfaces[1] ? 1U : 0U)
+            | (surfaces[2] ? 2U : 0U) | (surfaces[3] ? 4U : 0U);
         uint32_t width = 0, height = 0;
         getDisplayDimensions(&width, &height);
         const bool singleLayer = native_legacy_single_layer_state(updated, disabled, background);
         const bool blankState = native_legacy_blank_state(updated, disabled, background);
-        bool geometry = width && height && reqWidth == width && reqHeight == height;
-        if (geometry) {
-            uint32_t r0[4] = {}, r1[4] = {};
-            memcpy(r0, bytes + kRequestRect0, sizeof(r0));
-            memcpy(r1, bytes + kRequestRect1, sizeof(r1));
-            geometry = r0[0] == 0 && r0[1] == 0 && r0[2] == width && r0[3] == height
-                && r1[0] == 0 && r1[1] == 0 && r1[2] == width && r1[3] == height;
-        }
+        const bool geometry = width && height && reqWidth == width && reqHeight == height
+            && rect0[0] == 0 && rect0[1] == 0 && rect0[2] == width && rect0[3] == height
+            && rect1[0] == 0 && rect1[1] == 0 && rect1[2] == width && rect1[3] == height;
         const bool options = word(kRequestOptions) == 0 && word(kRequestOptions + 4) == 0 && word(kRequestOptions + 8) == 0;
         const bool noExtra = !surfaces[1] && !surfaces[2] && !surfaces[3];
+        bool surfaceMeta = false, descriptorPresent = false, descriptorMetaCast = false, boundsOk = false, bgra = false;
+        uint32_t surfaceWidth = 0, surfaceHeight = 0, format = 0, planes = 0;
+        uint64_t stride = 0, allocation = 0, descriptorLength = 0;
+        if (singleLayer && geometry && options && noExtra && surface &&
+            surface->metaCast("IOSurface")) {
+            surfaceMeta = true;
+            surfaceWidth = native_legacy_surface_width(surface);
+            surfaceHeight = native_legacy_surface_height(surface);
+            format = native_legacy_surface_format(surface);
+            planes = native_legacy_surface_planes(surface);
+            IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+            stride = native_legacy_surface_stride(surface);
+            allocation = native_legacy_surface_allocation(surface);
+            descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
+            descriptorPresent = memory != nullptr;
+            descriptorMetaCast = descriptorPresent && memory->metaCast("IOMemoryDescriptor");
+            // 20G81's IOSurface allocation field can be zero even when the backing
+            // descriptor is valid; use the descriptor extent actually mapped.
+            boundsOk = descriptorMetaCast
+                && native_legacy_surface_bounds(width, height, stride, descriptorLength, descriptorLength);
+            bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
+            native_legacy_swap_last_surface[0] = surfaceWidth;
+            native_legacy_swap_last_surface[1] = surfaceHeight;
+            native_legacy_swap_last_surface[2] = format;
+            native_legacy_swap_last_surface[3] = planes;
+            native_legacy_swap_last_stride = stride;
+            native_legacy_swap_last_allocation = allocation;
+            native_legacy_swap_last_descriptor_length = descriptorLength;
+            native_legacy_swap_last_descriptor_present = descriptorPresent ? 1U : 0U;
+            native_legacy_swap_last_descriptor_metacast = descriptorMetaCast ? 1U : 0U;
+            native_legacy_swap_last_bounds_ok = boundsOk ? 1U : 0U;
+        }
         if (!(singleLayer || blankState)) {
             reason = 2;
         } else if (!geometry) {
@@ -687,39 +735,13 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
         } else if (surface) {
             if (!singleLayer) {
                 reason = 5;
-            } else if (!surface->metaCast("IOSurface")) {
+            } else if (!surfaceMeta) {
                 reason = 6;
+            } else if (surfaceWidth >= width && surfaceHeight >= height && bgra && boundsOk) {
+                accepted = true;
+                reason = 0;
             } else {
-                const uint32_t surfaceWidth = native_legacy_surface_width(surface);
-                const uint32_t surfaceHeight = native_legacy_surface_height(surface);
-                const uint32_t format = native_legacy_surface_format(surface), planes = native_legacy_surface_planes(surface);
-                native_legacy_swap_last_surface[0] = surfaceWidth;
-                native_legacy_swap_last_surface[1] = surfaceHeight;
-                native_legacy_swap_last_surface[2] = format;
-                native_legacy_swap_last_surface[3] = planes;
-                IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
-                const uint64_t stride = native_legacy_surface_stride(surface);
-                const uint64_t allocation = native_legacy_surface_allocation(surface);
-                const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
-                const bool descriptorPresent = memory != nullptr;
-                const bool descriptorMetaCast = descriptorPresent && memory->metaCast("IOMemoryDescriptor");
-                // 20G81's IOSurface allocation field can be zero even when the backing
-                // descriptor is valid; use the descriptor extent actually mapped.
-                const bool boundsOk = descriptorMetaCast
-                    && native_legacy_surface_bounds(width, height, stride, descriptorLength, descriptorLength);
-                const bool bgra = (format == 0x42475241U && planes == 0) || (format == 0x26424741U && planes <= 1);
-                native_legacy_swap_last_stride = stride;
-                native_legacy_swap_last_allocation = allocation;
-                native_legacy_swap_last_descriptor_length = descriptorLength;
-                native_legacy_swap_last_descriptor_present = descriptorPresent ? 1U : 0U;
-                native_legacy_swap_last_descriptor_metacast = descriptorMetaCast ? 1U : 0U;
-                native_legacy_swap_last_bounds_ok = boundsOk ? 1U : 0U;
-                if (surfaceWidth >= width && surfaceHeight >= height && bgra && boundsOk) {
-                    accepted = true;
-                    reason = 0;
-                } else {
-                    reason = 7;
-                }
+                reason = 7;
             }
         } else if (blankState) {
             accepted = true;
@@ -732,6 +754,7 @@ bool NativeLegacyDisplay::validateSwap(const OriginalLegacySwapRequest *request)
     if (accepted) {
         addValidated(request);
         native_legacy_swap_validation_accepted = native_legacy_swap_validation_accepted + 1;
+        __atomic_store_n(&native_legacy_swap_last_accept_tick, mach_absolute_time(), __ATOMIC_RELEASE);
     } else {
         removeValidated(request);
     }
