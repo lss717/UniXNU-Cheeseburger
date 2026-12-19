@@ -64,6 +64,11 @@ memory/RamBlock state, and adds:
   success (`B`), descriptor present/meta (`D`/`M`), extra-surface mask (`N`),
   stride, descriptor length and allocation.
 
+A blank-state request (updated and disabled masks equal over an opaque black
+background, no surface, matching display dimensions, zero options and no extra
+surfaces) is presented as a solid black full frame even when its two rectangles
+are zero. Partial-rectangle surface swaps remain rejected with reason 3.
+
 `NativeLegacyRequest.h` samples before the CPU copy and the destination after a
 successful copy, before any diagnostic paint. It uses each buffer's real stride
 and four-byte pixel layout and omits the reserved overlay rectangle. The
