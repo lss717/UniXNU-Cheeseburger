@@ -83,6 +83,7 @@ extern volatile uint32_t cheeseburger_usb_poll_count;
 extern volatile uint32_t cheeseburger_usb_event_count;
 extern volatile uint32_t cheeseburger_usb_last_event;
 extern volatile uint32_t cheeseburger_usb_fault_code;
+extern volatile uint32_t cheeseburger_usb_ctl_diag[4];
 
 #ifdef __cplusplus
 }

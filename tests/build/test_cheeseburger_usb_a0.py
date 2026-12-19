@@ -137,6 +137,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_bus_regs', provider)
         self.assertIn('publishBusRegisters', device)
         self.assertIn('cheeseburger_usb_poll_count', device)
+        self.assertIn('cheeseburger_usb_ctl_diag', device)
         self.assertIn('cheeseburger_usb_last_event', device)
         self.assertIn('cheeseburger_usb_event_count', device)
         self.assertIn('cheeseburger_usb_fault_code', device)
@@ -176,8 +177,9 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_last_event', observe)
         self.assertIn('cheeseburger_usb_event_count', observe)
         self.assertIn('cheeseburger_usb_fault_code', observe)
-        self.assertIn('Q%08X H%08X P%08X T%08X', observe)
-        self.assertIn('R%08X A%08X C%u%u', observe)
+        self.assertIn('A%08X B%08X D%08X E%08X', observe)
+        self.assertIn('R%08X F%08X C%u%u', observe)
+        self.assertIn('cheeseburger_usb_ctl_diag', observe)
         self.assertIn('cheeseburger_usb_poll_count', observe)
 
 

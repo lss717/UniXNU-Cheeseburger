@@ -615,6 +615,10 @@ struct QcomUSBDevice::State {
                 owner->setProperty("USBDeviceLastSetup",&setup,sizeof(setup));
                 const auto status=tracker->processSetupPacket();
                 owner->setProperty("USBDeviceLastSetupStatus",static_cast<UInt32>(status),32);
+                __atomic_store_n(&cheeseburger_usb_ctl_diag[1], UInt32(status), __ATOMIC_RELEASE);
+                __atomic_store_n(&cheeseburger_usb_ctl_diag[3],
+                    (UInt32(setup.value) << 16) | (UInt32(setup.request) << 8) | UInt32(setup.requestType),
+                    __ATOMIC_RELEASE);
                 if (status != kIOReturnSuccess) fault = true;
             } else if (n.transaction == nativeToken) {
                 if (n.kind == DWC3::ControlNotificationKind::Data && !n.setup.in()) {
@@ -1055,6 +1059,9 @@ void QcomUSBDevice::handleControlRequestStateChange(IOUSBDeviceControlRequest::t
     auto &s = *fState;
     s.gated([&] {
         s.trackerState = UInt32(next);
+        __atomic_store_n(&cheeseburger_usb_ctl_diag[0],
+            (UInt32(s.trackerState) & 0xffU) | (UInt32(s.control.currentState()) << 8),
+            __ATOMIC_RELEASE);
         if (!s.running || s.stopping || s.dispatchingSetup || s.nativeToken != s.control.currentTransaction())
             return kIOReturnSuccess;
         // State4 waits for a function's OUT receiver. States5/6 have accepted
@@ -1312,6 +1319,8 @@ IOReturn QcomUSBDevice::submitPrepared(unsigned ep, const DWC3::DMASegment *segm
                 (length ? USB::Result::Invalid : s.control.allowStatus(s.nativeToken));
             UInt64 submitted[]={s.nativeToken,length,UInt64(r),UInt64(s.control.currentState())};
             setProperty("USBDeviceControlSubmitted",submitted,sizeof(submitted));
+            __atomic_store_n(&cheeseburger_usb_ctl_diag[2],
+                (UInt32(length) & 0xffffU) | ((UInt32(r) & 0xffffU) << 16), __ATOMIC_RELEASE);
             if (r == USB::Result::Success || r == USB::Result::Pending) { s.inCookie = cookie; s.inStatus = status; }
             return ioResult(r);
         }
