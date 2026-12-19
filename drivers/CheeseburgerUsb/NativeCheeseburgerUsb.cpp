@@ -501,9 +501,7 @@ public:
         if (!bringUpNative(provider)) {
             return false;
         }
-        if (!registerService()) {
-            return failProbe(kCheeseburgerUsbErrorDeviceNoProvider);
-        }
+        registerService();
         QcomUSBDevice *device = OSTypeAlloc(QcomUSBDevice);
         if (!device || !device->init() || !device->attach(this)) {
             OSSafeReleaseNULL(device);
