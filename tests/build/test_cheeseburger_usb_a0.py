@@ -61,7 +61,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         # may appear under /arm-io for the DWC3 probe to bind.
         self.assertNotIn('unixnu,adt-name = "usb3";', dts)
 
-    def test_a0_probe_is_read_only_and_checks_preconditions_before_id(self):
+    def test_board_probe_checks_gcc_qusb_and_hands_off_to_native_controller(self):
         source = (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8')
         self.assertIn('kGccCfgNocUsb3Axi = 0x5018', source)
         self.assertIn('kGccUsb30Gdsc = 0xf004', source)
@@ -73,12 +73,26 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('checkGcc()', source)
         self.assertIn('checkQusb()', source)
         self.assertIn('readController()', source)
-        self.assertIn('storeU32(&cheeseburger_usb_irq_count, 0)', source)
-        self.assertNotIn('write32(', source)
-        self.assertNotIn('armcpu_spi_attach', source)
-        self.assertNotIn('registerInterrupt', source)
-        self.assertNotIn('thread_call_enter', source)
-        self.assertNotIn('DMA', source)
+        self.assertIn('bringUpNative(provider)', source)
+        self.assertIn('getDeviceMemoryWithIndex(0)', source)
+        self.assertIn('USBDevicePersonality", "Native"', source)
+        self.assertIn('"cheeseburgerConsole" : "cheeseburgerMux"', source)
+
+    def test_com_is_standalone_in_debug_and_native_bus_quiesces_handoff(self):
+        persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
+        self.assertIn("'ConfigurationType' = cheeseburgerConsole;", persona)
+        self.assertIn("'Interfaces' = (CheeseburgerCDCControl, CheeseburgerCDCData);", persona)
+        self.assertIn("'ConfigurationType' = cheeseburgerMux;", persona)
+        self.assertIn("'Interfaces' = (AppleUSBMux);", persona)
+        self.assertNotIn('cheeseburgerComposite', persona)
+        console = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp').read_text(encoding='utf-8')
+        self.assertIn('isEqualTo("CheeseburgerCDCControl")', console)
+        self.assertNotIn('Mi6CDCControl', console)
+        device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
+        self.assertIn('QuiesceHandoff', device)
+        self.assertIn('const auto halt = core.halt();', device)
+        self.assertIn('cheeseburger_usb_bus_status', device)
+        self.assertIn('setProperty("ConfigurationType"', device)
 
     def test_personality_and_link_paths_are_enabled(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
@@ -87,6 +101,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('XNU_CHEESEBURGER_USB', persona)
         script = (ROOT / 'scripts/build-xnu-4k-baseline.sh').read_text(encoding='utf-8')
         self.assertIn('XNU_CHEESEBURGER_USB must be 0 or 1', script)
+        self.assertIn('kern_exit.o_CFLAGS_ADD=-DXNU_CHEESEBURGER_USB=$CHEESEBURGER_USB', script)
         self.assertIn('libCheeseburgerUsb.a', script)
         self.assertIn('-force_load,$CHEESEBURGER_USB_ARCHIVE', script)
         self.assertIn('build/cheeseburger-usb/libCheeseburgerUsb.a', script)
@@ -98,7 +113,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_stage', observe)
         self.assertIn('U1 s%u e%u id%08X', observe)
         self.assertIn('G%03X Q%02X D%u R%u V%u', observe)
-        self.assertIn('W3%08X L%u I%u C%u%u', observe)
+        self.assertIn('W3%08X L%u B%08X I%u C%u%u', observe)
 
 
 if __name__ == '__main__':

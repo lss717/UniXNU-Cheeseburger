@@ -245,6 +245,7 @@ fi
 if [ "$CHEESEBURGER_USB" = 1 ]; then
   PERSONALITY_CFLAGS="$PERSONALITY_CFLAGS -DXNU_CHEESEBURGER_USB=1"
 fi
+EXTRA_MAKE_ARGS+=("kern_exit.o_CFLAGS_ADD=-DXNU_CHEESEBURGER_USB=$CHEESEBURGER_USB")
 NATIVE_VIRTIO_CONSOLE=${XNU_NATIVE_VIRTIO_CONSOLE:-0}
 if [ "$NATIVE_VIRTIO_CONSOLE" != 0 ] && [ "$NATIVE_VIRTIO_CONSOLE" != 1 ]; then
   echo 'XNU_NATIVE_VIRTIO_CONSOLE must be 0 or 1' >&2
@@ -861,7 +862,8 @@ if not stamp.exists() or stamp.read_text() != identity:
     # Make does not track selection of an older alternative external archive.
     # Rebuild the conditional personality and relink when this input changes.
     for relative in ('mach.development.bcm2837.unstripped',
-                     'iokit/DEVELOPMENT/KernelConfigTables.cpo'):
+                     'iokit/DEVELOPMENT/KernelConfigTables.cpo',
+                     'bsd/DEVELOPMENT/kern_exit.o'):
         (directory / relative).unlink(missing_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
     stamp.write_text(identity)
