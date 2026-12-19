@@ -52,6 +52,7 @@ volatile uint32_t cheeseburger_usb_poll_count;
 volatile uint32_t cheeseburger_usb_event_count;
 volatile uint32_t cheeseburger_usb_last_event;
 volatile uint32_t cheeseburger_usb_fault_code;
+volatile uint32_t cheeseburger_usb_ctl_diag[4];
 }
 
 namespace {
@@ -253,6 +254,9 @@ private:
         storeU32(&cheeseburger_usb_event_count, 0);
         storeU32(&cheeseburger_usb_last_event, 0);
         storeU32(&cheeseburger_usb_fault_code, 0);
+        for (unsigned i = 0; i < 4; ++i) {
+            storeU32(&cheeseburger_usb_ctl_diag[i], 0);
+        }
     }
 
     void readLogPolicy()
