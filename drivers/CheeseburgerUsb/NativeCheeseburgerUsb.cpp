@@ -19,6 +19,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <string.h>
+#include <libkern/OSKextLib.h>
 
 #include "CheeseburgerUsb.h"
 #include "CheeseburgerUsbPolicy.h"
@@ -502,6 +503,11 @@ public:
             return false;
         }
         registerService();
+        const OSReturn familyLoad = OSKextLoadKextWithIdentifier(
+            "com.apple.iokit.IOUSBDeviceFamily");
+        if (familyLoad != kOSReturnSuccess) {
+            return failProbe(kCheeseburgerUsbErrorDeviceFamilyLoad);
+        }
         QcomUSBDevice *device = OSTypeAlloc(QcomUSBDevice);
         if (!device || !device->init() || !device->attach(this)) {
             OSSafeReleaseNULL(device);
