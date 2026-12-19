@@ -76,6 +76,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('bringUpNative(provider)', source)
         self.assertIn('getDeviceMemoryWithIndex(0)', source)
         self.assertIn('USBDevicePersonality", "Native"', source)
+        self.assertIn('OSTypeAlloc(QcomUSBDevice)', source)
+        self.assertIn('device->start(this)', source)
         self.assertIn('"cheeseburgerConsole" : "cheeseburgerMux"', source)
 
     def test_com_is_standalone_in_debug_and_native_bus_quiesces_handoff(self):

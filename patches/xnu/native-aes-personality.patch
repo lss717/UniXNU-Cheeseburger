@@ -1,7 +1,7 @@
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
-@@ -39,4 +39,110 @@
+@@ -39,4 +39,104 @@
      "     'IOProviderClass' = IOPlatformExpertDevice;"
      "     'IOProbeScore'    = 0:32;"
      "   }"
@@ -56,12 +56,6 @@ diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 +    "     'IOProviderClass' = IOPlatformDevice;"
 +    "     'IONameMatch'     = 'qcom,msm8998-dwc3';"
 +    "     'IOProbeScore'    = 2000:32;"
-+    "   }"
-+    "   ,{"
-+    "     'IOClass'         = QcomUSBDevice;"
-+    "     'IOProviderClass' = CheeseburgerUsb;"
-+    "     'IOPropertyMatch' = {'USBDevicePersonality' = Native;};"
-+    "     'IOProbeScore'    = 4000:32;"
 +    "   }"
 +    "   ,{"
 +    "     'IOClass'         = IOUSBDeviceConfigurator;"

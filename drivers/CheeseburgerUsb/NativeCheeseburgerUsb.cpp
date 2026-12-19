@@ -23,6 +23,7 @@
 #include "CheeseburgerUsb.h"
 #include "CheeseburgerUsbPolicy.h"
 #include "native/QcomUSB.h"
+#include "native/QcomUSBDevice.h"
 #include <IOKit/usb/IOUSBDeviceControlRequest.h>
 
 extern "C" {
@@ -145,6 +146,7 @@ private:
     uintptr_t qscratch_ = 0;
     uintptr_t gcc_ = 0;
     uintptr_t qusb_ = 0;
+    QcomUSBDevice *device_ = nullptr;
 
     static uint32_t read32(uintptr_t base, uint32_t offset)
     {
@@ -499,12 +501,30 @@ public:
         if (!bringUpNative(provider)) {
             return false;
         }
-        registerService();
+        if (!registerService()) {
+            return failProbe(kCheeseburgerUsbErrorDeviceNoProvider);
+        }
+        QcomUSBDevice *device = OSTypeAlloc(QcomUSBDevice);
+        if (!device || !device->init() || !device->attach(this)) {
+            OSSafeReleaseNULL(device);
+            return failProbe(kCheeseburgerUsbErrorDeviceNoProvider);
+        }
+        if (!device->start(this)) {
+            device->detach(this);
+            device->release();
+            return false;
+        }
+        device_ = device;
         return true;
     }
 
     void stop(IOService *provider) override
     {
+        if (device_ != nullptr) {
+            device_->terminate(kIOServiceSynchronous);
+            device_->release();
+            device_ = nullptr;
+        }
         releaseMappings();
         IOService::stop(provider);
     }
