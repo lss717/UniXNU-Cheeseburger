@@ -5512,7 +5512,7 @@ index 84b9a67..f85f560 100644
 +        __atomic_load_n(&cheeseburger_usb_qusb_powerdown, __ATOMIC_ACQUIRE) & 1U,
 +        __atomic_load_n(&cheeseburger_usb_role, __ATOMIC_ACQUIRE) & 3U,
 +        __atomic_load_n(&cheeseburger_usb_vbus, __ATOMIC_ACQUIRE) & 1U);
-+    snprintf(line3, line3_size, "W3%08X L%u B%08X I%u C%u%u",
++    snprintf(line3, line3_size, "W3%08X L%u B%08X A%08X C%u%u",
 +        __atomic_load_n(&cheeseburger_usb_hwparams[3], __ATOMIC_ACQUIRE),
 +        __atomic_load_n(&cheeseburger_usb_link, __ATOMIC_ACQUIRE) & 0xfU,
 +        __atomic_load_n(&cheeseburger_usb_bus_status, __ATOMIC_ACQUIRE),

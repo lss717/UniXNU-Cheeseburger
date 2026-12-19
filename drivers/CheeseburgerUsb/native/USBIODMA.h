@@ -25,6 +25,8 @@ class IOMemoryAPI {
 public:
     using Memory = IOMemoryDescriptor;
     UInt64 preparationDiagnostic[6]{};
+    UInt32 allocationStage = 0;
+    UInt32 allocationResult = 0;
     static constexpr bool CompleteFailurePreservesPreparation = false;
     static bool retirementReady(IOMapper *) { return false; }
     struct Command { IODMACommand *object = nullptr; DMACommandState completion; };
@@ -41,26 +43,54 @@ public:
         // Clearing the page offset bits makes XNU derive a bogus alignment.
         uint64_t mask = (UINT64_C(1) << addressBits()) - 1;
         IOOptionBits options = kIODirectionInOut | kIOMemoryPhysicallyContiguous |
-            kIOMemoryMapperNone | kIOMapWriteCombineCache;
-        return IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, options, length, mask);
+            kIOMemoryMapperNone;
+        allocationStage = 1; allocationResult = 0;
+        Memory *memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, options, length, mask);
+        if (memory != nullptr) { allocationStage = 2; return memory; }
+        // Some early-boot memory layouts reject the physical-mask allocator.
+        // Retain a bounded run of contiguous fallback allocations long enough
+        // to find one below the controller's address limit, then release the
+        // high ones. This remains physically contiguous for the single-range
+        // TRB contract and never changes the hardware address width.
+        Memory *held[32]{};
+        const uint64_t limit = UINT64_C(1) << addressBits();
+        for (unsigned i = 0; i < 32; ++i) {
+            Memory *candidate = IOBufferMemoryDescriptor::inTaskWithOptions(
+                kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous |
+                kIOMemoryMapperNone, length, 4096);
+            if (candidate == nullptr) break;
+            held[i] = candidate;
+            IOByteCount segment = 0;
+            const uint64_t pa = candidate->getPhysicalSegment(0, &segment, kIOMemoryMapperNone);
+            if (pa != 0 && segment >= length && pa + length - 1 < limit) {
+                for (unsigned j = 0; j < 32; ++j) if (held[j] && held[j] != candidate) held[j]->release();
+                allocationStage = 20; return candidate;
+            }
+        }
+        for (unsigned i = 0; i < 32; ++i) if (held[i]) held[i]->release();
+        allocationStage = 21; return nullptr;
     }
     void retainMemory(Memory *m) { m->retain(); }
     void releaseMemory(Memory *m) { m->release(); }
     uint64_t length(Memory *m) { return m->getLength(); }
     Result prepare(Memory *m, bool writes, bool reads) {
+        allocationStage = 3; allocationResult = 0;
         IODirection direction = IODirection((writes ? kIODirectionIn : 0) | (reads ? kIODirectionOut : 0));
         const auto actual = m->getDirection();
         preparationDiagnostic[0] = 1; preparationDiagnostic[2] = m->getLength();
         preparationDiagnostic[3] = actual; preparationDiagnostic[4] = direction; preparationDiagnostic[5] = 0;
         const auto result = (actual & direction) != direction ? kIOReturnBadArgument : m->prepare(direction);
-        preparationDiagnostic[1] = UInt32(result);
-        return memoryResult(result);
+        preparationDiagnostic[1] = UInt32(result); allocationResult = UInt32(result);
+        if (result != kIOReturnSuccess) return memoryResult(result);
+        allocationStage = 4; return memoryResult(result);
     }
     Result complete(Memory *m) { return memoryResult(m->complete()); }
     void *bytes(Memory *m) { return static_cast<IOBufferMemoryDescriptor *>(m)->getBytesNoCopy(); }
     uint64_t read(Memory *m, void *dst, unsigned size, uint64_t offset = 0) { return m->readBytes(offset, dst, size); }
     uint64_t write(Memory *m, const void *src, unsigned size, uint64_t offset = 0) { return m->writeBytes(offset, src, size); }
     Command *createCommand(uint32_t bytes, unsigned alignment) {
+        allocationStage = 5; allocationResult = 0;
         if (!coherent() || !bytes || !alignment || (alignment & (alignment - 1))) return nullptr;
         auto *command = new Command;
         if (!command) return nullptr;
@@ -68,31 +98,38 @@ public:
             static_cast<UInt8>(addressBits()), bytes,
             IODMACommand::kUnmapped, bytes, alignment, nullptr);
         if (!command->object) { delete command; return nullptr; }
-        return command;
+        allocationStage = 6; return command;
     }
     Result bind(Command *c, Memory *m) {
+        allocationStage = 7; allocationResult = 0;
         const auto result = c->object->setMemoryDescriptor(m, false);
         preparationDiagnostic[0] = 2; preparationDiagnostic[1] = UInt32(result);
         preparationDiagnostic[2] = m->getLength(); preparationDiagnostic[3] = 0;
         preparationDiagnostic[4] = preparationDiagnostic[5] = 0;
+        allocationResult = UInt32(result);
         if (result != kIOReturnSuccess) return memoryResult(result);
+        allocationStage = 8;
         const auto nativePrepared = c->object->prepare();
-        preparationDiagnostic[4] = UInt32(nativePrepared);
+        preparationDiagnostic[4] = UInt32(nativePrepared); allocationResult = UInt32(nativePrepared);
         const auto prepared = memoryResult(nativePrepared);
         c->completion.prepared(prepared, false);
         if (prepared != Result::Success) return prepared;
-        return c->object->getIOMemoryDescriptor() == m ? Result::Success : Result::Unsupported;
+        if (c->object->getIOMemoryDescriptor() != m) { allocationResult = kIOReturnUnsupported; return Result::Unsupported; }
+        allocationStage = 9; return Result::Success;
     }
     Result range(Command *c, uint64_t &address, uint64_t &size) {
         IODMACommand::Segment64 segment{}; UInt64 offset = 0; UInt32 count = 1;
+        allocationStage = 10; allocationResult = 0;
         auto result = c->object->gen64IOVMSegments(&offset, &segment, &count);
         preparationDiagnostic[0] = 3; preparationDiagnostic[1] = UInt32(result);
         preparationDiagnostic[2] = count; preparationDiagnostic[3] = offset;
         preparationDiagnostic[4] = segment.fIOVMAddr; preparationDiagnostic[5] = segment.fLength;
+        allocationResult = UInt32(result);
         if (result != kIOReturnSuccess) return memoryResult(result);
-        if (count != 1 || offset != segment.fLength) return Result::Invalid;
+        allocationStage = 11;
+        if (count != 1 || offset != segment.fLength) { allocationResult = kIOReturnBadArgument; return Result::Invalid; }
         address = segment.fIOVMAddr; size = segment.fLength;
-        return Result::Success;
+        allocationStage = 12; return Result::Success;
     }
     Result clear(Command *c) {
         return c->completion.clear([&] { return memoryResult(c->object->complete()); },
