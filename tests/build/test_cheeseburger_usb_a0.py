@@ -217,9 +217,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
             '    virtual uintptr_t nativeSlot222(); // 220\n'
             '    virtual IOUSBDeviceControlRequest *createControlRequestTracker(); // 221\n'
             '    virtual uintptr_t nativeSlot224(); // 222\n'
-            '    virtual IOReturn io(int, IOMemoryDescriptor *, IOByteCount, IOUSBDeviceCompletion *, UInt64 *, UInt32); // 223\n'
-            '    virtual IOReturn ioIsoc(int, IOMemoryDescriptor *, UInt32, IOUSBDeviceIsocFrame *, IOUSBDeviceIsocCompletion *); // 224\n'
+            '    virtual uintptr_t nativeSlot225(); // 223\n'
+            '    virtual IOReturn io(int, IOMemoryDescriptor *, IOByteCount, IOUSBDeviceCompletion *, UInt64 *, UInt32); // 224\n'
             '    virtual IOReturn ioGated(_IOUSBDeviceIORequestTag *) = 0; // 225\n', header)
+        bindings = (ROOT / 'scripts/data/ios16-20g81-usb-bindings.S').read_text(encoding='utf-8')
+        self.assertIn('BIND __ZN21IOUSBDeviceController13nativeSlot224Ev,        0xfffffff009dfc818', bindings)
         device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
         self.assertIn('reinterpret_cast<const UInt8 *>(this) + 0x1b8', device)
         self.assertIn('published == s.tracker', device)
