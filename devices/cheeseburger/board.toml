@@ -175,6 +175,9 @@ persistent_data = false
 # publication accepts the preloaded identity without replacing it.
 [adt.chosen.bytes]
 "boot-manifest-hash" = "b1d1e400cd3f5219ec9e4a0173f61b3d6a76d8802326f01c13415f0e93dad70a24a6cabff4a820c120006645556f013b"
+# Filled by DarwinBoot with the 16-byte {physical base, size} of the
+# reserved 32-bit USB DMA pool below 4 GiB.
+"cheeseburger-usb-dma" = "00000000000000000000000000000000"
 
 [adt.defaults.u32]
 vmm-present = 1

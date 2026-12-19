@@ -3,8 +3,10 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 #include <IOKit/IOMapper.h>
+#include <string.h>
 #include "USBDMA.h"
 #include "DMACommandState.h"
+#include "CheeseburgerDmaPool.h"
 
 namespace USB {
 inline Result memoryResult(IOReturn result) {
@@ -38,27 +40,28 @@ public:
     Memory *allocate(uint32_t length, unsigned alignment) {
         if (!coherent() || !length || !alignment || (alignment & (alignment - 1)) ||
             addressBits() < 32 || addressBits() > 40) return nullptr;
-        // IOBufferMemoryDescriptor::inTaskWithPhysicalMask expects a full
-        // low-bit address mask (32-bit devices use 0x00000000ffffffff).
-        // Clearing the page offset bits makes XNU derive a bogus alignment.
+        allocationStage = 30; allocationResult = 0;
+        if (CheeseburgerDmaPool::configured()) {
+            Memory *pooled = CheeseburgerDmaPool::allocate(length, alignment);
+            allocationStage = pooled != nullptr ? 30 : 31;
+            return pooled;
+        }
+        // Legacy fallback for a boot image without the low physical pool.
+        // Do not put kIOMemoryMapperNone in allocation options: bit 0x800 is
+        // shared with the cache-mode field. Never copy the private iOS-sagit
+        // HostPhysicalMask option into this XNU.
         uint64_t mask = (UINT64_C(1) << addressBits()) - 1;
-        IOOptionBits options = kIODirectionInOut | kIOMemoryPhysicallyContiguous |
-            kIOMemoryMapperNone;
-        allocationStage = 1; allocationResult = 0;
+        IOOptionBits options = kIODirectionInOut | kIOMemoryHostPhysicallyContiguous |
+            kIOMapWriteCombineCache;
+        allocationStage = 1;
         Memory *memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, options, length, mask);
         if (memory != nullptr) { allocationStage = 2; return memory; }
-        // Some early-boot memory layouts reject the physical-mask allocator.
-        // Retain a bounded run of contiguous fallback allocations long enough
-        // to find one below the controller's address limit, then release the
-        // high ones. This remains physically contiguous for the single-range
-        // TRB contract and never changes the hardware address width.
         Memory *held[32]{};
         const uint64_t limit = UINT64_C(1) << addressBits();
         for (unsigned i = 0; i < 32; ++i) {
             Memory *candidate = IOBufferMemoryDescriptor::inTaskWithOptions(
-                kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous |
-                kIOMemoryMapperNone, length, 4096);
+                kernel_task, options, length, 4096);
             if (candidate == nullptr) break;
             held[i] = candidate;
             IOByteCount segment = 0;
@@ -72,7 +75,9 @@ public:
         allocationStage = 21; return nullptr;
     }
     void retainMemory(Memory *m) { m->retain(); }
-    void releaseMemory(Memory *m) { m->release(); }
+    void releaseMemory(Memory *m) {
+        if (!CheeseburgerDmaPool::release(m)) m->release();
+    }
     uint64_t length(Memory *m) { return m->getLength(); }
     Result prepare(Memory *m, bool writes, bool reads) {
         allocationStage = 3; allocationResult = 0;
@@ -86,9 +91,27 @@ public:
         allocationStage = 4; return memoryResult(result);
     }
     Result complete(Memory *m) { return memoryResult(m->complete()); }
-    void *bytes(Memory *m) { return static_cast<IOBufferMemoryDescriptor *>(m)->getBytesNoCopy(); }
-    uint64_t read(Memory *m, void *dst, unsigned size, uint64_t offset = 0) { return m->readBytes(offset, dst, size); }
-    uint64_t write(Memory *m, const void *src, unsigned size, uint64_t offset = 0) { return m->writeBytes(offset, src, size); }
+    void *bytes(Memory *m) {
+        if (void *pooled = CheeseburgerDmaPool::address(m)) return pooled;
+        auto *buffer = OSDynamicCast(IOBufferMemoryDescriptor, m);
+        return buffer != nullptr ? buffer->getBytesNoCopy() : nullptr;
+    }
+    uint64_t read(Memory *m, void *dst, unsigned size, uint64_t offset = 0) {
+        if (void *pooled = CheeseburgerDmaPool::address(m)) {
+            if (offset > m->getLength() || size > m->getLength() - offset) return 0;
+            memcpy(dst, static_cast<uint8_t *>(pooled) + offset, size);
+            return size;
+        }
+        return m->readBytes(offset, dst, size);
+    }
+    uint64_t write(Memory *m, const void *src, unsigned size, uint64_t offset = 0) {
+        if (void *pooled = CheeseburgerDmaPool::address(m)) {
+            if (offset > m->getLength() || size > m->getLength() - offset) return 0;
+            memcpy(static_cast<uint8_t *>(pooled) + offset, src, size);
+            return size;
+        }
+        return m->writeBytes(offset, src, size);
+    }
     Command *createCommand(uint32_t bytes, unsigned alignment) {
         allocationStage = 5; allocationResult = 0;
         if (!coherent() || !bytes || !alignment || (alignment & (alignment - 1))) return nullptr;

@@ -19,6 +19,9 @@
 #include "BootVideo.h"
 #include "PackedRamdisk.h"
 #include "WindowSize.h"
+
+// Dedicated 32-bit physical DMA window handed to the USB controller.
+#define USB_DMA_POOL_BYTES 0x400000ULL
 #include "MemoryWindow.h"
 #include "LoaderInputs.h"
 
@@ -287,7 +290,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -302,6 +305,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  ExcludedCandidate;
   UINTN  ExcludedLength;
   UINTN  InputsCandidate;
+  UINTN  UsbDmaCandidate;
   CONST UINT8 *Name;
   UINTN  NameLength;
 
@@ -315,6 +319,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   ExcludedCandidate = MAX_UINTN;
   ExcludedLength = 0;
   InputsCandidate = MAX_UINTN;
+  UsbDmaCandidate = MAX_UINTN;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
   Properties = U32 (Data + *Offset);
   Children = U32 (Data + *Offset + 4);
@@ -369,6 +374,12 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
       InputsCandidate = *Offset;
     }
+    // Reserved output range for cheeseburger USB's low physical DMA pool.
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "cheeseburger-usb-dma") == 0) {
+      if ((UsbDmaCandidate != MAX_UINTN) || (Length != 16) ||
+          !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+      UsbDmaCandidate = *Offset;
+    }
     *Offset += Length;
     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
     *Offset = ALIGN_VALUE (*Offset, 4);
@@ -407,9 +418,13 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*InputsOffset != MAX_UINTN)) { return FALSE; }
     *InputsOffset = InputsCandidate;
   }
+  if (UsbDmaCandidate != MAX_UINTN) {
+    if ((Path != 1) || (*UsbDmaOffset != MAX_UINTN)) { return FALSE; }
+    *UsbDmaOffset = UsbDmaCandidate;
+  }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset)) { return FALSE; }
   }
   return TRUE;
 }
@@ -1005,6 +1020,9 @@ Boot (
   UINT64                          Allocated;
   UINT64                          Cursor;
   UINTN                           InputsOffset;
+  UINTN                           UsbDmaOffset;
+  EFI_PHYSICAL_ADDRESS            UsbDmaAddress;
+  UINT64                          UsbDmaBytes;
   UINTN                           OutsideOffset;
   UINTN                           OutsideCapacity;
   UINTN                           OutsideCount;
@@ -1083,10 +1101,13 @@ Boot (
   ExcludedOffset = MAX_UINTN;
   ExcludedCapacity = 0;
   InputsOffset = MAX_UINTN;
+  UsbDmaOffset = MAX_UINTN;
+  UsbDmaAddress = 0;
+  UsbDmaBytes = 0;
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -1266,6 +1287,38 @@ Boot (
   FreePool (Tree); Tree = NULL;
   FreePool (TreePath); TreePath = NULL;
   Root->Close (Root); Root = NULL;
+  if (UsbDmaOffset != MAX_UINTN) {
+    // Reserve an exclusive physical pool below 4 GiB from the EFI memory map,
+    // outside XNU's owned high window. The USB controller cannot address the
+    // high window, so this is handed to the kernel through the ADT.
+    static CONST EFI_PHYSICAL_ADDRESS Caps[] = {
+      0x00000000F0000000ULL, 0x00000000FFFFFFFFULL,
+      0x00000000E0000000ULL, 0x00000000D8000000ULL,
+      0x00000000C0000000ULL, 0x0000000080000000ULL
+    };
+    for (Index = 0; Index < ARRAY_SIZE (Caps); Index++) {
+      EFI_PHYSICAL_ADDRESS Candidate = Caps[Index];
+      Status = gBS->AllocatePages (AllocateMaxAddress, EfiLoaderData,
+                   EFI_SIZE_TO_PAGES (USB_DMA_POOL_BYTES), &Candidate);
+      if (!EFI_ERROR (Status) && (Candidate < 0x100000000ULL) &&
+          (USB_DMA_POOL_BYTES <= 0x100000000ULL - Candidate)) {
+        UsbDmaAddress = Candidate;
+        UsbDmaBytes = USB_DMA_POOL_BYTES;
+        break;
+      }
+      if (!EFI_ERROR (Status)) {
+        gBS->FreePages (Candidate, EFI_SIZE_TO_PAGES (USB_DMA_POOL_BYTES));
+      }
+    }
+    if (UsbDmaBytes != 0) {
+      WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + UsbDmaOffset), UsbDmaAddress);
+      WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + UsbDmaOffset + 8), UsbDmaBytes);
+      Print (L"DARWINBOOT: usb dma pool 0x%lx + 0x%lx (32-bit physical)\n",
+             (UINT64)UsbDmaAddress, UsbDmaBytes);
+    } else {
+      Print (L"DARWINBOOT: usb dma pool unavailable (%r)\n", Status);
+    }
+  }
   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
   if (EFI_ERROR (Status)) { goto Fail; }
@@ -1561,6 +1614,7 @@ Boot (
     }
     Status = gBS->ExitBootServices (mImage, Key);
     if (!EFI_ERROR (Status)) {
+      if (UsbDmaBytes != 0) { DarwinFlush (UsbDmaAddress, UsbDmaBytes); }
       if (Excluded == NULL) {
         DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, WindowSize, Video[0], Video[2] * Video[4]);
         CpuDeadLoop ();

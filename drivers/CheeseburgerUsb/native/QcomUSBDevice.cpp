@@ -3,6 +3,7 @@
 #include "CheeseburgerUsb.h"
 #include "QcomUSB.h"
 #include "USBIODMA.h"
+#include "CheeseburgerDmaPool.h"
 #include "DWC3Control.h"
 #include "DWC3DeviceReset.h"
 #include "USBDeviceRequests.h"
@@ -10,6 +11,7 @@
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/usb/IOUSBDeviceInterface.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <libkern/c++/OSData.h>
 #include <kern/clock.h>
 
@@ -34,6 +36,21 @@ unsigned physical(int address) {
     return (unsigned(address) & ~0x8fu) ? 32 : (unsigned(address) & 15) * 2 + ((address >> 7) & 1);
 }
 UInt64 nowUS() { UInt64 ns = 0; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns / 1000; }
+bool configureDmaPool()
+{
+    if (CheeseburgerDmaPool::configured()) return true;
+    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+    if (chosen == nullptr) return false;
+    OSData *data = OSDynamicCast(OSData, chosen->getProperty("cheeseburger-usb-dma"));
+    bool result = false;
+    if (data != nullptr && data->getLength() == 16) {
+        uint64_t pair[2]{};
+        memcpy(pair, data->getBytesNoCopy(), sizeof(pair));
+        result = CheeseburgerDmaPool::configure(pair[0], pair[1]);
+    }
+    chosen->release();
+    return result;
+}
 }
 
 struct QcomUSBDevice::State {
@@ -599,6 +616,10 @@ bool QcomUSBDevice::start(IOService *provider) {
         nub->close(this); return false;
     }
     __atomic_store_n(&cheeseburger_usb_stage, kCheeseburgerUsbStageDeviceCore, __ATOMIC_RELEASE);
+    if (!configureDmaPool()) {
+        __atomic_store_n(&cheeseburger_usb_error, kCheeseburgerUsbErrorDmaPool, __ATOMIC_RELEASE);
+        nub->close(this); return false;
+    }
     auto *mapper = nub->copyDeviceMapper();
     fState = new State(this, nub, *io, *core, mapper);
     if (!fState) { OSSafeReleaseNULL(mapper); nub->close(this); return false; }
