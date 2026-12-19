@@ -191,7 +191,7 @@ index 84b9a67..f85f560 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,7087 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7089 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
