@@ -3,6 +3,7 @@
 import hashlib
 import json
 import struct
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -246,7 +247,9 @@ def audit_and_bind(abi):
          '-o', str(binding_obj)])
     check_object(binding_obj.read_bytes(), 'IOHIDDevice bindings')
 
-    llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin' / 'llvm-objcopy'
+    llvm = shutil.which('llvm-objcopy')
+    if llvm is None:
+        llvm = str(Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin' / 'llvm-objcopy')
     late = OUT / f'{CLASS_NAME}.late.o'
     late.unlink(missing_ok=True)
     run([llvm, '--remove-section=__DATA,__mod_init_func',
