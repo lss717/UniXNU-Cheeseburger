@@ -424,7 +424,7 @@ public:
 
         // Message 2: repeated START, read request and STOP.
         QuPTransferPlan plan;
-        planQuPTransfer(true, static_cast<uint8_t>((address7 << 1) | 1U), length, &plan);
+        planQuPTransfer(true, static_cast<uint8_t>((static_cast<unsigned>(address7) << 1) | 1U), length, &plan);
         qupWrite(kQupMxWriteCnt, kQupConfigDuringRun | plan.tx_length);
         qupWrite(kQupMxReadCnt, kQupConfigDuringRun | plan.rx_length);
         qupWrite(kQupConfig, kQuPConfigI2c);
@@ -1030,10 +1030,10 @@ private:
     uint8_t keyReportFail_ = 0;
     uint32_t keyDownEdges_ = 0;
     uint32_t keyUpEdges_ = 0;
-    bool keysLoggedError_ = false;
 
     void setMode(Mode mode) { mode_ = mode; }
 
+public:
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override
     {
         if (out == nullptr) return kIOReturnBadArgument;
@@ -1285,6 +1285,7 @@ private:
               keyReports_, keyReportOk_, keyReportFail_);
     }
 
+public:
     bool start(IOService *provider) override
     {
         workLoop_ = IOWorkLoop::workLoop();
@@ -1342,8 +1343,6 @@ private:
             return false;
         }
         timer_->setTimeoutMS(8);
-        const bool usb = true;
-        (void)usb;
         return true;
     }
 
