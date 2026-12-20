@@ -169,6 +169,21 @@ void storeU32(volatile uint32_t *destination, uint32_t value)
     __atomic_store_n(destination, value, __ATOMIC_RELEASE);
 }
 
+// Private CDC-only diagnostic experiment switch. pid.codes 1209:0001 is a
+// shared, non-unique test VID/PID (https://pid.codes/1209/0001/): it must
+// never be redistributed or shipped in a shared build. Only the console-only
+// private test build takes this branch; the Apple-facing identity remains the
+// default for the Mux configuration so both can coexist later.
+constexpr bool kPrivateCdcTestIdentity = true;
+struct PrivateCdcIdentityProperty { const char *key; uint8_t le32[4]; };
+constexpr PrivateCdcIdentityProperty kPrivateCdcIdentity[] = {
+    {"vendor-id",       {0x09, 0x12, 0x00, 0x00}},  // 0x00001209
+    {"product-id",      {0x01, 0x00, 0x00, 0x00}},  // 0x00000001
+    {"device-class",    {0x02, 0x00, 0x00, 0x00}},  // CDC, single-function layout
+    {"device-subclass", {0x02, 0x00, 0x00, 0x00}},  // ACM
+    {"device-protocol", {0x00, 0x00, 0x00, 0x00}},
+};
+
 }  // namespace
 
 class CheeseburgerUsb : public QcomUSBController {
@@ -472,6 +487,18 @@ private:
             return failProbe(kCheeseburgerUsbErrorIdInvalid);
         }
         description->release();
+        if (cheeseburger_usb_cdc_requested != 0 && kPrivateCdcTestIdentity) {
+            // Private CDC-only diagnostic identity: the Family's prepareDefaults
+            // reads these provider OSData strings (vendor-id / product-id /
+            // device-class / device-subclass / device-protocol) as little-endian
+            // 32-bit values before it builds the 18-byte device descriptor.
+            for (const auto &entry : kPrivateCdcIdentity) {
+                OSData *value = OSData::withBytes(entry.le32, sizeof(entry.le32));
+                const bool ok = value != nullptr && setProperty(entry.key, value);
+                if (value != nullptr) value->release();
+                if (!ok) return failProbe(kCheeseburgerUsbErrorIdInvalid);
+            }
+        }
         return true;
     }
 
