@@ -762,6 +762,8 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('native_ram_block_write_bytes', ram)
         self.assertIn('native_ram_block_refused_writes', ram)
         self.assertIn('native_ram_block_first_error', ram)
+        self.assertEqual(board['payload'].get('skip_setup_tool'), 'scripts/seed-data-skip-setup.py')
+        self.assertEqual(board['payload'].get('skip_setup_args'), ['--no-auto-dim', '--build=20G81'])
         self.assertIn('CONFIG_XNU_OWNER_DATA_VOLUME_UUID="070B0F49-A207-4F38-9742-4BE211E24AA7"', config)
         self.assertNotIn('H965', config)
         self.assertNotIn('F05F9365-CB0A-41FE-9D08-6D4D23635476', config)

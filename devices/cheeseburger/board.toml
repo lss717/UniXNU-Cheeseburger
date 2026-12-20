@@ -107,6 +107,11 @@ size_mib = 76
 loader = "firmware"
 timeout = 5
 command_line_length = 1024
+# Payload-time copy of the matching 20G81 Data seed.  Mark Setup/Hello
+# complete, keep migration keyed to 20G81, and disable idle auto-dim/sleep on
+# this board while input is still being brought up.
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
+skip_setup_args = ["--no-auto-dim", "--build=20G81"]
 # Unchanged original 20G81 StaticTrustCache + Cryptex1,SystemTrustCache modules,
 # bundled by scripts/build-cheeseburger-original-trust.py for DarwinBoot.
 trust_cache_sha256 = ["1d6e4d01d02890335776af06132d35d2d6573ec25cd6d3062886aaa914c2da46"]
