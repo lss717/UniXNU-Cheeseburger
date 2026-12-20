@@ -1628,11 +1628,11 @@ static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
     const uint32_t dy = legacyScalerU32(request + 0x5c);
     const uint32_t dw = legacyScalerU32(request + 0x60);
     const uint32_t dh = legacyScalerU32(request + 0x64);
-    IOLog("CB-SCALER seq=%u pid=%u flags=%llx cb=%llx port=%x ids=%u/%u "
+    IOLog("CB-SCALER seq=%u pid=%u flags=%llx cb=%llx port=%llx ids=%u/%u "
           "rect=%llx,%llx,%llx,%llx>%u,%u,%u,%u "
           "src=%ux%u/%x/%u/%u/%u/%u/%llu/%llu dst=%ux%u/%x/%u/%u/%u/%u/%llu/%llu status=%x\n",
         sequence, (uint32_t)proc_selfpid(), (unsigned long long)flags,
-        (unsigned long long)callback, (unsigned)notifyPort, srcId, dstId,
+        (unsigned long long)callback, (unsigned long long)(uintptr_t)notifyPort, srcId, dstId,
         (unsigned long long)sx, (unsigned long long)sy, (unsigned long long)sw,
         (unsigned long long)sh, dx, dy, dw, dh,
         src ? src->width : 0U, src ? src->height : 0U, src ? src->format : 0U,
