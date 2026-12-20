@@ -658,12 +658,14 @@ IOReturn NativeLegacyDisplay::getDotPitch(uint32_t *pitch) {
 
 // 20G81 selector 0x4a passes only (index, count*, 64-byte key buffer). x4 is
 // the caller's IOUserClient state and must never be written as a mask pointer.
+// Advertise one opaque FrameInfo slot, as required by CoreAnimation's modern
+// compositor path; no completion reports are advertised below.
 IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count, char *key) {
     if (!count || !key) return kIOReturnBadArgument;
-    (void)index;
-    *count = 0;
+    *count = 1;
     bzero(key, 64);
-    return kIOReturnUnsupported;
+    if (index != 0) return kIOReturnBadArgument;
+    return kIOReturnSuccess;
 }
 
 IOReturn NativeLegacyDisplay::collectCompletionReports(uint32_t swapID, void *reports, uint32_t *count, uint32_t capacity) {
