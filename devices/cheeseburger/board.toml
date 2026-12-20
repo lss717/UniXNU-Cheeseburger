@@ -89,6 +89,7 @@ partition = "userdata_ios"
 # is passed through /chosen/unixnu-log and never reserves a storage window.
 [logging]
 debug = false
+serial = false
 sinks = ["usb"]
 
 # The shared 20G81 prelink list stays in the OS profile.  Board-only Apple

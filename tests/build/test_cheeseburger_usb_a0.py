@@ -15,7 +15,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('CheeseburgerUsb', board['components']['include'])
         self.assertIn('component:CheeseburgerUsb', board['kernel']['archives'])
-        self.assertEqual(board['logging'], {'debug': False, 'sinks': ['usb']})
+        self.assertEqual(board['logging'], {'debug': False, 'serial': False, 'sinks': ['usb']})
         self.assertEqual(board['adt']['chosen']['bytes']['cheeseburger-usb-dma'], '00' * 16)
         args = board['payload']['kernel_args']
         self.assertFalse([arg for arg in args if arg.startswith('cheeseburger-usb')])
@@ -98,6 +98,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertNotIn('cheeseburgerComposite', persona)
         console = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp').read_text(encoding='utf-8')
         self.assertIn('isEqualTo("CheeseburgerCDCControl")', console)
+        self.assertIn('self!=__atomic_load_n(&controlOwner', console)
+        self.assertIn('nativeClearControlHandler(this)', console)
         self.assertNotIn('Mi6CDCControl', console)
         device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
         self.assertIn('QuiesceHandoff', device)
