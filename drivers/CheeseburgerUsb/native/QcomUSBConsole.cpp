@@ -71,17 +71,16 @@ struct QcomUSBConsole::State {
         return true;
     }
     void retireStale() {
+        // A closed host handle is not a bus reset. Keep the existing native
+        // transfers parked on the pipe and let the next completion retire
+        // them; completed() rejects any completion whose session is stale.
+        // The Family's pipe abort blocks the shared work loop when called from
+        // this timer (the very loop that has to deliver EndTransfer).
         const auto session=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
         const unsigned count=communication ? 1u : 2u;
         for(unsigned n=0;n<count;++n) {
             auto &c=channels[n];
-            if(!c.busy || c.session==session || c.cancelling) continue;
-            c.cancelling=true;
-            bumpDiag(communication ? NoteAbort : (n ? TxAbort : RxAbort));
-            if(c.pipe->nativeAbortGated()!=kIOReturnSuccess) {
-                c.cancelling=false;
-                bumpDiag(Errors);
-            }
+            if(c.busy && c.session!=session) c.cancelling=false;
         }
     }
     void sessionChanged() {
@@ -98,10 +97,6 @@ struct QcomUSBConsole::State {
         active=false; rxBytes=rxOffset=0;
         if (communication) terminal(false);
         else { ml_usb_console_set_enabled(false); online=false; }
-        for (auto &c:channels) if(c.pipe && c.busy) {
-            bumpDiag(communication ? NoteAbort : (&c==&channels[0] ? RxAbort : TxAbort));
-            c.pipe->nativeAbortGated();
-        }
         notificationPending=true;
     }
     void poll() {
@@ -145,11 +140,12 @@ struct QcomUSBConsole::State {
         timer->setTimeoutMS(5);
     }
 };
-// Native interfaces and pipes inherit the controller's work loop.  Keep the
+// Native interfaces and pipes inherit the controller's work loop. Keep the
 // control and data functions independent: the control handler only records the
-// new DTR generation.  Each timer retires its own stale pipe transfers on its
-// own gate.  Calling nativeAbortGated from the Family's EP0 callback can sleep
-// and complete another request while processSetupPacket() is still executing.
+// new DTR generation and each timer changes its own submission state. A host
+// handle close is not a bus reset, so the single native transfer on each pipe
+// is left parked until completion or real endpoint teardown; completing it
+// from within the shared work loop by calling nativeAbortGated deadlocks it.
 UInt32 QcomUSBConsole::descriptors(void *,UInt8 *out,UInt32 capacity,UInt32 number,
     UInt32 alt,UInt32 pipe,UInt32,void *context) {
     auto &s=*static_cast<State *>(context);
