@@ -94,14 +94,21 @@ int main()
     assert(sampleDebouncedButton(&b, false, false, 3, &forced) == true && forced && !b.stable);
     // Two independent keys can change direction without sharing state.
     DebouncedButton up = {}, down = {};
+    assert(sampleDebouncedButton(&up, true, false, 3) == false);
+    assert(sampleDebouncedButton(&down, true, false, 3) == false);
     for (int i = 0; i < 3; ++i) {
-        assert(sampleDebouncedButton(&up, true, true, 3) == false);
+        assert(sampleDebouncedButton(&up, true, true, 3) == (i == 2));
         assert(sampleDebouncedButton(&down, true, false, 3) == false);
     }
     assert(up.stable && !down.stable);
-    assert(sampleDebouncedButton(&down, true, true, 3) == false);
-    assert(sampleDebouncedButton(&down, true, true, 3) == false);
-    assert(sampleDebouncedButton(&down, true, true, 3) == true && down.stable);
+    for (int i = 0; i < 3; ++i)
+        assert(sampleDebouncedButton(&down, true, true, 3) == (i == 2));
+    assert(up.stable && down.stable);
+    for (int i = 0; i < 3; ++i) {
+        const bool event = sampleDebouncedButton(&up, true, false, 3);
+        assert(event == (i == 2));
+    }
+    assert(!up.stable && down.stable);
 
     std::puts("PASS: cheeseburger input core regressions");
     return 0;
