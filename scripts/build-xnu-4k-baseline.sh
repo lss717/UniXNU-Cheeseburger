@@ -246,6 +246,11 @@ if [ "$CHEESEBURGER_USB" = 1 ]; then
   PERSONALITY_CFLAGS="$PERSONALITY_CFLAGS -DXNU_CHEESEBURGER_USB=1"
 fi
 EXTRA_MAKE_ARGS+=("kern_exit.o_CFLAGS_ADD=-DXNU_CHEESEBURGER_USB=$CHEESEBURGER_USB")
+CHEESEBURGER_INPUT=${XNU_CHEESEBURGER_INPUT:-0}
+if [ "$CHEESEBURGER_INPUT" != 0 ] && [ "$CHEESEBURGER_INPUT" != 1 ]; then
+  echo 'XNU_CHEESEBURGER_INPUT must be 0 or 1' >&2
+  exit 1
+fi
 NATIVE_VIRTIO_CONSOLE=${XNU_NATIVE_VIRTIO_CONSOLE:-0}
 if [ "$NATIVE_VIRTIO_CONSOLE" != 0 ] && [ "$NATIVE_VIRTIO_CONSOLE" != 1 ]; then
   echo 'XNU_NATIVE_VIRTIO_CONSOLE must be 0 or 1' >&2
@@ -684,6 +689,12 @@ if [ "${XNU_SOURCE_CORECRYPTO14:-0}" = 1 ] && [ "$BOOTSTRAP" = 0 ]; then
     KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$CHEESEBURGER_USB_ARCHIVE"
     KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $CHEESEBURGER_USB_ARCHIVE"
   fi
+  if [ "$CHEESEBURGER_INPUT" = 1 ]; then
+    CHEESEBURGER_INPUT_ARCHIVE=$ROOT/build/cheeseburger-input/libCheeseburgerInput.a
+    test -f "$CHEESEBURGER_INPUT_ARCHIVE"
+    KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$CHEESEBURGER_INPUT_ARCHIVE"
+    KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $CHEESEBURGER_INPUT_ARCHIVE"
+  fi
   if [ "${XNU_NATIVE_UFS:-0}" = 1 ]; then
     UFS_ARCHIVE=$ROOT/build/sheng-ufs/libShengUfs.a
     test -f "$UFS_ARCHIVE"
@@ -833,6 +844,7 @@ python3 - "${XNU_NATIVE_AES:-0}" "${XNU_NATIVE_AES_ARCHIVE:-$ROOT/build/software
   "$OWNER_ROOT_PROBE" "${XNU_VERIFIED_ROOT_ARCHIVE:-$ROOT/build/verified-root-xnu/libVerifiedRootProbe.a}" \
   "$CHEESEBURGER_UFS" "$ROOT/build/cheeseburger-ufs/libCheeseburgerUfs.a" \
   "$CHEESEBURGER_USB" "$ROOT/build/cheeseburger-usb/libCheeseburgerUsb.a" \
+  "$CHEESEBURGER_INPUT" "$ROOT/build/cheeseburger-input/libCheeseburgerInput.a" \
   "$NATIVE_RAM_BLOCK" "$ROOT/build/ram-block/libRamBlock.a" \
   "$ADRENO_FIRMWARE_PROBE" "$ROOT/build/adreno-firmware-probe/libAdrenoFirmwareProbe.a" \
   "$ADRENO_PM4_PROBE" "$ROOT/build/adreno-pm4-probe/libAdrenoPM4Probe.a" \

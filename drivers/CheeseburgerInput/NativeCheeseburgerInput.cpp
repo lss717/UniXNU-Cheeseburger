@@ -1,0 +1,1467 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// OnePlus 5 (cheeseburger) physical touchscreen and hardware-key input.
+//
+// The touch controller is a Synaptics S3320 on BLSP1 QUP5 I2C (0x0c179000,
+// address 0x20).  Buttons are read without changing state through the
+// MSM8998 SPMI PMIC arbiter v3: PM8998 PON at 0x0800, GPIO5 at 0xc400 and
+// GPIO6 at 0xc500.  Hardware access is independent for touch and keys and
+// both publish standard IOHIDDevice reports.  The implementation never writes
+// touch firmware, PON configuration or any other PMIC register.
+
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOService.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
+#include <libkern/c++/OSSymbol.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <mach/kmod.h>
+#include <pexpert/pexpert.h>
+#include <kern/thread.h>
+#include <string.h>
+
+#include "OriginalHidDeviceABI.h"
+#include "CheeseburgerInputCore.h"
+
+extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
+extern "C" kmod_info_t g_kernel_kmod_info;
+extern "C" void native_cheeseburger_input_static_init(void)
+    __asm__("__GLOBAL__sub_I_NativeCheeseburgerInput.cpp");
+extern "C" IOService *native_cheeseburger_input_allocate(void);
+
+extern "C" {
+volatile uint32_t cb_input_touch_stage;
+volatile int32_t cb_input_touch_error;
+volatile uint32_t cb_input_touch_reads;
+volatile uint32_t cb_input_touch_reports;
+volatile uint32_t cb_input_touch_report_ok;
+volatile uint32_t cb_input_touch_report_fail;
+volatile uint32_t cb_input_keys_stage;
+volatile int32_t cb_input_keys_error;
+volatile uint32_t cb_input_keys_reads;
+volatile uint32_t cb_input_keys_reports;
+volatile uint32_t cb_input_keys_report_ok;
+volatile uint32_t cb_input_keys_report_fail;
+volatile uint32_t cb_input_keys_raw;
+volatile uint32_t cb_input_keys_mask;
+}
+
+namespace {
+
+using namespace cheeseburger_input;
+
+constexpr uint8_t kTouchI2CAddress = 0x20;
+constexpr uint64_t kQupBase = 0x0c179000ULL;
+constexpr uint32_t kQupBytes = 0x600U;
+constexpr uint64_t kGccBase = 0x00100000ULL;
+constexpr uint32_t kGccBytes = 0x000b0000U;
+constexpr uint64_t kTouchPinsBase = 0x03d57000ULL; // TLMM EAST GPIO87
+constexpr uint32_t kTouchPinsBytes = 0x3000U;
+
+constexpr uint32_t kQupConfig = 0x000;
+constexpr uint32_t kQupState = 0x004;
+constexpr uint32_t kQupIoMode = 0x008;
+constexpr uint32_t kQupSwReset = 0x00c;
+constexpr uint32_t kQupOperational = 0x018;
+constexpr uint32_t kQupErrorFlags = 0x01c;
+constexpr uint32_t kQupOperationalMask = 0x028;
+constexpr uint32_t kQupHwVersion = 0x030;
+constexpr uint32_t kQupMxOutputCnt = 0x100;
+constexpr uint32_t kQupOutFifo = 0x110;
+constexpr uint32_t kQupMxWriteCnt = 0x150;
+constexpr uint32_t kQupMxInputCnt = 0x200;
+constexpr uint32_t kQupMxReadCnt = 0x208;
+constexpr uint32_t kQupInFifo = 0x218;
+constexpr uint32_t kQupI2cClk = 0x400;
+constexpr uint32_t kQupI2cStatus = 0x404;
+constexpr uint32_t kQupI2cMasterGen = 0x408;
+
+constexpr uint32_t kQupStateReset = 0;
+constexpr uint32_t kQupStateRun = 1;
+constexpr uint32_t kQupStatePause = 3;
+constexpr uint32_t kQupStateValid = 1U << 2;
+constexpr uint32_t kQupI2cMaster = 1U << 4;
+constexpr uint32_t kQupFlush = 1U << 6;
+constexpr uint32_t kQupOutService = 1U << 8;
+constexpr uint32_t kQupInService = 1U << 9;
+constexpr uint32_t kQupMxOutputDone = 1U << 10;
+constexpr uint32_t kQupMxInputDone = 1U << 11;
+constexpr uint32_t kQupNoInput = 1U << 7;
+constexpr uint32_t kQuPConfigI2c = (2U << 8) | 7U;
+constexpr uint32_t kQupRepack = (1U << 14) | (1U << 15);
+constexpr uint32_t kQupConfigDuringRun = 1U << 31;
+constexpr uint32_t kQupBusErrorMask = 0x038000fcU;
+constexpr uint32_t kQupCoreErrorMask = 0x0000007cU;
+constexpr uint32_t kQupNack = 1U << 3;
+
+constexpr uint32_t kGccBlsp1AhbEnable = 0x00052004;
+constexpr uint32_t kGccQup5I2cEnable = 0x00021008;
+constexpr uint32_t kGccQup5I2cCfg = 0x00021024;
+constexpr uint32_t kGccBlsp1AhbMask = 1U << 17;
+
+constexpr uint32_t kSpinLoops = 200;
+constexpr uint32_t kTransferLoops = 5000;
+
+static IOMemoryMap *mapPhysical(uint64_t base, uint32_t bytes)
+{
+    IODeviceMemory *memory = IODeviceMemory::withRange(
+        static_cast<IOPhysicalAddress>(base), static_cast<IOByteCount>(bytes));
+    if (memory == nullptr) return nullptr;
+    IOMemoryMap *map = memory->map(kIOMapAnywhere | kIOMapInhibitCache);
+    memory->release();
+    return map;
+}
+
+static inline uint32_t readMmio(uintptr_t base, uint32_t offset)
+{
+    const uint32_t value = *reinterpret_cast<volatile uint32_t *>(base + offset);
+    __asm__ volatile("dmb oshld" ::: "memory");
+    return value;
+}
+
+static inline void writeMmio(uintptr_t base, uint32_t offset, uint32_t value)
+{
+    *reinterpret_cast<volatile uint32_t *>(base + offset) = value;
+    __asm__ volatile("dmb oshst" ::: "memory");
+}
+
+static inline uint8_t statusBits(uint32_t status, uint32_t shift, uint32_t width)
+{
+    return static_cast<uint8_t>((status >> shift) & ((1U << width) - 1U));
+}
+
+static uint32_t popcount32(uint32_t value)
+{
+    return static_cast<uint32_t>(__builtin_popcount(value));
+}
+
+// Qualcomm QUP v2 I2C FIFO engine at 0x0c179000.  Register sequences follow
+// the mainline i2c-qup driver; no DMA or controller IRQ is attached.
+class QupI2CBus {
+public:
+    IOMemoryMap *qupMap_ = nullptr;
+    IOMemoryMap *gccMap_ = nullptr;
+    IOMemoryMap *pinsMap_ = nullptr;
+    uintptr_t qup_ = 0;
+    uintptr_t gcc_ = 0;
+    uintptr_t pins_ = 0;
+    uint32_t inFifo_ = 8;
+    uint32_t outFifo_ = 8;
+    uint32_t clkCtl_ = 0x33b;
+    uint32_t maxRead_ = 6;
+    uint32_t maxWrite_ = 4;
+    uint32_t rawGccAhb_ = 0;
+    uint32_t rawGccQup_ = 0;
+    uint32_t rawGccCfg_ = 0;
+    uint32_t rawQupState_ = 0;
+    uint32_t rawQupConfig_ = 0;
+    uint32_t rawQupIoMode_ = 0;
+    uint32_t rawQupClkCtl_ = 0;
+    uint32_t hwVersion_ = 0;
+    uint32_t lastStatus_ = 0;
+    uint32_t lastError_ = 0;
+    bool clockTouched_ = false;
+
+    bool mapAll()
+    {
+        if (qupMap_ == nullptr) qupMap_ = mapPhysical(kQupBase, kQupBytes);
+        if (gccMap_ == nullptr) gccMap_ = mapPhysical(kGccBase, kGccBytes);
+        if (pinsMap_ == nullptr) pinsMap_ = mapPhysical(kTouchPinsBase, kTouchPinsBytes);
+        if (qupMap_ == nullptr || gccMap_ == nullptr || pinsMap_ == nullptr) return false;
+        qup_ = static_cast<uintptr_t>(qupMap_->getVirtualAddress());
+        gcc_ = static_cast<uintptr_t>(gccMap_->getVirtualAddress());
+        pins_ = static_cast<uintptr_t>(pinsMap_->getVirtualAddress());
+        return qup_ != 0 && gcc_ != 0 && pins_ != 0;
+    }
+
+    void release()
+    {
+        if (qupMap_) { qupMap_->release(); qupMap_ = nullptr; }
+        if (gccMap_) { gccMap_->release(); gccMap_ = nullptr; }
+        if (pinsMap_) { pinsMap_->release(); pinsMap_ = nullptr; }
+        qup_ = gcc_ = pins_ = 0;
+    }
+
+    uint32_t qupRead(uint32_t offset) const
+    {
+        return readMmio(qup_, offset);
+    }
+
+    void qupWrite(uint32_t offset, uint32_t value) const
+    {
+        writeMmio(qup_, offset, value);
+    }
+
+    uint32_t pinCtl(uint32_t gpio) const
+    {
+        return readMmio(pins_, (gpio - 87U) * 0x1000U);
+    }
+
+    uint32_t pinIo(uint32_t gpio) const
+    {
+        return readMmio(pins_, (gpio - 87U) * 0x1000U + 4U);
+    }
+
+    void pinWrite(uint32_t gpio, uint32_t offset, uint32_t value) const
+    {
+        writeMmio(pins_, (gpio - 87U) * 0x1000U + offset, value);
+    }
+
+    bool pinMuxI2c(uint32_t gpio)
+    {
+        const uint32_t ctl = pinCtl(gpio);
+        const uint32_t next = (ctl & ~0x3cU) | (3U << 2);
+        if (next != ctl) pinWrite(gpio, 0, next);
+        return true;
+    }
+
+    void resetTouchLine()
+    {
+        // Reset is active low, pulled up, on TLMM GPIO89 (8 mA, output).
+        const uint32_t ctl = pinCtl(89);
+        const uint32_t next = (ctl & ~0x3ffU) | 0x3U | (3U << 6) | (1U << 9);
+        pinWrite(89, 0, next);
+        uint32_t io = pinIo(89);
+        pinWrite(89, 4, io | 2U);
+        IOSleep(8);
+        pinWrite(89, 4, io & ~2U);
+        IOSleep(15);
+        pinWrite(89, 4, io | 2U);
+        IOSleep(65);
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
+    bool pollState(uint32_t wanted, uint32_t mask, uint32_t loops)
+    {
+        for (uint32_t i = 0; i < loops; ++i) {
+            const uint32_t state = qupRead(kQupState);
+            if ((state & kQupStateValid) && ((state & mask) == wanted)) return true;
+            IODelay(1);
+        }
+        return false;
+    }
+
+    bool changeState(uint32_t state)
+    {
+        if (!pollState(0, 0, kSpinLoops)) return false;
+        qupWrite(kQupState, state);
+        return pollState(state, 3U, kSpinLoops);
+    }
+
+    void clearFlags()
+    {
+        const uint32_t last = qupRead(kQupOperational);
+        if (last & (kQupOutService | kQupInService | kQupMxOutputDone | kQupMxInputDone))
+            qupWrite(kQupOperational, kQupOutService | kQupInService |
+                     kQupMxOutputDone | kQupMxInputDone);
+        const uint32_t qerr = qupRead(kQupErrorFlags) & kQupCoreErrorMask;
+        if (qerr) qupWrite(kQupErrorFlags, qerr);
+        const uint32_t berr = qupRead(kQupI2cStatus) & kQupBusErrorMask;
+        if (berr) qupWrite(kQupI2cStatus, berr);
+    }
+
+    bool resetCore()
+    {
+        qupWrite(kQupSwReset, 1U);
+        if (!pollState(0, 3U, kSpinLoops)) { lastError_ = 0x101; return false; }
+        clearFlags();
+        qupWrite(kQupConfig, kQuPConfigI2c);
+        qupWrite(kQupI2cMasterGen, 1U);
+        if (!pollState(kQupI2cMaster, kQupI2cMaster, kSpinLoops)) {
+            lastError_ = 0x102;
+            return false;
+        }
+        return true;
+    }
+
+    bool init()
+    {
+        if (!mapAll()) { lastError_ = 0x201; return false; }
+
+        rawGccAhb_ = readMmio(gcc_, kGccBlsp1AhbEnable);
+        rawGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
+        rawGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg);
+        clockTouched_ = false;
+        if ((rawGccAhb_ & kGccBlsp1AhbMask) == 0U) {
+            writeMmio(gcc_, kGccBlsp1AhbEnable, rawGccAhb_ | kGccBlsp1AhbMask);
+            clockTouched_ = true;
+        }
+        if ((rawGccQup_ & 1U) == 0U) {
+            writeMmio(gcc_, kGccQup5I2cEnable, rawGccQup_ | 1U);
+            clockTouched_ = true;
+        }
+        if (clockTouched_) IODelay(50);
+
+        const uint32_t pin87 = pinCtl(87);
+        const uint32_t pin88 = pinCtl(88);
+        if (((pin87 >> 2) & 0xfU) != 3U) pinMuxI2c(87);
+        if (((pin88 >> 2) & 0xfU) != 3U) pinMuxI2c(88);
+
+        rawQupState_ = qupRead(kQupState);
+        rawQupConfig_ = qupRead(kQupConfig);
+        rawQupIoMode_ = qupRead(kQupIoMode);
+        rawQupClkCtl_ = qupRead(kQupI2cClk);
+        hwVersion_ = qupRead(kQupHwVersion);
+
+        const uint32_t outBlock = 4U << (rawQupIoMode_ & 3U);
+        const uint32_t inBlock = 4U << ((rawQupIoMode_ >> 5) & 3U);
+        outFifo_ = outBlock * (2U << ((rawQupIoMode_ >> 2) & 7U));
+        inFifo_ = inBlock * (2U << ((rawQupIoMode_ >> 7) & 7U));
+        if (outFifo_ < 8U || outFifo_ > 1024U || inFifo_ < 8U || inFifo_ > 1024U) {
+            outFifo_ = 8U;
+            inFifo_ = 8U;
+        }
+        maxRead_ = (inFifo_ > 2U) ? (inFifo_ - 2U) : 1U;
+        if (maxRead_ > 16U) maxRead_ = 16U;
+        maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
+        if (maxWrite_ > 32U) maxWrite_ = 32U;
+
+        if (rawQupClkCtl_ >= 0x100U && rawQupClkCtl_ <= 0xffffU) {
+            clkCtl_ = rawQupClkCtl_;
+        } else {
+            // BLSP1 QUP5 source is either XO (19.2 MHz) or GPLL0/12
+            // (50 MHz).  CFG.SRC_SEL lives in bits 10:8.
+            const uint32_t src = (rawGccCfg_ >> 8) & 7U;
+            clkCtl_ = (src == 0U) ? 0x315U : 0x33bU;
+        }
+        return resetCore();
+    }
+
+    bool waitFor(uint32_t wanted, uint32_t loops)
+    {
+        for (uint32_t i = 0; i < loops; ++i) {
+            const uint32_t op = qupRead(kQupOperational);
+            if (op & kQupOutService) qupWrite(kQupOperational, kQupOutService);
+            if (op & kQupInService) qupWrite(kQupOperational, kQupInService);
+            const uint32_t status = qupRead(kQupI2cStatus);
+            const uint32_t qerr = qupRead(kQupErrorFlags) & kQupCoreErrorMask;
+            const uint32_t berr = status & kQupBusErrorMask;
+            if (qerr || berr) {
+                lastStatus_ = status;
+                lastError_ = qerr ? (0x300U | qerr) : (0x400U | berr);
+                clearFlags();
+                return false;
+            }
+            if (op & wanted) {
+                lastStatus_ = status;
+                if (status & kQupNack) { lastError_ = 0x405; clearFlags(); return false; }
+                return true;
+            }
+            IODelay(1);
+        }
+        lastError_ = 0x406;
+        return false;
+    }
+
+    bool submitWords(const uint8_t *bytes, size_t length)
+    {
+        uint32_t words[32];
+        const size_t count = packQuPWords(bytes, length, words);
+        if (count > 32U) return false;
+        for (size_t i = 0; i < count; ++i) qupWrite(kQupOutFifo, words[i]);
+        return true;
+    }
+
+    bool writeTransaction(uint8_t address7, const uint8_t *data, uint8_t length)
+    {
+        if (length == 0U || length > maxWrite_) return false;
+        if (!resetCore()) return false;
+        qupWrite(kQupIoMode, kQupRepack);
+        qupWrite(kQupMxOutputCnt, 0U);
+        qupWrite(kQupMxInputCnt, 0U);
+        qupWrite(kQupMxWriteCnt, 0U);
+        qupWrite(kQupMxReadCnt, 0U);
+
+        QuPTransferPlan plan;
+        planQuPTransfer(false, static_cast<uint8_t>(address7 << 1), length, &plan);
+        uint8_t bytes[4 + 32];
+        if (length > 32U) return false;
+        memcpy(bytes, plan.tags, 4U);
+        memcpy(bytes + 4U, data, length);
+
+        qupWrite(kQupMxWriteCnt, plan.tx_length);
+        qupWrite(kQupConfig, kQuPConfigI2c | kQupNoInput);
+        if (!changeState(kQupStateRun)) return false;
+        qupWrite(kQupI2cClk, clkCtl_);
+        if (!changeState(kQupStatePause)) return false;
+        if (!submitWords(bytes, static_cast<size_t>(plan.tx_length))) return false;
+        if (!changeState(kQupStateRun)) return false;
+        const bool ok = waitFor(kQupMxOutputDone, kTransferLoops);
+        qupWrite(kQupState, kQupStateReset);
+        return ok;
+    }
+
+    bool readRegister(uint8_t address7, uint8_t subaddress, uint8_t *data, uint8_t length)
+    {
+        if (length == 0U || length > maxRead_) return false;
+        if (!resetCore()) return false;
+        qupWrite(kQupIoMode, kQupRepack);
+        qupWrite(kQupMxOutputCnt, 0U);
+        qupWrite(kQupMxInputCnt, 0U);
+        qupWrite(kQupMxWriteCnt, 0U);
+        qupWrite(kQupMxReadCnt, 0U);
+
+        // Message 1: write the RMI4 register address without STOP (repeated
+        // START follows).
+        uint8_t first[5] = {
+            kQuPStart, static_cast<uint8_t>(address7 << 1), kQuPDataWrite, 1U, subaddress
+        };
+        qupWrite(kQupMxWriteCnt, 5U);
+        qupWrite(kQupConfig, kQuPConfigI2c | kQupNoInput);
+        if (!changeState(kQupStateRun)) return false;
+        qupWrite(kQupI2cClk, clkCtl_);
+        if (!changeState(kQupStatePause)) return false;
+        if (!submitWords(first, sizeof(first))) return false;
+        if (!changeState(kQupStateRun)) return false;
+        if (!waitFor(kQupMxOutputDone, kTransferLoops)) return false;
+        if (!changeState(kQupStatePause)) return false;
+
+        // Message 2: repeated START, read request and STOP.
+        QuPTransferPlan plan;
+        planQuPTransfer(true, static_cast<uint8_t>((address7 << 1) | 1U), length, &plan);
+        qupWrite(kQupMxWriteCnt, kQupConfigDuringRun | plan.tx_length);
+        qupWrite(kQupMxReadCnt, kQupConfigDuringRun | plan.rx_length);
+        qupWrite(kQupConfig, kQuPConfigI2c);
+        if (!submitWords(plan.tags, plan.tags_length)) return false;
+        if (!changeState(kQupStateRun)) return false;
+        if (!waitFor(kQupMxInputDone, kTransferLoops)) return false;
+
+        uint32_t words[6];
+        const uint32_t expectedBytes = plan.rx_length;
+        const uint32_t wordCount = (expectedBytes + 3U) / 4U;
+        if (wordCount > 6U) { qupWrite(kQupState, kQupStateReset); return false; }
+        for (uint32_t i = 0; i < wordCount; ++i) words[i] = qupRead(kQupInFifo);
+        qupWrite(kQupState, kQupStateReset);
+
+        // First two bytes are QUP's read-response tags; payload follows.
+        uint8_t stream[24];
+        for (uint32_t i = 0; i < wordCount; ++i) {
+            stream[i * 4U + 0U] = static_cast<uint8_t>(words[i]);
+            stream[i * 4U + 1U] = static_cast<uint8_t>(words[i] >> 8);
+            stream[i * 4U + 2U] = static_cast<uint8_t>(words[i] >> 16);
+            stream[i * 4U + 3U] = static_cast<uint8_t>(words[i] >> 24);
+        }
+        memcpy(data, stream + 2U, length);
+        return true;
+    }
+};
+
+struct RmiFunction {
+    bool present = false;
+    uint16_t query = 0;
+    uint16_t command = 0;
+    uint16_t control = 0;
+    uint16_t data = 0;
+    uint8_t interruptCount = 0;
+    uint8_t version = 0;
+};
+
+class SynapticsTouch {
+public:
+    QupI2CBus bus;
+    RmiFunction f01;
+    RmiFunction f12;
+    uint16_t currentPage = 0xffff;
+    uint8_t slotsSupported = 10;
+    uint8_t data1Offset = 0;
+    uint8_t data15Offset = 0;
+    uint8_t data15Size = 0;
+    uint16_t maxX = 1080;
+    uint16_t maxY = 1920;
+    uint16_t f01QueryBytes[8] = {};
+    uint8_t f01Status = 0;
+    uint8_t f01Control = 0;
+    uint8_t f12Query5[5] = {};
+    uint8_t f12Query8[8] = {};
+    uint16_t f12MaxX = 0;
+    uint16_t f12MaxY = 0;
+    uint8_t f12MaxObjects = 0;
+    uint8_t f12Control28 = 0;
+    bool ready = false;
+    bool enforcedAttention = false;
+    bool fullScanFallback = false;
+
+    bool writeByte(uint16_t address, uint8_t value)
+    {
+        return rmiWrite(address, &value, 1U);
+    }
+
+    bool readBytes(uint16_t address, uint8_t *out, uint16_t length)
+    {
+        return rmiRead(address, out, length);
+    }
+
+    bool setPage(uint8_t page)
+    {
+        if (currentPage == page) return true;
+        const uint8_t packet[2] = {0xffU, page};
+        if (!bus.writeTransaction(kTouchI2CAddress, packet, 2U)) return false;
+        currentPage = page;
+        return true;
+    }
+
+    bool rmiRead(uint16_t address, uint8_t *out, uint16_t length)
+    {
+        while (length != 0U) {
+            const uint8_t page = static_cast<uint8_t>(address >> 8);
+            const uint8_t offset = static_cast<uint8_t>(address & 0xffU);
+            if (!setPage(page)) return false;
+            uint16_t chunk = static_cast<uint16_t>(0x100U - offset);
+            if (chunk > length) chunk = length;
+            if (chunk > bus.maxRead_) chunk = static_cast<uint16_t>(bus.maxRead_);
+            if (!bus.readRegister(kTouchI2CAddress, offset, out, static_cast<uint8_t>(chunk)))
+                return false;
+            address = static_cast<uint16_t>(address + chunk);
+            out += chunk;
+            length = static_cast<uint16_t>(length - chunk);
+        }
+        return true;
+    }
+
+    bool rmiWrite(uint16_t address, const uint8_t *data, uint16_t length)
+    {
+        while (length != 0U) {
+            const uint8_t page = static_cast<uint8_t>(address >> 8);
+            const uint8_t offset = static_cast<uint8_t>(address & 0xffU);
+            if (!setPage(page)) return false;
+            uint16_t chunk = static_cast<uint16_t>(0x100U - offset);
+            if (chunk > length) chunk = length;
+            if (chunk > bus.maxWrite_) chunk = static_cast<uint16_t>(bus.maxWrite_);
+            if (chunk == 0U || chunk > 32U) return false;
+            uint8_t packet[33];
+            packet[0] = offset;
+            memcpy(packet + 1U, data, chunk);
+            if (!bus.writeTransaction(kTouchI2CAddress, packet, static_cast<uint8_t>(chunk + 1U)))
+                return false;
+            address = static_cast<uint16_t>(address + chunk);
+            data += chunk;
+            length = static_cast<uint16_t>(length - chunk);
+        }
+        return true;
+    }
+
+    bool scanPdt()
+    {
+        f01 = RmiFunction{};
+        f12 = RmiFunction{};
+        uint32_t emptyPages = 0;
+        for (uint16_t page = 0; page < 16U; ++page) {
+            bool foundOnPage = false;
+            const uint16_t pageBase = static_cast<uint16_t>(page << 8);
+            for (uint16_t entry = 0x00e9U;; entry = static_cast<uint16_t>(entry - 6U)) {
+                uint8_t descriptor[6] = {};
+                if (!rmiRead(static_cast<uint16_t>(pageBase + entry), descriptor, 6U)) {
+                    cb_input_touch_error = static_cast<int32_t>(bus.lastError_);
+                    return false;
+                }
+                const uint8_t function = descriptor[5];
+                if (function == 0U) break;
+                RmiFunction parsed;
+                parsed.present = true;
+                parsed.query = static_cast<uint16_t>(pageBase + descriptor[0]);
+                parsed.command = static_cast<uint16_t>(pageBase + descriptor[1]);
+                parsed.control = static_cast<uint16_t>(pageBase + descriptor[2]);
+                parsed.data = static_cast<uint16_t>(pageBase + descriptor[3]);
+                parsed.interruptCount = descriptor[4] & 0x1fU;
+                parsed.version = (descriptor[4] >> 5) & 0x07U;
+                foundOnPage = true;
+                if (function == 0x01U && !f01.present) f01 = parsed;
+                else if (function == 0x12U && !f12.present) f12 = parsed;
+                if (function == 0x01U || function == 0x12U || function == 0x34U)
+                    IOLog("CB-IN pdt page=%u addr=%x fn=%02x q=%x c=%x d=%x intr=%u v=%u\n",
+                          page, entry, function, parsed.query, parsed.control,
+                          parsed.data, parsed.interruptCount, parsed.version);
+                if (entry < 0x00d1U) break;
+            }
+            if (!foundOnPage) {
+                ++emptyPages;
+                if (emptyPages >= 2U) break;
+            } else {
+                emptyPages = 0;
+            }
+            if (f01.present && f12.present) break;
+        }
+        if (!f01.present || !f12.present) {
+            cb_input_touch_error = 0x501;
+            return false;
+        }
+        return true;
+    }
+
+    bool configureFunctions()
+    {
+        // F01 identity / status.  Reading status 0x40 means the controller is
+        // in its bootloader; this driver never flashes firmware.
+        uint8_t query[21] = {};
+        if (!rmiRead(f01.query, query, 21U)) return false;
+        memcpy(f01QueryBytes, query, sizeof(f01QueryBytes));
+        uint8_t status = 0;
+        if (!rmiRead(f01.data, &status, 1U)) return false;
+        f01Status = status;
+        uint8_t ctrl = 0;
+        if (!rmiRead(f01.control, &ctrl, 1U)) return false;
+        f01Control = ctrl;
+        if (status & 0x40U) {
+            cb_input_touch_error = 0x502; // bootloader mode, do not flash
+            return false;
+        }
+        const uint8_t nextCtrl = static_cast<uint8_t>((ctrl & ~0x03U) | 0x04U | 0x80U);
+        if (nextCtrl != ctrl) {
+            if (!writeByte(f01.control, nextCtrl)) return false;
+            f01Control = nextCtrl;
+        }
+        uint8_t ignored = 0;
+        (void)rmiRead(static_cast<uint16_t>(f01.data + 1U), &ignored, 1U);
+
+        // F12 Query5 gives the control-register presence bitmap.
+        if (!rmiRead(static_cast<uint16_t>(f12.query + 5U), f12Query5, 5U)) return false;
+        const uint32_t ctrl8Offset = popcount32(f12Query5[1]);
+        const uint32_t ctrl23Offset = ctrl8Offset + popcount32(f12Query5[2]) +
+            popcount32(f12Query5[3] & 0x7fU);
+        const uint32_t ctrl28Offset = ctrl23Offset + popcount32(f12Query5[3] >> 7) +
+            popcount32(f12Query5[4] & 0x0fU);
+
+        uint8_t ctrl8[4] = {};
+        if (!rmiRead(static_cast<uint16_t>(f12.control + ctrl8Offset), ctrl8, 4U)) return false;
+        f12MaxX = static_cast<uint16_t>(ctrl8[0] | (static_cast<uint16_t>(ctrl8[1]) << 8));
+        f12MaxY = static_cast<uint16_t>(ctrl8[2] | (static_cast<uint16_t>(ctrl8[3]) << 8));
+        maxX = f12MaxX > 1U ? f12MaxX : 1080U;
+        maxY = f12MaxY > 1U ? f12MaxY : 1920U;
+
+        uint8_t ctrl23[2] = {};
+        if (!rmiRead(static_cast<uint16_t>(f12.control + ctrl23Offset), ctrl23, 2U)) return false;
+        f12MaxObjects = ctrl23[1];
+        slotsSupported = f12MaxObjects;
+        if (slotsSupported == 0U) slotsSupported = 10U;
+        if (slotsSupported > kMaxTouchSlots) slotsSupported = kMaxTouchSlots;
+
+        // F12 Query8 tells which data registers exist and where Data1/Data15
+        // begin.  This is the same descriptor model used by Linux rmi_f12.
+        uint8_t sizeQuery8 = 0;
+        if (!rmiRead(static_cast<uint16_t>(f12.query + 7U), &sizeQuery8, 1U)) return false;
+        if (sizeQuery8 == 0U) sizeQuery8 = 3U;
+        if (sizeQuery8 > sizeof(f12Query8)) sizeQuery8 = sizeof(f12Query8);
+        if (!rmiRead(static_cast<uint16_t>(f12.query + 8U), f12Query8, sizeQuery8)) return false;
+        data1Offset = static_cast<uint8_t>(f12Query8[1] & 1U);
+        uint32_t data15OffsetValue = popcount32(f12Query8[1]) + popcount32(f12Query8[2] & 0x7fU);
+        if (sizeQuery8 >= 3U && (f12Query8[2] & 0x80U) != 0U && data15OffsetValue <= 0xffU) {
+            data15Offset = static_cast<uint8_t>(data15OffsetValue);
+            data15Size = static_cast<uint8_t>((slotsSupported + 7U) / 8U);
+        } else {
+            data15Offset = 0U;
+            data15Size = 0U;
+        }
+
+        if ((f12Query5[4] & 0x10U) != 0U) {
+            if (!rmiRead(static_cast<uint16_t>(f12.control + ctrl28Offset), &f12Control28, 1U))
+                return false;
+            const uint8_t reportEnable = 0x1fU; // type + X/Y LSB/MSB
+            if (f12Control28 != reportEnable) {
+                if (!writeByte(static_cast<uint16_t>(f12.control + ctrl28Offset), reportEnable))
+                    return false;
+                f12Control28 = reportEnable;
+            }
+        }
+        enforcedAttention = data15Size != 0U;
+        fullScanFallback = !enforcedAttention;
+        IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x\n",
+              f12MaxX, f12MaxY, maxX, maxY, slotsSupported, f12Query8[1], f12Query8[2],
+              data1Offset, data15Offset, data15Size, f12Control28);
+        return true;
+    }
+
+    bool probe(bool allowReset)
+    {
+        bus.release();
+        currentPage = 0xffff;
+        if (!bus.init()) {
+            cb_input_touch_error = static_cast<int32_t>(bus.lastError_);
+            return false;
+        }
+        cb_input_touch_stage = 1U;
+        if (scanPdt() && configureFunctions()) {
+            ready = true;
+            cb_input_touch_stage = 2U;
+            return true;
+        }
+        if (allowReset) {
+            IOLog("CB-IN touch-first-probe-failed err=%x state=%x cfg=%x clk=%x gcc=%x/%x\n",
+                  static_cast<unsigned>(cb_input_touch_error), bus.rawQupState_,
+                  bus.rawQupConfig_, bus.rawQupClkCtl_, bus.rawGccAhb_, bus.rawGccQup_);
+            bus.resetTouchLine();
+            bus.release();
+            currentPage = 0xffff;
+            if (!bus.init()) {
+                cb_input_touch_error = static_cast<int32_t>(bus.lastError_);
+                return false;
+            }
+            if (scanPdt() && configureFunctions()) {
+                ready = true;
+                cb_input_touch_stage = 2U;
+                return true;
+            }
+        }
+        ready = false;
+        if (cb_input_touch_error == 0) cb_input_touch_error = 0x503;
+        return false;
+    }
+
+    bool recover()
+    {
+        bus.release();
+        currentPage = 0xffff;
+        if (!bus.init()) return false;
+        return scanPdt() && configureFunctions();
+    }
+
+    bool readFrame(DecodedTouchFrame *frame, bool forceFull)
+    {
+        uint8_t records[81] = {};
+        uint16_t bitmap = 0;
+        uint8_t data15[2] = {};
+        bool useFull = !enforcedAttention || fullScanFallback || forceFull;
+        if (!useFull) {
+            if (!rmiRead(static_cast<uint16_t>(f12.data + data15Offset), data15, data15Size))
+                return false;
+            bitmap = static_cast<uint16_t>(data15[0] | (static_cast<uint16_t>(data15[1]) << 8));
+            if (bitmap == 0U) {
+                *frame = DecodedTouchFrame{};
+                return true;
+            }
+            uint8_t highest = 0;
+            const uint16_t mask = static_cast<uint16_t>(bitmap & ((1U << slotsSupported) - 1U));
+            for (uint8_t i = 0; i < slotsSupported; ++i) if (mask & (1U << i)) highest = i;
+            const uint16_t bytes = static_cast<uint16_t>((highest + 1U) * 8U + 1U);
+            if (!rmiRead(static_cast<uint16_t>(f12.data + data1Offset), records, bytes)) return false;
+            return decodeTouchFrame(slotsSupported, bitmap, records, bytes, frame) == 0;
+        }
+
+        const uint16_t bytes = static_cast<uint16_t>(slotsSupported * 8U + 1U);
+        if (!rmiRead(static_cast<uint16_t>(f12.data + data1Offset), records, bytes)) return false;
+        bitmap = static_cast<uint16_t>((1U << slotsSupported) - 1U);
+        if (decodeTouchFrame(slotsSupported, bitmap, records, bytes, frame) != 0) return false;
+        // Recompute the bitmap from the non-zero status slots only for logging.
+        uint16_t active = 0;
+        for (uint8_t i = 0; i < slotsSupported; ++i)
+            if (frame->slots[i].valid) active |= static_cast<uint16_t>(1U << i);
+        frame->bitmap = active;
+        frame->active_count = 0;
+        for (uint8_t i = 0; i < slotsSupported; ++i)
+            if ((active & (1U << i)) != 0U) ++frame->active_count;
+        return true;
+    }
+};
+
+}  // namespace
+
+namespace {
+
+constexpr uint64_t kSpmiCore = 0x0800f000ULL;
+constexpr uint32_t kSpmiCoreBytes = 0x1000U;
+constexpr uint64_t kSpmiCnfg = 0x0800a000ULL;
+constexpr uint32_t kSpmiCnfgBytes = 0x3000U;
+constexpr uint64_t kSpmiObs = 0x09400000ULL;
+constexpr uint32_t kSpmiChannelBytes = 0x1000U;
+constexpr uint16_t kPmicPonPpid = 0x008U;
+constexpr uint16_t kPmicGpio5Ppid = 0x0c4U;
+constexpr uint16_t kPmicGpio6Ppid = 0x0c5U;
+constexpr uint32_t kSpmiCmdOffset = 0x00;
+constexpr uint32_t kSpmiStatusOffset = 0x08;
+constexpr uint32_t kSpmiWdata0Offset = 0x10;
+constexpr uint32_t kSpmiRdata0Offset = 0x18;
+constexpr uint32_t kSpmiApidMapOffset = 0x0800;
+constexpr uint32_t kSpmiOwnershipOffset = 0x0700;
+constexpr uint32_t kSpmiPmicRead = 1U << 27;
+constexpr uint32_t kSpmiReadLength1 = 0U;
+constexpr uint32_t kSpmiStatusDone = 1U << 0;
+constexpr uint32_t kSpmiStatusFailure = 1U << 1;
+constexpr uint32_t kSpmiStatusDenied = 1U << 2;
+constexpr uint32_t kSpmiStatusDropped = 1U << 3;
+constexpr uint32_t kPonRtSts = 0x10U;
+constexpr uint32_t kGpioStatus1 = 0x08U;
+constexpr uint32_t kButtonPower = 1U << 0;
+constexpr uint32_t kButtonVolumeUp = 1U << 1;
+constexpr uint32_t kButtonVolumeDown = 1U << 2;
+
+class PmicButtons {
+public:
+    IOMemoryMap *coreMap_ = nullptr;
+    IOMemoryMap *cnfgMap_ = nullptr;
+    IOMemoryMap *channelMap_[3] = {};
+    uintptr_t core_ = 0;
+    uintptr_t cnfg_ = 0;
+    uintptr_t channel_[3] = {};
+    int32_t apid_[3] = {-1, -1, -1};
+    uint32_t owner_[3] = {};
+    uint32_t version_ = 0;
+    uint32_t features_ = 0;
+    uint32_t rawPon_ = 0;
+    uint32_t rawGpio5_ = 0;
+    uint32_t rawGpio6_ = 0;
+
+    bool mapCore()
+    {
+        if (coreMap_ == nullptr) coreMap_ = mapPhysical(kSpmiCore, kSpmiCoreBytes);
+        if (cnfgMap_ == nullptr) cnfgMap_ = mapPhysical(kSpmiCnfg, kSpmiCnfgBytes);
+        if (coreMap_ == nullptr || cnfgMap_ == nullptr) return false;
+        core_ = static_cast<uintptr_t>(coreMap_->getVirtualAddress());
+        cnfg_ = static_cast<uintptr_t>(cnfgMap_->getVirtualAddress());
+        return core_ != 0 && cnfg_ != 0;
+    }
+
+    int32_t findApid(uint16_t ppid) const
+    {
+        for (uint32_t apid = 0; apid < 512U; ++apid) {
+            const uint32_t map = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+            if (map != 0U && ((map >> 8) & 0xfffU) == ppid) return static_cast<int32_t>(apid);
+        }
+        return -1;
+    }
+
+    bool mapChannel(uint32_t index, int32_t apid)
+    {
+        if (apid < 0) return false;
+        const uint64_t address = kSpmiObs + 0x8000ULL * static_cast<uint32_t>(apid);
+        channelMap_[index] = mapPhysical(address, kSpmiChannelBytes);
+        if (channelMap_[index] == nullptr) return false;
+        channel_[index] = static_cast<uintptr_t>(channelMap_[index]->getVirtualAddress());
+        return channel_[index] != 0;
+    }
+
+    bool init()
+    {
+        for (uint32_t i = 0; i < 3U; ++i) {
+            if (channelMap_[i]) { channelMap_[i]->release(); channelMap_[i] = nullptr; }
+            channel_[i] = 0;
+            apid_[i] = -1;
+            owner_[i] = 0;
+        }
+        if (!mapCore()) return false;
+        version_ = readMmio(core_, 0);
+        features_ = readMmio(core_, 4);
+        // MSM8998's PMIC arbiter reports v3 (0x30000000).  Only v3 register
+        // mapping is accepted here.
+        if (version_ < 0x30000000U || version_ >= 0x50000000U) return false;
+        const uint16_t ppid[3] = {kPmicPonPpid, kPmicGpio5Ppid, kPmicGpio6Ppid};
+        for (uint32_t i = 0; i < 3U; ++i) {
+            apid_[i] = findApid(ppid[i]);
+            if (apid_[i] < 0) return false;
+            owner_[i] = readMmio(cnfg_, kSpmiOwnershipOffset + 4U * static_cast<uint32_t>(apid_[i])) & 7U;
+            if (!mapChannel(i, apid_[i])) return false;
+        }
+        if (!readRegister(0, kPonRtSts, &rawPon_)) return false;
+        if (!readRegister(1, kGpioStatus1, &rawGpio5_)) return false;
+        if (!readRegister(2, kGpioStatus1, &rawGpio6_)) return false;
+        return true;
+    }
+
+    bool readRegister(uint32_t index, uint32_t offset, uint32_t *value)
+    {
+        if (index >= 3U || channel_[index] == 0 || value == nullptr) return false;
+        const uintptr_t ch = channel_[index];
+        const uint32_t command = kSpmiPmicRead | ((offset & 0xffU) << 4) | kSpmiReadLength1;
+        writeMmio(ch, kSpmiCmdOffset, command);
+        uint32_t status = 0;
+        bool done = false;
+        for (uint32_t i = 0; i < 200U; ++i) {
+            status = readMmio(ch, kSpmiStatusOffset);
+            if (status & kSpmiStatusDone) { done = true; break; }
+            IODelay(1);
+        }
+        if (!done) return false;
+        if (status & (kSpmiStatusFailure | kSpmiStatusDenied | kSpmiStatusDropped)) return false;
+        *value = readMmio(ch, kSpmiRdata0Offset) & 0xffU;
+        return true;
+    }
+
+    // Returns a mask in which bit0 is a valid power sample, bit1 is a valid
+    // volume-up sample, bit2 is a valid volume-down sample.  pressed contains
+    // active-high values for each valid key.
+    uint32_t sample(uint32_t *pressed)
+    {
+        uint32_t valid = 0U;
+        uint32_t mask = 0U;
+        uint32_t raw = 0U;
+        if (readRegister(0, kPonRtSts, &raw)) {
+            rawPon_ = raw;
+            valid |= 1U;
+            if (raw & 0x01U) mask |= kButtonPower;
+        }
+        if (readRegister(1, kGpioStatus1, &raw)) {
+            rawGpio5_ = raw;
+            valid |= 2U;
+            if ((raw & 0x01U) == 0U) mask |= kButtonVolumeDown;
+        }
+        if (readRegister(2, kGpioStatus1, &raw)) {
+            rawGpio6_ = raw;
+            valid |= 4U;
+            if ((raw & 0x01U) == 0U) mask |= kButtonVolumeUp;
+        }
+        *pressed = mask;
+        return valid;
+    }
+
+    void release()
+    {
+        for (uint32_t i = 0; i < 3U; ++i) {
+            if (channelMap_[i]) { channelMap_[i]->release(); channelMap_[i] = nullptr; }
+            channel_[i] = 0;
+        }
+        if (coreMap_) { coreMap_->release(); coreMap_ = nullptr; }
+        if (cnfgMap_) { cnfgMap_->release(); cnfgMap_ = nullptr; }
+        core_ = cnfg_ = 0;
+    }
+};
+
+constexpr uint8_t kTouchReportId = 3;
+constexpr uint8_t kKeyReportId = 2;
+constexpr uint8_t kTouchFingers = 10;
+
+const uint8_t kTouchDescriptor[] = {
+    0x05, 0x0d, 0x09, 0x04, 0xa1, 0x01, 0x85, kTouchReportId,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x47, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0x31, 0x81, 0x02, 0x05, 0x0d, 0xc0,
+    0x09, 0x54, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02, 0xc0
+};
+
+const uint8_t kKeyDescriptor[] = {
+    0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, kKeyReportId,
+    0x09, 0x30, 0x09, 0xe9, 0x09, 0xea,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02,
+    0x75, 0x05, 0x95, 0x01, 0x81, 0x03, 0xc0
+};
+
+static bool loadHidFamilyAndResource(IOService **resource)
+{
+    *resource = nullptr;
+    (void)OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
+    OSDictionary *matching = IOService::serviceMatching("IOHIDResource");
+    if (matching == nullptr) return false;
+    IOService *found = IOService::waitForMatchingService(matching, 5000000000ULL);
+    matching->release();
+    if (found == nullptr) return false;
+    *resource = found;
+    return true;
+}
+
+}  // namespace
+
+class NativeCheeseburgerInput : public IOHIDDevice {
+    OSDeclareDefaultStructors(NativeCheeseburgerInput)
+public:
+    enum Mode : uint8_t { kTouchMode = 1, kKeyMode = 2 };
+private:
+    Mode mode_ = kTouchMode;
+    IOWorkLoop *workLoop_ = nullptr;
+    IOTimerEventSource *timer_ = nullptr;
+    SynapticsTouch touch_;
+    PmicButtons pmic_;
+    uint32_t touchPollFailures_ = 0;
+    uint32_t touchBackoff_ = 0;
+    uint32_t touchReports_ = 0;
+    uint32_t touchReportOk_ = 0;
+    uint32_t touchReportFail_ = 0;
+    uint32_t touchDownEdges_ = 0;
+    uint32_t touchUpEdges_ = 0;
+    uint32_t touchMoves_ = 0;
+    uint16_t touchLastRawX_ = 0;
+    uint16_t touchLastRawY_ = 0;
+    bool touchHavePrevious_ = false;
+    uint16_t previousMask_ = 0;
+    uint16_t previousNormX_[kMaxTouchSlots] = {};
+    uint16_t previousNormY_[kMaxTouchSlots] = {};
+    uint32_t touchFullScanCounter_ = 0;
+    bool touchLoggedError_ = false;
+    bool touchLoggedBitmapMiss_ = false;
+    DebouncedButton debounce_[3] = {};
+    uint8_t keyStableMask_ = 0;
+    uint32_t keyRawMask_ = 0;
+    uint8_t keyReports_ = 0;
+    uint8_t keyReportOk_ = 0;
+    uint8_t keyReportFail_ = 0;
+    uint32_t keyDownEdges_ = 0;
+    uint32_t keyUpEdges_ = 0;
+    bool keysLoggedError_ = false;
+
+    void setMode(Mode mode) { mode_ = mode; }
+
+    IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override
+    {
+        if (out == nullptr) return kIOReturnBadArgument;
+        const uint8_t *data = mode_ == kTouchMode ? kTouchDescriptor : kKeyDescriptor;
+        const size_t length = mode_ == kTouchMode ? sizeof(kTouchDescriptor) : sizeof(kKeyDescriptor);
+        *out = IOBufferMemoryDescriptor::withBytes(data, length, kIODirectionNone);
+        return *out != nullptr ? kIOReturnSuccess : kIOReturnNoMemory;
+    }
+
+    OSString *newTransportString() const override
+    {
+        return OSString::withCString(mode_ == kTouchMode ? "I2C" : "SPMI");
+    }
+
+    OSString *newProductString() const override
+    {
+        return OSString::withCString(mode_ == kTouchMode ?
+            "Cheeseburger Touchscreen" : "Cheeseburger Power/Volume Keys");
+    }
+
+    IOWorkLoop *getWorkLoop() const override { return workLoop_; }
+
+    bool submitReport(const void *data, size_t length)
+    {
+        IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::withBytes(
+            data, length, kIODirectionNone);
+        if (buffer == nullptr) return false;
+        const IOReturn result = IOHIDDevice::handleReport(buffer, 0, 0);
+        buffer->release();
+        return result == kIOReturnSuccess;
+    }
+
+    static void timerFired(OSObject *owner, IOTimerEventSource *source)
+    {
+        NativeCheeseburgerInput *self = OSDynamicCast(NativeCheeseburgerInput, owner);
+        if (!self) return;
+        if (self->mode_ == kTouchMode) self->touchTick();
+        else self->keysTick();
+        source->setTimeoutMS(8);
+    }
+
+    void touchTick()
+    {
+        if (!touch_.ready) return;
+        if (touchBackoff_ != 0U) { --touchBackoff_; return; }
+
+        bool forceFull = false;
+        if (touch_.fullScanFallback) {
+            forceFull = true;
+        } else if ((++touchFullScanCounter_ & 7U) == 0U) {
+            // If the attention bitmap ever misses a contact, the periodic
+            // full-record check below detects it without logging per frame.
+            forceFull = false;
+        }
+        DecodedTouchFrame frame = {};
+        bool ok = touch_.readFrame(&frame, forceFull);
+        if (ok && !touch_.fullScanFallback && frame.bitmap == 0U &&
+            (touchFullScanCounter_ & 15U) == 0U) {
+            DecodedTouchFrame scan = {};
+            if (touch_.readFrame(&scan, true) && scan.bitmap != 0U) {
+                frame = scan;
+                if (!touchLoggedBitmapMiss_) {
+                    touchLoggedBitmapMiss_ = true;
+                    IOLog("CB-IN touch bitmap-miss bitmap=%x full=%x\n",
+                          frame.bitmap, scan.bitmap);
+                }
+            }
+        }
+        if (!ok) {
+            ++touchPollFailures_;
+            cb_input_touch_error = static_cast<int32_t>(touch_.bus.lastError_);
+            if (!touchLoggedError_) {
+                touchLoggedError_ = true;
+                IOLog("CB-IN touch error err=%x reads=%u fail=%u\n",
+                      static_cast<unsigned>(cb_input_touch_error), cb_input_touch_reads,
+                      touchPollFailures_);
+            }
+            if (touchPollFailures_ >= 3U) {
+                releaseAllTouches();
+                touchBackoff_ = 10U;
+                if (touch_.recover()) {
+                    touchPollFailures_ = 0U;
+                    touchLoggedError_ = false;
+                    IOLog("CB-IN touch recovered reads=%u\n", cb_input_touch_reads);
+                }
+            }
+            return;
+        }
+        ++cb_input_touch_reads;
+        if (touchPollFailures_ != 0U) {
+            touchPollFailures_ = 0U;
+            touchLoggedError_ = false;
+            IOLog("CB-IN touch recovered reads=%u\n", cb_input_touch_reads);
+        }
+
+        uint8_t report[62] = {};
+        report[0] = kTouchReportId;
+        uint8_t entry = 0;
+        uint16_t currentMask = 0;
+        uint16_t currentX[kMaxTouchSlots] = {};
+        uint16_t currentY[kMaxTouchSlots] = {};
+        for (uint8_t i = 0; i < touch_.slotsSupported && i < kMaxTouchSlots; ++i) {
+            if ((frame.bitmap & (1U << i)) == 0U || !frame.slots[i].valid) continue;
+            const uint16_t normX = normalizeAxis(frame.slots[i].x, touch_.maxX);
+            const uint16_t normY = normalizeAxis(frame.slots[i].y, touch_.maxY);
+            currentMask |= static_cast<uint16_t>(1U << i);
+            currentX[i] = normX;
+            currentY[i] = normY;
+            touchLastRawX_ = frame.slots[i].x;
+            touchLastRawY_ = frame.slots[i].y;
+            if (entry < kTouchFingers) {
+                uint8_t *finger = report + 1U + entry * 6U;
+                finger[0] = 0x03U;
+                finger[1] = static_cast<uint8_t>(i + 1U);
+                finger[2] = static_cast<uint8_t>(normX);
+                finger[3] = static_cast<uint8_t>(normX >> 8);
+                finger[4] = static_cast<uint8_t>(normY);
+                finger[5] = static_cast<uint8_t>(normY >> 8);
+                ++entry;
+            }
+            if ((previousMask_ & (1U << i)) == 0U) ++touchDownEdges_;
+        }
+        uint8_t liftCount = 0;
+        for (uint8_t i = 0; i < touch_.slotsSupported && i < kMaxTouchSlots; ++i) {
+            if ((previousMask_ & (1U << i)) == 0U || (currentMask & (1U << i)) != 0U) continue;
+            if (entry < kTouchFingers) {
+                uint8_t *finger = report + 1U + entry * 6U;
+                finger[0] = 0x02U;
+                finger[1] = static_cast<uint8_t>(i + 1U);
+                finger[2] = static_cast<uint8_t>(previousNormX_[i]);
+                finger[3] = static_cast<uint8_t>(previousNormX_[i] >> 8);
+                finger[4] = static_cast<uint8_t>(previousNormY_[i]);
+                finger[5] = static_cast<uint8_t>(previousNormY_[i] >> 8);
+                ++entry;
+            }
+            ++liftCount;
+            ++touchUpEdges_;
+        }
+        report[61] = entry;
+        bool changed = (currentMask != previousMask_) || liftCount != 0U;
+        if (!changed) {
+            for (uint8_t i = 0; i < touch_.slotsSupported && i < kMaxTouchSlots; ++i) {
+                if ((currentMask & (1U << i)) != 0U &&
+                    (currentX[i] != previousNormX_[i] || currentY[i] != previousNormY_[i])) {
+                    changed = true;
+                    ++touchMoves_;
+                    break;
+                }
+            }
+        }
+        if (!changed || entry == 0U) return;
+        ++touchReports_;
+        cb_input_touch_reports = touchReports_;
+        const bool sent = submitReport(report, sizeof(report));
+        if (sent) {
+            ++touchReportOk_;
+            cb_input_touch_report_ok = touchReportOk_;
+            const uint16_t priorMask = previousMask_;
+            previousMask_ = currentMask;
+            for (uint8_t i = 0; i < kMaxTouchSlots; ++i) {
+                previousNormX_[i] = currentX[i];
+                previousNormY_[i] = currentY[i];
+            }
+            touchHavePrevious_ = currentMask != 0U;
+            if (currentMask == 0U) {
+                IOLog("CB-IN touch up down=%u up=%u reports=%u ok=%u fail=%u\n",
+                      touchDownEdges_, touchUpEdges_, touchReports_, touchReportOk_, touchReportFail_);
+            } else if (liftCount != 0U || (priorMask & currentMask) != currentMask) {
+                IOLog("CB-IN touch down=%u up=%u active=%u reports=%u ok=%u fail=%u raw=%u/%u\n",
+                      touchDownEdges_, touchUpEdges_, popcount32(currentMask),
+                      touchReports_, touchReportOk_, touchReportFail_,
+                      touchLastRawX_, touchLastRawY_);
+            }
+        } else {
+            ++touchReportFail_;
+            cb_input_touch_report_fail = touchReportFail_;
+        }
+    }
+
+    void releaseAllTouches()
+    {
+        if (!touchHavePrevious_ || previousMask_ == 0U) return;
+        uint8_t report[62] = {};
+        report[0] = kTouchReportId;
+        uint8_t entry = 0;
+        for (uint8_t i = 0; i < kMaxTouchSlots; ++i) {
+            if ((previousMask_ & (1U << i)) == 0U) continue;
+            uint8_t *finger = report + 1U + entry * 6U;
+            finger[0] = 0x02U;
+            finger[1] = static_cast<uint8_t>(i + 1U);
+            finger[2] = static_cast<uint8_t>(previousNormX_[i]);
+            finger[3] = static_cast<uint8_t>(previousNormX_[i] >> 8);
+            finger[4] = static_cast<uint8_t>(previousNormY_[i]);
+            finger[5] = static_cast<uint8_t>(previousNormY_[i] >> 8);
+            ++entry;
+        }
+        report[61] = entry;
+        ++touchReports_;
+        if (submitReport(report, sizeof(report))) {
+            ++touchReportOk_;
+            previousMask_ = 0U;
+            touchHavePrevious_ = false;
+            ++touchUpEdges_;
+        } else {
+            ++touchReportFail_;
+        }
+        cb_input_touch_reports = touchReports_;
+        cb_input_touch_report_ok = touchReportOk_;
+        cb_input_touch_report_fail = touchReportFail_;
+    }
+
+    void keysTick()
+    {
+        uint32_t raw = 0;
+        const uint32_t valid = pmic_.sample(&raw);
+        keyRawMask_ = raw;
+        cb_input_keys_raw = raw;
+        cb_input_keys_reads++;
+        uint8_t nextMask = 0U;
+        bool changed = false;
+        for (uint32_t i = 0; i < 3U; ++i) {
+            const bool oneValid = (valid & (1U << i)) != 0U;
+            const bool rawActive = (raw & (1U << i)) != 0U;
+            const uint8_t debounceSamples = (i == 0U) ? 1U : 3U;
+            const bool before = debounce_[i].stable;
+            const bool event = sampleDebouncedButton(&debounce_[i], oneValid, rawActive,
+                                                     debounceSamples);
+            const bool after = debounce_[i].stable;
+            if (after) nextMask |= static_cast<uint8_t>(1U << i);
+            if (event && after != before) {
+                changed = true;
+                if (after) ++keyDownEdges_;
+                else ++keyUpEdges_;
+            }
+        }
+        if (!changed && nextMask == keyStableMask_) return;
+        keyStableMask_ = nextMask;
+        cb_input_keys_mask = keyStableMask_;
+        const uint8_t report[2] = {kKeyReportId, keyStableMask_};
+        const bool sent = submitReport(report, sizeof(report));
+        ++keyReports_;
+        if (sent) ++keyReportOk_;
+        else ++keyReportFail_;
+        cb_input_keys_reports = keyReports_;
+        cb_input_keys_report_ok = keyReportOk_;
+        cb_input_keys_report_fail = keyReportFail_;
+        IOLog("CB-IN keys raw=%u mask=%u down=%u up=%u reports=%u ok=%u fail=%u\n",
+              keyRawMask_, keyStableMask_, keyDownEdges_, keyUpEdges_,
+              keyReports_, keyReportOk_, keyReportFail_);
+    }
+
+    bool start(IOService *provider) override
+    {
+        workLoop_ = IOWorkLoop::workLoop();
+        if (workLoop_ == nullptr) return false;
+
+        bool hardwareReady = false;
+        if (mode_ == kTouchMode) {
+            hardwareReady = touch_.probe(true);
+            if (!hardwareReady) {
+                IOLog("CB-IN touch unavailable err=%x stage=%u\n",
+                      static_cast<unsigned>(cb_input_touch_error), cb_input_touch_stage);
+            }
+        } else {
+            hardwareReady = pmic_.init();
+            if (hardwareReady) {
+                cb_input_keys_stage = 1U;
+                IOLog("CB-IN keys init arb=%x feat=%x ppid=%x/%x/%x apid=%d/%d/%d own=%u/%u/%u raw=%x/%x/%x\n",
+                       pmic_.version_, pmic_.features_, kPmicPonPpid, kPmicGpio5Ppid, kPmicGpio6Ppid,
+                       pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
+                       pmic_.owner_[0], pmic_.owner_[1], pmic_.owner_[2],
+                       pmic_.rawPon_, pmic_.rawGpio5_, pmic_.rawGpio6_);
+            } else {
+                cb_input_keys_stage = 0xffU;
+                IOLog("CB-IN keys unavailable\n");
+            }
+        }
+        if (!hardwareReady) {
+            if (workLoop_) { workLoop_->release(); workLoop_ = nullptr; }
+            return false;
+        }
+
+        if (!setProperty("HIDDefaultBehavior", true) ||
+            !setProperty("Built-In", true)) {
+            releaseHardware();
+            return false;
+        }
+        if (mode_ == kTouchMode) {
+            setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0d), 32);
+            setProperty("PrimaryUsage", static_cast<unsigned long long>(0x04), 32);
+            setProperty("DisplayIntegrated", true);
+            setProperty("DigitizerCollectionDispatch", true);
+        } else {
+            setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0c), 32);
+            setProperty("PrimaryUsage", static_cast<unsigned long long>(0x01), 32);
+            setProperty("IOProbeScore", static_cast<unsigned long long>(50000), 32);
+        }
+        if (!IOHIDDevice::start(provider)) {
+            releaseHardware();
+            return false;
+        }
+        timer_ = IOTimerEventSource::timerEventSource(this, timerFired);
+        if (timer_ == nullptr || workLoop_->addEventSource(timer_) != kIOReturnSuccess) {
+            releaseHardware();
+            IOHIDDevice::stop(provider);
+            return false;
+        }
+        timer_->setTimeoutMS(8);
+        const bool usb = true;
+        (void)usb;
+        return true;
+    }
+
+    void stop(IOService *provider) override
+    {
+        if (timer_) {
+            timer_->cancelTimeout();
+            if (workLoop_) workLoop_->removeEventSource(timer_);
+            timer_->release();
+            timer_ = nullptr;
+        }
+        releaseHardware();
+        IOHIDDevice::stop(provider);
+    }
+
+    void free() override
+    {
+        releaseHardware();
+        if (workLoop_) { workLoop_->release(); workLoop_ = nullptr; }
+        IOHIDDevice::free();
+    }
+
+private:
+    void releaseHardware()
+    {
+        if (mode_ == kTouchMode) touch_.bus.release();
+        else pmic_.release();
+    }
+};
+
+OSDefineMetaClassAndStructors(NativeCheeseburgerInput, IOHIDDevice)
+
+extern "C" IOService *native_cheeseburger_input_allocate(void)
+{
+    return new NativeCheeseburgerInput;
+}
+
+namespace {
+
+bool gInputStarted = false;
+uint32_t gInputGates = 0;
+
+void inputThread(void *context, wait_result_t)
+{
+    thread_set_thread_name(current_thread(), "cheeseburger-input");
+    const uint32_t gates = context ? *static_cast<uint32_t *>(context) : 0U;
+    IOService *resource = nullptr;
+    if (!loadHidFamilyAndResource(&resource)) {
+        IOLog("CB-IN init IOHIDResource unavailable\n");
+        thread_terminate(current_thread());
+        return;
+    }
+
+    const OSMetaClass *hidDeviceMeta = nullptr;
+    const OSSymbol *metaName = OSSymbol::withCString("IOHIDDevice");
+    if (metaName) {
+        hidDeviceMeta = OSMetaClass::getMetaClassWithName(metaName);
+        metaName->release();
+    }
+    const uint32_t hidSize = hidDeviceMeta ? hidDeviceMeta->getClassSize() : 0U;
+    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+    int metaStatus = -1;
+    if (handle) {
+        native_cheeseburger_input_static_init();
+        metaStatus = OSMetaClass::postModLoad(handle);
+    }
+    IOLog("CB-IN init hid=%u meta=%d resource=%p\n", hidSize, metaStatus, resource);
+    if (hidSize != 0xd0U || metaStatus != 0) {
+        resource->release();
+        thread_terminate(current_thread());
+        return;
+    }
+
+    for (uint32_t mode = NativeCheeseburgerInput::kTouchMode;
+         mode <= NativeCheeseburgerInput::kKeyMode; ++mode) {
+        if ((mode == NativeCheeseburgerInput::kTouchMode && (gates & 1U) == 0U) ||
+            (mode == NativeCheeseburgerInput::kKeyMode && (gates & 2U) == 0U)) continue;
+        IOService *device = native_cheeseburger_input_allocate();
+        NativeCheeseburgerInput *input = OSDynamicCast(NativeCheeseburgerInput, device);
+        if (!input) continue;
+        input->setMode(static_cast<NativeCheeseburgerInput::Mode>(mode));
+        bool attached = false;
+        bool started = false;
+        if (input->init()) {
+            attached = input->attach(resource);
+            if (attached) started = input->start(resource);
+        }
+        IOLog("CB-IN device mode=%u attached=%d started=%d\n",
+              mode, attached ? 1 : 0, started ? 1 : 0);
+        if (!started) {
+            if (attached) input->detach(resource);
+            input->release();
+        }
+    }
+    resource->release();
+    thread_terminate(current_thread());
+}
+
+}  // namespace
+
+extern "C" void native_cheeseburger_input_start(void)
+{
+    if (gInputStarted) return;
+    uint32_t touchEnabled = 0;
+    uint32_t keysEnabled = 0;
+    (void)PE_parse_boot_argn("cheeseburger-touch", &touchEnabled, sizeof(touchEnabled));
+    (void)PE_parse_boot_argn("cheeseburger-buttons", &keysEnabled, sizeof(keysEnabled));
+    if (touchEnabled == 0U && keysEnabled == 0U) {
+        IOLog("CB-IN disabled\n");
+        return;
+    }
+    gInputGates = (touchEnabled ? 1U : 0U) | (keysEnabled ? 2U : 0U);
+    gInputStarted = true;
+    thread_t thread = nullptr;
+    if (kernel_thread_start(inputThread, &gInputGates, &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    } else {
+        IOLog("CB-IN thread-start-failed gates=%u\n", gInputGates);
+        gInputStarted = false;
+    }
+}
