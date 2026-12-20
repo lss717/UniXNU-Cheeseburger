@@ -7,8 +7,6 @@
 class QcomUSBConsole : public IOService {
     OSDeclareDefaultStructors(QcomUSBConsole);
     struct State;
-    static State *sData;
-    static void peerSessionChanged();
     State *fState = nullptr;
     bool fStarted = false;
     static void timer(OSObject *, class IOTimerEventSource *);

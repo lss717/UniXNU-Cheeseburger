@@ -59,6 +59,10 @@ extern "C" unsigned ml_usb_console_read_tx(void *destination, unsigned capacity)
     p = appendText(p, " link="); p = appendU32(p, __atomic_load_n(&cheeseburger_usb_link, __ATOMIC_ACQUIRE));
     p = appendText(p, " vbus="); p = appendU32(p, __atomic_load_n(&cheeseburger_usb_vbus, __ATOMIC_ACQUIRE));
     p = appendText(p, " cdc="); p = appendU32(p, __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE));
+    p = appendText(p, " cd=");
+    for (unsigned i = 0; i < 8; ++i) {
+        p = appendHex32(p, __atomic_load_n(&cheeseburger_usb_console_diag[i], __ATOMIC_RELAXED));
+    }
     *p++ = '\n';
     const size_t encoded = unixnu_log_encode_usb(static_cast<uint8_t *>(destination), capacity,
         UNIXNU_LOG_USB_TYPE_STATUS, UNIXNU_LOG_FLAG_INCREMENTAL, makeBootId(), hb, 0,

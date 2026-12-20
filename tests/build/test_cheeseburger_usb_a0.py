@@ -100,6 +100,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('isEqualTo("CheeseburgerCDCControl")', console)
         self.assertIn('self!=__atomic_load_n(&controlOwner', console)
         self.assertIn('nativeClearControlHandler(this)', console)
+        self.assertIn('retireStale()', console)
+        self.assertNotIn('peerSessionChanged', console)
         self.assertNotIn('Mi6CDCControl', console)
         device = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8')
         self.assertIn('QuiesceHandoff', device)

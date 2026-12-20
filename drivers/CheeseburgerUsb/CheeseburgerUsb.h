@@ -84,6 +84,13 @@ extern volatile uint32_t cheeseburger_usb_event_count;
 extern volatile uint32_t cheeseburger_usb_last_event;
 extern volatile uint32_t cheeseburger_usb_fault_code;
 extern volatile uint32_t cheeseburger_usb_ctl_diag[12];
+/* Private CDC transport counters retained for the STATUS frame.
+ * [0] control calls [1] control handled [2] RX submit [3] RX complete
+ * [4] RX abort [5] TX submit [6] TX complete [7] TX abort
+ * [8] notification submit [9] notification complete [10] notification abort
+ * [11] operation errors [12] port state [13] pending TX [14] RX bytes
+ * [15] TX bytes */
+extern volatile uint32_t cheeseburger_usb_console_diag[16];
 
 #ifdef __cplusplus
 }
