@@ -19,3 +19,4 @@ cheeseburger-desktop-observe.patch
 cheeseburger-ca-diag.patch
 cheeseburger-unixnu-usb-log.patch
 cheeseburger-observe-com-errors.patch
+cheeseburger-ca-disable-detached.patch

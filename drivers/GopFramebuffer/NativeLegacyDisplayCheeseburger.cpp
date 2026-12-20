@@ -56,6 +56,12 @@ volatile int native_legacy_client_status = -1;
 volatile uint32_t native_legacy_external_gate_calls;
 volatile uint32_t native_legacy_external_last_selector;
 volatile uint64_t native_legacy_external_selector_bits[2];
+volatile uint32_t native_legacy_gate_swap_begin_calls;
+volatile uint32_t native_legacy_gate_swap_end_calls;
+volatile uint32_t native_legacy_gate_swap_cancel_calls;
+volatile uint32_t native_legacy_gate_bb_swap_begin_calls;
+volatile uint32_t native_legacy_gate_bb_swap_end_calls;
+volatile uint32_t native_legacy_gate_bb_swap_cancel_calls;
 char native_legacy_client_names[4][9];
 char native_legacy_gate_first_name[9];
 char native_legacy_gate_last_name[9];
@@ -533,6 +539,18 @@ int NativeLegacyDisplay::externalMethodGate(uint32_t selector) {
         const uint64_t bit = 1ULL << (selector & 63);
         __atomic_fetch_or(&native_legacy_external_selector_bits[word], bit, __ATOMIC_RELAXED);
     }
+    if (selector == 4 || selector == 5 || selector == 52) {
+        volatile uint32_t *total = selector == 4 ? &native_legacy_gate_swap_begin_calls
+            : selector == 5 ? &native_legacy_gate_swap_end_calls
+            : &native_legacy_gate_swap_cancel_calls;
+        __atomic_add_fetch(total, 1, __ATOMIC_RELAXED);
+        if (strncmp(name, "backboardd", 10) == 0) {
+            volatile uint32_t *bb = selector == 4 ? &native_legacy_gate_bb_swap_begin_calls
+                : selector == 5 ? &native_legacy_gate_bb_swap_end_calls
+                : &native_legacy_gate_bb_swap_cancel_calls;
+            __atomic_add_fetch(bb, 1, __ATOMIC_RELAXED);
+        }
+    }
     sampleRawState();
     return 0;
 }
@@ -1008,6 +1026,29 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
     const uint32_t surfPres = __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_RELAXED);
     const uint32_t surfMeta = __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_RELAXED);
     const uint32_t surfBound = __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_RELAXED);
+    const uint32_t reqW = __atomic_load_n(&native_legacy_swap_last_dims[0], __ATOMIC_RELAXED);
+    const uint32_t reqH = __atomic_load_n(&native_legacy_swap_last_dims[1], __ATOMIC_RELAXED);
+    const uint32_t rect0x = __atomic_load_n(&native_legacy_swap_last_rects[0], __ATOMIC_RELAXED);
+    const uint32_t rect0y = __atomic_load_n(&native_legacy_swap_last_rects[1], __ATOMIC_RELAXED);
+    const uint32_t rect0w = __atomic_load_n(&native_legacy_swap_last_rects[2], __ATOMIC_RELAXED);
+    const uint32_t rect0h = __atomic_load_n(&native_legacy_swap_last_rects[3], __ATOMIC_RELAXED);
+    const uint32_t rect1x = __atomic_load_n(&native_legacy_swap_last_rects[4], __ATOMIC_RELAXED);
+    const uint32_t rect1y = __atomic_load_n(&native_legacy_swap_last_rects[5], __ATOMIC_RELAXED);
+    const uint32_t rect1w = __atomic_load_n(&native_legacy_swap_last_rects[6], __ATOMIC_RELAXED);
+    const uint32_t rect1h = __atomic_load_n(&native_legacy_swap_last_rects[7], __ATOMIC_RELAXED);
+    const uint32_t reqMask0 = __atomic_load_n(&native_legacy_swap_last_masks[0], __ATOMIC_RELAXED);
+    const uint32_t reqMask1 = __atomic_load_n(&native_legacy_swap_last_masks[1], __ATOMIC_RELAXED);
+    const uint32_t reqMask2 = __atomic_load_n(&native_legacy_swap_last_masks[2], __ATOMIC_RELAXED);
+    const uint32_t reqOpt0 = __atomic_load_n(&native_legacy_swap_last_options[0], __ATOMIC_RELAXED);
+    const uint32_t reqOpt1 = __atomic_load_n(&native_legacy_swap_last_options[1], __ATOMIC_RELAXED);
+    const uint32_t reqOpt2 = __atomic_load_n(&native_legacy_swap_last_options[2], __ATOMIC_RELAXED);
+    const uint32_t reqExtra = __atomic_load_n(&native_legacy_swap_last_extra, __ATOMIC_RELAXED);
+    const uint32_t gateBegin = __atomic_load_n(&native_legacy_gate_swap_begin_calls, __ATOMIC_RELAXED);
+    const uint32_t gateEnd = __atomic_load_n(&native_legacy_gate_swap_end_calls, __ATOMIC_RELAXED);
+    const uint32_t gateCancel = __atomic_load_n(&native_legacy_gate_swap_cancel_calls, __ATOMIC_RELAXED);
+    const uint32_t bbBegin = __atomic_load_n(&native_legacy_gate_bb_swap_begin_calls, __ATOMIC_RELAXED);
+    const uint32_t bbEnd = __atomic_load_n(&native_legacy_gate_bb_swap_end_calls, __ATOMIC_RELAXED);
+    const uint32_t bbCancel = __atomic_load_n(&native_legacy_gate_bb_swap_cancel_calls, __ATOMIC_RELAXED);
     uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
     char eb[40] = {}, sb[40] = {}, su[40] = {}, ls[40] = {};
     (void)cb_obs_error_tail(0, eb, sizeof(eb));
@@ -1036,6 +1077,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         " q=%x pm=%u/%d tk=%u vs=%u live=%u/%u/%ux%u"
         " sm=%u/%u/%u st=%u src=%u/%u pk=%u dst=%u/%u pk=%u ch=%u/%u ma=%u fmt=%x str=%llu/%llu"
         " sf=%ux%u/%x/%u al=%llu dl=%llu dm=%u/%u/%u k=%u/%u/%u"
+        " rd=%ux%u r0=%u,%u,%u,%u r1=%u,%u,%u,%u mk=%x/%x/%x ox=%x/%x/%x xe=%u"
+        " sg=%u/%u/%u/%u/%u/%u"
         " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
         " fs=%llu/%llu fsu=%llu lnb=%llu exb=%llx/%llx ew=%u/%u/%u/%u"
         " eb=%s sb=%s su=%s ls=%s",
@@ -1046,6 +1089,9 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         liveS, liveP, sw, sh, frames, frame, sret, state, snb, sp, spk, dnb, dp, dpk,
         sch, dch, match, fmt, sfstride, dfstride, surfW, surfH, surfF, surfP,
         surfAlloc, surfDesc, surfPres, surfMeta, surfBound, kicks, kickReady, kickFail,
+        reqW, reqH, rect0x, rect0y, rect0w, rect0h, rect1x, rect1y, rect1w, rect1h,
+        reqMask0, reqMask1, reqMask2, reqOpt0, reqOpt1, reqOpt2, reqExtra,
+        gateBegin, gateEnd, gateCancel, bbBegin, bbEnd, bbCancel,
         __atomic_load_n(&native_legacy_external_gate_calls,__ATOMIC_RELAXED),
         __atomic_load_n(&native_legacy_external_last_selector,__ATOMIC_RELAXED),
         native_legacy_client_names[1], __atomic_load_n(&native_legacy_client_pids[1],__ATOMIC_RELAXED),

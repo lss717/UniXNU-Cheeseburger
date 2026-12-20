@@ -711,6 +711,18 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertNotIn('CB-POLICY-SNAP', patch)
         self.assertNotIn('thread_call_enter_delayed(reschedule', patch)
 
+    def test_ca_detached_surface_disable_is_injected_for_20g81(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        name = 'cheeseburger-ca-disable-detached.patch'
+        self.assertIn(name, series)
+        self.assertGreater(series.index(name), series.index('cheeseburger-desktop-observe.patch'))
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu' / name).read_text(encoding='utf-8')
+        self.assertIn('bsd/kern/kern_exec.c', patch)
+        self.assertIn('CA_DISABLE_DETACHED=1', patch)
+        self.assertIn('exec_add_user_string(imgp,', patch)
+        self.assertIn('imgp->ip_envc++;', patch)
+        self.assertNotIn('CA_ENABLE_OGL', patch)
+
     def test_coreanalytics_diag_patch_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-ca-diag.patch', series)
@@ -810,6 +822,12 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('source->getLength() >= descriptorLength', display_source)
         self.assertNotIn('source->getLength() >= allocation', display_source)
         self.assertIn('native_legacy_external_selector_bits', display_source)
+        self.assertIn('native_legacy_gate_swap_begin_calls', display_source)
+        self.assertIn('native_legacy_gate_swap_end_calls', display_source)
+        self.assertIn('native_legacy_gate_swap_cancel_calls', display_source)
+        self.assertIn('native_legacy_gate_bb_swap_cancel_calls', display_source)
+        self.assertIn('rd=%ux%u r0=', display_source)
+        self.assertIn('sg=%u/%u/%u/%u/%u/%u', display_source)
         self.assertIn('cb_obs_error_tail', display_source)
         self.assertIn('eb=%s sb=%s su=%s ls=%s', display_source)
         self.assertIn('externalMethodGate', display_source)
