@@ -103,12 +103,12 @@ struct QcomUSBConsole::State {
         rxBytes=rxOffset=0;rxSession=session;
         if(!channels[1].busy) {pendingTX=txFrameBytes=txSent=0;}
         const bool enabled=active && dtr();
+        markerf(0x04,"SESS n=%u open=%u active=%u online=%u",session,enabled?1u:0u,active?1u:0u,online?1u:0u);
         if(enabled!=online){ml_usb_console_set_enabled(enabled);online=enabled;}
         putDiag(Session,session);
         putDiag(Pending,0);
         putSnap(kUsbSnapPortState,session);
         putSnap(kUsbSnapLastOperation,4);
-        markerf(0x04,"SESS n=%u open=%u active=%u online=%u",session,enabled?1u:0u,active?1u:0u,online?1u:0u);
         retireStale();
     }
     void disconnect() {
@@ -214,11 +214,13 @@ bool QcomUSBConsole::controlGated(OSObject *target,const IOUSBDeviceFunctionSetu
     *status=kIOReturnUnsupported; *buffer=nullptr; *length=0; *completion={};
     const bool in=(setup->type&0x80)!=0;
     if(setup->request==0x22 && !in && !setup->length && !(setup->value&~3u)) {
+        const UInt32 old=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
+        const UInt32 next=(old&1u)!=(setup->value&1u)?((old+2u)&~1u)|(setup->value&1u):old;
+        markerf(0x22,"DTR val=%u dtr=%u old=%u next=%u obj=%x",setup->value,setup->value&1u,old,next,UInt32(uintptr_t(target)));
         self->setProperty("USBConsoleLineState",setup->value,32);
         terminal(setup->value&1);
         putSnap(kUsbSnapPortState,portState);
         putSnap(kUsbSnapLastOperation,3);
-        markerf(0x22,"DTR val=%u dtr=%u sess=%u obj=%x",setup->value,setup->value&1u,portState,UInt32(uintptr_t(target)));
         *status=kIOReturnSuccess; return true;
     }
     if(setup->request==0x23 && !in && !setup->length) { *status=kIOReturnSuccess; return true; }
