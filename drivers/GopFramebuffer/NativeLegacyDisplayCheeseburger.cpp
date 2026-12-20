@@ -1905,7 +1905,8 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     CheeseburgerScalerPlan plan = {};
     bool callbackNeeded = false;
     __atomic_store_n(&native_legacy_scaler_stage, 1, __ATOMIC_RELAXED);
-    if (!request || size != kCheeseburgerScalerRequestBytes) goto done;
+    do {
+    if (!request || size != kCheeseburgerScalerRequestBytes) break;
     const uint32_t srcId = legacyScalerU32(request);
     const uint32_t dstId = legacyScalerU32(request + 4);
     callback = legacyScalerU64(request + 8);
@@ -1915,10 +1916,10 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     __atomic_store_n(&native_legacy_scaler_src_id, srcId, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_dst_id, dstId, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_last_flags, flags, __ATOMIC_RELAXED);
-    if (!srcId || !dstId || srcId == dstId) goto done;
+    if (!srcId || !dstId || srcId == dstId) break;
     if ((flags & ~(uint64_t)kCheeseburgerScalerFlagSupported) != 0ULL) {
         status = kIOReturnUnsupported;
-        goto done;
+        break;
     }
     callbackNeeded = callback != 0ULL &&
         (flags & kCheeseburgerScalerFlagSkipAsyncCallback) == 0ULL;
@@ -1926,33 +1927,33 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         __atomic_add_fetch(&native_legacy_scaler_callback_needed, 1, __ATOMIC_RELAXED);
         if (notifyPort == MACH_PORT_NULL) {
             status = kIOReturnNotReady;
-            goto done;
+            break;
         }
     }
     __atomic_store_n(&native_legacy_scaler_stage, 2, __ATOMIC_RELAXED);
     if (!legacyScalerSurfaceRoot || !ownerTask) {
         status = kIOReturnNotReady;
-        goto done;
+        break;
     }
     srcSurface = (OSObject *)cheeseburger_iosurface_lookup(legacyScalerSurfaceRoot, srcId, ownerTask);
     if (!srcSurface) {
         __atomic_add_fetch(&native_legacy_scaler_lookup_fail, 1, __ATOMIC_RELAXED);
         status = kIOReturnNotFound;
-        goto done;
+        break;
     }
     __atomic_add_fetch(&native_legacy_scaler_lookup_ok, 1, __ATOMIC_RELAXED);
     dstSurface = (OSObject *)cheeseburger_iosurface_lookup(legacyScalerSurfaceRoot, dstId, ownerTask);
     if (!dstSurface) {
         __atomic_add_fetch(&native_legacy_scaler_lookup_fail, 1, __ATOMIC_RELAXED);
         status = kIOReturnNotFound;
-        goto done;
+        break;
     }
     __atomic_add_fetch(&native_legacy_scaler_lookup_ok, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_stage, 3, __ATOMIC_RELAXED);
     if (!legacyScalerDescribe(srcSurface, &srcImage) ||
         !legacyScalerDescribe(dstSurface, &dstImage)) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     __atomic_store_n(&native_legacy_scaler_src_w, srcImage.width, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_src_h, srcImage.height, __ATOMIC_RELAXED);
@@ -1974,15 +1975,15 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     __atomic_store_n(&native_legacy_scaler_dst_planes, dstImage.planes, __ATOMIC_RELAXED);
     if (!legacyScalerLayoutSupported(srcImage) || !legacyScalerLayoutSupported(dstImage)) {
         status = kIOReturnUnsupported;
-        goto done;
+        break;
     }
     if (!legacyScalerBoundsSupported(srcImage) || !legacyScalerBoundsSupported(dstImage)) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     if (srcImage.memory == dstImage.memory) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     plan.sx = legacyScalerU64(request + 0x28);
     plan.sy = legacyScalerU64(request + 0x30);
@@ -2017,19 +2018,19 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     if (!plan.sw || !plan.sh || plan.sx >= sxMax || plan.sy >= syMax ||
         plan.sw > sxMax - plan.sx || plan.sh > syMax - plan.sy) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     if (!plan.dw || !plan.dh || plan.dx >= dstImage.width || plan.dy >= dstImage.height ||
         plan.dw > dstImage.width - plan.dx || plan.dh > dstImage.height - plan.dy) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     __atomic_store_n(&native_legacy_scaler_stage, 4, __ATOMIC_RELAXED);
     IOReturn prep = srcImage.memory->prepare(kIODirectionIn);
-    if (prep != kIOReturnSuccess) { status = prep; goto done; }
+    if (prep != kIOReturnSuccess) { status = prep; break; }
     srcPrepared = true;
     prep = dstImage.memory->prepare(kIODirectionOut);
-    if (prep != kIOReturnSuccess) { status = prep; goto done; }
+    if (prep != kIOReturnSuccess) { status = prep; break; }
     dstPrepared = true;
     __atomic_store_n(&native_legacy_scaler_stage, 5, __ATOMIC_RELAXED);
     srcMap = srcImage.memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
@@ -2038,7 +2039,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         srcMap->getLength() < srcImage.memoryLength ||
         dstMap->getLength() < dstImage.memoryLength) {
         status = kIOReturnVMError;
-        goto done;
+        break;
     }
     const uintptr_t srcVa = (uintptr_t)srcMap->getVirtualAddress();
     const uintptr_t dstVa = (uintptr_t)dstMap->getVirtualAddress();
@@ -2047,7 +2048,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         !(srcVa + srcImage.memoryLength <= dstVa ||
           dstVa + dstImage.memoryLength <= srcVa)) {
         status = kIOReturnBadArgument;
-        goto done;
+        break;
     }
     __atomic_store_n(&native_legacy_scaler_stage, 6, __ATOMIC_RELAXED);
     CheeseburgerScalerSample srcSample = {};
@@ -2069,8 +2070,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         (uint64_t)plan.dw * plan.dh * 4ULL, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_stage, 7, __ATOMIC_RELAXED);
     status = kIOReturnSuccess;
-
-done:
+    } while (0);
     if (dstMap) OSSafeReleaseNULL(dstMap);
     if (srcMap) OSSafeReleaseNULL(srcMap);
     if (dstPrepared) dstImage.memory->complete(kIODirectionOut);
