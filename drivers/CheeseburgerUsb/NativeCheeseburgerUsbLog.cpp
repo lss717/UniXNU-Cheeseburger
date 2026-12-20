@@ -35,7 +35,7 @@ volatile uint32_t logArmed, txEnabled;
 volatile uint64_t cpuLastTicks[8];
 volatile uint64_t cpuTicks[8];
 volatile uint32_t cpuState[8]; // 0 unsampled, 1 idle, 2 active
-uint32_t bootId, nextSequence=1, eventSequence;
+uint32_t bootId, nextSequence=1, eventSequence, statusHeartbeat;
 uint8_t payloadScratch[MaxPayload];
 uint8_t inFlight[FrameMax];
 unsigned inFlightLength;
@@ -210,7 +210,7 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
         processSummary[processLength]=0;
         processSummaryUs=ticksToUs(processTicks);
     }
-    const uint32_t hb=__atomic_add_fetch(&cheeseburger_usb_console_diag[16],1u,__ATOMIC_RELAXED);
+    const uint32_t hb=__atomic_add_fetch(&statusHeartbeat,1u,__ATOMIC_RELAXED);
     char *p=reinterpret_cast<char *>(payloadScratch);
     p=appendText(p,"HB=");p=appendU32(p,hb);
     p=appendText(p," stage=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_stage,__ATOMIC_ACQUIRE));
