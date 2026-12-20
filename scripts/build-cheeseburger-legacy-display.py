@@ -478,7 +478,7 @@ def main():
         bindings={name: hex(value) for name, value in sorted(bindings.items())},
         virtual_entries=count,
         owned_entries=sorted(owned),
-        guarded_backend_leaves=sorted(leaves),
+        guarded_backend_leaves=sorted(pure - {211, 212, 292, 293, 321}),
         original_instructions_modified=False,
         physical_panel_qualified=False,
         desktop_verified=False,
