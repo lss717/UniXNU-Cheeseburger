@@ -1,0 +1,45 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -5782,6 +5782,16 @@
+ 	__atomic_add_fetch(writesp, 1, __ATOMIC_RELAXED);
+ }
+ 
++#define CB_OBS_SCALER_BT_FRAMES 10
++static uintptr_t cb_obs_scaler_bt[CB_OBS_SCALER_BT_FRAMES];
++volatile unsigned int cb_obs_scaler_bt_count = 0;
++volatile int cb_obs_scaler_bt_error = 0;
++volatile unsigned int cb_obs_scaler_err_matches = 0;
++volatile unsigned long long cb_obs_scaler_err_tid = 0;
++volatile unsigned long long cb_obs_scaler_err_tick = 0;
++volatile unsigned int cb_obs_scaler_err_slide = 0;
++static volatile unsigned int cb_obs_scaler_bt_attempts = 0;
++
+ void
+ cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
+ {
+@@ -5810,6 +5820,25 @@
+ 	if (backboard) {
+ 		cb_obs_append_err_buffer(cb_obs_err_buf, &cb_obs_err_len,
+ 		    &cb_obs_err_writes, tmp, take);
++		if (__atomic_load_n(&cb_obs_scaler_bt_attempts, __ATOMIC_ACQUIRE) == 0 &&
++		    strstr(cb_obs_err_buf, "AppleM2ScalerCSCDriver") != NULL &&
++		    __atomic_exchange_n(&cb_obs_scaler_bt_attempts, 1,
++		    __ATOMIC_ACQ_REL) == 0) {
++			struct backtrace_user_info info = BTUINFO_INIT;
++			uint32_t slide = 0;
++			uint64_t base = 0;
++			unsigned int frames = backtrace_user(cb_obs_scaler_bt,
++			    CB_OBS_SCALER_BT_FRAMES, NULL, &info);
++			cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &base);
++			cb_obs_scaler_bt_error = info.btui_error;
++			cb_obs_scaler_err_matches = 1;
++			cb_obs_scaler_err_tid =
++			    (unsigned long long)thread_tid(current_thread());
++			cb_obs_scaler_err_tick = (unsigned long long)mach_absolute_time();
++			cb_obs_scaler_err_slide = slide;
++			__atomic_store_n(&cb_obs_scaler_bt_count, frames,
++			    __ATOMIC_RELEASE);
++		}
+ 	}
+ 	if (springboard) {
+ 		cb_obs_append_err_buffer(cb_obs_sb_err_buf, &cb_obs_sb_err_len,

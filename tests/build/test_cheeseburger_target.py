@@ -139,6 +139,14 @@ class CheeseburgerTargetTests(unittest.TestCase):
         observe_errors = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-observe-com-errors.patch').read_text(encoding='utf-8')
         self.assertIn('cb_obs_error_tail', observe_errors)
         self.assertIn('CB_OBS_ERR_BYTES', observe_errors)
+        self.assertIn('cheeseburger-scaler-com-observe.patch', series)
+        self.assertLess(series.index('cheeseburger-observe-com-errors.patch'),
+                        series.index('cheeseburger-scaler-com-observe.patch'))
+        scaler_observe = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-scaler-com-observe.patch').read_text(encoding='utf-8')
+        self.assertIn('AppleM2ScalerCSCDriver', scaler_observe)
+        self.assertIn('cb_obs_scaler_bt_count', scaler_observe)
+        self.assertIn('backtrace_user(cb_obs_scaler_bt', scaler_observe)
+        self.assertIn('cb_obs_scaler_err_tick', scaler_observe)
         self.assertIn('cheeseburger-cryptex-union.patch', series)
         self.assertLess(series.index('cheeseburger-cryptex-union.patch'), series.index('cheeseburger-desktop-observe.patch'))
         cryptex = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-cryptex-union.patch').read_text(encoding='utf-8')
@@ -790,6 +798,56 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('ml_static_mfree_prepare', ufs)
         display = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertNotIn('UniXNULog', display)
+
+    def test_software_iosurface_accelerator_contract(self):
+        display_source = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
+        self.assertIn('class AppleM2ScalerCSCDriver : public IOService', display_source)
+        self.assertIn('static_assert(sizeof(AppleM2ScalerCSCDriver) == 0x700', display_source)
+        self.assertIn('class CheeseburgerSoftwareScaler : public AppleM2ScalerCSCDriver', display_source)
+        self.assertIn('class CheeseburgerScalerClient : public IOUserClient', display_source)
+        self.assertIn('offline-scaler-cpu', display_source)
+        self.assertIn('cheeseburger_iosurface_lookup', display_source)
+        self.assertIn('native_legacy_surface_bpe', display_source)
+        self.assertIn('native_legacy_surface_element_width', display_source)
+        self.assertIn('native_legacy_surface_element_height', display_source)
+        self.assertIn('IOSurfaceAcceleratorCapabilitiesDict', display_source)
+        self.assertIn('kCheeseburgerScalerFormatBGRA = 0x42475241U', display_source)
+        self.assertIn('kCheeseburgerScalerRequestBytes = 0x170U', display_source)
+        self.assertIn('setName("AppleM2ScalerCSCDriver")', display_source)
+        self.assertIn('registerService();', display_source)
+        self.assertIn('registerNotificationPort(mach_port_t port, UInt32 type', display_source)
+        self.assertIn('nativeLegacySendAsyncResult(asyncReference, kIOReturnSuccess', display_source)
+        self.assertIn('kIOUserNotifyOptionCanDrop', display_source)
+        self.assertIn('selector == 2U', display_source)
+        self.assertIn('selector == 5U', display_source)
+        self.assertIn('legacyScalerCopy', display_source)
+        self.assertIn('legacyScalerSample', display_source)
+        self.assertIn('native_legacy_scaler_copy_ok', display_source)
+        self.assertIn('native_legacy_scaler_src_nonblack', display_source)
+        self.assertIn('native_legacy_scaler_dst_nonblack', display_source)
+        self.assertIn('sc=%d/%u/%u/%u/%u/%u/%u/%u/%d', display_source)
+        self.assertIn('CB-SWAP-BT sel=', display_source)
+        self.assertIn('CB-SCALER-ERR-BT', display_source)
+        probe_source = (ROOT / 'devices/cheeseburger/package/LegacyDisplayProbe.cpp').read_text(encoding='utf-8')
+        self.assertIn('native_legacy_scaler_start(IOService *provider)', probe_source)
+        self.assertIn('(void)native_legacy_scaler_start(nub);', probe_source)
+        audit = (ROOT / 'scripts/audit-cheeseburger-legacy-display.py').read_text(encoding='utf-8')
+        for token in ('SCALER_METACLASS = 0xfffffff00bb3c568',
+                      'SCALER_CTOR = 0xfffffff009c4a700',
+                      'SCALER_CTOR_ALIAS = 0xfffffff009c4a6dc',
+                      'SCALER_DTOR = 0xfffffff009c4a734',
+                      'SCALER_DTOR_ALIAS = 0xfffffff009c4a724',
+                      'IOSURFACE_LOOKUP = 0xfffffff009b67e04',
+                      "'bpe': dict(address=0xfffffff009b5c814"):
+            self.assertIn(token, audit)
+        build = (ROOT / 'scripts/build-cheeseburger-legacy-display.py').read_text(encoding='utf-8')
+        for token in ('__ZN22AppleM2ScalerCSCDriver10gMetaClassE',
+                      '__ZN22AppleM2ScalerCSCDriverC1EPK11OSMetaClass',
+                      '__ZN22AppleM2ScalerCSCDriverC2EPK11OSMetaClass',
+                      '__ZN22AppleM2ScalerCSCDriverD1Ev',
+                      '__ZN22AppleM2ScalerCSCDriverD2Ev',
+                      '_cheeseburger_iosurface_lookup'):
+            self.assertIn(token, build)
 
     def test_pure_cpu_legacy_display_build_is_wired(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))

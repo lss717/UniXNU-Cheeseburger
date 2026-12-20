@@ -70,6 +70,13 @@ LEGACY_METHODS = {
     336: 'applyStateRequest',
 }
 
+SCALER_METACLASS = 0xfffffff00bb3c568
+SCALER_CTOR = 0xfffffff009c4a700
+SCALER_CTOR_ALIAS = 0xfffffff009c4a6dc
+SCALER_DTOR = 0xfffffff009c4a734
+SCALER_DTOR_ALIAS = 0xfffffff009c4a724
+IOSURFACE_LOOKUP = 0xfffffff009b67e04
+
 ORIGINAL_BINDINGS = {
     'legacy_ctor': 0xfffffff009d19bbc,
     'legacy_dtor': 0xfffffff009d19c08,
@@ -82,6 +89,12 @@ ORIGINAL_BINDINGS = {
     'swap_prepare': 0xfffffff009d219d0,
     'swap_submit': 0xfffffff009d22930,
     'apply_state_request': 0xfffffff009d2a1d8,
+    'scaler_metaclass': SCALER_METACLASS,
+    'scaler_ctor': SCALER_CTOR,
+    'scaler_ctor_alias': SCALER_CTOR_ALIAS,
+    'scaler_dtor': SCALER_DTOR,
+    'scaler_dtor_alias': SCALER_DTOR_ALIAS,
+    'iosurface_lookup': IOSURFACE_LOOKUP,
 }
 
 IOSURFACE_GETTERS = {
@@ -92,6 +105,9 @@ IOSURFACE_GETTERS = {
     'allocation': dict(address=0xfffffff009b5c804, encoding='00a040b9c0035fd6', field='0xa0', wide=False),
     'format': dict(address=0xfffffff009b5c7e4, encoding='00a440b9c0035fd6', field='0xa4', wide=False),
     'planes': dict(address=0xfffffff009b5c82c, encoding='00b040b9c0035fd6', field='0xb0', wide=False),
+    'bpe': dict(address=0xfffffff009b5c814, encoding='00384179c0035fd6', field='0x9c', wide=False),
+    'element_width': dict(address=0xfffffff009b5c81c, encoding='00784239c0035fd6', field='0x9e', wide=False),
+    'element_height': dict(address=0xfffffff009b5c824, encoding='007c4239c0035fd6', field='0x9f', wide=False),
 }
 
 REQUEST_CONSTANTS = dict(
@@ -342,6 +358,30 @@ def main():
                              field=spec['field'], wide=spec['wide'])
 
     require(LEGACY_METACLASS == 0xfffffff00bb458c0, 'Legacy metaclass constant mismatch')
+
+    # Pre-linked 20G81 AppleM2ScalerCSCDriver and IOSurfaceRoot::lookupSurface.
+    # All expect_words inputs are final addresses; raw_value applies the slide.
+    require(SCALER_METACLASS == 0xfffffff00bb3c568, 'Scaler metaclass constant mismatch')
+    expect_words(0xfffffff009c53930,
+                 [0xa9bf7bfd, 0x910003fd, 0xb000f740, 0x9115a000,
+                  0xb0ff9e01, 0x91287021, 0xd00092e2, 0xf945c042],
+                 'AppleM2ScalerCSCDriver metaclass initializer')
+    expect_words(SCALER_CTOR,
+                 [0xa9bf7bfd, 0x910003fd, 0x9400cec3, 0x900093c8, 0x91006108,
+                  0xf9000008, 0xf901201f, 0xa8c17bfd], 'AppleM2ScalerCSCDriver C2')
+    expect_words(SCALER_CTOR_ALIAS,
+                 [0xa9bf7bfd, 0x910003fd, 0x9400cecc, 0x900093c8, 0x91006108,
+                  0xf9000008, 0xf901201f, 0xa8c17bfd], 'AppleM2ScalerCSCDriver C1')
+    expect_words(SCALER_DTOR,
+                 [0x900093c8, 0x91006108, 0xf9000008, 0x1400ceb8],
+                 'AppleM2ScalerCSCDriver D2')
+    expect_words(SCALER_DTOR_ALIAS,
+                 [0x900093c8, 0x91006108, 0xf9000008, 0x1400cebc],
+                 'AppleM2ScalerCSCDriver D1')
+    expect_words(IOSURFACE_LOOKUP,
+                 [0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd, 0xaa0203f5,
+                  0xaa0103f6, 0xaa0003f4, 0xaa0203e1], 'IOSurfaceRoot lookupSurface')
+
     # Slot 7's ADRP+ADD pair decodes to raw LEGACY_METACLASS-SLIDE; verify
     # the two pages independently against the raw instruction words.
     adrp_word, add_word = words(legacy[7] + SLIDE, 6)[2:4]

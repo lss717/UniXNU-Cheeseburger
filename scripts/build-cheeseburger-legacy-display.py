@@ -314,6 +314,14 @@ def main():
         '_native_legacy_original_swap_prepare': int(abi['original_addresses']['swap_prepare'], 16),
         '_native_legacy_original_swap_submit': int(abi['original_addresses']['swap_submit'], 16),
         '_native_legacy_original_apply_state_request': int(abi['original_addresses']['apply_state_request'], 16),
+        # Pre-linked AppleM2ScalerCSCDriver lifecycle/metaclass must not be
+        # redefined in our translation unit; alias the audited 20G81 entries.
+        '__ZN22AppleM2ScalerCSCDriver10gMetaClassE': int(abi['original_addresses']['scaler_metaclass'], 16),
+        '__ZN22AppleM2ScalerCSCDriverC1EPK11OSMetaClass': int(abi['original_addresses']['scaler_ctor_alias'], 16),
+        '__ZN22AppleM2ScalerCSCDriverC2EPK11OSMetaClass': int(abi['original_addresses']['scaler_ctor'], 16),
+        '__ZN22AppleM2ScalerCSCDriverD1Ev': int(abi['original_addresses']['scaler_dtor_alias'], 16),
+        '__ZN22AppleM2ScalerCSCDriverD2Ev': int(abi['original_addresses']['scaler_dtor'], 16),
+        '_cheeseburger_iosurface_lookup': int(abi['original_addresses']['iosurface_lookup'], 16),
     }
     for name, spec in abi['iosurface_getters'].items():
         address = spec['final_address']
@@ -470,7 +478,7 @@ def main():
         bindings={name: hex(value) for name, value in sorted(bindings.items())},
         virtual_entries=count,
         owned_entries=sorted(owned),
-        guarded_backend_leaves=sorted(leaves for leaves in pure - {212, 321}),
+        guarded_backend_leaves=sorted(leaves),
         original_instructions_modified=False,
         physical_panel_qualified=False,
         desktop_verified=False,

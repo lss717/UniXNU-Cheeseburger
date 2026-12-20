@@ -16,6 +16,7 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void native_legacy_display_static_init(void);
 extern "C" IOService *native_legacy_display_allocate(void);
+extern "C" int native_legacy_scaler_start(IOService *provider);
 extern "C" void native_keystore_probe(void);
 
 extern "C" {
@@ -143,6 +144,9 @@ extern "C" void native_legacy_display_late_probe(void) {
     if (started) {
         activeLegacyDisplay = display;
         activeNub = nub;
+        /* Published only when offline-scaler-cpu=1.  The display remains
+         * active even if the optional CPU accelerator cannot start. */
+        (void)native_legacy_scaler_start(nub);
         native_legacy_stage = 11;
     } else {
         if (attached) display->detach(nub);
