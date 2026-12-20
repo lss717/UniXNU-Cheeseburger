@@ -139,6 +139,25 @@ build = ["build-cheeseburger-usb.py"]
 outputs = ["build/cheeseburger-usb/libCheeseburgerUsb.a"]
 
 [[component]]
+id = "CheeseburgerInput"
+kind = "driver"
+function = "OnePlus 5 S3320 I2C touchscreen and PM8998 power/volume IOHIDDevice input"
+scope = "board"
+repository = "https://github.com/lss717/UniXNU-msm8998.git"
+revision = "926d0bfaee72172fe88ccf3d11d06cae050bd214"
+path = "drivers/CheeseburgerInput"
+hardware = ["Synaptics S3320 on MSM8998 BLSP1 QUP5 I2C", "PM8998 PON/GPIO5/GPIO6 on SPMI arbiter v3"]
+os_abi = ["ios-16.6.1-20G81"]
+board_dependencies = ["board DTS QUP5, TLMM GPIO87/88/89 and SPMI resources", "20G81 IOHIDFamily and IOHIDResource"]
+verified_devices = []
+dependencies = []
+source_files = ["NativeCheeseburgerInput.cpp", "CheeseburgerInputCore.h"]
+runtime_identifiers = ["CheeseburgerInput", "NativeCheeseburgerInput", "CheeseburgerInputCore.h", "CB-IN", "native_cheeseburger_input_start"]
+build_stage = "kernel"
+build = ["build-cheeseburger-input.py"]
+outputs = ["build/cheeseburger-input/libCheeseburgerInput.a"]
+
+[[component]]
 id = "CheeseburgerUfs"
 kind = "driver"
 function = "MSM8998 UFS platform discovery for OnePlus 5"

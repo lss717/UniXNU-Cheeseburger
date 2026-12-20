@@ -106,7 +106,7 @@ if component == 'NativeUfs':
                 '-DNATIVE_VERIFIED_BLOCK=1', '-DNATIVE_VERIFIED_BLOCK_MULTI_POLICY=1', '-mgeneral-regs-only']
 if component=='NativeOfflineGPU':
     command += ['-I',str(ROOT/'drivers/VirtioMmioConsole')]
-if component in ('NativeLegacyDisplay','NativeHidInput'):
+if component in ('NativeLegacyDisplay','NativeHidInput','NativeCheeseburgerInput'):
     command += ['-I', str(out)]
 if component == 'NativeAdreno':
     command += ['-I', str(ROOT / 'kits/ArmSmmu4K'), '-I', str(ROOT / 'kits/AdrenoPM4'),

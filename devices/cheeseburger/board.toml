@@ -20,6 +20,7 @@ include = [
   "RamBlock",
   "CheeseburgerUfs",
   "CheeseburgerUsb",
+  "CheeseburgerInput",
   "GopFramebuffer",
 ]
 
@@ -50,6 +51,7 @@ archives = [
   "component:RamBlock",
   "component:CheeseburgerUfs",
   "component:CheeseburgerUsb",
+  "component:CheeseburgerInput",
   "component:AppleKeyStoreState",
   "build-cheeseburger-legacy-display.py",
 ]
@@ -159,7 +161,7 @@ kernel_args = [
   "sheng-no-lc=1",
   "sheng-gpu-power=7",
   "cheeseburger-touch=1",
-  "cheeseburger-touch-bringup=7",
+  "cheeseburger-buttons=1",
   "offline-hid-home=1",
   "h109-tick=0",
 ]

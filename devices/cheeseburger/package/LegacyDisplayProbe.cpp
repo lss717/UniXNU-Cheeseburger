@@ -18,6 +18,7 @@ extern "C" void native_legacy_display_static_init(void);
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" int native_legacy_scaler_start(IOService *provider);
 extern "C" void native_keystore_probe(void);
+extern "C" void native_cheeseburger_input_start(void) __attribute__((weak_import));
 
 extern "C" {
 extern volatile uint32_t native_legacy_stage;
@@ -87,6 +88,7 @@ extern "C" void native_legacy_display_probe(void) {
 
 extern "C" void native_legacy_display_late_probe(void) {
     native_keystore_probe();
+    if (&native_cheeseburger_input_start) native_cheeseburger_input_start();
     if (!pendingLegacyDisplay) return;
     IOService *display = pendingLegacyDisplay;
     pendingLegacyDisplay = nullptr;
