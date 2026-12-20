@@ -1,0 +1,25 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -6894,9 +6894,11 @@
+ 	uint32_t anonymous_owner = 99;
+ #if defined(XNU_OWNER_CRYPTEX_FILES) && XNU_OWNER_CRYPTEX_FILES
+ 	const char *fallback = "DYLD_FALLBACK_LIBRARY_PATH=/private/preboot/usr/lib";
+-	user64_addr_t environment_vector[3] = {scratch + 0x400, scratch + 0x600, USER_ADDR_NULL};
++	const char *software_ca = "CA_ENABLE_OGL=0";
++	user64_addr_t environment_vector[4] = {scratch + 0x400, scratch + 0x600, scratch + 0x980, USER_ADDR_NULL};
+ #else
+-	user64_addr_t environment_vector[2] = {scratch + 0x400, USER_ADDR_NULL};
++	const char *software_ca = "CA_ENABLE_OGL=0";
++	user64_addr_t environment_vector[3] = {scratch + 0x400, scratch + 0x980, USER_ADDR_NULL};
+ #endif
+ 	struct mount_args request = {.type = scratch + 0x100, .path = scratch + 0x120,
+ 	    .flags = MNT_RDONLY, .data = scratch + 0x200};
+@@ -6967,6 +6969,7 @@
+ #if defined(XNU_OWNER_CRYPTEX_FILES) && XNU_OWNER_CRYPTEX_FILES
+ 	if ((error = copyout(fallback, scratch + 0x600, strlen(fallback) + 1)) != 0) goto done;
+ #endif
++	if ((error = copyout(software_ca, scratch + 0x980, strlen(software_ca) + 1)) != 0) goto done;
+ #if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
+ 	native_owner_view_prepare(p, scratch);
+ #endif
