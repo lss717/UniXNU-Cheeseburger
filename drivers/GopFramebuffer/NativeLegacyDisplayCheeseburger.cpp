@@ -1610,7 +1610,7 @@ static void legacyScalerNoteFirstNonblack(volatile uint64_t *slot) {
 
 static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
     const CheeseburgerScalerImage *src, const CheeseburgerScalerImage *dst,
-    IOReturn status) {
+    IOReturn status, uint64_t callback, mach_port_t notifyPort) {
     static uint32_t failureLogs = 0;
     if (!request) return;
     if (sequence > 6U) {
@@ -1628,9 +1628,11 @@ static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
     const uint32_t dy = legacyScalerU32(request + 0x5c);
     const uint32_t dw = legacyScalerU32(request + 0x60);
     const uint32_t dh = legacyScalerU32(request + 0x64);
-    IOLog("CB-SCALER seq=%u pid=%u flags=%llx ids=%u/%u rect=%llx,%llx,%llx,%llx>%u,%u,%u,%u "
+    IOLog("CB-SCALER seq=%u pid=%u flags=%llx cb=%llx port=%x ids=%u/%u "
+          "rect=%llx,%llx,%llx,%llx>%u,%u,%u,%u "
           "src=%ux%u/%x/%u/%u/%u/%u/%llu/%llu dst=%ux%u/%x/%u/%u/%u/%u/%llu/%llu status=%x\n",
-        sequence, (uint32_t)proc_selfpid(), (unsigned long long)flags, srcId, dstId,
+        sequence, (uint32_t)proc_selfpid(), (unsigned long long)flags,
+        (unsigned long long)callback, (unsigned)notifyPort, srcId, dstId,
         (unsigned long long)sx, (unsigned long long)sy, (unsigned long long)sw,
         (unsigned long long)sh, dx, dy, dw, dh,
         src ? src->width : 0U, src ? src->height : 0U, src ? src->format : 0U,
@@ -1908,6 +1910,8 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     uint64_t callback = 0, refcon = 0, argument = 0, flags = 0;
     CheeseburgerScalerPlan plan = {};
     bool callbackNeeded = false;
+    bool portMissing = false;
+    bool copied = false;
     __atomic_store_n(&native_legacy_scaler_stage, 1, __ATOMIC_RELAXED);
     do {
     if (!request || size != kCheeseburgerScalerRequestBytes) break;
@@ -1930,8 +1934,24 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     if (callbackNeeded) {
         __atomic_add_fetch(&native_legacy_scaler_callback_needed, 1, __ATOMIC_RELAXED);
         if (notifyPort == MACH_PORT_NULL) {
-            status = kIOReturnNotReady;
-            break;
+            portMissing = true;
+            static uint32_t portMissingLogs = 0;
+            if (__atomic_add_fetch(&portMissingLogs, 1, __ATOMIC_RELAXED) == 1U) {
+                uintptr_t bt[10] = {};
+                struct backtrace_user_info info = BTUINFO_INIT;
+                const unsigned frames = backtrace_user(bt, 10, NULL, &info);
+                uint32_t slide = 0;
+                uint64_t base = 0;
+                cb_vm_shared_region_get_slide_info(current_task(), &slide, &base);
+                IOLog("CB-SCALER-NOPORT-BT tid=%llu tick=%llu slide=%x err=%d n=%u: "
+                      "%llx %llx %llx %llx %llx %llx %llx %llx\n",
+                    (unsigned long long)thread_tid(current_thread()),
+                    (unsigned long long)mach_absolute_time(), slide, info.btui_error, frames,
+                    (unsigned long long)bt[0], (unsigned long long)bt[1],
+                    (unsigned long long)bt[2], (unsigned long long)bt[3],
+                    (unsigned long long)bt[4], (unsigned long long)bt[5],
+                    (unsigned long long)bt[6], (unsigned long long)bt[7]);
+            }
         }
     }
     __atomic_store_n(&native_legacy_scaler_stage, 2, __ATOMIC_RELAXED);
@@ -2069,6 +2089,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     __atomic_store_n(&native_legacy_scaler_dst_hash, dstSample.digest, __ATOMIC_RELAXED);
     if (srcSample.nonblack) legacyScalerNoteFirstNonblack(&native_legacy_scaler_src_first_tick);
     if (dstSample.nonblack) legacyScalerNoteFirstNonblack(&native_legacy_scaler_dst_first_tick);
+    copied = true;
     __atomic_add_fetch(&native_legacy_scaler_copy_ok, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&native_legacy_scaler_copy_bytes,
         (uint64_t)plan.dw * plan.dh * 4ULL, __ATOMIC_RELAXED);
@@ -2082,6 +2103,12 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     if (dstSurface) OSSafeReleaseNULL(dstSurface);
     if (srcSurface) OSSafeReleaseNULL(srcSurface);
     if (status == kIOReturnSuccess && callbackNeeded) {
+        if (portMissing) {
+            /* The board CPU copy is real; no completion can be delivered to
+             * the caller because QuartzCore did not register a notification
+             * port on this lazy accelerator instance.  Report that truth. */
+            status = kIOReturnNotReady;
+        } else {
         OSAsyncReference64 asyncReference = {};
         setAsyncReference64(asyncReference, notifyPort, (mach_vm_address_t)callback,
             (io_user_reference_t)refcon, ownerTask);
@@ -2095,18 +2122,19 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         } else {
             status = sent;
         }
+        }
     }
     if (status == kIOReturnSuccess) {
         __atomic_add_fetch(&native_legacy_scaler_xform_ok, 1, __ATOMIC_RELAXED);
         completed += 1ULL;
     } else {
         __atomic_add_fetch(&native_legacy_scaler_xform_fail, 1, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&native_legacy_scaler_copy_fail, 1, __ATOMIC_RELAXED);
+        if (!copied) __atomic_add_fetch(&native_legacy_scaler_copy_fail, 1, __ATOMIC_RELAXED);
     }
     __atomic_store_n(&native_legacy_scaler_last_status, (int)status, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_stage, status == kIOReturnSuccess ? 8U : 9U,
         __ATOMIC_RELAXED);
-    legacyScalerLog(sequence, request, &srcImage, &dstImage, status);
+    legacyScalerLog(sequence, request, &srcImage, &dstImage, status, callback, notifyPort);
     return status;
 }
 
