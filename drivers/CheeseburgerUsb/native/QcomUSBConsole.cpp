@@ -38,7 +38,7 @@ void terminal(bool open) {
     if ((old&1)!=unsigned(open)) __atomic_store_n(&portState,((old+2)&~1u)|unsigned(open),__ATOMIC_RELEASE);
 }
 }
-extern "C" volatile uint32_t cheeseburger_usb_console_diag[16];
+extern "C" volatile uint32_t cheeseburger_usb_console_diag[16] = {};
 struct QcomUSBConsole::State {
     QcomUSBConsole *owner;
     IOUSBDeviceInterface *interface;
