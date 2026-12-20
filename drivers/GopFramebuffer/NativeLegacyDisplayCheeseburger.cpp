@@ -367,6 +367,7 @@ public:
     void registerService(IOOptionBits options = 0) override;
     IOReturn setPowerState(unsigned long ordinal, IOService *device) override;
     IOReturn newUserClient(task_t task, void *security, UInt32 type, IOUserClient **client) override;
+    int hasDefaultFBSurface(uint32_t width, uint32_t height) override;
     int externalMethodGate(uint32_t selector) override;
     int swap_prepare(void *first, void *second) override;
     int swap_submit(void *request, IOUserClient *client) override;
@@ -592,6 +593,14 @@ IOReturn NativeLegacyDisplay::applyStateRequest(const OriginalLegacyStateRequest
     native_legacy_state_after[0] = native_legacy_live_scheduling;
     native_legacy_state_after[1] = native_legacy_live_power;
     return status;
+}
+
+int NativeLegacyDisplay::hasDefaultFBSurface(uint32_t width, uint32_t height) {
+    (void)width;
+    (void)height;
+    // IOMobileFramebufferUserClient::default_fb_surface expects a nonzero
+    // return from slot 174.  The GOP mapping is our scanout surface.
+    return 1;
 }
 
 bool NativeLegacyDisplay::isMainDisplay() {

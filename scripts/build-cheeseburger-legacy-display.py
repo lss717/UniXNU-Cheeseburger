@@ -79,6 +79,7 @@ def generate_header(audit):
     # 20G81 user-client selector 0x4a calls slot 212 with (index, count*,
     # 64-byte key buffer). x4 is leftover call state, not a mask parameter.
     named = {
+        174: ' virtual int hasDefaultFBSurface(uint32_t,uint32_t);\n',
         177: ' virtual int swap_prepare(void *,void *);\n',
         178: ' virtual int swap_submit(void *,IOUserClient *);\n',
         182: ' virtual int externalMethodGate(uint32_t);\n',
@@ -289,9 +290,9 @@ def main():
     pure = set(abi['abstract_slots'])
     owned = [index for index, name in enumerate(compiled)
              if name.startswith(('__ZN19NativeLegacyDisplay', '__ZNK19NativeLegacyDisplay'))]
-    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 177, 178, 182, 184, 188, 211, 212,
+    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 211, 212,
                      242, 243, 274, 276, 282, 287, 292, 293, 321, 322, 329, 336}
-    required_owned = {84, 86, 87, 141, 155, 177, 178, 182, 184, 188, 212, 274, 276, 282, 287, 321, 336} | pure
+    required_owned = {84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 212, 274, 276, 282, 287, 321, 336} | pure
     require(set(owned) <= allowed_owned,
             'unexpected owned dispatch slots: ' + str(sorted(set(owned) - allowed_owned)))
     require(required_owned <= set(owned),
