@@ -1011,7 +1011,7 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         "stg=%u sr=%u sup=%d hw=%u/%u ap=%u pl=%u rg=%u/%u cl=%u/%d/%u/%s:%u/%x"
         " pp=%u/%d su=%u/%d/%x va=%u/%u/%u tr=%u/%u/%d rt=%u"
         " q=%x pm=%u/%d tk=%u vs=%u live=%u/%u/%ux%u"
-        " sm=%u/%u/%u st=%u src=%u/%u/%u pk=%u dst=%u/%u/%u pk=%u ch=%u/%u ma=%u fmt=%x str=%llu/%llu"
+        " sm=%u/%u/%u st=%u src=%u/%u pk=%u dst=%u/%u pk=%u ch=%u/%u ma=%u fmt=%x str=%llu/%llu"
         " sf=%ux%u/%x/%u al=%llu dl=%llu dm=%u/%u/%u k=%u/%u/%u"
         " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
         " fs=%llu/%llu fsu=%llu lnb=%llu",
