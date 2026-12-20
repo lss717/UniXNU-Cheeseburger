@@ -1746,6 +1746,10 @@ bool CheeseburgerSoftwareScaler::start(IOService *provider) {
     }
     setName("AppleM2ScalerCSCDriver");
     setProperty("IOUserClientClass", "CheeseburgerScalerClient");
+    /* The original sandbox profile names no IOSurfaceAccelerator user-client
+     * class on this port.  Grant only the render server here; per-surface
+     * ownership is still enforced by IOSurfaceRoot::lookupSurface(task). */
+    setProperty("NativeSandboxGrantProcess", "backboardd");
     registerService();
     native_legacy_scaler_start_result = 1;
     IOLog("CB-SCALER started CPU BGRA8 service\n");
