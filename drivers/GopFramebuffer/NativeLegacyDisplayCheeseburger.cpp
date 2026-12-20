@@ -787,6 +787,14 @@ IOReturn NativeLegacyDisplay::setNotifyTagMaskGated(uint32_t type, void *request
     if (type == 3) {
         auto *node = static_cast<unsigned char *>(request);
         memcpy(node + kLegacyNotifyMask, &mask, sizeof(mask));
+        uint64_t reference0 = 0;
+        memcpy(&reference0, node + kLegacyNotifyAsyncReference, sizeof(reference0));
+        const uintptr_t wakePort = (uintptr_t)(reference0 & ~3ULL);
+        if (wakePort) {
+            __atomic_store_n(&legacyFrameInfoWakePort, wakePort, __ATOMIC_RELEASE);
+            __atomic_store_n(&legacyFrameInfoWakeTask, (uintptr_t)current_task(),
+                __ATOMIC_RELEASE);
+        }
     }
     if (native_legacy_frameinfo_mask_calls <= 4) {
         IOLog("NativeLegacyDisplay: notify mask kind=%u mask=%x\n", type, mask);
@@ -1645,6 +1653,9 @@ static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
         (unsigned long long)(dst ? dst->memoryLength : 0ULL), (unsigned)status);
 }
 
+static volatile uintptr_t legacyFrameInfoWakePort = 0;
+static volatile uintptr_t legacyFrameInfoWakeTask = 0;
+
 class CheeseburgerScalerClient : public IOUserClient {
     OSDeclareDefaultStructors(CheeseburgerScalerClient)
     IOLock *stateLock;
@@ -1912,6 +1923,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     bool callbackNeeded = false;
     bool portMissing = false;
     bool copied = false;
+    mach_port_t deliveryPort = notifyPort;
     __atomic_store_n(&native_legacy_scaler_stage, 1, __ATOMIC_RELAXED);
     do {
     if (!request || size != kCheeseburgerScalerRequestBytes) break;
@@ -1933,7 +1945,23 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
         (flags & kCheeseburgerScalerFlagSkipAsyncCallback) == 0ULL;
     if (callbackNeeded) {
         __atomic_add_fetch(&native_legacy_scaler_callback_needed, 1, __ATOMIC_RELAXED);
-        if (notifyPort == MACH_PORT_NULL) {
+        if (deliveryPort == MACH_PORT_NULL) {
+            const uintptr_t wakePort = __atomic_load_n(&legacyFrameInfoWakePort,
+                __ATOMIC_ACQUIRE);
+            const uintptr_t wakeTask = __atomic_load_n(&legacyFrameInfoWakeTask,
+                __ATOMIC_ACQUIRE);
+            if (wakePort && wakeTask == (uintptr_t)ownerTask) {
+                deliveryPort = (mach_port_t)wakePort;
+                static uint32_t borrowLogs = 0;
+                if (__atomic_add_fetch(&borrowLogs, 1, __ATOMIC_RELAXED) == 1U) {
+                    IOLog("CB-SCALER-PORT-BORROW owner_task=%llx wake_task=%llx port=%llx\n",
+                        (unsigned long long)(uintptr_t)ownerTask,
+                        (unsigned long long)wakeTask,
+                        (unsigned long long)wakePort);
+                }
+            }
+        }
+        if (deliveryPort == MACH_PORT_NULL) {
             portMissing = true;
             static uint32_t portMissingLogs = 0;
             if (__atomic_add_fetch(&portMissingLogs, 1, __ATOMIC_RELAXED) == 1U) {
@@ -2110,7 +2138,7 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
             status = kIOReturnNotReady;
         } else {
         OSAsyncReference64 asyncReference = {};
-        setAsyncReference64(asyncReference, notifyPort, (mach_vm_address_t)callback,
+        setAsyncReference64(asyncReference, deliveryPort, (mach_vm_address_t)callback,
             (io_user_reference_t)refcon, ownerTask);
         io_user_reference_t resultArgument = (io_user_reference_t)argument;
         const IOReturn sent = nativeLegacySendAsyncResult(asyncReference, kIOReturnSuccess,
@@ -2134,7 +2162,8 @@ IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size
     __atomic_store_n(&native_legacy_scaler_last_status, (int)status, __ATOMIC_RELAXED);
     __atomic_store_n(&native_legacy_scaler_stage, status == kIOReturnSuccess ? 8U : 9U,
         __ATOMIC_RELAXED);
-    legacyScalerLog(sequence, request, &srcImage, &dstImage, status, callback, notifyPort);
+    legacyScalerLog(sequence, request, &srcImage, &dstImage, status, callback,
+        deliveryPort);
     return status;
 }
 
