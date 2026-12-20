@@ -14,16 +14,30 @@ OSDefineMetaClassAndStructors(QcomUSBConsole, IOService);
 namespace {
 constexpr UInt32 Activated=0xe3ff8110, Deactivated=0xe3ff8111, Alternate=0xe3ff8112;
 constexpr unsigned BufferBytes=4096;
+enum ConsoleDiag : unsigned {
+    ControlCalls, ControlHandled, RxSubmit, RxComplete, RxAbort,
+    TxSubmit, TxComplete, TxAbort, NoteSubmit, NoteComplete, NoteAbort,
+    Errors, Session, Pending, RxBytesDiag, TxBytesDiag, DiagCount
+};
+static_assert(DiagCount == 16 && sizeof(cheeseburger_usb_console_diag) / sizeof(UInt32) == 16,
+    "console diagnostic layout");
+inline void bumpDiag(unsigned index, UInt32 amount=1) {
+    __atomic_add_fetch(&cheeseburger_usb_console_diag[index], amount, __ATOMIC_RELAXED);
+}
+inline void putDiag(unsigned index, UInt32 value) {
+    __atomic_store_n(&cheeseburger_usb_console_diag[index], value, __ATOMIC_RELEASE);
+}
 // OnePlus 5 has one device controller. Separate function instances share only port
 // state, never descriptors, DMA, callbacks or controller ownership.
 UInt32 portState=0;
-QcomUSBConsole *dataOwner=nullptr, *controlOwner=nullptr;
+QcomUSBConsole *controlOwner=nullptr;
 bool dtr() { return (__atomic_load_n(&portState,__ATOMIC_ACQUIRE)&1)!=0; }
 void terminal(bool open) {
     const auto old=__atomic_load_n(&portState,__ATOMIC_RELAXED);
     if ((old&1)!=unsigned(open)) __atomic_store_n(&portState,((old+2)&~1u)|unsigned(open),__ATOMIC_RELEASE);
 }
 }
+extern "C" volatile uint32_t cheeseburger_usb_console_diag[16];
 struct QcomUSBConsole::State {
     QcomUSBConsole *owner;
     IOUSBDeviceInterface *interface;
@@ -46,33 +60,47 @@ struct QcomUSBConsole::State {
         if (!active || stopping || c.busy || !c.pipe || !c.buffer) return false;
         IOUSBDeviceCompletion completion{owner,QcomUSBConsole::completed,reinterpret_cast<void *>(uintptr_t(n))};
         c.busy=true; c.session=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);c.length=bytes;owner->retain();
+        bumpDiag(communication ? NoteSubmit : (n ? TxSubmit : RxSubmit));
         const auto status=c.pipe->nativeIO(c.buffer,bytes,&completion,nullptr,0);
-        if (status!=kIOReturnSuccess) {if(c.busy){c.busy=false;owner->release();}return false;}
+        if (status!=kIOReturnSuccess) {
+            bumpDiag(Errors);
+            if(c.busy){c.busy=false;owner->release();}
+            return false;
+        }
         return true;
     }
-    void retireReceive() {
-        auto &c=channels[0];
-        if(c.busy && c.session!=rxSession && !c.cancelling) {
+    void retireStale() {
+        const auto session=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
+        const unsigned count=communication ? 1u : 2u;
+        for(unsigned n=0;n<count;++n) {
+            auto &c=channels[n];
+            if(!c.busy || c.session==session || c.cancelling) continue;
             c.cancelling=true;
-            if(c.pipe->nativeAbortGated()!=kIOReturnSuccess)c.cancelling=false;
+            bumpDiag(communication ? NoteAbort : (n ? TxAbort : RxAbort));
+            if(c.pipe->nativeAbortGated()!=kIOReturnSuccess) {
+                c.cancelling=false;
+                bumpDiag(Errors);
+            }
         }
     }
     void sessionChanged() {
         const auto session=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
         if(rxSession==session) return;
-        rxBytes=rxOffset=0;rxSession=session;
+        rxBytes=rxOffset=pendingTX=0;rxSession=session;
         const bool enabled=active && dtr();
         if(enabled!=online){ml_usb_console_set_enabled(enabled);online=enabled;}
-        retireReceive();
+        putDiag(Session,session);
+        putDiag(Pending,0);
+        retireStale();
     }
     void disconnect() {
         active=false; rxBytes=rxOffset=0;
-        if (communication) {
-            terminal(false);
-            QcomUSBConsole::peerSessionChanged();
-        }
+        if (communication) terminal(false);
         else { ml_usb_console_set_enabled(false); online=false; }
-        for (auto &c:channels) if(c.pipe && c.busy) c.pipe->nativeAbortGated();
+        for (auto &c:channels) if(c.pipe && c.busy) {
+            bumpDiag(communication ? NoteAbort : (&c==&channels[0] ? RxAbort : TxAbort));
+            c.pipe->nativeAbortGated();
+        }
         notificationPending=true;
     }
     void poll() {
@@ -86,13 +114,13 @@ struct QcomUSBConsole::State {
         if (active) {
             const bool open=dtr();
             if (communication) {
-                if(open!=lastDTR) {lastDTR=open;notificationPending=true;}
-                if(notificationPending && !channels[0].busy) {
+                if(open!=lastDTR) {lastDTR=open;notificationPending=true;retireStale();}
+                if(notificationPending && !channels[0].busy && !channels[0].cancelling) {
                     USBConsoleFunction::notification(static_cast<UInt8 *>(channels[0].buffer->getBytesNoCopy()),interfaceNumber,open);
                     if(submit(0,10)) notificationPending=false;
                 }
             } else {
-                sessionChanged();retireReceive();
+                sessionChanged();retireStale();
                 if(open!=online) {ml_usb_console_set_enabled(open);online=open;}
                 if(open) {
                     if(rxOffset<rxBytes) {
@@ -100,28 +128,27 @@ struct QcomUSBConsole::State {
                         rxOffset+=ml_usb_console_write_rx(p+rxOffset,rxBytes-rxOffset);
                     }
                     if(rxOffset==rxBytes && !channels[0].busy) {rxOffset=rxBytes=0;submit(0,BufferBytes);}
-                    if(!channels[1].busy) {
+                    if(!channels[1].busy && !channels[1].cancelling) {
                         if(!pendingTX) pendingTX=ml_usb_console_read_tx(channels[1].buffer->getBytesNoCopy(),BufferBytes);
-                        if(pendingTX && submit(1,pendingTX)) pendingTX=0;
+                        if(pendingTX && submit(1,pendingTX)) {
+                            putDiag(TxBytesDiag,pendingTX);
+                            pendingTX=0;putDiag(Pending,0);
+                        }
                     }
                 }
             }
+            putDiag(Session,__atomic_load_n(&portState,__ATOMIC_ACQUIRE));
+            putDiag(Pending,pendingTX);
+            putDiag(RxBytesDiag,rxBytes);
         }
         timer->setTimeoutMS(5);
     }
 };
-// Native interfaces and pipes inherit the controller's work loop. Publish and
-// retire this peer only under that shared gate. The control handler cancels an
-// old OUT before ACKing a DTR transition, so the next session's first command
-// cannot complete into a receive request tagged with the previous generation.
-QcomUSBConsole::State *QcomUSBConsole::sData=nullptr;
-void QcomUSBConsole::peerSessionChanged() {
-    auto *peer=sData;
-    if(!peer)return;
-    // Native abort may commandSleep with the recursive gate released.
-    // Keep the peer alive if termination runs while its DMA drains.
-    auto *owner=peer->owner;owner->retain();peer->sessionChanged();owner->release();
-}
+// Native interfaces and pipes inherit the controller's work loop.  Keep the
+// control and data functions independent: the control handler only records the
+// new DTR generation.  Each timer retires its own stale pipe transfers on its
+// own gate.  Calling nativeAbortGated from the Family's EP0 callback can sleep
+// and complete another request while processSetupPacket() is still executing.
 UInt32 QcomUSBConsole::descriptors(void *,UInt8 *out,UInt32 capacity,UInt32 number,
     UInt32 alt,UInt32 pipe,UInt32,void *context) {
     auto &s=*static_cast<State *>(context);
@@ -137,6 +164,7 @@ bool QcomUSBConsole::control(OSObject *target,const IOUSBDeviceFunctionSetup *se
     auto *self=static_cast<QcomUSBConsole *>(target);
     if(!self || self!=__atomic_load_n(&controlOwner,__ATOMIC_ACQUIRE))return false;
     if(!self->fState || self->fState->stopping || !self->fState->gate)return false;
+    bumpDiag(ControlCalls);
     self->retain();
     bool handled=false;
     self->fState->gated([&]()->IOReturn {
@@ -144,6 +172,7 @@ bool QcomUSBConsole::control(OSObject *target,const IOUSBDeviceFunctionSetup *se
         return kIOReturnSuccess;
     });
     self->release();
+    if(handled)bumpDiag(ControlHandled);
     return handled;
 }
 bool QcomUSBConsole::controlGated(OSObject *target,const IOUSBDeviceFunctionSetup *setup,IOReturn *status,
@@ -156,7 +185,6 @@ bool QcomUSBConsole::controlGated(OSObject *target,const IOUSBDeviceFunctionSetu
     if(setup->request==0x22 && !in && !setup->length && !(setup->value&~3u)) {
         self->setProperty("USBConsoleLineState",setup->value,32);
         terminal(setup->value&1);
-        peerSessionChanged();
         *status=kIOReturnSuccess; return true;
     }
     if(setup->request==0x23 && !in && !setup->length) { *status=kIOReturnSuccess; return true; }
@@ -180,24 +208,35 @@ void QcomUSBConsole::controlCompleted(OSObject *target,void *parameter,IOReturn 
 }
 void QcomUSBConsole::completed(void *target,void *parameter,IOReturn status,UInt32 bytes) {
     auto *self=static_cast<QcomUSBConsole *>(target);
+    if(!self || !self->fState) { if(self)self->release(); return; }
     auto &s=*self->fState;
     const unsigned n=unsigned(uintptr_t(parameter));
+    if(n>=2) {self->release();return;}
     s.gated([&]()->IOReturn {
-        s.channels[n].busy=s.channels[n].cancelling=false;
+        auto &c=s.channels[n];
+        const UInt32 session=c.session;
+        const UInt32 current=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
+        c.busy=c.cancelling=false;
+        bumpDiag(s.communication ? NoteComplete : (n ? TxComplete : RxComplete));
+        if(status)bumpDiag(Errors);
         if(!s.communication && !n) {
-            UInt32 state[]={UInt32(status),bytes,s.channels[n].session,
-                __atomic_load_n(&portState,__ATOMIC_ACQUIRE),s.rxSession};
+            UInt32 state[]={UInt32(status),bytes,session,current,s.rxSession};
             self->setProperty("USBConsoleLastReceive",state,sizeof(state));
             if(!status) {
-                if(s.active && bytes<=BufferBytes && s.channels[n].session==__atomic_load_n(&portState,__ATOMIC_ACQUIRE))s.received+=bytes;
+                if(s.active && bytes<=BufferBytes && session==current)s.received+=bytes;
                 else s.rejected+=bytes;
             }
         }
         if(!s.communication && !n && !status && s.active && bytes<=BufferBytes &&
-            s.channels[n].session==__atomic_load_n(&portState,__ATOMIC_ACQUIRE)) {s.rxBytes=bytes;s.rxOffset=0;}
-        if(!s.communication && n && bytes<s.channels[n].length) {
-            auto *p=static_cast<UInt8 *>(s.channels[n].buffer->getBytesNoCopy());
-            s.pendingTX=s.channels[n].length-bytes;memmove(p,p+bytes,s.pendingTX);
+            session==current) {s.rxBytes=bytes;s.rxOffset=0;}
+        if(!s.communication && n) {
+            if(!status && bytes<c.length && session==current) {
+                auto *p=static_cast<UInt8 *>(c.buffer->getBytesNoCopy());
+                s.pendingTX=c.length-bytes;memmove(p,p+bytes,s.pendingTX);
+            } else if(status || session!=current) {
+                // Never retransmit an aborted/stale frame into a new session.
+                s.pendingTX=0;
+            }
         }
         if(status && status!=kIOReturnAborted && s.active && !s.stopping) {
             self->setProperty("USBConsoleLastError",UInt32(status),32);
@@ -216,10 +255,11 @@ bool QcomUSBConsole::start(IOService *provider) {
     auto *function=OSDynamicCast(OSString,provider->getProperty("USBDeviceFunction"));
     const bool communication=function && function->isEqualTo("CheeseburgerCDCControl");
     if(!interface || !function || (!communication && !function->isEqualTo("CheeseburgerCDCData")) || fState) return false;
-    auto **slot=communication?&controlOwner:&dataOwner;
-    QcomUSBConsole *expected=nullptr;
-    if(!__atomic_compare_exchange_n(slot,&expected,this,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
-    if(!IOService::start(provider)) {__atomic_store_n(slot,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);return false;}
+    if(communication) {
+        QcomUSBConsole *expected=nullptr;
+        if(!__atomic_compare_exchange_n(&controlOwner,&expected,this,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    }
+    if(!IOService::start(provider)) {if(communication)__atomic_store_n(&controlOwner,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);return false;}
     fStarted=true;
     auto *loop=provider->getWorkLoop();
     if(!loop) goto fail;
@@ -244,10 +284,7 @@ bool QcomUSBConsole::start(IOService *provider) {
         if(interface->nativeSetDescriptorHandler(descriptors,&s)) goto fail;
         s.descriptorHandler=true;
         if(communication) {if(interface->nativeSetControlHandler(this,control))goto fail;s.handler=true;}
-        if(s.gated([&]()->IOReturn {
-            if(!communication)sData=&s;
-            return interface->nativeFinalize();
-        })) goto fail;
+        if(s.gated([&]()->IOReturn {return interface->nativeFinalize();})) goto fail;
         s.timer->setTimeoutMS(5);
         setProperty("USBConsoleComposite",true);
         IOLog("CheeseburgerUsbConsole: native CDC %s function ready\n",communication?"control":"data");
@@ -256,7 +293,7 @@ bool QcomUSBConsole::start(IOService *provider) {
 fail:
     stop(provider);
     // stop can run before State was allocated.
-    if(!fState) __atomic_store_n(slot,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);
+    if(!fState && communication) __atomic_store_n(&controlOwner,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);
     return false;
 }
 IOReturn QcomUSBConsole::message(UInt32 type,IOService *provider,void *argument) {
@@ -278,7 +315,6 @@ void QcomUSBConsole::stop(IOService *provider) {
         s.stopping=true;
         if(s.handler){s.interface->nativeClearControlHandler(this);s.handler=false;}
         auto shutdown=[&]()->IOReturn {
-            if(sData==&s)sData=nullptr;
             s.disconnect();if(s.timer)s.timer->cancelTimeout();
             if(s.descriptorHandler){s.interface->nativeSetDescriptorHandler(nullptr,nullptr);s.descriptorHandler=false;}
             return kIOReturnSuccess;
@@ -286,8 +322,7 @@ void QcomUSBConsole::stop(IOService *provider) {
         if(s.gateAdded)s.gated(shutdown);else shutdown();
         if(s.timerAdded){s.loop->removeEventSource(s.timer);s.timerAdded=false;}
         // Keep the gate until free: aborted native callbacks may still arrive.
-        auto **slot=s.communication?&controlOwner:&dataOwner;
-        __atomic_store_n(slot,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);
+        if(s.communication)__atomic_store_n(&controlOwner,static_cast<QcomUSBConsole *>(nullptr),__ATOMIC_RELEASE);
     }
     if(fStarted){fStarted=false;IOService::stop(provider);}
 }
