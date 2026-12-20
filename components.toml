@@ -156,6 +156,7 @@ runtime_identifiers = ["CheeseburgerInput", "NativeCheeseburgerInput", "Cheesebu
 build_stage = "kernel"
 build = ["build-cheeseburger-input.py"]
 outputs = ["build/cheeseburger-input/libCheeseburgerInput.a"]
+legacy_name = "NativeCheeseburgerInput"
 
 [[component]]
 id = "CheeseburgerUfs"
