@@ -1,6 +1,9 @@
 """USB-only UniXNULog settings translated into the /chosen/unixnu-log node."""
 
-ALLOWED_KEYS = {"debug", "sinks"}
+# The image selects exactly one USB personality:
+#   debug && serial  -> CDC ACM diagnostic serial (requires the usb sink)
+#   otherwise        -> Apple USB only (sinks alone can never open the port)
+ALLOWED_KEYS = {"debug", "serial", "sinks"}
 SINK_BITS = {"usb": 2}
 
 
@@ -26,6 +29,7 @@ def settings(board):
         raise ValueError(
             "[logging] requires explicit key(s): " + ", ".join(missing))
     debug = _boolean(spec, "debug")
+    serial = _boolean(spec, "serial")
     sinks = spec["sinks"]
     if not isinstance(sinks, list) or len(set(sinks)) != len(sinks):
         raise ValueError("[logging] sinks must be a list of unique sink names")
@@ -33,10 +37,17 @@ def settings(board):
         if sink not in SINK_BITS:
             raise ValueError(
                 f"[logging] unsupported sink {sink!r}; only 'usb' is supported")
+    if debug and serial and "usb" not in sinks:
+        raise ValueError(
+            "[logging] serial=true requires debug=true and the usb sink")
+    sink_mask = SINK_BITS["usb"] if debug and "usb" in sinks else 0
+    cdc = 1 if debug and serial and "usb" in sinks else 0
     return {
         "debug": debug,
+        "serial": serial,
         "sinks": list(sinks),
-        "sink_mask": (SINK_BITS["usb"] if debug and "usb" in sinks else 0),
+        "sink_mask": sink_mask,
+        "cdc": cdc,
     }
 
 
@@ -49,5 +60,6 @@ def adt_node(board):
         "u32": {
             "debug": 1 if logging["debug"] else 0,
             "sinks": logging["sink_mask"],
+            "serial": 1 if logging["serial"] else 0,
         },
     }

@@ -131,13 +131,19 @@ UInt32 QcomUSBConsole::descriptors(void *,UInt8 *out,UInt32 capacity,UInt32 numb
 }
 bool QcomUSBConsole::control(OSObject *target,const IOUSBDeviceFunctionSetup *setup,IOReturn *status,
     IOMemoryDescriptor **buffer,UInt64 *length,IOUSBDeviceControlCompletion *completion) {
+    // The Family can deliver a control request after the function instance
+    // has been stopped (re-enumeration, deactivate, unplug).  controlOwner is
+    // cleared first in stop(), so a stale target never reaches fState/gate.
     auto *self=static_cast<QcomUSBConsole *>(target);
-    if(!self->fState)return false;
+    if(!self || self!=__atomic_load_n(&controlOwner,__ATOMIC_ACQUIRE))return false;
+    if(!self->fState || self->fState->stopping || !self->fState->gate)return false;
+    self->retain();
     bool handled=false;
     self->fState->gated([&]()->IOReturn {
         handled=controlGated(target,setup,status,buffer,length,completion);
         return kIOReturnSuccess;
     });
+    self->release();
     return handled;
 }
 bool QcomUSBConsole::controlGated(OSObject *target,const IOUSBDeviceFunctionSetup *setup,IOReturn *status,
@@ -165,7 +171,8 @@ bool QcomUSBConsole::controlGated(OSObject *target,const IOUSBDeviceFunctionSetu
 }
 void QcomUSBConsole::controlCompleted(OSObject *target,void *parameter,IOReturn status,UInt64 bytes,IOMemoryDescriptor *data) {
     auto *self=static_cast<QcomUSBConsole *>(target);
-    if(!self->fState || status || uintptr_t(parameter)!=0x20 || bytes!=7 || !data) return;
+    if(!self || self!=__atomic_load_n(&controlOwner,__ATOMIC_ACQUIRE))return;
+    if(!self->fState || self->fState->stopping || status || uintptr_t(parameter)!=0x20 || bytes!=7 || !data) return;
     UInt8 line[7];
     if(data->readBytes(0,line,7)==7 && USBConsoleFunction::validLineCoding(line,7)) {
         self->fState->gated([&]()->IOReturn {memcpy(self->fState->lineCoding,line,7);return kIOReturnSuccess;});
@@ -265,10 +272,14 @@ IOReturn QcomUSBConsole::message(UInt32 type,IOService *provider,void *argument)
 void QcomUSBConsole::stop(IOService *provider) {
     if(fState && !fState->stopping) {
         auto &s=*fState;
+        // Close the Family handler before any gate/sleep below.  The callback
+        // checks controlOwner first, so a stale request can never touch a
+        // half-torn state or a recycled gate.
+        s.stopping=true;
+        if(s.handler){s.interface->nativeClearControlHandler(this);s.handler=false;}
         auto shutdown=[&]()->IOReturn {
             if(sData==&s)sData=nullptr;
-            s.stopping=true;s.disconnect();if(s.timer)s.timer->cancelTimeout();
-            if(s.handler){s.interface->nativeClearControlHandler(this);s.handler=false;}
+            s.disconnect();if(s.timer)s.timer->cancelTimeout();
             if(s.descriptorHandler){s.interface->nativeSetDescriptorHandler(nullptr,nullptr);s.descriptorHandler=false;}
             return kIOReturnSuccess;
         };

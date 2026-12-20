@@ -283,6 +283,8 @@ private:
             ? OSDynamicCast(OSData, node->getProperty("debug")) : nullptr;
         OSData *sinks = node != nullptr
             ? OSDynamicCast(OSData, node->getProperty("sinks")) : nullptr;
+        OSData *serial = node != nullptr
+            ? OSDynamicCast(OSData, node->getProperty("serial")) : nullptr;
         const struct CheeseburgerUsbLogPolicy policy =
             cheeseburger_usb_parse_log_policy(
                 present,
@@ -291,7 +293,10 @@ private:
                 debug != nullptr ? debug->getLength() : 0,
                 sinks != nullptr
                     ? static_cast<const uint8_t *>(sinks->getBytesNoCopy()) : nullptr,
-                sinks != nullptr ? sinks->getLength() : 0);
+                sinks != nullptr ? sinks->getLength() : 0,
+                serial != nullptr
+                    ? static_cast<const uint8_t *>(serial->getBytesNoCopy()) : nullptr,
+                serial != nullptr ? serial->getLength() : 0);
         storeU32(&cheeseburger_usb_policy_state, policy.state);
         storeU32(&cheeseburger_usb_cdc_requested, policy.cdc_requested);
         if (node != nullptr) {
