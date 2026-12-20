@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -5738,6 +5738,25 @@
+@@ -5738,6 +5738,26 @@
  			goto bad;
  		}
  		imgp->ip_argspace -= new_ptr_size; /* to hold envv[] entry */
