@@ -85,6 +85,8 @@ def generate_header(audit):
         182: ' virtual int externalMethodGate(uint32_t);\n',
         184: ' virtual bool isMainDisplay();\n',
         188: ' virtual IOReturn getDotPitch(uint32_t *);\n',
+        210: ' virtual IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t);\n',
+        211: ' virtual IOReturn notificationStateChanged(uint32_t,void *,uint32_t)=0;\n',
         212: ' virtual IOReturn supportedFrameInfo(uint32_t,uint32_t *,char *)=0;\n',
         246: ' virtual void getDisplayDimensions(uint32_t *,uint32_t *);\n',
         274: ' virtual bool startHardware();\n',
@@ -92,10 +94,12 @@ def generate_header(audit):
         281: ' virtual void completeCurrentSwap();\n',
         282: ' virtual bool validateSwap(const OriginalLegacySwapRequest *);\n',
         287: ' virtual bool getRefreshAttributes(uint64_t *,bool);\n',
+        292: ' virtual IOReturn setFrameInfoNotificationState(void *,bool)=0;\n',
+        293: ' virtual IOReturn doSwapInfoNotify(void *,const void *)=0;\n',
         321: ' virtual IOReturn collectCompletionReports(uint32_t,void *,uint32_t *,uint32_t)=0;\n',
         336: ' virtual IOReturn applyStateRequest(const OriginalLegacyStateRequest *,bool);\n',
     }
-    leaves = sorted(pure - {212, 321})
+    leaves = sorted(pure - {211, 212, 292, 293, 321})
     header = [
         '// SPDX-License-Identifier: BSD-2-Clause-Patent\n',
         '// Generated from the exact iOS 16.6.1 / 20G81 IOMobileGraphicsFamily audit.\n',
@@ -112,6 +116,8 @@ def generate_header(audit):
         '};\n',
         'static_assert(sizeof(OriginalLegacyStateRequest)==20,"20G81 state request extent");\n',
         f'static constexpr unsigned kLegacyVsyncClients={fields["vsync_clients"]};\n',
+        'static constexpr unsigned kLegacyFrameInfoClients=0x1360;\n',
+        'static constexpr unsigned kLegacyNotifyAsyncReference=0x18,kLegacyNotifyMask=0x78,kLegacyNotifyLastTime=0x80;\n',
         f'static constexpr unsigned kLegacyCurrentSwap={controller["current"]};\n',
         f'static constexpr unsigned kLegacyReadyHead={controller["ready_head"]},kLegacyReadyTail={controller["ready_tail"]};\n',
         f'static constexpr unsigned kLegacyPendingHead={controller["pending_head"]},kLegacyPendingTail={controller["pending_tail"]};\n',
@@ -290,9 +296,9 @@ def main():
     pure = set(abi['abstract_slots'])
     owned = [index for index, name in enumerate(compiled)
              if name.startswith(('__ZN19NativeLegacyDisplay', '__ZNK19NativeLegacyDisplay'))]
-    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 211, 212,
+    allowed_owned = {0, 1, 7, 14, 84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 210, 211, 212,
                      242, 243, 274, 276, 282, 287, 292, 293, 321, 322, 329, 336}
-    required_owned = {84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 212, 274, 276, 282, 287, 321, 336} | pure
+    required_owned = {84, 86, 87, 141, 155, 174, 177, 178, 182, 184, 188, 210, 212, 274, 276, 282, 287, 321, 336} | pure
     require(set(owned) <= allowed_owned,
             'unexpected owned dispatch slots: ' + str(sorted(set(owned) - allowed_owned)))
     require(required_owned <= set(owned),
