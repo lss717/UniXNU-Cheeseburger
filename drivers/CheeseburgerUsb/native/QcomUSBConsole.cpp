@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "QcomUSBConsole.h"
+#include "CheeseburgerUsb.h"
 #include "USBConsoleBridge.h"
 #include "USBConsoleFunction.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
