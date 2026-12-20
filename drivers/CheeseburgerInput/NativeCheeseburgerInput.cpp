@@ -1031,9 +1031,9 @@ private:
     uint32_t keyDownEdges_ = 0;
     uint32_t keyUpEdges_ = 0;
 
+public:
     void setMode(Mode mode) { mode_ = mode; }
 
-public:
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override
     {
         if (out == nullptr) return kIOReturnBadArgument;
