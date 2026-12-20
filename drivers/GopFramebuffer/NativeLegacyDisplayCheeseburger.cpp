@@ -359,6 +359,9 @@ static void legacyCaptureSwapStack(uint32_t selector, uint32_t pid) {
         (unsigned long long)bt[6], (unsigned long long)bt[7]);
 }
 
+static volatile uintptr_t legacyFrameInfoWakePort = 0;
+static volatile uintptr_t legacyFrameInfoWakeTask = 0;
+
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     OSDeclareDefaultStructors(NativeLegacyDisplay)
     IOMemoryMap *mapping;
@@ -1652,9 +1655,6 @@ static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
         dst ? dst->planes : 0U, (unsigned long long)(dst ? dst->stride : 0ULL),
         (unsigned long long)(dst ? dst->memoryLength : 0ULL), (unsigned)status);
 }
-
-static volatile uintptr_t legacyFrameInfoWakePort = 0;
-static volatile uintptr_t legacyFrameInfoWakeTask = 0;
 
 class CheeseburgerScalerClient : public IOUserClient {
     OSDeclareDefaultStructors(CheeseburgerScalerClient)
