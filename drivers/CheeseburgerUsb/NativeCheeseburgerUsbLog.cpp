@@ -157,7 +157,7 @@ bool buildLogFrame(uint64_t nowUs,uint64_t timeoutNanos) {
     if(ring.used==0) {unlockRing();return false;}
     char *p=reinterpret_cast<char *>(payloadScratch);
     p=appendText(p,"tx=");p=appendU64(p,nowUs);*p++='\n';
-    size_t prefix=static_cast<size_t>(p-payloadScratch);
+    size_t prefix=static_cast<size_t>(p-reinterpret_cast<char *>(payloadScratch));
     size_t length=ring.used;
     if(length>MaxPayload-prefix)length=MaxPayload-prefix;
     if(UniXNULogRingPeek(&ring,reinterpret_cast<uint8_t *>(p),length)!=length) {
