@@ -1,0 +1,30 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5738,6 +5738,25 @@
+ 			goto bad;
+ 		}
+ 		imgp->ip_argspace -= new_ptr_size; /* to hold envv[] entry */
++		imgp->ip_envc++;
++	}
++
++	/* iOS 16 QuartzCore otherwise moves full-screen layer contents into
++	 * detached surfaces and copies them through IOSurfaceAccelerator.  The
++	 * 20G81 scaler service is absent in this port, so keep composition in
++	 * the normal single-layer update surface and present that directly. */
++	{
++		static const char disable_ca_detach[] = "CA_DISABLE_DETACHED=1";
++
++		error = exec_add_user_string(imgp,
++		    CAST_USER_ADDR_T(disable_ca_detach), UIO_SYSSPACE, TRUE);
++		if (error) {
++			goto bad;
++		}
++		if (imgp->ip_argspace < new_ptr_size) {
++			error = E2BIG;
++			goto bad;
++		}
++		imgp->ip_argspace -= new_ptr_size;
+ 		imgp->ip_envc++;
+ 	}
+ 
