@@ -80,6 +80,14 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('OSTypeAlloc(QcomUSBDevice)', source)
         self.assertIn('device->start(this)', source)
         self.assertIn('"cheeseburgerConsole" : "cheeseburgerMux"', source)
+        # Private CDC-only diagnostic identity switch (pid.codes 1209:0001,
+        # non-unique and not for redistribution).
+        self.assertIn('kPrivateCdcTestIdentity', source)
+        self.assertIn('{"vendor-id",       {0x09, 0x12, 0x00, 0x00}}', source)
+        self.assertIn('{"product-id",      {0x01, 0x00, 0x00, 0x00}}', source)
+        self.assertIn('{"device-class",    {0x02, 0x00, 0x00, 0x00}}', source)
+        self.assertIn('{"device-subclass", {0x02, 0x00, 0x00, 0x00}}', source)
+        self.assertIn('{"device-protocol", {0x00, 0x00, 0x00, 0x00}}', source)
 
     def test_com_is_standalone_in_debug_and_native_bus_quiesces_handoff(self):
         persona = (ROOT / 'patches/xnu/native-aes-personality.patch').read_text(encoding='utf-8')
