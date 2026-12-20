@@ -15,6 +15,8 @@
 #include "CheeseburgerUsb.h"
 #include "USBConsoleBridge.h"
 
+extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
+
 namespace {
 constexpr unsigned RingBytes=32768;
 constexpr unsigned MarkerCount=16;
@@ -202,7 +204,6 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     if(nowUs-cpuSummaryUs>=1000000u||!cpuSummary[0])buildCpuSummary(nowUs,now);
     if(nowUs-processSummaryUs>=1000000u||!processSummary[0]) {
         uint64_t processTicks=0;
-        extern int unixnu_log_sample_processes(char *,size_t,uint64_t *);
         int processLength=unixnu_log_sample_processes(processSummary,sizeof(processSummary),&processTicks);
         if(processLength<0)processLength=0;
         if(static_cast<unsigned>(processLength)>=sizeof(processSummary))processLength=sizeof(processSummary)-1;
