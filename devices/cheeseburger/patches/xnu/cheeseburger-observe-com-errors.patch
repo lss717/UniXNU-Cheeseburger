@@ -1,0 +1,48 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -5825,6 +5825,44 @@
+ 	}
+ }
+ 
++/* Bounded, lock-free snapshot of one captured stdout/stderr tail for the
++ * serial UXNL1 status frame. which: 0=backboardd, 1=SpringBoard, 2=Setup,
++ * 3=lsd. Observation only; this does not change the write path. */
++int
++cb_obs_error_tail(unsigned int which, char *out, unsigned int capacity)
++{
++	char *src = NULL;
++	volatile unsigned int *lenp = NULL;
++	unsigned int len;
++
++	if (out == NULL || capacity == 0) {
++		return 0;
++	}
++	switch (which) {
++	case 0:
++		src = cb_obs_err_buf; lenp = &cb_obs_err_len; break;
++	case 1:
++		src = cb_obs_sb_err_buf; lenp = &cb_obs_sb_err_len; break;
++	case 2:
++		src = cb_obs_setup_err_buf; lenp = &cb_obs_setup_err_len; break;
++	case 3:
++		src = cb_obs_ls_err_buf; lenp = &cb_obs_ls_err_len; break;
++	default:
++		out[0] = '\0'; return 0;
++	}
++	len = __atomic_load_n(lenp, __ATOMIC_ACQUIRE);
++	if (len > CB_OBS_ERR_BYTES) {
++		len = CB_OBS_ERR_BYTES;
++	}
++	if (len >= capacity) {
++		src += len - (capacity - 1);
++		len = capacity - 1;
++	}
++	memcpy(out, src, len);
++	out[len] = '\0';
++	return (int)len;
++}
++
+ void
+ cb_obs_note_read(proc_t p, int error, user_ssize_t count)
+ {
