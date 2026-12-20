@@ -70,7 +70,6 @@ constexpr uint32_t kQupIoMode = 0x008;
 constexpr uint32_t kQupSwReset = 0x00c;
 constexpr uint32_t kQupOperational = 0x018;
 constexpr uint32_t kQupErrorFlags = 0x01c;
-constexpr uint32_t kQupOperationalMask = 0x028;
 constexpr uint32_t kQupHwVersion = 0x030;
 constexpr uint32_t kQupMxOutputCnt = 0x100;
 constexpr uint32_t kQupOutFifo = 0x110;
@@ -87,7 +86,6 @@ constexpr uint32_t kQupStateRun = 1;
 constexpr uint32_t kQupStatePause = 3;
 constexpr uint32_t kQupStateValid = 1U << 2;
 constexpr uint32_t kQupI2cMaster = 1U << 4;
-constexpr uint32_t kQupFlush = 1U << 6;
 constexpr uint32_t kQupOutService = 1U << 8;
 constexpr uint32_t kQupInService = 1U << 9;
 constexpr uint32_t kQupMxOutputDone = 1U << 10;
@@ -129,11 +127,6 @@ static inline void writeMmio(uintptr_t base, uint32_t offset, uint32_t value)
 {
     *reinterpret_cast<volatile uint32_t *>(base + offset) = value;
     __asm__ volatile("dmb oshst" ::: "memory");
-}
-
-static inline uint8_t statusBits(uint32_t status, uint32_t shift, uint32_t width)
-{
-    return static_cast<uint8_t>((status >> shift) & ((1U << width) - 1U));
 }
 
 static uint32_t popcount32(uint32_t value)
@@ -773,7 +766,6 @@ constexpr uint16_t kPmicGpio5Ppid = 0x0c4U;
 constexpr uint16_t kPmicGpio6Ppid = 0x0c5U;
 constexpr uint32_t kSpmiCmdOffset = 0x00;
 constexpr uint32_t kSpmiStatusOffset = 0x08;
-constexpr uint32_t kSpmiWdata0Offset = 0x10;
 constexpr uint32_t kSpmiRdata0Offset = 0x18;
 constexpr uint32_t kSpmiApidMapOffset = 0x0800;
 constexpr uint32_t kSpmiOwnershipOffset = 0x0700;
