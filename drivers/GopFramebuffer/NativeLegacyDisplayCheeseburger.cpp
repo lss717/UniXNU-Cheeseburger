@@ -29,6 +29,12 @@ extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" IOReturn native_legacy_original_apply_state_request(void *, const OriginalLegacyStateRequest *, bool);
 extern "C" int native_legacy_original_swap_prepare(void *, void *, void *);
 extern "C" int native_legacy_original_swap_submit(void *, void *, IOUserClient *);
+// IOUserClient::sendAsyncResult64WithOptions is the family's native Mach
+// notification transport. Keep the asm label explicit so the link resolves
+// against the exact XNU export used by the 20G81 family.
+IOReturn nativeLegacySendAsyncResult(io_user_reference_t *reference, IOReturn result,
+    io_user_reference_t *args, UInt32 count, IOOptionBits options)
+    __asm("__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj");
 extern "C" int proc_selfpid(void);
 extern "C" void cb_obs_redraw_status(void);
 extern "C" int cb_obs_error_tail(unsigned int which, char *out, unsigned int capacity);
@@ -116,6 +122,15 @@ volatile int native_legacy_transfer_status = -1;
 volatile uint64_t native_legacy_transfer_bytes;
 volatile uint32_t native_legacy_retirement_calls;
 volatile uint32_t native_legacy_vsync_calls;
+volatile uint32_t native_legacy_frameinfo_mask_calls;
+volatile uint32_t native_legacy_frameinfo_mask_last;
+volatile uint32_t native_legacy_frameinfo_state_calls;
+volatile uint32_t native_legacy_frameinfo_state_last;
+volatile uint32_t native_legacy_frameinfo_notify_calls;
+volatile uint32_t native_legacy_frameinfo_notify_sent;
+volatile uint32_t native_legacy_frameinfo_notify_ok;
+volatile int native_legacy_frameinfo_notify_last = -1;
+volatile uint32_t native_legacy_notification_state_calls;
 volatile uint32_t native_legacy_pm_calls;
 volatile int native_legacy_pm_status = -1;
 volatile uint32_t native_legacy_kick_calls;
@@ -340,6 +355,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             native_legacy_vsync_notify(this, now, mach_continuous_time(), vsyncInterval);
             native_legacy_vsync_calls = native_legacy_vsync_calls + 1;
         }
+        const void *frameInfoHead = nullptr;
+        memcpy(&frameInfoHead, reinterpret_cast<const unsigned char *>(this) + kLegacyFrameInfoClients, sizeof(frameInfoHead));
+        if (frameInfoHead && (native_legacy_timer_ticks % 3U) == 0) notifyFrameInfoClients();
         vsyncNext += vsyncInterval;
         if (vsyncNext <= now) vsyncNext = now + vsyncInterval;
         vsyncTimer->wakeAtTime(vsyncNext);
@@ -384,6 +402,11 @@ public:
     bool isMainDisplay() override;
     IOReturn getDotPitch(uint32_t *pitch) override;
     IOReturn supportedFrameInfo(uint32_t index, uint32_t *count, char *key) override;
+    IOReturn setNotifyTagMaskGated(uint32_t type, void *request, uint32_t mask) override;
+    IOReturn notificationStateChanged(uint32_t kind, void *request, uint32_t enabled) override;
+    IOReturn setFrameInfoNotificationState(void *request, bool enable) override;
+    IOReturn doSwapInfoNotify(void *request, const void *blob) override;
+    void notifyFrameInfoClients();
     bool startHardware() override;
     void kickSwapQueue() override;
     bool validateSwap(const OriginalLegacySwapRequest *request) override;
@@ -666,6 +689,93 @@ IOReturn NativeLegacyDisplay::supportedFrameInfo(uint32_t index, uint32_t *count
     bzero(key, 64);
     if (index != 0) return kIOReturnBadArgument;
     return kIOReturnSuccess;
+}
+
+// 20G81 kind-3 event state. Slot 210 is the family's setNotifyTagMaskGated
+// entry and slot 211 is the provider callback used for the same state change.
+// The async node layout initialized by the original registration action is:
+//   +0x18 OSAsyncReference64, +0x74 enabled byte, +0x78 mask, +0x80 last time.
+// The GOP path has no hardware event source; arm the node state locally and
+// deliver FrameInfo wakeups from the existing work-loop timer below.
+IOReturn NativeLegacyDisplay::setNotifyTagMaskGated(uint32_t type, void *request, uint32_t mask) {
+    native_legacy_frameinfo_mask_calls = native_legacy_frameinfo_mask_calls + 1;
+    native_legacy_frameinfo_mask_last = mask;
+    if (type >= 6 || !request) return kIOReturnBadArgument;
+    if (type == 3) {
+        auto *node = static_cast<unsigned char *>(request);
+        memcpy(node + kLegacyNotifyMask, &mask, sizeof(mask));
+    }
+    if (native_legacy_frameinfo_mask_calls <= 4) {
+        IOLog("NativeLegacyDisplay: notify mask kind=%u mask=%x\n", type, mask);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn NativeLegacyDisplay::notificationStateChanged(uint32_t kind, void *request, uint32_t enabled) {
+    (void)request;
+    native_legacy_notification_state_calls = native_legacy_notification_state_calls + 1;
+    if (kind >= 6) return kIOReturnBadArgument;
+    if (native_legacy_notification_state_calls <= 4) {
+        IOLog("NativeLegacyDisplay: notify callback kind=%u enabled=%u\n", kind, enabled);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn NativeLegacyDisplay::setFrameInfoNotificationState(void *request, bool enable) {
+    native_legacy_frameinfo_state_calls = native_legacy_frameinfo_state_calls + 1;
+    native_legacy_frameinfo_state_last = enable ? 1U : 0U;
+    if (!enable && request) {
+        auto *node = static_cast<unsigned char *>(request);
+        uint32_t zeroMask = 0;
+        uint64_t zeroTime = 0;
+        memcpy(node + kLegacyNotifyMask, &zeroMask, sizeof(zeroMask));
+        memcpy(node + kLegacyNotifyLastTime, &zeroTime, sizeof(zeroTime));
+    }
+    if (native_legacy_frameinfo_state_calls <= 4) {
+        IOLog("NativeLegacyDisplay: frameinfo state enable=%u\n", enable ? 1U : 0U);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn NativeLegacyDisplay::doSwapInfoNotify(void *request, const void *blob) {
+    (void)blob;
+    native_legacy_frameinfo_notify_calls = native_legacy_frameinfo_notify_calls + 1;
+    if (!request) return kIOReturnBadArgument;
+    auto *node = static_cast<unsigned char *>(request);
+    uint64_t reference0 = 0;
+    memcpy(&reference0, node + kLegacyNotifyAsyncReference, sizeof(reference0));
+    if ((reference0 & ~3ULL) == 0) {
+        if (native_legacy_frameinfo_notify_calls <= 4) {
+            IOLog("NativeLegacyDisplay: frameinfo notify no-port n=%u\n", native_legacy_frameinfo_notify_calls);
+        }
+        return kIOReturnSuccess;
+    }
+    io_user_reference_t args[2] = {0, 0};
+    const IOReturn status = nativeLegacySendAsyncResult(
+        reinterpret_cast<io_user_reference_t *>(node + kLegacyNotifyAsyncReference),
+        kIOReturnSuccess, args, 2, 1);
+    native_legacy_frameinfo_notify_sent = native_legacy_frameinfo_notify_sent + 1;
+    native_legacy_frameinfo_notify_last = status;
+    if (status == kIOReturnSuccess) native_legacy_frameinfo_notify_ok = native_legacy_frameinfo_notify_ok + 1;
+    if (native_legacy_frameinfo_notify_calls <= 4 ||
+        (native_legacy_frameinfo_notify_calls & (native_legacy_frameinfo_notify_calls - 1)) == 0) {
+        IOLog("NativeLegacyDisplay: frameinfo notify n=%u status=%x\n",
+            native_legacy_frameinfo_notify_calls, (unsigned)status);
+    }
+    return status;
+}
+
+void NativeLegacyDisplay::notifyFrameInfoClients() {
+    const void *node = nullptr;
+    memcpy(&node, reinterpret_cast<const unsigned char *>(this) + kLegacyFrameInfoClients, sizeof(node));
+    unsigned visited = 0;
+    while (node && visited++ < 64) {
+        const void *next = nullptr;
+        memcpy(&next, node, sizeof(next));
+        (void)doSwapInfoNotify(const_cast<void *>(node), nullptr);
+        if (next == node) break;
+        node = next;
+    }
 }
 
 IOReturn NativeLegacyDisplay::collectCompletionReports(uint32_t swapID, void *reports, uint32_t *count, uint32_t capacity) {
@@ -1051,6 +1161,15 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
     const uint32_t bbBegin = __atomic_load_n(&native_legacy_gate_bb_swap_begin_calls, __ATOMIC_RELAXED);
     const uint32_t bbEnd = __atomic_load_n(&native_legacy_gate_bb_swap_end_calls, __ATOMIC_RELAXED);
     const uint32_t bbCancel = __atomic_load_n(&native_legacy_gate_bb_swap_cancel_calls, __ATOMIC_RELAXED);
+    const uint32_t fiMaskCalls = __atomic_load_n(&native_legacy_frameinfo_mask_calls, __ATOMIC_RELAXED);
+    const uint32_t fiMaskLast = __atomic_load_n(&native_legacy_frameinfo_mask_last, __ATOMIC_RELAXED);
+    const uint32_t fiStateCalls = __atomic_load_n(&native_legacy_frameinfo_state_calls, __ATOMIC_RELAXED);
+    const uint32_t fiStateLast = __atomic_load_n(&native_legacy_frameinfo_state_last, __ATOMIC_RELAXED);
+    const uint32_t fiNotifyCalls = __atomic_load_n(&native_legacy_frameinfo_notify_calls, __ATOMIC_RELAXED);
+    const uint32_t fiNotifySent = __atomic_load_n(&native_legacy_frameinfo_notify_sent, __ATOMIC_RELAXED);
+    const uint32_t fiNotifyOk = __atomic_load_n(&native_legacy_frameinfo_notify_ok, __ATOMIC_RELAXED);
+    const int fiNotifyLast = __atomic_load_n(&native_legacy_frameinfo_notify_last, __ATOMIC_RELAXED);
+    const uint32_t fiCallbackCalls = __atomic_load_n(&native_legacy_notification_state_calls, __ATOMIC_RELAXED);
     uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
     char eb[40] = {}, sb[40] = {}, su[40] = {}, ls[40] = {};
     (void)cb_obs_error_tail(0, eb, sizeof(eb));
@@ -1082,6 +1201,7 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         " rd=%ux%u r0=%u,%u,%u,%u r1=%u,%u,%u,%u mk=%x/%x/%x ox=%x/%x/%x xe=%u"
         " sg=%u/%u/%u/%u/%u/%u"
         " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
+        " fi=%u/%x/%u/%u/%u/%u/%u/%x/%u"
         " fs=%llu/%llu fsu=%llu lnb=%llu exb=%llx/%llx ew=%u/%u/%u/%u"
         " eb=%s sb=%s su=%s ls=%s",
         stage, started, super, hwCalls, hwResult, apple, plat, reg, regResult,
@@ -1102,6 +1222,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         __atomic_load_n(&native_legacy_client_types[2],__ATOMIC_RELAXED),
         native_legacy_client_names[3], __atomic_load_n(&native_legacy_client_pids[3],__ATOMIC_RELAXED),
         __atomic_load_n(&native_legacy_client_types[3],__ATOMIC_RELAXED),
+        fiMaskCalls, fiMaskLast, fiStateCalls, fiStateLast, fiNotifyCalls, fiNotifySent,
+        fiNotifyOk, (unsigned)fiNotifyLast, fiCallbackCalls,
         firstSrcUs, firstDstUs, firstSurfaceUs, lastNonblackUs,
         exb0, exb1, ew0, ew1, ew2, ew3, eb, sb, su, ls);
 }
