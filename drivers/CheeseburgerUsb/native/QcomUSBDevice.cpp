@@ -527,6 +527,17 @@ struct QcomUSBDevice::State {
         endpoints[ep].aborting = wasAborting; --abortDepth;
         gate->commandWakeup(&requests);
     }
+    // The Device Family's nativeAbortGated calls back on the shared work loop.
+    // Start cancellation and let the normal event/DMA workers deliver the
+    // completions after this action returns; blocking for an EndTransfer event
+    // here would stop the very work loop that has to process it.
+    void abortEndpointAsync(unsigned ep) {
+        requests.cancelEndpoint(ep);
+        isoRequests.cancel(ep);
+        notifyRequests();
+        if (!draining) serviceRequests();
+        gate->commandWakeup(&requests);
+    }
     void resetTracker() {
         if (!tracker) return;
         const bool dispatching = dispatchingSetup;
@@ -1167,9 +1178,9 @@ IOReturn QcomUSBDevice::activateEndpoint(int address, int type, int packet, int 
 }
 void QcomUSBDevice::deactivateEndpoint(int address) {
     if (!fState || !fState->opened || !fState->gateAdded || physical(address) >= fState->endpointCount) return;
-    handleAbortEndpoint(address);
     auto &s = *fState; const unsigned ep = physical(address);
     s.gated([&] {
+        s.abortEndpoint(ep);
         s.endpoints[ep].enabled = false;
         if (!s.running) return kIOReturnSuccess;
         auto result = s.core.disableEndpoint(ep);
@@ -1181,15 +1192,16 @@ void QcomUSBDevice::handleAbortEndpoint(int address) {
     if (!fState || !fState->opened || !fState->gateAdded || physical(address) >= fState->endpointCount) return;
     auto &s = *fState; const unsigned ep = physical(address);
     s.gated([&] {
-        s.abortEndpoint(ep);
-        if (!s.opened || !s.running || s.stopping) return kIOReturnSuccess;
         if (ep < 2) {
+            s.abortEndpoint(ep);
+            if (!s.opened || !s.running || s.stopping) return kIOReturnSuccess;
             if (!s.dispatchingSetup && s.nativeToken && s.nativeToken == s.control.currentTransaction()) {
                 DWC3::ControlNotification note;
                 auto r = s.control.reject(s.nativeToken, note); s.controlEvent(note); return ioResult(r);
             }
             return kIOReturnSuccess;
         }
+        s.abortEndpointAsync(ep);
         return kIOReturnSuccess;
     });
 }
