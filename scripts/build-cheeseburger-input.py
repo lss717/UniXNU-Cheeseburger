@@ -276,9 +276,12 @@ def audit_and_bind(abi):
 
 def run_host_test():
     output = OUT / 'cheeseburger_input_core_test'
+    host_source = next((base / 'tests/macos/cheeseburger_input_core.cpp'
+                        for base in (ROOT, *ROOT.parents)
+                        if (base / 'tests/macos/cheeseburger_input_core.cpp').is_file()), None)
+    require(host_source is not None, 'cheeseburger input host test source not found')
     run(['xcrun', 'clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-         '-I', ROOT / 'drivers/CheeseburgerInput',
-         ROOT / 'tests/macos/cheeseburger_input_core.cpp', '-o', str(output)])
+         '-I', ROOT / 'drivers/CheeseburgerInput', host_source, '-o', str(output)])
     run([str(output)])
     return output
 
