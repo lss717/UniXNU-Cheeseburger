@@ -5,7 +5,7 @@
  }
  
 +#define CB_OBS_SCALER_BT_FRAMES 10
-+static uintptr_t cb_obs_scaler_bt[CB_OBS_SCALER_BT_FRAMES];
++uintptr_t cb_obs_scaler_bt[CB_OBS_SCALER_BT_FRAMES];
 +volatile unsigned int cb_obs_scaler_bt_count = 0;
 +volatile int cb_obs_scaler_bt_error = 0;
 +volatile unsigned int cb_obs_scaler_err_matches = 0;
