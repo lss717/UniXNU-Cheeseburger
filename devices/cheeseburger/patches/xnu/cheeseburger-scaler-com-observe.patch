@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -5782,6 +5782,16 @@
+@@ -5782,6 +5782,35 @@
  	__atomic_add_fetch(writesp, 1, __ATOMIC_RELAXED);
  }
  
@@ -14,15 +14,34 @@
 +volatile unsigned int cb_obs_scaler_err_slide = 0;
 +static volatile unsigned int cb_obs_scaler_bt_attempts = 0;
 +
++static int
++cb_obs_scaler_marker(const char *buf)
++{
++	static const char marker[] = "AppleM2ScalerCSCDriver";
++	size_t i, j;
++
++	if (buf == NULL) {
++		return 0;
++	}
++	for (i = 0; buf[i] != '\0'; i++) {
++		for (j = 0; marker[j] != '\0' && buf[i + j] == marker[j]; j++) {
++		}
++		if (marker[j] == '\0') {
++			return 1;
++		}
++	}
++	return 0;
++}
++
  void
  cb_obs_note_write(proc_t p, int fd, user_addr_t buf, user_size_t nbyte)
  {
-@@ -5810,6 +5820,25 @@
+@@ -5810,6 +5839,25 @@
  	if (backboard) {
  		cb_obs_append_err_buffer(cb_obs_err_buf, &cb_obs_err_len,
  		    &cb_obs_err_writes, tmp, take);
 +		if (__atomic_load_n(&cb_obs_scaler_bt_attempts, __ATOMIC_ACQUIRE) == 0 &&
-+		    strstr(cb_obs_err_buf, "AppleM2ScalerCSCDriver") != NULL &&
++		    cb_obs_scaler_marker(cb_obs_err_buf) &&
 +		    __atomic_exchange_n(&cb_obs_scaler_bt_attempts, 1,
 +		    __ATOMIC_ACQ_REL) == 0) {
 +			struct backtrace_user_info info = BTUINFO_INIT;
