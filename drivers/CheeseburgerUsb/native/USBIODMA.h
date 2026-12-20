@@ -96,21 +96,58 @@ public:
         auto *buffer = OSDynamicCast(IOBufferMemoryDescriptor, m);
         return buffer != nullptr ? buffer->getBytesNoCopy() : nullptr;
     }
+    // The DMA pool is mapped uncached. memmove/bcopy paths end in stp/ldp
+    // pairs whose unaligned tail faults on that mapping whenever a copy
+    // length is not 8-byte aligned (a 67-byte configuration descriptor did
+    // exactly that). Move pool bytes with byte accesses or through a normal
+    // kernel staging buffer so the alignment never reaches the mapping.
+    static void copyFromPool(void *dst, const void *src, unsigned size) {
+        const volatile uint8_t *s = static_cast<const volatile uint8_t *>(src);
+        uint8_t *d = static_cast<uint8_t *>(dst);
+        for (unsigned i = 0; i < size; ++i) d[i] = s[i];
+    }
+    static void copyToPool(void *dst, const void *src, unsigned size) {
+        volatile uint8_t *d = static_cast<volatile uint8_t *>(dst);
+        const uint8_t *s = static_cast<const uint8_t *>(src);
+        for (unsigned i = 0; i < size; ++i) d[i] = s[i];
+    }
     uint64_t read(Memory *m, void *dst, unsigned size, uint64_t offset = 0) {
+        if (!m || !dst || !size) return 0;
         if (void *pooled = CheeseburgerDmaPool::address(m)) {
             if (offset > m->getLength() || size > m->getLength() - offset) return 0;
-            memcpy(dst, static_cast<uint8_t *>(pooled) + offset, size);
+            copyFromPool(dst, static_cast<uint8_t *>(pooled) + offset, size);
             return size;
         }
-        return m->readBytes(offset, dst, size);
+        uint8_t staging[256];
+        unsigned done = 0;
+        while (done < size) {
+            unsigned chunk = size - done;
+            if (chunk > sizeof(staging)) chunk = sizeof(staging);
+            const uint64_t got = m->readBytes(offset + done, staging, chunk);
+            copyToPool(static_cast<uint8_t *>(dst) + done, staging, static_cast<unsigned>(got));
+            done += static_cast<unsigned>(got);
+            if (got != chunk) break;
+        }
+        return done;
     }
     uint64_t write(Memory *m, const void *src, unsigned size, uint64_t offset = 0) {
+        if (!m || !src || !size) return 0;
         if (void *pooled = CheeseburgerDmaPool::address(m)) {
             if (offset > m->getLength() || size > m->getLength() - offset) return 0;
-            memcpy(static_cast<uint8_t *>(pooled) + offset, src, size);
+            copyToPool(static_cast<uint8_t *>(pooled) + offset, src, size);
             return size;
         }
-        return m->writeBytes(offset, src, size);
+        uint8_t staging[256];
+        unsigned done = 0;
+        while (done < size) {
+            unsigned chunk = size - done;
+            if (chunk > sizeof(staging)) chunk = sizeof(staging);
+            copyFromPool(staging, static_cast<const uint8_t *>(src) + done, chunk);
+            const uint64_t put = m->writeBytes(offset + done, staging, chunk);
+            done += static_cast<unsigned>(put);
+            if (put != chunk) break;
+        }
+        return done;
     }
     Command *createCommand(uint32_t bytes, unsigned alignment) {
         allocationStage = 5; allocationResult = 0;
