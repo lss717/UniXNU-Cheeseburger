@@ -19,7 +19,7 @@ extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
 
 namespace {
 constexpr unsigned RingBytes=32768;
-constexpr unsigned MarkerCount=16;
+constexpr unsigned MarkerCount=64;
 constexpr unsigned MarkerBytes=192;
 constexpr unsigned FrameMax=UNIXNU_LOG_USB_MAX_FRAME;
 constexpr unsigned MaxPayload=UNIXNU_LOG_USB_MAX_PAYLOAD; // 1984
@@ -226,14 +226,18 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     p=appendText(p," sess=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_panic_snapshot[5],__ATOMIC_RELAXED));
     p=appendText(p," cd=");
     for(unsigned i=0;i<8;++i)p=appendHex32(p,__atomic_load_n(&cheeseburger_usb_console_diag[i],__ATOMIC_RELAXED));
+    p=appendText(p," cs=");p=appendU64(p,cpuSummaryUs);
     p=appendText(p," cpu=");p=appendText(p,cpuSummary);
     p=appendText(p," ps_t=");p=appendU64(p,processSummaryUs);
     p=appendText(p," ps=");p=appendText(p,processSummary);
     *p++='\n';
     uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
     size_t length=static_cast<size_t>(p-reinterpret_cast<char *>(payloadScratch));
+    uint64_t dropped=__atomic_load_n(&ring.dropped_bytes,__ATOMIC_RELAXED)+
+        __atomic_load_n(&lockDrops,__ATOMIC_RELAXED);
     size_t encoded=unixnu_log_encode_usb(inFlight,sizeof(inFlight),UNIXNU_LOG_USB_TYPE_STATUS,
-        UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,0,payloadScratch,length);
+        UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,
+        static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),payloadScratch,length);
     if(!encoded)return false;
     inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;inFlightActive=true;
     __atomic_store_n(&nextSequence,seq+1,__ATOMIC_RELEASE);
