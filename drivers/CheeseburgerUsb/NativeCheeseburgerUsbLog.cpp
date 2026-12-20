@@ -16,6 +16,7 @@
 #include "USBConsoleBridge.h"
 
 extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
+extern "C" int native_ui_com_telemetry(char *, unsigned long);
 
 namespace {
 constexpr unsigned RingBytes=32768;
@@ -43,10 +44,12 @@ uint32_t inFlightSequence;
 bool inFlightActive;
 uint64_t lastStatusUs;
 uint32_t pollCount;
-char cpuSummary[640];
+char cpuSummary[384];
 uint64_t cpuSummaryUs;
-char processSummary[200];
+char processSummary[256];
 uint64_t processSummaryUs;
+char uiSummary[1024];
+uint64_t uiSummaryUs;
 
 inline uint64_t nowTicks() { return mach_absolute_time(); }
 inline uint64_t ticksToUs(uint64_t ticks) {
@@ -76,6 +79,10 @@ inline void bumpSnapshot() {
 }
 char *appendText(char *out,const char *text) {
     while(*text)*out++=*text++;
+    return out;
+}
+char *appendTextLimited(char *out,const char *end,const char *text) {
+    while(out<end&&*text)*out++=*text++;
     return out;
 }
 char *appendU32(char *out,uint32_t value) {
@@ -212,6 +219,7 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     }
     const uint32_t hb=__atomic_add_fetch(&statusHeartbeat,1u,__ATOMIC_RELAXED);
     char *p=reinterpret_cast<char *>(payloadScratch);
+    const char *payloadEnd=reinterpret_cast<const char *>(payloadScratch+MaxPayload-1);
     p=appendText(p,"HB=");p=appendU32(p,hb);
     p=appendText(p," stage=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_stage,__ATOMIC_ACQUIRE));
     p=appendText(p," err=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_error,__ATOMIC_ACQUIRE));
@@ -227,9 +235,17 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     p=appendText(p," cd=");
     for(unsigned i=0;i<8;++i)p=appendHex32(p,__atomic_load_n(&cheeseburger_usb_console_diag[i],__ATOMIC_RELAXED));
     p=appendText(p," cs=");p=appendU64(p,cpuSummaryUs);
-    p=appendText(p," cpu=");p=appendText(p,cpuSummary);
+    p=appendText(p," cpu=");p=appendTextLimited(p,payloadEnd,cpuSummary);
+    if(nowUs-uiSummaryUs>=1000000u||!uiSummary[0]) {
+        int uiLength=native_ui_com_telemetry(uiSummary,static_cast<unsigned long>(sizeof(uiSummary)));
+        if(uiLength<0)uiLength=0;
+        if(static_cast<size_t>(uiLength)>=sizeof(uiSummary))uiLength=sizeof(uiSummary)-1;
+        uiSummary[uiLength]=0;
+        uiSummaryUs=nowUs;
+    }
     p=appendText(p," ps_t=");p=appendU64(p,processSummaryUs);
-    p=appendText(p," ps=");p=appendText(p,processSummary);
+    p=appendText(p," ps=");p=appendTextLimited(p,payloadEnd,processSummary);
+    p=appendText(p," ui=");p=appendTextLimited(p,payloadEnd,uiSummary);
     *p++='\n';
     uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
     size_t length=static_cast<size_t>(p-reinterpret_cast<char *>(payloadScratch));

@@ -15,6 +15,7 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
+#include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 
 extern "C" uint64_t mach_continuous_time(void);
@@ -39,6 +40,13 @@ volatile int native_legacy_meta_status = -1;
 volatile uint32_t native_legacy_init_result;
 volatile uint32_t native_legacy_probe_match;
 volatile uint32_t native_legacy_start_result;
+volatile int native_legacy_super_start_result = -1;
+volatile uint32_t native_legacy_provider_applearmio;
+volatile uint32_t native_legacy_provider_ioplatform;
+volatile uint32_t native_legacy_start_hardware_calls;
+volatile uint32_t native_legacy_start_hardware_result;
+volatile uint32_t native_legacy_registration_result;
+volatile uint32_t native_legacy_client_success;
 volatile uint32_t native_legacy_registration_calls;
 volatile uint32_t native_legacy_client_calls;
 volatile int native_legacy_client_status = -1;
@@ -391,6 +399,8 @@ void NativeLegacyDisplay::free() {
 }
 
 bool NativeLegacyDisplay::startHardware() {
+    native_legacy_start_hardware_calls = native_legacy_start_hardware_calls + 1;
+    native_legacy_start_hardware_result = 0;
     unsigned enabled = 0;
     if (!PE_parse_boot_argn("offline-legacy-gop", &enabled, sizeof(enabled)) || enabled != 1) return false;
     PE_Video video = {};
@@ -419,11 +429,16 @@ bool NativeLegacyDisplay::startHardware() {
     native_legacy_gop_bytes = length;
     native_legacy_gop_width = (uint32_t)video.v_width;
     native_legacy_gop_height = (uint32_t)video.v_height;
+    native_legacy_start_hardware_result = 1;
     return true;
 }
 
 bool NativeLegacyDisplay::start(IOService *provider) {
-    if (!IOMobileFramebufferLegacy::start(provider)) return false;
+    native_legacy_provider_applearmio = (provider && provider->metaCast("AppleARMIODevice")) ? 1U : 0U;
+    native_legacy_provider_ioplatform = (provider && provider->metaCast("IOPlatformDevice")) ? 1U : 0U;
+    const bool super = IOMobileFramebufferLegacy::start(provider);
+    native_legacy_super_start_result = super ? 1 : 0;
+    if (!super) return false;
     primary = true;
     announcePoweredByFirmware();
     publishOneLayer();
@@ -464,6 +479,7 @@ void NativeLegacyDisplay::registerService(IOOptionBits options) {
     if (primary && hz > 60 && hz <= 240) (void)native_legacy_set_refresh_properties(this);
     IOService::registerService(options);
     native_legacy_registration_calls = native_legacy_registration_calls + 1;
+    native_legacy_registration_result = 1;
 }
 
 IOReturn NativeLegacyDisplay::setPowerState(unsigned long ordinal, IOService *device) {
@@ -489,6 +505,7 @@ IOReturn NativeLegacyDisplay::newUserClient(task_t task, void *security, UInt32 
     native_legacy_client_types[index] = type;
     IOReturn status = IOMobileFramebufferLegacy::newUserClient(task, security, type, client);
     native_legacy_client_status = status;
+    if (status == kIOReturnSuccess) native_legacy_client_success = native_legacy_client_success + 1;
     return status;
 }
 
@@ -912,6 +929,108 @@ void NativeLegacyDisplay::kickSwapQueue() {
     __atomic_store_n(&native_legacy_queue_mask, queueMask(), __ATOMIC_RELEASE);
     __atomic_sub_fetch(&native_legacy_present_busy, 1, __ATOMIC_ACQ_REL);
     if (transferred) cb_obs_redraw_status();
+}
+
+extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
+    if (!out || capacity < 64) return 0;
+    const uint32_t stage = __atomic_load_n(&native_legacy_stage, __ATOMIC_RELAXED);
+    const uint32_t started = __atomic_load_n(&native_legacy_start_result, __ATOMIC_RELAXED);
+    const int super = __atomic_load_n(&native_legacy_super_start_result, __ATOMIC_RELAXED);
+    const uint32_t hwCalls = __atomic_load_n(&native_legacy_start_hardware_calls, __ATOMIC_RELAXED);
+    const uint32_t hwResult = __atomic_load_n(&native_legacy_start_hardware_result, __ATOMIC_RELAXED);
+    const uint32_t apple = __atomic_load_n(&native_legacy_provider_applearmio, __ATOMIC_RELAXED);
+    const uint32_t plat = __atomic_load_n(&native_legacy_provider_ioplatform, __ATOMIC_RELAXED);
+    const uint32_t reg = __atomic_load_n(&native_legacy_registration_calls, __ATOMIC_RELAXED);
+    const uint32_t regResult = __atomic_load_n(&native_legacy_registration_result, __ATOMIC_RELAXED);
+    const uint32_t clients = __atomic_load_n(&native_legacy_client_calls, __ATOMIC_RELAXED);
+    const int clientStatus = __atomic_load_n(&native_legacy_client_status, __ATOMIC_RELAXED);
+    const uint32_t clientOk = __atomic_load_n(&native_legacy_client_success, __ATOMIC_RELAXED);
+    const uint32_t clientType = __atomic_load_n(&native_legacy_client_types[0], __ATOMIC_RELAXED);
+    const uint32_t clientPid = __atomic_load_n(&native_legacy_client_pids[0], __ATOMIC_RELAXED);
+    const uint32_t prep = __atomic_load_n(&native_legacy_swap_prepare_calls, __ATOMIC_RELAXED);
+    const int prepStatus = __atomic_load_n(&native_legacy_swap_prepare_status, __ATOMIC_RELAXED);
+    const uint32_t submit = __atomic_load_n(&native_legacy_swap_submit_calls, __ATOMIC_RELAXED);
+    const int submitStatus = __atomic_load_n(&native_legacy_swap_submit_status, __ATOMIC_RELAXED);
+    const uint32_t submitId = __atomic_load_n(&native_legacy_swap_submit_id, __ATOMIC_RELAXED);
+    const uint32_t val = __atomic_load_n(&native_legacy_swap_validation_calls, __ATOMIC_RELAXED);
+    const uint32_t valOk = __atomic_load_n(&native_legacy_swap_validation_accepted, __ATOMIC_RELAXED);
+    const uint32_t valReason = __atomic_load_n(&native_legacy_swap_validation_reason, __ATOMIC_RELAXED);
+    const uint32_t transfer = __atomic_load_n(&native_legacy_transfer_calls, __ATOMIC_RELAXED);
+    const uint32_t transferOk = __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_RELAXED);
+    const int transferStatus = __atomic_load_n(&native_legacy_transfer_status, __ATOMIC_RELAXED);
+    const uint32_t retire = __atomic_load_n(&native_legacy_retirement_calls, __ATOMIC_RELAXED);
+    const uint32_t kicks = __atomic_load_n(&native_legacy_kick_calls, __ATOMIC_RELAXED);
+    const uint32_t kickReady = __atomic_load_n(&native_legacy_kick_ready, __ATOMIC_RELAXED);
+    const uint32_t kickFail = __atomic_load_n(&native_legacy_kick_activate_fail, __ATOMIC_RELAXED);
+    const uint32_t queue = __atomic_load_n(&native_legacy_queue_mask, __ATOMIC_RELAXED);
+    const uint32_t pmCalls = __atomic_load_n(&native_legacy_pm_calls, __ATOMIC_RELAXED);
+    const int pmStatus = __atomic_load_n(&native_legacy_pm_status, __ATOMIC_RELAXED);
+    const uint32_t ticks = __atomic_load_n(&native_legacy_timer_ticks, __ATOMIC_RELAXED);
+    const uint32_t vsync = __atomic_load_n(&native_legacy_vsync_calls, __ATOMIC_RELAXED);
+    const uint32_t liveS = __atomic_load_n(&native_legacy_live_scheduling, __ATOMIC_RELAXED);
+    const uint32_t liveP = __atomic_load_n(&native_legacy_live_power, __ATOMIC_RELAXED);
+    const uint32_t sw = __atomic_load_n(&native_legacy_live_width, __ATOMIC_RELAXED);
+    const uint32_t sh = __atomic_load_n(&native_legacy_live_height, __ATOMIC_RELAXED);
+    const uint32_t frames = __atomic_load_n(&native_legacy_sample_frames, __ATOMIC_RELAXED);
+    const uint32_t frame = __atomic_load_n(&native_legacy_sample_frame, __ATOMIC_RELAXED);
+    const uint32_t sret = __atomic_load_n(&native_legacy_sample_retire, __ATOMIC_RELAXED);
+    const uint32_t state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_RELAXED);
+    const uint32_t snb = __atomic_load_n(&native_legacy_sample_src_nonblack, __ATOMIC_RELAXED);
+    const uint32_t dnb = __atomic_load_n(&native_legacy_sample_dst_nonblack, __ATOMIC_RELAXED);
+    const uint32_t sp = __atomic_load_n(&native_legacy_sample_src_points, __ATOMIC_RELAXED);
+    const uint32_t dp = __atomic_load_n(&native_legacy_sample_dst_points, __ATOMIC_RELAXED);
+    const uint32_t spk = __atomic_load_n(&native_legacy_sample_src_peak, __ATOMIC_RELAXED);
+    const uint32_t dpk = __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_RELAXED);
+    const uint32_t sch = __atomic_load_n(&native_legacy_sample_src_changes, __ATOMIC_RELAXED);
+    const uint32_t dch = __atomic_load_n(&native_legacy_sample_dst_changes, __ATOMIC_RELAXED);
+    const uint32_t match = __atomic_load_n(&native_legacy_sample_match, __ATOMIC_RELAXED);
+    const uint32_t fmt = __atomic_load_n(&native_legacy_sample_src_format, __ATOMIC_RELAXED);
+    const uint64_t sfstride = __atomic_load_n(&native_legacy_sample_src_stride, __ATOMIC_RELAXED);
+    const uint64_t dfstride = __atomic_load_n(&native_legacy_sample_dst_stride, __ATOMIC_RELAXED);
+    const uint32_t surfW = __atomic_load_n(&native_legacy_swap_last_surface[0], __ATOMIC_RELAXED);
+    const uint32_t surfH = __atomic_load_n(&native_legacy_swap_last_surface[1], __ATOMIC_RELAXED);
+    const uint32_t surfF = __atomic_load_n(&native_legacy_swap_last_surface[2], __ATOMIC_RELAXED);
+    const uint32_t surfP = __atomic_load_n(&native_legacy_swap_last_surface[3], __ATOMIC_RELAXED);
+    const uint64_t surfAlloc = __atomic_load_n(&native_legacy_swap_last_allocation, __ATOMIC_RELAXED);
+    const uint64_t surfDesc = __atomic_load_n(&native_legacy_swap_last_descriptor_length, __ATOMIC_RELAXED);
+    const uint32_t surfPres = __atomic_load_n(&native_legacy_swap_last_descriptor_present, __ATOMIC_RELAXED);
+    const uint32_t surfMeta = __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_RELAXED);
+    const uint32_t surfBound = __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_RELAXED);
+    uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
+    uint64_t tick;
+    uint64_t ns;
+    tick = __atomic_load_n(&native_legacy_sample_src_first_tick, __ATOMIC_RELAXED);
+    if (tick) { ns = 0; absolutetime_to_nanoseconds(tick, &ns); firstSrcUs = ns / 1000ULL; }
+    tick = __atomic_load_n(&native_legacy_sample_dst_first_tick, __ATOMIC_RELAXED);
+    if (tick) { ns = 0; absolutetime_to_nanoseconds(tick, &ns); firstDstUs = ns / 1000ULL; }
+    tick = __atomic_load_n(&native_legacy_first_surface_tick, __ATOMIC_RELAXED);
+    if (tick) { ns = 0; absolutetime_to_nanoseconds(tick, &ns); firstSurfaceUs = ns / 1000ULL; }
+    tick = __atomic_load_n(&native_legacy_last_nonblack_tick, __ATOMIC_RELAXED);
+    if (tick) { ns = 0; absolutetime_to_nanoseconds(tick, &ns); lastNonblackUs = ns / 1000ULL; }
+    return snprintf(out, capacity,
+        "stg=%u sr=%u sup=%d hw=%u/%u ap=%u pl=%u rg=%u/%u cl=%u/%d/%u/%s:%u/%x"
+        " pp=%u/%d su=%u/%d/%x va=%u/%u/%u tr=%u/%u/%d rt=%u"
+        " q=%x pm=%u/%d tk=%u vs=%u live=%u/%u/%ux%u"
+        " sm=%u/%u/%u st=%u src=%u/%u/%u pk=%u dst=%u/%u/%u pk=%u ch=%u/%u ma=%u fmt=%x str=%llu/%llu"
+        " sf=%ux%u/%x/%u al=%llu dl=%llu dm=%u/%u/%u k=%u/%u/%u"
+        " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
+        " fs=%llu/%llu fsu=%llu lnb=%llu",
+        stage, started, super, hwCalls, hwResult, apple, plat, reg, regResult,
+        clients, clientStatus, clientOk, native_legacy_client_names[0], clientPid, clientType,
+        prep, prepStatus, submit, submitStatus, submitId, val, valOk, valReason,
+        transfer, transferOk, transferStatus, retire, queue, pmCalls, pmStatus, ticks, vsync,
+        liveS, liveP, sw, sh, frames, frame, sret, state, snb, sp, spk, dnb, dp, dpk,
+        sch, dch, match, fmt, sfstride, dfstride, surfW, surfH, surfF, surfP,
+        surfAlloc, surfDesc, surfPres, surfMeta, surfBound, kicks, kickReady, kickFail,
+        __atomic_load_n(&native_legacy_external_gate_calls,__ATOMIC_RELAXED),
+        __atomic_load_n(&native_legacy_external_last_selector,__ATOMIC_RELAXED),
+        native_legacy_client_names[1], __atomic_load_n(&native_legacy_client_pids[1],__ATOMIC_RELAXED),
+        __atomic_load_n(&native_legacy_client_types[1],__ATOMIC_RELAXED),
+        native_legacy_client_names[2], __atomic_load_n(&native_legacy_client_pids[2],__ATOMIC_RELAXED),
+        __atomic_load_n(&native_legacy_client_types[2],__ATOMIC_RELAXED),
+        native_legacy_client_names[3], __atomic_load_n(&native_legacy_client_pids[3],__ATOMIC_RELAXED),
+        __atomic_load_n(&native_legacy_client_types[3],__ATOMIC_RELAXED),
+        firstSrcUs, firstDstUs, firstSurfaceUs, lastNonblackUs);
 }
 
 IOService *native_legacy_display_allocate(void) {

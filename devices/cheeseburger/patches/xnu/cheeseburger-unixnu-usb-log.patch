@@ -77,11 +77,15 @@
 +int
 +unixnu_log_sample_processes(char *out, size_t capacity, uint64_t *sample_ticks)
 +{
++	static int previous[3] = { 0, 0, 0 };
++	static unsigned int starts[3] = { 0, 0, 0 };
++	static unsigned int exits[3] = { 0, 0, 0 };
++	static unsigned int restarts[3] = { 0, 0, 0 };
 +	proc_t p;
-+	int sb = -1, sb_state = 0;
-+	int bb = -1, bb_state = 0;
-+	int ls = -1, ls_state = 0;
- 
++	int pid[3] = { -1, -1, -1 };
++	int state[3] = { 0, 0, 0 };
++	int index;
++
 +	if (out == NULL || capacity == 0) {
 +		return 0;
 +	}
@@ -91,22 +95,34 @@
 +			continue;
 +		}
 +		if (strcmp(p->p_name, "SpringBoard") == 0) {
-+			sb = proc_pid(p);
-+			sb_state = (int)p->p_stat;
++			pid[0] = proc_pid(p); state[0] = (int)p->p_stat;
 +		} else if (strcmp(p->p_name, "backboardd") == 0) {
-+			bb = proc_pid(p);
-+			bb_state = (int)p->p_stat;
++			pid[1] = proc_pid(p); state[1] = (int)p->p_stat;
 +		} else if (strcmp(p->p_name, "lsd") == 0) {
-+			ls = proc_pid(p);
-+			ls_state = (int)p->p_stat;
++			pid[2] = proc_pid(p); state[2] = (int)p->p_stat;
 +		}
 +	}
 +	proc_list_unlock();
++	for (index = 0; index < 3; index++) {
++		if (pid[index] > 0) {
++			if (previous[index] <= 0) {
++				starts[index]++;
++			} else if (previous[index] != pid[index]) {
++				exits[index]++; starts[index]++; restarts[index]++;
++			}
++		} else if (previous[index] > 0) {
++			exits[index]++;
++		}
++		previous[index] = pid[index];
++	}
 +	if (sample_ticks != NULL) {
 +		*sample_ticks = mach_absolute_time();
 +	}
-+	return snprintf(out, capacity, "S=%d:%d B=%d:%d L=%d:%d", sb, sb_state,
-+	    bb, bb_state, ls, ls_state);
++	return snprintf(out, capacity,
++	    "S=%d:%d:%u:%u:%u B=%d:%d:%u:%u:%u L=%d:%d:%u:%u:%u",
++	    pid[0], state[0], starts[0], exits[0], restarts[0],
++	    pid[1], state[1], starts[1], exits[1], restarts[1],
++	    pid[2], state[2], starts[2], exits[2], restarts[2]);
 +}
 +
  void
