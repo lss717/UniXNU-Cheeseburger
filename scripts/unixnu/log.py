@@ -296,6 +296,8 @@ def cmd_com(args):
     last_valid = time.monotonic()
     last_alarm = 0.0
     retry_delay = 0.25
+    opened_once = False
+    resume_pending = False
     try:
         _write_event(event_handle, "capture-start", port=serial_port,
                      identity=args.identity, serial=serial_number)
@@ -320,6 +322,8 @@ def cmd_com(args):
             decoder = UsbStreamDecoder()
             open_time = time.monotonic()
             last_valid = open_time
+            resume_pending = opened_once
+            opened_once = True
             _write_event(event_handle, "open", port=serial_port)
             try:
                 device.dtr = True
@@ -344,6 +348,12 @@ def cmd_com(args):
                             boot = record["boot_id"]
                             sequence = record["sequence"]
                             dropped = record["dropped_bytes"]
+                            if resume_pending:
+                                expected = None if previous is None or previous["boot_id"] != boot else (previous["sequence"] + 1) & 0xFFFFFFFF
+                                _write_event(event_handle, "resume-frame",
+                                             port=serial_port, boot_id=boot, sequence=sequence,
+                                             expected_sequence=expected, dropped_bytes=dropped)
+                                resume_pending = False
                             if previous is None or previous["boot_id"] != boot:
                                 print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
                             else:
@@ -365,6 +375,11 @@ def cmd_com(args):
                                      sequence=None if previous is None else previous["sequence"])
                         print(f"USB COM warning: no valid UXNL1 frame for {now - last_valid:.1f}s",
                               file=sys.stderr)
+                        if args.reconnect:
+                            resolved, reason = resolve_target_port(args.identity, serial_number,
+                                                                   fallback=serial_port)
+                            if resolved is None or resolved != serial_port:
+                                raise serial.SerialException(reason or f"port changed to {resolved}")
             except (serial.SerialException, OSError) as error:
                 _write_event(event_handle, "disconnect", port=serial_port, error=str(error),
                              boot_id=None if previous is None else previous["boot_id"],
