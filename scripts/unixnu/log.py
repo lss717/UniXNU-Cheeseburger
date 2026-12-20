@@ -2,7 +2,11 @@
 import argparse
 import base64
 import json
+import os
+import re
+import shutil
 import struct
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -107,18 +111,26 @@ class UsbStreamDecoder:
             yield record
 
 
+def json_row(record, received_at=None, host_ms=None):
+    payload = record.get("payload", b"")
+    if isinstance(payload, str):
+        payload = payload.encode()
+    row = {key: record.get(key) for key in
+           ("boot_id", "sequence", "flags", "type", "dropped_bytes", "source")}
+    row["payload_b64"] = base64.b64encode(payload).decode("ascii")
+    if received_at is not None:
+        row["received_at"] = received_at
+    if host_ms is not None:
+        row["host_ms"] = host_ms
+    return row
+
+
 def write_jsonl(path, records):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
         for record in records:
-            payload = record.get("payload", b"")
-            if isinstance(payload, str):
-                payload = payload.encode()
-            row = {key: record.get(key) for key in
-                   ("boot_id", "sequence", "flags", "type", "dropped_bytes", "source")}
-            row["payload_b64"] = base64.b64encode(payload).decode("ascii")
-            handle.write(json.dumps(row, sort_keys=True) + "\n")
+            handle.write(json.dumps(json_row(record), sort_keys=True) + "\n")
 
 
 def sidecar_path(path):
@@ -175,57 +187,221 @@ def decode_records(records, boot_id=None):
     return bytes(output)
 
 
+def _windows_ports():
+    """Return currently present Ports-class USB devices as small dictionaries."""
+    if os.name != "nt":
+        return []
+    command = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$items=@(Get-PnpDevice -PresentOnly -Class Ports | Where-Object { $_.InstanceId -like 'USB\\VID_*' } | "
+        "ForEach-Object { $p=(Get-ItemProperty -LiteralPath ('HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\' + $_.InstanceId + '\\Device Parameters') "
+        "-Name 'PortName' -ErrorAction SilentlyContinue).PortName; "
+        "[pscustomobject]@{id=$_.InstanceId;status=$_.Status;port=$p;service=$_.Service} });"
+        "$items | ConvertTo-Json -Compress"
+    )
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        return []
+    result = subprocess.run([shell, "-NoProfile", "-Command", command],
+                            capture_output=True, text=True, timeout=5, check=False)
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(value, dict):
+        value = [value]
+    return [item for item in value if isinstance(item, dict)]
+
+
+def discover_serial(port, identity):
+    """Extract the stable USB instance suffix for an explicit identity/port."""
+    if not identity or os.name != "nt":
+        return None
+    identity = identity.lower()
+    if not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", identity):
+        raise ValueError("--identity must be VID:PID in four hex digits")
+    prefix = "usb\\vid_" + identity[0:4] + "&pid_" + identity[5:9] + "\\"
+    for item in _windows_ports():
+        instance = str(item.get("id", ""))
+        if str(item.get("port", "")).lower() == str(port).lower() and instance.lower().startswith(prefix):
+            return instance.rsplit("\\", 1)[-1]
+    return None
+
+
+def resolve_target_port(identity, serial=None, fallback=None, explicit_port=None):
+    """Return (port, reason). Refuse ambiguous identity matches."""
+    if not identity:
+        return (fallback or explicit_port, None)
+    identity = identity.lower()
+    match = re.fullmatch(r"([0-9a-f]{4}):([0-9a-f]{4})", identity)
+    if not match:
+        raise ValueError("--identity must be VID:PID in four hex digits")
+    prefix = "usb\\vid_" + match.group(1) + "&pid_" + match.group(2) + "\\"
+    candidates = []
+    for item in _windows_ports():
+        instance = str(item.get("id", ""))
+        port = str(item.get("port", ""))
+        if not port or str(item.get("status", "")) != "OK" or not instance.lower().startswith(prefix):
+            continue
+        if str(item.get("service", "")).lower() != "usbser":
+            continue
+        if serial and instance.rsplit("\\", 1)[-1].lower() != serial.lower():
+            continue
+        candidates.append(port)
+    candidates = sorted(set(candidates))
+    if len(candidates) == 1:
+        return candidates[0], None
+    if not candidates:
+        return None, "no matching usbser device"
+    return None, "ambiguous identity match: " + ",".join(candidates)
+
+
+def _write_event(handle, event, **fields):
+    row = {"event": event, "time": time.time()}
+    row.update(fields)
+    handle.write(json.dumps(row, sort_keys=True, default=str) + "\n")
+    handle.flush()
+
+
 def cmd_com(args):
     try:
         import serial
     except ImportError as error:
         raise ValueError("USB COM capture requires pyserial") from error
-    deadline = time.monotonic() + args.seconds if args.seconds else float("inf")
-    decoder = UsbStreamDecoder()
-    records = []
+    if args.reconnect and not args.identity:
+        raise ValueError("--reconnect requires --identity VID:PID")
+    start = time.monotonic()
+    deadline = start + args.seconds if args.seconds else float("inf")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     raw = Path(args.raw_output) if args.raw_output else None
     if raw is not None:
         raw.parent.mkdir(parents=True, exist_ok=True)
+    jsonl_path = sidecar_path(output)
+    events_path = Path(str(output) + ".events.jsonl")
+    serial_port = args.port
+    serial_number = args.serial
+    if args.identity and not serial_number:
+        serial_number = discover_serial(serial_port, args.identity)
+    json_handle = jsonl_path.open("w", encoding="utf-8")
     raw_handle = raw.open("wb") if raw is not None else None
+    text_handle = output.open("wb")
+    event_handle = events_path.open("w", encoding="utf-8")
+    decoder = UsbStreamDecoder()
     previous = None
     captured_bytes = 0
+    frames = 0
+    last_valid = time.monotonic()
+    last_alarm = 0.0
+    retry_delay = 0.25
     try:
-        with serial.Serial(args.port, 115200, timeout=0.25) as device, output.open("wb") as text:
-            device.dtr = True
-            device.rts = True
-            while time.monotonic() < deadline:
-                chunk = device.read(4096)
-                if not chunk:
-                    continue
-                if raw_handle is not None:
-                    raw_handle.write(chunk)
-                    raw_handle.flush()
-                for record in decoder.feed(chunk):
-                    records.append(record)
-                    text.write(record["payload"])
-                    text.flush()
-                    captured_bytes += len(record["payload"])
-                    boot = record["boot_id"]
-                    sequence = record["sequence"]
-                    dropped = record["dropped_bytes"]
-                    if previous is None or previous["boot_id"] != boot:
-                        print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
-                    else:
-                        expected = (previous["sequence"] + 1) & 0xFFFFFFFF
-                        if sequence != expected or dropped != previous["dropped_bytes"]:
-                            print(
-                                f"USB COM gap: boot={boot:08x} seq={sequence} "
-                                f"expected={expected} dropped={dropped}",
-                                file=sys.stderr,
-                            )
-                    previous = {"boot_id": boot, "sequence": sequence, "dropped_bytes": dropped}
+        _write_event(event_handle, "capture-start", port=serial_port,
+                     identity=args.identity, serial=serial_number)
+        while time.monotonic() < deadline:
+            try:
+                device = serial.Serial(serial_port, 115200, timeout=0.25, write_timeout=1)
+            except (serial.SerialException, OSError) as error:
+                _write_event(event_handle, "open-failed", port=serial_port, error=str(error))
+                if not args.reconnect:
+                    raise
+                time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                retry_delay = min(2.0, retry_delay * 2.0)
+                new_port, reason = resolve_target_port(args.identity, serial_number,
+                                                       fallback=serial_port)
+                if new_port and new_port != serial_port:
+                    _write_event(event_handle, "port-changed", old=serial_port, port=new_port)
+                    serial_port = new_port
+                elif reason:
+                    _write_event(event_handle, "resolve", reason=reason)
+                continue
+            retry_delay = 0.25
+            decoder = UsbStreamDecoder()
+            open_time = time.monotonic()
+            last_valid = open_time
+            _write_event(event_handle, "open", port=serial_port)
+            try:
+                device.dtr = True
+                device.rts = True
+                while time.monotonic() < deadline:
+                    chunk = device.read(4096)
+                    if chunk:
+                        if raw_handle is not None:
+                            raw_handle.write(chunk)
+                            raw_handle.flush()
+                        for record in decoder.feed(chunk):
+                            frames += 1
+                            captured_bytes += len(record["payload"])
+                            text_handle.write(record["payload"])
+                            text_handle.flush()
+                            received = time.time()
+                            host_ms = int((time.monotonic() - start) * 1000)
+                            row = json_row(record, received_at=received, host_ms=host_ms)
+                            json_handle.write(json.dumps(row, sort_keys=True) + "\n")
+                            json_handle.flush()
+                            last_valid = time.monotonic()
+                            boot = record["boot_id"]
+                            sequence = record["sequence"]
+                            dropped = record["dropped_bytes"]
+                            if previous is None or previous["boot_id"] != boot:
+                                print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
+                            else:
+                                expected = (previous["sequence"] + 1) & 0xFFFFFFFF
+                                if sequence != expected or dropped != previous["dropped_bytes"]:
+                                    print(
+                                        f"USB COM gap: boot={boot:08x} seq={sequence} "
+                                        f"expected={expected} dropped={dropped}",
+                                        file=sys.stderr,
+                                    )
+                            previous = {"boot_id": boot, "sequence": sequence,
+                                        "dropped_bytes": dropped}
+                    now = time.monotonic()
+                    if args.frame_timeout and now - last_valid >= args.frame_timeout and now - last_alarm >= args.frame_timeout:
+                        last_alarm = now
+                        _write_event(event_handle, "no-valid-frame", port=serial_port,
+                                     seconds=round(now - last_valid, 3),
+                                     boot_id=None if previous is None else previous["boot_id"],
+                                     sequence=None if previous is None else previous["sequence"])
+                        print(f"USB COM warning: no valid UXNL1 frame for {now - last_valid:.1f}s",
+                              file=sys.stderr)
+            except (serial.SerialException, OSError) as error:
+                _write_event(event_handle, "disconnect", port=serial_port, error=str(error),
+                             boot_id=None if previous is None else previous["boot_id"],
+                             sequence=None if previous is None else previous["sequence"])
+                try:
+                    device.close()
+                except Exception:
+                    pass
+                if not args.reconnect:
+                    raise
+                decoder = UsbStreamDecoder()
+                time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                retry_delay = min(2.0, retry_delay * 2.0)
+                new_port, reason = resolve_target_port(args.identity, serial_number,
+                                                       fallback=serial_port)
+                if new_port and new_port != serial_port:
+                    _write_event(event_handle, "port-changed", old=serial_port, port=new_port)
+                    serial_port = new_port
+                elif reason:
+                    _write_event(event_handle, "resolve", reason=reason)
+            else:
+                try:
+                    device.close()
+                except Exception:
+                    pass
+                if time.monotonic() < deadline:
+                    new_port, reason = resolve_target_port(args.identity, serial_number,
+                                                           fallback=serial_port)
+                    if new_port:
+                        serial_port = new_port
     finally:
+        text_handle.close()
+        json_handle.close()
+        event_handle.close()
         if raw_handle is not None:
             raw_handle.close()
-    write_jsonl(sidecar_path(output), records)
-    print(f"captured {len(records)} UXNL1 frame(s), {captured_bytes} payload bytes -> {output}",
+    print(f"captured {frames} UXNL1 frame(s), {captured_bytes} payload bytes -> {output}",
           file=sys.stderr)
 
 
@@ -255,6 +431,12 @@ def add_parser(sub):
                      help="capture duration; zero waits until interrupted")
     com.add_argument("--output", required=True, type=Path)
     com.add_argument("--raw-output", type=Path)
+    com.add_argument("--identity", help="target VID:PID (for example 1209:0001)")
+    com.add_argument("--serial", help="stable USB instance suffix for reconnect matching")
+    com.add_argument("--reconnect", action="store_true",
+                     help="re-open a matching port after read/write errors")
+    com.add_argument("--frame-timeout", type=float, default=5.0,
+                     help="warn after this many seconds without a valid frame")
     com.set_defaults(handler=cmd_com)
 
     decode = modes.add_parser("decode", help="decode a raw UXNL1 stream to text")

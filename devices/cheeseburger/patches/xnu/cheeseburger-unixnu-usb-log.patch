@@ -1,0 +1,114 @@
+--- a/osfmk/console/serial_general.c
++++ b/osfmk/console/serial_general.c
+@@ -40,6 +40,7 @@
+ #include <libkern/section_keywords.h>
+ 
+ extern void cons_cinput(char ch);               /* The BSD routine that gets characters */
++extern void unixnu_log_capture_kprintf(const char *line, unsigned long length);
+ 
+ SECURITY_READ_ONLY_LATE(unsigned int) serialmode;                               /* Serial mode keyboard and console control */
+ 
+@@ -181,6 +182,7 @@
+ 	info->str[info->pos] = '\0';
+ 	/* if newline, then try output to console */
+ 	if (ch == '\n' && info->flags & CONS_PB_WRITE_NEWLINE) {
++		unixnu_log_capture_kprintf(info->str, (unsigned long)info->pos);
+ 		console_write(info->str, info->pos);
+ 		info->pos            = 0;
+ 		info->str[info->pos] = '\0';
+
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -57,6 +57,8 @@
+ #include <arm/machine_routines.h>
+ 
+ #include <machine/atomic.h>
++
++extern void unixnu_log_cpu_tick(unsigned int cpu, unsigned int idle);
+ 
+ #include <san/kasan.h>
+ 
+@@ -488,6 +490,8 @@
+ 	uint64_t        new_idle_timeout_ticks = 0x0ULL, lastPop;
+ 	bool idle_disallowed = false;
+ 
++	unixnu_log_cpu_tick((unsigned int)cpu_data_ptr->cpu_id, 1);
++
+ 	if (__improbable((!idle_enable))) {
+ 		idle_disallowed = true;
+ 	} else if (__improbable(cpu_data_ptr->cpu_signal & SIGPdisabled)) {
+@@ -636,6 +640,7 @@
+ 	uint64_t        new_idle_timeout_ticks = 0x0ULL;
+ 	cpu_data_t     *cpu_data_ptr = getCpuDatap();
+ 
++	unixnu_log_cpu_tick((unsigned int)cpu_data_ptr->cpu_id, 0);
+ 	assert(exception_stack_pointer() != 0);
+ 
+ 	/* Back from WFI, unlock OSLAR and EDLAR. */
+
+--- a/osfmk/kern/priority.c
++++ b/osfmk/kern/priority.c
+@@ -78,6 +78,8 @@
+ #include <kern/machine.h>
+ #include <kern/policy_internal.h>
+ #include <kern/sched_clutch.h>
++
++extern void unixnu_log_cpu_tick(unsigned int cpu, unsigned int idle);
+ 
+ #ifdef CONFIG_MACH_APPROXIMATE_TIME
+ #include <machine/commpage.h>  /* for commpage_update_mach_approximate_time */
+@@ -107,6 +109,8 @@
+ 
+ 	assert(processor == current_processor());
+ 	assert(thread == current_thread());
++
++	unixnu_log_cpu_tick((unsigned int)processor->cpu_id, 0);
+ 
+ 	KDBG_RELEASE(MACHDBG_CODE(
+ 		    DBG_MACH_SCHED, MACH_SCHED_QUANTUM_EXPIRED) | DBG_FUNC_START);
+
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -1305,7 +1305,42 @@
+ 		proc_rele(p);
+ 	}
+ }
++
++int
++unixnu_log_sample_processes(char *out, size_t capacity, uint64_t *sample_ticks)
++{
++	proc_t p;
++	int sb = -1, sb_state = 0;
++	int bb = -1, bb_state = 0;
++	int ls = -1, ls_state = 0;
+ 
++	if (out == NULL || capacity == 0) {
++		return 0;
++	}
++	proc_list_lock();
++	for (p = allproc.lh_first; p != 0; p = p->p_list.le_next) {
++		if (p->p_name == NULL) {
++			continue;
++		}
++		if (strcmp(p->p_name, "SpringBoard") == 0) {
++			sb = proc_pid(p);
++			sb_state = (int)p->p_stat;
++		} else if (strcmp(p->p_name, "backboardd") == 0) {
++			bb = proc_pid(p);
++			bb_state = (int)p->p_stat;
++		} else if (strcmp(p->p_name, "lsd") == 0) {
++			ls = proc_pid(p);
++			ls_state = (int)p->p_stat;
++		}
++	}
++	proc_list_unlock();
++	if (sample_ticks != NULL) {
++		*sample_ticks = mach_absolute_time();
++	}
++	return snprintf(out, capacity, "S=%d:%d B=%d:%d L=%d:%d", sb, sb_state,
++	    bb, bb_state, ls, ls_state);
++}
++
+ void
+ proc_name_kdp(proc_t p, char * buf, int size)
+ {

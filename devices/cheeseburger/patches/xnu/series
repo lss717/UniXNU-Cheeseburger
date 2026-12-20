@@ -17,3 +17,4 @@ cheeseburger-window-memory-excluded-ranges.patch
 cheeseburger-memwired-booter-size-accounting.patch
 cheeseburger-desktop-observe.patch
 cheeseburger-ca-diag.patch
+cheeseburger-unixnu-usb-log.patch

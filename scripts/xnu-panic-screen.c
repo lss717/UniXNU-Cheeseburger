@@ -237,14 +237,23 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
   volatile struct vc_info *v = (volatile struct vc_info *)VINFO;
   struct ctx g;
   u32 row, col;
+  u64 elr, esr, far, mpidr, panic_lr;
 
   __asm__ volatile ("msr daifset, #15");
+  __asm__ volatile ("mrs %0, elr_el1" : "=r" (elr));
+  __asm__ volatile ("mrs %0, esr_el1" : "=r" (esr));
+  __asm__ volatile ("mrs %0, far_el1" : "=r" (far));
+  __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (mpidr));
+  panic_lr = (u64)__builtin_return_address(0);
   g.base = (u8 *)v->v_baseaddr;
   g.rb   = v->v_rowbytes;
   g.w    = v->v_width;
   g.h    = v->v_height;
 #ifndef PE_STATE
 #define PE_STATE 0UL
+#endif
+#ifndef USB_PANIC_SNAPSHOT
+#define USB_PANIC_SNAPSHOT 0UL
 #endif
   /* vinfo is normally installed by the native console. Without a native
    * display driver it can still be empty; PE_state.video retains the
@@ -303,6 +312,21 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
     g.log = (u8 *)PANIC_TEXT;
   }
   format (&g, fmt, args);
+  text (&g, "\npanic cpu="); number (&g, mpidr & 0xffu, 10, 0, 0);
+  hex (&g, " esr=", esr); hex (&g, " far=", far);
+  hex (&g, "\n elr=", elr); hex (&g, " lr=", panic_lr);
+#if USB_PANIC_SNAPSHOT
+  {
+    volatile const u32 *s = (volatile const u32 *)USB_PANIC_SNAPSHOT;
+    if (s[0] == 0x55535831u) {
+      text (&g, "\n usb tx="); number (&g, s[3], 10, 0, 0);
+      text (&g, " evt="); number (&g, s[4], 10, 0, 0);
+      text (&g, " port="); number (&g, s[5], 10, 0, 0);
+      text (&g, " op="); number (&g, s[8], 10, 0, 0);
+      text (&g, " err="); number (&g, s[13], 16, 0, 0);
+    }
+  }
+#endif
   /* The return addresses up the frame pointer chain: the exception entry links the panic's frames to the code that faulted, so this
    * names the callers the message leaves out. Stops at a pointer outside the kernel's range, a misaligned one or one that does not
    * move up the stack. */

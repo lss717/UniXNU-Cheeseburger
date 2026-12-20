@@ -23,6 +23,7 @@
 
 #include "CheeseburgerUsb.h"
 #include "CheeseburgerUsbPolicy.h"
+#include "native/USBConsoleBridge.h"
 #include "native/QcomUSB.h"
 #include "native/QcomUSBDevice.h"
 #include <IOKit/usb/IOUSBDeviceControlRequest.h>
@@ -299,6 +300,7 @@ private:
                 serial != nullptr ? serial->getLength() : 0);
         storeU32(&cheeseburger_usb_policy_state, policy.state);
         storeU32(&cheeseburger_usb_cdc_requested, policy.cdc_requested);
+        ml_usb_console_arm(policy.cdc_requested != 0);
         if (node != nullptr) {
             node->release();
         }

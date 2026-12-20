@@ -4,8 +4,20 @@
 // Exported by the project's ARM serial console patch. These calls never sleep
 // or allocate. Capture selection is an early boot argument; transport online
 // changes do not discard captured output. The driver consumes TX only with DTR.
+enum CheeseburgerUsbSnapshot {
+    kUsbSnapMagic = 0, kUsbSnapUpdates, kUsbSnapBootId, kUsbSnapTxSequence,
+    kUsbSnapEventSequence, kUsbSnapPortState, kUsbSnapLastSetup,
+    kUsbSnapLastControl, kUsbSnapLastOperation, kUsbSnapTxSubmit,
+    kUsbSnapTxComplete, kUsbSnapRxSubmit, kUsbSnapRxComplete,
+    kUsbSnapLastError, kUsbSnapLastEvent, kUsbSnapLastEventArg
+};
 extern "C" {
 unsigned ml_usb_console_read_tx(void *, unsigned);
 unsigned ml_usb_console_write_rx(const void *, unsigned);
 void ml_usb_console_set_enabled(bool);
+void ml_usb_console_arm(bool);
+void ml_usb_console_marker(uint32_t, const char *, unsigned);
+void ml_usb_console_note(uint32_t, uint32_t);
+void ml_usb_console_tx_complete(bool);
+extern volatile uint32_t cheeseburger_usb_panic_snapshot[16];
 }

@@ -128,6 +128,42 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn("SlotHeader", format_header)
 
 
+class HostCaptureTests(unittest.TestCase):
+    def test_json_row_records_host_receive_time_without_dropping_frame_fields(self):
+        record = {"boot_id": 7, "sequence": 4, "flags": 1, "type": 3,
+                  "dropped_bytes": 0, "source": "usb", "payload": b"ok"}
+        row = unixnu_log.json_row(record, received_at=123.5, host_ms=900)
+        self.assertEqual(row["sequence"], 4)
+        self.assertEqual(row["received_at"], 123.5)
+        self.assertEqual(row["host_ms"], 900)
+        self.assertEqual(row["payload_b64"], "b2s=")
+
+    def test_reconnect_match_requires_unique_identity_and_optional_serial(self):
+        old = unixnu_log._windows_ports
+        try:
+            unixnu_log._windows_ports = lambda: [
+                {"id": r"USB\VID_1209&PID_0001\AAA", "status": "OK", "port": "COM11", "service": "usbser"},
+                {"id": r"USB\VID_1209&PID_0001\BBB", "status": "OK", "port": "COM12", "service": "usbser"},
+            ]
+            self.assertEqual(unixnu_log.resolve_target_port("1209:0001")[0], None)
+            self.assertEqual(unixnu_log.resolve_target_port("1209:0001", "AAA"), ("COM11", None))
+            unixnu_log._windows_ports = lambda: [
+                {"id": r"USB\VID_1209&PID_0001\AAA", "status": "OK", "port": "COM13", "service": "usbser"},
+            ]
+            self.assertEqual(unixnu_log.resolve_target_port("1209:0001", "AAA"), ("COM13", None))
+        finally:
+            unixnu_log._windows_ports = old
+
+    def test_cli_parser_accepts_reconnect_identity_serial(self):
+        from unixnu.cli import parser
+        args = parser().parse_args(["log", "com", "COM11", "--seconds", "120",
+                                    "--output", "live.log", "--reconnect",
+                                    "--identity", "1209:0001", "--serial", "AAA"])
+        self.assertTrue(args.reconnect)
+        self.assertEqual(args.identity, "1209:0001")
+        self.assertEqual(args.serial, "AAA")
+
+
 class UsbFrameTests(unittest.TestCase):
     def test_crc16_ccitt_false_vector_matches_header_contract(self):
         self.assertEqual(unixnu_log.crc16(b"123456789"), 0x29B1)
