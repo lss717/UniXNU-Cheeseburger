@@ -814,6 +814,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('kCheeseburgerScalerFormatBGRA = 0x42475241U', display_source)
         self.assertIn('kCheeseburgerScalerRequestBytes = 0x170U', display_source)
         self.assertIn('setName("AppleM2ScalerCSCDriver")', display_source)
+        self.assertIn('setProperty("NativeSandboxGrantProcess", "backboardd")', display_source)
         self.assertIn('registerService();', display_source)
         self.assertIn('registerNotificationPort(mach_port_t port, UInt32 type', display_source)
         self.assertIn('nativeLegacySendAsyncResult(asyncReference, kIOReturnSuccess', display_source)
