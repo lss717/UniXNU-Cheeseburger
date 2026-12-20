@@ -69,7 +69,7 @@
 
 --- a/bsd/kern/kern_proc.c
 +++ b/bsd/kern/kern_proc.c
-@@ -1305,7 +1305,42 @@
+@@ -1305,7 +1305,58 @@
  		proc_rele(p);
  	}
  }
@@ -85,7 +85,7 @@
 +	int pid[3] = { -1, -1, -1 };
 +	int state[3] = { 0, 0, 0 };
 +	int index;
-+
+ 
 +	if (out == NULL || capacity == 0) {
 +		return 0;
 +	}
