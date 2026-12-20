@@ -31,6 +31,9 @@ extern "C" int native_legacy_original_swap_prepare(void *, void *, void *);
 extern "C" int native_legacy_original_swap_submit(void *, void *, IOUserClient *);
 extern "C" int proc_selfpid(void);
 extern "C" void cb_obs_redraw_status(void);
+extern "C" int cb_obs_error_tail(unsigned int which, char *out, unsigned int capacity);
+extern "C" volatile unsigned int cb_obs_err_writes, cb_obs_sb_err_writes;
+extern "C" volatile unsigned int cb_obs_setup_err_writes, cb_obs_ls_err_writes;
 extern "C" void proc_selfname(char *, int);
 
 // Bounded screen-visible and image-embedded observations (generic symbols).
@@ -1006,6 +1009,17 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
     const uint32_t surfMeta = __atomic_load_n(&native_legacy_swap_last_descriptor_metacast, __ATOMIC_RELAXED);
     const uint32_t surfBound = __atomic_load_n(&native_legacy_swap_last_bounds_ok, __ATOMIC_RELAXED);
     uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
+    char eb[40] = {}, sb[40] = {}, su[40] = {}, ls[40] = {};
+    (void)cb_obs_error_tail(0, eb, sizeof(eb));
+    (void)cb_obs_error_tail(1, sb, sizeof(sb));
+    (void)cb_obs_error_tail(2, su, sizeof(su));
+    (void)cb_obs_error_tail(3, ls, sizeof(ls));
+    const uint64_t exb0 = __atomic_load_n(&native_legacy_external_selector_bits[0], __ATOMIC_RELAXED);
+    const uint64_t exb1 = __atomic_load_n(&native_legacy_external_selector_bits[1], __ATOMIC_RELAXED);
+    const unsigned ew0 = __atomic_load_n(&cb_obs_err_writes, __ATOMIC_RELAXED);
+    const unsigned ew1 = __atomic_load_n(&cb_obs_sb_err_writes, __ATOMIC_RELAXED);
+    const unsigned ew2 = __atomic_load_n(&cb_obs_setup_err_writes, __ATOMIC_RELAXED);
+    const unsigned ew3 = __atomic_load_n(&cb_obs_ls_err_writes, __ATOMIC_RELAXED);
     uint64_t tick;
     uint64_t ns;
     tick = __atomic_load_n(&native_legacy_sample_src_first_tick, __ATOMIC_RELAXED);
@@ -1023,7 +1037,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         " sm=%u/%u/%u st=%u src=%u/%u pk=%u dst=%u/%u pk=%u ch=%u/%u ma=%u fmt=%x str=%llu/%llu"
         " sf=%ux%u/%x/%u al=%llu dl=%llu dm=%u/%u/%u k=%u/%u/%u"
         " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
-        " fs=%llu/%llu fsu=%llu lnb=%llu",
+        " fs=%llu/%llu fsu=%llu lnb=%llu exb=%llx/%llx ew=%u/%u/%u/%u"
+        " eb=%s sb=%s su=%s ls=%s",
         stage, started, super, hwCalls, hwResult, apple, plat, reg, regResult,
         clients, clientStatus, clientOk, native_legacy_client_names[0], clientPid, clientType,
         prep, prepStatus, submit, submitStatus, submitId, val, valOk, valReason,
@@ -1039,7 +1054,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         __atomic_load_n(&native_legacy_client_types[2],__ATOMIC_RELAXED),
         native_legacy_client_names[3], __atomic_load_n(&native_legacy_client_pids[3],__ATOMIC_RELAXED),
         __atomic_load_n(&native_legacy_client_types[3],__ATOMIC_RELAXED),
-        firstSrcUs, firstDstUs, firstSurfaceUs, lastNonblackUs);
+        firstSrcUs, firstDstUs, firstSurfaceUs, lastNonblackUs,
+        exb0, exb1, ew0, ew1, ew2, ew3, eb, sb, su, ls);
 }
 
 IOService *native_legacy_display_allocate(void) {
