@@ -8,10 +8,14 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
+#include <kern/backtrace.h>
 #include <kern/clock.h>
+#include <kern/task.h>
+#include <kern/thread.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
@@ -24,6 +28,11 @@ extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
 extern "C" uint64_t native_legacy_surface_width(OSObject *), native_legacy_surface_height(OSObject *);
 extern "C" uint64_t native_legacy_surface_stride(OSObject *), native_legacy_surface_allocation(OSObject *);
 extern "C" uint32_t native_legacy_surface_format(OSObject *), native_legacy_surface_planes(OSObject *);
+extern "C" uint32_t native_legacy_surface_bpe(OSObject *);
+extern "C" uint32_t native_legacy_surface_element_width(OSObject *);
+extern "C" uint32_t native_legacy_surface_element_height(OSObject *);
+extern "C" void *cheeseburger_iosurface_lookup(void *, uint32_t, task_t);
+extern "C" void cb_vm_shared_region_get_slide_info(task_t, uint32_t *, uint64_t *);
 extern "C" void native_legacy_vsync_notify(void *display, uint64_t timestamp, uint64_t continuousTime, uint64_t interval);
 extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" IOReturn native_legacy_original_apply_state_request(void *, const OriginalLegacyStateRequest *, bool);
@@ -40,6 +49,11 @@ extern "C" void cb_obs_redraw_status(void);
 extern "C" int cb_obs_error_tail(unsigned int which, char *out, unsigned int capacity);
 extern "C" volatile unsigned int cb_obs_err_writes, cb_obs_sb_err_writes;
 extern "C" volatile unsigned int cb_obs_setup_err_writes, cb_obs_ls_err_writes;
+extern "C" volatile unsigned int cb_obs_scaler_err_matches, cb_obs_scaler_bt_count;
+extern "C" volatile unsigned int cb_obs_scaler_err_slide;
+extern "C" volatile int cb_obs_scaler_bt_error;
+extern "C" volatile unsigned long long cb_obs_scaler_err_tid, cb_obs_scaler_err_tick;
+extern "C" uintptr_t cb_obs_scaler_bt[];
 extern "C" void proc_selfname(char *, int);
 
 // Bounded screen-visible and image-embedded observations (generic symbols).
@@ -178,6 +192,51 @@ volatile uint64_t native_legacy_sample_src_stride = 0;
 volatile uint64_t native_legacy_sample_dst_stride = 0;
 volatile uint32_t native_legacy_sample_submit_pid = 0;
 char native_legacy_sample_submit_name[16] = {};
+/* Bounded counters from the optional software IOSurfaceAccelerator. */
+volatile int native_legacy_scaler_start_result = -1;
+volatile uint32_t native_legacy_scaler_open_calls = 0;
+volatile uint32_t native_legacy_scaler_open_ok = 0;
+volatile uint32_t native_legacy_scaler_port_calls = 0;
+volatile uint32_t native_legacy_scaler_port_ok = 0;
+volatile uint32_t native_legacy_scaler_xform_calls = 0;
+volatile uint32_t native_legacy_scaler_xform_ok = 0;
+volatile uint32_t native_legacy_scaler_xform_fail = 0;
+volatile int native_legacy_scaler_last_status = -1;
+volatile uint32_t native_legacy_scaler_stage = 0;
+volatile uint32_t native_legacy_scaler_last_selector = 0;
+volatile uint64_t native_legacy_scaler_last_flags = 0;
+volatile uint32_t native_legacy_scaler_src_id = 0;
+volatile uint32_t native_legacy_scaler_dst_id = 0;
+volatile uint64_t native_legacy_scaler_sx = 0, native_legacy_scaler_sy = 0;
+volatile uint64_t native_legacy_scaler_sw = 0, native_legacy_scaler_sh = 0;
+volatile uint32_t native_legacy_scaler_dx = 0, native_legacy_scaler_dy = 0;
+volatile uint32_t native_legacy_scaler_dw = 0, native_legacy_scaler_dh = 0;
+volatile uint32_t native_legacy_scaler_src_w = 0, native_legacy_scaler_src_h = 0;
+volatile uint32_t native_legacy_scaler_dst_w = 0, native_legacy_scaler_dst_h = 0;
+volatile uint64_t native_legacy_scaler_src_stride = 0, native_legacy_scaler_dst_stride = 0;
+volatile uint64_t native_legacy_scaler_src_len = 0, native_legacy_scaler_dst_len = 0;
+volatile uint32_t native_legacy_scaler_src_format = 0, native_legacy_scaler_dst_format = 0;
+volatile uint32_t native_legacy_scaler_src_bpp = 0, native_legacy_scaler_dst_bpp = 0;
+volatile uint32_t native_legacy_scaler_src_ew = 0, native_legacy_scaler_src_eh = 0;
+volatile uint32_t native_legacy_scaler_dst_ew = 0, native_legacy_scaler_dst_eh = 0;
+volatile uint32_t native_legacy_scaler_src_planes = 0, native_legacy_scaler_dst_planes = 0;
+volatile uint32_t native_legacy_scaler_lookup_ok = 0;
+volatile uint32_t native_legacy_scaler_lookup_fail = 0;
+volatile uint32_t native_legacy_scaler_copy_ok = 0;
+volatile uint32_t native_legacy_scaler_copy_fail = 0;
+volatile uint64_t native_legacy_scaler_copy_bytes = 0;
+volatile uint32_t native_legacy_scaler_callback_needed = 0;
+volatile uint32_t native_legacy_scaler_callback_sent = 0;
+volatile uint32_t native_legacy_scaler_callback_ok = 0;
+volatile int native_legacy_scaler_callback_last = -1;
+volatile uint32_t native_legacy_scaler_src_nonblack = 0;
+volatile uint32_t native_legacy_scaler_dst_nonblack = 0;
+volatile uint64_t native_legacy_scaler_src_hash = 0;
+volatile uint64_t native_legacy_scaler_dst_hash = 0;
+volatile uint64_t native_legacy_scaler_src_first_tick = 0;
+volatile uint64_t native_legacy_scaler_dst_first_tick = 0;
+volatile uint32_t native_legacy_scaler_src_changes = 0;
+volatile uint32_t native_legacy_scaler_dst_changes = 0;
 }
 
 enum : uint32_t {
@@ -275,6 +334,29 @@ static void legacyPublishSample(uint32_t state, uint32_t srcNonblack,
         __atomic_store_n(&native_legacy_last_nonblack_tick, mach_absolute_time(),
             __ATOMIC_RELEASE);
     }
+}
+
+static uint32_t legacySwapStackLogs[3] = {};
+static void legacyCaptureSwapStack(uint32_t selector, uint32_t pid) {
+    const unsigned index = selector == 4 ? 0U : (selector == 5 ? 1U : 2U);
+    const uint32_t seen = __atomic_add_fetch(&legacySwapStackLogs[index], 1,
+        __ATOMIC_RELAXED);
+    if (seen > 2) return;
+    uintptr_t bt[10] = {};
+    struct backtrace_user_info info = BTUINFO_INIT;
+    const unsigned frames = backtrace_user(bt, 10, NULL, &info);
+    uint32_t slide = 0;
+    uint64_t base = 0;
+    cb_vm_shared_region_get_slide_info(current_task(), &slide, &base);
+    IOLog("CB-SWAP-BT sel=%u i=%u pid=%u tid=%llu tick=%llu slide=%x err=%d n=%u: "
+          "%llx %llx %llx %llx %llx %llx %llx %llx\n",
+        selector, seen, pid,
+        (unsigned long long)thread_tid(current_thread()),
+        (unsigned long long)mach_absolute_time(), slide, info.btui_error, frames,
+        (unsigned long long)bt[0], (unsigned long long)bt[1],
+        (unsigned long long)bt[2], (unsigned long long)bt[3],
+        (unsigned long long)bt[4], (unsigned long long)bt[5],
+        (unsigned long long)bt[6], (unsigned long long)bt[7]);
 }
 
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
@@ -573,6 +655,7 @@ int NativeLegacyDisplay::externalMethodGate(uint32_t selector) {
                 : &native_legacy_gate_bb_swap_cancel_calls;
             __atomic_add_fetch(bb, 1, __ATOMIC_RELAXED);
         }
+        legacyCaptureSwapStack(selector, pid);
     }
     sampleRawState();
     return 0;
@@ -1170,6 +1253,58 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
     const uint32_t fiNotifyOk = __atomic_load_n(&native_legacy_frameinfo_notify_ok, __ATOMIC_RELAXED);
     const int fiNotifyLast = __atomic_load_n(&native_legacy_frameinfo_notify_last, __ATOMIC_RELAXED);
     const uint32_t fiCallbackCalls = __atomic_load_n(&native_legacy_notification_state_calls, __ATOMIC_RELAXED);
+    const int scStart = __atomic_load_n(&native_legacy_scaler_start_result, __ATOMIC_RELAXED);
+    const uint32_t scOpenCalls = __atomic_load_n(&native_legacy_scaler_open_calls, __ATOMIC_RELAXED);
+    const uint32_t scOpenOk = __atomic_load_n(&native_legacy_scaler_open_ok, __ATOMIC_RELAXED);
+    const uint32_t scPortCalls = __atomic_load_n(&native_legacy_scaler_port_calls, __ATOMIC_RELAXED);
+    const uint32_t scPortOk = __atomic_load_n(&native_legacy_scaler_port_ok, __ATOMIC_RELAXED);
+    const uint32_t scXformCalls = __atomic_load_n(&native_legacy_scaler_xform_calls, __ATOMIC_RELAXED);
+    const uint32_t scXformOk = __atomic_load_n(&native_legacy_scaler_xform_ok, __ATOMIC_RELAXED);
+    const uint32_t scXformFail = __atomic_load_n(&native_legacy_scaler_xform_fail, __ATOMIC_RELAXED);
+    const int scLastStatus = __atomic_load_n(&native_legacy_scaler_last_status, __ATOMIC_RELAXED);
+    const uint32_t scStage = __atomic_load_n(&native_legacy_scaler_stage, __ATOMIC_RELAXED);
+    const uint32_t scLastSelector = __atomic_load_n(&native_legacy_scaler_last_selector, __ATOMIC_RELAXED);
+    const uint64_t scLastFlags = __atomic_load_n(&native_legacy_scaler_last_flags, __ATOMIC_RELAXED);
+    const uint32_t scSrcId = __atomic_load_n(&native_legacy_scaler_src_id, __ATOMIC_RELAXED);
+    const uint32_t scDstId = __atomic_load_n(&native_legacy_scaler_dst_id, __ATOMIC_RELAXED);
+    const uint32_t scSrcW = __atomic_load_n(&native_legacy_scaler_src_w, __ATOMIC_RELAXED);
+    const uint32_t scSrcH = __atomic_load_n(&native_legacy_scaler_src_h, __ATOMIC_RELAXED);
+    const uint32_t scDstW = __atomic_load_n(&native_legacy_scaler_dst_w, __ATOMIC_RELAXED);
+    const uint32_t scDstH = __atomic_load_n(&native_legacy_scaler_dst_h, __ATOMIC_RELAXED);
+    const uint64_t scSrcStride = __atomic_load_n(&native_legacy_scaler_src_stride, __ATOMIC_RELAXED);
+    const uint64_t scDstStride = __atomic_load_n(&native_legacy_scaler_dst_stride, __ATOMIC_RELAXED);
+    const uint32_t scSrcFormat = __atomic_load_n(&native_legacy_scaler_src_format, __ATOMIC_RELAXED);
+    const uint32_t scDstFormat = __atomic_load_n(&native_legacy_scaler_dst_format, __ATOMIC_RELAXED);
+    const uint32_t scSrcBpp = __atomic_load_n(&native_legacy_scaler_src_bpp, __ATOMIC_RELAXED);
+    const uint32_t scDstBpp = __atomic_load_n(&native_legacy_scaler_dst_bpp, __ATOMIC_RELAXED);
+    const uint32_t scCbNeeded = __atomic_load_n(&native_legacy_scaler_callback_needed, __ATOMIC_RELAXED);
+    const uint32_t scCbSent = __atomic_load_n(&native_legacy_scaler_callback_sent, __ATOMIC_RELAXED);
+    const uint32_t scCbOk = __atomic_load_n(&native_legacy_scaler_callback_ok, __ATOMIC_RELAXED);
+    const int scCbLast = __atomic_load_n(&native_legacy_scaler_callback_last, __ATOMIC_RELAXED);
+    const uint32_t scLookupOk = __atomic_load_n(&native_legacy_scaler_lookup_ok, __ATOMIC_RELAXED);
+    const uint32_t scLookupFail = __atomic_load_n(&native_legacy_scaler_lookup_fail, __ATOMIC_RELAXED);
+    const uint32_t scCopyOk = __atomic_load_n(&native_legacy_scaler_copy_ok, __ATOMIC_RELAXED);
+    const uint32_t scCopyFail = __atomic_load_n(&native_legacy_scaler_copy_fail, __ATOMIC_RELAXED);
+    const uint64_t scCopyBytes = __atomic_load_n(&native_legacy_scaler_copy_bytes, __ATOMIC_RELAXED);
+    const uint32_t scSrcNonblack = __atomic_load_n(&native_legacy_scaler_src_nonblack, __ATOMIC_RELAXED);
+    const uint32_t scDstNonblack = __atomic_load_n(&native_legacy_scaler_dst_nonblack, __ATOMIC_RELAXED);
+    const uint32_t scVisual = (scSrcNonblack == 0U) ?
+        (scDstNonblack == 0U ? 1U : 0U) : (scDstNonblack != 0U ? 1U : 0U);
+    const uint32_t scalerBtCount = __atomic_load_n(&cb_obs_scaler_bt_count, __ATOMIC_ACQUIRE);
+    static uint32_t scalerBtLogged = 0;
+    if (scalerBtCount && __atomic_exchange_n(&scalerBtLogged, 1, __ATOMIC_ACQ_REL) == 0) {
+        IOLog("CB-SCALER-ERR-BT matches=%u tid=%llx tick=%llu slide=%x err=%d n=%u: "
+              "%llx %llx %llx %llx %llx %llx %llx %llx\n",
+            __atomic_load_n(&cb_obs_scaler_err_matches, __ATOMIC_RELAXED),
+            __atomic_load_n(&cb_obs_scaler_err_tid, __ATOMIC_RELAXED),
+            __atomic_load_n(&cb_obs_scaler_err_tick, __ATOMIC_RELAXED),
+            __atomic_load_n(&cb_obs_scaler_err_slide, __ATOMIC_RELAXED),
+            __atomic_load_n(&cb_obs_scaler_bt_error, __ATOMIC_RELAXED), scalerBtCount,
+            (unsigned long long)cb_obs_scaler_bt[0], (unsigned long long)cb_obs_scaler_bt[1],
+            (unsigned long long)cb_obs_scaler_bt[2], (unsigned long long)cb_obs_scaler_bt[3],
+            (unsigned long long)cb_obs_scaler_bt[4], (unsigned long long)cb_obs_scaler_bt[5],
+            (unsigned long long)cb_obs_scaler_bt[6], (unsigned long long)cb_obs_scaler_bt[7]);
+    }
     uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
     char eb[40] = {}, sb[40] = {}, su[40] = {}, ls[40] = {};
     (void)cb_obs_error_tail(0, eb, sizeof(eb));
@@ -1203,6 +1338,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         " eg=%u/%u c1=%s:%u/%x c2=%s:%u/%x c3=%s:%u/%x"
         " fi=%u/%x/%u/%u/%u/%u/%u/%x/%u"
         " fs=%llu/%llu fsu=%llu lnb=%llu exb=%llx/%llx ew=%u/%u/%u/%u"
+        " sc=%d/%u/%u/%u/%u/%u/%u/%u/%d s=%u/%u/%llx i=%u/%u w=%u/%u:%u/%u r=%llu/%llu"
+        " f=%x/%x p=%u/%u c=%u/%u/%u/%d l=%u/%u y=%u/%u/%llu n=%u/%u/%u"
         " eb=%s sb=%s su=%s ls=%s",
         stage, started, super, hwCalls, hwResult, apple, plat, reg, regResult,
         clients, clientStatus, clientOk, native_legacy_client_names[0], clientPid, clientType,
@@ -1225,9 +1362,766 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         fiMaskCalls, fiMaskLast, fiStateCalls, fiStateLast, fiNotifyCalls, fiNotifySent,
         fiNotifyOk, (unsigned)fiNotifyLast, fiCallbackCalls,
         firstSrcUs, firstDstUs, firstSurfaceUs, lastNonblackUs,
-        exb0, exb1, ew0, ew1, ew2, ew3, eb, sb, su, ls);
+        exb0, exb1, ew0, ew1, ew2, ew3,
+        scStart, scOpenCalls, scOpenOk, scPortCalls, scPortOk,
+        scXformCalls, scXformOk, scXformFail, scLastStatus,
+        scStage, scLastSelector, (unsigned long long)scLastFlags,
+        scSrcId, scDstId, scSrcW, scSrcH, scDstW, scDstH,
+        (unsigned long long)scSrcStride, (unsigned long long)scDstStride,
+        scSrcFormat, scDstFormat, scSrcBpp, scDstBpp,
+        scCbNeeded, scCbSent, scCbOk, scCbLast,
+        scLookupOk, scLookupFail, scCopyOk, scCopyFail,
+        (unsigned long long)scCopyBytes,
+        scSrcNonblack, scDstNonblack, scVisual,
+        eb, sb, su, ls);
 }
 
 IOService *native_legacy_display_allocate(void) {
     return new NativeLegacyDisplay;
+}
+
+
+// ---------------------------------------------------------------------------
+// 20G81 IOSurfaceAccelerator software backend.
+//
+// The original AppleM2ScalerCSCDriver is prelinked in the kernelcache.  This
+// file only declares its exact 0x700-byte ABI skeleton; build-cheeseburger-
+// legacy-display.py binds its metaclass and C1/C2/D1/D2 entries to the audited
+// original code.  CheeseburgerSoftwareScaler is a normal subclass published
+// under the class name IOSurfaceAcceleratorCreate looks up.  Pixel work is
+// performed synchronously in the caller's IOSurface mappings; no hardware
+// engine, fake service or fabricated completion is involved.
+// ---------------------------------------------------------------------------
+class AppleM2ScalerCSCDriver : public IOService {
+    OSDeclareDefaultStructors(AppleM2ScalerCSCDriver)
+    unsigned char originalReserved[0x700 - sizeof(IOService)];
+};
+static_assert(sizeof(AppleM2ScalerCSCDriver) == 0x700,
+    "20G81 AppleM2ScalerCSCDriver instance extent");
+
+enum : uint32_t {
+    kCheeseburgerScalerRequestBytes = 0x170U,
+    kCheeseburgerScalerMaxDimension = 4096U,
+    kCheeseburgerScalerFormatBGRA = 0x42475241U,
+    kCheeseburgerScalerFlagNearest = 0x80U,
+    kCheeseburgerScalerFlagOptOutBlitClip = 0x100U,
+    kCheeseburgerScalerFlagLockInScaler = 0x200U,
+    kCheeseburgerScalerFlagSkipAsyncCallback = 0x400U,
+    kCheeseburgerScalerFlagFixUpscaling = 0x1000U,
+    kCheeseburgerScalerFlagDitherOne = 0x2000U,
+    kCheeseburgerScalerFlagSupported = kCheeseburgerScalerFlagNearest |
+        kCheeseburgerScalerFlagOptOutBlitClip | kCheeseburgerScalerFlagLockInScaler |
+        kCheeseburgerScalerFlagSkipAsyncCallback | kCheeseburgerScalerFlagFixUpscaling |
+        kCheeseburgerScalerFlagDitherOne,
+    kCheeseburgerScalerBtFrames = 10U
+};
+
+struct CheeseburgerScalerImage {
+    uint32_t width;
+    uint32_t height;
+    uint32_t format;
+    uint32_t bpp;
+    uint32_t elementWidth;
+    uint32_t elementHeight;
+    uint32_t planes;
+    uint64_t stride;
+    uint64_t memoryLength;
+    IOMemoryDescriptor *memory;
+};
+
+struct CheeseburgerScalerPlan {
+    uint64_t sx;
+    uint64_t sy;
+    uint64_t sw;
+    uint64_t sh;
+    uint32_t dx;
+    uint32_t dy;
+    uint32_t dw;
+    uint32_t dh;
+};
+
+struct CheeseburgerScalerSample {
+    uint32_t nonblack;
+    uint32_t points;
+    uint64_t digest;
+};
+
+static uint32_t legacyScalerU32(const uint8_t *p) {
+    uint32_t value = 0;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+static uint64_t legacyScalerU64(const uint8_t *p) {
+    uint64_t value = 0;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+static bool legacyScalerDescribe(OSObject *surface, CheeseburgerScalerImage *image) {
+    if (!surface || !image || !surface->metaCast("IOSurface")) return false;
+    IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+    if (!memory || !memory->metaCast("IOMemoryDescriptor")) return false;
+    const uint64_t width = native_legacy_surface_width(surface);
+    const uint64_t height = native_legacy_surface_height(surface);
+    bzero(image, sizeof(*image));
+    if (!width || !height || width > kCheeseburgerScalerMaxDimension ||
+        height > kCheeseburgerScalerMaxDimension) return false;
+    image->width = (uint32_t)width;
+    image->height = (uint32_t)height;
+    image->format = native_legacy_surface_format(surface);
+    image->bpp = native_legacy_surface_bpe(surface);
+    image->elementWidth = native_legacy_surface_element_width(surface);
+    image->elementHeight = native_legacy_surface_element_height(surface);
+    image->planes = native_legacy_surface_planes(surface);
+    image->stride = native_legacy_surface_stride(surface);
+    image->memoryLength = (uint64_t)memory->getLength();
+    image->memory = memory;
+    return true;
+}
+
+static bool legacyScalerLayoutSupported(const CheeseburgerScalerImage &image) {
+    return image.format == kCheeseburgerScalerFormatBGRA && image.bpp == 4 &&
+        image.elementWidth == 1 && image.elementHeight == 1 && image.planes == 0;
+}
+
+static bool legacyScalerBoundsSupported(const CheeseburgerScalerImage &image) {
+    if (!image.width || !image.height || image.width > kCheeseburgerScalerMaxDimension ||
+        image.height > kCheeseburgerScalerMaxDimension) return false;
+    const uint64_t rowBytes = (uint64_t)image.width * 4ULL;
+    if (image.stride < rowBytes || image.stride > UINT64_MAX / image.height) return false;
+    const uint64_t lastRow = (uint64_t)(image.height - 1U) * image.stride;
+    return lastRow <= image.memoryLength && rowBytes <= image.memoryLength - lastRow;
+}
+
+static bool legacyScalerSample(const volatile void *base,
+    const CheeseburgerScalerImage &image, CheeseburgerScalerSample *result) {
+    if (!base || !result || !legacyScalerBoundsSupported(image)) return false;
+    bzero(result, sizeof(*result));
+    const uintptr_t start = (uintptr_t)base;
+    if (start > UINTPTR_MAX - image.memoryLength) return false;
+    uint64_t digest = UINT64_C(14695981039346656037);
+    uint32_t nonblack = 0;
+    for (uint32_t gy = 0; gy < NATIVE_LEGACY_SAMPLE_GRID; ++gy) {
+        const uint32_t y = (uint32_t)(((uint64_t)gy * image.height) / NATIVE_LEGACY_SAMPLE_GRID);
+        const volatile unsigned char *row = (const volatile unsigned char *)
+            (start + (uint64_t)y * image.stride);
+        for (uint32_t gx = 0; gx < NATIVE_LEGACY_SAMPLE_GRID; ++gx) {
+            const uint32_t x = (uint32_t)(((uint64_t)gx * image.width) / NATIVE_LEGACY_SAMPLE_GRID);
+            const volatile unsigned char *px = row + (uint64_t)x * 4ULL;
+            const uint32_t value = (uint32_t)px[0] | ((uint32_t)px[1] << 8) |
+                ((uint32_t)px[2] << 16) | ((uint32_t)px[3] << 24);
+            if (value & 0x00ffffffU) ++nonblack;
+            digest ^= value;
+            digest *= UINT64_C(1099511628211);
+        }
+    }
+    result->nonblack = nonblack;
+    result->points = NATIVE_LEGACY_SAMPLE_GRID * NATIVE_LEGACY_SAMPLE_GRID;
+    result->digest = digest;
+    return true;
+}
+
+static uint64_t legacyScalerCoordinate(uint64_t origin, uint64_t span,
+    uint32_t position, uint32_t count) {
+    const uint64_t center = origin +
+        ((uint64_t)(2ULL * position + 1ULL) * span) / (2ULL * count);
+    const uint64_t lo = origin;
+    const uint64_t hi = span >= 65536ULL ? origin + span - 65536ULL : origin;
+    uint64_t value = center >= 32768ULL ? center - 32768ULL : 0ULL;
+    if (value < lo) value = lo;
+    if (value > hi) value = hi;
+    return value;
+}
+
+static void legacyScalerCopy(uint8_t *destination, const CheeseburgerScalerImage &dst,
+    const uint8_t *source, const CheeseburgerScalerImage &src,
+    const CheeseburgerScalerPlan &plan, uint64_t flags) {
+    const bool aligned = ((plan.sx | plan.sy | plan.sw | plan.sh) & 0xffffULL) == 0;
+    if (aligned && (plan.sw >> 16) == plan.dw && (plan.sh >> 16) == plan.dh) {
+        const uint64_t sx = plan.sx >> 16;
+        const uint64_t sy = plan.sy >> 16;
+        if (sx <= src.width - plan.dw && sy <= src.height - plan.dh) {
+            const uint32_t rowBytes = plan.dw * 4U;
+            for (uint32_t y = 0; y < plan.dh; ++y) {
+                const unsigned char *in = source + (sy + y) * src.stride + sx * 4ULL;
+                unsigned char *out = destination + (uint64_t)(plan.dy + y) * dst.stride +
+                    (uint64_t)plan.dx * 4ULL;
+                memcpy(out, in, rowBytes);
+            }
+            return;
+        }
+    }
+    const bool nearest = (flags & kCheeseburgerScalerFlagNearest) != 0;
+    for (uint32_t y = 0; y < plan.dh; ++y) {
+        const uint64_t fy = legacyScalerCoordinate(plan.sy, plan.sh, y, plan.dh);
+        uint32_t y0 = (uint32_t)(fy >> 16);
+        uint32_t y1 = y0 + 1U < src.height ? y0 + 1U : y0;
+        uint32_t wy = (uint32_t)(fy & 0xffffULL);
+        if (nearest) {
+            y0 = (uint32_t)((fy + 32768ULL) >> 16);
+            if (y0 >= src.height) y0 = src.height - 1U;
+            y1 = y0;
+            wy = 0;
+        }
+        unsigned char *row = destination + (uint64_t)(plan.dy + y) * dst.stride +
+            (uint64_t)plan.dx * 4ULL;
+        for (uint32_t x = 0; x < plan.dw; ++x) {
+            const uint64_t fx = legacyScalerCoordinate(plan.sx, plan.sw, x, plan.dw);
+            uint32_t x0 = (uint32_t)(fx >> 16);
+            uint32_t x1 = x0 + 1U < src.width ? x0 + 1U : x0;
+            uint32_t wx = (uint32_t)(fx & 0xffffULL);
+            if (nearest) {
+                x0 = (uint32_t)((fx + 32768ULL) >> 16);
+                if (x0 >= src.width) x0 = src.width - 1U;
+                x1 = x0;
+                wx = 0;
+            }
+            const unsigned char *a = source + (uint64_t)y0 * src.stride +
+                (uint64_t)x0 * 4ULL;
+            unsigned char *out = row + (uint64_t)x * 4ULL;
+            if (nearest) {
+                memcpy(out, a, 4);
+                continue;
+            }
+            const unsigned char *b = source + (uint64_t)y0 * src.stride +
+                (uint64_t)x1 * 4ULL;
+            const unsigned char *c = source + (uint64_t)y1 * src.stride +
+                (uint64_t)x0 * 4ULL;
+            const unsigned char *e = source + (uint64_t)y1 * src.stride +
+                (uint64_t)x1 * 4ULL;
+            for (unsigned channel = 0; channel < 4; ++channel) {
+                const uint64_t top = (uint64_t)a[channel] * (65536ULL - wx) +
+                    (uint64_t)b[channel] * wx;
+                const uint64_t bottom = (uint64_t)c[channel] * (65536ULL - wx) +
+                    (uint64_t)e[channel] * wx;
+                out[channel] = (uint8_t)((top * (65536ULL - wy) +
+                    bottom * wy + UINT64_C(0x80000000)) >> 32);
+            }
+        }
+    }
+}
+
+static void legacyScalerNoteFirstNonblack(volatile uint64_t *slot) {
+    uint64_t zero = 0;
+    (void)__atomic_compare_exchange_n(slot, &zero, mach_absolute_time(), false,
+        __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+static void legacyScalerLog(uint32_t sequence, const uint8_t *request,
+    const CheeseburgerScalerImage *src, const CheeseburgerScalerImage *dst,
+    IOReturn status) {
+    static uint32_t failureLogs = 0;
+    if (!request) return;
+    if (sequence > 6U) {
+        if (status == kIOReturnSuccess) return;
+        if (__atomic_add_fetch(&failureLogs, 1, __ATOMIC_RELAXED) > 8U) return;
+    }
+    const uint32_t srcId = legacyScalerU32(request);
+    const uint32_t dstId = legacyScalerU32(request + 4);
+    const uint64_t flags = legacyScalerU64(request + 0x20);
+    const uint64_t sx = legacyScalerU64(request + 0x28);
+    const uint64_t sy = legacyScalerU64(request + 0x30);
+    const uint64_t sw = legacyScalerU64(request + 0x38);
+    const uint64_t sh = legacyScalerU64(request + 0x40);
+    const uint32_t dx = legacyScalerU32(request + 0x58);
+    const uint32_t dy = legacyScalerU32(request + 0x5c);
+    const uint32_t dw = legacyScalerU32(request + 0x60);
+    const uint32_t dh = legacyScalerU32(request + 0x64);
+    IOLog("CB-SCALER seq=%u pid=%u flags=%llx ids=%u/%u rect=%llx,%llx,%llx,%llx>%u,%u,%u,%u "
+          "src=%ux%u/%x/%u/%u/%u/%u/%llu/%llu dst=%ux%u/%x/%u/%u/%u/%u/%llu/%llu status=%x\n",
+        sequence, (uint32_t)proc_selfpid(), (unsigned long long)flags, srcId, dstId,
+        (unsigned long long)sx, (unsigned long long)sy, (unsigned long long)sw,
+        (unsigned long long)sh, dx, dy, dw, dh,
+        src ? src->width : 0U, src ? src->height : 0U, src ? src->format : 0U,
+        src ? src->bpp : 0U, src ? src->elementWidth : 0U, src ? src->elementHeight : 0U,
+        src ? src->planes : 0U, (unsigned long long)(src ? src->stride : 0ULL),
+        (unsigned long long)(src ? src->memoryLength : 0ULL),
+        dst ? dst->width : 0U, dst ? dst->height : 0U, dst ? dst->format : 0U,
+        dst ? dst->bpp : 0U, dst ? dst->elementWidth : 0U, dst ? dst->elementHeight : 0U,
+        dst ? dst->planes : 0U, (unsigned long long)(dst ? dst->stride : 0ULL),
+        (unsigned long long)(dst ? dst->memoryLength : 0ULL), (unsigned)status);
+}
+
+class CheeseburgerScalerClient : public IOUserClient {
+    OSDeclareDefaultStructors(CheeseburgerScalerClient)
+    IOLock *stateLock;
+    task_t ownerTask;
+    mach_port_t notifyPort;
+    bool connectionClosed;
+    uint64_t completed;
+    IOReturn transformRequest(const uint8_t *request, size_t size);
+public:
+    bool initWithTask(task_t task, void *security, UInt32 type,
+        OSDictionary *properties) override;
+    IOReturn clientClose() override;
+    void stop(IOService *provider) override;
+    void free() override;
+    IOReturn registerNotificationPort(mach_port_t port, UInt32 type,
+        io_user_reference_t refCon) override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *arguments,
+        IOExternalMethodDispatch *dispatch = NULL, OSObject *target = NULL,
+        void *reference = NULL) override;
+};
+OSDefineMetaClassAndStructors(CheeseburgerScalerClient, IOUserClient)
+
+class CheeseburgerSoftwareScaler : public AppleM2ScalerCSCDriver {
+    OSDeclareDefaultStructors(CheeseburgerSoftwareScaler)
+public:
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    IOReturn newUserClient(task_t task, void *security, UInt32 type,
+        OSDictionary *properties, IOUserClient **client) override;
+};
+OSDefineMetaClassAndStructors(CheeseburgerSoftwareScaler, AppleM2ScalerCSCDriver)
+
+static IOService *legacyScalerSurfaceRoot;
+
+class CheeseburgerScalerLock {
+    IOLock *lock;
+public:
+    explicit CheeseburgerScalerLock(IOLock *value) : lock(value) {
+        if (lock) IOLockLock(lock);
+    }
+    ~CheeseburgerScalerLock() {
+        if (lock) IOLockUnlock(lock);
+    }
+};
+
+bool CheeseburgerSoftwareScaler::start(IOService *provider) {
+    native_legacy_scaler_start_result = 0;
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("offline-scaler-cpu", &enabled, sizeof(enabled)) || enabled != 1U) {
+        native_legacy_scaler_start_result = 0;
+        return false;
+    }
+    if (!provider || !IOService::start(provider)) {
+        native_legacy_scaler_start_result = -2;
+        return false;
+    }
+    OSDictionary *matching = IOService::nameMatching("IOCoreSurfaceRoot");
+    IOService *root = matching ? IOService::waitForMatchingService(matching, 1000000000ULL) : nullptr;
+    OSSafeReleaseNULL(matching);
+    if (!root) {
+        native_legacy_scaler_start_result = -3;
+        IOService::stop(provider);
+        return false;
+    }
+    OSSafeReleaseNULL(legacyScalerSurfaceRoot);
+    legacyScalerSurfaceRoot = root;
+
+    OSDictionary *caps = OSDictionary::withCapacity(8);
+    if (!caps) {
+        native_legacy_scaler_start_result = -4;
+        IOService::stop(provider);
+        return false;
+    }
+    static const struct {
+        const char *key;
+        uint64_t value;
+    } capabilityFields[] = {
+        {"IOSurfaceAcceleratorCapabilitiesMinSourceWidth", 1ULL},
+        {"IOSurfaceAcceleratorCapabilitiesMinSourceHeight", 1ULL},
+        {"IOSurfaceAcceleratorCapabilitiesMaxSourceWidth", kCheeseburgerScalerMaxDimension},
+        {"IOSurfaceAcceleratorCapabilitiesMaxSourceHeight", kCheeseburgerScalerMaxDimension},
+        {"IOSurfaceAcceleratorCapabilitiesMinDestWidth", 1ULL},
+        {"IOSurfaceAcceleratorCapabilitiesMinDestHeight", 1ULL},
+        {"IOSurfaceAcceleratorCapabilitiesMaxDestWidth", kCheeseburgerScalerMaxDimension},
+        {"IOSurfaceAcceleratorCapabilitiesMaxDestHeight", kCheeseburgerScalerMaxDimension},
+    };
+    bool capsOk = true;
+    for (unsigned i = 0; i < sizeof(capabilityFields) / sizeof(capabilityFields[0]); ++i) {
+        OSNumber *number = OSNumber::withNumber(capabilityFields[i].value, 64);
+        if (!number) { capsOk = false; break; }
+        capsOk = caps->setObject(capabilityFields[i].key, number) && capsOk;
+        number->release();
+    }
+    if (capsOk) capsOk = setProperty("IOSurfaceAcceleratorCapabilitiesDict", caps);
+    caps->release();
+    if (!capsOk) {
+        native_legacy_scaler_start_result = -5;
+        OSSafeReleaseNULL(legacyScalerSurfaceRoot);
+        IOService::stop(provider);
+        return false;
+    }
+    setName("AppleM2ScalerCSCDriver");
+    setProperty("IOUserClientClass", "CheeseburgerScalerClient");
+    registerService();
+    native_legacy_scaler_start_result = 1;
+    IOLog("CB-SCALER started CPU BGRA8 service\n");
+    return true;
+}
+
+void CheeseburgerSoftwareScaler::stop(IOService *provider) {
+    OSSafeReleaseNULL(legacyScalerSurfaceRoot);
+    IOService::stop(provider);
+}
+
+IOReturn CheeseburgerSoftwareScaler::newUserClient(task_t task, void *security,
+    UInt32 type, OSDictionary *properties, IOUserClient **client) {
+    if (!client) return kIOReturnBadArgument;
+    *client = nullptr;
+    __atomic_add_fetch(&native_legacy_scaler_open_calls, 1, __ATOMIC_RELAXED);
+    if (type != 0 || isInactive()) return kIOReturnUnsupported;
+    CheeseburgerScalerClient *connection = new CheeseburgerScalerClient;
+    if (!connection) return kIOReturnNoMemory;
+    if (!connection->initWithTask(task, security, type, properties) ||
+        !connection->attach(this)) {
+        connection->release();
+        return kIOReturnError;
+    }
+    if (!connection->start(this)) {
+        connection->detach(this);
+        connection->release();
+        return kIOReturnError;
+    }
+    *client = connection;
+    __atomic_add_fetch(&native_legacy_scaler_open_ok, 1, __ATOMIC_RELAXED);
+    return kIOReturnSuccess;
+}
+
+bool CheeseburgerScalerClient::initWithTask(task_t task, void *security, UInt32 type,
+    OSDictionary *properties) {
+    stateLock = IOLockAlloc();
+    ownerTask = task;
+    notifyPort = MACH_PORT_NULL;
+    connectionClosed = true;
+    completed = 0;
+    if (!stateLock) return false;
+    if (!IOUserClient::initWithTask(task, security, type, properties)) {
+        IOLockFree(stateLock);
+        stateLock = nullptr;
+        return false;
+    }
+    connectionClosed = false;
+    return true;
+}
+
+void CheeseburgerScalerClient::stop(IOService *provider) {
+    if (stateLock) {
+        CheeseburgerScalerLock guard(stateLock);
+        connectionClosed = true;
+        if (notifyPort != MACH_PORT_NULL) {
+            const mach_port_t old = notifyPort;
+            notifyPort = MACH_PORT_NULL;
+            (void)releaseNotificationPort(old);
+        }
+    }
+    IOUserClient::stop(provider);
+}
+
+IOReturn CheeseburgerScalerClient::clientClose() {
+    if (stateLock) {
+        CheeseburgerScalerLock guard(stateLock);
+        connectionClosed = true;
+        if (notifyPort != MACH_PORT_NULL) {
+            const mach_port_t old = notifyPort;
+            notifyPort = MACH_PORT_NULL;
+            (void)releaseNotificationPort(old);
+        }
+    }
+    terminate();
+    return kIOReturnSuccess;
+}
+
+void CheeseburgerScalerClient::free() {
+    if (stateLock) {
+        if (notifyPort != MACH_PORT_NULL) {
+            (void)releaseNotificationPort(notifyPort);
+            notifyPort = MACH_PORT_NULL;
+        }
+        IOLockFree(stateLock);
+        stateLock = nullptr;
+    }
+    IOUserClient::free();
+}
+
+IOReturn CheeseburgerScalerClient::registerNotificationPort(mach_port_t port, UInt32 type,
+    io_user_reference_t refCon) {
+    if (!stateLock) return kIOReturnNotReady;
+    CheeseburgerScalerLock guard(stateLock);
+    __atomic_add_fetch(&native_legacy_scaler_port_calls, 1, __ATOMIC_RELAXED);
+    if (connectionClosed || isInactive()) return kIOReturnNoDevice;
+    if (type != 0 || refCon != 0) return kIOReturnBadArgument;
+    const mach_port_t old = notifyPort;
+    notifyPort = port;
+    if (old != MACH_PORT_NULL) (void)releaseNotificationPort(old);
+    __atomic_add_fetch(&native_legacy_scaler_port_ok, 1, __ATOMIC_RELAXED);
+    return kIOReturnSuccess;
+}
+
+IOReturn CheeseburgerScalerClient::externalMethod(uint32_t selector,
+    IOExternalMethodArguments *arguments, IOExternalMethodDispatch *, OSObject *, void *) {
+    if (!stateLock) return kIOReturnNotReady;
+    CheeseburgerScalerLock guard(stateLock);
+    if (connectionClosed || isInactive()) return kIOReturnNoDevice;
+    if (!arguments) return kIOReturnBadArgument;
+    __atomic_store_n(&native_legacy_scaler_last_selector, selector, __ATOMIC_RELAXED);
+    if (ownerTask != current_task()) return kIOReturnNotPermitted;
+    if (selector == 5U) {
+        if (arguments->scalarInputCount || arguments->structureInputDescriptor ||
+            arguments->structureInput || arguments->structureInputSize ||
+            arguments->structureOutputSize || arguments->structureOutputDescriptor ||
+            arguments->asyncReferenceCount || !arguments->scalarOutput ||
+            arguments->scalarOutputCount != 1U) {
+            return kIOReturnBadArgument;
+        }
+        arguments->scalarOutput[0] = 0;
+        return kIOReturnSuccess;
+    }
+    if (arguments->scalarInputCount || arguments->scalarOutputCount ||
+        arguments->structureOutputSize || arguments->structureOutputDescriptor ||
+        arguments->asyncReferenceCount) {
+        return kIOReturnBadArgument;
+    }
+    if (selector == 2U) {
+        if (arguments->structureInputDescriptor || arguments->structureInputSize) {
+            return kIOReturnBadArgument;
+        }
+        return kIOReturnSuccess;
+    }
+    if (selector != 1U) return kIOReturnUnsupported;
+    if (arguments->structureInputDescriptor || !arguments->structureInput ||
+        arguments->structureInputSize != kCheeseburgerScalerRequestBytes) {
+        return kIOReturnBadArgument;
+    }
+    return transformRequest((const uint8_t *)arguments->structureInput,
+        arguments->structureInputSize);
+}
+
+IOReturn CheeseburgerScalerClient::transformRequest(const uint8_t *request, size_t size) {
+    const uint32_t sequence = __atomic_add_fetch(&native_legacy_scaler_xform_calls, 1,
+        __ATOMIC_RELAXED);
+    IOReturn status = kIOReturnBadArgument;
+    CheeseburgerScalerImage srcImage = {};
+    CheeseburgerScalerImage dstImage = {};
+    OSObject *srcSurface = nullptr;
+    OSObject *dstSurface = nullptr;
+    IOMemoryMap *srcMap = nullptr;
+    IOMemoryMap *dstMap = nullptr;
+    bool srcPrepared = false;
+    bool dstPrepared = false;
+    uint64_t callback = 0, refcon = 0, argument = 0, flags = 0;
+    CheeseburgerScalerPlan plan = {};
+    bool callbackNeeded = false;
+    __atomic_store_n(&native_legacy_scaler_stage, 1, __ATOMIC_RELAXED);
+    if (!request || size != kCheeseburgerScalerRequestBytes) goto done;
+    const uint32_t srcId = legacyScalerU32(request);
+    const uint32_t dstId = legacyScalerU32(request + 4);
+    callback = legacyScalerU64(request + 8);
+    refcon = legacyScalerU64(request + 16);
+    argument = legacyScalerU64(request + 24);
+    flags = legacyScalerU64(request + 32);
+    __atomic_store_n(&native_legacy_scaler_src_id, srcId, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_id, dstId, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_last_flags, flags, __ATOMIC_RELAXED);
+    if (!srcId || !dstId || srcId == dstId) goto done;
+    if ((flags & ~(uint64_t)kCheeseburgerScalerFlagSupported) != 0ULL) {
+        status = kIOReturnUnsupported;
+        goto done;
+    }
+    callbackNeeded = callback != 0ULL &&
+        (flags & kCheeseburgerScalerFlagSkipAsyncCallback) == 0ULL;
+    if (callbackNeeded) {
+        __atomic_add_fetch(&native_legacy_scaler_callback_needed, 1, __ATOMIC_RELAXED);
+        if (notifyPort == MACH_PORT_NULL) {
+            status = kIOReturnNotReady;
+            goto done;
+        }
+    }
+    __atomic_store_n(&native_legacy_scaler_stage, 2, __ATOMIC_RELAXED);
+    if (!legacyScalerSurfaceRoot || !ownerTask) {
+        status = kIOReturnNotReady;
+        goto done;
+    }
+    srcSurface = (OSObject *)cheeseburger_iosurface_lookup(legacyScalerSurfaceRoot, srcId, ownerTask);
+    if (!srcSurface) {
+        __atomic_add_fetch(&native_legacy_scaler_lookup_fail, 1, __ATOMIC_RELAXED);
+        status = kIOReturnNotFound;
+        goto done;
+    }
+    __atomic_add_fetch(&native_legacy_scaler_lookup_ok, 1, __ATOMIC_RELAXED);
+    dstSurface = (OSObject *)cheeseburger_iosurface_lookup(legacyScalerSurfaceRoot, dstId, ownerTask);
+    if (!dstSurface) {
+        __atomic_add_fetch(&native_legacy_scaler_lookup_fail, 1, __ATOMIC_RELAXED);
+        status = kIOReturnNotFound;
+        goto done;
+    }
+    __atomic_add_fetch(&native_legacy_scaler_lookup_ok, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_stage, 3, __ATOMIC_RELAXED);
+    if (!legacyScalerDescribe(srcSurface, &srcImage) ||
+        !legacyScalerDescribe(dstSurface, &dstImage)) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    __atomic_store_n(&native_legacy_scaler_src_w, srcImage.width, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_h, srcImage.height, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_w, dstImage.width, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_h, dstImage.height, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_stride, srcImage.stride, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_stride, dstImage.stride, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_len, srcImage.memoryLength, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_len, dstImage.memoryLength, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_format, srcImage.format, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_format, dstImage.format, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_bpp, srcImage.bpp, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_bpp, dstImage.bpp, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_ew, srcImage.elementWidth, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_eh, srcImage.elementHeight, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_ew, dstImage.elementWidth, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_eh, dstImage.elementHeight, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_planes, srcImage.planes, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_planes, dstImage.planes, __ATOMIC_RELAXED);
+    if (!legacyScalerLayoutSupported(srcImage) || !legacyScalerLayoutSupported(dstImage)) {
+        status = kIOReturnUnsupported;
+        goto done;
+    }
+    if (!legacyScalerBoundsSupported(srcImage) || !legacyScalerBoundsSupported(dstImage)) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    if (srcImage.memory == dstImage.memory) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    plan.sx = legacyScalerU64(request + 0x28);
+    plan.sy = legacyScalerU64(request + 0x30);
+    plan.sw = legacyScalerU64(request + 0x38);
+    plan.sh = legacyScalerU64(request + 0x40);
+    plan.dx = legacyScalerU32(request + 0x58);
+    plan.dy = legacyScalerU32(request + 0x5c);
+    plan.dw = legacyScalerU32(request + 0x60);
+    plan.dh = legacyScalerU32(request + 0x64);
+    if ((plan.sx | plan.sy | plan.sw | plan.sh) == 0ULL) {
+        plan.sx = 0ULL;
+        plan.sy = 0ULL;
+        plan.sw = (uint64_t)srcImage.width << 16;
+        plan.sh = (uint64_t)srcImage.height << 16;
+    }
+    if ((plan.dx | plan.dy | plan.dw | plan.dh) == 0U) {
+        plan.dx = 0U;
+        plan.dy = 0U;
+        plan.dw = dstImage.width;
+        plan.dh = dstImage.height;
+    }
+    __atomic_store_n(&native_legacy_scaler_sx, plan.sx, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_sy, plan.sy, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_sw, plan.sw, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_sh, plan.sh, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dx, plan.dx, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dy, plan.dy, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dw, plan.dw, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dh, plan.dh, __ATOMIC_RELAXED);
+    const uint64_t sxMax = (uint64_t)srcImage.width << 16;
+    const uint64_t syMax = (uint64_t)srcImage.height << 16;
+    if (!plan.sw || !plan.sh || plan.sx >= sxMax || plan.sy >= syMax ||
+        plan.sw > sxMax - plan.sx || plan.sh > syMax - plan.sy) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    if (!plan.dw || !plan.dh || plan.dx >= dstImage.width || plan.dy >= dstImage.height ||
+        plan.dw > dstImage.width - plan.dx || plan.dh > dstImage.height - plan.dy) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    __atomic_store_n(&native_legacy_scaler_stage, 4, __ATOMIC_RELAXED);
+    IOReturn prep = srcImage.memory->prepare(kIODirectionIn);
+    if (prep != kIOReturnSuccess) { status = prep; goto done; }
+    srcPrepared = true;
+    prep = dstImage.memory->prepare(kIODirectionOut);
+    if (prep != kIOReturnSuccess) { status = prep; goto done; }
+    dstPrepared = true;
+    __atomic_store_n(&native_legacy_scaler_stage, 5, __ATOMIC_RELAXED);
+    srcMap = srcImage.memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
+    dstMap = dstImage.memory->map(kIOMapAnywhere | kIOMapCopybackCache);
+    if (!srcMap || !dstMap || !srcMap->getVirtualAddress() || !dstMap->getVirtualAddress() ||
+        srcMap->getLength() < srcImage.memoryLength ||
+        dstMap->getLength() < dstImage.memoryLength) {
+        status = kIOReturnVMError;
+        goto done;
+    }
+    const uintptr_t srcVa = (uintptr_t)srcMap->getVirtualAddress();
+    const uintptr_t dstVa = (uintptr_t)dstMap->getVirtualAddress();
+    if (srcVa > UINTPTR_MAX - srcImage.memoryLength ||
+        dstVa > UINTPTR_MAX - dstImage.memoryLength ||
+        !(srcVa + srcImage.memoryLength <= dstVa ||
+          dstVa + dstImage.memoryLength <= srcVa)) {
+        status = kIOReturnBadArgument;
+        goto done;
+    }
+    __atomic_store_n(&native_legacy_scaler_stage, 6, __ATOMIC_RELAXED);
+    CheeseburgerScalerSample srcSample = {};
+    CheeseburgerScalerSample dstSample = {};
+    (void)legacyScalerSample((const volatile void *)(uintptr_t)srcVa, srcImage, &srcSample);
+    legacyScalerCopy((uint8_t *)(uintptr_t)dstVa, dstImage,
+        (const uint8_t *)(uintptr_t)srcVa, srcImage, plan, flags);
+    __asm__ volatile("dsb sy" ::: "memory");
+    OSMemoryBarrier();
+    (void)legacyScalerSample((const volatile void *)(uintptr_t)dstVa, dstImage, &dstSample);
+    __atomic_store_n(&native_legacy_scaler_src_nonblack, srcSample.nonblack, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_nonblack, dstSample.nonblack, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_src_hash, srcSample.digest, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_dst_hash, dstSample.digest, __ATOMIC_RELAXED);
+    if (srcSample.nonblack) legacyScalerNoteFirstNonblack(&native_legacy_scaler_src_first_tick);
+    if (dstSample.nonblack) legacyScalerNoteFirstNonblack(&native_legacy_scaler_dst_first_tick);
+    __atomic_add_fetch(&native_legacy_scaler_copy_ok, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&native_legacy_scaler_copy_bytes,
+        (uint64_t)plan.dw * plan.dh * 4ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_stage, 7, __ATOMIC_RELAXED);
+    status = kIOReturnSuccess;
+
+done:
+    if (dstMap) OSSafeReleaseNULL(dstMap);
+    if (srcMap) OSSafeReleaseNULL(srcMap);
+    if (dstPrepared) dstImage.memory->complete(kIODirectionOut);
+    if (srcPrepared) srcImage.memory->complete(kIODirectionIn);
+    if (dstSurface) OSSafeReleaseNULL(dstSurface);
+    if (srcSurface) OSSafeReleaseNULL(srcSurface);
+    if (status == kIOReturnSuccess && callbackNeeded) {
+        OSAsyncReference64 asyncReference = {};
+        setAsyncReference64(asyncReference, notifyPort, (mach_vm_address_t)callback,
+            (io_user_reference_t)refcon, ownerTask);
+        io_user_reference_t resultArgument = (io_user_reference_t)argument;
+        const IOReturn sent = nativeLegacySendAsyncResult(asyncReference, kIOReturnSuccess,
+            &resultArgument, 1, kIOUserNotifyOptionCanDrop);
+        __atomic_add_fetch(&native_legacy_scaler_callback_sent, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&native_legacy_scaler_callback_last, (int)sent, __ATOMIC_RELAXED);
+        if (sent == kIOReturnSuccess) {
+            __atomic_add_fetch(&native_legacy_scaler_callback_ok, 1, __ATOMIC_RELAXED);
+        } else {
+            status = sent;
+        }
+    }
+    if (status == kIOReturnSuccess) {
+        __atomic_add_fetch(&native_legacy_scaler_xform_ok, 1, __ATOMIC_RELAXED);
+        completed += 1ULL;
+    } else {
+        __atomic_add_fetch(&native_legacy_scaler_xform_fail, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&native_legacy_scaler_copy_fail, 1, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&native_legacy_scaler_last_status, (int)status, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_scaler_stage, status == kIOReturnSuccess ? 8U : 9U,
+        __ATOMIC_RELAXED);
+    legacyScalerLog(sequence, request, &srcImage, &dstImage, status);
+    return status;
+}
+
+extern "C" int native_legacy_scaler_start(IOService *provider) {
+    CheeseburgerSoftwareScaler *service = new CheeseburgerSoftwareScaler;
+    if (!service) {
+        native_legacy_scaler_start_result = -6;
+        return 0;
+    }
+    if (!service->init() || !service->attach(provider)) {
+        native_legacy_scaler_start_result = -7;
+        service->release();
+        return 0;
+    }
+    if (!service->start(provider)) {
+        service->detach(provider);
+        service->release();
+        return 0;
+    }
+    service->release();
+    return 1;
 }
