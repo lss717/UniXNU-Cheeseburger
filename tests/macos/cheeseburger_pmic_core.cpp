@@ -60,14 +60,14 @@ int main()
     assert(!hapticOffsetWritable(kHapStatus));
 
     // Conservative profile: LRA + sine + buffer + ZXD_EOP/period32,
-    // 1392 mV, 400 mA, 505 kHz, stock 4255 us rate, low-amplitude samples.
+    // 2088 mV normal PVT1 limit, 400 mA, 505 kHz, stock 4255 us rate and 0x28 samples.
     uint8_t out = 0;
     assert(hapticConservativeWriteValue(kHapActuatorType, 0xffU, &out) && out == 0xfeU);
     assert(hapticConservativeWriteValue(kHapWaveShape, 0xffU, &out) && out == 0xfeU);
     assert(hapticConservativeWriteValue(kHapPlayMode, 0x01U, &out) && out == 0x11U);
     assert(hapticConservativeWriteValue(kHapLraAutoRes, 0x7fU, &out) && out == 0x43U);
     assert(hapticConservativeWriteValue(kHapLraAutoRes, 0xffU, &out) && out == 0xc3U);
-    assert(hapticConservativeWriteValue(kHapVmax, 0x00U, &out) && out == 0x18U);
+    assert(hapticConservativeWriteValue(kHapVmax, 0x00U, &out) && out == 0x24U);
     assert(hapticConservativeWriteValue(kHapIlim, 0xffU, &out) && out == 0xfeU);
     assert(hapticConservativeWriteValue(kHapScDebounce, 0x07U, &out) && out == 0x01U);
     assert(hapticConservativeWriteValue(kHapRateCfg1, 0U, &out) && out == 0x53U);
@@ -77,7 +77,7 @@ int main()
     assert(hapticConservativeWriteValue(kHapWaveRepeat, 0x77U, &out) && out == 0x04U);
     for (uint8_t i = 0; i < 8U; ++i) {
         assert(hapticConservativeWriteValue(kHapWaveSampleBase + i, 0xffU, &out));
-        assert(out == kHapConservativeAmplitude);
+        assert(out == kHapNormalAmplitude);
     }
     assert(!hapticConservativeWriteValue(kHapSecAccess, 0U, &out));
     assert(hapticEnableValue(0x01U, true) == 0x81U);

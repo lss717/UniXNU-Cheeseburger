@@ -1461,8 +1461,8 @@ public:
                 if (!hapticNowNs(&afterNs)) afterNs = preStart;
                 hapticStarted(&haptic_, afterNs);
                 IOLog("CB-HAP start seq=%u dur_us=%u vmax_mv=%u amp=%02x enable=%02x play=%02x status=%02x\n",
-                      seq, haptic_.durationUs, kHapConservativeVmaxMv,
-                      kHapConservativeAmplitude, hapticEnable_, hapticPlay_, hapticStatus_);
+                      seq, haptic_.durationUs, kHapNormalVmaxMv,
+                      kHapNormalAmplitude, hapticEnable_, hapticPlay_, hapticStatus_);
             } else {
                 hapticFaulted_ = true;
                 ++hapticFaults_;
