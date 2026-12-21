@@ -1,0 +1,415 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1846,7 +1846,7 @@
+ #endif
+ extern char *exit_reason_get_string_desc(os_reason_t exit_reason);
+ 
+-#define CB_OBS_TARGET_COUNT 8
++#define CB_OBS_TARGET_COUNT 11
+ 
+ struct cb_obs_target {
+ 	const char *name;
+@@ -1867,6 +1867,7 @@
+ 	volatile unsigned long long last_exit_ms;
+ 	char first_exit_desc[96];
+ 	char last_exit_desc[96];
++	volatile unsigned int abnormal;
+ };
+ 
+ static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
+@@ -1878,6 +1879,11 @@
+ 	{ "MobileGestaltHelper", 0 },
+ 	{ "Setup", 0 },
+ 	{ "runningboardd", 0 },
++	/* Keep the original eight indices stable: existing observers and the
++	 * screen telemetry refer to them by position. */
++	{ "AegirPoster", 0 },
++	{ "mediaserverd", 0 },
++	{ "watchdogd", 0 },
+ };
+ 
+ volatile unsigned int cb_obs_launchd_seen = 0;
+@@ -1994,6 +2000,27 @@
+ static volatile unsigned int cb_obs_last_transfer_ok = 0;
+ static volatile unsigned long long cb_obs_last_transfer_ms = 0;
+ 
++/* Language-switch generation diagnostics.  A new SpringBoard exec records a
++ * transfer baseline and schedules bounded stack samples at 5/15/30/60 s.  The
++ * first successful submit from the new PID clears the generation so no extra
++ * samples are taken after a real frame recovers. */
++#define CB_OBS_GEN_DELAY_COUNT 4
++#define CB_OBS_GEN_STACK_FRAMES 12
++#define CB_OBS_GEN_ROLES 3
++static const unsigned int cb_obs_gen_delays[CB_OBS_GEN_DELAY_COUNT] = {
++	5, 15, 30, 60
++};
++static volatile unsigned int cb_obs_gen_next;
++static volatile unsigned int cb_obs_gen_active;
++static volatile unsigned int cb_obs_gen_pid;
++static volatile unsigned int cb_obs_gen_baseline_transfer;
++static volatile unsigned int cb_obs_gen_recovered;
++static volatile unsigned int cb_obs_gen_busy;
++static volatile unsigned long long cb_obs_gen_start_abs_us;
++static volatile unsigned long long cb_obs_gen_start_tick;
++static struct cb_obs_ulock_event cb_obs_gen_last_wait[CB_OBS_GEN_ROLES];
++static volatile unsigned int cb_obs_gen_wait_seq[CB_OBS_GEN_ROLES];
++
+ #define CB_OBS_LS_ROLE_UNKNOWN 0
+ #define CB_OBS_LS_ROLE_MOBILE 1
+ #define CB_OBS_LS_ROLE_SYSTEM 2
+@@ -2593,6 +2620,12 @@
+ 		__atomic_add_fetch(&cb_obs_ulock_unfair, 1, __ATOMIC_RELAXED);
+ 		cb_obs_ulock_latest_unfair[role] = event;
+ 	}
++	if (__atomic_load_n(&cb_obs_gen_active, __ATOMIC_ACQUIRE) != 0 &&
++	    role < CB_OBS_GEN_ROLES) {
++		cb_obs_gen_last_wait[role] = event;
++		__atomic_add_fetch(&cb_obs_gen_wait_seq[role], 1,
++		    __ATOMIC_RELEASE);
++	}
+ 	__atomic_store_n(&cb_obs_ulock_busy, 0, __ATOMIC_RELEASE);
+ }
+ 
+@@ -2735,6 +2768,25 @@
+ 	if (ok != previous) {
+ 		__atomic_store_n(&cb_obs_last_transfer_ms, cb_obs_elapsed_ms(),
+ 		    __ATOMIC_RELEASE);
++		unsigned int gen = __atomic_load_n(&cb_obs_gen_active,
++		    __ATOMIC_ACQUIRE);
++		unsigned int gen_pid = __atomic_load_n(&cb_obs_gen_pid,
++		    __ATOMIC_ACQUIRE);
++		unsigned int submit_pid = __atomic_load_n(
++		    &native_legacy_sample_submit_pid, __ATOMIC_ACQUIRE);
++		if (gen != 0 && gen_pid != 0 && submit_pid == gen_pid &&
++		    __atomic_load_n(&cb_obs_gen_recovered,
++		    __ATOMIC_ACQUIRE) == 0 &&
++		    __atomic_exchange_n(&cb_obs_gen_recovered, 1,
++		    __ATOMIC_ACQ_REL) == 0) {
++			uint64_t ns = 0;
++			absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++			printf("CB-GEN-FRAME gen=%u pid=%u submit=%u ok=%u base=%u "
++			    "t_us=%llu\n", gen, gen_pid, submit_pid, ok,
++			    __atomic_load_n(&cb_obs_gen_baseline_transfer,
++			    __ATOMIC_ACQUIRE),
++			    (unsigned long long)(ns / 1000ULL));
++		}
+ 	}
+ }
+ 
+@@ -2879,6 +2931,196 @@
+ 	__atomic_store_n(&cb_obs_sample_round, sample_no, __ATOMIC_RELEASE);
+ 	__atomic_store_n(&cb_obs_sample_busy, 0, __ATOMIC_RELEASE);
+ 	cb_obs_redraw_status_force();
++}
++
++static unsigned long long
++cb_obs_abs_us(void)
++{
++	uint64_t ns = 0;
++
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	return ns / 1000ULL;
++}
++
++struct cb_obs_gen_stack {
++	int pid;
++	unsigned long long tid;
++	unsigned int frames;
++	int error;
++	unsigned int slide;
++	unsigned long long slide_base;
++	uintptr_t bt[CB_OBS_GEN_STACK_FRAMES];
++};
++static struct cb_obs_gen_stack cb_obs_gen_stacks[CB_OBS_GEN_ROLES];
++
++static void
++cb_obs_gen_sample_stack(struct cb_obs_target *target,
++    struct cb_obs_gen_stack *sample)
++{
++	proc_t p;
++	task_t task;
++	thread_t main_thread;
++
++	memset(sample, 0, sizeof(*sample));
++	sample->error = -101;
++	if (target == NULL || target->alive == 0 || target->last_pid <= 0) {
++		return;
++	}
++	p = proc_find(target->last_pid);
++	if (p == NULL) {
++		return;
++	}
++	sample->pid = proc_getpid(p);
++	task = proc_task(p);
++	cb_vm_shared_region_get_slide_info(task, &sample->slide,
++	    &sample->slide_base);
++	main_thread = get_firstthread(task);
++	if (main_thread != NULL) {
++		struct backtrace_user_info info = BTUINFO_INIT;
++		struct backtrace_control ctl = { .btc_user_thread = main_thread };
++
++		sample->frames = backtrace_user(sample->bt,
++		    CB_OBS_GEN_STACK_FRAMES, &ctl, &info);
++		sample->tid = thread_tid(main_thread);
++		sample->error = info.btui_error;
++		thread_deallocate(main_thread);
++	} else {
++		sample->error = -102;
++	}
++	proc_rele(p);
++}
++
++static void
++cb_obs_gen_callback(thread_call_param_t param0, thread_call_param_t param1)
++{
++	uintptr_t key = (uintptr_t)param0;
++	unsigned int gen = (unsigned int)(key >> 8);
++	unsigned int delay_index = (unsigned int)(key & 0xffU);
++	unsigned int ok;
++	unsigned int elapsed_ms = 0;
++	uint64_t tick_delta;
++	uint64_t ns_delta = 0;
++	unsigned long long t_us;
++	char addrs[192];
++	const char *who[CB_OBS_GEN_ROLES] = { "backboardd", "SpringBoard", "lsd" };
++
++	(void)param1;
++	if (delay_index >= CB_OBS_GEN_DELAY_COUNT ||
++	    __atomic_load_n(&cb_obs_gen_active, __ATOMIC_ACQUIRE) != gen ||
++	    __atomic_load_n(&cb_obs_gen_recovered, __ATOMIC_ACQUIRE) != 0) {
++		return;
++	}
++	if (__atomic_exchange_n(&cb_obs_gen_busy, 1, __ATOMIC_ACQ_REL) != 0) {
++		printf("CB-GEN-SKIP gen=%u delay=%u busy=1\n", gen,
++		    cb_obs_gen_delays[delay_index]);
++		return;
++	}
++	ok = __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE);
++	if (ok != __atomic_load_n(&cb_obs_gen_baseline_transfer,
++	    __ATOMIC_ACQUIRE)) {
++		/* The heartbeat normally logs the exact first new-PID submit.  Keep
++		 * this fallback so a delayed observation still stops extra samples. */
++		if (__atomic_exchange_n(&cb_obs_gen_recovered, 1,
++		    __ATOMIC_ACQ_REL) == 0) {
++			printf("CB-GEN-RECOVER gen=%u pid=%u delay=%u ok=%u base=%u "
++			    "t_us=%llu\n", gen,
++			    __atomic_load_n(&cb_obs_gen_pid, __ATOMIC_ACQUIRE),
++			    cb_obs_gen_delays[delay_index], ok,
++			    __atomic_load_n(&cb_obs_gen_baseline_transfer,
++			    __ATOMIC_ACQUIRE), cb_obs_abs_us());
++		}
++		__atomic_store_n(&cb_obs_gen_busy, 0, __ATOMIC_RELEASE);
++		return;
++	}
++	cb_obs_gen_sample_stack(&cb_obs_targets[0], &cb_obs_gen_stacks[0]);
++	cb_obs_gen_sample_stack(&cb_obs_targets[1], &cb_obs_gen_stacks[1]);
++	cb_obs_gen_sample_stack(&cb_obs_targets[4], &cb_obs_gen_stacks[2]);
++	tick_delta = mach_absolute_time() -
++	    __atomic_load_n(&cb_obs_gen_start_tick, __ATOMIC_ACQUIRE);
++	absolutetime_to_nanoseconds(tick_delta, &ns_delta);
++	elapsed_ms = (unsigned int)(ns_delta / 1000000ULL);
++	t_us = cb_obs_abs_us();
++	printf("CB-GEN-SAMPLE gen=%u pid=%u delay=%u elapsed_ms=%u t_us=%llu "
++	    "start_us=%llu ok=%u base=%u\n", gen,
++	    __atomic_load_n(&cb_obs_gen_pid, __ATOMIC_ACQUIRE),
++	    cb_obs_gen_delays[delay_index], elapsed_ms, t_us,
++	    __atomic_load_n(&cb_obs_gen_start_abs_us, __ATOMIC_ACQUIRE), ok,
++	    __atomic_load_n(&cb_obs_gen_baseline_transfer,
++	    __ATOMIC_ACQUIRE));
++	for (unsigned int slot = 0; slot < CB_OBS_GEN_ROLES; slot++) {
++		struct cb_obs_gen_stack *sample = &cb_obs_gen_stacks[slot];
++		size_t off = 0;
++		unsigned int frames = sample->frames;
++
++		addrs[0] = '\0';
++		if (frames > CB_OBS_GEN_STACK_FRAMES) {
++			frames = CB_OBS_GEN_STACK_FRAMES;
++		}
++		for (unsigned int i = 0; i < frames && off < sizeof(addrs); i++) {
++			int n = snprintf(addrs + off, sizeof(addrs) - off, "%s%08llX",
++			    i == 0 ? "" : "/",
++			    cb_obs_cache_off(sample->bt[i]));
++			if (n < 0 || (size_t)n >= sizeof(addrs) - off) {
++				break;
++			}
++			off += (size_t)n;
++		}
++		printf("CB-GEN-BT gen=%u who=%s pid=%d tid=%llx frames=%u "
++		    "err=%d slide=%x base=%llx bt=%s\n", gen, who[slot],
++		    sample->pid, sample->tid, sample->frames, sample->error,
++		    sample->slide, sample->slide_base,
++		    addrs[0] == '\0' ? "-" : addrs);
++	}
++	for (unsigned int role = 0; role < CB_OBS_GEN_ROLES; role++) {
++		struct cb_obs_ulock_event event = cb_obs_gen_last_wait[role];
++
++		printf("CB-GEN-WAIT gen=%u who=%s n=%u pid=%d addr=%llx op=%x "
++		    "waiter=%llx owner=%llx at_ms=%llu\n", gen, who[role],
++		    __atomic_load_n(&cb_obs_gen_wait_seq[role], __ATOMIC_ACQUIRE),
++		    event.pid, event.addr, event.operation, event.waiter_tid,
++		    event.owner_tid, event.when_ms);
++	}
++	__atomic_store_n(&cb_obs_gen_busy, 0, __ATOMIC_RELEASE);
++}
++
++static void
++cb_obs_schedule_generation(proc_t p)
++{
++	unsigned int gen = __atomic_add_fetch(&cb_obs_gen_next, 1,
++	    __ATOMIC_ACQ_REL);
++	unsigned int baseline;
++
++	if (gen == 0) {
++		gen = __atomic_add_fetch(&cb_obs_gen_next, 1, __ATOMIC_ACQ_REL);
++	}
++	baseline = __atomic_load_n(&native_legacy_transfer_ok,
++	    __ATOMIC_ACQUIRE);
++	memset(cb_obs_gen_last_wait, 0, sizeof(cb_obs_gen_last_wait));
++	memset((void *)cb_obs_gen_wait_seq, 0, sizeof(cb_obs_gen_wait_seq));
++	__atomic_store_n(&cb_obs_gen_pid, (unsigned int)proc_getpid(p),
++	    __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_gen_baseline_transfer, baseline,
++	    __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_gen_recovered, 0, __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_gen_start_tick, mach_absolute_time(),
++	    __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_gen_start_abs_us, cb_obs_abs_us(),
++	    __ATOMIC_RELEASE);
++	__atomic_store_n(&cb_obs_gen_active, gen, __ATOMIC_RELEASE);
++	printf("CB-GEN-EXEC gen=%u pid=%u t_us=%llu base=%u\n", gen,
++	    (unsigned int)proc_getpid(p), cb_obs_abs_us(), baseline);
++	for (unsigned int i = 0; i < CB_OBS_GEN_DELAY_COUNT; i++) {
++		thread_call_t call = thread_call_allocate(cb_obs_gen_callback,
++		    (thread_call_param_t)(uintptr_t)(((uint64_t)gen << 8) | i));
++		uint64_t deadline = 0;
++
++		if (call == NULL) {
++			continue;
++		}
++		clock_interval_to_deadline(cb_obs_gen_delays[i], 1000000000U,
++		    &deadline);
++		thread_call_enter_delayed(call, deadline);
++	}
+ }
+ 
+ static unsigned int
+@@ -5689,6 +5931,9 @@
+ 		} else {
+ 			__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
+ 		}
++		if (t == &cb_obs_targets[1]) {
++			cb_obs_schedule_generation(p);
++		}
+ 	}
+ }
+ 
+@@ -5939,6 +6184,92 @@
+ 	}
+ }
+ 
++static void
++cb_obs_log_exit_diag(proc_t p, struct cb_obs_target *t, int rv,
++    unsigned int ns, unsigned long long code, const char *desc,
++    unsigned int abnormal, unsigned long long when_ms)
++{
++	uintptr_t bt[CB_OBS_GEN_STACK_FRAMES] = {};
++	unsigned int frames = 0;
++	int bt_error = -1;
++	unsigned int exit_kind = 3;
++	int exit_code = -1;
++	int term_signal = 0;
++	unsigned int slide = 0;
++	unsigned long long slide_base = 0;
++	unsigned long long tid = 0;
++	unsigned long long state_pc = 0;
++	unsigned long long fault_far = 0;
++	unsigned long long fault_esr = 0;
++	unsigned int state_error = 1;
++	unsigned int exc_error = 1;
++	unsigned int uu_exception = 0;
++	unsigned long long uu_code = 0;
++	unsigned long long uu_subcode = 0;
++	thread_t current = current_thread();
++	char addrs[192];
++	size_t off = 0;
++
++	if (WIFEXITED(rv)) {
++		exit_kind = 1;
++		exit_code = WEXITSTATUS(rv);
++	} else if (WIFSIGNALED(rv)) {
++		exit_kind = 2;
++		term_signal = WTERMSIG(rv);
++	}
++	if (current != THREAD_NULL) {
++		struct backtrace_user_info info = BTUINFO_INIT;
++
++		tid = thread_tid(current);
++		frames = backtrace_user(bt, CB_OBS_GEN_STACK_FRAMES, NULL, &info);
++		bt_error = info.btui_error;
++		struct uthread *ut = get_bsdthread_info(current);
++		if (ut != NULL) {
++			uu_exception = ut->uu_exception;
++			uu_code = (unsigned long long)ut->uu_code;
++			uu_subcode = (unsigned long long)ut->uu_subcode;
++		}
++#if defined(__arm64__)
++		arm_thread_state64_t ts = {};
++		mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
++		kern_return_t kr = thread_getstatus(current, ARM_THREAD_STATE64,
++		    (thread_state_t)&ts, &state_count);
++		state_error = kr == KERN_SUCCESS ? 0 : (unsigned int)kr;
++		if (kr == KERN_SUCCESS) {
++			state_pc = (unsigned long long)ts.pc;
++		}
++		arm_exception_state64_t es = {};
++		state_count = ARM_EXCEPTION_STATE64_COUNT;
++		kr = thread_getstatus(current, ARM_EXCEPTION_STATE64,
++		    (thread_state_t)&es, &state_count);
++		exc_error = kr == KERN_SUCCESS ? 0 : (unsigned int)kr;
++		if (kr == KERN_SUCCESS) {
++			fault_far = (unsigned long long)es.far;
++			fault_esr = (unsigned long long)es.esr;
++		}
++#endif
++	}
++	cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &slide_base);
++	addrs[0] = '\0';
++	for (unsigned int i = 0; i < frames && off < sizeof(addrs); i++) {
++		int n = snprintf(addrs + off, sizeof(addrs) - off, "%s%08llX",
++		    i == 0 ? "" : "/", cb_obs_cache_off(bt[i]));
++		if (n < 0 || (size_t)n >= sizeof(addrs) - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	printf("CB-EXDIAG %s[%d] n=%u ms=%llu rv=%d kind=%u ec=%d sig=%d "
++	    "reason=%u/%llx desc='%s' curpid=%d tid=%llx slide=%x base=%llx "
++	    "pc=%llx st=%u esr=%llx far=%llx exst=%u uu=%u/%llx/%llx "
++	    "bt=%u/e%d:%s\n", t->name, proc_getpid(p), abnormal, when_ms, rv,
++	    exit_kind, exit_code, term_signal, ns, code, desc,
++	    current_proc() != NULL ? proc_getpid(current_proc()) : 0, tid,
++	    slide, slide_base, state_pc, state_error, fault_esr, fault_far,
++	    exc_error, uu_exception, uu_code, uu_subcode, frames, bt_error,
++	    addrs[0] == '\0' ? "-" : addrs);
++}
++
+ void
+ cb_obs_note_exit(proc_t p, int rv)
+ {
+@@ -5982,6 +6313,16 @@
+ 		cb_obs_ls_note_exit(p, rv, ms, desc);
+ 	} else if (t->last_pid == proc_getpid(p)) {
+ 		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
++	}
++	if (t >= &cb_obs_targets[8] && t <= &cb_obs_targets[10] &&
++	    (ns != 0 || code != 0 || WIFSIGNALED(rv) ||
++	    (WIFEXITED(rv) && WEXITSTATUS(rv) != 0))) {
++		unsigned int abnormal = __atomic_add_fetch(&t->abnormal, 1,
++		    __ATOMIC_ACQ_REL);
++		if (abnormal <= 2) {
++			cb_obs_log_exit_diag(p, t, rv, ns, code, desc,
++			    abnormal, ms);
++		}
+ 	}
+ }
+ 

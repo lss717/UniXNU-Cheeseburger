@@ -1037,6 +1037,33 @@ class CheeseburgerTargetTests(unittest.TestCase):
             self.assertEqual(ctx.device.resolve(), (ROOT / 'devices/cheeseburger').resolve())
             self.assertEqual(ctx.soc.path, soc)
 
+    def test_switch_diagnostics_and_real_fps_contract(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertIn('cheeseburger-zswitch-diag.patch', series)
+        self.assertEqual(series[-1], 'cheeseburger-zswitch-diag.patch')
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-zswitch-diag.patch').read_text(encoding='utf-8')
+        self.assertIn('CB_OBS_TARGET_COUNT 11', patch)
+        self.assertIn('{ "AegirPoster", 0 }', patch)
+        self.assertIn('{ "mediaserverd", 0 }', patch)
+        self.assertIn('{ "watchdogd", 0 }', patch)
+        self.assertIn('cb_obs_schedule_generation(p);', patch)
+        self.assertIn('cb_obs_gen_delays[CB_OBS_GEN_DELAY_COUNT] = {', patch)
+        self.assertIn('CB-GEN-EXEC', patch)
+        self.assertIn('CB-GEN-FRAME', patch)
+        self.assertIn('CB-GEN-SAMPLE', patch)
+        self.assertIn('CB-GEN-BT', patch)
+        self.assertIn('CB-GEN-WAIT', patch)
+        self.assertIn('CB-EXDIAG', patch)
+        self.assertIn('native_legacy_sample_submit_pid', patch)
+        self.assertIn('abnormal <= 2', patch)
+
+        display = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
+        self.assertIn('native_legacy_swap_complete_calls', display)
+        self.assertIn('native_legacy_swap_complete_ticks[128]', display)
+        self.assertIn('completeCurrentSwap();\n        const uint64_t completeTick = mach_absolute_time();', display)
+        self.assertIn('fr=%u/%u/%llu/%u/%u/%u/%u/%u', display)
+        self.assertIn('fpsMilli, fpsFrames', display)
+
     def test_ci_and_readme_name_the_new_default(self):
         workflow = (ROOT / '.github/workflows/macos.yml').read_text(encoding='utf-8')
         self.assertIn('UNIXNU_DEVICE: ${{ github.workspace }}/devices/cheeseburger', workflow)
