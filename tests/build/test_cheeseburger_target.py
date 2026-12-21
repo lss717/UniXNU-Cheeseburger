@@ -1050,12 +1050,19 @@ class CheeseburgerTargetTests(unittest.TestCase):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('cb-statusbar-legacy=1', board['payload']['kernel_args'])
         fixups = board['payload']['text_fixups']
-        self.assertEqual(fixups, ['dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6'])
-        fixup = fixups[0].split(',')
-        self.assertEqual(fixup[0], 'dyld_shared_cache_arm64.07')
-        self.assertEqual(len(bytes.fromhex(fixup[2])), len(bytes.fromhex(fixup[3])))
-        self.assertEqual(bytes.fromhex(fixup[2]), bytes.fromhex('fd7bbfa9fd030091'))
-        self.assertEqual(bytes.fromhex(fixup[3]), bytes.fromhex('00008052c0035fd6'))
+        self.assertEqual(fixups, [
+            'dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6',
+            'dyld_shared_cache_arm64.25,f7a1c8,c3060054,36000014',
+            'dyld_shared_cache_arm64.25,f7a240,61fcffb4,1f2003d5',
+        ])
+        for fixup in fixups:
+            fields = fixup.split(',')
+            self.assertEqual(len(bytes.fromhex(fields[2])), len(bytes.fromhex(fields[3])))
+        self.assertEqual(fixups[1].split(',')[0], 'dyld_shared_cache_arm64.25')
+        self.assertEqual(fixups[1].split(',')[2], 'c3060054')
+        self.assertEqual(fixups[1].split(',')[3], '36000014')
+        self.assertEqual(fixups[2].split(',')[2], '61fcffb4')
+        self.assertEqual(fixups[2].split(',')[3], '1f2003d5')
 
     def test_switch_diagnostics_and_real_fps_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
