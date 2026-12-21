@@ -32,5 +32,22 @@
         "PhysicalDeviceUniqueID": "CheeseburgerTouch"
       }
     }
+  },
+  {
+    "bundle": "com.apple.iokit.IOHIDFamily",
+    "name": "Cheeseburger Virtual Consumer Control",
+    "personality": {
+      "CFBundleIdentifier": "com.apple.iokit.IOHIDFamily",
+      "IOClass": "IOHIDEventDriver",
+      "IOProviderClass": "IOHIDInterface",
+      "IOProbeScore": 60000,
+      "HIDDefaultBehavior": "",
+      "DeviceUsagePairs": [
+        { "DeviceUsagePage": 12, "DeviceUsage": 1 }
+      ],
+      "IOPropertyMatch": {
+        "HIDVirtualDevice": true
+      }
+    }
   }
 ]

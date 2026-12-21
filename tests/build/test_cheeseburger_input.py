@@ -100,9 +100,25 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertEqual(board['kernel']['prelink']['extra_personalities'], 'prelink-personalities.json')
         specs = json.loads((ROOT / 'devices/cheeseburger/prelink-personalities.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(specs), 2)
-        by_marker = {item['personality']['IOPropertyMatch']['PhysicalDeviceUniqueID']: item for item in specs}
+        self.assertEqual(len(specs), 3)
+        by_marker = {item['personality']['IOPropertyMatch'].get('PhysicalDeviceUniqueID'): item
+                     for item in specs if 'PhysicalDeviceUniqueID' in item['personality']['IOPropertyMatch']}
         self.assertEqual(set(by_marker), {'CheeseburgerKeys', 'CheeseburgerTouch'})
+        virtual = [item for item in specs if item['personality']['IOPropertyMatch'] == {'HIDVirtualDevice': True}]
+        self.assertEqual(len(virtual), 1)
+        virtual = virtual[0]
+        virtual_personality = virtual['personality']
+        self.assertEqual(virtual['bundle'], 'com.apple.iokit.IOHIDFamily')
+        self.assertEqual(virtual['name'], 'Cheeseburger Virtual Consumer Control')
+        self.assertEqual(virtual_personality['CFBundleIdentifier'], 'com.apple.iokit.IOHIDFamily')
+        self.assertEqual(virtual_personality['IOClass'], 'IOHIDEventDriver')
+        self.assertEqual(virtual_personality['IOProviderClass'], 'IOHIDInterface')
+        self.assertEqual(virtual_personality['IOProbeScore'], 60000)
+        self.assertEqual(virtual_personality['DeviceUsagePairs'],
+                         [{'DeviceUsagePage': 12, 'DeviceUsage': 1}])
+        self.assertEqual(virtual_personality['HIDDefaultBehavior'], '')
+        self.assertNotIn('IOMatchDefer', virtual_personality)
+        self.assertNotIn('Transport', virtual_personality)
         expected = {
             'CheeseburgerKeys': (12, 1, 'Consumer'),
             'CheeseburgerTouch': (13, 4, 'Touch'),
