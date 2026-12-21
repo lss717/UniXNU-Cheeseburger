@@ -1,0 +1,207 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1810,6 +1810,26 @@
+ extern volatile unsigned int native_legacy_sample_dst_fail;
+ extern volatile unsigned int native_legacy_sample_submit_pid;
+ extern char native_legacy_sample_submit_name[16];
++extern int cb_obs_pmap_user_pte(pmap_t pmap, addr64_t va,
++    uint64_t *pte_out, uint64_t *pa_out, uint32_t *level_out,
++    uint32_t *attr_index_out, uint32_t *share_out,
++    uint32_t *sw_wimg_out, uint64_t *root_pa_out);
++extern volatile uint32_t native_legacy_surface_probe_seq;
++extern volatile uint32_t native_legacy_surface_probe_valid;
++extern volatile uint64_t native_legacy_surface_probe_pa_lo;
++extern volatile uint64_t native_legacy_surface_probe_pa_hi;
++extern volatile uint64_t native_legacy_surface_probe_length;
++extern volatile uint64_t native_legacy_surface_probe_kva;
++extern volatile uint64_t native_legacy_surface_probe_klen;
++extern volatile uint64_t native_legacy_surface_probe_allocation;
++extern volatile uint64_t native_legacy_surface_probe_stride;
++extern volatile uint32_t native_legacy_surface_probe_format;
++extern volatile uint32_t native_legacy_surface_probe_planes;
++extern volatile uint32_t native_legacy_surface_probe_segments;
++extern volatile uint32_t native_legacy_surface_probe_complete;
++extern volatile uint32_t native_legacy_surface_probe_mapopts;
++extern volatile uint64_t native_legacy_gop_base;
++extern volatile uint64_t native_legacy_gop_bytes;
+ extern volatile uint32_t armcpu_smp_step[8];
+ extern volatile uint32_t armcpu_smp_fail[8];
+ extern volatile int32_t armcpu_smp_psci_rc[8];
+@@ -6228,6 +6248,14 @@
+ 	unsigned long long state_sp = 0;
+ 	unsigned long long state_fp = 0;
+ 	unsigned long long reg_x8 = 0;
++	unsigned long long reg_x0 = 0;
++	unsigned long long reg_x1 = 0;
++	unsigned long long reg_x2 = 0;
++	unsigned long long reg_x3 = 0;
++	unsigned long long reg_x4 = 0;
++	unsigned long long reg_x5 = 0;
++	unsigned long long mair_el1 = 0;
++	unsigned long long sctlr_el1 = 0;
+ 	unsigned long long fault_far = 0;
+ 	unsigned long long fault_esr = 0;
+ 	unsigned int state_error = 1;
+@@ -6272,7 +6300,15 @@
+ 			state_lr = (unsigned long long)ts.lr;
+ 			state_sp = (unsigned long long)ts.sp;
+ 			state_fp = (unsigned long long)ts.fp;
++			reg_x0 = (unsigned long long)ts.x[0];
++			reg_x1 = (unsigned long long)ts.x[1];
++			reg_x2 = (unsigned long long)ts.x[2];
++			reg_x3 = (unsigned long long)ts.x[3];
++			reg_x4 = (unsigned long long)ts.x[4];
++			reg_x5 = (unsigned long long)ts.x[5];
+ 			reg_x8 = (unsigned long long)ts.x[8];
++			mair_el1 = __builtin_arm_rsr64("MAIR_EL1");
++			sctlr_el1 = __builtin_arm_rsr64("SCTLR_EL1");
+ 		}
+ 		arm_exception_state64_t es = {};
+ 		state_count = ARM_EXCEPTION_STATE64_COUNT;
+@@ -6300,6 +6336,64 @@
+ 	    uu_exception, uu_code, uu_subcode, fault_at, fault_insn);
+ 	printf("CB-EXDIAG4 %s[%d] n=%u desc='%.80s'\n", t->name,
+ 	    proc_getpid(p), abnormal, desc != NULL ? desc : "");
++	if (t == &cb_obs_targets[0]) {
++		uint64_t pte = 0, pa = 0, root_pa = 0;
++		uint32_t pte_level = 0, attr_index = 0, pte_share = 0, sw_wimg = 0;
++		uint32_t pte_ok = 0, iso_match = 0, fb_match = 0;
++		uint32_t seq1 = 0, seq2 = 0, tries = 0, valid = 0;
++		uint64_t iso_lo = 0, iso_hi = 0, iso_len = 0, iso_kva = 0, iso_klen = 0;
++		uint64_t iso_alloc = 0, iso_stride = 0;
++		uint32_t iso_fmt = 0, iso_planes = 0, iso_segs = 0, iso_complete = 0;
++		uint32_t iso_opts = 0;
++		uint64_t fb_base = 0, fb_bytes = 0;
++
++		if (fault_far != 0) {
++			pte_ok = cb_obs_pmap_user_pte(get_task_pmap(proc_task(p)),
++			    (addr64_t)fault_far, &pte, &pa, &pte_level, &attr_index,
++			    &pte_share, &sw_wimg, &root_pa) != 0;
++		}
++		do {
++			seq1 = __atomic_load_n(&native_legacy_surface_probe_seq, __ATOMIC_ACQUIRE);
++			valid = __atomic_load_n(&native_legacy_surface_probe_valid, __ATOMIC_ACQUIRE);
++			iso_lo = __atomic_load_n(&native_legacy_surface_probe_pa_lo, __ATOMIC_ACQUIRE);
++			iso_hi = __atomic_load_n(&native_legacy_surface_probe_pa_hi, __ATOMIC_ACQUIRE);
++			iso_len = __atomic_load_n(&native_legacy_surface_probe_length, __ATOMIC_ACQUIRE);
++			iso_kva = __atomic_load_n(&native_legacy_surface_probe_kva, __ATOMIC_ACQUIRE);
++			iso_klen = __atomic_load_n(&native_legacy_surface_probe_klen, __ATOMIC_ACQUIRE);
++			iso_alloc = __atomic_load_n(&native_legacy_surface_probe_allocation, __ATOMIC_ACQUIRE);
++			iso_stride = __atomic_load_n(&native_legacy_surface_probe_stride, __ATOMIC_ACQUIRE);
++			iso_fmt = __atomic_load_n(&native_legacy_surface_probe_format, __ATOMIC_ACQUIRE);
++			iso_planes = __atomic_load_n(&native_legacy_surface_probe_planes, __ATOMIC_ACQUIRE);
++			iso_segs = __atomic_load_n(&native_legacy_surface_probe_segments, __ATOMIC_ACQUIRE);
++			iso_complete = __atomic_load_n(&native_legacy_surface_probe_complete, __ATOMIC_ACQUIRE);
++			iso_opts = __atomic_load_n(&native_legacy_surface_probe_mapopts, __ATOMIC_ACQUIRE);
++			seq2 = __atomic_load_n(&native_legacy_surface_probe_seq, __ATOMIC_ACQUIRE);
++		} while ((seq1 != seq2 || (seq1 & 1U) != 0) && ++tries < 2U);
++		if (pte_ok && valid) {
++			iso_match = pa >= iso_lo && pa < iso_hi;
++		}
++		if (pte_ok) {
++			fb_base = __atomic_load_n(&native_legacy_gop_base, __ATOMIC_ACQUIRE);
++			fb_bytes = __atomic_load_n(&native_legacy_gop_bytes, __ATOMIC_ACQUIRE);
++			fb_match = pa >= fb_base && pa < fb_base + fb_bytes;
++		}
++		printf("CB-EXDIAG7 %s[%d] n=%u x0=%llx x1=%llx x2=%llx x3=%llx\n",
++		    t->name, proc_getpid(p), abnormal, reg_x0, reg_x1, reg_x2, reg_x3);
++		printf("CB-EXDIAG8 %s[%d] n=%u x4=%llx x5=%llx pte=%llx pa=%llx\n",
++		    t->name, proc_getpid(p), abnormal, reg_x4, reg_x5, pte, pa);
++		printf("CB-EXDIAG9 %s[%d] n=%u ok=%u lvl=%u ai=%u sh=%u sw=%x mairb=%02llx A=%u root=%llx\n",
++		    t->name, proc_getpid(p), abnormal, pte_ok, pte_level,
++		    attr_index, pte_share, sw_wimg,
++		    (mair_el1 >> (8U * (attr_index & 7U))) & 0xffULL,
++		    (unsigned int)((sctlr_el1 >> 1) & 1ULL), root_pa);
++		printf("CB-EXDIAG10 %s[%d] n=%u iso=%u fb=%u lo=%llx hi=%llx len=%llx kva=%llx\n",
++		    t->name, proc_getpid(p), abnormal, iso_match, fb_match,
++		    iso_lo, iso_hi, iso_len, iso_kva);
++		printf("CB-EXDIAG11 %s[%d] n=%u klen=%llx opts=%x alloc=%llx stride=%llx fmt=%x pl=%u seg=%u comp=%u\n",
++		    t->name, proc_getpid(p), abnormal, iso_klen, iso_opts,
++		    iso_alloc, iso_stride, iso_fmt, iso_planes, iso_segs,
++		    iso_complete);
++	}
+ 	for (chunk = 0; chunk < 2 && chunk * 6 < frames; chunk++) {
+ 		unsigned int begin = chunk * 6;
+ 		unsigned int end = begin + 6;
+
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -6628,6 +6628,75 @@
+ 	return ppn;
+ }
+ 
++/*
++ * Bounded, lockless user leaf probe for the Cheeseburger exception
++ * diagnostic.  It only reads live page-table entries; it does not fault in
++ * pages, allocate memory, or wait on a pmap lock while the process exits.
++ */
++int
++cb_obs_pmap_user_pte(pmap_t pmap, addr64_t va,
++    uint64_t *pte_out, uint64_t *pa_out, uint32_t *level_out,
++    uint32_t *attr_index_out, uint32_t *share_out,
++    uint32_t *sw_wimg_out, uint64_t *root_pa_out)
++{
++#if defined(__arm64__)
++	const pt_attr_t *pt_attr;
++	tt_entry_t *ttep;
++	uint64_t tte;
++	uint64_t offmask;
++	uint64_t pa;
++	unsigned int level;
++
++	if (pte_out) *pte_out = 0;
++	if (pa_out) *pa_out = 0;
++	if (level_out) *level_out = 0;
++	if (attr_index_out) *attr_index_out = 0;
++	if (share_out) *share_out = 0;
++	if (sw_wimg_out) *sw_wimg_out = 0;
++	if (root_pa_out) *root_pa_out = 0;
++	if (pmap == NULL) return 0;
++	if (root_pa_out) *root_pa_out = (uint64_t)pmap->ttep;
++	if (va < pmap->min || va >= pmap->max) return 0;
++
++	pt_attr = pmap_get_pt_attr(pmap);
++	for (level = pt_attr->pta_root_level;
++	    level <= pt_attr->pta_max_level; level++) {
++		ttep = pmap_ttne(pmap, level, va);
++		if (ttep == TT_ENTRY_NULL) return 0;
++		tte = (uint64_t)*ttep;
++		if (level == pt_attr->pta_max_level) {
++			if ((tte & ARM_PTE_TYPE_VALID) != ARM_PTE_TYPE) return 0;
++			offmask = pt_attr_leaf_offmask(pt_attr);
++			pa = (uint64_t)pte_to_pa(tte) | ((uint64_t)va & offmask);
++		} else if ((tte & (ARM_TTE_VALID | ARM_TTE_TYPE_MASK)) ==
++		    (ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK)) {
++			offmask = pt_attr->pta_level_info[level].offmask;
++			pa = (tte & ARM_PTE_PAGE_MASK & ~offmask) |
++			    ((uint64_t)va & offmask);
++		} else if ((tte & (ARM_TTE_VALID | ARM_TTE_TYPE_MASK)) ==
++		    (ARM_TTE_VALID | ARM_TTE_TYPE_TABLE)) {
++			continue;
++		} else {
++			return 0;
++		}
++		if (pte_out) *pte_out = tte;
++		if (pa_out) *pa_out = pa;
++		if (level_out) *level_out = level;
++		if (attr_index_out) {
++			*attr_index_out = (uint32_t)((tte & ARM_PTE_ATTRINDXMASK) >> 2);
++		}
++		if (share_out) {
++			*share_out = (uint32_t)((tte & ARM_PTE_SHMASK) >> 8);
++		}
++		if (sw_wimg_out) {
++			*sw_wimg_out = pmap_cache_attributes((ppnum_t)atop(pa)) & VM_WIMG_MASK;
++		}
++		return 1;
++	}
++#endif
++	return 0;
++}
++
+ /**
+  * Translate a kernel virtual address into a physical address.
+  *
+
