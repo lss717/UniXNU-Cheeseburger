@@ -332,6 +332,12 @@ public:
         }
         native_data_persist_present = overlay.present;
         native_data_persist_gpt_after = native_ufs_store_gpt_check();
+        IOLog("NativeRamBlock: persistent state=%u header=%u direct=%u writeBack=%u pages=%llu present=%llu gpt=%u/%u\n",
+              static_cast<unsigned>(result), native_data_persist_header,
+              direct ? 1U : 0U, writeBack ? 1U : 0U,
+              static_cast<unsigned long long>(pages),
+              static_cast<unsigned long long>(overlay.present),
+              native_data_persist_gpt, native_data_persist_gpt_after);
       }
     }
     IOLockUnlock(gate);
