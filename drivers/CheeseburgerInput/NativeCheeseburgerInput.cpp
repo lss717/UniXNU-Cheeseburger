@@ -1431,7 +1431,7 @@ public:
                 if (hapticStatusFaulty(status)) statusFault = true;
             }
         }
-        const HapticAction action = hapticTick(&haptic_, nowNs, statusFault);
+        const HapticAction action = cheeseburger_pmic::hapticTick(&haptic_, nowNs, statusFault);
         if (action == HapticAction::Start) {
             const uint32_t seq = haptic_.activeSequence;
             const uint64_t preStart = nowNs;
