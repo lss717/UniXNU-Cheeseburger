@@ -29,11 +29,190 @@
 #define OPTION_ATTRIBUTES  (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS)
 
 //
+// Engaged only by the cheeseburger platform, which is currently the sole
+// platform listing this driver.  NPA is published by NpaDxe (APRIORI on that
+// board); leave an explicit status record for UniXNU to pass to XNU as
+// cb-tp/cb-ts boot arguments, because USB CDC logging is not available yet.
+//
+#define UNIXNU_TOUCH_POWER_RESOURCE  "/pmic/client/touch_screen"
+#define UNIXNU_TOUCH_POWER_CLIENT    "UniXNU touch"
+#define UNIXNU_TOUCH_POWER_ACTIVE    2U
+#define UNIXNU_TOUCH_POWER_VARIABLE  L"UniXNUTouchPower"
+
+typedef struct {
+  UINT64  Revision;
+  EFI_STATUS (EFIAPI *NpaInit) (VOID);
+  EFI_STATUS (EFIAPI *CreateSyncClientEx) (
+    CONST CHAR8 *ResourceName, CONST CHAR8 *ClientName, UINT32 ClientType,
+    UINT32 ClientValue, VOID *ClientRef, VOID **ClientHandle);
+  EFI_STATUS (EFIAPI *CompleteRequest) (VOID *ClientHandle);
+  EFI_STATUS (EFIAPI *DefineNodeCb) (VOID *Node, VOID *InitialState, VOID *Callback, VOID *Context);
+  EFI_STATUS (EFIAPI *ScalarRequest) (VOID *ClientHandle, UINT32 State);
+} UNIXNU_NPA_PREFIX;
+
+typedef struct {
+  UINT32  Tag;
+  UINT32  Detail;
+} UNIXNU_TOUCH_POWER_RECORD;
+
+STATIC CONST EFI_GUID  mNpaProtocolGuid = {
+  0x79d6c870, 0x725e, 0x489e, { 0xa0, 0xa1, 0x27, 0xe7, 0xa5, 0xd0, 0xcb, 0x35 }
+};
+extern EFI_GUID  gUniXNUVariableGuid;
+
+STATIC EFI_EVENT   mNpaNotifyEvent;
+STATIC BOOLEAN     mTouchPowerDone;
+STATIC VOID        *mTouchPowerClient;
+STATIC UINT8       mTouchLocateStatus;
+STATIC UINT8       mTouchRevisionStatus;
+STATIC UINT8       mTouchCreateStatus;
+STATIC UINT8       mTouchRequestStatus;
+STATIC UINT8       mTouchResult;
+
+STATIC
+VOID
+StoreTouchPowerRecord (
+  IN UINT8  Stage,
+  IN UINT8  Result
+  )
+{
+  UNIXNU_TOUCH_POWER_RECORD  Record;
+  UINT32                     Handle;
+
+  mTouchResult = Result;
+  Handle       = (UINT32)(UINTN)mTouchPowerClient;
+  Record.Tag   = (0xA5U << 24) | ((UINT32)Stage << 16) | ((UINT32)Result << 8) | (Handle & 0xFFU);
+  Record.Detail = (UINT32)mTouchLocateStatus |
+                  ((UINT32)mTouchRevisionStatus << 8) |
+                  ((UINT32)mTouchCreateStatus << 16) |
+                  ((UINT32)mTouchRequestStatus << 24);
+  gRT->SetVariable (
+         UNIXNU_TOUCH_POWER_VARIABLE,
+         &gUniXNUVariableGuid,
+         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+         sizeof (Record),
+         &Record
+         );
+  DEBUG ((
+    DEBUG_INFO,
+    "UniXNUDxe: touch power stage=%u result=%u handle=%02x status=%02x/%02x/%02x/%02x
+",
+    Stage, Result, Handle & 0xFFU, mTouchLocateStatus, mTouchRevisionStatus,
+    mTouchCreateStatus, mTouchRequestStatus
+    ));
+}
+
+STATIC
+VOID
+EFIAPI
+NpaProtocolReady (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  );
+
+STATIC
+VOID
+RequestTouchPower (
+  IN BOOLEAN  FromNotify
+  )
+{
+  EFI_STATUS              Status;
+  UNIXNU_NPA_PREFIX       *Npa;
+  VOID                    *Client;
+
+  if (mTouchPowerDone) {
+    return;
+  }
+
+  Npa    = NULL;
+  Client = NULL;
+  Status = gBS->LocateProtocol ((EFI_GUID *)&mNpaProtocolGuid, NULL, (VOID **)&Npa);
+  mTouchLocateStatus = (UINT8)Status;
+  if (EFI_ERROR (Status) || (Npa == NULL)) {
+    StoreTouchPowerRecord (1, 1);
+    if (!FromNotify && (mNpaNotifyEvent == NULL)) {
+      Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, NpaProtocolReady, NULL, &mNpaNotifyEvent);
+      if (!EFI_ERROR (Status)) {
+        Status = gBS->RegisterProtocolNotify ((EFI_GUID *)&mNpaProtocolGuid, mNpaNotifyEvent, NULL);
+        if (EFI_ERROR (Status)) {
+          gBS->CloseEvent (mNpaNotifyEvent);
+          mNpaNotifyEvent = NULL;
+        }
+      }
+    } else if (FromNotify) {
+      mTouchPowerDone = TRUE;
+      if (mNpaNotifyEvent != NULL) {
+        gBS->CloseEvent (mNpaNotifyEvent);
+        mNpaNotifyEvent = NULL;
+      }
+    }
+    return;
+  }
+
+  mTouchPowerDone = TRUE;
+  if (mNpaNotifyEvent != NULL) {
+    gBS->CloseEvent (mNpaNotifyEvent);
+    mNpaNotifyEvent = NULL;
+  }
+
+  mTouchRevisionStatus = (Npa->Revision == 0x0000000000010002ULL) ? 0U : 1U;
+  StoreTouchPowerRecord (2, 0);
+  if (mTouchRevisionStatus != 0U) {
+    mTouchResult = 2;
+    StoreTouchPowerRecord (2, 2);
+    return;
+  }
+
+  // NPA_CLIENT_REQUIRED (BIT(6)); touch_screen has modes 0 off, 1 LPM,
+  // 2 active.  A synchronous client is created without an initial request.
+  Status = Npa->CreateSyncClientEx (
+                  UNIXNU_TOUCH_POWER_RESOURCE,
+                  UNIXNU_TOUCH_POWER_CLIENT,
+                  1U << 6,
+                  0U,
+                  NULL,
+                  &Client
+                  );
+  mTouchCreateStatus = (UINT8)Status;
+  if (EFI_ERROR (Status) || (Client == NULL)) {
+    mTouchPowerClient = Client;
+    StoreTouchPowerRecord (3, EFI_ERROR (Status) ? 3 : 4);
+    return;
+  }
+
+  mTouchPowerClient = Client;
+  StoreTouchPowerRecord (4, 0);
+  Status = Npa->ScalarRequest (Client, UNIXNU_TOUCH_POWER_ACTIVE);
+  mTouchRequestStatus = (UINT8)Status;
+  if (EFI_ERROR (Status)) {
+    StoreTouchPowerRecord (5, 5);
+    return;
+  }
+
+  // Keep the client and active request for the remainder of the boot.  The
+  // request is intentionally not completed or destroyed before handoff.
+  StoreTouchPowerRecord (6, 0);
+}
+
+//
 // Optional data of the boot option; the application treats it as "started
 // by firmware". Keep in sync with UniXNU.c.
 //
 STATIC CONST CHAR16  mFirmwareMarker[] = L"unixnu:firmware";
 STATIC CONST CHAR16  mDescription[]    = L"UniXNU";
+
+STATIC
+VOID
+EFIAPI
+NpaProtocolReady (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  (VOID)Event;
+  (VOID)Context;
+  RequestTouchPower (TRUE);
+}
 
 STATIC
 BOOLEAN
@@ -155,6 +334,8 @@ UniXNUDxeEntry (
   VOID                      *Existing;
   UINTN                     ExistingSize;
   BOOLEAN                   Found;
+
+  RequestTouchPower (FALSE);
 
   Path = FindApplication (ImageHandle);
   if (Path == NULL) {

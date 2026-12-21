@@ -53,6 +53,7 @@
   gFdtTableGuid                   ## SOMETIMES_CONSUMES ## SOMETIMES_PRODUCES
   gLinuxEfiInitrdMediaGuid        ## SOMETIMES_PRODUCES
   gUniXNUBlockSliceGuid        ## SOMETIMES_PRODUCES
+  gUniXNUVariableGuid          ## SOMETIMES_CONSUMES
 
 [Protocols]
   gEfiAcpiTableProtocolGuid         ## SOMETIMES_CONSUMES

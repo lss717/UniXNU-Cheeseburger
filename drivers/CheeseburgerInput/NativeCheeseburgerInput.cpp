@@ -104,8 +104,10 @@ constexpr uint32_t kQupCoreErrorMask = 0x0000007cU;
 constexpr uint32_t kQupNack = 1U << 3;
 
 constexpr uint32_t kGccBlsp1AhbEnable = 0x00052004;
+constexpr uint32_t kGccBlsp1AhbHalt = 0x00017004;
 constexpr uint32_t kGccQup5I2cEnable = 0x00021008;
-constexpr uint32_t kGccQup5I2cCfg = 0x00021020;
+constexpr uint32_t kGccQup5I2cCmd = 0x00021020;
+constexpr uint32_t kGccQup5I2cCfg = 0x00021024;
 constexpr uint32_t kGccBlsp1AhbMask = 1U << 17;
 
 constexpr uint32_t kSpinLoops = 200;
@@ -155,12 +157,23 @@ public:
     // 19.2 MHz XO or GPLL0_OUT_MAIN/12 (50 MHz).  The MSM8998 downstream
     // and mainline QUP encodings both give 48 source periods at 400 kHz:
     // (3 << 8) | (((src / 400000) / 2) - 3) => 0x315 or 0x33b.
-    uint32_t clkCtl_ = 0x00000315U;
+    uint32_t clkCtl100_ = 0x0000035dU;
+    uint32_t clkCtl400_ = 0x00000315U;
+    uint32_t clkCtl_ = 0x0000035dU;
+    uint32_t qupClockHz_ = 19200000U;
+    bool fastClock_ = false;
     uint32_t maxRead_ = 6;
     uint32_t maxWrite_ = 4;
     uint32_t rawGccAhb_ = 0;
     uint32_t rawGccQup_ = 0;
+    uint32_t rawGccCmd_ = 0;
     uint32_t rawGccCfg_ = 0;
+    uint32_t rawGccAhbHalt_ = 0;
+    uint32_t readyGccAhb_ = 0;
+    uint32_t readyGccQup_ = 0;
+    uint32_t readyGccCmd_ = 0;
+    uint32_t readyGccCfg_ = 0;
+    uint32_t readyGccAhbHalt_ = 0;
     uint32_t rawQupState_ = 0;
     uint32_t rawQupConfig_ = 0;
     uint32_t rawQupIoMode_ = 0;
@@ -212,6 +225,20 @@ public:
         return readMmio(pins_, (gpio - 87U) * 0x1000U + 4U);
     }
 
+    bool pinInputHigh(uint32_t gpio) const { return (pinIo(gpio) & 1U) != 0U; }
+    bool pinOutputHigh(uint32_t gpio) const { return (pinIo(gpio) & 2U) != 0U; }
+    bool pinIsGpioOutput(uint32_t gpio) const
+    {
+        const uint32_t ctl = pinCtl(gpio);
+        return ((ctl & 0x3cU) == 0U) && ((ctl & (1U << 9)) != 0U);
+    }
+    bool linesHigh() const
+    {
+        return ((pinCtl(87) & 0x3cU) == (3U << 2)) &&
+               ((pinCtl(88) & 0x3cU) == (3U << 2)) &&
+               pinInputHigh(87) && pinInputHigh(88) && pinInputHigh(89);
+    }
+
     void pinWrite(uint32_t gpio, uint32_t offset, uint32_t value) const
     {
         writeMmio(pins_, (gpio - 87U) * 0x1000U + offset, value);
@@ -225,20 +252,29 @@ public:
         return true;
     }
 
-    void resetTouchLine()
+    bool resetTouchLine()
     {
-        // Reset is active low, pulled up, on TLMM GPIO89 (8 mA, output).
+        // GPIO89 is the active-low touch reset.  Preserve the pull-up and
+        // 8 mA drive from the board's active pin state, but take the line as
+        // an output and explicitly establish low then release high.  The
+        // board keeps this push-pull high while the controller runs.
+        IOLog("CB-IN touch reset pre cfg=%x/%x/%x io=%x/%x/%x ctl89=%x\n",
+              pinCtl(87), pinCtl(88), pinCtl(89), pinIo(87), pinIo(88), pinIo(89),
+              pinCtl(89));
         const uint32_t ctl = pinCtl(89);
         const uint32_t next = (ctl & ~0x3ffU) | 0x3U | (3U << 6) | (1U << 9);
+        const uint32_t oldIo = pinIo(89);
+        pinWrite(89, 4, oldIo & ~2U); // preload output latch low before enabling drive
         pinWrite(89, 0, next);
-        uint32_t io = pinIo(89);
-        pinWrite(89, 4, io | 2U);
         IOSleep(8);
-        pinWrite(89, 4, io & ~2U);
-        IOSleep(15);
-        pinWrite(89, 4, io | 2U);
+        IOLog("CB-IN touch reset low cfg=%x io=%x/%x/%x\n", pinCtl(89), pinIo(87), pinIo(88), pinIo(89));
+        pinWrite(89, 4, (oldIo | 2U));
         IOSleep(65);
+        IOLog("CB-IN touch reset high cfg=%x io=%x/%x/%x gpio=%d out=%d in=%d\n",
+              pinCtl(89), pinIo(87), pinIo(88), pinIo(89), pinIsGpioOutput(89) ? 1 : 0,
+              pinOutputHigh(89) ? 1 : 0, pinInputHigh(89) ? 1 : 0);
         __asm__ volatile("dsb sy" ::: "memory");
+        return pinIsGpioOutput(89) && pinOutputHigh(89) && pinInputHigh(89);
     }
 
     bool pollState(uint32_t wanted, uint32_t mask, uint32_t loops)
@@ -292,13 +328,36 @@ public:
         return true;
     }
 
+    bool waitClockReady()
+    {
+        bool ahbReady = false;
+        bool qupReady = false;
+        for (uint32_t i = 0; i < 200U; ++i) {
+            const uint32_t ahbHalt = readMmio(gcc_, kGccBlsp1AhbHalt);
+            const uint32_t qupBranch = readMmio(gcc_, kGccQup5I2cEnable);
+            if ((ahbHalt & 1U) == 0U) ahbReady = true;
+            if (((qupBranch & (1U << 31)) == 0U) || (((qupBranch >> 28) & 7U) == 2U)) qupReady = true;
+            if (ahbReady && qupReady) {
+                readyGccAhbHalt_ = ahbHalt;
+                readyGccQup_ = qupBranch;
+                return true;
+            }
+            IODelay(1);
+        }
+        readyGccAhbHalt_ = readMmio(gcc_, kGccBlsp1AhbHalt);
+        readyGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
+        return false;
+    }
+
     bool init()
     {
         if (!mapAll()) { lastError_ = 0x201; return false; }
 
         rawGccAhb_ = readMmio(gcc_, kGccBlsp1AhbEnable);
         rawGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
+        rawGccCmd_ = readMmio(gcc_, kGccQup5I2cCmd);
         rawGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg);
+        rawGccAhbHalt_ = readMmio(gcc_, kGccBlsp1AhbHalt);
         clockTouched_ = false;
         if ((rawGccAhb_ & kGccBlsp1AhbMask) == 0U) {
             writeMmio(gcc_, kGccBlsp1AhbEnable, rawGccAhb_ | kGccBlsp1AhbMask);
@@ -308,7 +367,15 @@ public:
             writeMmio(gcc_, kGccQup5I2cEnable, rawGccQup_ | 1U);
             clockTouched_ = true;
         }
-        if (clockTouched_) IODelay(50);
+        if (!waitClockReady()) {
+            lastError_ = 0x204;
+            lastPhase_ = 0x104;
+            return false;
+        }
+        readyGccAhb_ = readMmio(gcc_, kGccBlsp1AhbEnable);
+        readyGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
+        readyGccCmd_ = readMmio(gcc_, kGccQup5I2cCmd);
+        readyGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg);
 
         const uint32_t pin87 = pinCtl(87);
         const uint32_t pin88 = pinCtl(88);
@@ -334,10 +401,27 @@ public:
         maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
         if (maxWrite_ > 32U) maxWrite_ = 32U;
 
-        // BLSP1 QUP5 source is XO (19.2 MHz) or GPLL0_OUT_MAIN/12
-        // (50 MHz).  RCG SRC_SEL is bits 10:8 at GCC_CMD_RCGR 0x21020.
-        const uint32_t src = (rawGccCfg_ >> 8) & 7U;
-        clkCtl_ = (src == 0U) ? 0x00000315U : 0x0000033bU;
+        // RCG CMD is 0x21020 and CFG is 0x21024.  CFG[10:8] selects the
+        // parent and CFG[4:0]+1 is its divider.  Only the muxed frequencies
+        // in the MSM8998 QUP5 table are accepted: XO 19.2 MHz (SRC_SEL=0,
+        // DIV=1) or GPLL0_OUT_MAIN/12 = 50 MHz (SRC_SEL=1, DIV=12).
+        const uint32_t src = (readyGccCfg_ >> 8) & 7U;
+        const uint32_t div = (readyGccCfg_ & 0x1fU) + 1U;
+        if ((src == 0U) && (div == 1U)) {
+            qupClockHz_ = 19200000U;
+            clkCtl100_ = 0x0000035dU; // fs=93, hs=3
+            clkCtl400_ = 0x00000315U; // fs=21, hs=3
+        } else if ((src == 1U) && (div == 12U)) {
+            qupClockHz_ = 50000000U;
+            clkCtl100_ = 0x000003f7U; // fs=247, hs=3
+            clkCtl400_ = 0x0000033bU; // fs=59, hs=3
+        } else {
+            lastError_ = 0x203;
+            lastPhase_ = 0x103;
+            return false;
+        }
+        clkCtl_ = clkCtl100_;
+        fastClock_ = false;
         return resetCore();
     }
 
@@ -640,6 +724,10 @@ public:
 
     bool configureFunctions()
     {
+        // PDT identification runs at the conservative 100 kHz setting.  Once
+        // the register tables are readable, use the configured 400 kHz bus.
+        clkCtl_ = clkCtl400_;
+        fastClock_ = true;
         // F01 identity / status.  Reading status 0x40 means the controller is
         // in its bootloader; this driver never flashes firmware.
         uint8_t query[21] = {};
@@ -714,48 +802,54 @@ public:
         }
         enforcedAttention = data15Size != 0U;
         fullScanFallback = !enforcedAttention;
-        IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x\n",
+        IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x clk=%u clkctl=%x fast=%d\n",
               f12MaxX, f12MaxY, maxX, maxY, slotsSupported, f12Query8[1], f12Query8[2],
-              data1Offset, data15Offset, data15Size, f12Control28);
+              data1Offset, data15Offset, data15Size, f12Control28, qupClockHz_, clkCtl_, fastClock_ ? 1 : 0);
         return true;
     }
 
-    bool probe(bool allowReset)
+    bool probe()
     {
         bus.release();
         currentPage = 0xffff;
         if (!bus.init()) {
             cb_input_touch_error = static_cast<int32_t>(bus.lastError_);
+            IOLog("CB-IN touch init-failed err=%x phase=%x stat=%x clkctl=%x\n",
+                  static_cast<unsigned>(cb_input_touch_error), bus.lastPhase_, bus.lastStatus_, bus.clkCtl_);
             return false;
         }
         cb_input_touch_stage = 1U;
+        // Power already comes from the board firmware NPA request.  Reset is
+        // deliberately completed before the first transaction, then inspect
+        // both real input levels before touching the QUP FIFOs.
+        const bool resetOk = bus.resetTouchLine();
+        IOLog("CB-IN touch reset result=%d lines=%d/%d/%d mux=%x/%x clk=%uHz cmd=%x cfg=%x ahb=%x/%x up=%x/%x io=%x hw=%x fifo=%u/%u\n",
+              resetOk ? 1 : 0, bus.pinInputHigh(87) ? 1 : 0, bus.pinInputHigh(88) ? 1 : 0,
+              bus.pinInputHigh(89) ? 1 : 0, bus.pinCtl(87), bus.pinCtl(88), bus.qupClockHz_,
+              bus.rawGccCmd_, bus.rawGccCfg_, bus.rawGccAhb_, bus.rawGccQup_,
+              bus.readyGccAhbHalt_, bus.readyGccQup_, bus.rawQupIoMode_, bus.hwVersion_,
+              bus.outFifo_, bus.inFifo_);
+        if (!bus.linesHigh()) {
+            cb_input_touch_error = 0x504;
+            cb_input_touch_stage = 3U;
+            IOLog("CB-IN touch lines-low err=504 pin=%x/%x/%x io=%x/%x/%x\n",
+                  bus.pinCtl(87), bus.pinCtl(88), bus.pinCtl(89), bus.pinIo(87), bus.pinIo(88), bus.pinIo(89));
+            ready = false;
+            return false;
+        }
         if (scanPdt() && configureFunctions()) {
             ready = true;
             cb_input_touch_stage = 2U;
             return true;
         }
-        if (allowReset) {
-            IOLog("CB-IN touch-first-probe-failed err=%x phase=%x stat=%x state=%x cfg=%x io=%x clk=%x hw=%x gcc=%x/%x/%x pin=%x/%x/%x out89=%x clkctl=%x fifo=%u/%u tx=%u\n",
-                  static_cast<unsigned>(cb_input_touch_error), bus.lastPhase_, bus.lastStatus_,
-                  bus.rawQupState_, bus.rawQupConfig_, bus.rawQupIoMode_, bus.rawQupClkCtl_,
-                  bus.hwVersion_, bus.rawGccAhb_, bus.rawGccQup_, bus.rawGccCfg_,
-                  bus.pinCtl(87), bus.pinCtl(88), bus.pinCtl(89), bus.pinIo(89),
-                  bus.clkCtl_, bus.outFifo_, bus.inFifo_, bus.transactions_);
-            bus.resetTouchLine();
-            bus.release();
-            currentPage = 0xffff;
-            if (!bus.init()) {
-                cb_input_touch_error = static_cast<int32_t>(bus.lastError_);
-                return false;
-            }
-            if (scanPdt() && configureFunctions()) {
-                ready = true;
-                cb_input_touch_stage = 2U;
-                return true;
-            }
-        }
+        cb_input_touch_error = static_cast<int32_t>(bus.lastError_ ? bus.lastError_ : 0x503);
+        IOLog("CB-IN touch probe-failed err=%x phase=%x stat=%x state=%x cfg=%x io=%x clk=%x hw=%x gcc=%x/%x/%x/%x pin=%x/%x/%x out89=%x clkctl=%x fifo=%u/%u tx=%u\n",
+              static_cast<unsigned>(cb_input_touch_error), bus.lastPhase_, bus.lastStatus_,
+              bus.rawQupState_, bus.rawQupConfig_, bus.rawQupIoMode_, bus.rawQupClkCtl_,
+              bus.hwVersion_, bus.rawGccAhb_, bus.rawGccQup_, bus.rawGccCmd_, bus.rawGccCfg_,
+              bus.pinCtl(87), bus.pinCtl(88), bus.pinCtl(89), bus.pinIo(89),
+              bus.clkCtl_, bus.outFifo_, bus.inFifo_, bus.transactions_);
         ready = false;
-        if (cb_input_touch_error == 0) cb_input_touch_error = 0x503;
         return false;
     }
 
@@ -1339,7 +1433,7 @@ public:
 
         bool hardwareReady = false;
         if (mode_ == kTouchMode) {
-            hardwareReady = touch_.probe(true);
+            hardwareReady = touch_.probe();
             if (!hardwareReady) {
                 IOLog("CB-IN touch unavailable err=%x stage=%u\n",
                       static_cast<unsigned>(cb_input_touch_error), cb_input_touch_stage);
@@ -1492,6 +1586,16 @@ void inputThread(void *context, wait_result_t)
 extern "C" void native_cheeseburger_input_start(void)
 {
     if (gInputStarted) return;
+    uint32_t touchPower = 0;
+    uint32_t touchStatus = 0;
+    const bool haveTouchPower = PE_parse_boot_argn("cb-tp", &touchPower, sizeof(touchPower));
+    const bool haveTouchStatus = PE_parse_boot_argn("cb-ts", &touchStatus, sizeof(touchStatus));
+    if (haveTouchPower || haveTouchStatus) {
+        IOLog("CB-IN uefi-tp tag=%08x detail=%08x stage=%u result=%u handle=%02x locate=%02x rev=%02x create=%02x request=%02x\n",
+              touchPower, touchStatus, (touchPower >> 16) & 0xffU, (touchPower >> 8) & 0xffU,
+              touchPower & 0xffU, touchStatus & 0xffU, (touchStatus >> 8) & 0xffU,
+              (touchStatus >> 16) & 0xffU, (touchStatus >> 24) & 0xffU);
+    }
     uint32_t touchEnabled = 0;
     uint32_t keysEnabled = 0;
     (void)PE_parse_boot_argn("cheeseburger-touch", &touchEnabled, sizeof(touchEnabled));

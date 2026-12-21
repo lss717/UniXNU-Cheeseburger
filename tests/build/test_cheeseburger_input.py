@@ -43,10 +43,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('kQupBase = 0x0c179000ULL', source)
         self.assertIn('kSpmiCore = 0x0800f000ULL', source)
-        self.assertIn('kGccQup5I2cCfg = 0x00021020', source)
+        self.assertIn('kGccQup5I2cCmd = 0x00021020', source)
+        self.assertIn('kGccQup5I2cCfg = 0x00021024', source)
+        self.assertIn('kGccBlsp1AhbHalt = 0x00017004', source)
+        self.assertIn('0x0000035dU', source)
         self.assertIn('0x00000315U', source)
         self.assertIn('0x0000033bU', source)
-        self.assertNotIn('0x00021024', source)
+        self.assertIn('rawGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg)', source)
+        self.assertIn('const bool resetOk = bus.resetTouchLine();', source)
+        self.assertIn('if (!bus.linesHigh())', source)
+        self.assertLess(source.index('const bool resetOk = bus.resetTouchLine();'),
+                        source.index('if (scanPdt() && configureFunctions())'))
         self.assertIn('kQupOperationalReset = 0x00000ff0U', source)
         self.assertIn('kQupStatusReset = 0x00fffffcU', source)
         self.assertIn('qupWrite(kQupI2cStatus, kQupStatusReset)', source)
@@ -66,6 +73,25 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('IOHID_PURE_SLOT = 180', script)
         self.assertIn('original_instance_size', script)
         self.assertIn('run_host_test()', script)
+
+    def test_uefi_npa_touch_power_request_and_handoff(self):
+        dxe = (ROOT / 'package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c').read_text(encoding='utf-8')
+        for token in ('/pmic/client/touch_screen', '0x79d6c870', 'CreateSyncClientEx',
+                      '1U << 6', 'ScalarRequest', 'UNIXNU_TOUCH_POWER_ACTIVE    2U',
+                      'UNIXNU_TOUCH_POWER_VARIABLE', 'NpaProtocolReady',
+                      'gBS->RegisterProtocolNotify'):
+            self.assertIn(token, dxe)
+        inf = (ROOT / 'package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf').read_text(encoding='utf-8')
+        self.assertIn('gUniXNUVariableGuid', inf)
+        boot = (ROOT / 'package/UniXNUPkg/Library/UniXNULib/Boot.c').read_text(encoding='utf-8')
+        for token in ('UNIXNU_TOUCH_POWER_VARIABLE', 'cb-tp=%08x cb-ts=%08x',
+                      'Entry->Args = TouchArgs', 'Entry->Args = (CHAR16 *)OriginalArgs'):
+            self.assertIn(token, boot)
+        libinf = (ROOT / 'package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf').read_text(encoding='utf-8')
+        self.assertIn('gUniXNUVariableGuid', libinf)
+        driver = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('PE_parse_boot_argn("cb-tp"', driver)
+        self.assertIn('PE_parse_boot_argn("cb-ts"', driver)
 
     def test_offline_core_test_covers_required_protocol_cases(self):
         test = (ROOT / 'tests/macos/cheeseburger_input_core.cpp').read_text(encoding='utf-8').lower()
