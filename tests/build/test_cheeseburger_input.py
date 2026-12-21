@@ -75,6 +75,13 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('bus.fastClock_ = true', source)
         self.assertIn('setProperty("PhysicalDeviceUniqueID", inputIdentity)', source)
         self.assertIn('"CheeseburgerTouch" : "CheeseburgerKeys"', source)
+        self.assertIn('qupBlockBytes', source)
+        self.assertIn('kQupInputBlockMode', source)
+        self.assertIn('kQupInBlockReadReq', source)
+        self.assertIn('kQupMxInputCnt, kQupConfigDuringRun | (2U', source)
+        self.assertIn('bus.lastError_ = 0x505', source)
+        self.assertIn('cb_input_power_events', source)
+        self.assertIn('touch_.probe();', source)
 
     def test_board_local_prelink_personalities_match_only_our_devices(self):
         import json

@@ -50,6 +50,8 @@ volatile uint32_t cb_input_keys_report_ok;
 volatile uint32_t cb_input_keys_report_fail;
 volatile uint32_t cb_input_keys_raw;
 volatile uint32_t cb_input_keys_mask;
+volatile uint32_t cb_input_power_events;
+volatile uint32_t cb_input_touch_power_recoveries;
 }
 
 namespace {
@@ -97,6 +99,8 @@ constexpr uint32_t kQupOperationalReset = 0x00000ff0U;
 constexpr uint32_t kQupStatusReset = 0x00fffffcU;
 constexpr uint32_t kQupErrorReset = 0x0000007cU;
 constexpr uint32_t kQupRepack = (1U << 14) | (1U << 15);
+constexpr uint32_t kQupInputBlockMode = 1U << 12;
+constexpr uint32_t kQupInBlockReadReq = 1U << 13;
 constexpr uint32_t kQupConfigDuringRun = 1U << 31;
 constexpr uint32_t kQupBusErrorMask = 0x038000fcU;
 constexpr uint32_t kQupBusActive = 1U << 8;
@@ -141,6 +145,12 @@ static uint32_t popcount32(uint32_t value)
     return static_cast<uint32_t>(__builtin_popcount(value));
 }
 
+static uint32_t qupBlockBytes(uint32_t code)
+{
+    static const uint32_t kSizes[3] = {4U, 16U, 32U};
+    return (code & 3U) < 3U ? kSizes[code & 3U] : 0U;
+}
+
 // Qualcomm QUP v2 I2C FIFO engine at 0x0c179000.  Register sequences follow
 // the mainline i2c-qup driver; no DMA or controller IRQ is attached.
 class QupI2CBus {
@@ -153,6 +163,8 @@ public:
     uintptr_t pins_ = 0;
     uint32_t inFifo_ = 8;
     uint32_t outFifo_ = 8;
+    uint32_t inBlock_ = 8;
+    uint32_t outBlock_ = 8;
     // QUP v2 clock divider for 400 kHz.  The source clock is either the
     // 19.2 MHz XO or GPLL0_OUT_MAIN/12 (50 MHz).  The MSM8998 downstream
     // and mainline QUP encodings both give 48 source periods at 400 kHz:
@@ -303,7 +315,7 @@ public:
         if (berr) qupWrite(kQupI2cStatus, berr);
     }
 
-    bool resetCore()
+    bool resetCore(bool inputBlockMode = false)
     {
         lastPhase_ = 0x101;
         qupWrite(kQupSwReset, 1U);
@@ -320,7 +332,10 @@ public:
         // QUP v2 PIO driver before every first sub-transfer.
         qupWrite(kQupMxInputCnt, 0U);
         qupWrite(kQupMxOutputCnt, 0U);
-        qupWrite(kQupIoMode, kQupRepack);
+        qupWrite(kQupMxWriteCnt, 0U);
+        qupWrite(kQupMxReadCnt, 0U);
+        const uint32_t ioMode = kQupRepack | (inputBlockMode ? kQupInputBlockMode : 0U);
+        qupWrite(kQupIoMode, ioMode);
         qupWrite(kQupOperationalMask, 0U);
         qupWrite(kQupErrorFlags, kQupErrorReset);
         qupWrite(kQupI2cStatus, kQupStatusReset);
@@ -388,16 +403,21 @@ public:
         rawQupClkCtl_ = qupRead(kQupI2cClk);
         hwVersion_ = qupRead(kQupHwVersion);
 
-        const uint32_t outBlock = 4U << (rawQupIoMode_ & 3U);
-        const uint32_t inBlock = 4U << ((rawQupIoMode_ >> 5) & 3U);
-        outFifo_ = outBlock * (2U << ((rawQupIoMode_ >> 2) & 7U));
-        inFifo_ = inBlock * (2U << ((rawQupIoMode_ >> 7) & 7U));
+        outBlock_ = qupBlockBytes(rawQupIoMode_ & 3U);
+        inBlock_ = qupBlockBytes((rawQupIoMode_ >> 5) & 3U);
+        if (outBlock_ == 0U || inBlock_ == 0U) {
+            lastError_ = 0x205;
+            lastPhase_ = 0x105;
+            return false;
+        }
+        outFifo_ = outBlock_ * (2U << ((rawQupIoMode_ >> 2) & 7U));
+        inFifo_ = inBlock_ * (2U << ((rawQupIoMode_ >> 7) & 7U));
         if (outFifo_ < 8U || outFifo_ > 1024U || inFifo_ < 8U || inFifo_ > 1024U) {
-            outFifo_ = 8U;
-            inFifo_ = 8U;
+            lastError_ = 0x206;
+            lastPhase_ = 0x106;
+            return false;
         }
         maxRead_ = (inFifo_ > 2U) ? (inFifo_ - 2U) : 1U;
-        if (maxRead_ > 16U) maxRead_ = 16U;
         maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
         if (maxWrite_ > 32U) maxWrite_ = 32U;
 
@@ -422,7 +442,7 @@ public:
         }
         clkCtl_ = clkCtl100_;
         fastClock_ = false;
-        return resetCore();
+        return resetCore(false);
     }
 
     bool waitBusIdle(uint32_t loops)
@@ -483,7 +503,7 @@ public:
         ++transactions_;
         lastPhase_ = 0x200;
         if (length == 0U || length > maxWrite_) { lastError_ = 0x207; return false; }
-        if (!resetCore()) return false;
+        if (!resetCore(false)) return false;
         qupWrite(kQupMxWriteCnt, 0U);
         qupWrite(kQupMxReadCnt, 0U);
 
@@ -519,10 +539,13 @@ public:
     {
         ++transactions_;
         lastPhase_ = 0x300;
-        if (length == 0U || length > maxRead_) { lastError_ = 0x307; return false; }
-        if (!resetCore()) return false;
+        if (length == 0U) { lastError_ = 0x307; return false; }
+        const bool block = length > maxRead_;
+        if (!resetCore(block)) return false;
         qupWrite(kQupMxWriteCnt, 0U);
         qupWrite(kQupMxReadCnt, 0U);
+        qupWrite(kQupMxInputCnt, 0U);
+        qupWrite(kQupMxOutputCnt, 0U);
 
         // Message 1: write the RMI4 register address without STOP (repeated
         // START follows).
@@ -545,37 +568,97 @@ public:
         lastPhase_ = 0x309;
         if (!changeState(kQupStatePause)) return false;
 
-        // Message 2: repeated START, read request and STOP.
         QuPTransferPlan plan;
         planQuPTransfer(true, static_cast<uint8_t>((static_cast<unsigned>(address7) << 1) | 1U), length, &plan);
         qupWrite(kQupMxWriteCnt, kQupConfigDuringRun | plan.tx_length);
-        qupWrite(kQupMxReadCnt, kQupConfigDuringRun | plan.rx_length);
+        if (block) {
+            qupWrite(kQupMxInputCnt, kQupConfigDuringRun | (2U + static_cast<uint32_t>(length)));
+            qupWrite(kQupMxReadCnt, 0U);
+        } else {
+            qupWrite(kQupMxReadCnt, kQupConfigDuringRun | plan.rx_length);
+            qupWrite(kQupMxInputCnt, 0U);
+        }
         qupWrite(kQupConfig, kQuPConfigI2c);
         lastPhase_ = 0x30a;
         if (!submitWords(plan.tags, plan.tags_length)) return false;
         lastPhase_ = 0x30b;
         if (!changeState(kQupStateRun)) return false;
         lastPhase_ = 0x30c;
-        if (!waitFor(kQupMxInputDone, kTransferLoops)) return false;
 
-        uint32_t words[6];
+        if (!block) {
+            if (!waitFor(kQupMxInputDone, kTransferLoops)) return false;
+            uint32_t words[6];
+            lastPhase_ = 0x30d;
+            if (!waitBusIdle(kTransferLoops)) { qupWrite(kQupState, kQupStateReset); return false; }
+            const uint32_t expectedBytes = plan.rx_length;
+            const uint32_t wordCount = (expectedBytes + 3U) / 4U;
+            if (wordCount > 6U) { qupWrite(kQupState, kQupStateReset); return false; }
+            for (uint32_t i = 0; i < wordCount; ++i) words[i] = qupRead(kQupInFifo);
+            qupWrite(kQupState, kQupStateReset);
+            uint8_t stream[24];
+            for (uint32_t i = 0; i < wordCount; ++i) {
+                stream[i * 4U + 0U] = static_cast<uint8_t>(words[i]);
+                stream[i * 4U + 1U] = static_cast<uint8_t>(words[i] >> 8);
+                stream[i * 4U + 2U] = static_cast<uint8_t>(words[i] >> 16);
+                stream[i * 4U + 3U] = static_cast<uint8_t>(words[i] >> 24);
+            }
+            memcpy(data, stream + 2U, length);
+            return true;
+        }
+
+        // Block input mode: QUP signals IN_BLOCK_READ_REQ for each inBlock_
+        // byte FIFO slab.  The first two stream bytes are the read tags.
+        const uint32_t wireTotal = 2U + static_cast<uint32_t>(length);
+        uint32_t wireRead = 0U;
+        uint32_t produced = 0U;
+        bool done = false;
+        for (uint32_t i = 0; i < kTransferLoops; ++i) {
+            const uint32_t op = qupRead(kQupOperational);
+            if (op & kQupOutService) qupWrite(kQupOperational, kQupOutService);
+            const uint32_t status = qupRead(kQupI2cStatus);
+            const uint32_t qerr = qupRead(kQupErrorFlags) & kQupCoreErrorMask;
+            const uint32_t berr = status & kQupBusErrorMask;
+            if (qerr || berr) {
+                lastStatus_ = status;
+                lastError_ = qerr ? (0x300U | qerr) : (0x400U | berr);
+                clearErrors();
+                qupWrite(kQupState, kQupStateReset);
+                return false;
+            }
+            if ((op & kQupInService) != 0U) {
+                const bool request = (op & kQupInBlockReadReq) != 0U;
+                qupWrite(kQupOperational, kQupInService);
+                if (request) {
+                    const uint32_t left = wireTotal - wireRead;
+                    uint32_t available = inBlock_;
+                    if (available > left) available = left;
+                    const uint32_t wordCount = (available + 3U) / 4U;
+                    if (wordCount > 8U) { lastError_ = 0x308; qupWrite(kQupState, kQupStateReset); return false; }
+                    uint8_t blockBytes[32];
+                    for (uint32_t w = 0; w < wordCount; ++w) {
+                        const uint32_t word = qupRead(kQupInFifo);
+                        blockBytes[w * 4U + 0U] = static_cast<uint8_t>(word);
+                        blockBytes[w * 4U + 1U] = static_cast<uint8_t>(word >> 8);
+                        blockBytes[w * 4U + 2U] = static_cast<uint8_t>(word >> 16);
+                        blockBytes[w * 4U + 3U] = static_cast<uint8_t>(word >> 24);
+                    }
+                    uint32_t skip = (wireRead == 0U) ? 2U : 0U;
+                    for (uint32_t k = skip; k < available && produced < length; ++k)
+                        data[produced++] = blockBytes[k];
+                    wireRead += available;
+                    if (produced == length) { done = true; break; }
+                }
+            }
+            IODelay(1);
+        }
+        if (!done) {
+            lastError_ = 0x406;
+            qupWrite(kQupState, kQupStateReset);
+            return false;
+        }
         lastPhase_ = 0x30d;
         if (!waitBusIdle(kTransferLoops)) { qupWrite(kQupState, kQupStateReset); return false; }
-        const uint32_t expectedBytes = plan.rx_length;
-        const uint32_t wordCount = (expectedBytes + 3U) / 4U;
-        if (wordCount > 6U) { qupWrite(kQupState, kQupStateReset); return false; }
-        for (uint32_t i = 0; i < wordCount; ++i) words[i] = qupRead(kQupInFifo);
         qupWrite(kQupState, kQupStateReset);
-
-        // First two bytes are QUP's read-response tags; payload follows.
-        uint8_t stream[24];
-        for (uint32_t i = 0; i < wordCount; ++i) {
-            stream[i * 4U + 0U] = static_cast<uint8_t>(words[i]);
-            stream[i * 4U + 1U] = static_cast<uint8_t>(words[i] >> 8);
-            stream[i * 4U + 2U] = static_cast<uint8_t>(words[i] >> 16);
-            stream[i * 4U + 3U] = static_cast<uint8_t>(words[i] >> 24);
-        }
-        memcpy(data, stream + 2U, length);
         return true;
     }
 };
@@ -642,7 +725,7 @@ public:
             if (!setPage(page)) return false;
             uint16_t chunk = static_cast<uint16_t>(0x100U - offset);
             if (chunk > length) chunk = length;
-            if (chunk > bus.maxRead_) chunk = static_cast<uint16_t>(bus.maxRead_);
+            if (chunk > 255U) chunk = 255U;
             if (!bus.readRegister(kTouchI2CAddress, offset, out, static_cast<uint8_t>(chunk)))
                 return false;
             address = static_cast<uint16_t>(address + chunk);
@@ -763,8 +846,12 @@ public:
         if (!rmiRead(static_cast<uint16_t>(f12.control + ctrl8Offset), ctrl8, 4U)) return false;
         f12MaxX = static_cast<uint16_t>(ctrl8[0] | (static_cast<uint16_t>(ctrl8[1]) << 8));
         f12MaxY = static_cast<uint16_t>(ctrl8[2] | (static_cast<uint16_t>(ctrl8[3]) << 8));
-        maxX = f12MaxX > 1U ? f12MaxX : 1080U;
-        maxY = f12MaxY > 1U ? f12MaxY : 1920U;
+        // F12 reports the inclusive maximum coordinate (1079/1919).  Keep
+        // width/height-sized bounds so coordinate validation stays strict.
+        maxX = f12MaxX > 1U ? static_cast<uint16_t>(f12MaxX + 1U) : 1080U;
+        maxY = f12MaxY > 1U ? static_cast<uint16_t>(f12MaxY + 1U) : 1920U;
+        if (maxX == 0U) maxX = 0xffffU;
+        if (maxY == 0U) maxY = 0xffffU;
 
         uint8_t ctrl23[2] = {};
         if (!rmiRead(static_cast<uint16_t>(f12.control + ctrl23Offset), ctrl23, 2U)) return false;
@@ -862,10 +949,12 @@ public:
 
     bool recover()
     {
-        bus.release();
-        currentPage = 0xffff;
-        if (!bus.init()) return false;
-        return scanPdt() && configureFunctions();
+        // Re-run the board-level reset as well as the QUP/RMI setup.  The
+        // controller may have entered its display-off state when only the bus
+        // was reinitialised.
+        ready = false;
+        ready = probe();
+        return ready;
     }
 
     bool readFrame(DecodedTouchFrame *frame, bool forceFull)
@@ -876,14 +965,27 @@ public:
         if (!rmiRead(static_cast<uint16_t>(f12.data + data1Offset), records, bytes)) return false;
         const uint16_t present = static_cast<uint16_t>((1U << slotsSupported) - 1U);
         if (decodeTouchFrame(slotsSupported, present, records, bytes, frame) != 0) return false;
-        // Recompute the bitmap from the non-zero status slots only for logging.
+        // A display-off/wake transition can leave the controller returning a
+        // stale all-ones object.  Coordinates outside the F12 range are never
+        // contacts; discard them instead of publishing phantom touches.
         uint16_t active = 0;
-        for (uint8_t i = 0; i < slotsSupported; ++i)
-            if (frame->slots[i].valid) active |= static_cast<uint16_t>(1U << i);
-        frame->bitmap = active;
+        bool rejected = false;
         frame->active_count = 0;
-        for (uint8_t i = 0; i < slotsSupported; ++i)
-            if ((active & (1U << i)) != 0U) ++frame->active_count;
+        for (uint8_t i = 0; i < slotsSupported; ++i) {
+            if (!frame->slots[i].valid) continue;
+            if (frame->slots[i].x >= maxX || frame->slots[i].y >= maxY) {
+                frame->slots[i].valid = false;
+                rejected = true;
+                continue;
+            }
+            active |= static_cast<uint16_t>(1U << i);
+            ++frame->active_count;
+        }
+        frame->bitmap = active;
+        if (rejected && active == 0U) {
+            bus.lastError_ = 0x505;  // invalid F12 coordinates / stale frame
+            return false;
+        }
         return true;
     }
 };
@@ -1149,6 +1251,7 @@ private:
     uint16_t previousNormX_[kMaxTouchSlots] = {};
     uint16_t previousNormY_[kMaxTouchSlots] = {};
     uint32_t touchFullScanCounter_ = 0;
+    uint32_t touchPowerGeneration_ = 0;
     bool touchLoggedError_ = false;
     bool touchLoggedBitmapMiss_ = false;
     DebouncedButton debounce_[3] = {};
@@ -1206,6 +1309,32 @@ public:
 
     void touchTick()
     {
+        const uint32_t powerGeneration =
+            __atomic_load_n(&cb_input_power_events, __ATOMIC_ACQUIRE);
+        if (powerGeneration != touchPowerGeneration_) {
+            touchPowerGeneration_ = powerGeneration;
+            releaseAllTouches();
+            touchPollFailures_ = 0U;
+            touchLoggedError_ = false;
+            touchBackoff_ = 0U;
+            const bool ready = touch_.probe();
+            if (ready) {
+                ++cb_input_touch_power_recoveries;
+                cb_input_touch_error = 0;
+                touchBackoff_ = 2U;
+                IOLog("CB-IN touch power-ready events=%u recover=%u reads=%u
+",
+                      powerGeneration, cb_input_touch_power_recoveries,
+                      cb_input_touch_reads);
+            } else {
+                cb_input_touch_error = static_cast<int32_t>(touch_.bus.lastError_);
+                IOLog("CB-IN touch power-failed events=%u err=%x phase=%x
+",
+                      powerGeneration, static_cast<unsigned>(cb_input_touch_error),
+                      touch_.bus.lastPhase_);
+            }
+            return;
+        }
         if (!touch_.ready) return;
         if (touchBackoff_ != 0U) { --touchBackoff_; return; }
 
@@ -1394,8 +1523,17 @@ public:
             if (after) nextMask |= static_cast<uint8_t>(1U << i);
             if (event && after != before) {
                 changed = true;
-                if (after) ++keyDownEdges_;
-                else ++keyUpEdges_;
+                if (after) {
+                    ++keyDownEdges_;
+                    // Touch and key devices are independent.  Publish a wake
+                    // generation so the touch timer reinitialises its hardware
+                    // after the display power key changes panel state.
+                    if (i == 0U)
+                        __atomic_add_fetch(&cb_input_power_events, 1U,
+                                           __ATOMIC_RELEASE);
+                } else {
+                    ++keyUpEdges_;
+                }
             }
         }
         if (!changed && nextMask == keyStableMask_) return;
