@@ -442,7 +442,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         const void *frameInfoHead = nullptr;
         memcpy(&frameInfoHead, reinterpret_cast<const unsigned char *>(this) + kLegacyFrameInfoClients, sizeof(frameInfoHead));
-        if (frameInfoHead && (native_legacy_timer_ticks % 3U) == 0) notifyFrameInfoClients();
+        // Deliver the 60 Hz FrameInfo wakeup on every vsync.  The former
+        // divide-by-three throttle capped the compositor at 20 Hz before the
+        // software scaler even ran.
+        if (frameInfoHead) notifyFrameInfoClients();
         vsyncNext += vsyncInterval;
         if (vsyncNext <= now) vsyncNext = now + vsyncInterval;
         vsyncTimer->wakeAtTime(vsyncNext);
@@ -1533,16 +1536,60 @@ static bool legacyScalerSample(const volatile void *base,
     return true;
 }
 
-static uint64_t legacyScalerCoordinate(uint64_t origin, uint64_t span,
-    uint32_t position, uint32_t count) {
-    const uint64_t center = origin +
-        ((uint64_t)(2ULL * position + 1ULL) * span) / (2ULL * count);
+// The request carries a 16.16 source rectangle.  Convert its linear sample
+// centres to an initial coordinate and a per-pixel step once per axis.  The
+// prior implementation performed a 64-bit division for every destination
+// pixel (and then four 64-bit bilinear blends), which held the CPU compositor
+// well below 30 fps.
+static uint64_t legacyScalerFirstCoordinate(uint64_t origin, uint64_t span,
+    uint32_t count) {
+    if (!count) return origin;
+    const uint64_t center = origin + span / (2ULL * count);
     const uint64_t lo = origin;
     const uint64_t hi = span >= 65536ULL ? origin + span - 65536ULL : origin;
     uint64_t value = center >= 32768ULL ? center - 32768ULL : 0ULL;
     if (value < lo) value = lo;
     if (value > hi) value = hi;
     return value;
+}
+
+static uint64_t legacyScalerStep(uint64_t span, uint32_t count) {
+    return count ? span / count : 0ULL;
+}
+
+static inline uint32_t legacyScalerLoad32(const uint8_t *p) {
+    uint32_t value = 0;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+static inline void legacyScalerStore32(uint8_t *p, uint32_t value) {
+    memcpy(p, &value, sizeof(value));
+}
+
+static inline uint32_t legacyScalerBlendChannel(uint32_t a, uint32_t b,
+    uint32_t c, uint32_t e, uint32_t inverseX, uint32_t xWeight,
+    uint32_t inverseY, uint32_t yWeight) {
+    const uint32_t top = a * inverseX + b * xWeight;
+    const uint32_t bottom = c * inverseX + e * xWeight;
+    return (top * inverseY + bottom * yWeight + 0x8000U) >> 16;
+}
+
+static inline uint32_t legacyScalerBlend32(uint32_t a, uint32_t b,
+    uint32_t c, uint32_t e, uint32_t xWeight, uint32_t yWeight) {
+    const uint32_t inverseX = 256U - xWeight;
+    const uint32_t inverseY = 256U - yWeight;
+    return legacyScalerBlendChannel(a & 0xffU, b & 0xffU, c & 0xffU, e & 0xffU,
+                   inverseX, xWeight, inverseY, yWeight) |
+        (legacyScalerBlendChannel((a >> 8) & 0xffU, (b >> 8) & 0xffU,
+            (c >> 8) & 0xffU, (e >> 8) & 0xffU,
+            inverseX, xWeight, inverseY, yWeight) << 8) |
+        (legacyScalerBlendChannel((a >> 16) & 0xffU, (b >> 16) & 0xffU,
+            (c >> 16) & 0xffU, (e >> 16) & 0xffU,
+            inverseX, xWeight, inverseY, yWeight) << 16) |
+        (legacyScalerBlendChannel((a >> 24) & 0xffU, (b >> 24) & 0xffU,
+            (c >> 24) & 0xffU, (e >> 24) & 0xffU,
+            inverseX, xWeight, inverseY, yWeight) << 24);
 }
 
 static void legacyScalerCopy(uint8_t *destination, const CheeseburgerScalerImage &dst,
@@ -1563,53 +1610,56 @@ static void legacyScalerCopy(uint8_t *destination, const CheeseburgerScalerImage
             return;
         }
     }
+
     const bool nearest = (flags & kCheeseburgerScalerFlagNearest) != 0;
+    const uint64_t sourceXLo = plan.sx;
+    const uint64_t sourceXHi = plan.sw >= 65536ULL ?
+        plan.sx + plan.sw - 65536ULL : plan.sx;
+    const uint64_t sourceYLo = plan.sy;
+    const uint64_t sourceYHi = plan.sh >= 65536ULL ?
+        plan.sy + plan.sh - 65536ULL : plan.sy;
+    const uint64_t xStep = legacyScalerStep(plan.sw, plan.dw);
+    const uint64_t yStep = legacyScalerStep(plan.sh, plan.dh);
+    uint64_t fy = legacyScalerFirstCoordinate(plan.sy, plan.sh, plan.dh);
+
     for (uint32_t y = 0; y < plan.dh; ++y) {
-        const uint64_t fy = legacyScalerCoordinate(plan.sy, plan.sh, y, plan.dh);
+        if (fy < sourceYLo) fy = sourceYLo;
+        if (fy > sourceYHi) fy = sourceYHi;
         uint32_t y0 = (uint32_t)(fy >> 16);
-        uint32_t y1 = y0 + 1U < src.height ? y0 + 1U : y0;
-        uint32_t wy = (uint32_t)(fy & 0xffffULL);
         if (nearest) {
             y0 = (uint32_t)((fy + 32768ULL) >> 16);
             if (y0 >= src.height) y0 = src.height - 1U;
-            y1 = y0;
-            wy = 0;
         }
-        unsigned char *row = destination + (uint64_t)(plan.dy + y) * dst.stride +
+        const uint32_t y1 = y0 + 1U < src.height ? y0 + 1U : y0;
+        const uint32_t wy = nearest ? 0U : static_cast<uint32_t>((fy >> 8) & 0xffU);
+        const uint8_t *row0 = source + (uint64_t)y0 * src.stride;
+        const uint8_t *row1 = source + (uint64_t)y1 * src.stride;
+        uint8_t *outRow = destination + (uint64_t)(plan.dy + y) * dst.stride +
             (uint64_t)plan.dx * 4ULL;
+        uint64_t fx = legacyScalerFirstCoordinate(plan.sx, plan.sw, plan.dw);
+
         for (uint32_t x = 0; x < plan.dw; ++x) {
-            const uint64_t fx = legacyScalerCoordinate(plan.sx, plan.sw, x, plan.dw);
+            if (fx < sourceXLo) fx = sourceXLo;
+            if (fx > sourceXHi) fx = sourceXHi;
             uint32_t x0 = (uint32_t)(fx >> 16);
-            uint32_t x1 = x0 + 1U < src.width ? x0 + 1U : x0;
-            uint32_t wx = (uint32_t)(fx & 0xffffULL);
             if (nearest) {
                 x0 = (uint32_t)((fx + 32768ULL) >> 16);
                 if (x0 >= src.width) x0 = src.width - 1U;
-                x1 = x0;
-                wx = 0;
+                legacyScalerStore32(outRow + (uint64_t)x * 4ULL,
+                    legacyScalerLoad32(row0 + (uint64_t)x0 * 4ULL));
+            } else {
+                const uint32_t x1 = x0 + 1U < src.width ? x0 + 1U : x0;
+                const uint32_t wx = static_cast<uint32_t>((fx >> 8) & 0xffU);
+                const uint32_t a = legacyScalerLoad32(row0 + (uint64_t)x0 * 4ULL);
+                const uint32_t b = legacyScalerLoad32(row0 + (uint64_t)x1 * 4ULL);
+                const uint32_t c = legacyScalerLoad32(row1 + (uint64_t)x0 * 4ULL);
+                const uint32_t e = legacyScalerLoad32(row1 + (uint64_t)x1 * 4ULL);
+                legacyScalerStore32(outRow + (uint64_t)x * 4ULL,
+                    legacyScalerBlend32(a, b, c, e, wx, wy));
             }
-            const unsigned char *a = source + (uint64_t)y0 * src.stride +
-                (uint64_t)x0 * 4ULL;
-            unsigned char *out = row + (uint64_t)x * 4ULL;
-            if (nearest) {
-                memcpy(out, a, 4);
-                continue;
-            }
-            const unsigned char *b = source + (uint64_t)y0 * src.stride +
-                (uint64_t)x1 * 4ULL;
-            const unsigned char *c = source + (uint64_t)y1 * src.stride +
-                (uint64_t)x0 * 4ULL;
-            const unsigned char *e = source + (uint64_t)y1 * src.stride +
-                (uint64_t)x1 * 4ULL;
-            for (unsigned channel = 0; channel < 4; ++channel) {
-                const uint64_t top = (uint64_t)a[channel] * (65536ULL - wx) +
-                    (uint64_t)b[channel] * wx;
-                const uint64_t bottom = (uint64_t)c[channel] * (65536ULL - wx) +
-                    (uint64_t)e[channel] * wx;
-                out[channel] = (uint8_t)((top * (65536ULL - wy) +
-                    bottom * wy + UINT64_C(0x80000000)) >> 32);
-            }
+            fx += xStep;
         }
+        fy += yStep;
     }
 }
 
