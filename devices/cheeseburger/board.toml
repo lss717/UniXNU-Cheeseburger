@@ -211,6 +211,12 @@ persistent_data = true
 vmm-present = 1
 sleep-disabled = 1
 "kern.maxvnodes" = 10000
+# 0 disabled, 1 read-only probe, 2 explicit-request enabled.  Mode 2 never
+# emits output without a request; this diagnostic image supplies one 16 ms
+# request through the same defaults node instead of consuming command-line
+# bytes.  Reset the test property to 0 once integration replaces it.
+"cheeseburger-haptic" = 2
+"cheeseburger-haptic-test-ms" = 16
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the

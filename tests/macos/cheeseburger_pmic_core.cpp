@@ -1,0 +1,145 @@
+// Host regression for the restricted SPMI and PMI8998 haptic helpers.
+#include <cassert>
+#include <cstdio>
+#include "CheeseburgerPmicCore.h"
+
+using namespace cheeseburger_pmic;
+
+int main()
+{
+    // v3 EXT_READL/EXT_WRITEL command encoding at an 8-bit peripheral offset.
+    assert(spmiExtReadLCommand(0x46U) == 0x08000460U);
+    assert(spmiExtWriteLCommand(0x46U, 1U) == 0x00000460U);
+    assert(spmiApidAllowed(0U) && spmiApidAllowed(4U) && spmiApidAllowed(218U));
+    assert(!spmiApidAllowed(kSpmiReservedApid) && !spmiApidAllowed(kSpmiMaxChannels));
+    assert(spmiMappingMatches(0x00003c0U, kPmicHapticPpid));
+    assert(spmiMappingMatches(0x00013c0U, kPmicHapticPpid));
+    assert(!spmiMappingMatches(0U, kPmicHapticPpid));
+    assert(!spmiMappingMatches(0x00003c1U, kPmicHapticPpid));
+    assert(spmiOwnerAllowed(0U) && !spmiOwnerAllowed(1U) && !spmiOwnerAllowed(7U));
+
+    // Status is terminal only on DONE.  Error flags have distinct outcomes.
+    assert(spmiClassifyStatus(0U) == SpmiResult::Pending);
+    assert(spmiClassifyStatus(7U) == SpmiResult::Pending);
+    assert(spmiClassifyStatus(kSpmiStatusDone) == SpmiResult::Done);
+    assert(spmiClassifyStatus(kSpmiStatusDone | kSpmiStatusFailure) == SpmiResult::Failure);
+    assert(spmiClassifyStatus(kSpmiStatusDone | kSpmiStatusDenied) == SpmiResult::Denied);
+    assert(spmiClassifyStatus(kSpmiStatusDone | kSpmiStatusDropped) == SpmiResult::Dropped);
+
+    // A timed-out lane is poisoned; a late callback cannot close a newer one.
+    SpmiLane lane = {};
+    assert(spmiLaneBegin(&lane));
+    const uint32_t first = lane.generation;
+    assert(spmiLaneComplete(&lane, first));
+    assert(spmiLaneBegin(&lane));
+    const uint32_t second = lane.generation;
+    assert(!spmiLaneComplete(&lane, first));
+    assert(lane.active);
+    assert(spmiLaneComplete(&lane, second));
+    assert(spmiLaneBegin(&lane));
+    const uint32_t third = lane.generation;
+    assert(spmiLaneTimeout(&lane, third));
+    assert(lane.poisoned && !lane.active);
+    assert(!spmiLaneBegin(&lane));
+    assert(!spmiLaneComplete(&lane, third));
+
+    // Only audited haptic registers are reachable.  Secure access and PMIC
+    // ownership registers are not in the write whitelist.
+    assert(hapticOffsetReadable(kHapRevision2));
+    assert(hapticOffsetReadable(kHapStatus));
+    assert(hapticOffsetReadable(kHapPlay));
+    assert(hapticOffsetReadable(kHapWaveSampleBase + 7U));
+    assert(!hapticOffsetReadable(kHapSecAccess));
+    assert(!hapticOffsetReadable(0xffU));
+    assert(hapticOffsetWritable(kHapEnable));
+    assert(hapticOffsetWritable(kHapPlay));
+    assert(hapticOffsetWritable(kHapVmax));
+    assert(hapticOffsetWritable(kHapWaveSampleBase + 7U));
+    assert(!hapticOffsetWritable(kHapRevision2));
+    assert(!hapticOffsetWritable(kHapSecAccess));
+    assert(!hapticOffsetWritable(kHapStatus));
+
+    // Conservative profile: LRA + sine + buffer + ZXD_EOP/period32,
+    // 1392 mV, 400 mA, 505 kHz, stock 4255 us rate, low-amplitude samples.
+    uint8_t out = 0;
+    assert(hapticConservativeWriteValue(kHapActuatorType, 0xffU, &out) && out == 0xfeU);
+    assert(hapticConservativeWriteValue(kHapWaveShape, 0xffU, &out) && out == 0xfeU);
+    assert(hapticConservativeWriteValue(kHapPlayMode, 0x01U, &out) && out == 0x11U);
+    assert(hapticConservativeWriteValue(kHapLraAutoRes, 0x7fU, &out) && out == 0x43U);
+    assert(hapticConservativeWriteValue(kHapLraAutoRes, 0xffU, &out) && out == 0xc3U);
+    assert(hapticConservativeWriteValue(kHapVmax, 0x00U, &out) && out == 0x18U);
+    assert(hapticConservativeWriteValue(kHapIlim, 0xffU, &out) && out == 0xfeU);
+    assert(hapticConservativeWriteValue(kHapScDebounce, 0x07U, &out) && out == 0x01U);
+    assert(hapticConservativeWriteValue(kHapRateCfg1, 0U, &out) && out == 0x53U);
+    assert(hapticConservativeWriteValue(kHapRateCfg2, 0x05U, &out) && out == 0x03U);
+    assert(hapticConservativeWriteValue(kHapIntPwm, 0xffU, &out) && out == 0xfdU);
+    assert(hapticConservativeWriteValue(kHapPwmCap, 0xffU, &out) && out == 0xfdU);
+    assert(hapticConservativeWriteValue(kHapWaveRepeat, 0x77U, &out) && out == 0x04U);
+    for (uint8_t i = 0; i < 8U; ++i) {
+        assert(hapticConservativeWriteValue(kHapWaveSampleBase + i, 0xffU, &out));
+        assert(out == kHapConservativeAmplitude);
+    }
+    assert(!hapticConservativeWriteValue(kHapSecAccess, 0U, &out));
+    assert(hapticEnableValue(0x01U, true) == 0x81U);
+    assert(hapticEnableValue(0x81U, false) == 0x01U);
+    assert(hapticPlayValue(0x05U, true) == 0x85U);
+    assert(hapticPlayValue(0x85U, false) == 0x05U);
+    assert(hapticStatusFaulty(kHapStatusShortCircuit));
+    assert(hapticStatusFaulty(kHapStatusAutoResError));
+    assert(!hapticStatusFaulty(kHapStatusBusy));
+
+    // Startup never produces a pulse unless an explicit valid request exists.
+    HapticMachine m = {};
+    bool armed = true;
+    hapticInitialize(&m, static_cast<uint32_t>(HapticMode::Enabled), 1000U,
+                     0U, kHapDefaultArmDelayUs, &armed);
+    assert(!armed && m.phase == HapticPhase::Idle);
+    assert(hapticTick(&m, 100000000000ULL, false) == HapticAction::None);
+    assert(hapticRequest(&m, 1000U, kHapMinimumPulseUs - 1U, 0U) == false);
+    assert(hapticRequest(&m, 1000U, kHapMaximumPulseUs + 1U, 0U) == false);
+    assert(m.phase == HapticPhase::Idle);
+    assert(hapticRequest(&m, 1000U, 16000U, 800000U));
+    assert(m.phase == HapticPhase::Armed);
+    assert(hapticTick(&m, 800000999U, false) == HapticAction::None);
+    assert(hapticTick(&m, 800001000U, false) == HapticAction::Start);
+    hapticStarted(&m, 800002000U);
+    assert(m.phase == HapticPhase::Playing);
+    assert(hapticTick(&m, 800017999U, false) == HapticAction::None);
+    assert(hapticTick(&m, 800018000U, false) == HapticAction::StopDeadline);
+    hapticStopped(&m, true);
+    assert(m.phase == HapticPhase::Idle);
+
+    // Status fault and hard deadline both force an immediate stop.  A failed
+    // stop confirmation permanently locks the output for this boot.
+    assert(hapticRequest(&m, 2000U, 20000U, 0U));
+    assert(hapticTick(&m, 2000U, false) == HapticAction::Start);
+    hapticStarted(&m, 3000U);
+    assert(hapticTick(&m, 3100U, true) == HapticAction::StopFault);
+    hapticStopped(&m, true);
+    assert(hapticRequest(&m, 4000U, 20000U, 0U));
+    assert(hapticTick(&m, 4000U, false) == HapticAction::Start);
+    hapticStarted(&m, 5000U);
+    assert(hapticTick(&m, 5000U + kHapHardDeadlineUs * 1000ULL, false) ==
+           HapticAction::StopFault);
+    hapticStopped(&m, false);
+    assert(m.phase == HapticPhase::Locked);
+    assert(!hapticRequest(&m, 6000U, 16000U, 0U));
+
+    // Cancel before start is silent; cancel during play requests a stop.
+    HapticMachine c = {};
+    assert(hapticRequest(&c, 1000U, 16000U, 100000U));
+    assert(hapticCancel(&c, 2000U) == HapticAction::StopCancel);
+    assert(c.phase == HapticPhase::Idle);
+    assert(c.sequence == 1U);
+    assert(hapticRequest(&c, 3000U, 16000U, 0U));
+    assert(c.sequence == 2U);
+    assert(hapticTick(&c, 3000U, false) == HapticAction::Start);
+    hapticStarted(&c, 4000U);
+    assert(hapticCancel(&c, 5000U) == HapticAction::StopCancel);
+    assert(c.phase == HapticPhase::Stopping);
+    hapticStopped(&c, true);
+    assert(c.phase == HapticPhase::Idle);
+
+    std::puts("PASS: cheeseburger PMIC/SPMI core regressions");
+    return 0;
+}

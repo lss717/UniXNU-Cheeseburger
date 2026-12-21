@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Pure SPMI v3 transaction and PMI8998 haptic policy helpers.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace cheeseburger_pmic {
+
+constexpr uint32_t kSpmiMaxChannels = 512U;
+constexpr uint32_t kSpmiReservedApid = 0x1ffU;
+constexpr uint32_t kSpmiApidMapOffset = 0x0800U;
+constexpr uint32_t kSpmiOwnershipOffset = 0x0700U;
+constexpr uint32_t kSpmiOwnerMask = 0x7U;
+constexpr uint32_t kSpmiCmdOffset = 0x00U;
+constexpr uint32_t kSpmiStatusOffset = 0x08U;
+constexpr uint32_t kSpmiWdata0Offset = 0x10U;
+constexpr uint32_t kSpmiRdata0Offset = 0x18U;
+constexpr uint32_t kSpmiStatusDone = 1U << 0;
+constexpr uint32_t kSpmiStatusFailure = 1U << 1;
+constexpr uint32_t kSpmiStatusDenied = 1U << 2;
+constexpr uint32_t kSpmiStatusDropped = 1U << 3;
+constexpr uint32_t kSpmiStatusErrorMask =
+    kSpmiStatusFailure | kSpmiStatusDenied | kSpmiStatusDropped;
+constexpr uint32_t kSpmiOpExtWriteL = 0U << 27;
+constexpr uint32_t kSpmiOpExtReadL = 1U << 27;
+
+constexpr uint16_t kPmicHapticPpid = 0x3c0U;
+constexpr uint32_t kHapticChannelOffset = 0x0800U;
+constexpr uint32_t kHapticRegisterBytes = 0x100U;
+
+constexpr uint8_t kHapRevision1 = 0x00U;
+constexpr uint8_t kHapRevision2 = 0x01U;
+constexpr uint8_t kHapStatus = 0x0aU;
+constexpr uint8_t kHapLraAutoResLo = 0x0bU;
+constexpr uint8_t kHapLraAutoResHi = 0x0cU;
+constexpr uint8_t kHapEnable = 0x46U;
+constexpr uint8_t kHapEnable2 = 0x48U;
+constexpr uint8_t kHapActuatorType = 0x4cU;
+constexpr uint8_t kHapWaveShape = 0x4dU;
+constexpr uint8_t kHapPlayMode = 0x4eU;
+constexpr uint8_t kHapLraAutoRes = 0x4fU;
+constexpr uint8_t kHapVmax = 0x51U;
+constexpr uint8_t kHapIlim = 0x52U;
+constexpr uint8_t kHapScDebounce = 0x53U;
+constexpr uint8_t kHapRateCfg1 = 0x54U;
+constexpr uint8_t kHapRateCfg2 = 0x55U;
+constexpr uint8_t kHapIntPwm = 0x56U;
+constexpr uint8_t kHapPwmCap = 0x58U;
+constexpr uint8_t kHapWaveRepeat = 0x5eU;
+constexpr uint8_t kHapWaveSampleBase = 0x60U;
+constexpr uint8_t kHapPlay = 0x70U;
+constexpr uint8_t kHapSecAccess = 0xd0U;
+
+constexpr uint8_t kHapEnableBit = 0x80U;
+constexpr uint8_t kHapPlayBit = 0x80U;
+constexpr uint8_t kHapStatusBusy = 0x02U;
+constexpr uint8_t kHapStatusAutoResError = 0x10U;
+constexpr uint8_t kHapStatusShortCircuit = 0x08U;
+
+// The PVT1 node names 4255 us as its LRA period.  The haptic block uses a
+// 5 us rate step, so this is the exact value from the matching reference
+// driver rather than an experimentally raised rate.
+constexpr uint32_t kHapPlayRateUs = 4255U;
+constexpr uint32_t kHapRateStepUs = 5U;
+constexpr uint32_t kHapRateCode = kHapPlayRateUs / kHapRateStepUs;
+
+// Conservative first pulse: 1392 mV versus the stock 2088 mV limit, the
+// lowest supported 400 mA limit, and one quarter-scale sine sample bytes.
+constexpr uint32_t kHapConservativeVmaxMv = 1392U;
+constexpr uint8_t kHapConservativeVmaxCode =
+    static_cast<uint8_t>(kHapConservativeVmaxMv / 116U);
+constexpr uint8_t kHapConservativeAmplitude = 0x20U;
+
+constexpr uint32_t kHapMinimumPulseUs = 4000U;
+constexpr uint32_t kHapMaximumPulseUs = 40000U;
+constexpr uint32_t kHapHardDeadlineUs = 50000U;
+constexpr uint32_t kHapDefaultArmDelayUs = 800000U;
+
+enum class SpmiResult : uint8_t {
+    Pending = 0,
+    Done = 1,
+    Failure = 2,
+    Denied = 3,
+    Dropped = 4,
+    Invalid = 5,
+};
+
+struct SpmiLane {
+    uint32_t generation;
+    bool active;
+    bool poisoned;
+};
+
+// A timed-out lane is never reused for the rest of this boot.  A stale
+// completion carries an older generation and is ignored.
+static inline bool spmiLaneBegin(SpmiLane *lane)
+{
+    if (lane == nullptr || lane->active || lane->poisoned) return false;
+    ++lane->generation;
+    if (lane->generation == 0U) ++lane->generation;
+    lane->active = true;
+    return true;
+}
+
+static inline bool spmiLaneComplete(SpmiLane *lane, uint32_t generation)
+{
+    if (lane == nullptr || !lane->active || generation != lane->generation) return false;
+    lane->active = false;
+    return true;
+}
+
+static inline bool spmiLaneTimeout(SpmiLane *lane, uint32_t generation)
+{
+    if (lane == nullptr || !lane->active || generation != lane->generation) return false;
+    lane->active = false;
+    lane->poisoned = true;
+    return true;
+}
+
+static inline bool spmiApidAllowed(uint32_t apid)
+{
+    return apid < kSpmiMaxChannels && apid != kSpmiReservedApid;
+}
+
+static inline bool spmiMappingMatches(uint32_t map, uint16_t ppid)
+{
+    return map != 0U && ((map >> 8) & 0xfffU) == ppid;
+}
+
+static inline bool spmiOwnerAllowed(uint32_t owner)
+{
+    return (owner & kSpmiOwnerMask) == 0U;
+}
+
+static inline SpmiResult spmiClassifyStatus(uint32_t status)
+{
+    if ((status & kSpmiStatusDone) == 0U) return SpmiResult::Pending;
+    if ((status & kSpmiStatusDenied) != 0U) return SpmiResult::Denied;
+    if ((status & kSpmiStatusFailure) != 0U) return SpmiResult::Failure;
+    if ((status & kSpmiStatusDropped) != 0U) return SpmiResult::Dropped;
+    return SpmiResult::Done;
+}
+
+static inline uint32_t spmiExtReadLCommand(uint8_t offset)
+{
+    return kSpmiOpExtReadL | (static_cast<uint32_t>(offset) << 4);
+}
+
+static inline uint32_t spmiExtWriteLCommand(uint8_t offset, uint8_t length)
+{
+    return kSpmiOpExtWriteL | (static_cast<uint32_t>(offset) << 4) |
+           static_cast<uint32_t>((length - 1U) & 0x7U);
+}
+
+static inline bool hapticOffsetReadable(uint8_t offset)
+{
+    if (offset == kHapRevision1 || offset == kHapRevision2 ||
+        offset == kHapStatus || offset == kHapLraAutoResLo ||
+        offset == kHapLraAutoResHi || offset == kHapEnable ||
+        offset == kHapEnable2 || offset == kHapPlay ||
+        (offset >= kHapActuatorType && offset <= kHapPwmCap) ||
+        offset == kHapWaveRepeat ||
+        (offset >= kHapWaveSampleBase && offset < kHapWaveSampleBase + 8U)) {
+        return true;
+    }
+    return false;
+}
+
+static inline bool hapticOffsetWritable(uint8_t offset)
+{
+    if (offset == kHapEnable || offset == kHapPlay || offset == kHapEnable2) return true;
+    switch (offset) {
+    case kHapActuatorType:
+    case kHapWaveShape:
+    case kHapPlayMode:
+    case kHapLraAutoRes:
+    case kHapVmax:
+    case kHapIlim:
+    case kHapScDebounce:
+    case kHapRateCfg1:
+    case kHapRateCfg2:
+    case kHapIntPwm:
+    case kHapPwmCap:
+    case kHapWaveRepeat:
+        return true;
+    default:
+        return offset >= kHapWaveSampleBase && offset < kHapWaveSampleBase + 8U;
+    }
+}
+
+// Read-modify-write values used before one diagnostic pulse.  The caller must
+// have read the original byte from the haptic block first.  A false return
+// means this offset is not part of the conservative profile.
+static inline bool hapticConservativeWriteValue(uint8_t offset, uint8_t original,
+                                                uint8_t *value)
+{
+    if (value == nullptr) return false;
+    switch (offset) {
+    case kHapEnable2:
+        *value = static_cast<uint8_t>(original & 0xfeU);  // brake disabled
+        return true;
+    case kHapActuatorType:
+        *value = static_cast<uint8_t>(original & 0xfeU);  // LRA
+        return true;
+    case kHapWaveShape:
+        *value = static_cast<uint8_t>(original & 0xfeU);  // sine
+        return true;
+    case kHapPlayMode:
+        *value = static_cast<uint8_t>((original & 0xcfU) | 0x10U);  // buffer
+        return true;
+    case kHapLraAutoRes:
+        *value = static_cast<uint8_t>((original & 0x80U) | 0x43U);  // ZXD_EOP, period 32
+        return true;
+    case kHapVmax:
+        *value = static_cast<uint8_t>((original & 0xc1U) |
+                                     (kHapConservativeVmaxCode << 1));
+        return true;
+    case kHapIlim:
+        *value = static_cast<uint8_t>(original & 0xfeU);  // 400 mA
+        return true;
+    case kHapScDebounce:
+        *value = static_cast<uint8_t>((original & 0xf8U) | 0x01U);
+        return true;
+    case kHapRateCfg1:
+        *value = static_cast<uint8_t>(kHapRateCode & 0xffU);
+        return true;
+    case kHapRateCfg2:
+        *value = static_cast<uint8_t>((original & 0xf0U) |
+                                     (kHapRateCode >> 8));
+        return true;
+    case kHapIntPwm:
+    case kHapPwmCap:
+        *value = static_cast<uint8_t>((original & 0xfcU) | 0x01U);  // 505 kHz
+        return true;
+    case kHapWaveRepeat:
+        *value = static_cast<uint8_t>(original & 0x8cU);  // one wave, one sample
+        return true;
+    default:
+        if (offset >= kHapWaveSampleBase && offset < kHapWaveSampleBase + 8U) {
+            *value = kHapConservativeAmplitude;
+            return true;
+        }
+        return false;
+    }
+}
+
+static inline uint8_t hapticEnableValue(uint8_t original, bool enable)
+{
+    return enable ? static_cast<uint8_t>(original | kHapEnableBit)
+                  : static_cast<uint8_t>(original & ~kHapEnableBit);
+}
+
+static inline uint8_t hapticPlayValue(uint8_t original, bool enable)
+{
+    return enable ? static_cast<uint8_t>(original | kHapPlayBit)
+                  : static_cast<uint8_t>(original & ~kHapPlayBit);
+}
+
+static inline bool hapticStatusFaulty(uint8_t status)
+{
+    return (status & (kHapStatusAutoResError | kHapStatusShortCircuit)) != 0U;
+}
+
+enum class HapticMode : uint32_t {
+    Disabled = 0,
+    ReadOnly = 1,
+    Enabled = 2,
+};
+
+enum class HapticPhase : uint8_t {
+    Disabled = 0,
+    Idle = 1,
+    Armed = 2,
+    Playing = 3,
+    Stopping = 4,
+    Locked = 5,
+};
+
+enum class HapticAction : uint8_t {
+    None = 0,
+    Start = 1,
+    StopDeadline = 2,
+    StopCancel = 3,
+    StopFault = 4,
+};
+
+struct HapticMachine {
+    HapticPhase phase;
+    uint32_t sequence;
+    uint32_t activeSequence;
+    uint32_t durationUs;
+    uint64_t startAfterNs;
+    uint64_t deadlineNs;
+    uint64_t hardDeadlineNs;
+    bool cancelled;
+};
+
+static inline bool hapticDurationValid(uint32_t durationUs)
+{
+    return durationUs >= kHapMinimumPulseUs && durationUs <= kHapMaximumPulseUs;
+}
+
+static inline bool hapticModeValid(uint32_t mode)
+{
+    return mode <= static_cast<uint32_t>(HapticMode::Enabled);
+}
+
+static inline void hapticInitialize(HapticMachine *machine, uint32_t mode,
+                                    uint64_t nowNs, uint32_t requestedUs,
+                                    uint32_t armDelayUs, bool *armed)
+{
+    if (armed != nullptr) *armed = false;
+    if (machine == nullptr) return;
+    *machine = HapticMachine{};
+    if (!hapticModeValid(mode) || mode == static_cast<uint32_t>(HapticMode::Disabled)) {
+        machine->phase = HapticPhase::Disabled;
+        return;
+    }
+    machine->phase = mode == static_cast<uint32_t>(HapticMode::ReadOnly)
+                         ? HapticPhase::Idle
+                         : HapticPhase::Idle;
+    if (mode == static_cast<uint32_t>(HapticMode::Enabled) &&
+        requestedUs != 0U && hapticDurationValid(requestedUs)) {
+        machine->sequence = 1U;
+        machine->activeSequence = 1U;
+        machine->durationUs = requestedUs;
+        machine->startAfterNs = nowNs + static_cast<uint64_t>(armDelayUs) * 1000ULL;
+        machine->phase = HapticPhase::Armed;
+        if (armed != nullptr) *armed = true;
+    }
+}
+
+static inline bool hapticRequest(HapticMachine *machine, uint64_t nowNs,
+                                  uint32_t durationUs, uint32_t armDelayUs)
+{
+    if (machine == nullptr || machine->phase != HapticPhase::Idle ||
+        !hapticDurationValid(durationUs)) {
+        return false;
+    }
+    ++machine->sequence;
+    if (machine->sequence == 0U) ++machine->sequence;
+    machine->activeSequence = machine->sequence;
+    machine->durationUs = durationUs;
+    machine->startAfterNs = nowNs + static_cast<uint64_t>(armDelayUs) * 1000ULL;
+    machine->deadlineNs = 0;
+    machine->hardDeadlineNs = 0;
+    machine->cancelled = false;
+    machine->phase = HapticPhase::Armed;
+    return true;
+}
+
+static inline HapticAction hapticTick(HapticMachine *machine, uint64_t nowNs,
+                                      bool statusFault)
+{
+    if (machine == nullptr) return HapticAction::None;
+    if (machine->phase == HapticPhase::Armed && nowNs >= machine->startAfterNs) {
+        return HapticAction::Start;
+    }
+    if (machine->phase == HapticPhase::Playing) {
+        if (statusFault || nowNs >= machine->hardDeadlineNs) return HapticAction::StopFault;
+        if (nowNs >= machine->deadlineNs) return HapticAction::StopDeadline;
+    }
+    return HapticAction::None;
+}
+
+static inline void hapticStarted(HapticMachine *machine, uint64_t nowNs)
+{
+    if (machine == nullptr) return;
+    machine->phase = HapticPhase::Playing;
+    machine->deadlineNs = nowNs +
+                          static_cast<uint64_t>(machine->durationUs) * 1000ULL;
+    machine->hardDeadlineNs = nowNs +
+                              static_cast<uint64_t>(kHapHardDeadlineUs) * 1000ULL;
+}
+
+static inline HapticAction hapticCancel(HapticMachine *machine, uint64_t nowNs)
+{
+    (void)nowNs;
+    if (machine == nullptr) return HapticAction::None;
+    if (machine->phase == HapticPhase::Armed) {
+        machine->phase = HapticPhase::Idle;
+        return HapticAction::StopCancel;
+    }
+    if (machine->phase == HapticPhase::Playing) {
+        machine->phase = HapticPhase::Stopping;
+        machine->cancelled = true;
+        return HapticAction::StopCancel;
+    }
+    return HapticAction::None;
+}
+
+static inline void hapticStopped(HapticMachine *machine, bool stopConfirmed)
+{
+    if (machine == nullptr) return;
+    machine->phase = stopConfirmed ? HapticPhase::Idle : HapticPhase::Locked;
+}
+
+static inline void hapticLock(HapticMachine *machine)
+{
+    if (machine != nullptr) machine->phase = HapticPhase::Locked;
+}
+
+}  // namespace cheeseburger_pmic
