@@ -50,7 +50,8 @@ constexpr uint8_t kReportVolumeMask = kReportVolumeUpBit | kReportVolumeDownBit;
 
 // Physical volume-up + volume-down chord.  A lone volume key is held back
 // for a short window so the second finger can arrive before any volume event;
-// when both are stable the report bit changes to Consumer AC Home.  The
+// when both are stable the report bit changes to Consumer Menu (0x40),
+// which iOS treats as Home.  The
 // chord is one-shot until both volume keys are released, so releasing one
 // finger cannot leave a residual volume key pressed.
 struct KeyChordTracker {
