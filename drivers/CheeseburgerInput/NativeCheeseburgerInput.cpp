@@ -152,9 +152,10 @@ public:
     uint32_t inFifo_ = 8;
     uint32_t outFifo_ = 8;
     // QUP v2 clock divider for 400 kHz.  The source clock is either the
-    // 19.2 MHz XO or GPLL0_OUT_MAIN (50 MHz).  Above 100 kHz Linux's
-    // i2c-qup.c uses the fast-mode 33/66 duty-cycle encoding.
-    uint32_t clkCtl_ = 0x000e031cU;
+    // 19.2 MHz XO or GPLL0_OUT_MAIN/12 (50 MHz).  The MSM8998 downstream
+    // and mainline QUP encodings both give 48 source periods at 400 kHz:
+    // (3 << 8) | (((src / 400000) / 2) - 3) => 0x315 or 0x33b.
+    uint32_t clkCtl_ = 0x00000315U;
     uint32_t maxRead_ = 6;
     uint32_t maxWrite_ = 4;
     uint32_t rawGccAhb_ = 0;
@@ -336,7 +337,7 @@ public:
         // BLSP1 QUP5 source is XO (19.2 MHz) or GPLL0_OUT_MAIN/12
         // (50 MHz).  RCG SRC_SEL is bits 10:8 at GCC_CMD_RCGR 0x21020.
         const uint32_t src = (rawGccCfg_ >> 8) & 7U;
-        clkCtl_ = (src == 0U) ? 0x000e031cU : 0x0027034fU;
+        clkCtl_ = (src == 0U) ? 0x00000315U : 0x0000033bU;
         return resetCore();
     }
 
