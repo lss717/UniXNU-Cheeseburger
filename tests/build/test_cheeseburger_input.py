@@ -43,7 +43,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('IOHIDFamily-1915.140.3', source)
         self.assertIn('kDriverSlots = 256', source)
-        self.assertIn('kDispatchEventSlot = 197', source)
+        self.assertIn('kDispatchEventSlot = 198', source)
         self.assertIn('kGetTypeSlot = 18', source)
         self.assertIn('kGetIntegerSlot = 23', source)
         self.assertIn('kSetIntegerSlot = 24', source)

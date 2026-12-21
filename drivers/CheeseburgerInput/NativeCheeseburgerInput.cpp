@@ -1239,8 +1239,9 @@ static bool loadHidFamilyAndResource(IOService **resource)
  * Control Center recognizer does not activate.
  *
  * IOHIDFamily-1915.140.3 (the exact 20G81 build) exposes dispatchEvent at
- * IOHIDEventDriver vtable slot 197: IOService contributes 168 slots and the
- * IOHIDEventService new virtuals put dispatchEvent 29 places after slot 168.
+ * IOHIDEventDriver vtable slot 198: IOService contributes 168 slots and the
+ * IOHIDEventService new virtuals put dispatchEvent 30 places after slot 168
+ * (setSystemProperties is the extra new virtual before the reserved methods).
  * IOHIDEvent has getType/getIntegerValue/setIntegerValue/getFixedValue at
  * slots 18/23/24/25.  The values below are taken from that exact source tag;
  * they are not the slot numbers from another IOHIDFamily build.
@@ -1254,7 +1255,7 @@ static bool loadHidFamilyAndResource(IOService **resource)
 namespace touch_edge {
 enum : uint16_t {
     kDriverSlots = 256,
-    kDispatchEventSlot = 197,
+    kDispatchEventSlot = 198,
     kGetTypeSlot = 18,
     kGetIntegerSlot = 23,
     kSetIntegerSlot = 24,
