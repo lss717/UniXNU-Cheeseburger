@@ -1043,9 +1043,10 @@ class CheeseburgerTargetTests(unittest.TestCase):
         buttons = profile['adt']['buttons']['u32']
         self.assertEqual(artwork['artwork-device-subtype'], 570)
         self.assertEqual(artwork['artwork-scale-factor'], 3)
-        # Original hardware is 1, but this phone has no mapped physical Home;
-        # keep the software/virtual-Home route (2) and keep artwork subtype 570.
-        self.assertEqual(buttons['home-button-type'], 2)
+        # Restore the original iPhone 8 Plus hardware-home identity; the
+        # Cheeseburger input driver supplies Consumer AC Home from the
+        # simultaneous volume-up/down chord for navigation.
+        self.assertEqual(buttons['home-button-type'], 1)
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('cb-statusbar-legacy=1', board['payload']['kernel_args'])
         fixups = board['payload']['text_fixups']

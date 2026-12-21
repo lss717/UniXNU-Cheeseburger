@@ -42,6 +42,60 @@ static inline uint8_t clampByteStatus(uint8_t status)
     return status & 0x03U;
 }
 
+constexpr uint8_t kReportPowerBit = 1U << 0;
+constexpr uint8_t kReportVolumeUpBit = 1U << 1;
+constexpr uint8_t kReportVolumeDownBit = 1U << 2;
+constexpr uint8_t kReportHomeBit = 1U << 3;
+constexpr uint8_t kReportVolumeMask = kReportVolumeUpBit | kReportVolumeDownBit;
+
+// Physical volume-up + volume-down chord.  A lone volume key is held back
+// for a short window so the second finger can arrive before any volume event;
+// when both are stable the report bit changes to Consumer AC Home.  The
+// chord is one-shot until both volume keys are released, so releasing one
+// finger cannot leave a residual volume key pressed.
+struct KeyChordTracker {
+    bool latched;
+    uint8_t pending_volume;
+    uint8_t pending_ticks;
+};
+
+static inline uint8_t updateKeyChordReport(KeyChordTracker *tracker,
+                                           uint8_t physical_mask,
+                                           uint8_t chord_window_ticks)
+{
+    if (tracker == nullptr) return physical_mask & kReportPowerBit;
+    const uint8_t power = physical_mask & kReportPowerBit;
+    const uint8_t volume = physical_mask & kReportVolumeMask;
+
+    if ((volume & kReportVolumeMask) == kReportVolumeMask) {
+        tracker->latched = true;
+        tracker->pending_volume = 0;
+        tracker->pending_ticks = 0;
+        return static_cast<uint8_t>(power | kReportHomeBit);
+    }
+    if (tracker->latched) {
+        tracker->pending_volume = 0;
+        tracker->pending_ticks = 0;
+        if (volume == 0U) tracker->latched = false;
+        return power;
+    }
+    if (volume != 0U) {
+        if (tracker->pending_volume != volume) {
+            tracker->pending_volume = volume;
+            tracker->pending_ticks = 0;
+        }
+        if (tracker->pending_ticks < chord_window_ticks) {
+            ++tracker->pending_ticks;
+            return power;
+        }
+        return static_cast<uint8_t>(power | volume);
+    }
+    tracker->pending_volume = 0;
+    tracker->pending_ticks = 0;
+    return power;
+}
+
+
 struct TouchRecord {
     uint8_t raw_status;
     uint16_t x;
