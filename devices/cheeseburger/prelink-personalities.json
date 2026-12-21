@@ -9,7 +9,10 @@
       "IOProbeScore": 60000,
       "HIDDefaultBehavior": "",
       "DeviceUsagePairs": [
-        { "DeviceUsagePage": 12, "DeviceUsage": 1 }
+        {
+          "DeviceUsagePage": 12,
+          "DeviceUsage": 1
+        }
       ],
       "IOPropertyMatch": {
         "PhysicalDeviceUniqueID": "CheeseburgerKeys"
@@ -26,7 +29,10 @@
       "IOProbeScore": 60000,
       "HIDDefaultBehavior": "",
       "DeviceUsagePairs": [
-        { "DeviceUsagePage": 13, "DeviceUsage": 4 }
+        {
+          "DeviceUsagePage": 13,
+          "DeviceUsage": 4
+        }
       ],
       "IOPropertyMatch": {
         "PhysicalDeviceUniqueID": "CheeseburgerTouch"
@@ -35,19 +41,19 @@
   },
   {
     "bundle": "com.apple.iokit.IOHIDFamily",
-    "name": "Cheeseburger Virtual Consumer Control",
+    "name": "Cheeseburger Consumer Control Fallback",
     "personality": {
       "CFBundleIdentifier": "com.apple.iokit.IOHIDFamily",
       "IOClass": "IOHIDEventDriver",
       "IOProviderClass": "IOHIDInterface",
-      "IOProbeScore": 60000,
+      "IOProbeScore": 59000,
       "HIDDefaultBehavior": "",
       "DeviceUsagePairs": [
-        { "DeviceUsagePage": 12, "DeviceUsage": 1 }
-      ],
-      "IOPropertyMatch": {
-        "HIDVirtualDevice": true
-      }
+        {
+          "DeviceUsagePage": 12,
+          "DeviceUsage": 1
+        }
+      ]
     }
   }
 ]
