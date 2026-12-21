@@ -70,6 +70,7 @@ constexpr uint32_t kQupIoMode = 0x008;
 constexpr uint32_t kQupSwReset = 0x00c;
 constexpr uint32_t kQupOperational = 0x018;
 constexpr uint32_t kQupErrorFlags = 0x01c;
+constexpr uint32_t kQupOperationalMask = 0x028;
 constexpr uint32_t kQupHwVersion = 0x030;
 constexpr uint32_t kQupMxOutputCnt = 0x100;
 constexpr uint32_t kQupOutFifo = 0x110;
@@ -92,9 +93,13 @@ constexpr uint32_t kQupMxOutputDone = 1U << 10;
 constexpr uint32_t kQupMxInputDone = 1U << 11;
 constexpr uint32_t kQupNoInput = 1U << 7;
 constexpr uint32_t kQuPConfigI2c = (2U << 8) | 7U;
+constexpr uint32_t kQupOperationalReset = 0x00000ff0U;
+constexpr uint32_t kQupStatusReset = 0x00fffffcU;
+constexpr uint32_t kQupErrorReset = 0x0000007cU;
 constexpr uint32_t kQupRepack = (1U << 14) | (1U << 15);
 constexpr uint32_t kQupConfigDuringRun = 1U << 31;
 constexpr uint32_t kQupBusErrorMask = 0x038000fcU;
+constexpr uint32_t kQupBusActive = 1U << 8;
 constexpr uint32_t kQupCoreErrorMask = 0x0000007cU;
 constexpr uint32_t kQupNack = 1U << 3;
 
@@ -273,6 +278,16 @@ public:
             lastError_ = 0x102;
             return false;
         }
+        // SW_RESET does not clear all stale mini-core error/status bits left
+        // by firmware.  These are the write-one-to-clear values used by the
+        // QUP v2 PIO driver before every first sub-transfer.
+        qupWrite(kQupMxInputCnt, 0U);
+        qupWrite(kQupMxOutputCnt, 0U);
+        qupWrite(kQupIoMode, kQupRepack);
+        qupWrite(kQupOperationalMask, 0U);
+        qupWrite(kQupErrorFlags, kQupErrorReset);
+        qupWrite(kQupI2cStatus, kQupStatusReset);
+        qupWrite(kQupOperational, kQupOperationalReset);
         return true;
     }
 
@@ -325,6 +340,24 @@ public:
         return resetCore();
     }
 
+    bool waitBusIdle(uint32_t loops)
+    {
+        for (uint32_t i = 0; i < loops; ++i) {
+            const uint32_t status = qupRead(kQupI2cStatus);
+            if ((status & kQupBusActive) == 0U) { lastStatus_ = status; return true; }
+            const uint32_t berr = status & kQupBusErrorMask;
+            if (berr) {
+                lastStatus_ = status;
+                lastError_ = 0x400U | berr;
+                clearErrors();
+                return false;
+            }
+            IODelay(1);
+        }
+        lastError_ = 0x407;
+        return false;
+    }
+
     bool waitFor(uint32_t wanted, uint32_t loops)
     {
         for (uint32_t i = 0; i < loops; ++i) {
@@ -366,9 +399,6 @@ public:
         lastPhase_ = 0x200;
         if (length == 0U || length > maxWrite_) { lastError_ = 0x207; return false; }
         if (!resetCore()) return false;
-        qupWrite(kQupIoMode, kQupRepack);
-        qupWrite(kQupMxOutputCnt, 0U);
-        qupWrite(kQupMxInputCnt, 0U);
         qupWrite(kQupMxWriteCnt, 0U);
         qupWrite(kQupMxReadCnt, 0U);
 
@@ -391,7 +421,11 @@ public:
         lastPhase_ = 0x207;
         if (!changeState(kQupStateRun)) return false;
         lastPhase_ = 0x208;
-        const bool ok = waitFor(kQupMxOutputDone, kTransferLoops);
+        bool ok = waitFor(kQupMxOutputDone, kTransferLoops);
+        if (ok) {
+            lastPhase_ = 0x209;
+            ok = waitBusIdle(kTransferLoops);
+        }
         qupWrite(kQupState, kQupStateReset);
         return ok;
     }
@@ -402,9 +436,6 @@ public:
         lastPhase_ = 0x300;
         if (length == 0U || length > maxRead_) { lastError_ = 0x307; return false; }
         if (!resetCore()) return false;
-        qupWrite(kQupIoMode, kQupRepack);
-        qupWrite(kQupMxOutputCnt, 0U);
-        qupWrite(kQupMxInputCnt, 0U);
         qupWrite(kQupMxWriteCnt, 0U);
         qupWrite(kQupMxReadCnt, 0U);
 
@@ -443,6 +474,8 @@ public:
         if (!waitFor(kQupMxInputDone, kTransferLoops)) return false;
 
         uint32_t words[6];
+        lastPhase_ = 0x30d;
+        if (!waitBusIdle(kTransferLoops)) { qupWrite(kQupState, kQupStateReset); return false; }
         const uint32_t expectedBytes = plan.rx_length;
         const uint32_t wordCount = (expectedBytes + 3U) / 4U;
         if (wordCount > 6U) { qupWrite(kQupState, kQupStateReset); return false; }
