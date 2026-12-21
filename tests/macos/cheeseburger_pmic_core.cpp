@@ -89,6 +89,10 @@ int main()
     assert(hapticStatusAutoResError(kHapStatusAutoResError));
     assert(!hapticStatusFaulty(kHapStatusAutoResError));
     assert(!hapticStatusFaulty(kHapStatusBusy));
+    assert(hapticStartConfirmed(0x80U, 0x80U, 0x02U));
+    assert(hapticStartConfirmed(0x80U, 0x00U, 0x82U));
+    assert(!hapticStartConfirmed(0x00U, 0x00U, 0x02U));
+    assert(!hapticStartConfirmed(0x80U, 0x00U, 0x00U));
 
     // Startup never produces a pulse unless an explicit valid request exists.
     HapticMachine m = {};

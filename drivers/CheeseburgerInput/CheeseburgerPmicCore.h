@@ -275,6 +275,15 @@ static inline bool hapticStatusFaulty(uint8_t status)
     return hapticStatusShortCircuit(status);
 }
 
+// PLAY is a start strobe on PMI8998: it may clear as soon as the engine
+// starts while STATUS.BUSY remains asserted.  Accept either the still-set
+// strobe or BUSY as proof that the requested pulse actually started.
+static inline bool hapticStartConfirmed(uint8_t enable, uint8_t play, uint8_t status)
+{
+    if ((enable & kHapEnableBit) == 0U) return false;
+    return (play & kHapPlayBit) != 0U || (status & kHapStatusBusy) != 0U;
+}
+
 enum class HapticMode : uint32_t {
     Disabled = 0,
     ReadOnly = 1,
