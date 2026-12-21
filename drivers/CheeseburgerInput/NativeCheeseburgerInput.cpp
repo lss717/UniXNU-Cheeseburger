@@ -1277,29 +1277,43 @@ public:
         if (!hapticReady_) return false;
         bool playRead = false;
         bool enableRead = false;
-        bool playOk = true;
-        bool enableOk = true;
         uint8_t play = 0;
         uint8_t enable = 0;
         playRead = hapticRead(kHapPlay, &play);
-        if (playRead && (play & kHapPlayBit) != 0U) {
-            playOk = hapticWrite(kHapPlay, hapticPlayValue(play, false));
-        }
         enableRead = hapticRead(kHapEnable, &enable);
-        if (enableRead && (enable & kHapEnableBit) != 0U) {
-            enableOk = hapticWrite(kHapEnable, hapticEnableValue(enable, false));
-        }
+        const bool wasActive = (playRead && (play & kHapPlayBit) != 0U) ||
+                               (enableRead && (enable & kHapEnableBit) != 0U);
+
+        // PLAY is a start strobe and may already read back zero while the
+        // engine is busy.  Stop is therefore idempotent: always issue the
+        // latched zero writes, as qpnp-haptic does, never conditionally skip
+        // them based on the current readable bit.
+        const uint8_t playOff = playRead
+            ? hapticPlayValue(play, false) : static_cast<uint8_t>(0U);
+        const uint8_t enableOff = enableRead
+            ? hapticEnableValue(enable, false) : static_cast<uint8_t>(0U);
+        const bool playOk = hapticWrite(kHapPlay, playOff);
+        const bool enableOk = hapticWrite(kHapEnable, enableOff);
+
         uint8_t finalPlay = 0xffU;
         uint8_t finalEnable = 0xffU;
         uint8_t status = 0xffU;
-        const bool verifyPlay = hapticRead(kHapPlay, &finalPlay);
-        const bool verifyEnable = hapticRead(kHapEnable, &finalEnable);
-        const bool verifyStatus = hapticRead(kHapStatus, &status);
-        const bool allOk = playRead && enableRead && playOk && enableOk &&
-                           verifyPlay && verifyEnable && verifyStatus;
-        if (!allOk || (finalPlay & kHapPlayBit) != 0U ||
-            (finalEnable & kHapEnableBit) != 0U ||
-            (status & kHapStatusBusy) != 0U) {
+        bool verify = false;
+        for (uint32_t attempt = 0; attempt < 25U; ++attempt) {
+            const bool readPlay = hapticRead(kHapPlay, &finalPlay);
+            const bool readEnable = hapticRead(kHapEnable, &finalEnable);
+            const bool readStatus = hapticRead(kHapStatus, &status);
+            verify = readPlay && readEnable && readStatus;
+            if (verify && (finalPlay & kHapPlayBit) == 0U &&
+                (finalEnable & kHapEnableBit) == 0U &&
+                (status & kHapStatusBusy) == 0U) {
+                break;
+            }
+            verify = false;
+            IODelay(1000);
+        }
+        const bool allOk = playRead && enableRead && playOk && enableOk && verify;
+        if (!allOk) {
             hapticFaulted_ = true;
             ++hapticFaults_;
             hapticLock(&haptic_);
@@ -1310,8 +1324,7 @@ public:
         hapticPlay_ = finalPlay;
         hapticEnable_ = finalEnable;
         hapticStatus_ = status;
-        if ((playRead && (play & kHapPlayBit) != 0U) ||
-            (enableRead && (enable & kHapEnableBit) != 0U)) {
+        if (wasActive) {
             ++hapticStops_;
             IOLog("CB-HAP stopped seq=%u reason=%s en=%02x play=%02x status=%02x\n",
                   haptic_.activeSequence, reason, finalEnable, finalPlay, status);
