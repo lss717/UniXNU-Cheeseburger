@@ -127,6 +127,7 @@ int main()
 
     // Cancel before start is silent; cancel during play requests a stop.
     HapticMachine c = {};
+    hapticInitialize(&c, static_cast<uint32_t>(HapticMode::Enabled), 0U, 0U, 0U, nullptr);
     assert(hapticRequest(&c, 1000U, 16000U, 100000U));
     assert(hapticCancel(&c, 2000U) == HapticAction::StopCancel);
     assert(c.phase == HapticPhase::Idle);
