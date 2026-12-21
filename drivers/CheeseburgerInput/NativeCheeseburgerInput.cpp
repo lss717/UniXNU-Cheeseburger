@@ -100,7 +100,7 @@ constexpr uint32_t kQupNack = 1U << 3;
 
 constexpr uint32_t kGccBlsp1AhbEnable = 0x00052004;
 constexpr uint32_t kGccQup5I2cEnable = 0x00021008;
-constexpr uint32_t kGccQup5I2cCfg = 0x00021024;
+constexpr uint32_t kGccQup5I2cCfg = 0x00021020;
 constexpr uint32_t kGccBlsp1AhbMask = 1U << 17;
 
 constexpr uint32_t kSpinLoops = 200;
@@ -146,7 +146,10 @@ public:
     uintptr_t pins_ = 0;
     uint32_t inFifo_ = 8;
     uint32_t outFifo_ = 8;
-    uint32_t clkCtl_ = 0x33b;
+    // QUP v2 clock divider for 400 kHz.  The source clock is either the
+    // 19.2 MHz XO or GPLL0_OUT_MAIN (50 MHz).  Above 100 kHz Linux's
+    // i2c-qup.c uses the fast-mode 33/66 duty-cycle encoding.
+    uint32_t clkCtl_ = 0x000e031cU;
     uint32_t maxRead_ = 6;
     uint32_t maxWrite_ = 4;
     uint32_t rawGccAhb_ = 0;
@@ -159,6 +162,8 @@ public:
     uint32_t hwVersion_ = 0;
     uint32_t lastStatus_ = 0;
     uint32_t lastError_ = 0;
+    uint32_t lastPhase_ = 0;
+    uint32_t transactions_ = 0;
     bool clockTouched_ = false;
 
     bool mapAll()
@@ -242,17 +247,14 @@ public:
 
     bool changeState(uint32_t state)
     {
-        if (!pollState(0, 0, kSpinLoops)) return false;
+        if (!pollState(0, 0, kSpinLoops)) { lastError_ = 0x201; return false; }
         qupWrite(kQupState, state);
-        return pollState(state, 3U, kSpinLoops);
+        if (!pollState(state, 3U, kSpinLoops)) { lastError_ = 0x202U | state; return false; }
+        return true;
     }
 
-    void clearFlags()
+    void clearErrors()
     {
-        const uint32_t last = qupRead(kQupOperational);
-        if (last & (kQupOutService | kQupInService | kQupMxOutputDone | kQupMxInputDone))
-            qupWrite(kQupOperational, kQupOutService | kQupInService |
-                     kQupMxOutputDone | kQupMxInputDone);
         const uint32_t qerr = qupRead(kQupErrorFlags) & kQupCoreErrorMask;
         if (qerr) qupWrite(kQupErrorFlags, qerr);
         const uint32_t berr = qupRead(kQupI2cStatus) & kQupBusErrorMask;
@@ -261,9 +263,10 @@ public:
 
     bool resetCore()
     {
+        lastPhase_ = 0x101;
         qupWrite(kQupSwReset, 1U);
         if (!pollState(0, 3U, kSpinLoops)) { lastError_ = 0x101; return false; }
-        clearFlags();
+        lastPhase_ = 0x102;
         qupWrite(kQupConfig, kQuPConfigI2c);
         qupWrite(kQupI2cMasterGen, 1U);
         if (!pollState(kQupI2cMaster, kQupI2cMaster, kSpinLoops)) {
@@ -315,14 +318,10 @@ public:
         maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
         if (maxWrite_ > 32U) maxWrite_ = 32U;
 
-        if (rawQupClkCtl_ >= 0x100U && rawQupClkCtl_ <= 0xffffU) {
-            clkCtl_ = rawQupClkCtl_;
-        } else {
-            // BLSP1 QUP5 source is either XO (19.2 MHz) or GPLL0/12
-            // (50 MHz).  CFG.SRC_SEL lives in bits 10:8.
-            const uint32_t src = (rawGccCfg_ >> 8) & 7U;
-            clkCtl_ = (src == 0U) ? 0x315U : 0x33bU;
-        }
+        // BLSP1 QUP5 source is XO (19.2 MHz) or GPLL0_OUT_MAIN/12
+        // (50 MHz).  RCG SRC_SEL is bits 10:8 at GCC_CMD_RCGR 0x21020.
+        const uint32_t src = (rawGccCfg_ >> 8) & 7U;
+        clkCtl_ = (src == 0U) ? 0x000e031cU : 0x0027034fU;
         return resetCore();
     }
 
@@ -338,12 +337,12 @@ public:
             if (qerr || berr) {
                 lastStatus_ = status;
                 lastError_ = qerr ? (0x300U | qerr) : (0x400U | berr);
-                clearFlags();
+                clearErrors();
                 return false;
             }
             if (op & wanted) {
                 lastStatus_ = status;
-                if (status & kQupNack) { lastError_ = 0x405; clearFlags(); return false; }
+                if (status & kQupNack) { lastError_ = 0x405; clearErrors(); return false; }
                 return true;
             }
             IODelay(1);
@@ -363,7 +362,9 @@ public:
 
     bool writeTransaction(uint8_t address7, const uint8_t *data, uint8_t length)
     {
-        if (length == 0U || length > maxWrite_) return false;
+        ++transactions_;
+        lastPhase_ = 0x200;
+        if (length == 0U || length > maxWrite_) { lastError_ = 0x207; return false; }
         if (!resetCore()) return false;
         qupWrite(kQupIoMode, kQupRepack);
         qupWrite(kQupMxOutputCnt, 0U);
@@ -380,11 +381,16 @@ public:
 
         qupWrite(kQupMxWriteCnt, plan.tx_length);
         qupWrite(kQupConfig, kQuPConfigI2c | kQupNoInput);
+        lastPhase_ = 0x204;
         if (!changeState(kQupStateRun)) return false;
         qupWrite(kQupI2cClk, clkCtl_);
+        lastPhase_ = 0x205;
         if (!changeState(kQupStatePause)) return false;
+        lastPhase_ = 0x206;
         if (!submitWords(bytes, static_cast<size_t>(plan.tx_length))) return false;
+        lastPhase_ = 0x207;
         if (!changeState(kQupStateRun)) return false;
+        lastPhase_ = 0x208;
         const bool ok = waitFor(kQupMxOutputDone, kTransferLoops);
         qupWrite(kQupState, kQupStateReset);
         return ok;
@@ -392,7 +398,9 @@ public:
 
     bool readRegister(uint8_t address7, uint8_t subaddress, uint8_t *data, uint8_t length)
     {
-        if (length == 0U || length > maxRead_) return false;
+        ++transactions_;
+        lastPhase_ = 0x300;
+        if (length == 0U || length > maxRead_) { lastError_ = 0x307; return false; }
         if (!resetCore()) return false;
         qupWrite(kQupIoMode, kQupRepack);
         qupWrite(kQupMxOutputCnt, 0U);
@@ -407,12 +415,18 @@ public:
         };
         qupWrite(kQupMxWriteCnt, 5U);
         qupWrite(kQupConfig, kQuPConfigI2c | kQupNoInput);
+        lastPhase_ = 0x304;
         if (!changeState(kQupStateRun)) return false;
         qupWrite(kQupI2cClk, clkCtl_);
+        lastPhase_ = 0x305;
         if (!changeState(kQupStatePause)) return false;
+        lastPhase_ = 0x306;
         if (!submitWords(first, sizeof(first))) return false;
+        lastPhase_ = 0x307;
         if (!changeState(kQupStateRun)) return false;
+        lastPhase_ = 0x308;
         if (!waitFor(kQupMxOutputDone, kTransferLoops)) return false;
+        lastPhase_ = 0x309;
         if (!changeState(kQupStatePause)) return false;
 
         // Message 2: repeated START, read request and STOP.
@@ -421,8 +435,11 @@ public:
         qupWrite(kQupMxWriteCnt, kQupConfigDuringRun | plan.tx_length);
         qupWrite(kQupMxReadCnt, kQupConfigDuringRun | plan.rx_length);
         qupWrite(kQupConfig, kQuPConfigI2c);
+        lastPhase_ = 0x30a;
         if (!submitWords(plan.tags, plan.tags_length)) return false;
+        lastPhase_ = 0x30b;
         if (!changeState(kQupStateRun)) return false;
+        lastPhase_ = 0x30c;
         if (!waitFor(kQupMxInputDone, kTransferLoops)) return false;
 
         uint32_t words[6];
@@ -684,9 +701,12 @@ public:
             return true;
         }
         if (allowReset) {
-            IOLog("CB-IN touch-first-probe-failed err=%x state=%x cfg=%x clk=%x gcc=%x/%x\n",
-                  static_cast<unsigned>(cb_input_touch_error), bus.rawQupState_,
-                  bus.rawQupConfig_, bus.rawQupClkCtl_, bus.rawGccAhb_, bus.rawGccQup_);
+            IOLog("CB-IN touch-first-probe-failed err=%x phase=%x stat=%x state=%x cfg=%x io=%x clk=%x hw=%x gcc=%x/%x/%x qup=%x/%x pin=%x/%x/%x clkctl=%x fifo=%u/%u tx=%u\n",
+                  static_cast<unsigned>(cb_input_touch_error), bus.lastPhase_, bus.lastStatus_,
+                  bus.rawQupState_, bus.rawQupConfig_, bus.rawQupIoMode_, bus.rawQupClkCtl_,
+                  bus.hwVersion_, bus.rawGccAhb_, bus.rawGccQup_, bus.rawGccCfg_,
+                  bus.pinCtl(87), bus.pinCtl(88), bus.pinCtl(89), bus.pinIo(89),
+                  bus.clkCtl_, bus.outFifo_, bus.inFifo_, bus.transactions_);
             bus.resetTouchLine();
             bus.release();
             currentPage = 0xffff;
