@@ -64,6 +64,41 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('return false;', source)
         self.assertIn('CB-IN touch cfg', source)
         self.assertIn('CB-IN keys init', source)
+        self.assertIn('bus.clkCtl_ = bus.clkCtl400_', source)
+        self.assertIn('bus.fastClock_ = true', source)
+        self.assertIn('setProperty("PhysicalDeviceUniqueID", inputIdentity)', source)
+        self.assertIn('"CheeseburgerTouch" : "CheeseburgerKeys"', source)
+
+    def test_board_local_prelink_personalities_match_only_our_devices(self):
+        import json
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertEqual(board['kernel']['prelink']['extra_personalities'], 'prelink-personalities.json')
+        specs = json.loads((ROOT / 'devices/cheeseburger/prelink-personalities.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(specs), 2)
+        by_marker = {item['personality']['IOPropertyMatch']['PhysicalDeviceUniqueID']: item for item in specs}
+        self.assertEqual(set(by_marker), {'CheeseburgerKeys', 'CheeseburgerTouch'})
+        expected = {
+            'CheeseburgerKeys': (12, 1, 'Consumer'),
+            'CheeseburgerTouch': (13, 4, 'Touch'),
+        }
+        for marker, (page, usage, label) in expected.items():
+            item = by_marker[marker]
+            personality = item['personality']
+            self.assertEqual(item['bundle'], 'com.apple.iokit.IOHIDFamily')
+            self.assertIn(label, item['name'])
+            self.assertEqual(personality['CFBundleIdentifier'], 'com.apple.iokit.IOHIDFamily')
+            self.assertEqual(personality['IOClass'], 'IOHIDEventDriver')
+            self.assertEqual(personality['IOProviderClass'], 'IOHIDInterface')
+            self.assertEqual(personality['IOProbeScore'], 60000)
+            self.assertEqual(personality['DeviceUsagePairs'], [{'DeviceUsagePage': page, 'DeviceUsage': usage}])
+            self.assertNotIn('IOMatchDefer', personality)
+            self.assertNotIn('Transport', personality)
+        kernel = (ROOT / 'scripts/unixnu/kernel.py').read_text(encoding='utf-8')
+        self.assertIn("spec.get('extra_personalities')", kernel)
+        self.assertIn("'--personalities'", kernel)
+        emit = (ROOT / 'kits/XnuPrelink/emit_prelink.py').read_text(encoding='utf-8')
+        self.assertIn('extra_personalities', emit)
+        self.assertIn("report['extra_personalities']", emit)
 
     def test_abi_builder_pins_20g81_and_checks_vtable(self):
         script = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')

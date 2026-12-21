@@ -398,6 +398,16 @@ def prelink(ctx, adreno_abi=None):
                f'--slide={spec.get("slide", "0")}']
     for root in prelink_roots(spec):
         command += ['--root', root]
+    personalities = spec.get('extra_personalities')
+    if personalities:
+        if not isinstance(personalities, str) or not personalities:
+            raise Error('[kernel.prelink] extra_personalities must name a JSON file')
+        path = Path(personalities)
+        if not path.is_absolute():
+            path = ctx.device / path
+        if not path.is_file():
+            raise Error(f'prelink personalities file not found: {path}')
+        command += ['--personalities', str(path)]
     if spec.get('early_security_init'):
         command += ['--early-security-init', spec['early_security_init']]
     command += spec.get('extra_args', [])

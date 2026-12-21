@@ -60,6 +60,33 @@ def to_xml(value):
     return node
 
 
+def load_extra_personalities(path):
+    """Load board-local IOKitPersonalities additions for selected kext metadata."""
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, list) or not data:
+        raise ValueError('Personalities file must contain a non-empty list')
+    result = []
+    seen = set()
+    for index, item in enumerate(data):
+        if not isinstance(item, dict) or set(item) != {'bundle', 'name', 'personality'}:
+            raise ValueError(f'Personality {index} must contain exactly bundle, name and personality')
+        bundle, name, personality = item['bundle'], item['name'], item['personality']
+        if not isinstance(bundle, str) or not bundle or not isinstance(name, str) or not name:
+            raise ValueError(f'Personality {index} has an invalid bundle or name')
+        if not isinstance(personality, dict) or not personality:
+            raise ValueError(f'Personality {index} is empty or not a dictionary')
+        if personality.get('CFBundleIdentifier') != bundle:
+            raise ValueError(f'Personality {index} must identify its owning bundle')
+        if not isinstance(personality.get('IOClass'), str) or not isinstance(personality.get('IOProviderClass'), str):
+            raise ValueError(f'Personality {index} must name IOClass and IOProviderClass')
+        key = (bundle, name)
+        if key in seen:
+            raise ValueError(f'Duplicate personality {bundle}:{name}')
+        seen.add(key)
+        result.append(item)
+    return result
+
+
 def pc_relative_target(word, pc):
     def signed(value, bits):
         return value - (1 << bits) if value & (1 << (bits - 1)) else value
@@ -119,7 +146,7 @@ def instruction_inventory(original_data, parent, modules):
             'register_dataflow_qualified': False}
 
 
-def emit(native_data, original_data, roots, slide, early_security_init=None):
+def emit(native_data, original_data, roots, slide, early_security_init=None, extra_personalities=None):
     report = plan(native_data, original_data, roots, slide)
     native, original = macho(native_data), macho(original_data)
     marker = [address for address, names in exports(native_data, native).items()
@@ -276,6 +303,20 @@ def emit(native_data, original_data, roots, slide, early_security_init=None):
             if entry.get(key):
                 entry[key] += slide
         selected_entries.append(entry)
+    if extra_personalities:
+        by_identifier = {entry['CFBundleIdentifier']: entry for entry in selected_entries}
+        report['extra_personalities'] = []
+        for item in extra_personalities:
+            target = by_identifier.get(item['bundle'])
+            if target is None:
+                raise ValueError('Extra personality bundle is not selected: ' + item['bundle'])
+            personalities = target.get('IOKitPersonalities')
+            if not isinstance(personalities, dict):
+                raise ValueError('Extra personality target has no IOKitPersonalities: ' + item['bundle'])
+            if item['name'] in personalities:
+                raise ValueError('Extra personality duplicates an original entry: ' + item['name'])
+            personalities[item['name']] = copy.deepcopy(item['personality'])
+            report['extra_personalities'].append({'bundle': item['bundle'], 'name': item['name']})
     new_base = next(s['va'] for s in new_segments if s['name'] == '__PRELINK_TEXT')
     offsets = [b['new_site'] - new_base for b in report['bindings']]
     if any(not 0 <= offset <= 0xffffffff for offset in offsets):
@@ -327,6 +368,8 @@ def main():
     parser.add_argument('--kernel', required=True, type=Path)
     parser.add_argument('--prelinked', required=True, type=Path)
     parser.add_argument('--root', required=True, action='append')
+    parser.add_argument('--personalities', type=Path,
+                        help='JSON list of board-local IOKitPersonalities additions')
     parser.add_argument('--slide', required=True, type=lambda value: int(value, 0))
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--early-security-init', action='append', default=[], metavar='BUNDLE=ORIGINAL_VA',
@@ -345,12 +388,15 @@ def main():
             parser.error('Use one BUNDLE=ORIGINAL_VA initializer per module')
         initializers[identifier] = int(address, 0)
     native_data, original_data = args.kernel.read_bytes(), args.prelinked.read_bytes()
+    extra_personalities = load_extra_personalities(args.personalities) if args.personalities else None
     if len(original_data) >= 16 and struct.unpack_from('<I', original_data, 12)[0] == 12:
         from fileset_emit import atomic_write, emit_images, validate_map, write_candidate
         from fileset_match import match_images, MATCHER_VERSION, matcher_signature
         reference_data = args.fileset_reference.read_bytes() if args.fileset_reference else None
         reference_hash = hashlib.sha256(reference_data).hexdigest() if reference_data is not None else None
         map_path = args.fileset_map or args.output.with_suffix('.map.json')
+        if extra_personalities:
+            parser.error('--personalities is only supported for static prelinks, not MH_FILESET caches')
         if args.fileset_map:
             pairing = json.loads(map_path.read_text())
             validate_map(original_data, native_data, pairing)
@@ -393,7 +439,7 @@ def main():
         return
     if args.fileset_map or args.fileset_reference or args.allow_missing:
         parser.error('--fileset-map, --fileset-reference and --allow-missing require an MH_FILESET input')
-    image, report = emit(native_data, original_data, args.root, args.slide, initializers)
+    image, report = emit(native_data, original_data, args.root, args.slide, initializers, extra_personalities)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(image)
     args.output.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')

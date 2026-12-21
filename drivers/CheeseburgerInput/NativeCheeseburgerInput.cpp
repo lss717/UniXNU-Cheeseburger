@@ -726,8 +726,8 @@ public:
     {
         // PDT identification runs at the conservative 100 kHz setting.  Once
         // the register tables are readable, use the configured 400 kHz bus.
-        clkCtl_ = clkCtl400_;
-        fastClock_ = true;
+        bus.clkCtl_ = bus.clkCtl400_;
+        bus.fastClock_ = true;
         // F01 identity / status.  Reading status 0x40 means the controller is
         // in its bootloader; this driver never flashes firmware.
         uint8_t query[21] = {};
@@ -804,7 +804,7 @@ public:
         fullScanFallback = !enforcedAttention;
         IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x clk=%u clkctl=%x fast=%d\n",
               f12MaxX, f12MaxY, maxX, maxY, slotsSupported, f12Query8[1], f12Query8[2],
-              data1Offset, data15Offset, data15Size, f12Control28, qupClockHz_, clkCtl_, fastClock_ ? 1 : 0);
+              data1Offset, data15Offset, data15Size, f12Control28, bus.qupClockHz_, bus.clkCtl_, bus.fastClock_ ? 1 : 0);
         return true;
     }
 
@@ -1457,8 +1457,10 @@ public:
             return false;
         }
 
+        const char *inputIdentity = (mode_ == kTouchMode) ? "CheeseburgerTouch" : "CheeseburgerKeys";
         if (!setProperty("HIDDefaultBehavior", true) ||
-            !setProperty("Built-In", true)) {
+            !setProperty("Built-In", true) ||
+            !setProperty("PhysicalDeviceUniqueID", inputIdentity)) {
             releaseHardware();
             return false;
         }
