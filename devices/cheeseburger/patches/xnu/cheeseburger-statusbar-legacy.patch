@@ -1,0 +1,96 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -1136,6 +1136,82 @@
+     0, 0, rsr_version_sysctl, "I", "");
+ #endif /* XNU_TARGET_OS_OSX */
+ 
++/* Cheeseburger status-bar bring-up diagnostic.
++ *
++ * UIKitCore's __UIStatusBarGetVisualProviderClassForScreen falls back to
++ * _UIStatusBarVisualProvider_Fallback (red "rdar://45025538" bar) when the
++ * screen traits do not select a concrete provider.  A reversible single
++ * variable test asks SpringBoard to use the existing LegacyPhone provider.
++ * NSUserDefaults' suite reads NSArgumentDomain, so adding the key to argv is
++ * enough and leaves every preference file and the persistent Data volume
++ * untouched.  Gated by cb-statusbar-legacy=1; no boot arg means no change.
++ */
++static boolean_t
++cb_statusbar_is_springboard(proc_t p, struct image_params *imgp)
++{
++	const char *name = NULL;
++	size_t len = 0;
++
++	if (p != NULL && p->p_name != NULL &&
++	    strcmp(p->p_name, "SpringBoard") == 0) {
++		return TRUE;
++	}
++	if (imgp->ip_ndp != NULL) {
++		name = imgp->ip_ndp->ni_cnd.cn_nameptr;
++		len = imgp->ip_ndp->ni_cnd.cn_namelen;
++	}
++	if (name != NULL && len >= 11 &&
++	    memcmp(name + len - 11, "SpringBoard", 11) == 0) {
++		return TRUE;
++	}
++	return FALSE;
++}
++
++static int
++cb_statusbar_append_legacy_args(proc_t p, struct image_params *imgp)
++{
++	static const char key[] = "-UIStatusBarVisualProviderClassName";
++	static const char value[] = "_UIStatusBarVisualProvider_LegacyPhone";
++	unsigned int enabled = 0;
++	size_t need, aligned;
++	int ptr_size;
++	char *insert;
++	char *end;
++
++	if (!PE_parse_boot_argn("cb-statusbar-legacy", &enabled,
++	    sizeof(enabled)) || enabled != 1) {
++		return 0;
++	}
++	if (!cb_statusbar_is_springboard(p, imgp)) {
++		return 0;
++	}
++	ptr_size = (imgp->ip_flags & IMGPF_IS_64BIT_ADDR) ? 8 : 4;
++	need = (sizeof(key) - 1) + 1 + (sizeof(value) - 1) + 1;
++	aligned = (need + (size_t)ptr_size - 1) & ~((size_t)ptr_size - 1);
++	if (imgp->ip_argspace < (int)aligned + 2 * ptr_size ||
++	    imgp->ip_strspace < (int)aligned) {
++		printf("CB-SBARG pid=%d no-space argc=%d argspace=%d strspace=%d\n",
++		    proc_getpid(p), imgp->ip_argc, imgp->ip_argspace,
++		    imgp->ip_strspace);
++		return E2BIG;
++	}
++	insert = imgp->ip_endargv;
++	end = imgp->ip_strendp;
++	memmove(insert + aligned, insert, (size_t)(end - insert));
++	memset(insert, 0, aligned);
++	memcpy(insert, key, sizeof(key) - 1);
++	memcpy(insert + sizeof(key), value, sizeof(value) - 1);
++	imgp->ip_endargv = insert + aligned;
++	imgp->ip_endenvv += aligned;
++	imgp->ip_strendp = end + aligned;
++	imgp->ip_argc += 2;
++	imgp->ip_argspace -= (int)aligned + 2 * ptr_size;
++	imgp->ip_strspace -= (int)aligned;
++	printf("CB-SBARG pid=%d argc=%d added=2 aligned=%zu provider=%s\n",
++	    proc_getpid(p), imgp->ip_argc, aligned, value);
++	return 0;
++}
++
+ /*
+  * exec_mach_imgact
+  *
+@@ -1283,6 +1359,10 @@
+ 
+ 	/* Copy in arguments/environment from the old process */
+ 	error = exec_extract_strings(imgp);
++	if (error) {
++		goto bad;
++	}
++	error = cb_statusbar_append_legacy_args(p, imgp);
+ 	if (error) {
+ 		goto bad;
+ 	}
