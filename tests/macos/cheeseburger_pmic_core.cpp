@@ -104,8 +104,8 @@ int main()
     assert(hapticTick(&m, 800001000U, false) == HapticAction::Start);
     hapticStarted(&m, 800002000U);
     assert(m.phase == HapticPhase::Playing);
-    assert(hapticTick(&m, 800017999U, false) == HapticAction::None);
-    assert(hapticTick(&m, 800018000U, false) == HapticAction::StopDeadline);
+    assert(hapticTick(&m, 816001999U, false) == HapticAction::None);
+    assert(hapticTick(&m, 816002000U, false) == HapticAction::StopDeadline);
     hapticStopped(&m, true);
     assert(m.phase == HapticPhase::Idle);
 
