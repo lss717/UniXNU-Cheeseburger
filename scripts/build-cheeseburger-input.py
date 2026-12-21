@@ -275,15 +275,23 @@ def audit_and_bind(abi):
 
 
 def run_host_test():
-    output = OUT / 'cheeseburger_input_core_test'
-    host_source = next((base / 'tests/macos/cheeseburger_input_core.cpp'
-                        for base in (ROOT, *ROOT.parents)
-                        if (base / 'tests/macos/cheeseburger_input_core.cpp').is_file()), None)
-    require(host_source is not None, 'cheeseburger input host test source not found')
-    run(['xcrun', 'clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-         '-I', ROOT / 'drivers/CheeseburgerInput', host_source, '-o', str(output)])
-    run([str(output)])
-    return output
+    outputs = []
+    for stem, include in (
+            ('cheeseburger_input_core', 'CheeseburgerInputCore.h'),
+            ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h')):
+        output = OUT / f'{stem}_test'
+        host_source = next((base / f'tests/macos/{stem}.cpp'
+                            for base in (ROOT, *ROOT.parents)
+                            if (base / f'tests/macos/{stem}.cpp').is_file()), None)
+        require(host_source is not None, f'{stem} host test source not found')
+        # Compile the header alone so the host build refuses a missing include.
+        (OUT / f'{stem}_include.cpp').write_text(f'#include "{include}"\n', encoding='utf-8')
+        run(['xcrun', 'clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+             '-I', ROOT / 'drivers/CheeseburgerInput',
+             OUT / f'{stem}_include.cpp', host_source, '-o', str(output)])
+        run([str(output)])
+        outputs.append(output)
+    return outputs
 
 
 def main():
@@ -308,10 +316,11 @@ def main():
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
             )
         },
-        'host_core_test': str(host_test.relative_to(ROOT)),
+        'host_core_tests': [str(path.relative_to(ROOT)) for path in host_test],
         'runtime_qualified': False,
     }
     (OUT / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')

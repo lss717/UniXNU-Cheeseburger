@@ -14,6 +14,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(component['path'], 'drivers/CheeseburgerInput')
         self.assertEqual(component['build'], ['build-cheeseburger-input.py'])
         self.assertIn('CheeseburgerInputCore.h', component['source_files'])
+        self.assertIn('CheeseburgerPmicCore.h', component['source_files'])
 
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('CheeseburgerInput', board['components']['include'])
@@ -21,6 +22,9 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         args = board['payload']['kernel_args']
         self.assertIn('cheeseburger-touch=1', args)
         self.assertIn('cheeseburger-buttons=1', args)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic'], 2)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic-test-ms'], 16)
+        self.assertNotIn('cb-hap=16', args)
         command_line = ' '.join(args)
         self.assertLessEqual(len(command_line.encode()) + 1, board['payload']['command_line_length'])
 
@@ -67,7 +71,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         descriptor_end = source.index('const uint8_t kKeyDescriptor[]')
         self.assertNotIn('kFromEdgeTip', source[source.index('const uint8_t kTouchDescriptor[]'):descriptor_end])
 
-    def test_driver_stays_read_only_for_touch_firmware_and_pmic(self):
+    def test_touch_firmware_remains_read_only_and_pmic_uses_restricted_haptic_writes(self):
         source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('kQupBase = 0x0c179000ULL', source)
         self.assertIn('kSpmiCore = 0x0800f000ULL', source)
@@ -85,9 +89,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('kQupOperationalReset = 0x00000ff0U', source)
         self.assertIn('kQupStatusReset = 0x00fffffcU', source)
         self.assertIn('qupWrite(kQupI2cStatus, kQupStatusReset)', source)
-        self.assertIn('kSpmiPmicRead = 1U << 27', source)
-        self.assertNotIn('kSpmiPmicWrite', source)
-        self.assertNotIn('kSpmiPmicWrite', source)
+        self.assertIn('spmiExtReadLCommand(offset)', source)
+        self.assertIn('spmiExtWriteLCommand(offset, 1U)', source)
+        self.assertIn('kSpmiChnls = 0x08400000ULL', source)
+        self.assertIn('hapticOffsetWritable(offset)', source)
+        self.assertIn('spmiOwnerAllowed(owner)', source)
+        self.assertIn('!spmiOwnerAllowed(owner_[3])', source)
+        self.assertIn('!mapChannel(i, apid_[i], false)', source)
+        self.assertIn('mapChannel(3, apid_[3], mode == static_cast<uint32_t>(HapticMode::Enabled))', source)
+        self.assertIn('stopHapticHardware(', source)
+        self.assertIn('hapticTick();', source)
+        self.assertNotIn('writeRegister', source)
         self.assertIn('if (status & 0x40U)', source)
         self.assertIn('return false;', source)
         self.assertIn('CB-IN touch cfg', source)
@@ -198,6 +210,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         driver = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('PE_parse_boot_argn("cb-tp"', driver)
         self.assertIn('PE_parse_boot_argn("cb-ts"', driver)
+
+    def test_pmic_offline_core_test_covers_policy_and_stop_cases(self):
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn('cheeseburger_pmic_core', build)
+        self.assertIn('CheeseburgerPmicCore.h', build)
+        test = (ROOT / 'tests/macos/cheeseburger_pmic_core.cpp').read_text(encoding='utf-8')
+        for token in ('spmiClassifyStatus', 'spmiLaneTimeout', 'spmiOwnerAllowed',
+                      'hapticConservativeWriteValue', 'HapticAction::StopDeadline',
+                      'HapticAction::StopFault', 'HapticPhase::Locked',
+                      'HapticAction::StopCancel'):
+            self.assertIn(token, test)
 
     def test_offline_core_test_covers_required_protocol_cases(self):
         test = (ROOT / 'tests/macos/cheeseburger_input_core.cpp').read_text(encoding='utf-8').lower()

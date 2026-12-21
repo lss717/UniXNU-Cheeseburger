@@ -27,10 +27,12 @@
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>
+#include <kern/clock.h>
 #include <string.h>
 
 #include "OriginalHidDeviceABI.h"
 #include "CheeseburgerInputCore.h"
+#include "CheeseburgerPmicCore.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -997,26 +999,20 @@ public:
 
 namespace {
 
+using namespace cheeseburger_pmic;
+
 constexpr uint64_t kSpmiCore = 0x0800f000ULL;
 constexpr uint32_t kSpmiCoreBytes = 0x1000U;
 constexpr uint64_t kSpmiCnfg = 0x0800a000ULL;
 constexpr uint32_t kSpmiCnfgBytes = 0x3000U;
+constexpr uint64_t kSpmiChnls = 0x08400000ULL;
 constexpr uint64_t kSpmiObs = 0x09400000ULL;
 constexpr uint32_t kSpmiChannelBytes = 0x1000U;
+constexpr uint32_t kSpmiChannels = kSpmiMaxChannels;
+constexpr uint32_t kSpmiStatusPollLoops = 400U;
 constexpr uint16_t kPmicPonPpid = 0x008U;
 constexpr uint16_t kPmicGpio5Ppid = 0x0c4U;
 constexpr uint16_t kPmicGpio6Ppid = 0x0c5U;
-constexpr uint32_t kSpmiCmdOffset = 0x00;
-constexpr uint32_t kSpmiStatusOffset = 0x08;
-constexpr uint32_t kSpmiRdata0Offset = 0x18;
-constexpr uint32_t kSpmiApidMapOffset = 0x0800;
-constexpr uint32_t kSpmiOwnershipOffset = 0x0700;
-constexpr uint32_t kSpmiPmicRead = 1U << 27;
-constexpr uint32_t kSpmiReadLength1 = 0U;
-constexpr uint32_t kSpmiStatusDone = 1U << 0;
-constexpr uint32_t kSpmiStatusFailure = 1U << 1;
-constexpr uint32_t kSpmiStatusDenied = 1U << 2;
-constexpr uint32_t kSpmiStatusDropped = 1U << 3;
 constexpr uint32_t kPonRtSts = 0x10U;
 constexpr uint32_t kGpioStatus1 = 0x08U;
 constexpr uint32_t kButtonPower = 1U << 0;
@@ -1027,20 +1023,55 @@ class PmicButtons {
 public:
     IOMemoryMap *coreMap_ = nullptr;
     IOMemoryMap *cnfgMap_ = nullptr;
-    IOMemoryMap *channelMap_[3] = {};
+    IOMemoryMap *obsMap_[4] = {};
+    IOMemoryMap *rwMap_[4] = {};
+    IOLock *lock_ = nullptr;
     uintptr_t core_ = 0;
     uintptr_t cnfg_ = 0;
-    uintptr_t channel_[3] = {};
-    int32_t apid_[3] = {-1, -1, -1};
-    uint32_t owner_[3] = {};
+    uintptr_t channel_[4] = {};
+    uintptr_t rwChannel_[4] = {};
+    int32_t apid_[4] = {-1, -1, -1, -1};
+    uint32_t owner_[4] = {};
+    uint32_t mapWord_[4] = {};
     uint32_t version_ = 0;
     uint32_t features_ = 0;
     uint32_t rawPon_ = 0;
     uint32_t rawGpio5_ = 0;
     uint32_t rawGpio6_ = 0;
+    uint32_t lastError_ = 0;
+    SpmiLane hapticLane_ = {};
+    HapticMachine haptic_ = {};
+    uint32_t hapticMode_ = 0;
+    uint8_t hapticRev1_ = 0;
+    uint8_t hapticRev2_ = 0;
+    uint8_t hapticStatus_ = 0;
+    uint8_t hapticEnable_ = 0;
+    uint8_t hapticPlay_ = 0;
+    uint32_t hapticStarts_ = 0;
+    uint32_t hapticStops_ = 0;
+    uint32_t hapticFaults_ = 0;
+    uint32_t hapticCancels_ = 0;
+    bool hapticReady_ = false;
+    bool hapticWritePath_ = false;
+    bool hapticFaulted_ = false;
+    bool hapticLoggedFault_ = false;
+
+    void releaseMaps()
+    {
+        for (uint32_t i = 0; i < 4U; ++i) {
+            if (obsMap_[i]) { obsMap_[i]->release(); obsMap_[i] = nullptr; }
+            if (rwMap_[i]) { rwMap_[i]->release(); rwMap_[i] = nullptr; }
+            channel_[i] = rwChannel_[i] = 0;
+            apid_[i] = -1;
+            owner_[i] = 0;
+            mapWord_[i] = 0;
+        }
+    }
 
     bool mapCore()
     {
+        if (lock_ == nullptr) lock_ = IOLockAlloc();
+        if (lock_ == nullptr) return false;
         if (coreMap_ == nullptr) coreMap_ = mapPhysical(kSpmiCore, kSpmiCoreBytes);
         if (cnfgMap_ == nullptr) cnfgMap_ = mapPhysical(kSpmiCnfg, kSpmiCnfgBytes);
         if (coreMap_ == nullptr || cnfgMap_ == nullptr) return false;
@@ -1051,31 +1082,434 @@ public:
 
     int32_t findApid(uint16_t ppid) const
     {
-        for (uint32_t apid = 0; apid < 512U; ++apid) {
+        int32_t fallback = -1;
+        for (uint32_t apid = 0; apid < kSpmiChannels; ++apid) {
+            if (!spmiApidAllowed(apid)) continue;
             const uint32_t map = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
-            if (map != 0U && ((map >> 8) & 0xfffU) == ppid) return static_cast<int32_t>(apid);
+            if (!spmiMappingMatches(map, ppid)) continue;
+            const uint32_t owner =
+                readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+            if (spmiOwnerAllowed(owner)) return static_cast<int32_t>(apid);
+            if (fallback < 0) fallback = static_cast<int32_t>(apid);
         }
-        return -1;
+        return fallback;
     }
 
-    bool mapChannel(uint32_t index, int32_t apid)
+    bool mapChannel(uint32_t index, int32_t apid, bool needWritePath)
     {
-        if (apid < 0) return false;
-        const uint64_t address = kSpmiObs + 0x8000ULL * static_cast<uint32_t>(apid);
-        channelMap_[index] = mapPhysical(address, kSpmiChannelBytes);
-        if (channelMap_[index] == nullptr) return false;
-        channel_[index] = static_cast<uintptr_t>(channelMap_[index]->getVirtualAddress());
-        return channel_[index] != 0;
+        if (index >= 4U || apid < 0) return false;
+        const uint64_t offset = static_cast<uint64_t>(apid) * 0x8000ULL;
+        obsMap_[index] = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
+        if (obsMap_[index] == nullptr) return false;
+        channel_[index] = static_cast<uintptr_t>(obsMap_[index]->getVirtualAddress());
+        if (needWritePath) {
+            rwMap_[index] = mapPhysical(kSpmiChnls + offset, kSpmiChannelBytes);
+            if (rwMap_[index] == nullptr) return false;
+            rwChannel_[index] = static_cast<uintptr_t>(rwMap_[index]->getVirtualAddress());
+        }
+        return channel_[index] != 0 && (!needWritePath || rwChannel_[index] != 0);
     }
 
-    bool init()
+    bool startLane(SpmiLane *lane, uint32_t *generation)
     {
-        for (uint32_t i = 0; i < 3U; ++i) {
-            if (channelMap_[i]) { channelMap_[i]->release(); channelMap_[i] = nullptr; }
-            channel_[i] = 0;
-            apid_[i] = -1;
-            owner_[i] = 0;
+        if (lane != nullptr) {
+            if (!spmiLaneBegin(lane)) {
+                lastError_ = 0x100U;
+                return false;
+            }
+            *generation = lane->generation;
+        } else {
+            *generation = 0U;
         }
+        return true;
+    }
+
+    bool finishLane(SpmiLane *lane, uint32_t generation, bool success,
+                    bool timeout = false)
+    {
+        if (lane == nullptr) return true;
+        if (timeout) {
+            if (!spmiLaneTimeout(lane, generation)) return false;
+            lastError_ = 0x101U;
+            return false;
+        }
+        (void)spmiLaneComplete(lane, generation);
+        return success;
+    }
+
+    bool spmiReadAt(uintptr_t base, uint8_t offset, SpmiLane *lane, uint8_t *value)
+    {
+        if (base == 0U || value == nullptr) return false;
+        uint32_t generation = 0U;
+        if (!startLane(lane, &generation)) return false;
+        IOLockLock(lock_);
+        writeMmio(base, kSpmiCmdOffset, spmiExtReadLCommand(offset));
+        SpmiResult result = SpmiResult::Pending;
+        uint32_t rawStatus = 0U;
+        for (uint32_t i = 0; i < kSpmiStatusPollLoops; ++i) {
+            rawStatus = readMmio(base, kSpmiStatusOffset);
+            result = spmiClassifyStatus(rawStatus);
+            if (result != SpmiResult::Pending) break;
+            IODelay(1);
+        }
+        bool ok = false;
+        if (result == SpmiResult::Done) {
+            *value = static_cast<uint8_t>(readMmio(base, kSpmiRdata0Offset) & 0xffU);
+            ok = true;
+        } else if (result == SpmiResult::Pending) {
+            lastError_ = 0x102U;
+            IOLockUnlock(lock_);
+            finishLane(lane, generation, false, true);
+            return false;
+        } else {
+            lastError_ = 0x100U | static_cast<uint32_t>(result);
+        }
+        IOLockUnlock(lock_);
+        finishLane(lane, generation, ok);
+        return ok;
+    }
+
+    bool spmiWriteAt(uintptr_t base, uint8_t offset, uint8_t value, SpmiLane *lane)
+    {
+        if (base == 0U || !hapticOffsetWritable(offset)) return false;
+        uint32_t generation = 0U;
+        if (!startLane(lane, &generation)) return false;
+        IOLockLock(lock_);
+        writeMmio(base, kSpmiWdata0Offset, value);
+        writeMmio(base, kSpmiCmdOffset, spmiExtWriteLCommand(offset, 1U));
+        SpmiResult result = SpmiResult::Pending;
+        for (uint32_t i = 0; i < kSpmiStatusPollLoops; ++i) {
+            const uint32_t rawStatus = readMmio(base, kSpmiStatusOffset);
+            result = spmiClassifyStatus(rawStatus);
+            if (result != SpmiResult::Pending) break;
+            IODelay(1);
+        }
+        bool ok = false;
+        if (result == SpmiResult::Done) {
+            ok = true;
+        } else if (result == SpmiResult::Pending) {
+            lastError_ = 0x103U;
+            IOLockUnlock(lock_);
+            finishLane(lane, generation, false, true);
+            return false;
+        } else {
+            lastError_ = 0x120U | static_cast<uint32_t>(result);
+        }
+        IOLockUnlock(lock_);
+        finishLane(lane, generation, ok);
+        return ok;
+    }
+
+    bool hapticRead(uint8_t offset, uint8_t *value)
+    {
+        if (!hapticOffsetReadable(offset)) return false;
+        return spmiReadAt(channel_[3], offset, &hapticLane_, value);
+    }
+
+    bool hapticWrite(uint8_t offset, uint8_t value)
+    {
+        if (!hapticReady_ || !hapticWritePath_ || hapticFaulted_) return false;
+        return spmiWriteAt(rwChannel_[3], offset, value, &hapticLane_);
+    }
+
+    bool readRegister(uint32_t index, uint32_t offset, uint32_t *value)
+    {
+        if (index >= 3U || channel_[index] == 0 || value == nullptr) return false;
+        uint8_t byte = 0;
+        if (!spmiReadAt(channel_[index], static_cast<uint8_t>(offset & 0xffU),
+                        nullptr, &byte)) {
+            return false;
+        }
+        *value = byte;
+        return true;
+    }
+
+    bool probeHaptic(uint32_t mode)
+    {
+        hapticLane_ = SpmiLane{};
+        hapticReady_ = false;
+        hapticWritePath_ = false;
+        hapticFaulted_ = false;
+        hapticLoggedFault_ = false;
+        if (mode == 0U) return false;
+        apid_[3] = findApid(kPmicHapticPpid);
+        if (apid_[3] < 0) {
+            lastError_ = 0x301U;
+            return false;
+        }
+        owner_[3] = readMmio(cnfg_, kSpmiOwnershipOffset +
+                           4U * static_cast<uint32_t>(apid_[3])) & kSpmiOwnerMask;
+        mapWord_[3] = readMmio(core_, kSpmiApidMapOffset +
+                              4U * static_cast<uint32_t>(apid_[3]));
+        if (!spmiOwnerAllowed(owner_[3]) || !spmiMappingMatches(mapWord_[3], kPmicHapticPpid)) {
+            lastError_ = 0x302U;
+            return false;
+        }
+        if (!mapChannel(3, apid_[3], mode == static_cast<uint32_t>(HapticMode::Enabled))) {
+            lastError_ = 0x303U;
+            return false;
+        }
+        if (!hapticOffsetReadable(kHapRevision1) ||
+            !hapticRead(kHapRevision1, &hapticRev1_) ||
+            !hapticRead(kHapRevision2, &hapticRev2_) ||
+            !hapticRead(kHapStatus, &hapticStatus_) ||
+            !hapticRead(kHapEnable, &hapticEnable_) ||
+            !hapticRead(kHapPlay, &hapticPlay_)) {
+            lastError_ = 0x304U;
+            return false;
+        }
+        if (mode == static_cast<uint32_t>(HapticMode::Enabled)) {
+            uint8_t mirrored = 0;
+            if (rwChannel_[3] == 0U ||
+                !spmiReadAt(rwChannel_[3], kHapRevision2, &hapticLane_, &mirrored) ||
+                mirrored != hapticRev2_) {
+                lastError_ = 0x305U;
+                return false;
+            }
+            hapticWritePath_ = true;
+        }
+        hapticReady_ = true;
+        return true;
+    }
+
+    bool stopHapticHardware(const char *reason)
+    {
+        if (!hapticReady_) return false;
+        bool playRead = false;
+        bool enableRead = false;
+        bool playOk = true;
+        bool enableOk = true;
+        uint8_t play = 0;
+        uint8_t enable = 0;
+        playRead = hapticRead(kHapPlay, &play);
+        if (playRead && (play & kHapPlayBit) != 0U) {
+            playOk = hapticWrite(kHapPlay, hapticPlayValue(play, false));
+        }
+        enableRead = hapticRead(kHapEnable, &enable);
+        if (enableRead && (enable & kHapEnableBit) != 0U) {
+            enableOk = hapticWrite(kHapEnable, hapticEnableValue(enable, false));
+        }
+        uint8_t finalPlay = 0xffU;
+        uint8_t finalEnable = 0xffU;
+        uint8_t status = 0xffU;
+        const bool verifyPlay = hapticRead(kHapPlay, &finalPlay);
+        const bool verifyEnable = hapticRead(kHapEnable, &finalEnable);
+        const bool verifyStatus = hapticRead(kHapStatus, &status);
+        const bool allOk = playRead && enableRead && playOk && enableOk &&
+                           verifyPlay && verifyEnable && verifyStatus;
+        if (!allOk || (finalPlay & kHapPlayBit) != 0U ||
+            (finalEnable & kHapEnableBit) != 0U ||
+            (status & kHapStatusBusy) != 0U) {
+            hapticFaulted_ = true;
+            ++hapticFaults_;
+            hapticLock(&haptic_);
+            IOLog("CB-HAP locked reason=%s err=%x en=%02x play=%02x status=%02x\n",
+                  reason, lastError_, finalEnable, finalPlay, status);
+            return false;
+        }
+        hapticPlay_ = finalPlay;
+        hapticEnable_ = finalEnable;
+        hapticStatus_ = status;
+        if ((playRead && (play & kHapPlayBit) != 0U) ||
+            (enableRead && (enable & kHapEnableBit) != 0U)) {
+            ++hapticStops_;
+            IOLog("CB-HAP stopped seq=%u reason=%s en=%02x play=%02x status=%02x\n",
+                  haptic_.activeSequence, reason, finalEnable, finalPlay, status);
+        }
+        return true;
+    }
+
+    bool configureHapticConservative()
+    {
+        static const uint8_t kConfigOffsets[] = {
+            kHapEnable2, kHapActuatorType, kHapWaveShape, kHapPlayMode,
+            kHapLraAutoRes, kHapVmax, kHapIlim, kHapScDebounce, kHapRateCfg1,
+            kHapRateCfg2, kHapIntPwm, kHapPwmCap, kHapWaveRepeat,
+            kHapWaveSampleBase, kHapWaveSampleBase + 1U, kHapWaveSampleBase + 2U,
+            kHapWaveSampleBase + 3U, kHapWaveSampleBase + 4U,
+            kHapWaveSampleBase + 5U, kHapWaveSampleBase + 6U,
+            kHapWaveSampleBase + 7U
+        };
+        uint8_t values[sizeof(kConfigOffsets)] = {};
+        for (uint32_t i = 0; i < sizeof(kConfigOffsets); ++i) {
+            uint8_t original = 0;
+            if (!hapticRead(kConfigOffsets[i], &original)) return false;
+            if (!hapticConservativeWriteValue(kConfigOffsets[i], original, &values[i])) {
+                return false;
+            }
+        }
+        for (uint32_t i = 0; i < sizeof(kConfigOffsets); ++i) {
+            if (!hapticWrite(kConfigOffsets[i], values[i])) return false;
+            uint8_t readback = 0;
+            if (!hapticRead(kConfigOffsets[i], &readback) || readback != values[i]) {
+                return false;
+            }
+        }
+        uint8_t status = 0;
+        if (!hapticRead(kHapStatus, &status) || hapticStatusFaulty(status) ||
+            (status & kHapStatusBusy) != 0U) {
+            return false;
+        }
+        hapticStatus_ = status;
+        return true;
+    }
+
+    bool startHapticPulse()
+    {
+        if (!hapticReady_ || !hapticWritePath_ || hapticFaulted_ ||
+            haptic_.phase != HapticPhase::Armed) {
+            return false;
+        }
+        if (!stopHapticHardware("pre-play-check")) return false;
+        if (!configureHapticConservative()) {
+            hapticFaulted_ = true;
+            ++hapticFaults_;
+            hapticLock(&haptic_);
+            IOLog("CB-HAP config-failed seq=%u err=%x\n",
+                  haptic_.activeSequence, lastError_);
+            stopHapticHardware("config-failed");
+            return false;
+        }
+        uint8_t enable = 0, play = 0;
+        if (!hapticRead(kHapEnable, &enable) || !hapticRead(kHapPlay, &play)) {
+            stopHapticHardware("read-before-play");
+            return false;
+        }
+        enable = hapticEnableValue(enable, true);
+        play = hapticPlayValue(play, true);
+        if (!hapticWrite(kHapEnable, enable)) {
+            stopHapticHardware("enable-failed");
+            return false;
+        }
+        if (!hapticWrite(kHapPlay, play)) {
+            stopHapticHardware("play-failed");
+            return false;
+        }
+        uint8_t verifyEnable = 0, verifyPlay = 0, status = 0;
+        if (!hapticRead(kHapEnable, &verifyEnable) ||
+            !hapticRead(kHapPlay, &verifyPlay) ||
+            !hapticRead(kHapStatus, &status) ||
+            (verifyEnable & kHapEnableBit) == 0U ||
+            (verifyPlay & kHapPlayBit) == 0U ||
+            hapticStatusFaulty(status)) {
+            stopHapticHardware("verify-failed");
+            return false;
+        }
+        hapticEnable_ = verifyEnable;
+        hapticPlay_ = verifyPlay;
+        hapticStatus_ = status;
+        return true;
+    }
+
+    bool hapticNowNs(uint64_t *outNs)
+    {
+        if (outNs == nullptr) return false;
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+        *outNs = ns;
+        return true;
+    }
+
+    // Called on the same PMIC work loop as key sampling.  All SPMI accesses
+    // are serialized by lock_, and the pulse has an independent hard deadline.
+    void hapticTick()
+    {
+        if (haptic_.phase == HapticPhase::Disabled ||
+            haptic_.phase == HapticPhase::Idle ||
+            haptic_.phase == HapticPhase::Locked) {
+            return;
+        }
+        uint64_t nowNs = 0;
+        if (!hapticNowNs(&nowNs)) return;
+        bool statusFault = false;
+        if (haptic_.phase == HapticPhase::Playing) {
+            uint8_t status = 0;
+            if (!hapticRead(kHapStatus, &status)) {
+                statusFault = true;
+            } else {
+                hapticStatus_ = status;
+                if (hapticStatusFaulty(status)) statusFault = true;
+            }
+        }
+        const HapticAction action = hapticTick(&haptic_, nowNs, statusFault);
+        if (action == HapticAction::Start) {
+            const uint32_t seq = haptic_.activeSequence;
+            const uint64_t preStart = nowNs;
+            if (startHapticPulse()) {
+                ++hapticStarts_;
+                uint64_t afterNs = 0;
+                if (!hapticNowNs(&afterNs)) afterNs = preStart;
+                hapticStarted(&haptic_, afterNs);
+                IOLog("CB-HAP start seq=%u dur_us=%u vmax_mv=%u amp=%02x enable=%02x play=%02x status=%02x\n",
+                      seq, haptic_.durationUs, kHapConservativeVmaxMv,
+                      kHapConservativeAmplitude, hapticEnable_, hapticPlay_, hapticStatus_);
+            } else {
+                hapticFaulted_ = true;
+                ++hapticFaults_;
+                if (!hapticLoggedFault_) {
+                    hapticLoggedFault_ = true;
+                    IOLog("CB-HAP start-failed seq=%u err=%x\n", seq, lastError_);
+                }
+                hapticLock(&haptic_);
+            }
+            return;
+        }
+        if (action == HapticAction::StopDeadline || action == HapticAction::StopFault) {
+            const char *reason = action == HapticAction::StopDeadline ? "deadline" : "fault";
+            if (stopHapticHardware(reason)) {
+                hapticStopped(&haptic_, true);
+            } else {
+                hapticLock(&haptic_);
+            }
+        }
+    }
+
+    bool requestHaptic(uint32_t durationUs, uint32_t delayUs)
+    {
+        if (!hapticReady_ || hapticMode_ != static_cast<uint32_t>(HapticMode::Enabled) ||
+            haptic_.phase != HapticPhase::Idle || !hapticDurationValid(durationUs)) {
+            return false;
+        }
+        uint64_t nowNs = 0;
+        if (!hapticNowNs(&nowNs)) return false;
+        return hapticRequest(&haptic_, nowNs, durationUs, delayUs);
+    }
+
+    void cancelHaptic()
+    {
+        uint64_t nowNs = 0;
+        if (!hapticNowNs(&nowNs)) return;
+        const HapticAction action = hapticCancel(&haptic_, nowNs);
+        if (action == HapticAction::StopCancel) {
+            if (haptic_.phase == HapticPhase::Armed) {
+                ++hapticCancels_;
+                hapticStopped(&haptic_, true);
+            } else if (hapticReady_) {
+                ++hapticCancels_;
+                const bool stopped = stopHapticHardware("cancel");
+                hapticStopped(&haptic_, stopped);
+            }
+        }
+    }
+
+    void releaseHaptic()
+    {
+        cancelHaptic();
+        if (hapticReady_ && haptic_.phase == HapticPhase::Playing) {
+            stopHapticHardware("release");
+        }
+        hapticReady_ = false;
+    }
+
+    bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U)
+    {
+        releaseMaps();
+        hapticMode_ = hapticMode;
+        hapticReady_ = false;
+        hapticWritePath_ = false;
+        hapticFaulted_ = false;
+        hapticLoggedFault_ = false;
+        haptic_ = HapticMachine{};
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);
@@ -1086,31 +1520,52 @@ public:
         for (uint32_t i = 0; i < 3U; ++i) {
             apid_[i] = findApid(ppid[i]);
             if (apid_[i] < 0) return false;
-            owner_[i] = readMmio(cnfg_, kSpmiOwnershipOffset + 4U * static_cast<uint32_t>(apid_[i])) & 7U;
-            if (!mapChannel(i, apid_[i])) return false;
+            owner_[i] = readMmio(cnfg_, kSpmiOwnershipOffset + 4U * static_cast<uint32_t>(apid_[i])) & kSpmiOwnerMask;
+            if (!mapChannel(i, apid_[i], false)) return false;
         }
         if (!readRegister(0, kPonRtSts, &rawPon_)) return false;
         if (!readRegister(1, kGpioStatus1, &rawGpio5_)) return false;
         if (!readRegister(2, kGpioStatus1, &rawGpio6_)) return false;
-        return true;
-    }
 
-    bool readRegister(uint32_t index, uint32_t offset, uint32_t *value)
-    {
-        if (index >= 3U || channel_[index] == 0 || value == nullptr) return false;
-        const uintptr_t ch = channel_[index];
-        const uint32_t command = kSpmiPmicRead | ((offset & 0xffU) << 4) | kSpmiReadLength1;
-        writeMmio(ch, kSpmiCmdOffset, command);
-        uint32_t status = 0;
-        bool done = false;
-        for (uint32_t i = 0; i < 200U; ++i) {
-            status = readMmio(ch, kSpmiStatusOffset);
-            if (status & kSpmiStatusDone) { done = true; break; }
-            IODelay(1);
+        if (hapticMode != 0U && hapticMode != static_cast<uint32_t>(HapticMode::ReadOnly) &&
+            hapticMode != static_cast<uint32_t>(HapticMode::Enabled)) {
+            hapticMode = 0U;
         }
-        if (!done) return false;
-        if (status & (kSpmiStatusFailure | kSpmiStatusDenied | kSpmiStatusDropped)) return false;
-        *value = readMmio(ch, kSpmiRdata0Offset) & 0xffU;
+        if (hapticMode != 0U) {
+            hapticMode_ = hapticMode;
+            if (probeHaptic(hapticMode)) {
+                uint64_t nowNs = 0;
+                hapticNowNs(&nowNs);
+                bool armed = false;
+                uint32_t requestedUs = 0;
+                if (hapticMode == static_cast<uint32_t>(HapticMode::Enabled) &&
+                    hapticRequestMs >= kHapMinimumPulseUs / 1000U &&
+                    hapticRequestMs <= kHapMaximumPulseUs / 1000U) {
+                    requestedUs = hapticRequestMs * 1000U;
+                } else if (hapticRequestMs != 0U) {
+                    IOLog("CB-HAP diagnostic-us rejected=%u range=%u..%u\n",
+                          hapticRequestMs * 1000U, kHapMinimumPulseUs,
+                          kHapMaximumPulseUs);
+                }
+                hapticInitialize(&haptic_, hapticMode, nowNs, requestedUs,
+                                 kHapDefaultArmDelayUs, &armed);
+                if (armed) haptic_.activeSequence = haptic_.sequence;
+                IOLog("CB-HAP probe mode=%u ppid=%x apid=%d own=%u map=%x rev=%02x/%02x "
+                      "status=%02x en=%02x play=%02x rw=%d armed=%u\n",
+                      hapticMode, kPmicHapticPpid, apid_[3], owner_[3], mapWord_[3],
+                      hapticRev1_, hapticRev2_, hapticStatus_, hapticEnable_, hapticPlay_,
+                      hapticWritePath_ ? 1 : 0, armed ? 1 : 0);
+            } else {
+                hapticMode_ = 0U;
+                haptic_.phase = HapticPhase::Disabled;
+                IOLog("CB-HAP unavailable mode=%u ppid=%x err=%x own=%u rw=%d\n",
+                      hapticMode, kPmicHapticPpid, lastError_, owner_[3],
+                      hapticWritePath_ ? 1 : 0);
+            }
+        } else {
+            hapticMode_ = 0U;
+            haptic_.phase = HapticPhase::Disabled;
+        }
         return true;
     }
 
@@ -1143,13 +1598,14 @@ public:
 
     void release()
     {
-        for (uint32_t i = 0; i < 3U; ++i) {
-            if (channelMap_[i]) { channelMap_[i]->release(); channelMap_[i] = nullptr; }
-            channel_[i] = 0;
-        }
+        releaseHaptic();
+        releaseMaps();
         if (coreMap_) { coreMap_->release(); coreMap_ = nullptr; }
         if (cnfgMap_) { cnfgMap_->release(); cnfgMap_ = nullptr; }
+        if (lock_) { IOLockFree(lock_); lock_ = nullptr; }
         core_ = cnfg_ = 0;
+        hapticMode_ = 0U;
+        haptic_.phase = HapticPhase::Disabled;
     }
 };
 
@@ -1734,6 +2190,7 @@ public:
 
     void keysTick()
     {
+        pmic_.hapticTick();
         uint32_t raw = 0;
         const uint32_t valid = pmic_.sample(&raw);
         keyRawMask_ = raw;
@@ -1805,7 +2262,14 @@ public:
                       static_cast<unsigned>(cb_input_touch_error), cb_input_touch_stage);
             }
         } else {
-            hardwareReady = pmic_.init();
+            uint32_t hapticMode = 0;
+            uint32_t hapticRequestMs = 0;
+            (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
+            if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
+                                sizeof(hapticRequestMs))) {
+                hapticRequestMs = 0;
+            }
+            hardwareReady = pmic_.init(hapticMode, hapticRequestMs);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 IOLog("CB-IN keys init arb=%x feat=%x ppid=%x/%x/%x apid=%d/%d/%d own=%u/%u/%u raw=%x/%x/%x\n",
