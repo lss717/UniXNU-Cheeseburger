@@ -450,12 +450,13 @@
  void
  cb_obs_note_exit(proc_t p, int rv)
  {
-@@ -5982,6 +6367,16 @@
+@@ -5982,6 +6367,17 @@
  		cb_obs_ls_note_exit(p, rv, ms, desc);
  	} else if (t->last_pid == proc_getpid(p)) {
  		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
 +	}
-+	if (t >= &cb_obs_targets[8] && t <= &cb_obs_targets[10] &&
++	if ((t == &cb_obs_targets[0] || t == &cb_obs_targets[1] ||
++	    (t >= &cb_obs_targets[8] && t <= &cb_obs_targets[10])) &&
 +	    (ns != 0 || code != 0 || WIFSIGNALED(rv) ||
 +	    (WIFEXITED(rv) && WEXITSTATUS(rv) != 0))) {
 +		unsigned int abnormal = __atomic_add_fetch(&t->abnormal, 1,
