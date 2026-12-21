@@ -116,6 +116,12 @@ volume = "OP5ESP"
 # a real EAGL driver is introduced.
 text_fixups = [
   "dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6",
+  # libsystem_platform bzero/memset(zero): bypass DC ZVA on non-Apple memory
+  # this SoC cannot zero with DC ZVA.  Both redirected paths still use the
+  # existing stp/stnp zero loops.  backboardd otherwise SIGBUSes in
+  # CA::OGL::SWContext::set_surface on the first Home transition.
+  "dyld_shared_cache_arm64.25,f7a1c8,c3060054,36000014",
+  "dyld_shared_cache_arm64.25,f7a240,61fcffb4,1f2003d5",
 ]
 size_mib = 76
 loader = "firmware"
