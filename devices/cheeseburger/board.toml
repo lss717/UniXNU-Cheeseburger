@@ -108,6 +108,15 @@ extra_personalities = "prelink-personalities.json"
 
 [payload]
 volume = "OP5ESP"
+# CoreImage's _CIGLIsUsable returns true unconditionally on iOS, but this
+# bring-up target has no OpenGL ES driver.  Its GLContext::init then calls
+# null EAGL dispatch slots and mediaserverd crashes.  Make the existing
+# capability check report unavailable; CIContext returns nil and BWCoreImage
+# callers take their existing error path.  Revert this single text fixup when
+# a real EAGL driver is introduced.
+text_fixups = [
+  "dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6",
+]
 size_mib = 76
 loader = "firmware"
 timeout = 5
@@ -126,6 +135,7 @@ kernel_args = [
   "sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd",
   "offline-mobile-graphics-load=1",
   "offline-legacy-gop=1",
+  "cb-statusbar-legacy=1",
   "-lpm",
   "h103-log-secs=60",
   "lp=4",

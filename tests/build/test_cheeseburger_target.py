@@ -1037,6 +1037,23 @@ class CheeseburgerTargetTests(unittest.TestCase):
             self.assertEqual(ctx.device.resolve(), (ROOT / 'devices/cheeseburger').resolve())
             self.assertEqual(ctx.soc.path, soc)
 
+    def test_original_20g81_adt_identity_and_coreimage_fixup(self):
+        profile = tomllib.loads(PROFILE.read_text(encoding='utf-8'))
+        artwork = profile['adt']['product']['u32']
+        buttons = profile['adt']['buttons']['u32']
+        self.assertEqual(artwork['artwork-device-subtype'], 570)
+        self.assertEqual(artwork['artwork-scale-factor'], 3)
+        self.assertEqual(buttons['home-button-type'], 1)
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertIn('cb-statusbar-legacy=1', board['payload']['kernel_args'])
+        fixups = board['payload']['text_fixups']
+        self.assertEqual(fixups, ['dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6'])
+        fixup = fixups[0].split(',')
+        self.assertEqual(fixup[0], 'dyld_shared_cache_arm64.07')
+        self.assertEqual(len(bytes.fromhex(fixup[2])), len(bytes.fromhex(fixup[3])))
+        self.assertEqual(bytes.fromhex(fixup[2]), bytes.fromhex('fd7bbfa9fd030091'))
+        self.assertEqual(bytes.fromhex(fixup[3]), bytes.fromhex('00008052c0035fd6'))
+
     def test_switch_diagnostics_and_real_fps_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-zswitch-diag.patch', series)
