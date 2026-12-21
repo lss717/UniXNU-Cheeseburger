@@ -1144,6 +1144,7 @@ void NativeLegacyDisplay::kickSwapQueue() {
         } else {
             IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
             const uint64_t stride = native_legacy_surface_stride(surface);
+            const uint64_t allocation = native_legacy_surface_allocation(surface);
             srcStride = stride;
             srcFormat = native_legacy_surface_format(surface);
             const uint64_t descriptorLength = memory ? (uint64_t)memory->getLength() : 0;
