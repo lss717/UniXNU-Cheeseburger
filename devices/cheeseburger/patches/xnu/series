@@ -21,3 +21,4 @@ cheeseburger-unixnu-usb-log.patch
 cheeseburger-observe-com-errors.patch
 cheeseburger-scaler-com-observe.patch
 cheeseburger-ca-disable-detached.patch
+cheeseburger-zswitch-diag.patch

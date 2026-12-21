@@ -135,6 +135,12 @@ volatile uint32_t native_legacy_transfer_ok;
 volatile int native_legacy_transfer_status = -1;
 volatile uint64_t native_legacy_transfer_bytes;
 volatile uint32_t native_legacy_retirement_calls;
+// Completed swaps are recorded after completeCurrentSwap() returns.  The ring
+// is a bounded history used only for real interval/FPS telemetry; retirement
+// and selector-entry counters above are intentionally not reused as frames.
+volatile uint32_t native_legacy_swap_complete_calls = 0;
+volatile uint64_t native_legacy_swap_complete_ticks[128] = {};
+volatile uint64_t native_legacy_swap_last_complete_tick = 0;
 volatile uint32_t native_legacy_vsync_calls;
 volatile uint32_t native_legacy_frameinfo_mask_calls;
 volatile uint32_t native_legacy_frameinfo_mask_last;
@@ -1158,6 +1164,14 @@ void NativeLegacyDisplay::kickSwapQueue() {
             break;
         }
         IOMobileFramebufferLegacy::completeCurrentSwap();
+        const uint64_t completeTick = mach_absolute_time();
+        const uint32_t completeSeq = __atomic_fetch_add(
+            &native_legacy_swap_complete_calls, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&native_legacy_swap_last_complete_tick, completeTick,
+            __ATOMIC_RELEASE);
+        __atomic_store_n(
+            &native_legacy_swap_complete_ticks[completeSeq & 127U],
+            completeTick, __ATOMIC_RELEASE);
         removeValidated(request);
         native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
         if (__atomic_load_n(&native_legacy_sample_frame, __ATOMIC_ACQUIRE) == frame) {
@@ -1320,6 +1334,66 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
             (unsigned long long)cb_obs_scaler_bt[6], (unsigned long long)cb_obs_scaler_bt[7]);
     }
     uint64_t firstSrcUs = 0, firstDstUs = 0, firstSurfaceUs = 0, lastNonblackUs = 0;
+    const uint32_t complete = __atomic_load_n(
+        &native_legacy_swap_complete_calls, __ATOMIC_ACQUIRE);
+    uint64_t nowTick = mach_absolute_time();
+    uint64_t nowNs = 0;
+    absolutetime_to_nanoseconds(nowTick, &nowNs);
+    static uint32_t fpsPrevComplete = 0;
+    static uint64_t fpsPrevNs = 0;
+    uint32_t fpsMilli = 0;
+    uint32_t fpsFrames = 0;
+    uint64_t fpsSpanUs = 0;
+    if (fpsPrevNs != 0 && nowNs > fpsPrevNs) {
+        fpsFrames = complete - fpsPrevComplete;
+        fpsSpanUs = (nowNs - fpsPrevNs) / 1000ULL;
+        if (fpsSpanUs != 0) {
+            fpsMilli = (uint32_t)(((uint64_t)fpsFrames * 1000000000ULL) /
+                (nowNs - fpsPrevNs));
+        }
+    }
+    fpsPrevComplete = complete;
+    fpsPrevNs = nowNs;
+    // P50/P95 are real completion-to-completion intervals from the last two
+    // seconds.  Keep this bounded to the same 128 slots as the completion ring.
+    uint64_t fpsSamples[128] = {};
+    unsigned int fpsSampleCount = 0;
+    for (unsigned int i = 0; i < 128U; i++) {
+        const uint64_t tick = __atomic_load_n(
+            &native_legacy_swap_complete_ticks[i], __ATOMIC_ACQUIRE);
+        if (tick == 0 || tick > nowTick) continue;
+        uint64_t ageNs = 0;
+        absolutetime_to_nanoseconds(nowTick - tick, &ageNs);
+        if (ageNs > 2000000000ULL) continue;
+        uint64_t age = ageNs;
+        unsigned int j = fpsSampleCount;
+        while (j > 0 && fpsSamples[j - 1] > age) {
+            fpsSamples[j] = fpsSamples[j - 1];
+            --j;
+        }
+        fpsSamples[j] = age;
+        fpsSampleCount++;
+    }
+    unsigned int fpsIntervalCount = 0;
+    if (fpsSampleCount > 1) {
+        for (unsigned int i = fpsSampleCount; i-- > 1;) {
+            fpsSamples[i] = fpsSamples[i] - fpsSamples[i - 1];
+        }
+        fpsIntervalCount = fpsSampleCount - 1;
+        for (unsigned int i = 2; i <= fpsIntervalCount; i++) {
+            const uint64_t value = fpsSamples[i];
+            unsigned int j = i;
+            while (j > 1 && fpsSamples[j - 1] > value) {
+                fpsSamples[j] = fpsSamples[j - 1];
+                --j;
+            }
+            fpsSamples[j] = value;
+        }
+    }
+    const uint32_t fpsP50Us = fpsIntervalCount == 0 ? 0U :
+        (uint32_t)(fpsSamples[1U + (fpsIntervalCount - 1U) * 50U / 100U] / 1000ULL);
+    const uint32_t fpsP95Us = fpsIntervalCount == 0 ? 0U :
+        (uint32_t)(fpsSamples[1U + (fpsIntervalCount - 1U) * 95U / 100U] / 1000ULL);
     char eb[40] = {}, sb[40] = {}, su[40] = {}, ls[40] = {};
     (void)cb_obs_error_tail(0, eb, sizeof(eb));
     (void)cb_obs_error_tail(1, sb, sizeof(sb));
@@ -1354,7 +1428,8 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         " fs=%llu/%llu fsu=%llu lnb=%llu exb=%llx/%llx ew=%u/%u/%u/%u"
         " sc=%d/%u/%u/%u/%u/%u/%u/%u/%d s=%u/%u/%llx i=%u/%u w=%u/%u:%u/%u r=%llu/%llu"
         " f=%x/%x p=%u/%u c=%u/%u/%u/%d l=%u/%u y=%u/%u/%llu n=%u/%u/%u"
-        " eb=%s sb=%s su=%s ls=%s",
+        " eb=%s sb=%s su=%s ls=%s"
+        " fr=%u/%u/%llu/%u/%u/%u/%u/%u",
         stage, started, super, hwCalls, hwResult, apple, plat, reg, regResult,
         clients, clientStatus, clientOk, native_legacy_client_names[0], clientPid, clientType,
         prep, prepStatus, submit, submitStatus, submitId, val, valOk, valReason,
@@ -1387,7 +1462,10 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         scLookupOk, scLookupFail, scCopyOk, scCopyFail,
         (unsigned long long)scCopyBytes,
         scSrcNonblack, scDstNonblack, scVisual,
-        eb, sb, su, ls);
+        eb, sb, su, ls,
+        // fr = fps_milli/window_frames/span_us/p50_us/p95_us/done/cancel/fail
+        fpsMilli, fpsFrames, (unsigned long long)fpsSpanUs,
+        fpsP50Us, fpsP95Us, complete, gateCancel, scXformFail);
 }
 
 IOService *native_legacy_display_allocate(void) {
