@@ -108,7 +108,7 @@ int main()
     }
     assert(!up.stable && down.stable);
 
-    // Volume-up + volume-down chord becomes Consumer AC Home.  A lone volume
+    // Volume-up + volume-down chord becomes Consumer Menu (0x40, iOS Home).  A lone volume
     // key waits for the chord window; the chord stays one-shot until both
     // volume keys are released.
     KeyChordTracker chord = {};
