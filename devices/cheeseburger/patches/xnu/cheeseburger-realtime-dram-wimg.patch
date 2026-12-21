@@ -1,0 +1,23 @@
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -5714,7 +5714,17 @@
+ #if HAS_UCNORMAL_MEM
+ 		pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ #else
+-		pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_DISABLE);
++		/*
++		 * kIORealTimeCache is used for managed DRAM drawing pages (for
++		 * example IOSurface render targets).  On this non-Apple ARM64
++		 * target HAS_UCNORMAL_MEM is not defined, so the original fallback
++		 * made every RT mapping Device-nGnRnE and turned an otherwise legal
++		 * unaligned memset_pattern16 tail into an alignment fault.  Keep
++		 * managed DRAM as Normal non-cacheable; non-DRAM/MMIO remains
++		 * Device-nGnRnE.
++		 */
++		pte = ARM_PTE_ATTRINDX(is_dram_addr(pa) ?
++		    CACHE_ATTRINDX_WRITECOMB : CACHE_ATTRINDX_DISABLE);
+ #endif
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+
