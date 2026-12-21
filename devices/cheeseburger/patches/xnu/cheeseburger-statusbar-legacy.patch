@@ -1,18 +1,26 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -1136,6 +1136,82 @@
+@@ -1136,6 +1136,100 @@
      0, 0, rsr_version_sysctl, "I", "");
  #endif /* XNU_TARGET_OS_OSX */
  
-+/* Cheeseburger status-bar bring-up diagnostic.
++/* Cheeseburger SpringBoard bring-up overrides.
 + *
 + * UIKitCore's __UIStatusBarGetVisualProviderClassForScreen falls back to
 + * _UIStatusBarVisualProvider_Fallback (red "rdar://45025538" bar) when the
 + * screen traits do not select a concrete provider.  A reversible single
 + * variable test asks SpringBoard to use the existing LegacyPhone provider.
-+ * NSUserDefaults' suite reads NSArgumentDomain, so adding the key to argv is
-+ * enough and leaves every preference file and the persistent Data volume
-+ * untouched.  Gated by cb-statusbar-legacy=1; no boot arg means no change.
++ *
++ * This board identifies as home-button-type=1.  A persisted homeGestureEnabled
++ * value of true installs the bottom-edge home gesture affordance and takes the
++ * native bottom-edge Control Center pull-up away.  Override that preference
++ * only in SpringBoard's NSArgumentDomain so the native home-button control
++ * center edge remains available without touching the persistent Data volume.
++ *
++ * NSUserDefaults' suite reads NSArgumentDomain, so adding these keys to argv is
++ * enough and leaves every preference file untouched.  Gated by
++ * cb-statusbar-legacy=1 because this board's boot-command-line budget is full;
++ * no boot arg means no change.
 + */
 +static boolean_t
 +cb_statusbar_is_springboard(proc_t p, struct image_params *imgp)
@@ -38,10 +46,12 @@
 +static int
 +cb_statusbar_append_legacy_args(proc_t p, struct image_params *imgp)
 +{
-+	static const char key[] = "-UIStatusBarVisualProviderClassName";
-+	static const char value[] = "_UIStatusBarVisualProvider_LegacyPhone";
++	static const char provider_key[] = "-UIStatusBarVisualProviderClassName";
++	static const char provider_value[] = "_UIStatusBarVisualProvider_LegacyPhone";
++	static const char gesture_key[] = "-homeGestureEnabled";
++	static const char gesture_value[] = "NO";
 +	unsigned int enabled = 0;
-+	size_t need, aligned;
++	size_t need, aligned, offset;
 +	int ptr_size;
 +	char *insert;
 +	char *end;
@@ -54,9 +64,10 @@
 +		return 0;
 +	}
 +	ptr_size = (imgp->ip_flags & IMGPF_IS_64BIT_ADDR) ? 8 : 4;
-+	need = (sizeof(key) - 1) + 1 + (sizeof(value) - 1) + 1;
++	need = sizeof(provider_key) + sizeof(provider_value) +
++	    sizeof(gesture_key) + sizeof(gesture_value);
 +	aligned = (need + (size_t)ptr_size - 1) & ~((size_t)ptr_size - 1);
-+	if (imgp->ip_argspace < (int)aligned + 2 * ptr_size ||
++	if (imgp->ip_argspace < (int)aligned + 4 * ptr_size ||
 +	    imgp->ip_strspace < (int)aligned) {
 +		printf("CB-SBARG pid=%d no-space argc=%d argspace=%d strspace=%d\n",
 +		    proc_getpid(p), imgp->ip_argc, imgp->ip_argspace,
@@ -67,23 +78,30 @@
 +	end = imgp->ip_strendp;
 +	memmove(insert + aligned, insert, (size_t)(end - insert));
 +	memset(insert, 0, aligned);
-+	memcpy(insert, key, sizeof(key) - 1);
-+	memcpy(insert + sizeof(key), value, sizeof(value) - 1);
++	offset = 0;
++	memcpy(insert + offset, provider_key, sizeof(provider_key));
++	offset += sizeof(provider_key);
++	memcpy(insert + offset, provider_value, sizeof(provider_value));
++	offset += sizeof(provider_value);
++	memcpy(insert + offset, gesture_key, sizeof(gesture_key));
++	offset += sizeof(gesture_key);
++	memcpy(insert + offset, gesture_value, sizeof(gesture_value));
 +	imgp->ip_endargv = insert + aligned;
 +	imgp->ip_endenvv += aligned;
 +	imgp->ip_strendp = end + aligned;
-+	imgp->ip_argc += 2;
-+	imgp->ip_argspace -= (int)aligned + 2 * ptr_size;
++	imgp->ip_argc += 4;
++	imgp->ip_argspace -= (int)aligned + 4 * ptr_size;
 +	imgp->ip_strspace -= (int)aligned;
-+	printf("CB-SBARG pid=%d argc=%d added=2 aligned=%zu provider=%s\n",
-+	    proc_getpid(p), imgp->ip_argc, aligned, value);
++	printf("CB-SBARG pid=%d argc=%d added=4 aligned=%zu provider=%s homeGesture=%s\n",
++	    proc_getpid(p), imgp->ip_argc, aligned, provider_value,
++	    gesture_value);
 +	return 0;
 +}
 +
  /*
   * exec_mach_imgact
   *
-@@ -1283,6 +1359,10 @@
+@@ -1283,6 +1377,10 @@
  
  	/* Copy in arguments/environment from the old process */
  	error = exec_extract_strings(imgp);
