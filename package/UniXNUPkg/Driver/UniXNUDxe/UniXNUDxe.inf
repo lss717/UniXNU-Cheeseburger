@@ -43,6 +43,7 @@
 
 [Guids]
   gEfiGlobalVariableGuid              ## SOMETIMES_PRODUCES ## Variable:L"Boot####" L"BootOrder"
+  gUniXNUVariableGuid                 ## SOMETIMES_PRODUCES ## Variable:L"UniXNUTouchPower"
 
 [Protocols]
   gEfiFirmwareVolume2ProtocolGuid     ## CONSUMES

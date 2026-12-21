@@ -10,6 +10,67 @@
 #include <Guid/Fdt.h>
 #include <Protocol/UniXNULoader.h>
 
+#define UNIXNU_TOUCH_POWER_VARIABLE  L"UniXNUTouchPower"
+
+typedef struct {
+  UINT32  Tag;
+  UINT32  Detail;
+} UNIXNU_TOUCH_POWER_RECORD;
+
+extern EFI_GUID  gUniXNUVariableGuid;
+
+//
+// UEFI DXE runs before USB CDC logging exists.  Carry its touch-power outcome
+// into the XNU command line as two compact values so the native input driver
+// can print the protocol locate/create/request record once COM is alive.
+//
+STATIC
+CHAR16 *
+AppendTouchPowerArgs (
+  IN CONST CHAR16  *Args
+  )
+{
+  EFI_STATUS                 Status;
+  UINTN                      Size;
+  UINT32                     Attributes;
+  UINTN                      Length;
+  UINTN                      NewSize;
+  CHAR16                     *NewArgs;
+  UNIXNU_TOUCH_POWER_RECORD  Record;
+
+  Size   = sizeof (Record);
+  Status = gRT->GetVariable (
+                  UNIXNU_TOUCH_POWER_VARIABLE,
+                  &gUniXNUVariableGuid,
+                  &Attributes,
+                  &Size,
+                  &Record
+                  );
+  if (EFI_ERROR (Status) || (Size != sizeof (Record)) || ((Record.Tag & 0xFF000000U) != 0xA5000000U)) {
+    return NULL;
+  }
+
+  Length = (Args != NULL) ? StrLen (Args) : 0;
+  if (Length + 1 + 14 + 1 + 14 + 1 > 1024) {
+    return NULL;
+  }
+  NewSize = (Length + 1 + 14 + 1 + 14 + 1) * sizeof (CHAR16);
+  NewArgs = AllocateZeroPool (NewSize);
+  if (NewArgs == NULL) {
+    return NULL;
+  }
+  UnicodeSPrint (
+    NewArgs,
+    NewSize,
+    L"%s cb-tp=%08x cb-ts=%08x",
+    (Args != NULL) ? Args : L"",
+    Record.Tag,
+    Record.Detail
+    );
+  UniXNULog ("touch-power: tag=%08x detail=%08x", Record.Tag, Record.Detail);
+  return NewArgs;
+}
+
 STATIC
 EFI_STATUS
 RunAction (
@@ -114,6 +175,8 @@ UniXNUBootEntry (
   UINTN                      ExitDataSize;
   CHAR16                     *ExitData;
   VOID                       *FirmwareFdt;
+  CONST CHAR16               *OriginalArgs;
+  CHAR16                     *TouchArgs;
 
   UniXNULog ("boot: entry '%a' (%s)", (Entry->Id != NULL) ? Entry->Id : "?", Entry->Title);
 
@@ -124,6 +187,15 @@ UniXNUBootEntry (
 
   if (Entry->Type == UniXNUEntryAction) {
     return RunAction (Entry);
+  }
+
+  OriginalArgs = Entry->Args;
+  TouchArgs    = NULL;
+  if (Entry->Type == UniXNUEntryXnu) {
+    TouchArgs = AppendTouchPowerArgs (Entry->Args);
+    if (TouchArgs != NULL) {
+      Entry->Args = TouchArgs;
+    }
   }
 
   Fdt          = NULL;
@@ -217,6 +289,10 @@ Done:
   UniXNUUninstallInitrd (InitrdHandle);
   if (Initrd != NULL) {
     FreePool (Initrd);
+  }
+  Entry->Args = (CHAR16 *)OriginalArgs;
+  if (TouchArgs != NULL) {
+    FreePool (TouchArgs);
   }
 
   return Status;
