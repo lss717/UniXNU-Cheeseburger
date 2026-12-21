@@ -13,10 +13,13 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IORegistryEntry.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
@@ -1228,6 +1231,213 @@ static bool loadHidFamilyAndResource(IOService **resource)
 
 }  // namespace
 
+/*
+ * NativeCheeseburgerInput emits ordinary Digitizer/Touch reports.  The
+ * generic IOHIDEventDriver turns those into per-finger IOHIDEvents, but it
+ * never sets kIOHIDDigitizerEventFromEdgeTip.  UIKit therefore sees edge type
+ * 0 for a touch that began at the panel edge, and SpringBoard's bottom-edge
+ * Control Center recognizer does not activate.
+ *
+ * IOHIDFamily-1915.140.3 (the exact 20G81 build) exposes dispatchEvent at
+ * IOHIDEventDriver vtable slot 197: IOService contributes 168 slots and the
+ * IOHIDEventService new virtuals put dispatchEvent 29 places after slot 168.
+ * IOHIDEvent has getType/getIntegerValue/setIntegerValue/getFixedValue at
+ * slots 18/23/24/25.  The values below are taken from that exact source tag;
+ * they are not the slot numbers from another IOHIDFamily build.
+ *
+ * Install a private copy of only this touch driver's vtable, preserving every
+ * other slot and every other HID service.  The wrapper latches only contacts
+ * that begin in the bottom 48 panel pixels, retains the bit through the
+ * contact's lifetime, and clears it on lift/cancel so a reused contact
+ * identifier is classified from its new start position.
+ */
+namespace touch_edge {
+enum : uint16_t {
+    kDriverSlots = 256,
+    kDispatchEventSlot = 197,
+    kGetTypeSlot = 18,
+    kGetIntegerSlot = 23,
+    kSetIntegerSlot = 24,
+    kGetFixedSlot = 25,
+    kContactIds = 256,
+};
+enum : uint32_t {
+    kDigitizerType = 11,
+    kFieldX = 0x0b0000U,
+    kFieldY = 0x0b0001U,
+    kFieldIndex = 0x0b0005U,
+    kFieldEventMask = 0x0b0007U,
+    kFieldTouch = 0x0b0009U,
+    kMaskTouch = 1U << 1,
+    kMaskCancel = 1U << 7,
+    kFromEdgeTip = 1U << 11,
+};
+static constexpr uint32_t kPanelHeight = 1920U;
+static constexpr uint32_t kBottomEdgePixels = 48U;
+static constexpr int32_t kBottomMinFixed =
+    static_cast<int32_t>(65536U - (kBottomEdgePixels * 65536U / kPanelHeight));
+
+static uintptr_t originalDispatch;
+static volatile uint8_t bottomLatched[kContactIds];
+static volatile uint32_t beginLogCount;
+static volatile uint32_t markLogCount;
+static volatile uint32_t collectionLogCount;
+static volatile uint32_t skippedChildren;
+
+template <typename R, typename... A>
+static R call(void *object, unsigned slot, A... args)
+{
+    uintptr_t *table = *reinterpret_cast<uintptr_t **>(object);
+    return reinterpret_cast<R (*)(void *, A...)>(table[slot])(object, args...);
+}
+
+static uint32_t eventMask(void *event)
+{
+    return static_cast<uint32_t>(
+        call<int32_t, uint32_t, IOOptionBits>(event, kGetIntegerSlot,
+            kFieldEventMask, 0));
+}
+
+static bool markFinger(void *event)
+{
+    if (call<uint32_t, IOOptionBits>(event, kGetTypeSlot, 0) !=
+        kDigitizerType) {
+        return false;
+    }
+
+    const int32_t signedIndex = call<int32_t, uint32_t, IOOptionBits>(
+        event, kGetIntegerSlot, kFieldIndex, 0);
+    if (signedIndex < 0 || signedIndex >= static_cast<int32_t>(kContactIds)) {
+        __atomic_fetch_add(&skippedChildren, 1U, __ATOMIC_RELAXED);
+        return false;
+    }
+    const uint32_t index = static_cast<uint32_t>(signedIndex);
+    const uint32_t mask = eventMask(event);
+    const bool touch = call<int32_t, uint32_t, IOOptionBits>(
+        event, kGetIntegerSlot, kFieldTouch, 0) != 0;
+
+    if ((mask & kMaskTouch) != 0U && touch) {
+        const int32_t x = call<int32_t, uint32_t, IOOptionBits>(
+            event, kGetFixedSlot, kFieldX, 0);
+        const int32_t y = call<int32_t, uint32_t, IOOptionBits>(
+            event, kGetFixedSlot, kFieldY, 0);
+        const bool bottom = y >= kBottomMinFixed;
+        bottomLatched[index] = bottom ? 1U : 0U;
+        if (__atomic_fetch_add(&beginLogCount, 1U, __ATOMIC_RELAXED) < 128U) {
+            IOLog("CB-EDGE begin id=%u mask=%x touch=%u x=%x y=%x bottom=%u\n",
+                  index, mask, touch ? 1U : 0U,
+                  static_cast<unsigned>(x), static_cast<unsigned>(y),
+                  bottom ? 1U : 0U);
+        }
+    }
+
+    const bool latched = bottomLatched[index] != 0U;
+    if (latched) {
+        call<void, uint32_t, int32_t, IOOptionBits>(event,
+            kSetIntegerSlot, kFieldEventMask,
+            static_cast<int32_t>(mask | kFromEdgeTip), 0);
+        if (__atomic_fetch_add(&markLogCount, 1U, __ATOMIC_RELAXED) < 128U) {
+            IOLog("CB-EDGE mark id=%u mask=%x->%x\n", index, mask,
+                  mask | kFromEdgeTip);
+        }
+    }
+
+    if (!touch || (mask & kMaskCancel) != 0U) {
+        bottomLatched[index] = 0U;
+    }
+    return latched;
+}
+
+static void dispatch(IOService *self, OSObject *event, IOOptionBits options)
+{
+    if (event != nullptr &&
+        call<uint32_t, IOOptionBits>(event, kGetTypeSlot, 0) ==
+            kDigitizerType) {
+        OSArray *children = *reinterpret_cast<OSArray **>(
+            reinterpret_cast<uint8_t *>(event) + 24);
+        if (children != nullptr && OSDynamicCast(OSArray, children) != nullptr &&
+            children->getCount() != 0U) {
+            bool any = false;
+            const uint32_t count = children->getCount();
+            for (uint32_t i = 0; i < count; ++i) {
+                OSObject *child = children->getObject(i);
+                if (child != nullptr && child->metaCast("IOHIDEvent")) {
+                    any |= markFinger(child);
+                } else {
+                    __atomic_fetch_add(&skippedChildren, 1U, __ATOMIC_RELAXED);
+                }
+            }
+            if (any) {
+                const uint32_t mask = eventMask(event);
+                call<void, uint32_t, int32_t, IOOptionBits>(event,
+                    kSetIntegerSlot, kFieldEventMask,
+                    static_cast<int32_t>(mask | kFromEdgeTip), 0);
+                if (__atomic_fetch_add(&collectionLogCount, 1U,
+                        __ATOMIC_RELAXED) < 64U) {
+                    IOLog("CB-EDGE coll n=%u mask=%x->%x\n", count, mask,
+                          mask | kFromEdgeTip);
+                }
+            }
+        } else if (children == nullptr) {
+            (void)markFinger(event);
+        }
+    }
+
+    if (originalDispatch != 0U) {
+        reinterpret_cast<void (*)(IOService *, OSObject *, IOOptionBits)>(
+            originalDispatch)(self, event, options);
+    }
+}
+
+static IOService *findEventDriver(IOService *parent, uint32_t depth)
+{
+    if (parent == nullptr || depth == 0U) return nullptr;
+    OSIterator *iterator = parent->getChildIterator(gIOServicePlane);
+    if (iterator == nullptr) return nullptr;
+    IOService *found = nullptr;
+    while (OSObject *object = iterator->getNextObject()) {
+        IOService *entry = OSDynamicCast(IOService, object);
+        if (entry == nullptr) continue;
+        const OSMetaClass *meta = entry->getMetaClass();
+        if (meta != nullptr &&
+            strcmp(meta->getClassName(), "IOHIDEventDriver") == 0) {
+            found = entry;
+            break;
+        }
+        found = findEventDriver(entry, depth - 1U);
+        if (found != nullptr) break;
+    }
+    iterator->release();
+    return found;
+}
+
+static bool install(IORegistryEntry *driver)
+{
+    if (driver == nullptr || originalDispatch != 0U) return false;
+    uintptr_t *table = *reinterpret_cast<uintptr_t **>(driver);
+    if (table == nullptr) return false;
+    uintptr_t *copy = static_cast<uintptr_t *>(
+        IOMalloc(kDriverSlots * sizeof(uintptr_t)));
+    if (copy == nullptr) return false;
+    memcpy(copy, table, kDriverSlots * sizeof(uintptr_t));
+    originalDispatch = copy[kDispatchEventSlot];
+    copy[kDispatchEventSlot] = reinterpret_cast<uintptr_t>(&dispatch);
+    __asm__ volatile("dmb ish" ::: "memory");
+    *reinterpret_cast<uintptr_t **>(driver) = copy;
+    IOLog("CB-EDGE install slots=%u dispatch=%u original=%p bottomY=%u\n",
+          static_cast<unsigned>(kDriverSlots),
+          static_cast<unsigned>(kDispatchEventSlot),
+          reinterpret_cast<void *>(originalDispatch),
+          static_cast<unsigned>(kBottomMinFixed));
+    return true;
+}
+
+static bool installed()
+{
+    return originalDispatch != 0U;
+}
+}  // namespace touch_edge
+
 class NativeCheeseburgerInput : public IOHIDDevice {
     OSDeclareDefaultStructors(NativeCheeseburgerInput)
 public:
@@ -1268,6 +1478,19 @@ private:
     uint32_t keyUpEdges_ = 0;
     uint32_t keyHomeDownEdges_ = 0;
     uint32_t keyHomeUpEdges_ = 0;
+    uint32_t touchEdgeProbeTicks_ = 0;
+    bool touchEdgeReady_ = false;
+
+    void maybeInstallTouchEdgeBridge()
+    {
+        if (touchEdgeReady_) return;
+        if ((touchEdgeProbeTicks_++ & 15U) != 0U) return;
+        IOService *driver = touch_edge::findEventDriver(this, 4U);
+        if (driver != nullptr &&
+            (touch_edge::install(driver) || touch_edge::installed())) {
+            touchEdgeReady_ = true;
+        }
+    }
 
 public:
     void setMode(Mode mode) { mode_ = mode; }
@@ -1315,6 +1538,7 @@ public:
 
     void touchTick()
     {
+        maybeInstallTouchEdgeBridge();
         const uint32_t powerGeneration =
             __atomic_load_n(&cb_input_power_events, __ATOMIC_ACQUIRE);
         if (powerGeneration != touchPowerGeneration_) {
