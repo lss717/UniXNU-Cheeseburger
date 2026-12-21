@@ -12,10 +12,10 @@ int main()
     assert(spmiExtWriteLCommand(0x46U, 1U) == 0x00000460U);
     assert(spmiApidAllowed(0U) && spmiApidAllowed(4U) && spmiApidAllowed(218U));
     assert(!spmiApidAllowed(kSpmiReservedApid) && !spmiApidAllowed(kSpmiMaxChannels));
-    assert(spmiMappingMatches(0x00003c0U, kPmicHapticPpid));
-    assert(spmiMappingMatches(0x00013c0U, kPmicHapticPpid));
+    assert(spmiMappingMatches(0x0013c000U, kPmicHapticPpid));
+    assert(spmiMappingMatches(0x0003c000U, kPmicHapticPpid));
     assert(!spmiMappingMatches(0U, kPmicHapticPpid));
-    assert(!spmiMappingMatches(0x00003c1U, kPmicHapticPpid));
+    assert(!spmiMappingMatches(0x0003c100U, kPmicHapticPpid));
     assert(spmiOwnerAllowed(0U) && !spmiOwnerAllowed(1U) && !spmiOwnerAllowed(7U));
 
     // Status is terminal only on DONE.  Error flags have distinct outcomes.
