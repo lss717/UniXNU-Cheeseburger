@@ -108,6 +108,23 @@ int main()
     }
     assert(!up.stable && down.stable);
 
+    // Volume-up + volume-down chord becomes Consumer AC Home.  A lone volume
+    // key waits for the chord window; the chord stays one-shot until both
+    // volume keys are released.
+    KeyChordTracker chord = {};
+    assert(updateKeyChordReport(&chord, kReportVolumeUpBit, 5) == 0);
+    for (int i = 0; i < 4; ++i) assert(updateKeyChordReport(&chord, kReportVolumeUpBit, 5) == 0);
+    assert(updateKeyChordReport(&chord, kReportVolumeUpBit, 5) == kReportVolumeUpBit);
+    assert(updateKeyChordReport(&chord, 0, 5) == 0);
+    chord = {};
+    assert(updateKeyChordReport(&chord, kReportVolumeUpBit, 5) == 0);
+    assert(updateKeyChordReport(&chord, kReportVolumeUpBit | kReportVolumeDownBit, 5) ==
+           kReportHomeBit);
+    assert(chord.latched);
+    assert(updateKeyChordReport(&chord, kReportVolumeDownBit, 5) == 0);
+    assert(chord.latched);
+    assert(updateKeyChordReport(&chord, 0, 5) == 0 && !chord.latched);
+
     std::puts("PASS: cheeseburger input core regressions");
     return 0;
 }

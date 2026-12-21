@@ -94,7 +94,7 @@
 "button-names" = ["hold", "voldown", "volup"]
 
 ["adt"."buttons"."u32"]
-"home-button-type" = 2
+"home-button-type" = 1
 "opposed-power-vol-buttons" = 1
 
 ["adt"."defaults"]

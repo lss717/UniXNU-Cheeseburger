@@ -1206,10 +1206,12 @@ const uint8_t kTouchDescriptor[] = {
 
 const uint8_t kKeyDescriptor[] = {
     0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, kKeyReportId,
-    0x09, 0x30, 0x09, 0xe9, 0x09, 0xea,
-    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02,
-    0x75, 0x05, 0x95, 0x01, 0x81, 0x03, 0xc0
+    // Power, Volume Increment, Volume Decrement, Consumer AC Home.
+    0x09, 0x30, 0x09, 0xe9, 0x09, 0xea, 0x09, 0x23, 0x02,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x04, 0x81, 0x02,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x03, 0xc0
 };
+constexpr uint8_t kVolumeChordWindowTicks = 5U;
 
 static bool loadHidFamilyAndResource(IOService **resource)
 {
@@ -1256,12 +1258,16 @@ private:
     bool touchLoggedBitmapMiss_ = false;
     DebouncedButton debounce_[3] = {};
     uint8_t keyStableMask_ = 0;
+    uint8_t keyPhysicalMask_ = 0;
+    KeyChordTracker keyChord_ = {};
     uint32_t keyRawMask_ = 0;
     uint8_t keyReports_ = 0;
     uint8_t keyReportOk_ = 0;
     uint8_t keyReportFail_ = 0;
     uint32_t keyDownEdges_ = 0;
     uint32_t keyUpEdges_ = 0;
+    uint32_t keyHomeDownEdges_ = 0;
+    uint32_t keyHomeUpEdges_ = 0;
 
 public:
     void setMode(Mode mode) { mode_ = mode; }
@@ -1509,7 +1515,6 @@ public:
         cb_input_keys_raw = raw;
         cb_input_keys_reads++;
         uint8_t nextMask = 0U;
-        bool changed = false;
         for (uint32_t i = 0; i < 3U; ++i) {
             const bool oneValid = (valid & (1U << i)) != 0U;
             const bool rawActive = (raw & (1U << i)) != 0U;
@@ -1520,7 +1525,6 @@ public:
             const bool after = debounce_[i].stable;
             if (after) nextMask |= static_cast<uint8_t>(1U << i);
             if (event && after != before) {
-                changed = true;
                 if (after) {
                     ++keyDownEdges_;
                     // Touch and key devices are independent.  Publish a wake
@@ -1534,8 +1538,19 @@ public:
                 }
             }
         }
-        if (!changed && nextMask == keyStableMask_) return;
-        keyStableMask_ = nextMask;
+        keyPhysicalMask_ = nextMask;
+        const uint8_t reportMask = updateKeyChordReport(&keyChord_, nextMask,
+                                                        kVolumeChordWindowTicks);
+        if (reportMask == keyStableMask_) return;
+        const uint8_t previousReport = keyStableMask_;
+        keyStableMask_ = reportMask;
+        if ((reportMask & kReportHomeBit) != 0U &&
+            (previousReport & kReportHomeBit) == 0U) {
+            ++keyHomeDownEdges_;
+        } else if ((reportMask & kReportHomeBit) == 0U &&
+                   (previousReport & kReportHomeBit) != 0U) {
+            ++keyHomeUpEdges_;
+        }
         cb_input_keys_mask = keyStableMask_;
         const uint8_t report[2] = {kKeyReportId, keyStableMask_};
         const bool sent = submitReport(report, sizeof(report));
@@ -1545,9 +1560,10 @@ public:
         cb_input_keys_reports = keyReports_;
         cb_input_keys_report_ok = keyReportOk_;
         cb_input_keys_report_fail = keyReportFail_;
-        IOLog("CB-IN keys raw=%u mask=%u down=%u up=%u reports=%u ok=%u fail=%u\n",
-              keyRawMask_, keyStableMask_, keyDownEdges_, keyUpEdges_,
-              keyReports_, keyReportOk_, keyReportFail_);
+        IOLog("CB-IN keys raw=%u phys=%u mask=%u down=%u up=%u home=%u/%u "
+              "reports=%u ok=%u fail=%u\n", keyRawMask_, keyPhysicalMask_,
+              keyStableMask_, keyDownEdges_, keyUpEdges_, keyHomeDownEdges_,
+              keyHomeUpEdges_, keyReports_, keyReportOk_, keyReportFail_);
     }
 
 public:
