@@ -130,6 +130,23 @@ volatile uint64_t native_legacy_swap_last_descriptor_length;
 volatile uint32_t native_legacy_swap_last_descriptor_present;
 volatile uint32_t native_legacy_swap_last_descriptor_metacast;
 volatile uint32_t native_legacy_swap_last_bounds_ok;
+// Coherent snapshot of the most recent IOSurface mapping used by the software
+// path.  The XNU exception probe reads this while diagnosing a backboardd
+// write fault (it never dereferences the user address).
+volatile uint32_t native_legacy_surface_probe_seq = 0;
+volatile uint32_t native_legacy_surface_probe_valid = 0;
+volatile uint64_t native_legacy_surface_probe_pa_lo = 0;
+volatile uint64_t native_legacy_surface_probe_pa_hi = 0;
+volatile uint64_t native_legacy_surface_probe_length = 0;
+volatile uint64_t native_legacy_surface_probe_kva = 0;
+volatile uint64_t native_legacy_surface_probe_klen = 0;
+volatile uint64_t native_legacy_surface_probe_allocation = 0;
+volatile uint64_t native_legacy_surface_probe_stride = 0;
+volatile uint32_t native_legacy_surface_probe_format = 0;
+volatile uint32_t native_legacy_surface_probe_planes = 0;
+volatile uint32_t native_legacy_surface_probe_segments = 0;
+volatile uint32_t native_legacy_surface_probe_complete = 0;
+volatile uint32_t native_legacy_surface_probe_mapopts = 0;
 volatile uint32_t native_legacy_transfer_calls;
 volatile uint32_t native_legacy_transfer_ok;
 volatile int native_legacy_transfer_status = -1;
@@ -243,6 +260,44 @@ volatile uint64_t native_legacy_scaler_src_first_tick = 0;
 volatile uint64_t native_legacy_scaler_dst_first_tick = 0;
 volatile uint32_t native_legacy_scaler_src_changes = 0;
 volatile uint32_t native_legacy_scaler_dst_changes = 0;
+}
+
+static void legacyProbeSurfaceMapping(IOMemoryDescriptor *memory,
+    IOMemoryMap *source, uint32_t format, uint32_t planes,
+    uint64_t stride, uint64_t allocation, uint32_t mapOptions) {
+    if (!memory || !source) return;
+    const uint64_t total = (uint64_t)source->getLength();
+    uint64_t offset = 0, low = ~0ULL, high = 0;
+    uint32_t segments = 0;
+    while (offset < total && segments < 16) {
+        IOByteCount length = 0;
+        const uint64_t physical = (uint64_t)memory->getPhysicalSegment(offset, &length,
+            kIOMemoryMapperNone);
+        if (!physical || !length) break;
+        if (length > total - offset) length = (IOByteCount)(total - offset);
+        if (physical < low) low = physical;
+        if (physical + length > high) high = physical + length;
+        offset += length;
+        ++segments;
+    }
+    const uint32_t seq = __atomic_load_n(&native_legacy_surface_probe_seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_seq, seq + 1U, __ATOMIC_RELEASE);
+    __atomic_store_n(&native_legacy_surface_probe_valid, segments != 0 ? 1U : 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_pa_lo, segments ? low : 0ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_pa_hi, segments ? high : 0ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_length, total, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_kva,
+        (uint64_t)(uintptr_t)source->getVirtualAddress(), __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_klen, total, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_allocation, allocation, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_stride, stride, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_format, format, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_planes, planes, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_segments, segments, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_complete,
+        offset >= total ? 1U : 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_mapopts, mapOptions, __ATOMIC_RELAXED);
+    __atomic_store_n(&native_legacy_surface_probe_seq, seq + 2U, __ATOMIC_RELEASE);
 }
 
 enum : uint32_t {
@@ -1104,6 +1159,9 @@ void NativeLegacyDisplay::kickSwapQueue() {
             }
             IOMemoryMap *source = memory->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
             if (source && source->getVirtualAddress() && source->getLength() >= descriptorLength && mapping->getVirtualAddress()) {
+                legacyProbeSurfaceMapping(memory, source, srcFormat,
+                    native_legacy_surface_planes(surface), stride, allocation,
+                    kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache);
                 __asm__ volatile("dsb sy" ::: "memory");
                 const uint32_t srcBpp = native_legacy_sample_bpp(srcFormat);
                 if (native_legacy_sample_grid((const volatile void *)(uintptr_t)source->getVirtualAddress(),
