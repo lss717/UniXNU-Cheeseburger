@@ -701,7 +701,7 @@ public:
             return true;
         }
         if (allowReset) {
-            IOLog("CB-IN touch-first-probe-failed err=%x phase=%x stat=%x state=%x cfg=%x io=%x clk=%x hw=%x gcc=%x/%x/%x pin=%x/%x/%x clkctl=%x fifo=%u/%u tx=%u\n",
+            IOLog("CB-IN touch-first-probe-failed err=%x phase=%x stat=%x state=%x cfg=%x io=%x clk=%x hw=%x gcc=%x/%x/%x pin=%x/%x/%x out89=%x clkctl=%x fifo=%u/%u tx=%u\n",
                   static_cast<unsigned>(cb_input_touch_error), bus.lastPhase_, bus.lastStatus_,
                   bus.rawQupState_, bus.rawQupConfig_, bus.rawQupIoMode_, bus.rawQupClkCtl_,
                   bus.hwVersion_, bus.rawGccAhb_, bus.rawGccQup_, bus.rawGccCfg_,
