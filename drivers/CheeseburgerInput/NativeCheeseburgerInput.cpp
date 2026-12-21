@@ -1393,8 +1393,7 @@ public:
               haptic_.activeSequence, verifyRead ? 1 : 0, verifyEnable, verifyPlay,
               status, lastError_);
         if (!verifyRead ||
-            (verifyEnable & kHapEnableBit) == 0U ||
-            (verifyPlay & kHapPlayBit) == 0U ||
+            !hapticStartConfirmed(verifyEnable, verifyPlay, status) ||
             hapticStatusShortCircuit(status)) {
             stopHapticHardware("verify-failed");
             return false;
