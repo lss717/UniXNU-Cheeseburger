@@ -8399,7 +8399,7 @@ index dbe250b..414e1ae 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,396 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,398 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -8416,6 +8416,7 @@ index dbe250b..414e1ae 100644
 + */
 +extern volatile unsigned int native_legacy_present_busy;
 +extern volatile unsigned int native_legacy_diag_epoch;
++extern volatile unsigned int native_legacy_scaler_xform_ok;
 +extern volatile unsigned int native_legacy_transfer_calls;
 +extern volatile unsigned int native_legacy_transfer_ok;
 +extern volatile unsigned int native_legacy_sample_frame;
@@ -8740,7 +8741,8 @@ index dbe250b..414e1ae 100644
 +	/* Never draw over an in-flight copy/sample. The driver also checks the
 +	 * epoch around destination sampling, so a racing heartbeat marks that
 +	 * sample unavailable instead of being mistaken for surface pixels. */
-+	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) != 0) {
++	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) != 0 ||
++	    __atomic_load_n(&native_legacy_scaler_xform_ok, __ATOMIC_ACQUIRE) != 0) {
 +		return 0;
 +	}
 +	if (!cheeseburger_fb_prepare()) {
