@@ -1099,6 +1099,12 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('CB-EXDIAG10', probe)
         self.assertIn('CB-EXDIAG11', probe)
         self.assertNotIn('data-reset', probe)
+        self.assertIn('cheeseburger-realtime-dram-wimg.patch', series)
+        wimg = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-realtime-dram-wimg.patch').read_text(encoding='utf-8')
+        self.assertIn('#if HAS_UCNORMAL_MEM', wimg)
+        self.assertIn('is_dram_addr(pa) ?', wimg)
+        self.assertIn('CACHE_ATTRINDX_WRITECOMB : CACHE_ATTRINDX_DISABLE', wimg)
+        self.assertNotIn('data-reset', wimg)
 
         display = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('legacyProbeSurfaceMapping', display)

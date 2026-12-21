@@ -23,4 +23,5 @@ cheeseburger-scaler-com-observe.patch
 cheeseburger-ca-disable-detached.patch
 cheeseburger-zswitch-diag.patch
 cheeseburger-exception-mem-probe.patch
+cheeseburger-realtime-dram-wimg.patch
 cheeseburger-statusbar-legacy.patch
