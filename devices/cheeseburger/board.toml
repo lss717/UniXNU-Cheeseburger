@@ -154,7 +154,7 @@ kernel_args = [
   "smp-gic=1",
   "armcpu-spi-ipi=0",
   "armcpu-self-ipi=1",
-  "sheng-data-persist=0",
+  "sheng-data-persist=2",
   "allow-root-hash-mismatch=1",
   "sheng-pmgr=2",
   "sheng-vsync=60",
@@ -176,7 +176,7 @@ owned_memory_size = "0x100000000"
 owned_memory_excluded_ranges = 64
 root_match_volume_uuid = "6994ADCC-C7A6-4730-83E4-2A0685CE0D79"
 packed_data_ramdisk = true
-persistent_data = false
+persistent_data = true
 
 [adt.root.string]
 "unixnu,board-id" = "oneplus,cheeseburger"

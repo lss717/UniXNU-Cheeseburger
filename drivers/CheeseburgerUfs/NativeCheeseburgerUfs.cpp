@@ -124,6 +124,50 @@ static_assert(ufs::kTargetControllerBase == 0x1da4000ULL, "UFS controller base c
 static_assert(ufs::kTargetControllerBytes == 0x2500ULL, "UFS controller window changed");
 static_assert(ufs::kTargetLun == 0, "SCSI challenge transport expects LUN 0");
 
+constexpr uint64_t kUserdataPartitionBlocks =
+    ufs::kTargetPartitionLastLba - ufs::kTargetPartitionFirstLba + 1;
+constexpr uint64_t kDefaultStoreReserveBlocks = 1024ULL * 256ULL; // 1 GiB
+constexpr uint64_t kStoreImageGuardBlocks = 1024ULL;              // 4 MiB
+
+unsigned dataStoreMode()
+{
+    uint32_t value = 0;
+    if (!PE_parse_boot_argn("sheng-data-persist", &value, sizeof(value)) || value > 2U)
+        return 0U;
+    return value == 1U || value == 2U ? static_cast<unsigned>(value) : 0U;
+}
+
+uint64_t dataStoreReserveBlocks()
+{
+    uint32_t mib = 1024U;
+    if (!PE_parse_boot_argn("sheng-log-reserve", &mib, sizeof(mib)) || mib > 16384U)
+        return kDefaultStoreReserveBlocks;
+    return static_cast<uint64_t>(mib) * 256ULL;
+}
+
+uint32_t getLe32(const uint8_t *p)
+{
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+        (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+uint64_t getLe64(const uint8_t *p)
+{
+    return static_cast<uint64_t>(getLe32(p)) |
+        (static_cast<uint64_t>(getLe32(p + 4)) << 32);
+}
+
+uint32_t gptCrc32(const uint8_t *data, size_t length)
+{
+    uint32_t crc = 0xffffffffU;
+    for (size_t i = 0; i < length; ++i) {
+        crc ^= data[i];
+        for (unsigned bit = 0; bit < 8U; ++bit)
+            crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+
 bool compatibleContains(IOService *provider, const char *needle)
 {
     if (provider == nullptr || needle == nullptr) {
@@ -202,7 +246,8 @@ bool validateScsiResponse(const uint8_t *response, uint32_t lun, uint8_t opcode,
         return false;
     }
     const uint32_t residual = getBigEndian32(response + 12);
-    return residual == 0 && expectedBytes != 0;
+    (void)expectedBytes;
+    return residual == 0;
 }
 
 void fillRead10(uint8_t cdb[16], uint64_t block, uint32_t count)
@@ -217,7 +262,7 @@ void fillRead10(uint8_t cdb[16], uint64_t block, uint32_t count)
     cdb[8] = static_cast<uint8_t>(count);
 }
 
-void fillWrite10(uint8_t cdb[16], uint64_t block, uint32_t count)
+void fillWrite10(uint8_t cdb[16], uint64_t block, uint32_t count, bool fua = true)
 {
     bzero(cdb, 16);
     cdb[0] = 0x2a;
@@ -227,7 +272,7 @@ void fillWrite10(uint8_t cdb[16], uint64_t block, uint32_t count)
     cdb[5] = static_cast<uint8_t>(block);
     cdb[7] = static_cast<uint8_t>(count >> 8);
     cdb[8] = static_cast<uint8_t>(count);
-    cdb[9] = 0x08; // FUA
+    cdb[9] = fua ? 0x08 : 0x00; // FUA
 }
 
 void fillReadCapacity10(uint8_t cdb[16])
@@ -376,6 +421,11 @@ private:
     uint32_t blockBytes_ = 0;
     char challengeNonce_[65] = {};
     ufs::ShngrootManifest shngroot_{};
+    uint64_t storeFirst_ = 0;
+    uint64_t storeBlocks_ = 0;
+    bool storeOpened_ = false;
+    bool storeWritable_ = false;
+    bool storeFault_ = false;
 
     bool readShngrootManifest();
     void publishRootWindows();
@@ -494,19 +544,42 @@ private:
         return true;
     }
 
-    bool issueWrite(uint64_t block, const void *source, uint32_t lun)
+    bool issueWriteBlocks(uint64_t block, uint32_t count, const void *source,
+                          uint32_t lun, bool fua)
     {
+        if (count == 0U || count > kMaxReadBlocks || block > 0xffffffffULL ||
+            block + count - 1U > 0xffffffffULL || source == nullptr)
+            return false;
+        const uint32_t transferBytes = count * kLogicalBlockBytes;
         bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
-        memcpy(dmaBytes_ + kDataOffset, source, kLogicalBlockBytes);
+        memcpy(dmaBytes_ + kDataOffset, source, transferBytes);
         uint8_t *command = dmaBytes_ + kUcdOffset;
         command[0] = 1;
         command[1] = 0x20;
         command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
-        putBigEndian32(command + 12, kLogicalBlockBytes);
-        fillWrite10(command + 16, block, 1);
-        return submit(1, kLogicalBlockBytes) &&
-               validateScsiResponse(command + kResponseOffset, 0, 0x2a, kLogicalBlockBytes);
+        putBigEndian32(command + 12, transferBytes);
+        fillWrite10(command + 16, block, count, fua);
+        return submit(1, transferBytes) &&
+               validateScsiResponse(command + kResponseOffset, lun, 0x2a, transferBytes);
+    }
+
+    bool issueWrite(uint64_t block, const void *source, uint32_t lun)
+    {
+        return issueWriteBlocks(block, 1U, source, lun, true);
+    }
+
+    bool issueSynchronizeCache(uint32_t lun)
+    {
+        bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
+        uint8_t *command = dmaBytes_ + kUcdOffset;
+        command[0] = 1;
+        command[1] = 0x00;
+        command[2] = static_cast<uint8_t>(lun);
+        command[3] = 1;
+        command[16] = 0x35; // SYNCHRONIZE CACHE(10)
+        return submit(0, 0) &&
+               validateScsiResponse(command + kResponseOffset, lun, 0x35, 0);
     }
 
     bool issueReadCapacity(uint64_t *lastLba, uint32_t *blockBytes)
@@ -725,6 +798,11 @@ private:
 public:
     bool readWindowSectors(uint64_t sector, uint32_t count,
                            IOMemoryDescriptor *buffer, uint64_t offset);
+    bool dataStoreOpen(uint64_t blocks, uint64_t *first, const char **why);
+    bool dataStoreRead(uint64_t relativeBlock, uint32_t blocks, void *dst);
+    bool dataStoreWrite(uint64_t relativeBlock, uint32_t blocks, const void *src, bool fua);
+    bool dataStoreSync();
+    unsigned dataStoreGptCheck();
     IOService *probe(IOService *provider, SInt32 *score) override;
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
@@ -812,6 +890,8 @@ public:
 };
 
 OSDefineMetaClassAndStructors(CheeseburgerUfs, IOBlockStorageDevice)
+
+static CheeseburgerUfs *gRootStorage = nullptr;
 
 class CheeseburgerShngrootWindow : public IOBlockStorageDevice {
     OSDeclareDefaultStructors(CheeseburgerShngrootWindow)
@@ -1331,6 +1411,7 @@ bool CheeseburgerUfs::start(IOService *provider)
                 ++cheeseburger_ufs_failures;
                 panic("CUFSROOT FAIL code=%x", static_cast<unsigned>(cheeseburger_ufs_transport_failure));
             }
+            gRootStorage = this;
         }
         registerService();
         if (rootStorageEnabled_) {
@@ -1457,6 +1538,7 @@ IOReturn CheeseburgerUfs::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 bl
 
 void CheeseburgerUfs::stop(IOService *provider)
 {
+    if (gRootStorage == this) gRootStorage = nullptr;
     online_ = false;
     restoreQueue();
     if (dma_ != nullptr) {
@@ -1491,6 +1573,7 @@ void CheeseburgerUfs::stop(IOService *provider)
 
 void CheeseburgerUfs::free()
 {
+    if (gRootStorage == this) gRootStorage = nullptr;
     if (dma_ != nullptr) {
         dma_->release();
         dma_ = nullptr;
@@ -1526,50 +1609,193 @@ extern "C" bool cheeseburger_ufs_phy_window(CheeseburgerUfsWindow *window)
     return true;
 }
 
-/* This board uses a packed, read-only Data seed (persistent_data=false).
- * NativeRamBlock's persistence hooks are declared weak_import; provide
- * explicit mode=0 functions so the kernel link resolves them while keeping
- * the Data volume volatile and never touching a persistent store window. */
-/* This board's 40 GiB Data seed is explicitly pure memory. Opt the large
- * NativeRamBlock path into on-demand modified pages without enabling UFS. */
+// The packed seed remains the immutable base on every boot.  Persistent Data
+// is an authenticated overlay inside the tail-reserved window of userdata_ios:
+// the root image, GPT and diagnostic marker never overlap it.
+bool CheeseburgerUfs::dataStoreOpen(uint64_t blocks, uint64_t *first, const char **why)
+{
+    const char *reason = "";
+    const unsigned mode = dataStoreMode();
+    if (mode == 0U) reason = "disabled";
+    else if (!online_ || shngroot_.image_bytes == 0U || lock_ == nullptr || dmaBytes_ == nullptr)
+        reason = "root storage not ready";
+    else if (storeOpened_) reason = "already open";
+    else if (blocks == 0U || blocks > 0x7fffffffULL) reason = "invalid size";
+    else {
+        const uint64_t imageBlocks =
+            (shngroot_.image_bytes + kLogicalBlockBytes - 1U) / kLogicalBlockBytes;
+        const uint64_t reserve = dataStoreReserveBlocks();
+        if (reserve >= kUserdataPartitionBlocks ||
+            blocks > kUserdataPartitionBlocks - reserve) {
+            reason = "window exceeds userdata_ios";
+        } else if (kUserdataPartitionBlocks - reserve - blocks <
+                   imageBlocks + kStoreImageGuardBlocks) {
+            reason = "window overlaps root image";
+        } else {
+            const uint64_t start = ufs::kTargetPartitionLastLba + 1ULL - reserve - blocks;
+            if (start <= ufs::kTargetPartitionFirstLba || start + blocks > ufs::kTargetPartitionLastLba + 1ULL) {
+                reason = "window bounds";
+            } else {
+                storeFirst_ = start;
+                storeBlocks_ = blocks;
+                storeOpened_ = true;
+                storeWritable_ = mode == 2U;
+                storeFault_ = false;
+                if (first) *first = storeFirst_;
+                setNumberProperty(this, "ufs-data-store-first-lba", storeFirst_);
+                setNumberProperty(this, "ufs-data-store-blocks", storeBlocks_);
+                setNumberProperty(this, "ufs-data-store-mode", mode);
+                IOLog("CheeseburgerUfs: Data store mode=%u lba=%llu blocks=%llu bytes=%llu\n",
+                      mode, static_cast<unsigned long long>(storeFirst_),
+                      static_cast<unsigned long long>(storeBlocks_),
+                      static_cast<unsigned long long>(storeBlocks_ * kLogicalBlockBytes));
+                reason = storeWritable_ ? "read-write" : "read-only";
+            }
+        }
+    }
+    if (why) *why = reason;
+    return storeOpened_ && (mode == 1U || mode == 2U);
+}
+
+bool CheeseburgerUfs::dataStoreRead(uint64_t relativeBlock, uint32_t blocks, void *dst)
+{
+    if (!storeOpened_ || dst == nullptr || blocks == 0U || relativeBlock >= storeBlocks_ ||
+        blocks > storeBlocks_ - relativeBlock || lock_ == nullptr)
+        return false;
+    bool ok = true;
+    IOLockLock(lock_);
+    while (blocks != 0U) {
+        const uint32_t chunk = blocks > kMaxReadBlocks ? kMaxReadBlocks : blocks;
+        if (!issueReadBlocks(storeFirst_ + relativeBlock, chunk, ufs::kTargetLun)) {
+            ok = false;
+            break;
+        }
+        memcpy(dst, dmaBytes_ + kDataOffset,
+               static_cast<size_t>(chunk) * kLogicalBlockBytes);
+        dst = static_cast<uint8_t *>(dst) + static_cast<size_t>(chunk) * kLogicalBlockBytes;
+        relativeBlock += chunk;
+        blocks -= chunk;
+    }
+    IOLockUnlock(lock_);
+    return ok;
+}
+
+bool CheeseburgerUfs::dataStoreWrite(uint64_t relativeBlock, uint32_t blocks,
+                                     const void *src, bool fua)
+{
+    if (!storeOpened_ || !storeWritable_ || storeFault_ || src == nullptr || blocks == 0U ||
+        relativeBlock >= storeBlocks_ || blocks > storeBlocks_ - relativeBlock ||
+        lock_ == nullptr || dataStoreMode() != 2U)
+        return false;
+    bool ok = true;
+    IOLockLock(lock_);
+    while (blocks != 0U) {
+        const uint32_t chunk = blocks > kMaxReadBlocks ? kMaxReadBlocks : blocks;
+        if (!issueWriteBlocks(storeFirst_ + relativeBlock, chunk, src,
+                              ufs::kTargetLun, fua)) {
+            storeFault_ = true;
+            ok = false;
+            break;
+        }
+        src = static_cast<const uint8_t *>(src) +
+            static_cast<size_t>(chunk) * kLogicalBlockBytes;
+        relativeBlock += chunk;
+        blocks -= chunk;
+    }
+    IOLockUnlock(lock_);
+    return ok;
+}
+
+bool CheeseburgerUfs::dataStoreSync()
+{
+    if (!storeOpened_ || !storeWritable_ || storeFault_ || lock_ == nullptr ||
+        dataStoreMode() != 2U)
+        return false;
+    IOLockLock(lock_);
+    const bool ok = issueSynchronizeCache(ufs::kTargetLun);
+    if (!ok) storeFault_ = true;
+    IOLockUnlock(lock_);
+    return ok;
+}
+
+unsigned CheeseburgerUfs::dataStoreGptCheck()
+{
+    if (!storeOpened_ || lock_ == nullptr || dmaBytes_ == nullptr) return 1U;
+    uint8_t header[kLogicalBlockBytes] = {};
+    IOLockLock(lock_);
+    const bool read = issueReadBlocks(1U, 1U, ufs::kTargetLun);
+    if (read) memcpy(header, dmaBytes_ + kDataOffset, sizeof(header));
+    IOLockUnlock(lock_);
+    if (!read) return 2U;
+    if (memcmp(header, "EFI PART", 8) != 0) return 3U;
+    const uint32_t headerBytes = getLe32(header + 12);
+    if (headerBytes < 92U || headerBytes > kLogicalBlockBytes) return 4U;
+    const uint32_t expectedHeaderCrc = getLe32(header + 16);
+    uint8_t scratch[kLogicalBlockBytes] = {};
+    memcpy(scratch, header, headerBytes);
+    memset(scratch + 16, 0, 4);
+    if (gptCrc32(scratch, headerBytes) != expectedHeaderCrc) return 5U;
+    const uint64_t entriesLba = getLe64(header + 72);
+    const uint32_t entryCount = getLe32(header + 80);
+    const uint32_t entrySize = getLe32(header + 84);
+    const uint32_t expectedEntriesCrc = getLe32(header + 88);
+    if (entryCount == 0U || entryCount > 4096U || entrySize < 128U || entrySize > 512U ||
+        entryCount > UINT32_MAX / entrySize)
+        return 6U;
+    const uint64_t entryBytes = static_cast<uint64_t>(entryCount) * entrySize;
+    const uint32_t entryBlocks = static_cast<uint32_t>(
+        (entryBytes + kLogicalBlockBytes - 1U) / kLogicalBlockBytes);
+    if (entryBlocks == 0U || entryBlocks > kMaxReadBlocks) return 7U;
+    IOLockLock(lock_);
+    const bool entriesRead = issueReadBlocks(entriesLba, entryBlocks, ufs::kTargetLun);
+    const uint32_t entriesCrc = entriesRead ?
+        gptCrc32(dmaBytes_ + kDataOffset, static_cast<size_t>(entryBytes)) : 0U;
+    IOLockUnlock(lock_);
+    if (!entriesRead) return 8U;
+    return entriesCrc == expectedEntriesCrc ? 0U : 9U;
+}
+
 extern "C" unsigned native_ram_block_volatile_big(void)
 {
+    // With persistence unavailable the large disk remains writable in memory;
+    // when the UFS store opens, NativeRamBlock switches to direct mode instead.
     return 1;
 }
 
 extern "C" unsigned native_ufs_store_mode(void)
 {
-    return 0;
+    return dataStoreMode();
 }
 
-extern "C" int native_ufs_store_open(uint64_t, uint64_t *, const char **)
+extern "C" int native_ufs_store_open(uint64_t blocks, uint64_t *first, const char **why)
 {
-    return 0;
+    return gRootStorage && gRootStorage->dataStoreOpen(blocks, first, why) ? 1 : 0;
 }
 
-extern "C" int native_ufs_store_read(uint64_t, uint32_t, void *)
+extern "C" int native_ufs_store_read(uint64_t relativeBlock, uint32_t blocks, void *dst)
 {
-    return 0;
+    return gRootStorage && gRootStorage->dataStoreRead(relativeBlock, blocks, dst) ? 1 : 0;
 }
 
-extern "C" int native_ufs_store_write(uint64_t, uint32_t, const void *)
+extern "C" int native_ufs_store_write(uint64_t relativeBlock, uint32_t blocks, const void *src)
 {
-    return 0;
+    return gRootStorage && gRootStorage->dataStoreWrite(relativeBlock, blocks, src, true) ? 1 : 0;
 }
 
-extern "C" int native_ufs_store_write_cached(uint64_t, uint32_t, const void *)
+extern "C" int native_ufs_store_write_cached(uint64_t relativeBlock, uint32_t blocks,
+                                                const void *src)
 {
-    return 0;
+    return gRootStorage && gRootStorage->dataStoreWrite(relativeBlock, blocks, src, false) ? 1 : 0;
 }
 
 extern "C" int native_ufs_store_sync(void)
 {
-    return 0;
+    return gRootStorage && gRootStorage->dataStoreSync() ? 1 : 0;
 }
 
 extern "C" unsigned native_ufs_store_gpt_check(void)
 {
-    return 0;
+    return gRootStorage ? gRootStorage->dataStoreGptCheck() : 1U;
 }
 
 /* The iOS 16.6.1 profile does not carry payload-addon-release.patch; return
