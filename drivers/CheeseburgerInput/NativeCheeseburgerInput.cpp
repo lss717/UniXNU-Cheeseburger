@@ -1386,14 +1386,22 @@ public:
             return false;
         }
         uint8_t verifyEnable = 0, verifyPlay = 0, status = 0;
-        if (!hapticRead(kHapEnable, &verifyEnable) ||
-            !hapticRead(kHapPlay, &verifyPlay) ||
-            !hapticRead(kHapStatus, &status) ||
+        const bool verifyRead = hapticRead(kHapEnable, &verifyEnable) &&
+                                hapticRead(kHapPlay, &verifyPlay) &&
+                                hapticRead(kHapStatus, &status);
+        IOLog("CB-HAP verify seq=%u read=%d en=%02x play=%02x status=%02x err=%x\n",
+              haptic_.activeSequence, verifyRead ? 1 : 0, verifyEnable, verifyPlay,
+              status, lastError_);
+        if (!verifyRead ||
             (verifyEnable & kHapEnableBit) == 0U ||
             (verifyPlay & kHapPlayBit) == 0U ||
-            hapticStatusFaulty(status)) {
+            hapticStatusShortCircuit(status)) {
             stopHapticHardware("verify-failed");
             return false;
+        }
+        if (hapticStatusAutoResError(status)) {
+            IOLog("CB-HAP auto-res-notice seq=%u status=%02x\n",
+                  haptic_.activeSequence, status);
         }
         hapticEnable_ = verifyEnable;
         hapticPlay_ = verifyPlay;
