@@ -305,10 +305,33 @@
  	}
  }
  
-@@ -5939,6 +6186,92 @@
+@@ -5939,6 +6186,144 @@
  	}
  }
  
++static unsigned int
++cb_obs_fault_instruction(unsigned long long pc, unsigned long long lr,
++    unsigned long long *at_out)
++{
++	unsigned long long at;
++	uint32_t word = 0;
++
++	at = pc != 0 ? pc : (lr > 4 ? lr - 4 : 0);
++	if (at != 0 && at < 0x800000000000ULL) {
++		at &= ~3ULL;
++		if (copyin(CAST_USER_ADDR_T(at), &word, sizeof(word)) == 0) {
++			if (at_out != NULL) {
++				*at_out = at;
++			}
++			return word;
++		}
++	}
++	if (at_out != NULL) {
++		*at_out = at;
++	}
++	return 0;
++}
++
 +static void
 +cb_obs_log_exit_diag(proc_t p, struct cb_obs_target *t, int rv,
 +    unsigned int ns, unsigned long long code, const char *desc,
@@ -324,6 +347,10 @@
 +	unsigned long long slide_base = 0;
 +	unsigned long long tid = 0;
 +	unsigned long long state_pc = 0;
++	unsigned long long state_lr = 0;
++	unsigned long long state_sp = 0;
++	unsigned long long state_fp = 0;
++	unsigned long long reg_x8 = 0;
 +	unsigned long long fault_far = 0;
 +	unsigned long long fault_esr = 0;
 +	unsigned int state_error = 1;
@@ -331,9 +358,12 @@
 +	unsigned int uu_exception = 0;
 +	unsigned long long uu_code = 0;
 +	unsigned long long uu_subcode = 0;
++	unsigned long long fault_at = 0;
++	unsigned int fault_insn;
 +	thread_t current = current_thread();
-+	char addrs[192];
-+	size_t off = 0;
++	int curpid = current_proc() != NULL ? proc_getpid(current_proc()) : 0;
++	unsigned int chunk;
++	char addrs[128];
 +
 +	if (WIFEXITED(rv)) {
 +		exit_kind = 1;
@@ -362,6 +392,10 @@
 +		state_error = kr == KERN_SUCCESS ? 0 : (unsigned int)kr;
 +		if (kr == KERN_SUCCESS) {
 +			state_pc = (unsigned long long)ts.pc;
++			state_lr = (unsigned long long)ts.lr;
++			state_sp = (unsigned long long)ts.sp;
++			state_fp = (unsigned long long)ts.fp;
++			reg_x8 = (unsigned long long)ts.x[8];
 +		}
 +		arm_exception_state64_t es = {};
 +		state_count = ARM_EXCEPTION_STATE64_COUNT;
@@ -374,31 +408,49 @@
 +		}
 +#endif
 +	}
++	fault_insn = cb_obs_fault_instruction(state_pc, state_lr, &fault_at);
 +	cb_vm_shared_region_get_slide_info(proc_task(p), &slide, &slide_base);
-+	addrs[0] = '\0';
-+	for (unsigned int i = 0; i < frames && off < sizeof(addrs); i++) {
-+		int n = snprintf(addrs + off, sizeof(addrs) - off, "%s%08llX",
-+		    i == 0 ? "" : "/", cb_obs_cache_off(bt[i]));
-+		if (n < 0 || (size_t)n >= sizeof(addrs) - off) {
-+			break;
++	printf("CB-EXDIAG1 %s[%d] n=%u ms=%llu rv=%d kind=%u ec=%d sig=%d "
++	    "rsn=%u/%llx curpid=%d\n", t->name, proc_getpid(p), abnormal,
++	    when_ms, rv, exit_kind, exit_code, term_signal, ns, code, curpid);
++	printf("CB-EXDIAG2 %s[%d] n=%u tid=%llx slide=%x base=%llx pc=%llx "
++	    "lr=%llx sp=%llx fp=%llx x8=%llx\n", t->name, proc_getpid(p),
++	    abnormal, tid, slide, slide_base, state_pc, state_lr, state_sp,
++	    state_fp, reg_x8);
++	printf("CB-EXDIAG3 %s[%d] n=%u st=%u ex=%u esr=%llx far=%llx "
++	    "uu=%u/%llx/%llx fi=%llx:%08x\n", t->name, proc_getpid(p),
++	    abnormal, state_error, exc_error, fault_esr, fault_far,
++	    uu_exception, uu_code, uu_subcode, fault_at, fault_insn);
++	printf("CB-EXDIAG4 %s[%d] n=%u desc='%.80s'\n", t->name,
++	    proc_getpid(p), abnormal, desc != NULL ? desc : "");
++	for (chunk = 0; chunk < 2 && chunk * 6 < frames; chunk++) {
++		unsigned int begin = chunk * 6;
++		unsigned int end = begin + 6;
++		size_t off = 0;
++
++		if (end > frames) {
++			end = frames;
 +		}
-+		off += (size_t)n;
++		addrs[0] = '\0';
++		for (unsigned int i = begin; i < end; i++) {
++			int n = snprintf(addrs + off, sizeof(addrs) - off,
++			    "%s%08llX", i == begin ? "" : "/",
++			    cb_obs_cache_off(bt[i]));
++			if (n < 0 || (size_t)n >= sizeof(addrs) - off) {
++				break;
++			}
++			off += (size_t)n;
++		}
++		printf("CB-EXDIAG%d %s[%d] n=%u bt=%u/e%d:%s\n",
++		    chunk == 0 ? 5 : 6, t->name, proc_getpid(p), abnormal,
++		    frames, bt_error, addrs[0] == '\0' ? "-" : addrs);
 +	}
-+	printf("CB-EXDIAG %s[%d] n=%u ms=%llu rv=%d kind=%u ec=%d sig=%d "
-+	    "reason=%u/%llx desc='%s' curpid=%d tid=%llx slide=%x base=%llx "
-+	    "pc=%llx st=%u esr=%llx far=%llx exst=%u uu=%u/%llx/%llx "
-+	    "bt=%u/e%d:%s\n", t->name, proc_getpid(p), abnormal, when_ms, rv,
-+	    exit_kind, exit_code, term_signal, ns, code, desc,
-+	    current_proc() != NULL ? proc_getpid(current_proc()) : 0, tid,
-+	    slide, slide_base, state_pc, state_error, fault_esr, fault_far,
-+	    exc_error, uu_exception, uu_code, uu_subcode, frames, bt_error,
-+	    addrs[0] == '\0' ? "-" : addrs);
 +}
 +
  void
  cb_obs_note_exit(proc_t p, int rv)
  {
-@@ -5982,6 +6315,16 @@
+@@ -5982,6 +6367,16 @@
  		cb_obs_ls_note_exit(p, rv, ms, desc);
  	} else if (t->last_pid == proc_getpid(p)) {
  		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);
