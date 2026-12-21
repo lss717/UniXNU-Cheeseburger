@@ -20,7 +20,7 @@ int main()
 
     // Status is terminal only on DONE.  Error flags have distinct outcomes.
     assert(spmiClassifyStatus(0U) == SpmiResult::Pending);
-    assert(spmiClassifyStatus(7U) == SpmiResult::Pending);
+    assert(spmiClassifyStatus(kSpmiStatusErrorMask) == SpmiResult::Pending);
     assert(spmiClassifyStatus(kSpmiStatusDone) == SpmiResult::Done);
     assert(spmiClassifyStatus(kSpmiStatusDone | kSpmiStatusFailure) == SpmiResult::Failure);
     assert(spmiClassifyStatus(kSpmiStatusDone | kSpmiStatusDenied) == SpmiResult::Denied);
