@@ -60,6 +60,8 @@ def images():
         '_PrelinkExecutableLoadAddr': 0x2000, '_PrelinkExecutableSourceAddr': 0x2000,
         '_PrelinkExecutableSize': 0x400, '_PrelinkKmodInfo': 0x5000,
         'CFBundleName': 'Native © <test> & fixture', 'TestFlag': True, 'EmptyArray': [],
+        'IOKitPersonalities': {'Original Match': {'IOClass': 'OriginalClass',
+                                                  'IOProviderClass': 'IOProvider'}},
         'AppleSecurityExtension': True}],
         '_PrelinkLinkKASLROffsets': struct.pack('<5I', 4, 0x2000, 0x2008, 0x30b4, 0x30bc)}
     blob = ET.tostring(xml_value(metadata)) + b'\0'; original[0x5000:0x5000 + len(blob)] = blob
@@ -76,6 +78,33 @@ class EmitTests(unittest.TestCase):
         self.assertEqual(entry['_NativePrelinkEarlySecurityInit'], 0x7000)
         at = backed_offset(macho(output)['segments'], 0x7000, 0x1000, len(output))
         self.assertEqual(output[at:at + 0x1000], original[0x2000:0x3000])
+
+    def test_extra_personalities_merge_without_replacing_original(self):
+        native, original = images()
+        extra = [{'bundle': 'test.component', 'name': 'Board Match', 'personality': {
+            'CFBundleIdentifier': 'test.component', 'IOClass': 'IOHIDEventDriver',
+            'IOProviderClass': 'IOHIDInterface', 'IOProbeScore': 60000,
+            'IOPropertyMatch': {'PhysicalDeviceUniqueID': 'BoardOnly'}}}]
+        output, report = emit(native, original, ['test.component'], 0x4000,
+                              extra_personalities=extra)
+        self.assertEqual(report['extra_personalities'], [{'bundle': 'test.component', 'name': 'Board Match'}])
+        info = next(s for s in macho(output)['segments'] if s['name'] == '__PRELINK_INFO')
+        entry = unserialize_xml(output[info['fileoff']:info['fileoff'] + info['filesize']])['_PrelinkInfoDictionary'][0]
+        self.assertEqual(set(entry['IOKitPersonalities']), {'Original Match', 'Board Match'})
+        self.assertEqual(entry['IOKitPersonalities']['Board Match']['IOProbeScore'], 60000)
+        self.assertEqual(entry['IOKitPersonalities']['Original Match']['IOClass'], 'OriginalClass')
+
+    def test_extra_personality_rejects_duplicate_or_unselected_bundle(self):
+        native, original = images()
+        extra = [{'bundle': 'test.component', 'name': 'Original Match', 'personality': {
+            'CFBundleIdentifier': 'test.component', 'IOClass': 'X', 'IOProviderClass': 'Y'}}]
+        with self.assertRaisesRegex(ValueError, 'duplicates an original'):
+            emit(native, original, ['test.component'], 0x4000, extra_personalities=extra)
+        extra[0]['bundle'] = 'test.missing'
+        extra[0]['name'] = 'Board Match'
+        extra[0]['personality']['CFBundleIdentifier'] = 'test.missing'
+        with self.assertRaisesRegex(ValueError, 'not selected'):
+            emit(native, original, ['test.component'], 0x4000, extra_personalities=extra)
 
     def test_refuse_early_security_initializer_without_source_abi(self):
         native, original = images()

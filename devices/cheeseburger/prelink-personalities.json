@@ -1,0 +1,36 @@
+[
+  {
+    "bundle": "com.apple.iokit.IOHIDFamily",
+    "name": "Cheeseburger Consumer Keys",
+    "personality": {
+      "CFBundleIdentifier": "com.apple.iokit.IOHIDFamily",
+      "IOClass": "IOHIDEventDriver",
+      "IOProviderClass": "IOHIDInterface",
+      "IOProbeScore": 60000,
+      "HIDDefaultBehavior": "",
+      "DeviceUsagePairs": [
+        { "DeviceUsagePage": 12, "DeviceUsage": 1 }
+      ],
+      "IOPropertyMatch": {
+        "PhysicalDeviceUniqueID": "CheeseburgerKeys"
+      }
+    }
+  },
+  {
+    "bundle": "com.apple.iokit.IOHIDFamily",
+    "name": "Cheeseburger Touch Digitizer",
+    "personality": {
+      "CFBundleIdentifier": "com.apple.iokit.IOHIDFamily",
+      "IOClass": "IOHIDEventDriver",
+      "IOProviderClass": "IOHIDInterface",
+      "IOProbeScore": 60000,
+      "HIDDefaultBehavior": "",
+      "DeviceUsagePairs": [
+        { "DeviceUsagePage": 13, "DeviceUsage": 4 }
+      ],
+      "IOPropertyMatch": {
+        "PhysicalDeviceUniqueID": "CheeseburgerTouch"
+      }
+    }
+  }
+]

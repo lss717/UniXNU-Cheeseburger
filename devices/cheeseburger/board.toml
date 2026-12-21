@@ -102,6 +102,9 @@ roots_append = [
   "com.apple.driver.AppleUSBDeviceMux",
   "com.apple.iokit.IOUSBDeviceFamily",
 ]
+# Exact native IOHIDEventDriver personalities for the two board HID instances.
+# Each matches the IOHIDInterface's propagated PhysicalDeviceUniqueID and usage.
+extra_personalities = "prelink-personalities.json"
 
 [payload]
 volume = "OP5ESP"
