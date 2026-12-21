@@ -95,8 +95,7 @@ StoreTouchPowerRecord (
          );
   DEBUG ((
     DEBUG_INFO,
-    "UniXNUDxe: touch power stage=%u result=%u handle=%02x status=%02x/%02x/%02x/%02x
-",
+    "UniXNUDxe: touch power stage=%u result=%u handle=%02x status=%02x/%02x/%02x/%02x\n",
     Stage, Result, Handle & 0xFFU, mTouchLocateStatus, mTouchRevisionStatus,
     mTouchCreateStatus, mTouchRequestStatus
     ));
