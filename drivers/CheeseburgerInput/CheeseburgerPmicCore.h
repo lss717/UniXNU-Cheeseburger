@@ -65,12 +65,12 @@ constexpr uint32_t kHapPlayRateUs = 4255U;
 constexpr uint32_t kHapRateStepUs = 5U;
 constexpr uint32_t kHapRateCode = kHapPlayRateUs / kHapRateStepUs;
 
-// Conservative first pulse: 1392 mV versus the stock 2088 mV limit, the
-// lowest supported 400 mA limit, and one quarter-scale sine sample bytes.
-constexpr uint32_t kHapConservativeVmaxMv = 1392U;
-constexpr uint8_t kHapConservativeVmaxCode =
-    static_cast<uint8_t>(kHapConservativeVmaxMv / 116U);
-constexpr uint8_t kHapConservativeAmplitude = 0x20U;
+// PVT1 normal drive: the stock 2088 mV limit and 0x28 sine samples, with
+// no overdrive.  The 400 mA current limit stays at the reference minimum.
+constexpr uint32_t kHapNormalVmaxMv = 2088U;
+constexpr uint8_t kHapNormalVmaxCode =
+    static_cast<uint8_t>(kHapNormalVmaxMv / 116U);
+constexpr uint8_t kHapNormalAmplitude = 0x28U;
 
 constexpr uint32_t kHapMinimumPulseUs = 4000U;
 constexpr uint32_t kHapMaximumPulseUs = 40000U;
@@ -214,7 +214,7 @@ static inline bool hapticConservativeWriteValue(uint8_t offset, uint8_t original
         return true;
     case kHapVmax:
         *value = static_cast<uint8_t>((original & 0xc1U) |
-                                     (kHapConservativeVmaxCode << 1));
+                                     (kHapNormalVmaxCode << 1));
         return true;
     case kHapIlim:
         *value = static_cast<uint8_t>(original & 0xfeU);  // 400 mA
@@ -238,7 +238,7 @@ static inline bool hapticConservativeWriteValue(uint8_t offset, uint8_t original
         return true;
     default:
         if (offset >= kHapWaveSampleBase && offset < kHapWaveSampleBase + 8U) {
-            *value = kHapConservativeAmplitude;
+            *value = kHapNormalAmplitude;
             return true;
         }
         return false;
