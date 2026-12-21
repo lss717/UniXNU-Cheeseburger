@@ -1126,11 +1126,16 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('PE_parse_boot_argn("cb-statusbar-legacy"', patch)
         self.assertIn('UIStatusBarVisualProviderClassName', patch)
         self.assertIn('_UIStatusBarVisualProvider_LegacyPhone', patch)
+        self.assertIn('-homeGestureEnabled', patch)
+        self.assertIn('gesture_value[] = "NO"', patch)
         self.assertIn('cb_statusbar_append_legacy_args(p, imgp)', patch)
         self.assertIn('ip_endargv', patch)
         self.assertIn('ip_endenvv', patch)
         self.assertIn('ip_argspace', patch)
+        self.assertIn('imgp->ip_argc += 4;', patch)
+        self.assertIn('imgp->ip_argspace -= (int)aligned + 4 * ptr_size;', patch)
         self.assertIn('CB-SBARG pid=', patch)
+        self.assertIn('added=4', patch)
         self.assertNotIn('data-reset', patch)
 
     def test_ci_and_readme_name_the_new_default(self):
