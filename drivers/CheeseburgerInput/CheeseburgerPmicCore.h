@@ -257,9 +257,22 @@ static inline uint8_t hapticPlayValue(uint8_t original, bool enable)
                   : static_cast<uint8_t>(original & ~kHapPlayBit);
 }
 
+static inline bool hapticStatusShortCircuit(uint8_t status)
+{
+    return (status & kHapStatusShortCircuit) != 0U;
+}
+
+static inline bool hapticStatusAutoResError(uint8_t status)
+{
+    return (status & kHapStatusAutoResError) != 0U;
+}
+
+// Only short-circuit is a physical fault that must abort immediately.  The
+// stock qpnp driver treats auto-resonance error as a calibration notice and
+// normally starts an update timer while playback continues.
 static inline bool hapticStatusFaulty(uint8_t status)
 {
-    return (status & (kHapStatusAutoResError | kHapStatusShortCircuit)) != 0U;
+    return hapticStatusShortCircuit(status);
 }
 
 enum class HapticMode : uint32_t {

@@ -85,7 +85,9 @@ int main()
     assert(hapticPlayValue(0x05U, true) == 0x85U);
     assert(hapticPlayValue(0x85U, false) == 0x05U);
     assert(hapticStatusFaulty(kHapStatusShortCircuit));
-    assert(hapticStatusFaulty(kHapStatusAutoResError));
+    assert(hapticStatusShortCircuit(kHapStatusShortCircuit));
+    assert(hapticStatusAutoResError(kHapStatusAutoResError));
+    assert(!hapticStatusFaulty(kHapStatusAutoResError));
     assert(!hapticStatusFaulty(kHapStatusBusy));
 
     // Startup never produces a pulse unless an explicit valid request exists.
