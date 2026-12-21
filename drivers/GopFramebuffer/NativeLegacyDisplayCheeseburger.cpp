@@ -1348,7 +1348,7 @@ extern "C" int native_ui_com_telemetry(char *out, unsigned long capacity) {
         fpsFrames = complete - fpsPrevComplete;
         fpsSpanUs = (nowNs - fpsPrevNs) / 1000ULL;
         if (fpsSpanUs != 0) {
-            fpsMilli = (uint32_t)(((uint64_t)fpsFrames * 1000000000ULL) /
+            fpsMilli = (uint32_t)(((uint64_t)fpsFrames * 1000000000000ULL) /
                 (nowNs - fpsPrevNs));
         }
     }

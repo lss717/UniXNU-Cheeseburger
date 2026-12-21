@@ -70,7 +70,7 @@
  	__atomic_store_n(&cb_obs_ulock_busy, 0, __ATOMIC_RELEASE);
  }
  
-@@ -2735,6 +2768,25 @@
+@@ -2735,6 +2768,27 @@
  	if (ok != previous) {
  		__atomic_store_n(&cb_obs_last_transfer_ms, cb_obs_elapsed_ms(),
  		    __ATOMIC_RELEASE);
@@ -80,13 +80,15 @@
 +		    __ATOMIC_ACQUIRE);
 +		unsigned int submit_pid = __atomic_load_n(
 +		    &native_legacy_sample_submit_pid, __ATOMIC_ACQUIRE);
-+		if (gen != 0 && gen_pid != 0 && submit_pid == gen_pid &&
++		if (gen != 0 && gen_pid != 0 &&
 +		    __atomic_load_n(&cb_obs_gen_recovered,
 +		    __ATOMIC_ACQUIRE) == 0 &&
 +		    __atomic_exchange_n(&cb_obs_gen_recovered, 1,
 +		    __ATOMIC_ACQ_REL) == 0) {
 +			uint64_t ns = 0;
 +			absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++			/* backboardd/aggregatord normally own the actual submit; the
++			 * submit PID is diagnostic rather than a generation identity. */
 +			printf("CB-GEN-FRAME gen=%u pid=%u submit=%u ok=%u base=%u "
 +			    "t_us=%llu\n", gen, gen_pid, submit_pid, ok,
 +			    __atomic_load_n(&cb_obs_gen_baseline_transfer,
@@ -96,7 +98,7 @@
  	}
  }
  
-@@ -2879,6 +2931,196 @@
+@@ -2879,6 +2933,196 @@
  	__atomic_store_n(&cb_obs_sample_round, sample_no, __ATOMIC_RELEASE);
  	__atomic_store_n(&cb_obs_sample_busy, 0, __ATOMIC_RELEASE);
  	cb_obs_redraw_status_force();
@@ -293,7 +295,7 @@
  }
  
  static unsigned int
-@@ -5689,6 +5931,9 @@
+@@ -5689,6 +5933,9 @@
  		} else {
  			__atomic_store_n(&t->alive, 1, __ATOMIC_RELEASE);
  		}
@@ -303,7 +305,7 @@
  	}
  }
  
-@@ -5939,6 +6184,92 @@
+@@ -5939,6 +6186,92 @@
  	}
  }
  
@@ -396,7 +398,7 @@
  void
  cb_obs_note_exit(proc_t p, int rv)
  {
-@@ -5982,6 +6313,16 @@
+@@ -5982,6 +6315,16 @@
  		cb_obs_ls_note_exit(p, rv, ms, desc);
  	} else if (t->last_pid == proc_getpid(p)) {
  		__atomic_store_n(&t->alive, 0, __ATOMIC_RELEASE);

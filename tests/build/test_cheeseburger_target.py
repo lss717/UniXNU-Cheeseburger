@@ -1063,6 +1063,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('completeCurrentSwap();\n        const uint64_t completeTick = mach_absolute_time();', display)
         self.assertIn('fr=%u/%u/%llu/%u/%u/%u/%u/%u', display)
         self.assertIn('fpsMilli, fpsFrames', display)
+        self.assertIn('* 1000000000000ULL', display)
 
     def test_ci_and_readme_name_the_new_default(self):
         workflow = (ROOT / '.github/workflows/macos.yml').read_text(encoding='utf-8')
