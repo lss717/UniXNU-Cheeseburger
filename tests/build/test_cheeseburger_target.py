@@ -1040,7 +1040,8 @@ class CheeseburgerTargetTests(unittest.TestCase):
     def test_switch_diagnostics_and_real_fps_contract(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-zswitch-diag.patch', series)
-        self.assertEqual(series[-1], 'cheeseburger-zswitch-diag.patch')
+        self.assertGreater(series.index('cheeseburger-zswitch-diag.patch'),
+                           series.index('cheeseburger-desktop-observe.patch'))
         patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-zswitch-diag.patch').read_text(encoding='utf-8')
         self.assertIn('CB_OBS_TARGET_COUNT 11', patch)
         self.assertIn('{ "AegirPoster", 0 }', patch)
@@ -1064,6 +1065,21 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('fr=%u/%u/%llu/%u/%u/%u/%u/%u', display)
         self.assertIn('fpsMilli, fpsFrames', display)
         self.assertIn('* 1000000000000ULL', display)
+
+    def test_statusbar_legacy_override_is_bootarg_gated_and_reversible(self):
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertIn('cheeseburger-statusbar-legacy.patch', series)
+        self.assertEqual(series[-1], 'cheeseburger-statusbar-legacy.patch')
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-statusbar-legacy.patch').read_text(encoding='utf-8')
+        self.assertIn('PE_parse_boot_argn("cb-statusbar-legacy"', patch)
+        self.assertIn('UIStatusBarVisualProviderClassName', patch)
+        self.assertIn('_UIStatusBarVisualProvider_LegacyPhone', patch)
+        self.assertIn('cb_statusbar_append_legacy_args(p, imgp)', patch)
+        self.assertIn('ip_endargv', patch)
+        self.assertIn('ip_endenvv', patch)
+        self.assertIn('ip_argspace', patch)
+        self.assertIn('CB-SBARG pid=', patch)
+        self.assertNotIn('data-reset', patch)
 
     def test_ci_and_readme_name_the_new_default(self):
         workflow = (ROOT / '.github/workflows/macos.yml').read_text(encoding='utf-8')
