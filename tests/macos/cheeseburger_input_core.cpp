@@ -41,28 +41,26 @@ int main()
     assert(f.active_count == 0 && f.highest_slot == 0);
 
     // Sparse slots: 0 and 3 present, 1 and 2 are holes and never contacts.
-    uint8_t sparse[33] = {};
+    uint8_t sparse[32] = {};
     put_record(sparse + 0 * 8, 0x01, 100, 200, 10, 2, 3);
     put_record(sparse + 1 * 8, 0x00, 999, 999, 9, 9, 9);
     put_record(sparse + 2 * 8, 0x01, 888, 888, 9, 9, 9);
     put_record(sparse + 3 * 8, 0x01, 0x0fff, 0x0fff, 12, 4, 5);
-    sparse[32] = 0xa5;
     assert(decodeTouchFrame(10, 0x0009, sparse, sizeof(sparse), &f) == 0);
-    assert(f.highest_slot == 3 && f.active_count == 2 && f.tail_byte == 0xa5);
+    assert(f.highest_slot == 3 && f.active_count == 2 && f.tail_byte == 0);
     assert(f.slots[0].valid && f.slots[1].valid == false && f.slots[2].valid == false &&
            f.slots[3].valid && f.slots[3].x == 0x0fff && f.slots[3].y == 0x0fff);
 
-    // Highest supported slot and all ten contacts, with the tail byte included.
-    uint8_t full[81] = {};
+    // Highest supported slot and all ten contacts, exact 80-byte object packet.
+    uint8_t full[80] = {};
     for (unsigned i = 0; i < 10; ++i)
         put_record(full + i * 8, 0x01, static_cast<uint16_t>(i * 100),
                    static_cast<uint16_t>(i * 200), 1, 1, 1);
-    full[80] = 0x5a;
     assert(decodeTouchFrame(10, 0x03ff, full, sizeof(full), &f) == 0);
-    assert(f.highest_slot == 9 && f.active_count == 10 && f.tail_byte == 0x5a);
+    assert(f.highest_slot == 9 && f.active_count == 10 && f.tail_byte == 0);
 
     // A short frame is rejected instead of producing a partial contact set.
-    assert(decodeTouchFrame(10, 0x0009, sparse, 32, &f) == -3);
+    assert(decodeTouchFrame(10, 0x0009, sparse, 31, &f) == -3);
     // Bits above the configured slot count are ignored.
     uint8_t out_of_range[9] = {};
     put_record(out_of_range, 0x01, 1, 2, 3, 4, 5);

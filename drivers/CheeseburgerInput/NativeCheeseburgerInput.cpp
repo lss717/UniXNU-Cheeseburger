@@ -800,9 +800,16 @@ public:
                 f12Control28 = reportEnable;
             }
         }
-        enforcedAttention = data15Size != 0U;
-        fullScanFallback = !enforcedAttention;
-        IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x clk=%u clkctl=%x fast=%d\n",
+        // This S3320 firmware exposes one contiguous 10-object Data1 packet
+        // at the function's data base (80 bytes).  The legacy Query8-derived
+        // Data15 offset is not an attention map on this part and overlaps the
+        // first object; poll all slots directly, as validated on the device.
+        data1Offset = 0;
+        data15Offset = 0;
+        data15Size = 0;
+        enforcedAttention = false;
+        fullScanFallback = true;
+        IOLog("CB-IN touch cfg max=%u/%u f12=%ux%u slots=%u q81=%02x q82=%02x d1=%u d15=%u/%u ctrl28=%02x clk=%u clkctl=%x fast=%d direct=1\n",
               f12MaxX, f12MaxY, maxX, maxY, slotsSupported, f12Query8[1], f12Query8[2],
               data1Offset, data15Offset, data15Size, f12Control28, bus.qupClockHz_, bus.clkCtl_, bus.fastClock_ ? 1 : 0);
         return true;
@@ -863,30 +870,12 @@ public:
 
     bool readFrame(DecodedTouchFrame *frame, bool forceFull)
     {
-        uint8_t records[81] = {};
-        uint16_t bitmap = 0;
-        uint8_t data15[2] = {};
-        bool useFull = !enforcedAttention || fullScanFallback || forceFull;
-        if (!useFull) {
-            if (!rmiRead(static_cast<uint16_t>(f12.data + data15Offset), data15, data15Size))
-                return false;
-            bitmap = static_cast<uint16_t>(data15[0] | (static_cast<uint16_t>(data15[1]) << 8));
-            if (bitmap == 0U) {
-                *frame = DecodedTouchFrame{};
-                return true;
-            }
-            uint8_t highest = 0;
-            const uint16_t mask = static_cast<uint16_t>(bitmap & ((1U << slotsSupported) - 1U));
-            for (uint8_t i = 0; i < slotsSupported; ++i) if (mask & (1U << i)) highest = i;
-            const uint16_t bytes = static_cast<uint16_t>((highest + 1U) * 8U + 1U);
-            if (!rmiRead(static_cast<uint16_t>(f12.data + data1Offset), records, bytes)) return false;
-            return decodeTouchFrame(slotsSupported, bitmap, records, bytes, frame) == 0;
-        }
-
-        const uint16_t bytes = static_cast<uint16_t>(slotsSupported * 8U + 1U);
+        (void)forceFull;
+        uint8_t records[kMaxTouchSlots * 8U] = {};
+        const uint16_t bytes = static_cast<uint16_t>(slotsSupported * 8U);
         if (!rmiRead(static_cast<uint16_t>(f12.data + data1Offset), records, bytes)) return false;
-        bitmap = static_cast<uint16_t>((1U << slotsSupported) - 1U);
-        if (decodeTouchFrame(slotsSupported, bitmap, records, bytes, frame) != 0) return false;
+        const uint16_t present = static_cast<uint16_t>((1U << slotsSupported) - 1U);
+        if (decodeTouchFrame(slotsSupported, present, records, bytes, frame) != 0) return false;
         // Recompute the bitmap from the non-zero status slots only for logging.
         uint16_t active = 0;
         for (uint8_t i = 0; i < slotsSupported; ++i)

@@ -84,7 +84,7 @@ static inline int decodeTouchFrame(uint8_t slots_supported, uint16_t bitmap,
     }
     out->highest_slot = highest;
     const size_t object_bytes = (static_cast<size_t>(highest) + 1U) * 8U;
-    if (data == nullptr || length < object_bytes + 1U) return -3;
+    if (data == nullptr || length < object_bytes) return -3;
 
     for (uint8_t i = 0; i <= highest; ++i) {
         TouchRecord &record = out->slots[i];
@@ -100,7 +100,7 @@ static inline int decodeTouchFrame(uint8_t slots_supported, uint16_t bitmap,
         if (record.valid) ++out->active_count;
         else out->bitmap &= static_cast<uint16_t>(~(1U << i));
     }
-    out->tail_byte = data[object_bytes];
+    out->tail_byte = 0U;
     return 0;
 }
 
