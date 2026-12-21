@@ -17,7 +17,10 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSBoolean.h>
+#include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSNumber.h>
@@ -1018,6 +1021,7 @@ constexpr uint32_t kGpioStatus1 = 0x08U;
 constexpr uint32_t kButtonPower = 1U << 0;
 constexpr uint32_t kButtonVolumeUp = 1U << 1;
 constexpr uint32_t kButtonVolumeDown = 1U << 2;
+constexpr uint32_t kSystemHapticPulseUs = 16000U;
 
 class PmicButtons {
 public:
@@ -1026,6 +1030,7 @@ public:
     IOMemoryMap *obsMap_[4] = {};
     IOMemoryMap *rwMap_[4] = {};
     IOLock *lock_ = nullptr;
+    IOLock *hapticStateLock_ = nullptr;
     uintptr_t core_ = 0;
     uintptr_t cnfg_ = 0;
     uintptr_t channel_[4] = {};
@@ -1071,7 +1076,8 @@ public:
     bool mapCore()
     {
         if (lock_ == nullptr) lock_ = IOLockAlloc();
-        if (lock_ == nullptr) return false;
+        if (hapticStateLock_ == nullptr) hapticStateLock_ = IOLockAlloc();
+        if (lock_ == nullptr || hapticStateLock_ == nullptr) return false;
         if (coreMap_ == nullptr) coreMap_ = mapPhysical(kSpmiCore, kSpmiCoreBytes);
         if (cnfgMap_ == nullptr) cnfgMap_ = mapPhysical(kSpmiCnfg, kSpmiCnfgBytes);
         if (coreMap_ == nullptr || cnfgMap_ == nullptr) return false;
@@ -1432,7 +1438,7 @@ public:
 
     // Called on the same PMIC work loop as key sampling.  All SPMI accesses
     // are serialized by lock_, and the pulse has an independent hard deadline.
-    void hapticTick()
+    void hapticTickLocked()
     {
         if (haptic_.phase == HapticPhase::Disabled ||
             haptic_.phase == HapticPhase::Idle ||
@@ -1484,6 +1490,33 @@ public:
         }
     }
 
+    void hapticTick()
+    {
+        if (hapticStateLock_ == nullptr) return;
+        IOLockLock(hapticStateLock_);
+        hapticTickLocked();
+        IOLockUnlock(hapticStateLock_);
+    }
+
+    bool requestSystemHaptic()
+    {
+        if (hapticStateLock_ == nullptr) return false;
+        IOLockLock(hapticStateLock_);
+        const bool ready = hapticReady_ && !hapticFaulted_ &&
+            hapticMode_ == static_cast<uint32_t>(HapticMode::Enabled) &&
+            haptic_.phase == HapticPhase::Idle;
+        bool accepted = false;
+        if (ready) {
+            uint64_t nowNs = 0;
+            if (hapticNowNs(&nowNs)) {
+                accepted = hapticRequest(&haptic_, nowNs,
+                                         kSystemHapticPulseUs, 0U);
+            }
+        }
+        IOLockUnlock(hapticStateLock_);
+        return accepted;
+    }
+
     bool requestHaptic(uint32_t durationUs, uint32_t delayUs)
     {
         if (!hapticReady_ || hapticMode_ != static_cast<uint32_t>(HapticMode::Enabled) ||
@@ -1514,11 +1547,14 @@ public:
 
     void releaseHaptic()
     {
+        if (hapticStateLock_ == nullptr) return;
+        IOLockLock(hapticStateLock_);
         cancelHaptic();
         if (hapticReady_ && haptic_.phase == HapticPhase::Playing) {
             stopHapticHardware("release");
         }
         hapticReady_ = false;
+        IOLockUnlock(hapticStateLock_);
     }
 
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U)
@@ -1589,6 +1625,12 @@ public:
         return true;
     }
 
+    bool systemHapticAvailable() const
+    {
+        return hapticReady_ && !hapticFaulted_ &&
+               hapticMode_ == static_cast<uint32_t>(HapticMode::Enabled);
+    }
+
     // Returns a mask in which bit0 is a valid power sample, bit1 is a valid
     // volume-up sample, bit2 is a valid volume-down sample.  pressed contains
     // active-high values for each valid key.
@@ -1623,6 +1665,10 @@ public:
         if (coreMap_) { coreMap_->release(); coreMap_ = nullptr; }
         if (cnfgMap_) { cnfgMap_->release(); cnfgMap_ = nullptr; }
         if (lock_) { IOLockFree(lock_); lock_ = nullptr; }
+        if (hapticStateLock_) {
+            IOLockFree(hapticStateLock_);
+            hapticStateLock_ = nullptr;
+        }
         core_ = cnfg_ = 0;
         hapticMode_ = 0U;
         haptic_.phase = HapticPhase::Disabled;
@@ -1703,6 +1749,377 @@ static bool loadHidFamilyAndResource(IOService **resource)
     if (found == nullptr) return false;
     *resource = found;
     return true;
+}
+
+}  // namespace
+
+namespace {
+
+constexpr uint32_t kHapticSharedBytes = 0x4000U;
+constexpr uint64_t kHapticSlotCount = 16U;
+constexpr uint32_t kHapticPropertyLogLimit = 192U;
+
+PmicButtons *gSharedHapticPmic = nullptr;
+volatile uint32_t gHapticPropertyLogs = 0U;
+volatile uint32_t gHapticServiceLogs = 0U;
+volatile uint32_t gHapticClientLogs = 0U;
+
+struct HapticPropertyLog {
+    const char *service;
+    uint32_t emitted;
+};
+
+bool logHapticProperty(void *context, const OSSymbol *key, OSObject *value)
+{
+    HapticPropertyLog *log = static_cast<HapticPropertyLog *>(context);
+    if (log == nullptr || key == nullptr || log->emitted >= 6U) return false;
+    const uint32_t ordinal =
+        __atomic_add_fetch(&gHapticPropertyLogs, 1U, __ATOMIC_RELAXED);
+    if (ordinal > kHapticPropertyLogLimit) return false;
+    const char *name = key->getCStringNoCopy();
+    const char *kind = "obj";
+    unsigned long long number = 0;
+    if (OSNumber *n = OSDynamicCast(OSNumber, value)) {
+        kind = "num";
+        number = n->unsigned64BitValue();
+    } else if (OSBoolean *b = OSDynamicCast(OSBoolean, value)) {
+        kind = "bool";
+        number = b->isTrue() ? 1ULL : 0ULL;
+    } else if (OSDictionary *d = OSDynamicCast(OSDictionary, value)) {
+        kind = "dict";
+        number = d->getCount();
+    } else if (OSArray *a = OSDynamicCast(OSArray, value)) {
+        kind = "array";
+        number = a->getCount();
+    } else if (OSData *d = OSDynamicCast(OSData, value)) {
+        kind = "data";
+        number = d->getLength();
+    } else if (OSString *str = OSDynamicCast(OSString, value)) {
+        kind = "str";
+        number = str->getLength();
+    }
+    IOLog("CB-HAP prop svc=%s key=%s kind=%s value=%llx n=%u\n",
+          log->service, name, kind, number, ordinal);
+    ++log->emitted;
+    return true;
+}
+
+}  // namespace
+
+class CheeseburgerHapticsService;
+
+class CheeseburgerHapticsClient : public IOUserClient {
+    OSDeclareDefaultStructors(CheeseburgerHapticsClient)
+    CheeseburgerHapticsService *service_ = nullptr;
+    bool opened_ = false;
+public:
+    bool initWithTask(task_t task, void *security, UInt32 type,
+                      OSDictionary *properties) override;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    IOReturn clientClose() override;
+    IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options,
+                                 IOMemoryDescriptor **memory) override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+                            IOExternalMethodDispatch *dispatch,
+                            OSObject *target, void *reference) override;
+};
+
+class CheeseburgerHapticsService : public IOService {
+    OSDeclareDefaultStructors(CheeseburgerHapticsService)
+    IOBufferMemoryDescriptor *waveMemory_ = nullptr;
+    uint32_t opens_ = 0;
+    uint32_t selects_ = 0;
+    uint32_t assets_ = 0;
+public:
+    friend class CheeseburgerHapticsClient;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    void free() override;
+    bool handleOpen(IOService *client, IOOptionBits options, void *arg) override;
+    void handleClose(IOService *client, IOOptionBits options) override;
+    bool handleIsOpen(const IOService *client) const override;
+    IOReturn newUserClient(task_t task, void *security, UInt32 type,
+                           OSDictionary *properties,
+                           IOUserClient **client) override;
+    IOReturn setProperties(OSObject *properties) override;
+    IOReturn copySharedMemory(UInt32 type, IOOptionBits *options,
+                              IOMemoryDescriptor **memory);
+    void noteAssetUpdate(const void *input, uint32_t inputSize);
+    bool requestPulse(uint64_t state, uint64_t speed, uint64_t reserved);
+    void noteSelector(uint32_t selector, uint32_t inputCount);
+};
+
+OSDefineMetaClassAndStructors(CheeseburgerHapticsClient, IOUserClient)
+OSDefineMetaClassAndStructors(CheeseburgerHapticsService, IOService)
+
+bool CheeseburgerHapticsService::start(IOService *provider)
+{
+    if (!IOService::start(provider)) return false;
+    waveMemory_ = IOBufferMemoryDescriptor::withCapacity(
+        kHapticSharedBytes, kIODirectionInOut, true);
+    if (waveMemory_ == nullptr) {
+        IOService::stop(provider);
+        return false;
+    }
+    return true;
+}
+
+void CheeseburgerHapticsService::stop(IOService *provider)
+{
+    OSSafeReleaseNULL(waveMemory_);
+    IOService::stop(provider);
+}
+
+void CheeseburgerHapticsService::free()
+{
+    OSSafeReleaseNULL(waveMemory_);
+    IOService::free();
+}
+
+bool CheeseburgerHapticsService::handleOpen(IOService *, IOOptionBits, void *)
+{
+    ++opens_;
+    return true;
+}
+
+void CheeseburgerHapticsService::handleClose(IOService *, IOOptionBits)
+{
+}
+
+bool CheeseburgerHapticsService::handleIsOpen(const IOService *) const
+{
+    return false;
+}
+
+IOReturn CheeseburgerHapticsService::newUserClient(task_t task, void *security,
+                                                   UInt32 type,
+                                                   OSDictionary *properties,
+                                                   IOUserClient **client)
+{
+    if (client == nullptr) return kIOReturnBadArgument;
+    *client = nullptr;
+    if (type != 0U) return kIOReturnUnsupported;
+    CheeseburgerHapticsClient *created = new CheeseburgerHapticsClient;
+    if (created == nullptr) return kIOReturnNoMemory;
+    bool attached = false;
+    if (!created->initWithTask(task, security, type, properties) ||
+        !(attached = created->attach(this)) || !created->start(this)) {
+        if (attached) created->detach(this);
+        created->release();
+        return kIOReturnNotOpen;
+    }
+    *client = created;
+    return kIOReturnSuccess;
+}
+
+IOReturn CheeseburgerHapticsService::setProperties(OSObject *properties)
+{
+    IOReturn result = IOService::setProperties(properties);
+    OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
+    if (dict != nullptr && dict->getCount() != 0U) {
+        HapticPropertyLog context = {getName(), 0U};
+        dict->iterateObjects(&context, logHapticProperty);
+    }
+    return result;
+}
+
+IOReturn CheeseburgerHapticsService::copySharedMemory(UInt32 type,
+                                                      IOOptionBits *options,
+                                                      IOMemoryDescriptor **memory)
+{
+    if (memory == nullptr || options == nullptr) return kIOReturnBadArgument;
+    *memory = nullptr;
+    if (type != 0U || waveMemory_ == nullptr) return kIOReturnUnsupported;
+    waveMemory_->retain();
+    *memory = waveMemory_;
+    *options = kIOMapAnywhere;
+    return kIOReturnSuccess;
+}
+
+void CheeseburgerHapticsService::noteAssetUpdate(const void *, uint32_t)
+{
+    ++assets_;
+    if (assets_ <= 16U) {
+        const uint16_t *words =
+            static_cast<const uint16_t *>(waveMemory_->getBytesNoCopy());
+        IOLog("CB-HAP asset svc=%s update=%u slot=%u words=%04x/%04x/%04x/%04x\n",
+              getName(), assets_, words ? words[0] : 0U,
+              words ? words[1] : 0U, words ? words[2] : 0U,
+              words ? words[3] : 0U, words ? words[4] : 0U);
+    }
+}
+
+bool CheeseburgerHapticsService::requestPulse(uint64_t state, uint64_t speed,
+                                              uint64_t reserved)
+{
+    PmicButtons *pmic =
+        __atomic_load_n(&gSharedHapticPmic, __ATOMIC_ACQUIRE);
+    if (pmic == nullptr) return false;
+    const bool accepted = pmic->requestSystemHaptic();
+    if (selects_ <= 32U) {
+        IOLog("CB-HAP play svc=%s state=%llu speed=%llu r3=%llu accepted=%u\n",
+              getName(), state, speed, reserved, accepted ? 1U : 0U);
+    }
+    return accepted;
+}
+
+void CheeseburgerHapticsService::noteSelector(uint32_t selector,
+                                              uint32_t inputCount)
+{
+    ++selects_;
+    if (selects_ <= 48U) {
+        IOLog("CB-HAP selector svc=%s sel=%u in=%u count=%u\n",
+              getName(), selector, inputCount, selects_);
+    }
+}
+
+bool CheeseburgerHapticsClient::initWithTask(task_t task, void *security,
+                                             UInt32 type,
+                                             OSDictionary *properties)
+{
+    return IOUserClient::initWithTask(task, security, type, properties);
+}
+
+bool CheeseburgerHapticsClient::start(IOService *provider)
+{
+    service_ = OSDynamicCast(CheeseburgerHapticsService, provider);
+    if (service_ == nullptr || !IOUserClient::start(provider)) return false;
+    opened_ = service_->open(this);
+    return opened_;
+}
+
+void CheeseburgerHapticsClient::stop(IOService *provider)
+{
+    if (opened_ && service_ != nullptr) {
+        service_->close(this);
+        opened_ = false;
+    }
+    service_ = nullptr;
+    IOUserClient::stop(provider);
+}
+
+IOReturn CheeseburgerHapticsClient::clientClose()
+{
+    terminate();
+    return kIOReturnSuccess;
+}
+
+IOReturn CheeseburgerHapticsClient::clientMemoryForType(
+    UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
+{
+    if (service_ == nullptr) return kIOReturnNotReady;
+    return service_->copySharedMemory(type, options, memory);
+}
+
+IOReturn CheeseburgerHapticsClient::externalMethod(
+    uint32_t selector, IOExternalMethodArguments *args,
+    IOExternalMethodDispatch *, OSObject *, void *)
+{
+    if (service_ == nullptr || args == nullptr) return kIOReturnNotReady;
+    const uint32_t inputCount = (selector == 0U)
+        ? args->structureInputSize : args->scalarInputCount;
+    service_->noteSelector(selector, inputCount);
+    if (selector == 0U) {
+        if (args->structureInputSize > kHapticSharedBytes ||
+            args->structureOutputSize > kHapticSharedBytes) {
+            return kIOReturnBadArgument;
+        }
+        service_->noteAssetUpdate(args->structureInput,
+                                  args->structureInputSize);
+        return kIOReturnSuccess;
+    }
+    if (selector == 1U) {
+        if (args->scalarInputCount != 0U || args->scalarOutput == nullptr ||
+            args->scalarOutputCount == 0U) {
+            return kIOReturnBadArgument;
+        }
+        args->scalarOutput[0] = kHapticSlotCount;
+        args->scalarOutputCount = 1U;
+        if ((++gHapticClientLogs) <= 16U) {
+            IOLog("CB-HAP slots svc=%s slots=%llu\n",
+                  service_->getName(),
+                  static_cast<unsigned long long>(kHapticSlotCount));
+        }
+        return kIOReturnSuccess;
+    }
+    if (selector == 2U) {
+        if (args->scalarInputCount != 3U || args->scalarInput == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        const uint64_t first = args->scalarInput[0];
+        const uint64_t second = args->scalarInput[1];
+        const uint64_t third = args->scalarInput[2];
+        return service_->requestPulse(first, second, third)
+                   ? kIOReturnSuccess : kIOReturnBusy;
+    }
+    return kIOReturnUnsupported;
+}
+
+namespace {
+
+IOService *gHapticServiceAudio = nullptr;
+IOService *gHapticServiceButton = nullptr;
+
+void registerHapticServices(PmicButtons *pmic)
+{
+    if (gHapticServiceAudio != nullptr || gHapticServiceButton != nullptr ||
+        pmic == nullptr) {
+        return;
+    }
+    const uint32_t services =
+        __atomic_add_fetch(&gHapticServiceLogs, 1U, __ATOMIC_RELAXED);
+    if (!pmic->systemHapticAvailable()) {
+        IOLog("CB-HAP service unavailable stage=%u\n", services);
+        return;
+    }
+    IOService *parent = IOService::getResourceService();
+    if (parent == nullptr) {
+        IOLog("CB-HAP service no-resource-service stage=%u\n", services);
+        return;
+    }
+    __atomic_store_n(&gSharedHapticPmic, pmic, __ATOMIC_RELEASE);
+    const char *names[2] = {
+        "AppleSPUHapticsAudioDriver",
+        "AppleSPUButtonDriver",
+    };
+    IOService **slots[2] = {&gHapticServiceAudio, &gHapticServiceButton};
+    for (uint32_t i = 0; i < 2U; ++i) {
+        CheeseburgerHapticsService *service = new CheeseburgerHapticsService;
+        if (service == nullptr) continue;
+        bool attached = false;
+        bool started = false;
+        bool registered = false;
+        if (service->init()) {
+            service->setName(names[i]);
+            service->setProperty("Button Haptics Asset Interface", 1ULL, 32);
+            attached = service->attach(parent);
+            if (attached) started = service->start(parent);
+            if (started) {
+                service->registerService();
+                registered = true;
+            }
+        }
+        IOLog("CB-HAP service name=%s attached=%d started=%d registered=%d\n",
+              names[i], attached ? 1 : 0, started ? 1 : 0, registered ? 1 : 0);
+        if (registered) {
+            *slots[i] = service;
+        } else {
+            if (attached) service->detach(parent);
+            if (started) service->stop(parent);
+            service->release();
+        }
+    }
+    if (gHapticServiceAudio == nullptr && gHapticServiceButton == nullptr) {
+        __atomic_store_n(&gSharedHapticPmic, nullptr, __ATOMIC_RELEASE);
+    }
+}
+
+void unregisterHapticPmic(PmicButtons *pmic)
+{
+    PmicButtons *expected = pmic;
+    __atomic_compare_exchange_n(&gSharedHapticPmic, &expected, nullptr, false,
+                                __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
 }  // namespace
@@ -2292,6 +2709,7 @@ public:
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
+                registerHapticServices(&pmic_);
                 IOLog("CB-IN keys init arb=%x feat=%x ppid=%x/%x/%x apid=%d/%d/%d own=%u/%u/%u raw=%x/%x/%x\n",
                        pmic_.version_, pmic_.features_, kPmicPonPpid, kPmicGpio5Ppid, kPmicGpio6Ppid,
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
@@ -2360,8 +2778,12 @@ public:
 private:
     void releaseHardware()
     {
-        if (mode_ == kTouchMode) touch_.bus.release();
-        else pmic_.release();
+        if (mode_ == kTouchMode) {
+            touch_.bus.release();
+        } else {
+            unregisterHapticPmic(&pmic_);
+            pmic_.release();
+        }
     }
 };
 
