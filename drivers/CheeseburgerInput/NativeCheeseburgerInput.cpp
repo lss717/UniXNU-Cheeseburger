@@ -1322,14 +1322,12 @@ public:
                 ++cb_input_touch_power_recoveries;
                 cb_input_touch_error = 0;
                 touchBackoff_ = 2U;
-                IOLog("CB-IN touch power-ready events=%u recover=%u reads=%u
-",
+                IOLog("CB-IN touch power-ready events=%u recover=%u reads=%u\n",
                       powerGeneration, cb_input_touch_power_recoveries,
                       cb_input_touch_reads);
             } else {
                 cb_input_touch_error = static_cast<int32_t>(touch_.bus.lastError_);
-                IOLog("CB-IN touch power-failed events=%u err=%x phase=%x
-",
+                IOLog("CB-IN touch power-failed events=%u err=%x phase=%x\n",
                       powerGeneration, static_cast<unsigned>(cb_input_touch_error),
                       touch_.bus.lastPhase_);
             }
