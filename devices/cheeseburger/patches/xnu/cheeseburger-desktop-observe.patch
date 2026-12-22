@@ -191,7 +191,7 @@ index 84b9a67..f85f560 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,7108 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7114 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -405,6 +405,7 @@ index 84b9a67..f85f560 100644
 +	{ "runningboardd", 0 },
 +};
 +
++extern volatile unsigned int cb_obs_debug_enabled;
 +volatile unsigned int cb_obs_launchd_seen = 0;
 +volatile unsigned int cb_obs_exec_total = 0;
 +volatile unsigned int cb_obs_demotions = 0;
@@ -1240,11 +1241,13 @@ index 84b9a67..f85f560 100644
 +			thread_call_enter_delayed(call, deadline);
 +		}
 +	}
-+	cb_obs_heartbeat_call = thread_call_allocate(cb_obs_heartbeat, NULL);
-+	if (cb_obs_heartbeat_call != NULL) {
-+		uint64_t deadline = 0;
-+		clock_interval_to_deadline(1, 1000000000U, &deadline);
-+		thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) != 0) {
++		cb_obs_heartbeat_call = thread_call_allocate(cb_obs_heartbeat, NULL);
++		if (cb_obs_heartbeat_call != NULL) {
++			uint64_t deadline = 0;
++			clock_interval_to_deadline(1, 1000000000U, &deadline);
++			thread_call_enter_delayed(cb_obs_heartbeat_call, deadline);
++		}
 +	}
 +	cb_obs_exit_refresh_call = thread_call_allocate(cb_obs_exit_refresh, NULL);
 +}
@@ -1271,6 +1274,9 @@ index 84b9a67..f85f560 100644
 +
 +	(void)param0;
 +	(void)param1;
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
 +	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
 +	cb_obs_observe_transfer();
 +	(void)cheeseburger_fb_heartbeat(seconds);
@@ -8989,3 +8995,49 @@ index a45ef94..bc1644c 100644
 +	}
 +}
 +
+
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -364,6 +364,9 @@
+ SECURITY_READ_ONLY_LATE(static unsigned int)              arm_vm_excluded_count;
+ SECURITY_READ_ONLY_LATE(static uint64_t)                  arm_vm_excluded_size;
+ 
++/* Cached from /chosen/unixnu-log/debug before IOKit can release the tree. */
++volatile unsigned int cb_obs_debug_enabled;
++
+ /*
+  * Bounds of the kernelcache; used for accounting.
+  */
+@@ -563,6 +566,23 @@
+ 	arm_vm_excluded_count = count;
+ 	avail_start = (table_pa + count * sizeof(*table) + PAGE_MASK) & ~((pmap_paddr_t)PAGE_MASK);
+ 	arm_vm_excluded_size = arm_vm_excluded_bytes(gPhysBase, span_end);
++}
++
++static void
++cb_obs_debug_init(void)
++{
++	DTEntry log;
++	const uint8_t *debug;
++	unsigned int debug_size = 0;
++	uint32_t value = 0;
++
++	if (SecureDTLookupEntry(NULL, "/chosen/unixnu-log", &log) != kSuccess ||
++	    SecureDTGetProperty(log, "debug", (void const **)&debug, &debug_size) != kSuccess ||
++	    debug_size != sizeof(value)) {
++		return;
++	}
++	memcpy(&value, debug, sizeof(value));
++	cb_obs_debug_enabled = (value == 1U);
+ }
+ 
+ /* allocate a page for a page table: we support static and dynamic mappings.
+@@ -2096,6 +2116,7 @@
+ 	 */
+ 	avail_start = args->topOfKernelData;
+ 	arm_vm_excluded_init(args);
++	cb_obs_debug_init();
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
+ 	arm_replace_identity_map();

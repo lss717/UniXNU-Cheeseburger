@@ -61,7 +61,7 @@ typedef struct {
 
 STATIC EFI_HANDLE  mImage;
 UINT64 EFIAPI DarwinCurrentEl (VOID);
-VOID EFIAPI DarwinEnter (UINT64 Args, UINT64 Entry, UINT64 Memory, UINT64 Size, UINT64 VideoBase, UINT64 VideoBytes);
+VOID EFIAPI DarwinEnter (UINT64 Args, UINT64 Entry, UINT64 Memory, UINT64 Size, UINT64 VideoBase, UINT64 VideoBytes, UINT64 DebugEnabled);
 VOID EFIAPI DarwinFlush (UINT64 Memory, UINT64 Size);
 
 #define READ_SYSREG(Name)  ({ UINT64 Value_; __asm__ volatile ("mrs %0, " #Name : "=r" (Value_)); Value_; })
@@ -290,7 +290,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, BOOLEAN *DebugEnabled)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -306,6 +306,8 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  ExcludedLength;
   UINTN  InputsCandidate;
   UINTN  UsbDmaCandidate;
+  CONST UINT8 *DebugCandidate;
+  UINT32 DebugCandidateLength;
   CONST UINT8 *Name;
   UINTN  NameLength;
 
@@ -320,6 +322,8 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   ExcludedLength = 0;
   InputsCandidate = MAX_UINTN;
   UsbDmaCandidate = MAX_UINTN;
+  DebugCandidate = NULL;
+  DebugCandidateLength = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
   Properties = U32 (Data + *Offset);
   Children = U32 (Data + *Offset + 4);
@@ -348,6 +352,11 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "TrustCache") == 0) {
       if ((TrustCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
       TrustCandidate = *Offset;
+    }
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "debug") == 0) {
+      if (DebugCandidate != NULL) { return FALSE; }
+      DebugCandidate = Data + *Offset;
+      DebugCandidateLength = Length;
     }
     if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "GpuAddon") == 0) {
       if ((AddonCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
@@ -388,6 +397,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   if (Depth == 0) { Path = 0; }
   if ((Depth == 1) && (ParentPath == 0) && (NameLength == 7) && (CompareMem (Name, "chosen", 7) == 0)) { Path = 1; }
   if ((Depth == 2) && (ParentPath == 1) && (NameLength == 11) && (CompareMem (Name, "memory-map", 11) == 0)) { Path = 2; }
+  if ((Depth == 2) && (ParentPath == 1) && (NameLength == 11) && (CompareMem (Name, "unixnu-log", 11) == 0)) { Path = 4; }
   if ((Path == 2) && (Candidate != MAX_UINTN)) {
     if (*RamdiskOffset != MAX_UINTN) { return FALSE; }
     *RamdiskOffset = Candidate;
@@ -422,9 +432,13 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*UsbDmaOffset != MAX_UINTN)) { return FALSE; }
     *UsbDmaOffset = UsbDmaCandidate;
   }
+  if ((Path == 4) && (DebugCandidate != NULL)) {
+    if ((DebugCandidateLength != 4) || (*DebugEnabled != FALSE)) { return FALSE; }
+    *DebugEnabled = (U32 (DebugCandidate) == 1);
+  }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, DebugEnabled)) { return FALSE; }
   }
   return TRUE;
 }
@@ -992,6 +1006,7 @@ Boot (
   UINTN                           RamdiskBytes;
   UINTN                           RamdiskExpandedSize;
   BOOLEAN                         RamdiskPacked;
+  BOOLEAN                         DebugEnabled;
   BOOLEAN                         KeepPacked;
   UINTN                           TrustCacheOffset;
   UINT64                          TrustCacheAddress;
@@ -1096,6 +1111,7 @@ Boot (
   TrustCacheOffset = MAX_UINTN;
   AddonOffset = MAX_UINTN;
   PolicyOffset = MAX_UINTN;
+  DebugEnabled = FALSE;
   WindowSize = 0;
   KeepPacked = FALSE;
   ExcludedOffset = MAX_UINTN;
@@ -1107,7 +1123,7 @@ Boot (
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -1616,7 +1632,7 @@ Boot (
     if (!EFI_ERROR (Status)) {
       if (UsbDmaBytes != 0) { DarwinFlush (UsbDmaAddress, UsbDmaBytes); }
       if (Excluded == NULL) {
-        DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, WindowSize, Video[0], Video[2] * Video[4]);
+        DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, WindowSize, Video[0], Video[2] * Video[4], DebugEnabled ? 1 : 0);
         CpuDeadLoop ();
       }
       // The usable memory behind the head leaves the data cache as the head does in DarwinEnter. An excluded
@@ -1627,7 +1643,7 @@ Boot (
         Cursor = DarwinRangeBase (Excluded, Index) + DarwinRangeSize (Excluded, Index);
       }
       if (Address + WindowSize > Cursor) { DarwinFlush (Cursor, Address + WindowSize - Cursor); }
-      DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, HeadSize, Video[0], Video[2] * Video[4]);
+      DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, HeadSize, Video[0], Video[2] * Video[4], DebugEnabled ? 1 : 0);
       CpuDeadLoop ();
     }
     if (Status != EFI_INVALID_PARAMETER) { CpuDeadLoop (); }

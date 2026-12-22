@@ -277,6 +277,7 @@ typedef struct {
   CHAR16         *Title;
   UINTN          Scale;            ///< 0 = automatic.
   BOOLEAN        ShowLogo;
+  BOOLEAN        Debug;            ///< [logging] debug: show diagnostics only in Debug builds.
   UNIXNU_LAYOUT      Layout;
   UINTN          PortraitBelow;    ///< Auto threshold, width/height in thousandths.
   UNIXNU_THEME       Theme;

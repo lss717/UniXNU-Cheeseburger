@@ -1379,6 +1379,7 @@ ApplyRoot (
 {
   TOML_NODE    *Boot;
   TOML_NODE    *Ui;
+  TOML_NODE    *Logging;
   TOML_NODE    *List;
   TOML_NODE    *Item;
   TOML_NODE    *Acpi;
@@ -1397,6 +1398,9 @@ ApplyRoot (
   Config->RotateSeconds   = (UINTN)MAX (0, TomlGetInteger (Boot, "rotate", 0));
   Config->FallbackTimeout = (UINTN)MAX (1, TomlGetInteger (Boot, "fallback_timeout", 10));
   Config->ConnectAll      = TomlGetBoolean (Boot, "connect_all", TRUE);
+
+  Logging         = TomlGet (Root, "logging");
+  Config->Debug   = TomlGetBoolean (Logging, "debug", FALSE);
 
   Ui              = TomlGet (Root, "ui");
   Config->Title   = UniXNUAsciiToUnicode (TomlGetString (Ui, "title", "UniXNU"));
@@ -1611,6 +1615,7 @@ GetBootDiagnosticCode (
 STATIC
 VOID
 ApplyBootDiagnostic (
+  IN     UNIXNU_CONFIG  *Config,
   IN OUT CHAR16  *Label,
   IN     UINTN   LabelChars
   )
@@ -1619,16 +1624,22 @@ ApplyBootDiagnostic (
   UINTN       Size = 0;
   CHAR16      *Text;
 
+  if (!Config->Debug) {
+    return;
+  }
   Status = gRT->GetVariable ((CHAR16 *)mBootDiagName, (EFI_GUID *)&mBootDiagGuid, NULL, &Size, NULL);
   if (Status != EFI_BUFFER_TOO_SMALL || Size < sizeof (CHAR16)) {
     return;
   }
-  Text = AllocatePool (Size);
+  Text = AllocateZeroPool (Size);
   if (Text == NULL) {
     return;
   }
   Status = gRT->GetVariable ((CHAR16 *)mBootDiagName, (EFI_GUID *)&mBootDiagGuid, NULL, &Size, Text);
-  if (!EFI_ERROR (Status)) {
+  if (!EFI_ERROR (Status) && (Size >= sizeof (CHAR16))) {
+    Text[Size / sizeof (CHAR16) - 1] = L'\0';
+  }
+  if (!EFI_ERROR (Status) && (Text[0] != L'\0')) {
     UnicodeSPrint (Label, LabelChars * sizeof (CHAR16), L"diag: %s", Text);
     UniXNULog ("boot-diag: %s", Label);
   }
@@ -1723,7 +1734,7 @@ UniXNUConfigLoad (
     UniXNULog ("config: none found, using built-in configuration");
   }
 
-  ApplyBootDiagnostic (Label, ARRAY_SIZE (Label));
+  ApplyBootDiagnostic (Config, Label, ARRAY_SIZE (Label));
   Config->SourceLabel = AllocateCopyPool (StrSize (Label), Label);
 
   //

@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 from . import kernel as kernel_step
+from . import logconfig
 from .command_line import (
     DARWINBOOT_COMMAND_LINE_BYTES, CommandLineError, check_args as check_command_args,
     compact_ufs_nonce,
@@ -129,6 +130,33 @@ def skip_setup_seed(ctx, base, tool_path, tool_args=()):
     return seed
 
 
+
+def entry_probe_requested(probe_spec):
+    """Whether the board or command line explicitly requested an entry probe."""
+    return bool(
+        probe_spec.get('panic_screen') or
+        probe_spec.get('entry_probe_reset_delay') or
+        probe_spec.get('entry_probe_no_reset') or
+        probe_spec.get('entry_probe_reset_after_address') is not None or
+        probe_spec.get('panic_after') or
+        probe_spec.get('console_after'))
+
+
+def configure_debug_probe(probe_spec, debug_enabled):
+    """Debug builds show the XNU entry stages without a reset unless a probe
+    explicitly asked for something else. Debug-off builds emit no probe."""
+    if debug_enabled and not entry_probe_requested(probe_spec):
+        probe_spec['entry_probe_no_reset'] = True
+    return probe_spec
+
+
+def config_logging_block(board):
+    """Write the menu-relevant debug switch without coupling it to serial."""
+    logging = logconfig.settings(board)
+    if logging is None:
+        return ''
+    return '[logging]\ndebug = %s\n' % ('true' if logging['debug'] else 'false')
+
 def entry_probe_mode(probe_spec):
     if probe_spec.get('entry_probe_no_reset'):
         return ['--no-reset']
@@ -143,6 +171,8 @@ def build(ctx, kernel=None):
         raise Error('board.toml has no [payload]')
     args = ctx.args
     probe_spec = dict(spec)
+    logging = logconfig.settings(ctx.board)
+    debug_enabled = bool(logging and logging["debug"])
     for key, attribute in (
             ('entry_probe_reset_delay', 'entry_probe_reset_delay'),
             ('entry_probe_no_reset', 'entry_probe_no_reset'),
@@ -225,10 +255,7 @@ def build(ctx, kernel=None):
     payloads.mkdir(parents=True)
     shutil.copyfile(kernel, payloads / 'kernel.macho')
     # The entry probe (stage bars, optional reset) is wanted with either setting; the panic screen is only one part of it.
-    if (probe_spec.get('panic_screen') or probe_spec.get('entry_probe_reset_delay') or
-            probe_spec.get('entry_probe_no_reset') or
-            probe_spec.get('entry_probe_reset_after_address') is not None or
-            probe_spec.get('panic_after') or probe_spec.get('console_after')):
+    if entry_probe_requested(probe_spec):
         probe = entry_probe_mode(probe_spec)
         screen = ['--panic-screen'] if probe_spec.get('panic_screen') or probe_spec.get('panic_after') else []
         if probe_spec.get('panic_after'):
@@ -316,10 +343,11 @@ def build(ctx, kernel=None):
     if theme not in ('default', 'oc-like'):
         raise Error(f'boot_menu_theme must be default or oc-like, got {theme!r}')
     ui_block = f'[ui]\ntheme = "{theme}"\n' if theme != 'default' else ''
+    logging_block = config_logging_block(ctx.board)
     initrd = 'initrd = "Payloads/scratch-data.img"\n' if data else ''
     loader = '' if spec.get('loader', 'firmware') == 'firmware' else '[[driver]]\npath = "Payloads/DarwinBoot.efi"\n'
     subtitle = f'subtitle = {json.dumps(spec["subtitle"])}\n' if spec.get('subtitle') else ''
-    config = (f'version = 1\n[boot]\ntimeout = {spec.get("timeout", 3)}\ndefault = "xnu"\n{ui_block}[kits]\nautoload = false\n{loader}'
+    config = (f'version = 1\n{logging_block}[boot]\ntimeout = {spec.get("timeout", 3)}\ndefault = "xnu"\n{ui_block}[kits]\nautoload = false\n{loader}'
               f'[[entry]]\nid = "xnu"\ntitle = {json.dumps(spec.get("title", "UniXNU"))}\n{subtitle}type = "xnu"\npath = "Payloads/kernel.macho"\n{initrd}'
               f'args = "{line}"\n')
     install = spec.get('install')

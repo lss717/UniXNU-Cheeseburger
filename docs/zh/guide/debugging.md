@@ -219,7 +219,7 @@ panic 屏幕把格式化后的 panic 消息和寄存器写到 framebuffer，并�
 
 ### 交接时的绿色条 {#green-bar}
 
-顶部绿色条由 DarwinBoot 的 `DarwinEnter` 在 `ExitBootServices` 之后绘制，随后才执行缓存维护、关闭 MMU 和跳转 XNU。持久化内核日志记录后续检查点，包括 `Darwin Kernel Version` 和 `SourceStorage: Data disk started`。framebuffer 保留加载器画面时，按最新内核检查点定位。
+当 `[logging] debug = true` 时，DarwinBoot 的 `DarwinEnter` 在 `ExitBootServices` 之后绘制绿色交接方块，随后才执行缓存维护、关闭 MMU 和跳转 XNU。同一有效 Debug 开关还会让 payload 安装不复位的蓝/品红入口探针，并允许 XNU 调度 `HB...` 心跳覆盖层；Debug 关闭时不会输出这些调试覆盖层。`serial` 只决定 USB 主机传输，与屏幕上的 Debug 显示策略相互独立。持久化内核日志记录后续检查点，包括 `Darwin Kernel Version` 和 `SourceStorage: Data disk started`。framebuffer 保留加载器画面时，按最新内核检查点定位。
 
 内核入口故障按以下步骤检查：
 

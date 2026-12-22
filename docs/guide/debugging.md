@@ -229,7 +229,7 @@ The selected callee runs normally, then the renderer maps the GOP framebuffer, d
 
 ### Green bar at handoff {#green-bar}
 
-The top green bar is drawn by DarwinBoot's `DarwinEnter` after `ExitBootServices`, before cache maintenance, MMU shutdown, and the branch to XNU. Persistent kernel logs identify later checkpoints, including `Darwin Kernel Version` and `SourceStorage: Data disk started`. Use the latest recorded kernel checkpoint when the framebuffer retains the loader screen.
+With `[logging] debug = true`, DarwinBoot's `DarwinEnter` draws the green handoff square after `ExitBootServices`, before cache maintenance, MMU shutdown, and the branch to XNU. The same effective Debug setting makes the payload install the no-reset blue/magenta entry probe and lets XNU schedule its `HB...` heartbeat overlay. When Debug is off, those debug overlays are not emitted; `serial` only selects the USB host transport and is independent of this display policy. Persistent kernel logs identify later checkpoints, including `Darwin Kernel Version` and `SourceStorage: Data disk started`. Use the latest recorded kernel checkpoint when the framebuffer retains the loader screen.
 
 For a failure at kernel entry:
 
