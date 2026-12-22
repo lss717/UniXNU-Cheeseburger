@@ -2326,8 +2326,12 @@ constexpr uint16_t kGaugeExpectedType = 0x0421U;
 constexpr uint32_t kBatteryRefreshMs = 2000U;
 constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
 
+// Keep IOPMPowerSource's already-published runtime class for this prelinked
+// kernel image.  A second OSMetaClass derived from an IOPMPowerSource in
+// __PRELINK_DATA reintroduces the same static-constructor binding hazard that
+// previously stopped early boot; the concrete C++ storage below therefore
+// inherits the base runtime identity and only implements the polling hooks.
 class CheeseburgerBattery : public IOPMPowerSource {
-    OSDeclareDefaultStructors(CheeseburgerBattery)
     QupI2CBus gaugeBus_;
     PmicButtons *pmic_ = nullptr;
     IOWorkLoop *workLoop_ = nullptr;
@@ -2512,7 +2516,7 @@ class CheeseburgerBattery : public IOPMPowerSource {
 
     static void timerFired(OSObject *owner, IOTimerEventSource *source)
     {
-        CheeseburgerBattery *self = OSDynamicCast(CheeseburgerBattery, owner);
+        CheeseburgerBattery *self = static_cast<CheeseburgerBattery *>(owner);
         if (self == nullptr || source == nullptr) return;
         (void)self->publishSnapshot(false);
         source->setTimeoutMS(kBatteryRefreshMs);
@@ -2551,8 +2555,6 @@ public:
         IOPMPowerSource::free();
     }
 };
-
-OSDefineMetaClassAndStructors(CheeseburgerBattery, IOPMPowerSource)
 
 CheeseburgerBattery *gBatteryService = nullptr;
 
