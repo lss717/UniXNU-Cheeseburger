@@ -1022,6 +1022,9 @@ constexpr uint32_t kButtonPower = 1U << 0;
 constexpr uint32_t kButtonVolumeUp = 1U << 1;
 constexpr uint32_t kButtonVolumeDown = 1U << 2;
 constexpr uint32_t kSystemHapticPulseUs = 16000U;
+constexpr uint32_t kActuatorPeakThreshold = 128U;
+constexpr uint32_t kActuatorMaxWindowUs = 160000U;
+constexpr uint32_t kActuatorSilenceGapUs = 25000U;
 
 class PmicButtons {
 public:
@@ -1060,6 +1063,11 @@ public:
     bool hapticWritePath_ = false;
     bool hapticFaulted_ = false;
     bool hapticLoggedFault_ = false;
+    bool actuatorWindowOpen_ = false;
+    bool actuatorLimitLogged_ = false;
+    uint64_t actuatorLastNonzeroNs_ = 0;
+    uint32_t actuatorWindowUs_ = 0;
+    uint32_t actuatorRequests_ = 0;
 
     void releaseMaps()
     {
@@ -1517,6 +1525,64 @@ public:
         return accepted;
     }
 
+    // AudioServerPlugIn's Actuator endpoint submits one mono PCM buffer at a
+    // time. Nonzero energy is latched into a bounded window of short PMIC
+    // pulses: silence closes the window, and one continuous nonzero stream can
+    // never hold the motor beyond kActuatorMaxWindowUs.
+    bool requestActuatorWindow(uint64_t peak, uint64_t frames, uint64_t sampleRate)
+    {
+        if (hapticStateLock_ == nullptr || frames == 0U || frames > 32768U ||
+            sampleRate < 8000U || sampleRate > 192000U) {
+            return false;
+        }
+        uint64_t nowNs = 0;
+        if (!hapticNowNs(&nowNs)) return false;
+        IOLockLock(hapticStateLock_);
+        if (!hapticReady_ || hapticFaulted_ ||
+            hapticMode_ != static_cast<uint32_t>(HapticMode::Enabled)) {
+            IOLockUnlock(hapticStateLock_);
+            return false;
+        }
+        const uint64_t gapNs = static_cast<uint64_t>(kActuatorSilenceGapUs) * 1000ULL;
+        if (actuatorLastNonzeroNs_ != 0U && nowNs > actuatorLastNonzeroNs_ &&
+            nowNs - actuatorLastNonzeroNs_ > gapNs) {
+            actuatorWindowOpen_ = false;
+            actuatorWindowUs_ = 0U;
+        }
+        if (peak < kActuatorPeakThreshold) {
+            IOLockUnlock(hapticStateLock_);
+            return false;
+        }
+        actuatorLastNonzeroNs_ = nowNs;
+        if (!actuatorWindowOpen_) {
+            actuatorWindowOpen_ = true;
+            actuatorWindowUs_ = 0U;
+        }
+        if (actuatorWindowUs_ >= kActuatorMaxWindowUs ||
+            haptic_.phase != HapticPhase::Idle) {
+            if (actuatorWindowUs_ >= kActuatorMaxWindowUs && !actuatorLimitLogged_) {
+                actuatorLimitLogged_ = true;
+                IOLog("CB-HAP actuator window-limited us=%u requests=%u\n",
+                      actuatorWindowUs_, actuatorRequests_);
+            }
+            IOLockUnlock(hapticStateLock_);
+            return false;
+        }
+        const bool accepted = hapticRequest(&haptic_, nowNs, kSystemHapticPulseUs, 0U);
+        if (accepted) {
+            actuatorWindowUs_ += kSystemHapticPulseUs;
+            ++actuatorRequests_;
+            if (actuatorRequests_ <= 24U) {
+                IOLog("CB-HAP actuator peak=%llu frames=%llu rate=%llu us=%u accepted=1\n",
+                      static_cast<unsigned long long>(peak),
+                      static_cast<unsigned long long>(frames),
+                      static_cast<unsigned long long>(sampleRate), actuatorWindowUs_);
+            }
+        }
+        IOLockUnlock(hapticStateLock_);
+        return accepted;
+    }
+
     bool requestHaptic(uint32_t durationUs, uint32_t delayUs)
     {
         if (!hapticReady_ || hapticMode_ != static_cast<uint32_t>(HapticMode::Enabled) ||
@@ -1566,6 +1632,11 @@ public:
         hapticFaulted_ = false;
         hapticLoggedFault_ = false;
         haptic_ = HapticMachine{};
+        actuatorWindowOpen_ = false;
+        actuatorLimitLogged_ = false;
+        actuatorLastNonzeroNs_ = 0U;
+        actuatorWindowUs_ = 0U;
+        actuatorRequests_ = 0U;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);
@@ -1851,6 +1922,7 @@ public:
                               IOMemoryDescriptor **memory);
     void noteAssetUpdate(const void *input, uint32_t inputSize);
     bool requestPulse(uint64_t state, uint64_t speed, uint64_t reserved);
+    bool submitActuator(uint64_t peak, uint64_t frames, uint64_t sampleRate);
     void noteSelector(uint32_t selector, uint32_t inputCount);
 };
 
@@ -1966,6 +2038,15 @@ bool CheeseburgerHapticsService::requestPulse(uint64_t state, uint64_t speed,
     return accepted;
 }
 
+bool CheeseburgerHapticsService::submitActuator(uint64_t peak, uint64_t frames,
+                                                uint64_t sampleRate)
+{
+    PmicButtons *pmic =
+        __atomic_load_n(&gSharedHapticPmic, __ATOMIC_ACQUIRE);
+    if (pmic == nullptr) return false;
+    return pmic->requestActuatorWindow(peak, frames, sampleRate);
+}
+
 void CheeseburgerHapticsService::noteSelector(uint32_t selector,
                                               uint32_t inputCount)
 {
@@ -2055,6 +2136,15 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
         return service_->requestPulse(first, second, third)
                    ? kIOReturnSuccess : kIOReturnBusy;
     }
+    if (selector == 3U) {
+        if (args->scalarInputCount != 3U || args->scalarInput == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        return service_->submitActuator(args->scalarInput[0],
+                                        args->scalarInput[1],
+                                        args->scalarInput[2])
+                   ? kIOReturnSuccess : kIOReturnBusy;
+    }
     return kIOReturnUnsupported;
 }
 
@@ -2098,7 +2188,7 @@ void registerHapticServices(PmicButtons *pmic)
             // backboardd hosts Haptics/ButtonResolver for the 20G81 UI.
             // Grant only this bounded service client past the user-client MACF
             // check; the hardware still uses the existing PMIC state machine.
-            service->setProperty("NativeSandboxGrantProcess", "backboardd");
+            service->setProperty("NativeSandboxGrantProcess", "backboardd,mediaserverd");
             attached = service->attach(parent);
             if (attached) started = service->start(parent);
             if (started) {
