@@ -117,6 +117,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('submitActuator(uint64_t peak', source)
         self.assertIn('if (selector == 3U)', source)
         self.assertIn('kActuatorMaxWindowUs = 160000U', source)
+        self.assertIn('CB-HAP open svc=%s count=%u', source)
+        self.assertIn('CB-HAP actuator-call svc=%s peak=%llu', source)
         self.assertIn('registerHapticServices(&pmic_)', source)
         self.assertIn('kSystemHapticPulseUs = 16000U', source)
         self.assertNotIn('writeRegister', source)
@@ -207,7 +209,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         source = (ROOT / 'scripts/cheeseburger-haptics-hal.c').read_text(encoding='utf-8')
         self.assertIn('CFSTR("Actuator")', source)
         self.assertIn('IOConnectCallScalarMethod(haptic_connection, 3, inputs, 3', source)
-        self.assertIn('AppleSPUHapticsAudioDriver', source)
+        self.assertIn('IOServiceNameMatching("AppleSPUHapticsAudioDriver")', source)
+        self.assertNotIn('IOServiceMatching("AppleSPUHapticsAudioDriver")', source)
         self.assertIn('peak < 128', source)
         self.assertIn('CheeseburgerHaptics_Create', source)
         plist = (ROOT / 'scripts/cheeseburger-haptics-hal.plist').read_text(encoding='utf-8')
@@ -224,6 +227,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             self.assertIn('/private/var/ngpu/audio', patch)
             self.assertIn('/System/Library/Audio/Plug-Ins/HAL', patch)
             self.assertIn('native_gpu_addon4_stage', patch)
+            self.assertIn('CB-ADDON mount point=%s stage=%d status=%d', patch)
 
     def test_abi_builder_pins_20g81_and_checks_vtable(self):
         script = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')

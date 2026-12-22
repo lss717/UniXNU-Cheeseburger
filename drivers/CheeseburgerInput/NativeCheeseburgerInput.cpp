@@ -1834,6 +1834,7 @@ PmicButtons *gSharedHapticPmic = nullptr;
 volatile uint32_t gHapticPropertyLogs = 0U;
 volatile uint32_t gHapticServiceLogs = 0U;
 volatile uint32_t gHapticClientLogs = 0U;
+volatile uint32_t gActuatorClientLogs = 0U;
 
 struct HapticPropertyApply {
     IOService *service;
@@ -1956,6 +1957,9 @@ void CheeseburgerHapticsService::free()
 bool CheeseburgerHapticsService::handleOpen(IOService *, IOOptionBits, void *)
 {
     ++opens_;
+    if (opens_ <= 16U) {
+        IOLog("CB-HAP open svc=%s count=%u\n", getName(), opens_);
+    }
     return true;
 }
 
@@ -2140,10 +2144,18 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
         if (args->scalarInputCount != 3U || args->scalarInput == nullptr) {
             return kIOReturnBadArgument;
         }
-        return service_->submitActuator(args->scalarInput[0],
-                                        args->scalarInput[1],
-                                        args->scalarInput[2])
-                   ? kIOReturnSuccess : kIOReturnBusy;
+        const bool accepted = service_->submitActuator(args->scalarInput[0],
+                                                      args->scalarInput[1],
+                                                      args->scalarInput[2]);
+        if (__atomic_add_fetch(&gActuatorClientLogs, 1U, __ATOMIC_RELAXED) <= 24U) {
+            IOLog("CB-HAP actuator-call svc=%s peak=%llu frames=%llu rate=%llu accepted=%u\n",
+                  service_->getName(),
+                  static_cast<unsigned long long>(args->scalarInput[0]),
+                  static_cast<unsigned long long>(args->scalarInput[1]),
+                  static_cast<unsigned long long>(args->scalarInput[2]),
+                  accepted ? 1U : 0U);
+        }
+        return accepted ? kIOReturnSuccess : kIOReturnBusy;
     }
     return kIOReturnUnsupported;
 }

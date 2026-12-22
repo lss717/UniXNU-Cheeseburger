@@ -243,7 +243,8 @@ open_haptic_service(void)
         return false;
     }
     last_connect_attempt = now;
-    service = IOServiceGetMatchingService(0, IOServiceMatching("AppleSPUHapticsAudioDriver"));
+    /* Match the registered instance name, not the shared IOService class. */
+    service = IOServiceGetMatchingService(0, IOServiceNameMatching("AppleSPUHapticsAudioDriver"));
     if (service == 0) {
         pthread_mutex_unlock(&connect_lock);
         say("CB-HAL service unavailable\n");
