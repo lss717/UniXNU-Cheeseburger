@@ -46,7 +46,23 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 
 见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-`devices/cheeseburger` 是本仓库自行维护的干净实现。`DinnerABC/UniXNU-cheeseburger` 的 `ios-16.7.16` 分支仅作为参考资料，不复制其中的设备代码，也不把旧分支结果当作 iOS 16.6.1 目标的实机证据。
+### 主要参考项目与致谢
+
+感谢以下项目的维护者和贡献者。
+
+| 项目 | 参考内容 |
+| --- | --- |
+| [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 上游构建工具、设备移植框架和组件组织 |
+| [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit 服务、用户客户端和电源管理接口 |
+| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | 一加 5 的 `ios-16.7.16` 分支，仅供对照 |
+| [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | 一加 5 原厂设备树、振动马达和闪光灯驱动 |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO 分区、I²C 引脚复用、BQ27411 电量计和 SMB2 充电状态 |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 时钟、QUP I²C 控制器和 SPMI 仲裁器 |
+| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | XNU 电池状态发布和触感输出架构 |
+| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 触感设备树配置和 VirtualAudio 路由 |
+| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | [触感插件](scripts/cheeseburger-haptics-hal.c) 沿用其 AudioServerPlugIn 接口布局，保留 [MIT 许可声明](scripts/LICENSE.hakios-apollo) |
+
+本仓库独立维护 `devices/cheeseburger`，未复制 DinnerABC 分支的设备代码。iOS 16.6.1（20G81）的功能验证以本项目在一加 5 上的实测结果为准。
 
 ## 许可证
 
