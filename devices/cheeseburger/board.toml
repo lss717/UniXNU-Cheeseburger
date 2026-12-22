@@ -198,6 +198,13 @@ persistent_data = true
 [adt.root.string]
 "unixnu,board-id" = "oneplus,cheeseburger"
 
+# Match the two D21AP /product/haptics capability answers only.  The rest of
+# the Apple haptics hardware description remains absent; this A/B tests
+# whether userland capability gating was suppressing haptic requests.
+[adt.product.haptics.u32]
+closed-loop = 1
+supports-3rd-party-haptics = 1
+
 # The iOS profile supplies an early development boot-manifest-hash for
 # AppleImage4. Use this device's owner-set digest here so the later owner
 # publication accepts the preloaded identity without replacing it.
