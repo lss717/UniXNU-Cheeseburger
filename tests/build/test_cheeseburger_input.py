@@ -247,15 +247,16 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         combined = source + '\n' + pmic
         for token in (
                 'kPmicFlashPpid = 0x3d3U',
-                'kPmicChgrPpid = 0x310U',
-                'kPmicBatifPpid = 0x312U',
-                'kPmicUsbinPpid = 0x313U',
-                'kPmicMiscPpid = 0x316U',
+                'kPmicChgrPpid = 0x210U',
+                'kPmicBatifPpid = 0x212U',
+                'kPmicUsbinPpid = 0x213U',
+                'kPmicMiscPpid = 0x216U',
                 'kGaugeQupBase = 0x0c1b5000ULL',
                 'kGaugeQupConfig',
                 'kPmicChannelCount = 9U',
                 'torchOffsetWritable(offset)',
                 'torchCurrentCodeForLevel(level)',
+                'spmiMirrorReadValid(mirrorRead, rev2, mirrored)',
                 'forceTorchOffHardware(',
                 'kTorchAutoOffMs = 300000U',
                 'class AppleH6CamIn : public IOService',
@@ -269,7 +270,9 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'registerService();',
                 'updateStatus();',
                 'CB-TORCH on ',
-                'CB-BATT sample='):
+                'CB-BATT sample=',
+                'CB-BATT pmic slot=',
+                'publish=%s'):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
         self.assertIn('cheeseburger-torch', source)

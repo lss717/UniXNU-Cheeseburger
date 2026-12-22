@@ -165,6 +165,11 @@ int main()
     assert(torchStatusFault(1U, 0U));
     assert(torchStatusFault(0U, kFlashLedVphDroopFault));
     assert(!torchStatusFault(0U, 0x0fU));
+    assert(spmiMirrorReadValid(true, 0x34U, 0x34U));
+    assert(!spmiMirrorReadValid(true, 0x34U, 0x35U));
+    assert(!spmiMirrorReadValid(false, 0U, 0U));
+    assert(kPmicChgrPpid == 0x210U && kPmicBatifPpid == 0x212U);
+    assert(kPmicUsbinPpid == 0x213U && kPmicMiscPpid == 0x216U);
 
     // SMB2 charger state is read-only and distinguishes external power,
     // valid input, charging, and charger-confirmed termination.
