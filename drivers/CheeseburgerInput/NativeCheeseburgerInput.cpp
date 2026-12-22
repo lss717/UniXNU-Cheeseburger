@@ -1764,18 +1764,22 @@ volatile uint32_t gHapticPropertyLogs = 0U;
 volatile uint32_t gHapticServiceLogs = 0U;
 volatile uint32_t gHapticClientLogs = 0U;
 
-struct HapticPropertyLog {
-    const char *service;
+struct HapticPropertyApply {
+    IOService *service;
+    const char *serviceName;
     uint32_t emitted;
+    bool ok;
 };
 
-bool logHapticProperty(void *context, const OSSymbol *key, OSObject *value)
+bool applyHapticProperty(void *context, const OSSymbol *key, OSObject *value)
 {
-    HapticPropertyLog *log = static_cast<HapticPropertyLog *>(context);
-    if (log == nullptr || key == nullptr || log->emitted >= 6U) return false;
+    HapticPropertyApply *state = static_cast<HapticPropertyApply *>(context);
+    if (state == nullptr || state->service == nullptr || key == nullptr) return true;
+    if (!state->service->setProperty(key, value)) state->ok = false;
+    if (state->emitted >= 6U) return true;
     const uint32_t ordinal =
         __atomic_add_fetch(&gHapticPropertyLogs, 1U, __ATOMIC_RELAXED);
-    if (ordinal > kHapticPropertyLogLimit) return false;
+    if (ordinal > kHapticPropertyLogLimit) return true;
     const char *name = key->getCStringNoCopy();
     const char *kind = "obj";
     unsigned long long number = 0;
@@ -1799,8 +1803,8 @@ bool logHapticProperty(void *context, const OSSymbol *key, OSObject *value)
         number = str->getLength();
     }
     IOLog("CB-HAP prop svc=%s key=%s kind=%s value=%llx n=%u\n",
-          log->service, name, kind, number, ordinal);
-    ++log->emitted;
+          state->serviceName, name, kind, number, ordinal);
+    ++state->emitted;
     return true;
 }
 
@@ -1915,13 +1919,11 @@ IOReturn CheeseburgerHapticsService::newUserClient(task_t task, void *security,
 
 IOReturn CheeseburgerHapticsService::setProperties(OSObject *properties)
 {
-    IOReturn result = IOService::setProperties(properties);
     OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
-    if (dict != nullptr && dict->getCount() != 0U) {
-        HapticPropertyLog context = {getName(), 0U};
-        dict->iterateObjects(&context, logHapticProperty);
-    }
-    return result;
+    if (dict == nullptr || dict->getCount() == 0U) return kIOReturnBadArgument;
+    HapticPropertyApply context = {this, getName(), 0U, true};
+    dict->iterateObjects(&context, applyHapticProperty);
+    return context.ok ? kIOReturnSuccess : kIOReturnError;
 }
 
 IOReturn CheeseburgerHapticsService::copySharedMemory(UInt32 type,

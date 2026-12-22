@@ -105,6 +105,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('AppleSPUButtonDriver', source)
         self.assertIn('Button Haptics Asset Interface', source)
         self.assertIn('NativeSandboxGrantProcess', source)
+        self.assertIn('dict->iterateObjects(&context, applyHapticProperty)', source)
+        self.assertIn('return context.ok ? kIOReturnSuccess : kIOReturnError', source)
         self.assertIn('"backboardd"', source)
         self.assertIn('requestSystemHaptic()', source)
         self.assertIn('registerHapticServices(&pmic_)', source)
