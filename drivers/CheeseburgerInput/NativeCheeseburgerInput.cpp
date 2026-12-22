@@ -1505,8 +1505,12 @@ public:
             return false;
         }
         if (needWrite) {
-            if (spmiReadAt(rwChannel_[kFlashChannel], 0x01U, &torchLane_, &mirrored) ||
-                mirrored != rev2) {
+            const bool mirrorRead = rwChannel_[kFlashChannel] != 0U &&
+                spmiReadAt(rwChannel_[kFlashChannel], 0x01U, &torchLane_, &mirrored);
+            const bool mirrorValid = spmiMirrorReadValid(mirrorRead, rev2, mirrored);
+            IOLog("CB-TORCH mirror read=%d observed=%02x mirrored=%02x valid=%d err=%x\n",
+                  mirrorRead ? 1 : 0, rev2, mirrored, mirrorValid ? 1 : 0, lastError_);
+            if (!mirrorValid) {
                 lastError_ = 0x505U;
                 torchReady_ = false;
                 torchWritePath_ = false;
@@ -1547,26 +1551,47 @@ public:
         static const uint16_t ppids[4] = {
             kPmicChgrPpid, kPmicBatifPpid, kPmicUsbinPpid, kPmicMiscPpid,
         };
+        static const uint8_t sample_offsets[4] = {
+            kChgrStatus1, kBatIfaceIntRtSts, kUsbinIntRtSts, kPowerPathStatus,
+        };
+        bool allMapped = true;
         for (uint32_t i = 0; i < 4U; ++i) {
             const uint32_t channel = kChgrChannel + i;
             apid_[channel] = findApid(ppids[i]);
-            if (apid_[channel] < 0) {
-                lastError_ = 0x600U | i;
-                return false;
+            uint8_t sample = 0;
+            bool sampleRead = false;
+            bool mapped = false;
+            bool matches = false;
+            if (apid_[channel] >= 0) {
+                const uint32_t apid = static_cast<uint32_t>(apid_[channel]);
+                owner_[channel] =
+                    readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+                mapWord_[channel] = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+                matches = spmiOwnerAllowed(owner_[channel]) &&
+                          spmiMappingMatches(mapWord_[channel], ppids[i]);
+                if (matches) {
+                    mapped = mapChannel(channel, apid_[channel], false);
+                    if (mapped) {
+                        sampleRead = spmiReadAt(channel_[channel], sample_offsets[i],
+                                                nullptr, &sample);
+                    }
+                }
             }
-            const uint32_t apid = static_cast<uint32_t>(apid_[channel]);
-            owner_[channel] =
-                readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
-            mapWord_[channel] = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
-            if (!spmiOwnerAllowed(owner_[channel]) ||
-                !spmiMappingMatches(mapWord_[channel], ppids[i])) {
-                lastError_ = 0x604U | i;
-                return false;
+            IOLog("CB-BATT pmic slot=%u sid=%u pid=%02x ppid=%03x apid=%d own=%u map=%x "
+                  "match=%d mapped=%d off=%02x val=%02x rok=%d err=%x\n",
+                  i, ppids[i] >> 8, ppids[i] & 0xffU, ppids[i], apid_[channel],
+                  owner_[channel], mapWord_[channel], matches ? 1 : 0,
+                  mapped ? 1 : 0, sample_offsets[i], sample,
+                  sampleRead ? 1 : 0, lastError_);
+            if (!matches || !mapped || !sampleRead) {
+                allMapped = false;
+                if (!matches) lastError_ = 0x604U | i;
+                else if (!mapped) lastError_ = 0x608U | i;
+                else lastError_ = 0x60cU;
             }
-            if (!mapChannel(channel, apid_[channel], false)) {
-                lastError_ = 0x608U | i;
-                return false;
-            }
+        }
+        if (!allMapped) {
+            return false;
         }
         chargerReady_ = true;
         batteryMode_ = mode;
@@ -2448,7 +2473,7 @@ class CheeseburgerBattery : public IOPMPowerSource {
             ++invalidSamples_;
             return false;
         }
-        if (forceLog || !haveGaugeSnapshot_ || (ticks_ % kBatterySlowEvery) == 0U) {
+        if (!haveGaugeSnapshot_ || (ticks_ % kBatterySlowEvery) == 0U) {
             if (!readGaugeValues()) {
                 ++invalidSamples_;
                 if (invalidSamples_ <= 8U) {
@@ -2528,9 +2553,24 @@ public:
     bool startPolling(PmicButtons *pmic)
     {
         pmic_ = pmic;
-        if (pmic_ == nullptr || !pmic_->chargerReadAvailable() || !probeGauge()) {
-            return false;
+        if (pmic_ == nullptr || !probeGauge()) return false;
+        const bool gaugeRead = readGaugeValues();
+        if (gaugeRead) {
+            IOLog("CB-BATT gauge sample type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d "
+                  "charger=%d publish=%s\n",
+                  gaugeType_, soc_, remainingMah_, voltageMv_,
+                  -static_cast<int32_t>(currentRawMa_),
+                  static_cast<int32_t>(tempRaw_) - 2731,
+                  pmic_->chargerReadAvailable() ? 1 : 0,
+                  pmic_->chargerReadAvailable() ? "deferred" : "withheld");
+        } else {
+            IOLog("CB-BATT gauge sample invalid err=%x phase=%x charger=%d\n",
+                  gaugeBus_.lastError_, gaugeBus_.lastPhase_,
+                  pmic_->chargerReadAvailable() ? 1 : 0);
         }
+        // Charger state is independent from the gauge.  Never publish a
+        // fabricated external/charging boolean when SMB2 is unavailable.
+        if (!pmic_->chargerReadAvailable() || !gaugeRead) return false;
         workLoop_ = IOWorkLoop::workLoop();
         if (workLoop_ == nullptr) return false;
         timer_ = IOTimerEventSource::timerEventSource(this, timerFired);
@@ -2560,10 +2600,8 @@ CheeseburgerBattery *gBatteryService = nullptr;
 
 void startBatteryService(PmicButtons *pmic)
 {
-    if (gBatteryService != nullptr || pmic == nullptr ||
-        !pmic->chargerReadAvailable()) {
-        IOLog("CB-BATT service unavailable charger=%d\n",
-              pmic && pmic->chargerReadAvailable() ? 1 : 0);
+    if (gBatteryService != nullptr || pmic == nullptr) {
+        IOLog("CB-BATT service unavailable pmic=%d\n", pmic ? 1 : 0);
         return;
     }
     IOService *platform = IOService::getPlatform();

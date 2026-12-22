@@ -425,14 +425,15 @@ static inline void hapticLock(HapticMachine *machine)
 
 
 // PMI8998 flash and SMB2 charger blocks share the same SPMI arbiter as the
-// haptic and button blocks.  The flash block is PPID 0x3d3; the charger is
-// split across CHGR/BATIF/USBIN/MISC PPIDs.  These helpers cover only the
-// verified offsets and the read-only charger state interpretation.
+// haptic and button blocks.  The flash block is on SID 3 (PPID 0x3d3); the
+// SMB2 charger is on PMI8998 SID 2 and is split across CHGR/BATIF/USBIN/MISC
+// PPIDs 0x210/0x212/0x213/0x216.  These helpers cover only verified offsets
+// and the read-only charger state interpretation.
 constexpr uint16_t kPmicFlashPpid = 0x3d3U;
-constexpr uint16_t kPmicChgrPpid = 0x310U;
-constexpr uint16_t kPmicBatifPpid = 0x312U;
-constexpr uint16_t kPmicUsbinPpid = 0x313U;
-constexpr uint16_t kPmicMiscPpid = 0x316U;
+constexpr uint16_t kPmicChgrPpid = 0x210U;
+constexpr uint16_t kPmicBatifPpid = 0x212U;
+constexpr uint16_t kPmicUsbinPpid = 0x213U;
+constexpr uint16_t kPmicMiscPpid = 0x216U;
 
 constexpr uint8_t kFlashLedStatus1 = 0x08U;
 constexpr uint8_t kFlashLedStatus2 = 0x09U;
@@ -490,6 +491,16 @@ static inline uint8_t torchCurrentCodeForLevel(uint32_t level)
 static inline bool torchStatusFault(uint8_t status1, uint8_t status2)
 {
     return status1 != 0U || (status2 & kFlashLedVphDroopFault) != 0U;
+}
+
+// A write-path mirror check is valid only when both the observer read and the
+// mirrored read-path read completed and returned the same byte.  Keeping the
+// read success bit explicit prevents a failed read with a zero-initialized
+// destination from being mistaken for a matching zero revision.
+static inline bool spmiMirrorReadValid(bool readOk, uint8_t observed,
+                                        uint8_t mirrored)
+{
+    return readOk && observed == mirrored;
 }
 
 struct ChargerSignals {
