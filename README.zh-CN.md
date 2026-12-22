@@ -35,7 +35,7 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 
 | 仓库 | 内容 |
 | --- | --- |
-| [UniXNU-msm8998](https://github.com/lss717/UniXNU-msm8998) | 构建工具、组件目录与源码、ARM64 支持、OS 配置、UEFI package、文档 |
+| [UniXNU-Cheeseburger](https://github.com/lss717/UniXNU-Cheeseburger) | 构建工具、组件目录与源码、ARM64 支持、OS 配置、UEFI package、文档 |
 | `devices/cheeseburger/` | 由本仓库维护的一加 5 板级配置、DTS、打包和设备运行时 |
 | [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | 外部 MSM8998 SoC 支持，固定到 `8227828eb1706b51aea9762bd46006328d91db26` |
 | [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | 一加 5 的外部 MSM8998 UEFI 后端，固定到 `unixnu-cheeseburger` 分支的 `f3ca800eaf67a0450ee3445560da463cc0eab05c` |

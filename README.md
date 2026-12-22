@@ -33,7 +33,7 @@ Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](http
 
 | Repository | Contents |
 | --- | --- |
-| [UniXNU-msm8998](https://github.com/lss717/UniXNU-msm8998) | Build tools, component catalog and source, ARM64 support, OS profiles, UEFI package, documentation |
+| [UniXNU-Cheeseburger](https://github.com/lss717/UniXNU-Cheeseburger) | Build tools, component catalog and source, ARM64 support, OS profiles, UEFI package, documentation |
 | `devices/cheeseburger/` | OnePlus 5 board configuration, DTS, packaging and device-specific runtime work, maintained in this repository |
 | [UniXNU-msm8998-common](https://github.com/lss717/UniXNU-msm8998-common) | External MSM8998 SoC support pinned to `8227828eb1706b51aea9762bd46006328d91db26` |
 | [edk2-msm8998](https://github.com/lss717/edk2-msm8998) | External MSM8998 UEFI backend for cheeseburger, pinned to `f3ca800eaf67a0450ee3445560da463cc0eab05c` on `unixnu-cheeseburger` |
