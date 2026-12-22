@@ -12,9 +12,6 @@ using namespace cheeseburger_input;
 
 constexpr uint8_t kTouchI2CAddress = 0x20;
 constexpr uint64_t kQupBase = 0x0c179000ULL;
-constexpr uint32_t kQupBytes = 0x600U;
-constexpr uint64_t kGccBase = 0x00100000ULL;
-constexpr uint32_t kGccBytes = 0x000b0000U;
 constexpr uint64_t kTouchPinsBase = 0x03d57000ULL; // TLMM EAST GPIO87
 constexpr uint32_t kTouchPinsBytes = 0x3000U;
 

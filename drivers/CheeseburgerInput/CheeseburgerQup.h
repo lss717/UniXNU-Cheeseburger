@@ -3,11 +3,14 @@
 // configuration is supplied by the touch and battery owners.
 #pragma once
 
+#include "CheeseburgerInputCore.h"
 #include "CheeseburgerMmio.h"
 #include <IOKit/IOLib.h>
 #include <string.h>
 
 namespace {
+
+using namespace cheeseburger_input;
 
 constexpr uint64_t kGccBase = 0x00100000ULL;
 constexpr uint32_t kGccBytes = 0x000b0000U;
