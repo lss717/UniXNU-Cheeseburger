@@ -29,9 +29,12 @@ ASM_FUNC(DarwinFlush)
   ret
 
 // x0=boot_args PA, x1=entry PA, x2=owned PA, x3=owned size, x4=frame buffer
-// PA (0 for none), x5=its size in bytes. EL1 only.
+// PA (0 for none), x5=its size in bytes, x6=debug display enabled. EL1 only.
 ASM_FUNC(DarwinEnter)
   msr daifset, #15
+  // The handoff square is a debug artifact and must stay hidden when the
+  // effective Debug setting is off.
+  cbz x6, 2f
   // Paint a 24x24 green square (BGRA 0xFF00FF00) in the bottom-right corner
   // (slot 0 of 3: x=width-120, y=height-48; 12px gap, 24px edge margin)
   // before cache maintenance, MMU shutdown and the branch to the kernel.

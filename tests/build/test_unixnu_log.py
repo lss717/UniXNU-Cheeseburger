@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from unixnu import log as unixnu_log
 from unixnu import logconfig
+from unixnu import payload as payload_step
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -247,6 +248,66 @@ class UsbFrameTests(unittest.TestCase):
         self.assertEqual(decode.command, "log")
         self.assertEqual(decode.log_mode, "decode")
         self.assertEqual(decode.input, Path("live.bin"))
+
+
+class DebugDisplayControlTests(unittest.TestCase):
+    def test_debug_probe_is_automatic_no_reset_only_when_debug_is_on(self):
+        off = {}
+        self.assertIs(payload_step.configure_debug_probe(off, False), off)
+        self.assertEqual(off, {})
+
+        on = {}
+        payload_step.configure_debug_probe(on, True)
+        self.assertEqual(on, {"entry_probe_no_reset": True})
+
+        explicit = {"entry_probe_reset_delay": 6}
+        payload_step.configure_debug_probe(explicit, True)
+        self.assertEqual(explicit, {"entry_probe_reset_delay": 6})
+
+        explicit_off = {"entry_probe_no_reset": True}
+        payload_step.configure_debug_probe(explicit_off, False)
+        self.assertEqual(explicit_off, {"entry_probe_no_reset": True})
+
+    def test_payload_menu_logging_block_carries_debug_without_serial(self):
+        for debug in (False, True):
+            text = payload_step.config_logging_block(
+                {"logging": {"debug": debug, "serial": not debug,
+                             "sinks": ["usb"]}})
+            parsed = tomllib.loads(text)
+            self.assertEqual(parsed, {"logging": {"debug": debug}})
+            self.assertNotIn("serial", parsed["logging"])
+
+    def test_debug_controls_are_not_serial_gated(self):
+        payload = (ROOT / "scripts/unixnu/payload.py").read_text(encoding="utf-8")
+        self.assertIn("logging = logconfig.settings(ctx.board)", payload)
+        self.assertIn('debug_enabled = bool(logging and logging["debug"])', payload)
+        self.assertIn("configure_debug_probe(probe_spec, debug_enabled)", payload)
+        self.assertIn("logging_block = config_logging_block(ctx.board)", payload)
+        self.assertNotIn('logging["serial"]', payload)
+
+        entry = (ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/Entry.S").read_text(encoding="utf-8")
+        self.assertIn("x6=debug display enabled", entry)
+        self.assertIn("cbz x6, 2f", entry)
+
+        darwin = (ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c").read_text(encoding="utf-8")
+        self.assertIn('CompareMem (Name, "unixnu-log", 11)', darwin)
+        self.assertIn('AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "debug")', darwin)
+        self.assertIn("DebugEnabled ? 1 : 0", darwin)
+
+        patch = (ROOT / "devices/cheeseburger/patches/xnu/cheeseburger-desktop-observe.patch").read_text(encoding="utf-8")
+        self.assertIn('SecureDTLookupEntry(NULL, "/chosen/unixnu-log", &log)', patch)
+        self.assertIn("cb_obs_debug_enabled = (value == 1U)", patch)
+        self.assertIn("__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0", patch)
+
+    def test_boot_menu_diag_requires_debug_and_nonempty_retained_value(self):
+        config = (ROOT / "package/UniXNUPkg/Library/UniXNULib/Config.c").read_text(encoding="utf-8")
+        self.assertIn('Logging         = TomlGet (Root, "logging");', config)
+        self.assertIn('Config->Debug   = TomlGetBoolean (Logging, "debug", FALSE);', config)
+        self.assertIn("if (!Config->Debug) {", config)
+        self.assertIn(r"if (!EFI_ERROR (Status) && (Text[0] != L'\0')) {", config)
+        self.assertIn("ApplyBootDiagnostic (Config, Label, ARRAY_SIZE (Label));", config)
+        # The residual variable is deliberately not cleared: only its visibility is gated.
+        self.assertNotIn("SetVariable (\n    (CHAR16 *)mBootDiagName", config.split("ApplyBootDiagnostic", 1)[1])
 
 
 if __name__ == "__main__":
