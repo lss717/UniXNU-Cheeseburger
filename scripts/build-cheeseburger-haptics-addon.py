@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build the cheeseburger haptics NGPUADD2 addon and optionally extend its owner trust cache."""
+"""Build the cheeseburger peripheral NGPUADD2 addon and optionally extend its owner trust cache.
+
+The addon contains the guarded Actuator audio HAL and the H6ISP flashlight
+plug-in.  Haptics remains available as the fallback image; flashlight and
+battery do not depend on the Actuator bridge opening.
+"""
 import argparse
 import hashlib
 import json
@@ -34,6 +39,8 @@ def main():
                         help='mounted 20G81 system cryptex root')
     parser.add_argument('--driver-dir', type=Path,
                         help='prebuilt CheeseburgerHaptics.driver')
+    parser.add_argument('--torch-plugin', type=Path,
+                        help='prebuilt H6ISP.mediacapture')
     parser.add_argument('--trust-in', type=Path,
                         help='original trust-cache bundle to extend')
     parser.add_argument('--trust-out', type=Path,
@@ -52,9 +59,20 @@ def main():
             driver = work / 'CheeseburgerHaptics.driver'
         if not (driver / 'CheeseburgerHaptics').is_file():
             raise SystemExit('missing built HAL driver: ' + str(driver))
+        plugin = args.torch_plugin
+        if plugin is None:
+            torch_dir = work / 'torch'
+            run(['python3', ROOT / 'scripts/build-cheeseburger-torch-plugin.py',
+                 '--out', torch_dir])
+            plugin = torch_dir / 'H6ISP.mediacapture'
+        if not plugin.is_file():
+            raise SystemExit('missing built torch plug-in: ' + str(plugin))
         base = work / 'base.bin'
         base.write_bytes(b'NGPUADD2' + struct.pack('<IIQ', 0, 0, 24))
-        pairs = ['audio/CheeseburgerHaptics.driver', driver]
+        pairs = [
+            'audio/CheeseburgerHaptics.driver', driver,
+            'media/H6ISP.mediacapture', plugin,
+        ]
         preserved = []
         for bundle in sorted(p for p in hal_source.iterdir() if p.is_dir()):
             pairs += [f'audio/{bundle.name}', bundle]
@@ -62,13 +80,15 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         run(['python3', ROOT / 'scripts/addon-add-dir.py', base, args.output, *pairs])
         if args.trust_in:
-            digest = cdhash(driver / 'CheeseburgerHaptics')
             run(['python3', ROOT / 'scripts/trust-append-module.py', args.trust_in,
-                 args.trust_out, digest])
+                 args.trust_out, cdhash(driver / 'CheeseburgerHaptics'),
+                 cdhash(plugin)])
         report = {
             'addon': str(args.output),
             'addon_sha256': hashlib.sha256(args.output.read_bytes()).hexdigest(),
             'driver_cdhash': cdhash(driver / 'CheeseburgerHaptics'),
+            'torch_plugin_cdhash': cdhash(plugin),
+            'torch_plugin_sha256': hashlib.sha256(plugin.read_bytes()).hexdigest(),
             'preserved_system_hal': preserved,
         }
         if args.trust_out:

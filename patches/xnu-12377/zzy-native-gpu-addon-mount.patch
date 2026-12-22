@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index 9969eb6f..166272c7 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8123,6 +8123,333 @@ uint64_t native_owner_data_seed_base, native_owner_data_seed_size;
+@@ -8123,6 +8123,341 @@ uint64_t native_owner_data_seed_base, native_owner_data_seed_size;
  uint8_t native_owner_data_seed_sha256[32];
  char native_owner_data_device_path[64];
  
@@ -21,6 +21,8 @@ index 9969eb6f..166272c7 100644
 +volatile int native_gpu_addon3_status = -1;
 +volatile int native_gpu_addon4_stage = 0;
 +volatile int native_gpu_addon4_status = -1;
++volatile int native_gpu_addon5_stage = 0;
++volatile int native_gpu_addon5_status = -1;
 +static void
 +native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const char *source, size_t source_size,
 +    const char *point, size_t point_size, const char *visible, const char *own, volatile int *stage, volatile int *status)
@@ -321,6 +323,12 @@ index 9969eb6f..166272c7 100644
 +	    "/System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver/Info.plist",
 +	    "/System/Library/Audio/Plug-Ins/HAL/CheeseburgerHaptics.driver/Info.plist", &native_gpu_addon4_stage,
 +	    &native_gpu_addon4_status);
++	/* Sealed 20G81 keeps MediaCapture empty; present only the owner H6ISP flashlight bridge. */
++	static const char media_source[] = "/private/var/ngpu/media", media_point[] = "/System/Library/MediaCapture";
++	native_gpu_addon_mount(p, scratch, 0xc00, media_source, sizeof(media_source), media_point, sizeof(media_point),
++	    "/System/Library/MediaCapture/H6ISP.mediacapture",
++	    "/System/Library/MediaCapture/H6ISP.mediacapture", &native_gpu_addon5_stage,
++	    &native_gpu_addon5_status);
 +	/* The default iPadOS 17 wallpaper's layered animation with PNG images in place of its HEIC ones (no hardware HEVC decoder here).
 +	 * The overlay carries the animation's documents and the PNG images; the sealed assets directory stays visible below it. */
 +	static const char wallpaper_source[] = "/private/var/ngpu/wallpaper",
