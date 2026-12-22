@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index 9969eb6f..166272c7 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8123,6 +8123,323 @@ uint64_t native_owner_data_seed_base, native_owner_data_seed_size;
+@@ -8123,6 +8123,333 @@ uint64_t native_owner_data_seed_base, native_owner_data_seed_size;
  uint8_t native_owner_data_seed_sha256[32];
  char native_owner_data_device_path[64];
  
@@ -319,7 +319,8 @@ index 9969eb6f..166272c7 100644
 +	native_gpu_addon_mount(p, scratch, 0xa00, audio_source, sizeof(audio_source), audio_point, sizeof(audio_point),
 +	    "/System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver/Info.plist",
 +	    "/System/Library/Audio/Plug-Ins/HAL/CheeseburgerHaptics.driver/Info.plist", &native_gpu_addon4_stage,
-+	    &native_gpu_addon4_status);+	/* The default iPadOS 17 wallpaper's layered animation with PNG images in place of its HEIC ones (no hardware HEVC decoder here).
++	    &native_gpu_addon4_status);
++	/* The default iPadOS 17 wallpaper's layered animation with PNG images in place of its HEIC ones (no hardware HEVC decoder here).
 +	 * The overlay carries the animation's documents and the PNG images; the sealed assets directory stays visible below it. */
 +	static const char wallpaper_source[] = "/private/var/ngpu/wallpaper",
 +	    wallpaper_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
@@ -334,7 +335,7 @@ index 9969eb6f..166272c7 100644
  static int
  native_owner_data_prepare(proc_t p, user_addr_t scratch)
  {
-@@ -8181,6 +8496,7 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+@@ -8181,6 +8506,7 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
  	if (actual != device || (vfs_flags(data_mount) & MNT_RDONLY) ||
  	    strcmp(vfs_statfs(data_mount)->f_fstypename, "apfs")) error = EINVAL;
  	if (!error) native_owner_data_stage = 4;
