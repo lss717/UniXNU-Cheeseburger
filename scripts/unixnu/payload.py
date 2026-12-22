@@ -198,6 +198,7 @@ def build(ctx, kernel=None):
         value = getattr(args, attribute, None)
         if value is not None:
             probe_spec[key] = value
+    configure_debug_probe(probe_spec, debug_enabled)
     kernel = expand(kernel or getattr(args, 'kernel', None) or ctx.work / 'kernel/kernel.macho')
     if not kernel.is_file():
         raise Error(f'kernel not found: {kernel}; run "unixnu build kernel" or pass --kernel FILE')
