@@ -205,6 +205,7 @@ index 84b9a67..f85f560 100644
 + * far backboardd and SpringBoard get and asks video_console.c to draw two
 + * distinct CPU patterns during normal scheduling, then stops drawing them.
 + */
++extern volatile unsigned int cb_obs_debug_enabled;
 +extern void cb_vm_shared_region_get_slide_info(struct task *task,
 +    uint32_t *slide, uint64_t *base);
 +extern void cb_obs_task_cpu_time(task_t task, uint64_t *user_ms,
@@ -394,7 +395,6 @@ index 84b9a67..f85f560 100644
 +	char last_exit_desc[96];
 +};
 +
-+extern volatile unsigned int cb_obs_debug_enabled;
 +static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
 +	{ "backboardd", 0 },
 +	{ "SpringBoard", 0 },
