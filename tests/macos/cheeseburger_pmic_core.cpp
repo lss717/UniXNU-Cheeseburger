@@ -147,6 +147,41 @@ int main()
     hapticStopped(&c, true);
     assert(c.phase == HapticPhase::Idle);
 
+    // Torch writes stay on the verified PMI8998 flash block offsets, and
+    // level 1..1000 maps to one..twenty 12.5 mA steps (code 0..19).
+    assert(torchOffsetWritable(kFlashLedEnable));
+    assert(torchOffsetWritable(kFlashLedModuleCtrl));
+    assert(torchOffsetWritable(kFlashLedIres));
+    assert(torchOffsetWritable(kFlashLedCurrentBase));
+    assert(torchOffsetWritable(kFlashLedCurrentBase + 1U));
+    assert(!torchOffsetWritable(kFlashLedStatus1));
+    assert(!torchOffsetWritable(0xffU));
+    assert(torchCurrentCodeForLevel(0U) == 0U);
+    assert(torchCurrentCodeForLevel(1U) == 0U);
+    assert(torchCurrentCodeForLevel(50U) == 0U);
+    assert(torchCurrentCodeForLevel(51U) == 1U);
+    assert(torchCurrentCodeForLevel(1000U) == 19U);
+    assert(!torchStatusFault(0U, 0U));
+    assert(torchStatusFault(1U, 0U));
+    assert(torchStatusFault(0U, kFlashLedVphDroopFault));
+    assert(!torchStatusFault(0U, 0x0fU));
+
+    // SMB2 charger state is read-only and distinguishes external power,
+    // valid input, charging, and charger-confirmed termination.
+    ChargerSignals charging = parseChargerSignals(2U, 0x80U, 0U, 0x10U, 0x11U);
+    assert(charging.batteryPresent && charging.vbusPresent && charging.usbOnline);
+    assert(charging.externalConnected && charging.validInput);
+    assert(charging.externalChargeCapable && charging.charging && !charging.fullyCharged);
+    assert(charging.chargeState == 2U);
+    ChargerSignals full = parseChargerSignals(5U, 0x80U, 0U, 0x10U, 0x11U);
+    assert(full.externalConnected && full.validInput && !full.charging && full.fullyCharged);
+    ChargerSignals paused = parseChargerSignals(6U, 0x80U, 0U, 0x10U, 0x11U);
+    assert(paused.externalConnected && paused.externalChargeCapable && !paused.charging);
+    ChargerSignals unplugged = parseChargerSignals(0U, 0U, 0U, 0U, 0U);
+    assert(!unplugged.externalConnected && !unplugged.charging && !unplugged.fullyCharged);
+    ChargerSignals missing = parseChargerSignals(0U, 0x80U, 0x10U, 0x10U, 0x11U);
+    assert(!missing.batteryPresent && !missing.charging && !missing.fullyCharged);
+
     std::puts("PASS: cheeseburger PMIC/SPMI core regressions");
     return 0;
 }

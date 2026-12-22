@@ -423,4 +423,106 @@ static inline void hapticLock(HapticMachine *machine)
     if (machine != nullptr) machine->phase = HapticPhase::Locked;
 }
 
+
+// PMI8998 flash and SMB2 charger blocks share the same SPMI arbiter as the
+// haptic and button blocks.  The flash block is PPID 0x3d3; the charger is
+// split across CHGR/BATIF/USBIN/MISC PPIDs.  These helpers cover only the
+// verified offsets and the read-only charger state interpretation.
+constexpr uint16_t kPmicFlashPpid = 0x3d3U;
+constexpr uint16_t kPmicChgrPpid = 0x310U;
+constexpr uint16_t kPmicBatifPpid = 0x312U;
+constexpr uint16_t kPmicUsbinPpid = 0x313U;
+constexpr uint16_t kPmicMiscPpid = 0x316U;
+
+constexpr uint8_t kFlashLedStatus1 = 0x08U;
+constexpr uint8_t kFlashLedStatus2 = 0x09U;
+constexpr uint8_t kFlashLedSafetyBase = 0x40U;
+constexpr uint8_t kFlashLedCurrentBase = 0x43U;
+constexpr uint8_t kFlashLedModuleCtrl = 0x46U;
+constexpr uint8_t kFlashLedIres = 0x47U;
+constexpr uint8_t kFlashLedStrobeBase = 0x49U;
+constexpr uint8_t kFlashLedEnable = 0x4cU;
+constexpr uint8_t kFlashLedSafetyDisabled = 0x13U;
+constexpr uint8_t kFlashLedVphDroopFault = 1U << 4;
+constexpr uint32_t kTorchLevelMax = 1000U;
+constexpr uint32_t kTorchCurrentSteps = 20U;       // 12.5 mA .. 250 mA per channel
+constexpr uint32_t kTorchAutoOffMs = 300000U;
+constexpr uint8_t kFlashChannelsMask = 0x03U;
+
+constexpr uint8_t kChgrStatus1 = 0x06U;
+constexpr uint8_t kChgrStatus5 = 0x0bU;
+constexpr uint8_t kBatIfaceIntRtSts = 0x10U;
+constexpr uint8_t kUsbinIntRtSts = 0x10U;
+constexpr uint8_t kPowerPathStatus = 0x0bU;
+
+static inline bool torchOffsetWritable(uint8_t offset)
+{
+    switch (offset) {
+    case kFlashLedSafetyBase:
+    case kFlashLedSafetyBase + 1U:
+    case kFlashLedCurrentBase:
+    case kFlashLedCurrentBase + 1U:
+    case kFlashLedModuleCtrl:
+    case kFlashLedIres:
+    case kFlashLedStrobeBase:
+    case kFlashLedStrobeBase + 1U:
+    case kFlashLedEnable:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Two rear torch channels are driven together.  Levels 1..1000 quantize to
+// the module's 20 verified 12.5 mA steps (12.5 mA at level 1, 250 mA at
+// level 1000 per channel), and code 0 still produces one step.
+static inline uint8_t torchCurrentCodeForLevel(uint32_t level)
+{
+    if (level == 0U) return 0U;
+    if (level > kTorchLevelMax) level = kTorchLevelMax;
+    uint32_t steps = (level * kTorchCurrentSteps + kTorchLevelMax - 1U) /
+                     kTorchLevelMax;
+    if (steps == 0U) steps = 1U;
+    if (steps > kTorchCurrentSteps) steps = kTorchCurrentSteps;
+    return static_cast<uint8_t>(steps - 1U);
+}
+
+static inline bool torchStatusFault(uint8_t status1, uint8_t status2)
+{
+    return status1 != 0U || (status2 & kFlashLedVphDroopFault) != 0U;
+}
+
+struct ChargerSignals {
+    bool batteryPresent;
+    bool vbusPresent;
+    bool usbOnline;
+    bool externalConnected;
+    bool validInput;
+    bool externalChargeCapable;
+    bool charging;
+    bool fullyCharged;
+    uint8_t chargeState;
+};
+
+static inline ChargerSignals parseChargerSignals(uint8_t chgrStatus1,
+                                                  uint8_t chgrStatus5,
+                                                  uint8_t batifInt,
+                                                  uint8_t usbinInt,
+                                                  uint8_t powerPath)
+{
+    ChargerSignals out = {};
+    out.chargeState = static_cast<uint8_t>(chgrStatus1 & 0x07U);
+    out.batteryPresent = (batifInt & 0x30U) == 0U;
+    out.vbusPresent = (usbinInt & 0x10U) != 0U;
+    out.usbOnline = (powerPath & 0x11U) == 0x11U;
+    out.externalConnected = out.vbusPresent || out.usbOnline;
+    out.validInput = (chgrStatus5 & 0x80U) != 0U;
+    out.externalChargeCapable = out.externalConnected && out.validInput;
+    out.charging = out.batteryPresent && out.externalChargeCapable &&
+                   out.chargeState <= 4U;
+    out.fullyCharged = out.batteryPresent && out.externalChargeCapable &&
+                       out.chargeState == 5U;
+    return out;
+}
+
 }  // namespace cheeseburger_pmic

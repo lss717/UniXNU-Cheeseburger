@@ -18,6 +18,10 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOPlatformExpert.h>
+#include <IOKit/pwr_mgt/IOPM.h>
+#include <IOKit/pwr_mgt/IOPMPowerSource.h>
+#include <sys/proc.h>
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSData.h>
@@ -125,6 +129,46 @@ constexpr uint32_t kGccBlsp1AhbMask = 1U << 17;
 constexpr uint32_t kSpinLoops = 200;
 constexpr uint32_t kTransferLoops = 5000;
 
+// BLSP2 QUP1 carries the BQ27411 fuel gauge on TLMM GPIO55/56.  GCC keeps
+// BLSP1 and BLSP2 AHB enable in the shared register at 0x52004 (different
+// bits); BLSP2's halt and QUP1 I2C branch are separate.
+constexpr uint64_t kGaugeQupBase = 0x0c1b5000ULL;
+constexpr uint64_t kGaugePinsBase = 0x03d37000ULL;  // TLMM GPIO55
+constexpr uint32_t kGaugePinsBytes = 0x3000U;
+constexpr uint32_t kGccBlsp2AhbEnable = 0x00052004U;
+constexpr uint32_t kGccBlsp2AhbHalt = 0x00025004U;
+constexpr uint32_t kGccBlsp2AhbMask = 1U << 15;
+constexpr uint32_t kGccBlsp2Qup1I2cEnable = 0x00026008U;
+constexpr uint32_t kGccBlsp2Qup1I2cCmd = 0x00026020U;
+constexpr uint32_t kGccBlsp2Qup1I2cCfg = 0x00026024U;
+
+struct QupBusConfig {
+    uint64_t qupBase;
+    uint32_t qupBytes;
+    uint64_t pinsBase;
+    uint32_t pinsBytes;
+    uint32_t pinBaseGpio;
+    uint8_t pinData;
+    uint8_t pinClock;
+    uint32_t gccAhbEnable;
+    uint32_t gccAhbHalt;
+    uint32_t gccAhbMask;
+    uint32_t gccQupEnable;
+    uint32_t gccQupCmd;
+    uint32_t gccQupCfg;
+};
+
+constexpr QupBusConfig kTouchQupConfig = {
+    kQupBase, kQupBytes, kTouchPinsBase, kTouchPinsBytes, 87U, 87U, 88U,
+    kGccBlsp1AhbEnable, kGccBlsp1AhbHalt, kGccBlsp1AhbMask,
+    kGccQup5I2cEnable, kGccQup5I2cCmd, kGccQup5I2cCfg,
+};
+constexpr QupBusConfig kGaugeQupConfig = {
+    kGaugeQupBase, kQupBytes, kGaugePinsBase, kGaugePinsBytes, 55U, 55U, 56U,
+    kGccBlsp2AhbEnable, kGccBlsp2AhbHalt, kGccBlsp2AhbMask,
+    kGccBlsp2Qup1I2cEnable, kGccBlsp2Qup1I2cCmd, kGccBlsp2Qup1I2cCfg,
+};
+
 static IOMemoryMap *mapPhysical(uint64_t base, uint32_t bytes)
 {
     IODeviceMemory *memory = IODeviceMemory::withRange(
@@ -163,6 +207,7 @@ static uint32_t qupBlockBytes(uint32_t code)
 // the mainline i2c-qup driver; no DMA or controller IRQ is attached.
 class QupI2CBus {
 public:
+    QupBusConfig config_ = kTouchQupConfig;
     IOMemoryMap *qupMap_ = nullptr;
     IOMemoryMap *gccMap_ = nullptr;
     IOMemoryMap *pinsMap_ = nullptr;
@@ -205,11 +250,17 @@ public:
     uint32_t transactions_ = 0;
     bool clockTouched_ = false;
 
+    void configure(const QupBusConfig &config)
+    {
+        release();
+        config_ = config;
+    }
+
     bool mapAll()
     {
-        if (qupMap_ == nullptr) qupMap_ = mapPhysical(kQupBase, kQupBytes);
+        if (qupMap_ == nullptr) qupMap_ = mapPhysical(config_.qupBase, config_.qupBytes);
         if (gccMap_ == nullptr) gccMap_ = mapPhysical(kGccBase, kGccBytes);
-        if (pinsMap_ == nullptr) pinsMap_ = mapPhysical(kTouchPinsBase, kTouchPinsBytes);
+        if (pinsMap_ == nullptr) pinsMap_ = mapPhysical(config_.pinsBase, config_.pinsBytes);
         if (qupMap_ == nullptr || gccMap_ == nullptr || pinsMap_ == nullptr) return false;
         qup_ = static_cast<uintptr_t>(qupMap_->getVirtualAddress());
         gcc_ = static_cast<uintptr_t>(gccMap_->getVirtualAddress());
@@ -237,12 +288,12 @@ public:
 
     uint32_t pinCtl(uint32_t gpio) const
     {
-        return readMmio(pins_, (gpio - 87U) * 0x1000U);
+        return readMmio(pins_, (gpio - config_.pinBaseGpio) * 0x1000U);
     }
 
     uint32_t pinIo(uint32_t gpio) const
     {
-        return readMmio(pins_, (gpio - 87U) * 0x1000U + 4U);
+        return readMmio(pins_, (gpio - config_.pinBaseGpio) * 0x1000U + 4U);
     }
 
     bool pinInputHigh(uint32_t gpio) const { return (pinIo(gpio) & 1U) != 0U; }
@@ -261,7 +312,7 @@ public:
 
     void pinWrite(uint32_t gpio, uint32_t offset, uint32_t value) const
     {
-        writeMmio(pins_, (gpio - 87U) * 0x1000U + offset, value);
+        writeMmio(pins_, (gpio - config_.pinBaseGpio) * 0x1000U + offset, value);
     }
 
     bool pinMuxI2c(uint32_t gpio)
@@ -356,8 +407,8 @@ public:
         bool ahbReady = false;
         bool qupReady = false;
         for (uint32_t i = 0; i < 200U; ++i) {
-            const uint32_t ahbHalt = readMmio(gcc_, kGccBlsp1AhbHalt);
-            const uint32_t qupBranch = readMmio(gcc_, kGccQup5I2cEnable);
+            const uint32_t ahbHalt = readMmio(gcc_, config_.gccAhbHalt);
+            const uint32_t qupBranch = readMmio(gcc_, config_.gccQupEnable);
             if ((ahbHalt & 1U) == 0U) ahbReady = true;
             if (((qupBranch & (1U << 31)) == 0U) || (((qupBranch >> 28) & 7U) == 2U)) qupReady = true;
             if (ahbReady && qupReady) {
@@ -367,8 +418,8 @@ public:
             }
             IODelay(1);
         }
-        readyGccAhbHalt_ = readMmio(gcc_, kGccBlsp1AhbHalt);
-        readyGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
+        readyGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
+        readyGccQup_ = readMmio(gcc_, config_.gccQupEnable);
         return false;
     }
 
@@ -376,18 +427,18 @@ public:
     {
         if (!mapAll()) { lastError_ = 0x201; return false; }
 
-        rawGccAhb_ = readMmio(gcc_, kGccBlsp1AhbEnable);
-        rawGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
-        rawGccCmd_ = readMmio(gcc_, kGccQup5I2cCmd);
-        rawGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg);
-        rawGccAhbHalt_ = readMmio(gcc_, kGccBlsp1AhbHalt);
+        rawGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
+        rawGccQup_ = readMmio(gcc_, config_.gccQupEnable);
+        rawGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
+        rawGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
+        rawGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
         clockTouched_ = false;
-        if ((rawGccAhb_ & kGccBlsp1AhbMask) == 0U) {
-            writeMmio(gcc_, kGccBlsp1AhbEnable, rawGccAhb_ | kGccBlsp1AhbMask);
+        if ((rawGccAhb_ & config_.gccAhbMask) == 0U) {
+            writeMmio(gcc_, config_.gccAhbEnable, rawGccAhb_ | config_.gccAhbMask);
             clockTouched_ = true;
         }
         if ((rawGccQup_ & 1U) == 0U) {
-            writeMmio(gcc_, kGccQup5I2cEnable, rawGccQup_ | 1U);
+            writeMmio(gcc_, config_.gccQupEnable, rawGccQup_ | 1U);
             clockTouched_ = true;
         }
         if (!waitClockReady()) {
@@ -395,15 +446,15 @@ public:
             lastPhase_ = 0x104;
             return false;
         }
-        readyGccAhb_ = readMmio(gcc_, kGccBlsp1AhbEnable);
-        readyGccQup_ = readMmio(gcc_, kGccQup5I2cEnable);
-        readyGccCmd_ = readMmio(gcc_, kGccQup5I2cCmd);
-        readyGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg);
+        readyGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
+        readyGccQup_ = readMmio(gcc_, config_.gccQupEnable);
+        readyGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
+        readyGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
 
-        const uint32_t pin87 = pinCtl(87);
-        const uint32_t pin88 = pinCtl(88);
-        if (((pin87 >> 2) & 0xfU) != 3U) pinMuxI2c(87);
-        if (((pin88 >> 2) & 0xfU) != 3U) pinMuxI2c(88);
+        const uint32_t pinData = pinCtl(config_.pinData);
+        const uint32_t pinClock = pinCtl(config_.pinClock);
+        if (((pinData >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinData);
+        if (((pinClock >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinClock);
 
         rawQupState_ = qupRead(kQupState);
         rawQupConfig_ = qupRead(kQupConfig);
@@ -433,21 +484,19 @@ public:
         // parent and CFG[4:0]+1 is its divider.  Only the muxed frequencies
         // in the MSM8998 QUP5 table are accepted: XO 19.2 MHz (SRC_SEL=0,
         // DIV=1) or GPLL0_OUT_MAIN/12 = 50 MHz (SRC_SEL=1, DIV=12).
+        // The GPLL0 parent itself is 600 MHz; the RCG divider produces 50 MHz.
         const uint32_t src = (readyGccCfg_ >> 8) & 7U;
         const uint32_t div = (readyGccCfg_ & 0x1fU) + 1U;
-        if ((src == 0U) && (div == 1U)) {
-            qupClockHz_ = 19200000U;
-            clkCtl100_ = 0x0000035dU; // fs=93, hs=3
-            clkCtl400_ = 0x00000315U; // fs=21, hs=3
-        } else if ((src == 1U) && (div == 12U)) {
-            qupClockHz_ = 50000000U;
-            clkCtl100_ = 0x000003f7U; // fs=247, hs=3
-            clkCtl400_ = 0x0000033bU; // fs=59, hs=3
-        } else {
+        const uint32_t parentHz = src == 0U ? 19200000U : src == 1U ? 600000000U : 0U;
+        qupClockHz_ = parentHz ? parentHz / div : 0U;
+        if (qupClockHz_ < 4000000U || qupClockHz_ > 50000000U ||
+            qupClockHz_ / 100000U < 8U) {
             lastError_ = 0x203;
             lastPhase_ = 0x103;
             return false;
         }
+        clkCtl100_ = (3U << 8) | (((qupClockHz_ / 100000U) / 2U) - 3U);
+        clkCtl400_ = (3U << 8) | (((qupClockHz_ / 400000U) / 2U) - 3U);
         clkCtl_ = clkCtl100_;
         fastClock_ = false;
         return resetCore(false);
@@ -1025,22 +1074,35 @@ constexpr uint32_t kSystemHapticPulseUs = 16000U;
 constexpr uint32_t kActuatorPeakThreshold = 128U;
 constexpr uint32_t kActuatorMaxWindowUs = 160000U;
 constexpr uint32_t kActuatorSilenceGapUs = 25000U;
+constexpr uint32_t kPmicChannelCount = 9U;
+enum PmicChannel : uint32_t {
+    kPonChannel = 0U,
+    kGpio5Channel = 1U,
+    kGpio6Channel = 2U,
+    kHapticChannel = 3U,
+    kFlashChannel = 4U,
+    kChgrChannel = 5U,
+    kBatifChannel = 6U,
+    kUsbinChannel = 7U,
+    kMiscChannel = 8U,
+};
 
 class PmicButtons {
 public:
     IOMemoryMap *coreMap_ = nullptr;
     IOMemoryMap *cnfgMap_ = nullptr;
-    IOMemoryMap *obsMap_[4] = {};
-    IOMemoryMap *rwMap_[4] = {};
+    IOMemoryMap *obsMap_[kPmicChannelCount] = {};
+    IOMemoryMap *rwMap_[kPmicChannelCount] = {};
     IOLock *lock_ = nullptr;
     IOLock *hapticStateLock_ = nullptr;
+    IOLock *torchStateLock_ = nullptr;
     uintptr_t core_ = 0;
     uintptr_t cnfg_ = 0;
-    uintptr_t channel_[4] = {};
-    uintptr_t rwChannel_[4] = {};
-    int32_t apid_[4] = {-1, -1, -1, -1};
-    uint32_t owner_[4] = {};
-    uint32_t mapWord_[4] = {};
+    uintptr_t channel_[kPmicChannelCount] = {};
+    uintptr_t rwChannel_[kPmicChannelCount] = {};
+    int32_t apid_[kPmicChannelCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    uint32_t owner_[kPmicChannelCount] = {};
+    uint32_t mapWord_[kPmicChannelCount] = {};
     uint32_t version_ = 0;
     uint32_t features_ = 0;
     uint32_t rawPon_ = 0;
@@ -1069,9 +1131,37 @@ public:
     uint32_t actuatorWindowUs_ = 0;
     uint32_t actuatorRequests_ = 0;
 
+    SpmiLane torchLane_ = {};
+    SpmiLane chargerLane_ = {};
+    uint32_t torchMode_ = 0;
+    uint32_t torchLevel_ = 0;
+    uint8_t torchStatus1_ = 0;
+    uint8_t torchStatus2_ = 0;
+    uint32_t torchStarts_ = 0;
+    uint32_t torchStops_ = 0;
+    uint32_t torchFaults_ = 0;
+    uint32_t torchAutoOffs_ = 0;
+    uint32_t torchErrors_ = 0;
+    uint64_t torchDeadlineNs_ = 0;
+    uint64_t torchNextStatusNs_ = 0;
+    bool torchReady_ = false;
+    bool torchWritePath_ = false;
+    bool torchFaulted_ = false;
+    bool torchLoggedFault_ = false;
+    bool torchActive_ = false;
+    bool chargerReady_ = false;
+    uint8_t chargerChgrStatus1_ = 0;
+    uint8_t chargerChgrStatus5_ = 0;
+    uint8_t chargerBatifInt_ = 0;
+    uint8_t chargerUsbinInt_ = 0;
+    uint8_t chargerPowerPath_ = 0;
+    uint32_t chargerReads_ = 0;
+    uint32_t chargerErrors_ = 0;
+    uint32_t batteryMode_ = 0;
+
     void releaseMaps()
     {
-        for (uint32_t i = 0; i < 4U; ++i) {
+        for (uint32_t i = 0; i < kPmicChannelCount; ++i) {
             if (obsMap_[i]) { obsMap_[i]->release(); obsMap_[i] = nullptr; }
             if (rwMap_[i]) { rwMap_[i]->release(); rwMap_[i] = nullptr; }
             channel_[i] = rwChannel_[i] = 0;
@@ -1085,7 +1175,9 @@ public:
     {
         if (lock_ == nullptr) lock_ = IOLockAlloc();
         if (hapticStateLock_ == nullptr) hapticStateLock_ = IOLockAlloc();
-        if (lock_ == nullptr || hapticStateLock_ == nullptr) return false;
+        if (torchStateLock_ == nullptr) torchStateLock_ = IOLockAlloc();
+        if (lock_ == nullptr || hapticStateLock_ == nullptr ||
+            torchStateLock_ == nullptr) return false;
         if (coreMap_ == nullptr) coreMap_ = mapPhysical(kSpmiCore, kSpmiCoreBytes);
         if (cnfgMap_ == nullptr) cnfgMap_ = mapPhysical(kSpmiCnfg, kSpmiCnfgBytes);
         if (coreMap_ == nullptr || cnfgMap_ == nullptr) return false;
@@ -1111,7 +1203,7 @@ public:
 
     bool mapChannel(uint32_t index, int32_t apid, bool needWritePath)
     {
-        if (index >= 4U || apid < 0) return false;
+        if (index >= kPmicChannelCount || apid < 0) return false;
         const uint64_t offset = static_cast<uint64_t>(apid) * 0x8000ULL;
         obsMap_[index] = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
         if (obsMap_[index] == nullptr) return false;
@@ -1183,9 +1275,9 @@ public:
         return ok;
     }
 
-    bool spmiWriteAt(uintptr_t base, uint8_t offset, uint8_t value, SpmiLane *lane)
+    bool spmiWriteAtRaw(uintptr_t base, uint8_t offset, uint8_t value, SpmiLane *lane)
     {
-        if (base == 0U || !hapticOffsetWritable(offset)) return false;
+        if (base == 0U) return false;
         uint32_t generation = 0U;
         if (!startLane(lane, &generation)) return false;
         IOLockLock(lock_);
@@ -1222,8 +1314,428 @@ public:
 
     bool hapticWrite(uint8_t offset, uint8_t value)
     {
-        if (!hapticReady_ || !hapticWritePath_ || hapticFaulted_) return false;
-        return spmiWriteAt(rwChannel_[3], offset, value, &hapticLane_);
+        if (!hapticReady_ || !hapticWritePath_ || hapticFaulted_ ||
+            !hapticOffsetWritable(offset)) return false;
+        return spmiWriteAtRaw(rwChannel_[kHapticChannel], offset, value, &hapticLane_);
+    }
+
+    bool flashRead(uint8_t offset, uint8_t *value)
+    {
+        if (!torchReady_ || channel_[kFlashChannel] == 0U || value == nullptr) return false;
+        return spmiReadAt(channel_[kFlashChannel], offset, &torchLane_, value);
+    }
+
+    bool flashWriteDirect(uint8_t offset, uint8_t value)
+    {
+        if (!torchReady_ || !torchWritePath_ || rwChannel_[kFlashChannel] == 0U ||
+            !torchOffsetWritable(offset)) return false;
+        return spmiWriteAtRaw(rwChannel_[kFlashChannel], offset, value, &torchLane_);
+    }
+
+    bool flashWrite(uint8_t offset, uint8_t value)
+    {
+        if (torchFaulted_) return false;
+        return flashWriteDirect(offset, value);
+    }
+
+    bool chargerRead(uint32_t channel, uint8_t offset, uint8_t *value)
+    {
+        if (!chargerReady_ || channel >= kPmicChannelCount ||
+            channel_[channel] == 0U || value == nullptr) return false;
+        return spmiReadAt(channel_[channel], offset, &chargerLane_, value);
+    }
+
+    bool readChargerState(ChargerSignals *signals)
+    {
+        if (signals == nullptr || !chargerReady_) return false;
+        uint8_t chgr1 = 0, chgr5 = 0, batif = 0, usbin = 0, power = 0;
+        const bool ok = chargerRead(kChgrChannel, kChgrStatus1, &chgr1) &&
+                        chargerRead(kChgrChannel, kChgrStatus5, &chgr5) &&
+                        chargerRead(kBatifChannel, kBatIfaceIntRtSts, &batif) &&
+                        chargerRead(kUsbinChannel, kUsbinIntRtSts, &usbin) &&
+                        chargerRead(kMiscChannel, kPowerPathStatus, &power);
+        ++chargerReads_;
+        if (!ok) {
+            ++chargerErrors_;
+            return false;
+        }
+        chargerChgrStatus1_ = chgr1;
+        chargerChgrStatus5_ = chgr5;
+        chargerBatifInt_ = batif;
+        chargerUsbinInt_ = usbin;
+        chargerPowerPath_ = power;
+        *signals = parseChargerSignals(chgr1, chgr5, batif, usbin, power);
+        return true;
+    }
+
+    bool updateFlash(uint8_t offset, uint8_t mask, uint8_t value,
+                     bool allowFaulted)
+    {
+        uint8_t old = 0;
+        if (!flashRead(offset, &old)) return false;
+        const uint8_t next = static_cast<uint8_t>((old & ~mask) | (value & mask));
+        return allowFaulted ? flashWriteDirect(offset, next) : flashWrite(offset, next);
+    }
+
+    void torchLogFaultLocked(const char *reason)
+    {
+        if (torchLoggedFault_) return;
+        torchLoggedFault_ = true;
+        IOLog("CB-TORCH locked reason=%s level=%u err=%x status=%02x/%02x\n",
+              reason, torchLevel_, lastError_, torchStatus1_, torchStatus2_);
+    }
+
+    // Force both rear torch channels and the shared module off.  Every write
+    // is attempted even if an earlier one fails, and the result is read back.
+    // This routine intentionally bypasses torchFaulted_ so it is always usable
+    // on the emergency path after a fault has latched.
+    bool forceTorchOffHardware(const char *reason, bool countStop)
+    {
+        if (!torchReady_ || !torchWritePath_ || rwChannel_[kFlashChannel] == 0U) {
+            return false;
+        }
+        bool writesOk = true;
+        uint8_t en = 0, mod = 0, cur0 = 0, cur1 = 0;
+        if (flashRead(kFlashLedEnable, &en)) {
+            if (!flashWriteDirect(kFlashLedEnable,
+                                  static_cast<uint8_t>(en & ~kFlashChannelsMask))) {
+                writesOk = false;
+            }
+        } else {
+            writesOk = false;
+            (void)flashWriteDirect(kFlashLedEnable, 0U);
+        }
+        if (flashRead(kFlashLedModuleCtrl, &mod)) {
+            if (!flashWriteDirect(kFlashLedModuleCtrl,
+                                  static_cast<uint8_t>(mod & ~0x80U))) {
+                writesOk = false;
+            }
+        } else {
+            writesOk = false;
+            (void)flashWriteDirect(kFlashLedModuleCtrl, 0U);
+        }
+        if (flashRead(kFlashLedCurrentBase, &cur0)) {
+            if (!flashWriteDirect(kFlashLedCurrentBase,
+                                  static_cast<uint8_t>(cur0 & ~0x7fU))) {
+                writesOk = false;
+            }
+        } else {
+            writesOk = false;
+            (void)flashWriteDirect(kFlashLedCurrentBase, 0U);
+        }
+        if (flashRead(kFlashLedCurrentBase + 1U, &cur1)) {
+            if (!flashWriteDirect(kFlashLedCurrentBase + 1U,
+                                  static_cast<uint8_t>(cur1 & ~0x7fU))) {
+                writesOk = false;
+            }
+        } else {
+            writesOk = false;
+            (void)flashWriteDirect(kFlashLedCurrentBase + 1U, 0U);
+        }
+
+        uint8_t verifyEn = 0xffU, verifyMod = 0xffU;
+        uint8_t verifyCur0 = 0xffU, verifyCur1 = 0xffU;
+        const bool verifyRead = flashRead(kFlashLedEnable, &verifyEn) &&
+                                flashRead(kFlashLedModuleCtrl, &verifyMod) &&
+                                flashRead(kFlashLedCurrentBase, &verifyCur0) &&
+                                flashRead(kFlashLedCurrentBase + 1U, &verifyCur1);
+        const bool offConfirmed = verifyRead &&
+                                  (verifyEn & kFlashChannelsMask) == 0U &&
+                                  (verifyMod & 0x80U) == 0U &&
+                                  (verifyCur0 & 0x7fU) == 0U &&
+                                  (verifyCur1 & 0x7fU) == 0U;
+        if (!writesOk || !offConfirmed) {
+            ++torchErrors_;
+            if (!torchLoggedFault_) {
+                IOLog("CB-TORCH off-failed reason=%s err=%x en=%02x mod=%02x cur=%02x/%02x\n",
+                      reason, lastError_, verifyEn, verifyMod, verifyCur0, verifyCur1);
+            }
+            return false;
+        }
+        if (countStop && torchActive_) {
+            ++torchStops_;
+            IOLog("CB-TORCH stopped reason=%s level=%u\n", reason, torchLevel_);
+        }
+        torchLevel_ = 0U;
+        torchActive_ = false;
+        torchDeadlineNs_ = 0U;
+        torchNextStatusNs_ = 0U;
+        return true;
+    }
+
+    bool probeTorch(uint32_t mode)
+    {
+        torchMode_ = 0U;
+        torchReady_ = false;
+        torchWritePath_ = false;
+        torchFaulted_ = false;
+        torchLoggedFault_ = false;
+        torchActive_ = false;
+        torchLevel_ = 0U;
+        torchLane_ = SpmiLane{};
+        if (mode == 0U) return false;
+        if (mode != 1U && mode != 2U) mode = 0U;
+        if (mode == 0U) return false;
+        apid_[kFlashChannel] = findApid(kPmicFlashPpid);
+        if (apid_[kFlashChannel] < 0) {
+            lastError_ = 0x501U;
+            return false;
+        }
+        const uint32_t apid = static_cast<uint32_t>(apid_[kFlashChannel]);
+        owner_[kFlashChannel] =
+            readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+        mapWord_[kFlashChannel] =
+            readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+        if (!spmiOwnerAllowed(owner_[kFlashChannel]) ||
+            !spmiMappingMatches(mapWord_[kFlashChannel], kPmicFlashPpid)) {
+            lastError_ = 0x502U;
+            return false;
+        }
+        const bool needWrite = mode == 2U;
+        if (!mapChannel(kFlashChannel, apid_[kFlashChannel], needWrite)) {
+            lastError_ = 0x503U;
+            return false;
+        }
+        torchReady_ = true;
+        torchWritePath_ = needWrite;
+        uint8_t rev2 = 0, mirrored = 0;
+        if (!flashRead(0x01U, &rev2)) {
+            lastError_ = 0x504U;
+            torchReady_ = false;
+            return false;
+        }
+        if (needWrite) {
+            if (spmiReadAt(rwChannel_[kFlashChannel], 0x01U, &torchLane_, &mirrored) ||
+                mirrored != rev2) {
+                lastError_ = 0x505U;
+                torchReady_ = false;
+                torchWritePath_ = false;
+                return false;
+            }
+            if (!forceTorchOffHardware("probe", false)) {
+                lastError_ = 0x506U;
+                torchReady_ = false;
+                torchWritePath_ = false;
+                return false;
+            }
+        }
+        if (!flashRead(kFlashLedStatus1, &torchStatus1_) ||
+            !flashRead(kFlashLedStatus2, &torchStatus2_)) {
+            lastError_ = 0x507U;
+            torchReady_ = false;
+            return false;
+        }
+        if (torchStatusFault(torchStatus1_, torchStatus2_)) {
+            torchFaulted_ = true;
+            ++torchFaults_;
+            torchLogFaultLocked("probe-status");
+        }
+        torchMode_ = mode;
+        return true;
+    }
+
+    bool probeChargerRead(uint32_t mode)
+    {
+        chargerReady_ = false;
+        chargerChgrStatus1_ = chargerChgrStatus5_ = 0U;
+        chargerBatifInt_ = chargerUsbinInt_ = chargerPowerPath_ = 0U;
+        chargerLane_ = SpmiLane{};
+        batteryMode_ = 0U;
+        if (mode == 0U) return false;
+        if (mode != 1U && mode != 2U) mode = 0U;
+        if (mode == 0U) return false;
+        static const uint16_t ppids[4] = {
+            kPmicChgrPpid, kPmicBatifPpid, kPmicUsbinPpid, kPmicMiscPpid,
+        };
+        for (uint32_t i = 0; i < 4U; ++i) {
+            const uint32_t channel = kChgrChannel + i;
+            apid_[channel] = findApid(ppids[i]);
+            if (apid_[channel] < 0) {
+                lastError_ = 0x600U | i;
+                return false;
+            }
+            const uint32_t apid = static_cast<uint32_t>(apid_[channel]);
+            owner_[channel] =
+                readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+            mapWord_[channel] = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+            if (!spmiOwnerAllowed(owner_[channel]) ||
+                !spmiMappingMatches(mapWord_[channel], ppids[i])) {
+                lastError_ = 0x604U | i;
+                return false;
+            }
+            if (!mapChannel(channel, apid_[channel], false)) {
+                lastError_ = 0x608U | i;
+                return false;
+            }
+        }
+        chargerReady_ = true;
+        batteryMode_ = mode;
+        ChargerSignals signals = {};
+        if (!readChargerState(&signals)) {
+            lastError_ = 0x60cU;
+            chargerReady_ = false;
+            return false;
+        }
+        return true;
+    }
+
+    bool setTorchLevelLocked(uint32_t level)
+    {
+        if (level > kTorchLevelMax || !torchReady_ || !torchWritePath_) {
+            return false;
+        }
+        if (level == 0U) {
+            if (torchFaulted_) return false;
+            return forceTorchOffHardware("request", true);
+        }
+        if (torchFaulted_) return false;
+        if (torchActive_ && !forceTorchOffHardware("reprogram", false)) {
+            torchFaulted_ = true;
+            ++torchFaults_;
+            torchLogFaultLocked("reprogram-off");
+            return false;
+        }
+
+        const uint8_t code = torchCurrentCodeForLevel(level);
+        bool ok = true;
+        uint8_t ires = 0;
+        if (flashRead(kFlashLedIres, &ires)) {
+            ok = flashWrite(kFlashLedIres,
+                            static_cast<uint8_t>(ires & ~0x0fU)) && ok;
+        } else {
+            ok = false;
+        }
+        for (uint32_t ch = 0; ch < 2U; ++ch) {
+            uint8_t strobe = 0;
+            if (flashRead(static_cast<uint8_t>(kFlashLedStrobeBase + ch), &strobe)) {
+                ok = flashWrite(static_cast<uint8_t>(kFlashLedStrobeBase + ch),
+                                static_cast<uint8_t>(strobe & ~0x04U)) && ok;
+            } else {
+                ok = false;
+            }
+        }
+        for (uint32_t ch = 0; ch < 2U; ++ch) {
+            uint8_t current = 0;
+            if (flashRead(static_cast<uint8_t>(kFlashLedCurrentBase + ch), &current)) {
+                const uint8_t next = static_cast<uint8_t>((current & 0x80U) | code);
+                ok = flashWrite(static_cast<uint8_t>(kFlashLedCurrentBase + ch), next) && ok;
+            } else {
+                ok = false;
+            }
+        }
+        for (uint32_t ch = 0; ch < 2U; ++ch) {
+            ok = flashWrite(static_cast<uint8_t>(kFlashLedSafetyBase + ch),
+                            kFlashLedSafetyDisabled) && ok;
+        }
+        uint8_t mod = 0;
+        if (flashRead(kFlashLedModuleCtrl, &mod)) {
+            ok = flashWrite(kFlashLedModuleCtrl,
+                            static_cast<uint8_t>(mod | 0x80U)) && ok;
+        } else {
+            ok = false;
+        }
+        uint8_t en = 0;
+        if (flashRead(kFlashLedEnable, &en)) {
+            ok = flashWrite(kFlashLedEnable,
+                            static_cast<uint8_t>(en | kFlashChannelsMask)) && ok;
+        } else {
+            ok = false;
+        }
+        if (!ok) {
+            (void)forceTorchOffHardware("apply-failed", false);
+            torchFaulted_ = true;
+            ++torchFaults_;
+            torchLogFaultLocked("apply-failed");
+            return false;
+        }
+
+        uint8_t verifyEn = 0, verifyMod = 0, verifyCur0 = 0, verifyCur1 = 0;
+        uint8_t status1 = 0, status2 = 0;
+        const bool verify = flashRead(kFlashLedEnable, &verifyEn) &&
+                            flashRead(kFlashLedModuleCtrl, &verifyMod) &&
+                            flashRead(kFlashLedCurrentBase, &verifyCur0) &&
+                            flashRead(kFlashLedCurrentBase + 1U, &verifyCur1) &&
+                            flashRead(kFlashLedStatus1, &status1) &&
+                            flashRead(kFlashLedStatus2, &status2);
+        torchStatus1_ = status1;
+        torchStatus2_ = status2;
+        if (!verify || (verifyEn & kFlashChannelsMask) != kFlashChannelsMask ||
+            (verifyMod & 0x80U) == 0U ||
+            (verifyCur0 & 0x7fU) != code || (verifyCur1 & 0x7fU) != code ||
+            torchStatusFault(status1, status2)) {
+            (void)forceTorchOffHardware("verify-failed", false);
+            torchFaulted_ = true;
+            ++torchFaults_;
+            torchLogFaultLocked("verify-failed");
+            return false;
+        }
+
+        uint64_t nowNs = 0;
+        (void)hapticNowNs(&nowNs);
+        torchLevel_ = level;
+        torchActive_ = true;
+        torchDeadlineNs_ = nowNs + static_cast<uint64_t>(kTorchAutoOffMs) * 1000000ULL;
+        torchNextStatusNs_ = nowNs + 100000000ULL;
+        ++torchStarts_;
+        IOLog("CB-TORCH on seq=%u level=%u code=%u total_ma=%u en=%02x mod=%02x status=%02x/%02x\n",
+              torchStarts_, level, code, (code + 1U) * 25U,
+              verifyEn, verifyMod, status1, status2);
+        return true;
+    }
+
+    bool setTorchLevel(uint32_t level)
+    {
+        if (torchStateLock_ == nullptr) return false;
+        IOLockLock(torchStateLock_);
+        const bool ok = setTorchLevelLocked(level);
+        IOLockUnlock(torchStateLock_);
+        return ok;
+    }
+
+    void torchTick()
+    {
+        if (torchStateLock_ == nullptr) return;
+        IOLockLock(torchStateLock_);
+        if (!torchActive_ || !torchReady_ || torchFaulted_) {
+            IOLockUnlock(torchStateLock_);
+            return;
+        }
+        uint64_t nowNs = 0;
+        if (!hapticNowNs(&nowNs)) {
+            IOLockUnlock(torchStateLock_);
+            return;
+        }
+        if (nowNs >= torchDeadlineNs_) {
+            if (forceTorchOffHardware("auto-off", true)) ++torchAutoOffs_;
+            else {
+                torchFaulted_ = true;
+                ++torchFaults_;
+                torchLogFaultLocked("auto-off-failed");
+            }
+            IOLockUnlock(torchStateLock_);
+            return;
+        }
+        if (nowNs >= torchNextStatusNs_) {
+            torchNextStatusNs_ = nowNs + 100000000ULL;
+            uint8_t status1 = 0, status2 = 0;
+            if (!flashRead(kFlashLedStatus1, &status1) ||
+                !flashRead(kFlashLedStatus2, &status2)) {
+                ++torchFaults_;
+                (void)forceTorchOffHardware("status-read-failed", true);
+                torchFaulted_ = true;
+                torchLogFaultLocked("status-read-failed");
+            } else {
+                torchStatus1_ = status1;
+                torchStatus2_ = status2;
+                if (torchStatusFault(status1, status2)) {
+                    ++torchFaults_;
+                    (void)forceTorchOffHardware("hardware-fault", true);
+                    torchFaulted_ = true;
+                    torchLogFaultLocked("hardware-fault");
+                }
+            }
+        }
+        IOLockUnlock(torchStateLock_);
     }
 
     bool readRegister(uint32_t index, uint32_t offset, uint32_t *value)
@@ -1623,7 +2135,8 @@ public:
         IOLockUnlock(hapticStateLock_);
     }
 
-    bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U)
+    bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
+              uint32_t torchMode = 0U, uint32_t batteryMode = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1637,6 +2150,15 @@ public:
         actuatorLastNonzeroNs_ = 0U;
         actuatorWindowUs_ = 0U;
         actuatorRequests_ = 0U;
+        torchMode_ = 0U;
+        torchReady_ = false;
+        torchWritePath_ = false;
+        torchFaulted_ = false;
+        torchLoggedFault_ = false;
+        torchActive_ = false;
+        torchLevel_ = 0U;
+        chargerReady_ = false;
+        batteryMode_ = 0U;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);
@@ -1653,6 +2175,30 @@ public:
         if (!readRegister(0, kPonRtSts, &rawPon_)) return false;
         if (!readRegister(1, kGpioStatus1, &rawGpio5_)) return false;
         if (!readRegister(2, kGpioStatus1, &rawGpio6_)) return false;
+
+        if (torchMode != 0U) {
+            (void)probeTorch(torchMode);
+            IOLog("CB-TORCH probe mode=%u ppid=%x apid=%d own=%u map=%x "
+                  "ready=%d rw=%d fault=%d status=%02x/%02x err=%x
+",
+                  torchMode, kPmicFlashPpid, apid_[kFlashChannel],
+                  owner_[kFlashChannel], mapWord_[kFlashChannel],
+                  torchReady_ ? 1 : 0, torchWritePath_ ? 1 : 0,
+                  torchFaulted_ ? 1 : 0, torchStatus1_, torchStatus2_, lastError_);
+        }
+        if (batteryMode != 0U) {
+            (void)probeChargerRead(batteryMode);
+            IOLog("CB-BATT charger mode=%u ready=%d apid=%d/%d/%d/%d "
+                  "own=%u/%u/%u/%u raw=%02x/%02x/%02x/%02x/%02x err=%x
+",
+                  batteryMode, chargerReady_ ? 1 : 0,
+                  apid_[kChgrChannel], apid_[kBatifChannel],
+                  apid_[kUsbinChannel], apid_[kMiscChannel],
+                  owner_[kChgrChannel], owner_[kBatifChannel],
+                  owner_[kUsbinChannel], owner_[kMiscChannel],
+                  chargerChgrStatus1_, chargerChgrStatus5_, chargerBatifInt_,
+                  chargerUsbinInt_, chargerPowerPath_, lastError_);
+        }
 
         if (hapticMode != 0U && hapticMode != static_cast<uint32_t>(HapticMode::ReadOnly) &&
             hapticMode != static_cast<uint32_t>(HapticMode::Enabled)) {
@@ -1702,6 +2248,14 @@ public:
                hapticMode_ == static_cast<uint32_t>(HapticMode::Enabled);
     }
 
+    bool systemTorchAvailable() const
+    {
+        return torchReady_ && torchWritePath_ && !torchFaulted_ &&
+               torchMode_ == 2U;
+    }
+
+    bool chargerReadAvailable() const { return chargerReady_; }
+
     // Returns a mask in which bit0 is a valid power sample, bit1 is a valid
     // volume-up sample, bit2 is a valid volume-down sample.  pressed contains
     // active-high values for each valid key.
@@ -1731,6 +2285,15 @@ public:
 
     void release()
     {
+        if (torchStateLock_) IOLockLock(torchStateLock_);
+        if (torchReady_ && torchWritePath_) {
+            (void)forceTorchOffHardware("release", torchActive_);
+        }
+        torchReady_ = false;
+        torchWritePath_ = false;
+        torchActive_ = false;
+        torchMode_ = 0U;
+        if (torchStateLock_) IOLockUnlock(torchStateLock_);
         releaseHaptic();
         releaseMaps();
         if (coreMap_) { coreMap_->release(); coreMap_ = nullptr; }
@@ -1740,11 +2303,290 @@ public:
             IOLockFree(hapticStateLock_);
             hapticStateLock_ = nullptr;
         }
+        if (torchStateLock_) {
+            IOLockFree(torchStateLock_);
+            torchStateLock_ = nullptr;
+        }
         core_ = cnfg_ = 0;
         hapticMode_ = 0U;
         haptic_.phase = HapticPhase::Disabled;
+        chargerReady_ = false;
+        batteryMode_ = 0U;
     }
 };
+
+constexpr uint8_t kGaugeI2CAddress = 0x55U;
+constexpr uint8_t kGaugeControl = 0x00U;
+constexpr uint8_t kGaugeTemperature = 0x02U;
+constexpr uint8_t kGaugeVoltage = 0x04U;
+constexpr uint8_t kGaugeRemainingCapacity = 0x0cU;
+constexpr uint8_t kGaugeAverageCurrent = 0x10U;
+constexpr uint8_t kGaugeStateOfCharge = 0x1cU;
+constexpr uint16_t kGaugeExpectedType = 0x0421U;
+constexpr uint32_t kBatteryRefreshMs = 2000U;
+constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
+
+class CheeseburgerBattery : public IOPMPowerSource {
+    OSDeclareDefaultStructors(CheeseburgerBattery)
+    QupI2CBus gaugeBus_;
+    PmicButtons *pmic_ = nullptr;
+    IOWorkLoop *workLoop_ = nullptr;
+    IOTimerEventSource *timer_ = nullptr;
+    uint16_t gaugeType_ = 0U;
+    uint16_t tempRaw_ = 0U;
+    uint16_t voltageMv_ = 0U;
+    uint16_t remainingMah_ = 0U;
+    int16_t currentRawMa_ = 0;
+    uint8_t soc_ = 0U;
+    bool gaugeReady_ = false;
+    bool haveGaugeSnapshot_ = false;
+    bool published_ = false;
+    uint32_t ticks_ = 0U;
+    uint32_t samples_ = 0U;
+    uint32_t publishes_ = 0U;
+    uint32_t invalidSamples_ = 0U;
+    uint32_t lastSoc_ = 0xffffffffU;
+    uint32_t lastFlags_ = 0xffffffffU;
+    int32_t lastVoltage_ = -1;
+    int32_t lastAmperage_ = 0x7fffffff;
+    int32_t lastTemperature_ = 0x7fffffff;
+
+    bool readGauge16(uint8_t reg, uint16_t *value)
+    {
+        if (value == nullptr || !gaugeReady_) return false;
+        uint8_t bytes[2] = {};
+        if (!gaugeBus_.readRegister(kGaugeI2CAddress, reg, bytes, 2U)) return false;
+        *value = static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+        return true;
+    }
+
+    bool probeGauge()
+    {
+        gaugeBus_.configure(kGaugeQupConfig);
+        if (!gaugeBus_.init()) {
+            IOLog("CB-BATT gauge bus unavailable err=%x phase=%x clk=%u cfg=%x\n",
+                  gaugeBus_.lastError_, gaugeBus_.lastPhase_,
+                  gaugeBus_.qupClockHz_, gaugeBus_.readyGccCfg_);
+            return false;
+        }
+        // BQ27411 device type: write subcommand 0x0001 to control 0x00,
+        // wait for completion, then read the little-endian type word.
+        const uint8_t command[3] = {kGaugeControl, 0x01U, 0x00U};
+        if (!gaugeBus_.writeTransaction(kGaugeI2CAddress, command, 3U)) {
+            IOLog("CB-BATT gauge type-write failed err=%x phase=%x\n",
+                  gaugeBus_.lastError_, gaugeBus_.lastPhase_);
+            return false;
+        }
+        IODelay(70);
+        if (!readGauge16(kGaugeControl, &gaugeType_)) {
+            IOLog("CB-BATT gauge type-read failed err=%x phase=%x\n",
+                  gaugeBus_.lastError_, gaugeBus_.lastPhase_);
+            return false;
+        }
+        gaugeReady_ = true;
+        if (gaugeType_ != kGaugeExpectedType) {
+            IOLog("CB-BATT gauge unexpected type=%04x expected=%04x\n",
+                  gaugeType_, kGaugeExpectedType);
+            gaugeReady_ = false;
+            return false;
+        }
+        IOLog("CB-BATT gauge type=%04x apid-ok clk=%u phase=%x\n",
+              gaugeType_, gaugeBus_.qupClockHz_, gaugeBus_.lastPhase_);
+        return true;
+    }
+
+    bool readGaugeValues()
+    {
+        uint16_t temp = 0, voltage = 0, remaining = 0, current = 0, soc = 0;
+        if (!readGauge16(kGaugeTemperature, &temp) ||
+            !readGauge16(kGaugeVoltage, &voltage) ||
+            !readGauge16(kGaugeRemainingCapacity, &remaining) ||
+            !readGauge16(kGaugeAverageCurrent, &current) ||
+            !readGauge16(kGaugeStateOfCharge, &soc)) {
+            return false;
+        }
+        if (soc > 100U || voltage < 2500U || voltage > 4600U ||
+            temp < 2000U || temp > 4500U || remaining > 10000U) {
+            return false;
+        }
+        tempRaw_ = temp;
+        voltageMv_ = voltage;
+        remainingMah_ = remaining;
+        currentRawMa_ = static_cast<int16_t>(current);
+        soc_ = static_cast<uint8_t>(soc);
+        haveGaugeSnapshot_ = true;
+        return true;
+    }
+
+    void numberProperty(const char *key, uint64_t value)
+    {
+        OSSymbol *symbol = OSSymbol::withCString(key);
+        OSNumber *number = OSNumber::withNumber(value, 32);
+        if (symbol != nullptr && number != nullptr) setPSProperty(symbol, number);
+        OSSafeReleaseNULL(number);
+        OSSafeReleaseNULL(symbol);
+    }
+
+    void booleanProperty(const char *key, bool value)
+    {
+        OSSymbol *symbol = OSSymbol::withCString(key);
+        if (symbol != nullptr) {
+            setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
+        }
+        OSSafeReleaseNULL(symbol);
+    }
+
+    bool publishSnapshot(bool forceLog)
+    {
+        ++ticks_;
+        ChargerSignals charger = {};
+        if (pmic_ == nullptr || !pmic_->readChargerState(&charger)) {
+            ++invalidSamples_;
+            return false;
+        }
+        if (forceLog || !haveGaugeSnapshot_ || (ticks_ % kBatterySlowEvery) == 0U) {
+            if (!readGaugeValues()) {
+                ++invalidSamples_;
+                if (invalidSamples_ <= 8U) {
+                    IOLog("CB-BATT invalid gauge sample=%u err=%x phase=%x\n",
+                          invalidSamples_, gaugeBus_.lastError_, gaugeBus_.lastPhase_);
+                }
+                return false;
+            }
+        }
+        const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
+                               (charger.externalConnected ? 2ULL : 0ULL) |
+                               (charger.charging ? 4ULL : 0ULL) |
+                               (charger.fullyCharged ? 8ULL : 0ULL) |
+                               (charger.validInput ? 16ULL : 0ULL);
+        const int32_t temperatureTenths =
+            static_cast<int32_t>(tempRaw_) - 2731;
+        // BQ27411 reports positive current while discharging.  IOPMPowerSource
+        // follows the opposite sign: positive charging, negative discharging.
+        const int32_t amperageMa = -static_cast<int32_t>(currentRawMa_);
+        setBatteryInstalled(charger.batteryPresent);
+        setExternalConnected(charger.externalConnected);
+        setExternalChargeCapable(charger.externalChargeCapable);
+        setIsCharging(charger.charging);
+        if (charger.batteryPresent) {
+            setCurrentCapacity(soc_);
+            setMaxCapacity(100U);
+            setVoltage(voltageMv_);
+            setAmperage(amperageMa);
+            setAtWarnLevel(soc_ <= 20U);
+            setAtCriticalLevel(soc_ <= 5U);
+            setTimeRemaining(0xffff);
+        }
+        booleanProperty(kIOPMFullyChargedKey, charger.fullyCharged);
+        numberProperty("InstantAmperage", static_cast<uint64_t>(static_cast<int64_t>(amperageMa)));
+        numberProperty("Temperature", static_cast<uint64_t>(static_cast<int64_t>(temperatureTenths)));
+        numberProperty("AppleRawCurrentCapacity", remainingMah_);
+        numberProperty("AppleRawBatteryVoltage", voltageMv_);
+        if (!published_) {
+            registerService();
+            published_ = true;
+        }
+        updateStatus();
+        ++samples_;
+        ++publishes_;
+
+        const bool changed = lastSoc_ != soc_ || lastFlags_ != flags ||
+                             lastVoltage_ != voltageMv_ ||
+                             lastAmperage_ != amperageMa ||
+                             lastTemperature_ != temperatureTenths;
+        if (forceLog || changed || (samples_ % 30U) == 0U) {
+            IOLog("CB-BATT sample=%u type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d "
+                  "chgr=%u flags=%llx p=%u ok=%u bad=%u publish=%u\n",
+                  samples_, gaugeType_, soc_, remainingMah_, voltageMv_, amperageMa,
+                  temperatureTenths, charger.chargeState,
+                  static_cast<unsigned long long>(flags), published_ ? 1U : 0U,
+                  samples_, invalidSamples_, publishes_);
+        }
+        lastSoc_ = soc_;
+        lastFlags_ = static_cast<uint32_t>(flags);
+        lastVoltage_ = voltageMv_;
+        lastAmperage_ = amperageMa;
+        lastTemperature_ = temperatureTenths;
+        return true;
+    }
+
+    static void timerFired(OSObject *owner, IOTimerEventSource *source)
+    {
+        CheeseburgerBattery *self = OSDynamicCast(CheeseburgerBattery, owner);
+        if (self == nullptr || source == nullptr) return;
+        (void)self->publishSnapshot(false);
+        source->setTimeoutMS(kBatteryRefreshMs);
+    }
+
+public:
+    uint16_t gaugeType() const { return gaugeType_; }
+
+    bool startPolling(PmicButtons *pmic)
+    {
+        pmic_ = pmic;
+        if (pmic_ == nullptr || !pmic_->chargerReadAvailable() || !probeGauge()) {
+            return false;
+        }
+        workLoop_ = IOWorkLoop::workLoop();
+        if (workLoop_ == nullptr) return false;
+        timer_ = IOTimerEventSource::timerEventSource(this, timerFired);
+        if (timer_ == nullptr || workLoop_->addEventSource(timer_) != kIOReturnSuccess) {
+            return false;
+        }
+        if (!publishSnapshot(true)) return false;
+        timer_->setTimeoutMS(kBatteryRefreshMs);
+        return true;
+    }
+
+    void free() override
+    {
+        if (timer_) {
+            timer_->cancelTimeout();
+            if (workLoop_) workLoop_->removeEventSource(timer_);
+            timer_->release();
+            timer_ = nullptr;
+        }
+        if (workLoop_) { workLoop_->release(); workLoop_ = nullptr; }
+        gaugeBus_.release();
+        IOPMPowerSource::free();
+    }
+};
+
+OSDefineMetaClassAndStructors(CheeseburgerBattery, IOPMPowerSource)
+
+CheeseburgerBattery *gBatteryService = nullptr;
+
+void startBatteryService(PmicButtons *pmic)
+{
+    if (gBatteryService != nullptr || pmic == nullptr ||
+        !pmic->chargerReadAvailable()) {
+        IOLog("CB-BATT service unavailable charger=%d\n",
+              pmic && pmic->chargerReadAvailable() ? 1 : 0);
+        return;
+    }
+    IOService *platform = IOService::getPlatform();
+    if (platform == nullptr) {
+        IOLog("CB-BATT service no-platform\n");
+        return;
+    }
+    CheeseburgerBattery *battery = new CheeseburgerBattery;
+    if (battery == nullptr || !battery->init()) {
+        if (battery) battery->release();
+        IOLog("CB-BATT service alloc-failed\n");
+        return;
+    }
+    bool attached = false;
+    if (!(attached = battery->attach(platform)) || !battery->startPolling(pmic)) {
+        if (attached) battery->detach(platform);
+        battery->release();
+        IOLog("CB-BATT service start-failed\n");
+        return;
+    }
+    // The platform attachment and registry keep the service alive for this
+    // boot.  Retain one explicit reference for the process-lifetime pointer.
+    gBatteryService = battery;
+    IOLog("CB-BATT service registered type=%04x\n", battery->gaugeType());
+}
 
 constexpr uint8_t kTouchReportId = 3;
 constexpr uint8_t kKeyReportId = 2;
@@ -2162,6 +3004,214 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
 
 namespace {
 
+PmicButtons *gSharedTorchPmic = nullptr;
+IOService *gTorchService = nullptr;
+volatile uint32_t gTorchClientLogs = 0U;
+volatile uint32_t gTorchCalls = 0U;
+
+}  // namespace
+
+class AppleH6CamIn;
+
+class CheeseburgerTorchClient : public IOUserClient {
+    OSDeclareDefaultStructors(CheeseburgerTorchClient)
+    AppleH6CamIn *service_ = nullptr;
+    bool opened_ = false;
+public:
+    bool initWithTask(task_t task, void *security, UInt32 type,
+                      OSDictionary *properties) override;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    IOReturn clientClose() override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+                            IOExternalMethodDispatch *dispatch,
+                            OSObject *target, void *reference) override;
+};
+
+class AppleH6CamIn : public IOService {
+    OSDeclareDefaultStructors(AppleH6CamIn)
+    uint32_t opens_ = 0;
+public:
+    friend class CheeseburgerTorchClient;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    bool handleOpen(IOService *client, IOOptionBits options, void *arg) override;
+    void handleClose(IOService *client, IOOptionBits options) override;
+    bool handleIsOpen(const IOService *client) const override;
+    IOReturn newUserClient(task_t task, void *security, UInt32 type,
+                           OSDictionary *properties,
+                           IOUserClient **client) override;
+    bool setLevel(uint32_t level);
+};
+
+OSDefineMetaClassAndStructors(CheeseburgerTorchClient, IOUserClient)
+OSDefineMetaClassAndStructors(AppleH6CamIn, IOService)
+
+bool AppleH6CamIn::start(IOService *provider)
+{
+    return IOService::start(provider);
+}
+
+void AppleH6CamIn::stop(IOService *provider)
+{
+    IOService::stop(provider);
+}
+
+bool AppleH6CamIn::handleOpen(IOService *, IOOptionBits, void *)
+{
+    if (opens_ != 0U) return false;
+    ++opens_;
+    if (__atomic_add_fetch(&gTorchClientLogs, 1U, __ATOMIC_RELAXED) <= 16U) {
+        IOLog("CB-TORCH open client count=1\n");
+    }
+    return true;
+}
+
+void AppleH6CamIn::handleClose(IOService *, IOOptionBits)
+{
+    if (opens_ != 0U) --opens_;
+}
+
+bool AppleH6CamIn::handleIsOpen(const IOService *) const
+{
+    return opens_ != 0U;
+}
+
+bool AppleH6CamIn::setLevel(uint32_t level)
+{
+    PmicButtons *pmic = __atomic_load_n(&gSharedTorchPmic, __ATOMIC_ACQUIRE);
+    if (pmic == nullptr) return false;
+    return pmic->setTorchLevel(level);
+}
+
+IOReturn AppleH6CamIn::newUserClient(task_t task, void *security, UInt32 type,
+                                     OSDictionary *properties,
+                                     IOUserClient **client)
+{
+    if (client == nullptr) return kIOReturnBadArgument;
+    *client = nullptr;
+    if (type != 0U) return kIOReturnUnsupported;
+    const char *process = proc_best_name(current_proc());
+    if (process == nullptr || strcmp(process, "mediaserverd") != 0) {
+        if (__atomic_add_fetch(&gTorchClientLogs, 1U, __ATOMIC_RELAXED) <= 16U) {
+            IOLog("CB-TORCH refuse-client process=%s\n", process ? process : "null");
+        }
+        return kIOReturnNotPrivileged;
+    }
+    CheeseburgerTorchClient *created = new CheeseburgerTorchClient;
+    if (created == nullptr) return kIOReturnNoMemory;
+    bool attached = false;
+    if (!created->initWithTask(task, security, type, properties) ||
+        !(attached = created->attach(this)) || !created->start(this)) {
+        if (attached) created->detach(this);
+        created->release();
+        return kIOReturnNotOpen;
+    }
+    *client = created;
+    return kIOReturnSuccess;
+}
+
+bool CheeseburgerTorchClient::initWithTask(task_t task, void *security,
+                                           UInt32 type,
+                                           OSDictionary *properties)
+{
+    return IOUserClient::initWithTask(task, security, type, properties);
+}
+
+bool CheeseburgerTorchClient::start(IOService *provider)
+{
+    service_ = OSDynamicCast(AppleH6CamIn, provider);
+    if (service_ == nullptr || !IOUserClient::start(provider)) return false;
+    opened_ = service_->open(this);
+    return opened_;
+}
+
+void CheeseburgerTorchClient::stop(IOService *provider)
+{
+    if (service_ != nullptr) {
+        (void)service_->setLevel(0U);
+        if (opened_) {
+            service_->close(this);
+            opened_ = false;
+        }
+    }
+    service_ = nullptr;
+    IOUserClient::stop(provider);
+}
+
+IOReturn CheeseburgerTorchClient::clientClose()
+{
+    if (service_ != nullptr) (void)service_->setLevel(0U);
+    terminate();
+    return kIOReturnSuccess;
+}
+
+IOReturn CheeseburgerTorchClient::externalMethod(
+    uint32_t selector, IOExternalMethodArguments *args,
+    IOExternalMethodDispatch *, OSObject *, void *)
+{
+    if (service_ == nullptr || args == nullptr) return kIOReturnNotReady;
+    if (selector != 0U || args->scalarInputCount != 1U ||
+        args->scalarInput == nullptr) {
+        return kIOReturnUnsupported;
+    }
+    const uint64_t level = args->scalarInput[0];
+    if (level > kTorchLevelMax) return kIOReturnBadArgument;
+    const bool ok = service_->setLevel(static_cast<uint32_t>(level));
+    if (__atomic_add_fetch(&gTorchCalls, 1U, __ATOMIC_RELAXED) <= 64U) {
+        IOLog("CB-TORCH call level=%llu ok=%u\n",
+              static_cast<unsigned long long>(level), ok ? 1U : 0U);
+    }
+    return ok ? kIOReturnSuccess : kIOReturnBusy;
+}
+
+namespace {
+
+void registerTorchService(PmicButtons *pmic)
+{
+    if (gTorchService != nullptr || pmic == nullptr) return;
+    if (!pmic->systemTorchAvailable()) {
+        IOLog("CB-TORCH service unavailable\n");
+        return;
+    }
+    IOService *parent = IOService::getResourceService();
+    if (parent == nullptr) {
+        IOLog("CB-TORCH service no-resource-service\n");
+        return;
+    }
+    __atomic_store_n(&gSharedTorchPmic, pmic, __ATOMIC_RELEASE);
+    AppleH6CamIn *service = new AppleH6CamIn;
+    if (service == nullptr) {
+        __atomic_store_n(&gSharedTorchPmic, nullptr, __ATOMIC_RELEASE);
+        return;
+    }
+    bool attached = false, started = false, registered = false;
+    if (service->init()) {
+        service->setName("AppleH6CamIn");
+        service->setProperty("NativeSandboxGrantProcess", "mediaserverd");
+        attached = service->attach(parent);
+        if (attached) started = service->start(parent);
+        if (started) {
+            service->registerService();
+            registered = true;
+        }
+    }
+    IOLog("CB-TORCH service attached=%d started=%d registered=%d\n",
+          attached ? 1 : 0, started ? 1 : 0, registered ? 1 : 0);
+    if (registered) {
+        gTorchService = service;
+    } else {
+        __atomic_store_n(&gSharedTorchPmic, nullptr, __ATOMIC_RELEASE);
+        if (attached) service->detach(parent);
+        if (started) service->stop(parent);
+        service->release();
+    }
+}
+
+}  // namespace
+
+namespace {
+
 IOService *gHapticServiceAudio = nullptr;
 IOService *gHapticServiceButton = nullptr;
 
@@ -2227,6 +3277,9 @@ void unregisterHapticPmic(PmicButtons *pmic)
 {
     PmicButtons *expected = pmic;
     __atomic_compare_exchange_n(&gSharedHapticPmic, &expected, nullptr, false,
+                                __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    expected = pmic;
+    __atomic_compare_exchange_n(&gSharedTorchPmic, &expected, nullptr, false,
                                 __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
@@ -2735,6 +3788,7 @@ public:
 
     void keysTick()
     {
+        pmic_.torchTick();
         pmic_.hapticTick();
         uint32_t raw = 0;
         const uint32_t valid = pmic_.sample(&raw);
@@ -2809,15 +3863,24 @@ public:
         } else {
             uint32_t hapticMode = 0;
             uint32_t hapticRequestMs = 0;
+            uint32_t torchMode = 0;
+            uint32_t batteryMode = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
                 hapticRequestMs = 0;
             }
-            hardwareReady = pmic_.init(hapticMode, hapticRequestMs);
+            if (!PE_get_default("cheeseburger-torch", &torchMode, sizeof(torchMode)))
+                torchMode = 0;
+            if (!PE_get_default("cheeseburger-battery", &batteryMode, sizeof(batteryMode)))
+                batteryMode = 0;
+            hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
+                                       torchMode, batteryMode);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);
+                registerTorchService(&pmic_);
+                startBatteryService(&pmic_);
                 IOLog("CB-IN keys init arb=%x feat=%x ppid=%x/%x/%x apid=%d/%d/%d own=%u/%u/%u raw=%x/%x/%x\n",
                        pmic_.version_, pmic_.features_, kPmicPonPpid, kPmicGpio5Ppid, kPmicGpio6Ppid,
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],

@@ -28,6 +28,9 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic-test-ms'], 0)
         self.assertEqual(board['adt']['product']['haptics']['u32']['closed-loop'], 1)
         self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 2)
+        self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         command_line = ' '.join(args)
         self.assertLessEqual(len(command_line.encode()) + 1, board['payload']['command_line_length'])
@@ -84,8 +87,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('kGccBlsp1AhbHalt = 0x00017004', source)
         self.assertIn('0x0000035dU', source)
         self.assertIn('0x00000315U', source)
-        self.assertIn('0x0000033bU', source)
-        self.assertIn('rawGccCfg_ = readMmio(gcc_, kGccQup5I2cCfg)', source)
+        self.assertIn('parentHz = src == 0U ? 19200000U : src == 1U ? 600000000U', source)
+        self.assertIn('rawGccCfg_ = readMmio(gcc_, config_.gccQupCfg)', source)
         self.assertIn('const bool resetOk = bus.resetTouchLine();', source)
         self.assertIn('if (!bus.linesHigh())', source)
         self.assertLess(source.index('const bool resetOk = bus.resetTouchLine();'),
@@ -221,13 +224,62 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('codesign', builder)
         packer = (ROOT / 'scripts/build-cheeseburger-haptics-addon.py').read_text(encoding='utf-8')
         self.assertIn('System/Library/Audio/Plug-Ins/HAL', packer)
+        self.assertIn('media/H6ISP.mediacapture', packer)
+        self.assertIn('torch-plugin', packer)
         self.assertIn('trust-append-module.py', packer)
         for patch_name in ('xnu', 'xnu-12377'):
             patch = (ROOT / 'patches' / patch_name / 'zzy-native-gpu-addon-mount.patch').read_text(encoding='utf-8')
             self.assertIn('/private/var/ngpu/audio', patch)
             self.assertIn('/System/Library/Audio/Plug-Ins/HAL', patch)
             self.assertIn('native_gpu_addon4_stage', patch)
+            self.assertIn('/private/var/ngpu/media', patch)
+            self.assertIn('/System/Library/MediaCapture', patch)
+            self.assertIn('native_gpu_addon5_stage', patch)
             self.assertIn('CB-ADDON mount point=%s stage=%d status=%d', patch)
+
+    def test_torch_and_battery_peripherals_are_guarded_and_published(self):
+        source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        pmic = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h').read_text(encoding='utf-8')
+        combined = source + '\n' + pmic
+        for token in (
+                'kPmicFlashPpid = 0x3d3U',
+                'kPmicChgrPpid = 0x310U',
+                'kPmicBatifPpid = 0x312U',
+                'kPmicUsbinPpid = 0x313U',
+                'kPmicMiscPpid = 0x316U',
+                'kGaugeQupBase = 0x0c1b5000ULL',
+                'kGaugeQupConfig',
+                'kPmicChannelCount = 9U',
+                'torchOffsetWritable(offset)',
+                'torchCurrentCodeForLevel(level)',
+                'forceTorchOffHardware(',
+                'kTorchAutoOffMs = 300000U',
+                'class AppleH6CamIn : public IOService',
+                'class CheeseburgerTorchClient : public IOUserClient',
+                'strcmp(process, "mediaserverd")',
+                'NativeSandboxGrantProcess',
+                'class CheeseburgerBattery : public IOPMPowerSource',
+                'readGauge16(kGaugeStateOfCharge',
+                'kGaugeExpectedType = 0x0421U',
+                'parseChargerSignals(',
+                'registerService();',
+                'updateStatus();',
+                'CB-TORCH on ',
+                'CB-BATT sample='):
+            self.assertIn(token, combined)
+        self.assertNotIn('data-reset', source)
+        self.assertIn('cheeseburger-torch', source)
+        self.assertIn('cheeseburger-battery', source)
+
+        build = (ROOT / 'scripts/build-cheeseburger-torch-plugin.py').read_text(encoding='utf-8')
+        for token in ('arm64-apple-ios16.0', '/System/Library/MediaCapture/',
+                      "NAME = 'H6ISP.mediacapture'", 'CaptureDeviceCreate',
+                      'codesign', 'CDHash'):
+            self.assertIn(token, build)
+        plugin = (ROOT / 'scripts/cheeseburger-torch-plugin.m').read_text(encoding='utf-8')
+        for token in ('BWFigCaptureDeviceVendor', 'FigFlashlight', 'TorchLevel',
+                      'AppleH6CamIn', 'mediaserverd', 'copyStreamForFlashlightWithPosition'):
+            self.assertIn(token, plugin)
 
     def test_abi_builder_pins_20g81_and_checks_vtable(self):
         script = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
