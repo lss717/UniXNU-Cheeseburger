@@ -198,14 +198,14 @@ static int torch_plugin_install(void)
     gTorchLevelKey = (exported && *exported) ? *exported : CFSTR("TorchLevel");
     gClients = [[NSMutableSet alloc] init];
     static const char *const names[6] = {
-        "registerClientWithPID:clientDescription:clientPriority:"
-        "canStealFromClientsWithSamePriority:deviceSharingWithOtherClientsAllowed:"
-        "deviceAvailabilityChangedHandler:",
+        ("registerClientWithPID:clientDescription:clientPriority:"
+         "canStealFromClientsWithSamePriority:deviceSharingWithOtherClientsAllowed:"
+         "deviceAvailabilityChangedHandler:"),
         "unregisterClient:",
         "copyDeviceForClient:informClientWhenDeviceAvailableAgain:error:",
         "copyStreamForFlashlightWithPosition:deviceType:forDevice:",
-        "takeBackDevice:forClient:informClientWhenDeviceAvailableAgain:"
-        "prefersDeviceInvalidatedImmediately:",
+        ("takeBackDevice:forClient:informClientWhenDeviceAvailableAgain:"
+         "prefersDeviceInvalidatedImmediately:"),
         "activeDefaultDeviceEquals:",
     };
     Method methods[6];
