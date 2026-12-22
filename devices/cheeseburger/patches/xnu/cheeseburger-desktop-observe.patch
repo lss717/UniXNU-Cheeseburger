@@ -394,6 +394,7 @@ index 84b9a67..f85f560 100644
 +	char last_exit_desc[96];
 +};
 +
++extern volatile unsigned int cb_obs_debug_enabled;
 +static struct cb_obs_target cb_obs_targets[CB_OBS_TARGET_COUNT] = {
 +	{ "backboardd", 0 },
 +	{ "SpringBoard", 0 },
@@ -405,7 +406,6 @@ index 84b9a67..f85f560 100644
 +	{ "runningboardd", 0 },
 +};
 +
-+extern volatile unsigned int cb_obs_debug_enabled;
 +volatile unsigned int cb_obs_launchd_seen = 0;
 +volatile unsigned int cb_obs_exec_total = 0;
 +volatile unsigned int cb_obs_demotions = 0;
