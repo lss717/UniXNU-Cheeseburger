@@ -44,7 +44,23 @@ The main repository contains both its component sources and the OnePlus 5 device
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-`devices/cheeseburger` is a clean in-tree implementation. The `ios-16.7.16` branch of `DinnerABC/UniXNU-cheeseburger` is reference material only; its device code is not copied or treated as evidence for the iOS 16.6.1 target.
+### Key references and acknowledgments
+
+We thank the maintainers and contributors of the following projects.
+
+| Project | How it informed this port |
+| --- | --- |
+| [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Upstream build tools, device porting framework and component layout |
+| [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit services, user clients and power management interfaces |
+| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | OnePlus 5 port on the `ios-16.7.16` branch, for comparison only |
+| [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | OnePlus device trees, vibration motor and flash LED drivers |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO banks, I²C pin multiplexing, BQ27411 fuel gauge and SMB2 charger status |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 clocks, QUP I²C controller and SPMI arbiter |
+| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | Battery reporting in XNU and haptic output architecture |
+| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 haptic device tree properties and VirtualAudio routing |
+| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | The [haptics plug-in](scripts/cheeseburger-haptics-hal.c) follows its AudioServerPlugIn interface layout. See the [MIT notice](scripts/LICENSE.hakios-apollo). |
+
+We maintain `devices/cheeseburger` independently and have not copied device code from the DinnerABC branch. We verify iOS 16.6.1 (20G81) features on the OnePlus 5 using this port.
 
 ## License
 
