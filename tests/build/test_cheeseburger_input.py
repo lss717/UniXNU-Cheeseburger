@@ -104,6 +104,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('AppleSPUHapticsAudioDriver', source)
         self.assertIn('AppleSPUButtonDriver', source)
         self.assertIn('Button Haptics Asset Interface', source)
+        self.assertIn('NativeSandboxGrantProcess', source)
+        self.assertIn('"backboardd"', source)
         self.assertIn('requestSystemHaptic()', source)
         self.assertIn('registerHapticServices(&pmic_)', source)
         self.assertIn('kSystemHapticPulseUs = 16000U', source)

@@ -2093,6 +2093,10 @@ void registerHapticServices(PmicButtons *pmic)
         if (service->init()) {
             service->setName(names[i]);
             service->setProperty("Button Haptics Asset Interface", 1ULL, 32);
+            // backboardd hosts Haptics/ButtonResolver for the 20G81 UI.
+            // Grant only this bounded service client past the user-client MACF
+            // check; the hardware still uses the existing PMIC state machine.
+            service->setProperty("NativeSandboxGrantProcess", "backboardd");
             attached = service->attach(parent);
             if (attached) started = service->start(parent);
             if (started) {
