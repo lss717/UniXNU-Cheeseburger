@@ -2179,8 +2179,7 @@ public:
         if (torchMode != 0U) {
             (void)probeTorch(torchMode);
             IOLog("CB-TORCH probe mode=%u ppid=%x apid=%d own=%u map=%x "
-                  "ready=%d rw=%d fault=%d status=%02x/%02x err=%x
-",
+                  "ready=%d rw=%d fault=%d status=%02x/%02x err=%x\n",
                   torchMode, kPmicFlashPpid, apid_[kFlashChannel],
                   owner_[kFlashChannel], mapWord_[kFlashChannel],
                   torchReady_ ? 1 : 0, torchWritePath_ ? 1 : 0,
@@ -2189,8 +2188,7 @@ public:
         if (batteryMode != 0U) {
             (void)probeChargerRead(batteryMode);
             IOLog("CB-BATT charger mode=%u ready=%d apid=%d/%d/%d/%d "
-                  "own=%u/%u/%u/%u raw=%02x/%02x/%02x/%02x/%02x err=%x
-",
+                  "own=%u/%u/%u/%u raw=%02x/%02x/%02x/%02x/%02x err=%x\n",
                   batteryMode, chargerReady_ ? 1 : 0,
                   apid_[kChgrChannel], apid_[kBatifChannel],
                   apid_[kUsbinChannel], apid_[kMiscChannel],
@@ -2420,7 +2418,7 @@ class CheeseburgerBattery : public IOPMPowerSource {
 
     void numberProperty(const char *key, uint64_t value)
     {
-        OSSymbol *symbol = OSSymbol::withCString(key);
+        const OSSymbol *symbol = OSSymbol::withCString(key);
         OSNumber *number = OSNumber::withNumber(value, 32);
         if (symbol != nullptr && number != nullptr) setPSProperty(symbol, number);
         OSSafeReleaseNULL(number);
@@ -2429,7 +2427,7 @@ class CheeseburgerBattery : public IOPMPowerSource {
 
     void booleanProperty(const char *key, bool value)
     {
-        OSSymbol *symbol = OSSymbol::withCString(key);
+        const OSSymbol *symbol = OSSymbol::withCString(key);
         if (symbol != nullptr) {
             setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
         }
