@@ -259,7 +259,9 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'kGccBranchClockOff = 1U << 31',
                 'ahbHalt & kGccBranchClockOff',
                 'qupCbcr & kGccBranchClockOff',
-                'batteryTimerFired',
+                'batteryBringupTimerFired',
+                'startBatteryBringup',
+                'stopBatteryBringup',
                 'kBatteryBringupDelayMs',
                 'kBatteryStageGapMs',
                 'class GaugeReader',
@@ -301,7 +303,10 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertNotIn('probeChargerRead(', source[init_start:init_end])
         start_section = source[source.index('bool start(IOService *provider) override\n    {'):source.index('void stop(IOService *provider) override', source.index('bool start(IOService *provider) override\n    {'))]
         self.assertNotIn('startBatteryService(', start_section)
-        self.assertIn('batteryBringup_.configure(&pmic_, pmic_.batteryMode_)', start_section)
+        self.assertIn('startBatteryBringup(this, &pmic_, pmic_.batteryMode_, workLoop_)', start_section)
+        self.assertNotIn('IOTimerEventSource *batteryTimer_', source)
+        self.assertNotIn('BatteryBringup batteryBringup_', source)
+        self.assertNotIn('ChargerSignals chargerSignals_', source)
         boot_section = source[source.index('bool tick()'):source.index('void release()', source.index('bool tick()'))]
         self.assertIn('mode_ == 1U', boot_section)
         self.assertIn('mode_ == 2U', boot_section)
