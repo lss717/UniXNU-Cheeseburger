@@ -2313,6 +2313,8 @@ public:
     }
 };
 
+}  // namespace
+
 constexpr uint8_t kGaugeI2CAddress = 0x55U;
 constexpr uint8_t kGaugeControl = 0x00U;
 constexpr uint8_t kGaugeTemperature = 0x02U;
@@ -2585,6 +2587,8 @@ void startBatteryService(PmicButtons *pmic)
     gBatteryService = battery;
     IOLog("CB-BATT service registered type=%04x\n", battery->gaugeType());
 }
+
+namespace {
 
 constexpr uint8_t kTouchReportId = 3;
 constexpr uint8_t kKeyReportId = 2;
