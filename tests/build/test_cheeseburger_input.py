@@ -285,8 +285,15 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             self.assertIn(token, build)
         plugin = (ROOT / 'scripts/cheeseburger-torch-plugin.m').read_text(encoding='utf-8')
         for token in ('BWFigCaptureDeviceVendor', 'FigFlashlight', 'TorchLevel',
-                      'AppleH6CamIn', 'mediaserverd', 'copyStreamForFlashlightWithPosition'):
+                      'AppleH6CamIn', 'mediaserverd', 'copyStreamForFlashlightWithPosition',
+                      'HighCurrentTorchEnabled', 'initWithDeviceCreateFunction:',
+                      'takeBackDevice:forClient:informClientWhenDeviceAvailableAgain:',
+                      'activeDeviceEquals:', 'unregisterCallbacksForClient:',
+                      'torch_placeholder_create', 'gDeviceCreateFunctionOffset'):
             self.assertIn(token, plugin)
+        self.assertNotIn('activeDefaultDeviceEquals:', plugin)
+        self.assertNotIn('prefersDeviceInvalidatedImmediately:', plugin)
+        self.assertNotIn('unregisterClient:', plugin)
 
     def test_abi_builder_pins_20g81_and_checks_vtable(self):
         script = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')

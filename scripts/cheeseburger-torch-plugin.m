@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <os/log.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -39,6 +40,14 @@ kern_return_t IOObjectRelease(io_object_t object);
 #define CHEESEBURGER_TORCH_SELECTOR 0u
 #define CHEESEBURGER_TORCH_UNSUPPORTED (-12787)
 #define CHEESEBURGER_TORCH_FAILED      (-12780)
+
+/* 20G81 asks this question before it will bind TorchLevel to the stream. */
+#define CHEESEBURGER_TORCH_HIGH_CURRENT_KEY "HighCurrentTorchEnabled"
+
+static void *torch_placeholder_create(void)
+{
+    return NULL;
+}
 
 static io_connect_t torch_connect(void)
 {
@@ -82,7 +91,9 @@ static uint32_t torch_level(float value)
 }
 
 static CFStringRef gTorchLevelKey;
+static CFStringRef gHighCurrentTorchKey;
 static NSMutableSet *gClients;
+static ptrdiff_t gDeviceCreateFunctionOffset = -1;
 
 static BOOL is_flashlight_client(int client)
 {
@@ -103,11 +114,17 @@ static BOOL is_flashlight_client(int client)
 @implementation CheeseburgerTorchStream
 - (NSDictionary *)supportedProperties
 {
-    // Absence of HighCurrentTorchEnabled means the regular torch path.
-    return [NSDictionary dictionary];
+    /* 20G81's _flashlight_setupDevice rejects a stream unless this key is
+     * present, then sets it before binding TorchLevel.  This board has only
+     * the regular torch path, so advertise it but always use regular current. */
+    NSString *key = (NSString *)gHighCurrentTorchKey;
+    return [NSDictionary dictionaryWithObject:@NO forKey:key];
 }
 - (int)setProperty:(CFStringRef)key value:(id)value
 {
+    if (key && gHighCurrentTorchKey && CFEqual(key, gHighCurrentTorchKey)) {
+        return 0;
+    }
     if (!key || !gTorchLevelKey || !CFEqual(key, gTorchLevelKey) ||
         ![value respondsToSelector:@selector(floatValue)]) {
         return CHEESEBURGER_TORCH_UNSUPPORTED;
@@ -123,19 +140,38 @@ static BOOL is_flashlight_client(int client)
 }
 @end
 
+typedef id (*InitImp)(id, SEL, void *);
 typedef int (*RegisterImp)(id, SEL, int, id, int, BOOL, BOOL, id);
-typedef int (*UnregisterImp)(id, SEL, int);
+typedef void (*UnregisterCallbacksImp)(id, SEL, int);
 typedef id (*CopyDeviceImp)(id, SEL, int, BOOL, int *);
 typedef id (*CopyStreamImp)(id, SEL, int, int, id);
-typedef void (*TakeBackImp)(id, SEL, id, int, BOOL, BOOL);
+typedef void (*TakeBackImp)(id, SEL, id, int, BOOL);
 typedef BOOL (*ActiveImp)(id, SEL, id);
 
+static InitImp gInit;
 static RegisterImp gRegister;
-static UnregisterImp gUnregister;
+static UnregisterCallbacksImp gUnregisterCallbacks;
 static CopyDeviceImp gCopyDevice;
 static CopyStreamImp gCopyStream;
 static TakeBackImp gTakeBack;
 static ActiveImp gActive;
+
+static id torch_init(id self, SEL cmd, void *createFunction)
+{
+    /* 20G81's +sharedCaptureDeviceVendor passes the result of its device
+     * factory probe to -initWithDeviceCreateFunction:.  With no supported
+     * camera that probe is NULL and the original init returns nil, so
+     * FigFlashlight never sees a vendor.  Pass a never-called placeholder
+     * through the check, then restore the ivar to NULL so no camera device
+     * is advertised. */
+    const BOOL injected = createFunction == NULL;
+    id object = gInit(self, cmd, injected ? (void *)&torch_placeholder_create
+                                          : createFunction);
+    if (object && injected && gDeviceCreateFunctionOffset >= 0) {
+        *(void **)((uint8_t *)object + gDeviceCreateFunctionOffset) = NULL;
+    }
+    return object;
+}
 
 static int torch_register(id self, SEL cmd, int pid, id description, int priority,
                           BOOL steal, BOOL share, id handler)
@@ -150,12 +186,12 @@ static int torch_register(id self, SEL cmd, int pid, id description, int priorit
     return client;
 }
 
-static int torch_unregister(id self, SEL cmd, int client)
+static void torch_unregister_callbacks(id self, SEL cmd, int client)
 {
     @synchronized (gClients) {
         [gClients removeObject:@(client)];
     }
-    return gUnregister(self, cmd, client);
+    gUnregisterCallbacks(self, cmd, client);
 }
 
 static id torch_copy_device(id self, SEL cmd, int client, BOOL inform, int *error)
@@ -175,11 +211,10 @@ static id torch_copy_stream(id self, SEL cmd, int position, int type, id device)
     return [[CheeseburgerTorchStream alloc] init];
 }
 
-static void torch_take_back(id self, SEL cmd, id device, int client, BOOL inform,
-                            BOOL prefers)
+static void torch_take_back(id self, SEL cmd, id device, int client, BOOL inform)
 {
     if (![device isKindOfClass:[CheeseburgerTorchDevice class]])
-        gTakeBack(self, cmd, device, client, inform, prefers);
+        gTakeBack(self, cmd, device, client, inform);
 }
 
 static BOOL torch_active(id self, SEL cmd, id device)
@@ -190,35 +225,49 @@ static BOOL torch_active(id self, SEL cmd, id device)
 
 static int torch_plugin_install(void)
 {
-    if (gRegister) return 0;
+    if (gInit) return 0;
     Class vendor = objc_getClass("BWFigCaptureDeviceVendor");
     if (!vendor) return -1;
+
+    Ivar createFunction = class_getInstanceVariable(vendor, "_deviceCreateFunction");
+    if (!createFunction) return -2;
+    gDeviceCreateFunctionOffset = ivar_getOffset(createFunction);
+
     const CFStringRef *exported = dlsym(RTLD_DEFAULT,
                                         "kFigCaptureStreamProperty_TorchLevel");
     gTorchLevelKey = (exported && *exported) ? *exported : CFSTR("TorchLevel");
+    gHighCurrentTorchKey = CFSTR(CHEESEBURGER_TORCH_HIGH_CURRENT_KEY);
     gClients = [[NSMutableSet alloc] init];
+
+    /* Exact 20G81 selectors.  Do not require selectors from another OS. */
     static const char *const names[6] = {
+        "initWithDeviceCreateFunction:",
         ("registerClientWithPID:clientDescription:clientPriority:"
          "canStealFromClientsWithSamePriority:deviceSharingWithOtherClientsAllowed:"
          "deviceAvailabilityChangedHandler:"),
-        "unregisterClient:",
         "copyDeviceForClient:informClientWhenDeviceAvailableAgain:error:",
         "copyStreamForFlashlightWithPosition:deviceType:forDevice:",
-        ("takeBackDevice:forClient:informClientWhenDeviceAvailableAgain:"
-         "prefersDeviceInvalidatedImmediately:"),
-        "activeDefaultDeviceEquals:",
+        "takeBackDevice:forClient:informClientWhenDeviceAvailableAgain:",
+        "activeDeviceEquals:",
     };
     Method methods[6];
     for (unsigned i = 0; i < 6; ++i) {
         methods[i] = class_getInstanceMethod(vendor, sel_registerName(names[i]));
-        if (!methods[i]) return -(int)(i + 2U);
+        if (!methods[i]) return -(int)(i + 3U);
     }
-    gRegister = (RegisterImp)method_setImplementation(methods[0], (IMP)torch_register);
-    gUnregister = (UnregisterImp)method_setImplementation(methods[1], (IMP)torch_unregister);
+    Method unregister = class_getInstanceMethod(
+        vendor, sel_registerName("unregisterCallbacksForClient:"));
+
+    gInit = (InitImp)method_setImplementation(methods[0], (IMP)torch_init);
+    gRegister = (RegisterImp)method_setImplementation(methods[1], (IMP)torch_register);
     gCopyDevice = (CopyDeviceImp)method_setImplementation(methods[2], (IMP)torch_copy_device);
     gCopyStream = (CopyStreamImp)method_setImplementation(methods[3], (IMP)torch_copy_stream);
     gTakeBack = (TakeBackImp)method_setImplementation(methods[4], (IMP)torch_take_back);
     gActive = (ActiveImp)method_setImplementation(methods[5], (IMP)torch_active);
+    if (unregister) {
+        gUnregisterCallbacks = (UnregisterCallbacksImp)method_setImplementation(
+            unregister, (IMP)torch_unregister_callbacks);
+    }
     return 0;
 }
 
