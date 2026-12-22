@@ -144,7 +144,6 @@ kernel_args = [
   "offline-legacy-gop=1",
   "cb-statusbar-legacy=1",
   "-lpm",
-  "h103-log-secs=60",
   "lp=4",
   "offline-legacy-register=1",
   "offline-legacy-validate=1",
