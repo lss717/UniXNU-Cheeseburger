@@ -224,7 +224,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('codesign', builder)
         packer = (ROOT / 'scripts/build-cheeseburger-haptics-addon.py').read_text(encoding='utf-8')
         self.assertIn('System/Library/Audio/Plug-Ins/HAL', packer)
-        self.assertIn('media/H6ISP.mediacapture', packer)
+        self.assertIn('H6ISP.mediacapture', packer)
+        self.assertIn("'media', media_dir", packer)
         self.assertIn('torch-plugin', packer)
         self.assertIn('trust-append-module.py', packer)
         for patch_name in ('xnu', 'xnu-12377'):

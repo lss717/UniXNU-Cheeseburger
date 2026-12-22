@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -67,11 +68,17 @@ def main():
             plugin = torch_dir / 'H6ISP.mediacapture'
         if not plugin.is_file():
             raise SystemExit('missing built torch plug-in: ' + str(plugin))
+        media_dir = work / 'media'
+        media_dir.mkdir()
+        installed_plugin = media_dir / 'H6ISP.mediacapture'
+        shutil.copyfile(plugin, installed_plugin)
+        installed_plugin.chmod(0o755)
+        plugin = installed_plugin
         base = work / 'base.bin'
         base.write_bytes(b'NGPUADD2' + struct.pack('<IIQ', 0, 0, 24))
         pairs = [
             'audio/CheeseburgerHaptics.driver', driver,
-            'media/H6ISP.mediacapture', plugin,
+            'media', media_dir,
         ]
         preserved = []
         for bundle in sorted(p for p in hal_source.iterdir() if p.is_dir()):
