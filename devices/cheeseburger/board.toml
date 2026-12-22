@@ -183,7 +183,6 @@ kernel_args = [
   "cheeseburger-touch=1",
   "cheeseburger-buttons=1",
   "offline-hid-home=1",
-  "h109-tick=0",
 ]
 
 [payload.adt]

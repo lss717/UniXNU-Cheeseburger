@@ -1,5 +1,6 @@
 """Static wiring checks for the cheeseburger S3320/PM8998 input driver."""
 from pathlib import Path
+import re
 import tomllib
 import unittest
 
@@ -32,6 +33,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 2)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
+        self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
+                         'legacy hxxxx/Hxxxx command-line tokens are forbidden')
         command_line = ' '.join(args)
         self.assertLessEqual(len(command_line.encode()) + 1, board['payload']['command_line_length'])
 
