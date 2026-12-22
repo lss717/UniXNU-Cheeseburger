@@ -2278,6 +2278,7 @@ public:
     }
 
     bool chargerReadAvailable() const { return chargerReady_; }
+    bool batteryConfigured() const { return batteryMode_ != 0U; }
 
     // Returns a mask in which bit0 is a valid power sample, bit1 is a valid
     // volume-up sample, bit2 is a valid volume-down sample.  pressed contains
@@ -2600,8 +2601,9 @@ CheeseburgerBattery *gBatteryService = nullptr;
 
 void startBatteryService(PmicButtons *pmic)
 {
-    if (gBatteryService != nullptr || pmic == nullptr) {
-        IOLog("CB-BATT service unavailable pmic=%d\n", pmic ? 1 : 0);
+    if (gBatteryService != nullptr || pmic == nullptr || !pmic->batteryConfigured()) {
+        IOLog("CB-BATT service unavailable pmic=%d configured=%d\n",
+              pmic ? 1 : 0, pmic && pmic->batteryConfigured() ? 1 : 0);
         return;
     }
     IOService *platform = IOService::getPlatform();
