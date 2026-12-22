@@ -281,7 +281,7 @@ class DebugDisplayControlTests(unittest.TestCase):
         payload = (ROOT / "scripts/unixnu/payload.py").read_text(encoding="utf-8")
         self.assertIn("logging = logconfig.settings(ctx.board)", payload)
         self.assertIn('debug_enabled = bool(logging and logging["debug"])', payload)
-        self.assertIn("configure_debug_probe(probe_spec, debug_enabled)", payload)
+        self.assertIn("\n    configure_debug_probe(probe_spec, debug_enabled)\n", payload)
         self.assertIn("logging_block = config_logging_block(ctx.board)", payload)
         self.assertNotIn('logging["serial"]', payload)
 
