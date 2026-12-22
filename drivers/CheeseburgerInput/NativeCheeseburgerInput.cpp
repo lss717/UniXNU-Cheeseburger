@@ -119,6 +119,7 @@ constexpr uint32_t kQupBusActive = 1U << 8;
 constexpr uint32_t kQupCoreErrorMask = 0x0000007cU;
 constexpr uint32_t kQupNack = 1U << 3;
 
+constexpr uint32_t kGccBranchClockOff = 1U << 31;
 constexpr uint32_t kGccBlsp1AhbEnable = 0x00052004;
 constexpr uint32_t kGccBlsp1AhbHalt = 0x00017004;
 constexpr uint32_t kGccQup5I2cEnable = 0x00021008;
@@ -133,8 +134,14 @@ constexpr uint32_t kTransferLoops = 5000;
 // BLSP1 and BLSP2 AHB enable in the shared register at 0x52004 (different
 // bits); BLSP2's halt and QUP1 I2C branch are separate.
 constexpr uint64_t kGaugeQupBase = 0x0c1b5000ULL;
-constexpr uint64_t kGaugePinsBase = 0x03d37000ULL;  // TLMM GPIO55
+constexpr uint64_t kGaugePinsBase = 0x03537000ULL;  // TLMM WEST GPIO55
 constexpr uint32_t kGaugePinsBytes = 0x3000U;
+static_assert(kGaugePinsBase == 0x03400000ULL + 0x100000ULL + 55ULL * 0x1000ULL,
+              "BQ27411 SDA must use TLMM WEST GPIO55");
+static_assert(kGaugePinsBase + 0x1000ULL == 0x03538000ULL,
+              "BQ27411 SCL must use TLMM WEST GPIO56");
+static_assert(kTouchPinsBase == 0x03d57000ULL,
+              "touch GPIO87/88 must remain on TLMM EAST");
 constexpr uint32_t kGccBlsp2AhbEnable = 0x00052004U;
 constexpr uint32_t kGccBlsp2AhbHalt = 0x00025004U;
 constexpr uint32_t kGccBlsp2AhbMask = 1U << 15;
@@ -156,17 +163,18 @@ struct QupBusConfig {
     uint32_t gccQupEnable;
     uint32_t gccQupCmd;
     uint32_t gccQupCfg;
+    const char *tag;
 };
 
 constexpr QupBusConfig kTouchQupConfig = {
     kQupBase, kQupBytes, kTouchPinsBase, kTouchPinsBytes, 87U, 87U, 88U,
     kGccBlsp1AhbEnable, kGccBlsp1AhbHalt, kGccBlsp1AhbMask,
-    kGccQup5I2cEnable, kGccQup5I2cCmd, kGccQup5I2cCfg,
+    kGccQup5I2cEnable, kGccQup5I2cCmd, kGccQup5I2cCfg, "touch",
 };
 constexpr QupBusConfig kGaugeQupConfig = {
     kGaugeQupBase, kQupBytes, kGaugePinsBase, kGaugePinsBytes, 55U, 55U, 56U,
     kGccBlsp2AhbEnable, kGccBlsp2AhbHalt, kGccBlsp2AhbMask,
-    kGccBlsp2Qup1I2cEnable, kGccBlsp2Qup1I2cCmd, kGccBlsp2Qup1I2cCfg,
+    kGccBlsp2Qup1I2cEnable, kGccBlsp2Qup1I2cCmd, kGccBlsp2Qup1I2cCfg, "gauge",
 };
 
 static IOMemoryMap *mapPhysical(uint64_t base, uint32_t bytes)
@@ -249,11 +257,15 @@ public:
     uint32_t lastPhase_ = 0;
     uint32_t transactions_ = 0;
     bool clockTouched_ = false;
+    bool gccReady_ = false;
+    bool pinsReady_ = false;
 
     void configure(const QupBusConfig &config)
     {
         release();
         config_ = config;
+        gccReady_ = false;
+        pinsReady_ = false;
     }
 
     bool mapAll()
@@ -274,6 +286,8 @@ public:
         if (gccMap_) { gccMap_->release(); gccMap_ = nullptr; }
         if (pinsMap_) { pinsMap_->release(); pinsMap_ = nullptr; }
         qup_ = gcc_ = pins_ = 0;
+        gccReady_ = false;
+        pinsReady_ = false;
     }
 
     uint32_t qupRead(uint32_t offset) const
@@ -402,36 +416,45 @@ public:
         return true;
     }
 
+    // clk_branch2_check_halt(enabling): BRANCH_CLK_OFF (bit 31) must clear.
+    // For gcc_blsp2_ahb_clk this is CBCR at 0x25004; for the QUP branch the
+    // CBCR is the enable register itself at 0x26008.  Do not use bit 0, and
+    // never touch QUP until both branches report Clock-ON.
     bool waitClockReady()
     {
-        bool ahbReady = false;
-        bool qupReady = false;
         for (uint32_t i = 0; i < 200U; ++i) {
+            const uint32_t ahbEnable = readMmio(gcc_, config_.gccAhbEnable);
             const uint32_t ahbHalt = readMmio(gcc_, config_.gccAhbHalt);
-            const uint32_t qupBranch = readMmio(gcc_, config_.gccQupEnable);
-            if ((ahbHalt & 1U) == 0U) ahbReady = true;
-            if (((qupBranch & (1U << 31)) == 0U) || (((qupBranch >> 28) & 7U) == 2U)) qupReady = true;
+            const uint32_t qupCbcr = readMmio(gcc_, config_.gccQupEnable);
+            const bool ahbReady = (ahbEnable & config_.gccAhbMask) != 0U &&
+                                  (ahbHalt & kGccBranchClockOff) == 0U;
+            const bool qupReady = (qupCbcr & 1U) != 0U &&
+                                  (qupCbcr & kGccBranchClockOff) == 0U;
             if (ahbReady && qupReady) {
+                readyGccAhb_ = ahbEnable;
+                readyGccQup_ = qupCbcr;
                 readyGccAhbHalt_ = ahbHalt;
-                readyGccQup_ = qupBranch;
                 return true;
             }
             IODelay(1);
         }
-        readyGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
+        readyGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
         readyGccQup_ = readMmio(gcc_, config_.gccQupEnable);
+        readyGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
         return false;
     }
 
-    bool init()
+    bool beginGcc()
     {
-        if (!mapAll()) { lastError_ = 0x201; return false; }
+        if (!mapAll()) { lastError_ = 0x201; lastPhase_ = 0x100; return false; }
 
         rawGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
         rawGccQup_ = readMmio(gcc_, config_.gccQupEnable);
         rawGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
         rawGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
         rawGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
+        IOLog("CB-QUP stage=gcc-read tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x cmd=%08x cfg=%08x\n",
+              config_.tag, rawGccAhb_, rawGccAhbHalt_, rawGccQup_, rawGccCmd_, rawGccCfg_);
         clockTouched_ = false;
         if ((rawGccAhb_ & config_.gccAhbMask) == 0U) {
             writeMmio(gcc_, config_.gccAhbEnable, rawGccAhb_ | config_.gccAhbMask);
@@ -441,26 +464,64 @@ public:
             writeMmio(gcc_, config_.gccQupEnable, rawGccQup_ | 1U);
             clockTouched_ = true;
         }
+        IOLog("CB-QUP stage=clock-wait tag=%s touched=%u\n", config_.tag, clockTouched_ ? 1U : 0U);
         if (!waitClockReady()) {
             lastError_ = 0x204;
             lastPhase_ = 0x104;
+            IOLog("CB-QUP stage=clock-fail tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x err=%x\n",
+                  config_.tag, readyGccAhb_, readyGccAhbHalt_, readyGccQup_, lastError_);
             return false;
         }
-        readyGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
-        readyGccQup_ = readMmio(gcc_, config_.gccQupEnable);
         readyGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
         readyGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
+        gccReady_ = true;
+        IOLog("CB-QUP stage=gcc-ok tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x cmd=%08x cfg=%08x\n",
+              config_.tag, readyGccAhb_, readyGccAhbHalt_, readyGccQup_, readyGccCmd_, readyGccCfg_);
+        return true;
+    }
 
-        const uint32_t pinData = pinCtl(config_.pinData);
-        const uint32_t pinClock = pinCtl(config_.pinClock);
-        if (((pinData >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinData);
-        if (((pinClock >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinClock);
+    bool beginPins()
+    {
+        if (!gccReady_) { lastError_ = 0x202U; lastPhase_ = 0x107U; return false; }
+        const uint32_t beforeData = pinCtl(config_.pinData);
+        const uint32_t beforeClock = pinCtl(config_.pinClock);
+        const uint32_t ioData = pinIo(config_.pinData);
+        const uint32_t ioClock = pinIo(config_.pinClock);
+        IOLog("CB-QUP stage=gpio-read tag=%s pin=%u ctl=%08x io=%08x pin=%u ctl=%08x io=%08x\n",
+              config_.tag, config_.pinData, beforeData, ioData,
+              config_.pinClock, beforeClock, ioClock);
+        if (((beforeData >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinData);
+        if (((beforeClock >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinClock);
+        __asm__ volatile("dsb sy" ::: "memory");
+        const uint32_t afterData = pinCtl(config_.pinData);
+        const uint32_t afterClock = pinCtl(config_.pinClock);
+        const bool dataMux = ((afterData >> 2) & 0xfU) == 3U;
+        const bool clockMux = ((afterClock >> 2) & 0xfU) == 3U;
+        IOLog("CB-QUP stage=gpio-ready tag=%s pin=%u ctl=%08x pin=%u ctl=%08x mux=%d/%d\n",
+              config_.tag, config_.pinData, afterData, config_.pinClock, afterClock,
+              dataMux ? 1 : 0, clockMux ? 1 : 0);
+        if (!dataMux || !clockMux) {
+            lastError_ = 0x208U;
+            lastPhase_ = 0x108U;
+            return false;
+        }
+        pinsReady_ = true;
+        return true;
+    }
 
+    bool beginQup()
+    {
+        if (!pinsReady_) { lastError_ = 0x202U; lastPhase_ = 0x109U; return false; }
+        IOLog("CB-QUP stage=first-read tag=%s base=%llx\n",
+              config_.tag, static_cast<unsigned long long>(config_.qupBase));
         rawQupState_ = qupRead(kQupState);
         rawQupConfig_ = qupRead(kQupConfig);
         rawQupIoMode_ = qupRead(kQupIoMode);
         rawQupClkCtl_ = qupRead(kQupI2cClk);
         hwVersion_ = qupRead(kQupHwVersion);
+        IOLog("CB-QUP stage=qup-read tag=%s state=%08x config=%08x io=%08x clk=%08x hw=%08x\n",
+              config_.tag, rawQupState_, rawQupConfig_, rawQupIoMode_,
+              rawQupClkCtl_, hwVersion_);
 
         outBlock_ = qupBlockBytes(rawQupIoMode_ & 3U);
         inBlock_ = qupBlockBytes((rawQupIoMode_ >> 5) & 3U);
@@ -480,11 +541,10 @@ public:
         maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
         if (maxWrite_ > 32U) maxWrite_ = 32U;
 
-        // RCG CMD is 0x21020 and CFG is 0x21024.  CFG[10:8] selects the
-        // parent and CFG[4:0]+1 is its divider.  Only the muxed frequencies
-        // in the MSM8998 QUP5 table are accepted: XO 19.2 MHz (SRC_SEL=0,
-        // DIV=1) or GPLL0_OUT_MAIN/12 = 50 MHz (SRC_SEL=1, DIV=12).
-        // The GPLL0 parent itself is 600 MHz; the RCG divider produces 50 MHz.
+        // RCG CMD is 0x26020 and CFG is 0x26024 for BLSP2 QUP1 I2C.
+        // CFG[10:8] selects the parent and CFG[4:0]+1 its divider.  Only the
+        // muxed frequencies in the MSM8998 table are accepted: XO 19.2 MHz or
+        // GPLL0_OUT_MAIN/12 = 50 MHz.
         const uint32_t src = (readyGccCfg_ >> 8) & 7U;
         const uint32_t div = (readyGccCfg_ & 0x1fU) + 1U;
         const uint32_t parentHz = src == 0U ? 19200000U : src == 1U ? 600000000U : 0U;
@@ -499,7 +559,20 @@ public:
         clkCtl400_ = (3U << 8) | (((qupClockHz_ / 400000U) / 2U) - 3U);
         clkCtl_ = clkCtl100_;
         fastClock_ = false;
-        return resetCore(false);
+        IOLog("CB-QUP stage=clock-plan tag=%s src=%u div=%u clk=%u cmd=%08x cfg=%08x\n",
+              config_.tag, src, div, qupClockHz_, readyGccCmd_, readyGccCfg_);
+        IOLog("CB-QUP stage=reset-begin tag=%s\n", config_.tag);
+        const bool resetOk = resetCore(false);
+        IOLog("CB-QUP stage=reset-done tag=%s result=%d err=%x phase=%x\n",
+              config_.tag, resetOk ? 1 : 0, lastError_, lastPhase_);
+        return resetOk;
+    }
+
+    bool init()
+    {
+        if (!beginGcc()) return false;
+        if (!beginPins()) return false;
+        return beginQup();
     }
 
     bool waitBusIdle(uint32_t loops)
@@ -1158,6 +1231,7 @@ public:
     uint32_t chargerReads_ = 0;
     uint32_t chargerErrors_ = 0;
     uint32_t batteryMode_ = 0;
+    ChargerSignals chargerSignals_ = {};
 
     void releaseMaps()
     {
@@ -1365,6 +1439,7 @@ public:
         chargerUsbinInt_ = usbin;
         chargerPowerPath_ = power;
         *signals = parseChargerSignals(chgr1, chgr5, batif, usbin, power);
+        chargerSignals_ = *signals;
         return true;
     }
 
@@ -1544,10 +1619,13 @@ public:
         chargerChgrStatus1_ = chargerChgrStatus5_ = 0U;
         chargerBatifInt_ = chargerUsbinInt_ = chargerPowerPath_ = 0U;
         chargerLane_ = SpmiLane{};
-        batteryMode_ = 0U;
-        if (mode == 0U) return false;
-        if (mode != 1U && mode != 2U) mode = 0U;
-        if (mode == 0U) return false;
+        chargerSignals_ = ChargerSignals{};
+        if (mode < 1U || mode > 5U) {
+            batteryMode_ = 0U;
+            return false;
+        }
+        batteryMode_ = mode;
+        IOLog("CB-BATT stage=smb2-begin mode=%u\n", mode);
         static const uint16_t ppids[4] = {
             kPmicChgrPpid, kPmicBatifPpid, kPmicUsbinPpid, kPmicMiscPpid,
         };
@@ -1555,8 +1633,11 @@ public:
             kChgrStatus1, kBatIfaceIntRtSts, kUsbinIntRtSts, kPowerPathStatus,
         };
         bool allMapped = true;
+        uint32_t firstFailedSlot = 0xffffffffU;
+        uint32_t firstFailure = 0U;
         for (uint32_t i = 0; i < 4U; ++i) {
             const uint32_t channel = kChgrChannel + i;
+            IOLog("CB-BATT stage=smb2-slot slot=%u ppid=%03x begin\n", i, ppids[i]);
             apid_[channel] = findApid(ppids[i]);
             uint8_t sample = 0;
             bool sampleRead = false;
@@ -1577,30 +1658,46 @@ public:
                     }
                 }
             }
+            uint32_t slotError = 0U;
+            if (!matches) slotError = 0x604U | i;
+            else if (!mapped) slotError = 0x608U | i;
+            else if (!sampleRead) slotError = 0x60cU;
             IOLog("CB-BATT pmic slot=%u sid=%u pid=%02x ppid=%03x apid=%d own=%u map=%x "
                   "match=%d mapped=%d off=%02x val=%02x rok=%d err=%x\n",
                   i, ppids[i] >> 8, ppids[i] & 0xffU, ppids[i], apid_[channel],
                   owner_[channel], mapWord_[channel], matches ? 1 : 0,
                   mapped ? 1 : 0, sample_offsets[i], sample,
-                  sampleRead ? 1 : 0, lastError_);
-            if (!matches || !mapped || !sampleRead) {
+                  sampleRead ? 1 : 0, slotError);
+            if (slotError != 0U) {
                 allMapped = false;
-                if (!matches) lastError_ = 0x604U | i;
-                else if (!mapped) lastError_ = 0x608U | i;
-                else lastError_ = 0x60cU;
+                if (firstFailedSlot == 0xffffffffU) {
+                    firstFailedSlot = i;
+                    firstFailure = slotError;
+                }
             }
         }
         if (!allMapped) {
+            lastError_ = firstFailure;
+            IOLog("CB-BATT stage=smb2-fail first_slot=%u err=%x\n",
+                  firstFailedSlot, firstFailure);
             return false;
         }
         chargerReady_ = true;
-        batteryMode_ = mode;
         ChargerSignals signals = {};
         if (!readChargerState(&signals)) {
             lastError_ = 0x60cU;
             chargerReady_ = false;
+            IOLog("CB-BATT stage=smb2-fail first_slot=read-state err=%x\n", lastError_);
             return false;
         }
+        IOLog("CB-BATT stage=smb2-ok mode=%u flags=%x state=%u reads=%u\n",
+              mode,
+              (signals.batteryPresent ? 1U : 0U) |
+                  (signals.externalConnected ? 2U : 0U) |
+                  (signals.charging ? 4U : 0U) |
+                  (signals.fullyCharged ? 8U : 0U) |
+                  (signals.validInput ? 16U : 0U),
+              signals.chargeState, chargerReads_);
         return true;
     }
 
@@ -2183,7 +2280,8 @@ public:
         torchActive_ = false;
         torchLevel_ = 0U;
         chargerReady_ = false;
-        batteryMode_ = 0U;
+        chargerSignals_ = ChargerSignals{};
+        batteryMode_ = batteryMode <= 5U ? batteryMode : 0U;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);
@@ -2210,19 +2308,6 @@ public:
                   torchReady_ ? 1 : 0, torchWritePath_ ? 1 : 0,
                   torchFaulted_ ? 1 : 0, torchStatus1_, torchStatus2_, lastError_);
         }
-        if (batteryMode != 0U) {
-            (void)probeChargerRead(batteryMode);
-            IOLog("CB-BATT charger mode=%u ready=%d apid=%d/%d/%d/%d "
-                  "own=%u/%u/%u/%u raw=%02x/%02x/%02x/%02x/%02x err=%x\n",
-                  batteryMode, chargerReady_ ? 1 : 0,
-                  apid_[kChgrChannel], apid_[kBatifChannel],
-                  apid_[kUsbinChannel], apid_[kMiscChannel],
-                  owner_[kChgrChannel], owner_[kBatifChannel],
-                  owner_[kUsbinChannel], owner_[kMiscChannel],
-                  chargerChgrStatus1_, chargerChgrStatus5_, chargerBatifInt_,
-                  chargerUsbinInt_, chargerPowerPath_, lastError_);
-        }
-
         if (hapticMode != 0U && hapticMode != static_cast<uint32_t>(HapticMode::ReadOnly) &&
             hapticMode != static_cast<uint32_t>(HapticMode::Enabled)) {
             hapticMode = 0U;
@@ -2351,6 +2436,144 @@ constexpr uint8_t kGaugeStateOfCharge = 0x1cU;
 constexpr uint16_t kGaugeExpectedType = 0x0421U;
 constexpr uint32_t kBatteryRefreshMs = 2000U;
 constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
+constexpr uint32_t kBatteryBringupDelayMs = 2000U;
+constexpr uint32_t kBatteryStageGapMs = 300U;
+
+struct GaugeSnapshot {
+    uint16_t type = 0U;
+    uint16_t tempRaw = 0U;
+    uint16_t voltageMv = 0U;
+    uint16_t remainingMah = 0U;
+    int16_t currentRawMa = 0;
+    uint8_t soc = 0U;
+    bool valid = false;
+};
+
+// Diagnostic/read-only BQ27411 access.  The first phase only brings up GCC;
+// pins and QUP are separate calls so COM can identify the exact first failure
+// before any transfer reaches the gauge.
+class GaugeReader {
+public:
+    QupI2CBus bus;
+    uint16_t gaugeType = 0U;
+    bool busReady = false;
+    bool typeReady = false;
+    GaugeSnapshot snapshot;
+
+    ~GaugeReader() { bus.release(); }
+
+    bool beginGcc()
+    {
+        bus.configure(kGaugeQupConfig);
+        const bool ok = bus.beginGcc();
+        IOLog("CB-BATT gauge stage=gcc result=%d err=%x phase=%x\n",
+              ok ? 1 : 0, bus.lastError_, bus.lastPhase_);
+        return ok;
+    }
+
+    bool beginPins()
+    {
+        const bool ok = bus.beginPins();
+        IOLog("CB-BATT gauge stage=gpio result=%d pin55=%08x/%08x pin56=%08x/%08x err=%x phase=%x\n",
+              ok ? 1 : 0,
+              bus.pinCtl(55U), bus.pinIo(55U), bus.pinCtl(56U), bus.pinIo(56U),
+              bus.lastError_, bus.lastPhase_);
+        return ok;
+    }
+
+    bool beginQup()
+    {
+        IOLog("CB-BATT gauge stage=qup-begin base=%llx\n",
+              static_cast<unsigned long long>(kGaugeQupBase));
+        const bool ok = bus.beginQup();
+        if (ok) {
+            busReady = true;
+            IOLog("CB-BATT gauge stage=qup-ok clk=%u reset=%x\n",
+                  bus.qupClockHz_, bus.lastPhase_);
+        } else {
+            IOLog("CB-BATT gauge stage=qup-fail err=%x phase=%x clk=%u\n",
+                  bus.lastError_, bus.lastPhase_, bus.qupClockHz_);
+        }
+        return ok;
+    }
+
+    bool readGauge16(uint8_t reg, uint16_t *value)
+    {
+        if (value == nullptr || !busReady) return false;
+        uint8_t bytes[2] = {};
+        if (!bus.readRegister(kGaugeI2CAddress, reg, bytes, 2U)) return false;
+        *value = static_cast<uint16_t>(bytes[0] |
+                                       (static_cast<uint16_t>(bytes[1]) << 8));
+        return true;
+    }
+
+    bool probeType()
+    {
+        if (!busReady) return false;
+        typeReady = false;
+        gaugeType = 0U;
+        IOLog("CB-BATT gauge stage=type-write begin\n");
+        // BQ27411 device type: write subcommand 0x0001 to control 0x00.
+        const uint8_t command[3] = {kGaugeControl, 0x01U, 0x00U};
+        if (!bus.writeTransaction(kGaugeI2CAddress, command, 3U)) {
+            IOLog("CB-BATT gauge stage=type-write-fail err=%x phase=%x\n",
+                  bus.lastError_, bus.lastPhase_);
+            return false;
+        }
+        IOLog("CB-BATT gauge stage=type-write-ok wait_us=70\n");
+        IODelay(70);
+        uint16_t type = 0U;
+        if (!readGauge16(kGaugeControl, &type)) {
+            IOLog("CB-BATT gauge stage=type-read-fail err=%x phase=%x\n",
+                  bus.lastError_, bus.lastPhase_);
+            return false;
+        }
+        gaugeType = type;
+        if (gaugeType != kGaugeExpectedType) {
+            IOLog("CB-BATT gauge stage=type-mismatch type=%04x expected=%04x err=%x phase=%x\n",
+                  gaugeType, kGaugeExpectedType, bus.lastError_, bus.lastPhase_);
+            return false;
+        }
+        typeReady = true;
+        snapshot.type = gaugeType;
+        IOLog("CB-BATT gauge stage=type-ok type=%04x clk=%u phase=%x\n",
+              gaugeType, bus.qupClockHz_, bus.lastPhase_);
+        return true;
+    }
+
+    bool readValues()
+    {
+        if (!typeReady || gaugeType != kGaugeExpectedType) return false;
+        IOLog("CB-BATT gauge stage=values-begin type=%04x\n", gaugeType);
+        uint16_t temp = 0U, voltage = 0U, remaining = 0U, current = 0U, soc = 0U;
+        if (!readGauge16(kGaugeTemperature, &temp) ||
+            !readGauge16(kGaugeVoltage, &voltage) ||
+            !readGauge16(kGaugeRemainingCapacity, &remaining) ||
+            !readGauge16(kGaugeAverageCurrent, &current) ||
+            !readGauge16(kGaugeStateOfCharge, &soc)) {
+            IOLog("CB-BATT gauge stage=values-fail err=%x phase=%x\n",
+                  bus.lastError_, bus.lastPhase_);
+            return false;
+        }
+        if (soc > 100U || voltage < 2500U || voltage > 4600U ||
+            temp < 2000U || temp > 4500U || remaining > 10000U) {
+            IOLog("CB-BATT gauge stage=values-invalid soc=%u mv=%u temp=%u rm=%u\n",
+                  soc, voltage, temp, remaining);
+            return false;
+        }
+        snapshot.tempRaw = temp;
+        snapshot.voltageMv = voltage;
+        snapshot.remainingMah = remaining;
+        snapshot.currentRawMa = static_cast<int16_t>(current);
+        snapshot.soc = static_cast<uint8_t>(soc);
+        snapshot.valid = true;
+        IOLog("CB-BATT gauge stage=values-ok type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d\n",
+              gaugeType, soc, remaining, voltage,
+              -static_cast<int32_t>(snapshot.currentRawMa),
+              static_cast<int32_t>(temp) - 2731);
+        return true;
+    }
+};
 
 // Keep IOPMPowerSource's already-published runtime class for this prelinked
 // kernel image.  A second OSMetaClass derived from an IOPMPowerSource in
@@ -2358,7 +2581,7 @@ constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
 // previously stopped early boot; the concrete C++ storage below therefore
 // inherits the base runtime identity and only implements the polling hooks.
 class CheeseburgerBattery : public IOPMPowerSource {
-    QupI2CBus gaugeBus_;
+    GaugeReader *gauge_ = nullptr;
     PmicButtons *pmic_ = nullptr;
     IOWorkLoop *workLoop_ = nullptr;
     IOTimerEventSource *timer_ = nullptr;
@@ -2368,7 +2591,6 @@ class CheeseburgerBattery : public IOPMPowerSource {
     uint16_t remainingMah_ = 0U;
     int16_t currentRawMa_ = 0;
     uint8_t soc_ = 0U;
-    bool gaugeReady_ = false;
     bool haveGaugeSnapshot_ = false;
     bool published_ = false;
     uint32_t ticks_ = 0U;
@@ -2380,70 +2602,19 @@ class CheeseburgerBattery : public IOPMPowerSource {
     int32_t lastVoltage_ = -1;
     int32_t lastAmperage_ = 0x7fffffff;
     int32_t lastTemperature_ = 0x7fffffff;
-
-    bool readGauge16(uint8_t reg, uint16_t *value)
-    {
-        if (value == nullptr || !gaugeReady_) return false;
-        uint8_t bytes[2] = {};
-        if (!gaugeBus_.readRegister(kGaugeI2CAddress, reg, bytes, 2U)) return false;
-        *value = static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
-        return true;
-    }
-
-    bool probeGauge()
-    {
-        gaugeBus_.configure(kGaugeQupConfig);
-        if (!gaugeBus_.init()) {
-            IOLog("CB-BATT gauge bus unavailable err=%x phase=%x clk=%u cfg=%x\n",
-                  gaugeBus_.lastError_, gaugeBus_.lastPhase_,
-                  gaugeBus_.qupClockHz_, gaugeBus_.readyGccCfg_);
-            return false;
-        }
-        // BQ27411 device type: write subcommand 0x0001 to control 0x00,
-        // wait for completion, then read the little-endian type word.
-        const uint8_t command[3] = {kGaugeControl, 0x01U, 0x00U};
-        if (!gaugeBus_.writeTransaction(kGaugeI2CAddress, command, 3U)) {
-            IOLog("CB-BATT gauge type-write failed err=%x phase=%x\n",
-                  gaugeBus_.lastError_, gaugeBus_.lastPhase_);
-            return false;
-        }
-        IODelay(70);
-        if (!readGauge16(kGaugeControl, &gaugeType_)) {
-            IOLog("CB-BATT gauge type-read failed err=%x phase=%x\n",
-                  gaugeBus_.lastError_, gaugeBus_.lastPhase_);
-            return false;
-        }
-        gaugeReady_ = true;
-        if (gaugeType_ != kGaugeExpectedType) {
-            IOLog("CB-BATT gauge unexpected type=%04x expected=%04x\n",
-                  gaugeType_, kGaugeExpectedType);
-            gaugeReady_ = false;
-            return false;
-        }
-        IOLog("CB-BATT gauge type=%04x apid-ok clk=%u phase=%x\n",
-              gaugeType_, gaugeBus_.qupClockHz_, gaugeBus_.lastPhase_);
-        return true;
-    }
+    ChargerSignals pendingCharger_ = {};
+    bool havePendingCharger_ = false;
 
     bool readGaugeValues()
     {
-        uint16_t temp = 0, voltage = 0, remaining = 0, current = 0, soc = 0;
-        if (!readGauge16(kGaugeTemperature, &temp) ||
-            !readGauge16(kGaugeVoltage, &voltage) ||
-            !readGauge16(kGaugeRemainingCapacity, &remaining) ||
-            !readGauge16(kGaugeAverageCurrent, &current) ||
-            !readGauge16(kGaugeStateOfCharge, &soc)) {
-            return false;
-        }
-        if (soc > 100U || voltage < 2500U || voltage > 4600U ||
-            temp < 2000U || temp > 4500U || remaining > 10000U) {
-            return false;
-        }
-        tempRaw_ = temp;
-        voltageMv_ = voltage;
-        remainingMah_ = remaining;
-        currentRawMa_ = static_cast<int16_t>(current);
-        soc_ = static_cast<uint8_t>(soc);
+        if (gauge_ == nullptr || !gauge_->readValues()) return false;
+        const GaugeSnapshot &snapshot = gauge_->snapshot;
+        gaugeType_ = snapshot.type;
+        tempRaw_ = snapshot.tempRaw;
+        voltageMv_ = snapshot.voltageMv;
+        remainingMah_ = snapshot.remainingMah;
+        currentRawMa_ = snapshot.currentRawMa;
+        soc_ = snapshot.soc;
         haveGaugeSnapshot_ = true;
         return true;
     }
@@ -2466,20 +2637,30 @@ class CheeseburgerBattery : public IOPMPowerSource {
         OSSafeReleaseNULL(symbol);
     }
 
-    bool publishSnapshot(bool forceLog)
+    bool publishSnapshot(bool forceLog, bool usePending = false,
+                         bool refreshGauge = true)
     {
         ++ticks_;
         ChargerSignals charger = {};
-        if (pmic_ == nullptr || !pmic_->readChargerState(&charger)) {
+        bool haveCharger = false;
+        if (usePending && havePendingCharger_) {
+            charger = pendingCharger_;
+            havePendingCharger_ = false;
+            haveCharger = true;
+        }
+        if (!haveCharger &&
+            (pmic_ == nullptr || !pmic_->readChargerState(&charger))) {
             ++invalidSamples_;
             return false;
         }
-        if (!haveGaugeSnapshot_ || (ticks_ % kBatterySlowEvery) == 0U) {
-            if (!readGaugeValues()) {
+        if (!haveGaugeSnapshot_ ||
+            (refreshGauge && (ticks_ % kBatterySlowEvery) == 0U)) {
+            if (!refreshGauge || !readGaugeValues()) {
                 ++invalidSamples_;
                 if (invalidSamples_ <= 8U) {
                     IOLog("CB-BATT invalid gauge sample=%u err=%x phase=%x\n",
-                          invalidSamples_, gaugeBus_.lastError_, gaugeBus_.lastPhase_);
+                          invalidSamples_, gauge_ ? gauge_->bus.lastError_ : 0U,
+                          gauge_ ? gauge_->bus.lastPhase_ : 0U);
                 }
                 return false;
             }
@@ -2513,8 +2694,10 @@ class CheeseburgerBattery : public IOPMPowerSource {
         numberProperty("AppleRawCurrentCapacity", remainingMah_);
         numberProperty("AppleRawBatteryVoltage", voltageMv_);
         if (!published_) {
+            IOLog("CB-BATT service stage=register begin\n");
             registerService();
             published_ = true;
+            IOLog("CB-BATT service stage=register ok\n");
         }
         updateStatus();
         ++samples_;
@@ -2551,34 +2734,32 @@ class CheeseburgerBattery : public IOPMPowerSource {
 public:
     uint16_t gaugeType() const { return gaugeType_; }
 
-    bool startPolling(PmicButtons *pmic)
+    bool startPolling(PmicButtons *pmic, GaugeReader *gauge,
+                      const ChargerSignals &initialCharger,
+                      const GaugeSnapshot &initialSnapshot)
     {
-        pmic_ = pmic;
-        if (pmic_ == nullptr || !probeGauge()) return false;
-        const bool gaugeRead = readGaugeValues();
-        if (gaugeRead) {
-            IOLog("CB-BATT gauge sample type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d "
-                  "charger=%d publish=%s\n",
-                  gaugeType_, soc_, remainingMah_, voltageMv_,
-                  -static_cast<int32_t>(currentRawMa_),
-                  static_cast<int32_t>(tempRaw_) - 2731,
-                  pmic_->chargerReadAvailable() ? 1 : 0,
-                  pmic_->chargerReadAvailable() ? "deferred" : "withheld");
-        } else {
-            IOLog("CB-BATT gauge sample invalid err=%x phase=%x charger=%d\n",
-                  gaugeBus_.lastError_, gaugeBus_.lastPhase_,
-                  pmic_->chargerReadAvailable() ? 1 : 0);
+        gauge_ = gauge;
+        if (pmic == nullptr || gauge_ == nullptr || !gauge_->typeReady ||
+            !initialSnapshot.valid) {
+            return false;
         }
-        // Charger state is independent from the gauge.  Never publish a
-        // fabricated external/charging boolean when SMB2 is unavailable.
-        if (!pmic_->chargerReadAvailable() || !gaugeRead) return false;
+        pmic_ = pmic;
+        gaugeType_ = initialSnapshot.type;
+        tempRaw_ = initialSnapshot.tempRaw;
+        voltageMv_ = initialSnapshot.voltageMv;
+        remainingMah_ = initialSnapshot.remainingMah;
+        currentRawMa_ = initialSnapshot.currentRawMa;
+        soc_ = initialSnapshot.soc;
+        haveGaugeSnapshot_ = true;
+        pendingCharger_ = initialCharger;
+        havePendingCharger_ = true;
         workLoop_ = IOWorkLoop::workLoop();
         if (workLoop_ == nullptr) return false;
         timer_ = IOTimerEventSource::timerEventSource(this, timerFired);
         if (timer_ == nullptr || workLoop_->addEventSource(timer_) != kIOReturnSuccess) {
             return false;
         }
-        if (!publishSnapshot(true)) return false;
+        if (!publishSnapshot(true, true, false)) return false;
         timer_->setTimeoutMS(kBatteryRefreshMs);
         return true;
     }
@@ -2592,43 +2773,256 @@ public:
             timer_ = nullptr;
         }
         if (workLoop_) { workLoop_->release(); workLoop_ = nullptr; }
-        gaugeBus_.release();
+        delete gauge_;
+        gauge_ = nullptr;
         IOPMPowerSource::free();
     }
 };
 
 CheeseburgerBattery *gBatteryService = nullptr;
 
-void startBatteryService(PmicButtons *pmic)
+// This function is called only after mode 5 has collected both a valid SMB2
+// charger snapshot and a valid BQ27411 snapshot.  Lower diagnostic modes never
+// allocate an IOPMPowerSource object.  It takes ownership of gauge on both
+// success and failure paths.
+bool startBatteryService(PmicButtons *pmic, GaugeReader *gauge,
+                         const ChargerSignals &charger,
+                         const GaugeSnapshot &snapshot)
 {
-    if (gBatteryService != nullptr || pmic == nullptr || !pmic->batteryConfigured()) {
-        IOLog("CB-BATT service unavailable pmic=%d configured=%d\n",
-              pmic ? 1 : 0, pmic && pmic->batteryConfigured() ? 1 : 0);
-        return;
+    if (gBatteryService != nullptr || pmic == nullptr || gauge == nullptr ||
+        !snapshot.valid || !gauge->typeReady) {
+        delete gauge;
+        IOLog("CB-BATT service unavailable already=%d pmic=%d gauge=%d valid=%d\n",
+              gBatteryService ? 1 : 0, pmic ? 1 : 0, gauge ? 1 : 0,
+              snapshot.valid ? 1 : 0);
+        return false;
     }
-    IOService *platform = IOService::getPlatform();
-    if (platform == nullptr) {
-        IOLog("CB-BATT service no-platform\n");
-        return;
-    }
+    IOLog("CB-BATT service stage=init begin\n");
     CheeseburgerBattery *battery = new CheeseburgerBattery;
     if (battery == nullptr || !battery->init()) {
+        delete gauge;
         if (battery) battery->release();
-        IOLog("CB-BATT service alloc-failed\n");
-        return;
+        IOLog("CB-BATT service stage=init fail\n");
+        return false;
+    }
+    IOLog("CB-BATT service stage=init ok\n");
+    IOService *platform = IOService::getPlatform();
+    if (platform == nullptr) {
+        delete gauge;
+        battery->release();
+        IOLog("CB-BATT service stage=platform fail\n");
+        return false;
     }
     bool attached = false;
-    if (!(attached = battery->attach(platform)) || !battery->startPolling(pmic)) {
-        if (attached) battery->detach(platform);
+    IOLog("CB-BATT service stage=attach begin\n");
+    attached = battery->attach(platform);
+    if (!attached) {
+        delete gauge;
         battery->release();
-        IOLog("CB-BATT service start-failed\n");
-        return;
+        IOLog("CB-BATT service stage=attach fail\n");
+        return false;
     }
-    // The platform attachment and registry keep the service alive for this
-    // boot.  Retain one explicit reference for the process-lifetime pointer.
-    gBatteryService = battery;
+    IOLog("CB-BATT service stage=attach ok\n");
+    IOLog("CB-BATT service stage=start begin\n");
+    if (!battery->startPolling(pmic, gauge, charger, snapshot)) {
+        battery->detach(platform);
+        battery->release();
+        IOLog("CB-BATT service stage=start fail\n");
+        return false;
+    }
+    IOLog("CB-BATT service stage=start ok\n");
+    gBatteryService = battery;  // platform attachment + explicit reference
     IOLog("CB-BATT service registered type=%04x\n", battery->gaugeType());
+    return true;
 }
+
+// Staged, asynchronous battery bring-up.  Modes are deliberately monotonic:
+// 1 SMB2 only; 2 GCC/GPIO/QUP; 3 BQ type; 4 BQ values; 5 valid snapshot then
+// publish.  Each timer tick performs at most one bounded stage.  A failure
+// disables only this state machine and never stops key/touch input.
+class BatteryBringup {
+    PmicButtons *pmic_ = nullptr;
+    uint32_t mode_ = 0U;
+    uint32_t stage_ = 0U;
+    GaugeReader *gauge_ = nullptr;
+    ChargerSignals charger_ = {};
+    bool done_ = true;
+    bool failed_ = false;
+
+    void releaseGauge()
+    {
+        if (gauge_ != nullptr) {
+            delete gauge_;
+            gauge_ = nullptr;
+        }
+    }
+
+    uint32_t errorCode() const
+    {
+        if (gauge_ != nullptr) return gauge_->bus.lastError_;
+        return pmic_ != nullptr ? pmic_->lastError_ : 0U;
+    }
+
+    uint32_t errorPhase() const
+    {
+        if (gauge_ != nullptr) return gauge_->bus.lastPhase_;
+        return 0U;
+    }
+
+    void complete(const char *stage)
+    {
+        IOLog("CB-BATT bringup mode=%u stage=%s result=passed\n", mode_, stage);
+        releaseGauge();
+        done_ = true;
+        failed_ = false;
+    }
+
+    void fail(const char *stage)
+    {
+        IOLog("CB-BATT bringup mode=%u stage=%s result=failed err=%x phase=%x\n",
+              mode_, stage, errorCode(), errorPhase());
+        releaseGauge();
+        done_ = true;
+        failed_ = true;
+    }
+
+public:
+    void configure(PmicButtons *pmic, uint32_t mode)
+    {
+        release();
+        pmic_ = pmic;
+        mode_ = (mode >= 1U && mode <= 5U) ? mode : 0U;
+        stage_ = 0U;
+        done_ = (pmic_ == nullptr || mode_ == 0U);
+        failed_ = false;
+        if (mode_ != 0U) {
+            IOLog("CB-BATT bringup armed mode=%u delay_ms=%u\n",
+                  mode_, kBatteryBringupDelayMs);
+        }
+    }
+
+    bool tick()
+    {
+        if (done_ || failed_ || pmic_ == nullptr) return false;
+        if (stage_ == 0U) {
+            if (mode_ == 1U) {
+                IOLog("CB-BATT bringup mode=1 stage=1-smb2 begin\n");
+                if (!pmic_->probeChargerRead(1U)) {
+                    fail("1-smb2");
+                    return false;
+                }
+                charger_ = pmic_->chargerSignals_;
+                complete("1-smb2");
+                return false;
+            }
+            IOLog("CB-BATT bringup mode=%u stage=2a-gcc begin\n", mode_);
+            gauge_ = new GaugeReader;
+            if (gauge_ == nullptr || !gauge_->beginGcc()) {
+                fail("2a-gcc");
+                return false;
+            }
+            IOLog("CB-BATT bringup mode=%u stage=2a-gcc result=passed\n", mode_);
+            stage_ = 1U;
+            return true;
+        }
+        if (stage_ == 1U) {
+            IOLog("CB-BATT bringup mode=%u stage=2b-gpio begin\n", mode_);
+            if (!gauge_->beginPins()) {
+                fail("2b-gpio");
+                return false;
+            }
+            IOLog("CB-BATT bringup mode=%u stage=2b-gpio result=passed\n", mode_);
+            stage_ = 2U;
+            return true;
+        }
+        if (stage_ == 2U) {
+            IOLog("CB-BATT bringup mode=%u stage=2c-qup begin\n", mode_);
+            if (!gauge_->beginQup()) {
+                fail("2c-qup");
+                return false;
+            }
+            IOLog("CB-BATT bringup mode=%u stage=2c-qup result=passed\n", mode_);
+            if (mode_ == 2U) {
+                complete("2-gcc-gpio-qup");
+                return false;
+            }
+            stage_ = 3U;
+            return true;
+        }
+        if (stage_ == 3U) {
+            IOLog("CB-BATT bringup mode=%u stage=3-bq-type begin\n", mode_);
+            if (!gauge_->probeType()) {
+                fail("3-bq-type");
+                return false;
+            }
+            if (mode_ == 3U) {
+                complete("3-bq-type");
+                return false;
+            }
+            stage_ = 4U;
+            return true;
+        }
+        if (stage_ == 4U) {
+            IOLog("CB-BATT bringup mode=%u stage=4-bq-values begin\n", mode_);
+            if (!gauge_->readValues()) {
+                fail("4-bq-values");
+                return false;
+            }
+            if (mode_ == 4U) {
+                complete("4-bq-values");
+                return false;
+            }
+            stage_ = 5U;
+            return true;
+        }
+        if (stage_ == 5U) {
+            IOLog("CB-BATT bringup mode=5 stage=5-smb2-snapshot begin\n");
+            if (!pmic_->probeChargerRead(5U)) {
+                fail("5-smb2-snapshot");
+                return false;
+            }
+            charger_ = pmic_->chargerSignals_;
+            if (!gauge_->snapshot.valid || !pmic_->chargerReadAvailable()) {
+                fail("5-snapshot-invalid");
+                return false;
+            }
+            IOLog("CB-BATT bringup mode=5 stage=5-snapshot result=passed "
+                  "soc=%u mv=%u chgr=%u\n",
+                  gauge_->snapshot.soc, gauge_->snapshot.voltageMv,
+                  charger_.chargeState);
+            stage_ = 6U;
+            return true;
+        }
+        if (stage_ == 6U) {
+            IOLog("CB-BATT bringup mode=5 stage=6-publish begin\n");
+            GaugeReader *owned = gauge_;
+            gauge_ = nullptr;
+            const GaugeSnapshot snapshot = owned->snapshot;
+            if (!startBatteryService(pmic_, owned, charger_, snapshot)) {
+                failed_ = true;
+                done_ = true;
+                IOLog("CB-BATT bringup mode=5 stage=6-publish result=failed\n");
+                return false;
+            }
+            done_ = true;
+            failed_ = false;
+            IOLog("CB-BATT bringup mode=5 stage=6-publish result=passed\n");
+            return false;
+        }
+        fail("internal-state");
+        return false;
+    }
+
+    void release()
+    {
+        releaseGauge();
+        pmic_ = nullptr;
+        mode_ = 0U;
+        stage_ = 0U;
+        done_ = true;
+        failed_ = false;
+    }
+};
 
 namespace {
 
@@ -3545,8 +3939,10 @@ private:
     Mode mode_ = kTouchMode;
     IOWorkLoop *workLoop_ = nullptr;
     IOTimerEventSource *timer_ = nullptr;
+    IOTimerEventSource *batteryTimer_ = nullptr;
     SynapticsTouch touch_;
     PmicButtons pmic_;
+    BatteryBringup batteryBringup_;
     uint32_t touchPollFailures_ = 0;
     uint32_t touchBackoff_ = 0;
     uint32_t touchReports_ = 0;
@@ -3633,6 +4029,15 @@ public:
         if (self->mode_ == kTouchMode) self->touchTick();
         else self->keysTick();
         source->setTimeoutMS(8);
+    }
+
+    static void batteryTimerFired(OSObject *owner, IOTimerEventSource *source)
+    {
+        NativeCheeseburgerInput *self = OSDynamicCast(NativeCheeseburgerInput, owner);
+        if (!self || !source) return;
+        if (self->batteryBringup_.tick()) {
+            source->setTimeoutMS(kBatteryStageGapMs);
+        }
     }
 
     void touchTick()
@@ -3924,7 +4329,6 @@ public:
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);
                 registerTorchService(&pmic_);
-                startBatteryService(&pmic_);
                 IOLog("CB-IN keys init arb=%x feat=%x ppid=%x/%x/%x apid=%d/%d/%d own=%u/%u/%u raw=%x/%x/%x\n",
                        pmic_.version_, pmic_.features_, kPmicPonPpid, kPmicGpio5Ppid, kPmicGpio6Ppid,
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
@@ -3968,6 +4372,22 @@ public:
             return false;
         }
         timer_->setTimeoutMS(8);
+        if (mode_ == kKeyMode && pmic_.batteryMode_ != 0U) {
+            batteryBringup_.configure(&pmic_, pmic_.batteryMode_);
+            batteryTimer_ = IOTimerEventSource::timerEventSource(this, batteryTimerFired);
+            if (batteryTimer_ == nullptr ||
+                workLoop_->addEventSource(batteryTimer_) != kIOReturnSuccess) {
+                if (batteryTimer_ != nullptr) {
+                    batteryTimer_->release();
+                    batteryTimer_ = nullptr;
+                }
+                batteryBringup_.release();
+                IOLog("CB-BATT bringup timer unavailable mode=%u\n",
+                      pmic_.batteryMode_);
+            } else {
+                batteryTimer_->setTimeoutMS(kBatteryBringupDelayMs);
+            }
+        }
         return true;
     }
 
@@ -3996,6 +4416,13 @@ private:
         if (mode_ == kTouchMode) {
             touch_.bus.release();
         } else {
+            if (batteryTimer_ != nullptr) {
+                batteryTimer_->cancelTimeout();
+                if (workLoop_ != nullptr) workLoop_->removeEventSource(batteryTimer_);
+                batteryTimer_->release();
+                batteryTimer_ = nullptr;
+            }
+            batteryBringup_.release();
             unregisterHapticPmic(&pmic_);
             pmic_.release();
         }

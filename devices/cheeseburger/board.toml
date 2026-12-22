@@ -231,7 +231,7 @@ sleep-disabled = 1
 # Torch owns the two rear channels exclusively; battery publishes the
 # BQ27411 gauge plus read-only SMB2 charger state through IOPMPowerSource.
 "cheeseburger-torch" = 2
-"cheeseburger-battery" = 2
+"cheeseburger-battery" = 0
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
