@@ -24,6 +24,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('cheeseburger-buttons=1', args)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic'], 2)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic-test-ms'], 0)
+        self.assertEqual(board['adt']['product']['haptics']['u32']['closed-loop'], 1)
+        self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
         self.assertNotIn('cb-hap=16', args)
         command_line = ' '.join(args)
         self.assertLessEqual(len(command_line.encode()) + 1, board['payload']['command_line_length'])
