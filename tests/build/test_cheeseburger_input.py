@@ -30,7 +30,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['product']['haptics']['u32']['closed-loop'], 1)
         self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)
-        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 2)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -252,8 +252,26 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'kPmicUsbinPpid = 0x213U',
                 'kPmicMiscPpid = 0x216U',
                 'kGaugeQupBase = 0x0c1b5000ULL',
+                'kGaugePinsBase = 0x03537000ULL',
+                '0x03538000ULL',
                 'kGaugeQupConfig',
                 'kPmicChannelCount = 9U',
+                'kGccBranchClockOff = 1U << 31',
+                'ahbHalt & kGccBranchClockOff',
+                'qupCbcr & kGccBranchClockOff',
+                'batteryTimerFired',
+                'kBatteryBringupDelayMs',
+                'kBatteryStageGapMs',
+                'class GaugeReader',
+                'class BatteryBringup',
+                'stage=1-smb2',
+                'stage=2a-gcc',
+                'stage=2b-gpio',
+                'stage=2c-qup',
+                'stage=3-bq-type',
+                'stage=4-bq-values',
+                'stage=5-snapshot',
+                'stage=6-publish',
                 'torchOffsetWritable(offset)',
                 'torchCurrentCodeForLevel(level)',
                 'spmiMirrorReadValid(mirrorRead, rev2, mirrored)',
@@ -272,11 +290,24 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'CB-TORCH on ',
                 'CB-BATT sample=',
                 'CB-BATT pmic slot=',
-                'publish=%s'):
+                'publish=%u'):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
         self.assertIn('cheeseburger-torch', source)
         self.assertIn('cheeseburger-battery', source)
+        # Battery work must not run in the synchronous key/touch init path.
+        init_start = source.index('bool init(uint32_t hapticMode')
+        init_end = source.index('bool systemHapticAvailable()', init_start)
+        self.assertNotIn('probeChargerRead(', source[init_start:init_end])
+        start_section = source[source.index('bool start(IOService *provider) override\n    {'):source.index('void stop(IOService *provider) override', source.index('bool start(IOService *provider) override\n    {'))]
+        self.assertNotIn('startBatteryService(', start_section)
+        self.assertIn('batteryBringup_.configure(&pmic_, pmic_.batteryMode_)', start_section)
+        boot_section = source[source.index('bool tick()'):source.index('void release()', source.index('bool tick()'))]
+        self.assertIn('mode_ == 1U', boot_section)
+        self.assertIn('mode_ == 2U', boot_section)
+        self.assertIn('mode_ == 3U', boot_section)
+        self.assertIn('mode_ == 4U', boot_section)
+        self.assertIn('if (!startBatteryService(pmic_, owned, charger_, snapshot))', boot_section)
 
         build = (ROOT / 'scripts/build-cheeseburger-torch-plugin.py').read_text(encoding='utf-8')
         for token in ('arm64-apple-ios16.0', '/System/Library/MediaCapture/',
