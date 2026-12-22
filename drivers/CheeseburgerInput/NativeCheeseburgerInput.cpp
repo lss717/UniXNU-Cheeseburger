@@ -163,18 +163,17 @@ struct QupBusConfig {
     uint32_t gccQupEnable;
     uint32_t gccQupCmd;
     uint32_t gccQupCfg;
-    const char *tag;
 };
 
 constexpr QupBusConfig kTouchQupConfig = {
     kQupBase, kQupBytes, kTouchPinsBase, kTouchPinsBytes, 87U, 87U, 88U,
     kGccBlsp1AhbEnable, kGccBlsp1AhbHalt, kGccBlsp1AhbMask,
-    kGccQup5I2cEnable, kGccQup5I2cCmd, kGccQup5I2cCfg, "touch",
+    kGccQup5I2cEnable, kGccQup5I2cCmd, kGccQup5I2cCfg,
 };
 constexpr QupBusConfig kGaugeQupConfig = {
     kGaugeQupBase, kQupBytes, kGaugePinsBase, kGaugePinsBytes, 55U, 55U, 56U,
     kGccBlsp2AhbEnable, kGccBlsp2AhbHalt, kGccBlsp2AhbMask,
-    kGccBlsp2Qup1I2cEnable, kGccBlsp2Qup1I2cCmd, kGccBlsp2Qup1I2cCfg, "gauge",
+    kGccBlsp2Qup1I2cEnable, kGccBlsp2Qup1I2cCmd, kGccBlsp2Qup1I2cCfg,
 };
 
 static IOMemoryMap *mapPhysical(uint64_t base, uint32_t bytes)
@@ -257,15 +256,16 @@ public:
     uint32_t lastPhase_ = 0;
     uint32_t transactions_ = 0;
     bool clockTouched_ = false;
-    bool gccReady_ = false;
-    bool pinsReady_ = false;
+
+    const char *busTag() const
+    {
+        return config_.qupBase == kGaugeQupBase ? "gauge" : "touch";
+    }
 
     void configure(const QupBusConfig &config)
     {
         release();
         config_ = config;
-        gccReady_ = false;
-        pinsReady_ = false;
     }
 
     bool mapAll()
@@ -286,8 +286,6 @@ public:
         if (gccMap_) { gccMap_->release(); gccMap_ = nullptr; }
         if (pinsMap_) { pinsMap_->release(); pinsMap_ = nullptr; }
         qup_ = gcc_ = pins_ = 0;
-        gccReady_ = false;
-        pinsReady_ = false;
     }
 
     uint32_t qupRead(uint32_t offset) const
@@ -416,20 +414,28 @@ public:
         return true;
     }
 
-    // clk_branch2_check_halt(enabling): BRANCH_CLK_OFF (bit 31) must clear.
-    // For gcc_blsp2_ahb_clk this is CBCR at 0x25004; for the QUP branch the
-    // CBCR is the enable register itself at 0x26008.  Do not use bit 0, and
-    // never touch QUP until both branches report Clock-ON.
+    // The touch bus is already proven with the original status test.  Keep it
+    // byte-for-byte compatible so battery bring-up cannot regress touch or
+    // early boot.  BLSP2/gauge only uses the stricter branch2 clock-off test.
     bool waitClockReady()
     {
+        const bool gauge = config_.qupBase == kGaugeQupBase;
+        bool ahbReady = false;
+        bool qupReady = false;
         for (uint32_t i = 0; i < 200U; ++i) {
             const uint32_t ahbEnable = readMmio(gcc_, config_.gccAhbEnable);
             const uint32_t ahbHalt = readMmio(gcc_, config_.gccAhbHalt);
             const uint32_t qupCbcr = readMmio(gcc_, config_.gccQupEnable);
-            const bool ahbReady = (ahbEnable & config_.gccAhbMask) != 0U &&
-                                  (ahbHalt & kGccBranchClockOff) == 0U;
-            const bool qupReady = (qupCbcr & 1U) != 0U &&
-                                  (qupCbcr & kGccBranchClockOff) == 0U;
+            if (gauge) {
+                ahbReady = (ahbEnable & config_.gccAhbMask) != 0U &&
+                           (ahbHalt & kGccBranchClockOff) == 0U;
+                qupReady = (qupCbcr & 1U) != 0U &&
+                           (qupCbcr & kGccBranchClockOff) == 0U;
+            } else {
+                ahbReady = (ahbHalt & 1U) == 0U;
+                qupReady = ((qupCbcr & (1U << 31)) == 0U) ||
+                           (((qupCbcr >> 28) & 7U) == 2U);
+            }
             if (ahbReady && qupReady) {
                 readyGccAhb_ = ahbEnable;
                 readyGccQup_ = qupCbcr;
@@ -454,7 +460,7 @@ public:
         rawGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
         rawGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
         IOLog("CB-QUP stage=gcc-read tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x cmd=%08x cfg=%08x\n",
-              config_.tag, rawGccAhb_, rawGccAhbHalt_, rawGccQup_, rawGccCmd_, rawGccCfg_);
+              busTag(), rawGccAhb_, rawGccAhbHalt_, rawGccQup_, rawGccCmd_, rawGccCfg_);
         clockTouched_ = false;
         if ((rawGccAhb_ & config_.gccAhbMask) == 0U) {
             writeMmio(gcc_, config_.gccAhbEnable, rawGccAhb_ | config_.gccAhbMask);
@@ -464,31 +470,34 @@ public:
             writeMmio(gcc_, config_.gccQupEnable, rawGccQup_ | 1U);
             clockTouched_ = true;
         }
-        IOLog("CB-QUP stage=clock-wait tag=%s touched=%u\n", config_.tag, clockTouched_ ? 1U : 0U);
+        IOLog("CB-QUP stage=clock-wait tag=%s touched=%u\n", busTag(), clockTouched_ ? 1U : 0U);
         if (!waitClockReady()) {
             lastError_ = 0x204;
             lastPhase_ = 0x104;
             IOLog("CB-QUP stage=clock-fail tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x err=%x\n",
-                  config_.tag, readyGccAhb_, readyGccAhbHalt_, readyGccQup_, lastError_);
+                  busTag(), readyGccAhb_, readyGccAhbHalt_, readyGccQup_, lastError_);
             return false;
         }
         readyGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
         readyGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
-        gccReady_ = true;
         IOLog("CB-QUP stage=gcc-ok tag=%s ahb_en=%08x ahb_halt=%08x qup_cbcr=%08x cmd=%08x cfg=%08x\n",
-              config_.tag, readyGccAhb_, readyGccAhbHalt_, readyGccQup_, readyGccCmd_, readyGccCfg_);
+              busTag(), readyGccAhb_, readyGccAhbHalt_, readyGccQup_, readyGccCmd_, readyGccCfg_);
         return true;
     }
 
     bool beginPins()
     {
-        if (!gccReady_) { lastError_ = 0x202U; lastPhase_ = 0x107U; return false; }
+        if ((readyGccAhb_ & config_.gccAhbMask) == 0U) {
+            lastError_ = 0x202U;
+            lastPhase_ = 0x107U;
+            return false;
+        }
         const uint32_t beforeData = pinCtl(config_.pinData);
         const uint32_t beforeClock = pinCtl(config_.pinClock);
         const uint32_t ioData = pinIo(config_.pinData);
         const uint32_t ioClock = pinIo(config_.pinClock);
         IOLog("CB-QUP stage=gpio-read tag=%s pin=%u ctl=%08x io=%08x pin=%u ctl=%08x io=%08x\n",
-              config_.tag, config_.pinData, beforeData, ioData,
+              busTag(), config_.pinData, beforeData, ioData,
               config_.pinClock, beforeClock, ioClock);
         if (((beforeData >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinData);
         if (((beforeClock >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinClock);
@@ -498,29 +507,34 @@ public:
         const bool dataMux = ((afterData >> 2) & 0xfU) == 3U;
         const bool clockMux = ((afterClock >> 2) & 0xfU) == 3U;
         IOLog("CB-QUP stage=gpio-ready tag=%s pin=%u ctl=%08x pin=%u ctl=%08x mux=%d/%d\n",
-              config_.tag, config_.pinData, afterData, config_.pinClock, afterClock,
+              busTag(), config_.pinData, afterData, config_.pinClock, afterClock,
               dataMux ? 1 : 0, clockMux ? 1 : 0);
         if (!dataMux || !clockMux) {
             lastError_ = 0x208U;
             lastPhase_ = 0x108U;
             return false;
         }
-        pinsReady_ = true;
         return true;
     }
 
     bool beginQup()
     {
-        if (!pinsReady_) { lastError_ = 0x202U; lastPhase_ = 0x109U; return false; }
+        if ((readyGccAhb_ & config_.gccAhbMask) == 0U ||
+            ((pinCtl(config_.pinData) >> 2) & 0xfU) != 3U ||
+            ((pinCtl(config_.pinClock) >> 2) & 0xfU) != 3U) {
+            lastError_ = 0x202U;
+            lastPhase_ = 0x109U;
+            return false;
+        }
         IOLog("CB-QUP stage=first-read tag=%s base=%llx\n",
-              config_.tag, static_cast<unsigned long long>(config_.qupBase));
+              busTag(), static_cast<unsigned long long>(config_.qupBase));
         rawQupState_ = qupRead(kQupState);
         rawQupConfig_ = qupRead(kQupConfig);
         rawQupIoMode_ = qupRead(kQupIoMode);
         rawQupClkCtl_ = qupRead(kQupI2cClk);
         hwVersion_ = qupRead(kQupHwVersion);
         IOLog("CB-QUP stage=qup-read tag=%s state=%08x config=%08x io=%08x clk=%08x hw=%08x\n",
-              config_.tag, rawQupState_, rawQupConfig_, rawQupIoMode_,
+              busTag(), rawQupState_, rawQupConfig_, rawQupIoMode_,
               rawQupClkCtl_, hwVersion_);
 
         outBlock_ = qupBlockBytes(rawQupIoMode_ & 3U);
@@ -560,19 +574,93 @@ public:
         clkCtl_ = clkCtl100_;
         fastClock_ = false;
         IOLog("CB-QUP stage=clock-plan tag=%s src=%u div=%u clk=%u cmd=%08x cfg=%08x\n",
-              config_.tag, src, div, qupClockHz_, readyGccCmd_, readyGccCfg_);
-        IOLog("CB-QUP stage=reset-begin tag=%s\n", config_.tag);
+              busTag(), src, div, qupClockHz_, readyGccCmd_, readyGccCfg_);
+        IOLog("CB-QUP stage=reset-begin tag=%s\n", busTag());
         const bool resetOk = resetCore(false);
         IOLog("CB-QUP stage=reset-done tag=%s result=%d err=%x phase=%x\n",
-              config_.tag, resetOk ? 1 : 0, lastError_, lastPhase_);
+              busTag(), resetOk ? 1 : 0, lastError_, lastPhase_);
         return resetOk;
     }
 
     bool init()
     {
-        if (!beginGcc()) return false;
-        if (!beginPins()) return false;
-        return beginQup();
+        // Preserve the original touch bring-up path exactly.  Battery modes use
+        // the separately staged beginGcc/beginPins/beginQup path above.
+        if (!mapAll()) { lastError_ = 0x201; return false; }
+
+        rawGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
+        rawGccQup_ = readMmio(gcc_, config_.gccQupEnable);
+        rawGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
+        rawGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
+        rawGccAhbHalt_ = readMmio(gcc_, config_.gccAhbHalt);
+        clockTouched_ = false;
+        if ((rawGccAhb_ & config_.gccAhbMask) == 0U) {
+            writeMmio(gcc_, config_.gccAhbEnable, rawGccAhb_ | config_.gccAhbMask);
+            clockTouched_ = true;
+        }
+        if ((rawGccQup_ & 1U) == 0U) {
+            writeMmio(gcc_, config_.gccQupEnable, rawGccQup_ | 1U);
+            clockTouched_ = true;
+        }
+        if (!waitClockReady()) {
+            lastError_ = 0x204;
+            lastPhase_ = 0x104;
+            return false;
+        }
+        readyGccAhb_ = readMmio(gcc_, config_.gccAhbEnable);
+        readyGccQup_ = readMmio(gcc_, config_.gccQupEnable);
+        readyGccCmd_ = readMmio(gcc_, config_.gccQupCmd);
+        readyGccCfg_ = readMmio(gcc_, config_.gccQupCfg);
+
+        const uint32_t pinData = pinCtl(config_.pinData);
+        const uint32_t pinClock = pinCtl(config_.pinClock);
+        if (((pinData >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinData);
+        if (((pinClock >> 2) & 0xfU) != 3U) pinMuxI2c(config_.pinClock);
+
+        rawQupState_ = qupRead(kQupState);
+        rawQupConfig_ = qupRead(kQupConfig);
+        rawQupIoMode_ = qupRead(kQupIoMode);
+        rawQupClkCtl_ = qupRead(kQupI2cClk);
+        hwVersion_ = qupRead(kQupHwVersion);
+
+        outBlock_ = qupBlockBytes(rawQupIoMode_ & 3U);
+        inBlock_ = qupBlockBytes((rawQupIoMode_ >> 5) & 3U);
+        if (outBlock_ == 0U || inBlock_ == 0U) {
+            lastError_ = 0x205;
+            lastPhase_ = 0x105;
+            return false;
+        }
+        outFifo_ = outBlock_ * (2U << ((rawQupIoMode_ >> 2) & 7U));
+        inFifo_ = inBlock_ * (2U << ((rawQupIoMode_ >> 7) & 7U));
+        if (outFifo_ < 8U || outFifo_ > 1024U || inFifo_ < 8U || inFifo_ > 1024U) {
+            lastError_ = 0x206;
+            lastPhase_ = 0x106;
+            return false;
+        }
+        maxRead_ = (inFifo_ > 2U) ? (inFifo_ - 2U) : 1U;
+        maxWrite_ = (outFifo_ > 4U) ? (outFifo_ - 4U) : 1U;
+        if (maxWrite_ > 32U) maxWrite_ = 32U;
+
+        // RCG CMD is 0x21020 and CFG is 0x21024.  CFG[10:8] selects the
+        // parent and CFG[4:0]+1 is its divider.  Only the muxed frequencies
+        // in the MSM8998 QUP5 table are accepted: XO 19.2 MHz (SRC_SEL=0,
+        // DIV=1) or GPLL0_OUT_MAIN/12 = 50 MHz (SRC_SEL=1, DIV=12).
+        // The GPLL0 parent itself is 600 MHz; the RCG divider produces 50 MHz.
+        const uint32_t src = (readyGccCfg_ >> 8) & 7U;
+        const uint32_t div = (readyGccCfg_ & 0x1fU) + 1U;
+        const uint32_t parentHz = src == 0U ? 19200000U : src == 1U ? 600000000U : 0U;
+        qupClockHz_ = parentHz ? parentHz / div : 0U;
+        if (qupClockHz_ < 4000000U || qupClockHz_ > 50000000U ||
+            qupClockHz_ / 100000U < 8U) {
+            lastError_ = 0x203;
+            lastPhase_ = 0x103;
+            return false;
+        }
+        clkCtl100_ = (3U << 8) | (((qupClockHz_ / 100000U) / 2U) - 3U);
+        clkCtl400_ = (3U << 8) | (((qupClockHz_ / 400000U) / 2U) - 3U);
+        clkCtl_ = clkCtl100_;
+        fastClock_ = false;
+        return resetCore(false);
     }
 
     bool waitBusIdle(uint32_t loops)
@@ -1231,7 +1319,6 @@ public:
     uint32_t chargerReads_ = 0;
     uint32_t chargerErrors_ = 0;
     uint32_t batteryMode_ = 0;
-    ChargerSignals chargerSignals_ = {};
 
     void releaseMaps()
     {
@@ -1439,7 +1526,6 @@ public:
         chargerUsbinInt_ = usbin;
         chargerPowerPath_ = power;
         *signals = parseChargerSignals(chgr1, chgr5, batif, usbin, power);
-        chargerSignals_ = *signals;
         return true;
     }
 
@@ -1619,7 +1705,6 @@ public:
         chargerChgrStatus1_ = chargerChgrStatus5_ = 0U;
         chargerBatifInt_ = chargerUsbinInt_ = chargerPowerPath_ = 0U;
         chargerLane_ = SpmiLane{};
-        chargerSignals_ = ChargerSignals{};
         if (mode < 1U || mode > 5U) {
             batteryMode_ = 0U;
             return false;
@@ -2280,7 +2365,6 @@ public:
         torchActive_ = false;
         torchLevel_ = 0U;
         chargerReady_ = false;
-        chargerSignals_ = ChargerSignals{};
         batteryMode_ = batteryMode <= 5U ? batteryMode : 0U;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
@@ -2911,7 +2995,10 @@ public:
                     fail("1-smb2");
                     return false;
                 }
-                charger_ = pmic_->chargerSignals_;
+                if (!pmic_->readChargerState(&charger_)) {
+                    fail("1-smb2-snapshot");
+                    return false;
+                }
                 complete("1-smb2");
                 return false;
             }
@@ -2981,7 +3068,10 @@ public:
                 fail("5-smb2-snapshot");
                 return false;
             }
-            charger_ = pmic_->chargerSignals_;
+            if (!pmic_->readChargerState(&charger_)) {
+                fail("5-smb2-snapshot");
+                return false;
+            }
             if (!gauge_->snapshot.valid || !pmic_->chargerReadAvailable()) {
                 fail("5-snapshot-invalid");
                 return false;
@@ -3023,6 +3113,65 @@ public:
         failed_ = false;
     }
 };
+
+// Keep battery bring-up state out of NativeCheeseburgerInput and PmicButtons.
+// Those classes are prelinked OSMetaClass objects; preserving their exact
+// layouts keeps the proven early touch/key path unchanged when battery=0.
+BatteryBringup *gBatteryBringup = nullptr;
+IOTimerEventSource *gBatteryTimer = nullptr;
+
+void batteryBringupTimerFired(OSObject *, IOTimerEventSource *source)
+{
+    if (gBatteryBringup == nullptr || source == nullptr) return;
+    if (gBatteryBringup->tick()) source->setTimeoutMS(kBatteryStageGapMs);
+}
+
+bool startBatteryBringup(OSObject *owner, PmicButtons *pmic, uint32_t mode,
+                         IOWorkLoop *workLoop)
+{
+    if (mode == 0U) return true;
+    if (gBatteryBringup != nullptr || gBatteryTimer != nullptr || owner == nullptr ||
+        pmic == nullptr || workLoop == nullptr) {
+        IOLog("CB-BATT bringup unavailable mode=%u\n", mode);
+        return false;
+    }
+    gBatteryBringup = new BatteryBringup;
+    if (gBatteryBringup == nullptr) {
+        IOLog("CB-BATT bringup allocation failed mode=%u\n", mode);
+        return false;
+    }
+    gBatteryBringup->configure(pmic, mode);
+    gBatteryTimer = IOTimerEventSource::timerEventSource(owner, batteryBringupTimerFired);
+    if (gBatteryTimer == nullptr ||
+        workLoop->addEventSource(gBatteryTimer) != kIOReturnSuccess) {
+        if (gBatteryTimer != nullptr) {
+            gBatteryTimer->release();
+            gBatteryTimer = nullptr;
+        }
+        gBatteryBringup->release();
+        delete gBatteryBringup;
+        gBatteryBringup = nullptr;
+        IOLog("CB-BATT bringup timer unavailable mode=%u\n", mode);
+        return false;
+    }
+    gBatteryTimer->setTimeoutMS(kBatteryBringupDelayMs);
+    return true;
+}
+
+void stopBatteryBringup(IOWorkLoop *workLoop)
+{
+    if (gBatteryTimer != nullptr) {
+        gBatteryTimer->cancelTimeout();
+        if (workLoop != nullptr) workLoop->removeEventSource(gBatteryTimer);
+        gBatteryTimer->release();
+        gBatteryTimer = nullptr;
+    }
+    if (gBatteryBringup != nullptr) {
+        gBatteryBringup->release();
+        delete gBatteryBringup;
+        gBatteryBringup = nullptr;
+    }
+}
 
 namespace {
 
@@ -3939,10 +4088,8 @@ private:
     Mode mode_ = kTouchMode;
     IOWorkLoop *workLoop_ = nullptr;
     IOTimerEventSource *timer_ = nullptr;
-    IOTimerEventSource *batteryTimer_ = nullptr;
     SynapticsTouch touch_;
     PmicButtons pmic_;
-    BatteryBringup batteryBringup_;
     uint32_t touchPollFailures_ = 0;
     uint32_t touchBackoff_ = 0;
     uint32_t touchReports_ = 0;
@@ -4029,15 +4176,6 @@ public:
         if (self->mode_ == kTouchMode) self->touchTick();
         else self->keysTick();
         source->setTimeoutMS(8);
-    }
-
-    static void batteryTimerFired(OSObject *owner, IOTimerEventSource *source)
-    {
-        NativeCheeseburgerInput *self = OSDynamicCast(NativeCheeseburgerInput, owner);
-        if (!self || !source) return;
-        if (self->batteryBringup_.tick()) {
-            source->setTimeoutMS(kBatteryStageGapMs);
-        }
     }
 
     void touchTick()
@@ -4373,20 +4511,7 @@ public:
         }
         timer_->setTimeoutMS(8);
         if (mode_ == kKeyMode && pmic_.batteryMode_ != 0U) {
-            batteryBringup_.configure(&pmic_, pmic_.batteryMode_);
-            batteryTimer_ = IOTimerEventSource::timerEventSource(this, batteryTimerFired);
-            if (batteryTimer_ == nullptr ||
-                workLoop_->addEventSource(batteryTimer_) != kIOReturnSuccess) {
-                if (batteryTimer_ != nullptr) {
-                    batteryTimer_->release();
-                    batteryTimer_ = nullptr;
-                }
-                batteryBringup_.release();
-                IOLog("CB-BATT bringup timer unavailable mode=%u\n",
-                      pmic_.batteryMode_);
-            } else {
-                batteryTimer_->setTimeoutMS(kBatteryBringupDelayMs);
-            }
+            (void)startBatteryBringup(this, &pmic_, pmic_.batteryMode_, workLoop_);
         }
         return true;
     }
@@ -4416,13 +4541,7 @@ private:
         if (mode_ == kTouchMode) {
             touch_.bus.release();
         } else {
-            if (batteryTimer_ != nullptr) {
-                batteryTimer_->cancelTimeout();
-                if (workLoop_ != nullptr) workLoop_->removeEventSource(batteryTimer_);
-                batteryTimer_->release();
-                batteryTimer_ = nullptr;
-            }
-            batteryBringup_.release();
+            stopBatteryBringup(workLoop_);
             unregisterHapticPmic(&pmic_);
             pmic_.release();
         }
