@@ -317,6 +317,13 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerMmio.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerQup.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerTouch.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmic.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerBattery.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerHaptics.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerTorch.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
             )
         },

@@ -5,6 +5,16 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+INPUT_DIR = ROOT / 'drivers/CheeseburgerInput'
+
+
+def driver_source():
+    ordered = [
+        'CheeseburgerMmio.h', 'CheeseburgerQup.h', 'CheeseburgerTouch.h',
+        'CheeseburgerPmic.h', 'CheeseburgerBattery.h', 'CheeseburgerHaptics.h',
+        'CheeseburgerTorch.h', 'NativeCheeseburgerInput.cpp',
+    ]
+    return '\n'.join((INPUT_DIR / name).read_text(encoding='utf-8') for name in ordered)
 
 
 class CheeseburgerInputWiringTests(unittest.TestCase):
@@ -14,8 +24,13 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(component['scope'], 'board')
         self.assertEqual(component['path'], 'drivers/CheeseburgerInput')
         self.assertEqual(component['build'], ['build-cheeseburger-input.py'])
-        self.assertIn('CheeseburgerInputCore.h', component['source_files'])
-        self.assertIn('CheeseburgerPmicCore.h', component['source_files'])
+        expected_sources = {
+            'NativeCheeseburgerInput.cpp', 'CheeseburgerInputCore.h',
+            'CheeseburgerPmicCore.h', 'CheeseburgerMmio.h', 'CheeseburgerQup.h',
+            'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
+            'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
+        }
+        self.assertEqual(set(component['source_files']), expected_sources)
 
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('CheeseburgerInput', board['components']['include'])
@@ -53,8 +68,35 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (!pendingLegacyDisplay) return;', probe)
         self.assertLess(probe.index('native_cheeseburger_input_start();'), probe.index('if (!pendingLegacyDisplay) return;'))
 
+    def test_responsibility_headers_stay_in_one_delayed_init_translation_unit(self):
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        ordered_includes = [
+            '#include "CheeseburgerQup.h"',
+            '#include "CheeseburgerTouch.h"',
+            '#include "CheeseburgerPmic.h"',
+            '#include "CheeseburgerBattery.h"',
+            '#include "CheeseburgerHaptics.h"',
+            '#include "CheeseburgerTorch.h"',
+        ]
+        positions = [native.index(token) for token in ordered_includes]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('#include "CheeseburgerMmio.h"', (INPUT_DIR / 'CheeseburgerQup.h').read_text(encoding='utf-8'))
+        self.assertIn('class QupI2CBus', (INPUT_DIR / 'CheeseburgerQup.h').read_text(encoding='utf-8'))
+        self.assertIn('constexpr QupBusConfig kTouchQupConfig', (INPUT_DIR / 'CheeseburgerTouch.h').read_text(encoding='utf-8'))
+        self.assertIn('class SynapticsTouch', (INPUT_DIR / 'CheeseburgerTouch.h').read_text(encoding='utf-8'))
+        self.assertIn('class PmicButtons', (INPUT_DIR / 'CheeseburgerPmic.h').read_text(encoding='utf-8'))
+        self.assertIn('constexpr QupBusConfig kGaugeQupConfig', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
+        self.assertIn('class GaugeReader', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
+        self.assertIn('class CheeseburgerBattery : public IOPMPowerSource', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
+        self.assertIn('class CheeseburgerHapticsService : public IOService', (INPUT_DIR / 'CheeseburgerHaptics.h').read_text(encoding='utf-8'))
+        self.assertIn('class CheeseburgerHapticsClient : public IOUserClient', (INPUT_DIR / 'CheeseburgerHaptics.h').read_text(encoding='utf-8'))
+        self.assertIn('class AppleH6CamIn : public IOService', (INPUT_DIR / 'CheeseburgerTorch.h').read_text(encoding='utf-8'))
+        self.assertIn('class CheeseburgerTorchClient : public IOUserClient', (INPUT_DIR / 'CheeseburgerTorch.h').read_text(encoding='utf-8'))
+        combined = driver_source()
+        self.assertEqual(combined.count('OSDefineMetaClassAndStructors('), 5)
+
     def test_touch_event_driver_marks_bottom_edge_contacts_only(self):
-        source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        source = driver_source()
         self.assertIn('IOHIDFamily-1915.140.3', source)
         self.assertIn('kDriverSlots = 256', source)
         self.assertIn('kDispatchEventSlot = 198', source)
@@ -82,7 +124,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertNotIn('kFromEdgeTip', source[source.index('const uint8_t kTouchDescriptor[]'):descriptor_end])
 
     def test_touch_firmware_remains_read_only_and_pmic_uses_restricted_haptic_writes(self):
-        source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        source = driver_source()
         self.assertIn('kQupBase = 0x0c179000ULL', source)
         self.assertIn('kSpmiCore = 0x0800f000ULL', source)
         self.assertIn('kGccQup5I2cCmd = 0x00021020', source)
@@ -242,7 +284,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             self.assertIn('CB-ADDON mount point=%s stage=%d status=%d', patch)
 
     def test_torch_and_battery_peripherals_are_guarded_and_published(self):
-        source = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        source = driver_source()
         pmic = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h').read_text(encoding='utf-8')
         combined = source + '\n' + pmic
         for token in (
@@ -339,6 +381,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('IOHID_PURE_SLOT = 180', script)
         self.assertIn('original_instance_size', script)
         self.assertIn('run_host_test()', script)
+        for name in ('CheeseburgerBattery.h', 'CheeseburgerHaptics.h', 'CheeseburgerTorch.h'):
+            self.assertIn(name, script)
 
     def test_uefi_npa_touch_power_request_and_handoff(self):
         dxe = (ROOT / 'package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c').read_text(encoding='utf-8')
