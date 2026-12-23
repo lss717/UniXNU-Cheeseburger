@@ -255,7 +255,7 @@ sleep-disabled = 1
 "cheeseburger-battery-allow" = 0
 # Experimental single-variable step: 1 clears CMD_OTG.OTG_EN when the OTG
 # boost is reported enabled while USBIN ADC shows ~5 V but UV=1.
-"cheeseburger-battery-otg-off" = 0
+"cheeseburger-battery-otg-off" = 1
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
