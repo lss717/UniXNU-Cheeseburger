@@ -21,6 +21,7 @@ volatile uint32_t gHapticServiceLogs = 0U;
 volatile uint32_t gHapticClientLogs = 0U;
 volatile uint32_t gActuatorClientLogs = 0U;
 volatile uint32_t gHapticDiagLogs = 0U;
+volatile uint32_t gHomeTypeLogs = 0U;
 
 struct HapticPropertyApply {
     IOService *service;
@@ -111,6 +112,7 @@ public:
     bool requestPulse(uint64_t state, uint64_t speed, uint64_t reserved);
     bool submitActuator(uint64_t peak, uint64_t rms, uint64_t frames,
                         uint64_t sampleRate);
+    bool setHomeHapticType(uint64_t type);
     void noteSelector(uint32_t selector, uint32_t inputCount);
     void noteHalEvent(uint32_t stage, uint64_t a, uint64_t b, uint64_t c);
 };
@@ -238,6 +240,20 @@ bool CheeseburgerHapticsService::submitActuator(uint64_t peak, uint64_t rms,
         __atomic_load_n(&gSharedHapticPmic, __ATOMIC_ACQUIRE);
     if (pmic == nullptr) return false;
     return pmic->requestActuatorWindow(peak, rms, frames, sampleRate);
+}
+
+bool CheeseburgerHapticsService::setHomeHapticType(uint64_t type)
+{
+    if (type < kHomeHapticTypeMin || type > kHomeHapticTypeMax) return false;
+    PmicButtons *pmic =
+        __atomic_load_n(&gSharedHapticPmic, __ATOMIC_ACQUIRE);
+    if (pmic == nullptr) return false;
+    pmic->setHomeHapticType(static_cast<uint32_t>(type));
+    if (__atomic_add_fetch(&gHomeTypeLogs, 1U, __ATOMIC_RELAXED) <= 32U) {
+        IOLog("CB-HAP home-type type=%llu\n",
+              static_cast<unsigned long long>(type));
+    }
+    return true;
 }
 
 void CheeseburgerHapticsService::noteSelector(uint32_t selector,
@@ -371,6 +387,13 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
                   accepted ? 1U : 0U);
         }
         return accepted ? kIOReturnSuccess : kIOReturnBusy;
+    }
+    if (selector == 5U) {
+        if (args->scalarInputCount != 1U || args->scalarInput == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        return service_->setHomeHapticType(args->scalarInput[0])
+                   ? kIOReturnSuccess : kIOReturnBadArgument;
     }
     return kIOReturnUnsupported;
 }

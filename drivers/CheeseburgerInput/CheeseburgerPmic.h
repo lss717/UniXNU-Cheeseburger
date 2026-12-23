@@ -77,6 +77,7 @@ public:
     SpmiLane hapticLane_ = {};
     HapticMachine haptic_ = {};
     uint32_t hapticMode_ = 0;
+    uint32_t homeHapticType_ = kHomeHapticTypeDefault;
     uint8_t hapticRev1_ = 0;
     uint8_t hapticRev2_ = 0;
     uint8_t hapticStatus_ = 0;
@@ -1610,6 +1611,42 @@ public:
         return accepted;
     }
 
+    void setHomeHapticType(uint32_t type)
+    {
+        if (hapticStateLock_ == nullptr) return;
+        if (!hapticHomeTypeValid(type)) type = kHomeHapticTypeDefault;
+        IOLockLock(hapticStateLock_);
+        homeHapticType_ = type;
+        IOLockUnlock(hapticStateLock_);
+    }
+
+    // The physical Home button is absent on this handset.  Its virtual Home
+    // chord uses the strength selected in Settings > Home Button Haptic.
+    bool requestHomeHaptic()
+    {
+        if (hapticStateLock_ == nullptr) return false;
+        IOLockLock(hapticStateLock_);
+        const uint32_t type = hapticHomeTypeValid(homeHapticType_)
+                                  ? homeHapticType_ : kHomeHapticTypeDefault;
+        const bool ready = hapticReady_ && !hapticFaulted_ &&
+            hapticMode_ == static_cast<uint32_t>(HapticMode::Enabled) &&
+            haptic_.phase == HapticPhase::Idle;
+        bool accepted = false;
+        if (ready) {
+            uint64_t nowNs = 0;
+            if (hapticNowNs(&nowNs)) {
+                accepted = hapticRequest(&haptic_, nowNs,
+                                         kSystemHapticPulseUs, 0U);
+                if (accepted) {
+                    haptic_.amplitude = hapticAmplitudeForHomeType(type);
+                    actuatorMergeBlocks_ = 0U;
+                }
+            }
+        }
+        IOLockUnlock(hapticStateLock_);
+        return accepted;
+    }
+
     // AudioServerPlugIn's Actuator endpoint submits one mono PCM buffer at a
     // time. Nonzero energy is latched into a bounded window of short PMIC
     // pulses: silence closes the window, and one continuous nonzero stream can
@@ -1801,6 +1838,7 @@ public:
         hapticFaulted_ = false;
         hapticLoggedFault_ = false;
         haptic_ = HapticMachine{};
+        homeHapticType_ = kHomeHapticTypeDefault;
         actuatorWindowOpen_ = false;
         actuatorLimitLogged_ = false;
         actuatorLastNonzeroNs_ = 0U;
