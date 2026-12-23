@@ -11,6 +11,7 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
+#include <IOKit/pwr_mgt/IOPM.h>
 #include <string.h>
 
 constexpr uint64_t kGaugeQupBase = 0x0c1b5000ULL;
@@ -199,12 +200,15 @@ public:
     }
 };
 
-// Keep IOPMPowerSource's already-published runtime class for this prelinked
-// kernel image.  A second OSMetaClass derived from an IOPMPowerSource in
-// __PRELINK_DATA reintroduces the same static-constructor binding hazard that
-// previously stopped early boot; the concrete C++ storage below therefore
-// inherits the base runtime identity and only implements the polling hooks.
-class CheeseburgerBattery : public IOPMPowerSource {
+class CheeseburgerBattery;
+CheeseburgerBattery *gBatteryService = nullptr;
+
+// Keep IOPMPowerSource's already-published runtime class and vtable intact.
+// A second polymorphic IOPMPowerSource subclass in this prelinked image makes
+// startup fail; this controller owns a base IOPMPowerSource object and updates
+// its registry properties directly while keeping the GC lifecycle intact.
+class CheeseburgerBattery {
+    IOPMPowerSource *powerSource_ = nullptr;
     GaugeReader *gauge_ = nullptr;
     PmicButtons *pmic_ = nullptr;
     IOWorkLoop *workLoop_ = nullptr;
@@ -245,20 +249,16 @@ class CheeseburgerBattery : public IOPMPowerSource {
 
     void numberProperty(const char *key, uint64_t value)
     {
-        const OSSymbol *symbol = OSSymbol::withCString(key);
-        OSNumber *number = OSNumber::withNumber(value, 32);
-        if (symbol != nullptr && number != nullptr) setPSProperty(symbol, number);
-        OSSafeReleaseNULL(number);
-        OSSafeReleaseNULL(symbol);
+        if (powerSource_ != nullptr) {
+            (void)powerSource_->setProperty(key, value, 32U);
+        }
     }
 
     void booleanProperty(const char *key, bool value)
     {
-        const OSSymbol *symbol = OSSymbol::withCString(key);
-        if (symbol != nullptr) {
-            setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
+        if (powerSource_ != nullptr) {
+            (void)powerSource_->setProperty(key, value);
         }
-        OSSafeReleaseNULL(symbol);
     }
 
     bool publishSnapshot(bool forceLog, bool usePending = false,
@@ -299,18 +299,22 @@ class CheeseburgerBattery : public IOPMPowerSource {
         // BQ27411 reports positive current while discharging.  IOPMPowerSource
         // follows the opposite sign: positive charging, negative discharging.
         const int32_t amperageMa = -static_cast<int32_t>(currentRawMa_);
-        setBatteryInstalled(charger.batteryPresent);
-        setExternalConnected(charger.externalConnected);
-        setExternalChargeCapable(charger.externalChargeCapable);
-        setIsCharging(charger.charging);
+        if (powerSource_ == nullptr) return false;
+        (void)powerSource_->setProperty(kIOPMPSBatteryInstalledKey, charger.batteryPresent);
+        (void)powerSource_->setProperty(kIOPMPSExternalConnectedKey, charger.externalConnected);
+        (void)powerSource_->setProperty(kIOPMPSExternalChargeCapableKey, charger.externalChargeCapable);
+        (void)powerSource_->setProperty(kIOPMPSIsChargingKey, charger.charging);
         if (charger.batteryPresent) {
-            setCurrentCapacity(soc_);
-            setMaxCapacity(100U);
-            setVoltage(voltageMv_);
-            setAmperage(amperageMa);
-            setAtWarnLevel(soc_ <= 20U);
-            setAtCriticalLevel(soc_ <= 5U);
-            setTimeRemaining(0xffff);
+            (void)powerSource_->setProperty(kIOPMPSCurrentCapacityKey,
+                static_cast<unsigned long long>(soc_), 32U);
+            (void)powerSource_->setProperty(kIOPMPSMaxCapacityKey, 100ULL, 32U);
+            (void)powerSource_->setProperty(kIOPMPSVoltageKey,
+                static_cast<unsigned long long>(voltageMv_), 32U);
+            (void)powerSource_->setProperty(kIOPMPSAmperageKey,
+                static_cast<unsigned long long>(static_cast<int64_t>(amperageMa)), 32U);
+            (void)powerSource_->setProperty(kIOPMPSAtWarnLevelKey, soc_ <= 20U);
+            (void)powerSource_->setProperty(kIOPMPSAtCriticalLevelKey, soc_ <= 5U);
+            (void)powerSource_->setProperty(kIOPMPSTimeRemainingKey, 0xffffULL, 32U);
         }
         booleanProperty(kIOPMFullyChargedKey, charger.fullyCharged);
         numberProperty("InstantAmperage", static_cast<uint64_t>(static_cast<int64_t>(amperageMa)));
@@ -319,11 +323,11 @@ class CheeseburgerBattery : public IOPMPowerSource {
         numberProperty("AppleRawBatteryVoltage", voltageMv_);
         if (!published_) {
             IOLog("CB-BATT service stage=register begin\n");
-            registerService();
+            powerSource_->registerService();
             published_ = true;
             IOLog("CB-BATT service stage=register ok\n");
         }
-        updateStatus();
+        (void)powerSource_->messageClients(kIOPMMessageBatteryStatusHasChanged);
         ++samples_;
         ++publishes_;
 
@@ -349,8 +353,8 @@ class CheeseburgerBattery : public IOPMPowerSource {
 
     static void timerFired(OSObject *owner, IOTimerEventSource *source)
     {
-        CheeseburgerBattery *self = static_cast<CheeseburgerBattery *>(owner);
-        if (self == nullptr || source == nullptr) return;
+        CheeseburgerBattery *self = gBatteryService;
+        if (owner == nullptr || self == nullptr || source == nullptr) return;
         (void)self->publishSnapshot(false);
         source->setTimeoutMS(kBatteryRefreshMs);
     }
@@ -358,13 +362,15 @@ class CheeseburgerBattery : public IOPMPowerSource {
 public:
     uint16_t gaugeType() const { return gaugeType_; }
 
+    void bindPowerSource(IOPMPowerSource *source) { powerSource_ = source; }
+
     bool startPolling(PmicButtons *pmic, GaugeReader *gauge,
                       const ChargerSignals &initialCharger,
                       const GaugeSnapshot &initialSnapshot)
     {
         gauge_ = gauge;
-        if (pmic == nullptr || gauge_ == nullptr || !gauge_->typeReady ||
-            !initialSnapshot.valid) {
+        if (powerSource_ == nullptr || pmic == nullptr || gauge_ == nullptr ||
+            !gauge_->typeReady || !initialSnapshot.valid) {
             return false;
         }
         pmic_ = pmic;
@@ -379,7 +385,7 @@ public:
         havePendingCharger_ = true;
         workLoop_ = IOWorkLoop::workLoop();
         if (workLoop_ == nullptr) return false;
-        timer_ = IOTimerEventSource::timerEventSource(this, timerFired);
+        timer_ = IOTimerEventSource::timerEventSource(powerSource_, timerFired);
         if (timer_ == nullptr || workLoop_->addEventSource(timer_) != kIOReturnSuccess) {
             return false;
         }
@@ -388,7 +394,7 @@ public:
         return true;
     }
 
-    void free() override
+    ~CheeseburgerBattery()
     {
         if (timer_) {
             timer_->cancelTimeout();
@@ -399,11 +405,12 @@ public:
         if (workLoop_) { workLoop_->release(); workLoop_ = nullptr; }
         delete gauge_;
         gauge_ = nullptr;
-        IOPMPowerSource::free();
+        if (powerSource_) {
+            powerSource_->release();
+            powerSource_ = nullptr;
+        }
     }
 };
-
-CheeseburgerBattery *gBatteryService = nullptr;
 
 // This function is called only after mode 5 has collected both a valid SMB2
 // charger snapshot and a valid BQ27411 snapshot.  Lower diagnostic modes never
@@ -422,40 +429,43 @@ bool startBatteryService(PmicButtons *pmic, GaugeReader *gauge,
         return false;
     }
     IOLog("CB-BATT service stage=init begin\n");
-    CheeseburgerBattery *battery = new CheeseburgerBattery;
-    if (battery == nullptr || !battery->init()) {
+    IOPMPowerSource *source = IOPMPowerSource::powerSource();
+    CheeseburgerBattery *battery = source != nullptr ? new CheeseburgerBattery : nullptr;
+    if (battery == nullptr) {
+        if (source != nullptr) source->release();
         delete gauge;
-        if (battery) battery->release();
         IOLog("CB-BATT service stage=init fail\n");
         return false;
     }
+    battery->bindPowerSource(source);
     IOLog("CB-BATT service stage=init ok\n");
     IOService *platform = IOService::getPlatform();
     if (platform == nullptr) {
         delete gauge;
-        battery->release();
+        delete battery;
         IOLog("CB-BATT service stage=platform fail\n");
         return false;
     }
     bool attached = false;
     IOLog("CB-BATT service stage=attach begin\n");
-    attached = battery->attach(platform);
+    attached = source->attach(platform);
     if (!attached) {
         delete gauge;
-        battery->release();
+        delete battery;
         IOLog("CB-BATT service stage=attach fail\n");
         return false;
     }
     IOLog("CB-BATT service stage=attach ok\n");
     IOLog("CB-BATT service stage=start begin\n");
+    gBatteryService = battery;
     if (!battery->startPolling(pmic, gauge, charger, snapshot)) {
-        battery->detach(platform);
-        battery->release();
+        gBatteryService = nullptr;
+        source->detach(platform);
+        delete battery;
         IOLog("CB-BATT service stage=start fail\n");
         return false;
     }
     IOLog("CB-BATT service stage=start ok\n");
-    gBatteryService = battery;  // platform attachment + explicit reference
     IOLog("CB-BATT service registered type=%04x\n", battery->gaugeType());
     return true;
 }
