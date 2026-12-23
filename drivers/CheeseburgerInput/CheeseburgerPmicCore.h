@@ -455,6 +455,16 @@ constexpr uint8_t kChgrStatus5 = 0x0bU;
 constexpr uint8_t kBatIfaceIntRtSts = 0x10U;
 constexpr uint8_t kUsbinIntRtSts = 0x10U;
 constexpr uint8_t kPowerPathStatus = 0x0bU;
+constexpr uint8_t kChgrChargingEnableCmd = 0x42U;
+constexpr uint8_t kChgrCfg2 = 0x51U;
+constexpr uint8_t kUsbinCmdIl = 0x40U;
+constexpr uint8_t kUsbinCmdApsd = 0x41U;
+constexpr uint8_t kUsbinTypeCCfg = 0x58U;
+constexpr uint8_t kUsbinTypeCCfg2 = 0x59U;
+constexpr uint8_t kUsbinTypeCCfg3 = 0x5aU;
+constexpr uint8_t kUsbinTypeCIntrEn = 0x67U;
+constexpr uint8_t kUsbinTypeCSwCtrl = 0x68U;
+constexpr uint8_t kMiscPbsSelect = 0xe9U;
 
 static inline bool torchOffsetWritable(uint8_t offset)
 {
