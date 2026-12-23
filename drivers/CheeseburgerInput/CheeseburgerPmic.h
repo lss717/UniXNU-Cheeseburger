@@ -120,6 +120,7 @@ public:
     uint32_t batteryMode_ = 0;
     uint32_t batteryRecover_ = 0;  // explicit experiment: 1 enables forced-sink rearm
     uint32_t usbinAdc_ = 0;        // explicit experiment: 1 enables RRADC usbin_v probe
+    uint32_t apsdCcFix_ = 0;       // explicit experiment: 1 clears TYPE_C_CFG.APSD_START_ON_CC once per replug
     int32_t rradcApid_ = -1;
     uint32_t rradcOwner_ = 0;
     uint32_t rradcMapWord_ = 0;
@@ -618,6 +619,57 @@ public:
     }
 
     bool usbinAdcEnabled() const { return usbinAdc_ != 0U; }
+
+    // Vendor smblib_handle_typec_insertion() clears TYPE_C_CFG(0x58) bit7
+    // APSD_START_ON_CC once the cable is attached.  We measured the bit still
+    // set (0xca) after replug while the charger reported VBUS_ERROR/UV with
+    // ~5.06 V present at USBIN.  Experimental single-variable step: clear
+    // only that bit, read back, and restore the captured byte on failure.
+    bool apsdCcFixEnabled() const { return apsdCcFix_ != 0U; }
+
+    bool clearApsdStartOnCc()
+    {
+        if (apsdCcFix_ == 0U) {
+            lastError_ = 0x640U;
+            return false;
+        }
+        if (!chargerReady_ || !ensureWritePath(kUsbinChannel)) {
+            lastError_ = 0x641U;
+            return false;
+        }
+        uint8_t before = 0U;
+        if (!chargerRead(kUsbinChannel, kUsbinTypeCCfg, &before)) {
+            lastError_ = 0x642U;
+            return false;
+        }
+        if ((before & kUsbinApsdStartOnCcBit) == 0U) {
+            // Already clear: avoid a redundant write (per vendor driver).
+            IOLog("CB-BATT typec-ccfix before=%02x after=%02x already=1 err=0\n",
+                  before, before);
+            lastError_ = 0U;
+            return true;
+        }
+        const uint8_t next = static_cast<uint8_t>(before & ~kUsbinApsdStartOnCcBit);
+        const bool writeOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                            kUsbinTypeCCfg, next, &chargerLane_);
+        uint8_t after = 0xffU;
+        const bool readOk = chargerRead(kUsbinChannel, kUsbinTypeCCfg, &after);
+        const bool ok = writeOk && readOk &&
+                        ((after & kUsbinApsdStartOnCcBit) == 0U);
+        bool restored = false;
+        uint8_t restoredValue = after;
+        if (!ok) {
+            restored = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                      kUsbinTypeCCfg, before, &chargerLane_);
+            (void)chargerRead(kUsbinChannel, kUsbinTypeCCfg, &restoredValue);
+        }
+        IOLog("CB-BATT typec-ccfix before=%02x after=%02x write=%d read=%d "
+              "ok=%d restore=%d rbv=%02x err=%x\n",
+              before, after, writeOk ? 1 : 0, readOk ? 1 : 0, ok ? 1 : 0,
+              restored ? 1 : 0, restoredValue, ok ? 0U : 0x643U);
+        lastError_ = ok ? 0U : 0x643U;
+        return ok;
+    }
 
     bool updateFlash(uint8_t offset, uint8_t mask, uint8_t value,
                      bool allowFaulted)
@@ -1434,7 +1486,8 @@ public:
 
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
               uint32_t torchMode = 0U, uint32_t batteryMode = 0U,
-              uint32_t batteryRecover = 0U, uint32_t usbinAdc = 0U)
+              uint32_t batteryRecover = 0U, uint32_t usbinAdc = 0U,
+              uint32_t apsdCcFix = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1459,6 +1512,7 @@ public:
         batteryMode_ = batteryMode <= 5U ? batteryMode : 0U;
         batteryRecover_ = (batteryMode_ != 0U && batteryRecover != 0U) ? 1U : 0U;
         usbinAdc_ = (batteryMode_ != 0U && usbinAdc != 0U) ? 1U : 0U;
+        apsdCcFix_ = (batteryMode_ != 0U && apsdCcFix != 0U) ? 1U : 0U;
         usbinAdcReads_ = 0U;
         usbinAdcErrors_ = 0U;
         usbinAdcRaw_ = 0U;

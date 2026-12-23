@@ -752,6 +752,7 @@ public:
             uint32_t batteryMode = 0;
             uint32_t batteryRecover = 0;
             uint32_t batteryUsbinAdc = 0;
+            uint32_t batteryApsdCc = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
@@ -771,9 +772,15 @@ public:
             if (!PE_get_default("cheeseburger-battery-usbin-adc", &batteryUsbinAdc,
                                 sizeof(batteryUsbinAdc)))
                 batteryUsbinAdc = 0;
+            // Experimental single-variable switch: clear TYPE_C_CFG
+            // APSD_START_ON_CC once per replug when USBIN ADC proves ~5 V
+            // while the charger still reports UV.
+            if (!PE_get_default("cheeseburger-battery-apsd-cc", &batteryApsdCc,
+                                sizeof(batteryApsdCc)))
+                batteryApsdCc = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
                                        torchMode, batteryMode, batteryRecover,
-                                       batteryUsbinAdc);
+                                       batteryUsbinAdc, batteryApsdCc);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);

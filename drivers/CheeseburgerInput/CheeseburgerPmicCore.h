@@ -468,6 +468,9 @@ constexpr uint8_t kUsbinTypeCCfg3 = 0x5aU;
 constexpr uint8_t kUsbinAdapterAllowCfg = 0x60U;
 constexpr uint8_t kUsbinOptions1Cfg = 0x62U;
 constexpr uint8_t kUsbinOptions2Cfg = 0x63U;
+constexpr uint8_t kUsbinTaperTimerSelCfg = 0x64U;
+constexpr uint8_t kUsbinLoadCfg = 0x65U;
+constexpr uint8_t kUsbinApsdStartOnCcBit = 0x80U;  // TYPE_C_CFG bit7
 constexpr uint8_t kUsbinIclOptions = 0x66U;
 constexpr uint8_t kUsbinTypeCIntrEn = 0x67U;
 constexpr uint8_t kUsbinTypeCSwCtrl = 0x68U;
@@ -479,6 +482,7 @@ constexpr uint8_t kUsbinAicl12vThreshold = 0x83U;
 constexpr uint8_t kUsbinAiclContThreshold = 0x84U;
 constexpr uint8_t kMiscAiclStatus = 0x0aU;
 constexpr uint8_t kChgrStatus2 = 0x07U;
+constexpr uint8_t kMiscCfg = 0x52U;
 constexpr uint8_t kMiscPbsSelect = 0xe9U;
 // PMI8998 RRADC (SID 2, USID/PID 0x45, base 0x4500).  The stock OnePlus
 // devicetree maps pmi8998_charger/io-channel-names "usbin_v" to RRADC channel
