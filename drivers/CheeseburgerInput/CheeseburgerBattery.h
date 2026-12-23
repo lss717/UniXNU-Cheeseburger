@@ -12,6 +12,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
 #include <IOKit/pwr_mgt/IOPM.h>
+#include <kern/clock.h>
 #include <string.h>
 
 constexpr uint64_t kGaugeQupBase = 0x0c1b5000ULL;
@@ -42,6 +43,9 @@ constexpr uint8_t kGaugeAverageCurrent = 0x10U;
 constexpr uint8_t kGaugeStateOfCharge = 0x1cU;
 constexpr uint16_t kGaugeExpectedType = 0x0421U;
 constexpr uint32_t kBatteryRefreshMs = 2000U;
+constexpr uint32_t kBatteryFastMs = 100U;
+constexpr uint32_t kBatteryFastWindowMs = 3000U;
+constexpr uint32_t kBatteryFastTicks = kBatteryFastWindowMs / kBatteryFastMs;
 constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
 constexpr uint32_t kBatteryStageGapMs = 300U;
 constexpr uint32_t kBatteryBringupDelayMs = 300U;
@@ -234,8 +238,17 @@ class CheeseburgerBattery {
     uint8_t lastRawExtra_[10] = {};
     bool haveRaw_ = false;
     bool haveRawExtra_ = false;
-    uint32_t usbRecoveryAttempts_ = 0U;
-    uint32_t nextUsbRecoveryTick_ = 0U;
+    uint32_t slowTicks_ = 0U;
+    uint32_t fastRemaining_ = 0U;
+    uint64_t fastStartNs_ = 0U;
+    uint32_t timelineCount_ = 0U;
+    bool prevVbusError_ = false;
+    bool prevUv_ = false;
+    bool prevUsbPresent_ = false;
+    bool usbRecoveryArmed_ = false;
+    bool usbRecoveryAttempted_ = false;
+    uint8_t lastRawExt_[10] = {};
+    bool haveRawExt_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -271,6 +284,8 @@ class CheeseburgerBattery {
                          bool refreshGauge = true)
     {
         ++ticks_;
+        const bool fastSample = fastRemaining_ > 0U;
+        if (!fastSample) ++slowTicks_;
         ChargerSignals charger = {};
         bool haveCharger = false;
         if (usePending && havePendingCharger_) {
@@ -284,7 +299,7 @@ class CheeseburgerBattery {
             return false;
         }
         if (!haveGaugeSnapshot_ ||
-            (refreshGauge && (ticks_ % kBatterySlowEvery) == 0U)) {
+            (refreshGauge && (slowTicks_ % kBatterySlowEvery) == 0U)) {
             if (!refreshGauge || !readGaugeValues()) {
                 ++invalidSamples_;
                 if (invalidSamples_ <= 8U) {
@@ -306,6 +321,10 @@ class CheeseburgerBattery {
         uint8_t swCtrl = 0U, typeCCfg = 0U, typeCCfg2 = 0U, typeCCfg3 = 0U;
         uint8_t usbinCmd = 0U, apsdCmd = 0U, chgCmd = 0U, chgrCfg2 = 0U;
         uint8_t intrEn = 0U, pbs = 0U;
+        uint8_t usbInStatus = 0U, typeCSt1 = 0U, typeCSt5 = 0U;
+        uint8_t adapterAllow = 0U, usbinOpt1 = 0U, usbinIclOpt = 0U;
+        uint8_t usbinAiclOpt = 0U, usbinIlim = 0U, aiclStatus = 0U;
+        bool extOk = false;
         if (pmic_ != nullptr) {
             (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swCtrl);
             (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCCfg, &typeCCfg);
@@ -317,6 +336,15 @@ class CheeseburgerBattery {
             (void)pmic_->chargerRead(kChgrChannel, kChgrCfg2, &chgrCfg2);
             (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCIntrEn, &intrEn);
             (void)pmic_->chargerRead(kMiscChannel, kMiscPbsSelect, &pbs);
+            extOk = pmic_->chargerRead(kUsbinChannel, kUsbinInputStatus, &usbInStatus) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus1, &typeCSt1) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus5, &typeCSt5) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAdapterAllowCfg, &adapterAllow) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinOptions1Cfg, &usbinOpt1) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinIclOptions, &usbinIclOpt) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAiclOptionsCfg, &usbinAiclOpt) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinCurrentLimitCfg, &usbinIlim) &&
+                    pmic_->chargerRead(kMiscChannel, kMiscAiclStatus, &aiclStatus);
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
@@ -330,22 +358,65 @@ class CheeseburgerBattery {
             swCtrl, typeCCfg, typeCCfg2, typeCCfg3, usbinCmd, apsdCmd,
             chgCmd, chgrCfg2, intrEn, pbs,
         };
+        const uint8_t rawExt[10] = {
+            usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
+            usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus, 0U,
+        };
+        const bool hadBaseline = haveRaw_ && haveRawExtra_ && haveRawExt_;
         const bool coreRawChanged = !haveRaw_ ||
             memcmp(lastRaw_, raw, sizeof(raw)) != 0;
         const bool extraRawChanged = !haveRawExtra_ ||
             memcmp(lastRawExtra_, rawExtra, sizeof(rawExtra)) != 0;
-        const bool rawChanged = coreRawChanged || extraRawChanged;
+        const bool extRawChanged = !haveRawExt_ ||
+            memcmp(lastRawExt_, rawExt, sizeof(rawExt)) != 0;
+        const bool rawChanged = coreRawChanged || extraRawChanged || extRawChanged;
+
         const bool typecAttached = (typeC2 & kTypecAttached) != 0U;
         const bool typecVbusError = (typeC2 & kTypecVbusError) != 0U;
-        if (!typecVbusError || typecAttached) {
-            usbRecoveryAttempts_ = 0U;
-            nextUsbRecoveryTick_ = 0U;
-        } else if (usbRecoveryAttempts_ < 4U && ticks_ >= nextUsbRecoveryTick_) {
-            const bool recovered = pmic_ != nullptr && pmic_->rearmUsbTypeC();
-            ++usbRecoveryAttempts_;
-            nextUsbRecoveryTick_ = ticks_ + 4U;
-            IOLog("CB-BATT typec-error action=%s attempt=%u tick=%u\n",
-                  recovered ? "rearmed" : "failed", usbRecoveryAttempts_, ticks_);
+        const bool usbinUv = pmic_ != nullptr && (pmic_->chargerUsbinInt_ & 0x04U) != 0U;
+        const bool usbinPlugin = pmic_ != nullptr && (pmic_->chargerUsbinInt_ & 0x10U) != 0U;
+        const bool powerPathValid = pmic_ != nullptr &&
+            (pmic_->chargerPowerPath_ & 0x01U) != 0U;
+        const bool usbPresent = typecAttached || usbinPlugin || powerPathValid ||
+                                charger.externalConnected;
+
+        // Each confirmed new insertion/VBUS-error cycle gets at most one
+        // forced-sink rearm.  A persistent UV/VBUS_ERROR never retriggers.
+        const bool newCycle = (typecVbusError && !prevVbusError_) ||
+                              (usbinUv && !prevUv_) ||
+                              (usbPresent && !prevUsbPresent_);
+        if (newCycle) {
+            usbRecoveryArmed_ = true;
+            usbRecoveryAttempted_ = false;
+        }
+        if (typecAttached) {
+            usbRecoveryArmed_ = false;
+            usbRecoveryAttempted_ = false;
+        }
+        prevVbusError_ = typecVbusError;
+        prevUv_ = usbinUv;
+        prevUsbPresent_ = usbPresent;
+        if (pmic_ != nullptr && pmic_->batteryRecoveryEnabled() &&
+            usbRecoveryArmed_ && !usbRecoveryAttempted_ &&
+            typecVbusError && !typecAttached) {
+            usbRecoveryAttempted_ = true;
+            const bool ok = pmic_->rearmUsbTypeC();
+            IOLog("CB-BATT typec-error action=%s armed=1 attempted=1 tick=%u\n",
+                  ok ? "rearmed" : "failed", ticks_);
+        }
+
+        // Start (or extend) a 100 ms x 3 s transition timeline whenever any
+        // observed charger/Type-C byte changes.  The per-line t= prefix and
+        // the bounded log ring preserve ordering and replay across a USB
+        // reconnect; ms= is elapsed since the window opened.
+        uint64_t nowNs = 0U;
+        (void)absolutetime_to_nanoseconds(mach_absolute_time(), &nowNs);
+        if (rawChanged && hadBaseline) {
+            if (fastRemaining_ == 0U) {
+                fastStartNs_ = nowNs;
+                timelineCount_ = 0U;
+            }
+            fastRemaining_ = kBatteryFastTicks;
         }
         if (extraRawChanged) {
             IOLog("CB-BATT rawx sw=%02x cfg=%02x/%02x/%02x cmd=%02x/%02x "
@@ -353,6 +424,27 @@ class CheeseburgerBattery {
                   rawExtra[0], rawExtra[1], rawExtra[2], rawExtra[3],
                   rawExtra[4], rawExtra[5], rawExtra[6], rawExtra[7],
                   rawExtra[8], rawExtra[9]);
+        }
+        if (extRawChanged) {
+            IOLog("CB-BATT rawe in=%02x tc1=%02x tc5=%02x allow=%02x "
+                  "opt1=%02x icl=%02x aiclopt=%02x ilim=%02x aicl=%02x ok=%d\n",
+                  usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
+                  usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
+                  extOk ? 1 : 0);
+        }
+        if (fastSample || (rawChanged && hadBaseline)) {
+            const uint32_t elapsedMs = (fastStartNs_ != 0U && nowNs >= fastStartNs_)
+                ? static_cast<uint32_t>((nowNs - fastStartNs_) / 1000000ULL) : 0U;
+            IOLog("CB-BATT tl n=%u ms=%u tc=%02x/%02x/%02x/%02x/%02x "
+                  "int=%02x pp=%02x apsd=%02x/%02x aicl=%02x uv=%d plug=%d "
+                  "ext=%d ok=%d\n",
+                  timelineCount_++, elapsedMs, typeCSt1, typeC0, typeC1, typeC2,
+                  typeCSt5,
+                  static_cast<uint8_t>(pmic_ ? pmic_->chargerUsbinInt_ : 0U),
+                  static_cast<uint8_t>(pmic_ ? pmic_->chargerPowerPath_ : 0U),
+                  apsdStatus, apsdResult, aiclStatus,
+                  usbinUv ? 1 : 0, usbPresent ? 1 : 0,
+                  charger.externalConnected ? 1 : 0, extOk ? 1 : 0);
         }
         const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
                                (charger.externalConnected ? 2ULL : 0ULL) |
@@ -416,8 +508,11 @@ class CheeseburgerBattery {
         }
         memcpy(lastRaw_, raw, sizeof(raw));
         memcpy(lastRawExtra_, rawExtra, sizeof(rawExtra));
+        memcpy(lastRawExt_, rawExt, sizeof(rawExt));
         haveRaw_ = true;
         haveRawExtra_ = true;
+        haveRawExt_ = true;
+        if (fastRemaining_ > 0U) --fastRemaining_;
         lastSoc_ = soc_;
         lastFlags_ = static_cast<uint32_t>(flags);
         lastVoltage_ = voltageMv_;
@@ -426,12 +521,17 @@ class CheeseburgerBattery {
         return true;
     }
 
+    uint32_t nextIntervalMs() const
+    {
+        return fastRemaining_ > 0U ? kBatteryFastMs : kBatteryRefreshMs;
+    }
+
     static void timerFired(OSObject *owner, IOTimerEventSource *source)
     {
         CheeseburgerBattery *self = gBatteryService;
         if (owner == nullptr || self == nullptr || source == nullptr) return;
         (void)self->publishSnapshot(false);
-        source->setTimeoutMS(kBatteryRefreshMs);
+        source->setTimeoutMS(self->nextIntervalMs());
     }
 
 public:

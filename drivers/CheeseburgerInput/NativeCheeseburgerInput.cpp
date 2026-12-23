@@ -750,6 +750,7 @@ public:
             uint32_t hapticRequestMs = 0;
             uint32_t torchMode = 0;
             uint32_t batteryMode = 0;
+            uint32_t batteryRecover = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
@@ -759,8 +760,13 @@ public:
                 torchMode = 0;
             if (!PE_get_default("cheeseburger-battery", &batteryMode, sizeof(batteryMode)))
                 batteryMode = 0;
+            // Explicit experiment switch for the forced-sink Type-C rearm; an
+            // unset or zero value keeps all PMIC writes disabled.
+            if (!PE_get_default("cheeseburger-battery-recover", &batteryRecover,
+                                sizeof(batteryRecover)))
+                batteryRecover = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
-                                       torchMode, batteryMode);
+                                       torchMode, batteryMode, batteryRecover);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);

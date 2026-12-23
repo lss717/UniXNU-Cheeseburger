@@ -459,12 +459,27 @@ constexpr uint8_t kChgrChargingEnableCmd = 0x42U;
 constexpr uint8_t kChgrCfg2 = 0x51U;
 constexpr uint8_t kUsbinCmdIl = 0x40U;
 constexpr uint8_t kUsbinCmdApsd = 0x41U;
+constexpr uint8_t kUsbinInputStatus = 0x06U;
+constexpr uint8_t kUsbinTypeCStatus1 = 0x0bU;
+constexpr uint8_t kUsbinTypeCStatus5 = 0x0fU;
 constexpr uint8_t kUsbinTypeCCfg = 0x58U;
 constexpr uint8_t kUsbinTypeCCfg2 = 0x59U;
 constexpr uint8_t kUsbinTypeCCfg3 = 0x5aU;
+constexpr uint8_t kUsbinAdapterAllowCfg = 0x60U;
+constexpr uint8_t kUsbinOptions1Cfg = 0x62U;
+constexpr uint8_t kUsbinIclOptions = 0x66U;
 constexpr uint8_t kUsbinTypeCIntrEn = 0x67U;
 constexpr uint8_t kUsbinTypeCSwCtrl = 0x68U;
+constexpr uint8_t kUsbinCurrentLimitCfg = 0x70U;
+constexpr uint8_t kUsbinAiclOptionsCfg = 0x80U;
+constexpr uint8_t kMiscAiclStatus = 0x0aU;
 constexpr uint8_t kMiscPbsSelect = 0xe9U;
+// SMB2 secure registers (offset >= 0xA0) require SEC_ACCESS 0xD0=0xA5
+// immediately before the target write, in the same transaction.  See
+// smblib_write()/is_secure() in the 20G81 reference charger driver.
+constexpr uint8_t kPmicSecureOffsetMin = 0xa0U;
+constexpr uint8_t kPmicSecureAccess = 0xd0U;
+constexpr uint8_t kPmicSecureAccessKey = 0xa5U;
 constexpr uint8_t kTypecRoleMask = 0x07U;
 constexpr uint8_t kTypecDisableCmd = 0x01U;
 constexpr uint8_t kTypecRoleAuto = 0x00U;
