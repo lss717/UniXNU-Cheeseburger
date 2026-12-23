@@ -284,6 +284,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('query_virtual_actuator_once', source)
         self.assertIn('sleep(8)', source)
         self.assertIn('VirtualAudioDevice_Default', source)
+        self.assertIn('report_hal(20, count', source)
+        self.assertIn('2166136261U', source)
         self.assertIn("report_hal(16, all_size", source)
         self.assertIn('VirtualAudioDevice_Actuator', source)
         self.assertIn('0x64616370U', source)
