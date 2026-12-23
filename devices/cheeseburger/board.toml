@@ -236,11 +236,11 @@ sleep-disabled = 1
 # bounded PMIC executor.
 "cheeseburger-haptic" = 2
 "cheeseburger-haptic-test-ms" = 0
-# 0 disabled, 1 read-only probe, 2 system peripheral enabled.
-# Torch owns the two rear channels exclusively; battery publishes the
-# BQ27411 gauge plus read-only SMB2 charger state through IOPMPowerSource.
+# 0 disabled, 1-4 staged probes, 5 enabled.  M5 publishes the BQ27411
+# gauge plus read-only SMB2 charger state through IOPMPowerSource.
+# Torch owns the two rear channels exclusively.
 "cheeseburger-torch" = 2
-"cheeseburger-battery" = 0
+"cheeseburger-battery" = 5
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
