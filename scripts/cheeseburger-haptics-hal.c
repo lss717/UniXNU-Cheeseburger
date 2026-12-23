@@ -12,6 +12,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFPlugInCOM.h>
 #include <CoreAudioTypes/CoreAudioTypes.h>
+#include <dlfcn.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOReturn.h>
 #include <mach/mach.h>
@@ -274,6 +275,52 @@ report_hal(UInt64 stage, UInt64 a, UInt64 b, UInt64 c)
 }
 
 static UInt64
+matching_count(CFMutableDictionaryRef dictionary)
+{
+    io_iterator_t iterator = 0;
+    io_object_t object;
+    UInt64 count = 0;
+    if (dictionary == NULL ||
+        IOServiceGetMatchingServices(0, dictionary, &iterator) != kIOReturnSuccess)
+        return 0;
+    while ((object = IOIteratorNext(iterator)) != 0) {
+        count++;
+        IOObjectRelease(object);
+    }
+    IOObjectRelease(iterator);
+    return count;
+}
+
+static UInt64
+matching_pair(const char *name)
+{
+    UInt64 class_count = matching_count(IOServiceMatching(name));
+    UInt64 name_count = matching_count(IOServiceNameMatching(name));
+    return (class_count << 32) | (name_count & 0xffffffffULL);
+}
+
+static void
+report_routing_diagnostics(void)
+{
+    void *handle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY | RTLD_LOCAL);
+    Boolean (*bool_answer)(CFStringRef) =
+        (Boolean (*)(CFStringRef))dlsym(handle != NULL ? handle : RTLD_DEFAULT,
+                                        "MGGetBoolAnswer");
+    UInt64 closed_loop = 0, haptics = 0;
+    if (bool_answer != NULL) {
+        closed_loop = bool_answer(CFSTR("DeviceSupportsClosedLoopHaptics")) ? 1 : 0;
+        haptics = bool_answer(CFSTR("DeviceSupportsHaptics")) ? 1 : 0;
+    }
+    report_hal(10, (handle != NULL ? 1U : 0U) | (bool_answer != NULL ? 2U : 0U),
+               closed_loop, haptics);
+    report_hal(11, matching_pair("AppleSPUHapticsAudioDriver"),
+               matching_pair("AppleSPUButtonDriver"),
+               matching_pair("AppleSPUHapticsManagerDriver"));
+    report_hal(12, matching_pair("AppleHapticsSupportCallan"), 0, 0);
+    if (handle != NULL) dlclose(handle);
+}
+
+static UInt64
 diag_pack(void)
 {
     return ((diag_nonzero_writes & 0xffffULL) << 48) |
@@ -445,6 +492,7 @@ initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
     {
         bool opened = open_haptic_service();
         report_hal(1, opened ? 1U : 0U, 0U, 0U);
+        report_routing_diagnostics();
     }
     return 0;
 }
@@ -687,6 +735,11 @@ has_property(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t clie
     (void)driver; (void)client;
     if (address == NULL) return false;
     note_property_query(object, address);
+    if (object == OBJECT_ACTUATOR || object == OBJECT_ACTUATOR_OUTPUT) {
+        static UInt64 actuator_queries;
+        if (__atomic_add_fetch(&actuator_queries, 1ULL, __ATOMIC_RELAXED) <= 64ULL)
+            report_hal(13, object, address->mSelector, address->mScope);
+    }
     v = property(object, address, 0, NULL);
     if (v.size == 0 && !v.empty) unknown_property(object, address);
     return v.size != 0 || v.empty;
