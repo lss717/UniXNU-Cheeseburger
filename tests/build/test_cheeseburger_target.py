@@ -94,7 +94,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertEqual(firmware['backend'], 'edk2-msm8998')
         self.assertEqual(firmware['repository'], 'https://github.com/lss717/edk2-msm8998.git')
         self.assertEqual(firmware['branch'], 'unixnu-cheeseburger')
-        self.assertEqual(firmware['commit'], 'f3ca800eaf67a0450ee3445560da463cc0eab05c')
+        self.assertEqual(firmware['commit'], 'c4cf20d68584d58553a45776f9273d59e026387b')
         self.assertEqual(firmware['fd'], 'workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd')
         self.assertEqual(firmware['size'], 0x600000)
 
@@ -229,7 +229,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('native_legacy_sample_submit_name', gop)
         self.assertIn('native_legacy_sample_grid', gop)
         self.assertIn('kLegacyDiagWidth = 726U', gop)
-        self.assertIn('kLegacyDiagHeight = 118U', gop)
+        self.assertIn('kLegacyDiagHeight = 238U', gop)
         self.assertIn('DSP ST=%u M=%d I=%u P=%u S=%u RC=%u CL=%u PM=%d CS=%d', patch)
         self.assertIn('DSP V=%u/%u X=%u/%u R=%u BY=%llu VR=%u', patch)
         self.assertIn('DSP R7 S=%llu A=%llu L=%llu D=%u M=%u B=%u', patch)
@@ -1134,7 +1134,8 @@ class CheeseburgerTargetTests(unittest.TestCase):
     def test_statusbar_legacy_override_is_bootarg_gated_and_reversible(self):
         series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
         self.assertIn('cheeseburger-statusbar-legacy.patch', series)
-        self.assertEqual(series[-1], 'cheeseburger-statusbar-legacy.patch')
+        self.assertLess(series.index('cheeseburger-statusbar-legacy.patch'),
+                        series.index('cheeseburger-apfs-guard.patch'))
         patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-statusbar-legacy.patch').read_text(encoding='utf-8')
         self.assertIn('PE_parse_boot_argn("cb-statusbar-legacy"', patch)
         self.assertIn('UIStatusBarVisualProviderClassName', patch)
