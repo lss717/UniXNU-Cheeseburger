@@ -257,6 +257,7 @@ class CheeseburgerBattery {
     bool apsdCcFixAttempted_ = false;
     bool adapterAllowAttempted_ = false;
     bool otgOffAttempted_ = false;
+    bool otgOffInitDone_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -375,6 +376,19 @@ class CheeseburgerBattery {
                 (void)pmic_->readUsbInVoltage();
             }
             (void)pmic_->readOtgState();
+        }
+        // Explicit experiment: clear CMD_OTG.OTG_EN once at startup, before
+        // any unplug, so the DRP FSM cannot start the boost during its
+        // unattached DFP phase (measured: boost enabled after replug caused a
+        // VBUS conflict / VBUS_ERROR and prevented charging).
+        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() && !otgOffInitDone_) {
+            otgOffInitDone_ = true;
+            if (pmic_->otgStateValid() && (pmic_->otgCmd_ & 0x01U) != 0U) {
+                const bool ok = pmic_->disableOtgBoost();
+                IOLog("CB-BATT typec-otg init action=%s tick=%u cmd=%02x sts=%02x\n",
+                      ok ? "off" : "failed", ticks_,
+                      pmic_->otgCmd_, pmic_->otgStatus_);
+            }
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
