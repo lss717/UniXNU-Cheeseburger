@@ -93,6 +93,9 @@ int main()
     assert(hapticStartConfirmed(0x80U, 0x00U, 0x82U));
     assert(!hapticStartConfirmed(0x00U, 0x00U, 0x02U));
     assert(!hapticStartConfirmed(0x80U, 0x00U, 0x00U));
+    assert(hapticAmplitudeForEnvelope(128U, 0U) == kHapActuatorLowAmplitude);
+    assert(hapticAmplitudeForEnvelope(512U, 300U) == kHapActuatorMidAmplitude);
+    assert(hapticAmplitudeForEnvelope(2048U, 768U) == kHapNormalAmplitude);
 
     // Startup never produces a pulse unless an explicit valid request exists.
     HapticMachine m = {};
@@ -114,6 +117,28 @@ int main()
     assert(hapticTick(&m, 816002000U, false) == HapticAction::StopDeadline);
     hapticStopped(&m, true);
     assert(m.phase == HapticPhase::Idle);
+
+    // Continuous frames extend one bounded pulse rather than restarting it.
+    // The extension is capped by the actuator window and a trailing silence
+    // block may trim the deadline without changing the hard limit.
+    HapticMachine e = {};
+    hapticInitialize(&e, static_cast<uint32_t>(HapticMode::Enabled), 0U, 0U, 0U, nullptr);
+    assert(hapticRequest(&e, 1000U, 5333U, 8000U));
+    e.actuator = true;
+    e.hardLimitUs = kActuatorMaxWindowUs;
+    assert(hapticExtend(&e, 5333U, kActuatorMaxWindowUs));
+    assert(e.durationUs == 10666U);
+    assert(hapticTick(&e, 9000U, false) == HapticAction::Start);
+    hapticStarted(&e, 9000U);
+    assert(hapticExtend(&e, 1000000U, kActuatorMaxWindowUs));
+    assert(e.durationUs == kActuatorMaxWindowUs);
+    assert(e.deadlineNs == 9000U +
+           static_cast<uint64_t>(kActuatorMaxWindowUs) * 1000ULL);
+    hapticTrimDeadline(&e, 20000U);
+    assert(e.deadlineNs == 20000U);
+    assert(hapticTick(&e, 20000U, false) == HapticAction::StopDeadline);
+    hapticStopped(&e, true);
+    assert(e.phase == HapticPhase::Idle);
 
     // Status fault and hard deadline both force an immediate stop.  A failed
     // stop confirmation permanently locks the output for this boot.

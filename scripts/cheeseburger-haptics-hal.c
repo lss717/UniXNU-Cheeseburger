@@ -210,6 +210,7 @@ struct device {
     unsigned running;
     UInt64 anchor;
     UInt64 periods;
+    bool output_active;
 };
 
 /*
@@ -544,22 +545,53 @@ buffer_peak(const int16_t *samples, UInt32 frames)
     return peak;
 }
 
+static UInt32
+integer_sqrt64(UInt64 value)
+{
+    UInt64 result = 0;
+    UInt64 bit = 1ULL << 62;
+    while (bit > value) bit >>= 2;
+    while (bit != 0) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else {
+            result >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (UInt32)result;
+}
+
+static UInt32
+buffer_rms(const int16_t *samples, UInt32 frames)
+{
+    UInt64 sum = 0;
+    UInt32 i;
+    if (frames == 0) return 0;
+    for (i = 0; i < frames; i++) {
+        int64_t value = samples[i];
+        sum += (UInt64)(value * value);
+    }
+    return integer_sqrt64(sum / frames);
+}
+
 static void
-actuator_submit(const int16_t *samples, UInt32 frames, int peak)
+actuator_submit(const int16_t *samples, UInt32 frames, int peak, UInt32 rms)
 {
     uint64_t inputs[3];
     kern_return_t error;
     (void)samples;
 
-    if (peak < 128) return;
     if (!open_haptic_service()) return;
-    inputs[0] = (uint64_t)peak;
+    inputs[0] = (uint64_t)(UInt32)peak | ((uint64_t)rms << 32);
     inputs[1] = (uint64_t)frames;
     inputs[2] = ACTUATOR_RATE;
     error = IOConnectCallScalarMethod(haptic_connection, 3, inputs, 3, NULL, NULL);
     report_hal(5, (UInt64)peak, (UInt64)frames, (UInt64)(uint32_t)error);
     if (active_writes < 24) {
-        say("CB-HAL write frames=%u peak=%d rc=%#x\n", frames, peak, error);
+        say("CB-HAL write frames=%u peak=%d rms=%u rc=%#x\n",
+            frames, peak, rms, error);
     }
     if (error == kIOReturnNotOpen || error == kIOReturnNotPermitted ||
         error == kIOReturnUnsupported) {
@@ -1032,6 +1064,7 @@ start_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
         d->anchor = mach_absolute_time();
         d->periods = 0;
         if (d->object == OBJECT_ACTUATOR) {
+            d->output_active = false;
             audio_frames = 0;
             active_writes = 0;
             diag_nonzero_writes = 0;
@@ -1056,6 +1089,7 @@ stop_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
     pthread_mutex_lock(&lock);
     if (d->running != 0) d->running--;
     if (d->running == 0) {
+        if (d->object == OBJECT_ACTUATOR) d->output_active = false;
         report_hal(6, object, active_writes, audio_frames);
     }
     pthread_mutex_unlock(&lock);
@@ -1126,7 +1160,15 @@ do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, AudioOb
         if ((UInt32)peak > diag_max_peak) diag_max_peak = (UInt32)peak;
         if (active_writes <= 8U || (peak >= 128 && diag_threshold_writes <= 8U))
             report_hal(4, active_writes, audio_frames, diag_pack());
-        actuator_submit((const int16_t *)buffer, frames, peak);
+        {
+            const UInt32 rms = buffer_rms((const int16_t *)buffer, frames);
+            const bool nonzero = peak >= 128;
+            // Forward one trailing silence block after each active waveform so
+            // the kernel can close the merged pulse at the actual frame end.
+            if (nonzero || d->output_active)
+                actuator_submit((const int16_t *)buffer, frames, peak, rms);
+            d->output_active = nonzero;
+        }
     }
     return 0;
 }

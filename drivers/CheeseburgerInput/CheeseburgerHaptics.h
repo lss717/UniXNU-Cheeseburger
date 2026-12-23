@@ -109,7 +109,8 @@ public:
                               IOMemoryDescriptor **memory);
     void noteAssetUpdate(const void *input, uint32_t inputSize);
     bool requestPulse(uint64_t state, uint64_t speed, uint64_t reserved);
-    bool submitActuator(uint64_t peak, uint64_t frames, uint64_t sampleRate);
+    bool submitActuator(uint64_t peak, uint64_t rms, uint64_t frames,
+                        uint64_t sampleRate);
     void noteSelector(uint32_t selector, uint32_t inputCount);
     void noteHalEvent(uint32_t stage, uint64_t a, uint64_t b, uint64_t c);
 };
@@ -229,13 +230,14 @@ bool CheeseburgerHapticsService::requestPulse(uint64_t state, uint64_t speed,
     return accepted;
 }
 
-bool CheeseburgerHapticsService::submitActuator(uint64_t peak, uint64_t frames,
+bool CheeseburgerHapticsService::submitActuator(uint64_t peak, uint64_t rms,
+                                                uint64_t frames,
                                                 uint64_t sampleRate)
 {
     PmicButtons *pmic =
         __atomic_load_n(&gSharedHapticPmic, __ATOMIC_ACQUIRE);
     if (pmic == nullptr) return false;
-    return pmic->requestActuatorWindow(peak, frames, sampleRate);
+    return pmic->requestActuatorWindow(peak, rms, frames, sampleRate);
 }
 
 void CheeseburgerHapticsService::noteSelector(uint32_t selector,
@@ -354,13 +356,16 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
         if (args->scalarInputCount != 3U || args->scalarInput == nullptr) {
             return kIOReturnBadArgument;
         }
-        const bool accepted = service_->submitActuator(args->scalarInput[0],
-                                                      args->scalarInput[1],
-                                                      args->scalarInput[2]);
+        const uint64_t metric = args->scalarInput[0];
+        const uint64_t peak = metric & 0xffffffffULL;
+        const uint64_t rms = metric >> 32;
+        const bool accepted = service_->submitActuator(
+            peak, rms, args->scalarInput[1], args->scalarInput[2]);
         if (__atomic_add_fetch(&gActuatorClientLogs, 1U, __ATOMIC_RELAXED) <= 24U) {
-            IOLog("CB-HAP actuator-call svc=%s peak=%llu frames=%llu rate=%llu accepted=%u\n",
+            IOLog("CB-HAP actuator-call svc=%s peak=%llu rms=%llu frames=%llu rate=%llu accepted=%u\n",
                   service_->getName(),
-                  static_cast<unsigned long long>(args->scalarInput[0]),
+                  static_cast<unsigned long long>(peak),
+                  static_cast<unsigned long long>(rms),
                   static_cast<unsigned long long>(args->scalarInput[1]),
                   static_cast<unsigned long long>(args->scalarInput[2]),
                   accepted ? 1U : 0U);

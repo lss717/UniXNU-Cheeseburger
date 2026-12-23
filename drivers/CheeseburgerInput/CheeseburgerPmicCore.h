@@ -71,6 +71,10 @@ constexpr uint32_t kHapNormalVmaxMv = 2088U;
 constexpr uint8_t kHapNormalVmaxCode =
     static_cast<uint8_t>(kHapNormalVmaxMv / 116U);
 constexpr uint8_t kHapNormalAmplitude = 0x28U;
+// Actuator audio may only lower the verified 0x28 sample amplitude.  The
+// envelope levels stay within the already verified drive voltage/current.
+constexpr uint8_t kHapActuatorLowAmplitude = 0x20U;
+constexpr uint8_t kHapActuatorMidAmplitude = 0x24U;
 
 constexpr uint32_t kHapMinimumPulseUs = 4000U;
 constexpr uint32_t kHapMaximumPulseUs = 40000U;
@@ -312,11 +316,23 @@ struct HapticMachine {
     uint32_t sequence;
     uint32_t activeSequence;
     uint32_t durationUs;
+    uint32_t hardLimitUs;
     uint64_t startAfterNs;
     uint64_t deadlineNs;
     uint64_t hardDeadlineNs;
+    uint64_t startedNs;
+    uint8_t amplitude;
     bool cancelled;
+    bool actuator;
 };
+
+static inline uint8_t hapticAmplitudeForEnvelope(uint64_t peak, uint64_t rms)
+{
+    const uint64_t metric = rms != 0U ? rms : peak / 2U;
+    if (metric >= 384U) return kHapNormalAmplitude;
+    if (metric >= 256U) return kHapActuatorMidAmplitude;
+    return kHapActuatorLowAmplitude;
+}
 
 static inline bool hapticDurationValid(uint32_t durationUs)
 {
@@ -335,6 +351,8 @@ static inline void hapticInitialize(HapticMachine *machine, uint32_t mode,
     if (armed != nullptr) *armed = false;
     if (machine == nullptr) return;
     *machine = HapticMachine{};
+    machine->hardLimitUs = kHapHardDeadlineUs;
+    machine->amplitude = kHapNormalAmplitude;
     if (!hapticModeValid(mode) || mode == static_cast<uint32_t>(HapticMode::Disabled)) {
         machine->phase = HapticPhase::Disabled;
         return;
@@ -367,7 +385,11 @@ static inline bool hapticRequest(HapticMachine *machine, uint64_t nowNs,
     machine->startAfterNs = nowNs + static_cast<uint64_t>(armDelayUs) * 1000ULL;
     machine->deadlineNs = 0;
     machine->hardDeadlineNs = 0;
+    machine->startedNs = 0;
+    machine->hardLimitUs = kHapHardDeadlineUs;
+    machine->amplitude = kHapNormalAmplitude;
     machine->cancelled = false;
+    machine->actuator = false;
     machine->phase = HapticPhase::Armed;
     return true;
 }
@@ -390,10 +412,49 @@ static inline void hapticStarted(HapticMachine *machine, uint64_t nowNs)
 {
     if (machine == nullptr) return;
     machine->phase = HapticPhase::Playing;
+    machine->startedNs = nowNs;
     machine->deadlineNs = nowNs +
                           static_cast<uint64_t>(machine->durationUs) * 1000ULL;
     machine->hardDeadlineNs = nowNs +
-                              static_cast<uint64_t>(kHapHardDeadlineUs) * 1000ULL;
+                              static_cast<uint64_t>(machine->hardLimitUs) * 1000ULL;
+}
+
+// Extend an already-armed or playing pulse without writing the wave sample
+// registers while the actuator is running.  The caller enforces the
+// cumulative 160 ms actuator window; this helper makes the single-pulse hard
+// deadline explicit and never lets a stale extension exceed hardLimitUs.
+static inline bool hapticExtend(HapticMachine *machine, uint32_t extensionUs,
+                                uint32_t limitUs)
+{
+    if (machine == nullptr || extensionUs == 0U ||
+        (machine->phase != HapticPhase::Armed &&
+         machine->phase != HapticPhase::Playing) || machine->cancelled) {
+        return false;
+    }
+    const uint64_t cappedLimit = limitUs > machine->hardLimitUs
+                                     ? machine->hardLimitUs : limitUs;
+    const uint64_t next = static_cast<uint64_t>(machine->durationUs) + extensionUs;
+    const uint32_t duration = static_cast<uint32_t>(
+        next > cappedLimit ? cappedLimit : next);
+    if (duration <= machine->durationUs) return false;
+    machine->durationUs = duration;
+    if (machine->phase == HapticPhase::Playing) {
+        const uint64_t end = machine->startedNs +
+                             static_cast<uint64_t>(duration) * 1000ULL;
+        if (end > machine->deadlineNs) machine->deadlineNs = end;
+        const uint64_t hardEnd = machine->startedNs +
+                                 static_cast<uint64_t>(machine->hardLimitUs) * 1000ULL;
+        if (hardEnd > machine->hardDeadlineNs) machine->hardDeadlineNs = hardEnd;
+    }
+    return true;
+}
+
+static inline void hapticTrimDeadline(HapticMachine *machine, uint64_t nowNs)
+{
+    if (machine != nullptr && machine->phase == HapticPhase::Playing &&
+        machine->deadlineNs > nowNs) {
+        machine->deadlineNs = nowNs;
+    }
 }
 
 static inline HapticAction hapticCancel(HapticMachine *machine, uint64_t nowNs)
