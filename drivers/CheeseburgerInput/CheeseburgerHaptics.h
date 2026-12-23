@@ -20,6 +20,7 @@ volatile uint32_t gHapticPropertyLogs = 0U;
 volatile uint32_t gHapticServiceLogs = 0U;
 volatile uint32_t gHapticClientLogs = 0U;
 volatile uint32_t gActuatorClientLogs = 0U;
+volatile uint32_t gHapticDiagLogs = 0U;
 
 struct HapticPropertyApply {
     IOService *service;
@@ -110,6 +111,7 @@ public:
     bool requestPulse(uint64_t state, uint64_t speed, uint64_t reserved);
     bool submitActuator(uint64_t peak, uint64_t frames, uint64_t sampleRate);
     void noteSelector(uint32_t selector, uint32_t inputCount);
+    void noteHalEvent(uint32_t stage, uint64_t a, uint64_t b, uint64_t c);
 };
 
 OSDefineMetaClassAndStructors(CheeseburgerHapticsClient, IOUserClient)
@@ -246,6 +248,20 @@ void CheeseburgerHapticsService::noteSelector(uint32_t selector,
     }
 }
 
+void CheeseburgerHapticsService::noteHalEvent(uint32_t stage, uint64_t a,
+                                              uint64_t b, uint64_t c)
+{
+    // Bounded transport for the owned AudioServerPlugIn's lifecycle/counter
+    // evidence. stderr from a HAL process is not part of the kernel log.
+    const uint32_t ordinal =
+        __atomic_add_fetch(&gHapticDiagLogs, 1U, __ATOMIC_RELAXED);
+    if (ordinal > 128U) return;
+    IOLog("CB-HAP hal stage=%u a=%llu b=%llu c=%#llx n=%u\n",
+          stage, static_cast<unsigned long long>(a),
+          static_cast<unsigned long long>(b),
+          static_cast<unsigned long long>(c), ordinal);
+}
+
 bool CheeseburgerHapticsClient::initWithTask(task_t task, void *security,
                                              UInt32 type,
                                              OSDictionary *properties)
@@ -289,6 +305,15 @@ IOReturn CheeseburgerHapticsClient::externalMethod(
     IOExternalMethodDispatch *, OSObject *, void *)
 {
     if (service_ == nullptr || args == nullptr) return kIOReturnNotReady;
+    if (selector == 4U) {
+        if (args->scalarInputCount != 4U || args->scalarInput == nullptr) {
+            return kIOReturnBadArgument;
+        }
+        service_->noteHalEvent(static_cast<uint32_t>(args->scalarInput[0]),
+                               args->scalarInput[1], args->scalarInput[2],
+                               args->scalarInput[3]);
+        return kIOReturnSuccess;
+    }
     const uint32_t inputCount = (selector == 0U)
         ? args->structureInputSize : args->scalarInputCount;
     service_->noteSelector(selector, inputCount);
