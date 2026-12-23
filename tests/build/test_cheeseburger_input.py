@@ -49,7 +49,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-recover'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-usbin-adc'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-apsd-cc'], 0)
-        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-adapter-allow'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-allow'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -394,7 +394,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'clearApsdStartOnCc()',
                 'apsdCcFixEnabled()',
                 'CB-BATT typec-ccfix',
-                'cheeseburger-battery-adapter-allow',
+                'cheeseburger-battery-allow',
                 'kUsbinAdapterAllowMask = 0x0fU',
                 'kUsbinAdapterAllowVendorRemoval = 0x07U',
                 'setUsbinAdapterAllow(',
