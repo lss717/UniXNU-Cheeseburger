@@ -346,7 +346,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'CB-BATT sample=',
                 'CB-BATT pmic slot=',
                 'publish=%u',
-                'kTypecTrySink',
+                'kTypecPbsEnabled',
+                'kTypecUfpEnableCmd',
                 'rearmUsbTypeC()',
                 'CB-BATT typec-rearm',
                 'typec-error action='):
