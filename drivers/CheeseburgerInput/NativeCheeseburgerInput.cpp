@@ -751,6 +751,7 @@ public:
             uint32_t torchMode = 0;
             uint32_t batteryMode = 0;
             uint32_t batteryRecover = 0;
+            uint32_t batteryUsbinAdc = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
@@ -765,8 +766,14 @@ public:
             if (!PE_get_default("cheeseburger-battery-recover", &batteryRecover,
                                 sizeof(batteryRecover)))
                 batteryRecover = 0;
+            // Diagnostic switch for the read-mostly PMI8998 RRADC usbin_v
+            // probe (RRADC trigger/continuous bits only; no SMB2 writes).
+            if (!PE_get_default("cheeseburger-battery-usbin-adc", &batteryUsbinAdc,
+                                sizeof(batteryUsbinAdc)))
+                batteryUsbinAdc = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
-                                       torchMode, batteryMode, batteryRecover);
+                                       torchMode, batteryMode, batteryRecover,
+                                       batteryUsbinAdc);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);

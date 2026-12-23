@@ -467,13 +467,39 @@ constexpr uint8_t kUsbinTypeCCfg2 = 0x59U;
 constexpr uint8_t kUsbinTypeCCfg3 = 0x5aU;
 constexpr uint8_t kUsbinAdapterAllowCfg = 0x60U;
 constexpr uint8_t kUsbinOptions1Cfg = 0x62U;
+constexpr uint8_t kUsbinOptions2Cfg = 0x63U;
 constexpr uint8_t kUsbinIclOptions = 0x66U;
 constexpr uint8_t kUsbinTypeCIntrEn = 0x67U;
 constexpr uint8_t kUsbinTypeCSwCtrl = 0x68U;
 constexpr uint8_t kUsbinCurrentLimitCfg = 0x70U;
 constexpr uint8_t kUsbinAiclOptionsCfg = 0x80U;
+constexpr uint8_t kUsbinAicl5vThreshold = 0x81U;
+constexpr uint8_t kUsbinAicl9vThreshold = 0x82U;
+constexpr uint8_t kUsbinAicl12vThreshold = 0x83U;
+constexpr uint8_t kUsbinAiclContThreshold = 0x84U;
 constexpr uint8_t kMiscAiclStatus = 0x0aU;
+constexpr uint8_t kChgrStatus2 = 0x07U;
 constexpr uint8_t kMiscPbsSelect = 0xe9U;
+// PMI8998 RRADC (SID 2, USID/PID 0x45, base 0x4500).  The stock OnePlus
+// devicetree maps pmi8998_charger/io-channel-names "usbin_v" to RRADC channel
+// 4 (RR_ADC_USBIN_V), which qcom-rradc.c serves from LSB 0x94 / MSB 0x95 with
+// status 0x92 bits[1:0]==0x3; the trigger is 0x91 bit7 and continuous mode is
+// RR_ADC_CTL 0x52 bit3.  Voltage = code * 8 * 2500 mV / 1024 (10-bit ADC).
+constexpr uint16_t kPmicRradcPpid = 0x245U;
+constexpr uint8_t kRradcRrAdcCtl = 0x52U;
+constexpr uint8_t kRradcAdcCtlContinuous = 0x08U;
+constexpr uint8_t kRradcUsbInVTrigger = 0x91U;
+constexpr uint8_t kRradcUsbInVEveryCycle = 0x80U;
+constexpr uint8_t kRradcUsbInVStatus = 0x92U;
+constexpr uint8_t kRradcUsbInVLsb = 0x94U;
+constexpr uint8_t kRradcUsbInVMsb = 0x95U;
+constexpr uint8_t kRradcStatusMask = 0x03U;
+constexpr uint8_t kRradcStatusReady = 0x03U;
+constexpr uint32_t kRradcStatusPollLoops = 40U;
+constexpr uint32_t kRradcStatusPollDelayUs = 3000U;
+constexpr uint32_t kRradcVoltScaleNum = 20000U;   // 8 * 2500 mV full scale
+constexpr uint32_t kRradcVoltScaleDen = 1024U;    // 10-bit ADC
+
 // SMB2 secure registers (offset >= 0xA0) require SEC_ACCESS 0xD0=0xA5
 // immediately before the target write, in the same transaction.  See
 // smblib_write()/is_secure() in the 20G81 reference charger driver.

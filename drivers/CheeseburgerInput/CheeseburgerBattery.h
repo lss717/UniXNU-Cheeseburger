@@ -247,8 +247,12 @@ class CheeseburgerBattery {
     bool prevUsbPresent_ = false;
     bool usbRecoveryArmed_ = false;
     bool usbRecoveryAttempted_ = false;
-    uint8_t lastRawExt_[10] = {};
+    uint8_t lastRawExt_[16] = {};
     bool haveRawExt_ = false;
+    uint32_t usbinAdcTick_ = 0U;
+    uint32_t lastUsbinAdcRaw_ = 0xffffffffU;
+    bool lastUsbinAdcValid_ = false;
+    uint32_t lastUsbinAdcErr_ = 0U;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -322,8 +326,10 @@ class CheeseburgerBattery {
         uint8_t usbinCmd = 0U, apsdCmd = 0U, chgCmd = 0U, chgrCfg2 = 0U;
         uint8_t intrEn = 0U, pbs = 0U;
         uint8_t usbInStatus = 0U, typeCSt1 = 0U, typeCSt5 = 0U;
-        uint8_t adapterAllow = 0U, usbinOpt1 = 0U, usbinIclOpt = 0U;
+        uint8_t adapterAllow = 0U, usbinOpt1 = 0U, usbinOpt2 = 0U, usbinIclOpt = 0U;
         uint8_t usbinAiclOpt = 0U, usbinIlim = 0U, aiclStatus = 0U;
+        uint8_t aicl5v = 0U, aicl9v = 0U, aicl12v = 0U, aiclCont = 0U;
+        uint8_t chgrStatus2 = 0U;
         bool extOk = false;
         if (pmic_ != nullptr) {
             (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swCtrl);
@@ -341,10 +347,26 @@ class CheeseburgerBattery {
                     pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus5, &typeCSt5) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinAdapterAllowCfg, &adapterAllow) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinOptions1Cfg, &usbinOpt1) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinOptions2Cfg, &usbinOpt2) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinIclOptions, &usbinIclOpt) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinAiclOptionsCfg, &usbinAiclOpt) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAicl5vThreshold, &aicl5v) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAicl9vThreshold, &aicl9v) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAicl12vThreshold, &aicl12v) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinAiclContThreshold, &aiclCont) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinCurrentLimitCfg, &usbinIlim) &&
-                    pmic_->chargerRead(kMiscChannel, kMiscAiclStatus, &aiclStatus);
+                    pmic_->chargerRead(kMiscChannel, kMiscAiclStatus, &aiclStatus) &&
+                    pmic_->chargerRead(kChgrChannel, kChgrStatus2, &chgrStatus2);
+        }
+        // USBIN voltage via the PMI8998 RRADC "usbin_v" probe (usbin_v is
+        // NOT gated on usb-present in the reference driver).  Sample at each
+        // slow 2 s tick and about once per second while the 100 ms transition
+        // timeline is active.
+        if (pmic_ != nullptr && pmic_->usbinAdcEnabled()) {
+            if (!fastSample || (ticks_ - usbinAdcTick_) >= 10U) {
+                usbinAdcTick_ = ticks_;
+                (void)pmic_->readUsbInVoltage();
+            }
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
@@ -358,9 +380,10 @@ class CheeseburgerBattery {
             swCtrl, typeCCfg, typeCCfg2, typeCCfg3, usbinCmd, apsdCmd,
             chgCmd, chgrCfg2, intrEn, pbs,
         };
-        const uint8_t rawExt[10] = {
+        const uint8_t rawExt[16] = {
             usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
-            usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus, 0U,
+            usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
+            aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2, 0U,
         };
         const bool hadBaseline = haveRaw_ && haveRawExtra_ && haveRawExt_;
         const bool coreRawChanged = !haveRaw_ ||
@@ -427,9 +450,11 @@ class CheeseburgerBattery {
         }
         if (extRawChanged) {
             IOLog("CB-BATT rawe in=%02x tc1=%02x tc5=%02x allow=%02x "
-                  "opt1=%02x icl=%02x aiclopt=%02x ilim=%02x aicl=%02x ok=%d\n",
+                  "opt1=%02x opt2=%02x icl=%02x aiclopt=%02x ilim=%02x aicl=%02x "
+                  "a5=%02x a9=%02x a12=%02x ac=%02x chg2=%02x ok=%d\n",
                   usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
-                  usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
+                  usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
+                  aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2,
                   extOk ? 1 : 0);
         }
         if (fastSample || (rawChanged && hadBaseline)) {
@@ -437,14 +462,19 @@ class CheeseburgerBattery {
                 ? static_cast<uint32_t>((nowNs - fastStartNs_) / 1000000ULL) : 0U;
             IOLog("CB-BATT tl n=%u ms=%u tc=%02x/%02x/%02x/%02x/%02x "
                   "int=%02x pp=%02x apsd=%02x/%02x aicl=%02x uv=%d plug=%d "
-                  "ext=%d ok=%d\n",
+                  "ext=%d ok=%d in=%02x adc=%u/%umV/%d/%x\n",
                   timelineCount_++, elapsedMs, typeCSt1, typeC0, typeC1, typeC2,
                   typeCSt5,
                   static_cast<uint8_t>(pmic_ ? pmic_->chargerUsbinInt_ : 0U),
                   static_cast<uint8_t>(pmic_ ? pmic_->chargerPowerPath_ : 0U),
                   apsdStatus, apsdResult, aiclStatus,
                   usbinUv ? 1 : 0, usbPresent ? 1 : 0,
-                  charger.externalConnected ? 1 : 0, extOk ? 1 : 0);
+                  charger.externalConnected ? 1 : 0, extOk ? 1 : 0,
+                  usbInStatus,
+                  pmic_ ? pmic_->usbinAdcMv_ : 0U,
+                  pmic_ ? pmic_->usbinAdcRaw_ : 0U,
+                  (pmic_ && pmic_->usbinAdcValid_) ? 1 : 0,
+                  pmic_ ? pmic_->usbinAdcErr_ : 0U);
         }
         const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
                                (charger.externalConnected ? 2ULL : 0ULL) |
@@ -506,6 +536,20 @@ class CheeseburgerBattery {
                   pmic_ ? pmic_->chargerErrors_ : 0U,
                   published_ ? 1U : 0U, samples_, invalidSamples_, publishes_);
         }
+        if (pmic_ != nullptr && pmic_->usbinAdcEnabled() &&
+            (forceLog || changed || pmic_->usbinAdcRaw_ != lastUsbinAdcRaw_ ||
+             pmic_->usbinAdcValid_ != lastUsbinAdcValid_ ||
+             pmic_->usbinAdcErr_ != lastUsbinAdcErr_)) {
+            IOLog("CB-BATT usbin raw=%u mv=%u valid=%d sts=%02x err=%x "
+                  "reads=%u errors=%u\n",
+                  pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_,
+                  pmic_->usbinAdcValid_ ? 1 : 0, pmic_->usbinAdcStatus_,
+                  pmic_->usbinAdcErr_, pmic_->usbinAdcReads_,
+                  pmic_->usbinAdcErrors_);
+        }
+        lastUsbinAdcRaw_ = pmic_ ? pmic_->usbinAdcRaw_ : 0U;
+        lastUsbinAdcValid_ = pmic_ && pmic_->usbinAdcValid_;
+        lastUsbinAdcErr_ = pmic_ ? pmic_->usbinAdcErr_ : 0U;
         memcpy(lastRaw_, raw, sizeof(raw));
         memcpy(lastRawExtra_, rawExtra, sizeof(rawExtra));
         memcpy(lastRawExt_, rawExt, sizeof(rawExt));

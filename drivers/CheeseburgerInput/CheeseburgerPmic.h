@@ -119,6 +119,21 @@ public:
     uint32_t chargerErrors_ = 0;
     uint32_t batteryMode_ = 0;
     uint32_t batteryRecover_ = 0;  // explicit experiment: 1 enables forced-sink rearm
+    uint32_t usbinAdc_ = 0;        // explicit experiment: 1 enables RRADC usbin_v probe
+    int32_t rradcApid_ = -1;
+    uint32_t rradcOwner_ = 0;
+    uint32_t rradcMapWord_ = 0;
+    IOMemoryMap *rradcObsMap_ = nullptr;
+    IOMemoryMap *rradcRwMap_ = nullptr;
+    uintptr_t rradcObs_ = 0;
+    uintptr_t rradcRw_ = 0;
+    uint32_t usbinAdcReads_ = 0;
+    uint32_t usbinAdcErrors_ = 0;
+    uint16_t usbinAdcRaw_ = 0;
+    uint32_t usbinAdcMv_ = 0;
+    uint8_t usbinAdcStatus_ = 0;
+    uint32_t usbinAdcErr_ = 0;
+    bool usbinAdcValid_ = false;
 
     void releaseMaps()
     {
@@ -130,6 +145,13 @@ public:
             owner_[i] = 0;
             mapWord_[i] = 0;
         }
+        if (rradcObsMap_) { rradcObsMap_->release(); rradcObsMap_ = nullptr; }
+        if (rradcRwMap_) { rradcRwMap_->release(); rradcRwMap_ = nullptr; }
+        rradcApid_ = -1;
+        rradcOwner_ = 0;
+        rradcMapWord_ = 0;
+        rradcObs_ = 0;
+        rradcRw_ = 0;
     }
 
     bool mapCore()
@@ -470,6 +492,132 @@ public:
         lastError_ = verified ? 0U : 0x613U;
         return verified;
     }
+
+    // ---------------------------------------------------------------------
+    // PMI8998 RRADC "usbin_v" diagnostic probe (read-mostly).
+    //
+    // The stock OnePlus devicetree routes pmi8998_charger io-channel "usbin_v"
+    // to pmi8998_rradc (qcom,rradc, SID2 USID/PID 0x45) channel index 4
+    // (RR_ADC_USBIN_V).  qcom-rradc.c converts the 10-bit code as
+    //   uV = code * 8 * 2500 mV * 1000 / 1024
+    // and smblib_get_prop_usb_voltage_now() divides by 1000.  Unlike
+    // RR_ADC_USBIN_I / CHG_TEMP, RR_ADC_USBIN_V is NOT gated on "usb present"
+    // in rradc_check_status_ready_with_retry(), so this is a real measurement
+    // even while the charger reports UV.
+    //
+    // Conversion requires only the RRADC trigger (0x91 bit7) and continuous
+    // select (0x52 bit3), restored to 0 afterwards.  Nothing in the SMB2
+    // charger block is written.  Only enabled by cheeseburger-battery-usbin-adc.
+    // ---------------------------------------------------------------------
+    bool ensureRradcPath()
+    {
+        if (rradcObs_ != 0U && rradcRw_ != 0U) return true;
+        if (rradcApid_ < 0) {
+            rradcApid_ = findApid(kPmicRradcPpid);
+            if (rradcApid_ < 0) {
+                lastError_ = 0x620U;
+                return false;
+            }
+            const uint32_t apid = static_cast<uint32_t>(rradcApid_);
+            rradcOwner_ = readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+            rradcMapWord_ = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+        }
+        const uint64_t offset = static_cast<uint64_t>(rradcApid_) * 0x8000ULL;
+        if (rradcObsMap_ == nullptr) {
+            rradcObsMap_ = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
+        }
+        if (rradcRwMap_ == nullptr) {
+            rradcRwMap_ = mapPhysical(kSpmiChnls + offset, kSpmiChannelBytes);
+        }
+        if (rradcObsMap_ == nullptr || rradcRwMap_ == nullptr) {
+            lastError_ = 0x621U;
+            return false;
+        }
+        rradcObs_ = static_cast<uintptr_t>(rradcObsMap_->getVirtualAddress());
+        rradcRw_ = static_cast<uintptr_t>(rradcRwMap_->getVirtualAddress());
+        return rradcObs_ != 0U && rradcRw_ != 0U;
+    }
+
+    // Masked RRADC update that skips the write when the bits already match.
+    bool rradcUpdate(uint8_t offset, uint8_t mask, uint8_t value)
+    {
+        uint8_t old = 0U;
+        if (!spmiReadAt(rradcObs_, offset, &chargerLane_, &old)) return false;
+        const uint8_t next = static_cast<uint8_t>((old & ~mask) | (value & mask));
+        if (next == old) return true;
+        return spmiWriteAtRaw(rradcRw_, offset, next, &chargerLane_);
+    }
+
+    bool readUsbInVoltage()
+    {
+        ++usbinAdcReads_;
+        usbinAdcValid_ = false;
+        if (usbinAdc_ == 0U) {
+            usbinAdcErr_ = 0x622U;
+            return false;
+        }
+        if (!ensureRradcPath()) {
+            ++usbinAdcErrors_;
+            usbinAdcErr_ = lastError_ != 0U ? lastError_ : 0x623U;
+            return false;
+        }
+        if (!spmiOwnerAllowed(rradcOwner_) ||
+            !spmiMappingMatches(rradcMapWord_, kPmicRradcPpid)) {
+            ++usbinAdcErrors_;
+            usbinAdcErr_ = 0x624U;
+            lastError_ = 0x624U;
+            return false;
+        }
+
+        // Mirror qcom-rradc.c rradc_do_conversion(RR_ADC_USBIN_V):
+        // force every-cycle trigger, switch the block to continuous mode,
+        // poll STATUS[1:0]==0x3, then clear continuous and restore trigger.
+        bool ok = rradcUpdate(kRradcUsbInVTrigger, kRradcUsbInVEveryCycle,
+                              kRradcUsbInVEveryCycle);
+        if (ok) {
+            ok = rradcUpdate(kRradcRradcCtl, kRradcAdcCtlContinuous,
+                             kRradcAdcCtlContinuous);
+        }
+        uint8_t status = 0U;
+        bool ready = false;
+        if (ok) {
+            for (uint32_t i = 0; i < kRradcStatusPollLoops; ++i) {
+                if (!spmiReadAt(rradcObs_, kRradcUsbInVStatus, &chargerLane_, &status)) {
+                    ok = false;
+                    break;
+                }
+                if ((status & kRradcStatusMask) == kRradcStatusReady) {
+                    ready = true;
+                    break;
+                }
+                IODelay(kRradcStatusPollDelayUs);
+            }
+        }
+        (void)rradcUpdate(kRradcRradcCtl, kRradcAdcCtlContinuous, 0U);
+        (void)rradcUpdate(kRradcUsbInVTrigger, kRradcUsbInVEveryCycle, 0U);
+        usbinAdcStatus_ = status;
+        if (!ok || !ready) {
+            ++usbinAdcErrors_;
+            usbinAdcErr_ = ready ? (lastError_ != 0U ? lastError_ : 0x625U)
+                                 : (ok ? 0x626U : (lastError_ != 0U ? lastError_ : 0x627U));
+            return false;
+        }
+        uint8_t lsb = 0U, msb = 0U;
+        if (!spmiReadAt(rradcObs_, kRradcUsbInVLsb, &chargerLane_, &lsb) ||
+            !spmiReadAt(rradcObs_, kRradcUsbInVMsb, &chargerLane_, &msb)) {
+            ++usbinAdcErrors_;
+            usbinAdcErr_ = 0x628U;
+            return false;
+        }
+        usbinAdcRaw_ = static_cast<uint16_t>(((static_cast<uint32_t>(msb) << 8) | lsb) & 0x03ffU);
+        usbinAdcMv_ = (static_cast<uint32_t>(usbinAdcRaw_) * kRradcVoltScaleNum) /
+                      kRradcVoltScaleDen;
+        usbinAdcValid_ = true;
+        usbinAdcErr_ = 0U;
+        return true;
+    }
+
+    bool usbinAdcEnabled() const { return usbinAdc_ != 0U; }
 
     bool updateFlash(uint8_t offset, uint8_t mask, uint8_t value,
                      bool allowFaulted)
@@ -1286,7 +1434,7 @@ public:
 
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
               uint32_t torchMode = 0U, uint32_t batteryMode = 0U,
-              uint32_t batteryRecover = 0U)
+              uint32_t batteryRecover = 0U, uint32_t usbinAdc = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1310,6 +1458,14 @@ public:
         chargerReady_ = false;
         batteryMode_ = batteryMode <= 5U ? batteryMode : 0U;
         batteryRecover_ = (batteryMode_ != 0U && batteryRecover != 0U) ? 1U : 0U;
+        usbinAdc_ = (batteryMode_ != 0U && usbinAdc != 0U) ? 1U : 0U;
+        usbinAdcReads_ = 0U;
+        usbinAdcErrors_ = 0U;
+        usbinAdcRaw_ = 0U;
+        usbinAdcMv_ = 0U;
+        usbinAdcStatus_ = 0U;
+        usbinAdcErr_ = 0U;
+        usbinAdcValid_ = false;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);

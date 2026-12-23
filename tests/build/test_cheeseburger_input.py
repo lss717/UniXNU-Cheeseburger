@@ -47,6 +47,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 5)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-recover'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-usbin-adc'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -368,6 +369,21 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'usbRecoveryArmed_',
                 'CB-BATT rawe',
                 'CB-BATT tl n=',
+                'CB-BATT usbin raw=',
+                'kPmicRradcPpid = 0x245U',
+                'kRradcRrAdcCtl',
+                'kRradcAdcCtlContinuous',
+                'kRradcUsbInVTrigger',
+                'kRradcUsbInVEveryCycle',
+                'kRradcUsbInVStatus',
+                'kRradcUsbInVLsb',
+                'kRradcUsbInVMsb',
+                'kRradcVoltScaleNum = 20000U',
+                'kRradcVoltScaleDen = 1024U',
+                'rradcUpdate(',
+                'readUsbInVoltage()',
+                'usbinAdcEnabled()',
+                'cheeseburger-battery-usbin-adc',
                 'kUsbinTypeCStatus1',
                 'kUsbinTypeCStatus5',
                 'kMiscAiclStatus',
@@ -381,6 +397,22 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('cheeseburger-torch', source)
         self.assertIn('cheeseburger-battery', source)
         self.assertIn('cheeseburger-battery-recover', source)
+        self.assertIn('cheeseburger-battery-usbin-adc', source)
+        # The RRADC probe must not gate usbin_v on the charger's own present
+        # answer, and must not touch SMB2 while reading the ADC.
+        pmic_h_all = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmic.h').read_text(encoding='utf-8')
+        adc_section = pmic_h_all[pmic_h_all.index('bool readUsbInVoltage()'):pmic_h_all.index('bool usbinAdcEnabled()')]
+        self.assertIn('rradcUpdate(kRradcUsbInVTrigger', adc_section)
+        self.assertIn('rradcUpdate(kRradcRradcCtl', adc_section)
+        self.assertNotIn('chargerUsbinInt_', adc_section)
+        self.assertNotIn('rearmUsbTypeC', adc_section)
+        # The new diagnostic bytes and the RRADC result must appear in the
+        # 100 ms timeline / raw extended line.
+        battery_h = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerBattery.h').read_text(encoding='utf-8')
+        self.assertIn('kUsbinOptions2Cfg', battery_h)
+        self.assertIn('kUsbinAicl5vThreshold', battery_h)
+        self.assertIn('kChgrStatus2', battery_h)
+        self.assertIn('adc=%u/%umV/%d/%x', battery_h)
         # The Type-C rearm must go through the locked secure-access pair and
         # verify PBS before changing the role; the experiment switch gates it.
         pmic_h = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmic.h').read_text(encoding='utf-8')

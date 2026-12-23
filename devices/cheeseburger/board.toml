@@ -244,6 +244,9 @@ sleep-disabled = 1
 # Explicit experiment switch for the forced-sink Type-C rearm (PBS write +
 # UFP_EN).  0 keeps every PMIC write disabled; only private test builds set 1.
 "cheeseburger-battery-recover" = 0
+# Explicit read-mostly diagnostic switch: 1 samples the PMI8998 RRADC
+# usbin_v channel (trigger/continuous bits only, no SMB2 writes).
+"cheeseburger-battery-usbin-adc" = 0
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
