@@ -91,6 +91,21 @@ def check_native_root(kernel, arguments, vmm_present=False):
         raise Error('the native UFS root kernel lacks the linked sheng PMGR integration')
 
 
+def require_addon_materials(addon, owner_trust, arguments):
+    """Refuse builds whose boot addon and trust cache cannot agree.
+
+    gpu-addon=1 makes the kernel mount /private/var/ngpu from the payload.  If
+    the payload omits the addon, the persistent Data copy can remain and be
+    mounted instead.  An ad-hoc owned executable also needs its CDHash in the
+    owner trust bundle on this AMFI/TrustCache platform, so an add-on cannot be
+    paired with the unchanged Apple cache alone.
+    """
+    if addon is None and 'gpu-addon=1' in arguments:
+        raise Error('gpu-addon=1 requires --gpu-addon; omitting it can mount stale Data under /private/var/ngpu')
+    if addon is not None and not owner_trust:
+        raise Error('--gpu-addon requires --owner-trust-cache so its executable CDHashes are trusted')
+
+
 def write_volume(stage, image, label, size_mib):
     """Publish only a FAT volume whose complete file set was accepted by mtools."""
     for tool_name in ('mformat', 'mcopy'):
@@ -232,6 +247,7 @@ def build(ctx, kernel=None):
     addon = expand(args.gpu_addon) if getattr(args, 'gpu_addon', None) else None
     if addon and (not addon.is_file() or addon.read_bytes()[:8] != b'NGPUADD2'):
         raise Error(f'GPU addon not found or not made by scripts/make-gpu-addon.py: {addon}')
+    require_addon_materials(addon, owner_trust, arguments)
     policy_path = spec.get('root_policies')
     policies = expand(policy_path.format(tree=ctx.tree, out=ctx.work)) if policy_path else None
     if policies:
