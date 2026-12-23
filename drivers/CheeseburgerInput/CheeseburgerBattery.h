@@ -232,8 +232,6 @@ class CheeseburgerBattery {
     int32_t lastTemperature_ = 0x7fffffff;
     uint8_t lastRaw_[10] = {};
     bool haveRaw_ = false;
-    uint32_t usbRecoveryAttempts_ = 0U;
-    uint32_t nextUsbRecoveryTick_ = 0U;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -296,11 +294,11 @@ class CheeseburgerBattery {
         uint8_t typeC0 = 0U, typeC1 = 0U, typeC2 = 0U;
         uint8_t apsdStatus = 0U, apsdResult = 0U;
         const bool extraOk = pmic_ != nullptr &&
-            pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus2, &typeC0) &&
-            pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus3, &typeC1) &&
-            pmic_->chargerRead(kUsbinChannel, kUsbinTypeCStatus4, &typeC2) &&
-            pmic_->chargerRead(kUsbinChannel, kUsbinApsdStatus, &apsdStatus) &&
-            pmic_->chargerRead(kUsbinChannel, kUsbinApsdResult, &apsdResult);
+            pmic_->chargerRead(kUsbinChannel, 0x0cU, &typeC0) &&
+            pmic_->chargerRead(kUsbinChannel, 0x0dU, &typeC1) &&
+            pmic_->chargerRead(kUsbinChannel, 0x0eU, &typeC2) &&
+            pmic_->chargerRead(kUsbinChannel, 0x07U, &apsdStatus) &&
+            pmic_->chargerRead(kUsbinChannel, 0x08U, &apsdResult);
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus5_ : 0U),
@@ -311,18 +309,6 @@ class CheeseburgerBattery {
         };
         const bool rawChanged = !haveRaw_ ||
             memcmp(lastRaw_, raw, sizeof(raw)) != 0;
-        const bool typecAttached = (typeC2 & kTypecAttached) != 0U;
-        const bool typecVbusError = (typeC2 & kTypecVbusError) != 0U;
-        if (!typecVbusError || typecAttached) {
-            usbRecoveryAttempts_ = 0U;
-            nextUsbRecoveryTick_ = 0U;
-        } else if (usbRecoveryAttempts_ < 4U && ticks_ >= nextUsbRecoveryTick_) {
-            const bool recovered = pmic_ != nullptr && pmic_->recoverUsbSink();
-            ++usbRecoveryAttempts_;
-            nextUsbRecoveryTick_ = ticks_ + 4U;
-            IOLog("CB-BATT typec-error action=%s attempt=%u tick=%u\n",
-                  recovered ? "rearmed" : "failed", usbRecoveryAttempts_, ticks_);
-        }
         const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
                                (charger.externalConnected ? 2ULL : 0ULL) |
                                (charger.charging ? 4ULL : 0ULL) |
