@@ -6,6 +6,7 @@
 
 #include "CheeseburgerPmic.h"
 #include "CheeseburgerQup.h"
+#include "../CheeseburgerUsb/CheeseburgerUsb.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
@@ -41,8 +42,26 @@ constexpr uint8_t kGaugeStateOfCharge = 0x1cU;
 constexpr uint16_t kGaugeExpectedType = 0x0421U;
 constexpr uint32_t kBatteryRefreshMs = 2000U;
 constexpr uint32_t kBatterySlowEvery = 30U;  // gauge at 60 s, charger at 2 s
-constexpr uint32_t kBatteryBringupDelayMs = 2000U;
 constexpr uint32_t kBatteryStageGapMs = 300U;
+constexpr uint32_t kBatteryBringupDelayMs = 300U;
+constexpr uint32_t kBatteryConsoleWaitMs = 30000U;
+constexpr uint32_t kUsbConsoleDiagPortState = 12U;
+
+// Diagnostic battery modes are run with USB CDC. Do not start touching UFS or
+// PMIC state until the current host session has asserted DTR and its first log
+// frame has actually completed on the wire. A plain production build without
+// CDC requested is never gated on the debug transport.
+static inline bool batteryConsoleReady()
+{
+    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
+        return true;
+    }
+    const uint32_t session = __atomic_load_n(
+        &cheeseburger_usb_console_diag[kUsbConsoleDiagPortState], __ATOMIC_ACQUIRE);
+    const uint32_t ready = __atomic_load_n(
+        &cheeseburger_usb_console_tx_ready, __ATOMIC_ACQUIRE);
+    return (session & 1U) != 0U && ready == session;
+}
 
 struct GaugeSnapshot {
     uint16_t type = 0U;
@@ -453,6 +472,8 @@ class BatteryBringup {
     ChargerSignals charger_ = {};
     bool done_ = true;
     bool failed_ = false;
+    bool consoleReady_ = false;
+    uint32_t consoleWaitTicks_ = 0U;
 
     void releaseGauge()
     {
@@ -500,15 +521,43 @@ public:
         stage_ = 0U;
         done_ = (pmic_ == nullptr || mode_ == 0U);
         failed_ = false;
+        consoleReady_ = false;
+        consoleWaitTicks_ = 0U;
         if (mode_ != 0U) {
-            IOLog("CB-BATT bringup armed mode=%u delay_ms=%u\n",
-                  mode_, kBatteryBringupDelayMs);
+            IOLog("CB-BATT bringup armed mode=%u delay_ms=%u cdc_wait=%u\n",
+                  mode_, kBatteryBringupDelayMs,
+                  __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) != 0U ? 1U : 0U);
         }
     }
 
     bool tick()
     {
         if (done_ || failed_ || pmic_ == nullptr) return false;
+        const bool consoleReady = batteryConsoleReady();
+        if (!consoleReady_) {
+            if (!consoleReady) {
+                consoleWaitTicks_++;
+                if (consoleWaitTicks_ * kBatteryStageGapMs >= kBatteryConsoleWaitMs) {
+                    IOLog("CB-BATT bringup mode=%u stage=com-ready result=failed timeout_ms=%u\n",
+                          mode_, kBatteryConsoleWaitMs);
+                    releaseGauge();
+                    done_ = true;
+                    failed_ = true;
+                    return false;
+                }
+                return true;
+            }
+            consoleReady_ = true;
+            consoleWaitTicks_ = 0U;
+            const uint32_t session = __atomic_load_n(
+                &cheeseburger_usb_console_diag[kUsbConsoleDiagPortState], __ATOMIC_ACQUIRE);
+            IOLog("CB-BATT bringup mode=%u console-ready=1 session=%x\n", mode_, session);
+        } else if (!consoleReady) {
+            consoleReady_ = false;
+            consoleWaitTicks_ = 0U;
+            IOLog("CB-BATT bringup mode=%u console-lost waiting\n", mode_);
+            return true;
+        }
         if (stage_ == 0U) {
             if (mode_ == 1U) {
                 IOLog("CB-BATT bringup mode=1 stage=1-smb2 begin\n");
@@ -632,6 +681,8 @@ public:
         stage_ = 0U;
         done_ = true;
         failed_ = false;
+        consoleReady_ = false;
+        consoleWaitTicks_ = 0U;
     }
 };
 

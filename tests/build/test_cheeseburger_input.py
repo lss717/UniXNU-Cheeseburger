@@ -306,6 +306,10 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'stopBatteryBringup',
                 'kBatteryBringupDelayMs',
                 'kBatteryStageGapMs',
+                'batteryConsoleReady',
+                'cheeseburger_usb_console_tx_ready',
+                'kBatteryConsoleWaitMs',
+                'com-ready result=failed',
                 'class GaugeReader',
                 'class BatteryBringup',
                 'stage=1-smb2',
@@ -349,6 +353,12 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertNotIn('IOTimerEventSource *batteryTimer_', source)
         self.assertNotIn('BatteryBringup batteryBringup_', source)
         self.assertNotIn('ChargerSignals chargerSignals_', source)
+        usb_console = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp').read_text(encoding='utf-8')
+        self.assertIn('cheeseburger_usb_console_tx_ready', usb_console)
+        self.assertIn('session==current && dtr()', usb_console)
+        self.assertIn('__atomic_load_n(&cheeseburger_usb_cdc_requested', source)
+        self.assertIn('(session & 1U) != 0U && ready == session', source)
+        self.assertIn('consoleWaitTicks_ * kBatteryStageGapMs >= kBatteryConsoleWaitMs', source)
         boot_section = source[source.index('bool tick()'):source.index('void release()', source.index('bool tick()'))]
         self.assertIn('mode_ == 1U', boot_section)
         self.assertIn('mode_ == 2U', boot_section)
