@@ -96,6 +96,12 @@ int main()
     assert(hapticAmplitudeForEnvelope(128U, 0U) == kHapActuatorLowAmplitude);
     assert(hapticAmplitudeForEnvelope(512U, 300U) == kHapActuatorMidAmplitude);
     assert(hapticAmplitudeForEnvelope(2048U, 768U) == kHapNormalAmplitude);
+    assert(hapticHomeTypeValid(1U) && hapticHomeTypeValid(2U) && hapticHomeTypeValid(3U));
+    assert(!hapticHomeTypeValid(0U) && !hapticHomeTypeValid(4U));
+    assert(hapticAmplitudeForHomeType(1U) == kHapActuatorLowAmplitude);
+    assert(hapticAmplitudeForHomeType(2U) == kHapActuatorMidAmplitude);
+    assert(hapticAmplitudeForHomeType(3U) == kHapNormalAmplitude);
+    assert(hapticAmplitudeForHomeType(0U) == kHapNormalAmplitude);
 
     // Startup never produces a pulse unless an explicit valid request exists.
     HapticMachine m = {};

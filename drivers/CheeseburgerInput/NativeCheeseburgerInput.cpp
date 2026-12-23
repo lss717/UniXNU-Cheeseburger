@@ -727,7 +727,7 @@ public:
             // volume-up + volume-down chord is its Home button, so provide the
             // same immediate click haptic that the hardware button path would
             // normally supply (including the Settings haptic preview page).
-            const bool haptic = pmic_.requestSystemHaptic();
+            const bool haptic = pmic_.requestHomeHaptic();
             if (keyHomeDownEdges_ <= 16U) {
                 IOLog("CB-HAP chord-home accepted=%u edge=%u\n",
                       haptic ? 1U : 0U, keyHomeDownEdges_);

@@ -13,6 +13,8 @@
 #include <CoreFoundation/CFPlugInCOM.h>
 #include <CoreAudioTypes/CoreAudioTypes.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOReturn.h>
 #include <mach/mach.h>
@@ -22,7 +24,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 typedef UInt32 AudioObjectID;
@@ -199,6 +203,8 @@ enum {
 #define MANUFACTURER        CFSTR("cheeseburger")
 #define MIC_SOURCE          'imic'
 #define VOLUME_RANGE_DB     48.0
+#define HOME_HAPTIC_TYPE_MIN 1U
+#define HOME_HAPTIC_TYPE_MAX 3U
 
 struct device {
     AudioObjectID object;
@@ -250,6 +256,10 @@ static UInt64 diag_io_starts;
 static UInt64 diag_will_do_calls;
 static UInt32 diag_max_peak;
 static int active_logs;
+static volatile int home_type_watcher_started;
+
+static bool open_haptic_service(void);
+static void close_haptic_service(void);
 
 static void
 say(const char *format, ...)
@@ -273,6 +283,124 @@ report_hal(UInt64 stage, UInt64 a, UInt64 b, UInt64 c)
         (void)IOConnectCallScalarMethod(haptic_connection, 4, inputs, 4, NULL, NULL);
     }
     pthread_mutex_unlock(&connect_lock);
+}
+
+static bool
+value_as_home_type(CFTypeRef value, UInt32 *type)
+{
+    SInt64 number = 0;
+    if (value == NULL || type == NULL || CFGetTypeID(value) != CFNumberGetTypeID())
+        return false;
+    if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &number))
+        return false;
+    if (number < (SInt64)HOME_HAPTIC_TYPE_MIN || number > (SInt64)HOME_HAPTIC_TYPE_MAX)
+        return false;
+    *type = (UInt32)number;
+    return true;
+}
+
+static bool
+read_plist_home_type(const char *path, UInt32 *type)
+{
+    int fd = -1;
+    struct stat st;
+    char *bytes = NULL;
+    CFDataRef data = NULL;
+    CFPropertyListRef plist = NULL;
+    bool found = false;
+    if (path == NULL || type == NULL) return false;
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) {
+        close(fd);
+        return false;
+    }
+    bytes = (char *)malloc((size_t)st.st_size);
+    if (bytes == NULL) {
+        close(fd);
+        return false;
+    }
+    {
+        ssize_t total = 0;
+        while (total < st.st_size) {
+            ssize_t n = read(fd, bytes + total, (size_t)st.st_size - (size_t)total);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            total += n;
+        }
+        close(fd);
+        if (total != st.st_size) {
+            free(bytes);
+            return false;
+        }
+        data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)total);
+    }
+    free(bytes);
+    if (data == NULL) return false;
+    plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+                                         kCFPropertyListImmutable, NULL, NULL);
+    CFRelease(data);
+    if (plist != NULL && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+        CFTypeRef value = CFDictionaryGetValue((CFDictionaryRef)plist,
+                                               CFSTR("SBButtonForceFeel"));
+        found = value_as_home_type(value, type);
+        if (!found) {
+            value = CFDictionaryGetValue((CFDictionaryRef)plist,
+                                         CFSTR("homeButtonHapticType"));
+            found = value_as_home_type(value, type);
+        }
+    }
+    if (plist != NULL) CFRelease(plist);
+    return found;
+}
+
+static bool
+copy_pref_home_type(CFStringRef key, UInt32 *type)
+{
+    CFPropertyListRef value = CFPreferencesCopyValue(
+        key, CFSTR("com.apple.springboard"),
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (value == NULL) {
+        value = CFPreferencesCopyValue(
+            key, CFSTR("com.apple.springboard"),
+            kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+    }
+    if (value == NULL) return false;
+    const bool ok = value_as_home_type(value, type);
+    CFRelease(value);
+    return ok;
+}
+
+static bool
+read_home_haptic_type(UInt32 *type)
+{
+    if (type == NULL) return false;
+    if (copy_pref_home_type(CFSTR("SBButtonForceFeel"), type) ||
+        copy_pref_home_type(CFSTR("homeButtonHapticType"), type)) {
+        return true;
+    }
+    return read_plist_home_type(
+               "/var/mobile/Library/Preferences/com.apple.springboard.plist", type) ||
+           read_plist_home_type(
+               "/private/var/mobile/Library/Preferences/com.apple.springboard.plist", type);
+}
+
+static kern_return_t
+send_home_haptic_type(UInt32 type)
+{
+    uint64_t input = (uint64_t)type;
+    kern_return_t error = kIOReturnNotOpen;
+    if (!open_haptic_service()) return error;
+    pthread_mutex_lock(&connect_lock);
+    if (haptic_connection != 0) {
+        error = IOConnectCallScalarMethod(haptic_connection, 5, &input, 1, NULL, NULL);
+    }
+    pthread_mutex_unlock(&connect_lock);
+    if (error == kIOReturnNotOpen || error == kIOReturnNotPermitted ||
+        error == kIOReturnUnsupported) {
+        close_haptic_service();
+    }
+    return error;
 }
 
 static UInt64
@@ -532,6 +660,38 @@ close_haptic_service(void)
     pthread_mutex_unlock(&connect_lock);
 }
 
+static void *
+watch_home_haptic_type(void *unused)
+{
+    UInt32 last_type = 0;
+    bool have_type = false;
+    unsigned missing = 0;
+    (void)unused;
+    for (;;) {
+        UInt32 type = 0;
+        if (read_home_haptic_type(&type)) {
+            if (!have_type || type != last_type) {
+                kern_return_t error = send_home_haptic_type(type);
+                if (error == kIOReturnSuccess) {
+                    report_hal(40, type, have_type ? 1U : 0U, 0);
+                    last_type = type;
+                    have_type = true;
+                    missing = 0;
+                } else if (!have_type && missing == 0) {
+                    report_hal(43, type, (UInt32)error, 0);
+                }
+            } else {
+                missing = 0;
+            }
+        } else if (!have_type) {
+            missing++;
+            if (missing == 8) report_hal(42, 0, 0, 0);
+        }
+        usleep(250000);
+    }
+    return NULL;
+}
+
 static int
 buffer_peak(const int16_t *samples, UInt32 frames)
 {
@@ -675,6 +835,11 @@ initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
         {
             pthread_t thread;
             if (pthread_create(&thread, NULL, probe_virtual_actuator, NULL) == 0)
+                pthread_detach(thread);
+        }
+        if (!__atomic_exchange_n(&home_type_watcher_started, 1, __ATOMIC_ACQ_REL)) {
+            pthread_t thread;
+            if (pthread_create(&thread, NULL, watch_home_haptic_type, NULL) == 0)
                 pthread_detach(thread);
         }
     }

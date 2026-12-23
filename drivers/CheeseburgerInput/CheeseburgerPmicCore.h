@@ -76,6 +76,23 @@ constexpr uint8_t kHapNormalAmplitude = 0x28U;
 constexpr uint8_t kHapActuatorLowAmplitude = 0x20U;
 constexpr uint8_t kHapActuatorMidAmplitude = 0x24U;
 
+// SpringBoard persists the Home Button Haptic choice as 1, 2 or 3.  Keep the
+// already verified normal click (0x28, 16 ms) as the default/strong level and
+// lower only the waveform sample for the softer choices.
+constexpr uint32_t kHomeHapticTypeMin = 1U;
+constexpr uint32_t kHomeHapticTypeDefault = 3U;
+constexpr uint32_t kHomeHapticTypeMax = 3U;
+static inline bool hapticHomeTypeValid(uint32_t type)
+{
+    return type >= kHomeHapticTypeMin && type <= kHomeHapticTypeMax;
+}
+static inline uint8_t hapticAmplitudeForHomeType(uint32_t type)
+{
+    if (type == 1U) return kHapActuatorLowAmplitude;
+    if (type == 2U) return kHapActuatorMidAmplitude;
+    return kHapNormalAmplitude;
+}
+
 constexpr uint32_t kHapMinimumPulseUs = 4000U;
 constexpr uint32_t kHapMaximumPulseUs = 40000U;
 constexpr uint32_t kHapHardDeadlineUs = 50000U;
