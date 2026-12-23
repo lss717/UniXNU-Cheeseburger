@@ -575,7 +575,7 @@ public:
         bool ok = rradcUpdate(kRradcUsbInVTrigger, kRradcUsbInVEveryCycle,
                               kRradcUsbInVEveryCycle);
         if (ok) {
-            ok = rradcUpdate(kRradcRradcCtl, kRradcAdcCtlContinuous,
+            ok = rradcUpdate(kRradcRrAdcCtl, kRradcAdcCtlContinuous,
                              kRradcAdcCtlContinuous);
         }
         uint8_t status = 0U;
@@ -593,7 +593,7 @@ public:
                 IODelay(kRradcStatusPollDelayUs);
             }
         }
-        (void)rradcUpdate(kRradcRradcCtl, kRradcAdcCtlContinuous, 0U);
+        (void)rradcUpdate(kRradcRrAdcCtl, kRradcAdcCtlContinuous, 0U);
         (void)rradcUpdate(kRradcUsbInVTrigger, kRradcUsbInVEveryCycle, 0U);
         usbinAdcStatus_ = status;
         if (!ok || !ready) {

@@ -403,7 +403,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         pmic_h_all = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmic.h').read_text(encoding='utf-8')
         adc_section = pmic_h_all[pmic_h_all.index('bool readUsbInVoltage()'):pmic_h_all.index('bool usbinAdcEnabled()')]
         self.assertIn('rradcUpdate(kRradcUsbInVTrigger', adc_section)
-        self.assertIn('rradcUpdate(kRradcRradcCtl', adc_section)
+        self.assertIn('rradcUpdate(kRradcRrAdcCtl', adc_section)
         self.assertNotIn('chargerUsbinInt_', adc_section)
         self.assertNotIn('rearmUsbTypeC', adc_section)
         # The new diagnostic bytes and the RRADC result must appear in the
