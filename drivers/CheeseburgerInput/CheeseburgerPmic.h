@@ -121,6 +121,7 @@ public:
     uint32_t batteryRecover_ = 0;  // explicit experiment: 1 enables forced-sink rearm
     uint32_t usbinAdc_ = 0;        // explicit experiment: 1 enables RRADC usbin_v probe
     uint32_t apsdCcFix_ = 0;       // explicit experiment: 1 clears TYPE_C_CFG.APSD_START_ON_CC once per replug
+    uint32_t adapterAllowFix_ = 0; // explicit experiment: 1 writes USBIN_ADAPTER_ALLOW=0x07 once per replug
     int32_t rradcApid_ = -1;
     uint32_t rradcOwner_ = 0;
     uint32_t rradcMapWord_ = 0;
@@ -626,6 +627,60 @@ public:
     // ~5.06 V present at USBIN.  Experimental single-variable step: clear
     // only that bit, read back, and restore the captured byte on failure.
     bool apsdCcFixEnabled() const { return apsdCcFix_ != 0U; }
+
+    // Vendor smblib_handle_typec_removal() writes
+    // USBIN_ADAPTER_ALLOW = USBIN_ADAPTER_ALLOW_5V_OR_9V_TO_12V (0x07).
+    // Our post-replug state always showed 0x08 (5V_TO_9V).  Single-variable
+    // experiment: write only the low nibble to 0x07, read back, restore the
+    // captured byte on failure.
+    bool adapterAllowFixEnabled() const { return adapterAllowFix_ != 0U; }
+
+    bool setUsbinAdapterAllow(uint8_t value)
+    {
+        if (adapterAllowFix_ == 0U) {
+            lastError_ = 0x650U;
+            return false;
+        }
+        if (!chargerReady_ || !ensureWritePath(kUsbinChannel)) {
+            lastError_ = 0x651U;
+            return false;
+        }
+        uint8_t before = 0U;
+        if (!chargerRead(kUsbinChannel, kUsbinAdapterAllowCfg, &before)) {
+            lastError_ = 0x652U;
+            return false;
+        }
+        const uint8_t want = static_cast<uint8_t>((before & ~kUsbinAdapterAllowMask) |
+                                                   (value & kUsbinAdapterAllowMask));
+        if (want == before) {
+            IOLog("CB-BATT typec-allow before=%02x after=%02x already=1 err=0\n",
+                  before, before);
+            lastError_ = 0U;
+            return true;
+        }
+        const bool writeOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                            kUsbinAdapterAllowCfg, want,
+                                            &chargerLane_);
+        uint8_t after = 0xffU;
+        const bool readOk = chargerRead(kUsbinChannel, kUsbinAdapterAllowCfg, &after);
+        const bool ok = writeOk && readOk &&
+                        ((after & kUsbinAdapterAllowMask) ==
+                         (value & kUsbinAdapterAllowMask));
+        bool restored = false;
+        uint8_t restoredValue = after;
+        if (!ok) {
+            restored = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                      kUsbinAdapterAllowCfg, before,
+                                      &chargerLane_);
+            (void)chargerRead(kUsbinChannel, kUsbinAdapterAllowCfg, &restoredValue);
+        }
+        IOLog("CB-BATT typec-allow before=%02x after=%02x write=%d read=%d "
+              "ok=%d restore=%d rbv=%02x err=%x\n",
+              before, after, writeOk ? 1 : 0, readOk ? 1 : 0, ok ? 1 : 0,
+              restored ? 1 : 0, restoredValue, ok ? 0U : 0x653U);
+        lastError_ = ok ? 0U : 0x653U;
+        return ok;
+    }
 
     bool clearApsdStartOnCc()
     {
@@ -1487,7 +1542,7 @@ public:
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
               uint32_t torchMode = 0U, uint32_t batteryMode = 0U,
               uint32_t batteryRecover = 0U, uint32_t usbinAdc = 0U,
-              uint32_t apsdCcFix = 0U)
+              uint32_t apsdCcFix = 0U, uint32_t adapterAllowFix = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1513,6 +1568,7 @@ public:
         batteryRecover_ = (batteryMode_ != 0U && batteryRecover != 0U) ? 1U : 0U;
         usbinAdc_ = (batteryMode_ != 0U && usbinAdc != 0U) ? 1U : 0U;
         apsdCcFix_ = (batteryMode_ != 0U && apsdCcFix != 0U) ? 1U : 0U;
+        adapterAllowFix_ = (batteryMode_ != 0U && adapterAllowFix != 0U) ? 1U : 0U;
         usbinAdcReads_ = 0U;
         usbinAdcErrors_ = 0U;
         usbinAdcRaw_ = 0U;

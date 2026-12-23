@@ -49,6 +49,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-recover'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-usbin-adc'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-apsd-cc'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-adapter-allow'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -393,6 +394,13 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'clearApsdStartOnCc()',
                 'apsdCcFixEnabled()',
                 'CB-BATT typec-ccfix',
+                'cheeseburger-battery-adapter-allow',
+                'kUsbinAdapterAllowMask = 0x0fU',
+                'kUsbinAdapterAllowVendorRemoval = 0x07U',
+                'setUsbinAdapterAllow(',
+                'adapterAllowFixEnabled()',
+                'CB-BATT typec-allow',
+                'adapterAllowAttempted_',
                 'kUsbinPresentMv = 4300U',
                 'kUsbinTypeCStatus1',
                 'kUsbinTypeCStatus5',
@@ -432,6 +440,12 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertNotIn('kUsbinTypeCSwCtrl', ccfix)
         self.assertNotIn('kMiscPbsSelect', ccfix)
         self.assertIn('restore=', ccfix)
+        allowfix = pmic_h_all[pmic_h_all.index('bool setUsbinAdapterAllow('):pmic_h_all.index('bool clearApsdStartOnCc()')]
+        self.assertIn('kUsbinAdapterAllowCfg', allowfix)
+        self.assertIn('kUsbinAdapterAllowMask', allowfix)
+        self.assertNotIn('kUsbinTypeCSwCtrl', allowfix)
+        self.assertNotIn('kUsbinTypeCCfg', allowfix)
+        self.assertIn('restore=', allowfix)
         self.assertIn('adc=%u/%umV/%d/%x', battery_h)
         # The Type-C rearm must go through the locked secure-access pair and
         # verify PBS before changing the role; the experiment switch gates it.

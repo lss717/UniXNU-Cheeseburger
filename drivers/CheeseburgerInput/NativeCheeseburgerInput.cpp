@@ -753,6 +753,7 @@ public:
             uint32_t batteryRecover = 0;
             uint32_t batteryUsbinAdc = 0;
             uint32_t batteryApsdCc = 0;
+            uint32_t batteryAdapterAllow = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
@@ -778,9 +779,15 @@ public:
             if (!PE_get_default("cheeseburger-battery-apsd-cc", &batteryApsdCc,
                                 sizeof(batteryApsdCc)))
                 batteryApsdCc = 0;
+            // Experimental single-variable switch: write USBIN_ADAPTER_ALLOW
+            // to the vendor removal value 0x07 once per replug.
+            if (!PE_get_default("cheeseburger-battery-adapter-allow", &batteryAdapterAllow,
+                                sizeof(batteryAdapterAllow)))
+                batteryAdapterAllow = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
                                        torchMode, batteryMode, batteryRecover,
-                                       batteryUsbinAdc, batteryApsdCc);
+                                       batteryUsbinAdc, batteryApsdCc,
+                                       batteryAdapterAllow);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);

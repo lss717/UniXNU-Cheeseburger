@@ -255,6 +255,7 @@ class CheeseburgerBattery {
     bool lastUsbinAdcValid_ = false;
     uint32_t lastUsbinAdcErr_ = 0U;
     bool apsdCcFixAttempted_ = false;
+    bool adapterAllowAttempted_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -418,11 +419,13 @@ class CheeseburgerBattery {
             usbRecoveryArmed_ = true;
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
+            adapterAllowAttempted_ = false;
         }
         if (typecAttached) {
             usbRecoveryArmed_ = false;
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
+            adapterAllowAttempted_ = false;
         }
         prevVbusError_ = typecVbusError;
         prevUv_ = usbinUv;
@@ -448,6 +451,16 @@ class CheeseburgerBattery {
             const bool ok = pmic_->clearApsdStartOnCc();
             IOLog("CB-BATT typec-ccfix action=%s tick=%u adc=%u/%umV\n",
                   ok ? "cleared" : "failed", ticks_,
+                  pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
+        }
+        if (pmic_ != nullptr && pmic_->adapterAllowFixEnabled() &&
+            usbinUv && (typecVbusError || !typecAttached) &&
+            !adapterAllowAttempted_ && pmic_->usbinAdcValid_ &&
+            pmic_->usbinAdcMv_ >= kUsbinPresentMv) {
+            adapterAllowAttempted_ = true;
+            const bool ok = pmic_->setUsbinAdapterAllow(kUsbinAdapterAllowVendorRemoval);
+            IOLog("CB-BATT typec-allow action=%s tick=%u adc=%u/%umV\n",
+                  ok ? "set07" : "failed", ticks_,
                   pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
         }
 
