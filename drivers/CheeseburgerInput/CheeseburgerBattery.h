@@ -199,7 +199,7 @@ public:
         snapshot.valid = true;
         IOLog("CB-BATT gauge stage=values-ok type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d\n",
               gaugeType, soc, remaining, voltage,
-              -static_cast<int32_t>(snapshot.currentRawMa),
+              static_cast<int32_t>(snapshot.currentRawMa),
               static_cast<int32_t>(temp) - 2731);
         return true;
     }
@@ -375,6 +375,8 @@ class CheeseburgerBattery {
                 usbinAdcTick_ = ticks_;
                 (void)pmic_->readUsbInVoltage();
             }
+        }
+        if (pmic_ != nullptr && (pmic_->usbinAdcEnabled() || pmic_->otgOffFixEnabled())) {
             (void)pmic_->readOtgState();
         }
         // Explicit experiment: clear CMD_OTG.OTG_EN once at startup, before
@@ -553,9 +555,11 @@ class CheeseburgerBattery {
                                (charger.validInput ? 16ULL : 0ULL);
         const int32_t temperatureTenths =
             static_cast<int32_t>(tempRaw_) - 2731;
-        // BQ27411 reports positive current while discharging.  IOPMPowerSource
-        // follows the opposite sign: positive charging, negative discharging.
-        const int32_t amperageMa = -static_cast<int32_t>(currentRawMa_);
+        // BQ27411 AverageCurrent is positive while charging (TI gauge
+        // convention), which already matches IOPMPowerSource: positive
+        // charging, negative discharging.  (Formerly negated here, which made
+        // charging read negative against the SOC/remaining-capacity trend.)
+        const int32_t amperageMa = static_cast<int32_t>(currentRawMa_);
         if (powerSource_ == nullptr) return false;
         (void)powerSource_->setProperty(kIOPMPSBatteryInstalledKey, charger.batteryPresent);
         (void)powerSource_->setProperty(kIOPMPSExternalConnectedKey, charger.externalConnected);
