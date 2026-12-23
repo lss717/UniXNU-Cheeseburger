@@ -370,6 +370,7 @@ probe_virtual_actuator(void *unused)
         OSStatus list_status = get_data(1, &all, 0, NULL, &list_size, list);
         UInt32 count = list_status == 0 ? list_size / sizeof(AudioObjectID) : 0;
         UInt32 index;
+        AudioObjectID enumerated_actuator = 0;
         if (count > 16) count = 16;
         report_hal(20, count, (UInt32)list_status, 0);
         for (index = 0; index < count && index < 8; index++) {
@@ -381,6 +382,8 @@ probe_virtual_actuator(void *unused)
             OSStatus uid_status = get_data(list[index], &uid_address, 0, NULL, &value_size, &value);
             UInt32 hash = 2166136261U, head = 0, length = 0;
             if (uid_status == 0 && value != NULL) {
+                if (CFEqual(value, CFSTR("VirtualAudioDevice_Actuator")))
+                    enumerated_actuator = list[index];
                 char text[64];
                 if (CFStringGetCString(value, text, sizeof(text), kCFStringEncodingUTF8)) {
                     const unsigned char *bytes = (const unsigned char *)text;
@@ -393,6 +396,17 @@ probe_virtual_actuator(void *unused)
             }
             report_hal(21 + index, list[index], hash,
                        ((UInt64)head << 32) | (length & 0xffffffffULL));
+        }
+        if (enumerated_actuator != 0 && get_size != NULL) {
+            AudioObjectPropertyAddress calibration = {
+                .mSelector = 0x64616370U, /* kVirtualAudioPortPropertyCalibrationData */
+                .mScope = kAudioObjectPropertyScopeOutput, .mElement = 0
+            };
+            UInt32 calibration_size = 0;
+            OSStatus calibration_status = get_size(enumerated_actuator, &calibration, 0, NULL,
+                                                   &calibration_size);
+            report_hal(30, enumerated_actuator, 0, 0);
+            report_hal(31, calibration_size, (UInt32)calibration_status, 0);
         }
     }
     if (audio != NULL) dlclose(audio);
