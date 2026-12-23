@@ -342,6 +342,25 @@ probe_virtual_actuator(void *unused)
     query_virtual_actuator_once(get_size, get_data, 14);
     sleep(8);
     query_virtual_actuator_once(get_size, get_data, 15);
+    {
+        AudioObjectPropertyAddress all = {
+            .mSelector = 'dev#', .mScope = kAudioObjectPropertyScopeGlobal, .mElement = 0
+        };
+        UInt32 all_size = 0;
+        OSStatus all_status = get_size != NULL ?
+            get_size(1, &all, 0, NULL, &all_size) : kIOReturnNotReady;
+        report_hal(16, all_size, (UInt32)all_status, 0);
+    }
+    if (get_data != NULL) {
+        CFStringRef uid = CFSTR("VirtualAudioDevice_Default");
+        AudioObjectPropertyAddress address = {
+            .mSelector = 'uidd', .mScope = kAudioObjectPropertyScopeGlobal, .mElement = 0
+        };
+        AudioObjectID default_device = 0;
+        UInt32 size = sizeof(default_device);
+        OSStatus status = get_data(1, &address, sizeof(uid), &uid, &size, &default_device);
+        report_hal(17, default_device, (UInt32)status, 0);
+    }
     if (audio != NULL) dlclose(audio);
     return NULL;
 }
