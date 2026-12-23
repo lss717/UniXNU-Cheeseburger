@@ -248,7 +248,7 @@ class CheeseburgerBattery {
     bool prevUsbPresent_ = false;
     bool usbRecoveryArmed_ = false;
     bool usbRecoveryAttempted_ = false;
-    uint8_t lastRawExt_[20] = {};
+    uint8_t lastRawExt_[24] = {};
     bool haveRawExt_ = false;
     uint32_t usbinAdcTick_ = 0U;
     uint32_t lastUsbinAdcRaw_ = 0xffffffffU;
@@ -373,6 +373,7 @@ class CheeseburgerBattery {
                 usbinAdcTick_ = ticks_;
                 (void)pmic_->readUsbInVoltage();
             }
+            (void)pmic_->readOtgState();
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
@@ -386,11 +387,15 @@ class CheeseburgerBattery {
             swCtrl, typeCCfg, typeCCfg2, typeCCfg3, usbinCmd, apsdCmd,
             chgCmd, chgrCfg2, intrEn, pbs,
         };
-        const uint8_t rawExt[20] = {
+        const uint8_t rawExt[24] = {
             usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
             usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
             aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2,
-            taperTimerSel, usbinLoad, miscCfg, 0U, 0U,
+            taperTimerSel, usbinLoad, miscCfg,
+            static_cast<uint8_t>(pmic_ && pmic_->otgStateValid() ? pmic_->otgCmd_ : 0U),
+            static_cast<uint8_t>(pmic_ && pmic_->otgStateValid() ? pmic_->otgStatus_ : 0U),
+            static_cast<uint8_t>(pmic_ && pmic_->otgStateValid() ? pmic_->otgCfg_ : 0U),
+            0U, 0U, 0U,
         };
         const bool hadBaseline = haveRaw_ && haveRawExtra_ && haveRawExt_;
         const bool coreRawChanged = !haveRaw_ ||
@@ -488,11 +493,12 @@ class CheeseburgerBattery {
             IOLog("CB-BATT rawe in=%02x tc1=%02x tc5=%02x allow=%02x "
                   "opt1=%02x opt2=%02x icl=%02x aiclopt=%02x ilim=%02x aicl=%02x "
                   "a5=%02x a9=%02x a12=%02x ac=%02x chg2=%02x taper=%02x "
-                  "load=%02x misc=%02x ok=%d\n",
+                  "load=%02x misc=%02x otg=%02x/%02x/%02x ok=%d\n",
                   usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
                   usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
                   aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2,
-                  taperTimerSel, usbinLoad, miscCfg, extOk ? 1 : 0);
+                  taperTimerSel, usbinLoad, miscCfg,
+                  rawExt[18], rawExt[19], rawExt[20], extOk ? 1 : 0);
         }
         if (fastSample || (rawChanged && hadBaseline)) {
             const uint32_t elapsedMs = (fastStartNs_ != 0U && nowNs >= fastStartNs_)
