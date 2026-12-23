@@ -194,6 +194,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('updateKeyChordReport(&keyChord_, nextMask,', source)
         self.assertIn('kReportHomeBit', source)
         self.assertIn('keyHomeDownEdges_', source)
+        self.assertIn('pmic_.requestSystemHaptic()', source)
+        self.assertIn('CB-HAP chord-home accepted=%u', source)
         self.assertIn('CB-IN keys raw=%u phys=%u mask=%u', source)
         self.assertIn('CB-IN keys init', source)
         self.assertIn('data1Offset = 0;', source)

@@ -710,9 +710,11 @@ public:
         if (reportMask == keyStableMask_) return;
         const uint8_t previousReport = keyStableMask_;
         keyStableMask_ = reportMask;
+        bool homePressed = false;
         if ((reportMask & kReportHomeBit) != 0U &&
             (previousReport & kReportHomeBit) == 0U) {
             ++keyHomeDownEdges_;
+            homePressed = true;
         } else if ((reportMask & kReportHomeBit) == 0U &&
                    (previousReport & kReportHomeBit) != 0U) {
             ++keyHomeUpEdges_;
@@ -720,6 +722,17 @@ public:
         cb_input_keys_mask = keyStableMask_;
         const uint8_t report[2] = {kKeyReportId, keyStableMask_};
         const bool sent = submitReport(report, sizeof(report));
+        if (homePressed) {
+            // This handset has no physical solid-state Home button.  The
+            // volume-up + volume-down chord is its Home button, so provide the
+            // same immediate click haptic that the hardware button path would
+            // normally supply (including the Settings haptic preview page).
+            const bool haptic = pmic_.requestSystemHaptic();
+            if (keyHomeDownEdges_ <= 16U) {
+                IOLog("CB-HAP chord-home accepted=%u edge=%u\n",
+                      haptic ? 1U : 0U, keyHomeDownEdges_);
+            }
+        }
         ++keyReports_;
         if (sent) ++keyReportOk_;
         else ++keyReportFail_;
