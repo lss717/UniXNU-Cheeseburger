@@ -1,0 +1,433 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2815,6 +2815,342 @@
+ 	}
+ }
+ 
++
++/*
++ * Cheeseburger APFS boot-stability guard (diagnostic).
++ *
++ * The 20G81 prelinked kernel's APFS fsgetpath path has repeatedly faulted at
++ * 0xfffffff00a2ebc04 with the instruction word read as zero.  The image word
++ * there is the unique cbnz at the middle of this sequence:
++ *   940193fa f90017ff 35ffecf7 f94013e0 94020dda
++ * This read-only monitor records the actual mapping and five neighbouring
++ * instruction words from the timer context, and immediately before each
++ * fsgetpath syscall, without changing the target bytes.
++ */
++#define CB_APFS_PROBE_VA       0xfffffff00a2ebc04ULL
++#define CB_APFS_SNAPSHOT_MAGIC 0x41504653ULL
++#define CB_APFS_EXPECT_N2      0x940193faU
++#define CB_APFS_EXPECT_N1      0xf90017ffU
++#define CB_APFS_EXPECT_W       0x35ffecf7U
++#define CB_APFS_EXPECT_P1      0xf94013e0U
++#define CB_APFS_EXPECT_P2      0x94020ddaU
++
++extern const pmap_t kernel_pmap;
++extern ppnum_t pmap_find_phys_nofault(pmap_t map, addr64_t va);
++extern unsigned int pmap_cache_attributes(ppnum_t pn);
++
++volatile uint64_t cb_apfs_panic_snapshot[24];
++
++static volatile unsigned int cb_apfs_word[5];
++static volatile uint64_t cb_apfs_pa;
++static volatile uint64_t cb_apfs_pte;
++static volatile uint64_t cb_apfs_pte_pa;
++static volatile uint64_t cb_apfs_root_pa;
++static volatile unsigned int cb_apfs_map_ok;
++static volatile unsigned int cb_apfs_pte_ok;
++static volatile unsigned int cb_apfs_level;
++static volatile unsigned int cb_apfs_attr;
++static volatile unsigned int cb_apfs_share;
++static volatile unsigned int cb_apfs_wimg;
++static volatile unsigned int cb_apfs_cache;
++static volatile unsigned int cb_apfs_bad = 0x1fU;
++static volatile unsigned int cb_apfs_samples;
++static volatile unsigned int cb_apfs_good_samples;
++static volatile unsigned int cb_apfs_changes;
++static volatile unsigned int cb_apfs_state_valid;
++static volatile unsigned int cb_apfs_last_bad = 0x100U;
++static volatile unsigned int cb_apfs_last_pte_ok;
++static volatile uint64_t cb_apfs_last_pa;
++static volatile uint64_t cb_apfs_last_pte;
++static volatile unsigned int cb_apfs_first_valid;
++static volatile unsigned int cb_apfs_first_sec;
++static volatile unsigned int cb_apfs_first_bad;
++static volatile uint64_t cb_apfs_first_meta;
++static volatile unsigned int cb_apfs_logs;
++static volatile unsigned int cb_apfs_fs_calls;
++static volatile unsigned int cb_apfs_fs_logs;
++static volatile int cb_apfs_fs_last_pid;
++static volatile int cb_apfs_fs_first_pid;
++static volatile unsigned int cb_apfs_fs_last_volfs;
++static volatile unsigned long long cb_apfs_fs_last_objid;
++static char cb_apfs_fs_last_name[17] = "?";
++static char cb_apfs_fs_first_name[17] = "?";
++
++static uint64_t
++cb_obs_apfs_meta(void)
++{
++	uint64_t meta = 0;
++	unsigned int bb = __atomic_load_n(&cb_obs_targets[0].successes, __ATOMIC_ACQUIRE);
++	unsigned int sb = __atomic_load_n(&cb_obs_targets[1].successes, __ATOMIC_ACQUIRE);
++	unsigned int lsd = __atomic_load_n(&cb_obs_targets[4].successes, __ATOMIC_ACQUIRE);
++	unsigned int execs = __atomic_load_n(&cb_obs_exec_total, __ATOMIC_ACQUIRE);
++	unsigned int transfer = __atomic_load_n(&native_legacy_transfer_ok, __ATOMIC_ACQUIRE);
++	unsigned int sample_state = __atomic_load_n(&native_legacy_sample_state, __ATOMIC_ACQUIRE);
++
++	meta |= __atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) ? 1ULL : 0ULL;
++	meta |= transfer ? 2ULL : 0ULL;
++	meta |= (uint64_t)(sample_state & 0xffU) << 8;
++	meta |= (uint64_t)(bb & 0xffU) << 16;
++	meta |= (uint64_t)(sb & 0xffU) << 24;
++	meta |= (uint64_t)(lsd & 0xffU) << 32;
++	meta |= (uint64_t)(execs & 0xffffU) << 48;
++	return meta;
++}
++
++static void
++cb_obs_apfs_capture(void)
++{
++	uint64_t pte = 0, pte_pa = 0, root_pa = 0;
++	uint64_t hw_pa = 0;
++	uint32_t level = 0, attr = 0, share = 0, wimg = 0;
++	uint32_t pte_ok = 0, map_ok = 0, cache = 0;
++	uint32_t w[5] = { 0, 0, 0, 0, 0 };
++	ppnum_t ppn = 0;
++	unsigned int bad = 0;
++
++	if (cb_obs_pmap_user_pte(kernel_pmap, (addr64_t)CB_APFS_PROBE_VA,
++	    &pte, &pte_pa, &level, &attr, &share, &wimg, &root_pa)) {
++		pte_ok = 1;
++	}
++	ppn = pmap_find_phys_nofault(kernel_pmap, (addr64_t)CB_APFS_PROBE_VA);
++	if (ppn != 0) {
++		map_ok = 1;
++		hw_pa = ((uint64_t)ppn * (uint64_t)PAGE_SIZE) |
++		    (CB_APFS_PROBE_VA & ((uint64_t)PAGE_SIZE - 1ULL));
++		cache = pmap_cache_attributes(ppn);
++	} else if (pte_ok) {
++		map_ok = 1;
++		hw_pa = pte_pa;
++		cache = wimg;
++	}
++	if (map_ok) {
++		w[0] = __atomic_load_n((const volatile uint32_t *)(uintptr_t)(CB_APFS_PROBE_VA - 8ULL), __ATOMIC_ACQUIRE);
++		w[1] = __atomic_load_n((const volatile uint32_t *)(uintptr_t)(CB_APFS_PROBE_VA - 4ULL), __ATOMIC_ACQUIRE);
++		w[2] = __atomic_load_n((const volatile uint32_t *)(uintptr_t)CB_APFS_PROBE_VA, __ATOMIC_ACQUIRE);
++		w[3] = __atomic_load_n((const volatile uint32_t *)(uintptr_t)(CB_APFS_PROBE_VA + 4ULL), __ATOMIC_ACQUIRE);
++		w[4] = __atomic_load_n((const volatile uint32_t *)(uintptr_t)(CB_APFS_PROBE_VA + 8ULL), __ATOMIC_ACQUIRE);
++		bad = 0;
++		if (w[0] != CB_APFS_EXPECT_N2) bad |= 0x01U;
++		if (w[1] != CB_APFS_EXPECT_N1) bad |= 0x02U;
++		if (w[2] != CB_APFS_EXPECT_W)  bad |= 0x04U;
++		if (w[3] != CB_APFS_EXPECT_P1) bad |= 0x08U;
++		if (w[4] != CB_APFS_EXPECT_P2) bad |= 0x10U;
++		if (pte_ok && pte_pa != hw_pa) bad |= 0x40U;
++	} else {
++		bad = 0x20U;
++	}
++
++	cb_apfs_word[0] = w[0];
++	cb_apfs_word[1] = w[1];
++	cb_apfs_word[2] = w[2];
++	cb_apfs_word[3] = w[3];
++	cb_apfs_word[4] = w[4];
++	cb_apfs_pa = hw_pa;
++	cb_apfs_pte = pte;
++	cb_apfs_pte_pa = pte_pa;
++	cb_apfs_root_pa = root_pa;
++	cb_apfs_map_ok = map_ok;
++	cb_apfs_pte_ok = pte_ok;
++	cb_apfs_level = level;
++	cb_apfs_attr = attr;
++	cb_apfs_share = share;
++	cb_apfs_wimg = wimg;
++	cb_apfs_cache = cache;
++	cb_apfs_bad = bad;
++}
++
++static unsigned int
++cb_obs_apfs_publish(unsigned int hb)
++{
++	volatile uint64_t *s = cb_apfs_panic_snapshot;
++	char name[17];
++	uint64_t name_lo = 0, name_hi = 0;
++	uint64_t flags;
++	unsigned int i;
++
++	for (i = 0; i < sizeof(name); i++) {
++		name[i] = cb_apfs_fs_last_name[i];
++	}
++	for (i = 0; i < 8; i++) {
++		name_lo |= (uint64_t)(unsigned char)name[i] << (8U * i);
++		name_hi |= (uint64_t)(unsigned char)name[8U + i] << (8U * i);
++	}
++	flags = (uint64_t)(cb_apfs_bad & 0xffU) |
++	    ((uint64_t)(cb_apfs_map_ok & 1U) << 8) |
++	    ((uint64_t)(cb_apfs_pte_ok & 1U) << 9) |
++	    ((uint64_t)(cb_apfs_level & 0xffU) << 16) |
++	    ((uint64_t)(cb_apfs_attr & 0xffU) << 24) |
++	    ((uint64_t)(cb_apfs_share & 0xffU) << 32) |
++	    ((uint64_t)(cb_apfs_wimg & 0xfU) << 40);
++	__atomic_store_n(&s[0], 0ULL, __ATOMIC_RELEASE);
++	s[1] = flags;
++	s[2] = cb_apfs_samples;
++	s[3] = cb_apfs_word[0];
++	s[4] = cb_apfs_word[1];
++	s[5] = cb_apfs_word[2];
++	s[6] = cb_apfs_word[3];
++	s[7] = cb_apfs_word[4];
++	s[8] = cb_apfs_pa;
++	s[9] = cb_apfs_pte;
++	s[10] = hb;
++	s[11] = cb_apfs_first_sec;
++	s[12] = cb_apfs_first_bad;
++	s[13] = cb_obs_apfs_meta();
++	s[14] = cb_apfs_fs_calls;
++	s[15] = (uint64_t)(uint32_t)cb_apfs_fs_last_pid |
++	    ((uint64_t)(uint32_t)cb_apfs_fs_first_pid << 32);
++	s[16] = name_lo;
++	s[17] = name_hi;
++	s[18] = cb_apfs_fs_last_objid;
++	s[19] = cb_apfs_fs_last_volfs;
++	s[20] = cb_apfs_first_meta;
++	s[21] = cb_apfs_cache;
++	s[22] = cb_apfs_pte_pa;
++	s[23] = cb_apfs_root_pa;
++	__atomic_store_n(&s[0], CB_APFS_SNAPSHOT_MAGIC, __ATOMIC_RELEASE);
++	return cb_apfs_bad;
++}
++
++static void
++cb_obs_apfs_record_first(unsigned int hb)
++{
++	if (cb_apfs_first_valid) return;
++	cb_apfs_first_valid = 1U;
++	cb_apfs_first_sec = hb;
++	cb_apfs_first_bad = cb_apfs_bad;
++	cb_apfs_first_meta = cb_obs_apfs_meta();
++}
++
++static void
++cb_obs_apfs_log_event(const char *tag, unsigned int hb)
++{
++	if (__atomic_load_n(&cb_apfs_logs, __ATOMIC_ACQUIRE) >= 64U) return;
++	__atomic_add_fetch(&cb_apfs_logs, 1U, __ATOMIC_ACQ_REL);
++	printf("CB-APFS %s hb=%u s=%u bad=%02x map=%u pteok=%u l=%u ai=%u sh=%u wimg=%x cache=%x\n",
++	    tag, hb, cb_apfs_samples, cb_apfs_bad, cb_apfs_map_ok,
++	    cb_apfs_pte_ok, cb_apfs_level, cb_apfs_attr, cb_apfs_share,
++	    cb_apfs_wimg, cb_apfs_cache);
++	printf("CB-APFS %s w=%08x/%08x/%08x/%08x/%08x pa=%llx pte=%llx ptepa=%llx meta=%llx fs=%u %d:%.16s\n",
++	    tag, cb_apfs_word[0], cb_apfs_word[1], cb_apfs_word[2],
++	    cb_apfs_word[3], cb_apfs_word[4],
++	    (unsigned long long)cb_apfs_pa, (unsigned long long)cb_apfs_pte,
++	    (unsigned long long)cb_apfs_pte_pa,
++	    (unsigned long long)cb_obs_apfs_meta(),
++	    cb_apfs_fs_calls, cb_apfs_fs_last_pid, cb_apfs_fs_last_name);
++}
++
++static void
++cb_obs_apfs_sample(unsigned int seconds)
++{
++	unsigned int hb = __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE);
++	unsigned int changed;
++
++	(void)seconds;
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U) return;
++	cb_obs_apfs_capture();
++	++cb_apfs_samples;
++	if (cb_apfs_map_ok && cb_apfs_bad == 0) ++cb_apfs_good_samples;
++	changed = !cb_apfs_state_valid || cb_apfs_bad != cb_apfs_last_bad ||
++	    cb_apfs_pa != cb_apfs_last_pa || cb_apfs_pte != cb_apfs_last_pte ||
++	    cb_apfs_pte_ok != cb_apfs_last_pte_ok;
++	if (!cb_apfs_state_valid) {
++		cb_apfs_state_valid = 1U;
++		if (cb_apfs_bad != 0 || !cb_apfs_map_ok) {
++			cb_obs_apfs_record_first(hb);
++			cb_obs_apfs_log_event("bad", hb);
++		} else {
++			cb_obs_apfs_log_event("ok", hb);
++		}
++	} else if (changed) {
++		++cb_apfs_changes;
++		if (cb_apfs_bad != 0 || !cb_apfs_map_ok) cb_obs_apfs_record_first(hb);
++		cb_obs_apfs_log_event("change", hb);
++	} else if ((cb_apfs_bad != 0 || !cb_apfs_map_ok) &&
++	    (cb_apfs_samples % 30U) == 0U) {
++		cb_obs_apfs_log_event("hold", hb);
++	}
++	cb_apfs_last_bad = cb_apfs_bad;
++	cb_apfs_last_pa = cb_apfs_pa;
++	cb_apfs_last_pte = cb_apfs_pte;
++	cb_apfs_last_pte_ok = cb_apfs_pte_ok;
++	(void)cb_obs_apfs_publish(hb);
++}
++
++int
++cb_obs_apfs_guard_lines(unsigned int seconds, char *line1, size_t line1_size,
++    char *line2, size_t line2_size, char *line3, size_t line3_size)
++{
++	(void)seconds;
++	if (line1 == NULL || line2 == NULL || line3 == NULL) return 0;
++	snprintf(line1, line1_size, "A %08X %08X %08X",
++	    cb_apfs_word[0], cb_apfs_word[1], cb_apfs_word[2]);
++	snprintf(line2, line2_size, "N %08X %08X P%08llX",
++	    cb_apfs_word[3], cb_apfs_word[4],
++	    (unsigned long long)cb_apfs_pa);
++	snprintf(line3, line3_size, "M%u L%u C%x B%02X@%u F%u %d:%.8s",
++	    cb_apfs_map_ok, cb_apfs_level, cb_apfs_cache, cb_apfs_bad,
++	    cb_apfs_first_sec, cb_apfs_fs_calls, cb_apfs_fs_last_pid,
++	    cb_apfs_fs_last_name);
++	return 1;
++}
++
++void
++cb_obs_note_fsgetpath(proc_t p, int volfs_id, uint64_t objid)
++{
++	char name[17] = "?";
++	int pid = 0;
++	unsigned int hb;
++	unsigned int changed;
++	unsigned int calls;
++
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U) return;
++	if (p != NULL) {
++		pid = proc_getpid(p);
++		if (p->p_name != NULL) {
++			strlcpy(name, p->p_name, sizeof(name));
++		}
++	}
++	hb = __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE);
++	calls = __atomic_add_fetch(&cb_apfs_fs_calls, 1U, __ATOMIC_ACQ_REL);
++	changed = cb_apfs_fs_last_pid != pid ||
++	    strcmp(cb_apfs_fs_last_name, name) != 0;
++	if (calls == 1U) {
++		cb_apfs_fs_first_pid = pid;
++		strlcpy(cb_apfs_fs_first_name, name,
++		    sizeof(cb_apfs_fs_first_name));
++	}
++	cb_apfs_fs_last_pid = pid;
++	cb_apfs_fs_last_volfs = (unsigned int)volfs_id;
++	cb_apfs_fs_last_objid = objid;
++	strlcpy(cb_apfs_fs_last_name, name, sizeof(cb_apfs_fs_last_name));
++
++	cb_obs_apfs_capture();
++	if (!cb_apfs_state_valid) {
++		cb_apfs_state_valid = 1U;
++		if (cb_apfs_bad != 0 || !cb_apfs_map_ok) {
++			cb_obs_apfs_record_first(hb);
++			cb_obs_apfs_log_event("fs-bad", hb);
++		}
++	} else if ((cb_apfs_bad != 0 || !cb_apfs_map_ok) &&
++	    !cb_apfs_first_valid) {
++		cb_obs_apfs_record_first(hb);
++		cb_obs_apfs_log_event("fs-change", hb);
++	}
++	cb_apfs_last_bad = cb_apfs_bad;
++	cb_apfs_last_pa = cb_apfs_pa;
++	cb_apfs_last_pte = cb_apfs_pte;
++	cb_apfs_last_pte_ok = cb_apfs_pte_ok;
++	(void)cb_obs_apfs_publish(hb);
++
++	if ((calls <= 8U || changed) &&
++	    __atomic_load_n(&cb_apfs_fs_logs, __ATOMIC_ACQUIRE) < 64U) {
++		__atomic_add_fetch(&cb_apfs_fs_logs, 1U, __ATOMIC_ACQ_REL);
++		printf("CB-APFS fsgetpath n=%u hb=%u pid=%d name=%.16s vol=%d obj=%llx\n",
++		    calls, hb, pid, name, volfs_id, (unsigned long long)objid);
++	}
++}
++
++
+ static void
+ cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1)
+ {
+@@ -2828,6 +3164,7 @@
+ 	}
+ 	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
+ 	cb_obs_observe_transfer();
++	cb_obs_apfs_sample(seconds);
+ 	(void)cheeseburger_fb_heartbeat(seconds);
+ 	if (cb_obs_page_for_heartbeat(seconds) !=
+ 	    __atomic_load_n(&cb_obs_display_page, __ATOMIC_ACQUIRE)) {
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -13694,6 +13694,8 @@
+ /*
+  * Obtain the full pathname of a file system object by id.
+  */
++extern void cb_obs_note_fsgetpath(proc_t p, int volfs_id, uint64_t objid);
++
+ static int
+ fsgetpath_extended(user_addr_t buf, user_size_t bufsize, user_addr_t user_fsid, uint64_t objid,
+     uint32_t options, user_ssize_t *retval)
+@@ -13711,6 +13713,7 @@
+ 	if ((error = copyin(user_fsid, (caddr_t)&fsid, sizeof(fsid)))) {
+ 		return error;
+ 	}
++	cb_obs_note_fsgetpath(current_proc(), fsid.val[0], objid);
+ 	AUDIT_ARG(value32, fsid.val[0]);
+ 	AUDIT_ARG(value64, objid);
+ 	/* Restrict output buffer size for now. */
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -3375,6 +3375,9 @@
+ extern int cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
+     size_t line1_size, char *line2, size_t line2_size, char *line3,
+     size_t line3_size);
++extern int cb_obs_apfs_guard_lines(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size);
+ #define CB_FB_HANDOFF_BASE   0x9D400000ULL
+ #define CB_FB_HANDOFF_WIDTH  1080u
+ #define CB_FB_HANDOFF_HEIGHT 1920u
+@@ -3392,6 +3395,11 @@
+ #define CB_FB_COMPACT_H      112u
+ #define CB_FB_COMPACT_LINE   36u
+ #define CB_FB_COMPACT_SCALE  2u
++#define CB_APFS_PANEL_X      6u
++#define CB_APFS_PANEL_Y      124u
++#define CB_APFS_PANEL_W      720u
++#define CB_APFS_PANEL_H      108u
++#define CB_APFS_PANEL_LINE   36u
+ #define CB_FB_PATTERN_X      80u
+ #define CB_FB_PATTERN_Y      1640u
+ #define CB_FB_PATTERN_W      360u
+@@ -3671,6 +3679,7 @@
+ cheeseburger_fb_heartbeat(unsigned int seconds)
+ {
+ 	char line1[96], line2[96], line3[128], pname[9] = "?";
++	char apfs1[96], apfs2[96], apfs3[128];
+ 	char srate[8] = "--", drate[8] = "--";
+ 	unsigned int state, points, snb, dnb, sch, dch, pid, i;
+ 	unsigned int mgx, mgns;
+@@ -3724,6 +3733,8 @@
+ 		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
+ 		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
+ 	}
++	(void)cb_obs_apfs_guard_lines(seconds, apfs1, sizeof(apfs1),
++	    apfs2, sizeof(apfs2), apfs3, sizeof(apfs3));
+ 	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
+ 	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
+ 	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
+@@ -3734,6 +3745,16 @@
+ 	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
+ 	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
+ 	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
++	cheeseburger_fb_fill(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
++	    CB_APFS_PANEL_W, CB_APFS_PANEL_H, 0);
++	cheeseburger_fb_text_small(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
++	    0xFFFF00FFu, CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs1);
++	cheeseburger_fb_text_small(CB_APFS_PANEL_X,
++	    CB_APFS_PANEL_Y + CB_APFS_PANEL_LINE, 0xFFFF00FFu,
++	    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs2);
++	cheeseburger_fb_text_small(CB_APFS_PANEL_X,
++	    CB_APFS_PANEL_Y + 2u * CB_APFS_PANEL_LINE, 0xFFFF00FFu,
++	    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs3);
+ 	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
+ 	return 1;
+ }
