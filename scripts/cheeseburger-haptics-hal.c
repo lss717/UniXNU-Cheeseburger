@@ -299,21 +299,16 @@ matching_pair(const char *name)
     return (class_count << 32) | (name_count & 0xffffffffULL);
 }
 
-static void *
-probe_virtual_actuator(void *unused)
+static void
+query_virtual_actuator_once(
+    OSStatus (*get_size)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *),
+    OSStatus (*get_data)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *),
+    UInt64 stage)
 {
-    typedef OSStatus (*get_size_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *);
-    typedef OSStatus (*get_data_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *);
-    void *audio = dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_LOCAL);
-    void *lookup = audio != NULL ? audio : RTLD_DEFAULT;
-    get_size_fn get_size = (get_size_fn)dlsym(lookup, "AudioObjectGetPropertyDataSize");
-    get_data_fn get_data = (get_data_fn)dlsym(lookup, "AudioObjectGetPropertyData");
     AudioObjectID device = 0;
     OSStatus translate_status = kIOReturnNotReady;
     OSStatus calibration_status = kIOReturnNotReady;
     UInt32 calibration_size = 0;
-    (void)unused;
-    sleep(5);
     if (get_data != NULL) {
         CFStringRef uid = CFSTR("VirtualAudioDevice_Actuator");
         AudioObjectPropertyAddress address = {
@@ -329,8 +324,24 @@ probe_virtual_actuator(void *unused)
             calibration_status = get_size(device, &calibration, 0, NULL, &calibration_size);
         }
     }
-    report_hal(14, device, (UInt32)translate_status,
+    report_hal(stage, device, (UInt32)translate_status,
                ((UInt64)(UInt32)calibration_status << 32) | calibration_size);
+}
+
+static void *
+probe_virtual_actuator(void *unused)
+{
+    typedef OSStatus (*get_size_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *);
+    typedef OSStatus (*get_data_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *);
+    void *audio = dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_LOCAL);
+    void *lookup = audio != NULL ? audio : RTLD_DEFAULT;
+    get_size_fn get_size = (get_size_fn)dlsym(lookup, "AudioObjectGetPropertyDataSize");
+    get_data_fn get_data = (get_data_fn)dlsym(lookup, "AudioObjectGetPropertyData");
+    (void)unused;
+    sleep(5);
+    query_virtual_actuator_once(get_size, get_data, 14);
+    sleep(8);
+    query_virtual_actuator_once(get_size, get_data, 15);
     if (audio != NULL) dlclose(audio);
     return NULL;
 }

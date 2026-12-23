@@ -281,6 +281,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('peak < 128', source)
         self.assertIn('report_routing_diagnostics', source)
         self.assertIn('probe_virtual_actuator', source)
+        self.assertIn('query_virtual_actuator_once', source)
+        self.assertIn('sleep(8)', source)
         self.assertIn('VirtualAudioDevice_Actuator', source)
         self.assertIn('0x64616370U', source)
         self.assertIn('MGGetBoolAnswer', source)
