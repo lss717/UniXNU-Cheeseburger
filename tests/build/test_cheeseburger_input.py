@@ -347,10 +347,10 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'CB-BATT pmic slot=',
                 'publish=%u',
                 'kUsbinTypeCSwCtrl = 0x68U',
-                'recoverUsbSink()',
-                'CB-BATT typec-recover',
+                'rearmUsbTypeC()',
+                'CB-BATT typec-rearm',
                 'kTypecDisableCmd',
-                'kTypecUfpEnableCmd',
+                'kTypecRoleAuto',
                 'typec-error action='):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
