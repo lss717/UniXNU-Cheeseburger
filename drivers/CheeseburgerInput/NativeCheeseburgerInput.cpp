@@ -781,7 +781,7 @@ public:
                 batteryApsdCc = 0;
             // Experimental single-variable switch: write USBIN_ADAPTER_ALLOW
             // to the vendor removal value 0x07 once per replug.
-            if (!PE_get_default("cheeseburger-battery-adapter-allow", &batteryAdapterAllow,
+            if (!PE_get_default("cheeseburger-battery-allow", &batteryAdapterAllow,
                                 sizeof(batteryAdapterAllow)))
                 batteryAdapterAllow = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
