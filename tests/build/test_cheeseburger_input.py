@@ -45,7 +45,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['product']['haptics']['u32']['closed-loop'], 1)
         self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)
-        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 5)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
