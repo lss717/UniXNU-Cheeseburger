@@ -231,7 +231,9 @@ class CheeseburgerBattery {
     int32_t lastAmperage_ = 0x7fffffff;
     int32_t lastTemperature_ = 0x7fffffff;
     uint8_t lastRaw_[10] = {};
+    uint8_t lastRawExtra_[10] = {};
     bool haveRaw_ = false;
+    bool haveRawExtra_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -299,6 +301,21 @@ class CheeseburgerBattery {
             pmic_->chargerRead(kUsbinChannel, 0x0eU, &typeC2) &&
             pmic_->chargerRead(kUsbinChannel, 0x07U, &apsdStatus) &&
             pmic_->chargerRead(kUsbinChannel, 0x08U, &apsdResult);
+        uint8_t swCtrl = 0U, typeCCfg = 0U, typeCCfg2 = 0U, typeCCfg3 = 0U;
+        uint8_t usbinCmd = 0U, apsdCmd = 0U, chgCmd = 0U, chgrCfg2 = 0U;
+        uint8_t intrEn = 0U, pbs = 0U;
+        if (pmic_ != nullptr) {
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swCtrl);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCCfg, &typeCCfg);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCCfg2, &typeCCfg2);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCCfg3, &typeCCfg3);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinCmdIl, &usbinCmd);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinCmdApsd, &apsdCmd);
+            (void)pmic_->chargerRead(kChgrChannel, kChgrChargingEnableCmd, &chgCmd);
+            (void)pmic_->chargerRead(kChgrChannel, kChgrCfg2, &chgrCfg2);
+            (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCIntrEn, &intrEn);
+            (void)pmic_->chargerRead(kMiscChannel, kMiscPbsSelect, &pbs);
+        }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus5_ : 0U),
@@ -307,8 +324,22 @@ class CheeseburgerBattery {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerPowerPath_ : 0U),
             typeC0, typeC1, typeC2, apsdStatus, apsdResult,
         };
-        const bool rawChanged = !haveRaw_ ||
+        const uint8_t rawExtra[10] = {
+            swCtrl, typeCCfg, typeCCfg2, typeCCfg3, usbinCmd, apsdCmd,
+            chgCmd, chgrCfg2, intrEn, pbs,
+        };
+        const bool coreRawChanged = !haveRaw_ ||
             memcmp(lastRaw_, raw, sizeof(raw)) != 0;
+        const bool extraRawChanged = !haveRawExtra_ ||
+            memcmp(lastRawExtra_, rawExtra, sizeof(rawExtra)) != 0;
+        const bool rawChanged = coreRawChanged || extraRawChanged;
+        if (extraRawChanged) {
+            IOLog("CB-BATT rawx sw=%02x cfg=%02x/%02x/%02x cmd=%02x/%02x "
+                  "chg=%02x/%02x intr=%02x pbs=%02x\n",
+                  rawExtra[0], rawExtra[1], rawExtra[2], rawExtra[3],
+                  rawExtra[4], rawExtra[5], rawExtra[6], rawExtra[7],
+                  rawExtra[8], rawExtra[9]);
+        }
         const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
                                (charger.externalConnected ? 2ULL : 0ULL) |
                                (charger.charging ? 4ULL : 0ULL) |
@@ -370,7 +401,9 @@ class CheeseburgerBattery {
                   published_ ? 1U : 0U, samples_, invalidSamples_, publishes_);
         }
         memcpy(lastRaw_, raw, sizeof(raw));
+        memcpy(lastRawExtra_, rawExtra, sizeof(rawExtra));
         haveRaw_ = true;
+        haveRawExtra_ = true;
         lastSoc_ = soc_;
         lastFlags_ = static_cast<uint32_t>(flags);
         lastVoltage_ = voltageMv_;
