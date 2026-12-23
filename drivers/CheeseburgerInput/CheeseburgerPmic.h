@@ -34,6 +34,11 @@ constexpr uint32_t kSystemHapticPulseUs = 16000U;
 constexpr uint32_t kActuatorPeakThreshold = 128U;
 constexpr uint32_t kActuatorMaxWindowUs = 160000U;
 constexpr uint32_t kActuatorSilenceGapUs = 25000U;
+// Collect a short RMS envelope before the first PMIC write.  This lets one
+// continuous burst start at the right amplitude without changing the sample
+// registers while PLAY is active.  Short single-block events are flushed as
+// soon as the trailing silence block arrives.
+constexpr uint32_t kActuatorEnvelopeLeadUs = 8000U;
 constexpr uint32_t kPmicChannelCount = 9U;
 enum PmicChannel : uint32_t {
     kPonChannel = 0U,
@@ -90,6 +95,10 @@ public:
     uint64_t actuatorLastNonzeroNs_ = 0;
     uint32_t actuatorWindowUs_ = 0;
     uint32_t actuatorRequests_ = 0;
+    uint32_t actuatorMergeBlocks_ = 0;
+    uint32_t actuatorArmedUs_ = 0;
+    uint64_t actuatorBurstPeak_ = 0;
+    uint64_t actuatorBurstRms_ = 0;
 
     SpmiLane torchLane_ = {};
     SpmiLane chargerLane_ = {};
@@ -1379,13 +1388,27 @@ public:
         hapticStatus_ = status;
         if (wasActive) {
             ++hapticStops_;
-            IOLog("CB-HAP stopped seq=%u reason=%s en=%02x play=%02x status=%02x\n",
-                  haptic_.activeSequence, reason, finalEnable, finalPlay, status);
+            if (haptic_.actuator && haptic_.startedNs != 0U &&
+                haptic_.phase == HapticPhase::Playing) {
+                uint64_t nowNs = 0;
+                const uint64_t actualUs = hapticNowNs(&nowNs) && nowNs >= haptic_.startedNs
+                    ? (nowNs - haptic_.startedNs) / 1000ULL : 0ULL;
+                IOLog("CB-HAP actuator-stop seq=%u reason=%s actual_us=%llu planned_us=%u amp=%02x merged=%u budget_us=%u peak=%llu rms=%llu\n",
+                      haptic_.activeSequence, reason,
+                      static_cast<unsigned long long>(actualUs),
+                      haptic_.durationUs, haptic_.amplitude,
+                      actuatorMergeBlocks_, actuatorWindowUs_,
+                      static_cast<unsigned long long>(actuatorBurstPeak_),
+                      static_cast<unsigned long long>(actuatorBurstRms_));
+            } else {
+                IOLog("CB-HAP stopped seq=%u reason=%s en=%02x play=%02x status=%02x\n",
+                      haptic_.activeSequence, reason, finalEnable, finalPlay, status);
+            }
         }
         return true;
     }
 
-    bool configureHapticConservative()
+    bool configureHapticConservative(uint8_t amplitude)
     {
         static const uint8_t kConfigOffsets[] = {
             kHapEnable2, kHapActuatorType, kHapWaveShape, kHapPlayMode,
@@ -1396,12 +1419,18 @@ public:
             kHapWaveSampleBase + 5U, kHapWaveSampleBase + 6U,
             kHapWaveSampleBase + 7U
         };
+        if (amplitude < kHapActuatorLowAmplitude) amplitude = kHapActuatorLowAmplitude;
+        if (amplitude > kHapNormalAmplitude) amplitude = kHapNormalAmplitude;
         uint8_t values[sizeof(kConfigOffsets)] = {};
         for (uint32_t i = 0; i < sizeof(kConfigOffsets); ++i) {
             uint8_t original = 0;
             if (!hapticRead(kConfigOffsets[i], &original)) return false;
             if (!hapticConservativeWriteValue(kConfigOffsets[i], original, &values[i])) {
                 return false;
+            }
+            if (kConfigOffsets[i] >= kHapWaveSampleBase &&
+                kConfigOffsets[i] < kHapWaveSampleBase + 8U) {
+                values[i] = amplitude;
             }
         }
         for (uint32_t i = 0; i < sizeof(kConfigOffsets); ++i) {
@@ -1420,14 +1449,14 @@ public:
         return true;
     }
 
-    bool startHapticPulse()
+    bool startHapticPulse(bool preStop = true)
     {
         if (!hapticReady_ || !hapticWritePath_ || hapticFaulted_ ||
             haptic_.phase != HapticPhase::Armed) {
             return false;
         }
-        if (!stopHapticHardware("pre-play-check")) return false;
-        if (!configureHapticConservative()) {
+        if (preStop && !stopHapticHardware("pre-play-check")) return false;
+        if (!configureHapticConservative(haptic_.amplitude)) {
             hapticFaulted_ = true;
             ++hapticFaults_;
             hapticLock(&haptic_);
@@ -1508,14 +1537,30 @@ public:
         if (action == HapticAction::Start) {
             const uint32_t seq = haptic_.activeSequence;
             const uint64_t preStart = nowNs;
+            if (haptic_.actuator) {
+                const uint32_t remaining = actuatorWindowUs_ >= kActuatorMaxWindowUs
+                    ? 0U : kActuatorMaxWindowUs - actuatorWindowUs_;
+                if (haptic_.durationUs > remaining) haptic_.durationUs = remaining;
+                if (haptic_.durationUs < kHapMinimumPulseUs) {
+                    haptic_.phase = HapticPhase::Idle;
+                    actuatorArmedUs_ = 0U;
+                    return;
+                }
+            }
             if (startHapticPulse()) {
                 ++hapticStarts_;
                 uint64_t afterNs = 0;
                 if (!hapticNowNs(&afterNs)) afterNs = preStart;
                 hapticStarted(&haptic_, afterNs);
-                IOLog("CB-HAP start seq=%u dur_us=%u vmax_mv=%u amp=%02x enable=%02x play=%02x status=%02x\n",
+                if (haptic_.actuator) {
+                    actuatorWindowUs_ += haptic_.durationUs;
+                    actuatorArmedUs_ = 0U;
+                }
+                IOLog("CB-HAP start seq=%u dur_us=%u vmax_mv=%u amp=%02x enable=%02x play=%02x status=%02x kind=%s merged=%u budget_us=%u\n",
                       seq, haptic_.durationUs, kHapNormalVmaxMv,
-                      kHapNormalAmplitude, hapticEnable_, hapticPlay_, hapticStatus_);
+                      haptic_.amplitude, hapticEnable_, hapticPlay_, hapticStatus_,
+                      haptic_.actuator ? "actuator" : "button",
+                      actuatorMergeBlocks_, actuatorWindowUs_);
             } else {
                 hapticFaulted_ = true;
                 ++hapticFaults_;
@@ -1558,6 +1603,7 @@ public:
             if (hapticNowNs(&nowNs)) {
                 accepted = hapticRequest(&haptic_, nowNs,
                                          kSystemHapticPulseUs, 0U);
+                if (accepted) actuatorMergeBlocks_ = 0U;
             }
         }
         IOLockUnlock(hapticStateLock_);
@@ -1568,12 +1614,18 @@ public:
     // time. Nonzero energy is latched into a bounded window of short PMIC
     // pulses: silence closes the window, and one continuous nonzero stream can
     // never hold the motor beyond kActuatorMaxWindowUs.
-    bool requestActuatorWindow(uint64_t peak, uint64_t frames, uint64_t sampleRate)
+    bool requestActuatorWindow(uint64_t peak, uint64_t rms, uint64_t frames,
+                               uint64_t sampleRate)
     {
         if (hapticStateLock_ == nullptr || frames == 0U || frames > 32768U ||
-            sampleRate < 8000U || sampleRate > 192000U) {
+            sampleRate < 8000U || sampleRate > 192000U ||
+            peak > 0xffffffffULL || rms > 0xffffffffULL) {
             return false;
         }
+        const uint64_t blockUs64 =
+            (frames * 1000000ULL + sampleRate / 2U) / sampleRate;
+        if (blockUs64 == 0U || blockUs64 > kActuatorMaxWindowUs) return false;
+        const uint32_t blockUs = static_cast<uint32_t>(blockUs64);
         uint64_t nowNs = 0;
         if (!hapticNowNs(&nowNs)) return false;
         IOLockLock(hapticStateLock_);
@@ -1587,39 +1639,113 @@ public:
             nowNs - actuatorLastNonzeroNs_ > gapNs) {
             actuatorWindowOpen_ = false;
             actuatorWindowUs_ = 0U;
+            actuatorLimitLogged_ = false;
         }
         if (peak < kActuatorPeakThreshold) {
+            // The HAL forwards the first all-zero block after a waveform.
+            // Stop the current edge without adding an artificial 16 ms tail;
+            // short sub-window gaps still keep actuatorWindowUs_ until the
+            // 25 ms silence protection expires.
+            bool flush = false;
+            if (haptic_.actuator && haptic_.phase == HapticPhase::Armed) {
+                const uint32_t remaining = actuatorWindowUs_ >= kActuatorMaxWindowUs
+                    ? 0U : kActuatorMaxWindowUs - actuatorWindowUs_;
+                uint32_t flushUs = actuatorArmedUs_;
+                if (flushUs < kHapMinimumPulseUs) flushUs = kHapMinimumPulseUs;
+                if (flushUs > remaining) flushUs = remaining;
+                if (flushUs >= kHapMinimumPulseUs) {
+                    haptic_.durationUs = flushUs;
+                    haptic_.startAfterNs = nowNs;
+                    flush = true;
+                } else {
+                    haptic_.phase = HapticPhase::Idle;
+                    actuatorArmedUs_ = 0U;
+                }
+            } else if (haptic_.actuator && haptic_.phase == HapticPhase::Playing) {
+                hapticTrimDeadline(&haptic_, nowNs);
+            }
             IOLockUnlock(hapticStateLock_);
-            return false;
+            return flush;
         }
         actuatorLastNonzeroNs_ = nowNs;
         if (!actuatorWindowOpen_) {
             actuatorWindowOpen_ = true;
             actuatorWindowUs_ = 0U;
+            actuatorLimitLogged_ = false;
         }
-        if (actuatorWindowUs_ >= kActuatorMaxWindowUs ||
-            haptic_.phase != HapticPhase::Idle) {
-            if (actuatorWindowUs_ >= kActuatorMaxWindowUs && !actuatorLimitLogged_) {
-                actuatorLimitLogged_ = true;
-                IOLog("CB-HAP actuator window-limited us=%u requests=%u\n",
-                      actuatorWindowUs_, actuatorRequests_);
+        const uint8_t amplitude = hapticAmplitudeForEnvelope(peak, rms);
+        if (haptic_.phase == HapticPhase::Idle) {
+            const uint32_t pulseUs = blockUs < kHapMinimumPulseUs
+                                         ? kHapMinimumPulseUs : blockUs;
+            if (actuatorWindowUs_ + pulseUs > kActuatorMaxWindowUs) {
+                if (!actuatorLimitLogged_) {
+                    actuatorLimitLogged_ = true;
+                    IOLog("CB-HAP actuator window-limited us=%u requests=%u\n",
+                          actuatorWindowUs_, actuatorRequests_);
+                }
+                IOLockUnlock(hapticStateLock_);
+                return false;
+            }
+            if (!hapticRequest(&haptic_, nowNs, pulseUs, kActuatorEnvelopeLeadUs)) {
+                IOLockUnlock(hapticStateLock_);
+                return false;
+            }
+            haptic_.hardLimitUs = kActuatorMaxWindowUs;
+            haptic_.amplitude = amplitude;
+            haptic_.actuator = true;
+            actuatorArmedUs_ = blockUs;
+            actuatorMergeBlocks_ = 1U;
+            actuatorBurstPeak_ = peak;
+            actuatorBurstRms_ = rms;
+            ++actuatorRequests_;
+            if (actuatorRequests_ <= 32U) {
+                IOLog("CB-HAP actuator-merge begin seq=%u blocks=1 us=%u peak=%llu rms=%llu amp=%02x budget_us=%u\n",
+                      haptic_.activeSequence, pulseUs,
+                      static_cast<unsigned long long>(peak),
+                      static_cast<unsigned long long>(rms), amplitude,
+                      actuatorWindowUs_);
             }
             IOLockUnlock(hapticStateLock_);
-            return false;
+            return true;
         }
-        const bool accepted = hapticRequest(&haptic_, nowNs, kSystemHapticPulseUs, 0U);
-        if (accepted) {
-            actuatorWindowUs_ += kSystemHapticPulseUs;
-            ++actuatorRequests_;
-            if (actuatorRequests_ <= 24U) {
-                IOLog("CB-HAP actuator peak=%llu frames=%llu rate=%llu us=%u accepted=1\n",
-                      static_cast<unsigned long long>(peak),
-                      static_cast<unsigned long long>(frames),
-                      static_cast<unsigned long long>(sampleRate), actuatorWindowUs_);
+        if (haptic_.phase == HapticPhase::Armed && haptic_.actuator) {
+            if (amplitude > haptic_.amplitude) haptic_.amplitude = amplitude;
+            actuatorArmedUs_ += blockUs;
+            ++actuatorMergeBlocks_;
+            if (peak > actuatorBurstPeak_) actuatorBurstPeak_ = peak;
+            if (rms > actuatorBurstRms_) actuatorBurstRms_ = rms;
+            // The finite lead-in is used only to measure the envelope and to
+            // choose one safe amplitude at this pulse boundary.  No new PMIC
+            // writes happen while the actuator is armed.
+            IOLockUnlock(hapticStateLock_);
+            return true;
+        }
+        if (haptic_.phase == HapticPhase::Playing && haptic_.actuator) {
+            const uint32_t remaining = actuatorWindowUs_ >= kActuatorMaxWindowUs
+                ? 0U : kActuatorMaxWindowUs - actuatorWindowUs_;
+            if (remaining < blockUs) {
+                if (!actuatorLimitLogged_) {
+                    actuatorLimitLogged_ = true;
+                    IOLog("CB-HAP actuator window-limited us=%u requests=%u\n",
+                          actuatorWindowUs_, actuatorRequests_);
+                }
+                hapticTrimDeadline(&haptic_, nowNs);
+                IOLockUnlock(hapticStateLock_);
+                return false;
             }
+            if (!hapticExtend(&haptic_, blockUs, kActuatorMaxWindowUs)) {
+                IOLockUnlock(hapticStateLock_);
+                return false;
+            }
+            actuatorWindowUs_ += blockUs;
+            ++actuatorMergeBlocks_;
+            if (peak > actuatorBurstPeak_) actuatorBurstPeak_ = peak;
+            if (rms > actuatorBurstRms_) actuatorBurstRms_ = rms;
+            IOLockUnlock(hapticStateLock_);
+            return true;
         }
         IOLockUnlock(hapticStateLock_);
-        return accepted;
+        return false;
     }
 
     bool requestHaptic(uint32_t durationUs, uint32_t delayUs)
@@ -1680,6 +1806,10 @@ public:
         actuatorLastNonzeroNs_ = 0U;
         actuatorWindowUs_ = 0U;
         actuatorRequests_ = 0U;
+        actuatorMergeBlocks_ = 0U;
+        actuatorArmedUs_ = 0U;
+        actuatorBurstPeak_ = 0U;
+        actuatorBurstRms_ = 0U;
         torchMode_ = 0U;
         torchReady_ = false;
         torchWritePath_ = false;
