@@ -230,6 +230,8 @@ class CheeseburgerBattery {
     int32_t lastVoltage_ = -1;
     int32_t lastAmperage_ = 0x7fffffff;
     int32_t lastTemperature_ = 0x7fffffff;
+    uint8_t lastRaw_[10] = {};
+    bool haveRaw_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -289,6 +291,24 @@ class CheeseburgerBattery {
                 return false;
             }
         }
+        uint8_t typeC0 = 0U, typeC1 = 0U, typeC2 = 0U;
+        uint8_t apsdStatus = 0U, apsdResult = 0U;
+        const bool extraOk = pmic_ != nullptr &&
+            pmic_->chargerRead(kUsbinChannel, 0x0cU, &typeC0) &&
+            pmic_->chargerRead(kUsbinChannel, 0x0dU, &typeC1) &&
+            pmic_->chargerRead(kUsbinChannel, 0x0eU, &typeC2) &&
+            pmic_->chargerRead(kUsbinChannel, 0x07U, &apsdStatus) &&
+            pmic_->chargerRead(kUsbinChannel, 0x08U, &apsdResult);
+        const uint8_t raw[10] = {
+            pmic_ ? pmic_->chargerChgrStatus1_ : 0U,
+            pmic_ ? pmic_->chargerChgrStatus5_ : 0U,
+            pmic_ ? pmic_->chargerBatifInt_ : 0U,
+            pmic_ ? pmic_->chargerUsbinInt_ : 0U,
+            pmic_ ? pmic_->chargerPowerPath_ : 0U,
+            typeC0, typeC1, typeC2, apsdStatus, apsdResult,
+        };
+        const bool rawChanged = !haveRaw_ ||
+            memcmp(lastRaw_, raw, sizeof(raw)) != 0;
         const uint64_t flags = (charger.batteryPresent ? 1ULL : 0ULL) |
                                (charger.externalConnected ? 2ULL : 0ULL) |
                                (charger.charging ? 4ULL : 0ULL) |
@@ -334,15 +354,23 @@ class CheeseburgerBattery {
         const bool changed = lastSoc_ != soc_ || lastFlags_ != flags ||
                              lastVoltage_ != voltageMv_ ||
                              lastAmperage_ != amperageMa ||
-                             lastTemperature_ != temperatureTenths;
+                             lastTemperature_ != temperatureTenths || rawChanged;
         if (forceLog || changed || (samples_ % 30U) == 0U) {
             IOLog("CB-BATT sample=%u type=%04x soc=%u rm=%u mv=%u ma=%d temp=%d "
-                  "chgr=%u flags=%llx p=%u ok=%u bad=%u publish=%u\n",
+                  "chgr=%u flags=%llx raw=%02x/%02x/%02x/%02x/%02x "
+                  "tc=%02x/%02x/%02x apsd=%02x/%02x ex=%d rd=%u ce=%u "
+                  "p=%u ok=%u bad=%u publish=%u\n",
                   samples_, gaugeType_, soc_, remainingMah_, voltageMv_, amperageMa,
                   temperatureTenths, charger.chargeState,
-                  static_cast<unsigned long long>(flags), published_ ? 1U : 0U,
-                  samples_, invalidSamples_, publishes_);
+                  static_cast<unsigned long long>(flags),
+                  raw[0], raw[1], raw[2], raw[3], raw[4],
+                  raw[5], raw[6], raw[7], raw[8], raw[9], extraOk ? 1 : 0,
+                  pmic_ ? pmic_->chargerReads_ : 0U,
+                  pmic_ ? pmic_->chargerErrors_ : 0U,
+                  published_ ? 1U : 0U, samples_, invalidSamples_, publishes_);
         }
+        memcpy(lastRaw_, raw, sizeof(raw));
+        haveRaw_ = true;
         lastSoc_ = soc_;
         lastFlags_ = static_cast<uint32_t>(flags);
         lastVoltage_ = voltageMv_;
