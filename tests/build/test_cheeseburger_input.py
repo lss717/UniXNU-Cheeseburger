@@ -87,7 +87,11 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('class PmicButtons', (INPUT_DIR / 'CheeseburgerPmic.h').read_text(encoding='utf-8'))
         self.assertIn('constexpr QupBusConfig kGaugeQupConfig', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
         self.assertIn('class GaugeReader', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
-        self.assertIn('class CheeseburgerBattery : public IOPMPowerSource', (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8'))
+        battery = (INPUT_DIR / 'CheeseburgerBattery.h').read_text(encoding='utf-8')
+        self.assertIn('class CheeseburgerBattery {', battery)
+        self.assertIn('IOPMPowerSource *powerSource_ = nullptr;', battery)
+        self.assertIn('IOPMPowerSource::powerSource()', battery)
+        self.assertNotIn('class CheeseburgerBattery : public IOPMPowerSource', battery)
         self.assertIn('class CheeseburgerHapticsService : public IOService', (INPUT_DIR / 'CheeseburgerHaptics.h').read_text(encoding='utf-8'))
         self.assertIn('class CheeseburgerHapticsClient : public IOUserClient', (INPUT_DIR / 'CheeseburgerHaptics.h').read_text(encoding='utf-8'))
         self.assertIn('class AppleH6CamIn : public IOService', (INPUT_DIR / 'CheeseburgerTorch.h').read_text(encoding='utf-8'))
@@ -329,12 +333,15 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'class CheeseburgerTorchClient : public IOUserClient',
                 'strcmp(process, "mediaserverd")',
                 'NativeSandboxGrantProcess',
-                'class CheeseburgerBattery : public IOPMPowerSource',
+                'class CheeseburgerBattery {',
+                'IOPMPowerSource *powerSource_ = nullptr;',
+                'IOPMPowerSource::powerSource()',
+                'powerSource_->setProperty(',
                 'readGauge16(kGaugeStateOfCharge',
                 'kGaugeExpectedType = 0x0421U',
                 'parseChargerSignals(',
-                'registerService();',
-                'updateStatus();',
+                'powerSource_->registerService();',
+                'messageClients(kIOPMMessageBatteryStatusHasChanged);',
                 'CB-TORCH on ',
                 'CB-BATT sample=',
                 'CB-BATT pmic slot=',
