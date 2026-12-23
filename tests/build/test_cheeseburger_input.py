@@ -46,6 +46,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 5)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-recover'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -348,13 +349,51 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'publish=%u',
                 'kTypecPbsEnabled',
                 'kTypecUfpEnableCmd',
+                'spmiWriteAtLocked(',
+                'spmiSecureWriteAtRaw(',
+                'kPmicSecureAccess',
+                'kPmicSecureAccessKey',
+                'kPmicSecureOffsetMin',
+                'batteryRecoveryEnabled()',
                 'rearmUsbTypeC()',
                 'CB-BATT typec-rearm',
-                'typec-error action='):
+                'pbs_write=%d pbs_read=%d pbs_ok=%d role_write=%d',
+                'sw_ok=%d ok=%d rb=%d/%d/%d',
+                'typec-error action=',
+                'cheeseburger-battery-recover',
+                'batteryRecover',
+                'kBatteryFastMs',
+                'kBatteryFastTicks',
+                'usbRecoveryAttempted_',
+                'usbRecoveryArmed_',
+                'CB-BATT rawe',
+                'CB-BATT tl n=',
+                'kUsbinTypeCStatus1',
+                'kUsbinTypeCStatus5',
+                'kMiscAiclStatus',
+                'kUsbinOptions1Cfg',
+                'kUsbinIclOptions',
+                'kUsbinAdapterAllowCfg',
+                'kUsbinAiclOptionsCfg',
+                'absolutetime_to_nanoseconds'):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
         self.assertIn('cheeseburger-torch', source)
         self.assertIn('cheeseburger-battery', source)
+        self.assertIn('cheeseburger-battery-recover', source)
+        # The Type-C rearm must go through the locked secure-access pair and
+        # verify PBS before changing the role; the experiment switch gates it.
+        pmic_h = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmic.h').read_text(encoding='utf-8')
+        rearm = pmic_h[pmic_h.index('bool rearmUsbTypeC()'):pmic_h.index('bool updateFlash(')]
+        self.assertIn('if (!batteryRecoveryEnabled())', rearm)
+        self.assertIn('spmiSecureWriteAtRaw(rwChannel_[kMiscChannel]', rearm)
+        self.assertLess(rearm.index('spmiSecureWriteAtRaw(rwChannel_[kMiscChannel]'),
+                        rearm.index('spmiWriteAtRaw(rwChannel_[kUsbinChannel]'))
+        self.assertIn('pbsZero = pbsRead && pbsAfter == 0U', rearm)
+        self.assertIn('if (pbsZero)', rearm)
+        self.assertIn('rollbackSw', rearm)
+        self.assertIn('rollbackPbs', rearm)
+        self.assertNotIn('spmiWriteAtRaw(rwChannel_[kMiscChannel]', rearm)
         # Battery work must not run in the synchronous key/touch init path.
         init_start = source.index('bool init(uint32_t hapticMode')
         init_end = source.index('bool systemHapticAvailable()', init_start)

@@ -118,6 +118,7 @@ public:
     uint32_t chargerReads_ = 0;
     uint32_t chargerErrors_ = 0;
     uint32_t batteryMode_ = 0;
+    uint32_t batteryRecover_ = 0;  // explicit experiment: 1 enables forced-sink rearm
 
     void releaseMaps()
     {
@@ -247,12 +248,14 @@ public:
         return ok;
     }
 
-    bool spmiWriteAtRaw(uintptr_t base, uint8_t offset, uint8_t value, SpmiLane *lane)
+    // One SPMI extended write.  The caller must hold lock_ and must not enter
+    // any other spmi helper until this returns.  This is the shared primitive
+    // for both the plain and the secure-access write paths.
+    bool spmiWriteAtLocked(uintptr_t base, uint8_t offset, uint8_t value,
+                           bool *timedOut)
     {
+        if (timedOut != nullptr) *timedOut = false;
         if (base == 0U) return false;
-        uint32_t generation = 0U;
-        if (!startLane(lane, &generation)) return false;
-        IOLockLock(lock_);
         writeMmio(base, kSpmiWdata0Offset, value);
         writeMmio(base, kSpmiCmdOffset, spmiExtWriteLCommand(offset, 1U));
         SpmiResult result = SpmiResult::Pending;
@@ -262,19 +265,50 @@ public:
             if (result != SpmiResult::Pending) break;
             IODelay(1);
         }
-        bool ok = false;
-        if (result == SpmiResult::Done) {
-            ok = true;
-        } else if (result == SpmiResult::Pending) {
+        if (result == SpmiResult::Done) return true;
+        if (result == SpmiResult::Pending) {
             lastError_ = 0x103U;
-            IOLockUnlock(lock_);
-            finishLane(lane, generation, false, true);
+            if (timedOut != nullptr) *timedOut = true;
             return false;
-        } else {
-            lastError_ = 0x120U | static_cast<uint32_t>(result);
+        }
+        lastError_ = 0x120U | static_cast<uint32_t>(result);
+        return false;
+    }
+
+    bool spmiWriteAtRaw(uintptr_t base, uint8_t offset, uint8_t value, SpmiLane *lane)
+    {
+        if (base == 0U) return false;
+        uint32_t generation = 0U;
+        if (!startLane(lane, &generation)) return false;
+        IOLockLock(lock_);
+        bool timedOut = false;
+        const bool ok = spmiWriteAtLocked(base, offset, value, &timedOut);
+        IOLockUnlock(lock_);
+        finishLane(lane, generation, ok, timedOut);
+        return ok;
+    }
+
+    // SMB2 secure register write: offsets >= 0xA0 on a peripheral require
+    // SEC_ACCESS(0xD0)=0xA5 immediately before the target write, inside the
+    // same lock so another owner cannot interleave.  Mirrors smblib_write().
+    bool spmiSecureWriteAtRaw(uintptr_t base, uint8_t offset, uint8_t value,
+                              SpmiLane *lane)
+    {
+        if (base == 0U) return false;
+        uint32_t generation = 0U;
+        if (!startLane(lane, &generation)) return false;
+        IOLockLock(lock_);
+        bool timedOut = false;
+        bool ok = true;
+        if ((offset & 0xffU) >= kPmicSecureOffsetMin) {
+            ok = spmiWriteAtLocked(base, kPmicSecureAccess, kPmicSecureAccessKey,
+                                   &timedOut);
+        }
+        if (ok) {
+            ok = spmiWriteAtLocked(base, offset, value, &timedOut);
         }
         IOLockUnlock(lock_);
-        finishLane(lane, generation, ok);
+        finishLane(lane, generation, ok, timedOut);
         return ok;
     }
 
@@ -341,11 +375,19 @@ public:
     }
 
     // Recover the PMI8998 Type-C state machine after a physical replug has
-    // left it in VBUS_ERROR.  Replicate the documented forced-sink reset used
-    // by the SMB2 Type-C driver: write PBS=0, then issue UFP_EN.  Charge
-    // limits, voltage/current policy and charger configuration are untouched.
+    // left it in VBUS_ERROR.  This follows the Linux smb2 forced-sink path:
+    // disable the PBS workaround through the secure access window and only
+    // after PBS reads back 0 request the UFP (sink) role.  Original values are
+    // captured before any write; a partial failure restores both registers and
+    // reads them back.  Charge limits, voltage/current policy and charger
+    // configuration are never touched.  Enabled only by the explicit
+    // cheeseburger-battery-recover experiment switch.
     bool rearmUsbTypeC()
     {
+        if (!batteryRecoveryEnabled()) {
+            lastError_ = 0x60fU;
+            return false;
+        }
         if (!chargerReady_ || !ensureWritePath(kUsbinChannel) ||
             !ensureWritePath(kMiscChannel)) {
             lastError_ = 0x610U;
@@ -363,30 +405,70 @@ public:
         }
         const uint8_t preserved = static_cast<uint8_t>(swBefore & ~kTypecRoleMask);
         const uint8_t sinkRole = static_cast<uint8_t>(preserved | kTypecUfpEnableCmd);
-        const bool pbsOk = spmiWriteAtRaw(rwChannel_[kMiscChannel], kMiscPbsSelect,
-                                          0U, &chargerLane_);
-        bool roleOk = false;
-        if (pbsOk) {
+
+        // Step 1: TM_IO_DTEST4_SEL (PBS workaround) = 0.  Offset 0xE9 is
+        // secure, so SEC_ACCESS(0xD0)=0xA5 is written first in the same lock.
+        const bool pbsWrite = spmiSecureWriteAtRaw(rwChannel_[kMiscChannel],
+                                                    kMiscPbsSelect, 0U,
+                                                    &chargerLane_);
+        bool pbsRead = false;
+        bool pbsZero = false;
+        uint8_t pbsAfter = pbsBefore;
+        if (pbsWrite) {
+            IODelay(2000U);
+            pbsRead = chargerRead(kMiscChannel, kMiscPbsSelect, &pbsAfter);
+            pbsZero = pbsRead && pbsAfter == 0U;
+        }
+
+        // Step 2: only after PBS is confirmed zero may the role change.
+        bool roleWrite = false;
+        bool swRead = false;
+        bool swMatch = false;
+        uint8_t swAfter = swBefore;
+        if (pbsZero) {
             IODelay(5000U);
-            roleOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
-                                    sinkRole, &chargerLane_);
+            roleWrite = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                       kUsbinTypeCSwCtrl, sinkRole,
+                                       &chargerLane_);
+            if (roleWrite) {
+                IODelay(10000U);
+                swRead = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swAfter);
+                swMatch = swRead && ((swAfter & kTypecRoleMask) == kTypecUfpEnableCmd);
+            }
         }
-        IODelay(10000U);
-        uint8_t swAfter = 0U, pbsAfter = 0U;
-        const bool readBack = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swAfter) &&
-            chargerRead(kMiscChannel, kMiscPbsSelect, &pbsAfter);
-        const bool verified = readBack && (pbsAfter == 0U);
+
+        const bool verified = pbsZero && roleWrite && swMatch;
+        bool rollbackPbs = false, rollbackSw = false, rollbackRead = false;
+        if (!verified) {
+            // Restore in reverse order; both writes are idempotent so a
+            // failed second write still gets the original value restored.
+            if (roleWrite) {
+                rollbackSw = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
+                                            kUsbinTypeCSwCtrl, swBefore,
+                                            &chargerLane_);
+            }
+            if (pbsWrite) {
+                rollbackPbs = spmiSecureWriteAtRaw(rwChannel_[kMiscChannel],
+                                                   kMiscPbsSelect, pbsBefore,
+                                                   &chargerLane_);
+            }
+            if (roleWrite || pbsWrite) {
+                uint8_t pbsRb = 0xffU, swRb = 0U;
+                rollbackRead = chargerRead(kMiscChannel, kMiscPbsSelect, &pbsRb) &&
+                               chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swRb);
+            }
+        }
+
         IOLog("CB-BATT typec-rearm sw=%02x->%02x pbs=%02x->%02x "
-              "pbs_write=%d role=%d read=%d ok=%d err=%x\n",
+              "pbs_write=%d pbs_read=%d pbs_ok=%d role_write=%d sw_read=%d "
+              "sw_ok=%d ok=%d rb=%d/%d/%d err=%x\n",
               swBefore, swAfter, pbsBefore, pbsAfter,
-              pbsOk ? 1 : 0, roleOk ? 1 : 0, readBack ? 1 : 0,
-              verified ? 1 : 0, lastError_);
-        if (!pbsOk || !roleOk || !verified) {
-            lastError_ = 0x613U;
-            return false;
-        }
-        lastError_ = 0U;
-        return true;
+              pbsWrite ? 1 : 0, pbsRead ? 1 : 0, pbsZero ? 1 : 0,
+              roleWrite ? 1 : 0, swRead ? 1 : 0, swMatch ? 1 : 0,
+              verified ? 1 : 0, rollbackPbs ? 1 : 0, rollbackSw ? 1 : 0,
+              rollbackRead ? 1 : 0, verified ? 0U : 0x613U);
+        lastError_ = verified ? 0U : 0x613U;
+        return verified;
     }
 
     bool updateFlash(uint8_t offset, uint8_t mask, uint8_t value,
@@ -1203,7 +1285,8 @@ public:
     }
 
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
-              uint32_t torchMode = 0U, uint32_t batteryMode = 0U)
+              uint32_t torchMode = 0U, uint32_t batteryMode = 0U,
+              uint32_t batteryRecover = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1226,6 +1309,7 @@ public:
         torchLevel_ = 0U;
         chargerReady_ = false;
         batteryMode_ = batteryMode <= 5U ? batteryMode : 0U;
+        batteryRecover_ = (batteryMode_ != 0U && batteryRecover != 0U) ? 1U : 0U;
         if (!mapCore()) return false;
         version_ = readMmio(core_, 0);
         features_ = readMmio(core_, 4);
@@ -1308,6 +1392,7 @@ public:
 
     bool chargerReadAvailable() const { return chargerReady_; }
     bool batteryConfigured() const { return batteryMode_ != 0U; }
+    bool batteryRecoveryEnabled() const { return batteryRecover_ != 0U; }
 
     // Returns a mask in which bit0 is a valid power sample, bit1 is a valid
     // volume-up sample, bit2 is a valid volume-down sample.  pressed contains

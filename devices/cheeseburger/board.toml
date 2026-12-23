@@ -241,6 +241,9 @@ sleep-disabled = 1
 # Torch owns the two rear channels exclusively.
 "cheeseburger-torch" = 2
 "cheeseburger-battery" = 5
+# Explicit experiment switch for the forced-sink Type-C rearm (PBS write +
+# UFP_EN).  0 keeps every PMIC write disabled; only private test builds set 1.
+"cheeseburger-battery-recover" = 0
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
