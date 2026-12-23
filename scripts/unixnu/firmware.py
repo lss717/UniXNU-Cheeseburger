@@ -98,6 +98,22 @@ def _overlaps(left, right):
     return left['size'] > 0 and right['size'] > 0 and left['start'] < right['end'] and right['start'] < left['end']
 
 
+def _abl_load_windows(fw, ramdisk_size):
+    """Return the real ABL ramdisk and live-FDT windows for this boot image."""
+    top = fw.get('abl_ramdisk_top')
+    if not isinstance(top, int):
+        return None, None
+    ramdisk_padding = fw.get('abl_ramdisk_padding', 0x800)
+    live_dtb_size = fw.get('abl_live_dtb_size', 0x200000)
+    live_dtb_padding = fw.get('abl_live_dtb_padding', 0x800)
+    initrd_end = top - ramdisk_padding
+    initrd_start = initrd_end - ramdisk_size
+    live_dtb_start = initrd_start - live_dtb_size - live_dtb_padding
+    initrd = _range('abl-initrd', initrd_start, ramdisk_size)
+    live_dtb = _range('abl-live-dtb', live_dtb_start, live_dtb_size)
+    return initrd, live_dtb
+
+
 def verify_boot_image(ctx, path, fd):
     """Unpack an edk2-msm8998 Android boot image and validate its declared load windows."""
     data = Path(path).read_bytes()
@@ -140,6 +156,7 @@ def verify_boot_image(ctx, path, fd):
     if isinstance(dtb_store, int):
         reserved.append(_range('firmware-dtb-store', dtb_store, 8))
     empty_marker = ramdisk_size <= 1
+    actual_initrd, live_dtb = (None, None) if empty_marker else _abl_load_windows(fw, ramdisk_size)
     errors = []
     if not empty_marker and ramdisk_size % 512:
         errors.append(f'ramdisk size {ramdisk_size} is not 512-byte aligned for CheeseburgerBootMemoryDxe')
@@ -154,6 +171,10 @@ def verify_boot_image(ctx, path, fd):
         for item in reserved:
             if _overlaps(region, item):
                 errors.append(f"{region['name']} overlaps {item['name']}")
+    for item in reserved:
+        for region in (actual_initrd, live_dtb):
+            if region is not None and _overlaps(item, region):
+                errors.append(f"{item['name']} overlaps {region['name']}")
     report = {
         'ok': not errors,
         'image': str(path),
@@ -164,6 +185,8 @@ def verify_boot_image(ctx, path, fd):
         'kernel': {**kernel_window, 'sha256': hashlib.sha256(kernel).hexdigest()},
         'ramdisk': {**ramdisk_window, 'sha256': hashlib.sha256(ramdisk).hexdigest(),
                     'empty_marker': empty_marker, 'sector_aligned': ramdisk_size % 512 == 0},
+        'actual_initrd': actual_initrd,
+        'live_dtb': live_dtb,
         'second': {'size': second_size, 'address': second_addr},
         'tags_address': tags_addr,
         'firmware': {'path': str(fd), 'size': len(firmware), 'sha256': hashlib.sha256(firmware).hexdigest()},

@@ -69,7 +69,7 @@ backend = "edk2-msm8998"
 name = "edk2-msm8998"
 repository = "https://github.com/lss717/edk2-msm8998.git"
 branch = "unixnu-cheeseburger"
-commit = "f3ca800eaf67a0450ee3445560da463cc0eab05c"
+commit = "c4cf20d68584d58553a45776f9273d59e026387b"
 script = "build.sh"
 device = "cheeseburger"
 fd = "workspace/Build/cheeseburger/{mode}_CLANG38/FV/MSM8998PKG_UEFI.fd"
@@ -77,7 +77,16 @@ size = 0x600000
 # From cheeseburger.fdf and CheeseburgerBootMemoryDxe: the firmware image and
 # the live-DTB pointer are reserved and must not overlap the boot image sections.
 fd_base = 0xd0000000
-dtb_store = 0x83300000
+# The live-FDT pointer lives in the unused tail of the FD's 32 KiB ARM64
+# header.  It is written after ArmPlatformPeiBootAction copies the FD.
+dtb_store = 0xd0007ff8
+# OnePlus 5 ABL places the boot-image ramdisk below 0x85600000 instead of
+# using the Android boot header's ramdisk_addr field.  The live FDT occupies
+# a 2 MiB window immediately below a second 0x800 page pad.
+abl_ramdisk_top = 0x85600000
+abl_ramdisk_padding = 0x800
+abl_live_dtb_size = 0x200000
+abl_live_dtb_padding = 0x800
 
 # Keep Android's normal userdata partition untouched. UniXNU's root image is
 # flashed to this dedicated partition. Measure its capacity from the live GPT

@@ -34,8 +34,12 @@ class FirmwareBootImagePreflightTests(unittest.TestCase):
         self.fw = self.root / 'fw.fd'
         self.fw.write_bytes(b'FW' * 128)
         self.dtb = b'\xd0\x0d\xfe\xed' + bytes(60)
-        self.ctx = SimpleNamespace(board={'firmware': {'size': len(b'FW' * 128), 'fd_base': 0xd0000000,
-                                                       'dtb_store': 0x83300000}})
+        self.ctx = SimpleNamespace(board={'firmware': {
+            'size': len(b'FW' * 128), 'fd_base': 0xd0000000,
+            'dtb_store': 0xd0007ff8, 'abl_ramdisk_top': 0x85600000,
+            'abl_ramdisk_padding': 0x800, 'abl_live_dtb_size': 0x200000,
+            'abl_live_dtb_padding': 0x800,
+        }})
 
     def test_non_overlapping_aligned_ramdisk_passes_and_hashes_sections(self):
         image = self.root / 'boot.img'
@@ -43,6 +47,9 @@ class FirmwareBootImagePreflightTests(unittest.TestCase):
         report = firmware.verify_boot_image(self.ctx, image, self.fw)
         self.assertTrue(report['ok'])
         self.assertEqual(report['ramdisk']['size'], 512)
+        self.assertEqual(report['actual_initrd']['start'], 0x855ff600)
+        self.assertEqual(report['actual_initrd']['size'], 512)
+        self.assertEqual(report['live_dtb']['start'], 0x853fee00)
         self.assertEqual(report['kernel']['sha256'], __import__('hashlib').sha256(image.read_bytes()[2048:2048 + report['kernel']['size']]).hexdigest())
         self.assertTrue((self.root / 'boot-preflight.json').is_file())
 
@@ -58,11 +65,28 @@ class FirmwareBootImagePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(Error, 'not 512-byte aligned'):
             firmware.verify_boot_image(self.ctx, image, self.fw)
 
+    def test_old_dtb_store_inside_abl_initrd_is_rejected(self):
+        image = self.root / 'boot.img'
+        self.ctx.board['firmware']['dtb_store'] = 0x83300000
+        self.ctx.board['firmware']['abl_ramdisk_top'] = 0x83300000 + 0x800 + 512
+        make_image(image, self.fw.read_bytes(), self.dtb)
+        with self.assertRaisesRegex(Error, 'firmware-dtb-store overlaps abl-initrd'):
+            firmware.verify_boot_image(self.ctx, image, self.fw)
+
+    def test_firmware_fd_must_not_overlap_actual_abl_initrd(self):
+        image = self.root / 'boot.img'
+        self.ctx.board['firmware']['abl_ramdisk_top'] = 0xd0000000 + 0x800 + 512
+        make_image(image, self.fw.read_bytes(), self.dtb)
+        with self.assertRaisesRegex(Error, 'firmware-fd overlaps abl-initrd'):
+            firmware.verify_boot_image(self.ctx, image, self.fw)
+
     def test_empty_marker_is_not_treated_as_a_loaded_ramdisk(self):
         image = self.root / 'boot.img'
         make_image(image, self.fw.read_bytes(), self.dtb, ramdisk_addr=0x10000000, ramdisk_size=1)
         report = firmware.verify_boot_image(self.ctx, image, self.fw)
         self.assertTrue(report['ramdisk']['empty_marker'])
+        self.assertIsNone(report['actual_initrd'])
+        self.assertIsNone(report['live_dtb'])
 
     def test_kernel_must_carry_the_selected_firmware(self):
         image = self.root / 'boot.img'
