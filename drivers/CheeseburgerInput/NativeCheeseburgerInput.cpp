@@ -754,6 +754,7 @@ public:
             uint32_t batteryUsbinAdc = 0;
             uint32_t batteryApsdCc = 0;
             uint32_t batteryAdapterAllow = 0;
+            uint32_t batteryOtgOff = 0;
             (void)PE_get_default("cheeseburger-haptic", &hapticMode, sizeof(hapticMode));
             if (!PE_get_default("cheeseburger-haptic-test-ms", &hapticRequestMs,
                                 sizeof(hapticRequestMs))) {
@@ -784,10 +785,15 @@ public:
             if (!PE_get_default("cheeseburger-battery-allow", &batteryAdapterAllow,
                                 sizeof(batteryAdapterAllow)))
                 batteryAdapterAllow = 0;
+            // Experimental single-variable switch: clear CMD_OTG.OTG_EN when
+            // the OTG boost is enabled while USBIN shows ~5 V but UV=1.
+            if (!PE_get_default("cheeseburger-battery-otg-off", &batteryOtgOff,
+                                sizeof(batteryOtgOff)))
+                batteryOtgOff = 0;
             hardwareReady = pmic_.init(hapticMode, hapticRequestMs,
                                        torchMode, batteryMode, batteryRecover,
                                        batteryUsbinAdc, batteryApsdCc,
-                                       batteryAdapterAllow);
+                                       batteryAdapterAllow, batteryOtgOff);
             if (hardwareReady) {
                 cb_input_keys_stage = 1U;
                 registerHapticServices(&pmic_);

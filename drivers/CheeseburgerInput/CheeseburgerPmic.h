@@ -122,6 +122,7 @@ public:
     uint32_t usbinAdc_ = 0;        // explicit experiment: 1 enables RRADC usbin_v probe
     uint32_t apsdCcFix_ = 0;       // explicit experiment: 1 clears TYPE_C_CFG.APSD_START_ON_CC once per replug
     uint32_t adapterAllowFix_ = 0; // explicit experiment: 1 writes USBIN_ADAPTER_ALLOW=0x07 once per replug
+    uint32_t otgOffFix_ = 0;       // explicit experiment: 1 clears CMD_OTG.OTG_EN when boost on + UV
     int32_t rradcApid_ = -1;
     uint32_t rradcOwner_ = 0;
     uint32_t rradcMapWord_ = 0;
@@ -135,7 +136,9 @@ public:
     uint32_t otgOwner_ = 0;
     uint32_t otgMapWord_ = 0;
     IOMemoryMap *otgObsMap_ = nullptr;
+    IOMemoryMap *otgRwMap_ = nullptr;
     uintptr_t otgObs_ = 0;
+    uintptr_t otgRw_ = 0;
     uint8_t otgCmd_ = 0U;
     uint8_t otgStatus_ = 0U;
     uint8_t otgCfg_ = 0U;
@@ -164,10 +167,12 @@ public:
         rradcObs_ = 0;
         rradcRw_ = 0;
         if (otgObsMap_) { otgObsMap_->release(); otgObsMap_ = nullptr; }
+        if (otgRwMap_) { otgRwMap_->release(); otgRwMap_ = nullptr; }
         otgApid_ = -1;
         otgOwner_ = 0;
         otgMapWord_ = 0;
         otgObs_ = 0;
+        otgRw_ = 0;
         otgValid_ = false;
     }
 
@@ -678,6 +683,65 @@ public:
     {
         return otgValid_ && ((otgCmd_ & kOtgEnBit) != 0U ||
                              (otgStatus_ & kOtgStateMask) == kOtgStateEnabled);
+    }
+
+    bool otgOffFixEnabled() const { return otgOffFix_ != 0U; }
+
+    // Vendor _smblib_vbus_regulator_disable(): write CMD_OTG = 0 to stop the
+    // boost.  Single-variable experiment: only CMD_OTG(0x40), read back and
+    // restore the captured byte on failure.  OTG rw window is mapped lazily.
+    bool disableOtgBoost()
+    {
+        if (otgOffFix_ == 0U) { lastError_ = 0x670U; return false; }
+        if (otgObs_ == 0U && !readOtgState()) return false;
+        if (!spmiOwnerAllowed(otgOwner_) || !spmiMappingMatches(otgMapWord_, kPmicOtgPpid)) {
+            lastError_ = 0x671U;
+            return false;
+        }
+        if (otgRwMap_ == nullptr) {
+            const uint64_t offset = static_cast<uint64_t>(otgApid_) * 0x8000ULL;
+            otgRwMap_ = mapPhysical(kSpmiChnls + offset, kSpmiChannelBytes);
+            if (otgRwMap_ == nullptr) { lastError_ = 0x672U; return false; }
+            otgRw_ = static_cast<uintptr_t>(otgRwMap_->getVirtualAddress());
+        }
+        if (otgRw_ == 0U) { lastError_ = 0x672U; return false; }
+        uint8_t beforeCmd = 0U, beforeSts = 0U;
+        if (!spmiReadAt(otgObs_, kOtgCmdReg, &chargerLane_, &beforeCmd) ||
+            !spmiReadAt(otgObs_, kOtgStatusReg, &chargerLane_, &beforeSts)) {
+            lastError_ = 0x673U;
+            return false;
+        }
+        if ((beforeCmd & kOtgEnBit) == 0U &&
+            (beforeSts & kOtgStateMask) != kOtgStateEnabled) {
+            IOLog("CB-BATT typec-otg before=%02x/%02x after=%02x/%02x already=1 err=0\n",
+                  beforeCmd, beforeSts, beforeCmd, beforeSts);
+            lastError_ = 0U;
+            return true;
+        }
+        const bool writeOk = spmiWriteAtRaw(otgRw_, kOtgCmdReg, 0U, &chargerLane_);
+        uint8_t afterCmd = 0xffU, afterSts = 0xffU;
+        const bool readOk =
+            spmiReadAt(otgObs_, kOtgCmdReg, &chargerLane_, &afterCmd) &&
+            spmiReadAt(otgObs_, kOtgStatusReg, &chargerLane_, &afterSts);
+        const bool ok = writeOk && readOk && ((afterCmd & kOtgEnBit) == 0U) &&
+                        ((afterSts & kOtgStateMask) != kOtgStateEnabled);
+        bool restored = false;
+        uint8_t rbvCmd = afterCmd, rbvSts = afterSts;
+        if (!ok) {
+            restored = spmiWriteAtRaw(otgRw_, kOtgCmdReg, beforeCmd, &chargerLane_);
+            (void)spmiReadAt(otgObs_, kOtgCmdReg, &chargerLane_, &rbvCmd);
+            (void)spmiReadAt(otgObs_, kOtgStatusReg, &chargerLane_, &rbvSts);
+        }
+        otgCmd_ = afterCmd;
+        otgStatus_ = afterSts;
+        otgValid_ = readOk;
+        IOLog("CB-BATT typec-otg before=%02x/%02x after=%02x/%02x "
+              "write=%d read=%d ok=%d restore=%d rbv=%02x/%02x err=%x\n",
+              beforeCmd, beforeSts, afterCmd, afterSts,
+              writeOk ? 1 : 0, readOk ? 1 : 0, ok ? 1 : 0,
+              restored ? 1 : 0, rbvCmd, rbvSts, ok ? 0U : 0x674U);
+        lastError_ = ok ? 0U : 0x674U;
+        return ok;
     }
 
     // Vendor smblib_handle_typec_insertion() clears TYPE_C_CFG(0x58) bit7
@@ -1601,7 +1665,8 @@ public:
     bool init(uint32_t hapticMode = 0U, uint32_t hapticRequestMs = 0U,
               uint32_t torchMode = 0U, uint32_t batteryMode = 0U,
               uint32_t batteryRecover = 0U, uint32_t usbinAdc = 0U,
-              uint32_t apsdCcFix = 0U, uint32_t adapterAllowFix = 0U)
+              uint32_t apsdCcFix = 0U, uint32_t adapterAllowFix = 0U,
+              uint32_t otgOffFix = 0U)
     {
         releaseMaps();
         hapticMode_ = hapticMode;
@@ -1628,6 +1693,7 @@ public:
         usbinAdc_ = (batteryMode_ != 0U && usbinAdc != 0U) ? 1U : 0U;
         apsdCcFix_ = (batteryMode_ != 0U && apsdCcFix != 0U) ? 1U : 0U;
         adapterAllowFix_ = (batteryMode_ != 0U && adapterAllowFix != 0U) ? 1U : 0U;
+        otgOffFix_ = (batteryMode_ != 0U && otgOffFix != 0U) ? 1U : 0U;
         usbinAdcReads_ = 0U;
         usbinAdcErrors_ = 0U;
         usbinAdcRaw_ = 0U;

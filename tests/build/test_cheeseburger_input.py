@@ -50,6 +50,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-usbin-adc'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-apsd-cc'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-allow'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-otg-off'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -406,6 +407,11 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'kOtgCfgReg = 0x53U',
                 'readOtgState()',
                 'otgBoostOn()',
+                'cheeseburger-battery-otg-off',
+                'otgOffFixEnabled()',
+                'disableOtgBoost()',
+                'CB-BATT typec-otg',
+                'otgOffAttempted_',
                 'adapterAllowAttempted_',
                 'kUsbinPresentMv = 4300U',
                 'kUsbinTypeCStatus1',
