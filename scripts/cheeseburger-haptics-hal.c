@@ -163,42 +163,81 @@ enum {
     kAudioStreamPropertyAvailablePhysicalFormats = 'pfta',
     kAudioStreamTerminalTypeSpeaker = 'spkr',
     kAudioServerPlugInIOOperationWriteMix = 'rite',
+    kAudioSelectorControlClassID = 'slct',
+    kAudioDataSourceControlClassID = 'dsrc',
+    kAudioSelectorControlPropertyCurrentItem = 'scci',
+    kAudioSelectorControlPropertyAvailableItems = 'scai',
+    kAudioSelectorControlPropertyItemName = 'scin',
+    kAudioLevelControlClassID = 'levl',
+    kAudioVolumeControlClassID = 'vlme',
+    kAudioControlPropertyScope = 'cscp',
+    kAudioControlPropertyElement = 'celm',
+    kAudioLevelControlPropertyScalarValue = 'lcsv',
+    kAudioLevelControlPropertyDecibelValue = 'lcdv',
+    kAudioLevelControlPropertyDecibelRange = 'lcdr',
+    kAudioLevelControlPropertyConvertScalarToDecibels = 'lcsd',
+    kAudioLevelControlPropertyConvertDecibelsToScalar = 'lcds',
+    kAudioStreamTerminalTypeMicrophone = 'micr',
+    kAudioServerPlugInIOOperationReadInput = 'read',
 };
 
 enum {
     OBJECT_PLUGIN = 1,
-    OBJECT_ACTUATOR,
-    OBJECT_ACTUATOR_OUTPUT,
-    OBJECT_LAST = OBJECT_ACTUATOR_OUTPUT,
+    OBJECT_SPEAKER, OBJECT_SPEAKER_OUTPUT, OBJECT_SPEAKER_INPUT,
+    OBJECT_HAWKING, OBJECT_HAWKING_INPUT,
+    OBJECT_ACTUATOR, OBJECT_ACTUATOR_OUTPUT,
+    OBJECT_CODEC, OBJECT_CODEC_INPUT,
+    OBJECT_SPEAKER_VOLUME,
+    OBJECT_CODEC_SOURCE,
+    OBJECT_LAST = OBJECT_CODEC_SOURCE,
 };
 
 #define ACTUATOR_RATE       48000
 #define ACTUATOR_PERIOD     16384
 #define TRANSPORT_BUILT_IN  'bltn'
 #define MANUFACTURER        CFSTR("cheeseburger")
+#define MIC_SOURCE          'imic'
+#define VOLUME_RANGE_DB     48.0
 
 struct device {
     AudioObjectID object;
     CFStringRef uid;
     AudioObjectID output;
+    AudioObjectID input;
     UInt32 output_channels;
+    UInt32 input_channels;
     unsigned running;
     UInt64 anchor;
     UInt64 periods;
 };
 
-static struct device actuator = {
-    .object = OBJECT_ACTUATOR,
-    .uid = CFSTR("Actuator"),
-    .output = OBJECT_ACTUATOR_OUTPUT,
-    .output_channels = 1,
+/*
+ * VirtualAudio enumerates the built-in HAL devices by UID.  The actuator is
+ * the only endpoint backed by hardware in this bring-up.  The other three are
+ * silent route companions: VirtualAudio's D21/D22 routing database requires
+ * Speaker and Hawking to instantiate the built-in route and asks Codec for an
+ * input data source before accepting the microphone port.  They never claim a
+ * hardware transfer; their PCM buffers are consumed or filled with silence.
+ */
+static struct device devices[] = {
+    { .object = OBJECT_SPEAKER, .uid = CFSTR("Speaker"),
+      .output = OBJECT_SPEAKER_OUTPUT, .input = OBJECT_SPEAKER_INPUT,
+      .output_channels = 2, .input_channels = 2 },
+    { .object = OBJECT_HAWKING, .uid = CFSTR("Hawking"),
+      .input = OBJECT_HAWKING_INPUT, .input_channels = 1 },
+    { .object = OBJECT_ACTUATOR, .uid = CFSTR("Actuator"),
+      .output = OBJECT_ACTUATOR_OUTPUT, .output_channels = 1 },
+    { .object = OBJECT_CODEC, .uid = CFSTR("Codec"),
+      .input = OBJECT_CODEC_INPUT, .input_channels = 1 },
 };
+#define DEVICE_COUNT (sizeof(devices) / sizeof(devices[0]))
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t connect_lock = PTHREAD_MUTEX_INITIALIZER;
 static AudioServerPlugInHostRef host;
 static Float64 ticks_per_frame;
-static Boolean stream_active = true;
+static Boolean inactive[OBJECT_LAST + 1];
+static Float32 speaker_volume = 1.0f;
 static io_connect_t haptic_connection = 0;
 static UInt64 last_connect_attempt;
 static UInt64 audio_frames;
@@ -337,24 +376,47 @@ actuator_submit(const int16_t *samples, UInt32 frames, int peak)
 static struct device *
 device_of(AudioObjectID object)
 {
-    if (object == actuator.object || object == actuator.output) return &actuator;
+    unsigned i;
+    if (object == OBJECT_SPEAKER_VOLUME) return &devices[0];
+    if (object == OBJECT_CODEC_SOURCE) return &devices[3];
+    for (i = 0; i < DEVICE_COUNT; i++) {
+        if (object == devices[i].object || object == devices[i].output ||
+            object == devices[i].input) return &devices[i];
+    }
     return NULL;
 }
 
 static AudioStreamBasicDescription
 format_of(AudioObjectID stream)
 {
-    (void)stream;
+    struct device *d = device_of(stream);
+    UInt32 channels = 1;
+    if (d != NULL && stream == d->output) channels = d->output_channels;
+    else if (d != NULL && stream == d->input) channels = d->input_channels;
     return (AudioStreamBasicDescription) {
         .mSampleRate = ACTUATOR_RATE,
         .mFormatID = kAudioFormatLinearPCM,
         .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-        .mBytesPerPacket = 2,
+        .mBytesPerPacket = 2 * channels,
         .mFramesPerPacket = 1,
-        .mBytesPerFrame = 2,
-        .mChannelsPerFrame = 1,
+        .mBytesPerFrame = 2 * channels,
+        .mChannelsPerFrame = channels,
         .mBitsPerChannel = 16,
     };
+}
+
+static Float32
+scalar_to_db(Float32 scalar)
+{
+    scalar = scalar < 0 ? 0 : scalar > 1 ? 1 : scalar;
+    return (Float32)(-VOLUME_RANGE_DB * (1.0 - scalar));
+}
+
+static Float32
+db_to_scalar(Float32 db)
+{
+    Float32 scalar = (Float32)(1.0 + db / VOLUME_RANGE_DB);
+    return scalar < 0 ? 0 : scalar > 1 ? 1 : scalar;
 }
 
 static HRESULT
@@ -405,6 +467,7 @@ struct value {
     bool string;
     union {
         UInt32 words[4];
+        Float32 decimal;
         Float64 number;
         AudioValueRange range;
         AudioStreamBasicDescription format;
@@ -424,6 +487,51 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address,
 #define WORD(x) (v.u.words[0] = (x), v.size = sizeof(UInt32))
 #define LIST(x) (v.u.words[v.size / sizeof(UInt32)] = (x), v.size += sizeof(UInt32))
 #define STRING(x) (v.u.string = (x), v.string = true, v.size = sizeof(CFStringRef))
+#define FLOAT(x) (v.u.decimal = (x), v.size = sizeof(Float32))
+    if (object == OBJECT_SPEAKER_VOLUME) {
+        switch (selector) {
+        case kAudioObjectPropertyBaseClass: WORD(kAudioLevelControlClassID); break;
+        case kAudioObjectPropertyClass: WORD(kAudioVolumeControlClassID); break;
+        case kAudioObjectPropertyOwner: WORD(OBJECT_SPEAKER); break;
+        case kAudioObjectPropertyOwnedObjects: v.empty = true; break;
+        case kAudioControlPropertyScope: WORD(kAudioObjectPropertyScopeOutput); break;
+        case kAudioControlPropertyElement: WORD(0); break;
+        case kAudioLevelControlPropertyScalarValue: FLOAT(speaker_volume); break;
+        case kAudioLevelControlPropertyDecibelValue: FLOAT(scalar_to_db(speaker_volume)); break;
+        case kAudioLevelControlPropertyDecibelRange:
+            v.u.range.mMinimum = -VOLUME_RANGE_DB;
+            v.u.range.mMaximum = 0;
+            v.size = sizeof(AudioValueRange);
+            break;
+        case kAudioLevelControlPropertyConvertScalarToDecibels:
+        case kAudioLevelControlPropertyConvertDecibelsToScalar:
+            FLOAT(0);
+            break;
+        }
+        return v;
+    }
+    if (object == OBJECT_CODEC_SOURCE) {
+        switch (selector) {
+        case kAudioObjectPropertyBaseClass: WORD(kAudioSelectorControlClassID); break;
+        case kAudioObjectPropertyClass: WORD(kAudioDataSourceControlClassID); break;
+        case kAudioObjectPropertyOwner: WORD(OBJECT_CODEC); break;
+        case kAudioObjectPropertyOwnedObjects: v.empty = true; break;
+        case kAudioControlPropertyScope: WORD(kAudioObjectPropertyScopeInput); break;
+        case kAudioControlPropertyElement: WORD(0); break;
+        case kAudioSelectorControlPropertyCurrentItem:
+        case kAudioSelectorControlPropertyAvailableItems:
+            WORD(MIC_SOURCE);
+            break;
+        case kAudioSelectorControlPropertyItemName:
+            if (qualifier_size == sizeof(UInt32) && qualifier != NULL &&
+                *(const UInt32 *)qualifier == MIC_SOURCE)
+                STRING(CFSTR("Bottom"));
+            else
+                STRING(CFSTR(""));
+            break;
+        }
+        return v;
+    }
     if (object != OBJECT_PLUGIN && d == NULL) return v;
     switch (selector) {
     case kAudioObjectPropertyBaseClass:
@@ -441,15 +549,27 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address,
         switch (selector) {
         case kAudioObjectPropertyManufacturer: STRING(MANUFACTURER); break;
         case kAudioObjectPropertyOwnedObjects:
-        case kAudioPlugInPropertyDeviceList: LIST(OBJECT_ACTUATOR); break;
+        case kAudioPlugInPropertyDeviceList: {
+            unsigned i;
+            for (i = 0; i < DEVICE_COUNT; i++) LIST(devices[i].object);
+            break;
+        }
         case kAudioPlugInPropertyBoxList: v.empty = true; break;
         case kAudioPlugInPropertyTranslateUIDToBox: WORD(0); break;
-        case kAudioPlugInPropertyTranslateUIDToDevice:
+        case kAudioPlugInPropertyTranslateUIDToDevice: {
+            unsigned i;
             WORD(0);
             if (qualifier_size == sizeof(CFStringRef) && qualifier != NULL &&
-                *(const CFStringRef *)qualifier != NULL &&
-                CFEqual(*(const CFStringRef *)qualifier, actuator.uid)) WORD(OBJECT_ACTUATOR);
+                *(const CFStringRef *)qualifier != NULL) {
+                for (i = 0; i < DEVICE_COUNT; i++) {
+                    if (CFEqual(*(const CFStringRef *)qualifier, devices[i].uid)) {
+                        WORD(devices[i].object);
+                        break;
+                    }
+                }
+            }
             break;
+        }
         case kAudioPlugInPropertyResourceBundle: STRING(CFSTR("")); break;
         }
     } else if (object == d->object) {
@@ -466,28 +586,41 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address,
         case kAudioDevicePropertyIsHidden: WORD(0); break;
         case kAudioDevicePropertyDeviceIsAlive: WORD(1); break;
         case kAudioDevicePropertyDeviceCanBeDefaultDevice:
-        case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: WORD(0); break;
+        case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
+            WORD(d->output != 0); break;
         case kAudioDevicePropertyDeviceIsRunning: WORD(d->running != 0); break;
         case kAudioObjectPropertyOwnedObjects:
         case kAudioDevicePropertyStreams:
-            if (scope != kAudioObjectPropertyScopeInput) LIST(d->output);
+            if (scope != kAudioObjectPropertyScopeInput && d->output != 0) LIST(d->output);
+            if (scope != kAudioObjectPropertyScopeOutput && d->input != 0) LIST(d->input);
+            if (selector == kAudioObjectPropertyOwnedObjects && d->object == OBJECT_SPEAKER)
+                LIST(OBJECT_SPEAKER_VOLUME);
+            if (selector == kAudioObjectPropertyOwnedObjects && d->object == OBJECT_CODEC &&
+                scope != kAudioObjectPropertyScopeOutput)
+                LIST(OBJECT_CODEC_SOURCE);
             v.empty = v.size == 0;
             break;
-        case kAudioObjectPropertyControlList: v.empty = true; break;
+        case kAudioObjectPropertyControlList:
+            if (d->object == OBJECT_SPEAKER) LIST(OBJECT_SPEAKER_VOLUME);
+            if (d->object == OBJECT_CODEC) LIST(OBJECT_CODEC_SOURCE);
+            v.empty = v.size == 0;
+            break;
         case kAudioDevicePropertyNominalSampleRate:
             v.u.number = ACTUATOR_RATE; v.size = sizeof(Float64); break;
         case kAudioDevicePropertyAvailableNominalSampleRates:
             v.u.range.mMinimum = v.u.range.mMaximum = ACTUATOR_RATE;
             v.size = sizeof(AudioValueRange); break;
         case kAudioDevicePropertyPreferredChannelsForStereo:
-            v.u.words[0] = 1; v.u.words[1] = 1; v.size = 2 * sizeof(UInt32); break;
+            v.u.words[0] = 1; v.u.words[1] = 2; v.size = 2 * sizeof(UInt32); break;
         case kAudioDevicePropertyZeroTimeStampPeriod: WORD(ACTUATOR_PERIOD); break;
         }
     } else {
         switch (selector) {
-        case kAudioStreamPropertyIsActive: WORD(stream_active); break;
-        case kAudioStreamPropertyDirection: WORD(0); break;
-        case kAudioStreamPropertyTerminalType: WORD(kAudioStreamTerminalTypeSpeaker); break;
+        case kAudioStreamPropertyIsActive: WORD(!inactive[object]); break;
+        case kAudioStreamPropertyDirection: WORD(object == d->input); break;
+        case kAudioStreamPropertyTerminalType:
+            WORD(object == d->input ? kAudioStreamTerminalTypeMicrophone :
+                                      kAudioStreamTerminalTypeSpeaker); break;
         case kAudioStreamPropertyStartingChannel: WORD(1); break;
         case kAudioStreamPropertyLatency: WORD(0); break;
         case kAudioStreamPropertyVirtualFormat:
@@ -503,6 +636,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address,
 #undef WORD
 #undef LIST
 #undef STRING
+#undef FLOAT
     return v;
 }
 
@@ -563,13 +697,23 @@ is_property_settable(AudioServerPlugInDriverRef driver, AudioObjectID object, pi
                      const AudioObjectPropertyAddress *address, Boolean *settable)
 {
     struct device *d = device_of(object);
-    if (address == NULL || settable == NULL || !has_property(driver, object, client, address))
+    if (address == NULL || settable == NULL ||
+        !has_property(driver, object, client, address))
         return kAudioHardwareUnknownPropertyError;
-    if (object == OBJECT_PLUGIN) *settable = false;
-    else if (object == d->object) *settable = address->mSelector == kAudioDevicePropertyNominalSampleRate;
-    else *settable = address->mSelector == kAudioStreamPropertyIsActive ||
+    if (object == OBJECT_SPEAKER_VOLUME) {
+        *settable = address->mSelector == kAudioLevelControlPropertyScalarValue ||
+                    address->mSelector == kAudioLevelControlPropertyDecibelValue;
+    } else if (object == OBJECT_CODEC_SOURCE) {
+        *settable = address->mSelector == kAudioSelectorControlPropertyCurrentItem;
+    } else if (object == OBJECT_PLUGIN) {
+        *settable = false;
+    } else if (d != NULL && object == d->object) {
+        *settable = address->mSelector == kAudioDevicePropertyNominalSampleRate;
+    } else {
+        *settable = address->mSelector == kAudioStreamPropertyIsActive ||
                     address->mSelector == kAudioStreamPropertyVirtualFormat ||
                     address->mSelector == kAudioStreamPropertyPhysicalFormat;
+    }
     return 0;
 }
 
@@ -595,6 +739,15 @@ get_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
         !has_property(driver, object, client, address))
         return object < OBJECT_PLUGIN || object > OBJECT_LAST ?
                kAudioHardwareBadObjectError : kAudioHardwareUnknownPropertyError;
+    if (object == OBJECT_SPEAKER_VOLUME &&
+        (address->mSelector == kAudioLevelControlPropertyConvertScalarToDecibels ||
+         address->mSelector == kAudioLevelControlPropertyConvertDecibelsToScalar)) {
+        if (room < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+        *(Float32 *)data = address->mSelector == kAudioLevelControlPropertyConvertScalarToDecibels ?
+            scalar_to_db(*(Float32 *)data) : db_to_scalar(*(Float32 *)data);
+        *size = sizeof(Float32);
+        return 0;
+    }
     pthread_mutex_lock(&lock);
     v = property(object, address, qualifier_size, qualifier);
     pthread_mutex_unlock(&lock);
@@ -622,7 +775,24 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
     if (address == NULL || data == NULL ||
         is_property_settable(driver, object, client, address, &settable) != 0 ||
         !settable) return kAudioHardwareIllegalOperationError;
-    report_hal(8, address->mSelector, size, 0U);
+    report_hal(8, object, address->mSelector, size);
+    if (object == OBJECT_SPEAKER_VOLUME) {
+        Float32 wanted;
+        if (size != sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+        wanted = *(const Float32 *)data;
+        if (address->mSelector == kAudioLevelControlPropertyDecibelValue)
+            wanted = db_to_scalar(wanted);
+        if (wanted < 0) wanted = 0;
+        if (wanted > 1) wanted = 1;
+        pthread_mutex_lock(&lock);
+        speaker_volume = wanted;
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
+    if (object == OBJECT_CODEC_SOURCE) {
+        return size == sizeof(UInt32) && *(const UInt32 *)data == MIC_SOURCE ?
+               0 : kAudioHardwareIllegalOperationError;
+    }
     if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
         return size == sizeof(Float64) && *(const Float64 *)data == ACTUATOR_RATE ?
                0 : kAudioDeviceUnsupportedFormatError;
@@ -630,7 +800,7 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
     if (address->mSelector == kAudioStreamPropertyIsActive) {
         if (size != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
         pthread_mutex_lock(&lock);
-        stream_active = *(const UInt32 *)data != 0;
+        inactive[object] = *(const UInt32 *)data == 0;
         pthread_mutex_unlock(&lock);
         return 0;
     }
@@ -649,21 +819,24 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 static OSStatus
 start_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
 {
+    struct device *d = device_of(object);
     (void)driver; (void)client;
-    if (object != actuator.object && object != actuator.output) return kAudioHardwareBadObjectError;
+    if (d == NULL || object != d->object) return kAudioHardwareBadObjectError;
     pthread_mutex_lock(&lock);
-    if (actuator.running++ == 0) {
-        actuator.anchor = mach_absolute_time();
-        actuator.periods = 0;
-        audio_frames = 0;
-        active_writes = 0;
-        diag_nonzero_writes = 0;
-        diag_threshold_writes = 0;
-        diag_max_peak = 0;
-        active_logs = 0;
-        (void)open_haptic_service();
+    if (d->running++ == 0) {
+        d->anchor = mach_absolute_time();
+        d->periods = 0;
+        if (d->object == OBJECT_ACTUATOR) {
+            audio_frames = 0;
+            active_writes = 0;
+            diag_nonzero_writes = 0;
+            diag_threshold_writes = 0;
+            diag_max_peak = 0;
+            active_logs = 0;
+            (void)open_haptic_service();
+        }
         diag_io_starts++;
-        report_hal(2, diag_io_starts, actuator.running, stream_active ? 1U : 0U);
+        report_hal(2, object, diag_io_starts, d->running);
     }
     pthread_mutex_unlock(&lock);
     return 0;
@@ -672,12 +845,13 @@ start_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
 static OSStatus
 stop_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
 {
+    struct device *d = device_of(object);
     (void)driver; (void)client;
-    if (object != actuator.object && object != actuator.output) return kAudioHardwareBadObjectError;
+    if (d == NULL || object != d->object) return kAudioHardwareBadObjectError;
     pthread_mutex_lock(&lock);
-    if (actuator.running != 0) actuator.running--;
-    if (actuator.running == 0) {
-        report_hal(6, active_writes, audio_frames, diag_pack());
+    if (d->running != 0) d->running--;
+    if (d->running == 0) {
+        report_hal(6, object, active_writes, audio_frames);
     }
     pthread_mutex_unlock(&lock);
     return 0;
@@ -689,13 +863,14 @@ get_zero_time_stamp(AudioServerPlugInDriverRef driver, AudioObjectID object, UIn
 {
     Float64 ticks_per_period = ticks_per_frame * ACTUATOR_PERIOD;
     UInt64 now = mach_absolute_time();
+    struct device *d = device_of(object);
     (void)driver; (void)client;
-    if (object != actuator.object && object != actuator.output) return kAudioHardwareBadObjectError;
+    if (d == NULL) return kAudioHardwareBadObjectError;
     pthread_mutex_lock(&lock);
-    while (now >= actuator.anchor + (UInt64)((Float64)(actuator.periods + 1) * ticks_per_period))
-        actuator.periods++;
-    *sample_time = (Float64)actuator.periods * ACTUATOR_PERIOD;
-    *host_time = actuator.anchor + (UInt64)((Float64)actuator.periods * ticks_per_period);
+    while (now >= d->anchor + (UInt64)((Float64)(d->periods + 1) * ticks_per_period))
+        d->periods++;
+    *sample_time = (Float64)d->periods * ACTUATOR_PERIOD;
+    *host_time = d->anchor + (UInt64)((Float64)d->periods * ticks_per_period);
     *seed = 1;
     pthread_mutex_unlock(&lock);
     return 0;
@@ -705,13 +880,13 @@ static OSStatus
 will_do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client,
                      UInt32 operation, Boolean *will_do, Boolean *in_place)
 {
-    (void)driver; (void)object; (void)client;
-    *will_do = operation == kAudioServerPlugInIOOperationWriteMix;
+    (void)driver; (void)client;
+    *will_do = operation == kAudioServerPlugInIOOperationReadInput ||
+               operation == kAudioServerPlugInIOOperationWriteMix;
     *in_place = true;
     diag_will_do_calls++;
-    if (diag_will_do_calls <= 8U) {
-        report_hal(3, diag_will_do_calls, operation, *will_do ? 1U : 0U);
-    }
+    if (diag_will_do_calls <= 16U)
+        report_hal(3, object, operation, *will_do ? 1U : 0U);
     return 0;
 }
 
@@ -728,9 +903,15 @@ do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, AudioOb
                 UInt32 client, UInt32 operation, UInt32 frames,
                 const AudioServerPlugInIOCycleInfo *cycle, void *buffer, void *secondary)
 {
+    struct device *d = device_of(stream);
     (void)driver; (void)object; (void)client; (void)cycle; (void)secondary;
-    if (operation != kAudioServerPlugInIOOperationWriteMix ||
-        stream != OBJECT_ACTUATOR_OUTPUT || buffer == NULL || frames == 0) return 0;
+    if (d == NULL || buffer == NULL) return kAudioHardwareBadObjectError;
+    if (operation == kAudioServerPlugInIOOperationReadInput) {
+        memset(buffer, 0, (size_t)frames * 2U * d->input_channels);
+        return 0;
+    }
+    if (operation != kAudioServerPlugInIOOperationWriteMix || frames == 0 ||
+        stream != OBJECT_ACTUATOR_OUTPUT) return 0;
     audio_frames += frames;
     active_writes++;
     {
@@ -738,9 +919,8 @@ do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, AudioOb
         if (peak != 0) diag_nonzero_writes++;
         if (peak >= 128) diag_threshold_writes++;
         if ((UInt32)peak > diag_max_peak) diag_max_peak = (UInt32)peak;
-        if (active_writes <= 8U || (peak >= 128 && diag_threshold_writes <= 8U)) {
+        if (active_writes <= 8U || (peak >= 128 && diag_threshold_writes <= 8U))
             report_hal(4, active_writes, audio_frames, diag_pack());
-        }
         actuator_submit((const int16_t *)buffer, frames, peak);
     }
     return 0;

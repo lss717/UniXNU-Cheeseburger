@@ -266,7 +266,10 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_actuator_hal_bundle_and_addon_mount(self):
         source = (ROOT / 'scripts/cheeseburger-haptics-hal.c').read_text(encoding='utf-8')
-        self.assertIn('CFSTR("Actuator")', source)
+        for uid in ('Speaker', 'Hawking', 'Actuator', 'Codec'):
+            self.assertIn(f'CFSTR("{uid}")', source)
+        self.assertIn('VirtualAudio enumerates the built-in HAL devices by UID', source)
+        self.assertIn('WORD(d->output != 0)', source)
         self.assertIn('IOConnectCallScalarMethod(haptic_connection, 3, inputs, 3', source)
         self.assertIn('IOConnectCallScalarMethod(haptic_connection, 4, inputs, 4', source)
         self.assertIn('IOServiceNameMatching("AppleSPUHapticsAudioDriver")', source)
