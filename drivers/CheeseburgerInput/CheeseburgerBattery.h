@@ -317,7 +317,7 @@ class CheeseburgerBattery {
             usbRecoveryAttempts_ = 0U;
             nextUsbRecoveryTick_ = 0U;
         } else if (usbRecoveryAttempts_ < 4U && ticks_ >= nextUsbRecoveryTick_) {
-            const bool recovered = pmic_ != nullptr && pmic_->rearmUsbTypeC();
+            const bool recovered = pmic_ != nullptr && pmic_->recoverUsbSink();
             ++usbRecoveryAttempts_;
             nextUsbRecoveryTick_ = ticks_ + 4U;
             IOLog("CB-BATT typec-error action=%s attempt=%u tick=%u\n",

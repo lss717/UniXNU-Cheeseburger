@@ -331,11 +331,10 @@ public:
     }
 
     // PMI8998 can remain in Type-C VBUS_ERROR after a physical replug even
-    // though DWC3 has already re-enumerated.  Toggle only the Type-C role
-    // commands back through DISABLE and autonomous DRP (role bits 0), which
-    // is the boot default that permits attach as a sink.  Never touch charge
-    // limits, voltage/current policy, or other USBIN configuration.
-    bool rearmUsbTypeC()
+    // though DWC3 has already re-enumerated.  Re-arm only the Type-C role
+    // command bits (disable, then UFP/sink); never touch charge limits,
+    // voltage/current policy, or other USBIN configuration.
+    bool recoverUsbSink()
     {
         if (!chargerReady_ || apid_[kUsbinChannel] < 0) {
             lastError_ = 0x610U;
@@ -354,31 +353,26 @@ public:
         }
         const uint8_t preserved = static_cast<uint8_t>(before & ~kTypecRoleMask);
         const uint8_t disable = static_cast<uint8_t>(preserved | kTypecDisableCmd);
-        const uint8_t autoRole = static_cast<uint8_t>(preserved | kTypecRoleAuto);
-        const bool disableOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
-                                              kUsbinTypeCSwCtrl, disable,
-                                              &chargerLane_);
-        bool autoOk = false;
-        if (disableOk) {
+        const uint8_t sink = static_cast<uint8_t>(preserved | kTypecUfpEnableCmd);
+        bool ok = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                 disable, &chargerLane_);
+        if (ok) {
             IODelay(5000U);
-            autoOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel],
-                                    kUsbinTypeCSwCtrl, autoRole,
-                                    &chargerLane_);
-            if (!autoOk) lastError_ = 0x614U;
+            ok = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                sink, &chargerLane_);
+            if (!ok) lastError_ = 0x614U;
         } else {
             lastError_ = 0x613U;
         }
         IODelay(5000U);
         const bool readBack = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &after);
         const bool roleOk = readBack &&
-            ((after & kTypecRoleMask) == kTypecRoleAuto);
-        const bool recovered = disableOk && autoOk && roleOk;
-        IOLog("CB-BATT typec-rearm before=%02x after=%02x disable=%d auto=%d "
-              "read=%d role=%d ok=%d err=%x\n",
-              before, after, disableOk ? 1 : 0, autoOk ? 1 : 0,
-              readBack ? 1 : 0, roleOk ? 1 : 0, recovered ? 1 : 0,
-              lastError_);
-        if (!recovered) {
+            ((after & kTypecRoleMask) == kTypecUfpEnableCmd);
+        IOLog("CB-BATT typec-recover before=%02x after=%02x disable=%d sink=%d "
+              "read=%d ok=%d err=%x\n",
+              before, after, ok ? 1 : 0, roleOk ? 1 : 0,
+              readBack ? 1 : 0, (ok && roleOk) ? 1 : 0, lastError_);
+        if (!ok || !roleOk) {
             if (readBack && !roleOk) lastError_ = 0x615U;
             return false;
         }
