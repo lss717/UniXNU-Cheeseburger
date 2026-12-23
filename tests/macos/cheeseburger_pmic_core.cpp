@@ -121,19 +121,20 @@ int main()
     // Continuous frames extend one bounded pulse rather than restarting it.
     // The extension is capped by the actuator window and a trailing silence
     // block may trim the deadline without changing the hard limit.
+    constexpr uint32_t kTestActuatorLimitUs = 160000U;
     HapticMachine e = {};
     hapticInitialize(&e, static_cast<uint32_t>(HapticMode::Enabled), 0U, 0U, 0U, nullptr);
     assert(hapticRequest(&e, 1000U, 5333U, 8000U));
     e.actuator = true;
-    e.hardLimitUs = kActuatorMaxWindowUs;
-    assert(hapticExtend(&e, 5333U, kActuatorMaxWindowUs));
+    e.hardLimitUs = kTestActuatorLimitUs;
+    assert(hapticExtend(&e, 5333U, kTestActuatorLimitUs));
     assert(e.durationUs == 10666U);
     assert(hapticTick(&e, 9000U, false) == HapticAction::Start);
     hapticStarted(&e, 9000U);
-    assert(hapticExtend(&e, 1000000U, kActuatorMaxWindowUs));
-    assert(e.durationUs == kActuatorMaxWindowUs);
+    assert(hapticExtend(&e, 1000000U, kTestActuatorLimitUs));
+    assert(e.durationUs == kTestActuatorLimitUs);
     assert(e.deadlineNs == 9000U +
-           static_cast<uint64_t>(kActuatorMaxWindowUs) * 1000ULL);
+           static_cast<uint64_t>(kTestActuatorLimitUs) * 1000ULL);
     hapticTrimDeadline(&e, 20000U);
     assert(e.deadlineNs == 20000U);
     assert(hapticTick(&e, 20000U, false) == HapticAction::StopDeadline);
