@@ -165,14 +165,16 @@ public:
     {
         if (index >= kPmicChannelCount || apid < 0) return false;
         const uint64_t offset = static_cast<uint64_t>(apid) * 0x8000ULL;
-        obsMap_[index] = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
-        if (obsMap_[index] == nullptr) return false;
+        if (obsMap_[index] == nullptr) {
+            obsMap_[index] = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
+            if (obsMap_[index] == nullptr) return false;
+        }
         channel_[index] = static_cast<uintptr_t>(obsMap_[index]->getVirtualAddress());
-        if (needWritePath) {
+        if (needWritePath && rwMap_[index] == nullptr) {
             rwMap_[index] = mapPhysical(kSpmiChnls + offset, kSpmiChannelBytes);
             if (rwMap_[index] == nullptr) return false;
-            rwChannel_[index] = static_cast<uintptr_t>(rwMap_[index]->getVirtualAddress());
         }
+        if (needWritePath) rwChannel_[index] = static_cast<uintptr_t>(rwMap_[index]->getVirtualAddress());
         return channel_[index] != 0 && (!needWritePath || rwChannel_[index] != 0);
     }
 
@@ -325,6 +327,56 @@ public:
         chargerUsbinInt_ = usbin;
         chargerPowerPath_ = power;
         *signals = parseChargerSignals(chgr1, chgr5, batif, usbin, power);
+        return true;
+    }
+
+    // PMI8998 can remain in Type-C VBUS_ERROR after a physical replug even
+    // though DWC3 has already re-enumerated.  Re-arm only the Type-C role
+    // command bits (disable, then UFP/sink); never touch charge limits,
+    // voltage/current policy, or other USBIN configuration.
+    bool recoverUsbSink()
+    {
+        if (!chargerReady_ || apid_[kUsbinChannel] < 0) {
+            lastError_ = 0x610U;
+            return false;
+        }
+        if (rwChannel_[kUsbinChannel] == 0U &&
+            !mapChannel(kUsbinChannel, apid_[kUsbinChannel], true)) {
+            lastError_ = 0x611U;
+            return false;
+        }
+        uint8_t before = 0U;
+        uint8_t after = 0U;
+        if (!chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &before)) {
+            lastError_ = 0x612U;
+            return false;
+        }
+        const uint8_t preserved = static_cast<uint8_t>(before & ~kTypecRoleMask);
+        const uint8_t disable = static_cast<uint8_t>(preserved | kTypecDisableCmd);
+        const uint8_t sink = static_cast<uint8_t>(preserved | kTypecUfpEnableCmd);
+        bool ok = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                 disable, &chargerLane_);
+        if (ok) {
+            IODelay(5000U);
+            ok = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                sink, &chargerLane_);
+            if (!ok) lastError_ = 0x614U;
+        } else {
+            lastError_ = 0x613U;
+        }
+        IODelay(5000U);
+        const bool readBack = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &after);
+        const bool roleOk = readBack &&
+            ((after & kTypecRoleMask) == kTypecUfpEnableCmd);
+        IOLog("CB-BATT typec-recover before=%02x after=%02x disable=%d sink=%d "
+              "read=%d ok=%d err=%x\n",
+              before, after, ok ? 1 : 0, roleOk ? 1 : 0,
+              readBack ? 1 : 0, (ok && roleOk) ? 1 : 0, lastError_);
+        if (!ok || !roleOk) {
+            if (readBack && !roleOk) lastError_ = 0x615U;
+            return false;
+        }
+        lastError_ = 0U;
         return true;
     }
 
