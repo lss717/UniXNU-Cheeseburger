@@ -299,6 +299,42 @@ matching_pair(const char *name)
     return (class_count << 32) | (name_count & 0xffffffffULL);
 }
 
+static void *
+probe_virtual_actuator(void *unused)
+{
+    typedef OSStatus (*get_size_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *);
+    typedef OSStatus (*get_data_fn)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *);
+    void *audio = dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_LOCAL);
+    void *lookup = audio != NULL ? audio : RTLD_DEFAULT;
+    get_size_fn get_size = (get_size_fn)dlsym(lookup, "AudioObjectGetPropertyDataSize");
+    get_data_fn get_data = (get_data_fn)dlsym(lookup, "AudioObjectGetPropertyData");
+    AudioObjectID device = 0;
+    OSStatus translate_status = kIOReturnNotReady;
+    OSStatus calibration_status = kIOReturnNotReady;
+    UInt32 calibration_size = 0;
+    (void)unused;
+    sleep(5);
+    if (get_data != NULL) {
+        CFStringRef uid = CFSTR("VirtualAudioDevice_Actuator");
+        AudioObjectPropertyAddress address = {
+            .mSelector = 'uidd', .mScope = kAudioObjectPropertyScopeGlobal, .mElement = 0
+        };
+        UInt32 size = sizeof(device);
+        translate_status = get_data(1, &address, sizeof(uid), &uid, &size, &device);
+        if (translate_status == 0 && device != 0 && get_size != NULL) {
+            AudioObjectPropertyAddress calibration = {
+                .mSelector = 0x64616370U, /* kVirtualAudioPortPropertyCalibrationData */
+                .mScope = kAudioObjectPropertyScopeOutput, .mElement = 0
+            };
+            calibration_status = get_size(device, &calibration, 0, NULL, &calibration_size);
+        }
+    }
+    report_hal(14, device, (UInt32)translate_status,
+               ((UInt64)(UInt32)calibration_status << 32) | calibration_size);
+    if (audio != NULL) dlclose(audio);
+    return NULL;
+}
+
 static void
 report_routing_diagnostics(void)
 {
@@ -493,6 +529,11 @@ initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
         bool opened = open_haptic_service();
         report_hal(1, opened ? 1U : 0U, 0U, 0U);
         report_routing_diagnostics();
+        {
+            pthread_t thread;
+            if (pthread_create(&thread, NULL, probe_virtual_actuator, NULL) == 0)
+                pthread_detach(thread);
+        }
     }
     return 0;
 }
