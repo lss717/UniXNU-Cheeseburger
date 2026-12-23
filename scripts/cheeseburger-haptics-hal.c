@@ -361,6 +361,40 @@ probe_virtual_actuator(void *unused)
         OSStatus status = get_data(1, &address, sizeof(uid), &uid, &size, &default_device);
         report_hal(17, default_device, (UInt32)status, 0);
     }
+    if (get_data != NULL) {
+        AudioObjectPropertyAddress all = {
+            .mSelector = 'dev#', .mScope = kAudioObjectPropertyScopeGlobal, .mElement = 0
+        };
+        AudioObjectID list[16];
+        UInt32 list_size = sizeof(list);
+        OSStatus list_status = get_data(1, &all, 0, NULL, &list_size, list);
+        UInt32 count = list_status == 0 ? list_size / sizeof(AudioObjectID) : 0;
+        UInt32 index;
+        if (count > 16) count = 16;
+        report_hal(20, count, (UInt32)list_status, 0);
+        for (index = 0; index < count && index < 8; index++) {
+            CFStringRef value = NULL;
+            AudioObjectPropertyAddress uid_address = {
+                .mSelector = 'uid ', .mScope = kAudioObjectPropertyScopeGlobal, .mElement = 0
+            };
+            UInt32 value_size = sizeof(value);
+            OSStatus uid_status = get_data(list[index], &uid_address, 0, NULL, &value_size, &value);
+            UInt32 hash = 2166136261U, head = 0, length = 0;
+            if (uid_status == 0 && value != NULL) {
+                char text[64];
+                if (CFStringGetCString(value, text, sizeof(text), kCFStringEncodingUTF8)) {
+                    const unsigned char *bytes = (const unsigned char *)text;
+                    length = (UInt32)strlen(text);
+                    head = ((UInt32)bytes[0] << 24) | ((UInt32)bytes[1] << 16) |
+                           ((UInt32)bytes[2] << 8) | (UInt32)bytes[3];
+                    for (UInt32 j = 0; j < length; j++) hash = (hash ^ bytes[j]) * 16777619U;
+                }
+                CFRelease(value);
+            }
+            report_hal(21 + index, list[index], hash,
+                       ((UInt64)head << 32) | (length & 0xffffffffULL));
+        }
+    }
     if (audio != NULL) dlclose(audio);
     return NULL;
 }
