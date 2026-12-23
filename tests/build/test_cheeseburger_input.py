@@ -412,6 +412,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'disableOtgBoost()',
                 'CB-BATT typec-otg',
                 'otgOffAttempted_',
+                'otgOffInitDone_',
+                'CB-BATT typec-otg init',
                 'adapterAllowAttempted_',
                 'kUsbinPresentMv = 4300U',
                 'kUsbinTypeCStatus1',
