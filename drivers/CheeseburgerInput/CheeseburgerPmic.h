@@ -341,59 +341,47 @@ public:
     }
 
     // Recover the PMI8998 Type-C state machine after a physical replug has
-    // left it in VBUS_ERROR.  This mirrors the standard DRP restart sequence:
-    // disable role, enable Try.Sink, then return SW_CTRL to autonomous DRP
-    // (role bits 0).  Only those two documented control bytes are changed;
-    // charge limits, voltage/current policy and charger configuration are
-    // untouched.
+    // left it in VBUS_ERROR.  Replicate the documented forced-sink reset used
+    // by the SMB2 Type-C driver: write PBS=0, then issue UFP_EN.  Charge
+    // limits, voltage/current policy and charger configuration are untouched.
     bool rearmUsbTypeC()
     {
-        if (!chargerReady_ || !ensureWritePath(kUsbinChannel)) {
+        if (!chargerReady_ || !ensureWritePath(kUsbinChannel) ||
+            !ensureWritePath(kMiscChannel)) {
             lastError_ = 0x610U;
             return false;
         }
-        uint8_t swBefore = 0U, cfg3Before = 0U, pbs = 0U;
+        uint8_t swBefore = 0U, pbsBefore = 0U;
         if (!chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swBefore) ||
-            !chargerRead(kUsbinChannel, kUsbinTypeCCfg3, &cfg3Before) ||
-            !chargerRead(kMiscChannel, kMiscPbsSelect, &pbs)) {
+            !chargerRead(kMiscChannel, kMiscPbsSelect, &pbsBefore)) {
             lastError_ = 0x611U;
             return false;
         }
-        if (pbs != 0xa5U) {
+        if (pbsBefore != kTypecPbsEnabled && pbsBefore != 0U) {
             lastError_ = 0x612U;
             return false;
         }
         const uint8_t preserved = static_cast<uint8_t>(swBefore & ~kTypecRoleMask);
-        const uint8_t disabled = static_cast<uint8_t>(preserved | kTypecDisableCmd);
-        const uint8_t autoRole = static_cast<uint8_t>(preserved | kTypecRoleAuto);
-        const uint8_t trySink = static_cast<uint8_t>(cfg3Before | kTypecTrySink);
-        bool disableOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
-                                       disabled, &chargerLane_);
-        bool cfgOk = false;
+        const uint8_t sinkRole = static_cast<uint8_t>(preserved | kTypecUfpEnableCmd);
+        const bool pbsOk = spmiWriteAtRaw(rwChannel_[kMiscChannel], kMiscPbsSelect,
+                                          0U, &chargerLane_);
         bool roleOk = false;
-        if (disableOk) {
-            IODelay(5000U);
-            cfgOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCCfg3,
-                                   trySink, &chargerLane_);
-        }
-        if (cfgOk) {
+        if (pbsOk) {
             IODelay(5000U);
             roleOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
-                                    autoRole, &chargerLane_);
+                                    sinkRole, &chargerLane_);
         }
         IODelay(10000U);
-        uint8_t swAfter = 0U, cfg3After = 0U;
+        uint8_t swAfter = 0U, pbsAfter = 0U;
         const bool readBack = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swAfter) &&
-            chargerRead(kUsbinChannel, kUsbinTypeCCfg3, &cfg3After);
-        const bool verified = readBack &&
-            ((swAfter & kTypecRoleMask) == kTypecRoleAuto) &&
-            ((cfg3After & kTypecTrySink) == kTypecTrySink);
-        IOLog("CB-BATT typec-rearm sw=%02x->%02x cfg3=%02x->%02x "
-              "disable=%d cfg=%d role=%d read=%d ok=%d err=%x\n",
-              swBefore, swAfter, cfg3Before, cfg3After,
-              disableOk ? 1 : 0, cfgOk ? 1 : 0, roleOk ? 1 : 0,
-              readBack ? 1 : 0, verified ? 1 : 0, lastError_);
-        if (!verified) {
+            chargerRead(kMiscChannel, kMiscPbsSelect, &pbsAfter);
+        const bool verified = readBack && (pbsAfter == 0U);
+        IOLog("CB-BATT typec-rearm sw=%02x->%02x pbs=%02x->%02x "
+              "pbs_write=%d role=%d read=%d ok=%d err=%x\n",
+              swBefore, swAfter, pbsBefore, pbsAfter,
+              pbsOk ? 1 : 0, roleOk ? 1 : 0, readBack ? 1 : 0,
+              verified ? 1 : 0, lastError_);
+        if (!pbsOk || !roleOk || !verified) {
             lastError_ = 0x613U;
             return false;
         }

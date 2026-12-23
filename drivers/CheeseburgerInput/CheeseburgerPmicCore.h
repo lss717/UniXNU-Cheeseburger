@@ -468,7 +468,9 @@ constexpr uint8_t kMiscPbsSelect = 0xe9U;
 constexpr uint8_t kTypecRoleMask = 0x07U;
 constexpr uint8_t kTypecDisableCmd = 0x01U;
 constexpr uint8_t kTypecRoleAuto = 0x00U;
+constexpr uint8_t kTypecUfpEnableCmd = 0x04U;
 constexpr uint8_t kTypecTrySink = 0x04U;
+constexpr uint8_t kTypecPbsEnabled = 0xa5U;
 constexpr uint8_t kTypecVbusError = 0x20U;
 constexpr uint8_t kTypecAttached = 0x01U;
 
