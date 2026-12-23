@@ -203,6 +203,11 @@ static io_connect_t haptic_connection = 0;
 static UInt64 last_connect_attempt;
 static UInt64 audio_frames;
 static UInt64 active_writes;
+static UInt64 diag_nonzero_writes;
+static UInt64 diag_threshold_writes;
+static UInt64 diag_io_starts;
+static UInt64 diag_will_do_calls;
+static UInt32 diag_max_peak;
 static int active_logs;
 
 static void
@@ -216,6 +221,25 @@ say(const char *format, ...)
     va_end(ap);
     if (n > (int)sizeof(line) - 1) n = sizeof(line) - 1;
     if (n > 0) (void)write(2, line, (size_t)n);
+}
+
+static void
+report_hal(UInt64 stage, UInt64 a, UInt64 b, UInt64 c)
+{
+    uint64_t inputs[4] = { stage, a, b, c };
+    pthread_mutex_lock(&connect_lock);
+    if (haptic_connection != 0) {
+        (void)IOConnectCallScalarMethod(haptic_connection, 4, inputs, 4, NULL, NULL);
+    }
+    pthread_mutex_unlock(&connect_lock);
+}
+
+static UInt64
+diag_pack(void)
+{
+    return ((diag_nonzero_writes & 0xffffULL) << 48) |
+           ((diag_threshold_writes & 0xffffULL) << 32) |
+           (UInt64)(diag_max_peak & 0xffffffffU);
 }
 
 static UInt64
@@ -274,25 +298,33 @@ close_haptic_service(void)
     pthread_mutex_unlock(&connect_lock);
 }
 
-static void
-actuator_submit(const int16_t *samples, UInt32 frames)
+static int
+buffer_peak(const int16_t *samples, UInt32 frames)
 {
-    uint64_t inputs[3];
     int peak = 0;
     UInt32 i;
-    kern_return_t error;
-
     for (i = 0; i < frames; i++) {
         int value = samples[i];
         if (value < 0) value = -value;
         if (value > peak) peak = value;
     }
+    return peak;
+}
+
+static void
+actuator_submit(const int16_t *samples, UInt32 frames, int peak)
+{
+    uint64_t inputs[3];
+    kern_return_t error;
+    (void)samples;
+
     if (peak < 128) return;
     if (!open_haptic_service()) return;
     inputs[0] = (uint64_t)peak;
     inputs[1] = (uint64_t)frames;
     inputs[2] = ACTUATOR_RATE;
     error = IOConnectCallScalarMethod(haptic_connection, 3, inputs, 3, NULL, NULL);
+    report_hal(5, (UInt64)peak, (UInt64)frames, (UInt64)(uint32_t)error);
     if (active_writes < 24) {
         say("CB-HAL write frames=%u peak=%d rc=%#x\n", frames, peak, error);
     }
@@ -348,7 +380,10 @@ initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
     host = the_host;
     mach_timebase_info(&timebase);
     ticks_per_frame = 1e9 * timebase.denom / timebase.numer / ACTUATOR_RATE;
-    (void)open_haptic_service();
+    {
+        bool opened = open_haptic_service();
+        report_hal(1, opened ? 1U : 0U, 0U, 0U);
+    }
     return 0;
 }
 
@@ -473,6 +508,24 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address,
 
 static UInt32 unknown_seen[32][3];
 static unsigned unknown_count;
+static UInt32 query_seen[24][3];
+static unsigned query_count;
+
+static void
+note_property_query(AudioObjectID object, const AudioObjectPropertyAddress *address)
+{
+    unsigned i;
+    for (i = 0; i < query_count; i++) {
+        if (query_seen[i][0] == object && query_seen[i][1] == address->mSelector &&
+            query_seen[i][2] == address->mScope) return;
+    }
+    if (query_count >= 24) return;
+    query_seen[query_count][0] = object;
+    query_seen[query_count][1] = address->mSelector;
+    query_seen[query_count][2] = address->mScope;
+    query_count++;
+    report_hal(7, object, address->mSelector, address->mScope);
+}
 
 static void
 unknown_property(AudioObjectID object, const AudioObjectPropertyAddress *address)
@@ -487,6 +540,7 @@ unknown_property(AudioObjectID object, const AudioObjectPropertyAddress *address
     unknown_seen[unknown_count][1] = address->mSelector;
     unknown_seen[unknown_count][2] = address->mScope;
     unknown_count++;
+    report_hal(9, object, address->mSelector, address->mScope);
     say("CB-HAL unknown property object=%u selector=%#x scope=%#x\n",
         object, address->mSelector, address->mScope);
 }
@@ -498,6 +552,7 @@ has_property(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t clie
     struct value v;
     (void)driver; (void)client;
     if (address == NULL) return false;
+    note_property_query(object, address);
     v = property(object, address, 0, NULL);
     if (v.size == 0 && !v.empty) unknown_property(object, address);
     return v.size != 0 || v.empty;
@@ -567,6 +622,7 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
     if (address == NULL || data == NULL ||
         is_property_settable(driver, object, client, address, &settable) != 0 ||
         !settable) return kAudioHardwareIllegalOperationError;
+    report_hal(8, address->mSelector, size, 0U);
     if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
         return size == sizeof(Float64) && *(const Float64 *)data == ACTUATOR_RATE ?
                0 : kAudioDeviceUnsupportedFormatError;
@@ -601,8 +657,13 @@ start_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
         actuator.periods = 0;
         audio_frames = 0;
         active_writes = 0;
+        diag_nonzero_writes = 0;
+        diag_threshold_writes = 0;
+        diag_max_peak = 0;
         active_logs = 0;
         (void)open_haptic_service();
+        diag_io_starts++;
+        report_hal(2, diag_io_starts, actuator.running, stream_active ? 1U : 0U);
     }
     pthread_mutex_unlock(&lock);
     return 0;
@@ -615,6 +676,9 @@ stop_io(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt32 client)
     if (object != actuator.object && object != actuator.output) return kAudioHardwareBadObjectError;
     pthread_mutex_lock(&lock);
     if (actuator.running != 0) actuator.running--;
+    if (actuator.running == 0) {
+        report_hal(6, active_writes, audio_frames, diag_pack());
+    }
     pthread_mutex_unlock(&lock);
     return 0;
 }
@@ -644,6 +708,10 @@ will_do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, UI
     (void)driver; (void)object; (void)client;
     *will_do = operation == kAudioServerPlugInIOOperationWriteMix;
     *in_place = true;
+    diag_will_do_calls++;
+    if (diag_will_do_calls <= 8U) {
+        report_hal(3, diag_will_do_calls, operation, *will_do ? 1U : 0U);
+    }
     return 0;
 }
 
@@ -665,7 +733,16 @@ do_io_operation(AudioServerPlugInDriverRef driver, AudioObjectID object, AudioOb
         stream != OBJECT_ACTUATOR_OUTPUT || buffer == NULL || frames == 0) return 0;
     audio_frames += frames;
     active_writes++;
-    actuator_submit((const int16_t *)buffer, frames);
+    {
+        int peak = buffer_peak((const int16_t *)buffer, frames);
+        if (peak != 0) diag_nonzero_writes++;
+        if (peak >= 128) diag_threshold_writes++;
+        if ((UInt32)peak > diag_max_peak) diag_max_peak = (UInt32)peak;
+        if (active_writes <= 8U || (peak >= 128 && diag_threshold_writes <= 8U)) {
+            report_hal(4, active_writes, audio_frames, diag_pack());
+        }
+        actuator_submit((const int16_t *)buffer, frames, peak);
+    }
     return 0;
 }
 
