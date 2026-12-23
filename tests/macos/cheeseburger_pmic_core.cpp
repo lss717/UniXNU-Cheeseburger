@@ -102,6 +102,13 @@ int main()
     assert(hapticAmplitudeForHomeType(2U) == kHapActuatorMidAmplitude);
     assert(hapticAmplitudeForHomeType(3U) == kHapNormalAmplitude);
     assert(hapticAmplitudeForHomeType(0U) == kHapNormalAmplitude);
+    assert(hapticDurationForHomeType(1U) == 10000U);
+    assert(hapticDurationForHomeType(2U) == 18000U);
+    assert(hapticDurationForHomeType(3U) == 28000U);
+    assert(hapticDurationForHomeType(0U) == 28000U);
+    assert(hapticDurationValid(hapticDurationForHomeType(1U)));
+    assert(hapticDurationValid(hapticDurationForHomeType(2U)));
+    assert(hapticDurationValid(hapticDurationForHomeType(3U)));
 
     // Startup never produces a pulse unless an explicit valid request exists.
     HapticMachine m = {};

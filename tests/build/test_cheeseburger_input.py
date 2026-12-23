@@ -177,6 +177,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('setHomeHapticType(uint64_t type)', source)
         self.assertIn('if (selector == 5U)', source)
         self.assertIn('hapticAmplitudeForHomeType', source)
+        self.assertIn('hapticDurationForHomeType', source)
         self.assertIn('requestActuatorWindow(uint64_t peak, uint64_t rms', source)
         self.assertIn('submitActuator(uint64_t peak, uint64_t rms', source)
         self.assertIn('if (selector == 3U)', source)
