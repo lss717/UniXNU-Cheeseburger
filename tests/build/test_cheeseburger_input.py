@@ -345,13 +345,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'CB-TORCH on ',
                 'CB-BATT sample=',
                 'CB-BATT pmic slot=',
-                'publish=%u',
-                'kUsbinTypeCSwCtrl = 0x68U',
-                'recoverUsbSink()',
-                'CB-BATT typec-recover',
-                'kTypecDisableCmd',
-                'kTypecUfpEnableCmd',
-                'typec-error action='):
+                'publish=%u'):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
         self.assertIn('cheeseburger-torch', source)
