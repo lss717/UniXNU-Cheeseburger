@@ -442,6 +442,14 @@ report_routing_diagnostics(void)
     report_hal(12, matching_pair("AppleHapticsSupportCallan"), 0, 0);
     report_mg_string(18, string_answer, CFSTR("ProductType"));
     report_mg_string(19, string_answer, CFSTR("hw.model"));
+    {
+        typedef UInt64 (*mg_product_type_fn)(void);
+        mg_product_type_fn product_type =
+            (mg_product_type_fn)dlsym(handle != NULL ? handle : RTLD_DEFAULT,
+                                      "MGGetProductType");
+        UInt64 value = product_type != NULL ? product_type() : ~0ULL;
+        report_hal(23, (UInt32)value, (UInt32)(value >> 32), product_type != NULL ? 1U : 0U);
+    }
     if (handle != NULL) dlclose(handle);
 }
 

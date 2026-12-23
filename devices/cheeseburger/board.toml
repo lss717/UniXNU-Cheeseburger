@@ -204,6 +204,10 @@ persistent_data = true
 
 [adt.root.string]
 "unixnu,board-id" = "oneplus,cheeseburger"
+# D21AP's original device tree carries this alongside target-type=D21.
+# MobileGestalt/VirtualAudio use the hardware target to select the actuator
+# routing/settings profile.
+"target-sub-type" = "D21AP"
 
 # Match the two D21AP /product/haptics capability answers only.  The rest of
 # the Apple haptics hardware description remains absent; this A/B tests
