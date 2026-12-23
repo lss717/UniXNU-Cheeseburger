@@ -492,6 +492,15 @@ constexpr uint8_t kMiscPbsSelect = 0xe9U;
 // status 0x92 bits[1:0]==0x3; the trigger is 0x91 bit7 and continuous mode is
 // RR_ADC_CTL 0x52 bit3.  Voltage = code * 8 * 2500 mV / 1024 (10-bit ADC).
 constexpr uint16_t kPmicRradcPpid = 0x245U;
+// SMB2 OTG block (USID/PID 0x11 -> PPID 0x211): read-only diagnostic of
+// whether the boost is enabled (CMD_OTG bit0 / OTG_STATUS state).
+constexpr uint16_t kPmicOtgPpid = 0x211U;
+constexpr uint8_t kOtgStatusReg = 0x09U;
+constexpr uint8_t kOtgCmdReg = 0x40U;
+constexpr uint8_t kOtgCfgReg = 0x53U;
+constexpr uint8_t kOtgStateMask = 0x07U;
+constexpr uint8_t kOtgStateEnabled = 0x02U;
+constexpr uint8_t kOtgEnBit = 0x01U;
 constexpr uint8_t kRradcRrAdcCtl = 0x52U;
 constexpr uint8_t kRradcAdcCtlContinuous = 0x08U;
 constexpr uint8_t kRradcUsbInVTrigger = 0x91U;

@@ -131,6 +131,15 @@ public:
     uintptr_t rradcRw_ = 0;
     uint32_t usbinAdcReads_ = 0;
     uint32_t usbinAdcErrors_ = 0;
+    int32_t otgApid_ = -1;
+    uint32_t otgOwner_ = 0;
+    uint32_t otgMapWord_ = 0;
+    IOMemoryMap *otgObsMap_ = nullptr;
+    uintptr_t otgObs_ = 0;
+    uint8_t otgCmd_ = 0U;
+    uint8_t otgStatus_ = 0U;
+    uint8_t otgCfg_ = 0U;
+    bool otgValid_ = false;
     uint16_t usbinAdcRaw_ = 0;
     uint32_t usbinAdcMv_ = 0;
     uint8_t usbinAdcStatus_ = 0;
@@ -154,6 +163,12 @@ public:
         rradcMapWord_ = 0;
         rradcObs_ = 0;
         rradcRw_ = 0;
+        if (otgObsMap_) { otgObsMap_->release(); otgObsMap_ = nullptr; }
+        otgApid_ = -1;
+        otgOwner_ = 0;
+        otgMapWord_ = 0;
+        otgObs_ = 0;
+        otgValid_ = false;
     }
 
     bool mapCore()
@@ -620,6 +635,50 @@ public:
     }
 
     bool usbinAdcEnabled() const { return usbinAdc_ != 0U; }
+
+    // Read-only OTG/VBUS source state (LOG only, never writes).
+    bool readOtgState()
+    {
+        otgValid_ = false;
+        if (otgObs_ == 0U) {
+            if (otgApid_ < 0) {
+                otgApid_ = findApid(kPmicOtgPpid);
+                if (otgApid_ < 0) { lastError_ = 0x660U; return false; }
+                const uint32_t apid = static_cast<uint32_t>(otgApid_);
+                otgOwner_ = readMmio(cnfg_, kSpmiOwnershipOffset + 4U * apid) & kSpmiOwnerMask;
+                otgMapWord_ = readMmio(core_, kSpmiApidMapOffset + 4U * apid);
+            }
+            const uint64_t offset = static_cast<uint64_t>(otgApid_) * 0x8000ULL;
+            if (otgObsMap_ == nullptr) {
+                otgObsMap_ = mapPhysical(kSpmiObs + offset, kSpmiChannelBytes);
+            }
+            if (otgObsMap_ == nullptr) { lastError_ = 0x661U; return false; }
+            otgObs_ = static_cast<uintptr_t>(otgObsMap_->getVirtualAddress());
+        }
+        if (otgObs_ == 0U || !spmiOwnerAllowed(otgOwner_) ||
+            !spmiMappingMatches(otgMapWord_, kPmicOtgPpid)) {
+            lastError_ = 0x662U;
+            return false;
+        }
+        uint8_t cmd = 0U, sts = 0U, cfg = 0U;
+        if (!spmiReadAt(otgObs_, kOtgCmdReg, &chargerLane_, &cmd) ||
+            !spmiReadAt(otgObs_, kOtgStatusReg, &chargerLane_, &sts) ||
+            !spmiReadAt(otgObs_, kOtgCfgReg, &chargerLane_, &cfg)) {
+            lastError_ = 0x663U;
+            return false;
+        }
+        otgCmd_ = cmd;
+        otgStatus_ = sts;
+        otgCfg_ = cfg;
+        otgValid_ = true;
+        return true;
+    }
+    bool otgStateValid() const { return otgValid_; }
+    bool otgBoostOn() const
+    {
+        return otgValid_ && ((otgCmd_ & kOtgEnBit) != 0U ||
+                             (otgStatus_ & kOtgStateMask) == kOtgStateEnabled);
+    }
 
     // Vendor smblib_handle_typec_insertion() clears TYPE_C_CFG(0x58) bit7
     // APSD_START_ON_CC once the cable is attached.  We measured the bit still
