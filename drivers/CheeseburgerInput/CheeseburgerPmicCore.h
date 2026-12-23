@@ -465,6 +465,12 @@ constexpr uint8_t kUsbinTypeCCfg3 = 0x5aU;
 constexpr uint8_t kUsbinTypeCIntrEn = 0x67U;
 constexpr uint8_t kUsbinTypeCSwCtrl = 0x68U;
 constexpr uint8_t kMiscPbsSelect = 0xe9U;
+constexpr uint8_t kTypecRoleMask = 0x07U;
+constexpr uint8_t kTypecDisableCmd = 0x01U;
+constexpr uint8_t kTypecRoleAuto = 0x00U;
+constexpr uint8_t kTypecTrySink = 0x04U;
+constexpr uint8_t kTypecVbusError = 0x20U;
+constexpr uint8_t kTypecAttached = 0x01U;
 
 static inline bool torchOffsetWritable(uint8_t offset)
 {

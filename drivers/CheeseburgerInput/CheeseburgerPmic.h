@@ -161,6 +161,18 @@ public:
         return fallback;
     }
 
+    bool ensureWritePath(uint32_t index)
+    {
+        if (index >= kPmicChannelCount || apid_[index] < 0) return false;
+        if (rwMap_[index] == nullptr) {
+            const uint64_t offset = static_cast<uint64_t>(apid_[index]) * 0x8000ULL;
+            rwMap_[index] = mapPhysical(kSpmiChnls + offset, kSpmiChannelBytes);
+            if (rwMap_[index] == nullptr) return false;
+        }
+        rwChannel_[index] = static_cast<uintptr_t>(rwMap_[index]->getVirtualAddress());
+        return rwChannel_[index] != 0U;
+    }
+
     bool mapChannel(uint32_t index, int32_t apid, bool needWritePath)
     {
         if (index >= kPmicChannelCount || apid < 0) return false;
@@ -325,6 +337,67 @@ public:
         chargerUsbinInt_ = usbin;
         chargerPowerPath_ = power;
         *signals = parseChargerSignals(chgr1, chgr5, batif, usbin, power);
+        return true;
+    }
+
+    // Recover the PMI8998 Type-C state machine after a physical replug has
+    // left it in VBUS_ERROR.  This mirrors the standard DRP restart sequence:
+    // disable role, enable Try.Sink, then return SW_CTRL to autonomous DRP
+    // (role bits 0).  Only those two documented control bytes are changed;
+    // charge limits, voltage/current policy and charger configuration are
+    // untouched.
+    bool rearmUsbTypeC()
+    {
+        if (!chargerReady_ || !ensureWritePath(kUsbinChannel)) {
+            lastError_ = 0x610U;
+            return false;
+        }
+        uint8_t swBefore = 0U, cfg3Before = 0U, pbs = 0U;
+        if (!chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swBefore) ||
+            !chargerRead(kUsbinChannel, kUsbinTypeCCfg3, &cfg3Before) ||
+            !chargerRead(kMiscChannel, kMiscPbsSelect, &pbs)) {
+            lastError_ = 0x611U;
+            return false;
+        }
+        if (pbs != 0xa5U) {
+            lastError_ = 0x612U;
+            return false;
+        }
+        const uint8_t preserved = static_cast<uint8_t>(swBefore & ~kTypecRoleMask);
+        const uint8_t disabled = static_cast<uint8_t>(preserved | kTypecDisableCmd);
+        const uint8_t autoRole = static_cast<uint8_t>(preserved | kTypecRoleAuto);
+        const uint8_t trySink = static_cast<uint8_t>(cfg3Before | kTypecTrySink);
+        bool disableOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                       disabled, &chargerLane_);
+        bool cfgOk = false;
+        bool roleOk = false;
+        if (disableOk) {
+            IODelay(5000U);
+            cfgOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCCfg3,
+                                   trySink, &chargerLane_);
+        }
+        if (cfgOk) {
+            IODelay(5000U);
+            roleOk = spmiWriteAtRaw(rwChannel_[kUsbinChannel], kUsbinTypeCSwCtrl,
+                                    autoRole, &chargerLane_);
+        }
+        IODelay(10000U);
+        uint8_t swAfter = 0U, cfg3After = 0U;
+        const bool readBack = chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swAfter) &&
+            chargerRead(kUsbinChannel, kUsbinTypeCCfg3, &cfg3After);
+        const bool verified = readBack &&
+            ((swAfter & kTypecRoleMask) == kTypecRoleAuto) &&
+            ((cfg3After & kTypecTrySink) == kTypecTrySink);
+        IOLog("CB-BATT typec-rearm sw=%02x->%02x cfg3=%02x->%02x "
+              "disable=%d cfg=%d role=%d read=%d ok=%d err=%x\n",
+              swBefore, swAfter, cfg3Before, cfg3After,
+              disableOk ? 1 : 0, cfgOk ? 1 : 0, roleOk ? 1 : 0,
+              readBack ? 1 : 0, verified ? 1 : 0, lastError_);
+        if (!verified) {
+            lastError_ = 0x613U;
+            return false;
+        }
+        lastError_ = 0U;
         return true;
     }
 

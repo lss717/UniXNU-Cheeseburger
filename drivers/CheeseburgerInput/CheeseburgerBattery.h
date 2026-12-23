@@ -234,6 +234,8 @@ class CheeseburgerBattery {
     uint8_t lastRawExtra_[10] = {};
     bool haveRaw_ = false;
     bool haveRawExtra_ = false;
+    uint32_t usbRecoveryAttempts_ = 0U;
+    uint32_t nextUsbRecoveryTick_ = 0U;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -333,6 +335,18 @@ class CheeseburgerBattery {
         const bool extraRawChanged = !haveRawExtra_ ||
             memcmp(lastRawExtra_, rawExtra, sizeof(rawExtra)) != 0;
         const bool rawChanged = coreRawChanged || extraRawChanged;
+        const bool typecAttached = (typeC2 & kTypecAttached) != 0U;
+        const bool typecVbusError = (typeC2 & kTypecVbusError) != 0U;
+        if (!typecVbusError || typecAttached) {
+            usbRecoveryAttempts_ = 0U;
+            nextUsbRecoveryTick_ = 0U;
+        } else if (usbRecoveryAttempts_ < 4U && ticks_ >= nextUsbRecoveryTick_) {
+            const bool recovered = pmic_ != nullptr && pmic_->rearmUsbTypeC();
+            ++usbRecoveryAttempts_;
+            nextUsbRecoveryTick_ = ticks_ + 4U;
+            IOLog("CB-BATT typec-error action=%s attempt=%u tick=%u\n",
+                  recovered ? "rearmed" : "failed", usbRecoveryAttempts_, ticks_);
+        }
         if (extraRawChanged) {
             IOLog("CB-BATT rawx sw=%02x cfg=%02x/%02x/%02x cmd=%02x/%02x "
                   "chg=%02x/%02x intr=%02x pbs=%02x\n",
