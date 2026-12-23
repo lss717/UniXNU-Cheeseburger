@@ -288,6 +288,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('VirtualAudioDevice_Actuator', source)
         self.assertIn('0x64616370U', source)
         self.assertIn('MGGetBoolAnswer', source)
+        self.assertIn('MGGetStringAnswer', source)
+        self.assertIn('report_mg_string(18', source)
         self.assertIn('IOServiceNameMatching', source)
         self.assertIn('CheeseburgerHaptics_Create', source)
         plist = (ROOT / 'scripts/cheeseburger-haptics-hal.plist').read_text(encoding='utf-8')
