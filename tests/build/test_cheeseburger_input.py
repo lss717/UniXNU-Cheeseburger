@@ -48,6 +48,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery'], 5)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-recover'], 0)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-usbin-adc'], 0)
+        self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-battery-apsd-cc'], 0)
         self.assertEqual(board['adt']['product']['camera']['u32']['flash'], 1)
         self.assertNotIn('cb-hap=16', args)
         self.assertFalse([arg for arg in args if re.match(r'^[hH]\d+', arg)],
@@ -384,6 +385,15 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'readUsbInVoltage()',
                 'usbinAdcEnabled()',
                 'cheeseburger-battery-usbin-adc',
+                'cheeseburger-battery-apsd-cc',
+                'kUsbinApsdStartOnCcBit = 0x80U',
+                'kUsbinTaperTimerSelCfg',
+                'kUsbinLoadCfg',
+                'kMiscCfg = 0x52U',
+                'clearApsdStartOnCc()',
+                'apsdCcFixEnabled()',
+                'CB-BATT typec-ccfix',
+                'kUsbinPresentMv = 4300U',
                 'kUsbinTypeCStatus1',
                 'kUsbinTypeCStatus5',
                 'kMiscAiclStatus',
@@ -412,6 +422,16 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('kUsbinOptions2Cfg', battery_h)
         self.assertIn('kUsbinAicl5vThreshold', battery_h)
         self.assertIn('kChgrStatus2', battery_h)
+        self.assertIn('kUsbinTaperTimerSelCfg', battery_h)
+        self.assertIn('kMiscCfg', battery_h)
+        # The APSD_START_ON_CC experiment must only touch TYPE_C_CFG bit7,
+        # read back, and restore the captured value on failure.
+        ccfix = pmic_h_all[pmic_h_all.index('bool clearApsdStartOnCc()'):pmic_h_all.index('bool updateFlash(')]
+        self.assertIn('kUsbinTypeCCfg', ccfix)
+        self.assertIn('kUsbinApsdStartOnCcBit', ccfix)
+        self.assertNotIn('kUsbinTypeCSwCtrl', ccfix)
+        self.assertNotIn('kMiscPbsSelect', ccfix)
+        self.assertIn('restore=', ccfix)
         self.assertIn('adc=%u/%umV/%d/%x', battery_h)
         # The Type-C rearm must go through the locked secure-access pair and
         # verify PBS before changing the role; the experiment switch gates it.

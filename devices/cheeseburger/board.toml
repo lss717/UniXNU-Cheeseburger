@@ -247,6 +247,9 @@ sleep-disabled = 1
 # Explicit read-mostly diagnostic switch: 1 samples the PMI8998 RRADC
 # usbin_v channel (trigger/continuous bits only, no SMB2 writes).
 "cheeseburger-battery-usbin-adc" = 0
+# Experimental single-variable step: 1 clears TYPE_C_CFG bit7
+# APSD_START_ON_CC once per replug when USBIN ADC shows ~5 V but UV=1.
+"cheeseburger-battery-apsd-cc" = 0
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the

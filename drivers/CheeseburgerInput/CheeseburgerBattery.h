@@ -43,6 +43,7 @@ constexpr uint8_t kGaugeAverageCurrent = 0x10U;
 constexpr uint8_t kGaugeStateOfCharge = 0x1cU;
 constexpr uint16_t kGaugeExpectedType = 0x0421U;
 constexpr uint32_t kBatteryRefreshMs = 2000U;
+constexpr uint32_t kUsbinPresentMv = 4300U;  // ~5 V VBUS present at USBIN
 constexpr uint32_t kBatteryFastMs = 100U;
 constexpr uint32_t kBatteryFastWindowMs = 3000U;
 constexpr uint32_t kBatteryFastTicks = kBatteryFastWindowMs / kBatteryFastMs;
@@ -247,12 +248,13 @@ class CheeseburgerBattery {
     bool prevUsbPresent_ = false;
     bool usbRecoveryArmed_ = false;
     bool usbRecoveryAttempted_ = false;
-    uint8_t lastRawExt_[16] = {};
+    uint8_t lastRawExt_[20] = {};
     bool haveRawExt_ = false;
     uint32_t usbinAdcTick_ = 0U;
     uint32_t lastUsbinAdcRaw_ = 0xffffffffU;
     bool lastUsbinAdcValid_ = false;
     uint32_t lastUsbinAdcErr_ = 0U;
+    bool apsdCcFixAttempted_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -329,7 +331,7 @@ class CheeseburgerBattery {
         uint8_t adapterAllow = 0U, usbinOpt1 = 0U, usbinOpt2 = 0U, usbinIclOpt = 0U;
         uint8_t usbinAiclOpt = 0U, usbinIlim = 0U, aiclStatus = 0U;
         uint8_t aicl5v = 0U, aicl9v = 0U, aicl12v = 0U, aiclCont = 0U;
-        uint8_t chgrStatus2 = 0U;
+        uint8_t chgrStatus2 = 0U, taperTimerSel = 0U, usbinLoad = 0U, miscCfg = 0U;
         bool extOk = false;
         if (pmic_ != nullptr) {
             (void)pmic_->chargerRead(kUsbinChannel, kUsbinTypeCSwCtrl, &swCtrl);
@@ -356,7 +358,10 @@ class CheeseburgerBattery {
                     pmic_->chargerRead(kUsbinChannel, kUsbinAiclContThreshold, &aiclCont) &&
                     pmic_->chargerRead(kUsbinChannel, kUsbinCurrentLimitCfg, &usbinIlim) &&
                     pmic_->chargerRead(kMiscChannel, kMiscAiclStatus, &aiclStatus) &&
-                    pmic_->chargerRead(kChgrChannel, kChgrStatus2, &chgrStatus2);
+                    pmic_->chargerRead(kChgrChannel, kChgrStatus2, &chgrStatus2) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinTaperTimerSelCfg, &taperTimerSel) &&
+                    pmic_->chargerRead(kUsbinChannel, kUsbinLoadCfg, &usbinLoad) &&
+                    pmic_->chargerRead(kMiscChannel, kMiscCfg, &miscCfg);
         }
         // USBIN voltage via the PMI8998 RRADC "usbin_v" probe (usbin_v is
         // NOT gated on usb-present in the reference driver).  Sample at each
@@ -380,10 +385,11 @@ class CheeseburgerBattery {
             swCtrl, typeCCfg, typeCCfg2, typeCCfg3, usbinCmd, apsdCmd,
             chgCmd, chgrCfg2, intrEn, pbs,
         };
-        const uint8_t rawExt[16] = {
+        const uint8_t rawExt[20] = {
             usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
             usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
-            aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2, 0U,
+            aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2,
+            taperTimerSel, usbinLoad, miscCfg, 0U, 0U,
         };
         const bool hadBaseline = haveRaw_ && haveRawExtra_ && haveRawExt_;
         const bool coreRawChanged = !haveRaw_ ||
@@ -411,10 +417,12 @@ class CheeseburgerBattery {
         if (newCycle) {
             usbRecoveryArmed_ = true;
             usbRecoveryAttempted_ = false;
+            apsdCcFixAttempted_ = false;
         }
         if (typecAttached) {
             usbRecoveryArmed_ = false;
             usbRecoveryAttempted_ = false;
+            apsdCcFixAttempted_ = false;
         }
         prevVbusError_ = typecVbusError;
         prevUv_ = usbinUv;
@@ -426,6 +434,21 @@ class CheeseburgerBattery {
             const bool ok = pmic_->rearmUsbTypeC();
             IOLog("CB-BATT typec-error action=%s armed=1 attempted=1 tick=%u\n",
                   ok ? "rearmed" : "failed", ticks_);
+        }
+
+        // Experimental single-variable step: once per confirmed plug-in
+        // cycle, when the RRADC proves ~5 V at USBIN but the charger still
+        // reports UV (and Type-C is not attached / is in VBUS_ERROR), clear
+        // only TYPE_C_CFG.APSD_START_ON_CC like the vendor insertion handler.
+        if (pmic_ != nullptr && pmic_->apsdCcFixEnabled() &&
+            usbinUv && (typecVbusError || !typecAttached) &&
+            !apsdCcFixAttempted_ && pmic_->usbinAdcValid_ &&
+            pmic_->usbinAdcMv_ >= kUsbinPresentMv) {
+            apsdCcFixAttempted_ = true;
+            const bool ok = pmic_->clearApsdStartOnCc();
+            IOLog("CB-BATT typec-ccfix action=%s tick=%u adc=%u/%umV\n",
+                  ok ? "cleared" : "failed", ticks_,
+                  pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
         }
 
         // Start (or extend) a 100 ms x 3 s transition timeline whenever any
@@ -441,21 +464,22 @@ class CheeseburgerBattery {
             }
             fastRemaining_ = kBatteryFastTicks;
         }
-        if (extraRawChanged) {
+        if (extraRawChanged || ((samples_ + 1U) % 30U) == 0U) {
             IOLog("CB-BATT rawx sw=%02x cfg=%02x/%02x/%02x cmd=%02x/%02x "
                   "chg=%02x/%02x intr=%02x pbs=%02x\n",
                   rawExtra[0], rawExtra[1], rawExtra[2], rawExtra[3],
                   rawExtra[4], rawExtra[5], rawExtra[6], rawExtra[7],
                   rawExtra[8], rawExtra[9]);
         }
-        if (extRawChanged) {
+        if (extRawChanged || ((samples_ + 1U) % 30U) == 0U) {
             IOLog("CB-BATT rawe in=%02x tc1=%02x tc5=%02x allow=%02x "
                   "opt1=%02x opt2=%02x icl=%02x aiclopt=%02x ilim=%02x aicl=%02x "
-                  "a5=%02x a9=%02x a12=%02x ac=%02x chg2=%02x ok=%d\n",
+                  "a5=%02x a9=%02x a12=%02x ac=%02x chg2=%02x taper=%02x "
+                  "load=%02x misc=%02x ok=%d\n",
                   usbInStatus, typeCSt1, typeCSt5, adapterAllow, usbinOpt1,
                   usbinOpt2, usbinIclOpt, usbinAiclOpt, usbinIlim, aiclStatus,
                   aicl5v, aicl9v, aicl12v, aiclCont, chgrStatus2,
-                  extOk ? 1 : 0);
+                  taperTimerSel, usbinLoad, miscCfg, extOk ? 1 : 0);
         }
         if (fastSample || (rawChanged && hadBaseline)) {
             const uint32_t elapsedMs = (fastStartNs_ != 0U && nowNs >= fastStartNs_)
