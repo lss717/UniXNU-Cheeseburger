@@ -365,6 +365,26 @@ probe_virtual_actuator(void *unused)
     return NULL;
 }
 
+typedef CFStringRef (*mg_string_answer_fn)(CFStringRef);
+
+static void
+report_mg_string(UInt64 stage, mg_string_answer_fn string_answer, CFStringRef key)
+{
+    UInt32 head = 0;
+    UInt64 length = 0;
+    if (string_answer != NULL) {
+        CFStringRef value = string_answer(key);
+        char text[32];
+        if (value != NULL && CFStringGetCString(value, text, sizeof(text), kCFStringEncodingUTF8)) {
+            const unsigned char *bytes = (const unsigned char *)text;
+            length = strlen(text);
+            head = ((UInt32)bytes[0] << 24) | ((UInt32)bytes[1] << 16) |
+                   ((UInt32)bytes[2] << 8) | (UInt32)bytes[3];
+        }
+    }
+    report_hal(stage, head, length, 0);
+}
+
 static void
 report_routing_diagnostics(void)
 {
@@ -372,6 +392,9 @@ report_routing_diagnostics(void)
     Boolean (*bool_answer)(CFStringRef) =
         (Boolean (*)(CFStringRef))dlsym(handle != NULL ? handle : RTLD_DEFAULT,
                                         "MGGetBoolAnswer");
+    mg_string_answer_fn string_answer =
+        (mg_string_answer_fn)dlsym(handle != NULL ? handle : RTLD_DEFAULT,
+                                   "MGGetStringAnswer");
     UInt64 closed_loop = 0, haptics = 0;
     if (bool_answer != NULL) {
         closed_loop = bool_answer(CFSTR("DeviceSupportsClosedLoopHaptics")) ? 1 : 0;
@@ -383,6 +406,8 @@ report_routing_diagnostics(void)
                matching_pair("AppleSPUButtonDriver"),
                matching_pair("AppleSPUHapticsManagerDriver"));
     report_hal(12, matching_pair("AppleHapticsSupportCallan"), 0, 0);
+    report_mg_string(18, string_answer, CFSTR("ProductType"));
+    report_mg_string(19, string_answer, CFSTR("hw.model"));
     if (handle != NULL) dlclose(handle);
 }
 
