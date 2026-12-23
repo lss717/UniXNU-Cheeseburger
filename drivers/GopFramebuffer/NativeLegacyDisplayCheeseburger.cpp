@@ -182,7 +182,7 @@ volatile uint64_t native_legacy_object;
 volatile uint32_t native_legacy_object_size;
 volatile uint32_t native_legacy_parent_match;
 // Bounded CPU-frame sampling (NativeLegacyRequest.h). The reserved rectangle
-// matches the compact top-left overlay in cheeseburger-desktop-observe.patch.
+// matches the top-left heartbeat and APFS guard overlays in the XNU patch.
 volatile uint32_t native_legacy_present_busy = 0;
 volatile uint32_t native_legacy_diag_epoch = 0;
 volatile uint32_t native_legacy_sample_frames = 0;
@@ -307,7 +307,7 @@ enum : uint32_t {
     kLegacySampleSrcFail = 8U,
     kLegacySampleDstFail = 16U,
     kLegacyDiagWidth = 726U,
-    kLegacyDiagHeight = 118U
+    kLegacyDiagHeight = 238U
 };
 static uint64_t legacy_previous_src_hash = 0, legacy_previous_dst_hash = 0;
 static uint32_t legacy_previous_src_points = 0, legacy_previous_dst_points = 0;

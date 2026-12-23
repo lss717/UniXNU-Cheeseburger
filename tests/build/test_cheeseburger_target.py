@@ -996,6 +996,19 @@ class CheeseburgerTargetTests(unittest.TestCase):
         patcher = (ROOT / 'scripts/patch-xnu-entry-probe.py').read_text(encoding='utf-8')
         self.assertIn("'-mno-outline-atomics'", patcher)
 
+    def test_apfs_guard_is_calibrated_and_wired_to_panic_snapshot(self):
+        patch = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-apfs-guard.patch').read_text(encoding='utf-8')
+        self.assertIn('#define CB_APFS_PROBE_VA       0xfffffff00a2ebc04ULL', patch)
+        self.assertIn('cb_obs_note_fsgetpath', patch)
+        self.assertIn('volatile uint64_t cb_apfs_panic_snapshot[24]', patch)
+        series = (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8').splitlines()
+        self.assertIn('cheeseburger-apfs-guard.patch', series)
+        panic = (ROOT / 'scripts/xnu-panic-screen.c').read_text(encoding='utf-8')
+        self.assertIn('APFS_GUARD', panic)
+        self.assertIn('APFS hb=', panic)
+        patcher = (ROOT / 'scripts/patch-xnu-entry-probe.py').read_text(encoding='utf-8')
+        self.assertIn('_cb_apfs_panic_snapshot', patcher)
+        self.assertIn('APFS_GUARD', patcher)
     def test_firmware_fd_template_uses_release_mode(self):
         from types import SimpleNamespace
         from unixnu import firmware

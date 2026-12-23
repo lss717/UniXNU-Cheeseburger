@@ -41,6 +41,9 @@ struct ctx {
 #ifndef ML_IO_MAP
 #define ML_IO_MAP 0UL
 #endif
+#ifndef APFS_GUARD
+#define APFS_GUARD 0UL
+#endif
 #define PANIC_TEXT_BYTES 2048   /* boot_progress_panic_text: a data abort's message with every register, then the frames */
 
 __attribute__((noreturn)) static void park (void)
@@ -324,6 +327,39 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
       text (&g, " port="); number (&g, s[5], 10, 0, 0);
       text (&g, " op="); number (&g, s[8], 10, 0, 0);
       text (&g, " err="); number (&g, s[13], 16, 0, 0);
+    }
+  }
+#endif
+#if APFS_GUARD
+  {
+    volatile const u64 *s = (volatile const u64 *)APFS_GUARD;
+    if (s[0] == 0x41504653ULL) {
+      u64 flags = s[1];
+      u32 i;
+      text (&g, "\nAPFS ");
+      for (i = 0; i < 5; i++) {
+        if (i) { put (&g, ' '); }
+        number (&g, s[3 + i], 16, 8, 1);
+      }
+      text (&g, "\nAPFS hb="); number (&g, s[10], 10, 0, 0);
+      text (&g, " s="); number (&g, s[2], 10, 0, 0);
+      text (&g, " chg="); number (&g, s[12], 16, 2, 1);
+      put (&g, '@'); number (&g, s[11], 10, 0, 0);
+      text (&g, "\nAPFS m="); number (&g, (flags >> 8) & 1ULL, 10, 0, 0);
+      text (&g, " l="); number (&g, (flags >> 16) & 0xffULL, 10, 0, 0);
+      text (&g, " a="); number (&g, (flags >> 24) & 0xffULL, 10, 0, 0);
+      text (&g, " c="); number (&g, s[21], 16, 0, 0);
+      text (&g, " b="); number (&g, flags & 0xffULL, 16, 2, 1);
+      text (&g, " F="); number (&g, s[20], 16, 0, 0);
+      text (&g, "\nAPFS pa="); number (&g, s[8], 16, 0, 0);
+      text (&g, " pte="); number (&g, s[9], 16, 0, 0);
+      text (&g, "\nAPFS fs="); number (&g, s[14], 10, 0, 0); put (&g, ' ');
+      number (&g, s[15] & 0xffffffffULL, 10, 0, 0); put (&g, ':');
+      for (i = 0; i < 16; i++) {
+        u8 c = (i < 8) ? (u8)(s[16] >> (i * 8)) : (u8)(s[17] >> ((i - 8) * 8));
+        if (!c) { break; }
+        put (&g, (c >= 32 && c <= 126) ? c : '?');
+      }
     }
   }
 #endif

@@ -314,6 +314,11 @@ def assemble_c(source, va, workdir, symbols):
         if not any(base <= snapshot and snapshot + 64 <= base + size for base, size, _, _ in SEGMENTS):
             raise SystemExit('Invalid _cheeseburger_usb_panic_snapshot')
         definitions.append(f'-DUSB_PANIC_SNAPSHOT={snapshot:#x}UL')
+    apfs_guard = symbols.get('_cb_apfs_panic_snapshot')
+    if apfs_guard is not None:
+        if not any(base <= apfs_guard and apfs_guard + 24 * 8 <= base + size for base, size, _, _ in SEGMENTS):
+            raise SystemExit('Invalid _cb_apfs_panic_snapshot')
+        definitions.append(f'-DAPFS_GUARD={apfs_guard:#x}UL')
     subprocess.run([clang, '--target=aarch64-none-elf', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
                     '-mno-outline-atomics', '-mgeneral-regs-only', '-fno-pic', '-mcmodel=tiny', '-Oz', f'-DVINFO={VINFO_VA:#x}UL',
                     *definitions, f'-I{font_dir}', '-c', source, '-o', obj], check=True)
