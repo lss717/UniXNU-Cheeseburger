@@ -250,6 +250,9 @@ sleep-disabled = 1
 # Experimental single-variable step: 1 clears TYPE_C_CFG bit7
 # APSD_START_ON_CC once per replug when USBIN ADC shows ~5 V but UV=1.
 "cheeseburger-battery-apsd-cc" = 0
+# Experimental single-variable step: 1 writes USBIN_ADAPTER_ALLOW=0x07
+# (vendor removal value 5V_OR_9V_TO_12V) once per replug.
+"cheeseburger-battery-adapter-allow" = 0
 
 # Development bring-up: demote non-initproc critical-process crash panics
 # (notably watchdogd without a native IOWatchdog backend).  Keep this in the
