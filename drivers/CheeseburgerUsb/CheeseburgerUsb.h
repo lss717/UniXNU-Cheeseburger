@@ -91,6 +91,10 @@ extern volatile uint32_t cheeseburger_usb_ctl_diag[12];
  * [11] operation errors [12] port state [13] pending TX [14] RX bytes
  * [15] TX bytes */
 extern volatile uint32_t cheeseburger_usb_console_diag[16];
+/* Exact port-state value for the session whose first TX frame completed.
+ * It is cleared when DTR changes, so a disconnected or newly opened host
+ * cannot satisfy the diagnostic COM-ready check with stale counters. */
+extern volatile uint32_t cheeseburger_usb_console_tx_ready;
 
 #ifdef __cplusplus
 }

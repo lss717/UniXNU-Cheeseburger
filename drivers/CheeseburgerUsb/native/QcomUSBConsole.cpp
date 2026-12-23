@@ -46,10 +46,14 @@ QcomUSBConsole *controlOwner=nullptr;
 bool dtr() { return (__atomic_load_n(&portState,__ATOMIC_ACQUIRE)&1)!=0; }
 void terminal(bool open) {
     const auto old=__atomic_load_n(&portState,__ATOMIC_RELAXED);
-    if ((old&1)!=unsigned(open)) __atomic_store_n(&portState,((old+2)&~1u)|unsigned(open),__ATOMIC_RELEASE);
+    if ((old&1)!=unsigned(open)) {
+        __atomic_store_n(&cheeseburger_usb_console_tx_ready,0U,__ATOMIC_RELEASE);
+        __atomic_store_n(&portState,((old+2)&~1u)|unsigned(open),__ATOMIC_RELEASE);
+    }
 }
 }
 extern "C" volatile uint32_t cheeseburger_usb_console_diag[16] = {};
+extern "C" volatile uint32_t cheeseburger_usb_console_tx_ready = 0U;
 struct QcomUSBConsole::State {
     QcomUSBConsole *owner;
     IOUSBDeviceInterface *interface;
@@ -274,6 +278,9 @@ void QcomUSBConsole::completed(void *target,void *parameter,IOReturn status,UInt
                     auto *p=static_cast<UInt8 *>(c.buffer->getBytesNoCopy());
                     s.pendingTX=c.length-bytes;memmove(p,p+bytes,s.pendingTX);
                 } else if(s.txFrameBytes && s.txSent>=s.txFrameBytes) {
+                    if (session==current && dtr()) {
+                        __atomic_store_n(&cheeseburger_usb_console_tx_ready,current,__ATOMIC_RELEASE);
+                    }
                     ml_usb_console_tx_complete(true);
                     s.txFrameBytes=s.txSent=s.pendingTX=0;
                     putSnap(kUsbSnapLastOperation,6);
