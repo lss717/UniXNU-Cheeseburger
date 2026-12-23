@@ -129,15 +129,16 @@ int main()
     e.hardLimitUs = kTestActuatorLimitUs;
     assert(hapticExtend(&e, 5333U, kTestActuatorLimitUs));
     assert(e.durationUs == 10666U);
-    assert(hapticTick(&e, 9000U, false) == HapticAction::Start);
-    hapticStarted(&e, 9000U);
+    assert(hapticTick(&e, 8000999U, false) == HapticAction::None);
+    assert(hapticTick(&e, 8001000U, false) == HapticAction::Start);
+    hapticStarted(&e, 8001000U);
     assert(hapticExtend(&e, 1000000U, kTestActuatorLimitUs));
     assert(e.durationUs == kTestActuatorLimitUs);
-    assert(e.deadlineNs == 9000U +
+    assert(e.deadlineNs == 8001000U +
            static_cast<uint64_t>(kTestActuatorLimitUs) * 1000ULL);
-    hapticTrimDeadline(&e, 20000U);
-    assert(e.deadlineNs == 20000U);
-    assert(hapticTick(&e, 20000U, false) == HapticAction::StopDeadline);
+    hapticTrimDeadline(&e, 20000000U);
+    assert(e.deadlineNs == 20000000U);
+    assert(hapticTick(&e, 20000000U, false) == HapticAction::StopDeadline);
     hapticStopped(&e, true);
     assert(e.phase == HapticPhase::Idle);
 
