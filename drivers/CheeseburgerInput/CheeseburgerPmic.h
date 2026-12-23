@@ -1636,7 +1636,7 @@ public:
             uint64_t nowNs = 0;
             if (hapticNowNs(&nowNs)) {
                 accepted = hapticRequest(&haptic_, nowNs,
-                                         kSystemHapticPulseUs, 0U);
+                                         hapticDurationForHomeType(type), 0U);
                 if (accepted) {
                     haptic_.amplitude = hapticAmplitudeForHomeType(type);
                     actuatorMergeBlocks_ = 0U;
