@@ -300,11 +300,11 @@ class CheeseburgerBattery {
             pmic_->chargerRead(kUsbinChannel, 0x07U, &apsdStatus) &&
             pmic_->chargerRead(kUsbinChannel, 0x08U, &apsdResult);
         const uint8_t raw[10] = {
-            pmic_ ? pmic_->chargerChgrStatus1_ : 0U,
-            pmic_ ? pmic_->chargerChgrStatus5_ : 0U,
-            pmic_ ? pmic_->chargerBatifInt_ : 0U,
-            pmic_ ? pmic_->chargerUsbinInt_ : 0U,
-            pmic_ ? pmic_->chargerPowerPath_ : 0U,
+            static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
+            static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus5_ : 0U),
+            static_cast<uint8_t>(pmic_ ? pmic_->chargerBatifInt_ : 0U),
+            static_cast<uint8_t>(pmic_ ? pmic_->chargerUsbinInt_ : 0U),
+            static_cast<uint8_t>(pmic_ ? pmic_->chargerPowerPath_ : 0U),
             typeC0, typeC1, typeC2, apsdStatus, apsdResult,
         };
         const bool rawChanged = !haveRaw_ ||
