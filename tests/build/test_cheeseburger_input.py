@@ -43,6 +43,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic'], 2)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-haptic-test-ms'], 0)
         self.assertEqual(board['adt']['root']['string']['target-sub-type'], 'D21AP')
+        self.assertEqual(board['adt']['product']['bytes']['product-id'],
+                         'ce79170afebeae1f6b7a8ac223b41e8232bb9dc4')
         self.assertEqual(board['adt']['product']['haptics']['u32']['closed-loop'], 1)
         self.assertEqual(board['adt']['product']['haptics']['u32']['supports-3rd-party-haptics'], 1)
         self.assertEqual(board['adt']['defaults']['u32']['cheeseburger-torch'], 2)

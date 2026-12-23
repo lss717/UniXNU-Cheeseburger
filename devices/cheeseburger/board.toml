@@ -209,6 +209,12 @@ persistent_data = true
 # routing/settings profile.
 "target-sub-type" = "D21AP"
 
+# mobilegestalt's device_map lookup matches this 20-byte product-id from the
+# original D21AP /product node.  Without it MGGetProductType() returns -1 and
+# VirtualAudio rejects the D21 actuator settings profile.
+[adt.product.bytes]
+"product-id" = "ce79170afebeae1f6b7a8ac223b41e8232bb9dc4"
+
 # Match the two D21AP /product/haptics capability answers only.  The rest of
 # the Apple haptics hardware description remains absent; this A/B tests
 # whether userland capability gating was suppressing haptic requests.
