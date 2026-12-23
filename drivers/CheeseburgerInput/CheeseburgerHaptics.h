@@ -255,7 +255,7 @@ void CheeseburgerHapticsService::noteHalEvent(uint32_t stage, uint64_t a,
     // evidence. stderr from a HAL process is not part of the kernel log.
     const uint32_t ordinal =
         __atomic_add_fetch(&gHapticDiagLogs, 1U, __ATOMIC_RELAXED);
-    if (ordinal > 128U) return;
+    if (ordinal > 256U) return;
     IOLog("CB-HAP hal stage=%u a=%llu b=%llu c=%#llx n=%u\n",
           stage, static_cast<unsigned long long>(a),
           static_cast<unsigned long long>(b),
