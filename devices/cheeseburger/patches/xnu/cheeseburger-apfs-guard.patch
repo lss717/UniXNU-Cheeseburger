@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -2818,6 +2818,342 @@
+@@ -2819,6 +2819,342 @@
  	}
  }
  
@@ -344,7 +344,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  static void
  cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1)
  {
-@@ -2837,3 +3173,4 @@
+@@ -2838,3 +3174,4 @@
  	cb_obs_observe_transfer();
 +	cb_obs_apfs_sample(seconds);
  	(void)cheeseburger_fb_heartbeat(seconds);

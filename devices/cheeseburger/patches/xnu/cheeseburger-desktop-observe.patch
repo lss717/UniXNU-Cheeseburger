@@ -191,7 +191,7 @@ index 84b9a67..f85f560 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,7142 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7147 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -238,6 +238,7 @@ index 84b9a67..f85f560 100644
 +extern volatile unsigned int cheeseburger_usb_fault_code;
 +extern volatile unsigned int cheeseburger_usb_ctl_diag[12];
 +extern volatile unsigned int cheeseburger_usb_mux_diag[8];
++extern volatile unsigned int cheeseburger_usb_mux_pkt[8];
 +extern volatile unsigned int unixnu_log_lockdownd_pid;
 +extern int unixnu_log_sample_processes(char *out, size_t capacity, uint64_t *sample_ticks);
 +static void cb_obs_publish_compact_stacks(void);
@@ -5529,12 +5530,16 @@ index 84b9a67..f85f560 100644
 +    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
 +        /* Debug-only AppleUSBDeviceMux page: the final Apple image has
 +         * debug=false and never schedules this heartbeat. */
-+        snprintf(line2, line2_size, "M%04X%04X P%04X%04X",
++        snprintf(line2, line2_size, "O%08X %08X I%08X %08X",
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[0], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[1], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[4], __ATOMIC_ACQUIRE),
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[5], __ATOMIC_ACQUIRE));
++        snprintf(line3, line3_size, "M%04X%04X P%04X%04X I%04X%04X C%04X L%08X",
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[0], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[1], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[2], __ATOMIC_ACQUIRE) & 0xffffU,
-+            __atomic_load_n(&cheeseburger_usb_mux_diag[3], __ATOMIC_ACQUIRE) & 0xffffU);
-+        snprintf(line3, line3_size, "I%04X%04X C%04X L%08X",
++            __atomic_load_n(&cheeseburger_usb_mux_diag[3], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[4], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[5], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[6], __ATOMIC_ACQUIRE) & 0xffffU,
@@ -7334,7 +7339,7 @@ index 84b9a67..f85f560 100644
  /*
   * Backport the xnu-10063.141.1 panic_on_crash_disabled policy.  The bring-up
   * board has no native IOWatchdog backend, so watchdogd is an unqualified
-@@ -1683,6 +8726,7 @@ proc_should_trigger_panic(proc_t p, int rv)
+@@ -1683,6 +8731,7 @@ proc_should_trigger_panic(proc_t p, int rv)
  	}
  
  	if (panic_on_crash_disabled) {
@@ -7342,7 +7347,7 @@ index 84b9a67..f85f560 100644
  		printf("panic-on-crash disabled via board default or boot-arg for %s[%d]\n",
  		    p->p_name, proc_getpid(p));
  		return false;
-@@ -1891,6 +8935,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -1891,6 +8940,7 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  	int kr = 0;
  	int create_corpse = FALSE;
  
