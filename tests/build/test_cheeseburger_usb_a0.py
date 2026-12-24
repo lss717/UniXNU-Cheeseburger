@@ -247,7 +247,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('volatile uint32_t cheeseburger_usb_ctl_diag[12];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
         self.assertIn('volatile uint32_t cheeseburger_usb_mux_diag[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
         self.assertIn('volatile uint32_t cheeseburger_usb_mux_pkt[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
-        self.assertIn('readBytes(0, raw, bytes)', (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8'))
+        self.assertIn('completion.diagnosticBytes', (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8'))
+        self.assertIn('diagnosticLength()', (ROOT / 'drivers/CheeseburgerUsb/native/USBDeviceRequests.h').read_text(encoding='utf-8'))
 
     def test_controller_tracker_factory_sits_in_slot_221(self):
         # readyForHost creates the tracker by calling vtable call offset

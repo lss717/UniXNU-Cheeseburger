@@ -136,11 +136,25 @@ template<class API> class DeviceBounce {
     bool deviceWrites = false, live = false, copiedBack = false;
     Result copyResult = Result::Success;
     DMAState state = DMAState::Empty;
+    uint8_t diag[16]{};
+    uint8_t diagBytes = 0;
+    bool diagReceive = false;
+
+    void captureDiagnostic(uint32_t bytes) {
+        const uint8_t *src = static_cast<const uint8_t *>(region.bytes());
+        const uint32_t count = bytes < sizeof(diag) ? bytes : sizeof(diag);
+        if (src == nullptr || count == 0) return;
+        for (uint32_t i = 0; i < count; ++i) diag[i] = src[i];
+        diagBytes = static_cast<uint8_t>(count);
+    }
 public:
     explicit DeviceBounce(API &operations) : api(operations), region(operations) {}
     DeviceBounce(const DeviceBounce &) = delete;
     DeviceBounce &operator=(const DeviceBounce &) = delete;
     DMAState currentState() const { return state; }
+    const uint8_t *diagnosticData() const { return diag; }
+    uint8_t diagnosticLength() const { return diagBytes; }
+    bool diagnosticReceive() const { return diagReceive; }
     void *bytes() const { return region.bytes(); }
     uint64_t busAddress() const { return region.busAddress(); }
     uint32_t capacity() const { return region.capacity(); }
@@ -152,6 +166,7 @@ public:
 
     Result prepare(typename API::Memory *buffer, uint32_t length, bool receive, unsigned packetSize,uint64_t offset=0) {
         if (live) return Result::Busy;
+        diagBytes = 0; diagReceive = receive;
         // Interrupt endpoints may use any maximum packet size in their
         // speed's allowed range. EndpointConfiguration checks that range;
         // rounding bounce storage does not require a power of two.
@@ -176,8 +191,12 @@ public:
             }
         }
         if (result == Result::Success && capacity) result = region.allocate(uint32_t(capacity), 64);
-        if (result == Result::Success && !receive && length &&
-            api.read(client, region.bytes(), length,clientOffset) != length) result = Result::HardwareError;
+        if (result == Result::Success && !receive && length) {
+            if (api.read(client, region.bytes(), length,clientOffset) != length)
+                result = Result::HardwareError;
+            else
+                captureDiagnostic(length);
+        }
         if (result != Result::Success) {
             const auto cleanup = finish(0, false);
             return cleanup == Result::Success ? result : cleanup;
@@ -212,6 +231,7 @@ public:
         if (actual > requested) return Result::Overflow;
         auto result = region.unmap(); // completes any IODMACommand bounce first
         if (result != Result::Success) { state = DMAState::CleanupFailed; return result; }
+        if (copyBack && deviceWrites && actual) captureDiagnostic(actual);
         if (!copiedBack) {
             if (copyBack && deviceWrites && actual &&
                 api.write(client, region.bytes(), actual,clientOffset) != actual) copyResult = Result::HardwareError;

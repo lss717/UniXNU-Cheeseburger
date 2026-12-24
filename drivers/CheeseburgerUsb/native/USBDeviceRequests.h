@@ -45,6 +45,9 @@ public:
         uint64_t cookie = 0;
         Result result = Result::NotReady;
         uint32_t bytes = 0;
+        uint8_t diagnostic[16]{};
+        uint8_t diagnosticBytes = 0;
+        bool diagnosticReceive = false;
     };
     struct Work {
         uint64_t cookie = 0;
@@ -286,7 +289,19 @@ public:
         auto *n = find(cookie);
         if (!n || !n->context) return Result::Invalid;
         if (n->view.phase != Phase::Complete && n->view.phase != Phase::Pinned) return Result::Pending;
-        completion = {n->context, cookie, n->result, n->actual};
+        completion = {};
+        completion.context = n->context;
+        completion.cookie = cookie;
+        completion.result = n->result;
+        completion.bytes = n->actual;
+        if (n->dma) {
+            const uint8_t count = n->dma->diagnosticLength();
+            completion.diagnosticBytes = count < sizeof(completion.diagnostic) ?
+                count : static_cast<uint8_t>(sizeof(completion.diagnostic));
+            for (unsigned i = 0; i < completion.diagnosticBytes; ++i)
+                completion.diagnostic[i] = n->dma->diagnosticData()[i];
+            completion.diagnosticReceive = n->dma->diagnosticReceive();
+        }
         n->context = nullptr;
         if (n->view.phase == Phase::Complete) reset(*n);
         return Result::Success;
