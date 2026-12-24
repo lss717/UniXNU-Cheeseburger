@@ -164,10 +164,7 @@ void snapshotMuxGate() {
 void sampleMuxSessionSocket() {
     const uintptr_t session=__atomic_load_n(&muxSessionAtData,__ATOMIC_ACQUIRE);
     IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
-    if(session==0||mux==nullptr) {
-        __atomic_store_n(&muxSockPeek,0x00ff0000U,__ATOMIC_RELEASE);
-        return;
-    }
+    if(session==0||mux==nullptr)return;
     const volatile uint8_t *muxBytes=reinterpret_cast<const volatile uint8_t *>(mux);
     uintptr_t node=loadMuxPointer(muxBytes,0x178);
     bool live=false;
@@ -175,22 +172,17 @@ void sampleMuxSessionSocket() {
         if(node==session){live=true;break;}
         node=loadMuxPointer(reinterpret_cast<const volatile uint8_t *>(node),0);
     }
-    if(!live) {
-        __atomic_store_n(&muxSockPeek,0x00ff0000U,__ATOMIC_RELEASE);
-        return;
-    }
+    if(!live)return;
     const volatile uint8_t *sessionBytes=reinterpret_cast<const volatile uint8_t *>(session);
     const uint32_t state=loadMuxU32(sessionBytes,0x20);
     const uint32_t flags=loadMuxU32(sessionBytes,0x48);
     const uintptr_t socket=loadMuxPointer(sessionBytes,0x40);
-    uint32_t nread=0xffU;
-    if(socket!=0&&state==2U) {
-        int value=0;
-        int length=static_cast<int>(sizeof(value));
-        if(sock_getsockopt(reinterpret_cast<void *>(socket),0xffff,0x1020,
-                &value,&length)==0&&value>=0)
-            nread=value>0xfe?0xfeU:static_cast<uint32_t>(value);
-    }
+    if(socket==0||state!=2U)return;
+    int value=0;
+    int length=static_cast<int>(sizeof(value));
+    if(sock_getsockopt(reinterpret_cast<void *>(socket),0xffff,0x1020,
+            &value,&length)!=0||value<0)return;
+    const uint32_t nread=value>0xfe?0xfeU:static_cast<uint32_t>(value);
     const uint32_t peek=(flags&0xffU)|((state&0xfU)<<8)|(nread<<16);
     __atomic_store_n(&muxSockPeek,peek,__ATOMIC_RELEASE);
 }
