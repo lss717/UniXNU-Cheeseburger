@@ -367,8 +367,6 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     const uint32_t events=__atomic_load_n(&muxEventsSeen,__ATOMIC_ACQUIRE)&
         ~__atomic_load_n(&muxEventsAtData,__ATOMIC_ACQUIRE);
     p=appendText(p," E");byte(p,(events>>8)&0xffU);byte(p,events&0xffU);
-    p=appendText(p," R");byte(p,(__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)>>8)&0xffU);
-    byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)&0xffU);
     const uint32_t peek=__atomic_load_n(&muxSockPeek,__ATOMIC_ACQUIRE);
     p=appendText(p," H");byte(p,peek&0xffU);
     p=appendText(p," N");byte(p,(peek>>16)&0xffU);
