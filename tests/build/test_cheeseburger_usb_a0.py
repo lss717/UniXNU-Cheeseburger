@@ -219,6 +219,9 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_poll_count', observe)
         self.assertIn('cheeseburger_usb_mux_diag', observe)
         self.assertIn('Debug-only AppleUSBDeviceMux page', observe)
+        self.assertIn('cb_obs_compact_redraw', observe)
+        gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (ok) cb_obs_compact_redraw();', gop)
 
 
     def test_control_request_state_change_uses_the_family_notification_slot(self):

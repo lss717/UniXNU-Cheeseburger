@@ -185,6 +185,7 @@ volatile uint32_t native_legacy_parent_match;
 // matches the top-left heartbeat and APFS guard overlays in the XNU patch.
 volatile uint32_t native_legacy_present_busy = 0;
 volatile uint32_t native_legacy_diag_epoch = 0;
+extern "C" void cb_obs_compact_redraw(void);
 volatile uint32_t native_legacy_sample_frames = 0;
 volatile uint32_t native_legacy_sample_frame = 0;
 volatile uint32_t native_legacy_sample_retire = 0;
@@ -1196,6 +1197,7 @@ void NativeLegacyDisplay::kickSwapQueue() {
             dstNonblack = dstPoints = 0;
             dstHash = 0;
         }
+        if (ok) cb_obs_compact_redraw();
         if (!ok) {
             native_legacy_transfer_status = kIOReturnIOError;
             break;

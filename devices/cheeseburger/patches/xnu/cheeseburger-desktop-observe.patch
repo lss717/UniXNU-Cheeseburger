@@ -8426,7 +8426,7 @@ index dbe250b..414e1ae 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,398 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,426 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -8755,6 +8755,9 @@ index dbe250b..414e1ae 100644
 +	return 1;
 +}
 +
++static char cb_obs_compact_cache[3][128];
++static volatile unsigned int cb_obs_compact_cache_ready;
++
 +int
 +cheeseburger_fb_heartbeat(unsigned int seconds)
 +{
@@ -8812,6 +8815,10 @@ index dbe250b..414e1ae 100644
 +		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
 +		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
 +	}
++	strlcpy(cb_obs_compact_cache[0], line1, sizeof(cb_obs_compact_cache[0]));
++	strlcpy(cb_obs_compact_cache[1], line2, sizeof(cb_obs_compact_cache[1]));
++	strlcpy(cb_obs_compact_cache[2], line3, sizeof(cb_obs_compact_cache[2]));
++	__atomic_store_n(&cb_obs_compact_cache_ready, 1, __ATOMIC_RELEASE);
 +	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
 +	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
 +	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
@@ -8824,6 +8831,27 @@ index dbe250b..414e1ae 100644
 +	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
 +	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
 +	return 1;
++}
++
++/* Re-paint the tiny debug overlay after a CPU framebuffer copy. A no-op when
++ * debug is disabled, which is the final Apple image. */
++void
++cb_obs_compact_redraw(void)
++{
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U ||
++	    __atomic_load_n(&cb_obs_compact_cache_ready, __ATOMIC_ACQUIRE) == 0U)
++		return;
++	if (!cheeseburger_fb_prepare()) return;
++	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
++	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y, 0xFFFFFFFFu,
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[0]);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
++	    CB_FB_COMPACT_Y + CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[1]);
++	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
++	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[2]);
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
 index 8d6fc13..58e5211 100644
