@@ -486,6 +486,24 @@ struct QcomUSBDevice::State {
         }
         if (requests.pinned()) owner->pin(true);
         auto *tag = static_cast<_IOUSBDeviceIORequestTag *>(completion.context);
+        if (tag->buffer != nullptr && completion.bytes != 0) {
+            const unsigned endpoint = physical(tag->endpoint);
+            if (endpoint == 2 || endpoint == 3) {
+                UInt8 raw[16]{};
+                const UInt32 bytes = completion.bytes < sizeof(raw) ? completion.bytes : sizeof(raw);
+                if (tag->buffer->readBytes(0, raw, bytes) == bytes) {
+                    const unsigned base = endpoint == 2 ? 0U : 4U;
+                    for (unsigned i = 0; i < 4U; ++i) {
+                        UInt32 word = 0;
+                        for (unsigned j = 0; j < 4U; ++j) {
+                            const unsigned at = i * 4U + j;
+                            if (at < bytes) word = (word << 8) | raw[at];
+                        }
+                        __atomic_store_n(&cheeseburger_usb_mux_pkt[base + i], word, __ATOMIC_RELEASE);
+                    }
+                }
+            }
+        }
         if (physical(tag->endpoint)==1 || completion.result!=USB::Result::Success) {
             UInt64 diagnostic[]={UInt64(tag->endpoint),cookie,UInt64(completion.result),completion.bytes,
                 tag->lengthOrFrameCount};
