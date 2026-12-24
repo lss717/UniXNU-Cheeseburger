@@ -313,6 +313,9 @@ private:
             cheeseburger_usb_read_le32(
                 static_cast<const uint8_t *>(debug->getBytesNoCopy())) == 1U;
         ml_usb_console_arm(policy.cdc_requested != 0 || debug_requested);
+        if (debug_requested != 0 && policy.cdc_requested == 0U) {
+            cheeseburger_usb_arm_mux_debug();
+        }
         if (node != nullptr) {
             node->release();
         }

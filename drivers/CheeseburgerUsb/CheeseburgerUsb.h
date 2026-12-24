@@ -92,6 +92,10 @@ extern volatile uint32_t cheeseburger_usb_mux_diag[8];
 /* Last bulk data packet words for the debug-only U1 page.
  * [0..5] last OUT, [6..11] last IN, big-endian byte order. */
 extern volatile uint32_t cheeseburger_usb_mux_pkt[16];
+/* Debug-only: enable AppleUSBDeviceMux runtime DebugLevel as soon as the
+ * prelinked mux service matches.  No effect unless /chosen/unixnu-log selects
+ * debug logging without requesting CDC. */
+extern void cheeseburger_usb_arm_mux_debug(void);
 /* Private CDC transport counters retained for the STATUS frame.
  * [0] control calls [1] control handled [2] RX submit [3] RX complete
  * [4] RX abort [5] TX submit [6] TX complete [7] TX abort

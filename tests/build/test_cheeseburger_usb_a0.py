@@ -229,6 +229,13 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('words[0] == 6U', (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8'))
         self.assertIn('Debug-only AppleUSBDeviceMux page', observe)
         self.assertIn('cb_obs_compact_redraw', observe)
+        usb_log = (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp').read_text(encoding='utf-8')
+        usb_driver = (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8')
+        self.assertIn('cheeseburger_usb_arm_mux_debug', usb_driver)
+        self.assertIn('AppleUSBDeviceMux', usb_log)
+        self.assertIn('DebugLevel', usb_log)
+        self.assertIn('addMatchingNotification', usb_log)
+        self.assertIn('mux->setProperties(properties)', usb_log)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('if (ok) cb_obs_compact_redraw();', gop)
 
