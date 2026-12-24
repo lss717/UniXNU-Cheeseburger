@@ -136,7 +136,7 @@ template<class API> class DeviceBounce {
     bool deviceWrites = false, live = false, copiedBack = false;
     Result copyResult = Result::Success;
     DMAState state = DMAState::Empty;
-    uint8_t diag[16]{};
+    uint8_t diag[24]{};
     uint8_t diagBytes = 0;
     bool diagReceive = false;
 

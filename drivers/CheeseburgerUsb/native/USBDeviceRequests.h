@@ -45,7 +45,7 @@ public:
         uint64_t cookie = 0;
         Result result = Result::NotReady;
         uint32_t bytes = 0;
-        uint8_t diagnostic[16]{};
+        uint8_t diagnostic[24]{};
         uint8_t diagnosticBytes = 0;
         bool diagnosticReceive = false;
     };
