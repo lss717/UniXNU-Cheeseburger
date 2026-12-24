@@ -115,7 +115,7 @@ python3 scripts/device_identity.py check cheeseburger-01
 ```
 
 - Git ignores `device-identity/cheeseburger-01.toml` and its parent directory. Back up the file separately, securely copy the same file between Windows and Mac, and restore it if lost. Use a different alias for each phone.
-- `device_serial` combines `CB5` with 16 Base32 characters from 10 random bytes. Creation refuses to overwrite an existing file. The tool prints only the last four characters.
+- `device_serial` combines `CB5` with 7 random Base32 characters for a total of 10 characters. Creation refuses to overwrite an existing file. The tool prints only the last four characters.
 - `model_number` defaults to the project code `MCB05` and accepts 1–16 uppercase letters or digits. The default region suffix `CH/A` gives `MCB05CH/A`. Override the fields with `--model-number` and `--region-info`. To change these fields later, edit `model_number` and `region_info` while preserving the serial. These are project identifiers with no Apple-issued retail identity.
 
 Append `--device-identity cheeseburger-01` to your existing `./unixnu build payload` command, keeping your device, platform seed and Data arguments. Run `./unixnu bootimg` as usual. Use the same alias for all three logging modes. The build checks the ADT root properties `serial-number`, `model-number` and optional `region-info`. For a manual check, substitute your actual output path below.

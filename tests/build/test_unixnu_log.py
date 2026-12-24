@@ -302,13 +302,14 @@ class DebugDisplayControlTests(unittest.TestCase):
     def test_serial_hides_only_after_successful_surface_copy(self):
         patch = (ROOT / "devices/cheeseburger/patches/xnu/cheeseburger-desktop-observe.patch").read_text(encoding="utf-8")
         gop = (ROOT / "drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp").read_text(encoding="utf-8")
-        self.assertIn("if (ok) cb_obs_compact_redraw(surface != nullptr);", gop)
+        self.assertIn("if (ok) cb_obs_compact_redraw(surface != nullptr && dstNonblack != 0);", gop)
         self.assertIn("if (presented) __atomic_store_n(&cb_first_frame, true", patch)
         self.assertIn("cb_obs_serial_mode = (value == 2U)", patch)
         self.assertIn("cb_obs_serial_mode && __atomic_load_n(&cb_first_frame", patch)
         self.assertIn("if (!cb_background_valid)", patch)
         self.assertIn("((pixel & 0x00fefefeu) >> 1)", patch)
-        self.assertIn("if (cb_obs_serial_mode || !cheeseburger_fb_prepare()) return;", patch)
+        self.assertIn('snprintf(line1, sizeof(line1), "HB%06uS", seconds)', patch)
+        self.assertIn("if (!cb_background) {", patch)
 
     def test_boot_console_uses_debug_policy(self):
         loader = (ROOT / "package/UniXNUPkg/Library/UniXNULib/Main.c").read_text(encoding="utf-8")

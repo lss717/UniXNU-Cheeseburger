@@ -117,7 +117,7 @@ python3 scripts/device_identity.py check cheeseburger-01
 ```
 
 - 配置保存在 `device-identity/cheeseburger-01.toml`，整个目录已由 Git 忽略。请单独备份，在 Windows 与 Mac 间安全复制同一份文件。文件丢失时恢复备份。换手机时使用新别名。
-- `device_serial` 由 `CB5` 和 10 个随机字节的 16 位 Base32 编码组成。重复创建会失败。工具只显示末四位。
+- `device_serial` 由 `CB5` 和 7 位随机 Base32 字符组成，共 10 位。重复创建会失败。工具只显示末四位。
 - `model_number` 默认使用项目编号 `MCB05`，允许 1–16 位大写英文字母或数字。地区后缀默认为 `CH/A`，组合为 `MCB05CH/A`。可用 `--model-number` 和 `--region-info` 分别指定。已有配置可单独编辑 `model_number` 和 `region_info`，保留原序列号。两者均为项目配置，不代表 Apple 分配的销售身份。
 
 在原有 `./unixnu build payload` 命令中追加 `--device-identity cheeseburger-01`，保留原有设备、平台种子和 Data 参数，然后照常运行 `./unixnu bootimg`。三种日志模式均使用同一别名。构建时校验 ADT 根节点的 `serial-number`、`model-number` 和可选的 `region-info`。手动复核时，将下方路径替换为实际输出路径。

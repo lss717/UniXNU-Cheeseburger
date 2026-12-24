@@ -1,5 +1,4 @@
 """Private OnePlus 5 identity files. Never derive a serial from hardware identifiers."""
-import base64
 import os
 from pathlib import Path
 import re
@@ -22,7 +21,7 @@ def properties(values):
         raise Error('Expected device_serial, model_number and region_info in identity file')
     result = {}
     for key, attr, pattern in (
-            ('device_serial', 'serial-number', r'CB5[A-Z2-7]{16}'),
+            ('device_serial', 'serial-number', r'CB5[A-Z2-7]{7}'),
             ('model_number', 'model-number', r'[A-Z0-9]{1,16}'),
             ('region_info', 'region-info', r'(?:[A-Z0-9]{1,4}/[A-Z])?')):
         value = values[key]
@@ -56,7 +55,7 @@ def create(root, alias, model_number, region_info):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.exists():
         raise Error(f'{path.name} already exists. Use check to verify it.')
-    serial = 'CB5' + base64.b32encode(secrets.token_bytes(10)).decode('ascii')
+    serial = 'CB5' + ''.join(secrets.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567') for _ in range(7))
     values = dict(device_serial=serial, model_number=model_number, region_info=region_info)
     properties(values)
     if any(read(other)['device_serial'] == serial for other in path.parent.glob('*.toml')):
