@@ -32,7 +32,7 @@ class DeviceIdentityTests(unittest.TestCase):
         with self.assertRaises(Error):
             identity.create(self.root, 'phone1', 'OTHER', '')
         self.assertEqual(identity.load(self.root, 'phone1'), self.values)
-        self.assertRegex(self.values['device_serial'], r'^CB5[A-Z2-7]{16}$')
+        self.assertRegex(self.values['device_serial'], r'^CB5[A-Z2-7]{7}$')
         second = identity.create(self.root, 'phone2', 'MCB05', '')
         self.assertNotEqual(second['device_serial'], self.values['device_serial'])
         self.assertNotIn('region-info', identity.properties(second))

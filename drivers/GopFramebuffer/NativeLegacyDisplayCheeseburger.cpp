@@ -1199,7 +1199,7 @@ void NativeLegacyDisplay::kickSwapQueue() {
             dstNonblack = dstPoints = 0;
             dstHash = 0;
         }
-        if (ok) cb_obs_compact_redraw(surface != nullptr);
+        if (ok) cb_obs_compact_redraw(surface != nullptr && dstNonblack != 0);
         if (!ok) {
             native_legacy_transfer_status = kIOReturnIOError;
             break;
