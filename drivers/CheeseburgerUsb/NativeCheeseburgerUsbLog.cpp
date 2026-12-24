@@ -64,6 +64,10 @@ char firstMuxOut[128];
 uint32_t muxSubmitAtData[4];
 uint32_t muxFailAtData[4];
 uint32_t muxCompleteAtData[4];
+volatile uint32_t muxEventsSeen;
+volatile uint32_t muxEventsAtData;
+volatile uint32_t muxGateAtData[2];
+IOService *volatile muxService;
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -92,6 +96,71 @@ void copyMuxLine(char *destination,size_t capacity,const char *line,
         ++i;
     }
     destination[i]=0;
+}
+
+inline uint32_t loadMuxU32(const volatile uint8_t *base,size_t offset) {
+    return __atomic_load_n(reinterpret_cast<const volatile uint32_t *>(base + offset),__ATOMIC_ACQUIRE);
+}
+
+inline uintptr_t loadMuxPointer(const volatile uint8_t *base,size_t offset) {
+    return __atomic_load_n(reinterpret_cast<const volatile uintptr_t *>(base + offset),__ATOMIC_ACQUIRE);
+}
+
+inline uint8_t loadMuxU8(const volatile uint8_t *base,size_t offset) {
+    return __atomic_load_n(base + offset,__ATOMIC_ACQUIRE);
+}
+
+/* Read-only, bounded snapshot of the exact 20G81 AppleUSBDeviceMux fields
+ * checked at entry to sendMuxSegment.  The service is retained by the match
+ * callback before this snapshot runs, and the callback is invoked from the
+ * mux input thread while its session list is live. */
+void snapshotMuxGate() {
+    IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
+    if(mux==nullptr) {
+        __atomic_store_n(&muxGateAtData[0],0U,__ATOMIC_RELEASE);
+        return;
+    }
+    const volatile uint8_t *muxBytes=reinterpret_cast<const volatile uint8_t *>(mux);
+    const uintptr_t session=loadMuxPointer(muxBytes,0x178);
+    const uint32_t inflight=loadMuxU32(muxBytes,0xf4);
+    const uintptr_t writeHead=loadMuxPointer(muxBytes,0x100);
+    const uint32_t active=loadMuxU32(muxBytes,0xc0);
+    const uint8_t blocked=loadMuxU8(muxBytes,0xd8);
+    uint32_t state=0;
+    uintptr_t socket=0;
+    uintptr_t receiveData=0;
+    if(session!=0) {
+        const volatile uint8_t *sessionBytes=reinterpret_cast<const volatile uint8_t *>(session);
+        state=loadMuxU32(sessionBytes,0x20);
+        socket=loadMuxPointer(sessionBytes,0x40);
+        receiveData=loadMuxPointer(sessionBytes,0x58);
+    }
+    uint32_t mask=0x80U; /* retained mux service */
+    if(state==2U)mask|=1U;
+    if(inflight<=1U)mask|=2U;
+    if(writeHead!=0)mask|=4U;
+    if(socket!=0)mask|=8U;
+    if(active!=0)mask|=16U;
+    if(blocked==0)mask|=32U;
+    if(receiveData!=0)mask|=64U;
+    const uint32_t packed=mask | ((inflight>15U?15U:inflight)<<8) |
+        ((state>15U?15U:state)<<12);
+    __atomic_store_n(&muxGateAtData[0],packed,__ATOMIC_RELEASE);
+}
+
+void noteMuxEvents(const char *line,unsigned long length) {
+    uint32_t bits=0;
+    if(containsText(line,length,"handleConnectResult"))bits|=1U<<0;
+    if(containsText(line,length,"newSession"))bits|=1U<<1;
+    if(containsText(line,length,"sessionUpcall"))bits|=1U<<2;
+    if(containsText(line,length,"sock_receive returned errno"))bits|=1U<<3;
+    if(containsText(line,length,"OUT "))bits|=1U<<4;
+    if(containsText(line,length,"send error"))bits|=1U<<5;
+    if(containsText(line,length,"socketIsClosed"))bits|=1U<<6;
+    if(containsText(line,length,"handleMuxTCPInput"))bits|=1U<<7;
+    if(containsText(line,length,"Copying"))bits|=1U<<8;
+    if(containsText(line,length,"Injecting"))bits|=1U<<9;
+    if(bits!=0)__atomic_fetch_or(&muxEventsSeen,bits,__ATOMIC_RELEASE);
 }
 
 bool isMuxFailure(const char *line,unsigned long length) {
@@ -135,6 +204,7 @@ void captureMuxLine(const char *line,unsigned long length) {
        !containsText(line,length,"sock_")&&
        !containsText(line,length,"IN  ")&&
        !containsText(line,length,"OUT "))return;
+    noteMuxEvents(line,length);
     copyMuxLine(lastMuxLog,sizeof(lastMuxLog),line,length);
     if(firstMuxError[0]==0&&isMuxFailure(line,length)) {
         copyMuxLine(firstMuxError,sizeof(firstMuxError),line,length);
@@ -143,6 +213,7 @@ void captureMuxLine(const char *line,unsigned long length) {
         copyMuxLine(firstMuxIgnore,sizeof(firstMuxIgnore),line,length);
     }
     if(firstMuxSendTrace[0]==0&&isMuxSendTrace(line,length)) {
+        if(containsText(line,length,"Copying"))snapshotMuxGate();
         copyMuxLine(firstMuxSendTrace,sizeof(firstMuxSendTrace),line,length);
     }
     if(firstMuxData[0]==0&&hasMuxPayload(line,length)) {
@@ -154,6 +225,7 @@ void captureMuxLine(const char *line,unsigned long length) {
             __atomic_store_n(&muxCompleteAtData[i],
                 __atomic_load_n(&cheeseburger_usb_mux_ep_complete[i],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
         }
+        __atomic_store_n(&muxEventsAtData,__atomic_load_n(&muxEventsSeen,__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
         copyMuxLine(firstMuxData,sizeof(firstMuxData),line,length);
     }
     if(firstMuxOut[0]==0&&firstMuxData[0]!=0&&containsText(line,length,"OUT ")) {
@@ -228,14 +300,27 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
         return __atomic_load_n(&values[index],__ATOMIC_ACQUIRE)-snapshot[index];
     };
-    p=appendText(p,"2S");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,2));
-    p=appendText(p," 2F");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_fail,muxFailAtData,2));
-    p=appendText(p," 2C");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,2));
-    p=appendText(p," 3S");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,3));
-    p=appendText(p," 3F");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_fail,muxFailAtData,3));
-    p=appendText(p," 3C");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,3));
-    p=appendText(p," R");p=appendHex32(p,
-        __atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE));
+    const auto nibble = [](char *&at,uint32_t value) {
+        (void)appendHexNibble(at,value);
+    };
+    const auto byte = [&](char *&at,uint32_t value) {
+        nibble(at,(value>>4)&15U);nibble(at,value&15U);
+    };
+    p=appendText(p,"D2");nibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,2));
+    *p++='/';nibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,2));
+    p=appendText(p," D3");nibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,3));
+    *p++='/';nibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,3));
+    p=appendText(p," T3");byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_submit[3],__ATOMIC_ACQUIRE));
+    *p++='/';byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_complete[3],__ATOMIC_ACQUIRE));
+    const uint32_t gate=__atomic_load_n(&muxGateAtData[0],__ATOMIC_ACQUIRE);
+    p=appendText(p," G");byte(p,(gate>>0)&0xffU);
+    p=appendText(p," F");nibble(p,(gate>>8)&15U);
+    p=appendText(p," S");nibble(p,(gate>>12)&15U);
+    const uint32_t events=__atomic_load_n(&muxEventsSeen,__ATOMIC_ACQUIRE)&
+        ~__atomic_load_n(&muxEventsAtData,__ATOMIC_ACQUIRE);
+    p=appendText(p," E");byte(p,(events>>8)&0xffU);byte(p,events&0xffU);
+    p=appendText(p," R");byte(p,(__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)>>8)&0xffU);
+    byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)&0xffU);
     *p=0;
     strlcpy(out,line,capacity);
 }
@@ -254,6 +339,12 @@ void setMuxDebugState(uint32_t state,const char *note) {
 
 void configureMuxDebug(IOService *mux) {
     if(mux==nullptr)return;
+    if(__atomic_load_n(&muxService,__ATOMIC_ACQUIRE)==nullptr) {
+        mux->retain();
+        IOService *expected=nullptr;
+        if(!__atomic_compare_exchange_n(&muxService,&expected,mux,false,
+            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))mux->release();
+    }
     OSDictionary *properties=OSDictionary::withCapacity(1);
     OSNumber *level=OSNumber::withNumber(static_cast<unsigned long long>(15U),32U);
     bool prepared=false;
