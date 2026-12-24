@@ -197,6 +197,7 @@ struct QcomUSBDevice::State {
     }
     void completed(unsigned ep, const DWC3::TransferCompletion &c) {
         if (ep >= 2) {
+            if (ep < 4) __atomic_add_fetch(&cheeseburger_usb_mux_ep_complete[ep], 1U, __ATOMIC_RELAXED);
             __atomic_add_fetch(&cheeseburger_usb_mux_diag[6], 1U, __ATOMIC_RELAXED);
             const UInt32 packed = (UInt32(ep) & 0xffU) |
                 ((UInt32(c.result) & 0xffU) << 8) |
@@ -1398,9 +1399,12 @@ IOReturn QcomUSBDevice::submitPrepared(unsigned ep, const DWC3::DMASegment *segm
                                      unsigned count, UInt32 length, UInt64 cookie) {
     if (!fState || !cookie || ep >= fState->endpointCount) return kIOReturnBadArgument;
     if (ep == 1) __atomic_add_fetch(&cheeseburger_usb_ctl_diag[7], 1U, __ATOMIC_RELAXED);
-    if (ep >= 2) __atomic_add_fetch(&cheeseburger_usb_mux_diag[5], 1U, __ATOMIC_RELAXED);
+    if (ep >= 2) {
+        __atomic_add_fetch(&cheeseburger_usb_mux_diag[5], 1U, __ATOMIC_RELAXED);
+        if (ep < 4) __atomic_add_fetch(&cheeseburger_usb_mux_ep_submit[ep], 1U, __ATOMIC_RELAXED);
+    }
     auto &s = *fState;
-    return s.gated([&] {
+    const IOReturn result = s.gated([&] {
         if (!s.accepts() || !s.running || s.session.suspended() || !s.endpoints[ep].enabled) return kIOReturnNotReady;
         if (ep == 0) return kIOReturnUnsupported;
         if (ep == 1) {
@@ -1421,4 +1425,11 @@ IOReturn QcomUSBDevice::submitPrepared(unsigned ep, const DWC3::DMASegment *segm
         return ioResult(s.endpoints[ep].td->submit(segments, count, length,
             s.endpoints[ep].config.maximumPacketSize, DWC3::TRBType::Normal, cookie));
     });
+    if (ep < 4) {
+        __atomic_store_n(&cheeseburger_usb_mux_ep_last_status[ep], UInt32(result), __ATOMIC_RELEASE);
+        if (result != kIOReturnSuccess) {
+            __atomic_add_fetch(&cheeseburger_usb_mux_ep_fail[ep], 1U, __ATOMIC_RELAXED);
+        }
+    }
+    return result;
 }

@@ -89,6 +89,11 @@ extern volatile uint32_t cheeseburger_usb_ctl_diag[12];
  * [3] activate failures [4] non-control ioGated calls [5] bulk submissions
  * [6] bulk completions [7] last completion: ep | result<<8 | bytes_lo16<<16 */
 extern volatile uint32_t cheeseburger_usb_mux_diag[8];
+/* Per-endpoint mux submission diagnostics.  Index by physical endpoint. */
+extern volatile uint32_t cheeseburger_usb_mux_ep_submit[4];
+extern volatile uint32_t cheeseburger_usb_mux_ep_fail[4];
+extern volatile uint32_t cheeseburger_usb_mux_ep_complete[4];
+extern volatile uint32_t cheeseburger_usb_mux_ep_last_status[4];
 /* Last bulk data packet words for the debug-only U1 page.
  * [0..5] last OUT, [6..11] last IN, big-endian byte order. */
 extern volatile uint32_t cheeseburger_usb_mux_pkt[16];
