@@ -50,3 +50,6 @@ __pycache__/
 .env
 local.toml
 unixnu.local.toml
+
+# Private per-device serial numbers and generation temp files
+/device-identity/

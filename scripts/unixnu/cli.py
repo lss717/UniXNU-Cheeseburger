@@ -107,9 +107,13 @@ def parser():
     f.add_argument('--update', action='store_true', help='ignore the lock and move to the newest ref')
     sub.add_parser('tree', parents=[c], help='assemble the build tree')
     b = sub.add_parser('build', parents=[c], help='build kernel, package and firmware')
+    identity_option = dict(metavar='ALIAS', help='embed a private Cheeseburger serial from device-identity/ALIAS.toml')
+    b.add_argument('--device-identity', **identity_option)
     b.add_argument('steps', nargs='*', choices=STEPS + OPTIONAL_STEPS + ('all', 'prelink'), default=['all'])
     for step in STEPS + OPTIONAL_STEPS + ('prelink',):
         shortcut = sub.add_parser(step, parents=[c], help=f'alias for build {step}')
+        if step == 'payload':
+            shortcut.add_argument('--device-identity', **identity_option)
         shortcut.set_defaults(steps=[step])
     i = sub.add_parser('bootimg', parents=[c], help='pack the boot image from the firmware volume and a device tree')
     i.add_argument('--fd', metavar='FILE', help='firmware volume with UniXNU, DarwinBoot and payload filesystem support (default: build firmware output under --uefi)')
@@ -202,6 +206,8 @@ def cmd_build(ctx):
     steps = ctx.args.steps
     if 'all' in steps:
         steps = list(STEPS)
+    if getattr(ctx.args, 'device_identity', None) is not None and 'payload' not in steps:
+        raise Error('--device-identity requires the payload step')
     if 'userdata' in steps:
         userdata.build(ctx, ctx.args.dry_run)
         steps = [step for step in steps if step != 'userdata']

@@ -105,6 +105,27 @@ The main repository contains both its component sources and the OnePlus 5 device
 | SMS | ⏳ Planned |  |
 | VoLTE | ⏳ Planned |  |
 
+## OnePlus 5 model and serial numbers
+
+Create one private file per phone from the repository root with Python 3.11 or newer. On Windows, use `python` if needed.
+
+```sh
+python3 scripts/device_identity.py create cheeseburger-01
+python3 scripts/device_identity.py check cheeseburger-01
+```
+
+- Git ignores `device-identity/cheeseburger-01.toml` and its parent directory. Back up the file separately, securely copy the same file between Windows and Mac, and restore it if lost. Use a different alias for each phone.
+- `device_serial` combines `CB5` with 16 Base32 characters from 10 random bytes. Creation refuses to overwrite an existing file. The tool prints only the last four characters.
+- `model_number` defaults to the project code `MCB05` and accepts 1–16 uppercase letters or digits. The default region suffix `CH/A` gives `MCB05CH/A`. Override the fields with `--model-number` and `--region-info`. To change these fields later, edit `model_number` and `region_info` while preserving the serial. These are project identifiers with no Apple-issued retail identity.
+
+Append `--device-identity cheeseburger-01` to your existing `./unixnu build payload` command, keeping your device, platform seed and Data arguments. Run `./unixnu bootimg` as usual. Use the same alias for all three logging modes. The build checks the ADT root properties `serial-number`, `model-number` and optional `region-info`. For a manual check, substitute your actual output path below.
+
+```sh
+python3 scripts/device_identity.py check cheeseburger-01 --adt /path/to/payload/stage/EFI/UniXNU/Payloads/kernel.macho.adt
+```
+
+The build preserves `iPhone10,2`, `D21AP` and the USB configuration. Verify About and paired system values separately on hardware. **Private images contain the full serial.** For public builds, omit the option and rebuild both the payload and boot image. Repacking an old payload retains its identifiers.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

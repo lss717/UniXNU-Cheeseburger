@@ -107,6 +107,27 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 | 短信 | ⏳ 待适配 |  |
 | VoLTE | ⏳ 待适配 |  |
 
+## 一加 5 的型号号码与序列号
+
+每台手机只生成一次私有配置。在仓库根目录使用 Python 3.11 或更新版本，Windows 可将 `python3` 换成 `python`。
+
+```sh
+python3 scripts/device_identity.py create cheeseburger-01
+python3 scripts/device_identity.py check cheeseburger-01
+```
+
+- 配置保存在 `device-identity/cheeseburger-01.toml`，整个目录已由 Git 忽略。请单独备份，在 Windows 与 Mac 间安全复制同一份文件。文件丢失时恢复备份。换手机时使用新别名。
+- `device_serial` 由 `CB5` 和 10 个随机字节的 16 位 Base32 编码组成。重复创建会失败。工具只显示末四位。
+- `model_number` 默认使用项目编号 `MCB05`，允许 1–16 位大写英文字母或数字。地区后缀默认为 `CH/A`，组合为 `MCB05CH/A`。可用 `--model-number` 和 `--region-info` 分别指定。已有配置可单独编辑 `model_number` 和 `region_info`，保留原序列号。两者均为项目配置，不代表 Apple 分配的销售身份。
+
+在原有 `./unixnu build payload` 命令中追加 `--device-identity cheeseburger-01`，保留原有设备、平台种子和 Data 参数，然后照常运行 `./unixnu bootimg`。三种日志模式均使用同一别名。构建时校验 ADT 根节点的 `serial-number`、`model-number` 和可选的 `region-info`。手动复核时，将下方路径替换为实际输出路径。
+
+```sh
+python3 scripts/device_identity.py check cheeseburger-01 --adt /path/to/payload/stage/EFI/UniXNU/Payloads/kernel.macho.adt
+```
+
+保持 `iPhone10,2`、`D21AP` 和原 USB 配置不变。镜像回读只验证写入，关于本机与配对后系统返回值需另行实测。**私人镜像含完整编号**。发布通用镜像前去掉该参数，重新构建 payload 和 bootimg，不能仅重新打包旧 payload。
+
 ## 参与贡献
 
 见 [CONTRIBUTING.md](CONTRIBUTING.md)。

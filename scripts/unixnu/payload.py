@@ -261,6 +261,13 @@ def build(ctx, kernel=None):
                 not 1 <= int.from_bytes(policy_header[16:24], 'little') <= 16 or
                 int.from_bytes(policy_header[24:32], 'little') != policies.stat().st_size):
             raise Error(f'Invalid root-policy bundle header: {policies}')
+    alias = getattr(args, 'device_identity', None)
+    device_identity = None
+    if alias is not None:
+        from . import identity
+        if ctx.schema_version != 2 or ctx.device.name != 'cheeseburger':
+            raise Error('--device-identity requires the Cheeseburger schema v2 payload')
+        device_identity = identity.load(ctx.root, alias)
     seed = getattr(args, 'unique_chip_id', None) or os.environ.get('UNIXNU_UNIQUE_CHIP_ID')
     adt = spec.get('adt', {})
     if adt.get('unique_chip_id') == 'required' and not seed:
@@ -329,9 +336,13 @@ def build(ctx, kernel=None):
     if ctx.schema_version == 2:
         from .devicetree import compile_hardware, generate
         dtb = compile_hardware(ctx)
-        (payloads / 'kernel.macho.adt').write_bytes(generate(
+        adt_path = payloads / 'kernel.macho.adt'
+        adt_path.write_bytes(generate(
             dtb, ctx.board, unique_chip_id=seed, data=bool(data), trust=bool(trust), addon=bool(addon),
-            root_policies=bool(policies)))
+            root_policies=bool(policies), device_identity=device_identity))
+        if device_identity is not None:
+            identity.verify(adt_path.read_bytes(), device_identity)
+            log(f'ADT identity verified (ending in {device_identity["device_serial"][-4:]})')
     else:
         command = ['python3', ctx.tree / adt['tool'], '--output', payloads / 'kernel.macho.adt', '--dram-size', str(spec['dram_size'])]
         for key, flag in (('owned_memory_size', '--owned-memory-size'), ('root_match_volume_uuid', '--root-match-volume-uuid'),
