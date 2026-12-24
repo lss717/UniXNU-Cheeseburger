@@ -299,6 +299,25 @@ class DebugDisplayControlTests(unittest.TestCase):
         self.assertIn("cb_obs_debug_enabled = (value == 1U)", patch)
         self.assertIn("__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0", patch)
 
+    def test_serial_hides_only_after_successful_surface_copy(self):
+        patch = (ROOT / "devices/cheeseburger/patches/xnu/cheeseburger-desktop-observe.patch").read_text(encoding="utf-8")
+        gop = (ROOT / "drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp").read_text(encoding="utf-8")
+        self.assertIn("if (ok) cb_obs_compact_redraw(surface != nullptr);", gop)
+        self.assertIn("if (presented) __atomic_store_n(&cb_first_frame, true", patch)
+        self.assertIn("cb_obs_serial_mode = (value == 2U)", patch)
+        self.assertIn("cb_obs_serial_mode && __atomic_load_n(&cb_first_frame", patch)
+        self.assertIn("if (!cb_background_valid)", patch)
+        self.assertIn("((pixel & 0x00fefefeu) >> 1)", patch)
+        self.assertIn("if (cb_obs_serial_mode || !cheeseburger_fb_prepare()) return;", patch)
+
+    def test_boot_console_uses_debug_policy(self):
+        loader = (ROOT / "package/UniXNUPkg/Library/UniXNULib/Main.c").read_text(encoding="utf-8")
+        darwin = (ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c").read_text(encoding="utf-8")
+        self.assertIn("mBootLogEnabled = Config.Debug;", loader)
+        self.assertLess(loader.index("if (!mBootLogEnabled)"), loader.index("AsciiVSPrint"))
+        self.assertIn('if (DebugEnabled) Print (L"DARWINBOOT: command line', darwin)
+        self.assertIn('if (DebugEnabled) {\n    DEBUG ((DEBUG_ERROR,', darwin)
+
     def test_boot_menu_diag_requires_debug_and_nonempty_retained_value(self):
         config = (ROOT / "package/UniXNUPkg/Library/UniXNULib/Config.c").read_text(encoding="utf-8")
         self.assertIn('Logging         = TomlGet (Root, "logging");', config)

@@ -257,7 +257,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_mux_peer_text', usb_log)
         self.assertIn('formatMuxCounterLine', usb_log)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
-        self.assertIn('if (ok) cb_obs_compact_redraw();', gop)
+        self.assertIn('if (ok) cb_obs_compact_redraw(surface != nullptr);', gop)
 
 
     def test_control_request_state_change_uses_the_family_notification_slot(self):

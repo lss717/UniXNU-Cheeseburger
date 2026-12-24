@@ -185,7 +185,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertIn('native_legacy_sample_src_nonblack', patch)
         self.assertIn('native_legacy_sample_dst_nonblack', patch)
         self.assertIn('extern volatile unsigned int native_legacy_scaler_xform_ok;', patch)
-        self.assertIn('__atomic_load_n(&native_legacy_scaler_xform_ok, __ATOMIC_ACQUIRE) != 0)', patch)
+        self.assertIn('cb_obs_serial_mode && __atomic_load_n(&cb_first_frame, __ATOMIC_ACQUIRE)', patch)
         self.assertNotIn('(void)cheeseburger_fb_status(cb_obs_redraw_text)', patch)
         self.assertNotIn('(void)cheeseburger_fb_status(text)', patch)
         self.assertNotIn('cb_obs_frame_a_drawn = (unsigned int)cheeseburger_fb_paint_pattern', patch)
