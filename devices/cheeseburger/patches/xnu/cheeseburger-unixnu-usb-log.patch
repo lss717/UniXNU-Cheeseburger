@@ -8,7 +8,7 @@
  
  SECURITY_READ_ONLY_LATE(unsigned int) serialmode;                               /* Serial mode keyboard and console control */
  
-@@ -181,7 +182,8 @@
+@@ -181,6 +182,7 @@
  	info->str[info->pos] = '\0';
  	/* if newline, then try output to console */
  	if (ch == '\n' && info->flags & CONS_PB_WRITE_NEWLINE) {
@@ -37,7 +37,7 @@
  	if (__improbable((!idle_enable))) {
  		idle_disallowed = true;
  	} else if (__improbable(cpu_data_ptr->cpu_signal & SIGPdisabled)) {
-@@ -636,7 +640,8 @@
+@@ -636,6 +640,7 @@
  	uint64_t        new_idle_timeout_ticks = 0x0ULL;
  	cpu_data_t     *cpu_data_ptr = getCpuDatap();
  
@@ -57,7 +57,7 @@
  
  #ifdef CONFIG_MACH_APPROXIMATE_TIME
  #include <machine/commpage.h>  /* for commpage_update_mach_approximate_time */
-@@ -107,7 +109,9 @@
+@@ -107,6 +109,8 @@
  
  	assert(processor == current_processor());
  	assert(thread == current_thread());
