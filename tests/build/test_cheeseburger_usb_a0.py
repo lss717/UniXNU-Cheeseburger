@@ -238,6 +238,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('mux->setProperties(properties)', usb_log)
         self.assertIn('firstMuxError', usb_log)
         self.assertIn('isMuxFailure', usb_log)
+        self.assertIn('firstMuxData', usb_log)
+        self.assertIn('formatMuxCounterLine', usb_log)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('if (ok) cb_obs_compact_redraw();', gop)
 

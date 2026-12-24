@@ -57,6 +57,7 @@ uint64_t uiSummaryUs;
 
 char lastMuxLog[128];
 char firstMuxError[128];
+char firstMuxData[128];
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -94,6 +95,21 @@ bool isMuxFailure(const char *line,unsigned long length) {
            containsText(line,length,"I don't know why");
 }
 
+bool hasMuxPayload(const char *line,unsigned long length) {
+    if(!containsText(line,length,"IN  "))return false;
+    for(unsigned long i=0;i<length;++i) {
+        if(line[i]!='(')continue;
+        unsigned long value=0;
+        unsigned long j=i+1U;
+        while(j<length&&line[j]>='0'&&line[j]<='9') {
+            value=value*10U+static_cast<unsigned long>(line[j]-'0');
+            ++j;
+        }
+        if(j>i+1U&&j<length&&line[j]==')'&&value>0U)return true;
+    }
+    return false;
+}
+
 void captureMuxLine(const char *line,unsigned long length) {
     if(!containsText(line,length,"handleMuxTCPInput")&&
        !containsText(line,length,"handleConnectResult")&&
@@ -104,6 +120,9 @@ void captureMuxLine(const char *line,unsigned long length) {
     copyMuxLine(lastMuxLog,sizeof(lastMuxLog),line,length);
     if(firstMuxError[0]==0&&isMuxFailure(line,length)) {
         copyMuxLine(firstMuxError,sizeof(firstMuxError),line,length);
+    }
+    if(firstMuxData[0]==0&&hasMuxPayload(line,length)) {
+        copyMuxLine(firstMuxData,sizeof(firstMuxData),line,length);
     }
     muxLogCaptured=true;
     __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
@@ -159,6 +178,31 @@ char *appendHex32(char *out,uint32_t value) {
     static const char hex[]="0123456789abcdef";
     for(int shift=28;shift>=0;shift-=4)*out++=hex[(value>>shift)&15];
     return out;
+}
+
+char *appendHex16(char *out,uint32_t value) {
+    static const char hex[]="0123456789abcdef";
+    for(int shift=12;shift>=0;shift-=4)*out++=hex[(value>>shift)&15];
+    return out;
+}
+
+void formatMuxCounterLine(char *out,size_t capacity) {
+    if(out==nullptr||capacity==0)return;
+    char line[64];char *p=line;
+    p=appendText(p,"C");p=appendHex16(p,
+        __atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE));
+    p=appendText(p," O");p=appendHex32(p,
+        __atomic_load_n(&cheeseburger_usb_mux_pkt[12],__ATOMIC_ACQUIRE));
+    p=appendText(p,"/");p=appendHex16(p,
+        __atomic_load_n(&cheeseburger_usb_mux_pkt[13],__ATOMIC_ACQUIRE));
+    p=appendText(p," I");p=appendHex32(p,
+        __atomic_load_n(&cheeseburger_usb_mux_pkt[14],__ATOMIC_ACQUIRE));
+    p=appendText(p,"/");p=appendHex16(p,
+        __atomic_load_n(&cheeseburger_usb_mux_pkt[15],__ATOMIC_ACQUIRE));
+    p=appendText(p,"L");p=appendHex32(p,
+        __atomic_load_n(&cheeseburger_usb_mux_diag[7],__ATOMIC_ACQUIRE));
+    *p=0;
+    strlcpy(out,line,capacity);
 }
 
 void setMuxDebugState(uint32_t state,const char *note) {
@@ -423,34 +467,26 @@ extern "C" void unixnu_log_cpu_tick(unsigned cpu,unsigned idle) {
     __atomic_store_n(&cpuState[cpu],idle?1u:2u,__ATOMIC_RELAXED);
 }
 extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
-    unsigned int i=0;
+    unsigned int i;
     cheeseburger_usb_arm_mux_debug();
     if(!out||capacity<2U||__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
         if(out&&capacity)out[0]=0;
         return 0;
     }
-    const bool haveError=firstMuxError[0]!=0;
-    const char *primary=haveError?firstMuxError:lastMuxLog;
-    while(i+1U<capacity&&i<44U&&primary[i]) {
-        out[i]=primary[i];
-        ++i;
-    }
-    if(!haveError) {
-        out[i]=0;
-        return (int)i;
-    }
-    while(i<44U&&i+1U<capacity)out[i++]=' ';
-    if(strcmp(lastMuxLog,firstMuxError)!=0) {
-        unsigned int j=0;
-        while(j<44U&&i+j+1U<capacity&&lastMuxLog[j]) {
-            out[i+j]=lastMuxLog[j];
-            ++j;
-        }
-        i+=j;
-    }
+    const char *firstRow=firstMuxError[0]?firstMuxError:
+        (firstMuxData[0]?firstMuxData:lastMuxLog);
+    char secondRow[64];
+    formatMuxCounterLine(secondRow,sizeof(secondRow));
+    for(i=0;i<44U&&i+1U<capacity;++i)
+        out[i]=firstRow[i]?firstRow[i]:' ';
+    i=44U;
+    for(unsigned int j=0;j+1U<capacity-i&&secondRow[j];++j)
+        out[i+j]=secondRow[j];
+    i+=static_cast<unsigned int>(strlen(secondRow));
     out[i]=0;
     return (int)i;
 }
+
 extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) {
     if(!destination||capacity<128||!__atomic_load_n(&txEnabled,__ATOMIC_ACQUIRE))return 0;
     if(!__atomic_load_n(&logArmed,__ATOMIC_ACQUIRE))return 0;
