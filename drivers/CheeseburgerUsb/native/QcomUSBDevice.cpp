@@ -196,6 +196,13 @@ struct QcomUSBDevice::State {
         return true;
     }
     void completed(unsigned ep, const DWC3::TransferCompletion &c) {
+        if (ep >= 2) {
+            __atomic_add_fetch(&cheeseburger_usb_mux_diag[6], 1U, __ATOMIC_RELAXED);
+            const UInt32 packed = (UInt32(ep) & 0xffU) |
+                ((UInt32(c.result) & 0xffU) << 8) |
+                ((UInt32(c.bytes) & 0xffffU) << 16);
+            __atomic_store_n(&cheeseburger_usb_mux_diag[7], packed, __ATOMIC_RELEASE);
+        }
         if (requests.completed(c.cookie, epoch, c.result, c.bytes) != USB::Result::Success) fault = true;
         endpoints[ep].stopDeadline = 0;
         notifyRequests();
@@ -1050,6 +1057,7 @@ UInt32 QcomUSBDevice::getMaxSpeedCapability() {
         IOUSBDeviceConnectionSpeed::Super:IOUSBDeviceConnectionSpeed::High);
 }
 IOReturn QcomUSBDevice::createPipeGated(tCreatePipeParameters &parameters,IOUSBDevicePipe *&pipe) {
+    __atomic_add_fetch(&cheeseburger_usb_mux_diag[0], 1U, __ATOMIC_RELAXED);
     pipe=nullptr;
     if (!fState || !fState->opened || fState->stopping || fState->released ||
         !fState->nub->accepts(this,fState->epoch)) return kIOReturnNotReady;
@@ -1060,6 +1068,7 @@ IOReturn QcomUSBDevice::createPipeGated(tCreatePipeParameters &parameters,IOUSBD
         checked.maximumPacketSize,checked.interval,checked.synchronization);
     setProperty("USBDevicePipeParameters",&parameters,sizeof(parameters));
     const auto status=result==USB::Result::Success ? IOUSBDeviceController::createPipeGated(checked,pipe):ioResult(result);
+    if (status != kIOReturnSuccess) __atomic_add_fetch(&cheeseburger_usb_mux_diag[1], 1U, __ATOMIC_RELAXED);
     setProperty("USBDevicePipeCreateStatus",static_cast<UInt32>(status),32);
     return status;
 }
@@ -1151,7 +1160,11 @@ void QcomUSBDevice::prepareConfiguration(OSArray *) {
 }
 IOReturn QcomUSBDevice::activateEndpoint(int address, int type, int packet, int interval,
                                        tIOUSBDeviceInterfacePipeProperty property) {
-    if (!fState || physical(address) >= fState->endpointCount) return kIOReturnBadArgument;
+    __atomic_add_fetch(&cheeseburger_usb_mux_diag[2], 1U, __ATOMIC_RELAXED);
+    if (!fState || physical(address) >= fState->endpointCount) {
+        __atomic_add_fetch(&cheeseburger_usb_mux_diag[3], 1U, __ATOMIC_RELAXED);
+        return kIOReturnBadArgument;
+    }
     auto &s = *fState; const unsigned ep = physical(address);
     return s.gated([&] {
         if (!s.accepts() || !s.running || ep < 2) return kIOReturnNotReady;
@@ -1172,6 +1185,8 @@ IOReturn QcomUSBDevice::activateEndpoint(int address, int type, int packet, int 
         auto r = s.core.configureEndpoint(config);
         if (r == USB::Result::Success) {
             s.endpoints[ep].config = config;s.endpoints[ep].enabled = true;s.endpoints[ep].stalled=false;
+        } else {
+            __atomic_add_fetch(&cheeseburger_usb_mux_diag[3], 1U, __ATOMIC_RELAXED);
         }
         return ioResult(r);
     });
@@ -1275,6 +1290,7 @@ IOReturn QcomUSBDevice::ioGated(_IOUSBDeviceIORequestTag *tag) {
     if (!fState || !tag) return kIOReturnBadArgument;
     __atomic_add_fetch(&cheeseburger_usb_ctl_diag[10], 1U, __ATOMIC_RELAXED);
     auto &s = *fState; const unsigned ep = physical(tag->endpoint);
+    if (ep >= 2) __atomic_add_fetch(&cheeseburger_usb_mux_diag[4], 1U, __ATOMIC_RELAXED);
     if(ep==1) {
         __atomic_add_fetch(&cheeseburger_usb_ctl_diag[4], 1U, __ATOMIC_RELAXED);
         __atomic_store_n(&cheeseburger_usb_ctl_diag[6],
@@ -1343,6 +1359,7 @@ IOReturn QcomUSBDevice::submitPrepared(unsigned ep, const DWC3::DMASegment *segm
                                      unsigned count, UInt32 length, UInt64 cookie) {
     if (!fState || !cookie || ep >= fState->endpointCount) return kIOReturnBadArgument;
     if (ep == 1) __atomic_add_fetch(&cheeseburger_usb_ctl_diag[7], 1U, __ATOMIC_RELAXED);
+    if (ep >= 2) __atomic_add_fetch(&cheeseburger_usb_mux_diag[5], 1U, __ATOMIC_RELAXED);
     auto &s = *fState;
     return s.gated([&] {
         if (!s.accepts() || !s.running || s.session.suspended() || !s.endpoints[ep].enabled) return kIOReturnNotReady;
