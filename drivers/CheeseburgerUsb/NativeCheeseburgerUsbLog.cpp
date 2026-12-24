@@ -68,6 +68,8 @@ volatile uint32_t muxEventsSeen;
 volatile uint32_t muxEventsAtData;
 volatile uint32_t muxGateAtData[2];
 IOService *volatile muxService;
+volatile uintptr_t muxSessionAtData;
+volatile uint32_t muxSockPeek;
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -97,6 +99,9 @@ void copyMuxLine(char *destination,size_t capacity,const char *line,
     }
     destination[i]=0;
 }
+
+extern "C" int sock_getsockopt(void *so,int level,int optname,
+    void *optval,int *optlen);
 
 inline uint32_t loadMuxU32(const volatile uint8_t *base,size_t offset) {
     return __atomic_load_n(reinterpret_cast<const volatile uint32_t *>(base + offset),__ATOMIC_ACQUIRE);
@@ -146,6 +151,48 @@ void snapshotMuxGate() {
     const uint32_t packed=mask | ((inflight>15U?15U:inflight)<<8) |
         ((state>15U?15U:state)<<12);
     __atomic_store_n(&muxGateAtData[0],packed,__ATOMIC_RELEASE);
+    __atomic_store_n(&muxSessionAtData,session,__ATOMIC_RELEASE);
+    __atomic_store_n(&muxSockPeek,0x00ff0000U,__ATOMIC_RELEASE);
+}
+
+/* Read-only follow-up of the session captured at the first data segment.
+ * Verify it is still linked in the mux session list, read the 0x48 flag
+ * word and query the socket receive queue (SOL_SOCKET/SO_NREAD=0x1020).
+ * A non-zero count proves the local listener wrote a reply the mux has
+ * not delivered yet.  The socket call is only made while the session is
+ * still linked and in state 2. */
+void sampleMuxSessionSocket() {
+    const uintptr_t session=__atomic_load_n(&muxSessionAtData,__ATOMIC_ACQUIRE);
+    IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
+    if(session==0||mux==nullptr) {
+        __atomic_store_n(&muxSockPeek,0x00ff0000U,__ATOMIC_RELEASE);
+        return;
+    }
+    const volatile uint8_t *muxBytes=reinterpret_cast<const volatile uint8_t *>(mux);
+    uintptr_t node=loadMuxPointer(muxBytes,0x178);
+    bool live=false;
+    for(unsigned i=0;i<32U&&node!=0;++i) {
+        if(node==session){live=true;break;}
+        node=loadMuxPointer(reinterpret_cast<const volatile uint8_t *>(node),0);
+    }
+    if(!live) {
+        __atomic_store_n(&muxSockPeek,0x00ff0000U,__ATOMIC_RELEASE);
+        return;
+    }
+    const volatile uint8_t *sessionBytes=reinterpret_cast<const volatile uint8_t *>(session);
+    const uint32_t state=loadMuxU32(sessionBytes,0x20);
+    const uint32_t flags=loadMuxU32(sessionBytes,0x48);
+    const uintptr_t socket=loadMuxPointer(sessionBytes,0x40);
+    uint32_t nread=0xffU;
+    if(socket!=0&&state==2U) {
+        int value=0;
+        int length=static_cast<int>(sizeof(value));
+        if(sock_getsockopt(reinterpret_cast<void *>(socket),0xffff,0x1020,
+                &value,&length)==0&&value>=0)
+            nread=value>0xfe?0xfeU:static_cast<uint32_t>(value);
+    }
+    const uint32_t peek=(flags&0xffU)|((state&0xfU)<<8)|(nread<<16);
+    __atomic_store_n(&muxSockPeek,peek,__ATOMIC_RELEASE);
 }
 
 void noteMuxEvents(const char *line,unsigned long length) {
@@ -296,6 +343,7 @@ char appendHexNibble(char *&out,uint32_t value) {
 
 void formatMuxCounterLine(char *out,size_t capacity) {
     if(out==nullptr||capacity==0)return;
+    sampleMuxSessionSocket();
     char line[64];char *p=line;
     const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
         return __atomic_load_n(&values[index],__ATOMIC_ACQUIRE)-snapshot[index];
@@ -321,6 +369,9 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     p=appendText(p," E");byte(p,(events>>8)&0xffU);byte(p,events&0xffU);
     p=appendText(p," R");byte(p,(__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)>>8)&0xffU);
     byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE)&0xffU);
+    const uint32_t peek=__atomic_load_n(&muxSockPeek,__ATOMIC_ACQUIRE);
+    p=appendText(p," H");byte(p,peek&0xffU);
+    p=appendText(p," N");byte(p,(peek>>16)&0xffU);
     *p=0;
     strlcpy(out,line,capacity);
 }
