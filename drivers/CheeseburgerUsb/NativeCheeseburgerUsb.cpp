@@ -54,6 +54,7 @@ volatile uint32_t cheeseburger_usb_event_count;
 volatile uint32_t cheeseburger_usb_last_event;
 volatile uint32_t cheeseburger_usb_fault_code;
 volatile uint32_t cheeseburger_usb_ctl_diag[12];
+volatile uint32_t cheeseburger_usb_mux_diag[8];
 }
 
 namespace {
@@ -272,6 +273,9 @@ private:
         storeU32(&cheeseburger_usb_fault_code, 0);
         for (unsigned i = 0; i < 12; ++i) {
             storeU32(&cheeseburger_usb_ctl_diag[i], 0);
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            storeU32(&cheeseburger_usb_mux_diag[i], 0);
         }
     }
 

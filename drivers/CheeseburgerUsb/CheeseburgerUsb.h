@@ -84,6 +84,11 @@ extern volatile uint32_t cheeseburger_usb_event_count;
 extern volatile uint32_t cheeseburger_usb_last_event;
 extern volatile uint32_t cheeseburger_usb_fault_code;
 extern volatile uint32_t cheeseburger_usb_ctl_diag[12];
+/* Bounded AppleUSBMux data-path counters for the debug-only U1 page.
+ * [0] createPipeGated calls [1] create failures [2] activateEndpoint calls
+ * [3] activate failures [4] non-control ioGated calls [5] bulk submissions
+ * [6] bulk completions [7] last completion: ep | result<<8 | bytes_lo16<<16 */
+extern volatile uint32_t cheeseburger_usb_mux_diag[8];
 /* Private CDC transport counters retained for the STATUS frame.
  * [0] control calls [1] control handled [2] RX submit [3] RX complete
  * [4] RX abort [5] TX submit [6] TX complete [7] TX abort
