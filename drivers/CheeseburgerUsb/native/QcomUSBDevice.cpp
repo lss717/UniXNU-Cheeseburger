@@ -490,13 +490,19 @@ struct QcomUSBDevice::State {
         if ((endpoint == 2 || endpoint == 3) && completion.diagnosticBytes) {
             const unsigned base = endpoint == 2 ? 0U : 6U;
             const unsigned bytes = completion.diagnosticBytes;
+            UInt32 words[6]{};
             for (unsigned i = 0; i < 6U; ++i) {
-                UInt32 word = 0;
                 for (unsigned j = 0; j < 4U; ++j) {
                     const unsigned at = i * 4U + j;
-                    if (at < bytes) word = (word << 8) | completion.diagnostic[at];
+                    if (at < bytes) words[i] = (words[i] << 8) | completion.diagnostic[at];
                 }
-                __atomic_store_n(&cheeseburger_usb_mux_pkt[base + i], word, __ATOMIC_RELEASE);
+            }
+            const bool reset = endpoint == 2 && bytes >= 22U &&
+                words[0] == 6U && words[1] >= 28U &&
+                ((words[5] >> 16) & 0xffU) == 0x04U;
+            if (!reset) {
+                for (unsigned i = 0; i < 6U; ++i)
+                    __atomic_store_n(&cheeseburger_usb_mux_pkt[base + i], words[i], __ATOMIC_RELEASE);
             }
         }
         if (endpoint==1 || completion.result!=USB::Result::Success) {
