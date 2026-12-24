@@ -11,6 +11,8 @@
 
 STATIC EFI_SERIAL_IO_PROTOCOL  *mSerial;
 
+STATIC BOOLEAN mBootLogEnabled;
+
 VOID
 UniXNULogInit (
   VOID
@@ -33,6 +35,9 @@ UniXNULog (
   UINTN    Prefix;
   UINTN    Size;
 
+  if (!mBootLogEnabled) {
+    return;
+  }
   Prefix = AsciiSPrint (Line, sizeof (Line), "UNIXNU: ");
   VA_START (Args, Format);
   AsciiVSPrint (Line + Prefix, sizeof (Line) - Prefix - 2, Format, Args);
@@ -85,6 +90,7 @@ UniXNURun (
   UniXNUConnectAll ();
 
   UniXNUConfigLoad (ImageHandle, &Config);
+  mBootLogEnabled = Config.Debug;
   UniXNULog (
     "config: %u entries, %u drivers, %u dt patches, %u acpi tables, %u slices, %u kits loaded, %u skipped",
     (UINT32)Config.EntryCount,

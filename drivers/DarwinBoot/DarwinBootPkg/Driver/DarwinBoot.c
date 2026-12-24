@@ -1225,7 +1225,7 @@ Boot (
                     );
         if (DarwinWindowSizeValid (DynSize) && (Kernel.Base <= MAX_UINT64 - DynSize)) {
           WindowSize = DynSize;
-          Print (L"DARWINBOOT: window auto 0x%lx (config 0x%lx, high 0x%lx..0x%lx usable 0x%lx)\n",
+          if (DebugEnabled) Print (L"DARWINBOOT: window auto 0x%lx (config 0x%lx, high 0x%lx..0x%lx usable 0x%lx)\n",
                  (UINT64)WindowSize, (UINT64)ConfigWindowSize, (UINT64)HighMin, (UINT64)HighMax, (UINT64)HighUsable);
         }
       }
@@ -1235,7 +1235,7 @@ Boot (
     HeadSize = ALIGN_VALUE (Layout.Used + DARWIN_WINDOW_RESERVE (WindowSize), EFI_PAGE_SIZE);
     Status = AllocateSpan (&Kernel, WindowSize, HeadSize, &Address);
     if (EFI_ERROR (Status) && (WindowSize != ConfigWindowSize)) {
-      Print (L"DARWINBOOT: window auto 0x%lx failed (%r), falling back to config 0x%lx\n",
+      if (DebugEnabled) Print (L"DARWINBOOT: window auto 0x%lx failed (%r), falling back to config 0x%lx\n",
              (UINT64)WindowSize, Status, (UINT64)ConfigWindowSize);
       WindowSize = ConfigWindowSize;
       HeadSize = ALIGN_VALUE (Layout.Used + DARWIN_WINDOW_RESERVE (WindowSize), EFI_PAGE_SIZE);
@@ -1329,10 +1329,10 @@ Boot (
     if (UsbDmaBytes != 0) {
       WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + UsbDmaOffset), UsbDmaAddress);
       WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + UsbDmaOffset + 8), UsbDmaBytes);
-      Print (L"DARWINBOOT: usb dma pool 0x%lx + 0x%lx (32-bit physical)\n",
+      if (DebugEnabled) Print (L"DARWINBOOT: usb dma pool 0x%lx + 0x%lx (32-bit physical)\n",
              (UINT64)UsbDmaAddress, UsbDmaBytes);
     } else {
-      Print (L"DARWINBOOT: usb dma pool unavailable (%r)\n", Status);
+      if (DebugEnabled) Print (L"DARWINBOOT: usb dma pool unavailable (%r)\n", Status);
     }
   }
   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
@@ -1344,14 +1344,14 @@ Boot (
     Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
     if (EFI_ERROR (Status)) { goto Fail; }
   }
-  Print (L"DARWINBOOT: ARM64 va=0x%lx pa=0x%lx args=0x%lx entry=0x%lx owned=0x%lx\n",
+  if (DebugEnabled) Print (L"DARWINBOOT: ARM64 va=0x%lx pa=0x%lx args=0x%lx entry=0x%lx owned=0x%lx\n",
          Kernel.Base, Address, ArgsAddress, Address + Kernel.Entry - Kernel.Base, (UINT64)WindowSize);
   ReleaseOutsidePayload = (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
                           !DarwinBootArgDisabled (CommandLine, "payload-disk-outside=0");
   OutsideBootServices = (OutsideOffset != MAX_UINTN) &&
                         !DarwinBootArgDisabled (CommandLine, "outside-bs=0");
   if (OutsideBootServices && (Inputs[DARWIN_INPUT_PAYLOAD_DISK].Size == 0)) {
-    Print (L"DARWINBOOT: payload disk not located; disabling outside-bs for safety\n");
+    if (DebugEnabled) Print (L"DARWINBOOT: payload disk not located; disabling outside-bs for safety\n");
     OutsideBootServices = FALSE;
   }
   ReleaseOutsideSplashTail = (OutsideOffset != MAX_UINTN) &&
@@ -1369,10 +1369,10 @@ Boot (
       DarwinReleaseOutsidePayload (Map, &MapSize, Capacity, Stride, Address, WindowSize, Inputs);
     }
     DarwinWriteInputs ((UINT8 *)(UINTN)(TreeAddress + InputsOffset), Inputs);
-    Print (L"DARWINBOOT: payload disk 0x%lx + 0x%lx type %d state %x usable 0x%lx\n",
+    if (DebugEnabled) Print (L"DARWINBOOT: payload disk 0x%lx + 0x%lx type %d state %x usable 0x%lx\n",
            Inputs[DARWIN_INPUT_PAYLOAD_DISK].Base, Inputs[DARWIN_INPUT_PAYLOAD_DISK].Size, (INT32)Inputs[DARWIN_INPUT_PAYLOAD_DISK].Type,
            Inputs[DARWIN_INPUT_PAYLOAD_DISK].State, Inputs[DARWIN_INPUT_PAYLOAD_DISK].Usable);
-    Print (L"DARWINBOOT: initrd buffer 0x%lx + 0x%lx type %d state %x usable 0x%lx\n",
+    if (DebugEnabled) Print (L"DARWINBOOT: initrd buffer 0x%lx + 0x%lx type %d state %x usable 0x%lx\n",
            Inputs[DARWIN_INPUT_INITRD].Base, Inputs[DARWIN_INPUT_INITRD].Size, (INT32)Inputs[DARWIN_INPUT_INITRD].Type,
            Inputs[DARWIN_INPUT_INITRD].State, Inputs[DARWIN_INPUT_INITRD].Usable);
   }
@@ -1394,7 +1394,7 @@ Boot (
                        InputEx, InputExCount,
                        (UINT8 *)(UINTN)(TreeAddress + OutsideOffset), OutsideCapacity, &OutsideBytes);
     }
-    Print (L"DARWINBOOT: free memory outside the window: %lu ranges of %lu, 0x%lx bytes (fdt=0x%lx bs=%u splash-tail=0x%lx pil=0x%lx)\n",
+    if (DebugEnabled) Print (L"DARWINBOOT: free memory outside the window: %lu ranges of %lu, 0x%lx bytes (fdt=0x%lx bs=%u splash-tail=0x%lx pil=0x%lx)\n",
            (UINT64)OutsideCount, (UINT64)OutsideCapacity, OutsideBytes, FirmwareFdt,
            OutsideBootServices ? 1U : 0U, SplashTailBytes, UnusedPilBytes);
     for (Offset = 0; Offset + Stride <= MapSize; Offset += Stride) {
@@ -1404,11 +1404,11 @@ Boot (
       if ((Desc->NumberOfPages == 0) || (Desc->NumberOfPages > (MAX_UINT64 - DStart) / EFI_PAGE_SIZE)) { continue; }
       DEnd = DStart + Desc->NumberOfPages * EFI_PAGE_SIZE;
       if ((DEnd > 0xB0000000ULL) && (DStart < 0xD0000000ULL) && !DarwinMemoryOutsideReleasable (Desc->Type)) {
-        Print (L"DARWINBOOT: dxe-hole 0x%lx + 0x%lx type=%u\n", DStart, DEnd - DStart, Desc->Type);
+        if (DebugEnabled) Print (L"DARWINBOOT: dxe-hole 0x%lx + 0x%lx type=%u\n", DStart, DEnd - DStart, Desc->Type);
       }
     }
     for (Index = 0; Index < OutsideCount; Index++) {
-      Print (L"DARWINBOOT: outside 0x%lx + 0x%lx\n",
+      if (DebugEnabled) Print (L"DARWINBOOT: outside 0x%lx + 0x%lx\n",
              DarwinRangeBase ((UINT8 *)(UINTN)(TreeAddress + OutsideOffset), Index),
              DarwinRangeSize ((UINT8 *)(UINTN)(TreeAddress + OutsideOffset), Index));
     }
@@ -1426,10 +1426,10 @@ Boot (
       Print (L"DARWINBOOT: excluded 0x%lx + 0x%lx\n", DarwinRangeBase (Excluded, Index), DarwinRangeSize (Excluded, Index));
     }
   }
-  Print (L"DARWINBOOT: video base=0x%lx display=%lu row=%lu width=%lu height=%lu depth=%lu\n",
+  if (DebugEnabled) Print (L"DARWINBOOT: video base=0x%lx display=%lu row=%lu width=%lu height=%lu depth=%lu\n",
          Video[0], Video[1], Video[2], Video[3], Video[4], Video[5]);
-  Print (L"DARWINBOOT: command line: %a\n", CommandLine);
-  Print (L"DARWINBOOT: inputs validated; exiting boot services\n");
+  if (DebugEnabled) Print (L"DARWINBOOT: command line: %a\n", CommandLine);
+  if (DebugEnabled) Print (L"DARWINBOOT: inputs validated; exiting boot services\n");
   {
     UINT64 PrimeMode;
     if (DarwinBootArgU64 (CommandLine, "diag-prime-ram", &PrimeMode)) {
@@ -1465,128 +1465,130 @@ Boot (
   // draws far larger than the text console, and the form feed clears the
   // screen first. This is what stays visible if the kernel never draws.
   //
-  DEBUG ((DEBUG_ERROR, "\fDARWINBOOT: hand-off to the kernel\n\n"));
-  DEBUG ((DEBUG_ERROR, "kernel   va 0x%lx  pa 0x%lx\n", Kernel.Base, Address));
-  DEBUG ((DEBUG_ERROR, "entry    pa 0x%lx\n", Address + Kernel.Entry - Kernel.Base));
-  DEBUG ((DEBUG_ERROR, "args     pa 0x%lx  window 0x%lx bytes\n", ArgsAddress, (UINT64)WindowSize));
-  if (Excluded != NULL) {
-    DEBUG ((DEBUG_ERROR, "memory   usable 0x%lx  excluded ranges %lu\n", Args->MemorySizeActual, (UINT64)ExcludedCount));
-  }
-  if (InputsOffset != MAX_UINTN) {
-    DEBUG ((DEBUG_ERROR, "disk     0x%lx + 0x%lx  type %d  state %x\n", Inputs[DARWIN_INPUT_PAYLOAD_DISK].Base,
-            Inputs[DARWIN_INPUT_PAYLOAD_DISK].Size, (INT32)Inputs[DARWIN_INPUT_PAYLOAD_DISK].Type, Inputs[DARWIN_INPUT_PAYLOAD_DISK].State));
-    DEBUG ((DEBUG_ERROR, "initrd   0x%lx + 0x%lx  type %d  state %x\n", Inputs[DARWIN_INPUT_INITRD].Base,
-            Inputs[DARWIN_INPUT_INITRD].Size, (INT32)Inputs[DARWIN_INPUT_INITRD].Type, Inputs[DARWIN_INPUT_INITRD].State));
-  }
-  DEBUG ((DEBUG_ERROR, "video    base 0x%lx  %lux%lu  row %lu bytes  %lu bpp\n", Video[0], Video[3], Video[4], Video[2], Video[5]));
-  if (DarwinBootArgDisabled (CommandLine, "darwin-diag-hold=1")) {
-    CHAR16 Diag[128];
-
-    UnicodeSPrint (Diag, sizeof (Diag), L"DARWINBOOT HANDOFF HOLD");
-    DiagDraw (Diag, 0);
-    UnicodeSPrint (Diag, sizeof (Diag), L"VIDEO PA %lx %lux%lu ROW %lu BPP %lu",
-                   Video[0], Video[3], Video[4], Video[2], Video[5]);
-    DiagDraw (Diag, 1);
-    UnicodeSPrint (Diag, sizeof (Diag), L"KERNEL VA %lx PA %lx", Kernel.Base, Address);
-    DiagDraw (Diag, 2);
-    UnicodeSPrint (Diag, sizeof (Diag), L"ENTRY PA %lx ARGS PA %lx",
-                   Address + Kernel.Entry - Kernel.Base, ArgsAddress);
-    DiagDraw (Diag, 3);
-    UnicodeSPrint (Diag, sizeof (Diag), L"WINDOW %lx USED %lx BOOT SERVICES ACTIVE",
-                   WindowSize, (UINT64)Used);
-    DiagDraw (Diag, 4);
-    Print (L"DARWINBOOT: DIAG HOLD video 0x%lx %lux%lu row %lu bpp %lu kernel pa 0x%lx entry pa 0x%lx args 0x%lx window 0x%lx\n",
-           Video[0], Video[3], Video[4], Video[2], Video[5], Address,
-           Address + Kernel.Entry - Kernel.Base, ArgsAddress, (UINT64)WindowSize);
-    gBS->Stall (30 * 1000 * 1000);
-  }
-  {
-    UINT64 RecordAddress = 0;
-    UINT64 RequestedRecordAddress;
-    if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
-      RecordAddress = 0x1E0000000ULL;
-    } else if (DarwinBootArgDisabled (CommandLine, "diag-read-console=1")) {
-      RecordAddress = 0xAC17E000ULL;
-    } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
-      if (RequestedRecordAddress == 1) {
-        RecordAddress = 0xAC000000ULL;
-      } else if (RequestedRecordAddress == 2) {
-        // Linux's ramoops console reuses the head of this reservation. Keep our
-        // diagnostic record in the final page so it survives an Android boot.
-        RecordAddress = 0xAC1FF000ULL;
-      } else if (RequestedRecordAddress == 3) {
-        RecordAddress = 0xAC2FF000ULL; // final page of the 1 MiB param reservation
-      } else if (RequestedRecordAddress == 4) {
-        RecordAddress = 0xAC4FF000ULL; // safe page inside the 11 MiB MTP reservation
-      } else {
-        RecordAddress = RequestedRecordAddress;
-      }
+  if (DebugEnabled) {
+    DEBUG ((DEBUG_ERROR, "\fDARWINBOOT: hand-off to the kernel\n\n"));
+    DEBUG ((DEBUG_ERROR, "kernel   va 0x%lx  pa 0x%lx\n", Kernel.Base, Address));
+    DEBUG ((DEBUG_ERROR, "entry    pa 0x%lx\n", Address + Kernel.Entry - Kernel.Base));
+    DEBUG ((DEBUG_ERROR, "args     pa 0x%lx  window 0x%lx bytes\n", ArgsAddress, (UINT64)WindowSize));
+    if (Excluded != NULL) {
+      DEBUG ((DEBUG_ERROR, "memory   usable 0x%lx  excluded ranges %lu\n", Args->MemorySizeActual, (UINT64)ExcludedCount));
     }
-    if (RecordAddress != 0) {
-    volatile UINT64 *Record = (volatile UINT64 *)(UINTN)RecordAddress;
-    CHAR16             Diag[128];
-    UINT32             Stage;
-    UINT32             RowBytes;
-    UINT32             Width;
-    UINT32             Height;
-    UINT32             Depth;
+    if (InputsOffset != MAX_UINTN) {
+      DEBUG ((DEBUG_ERROR, "disk     0x%lx + 0x%lx  type %d  state %x\n", Inputs[DARWIN_INPUT_PAYLOAD_DISK].Base,
+              Inputs[DARWIN_INPUT_PAYLOAD_DISK].Size, (INT32)Inputs[DARWIN_INPUT_PAYLOAD_DISK].Type, Inputs[DARWIN_INPUT_PAYLOAD_DISK].State));
+      DEBUG ((DEBUG_ERROR, "initrd   0x%lx + 0x%lx  type %d  state %x\n", Inputs[DARWIN_INPUT_INITRD].Base,
+              Inputs[DARWIN_INPUT_INITRD].Size, (INT32)Inputs[DARWIN_INPUT_INITRD].Type, Inputs[DARWIN_INPUT_INITRD].State));
+    }
+    DEBUG ((DEBUG_ERROR, "video    base 0x%lx  %lux%lu  row %lu bytes  %lu bpp\n", Video[0], Video[3], Video[4], Video[2], Video[5]));
+    if (DarwinBootArgDisabled (CommandLine, "darwin-diag-hold=1")) {
+      CHAR16 Diag[128];
 
-    if (*(volatile UINT32 *)(UINTN)RecordAddress == 0x43474244U) {
-      // Linux persistent_ram_buffer: sig, start, size, then text.
-      volatile UINT32 *Words = (volatile UINT32 *)(UINTN)RecordAddress;
-      UINT32           Start = Words[1];
-      UINT32           Size = Words[2];
-      CHAR16           Text[96];
-      CONST CHAR8      *Source = (CONST CHAR8 *)(UINTN)(RecordAddress + 12 + Start);
-      UINTN            Copy = 80;
-      UINTN            Index;
-      if ((Start > Size) || (Size > 256 * 1024 - 12)) {
-        UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE INVALID %u/%u", Start, Size);
-        DiagDraw (Diag, 0);
-      } else {
-        if (Copy > Size - Start) { Copy = Size - Start; }
-        for (Index = 0; Index < Copy && Source[Index] != 0; Index++) {
-          Text[Index] = (CHAR16)(UINT8)Source[Index];
-        }
-        Text[Index] = 0;
-        UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE OK %u BYTES", Size);
-        DiagDraw (Diag, 0);
-        DiagDraw (Text, 1);
-        Print (L"DARWINBOOT: RAM CONSOLE start=%u size=%u text=%a\n", Start, Size, Source);
-      }
-    } else if (Record[0] == 0x3130474F4C5A4843ULL) {
-      Stage = (UINT32)Record[2];
-      RowBytes = (UINT32)Record[4];
-      Width = (UINT32)(Record[4] >> 32);
-      Height = (UINT32)Record[5];
-      Depth = (UINT32)(Record[5] >> 32);
-      UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD MAGIC OK");
+      UnicodeSPrint (Diag, sizeof (Diag), L"DARWINBOOT HANDOFF HOLD");
       DiagDraw (Diag, 0);
-      UnicodeSPrint (Diag, sizeof (Diag), L"BUILD %lx STAGE %u", Record[1], Stage);
+      UnicodeSPrint (Diag, sizeof (Diag), L"VIDEO PA %lx %lux%lu ROW %lu BPP %lu",
+                     Video[0], Video[3], Video[4], Video[2], Video[5]);
       DiagDraw (Diag, 1);
-      UnicodeSPrint (Diag, sizeof (Diag), L"FB PA %lx %ux%u ROW %u DEPTH %u",
-                     Record[3], Width, Height, RowBytes, Depth);
+      UnicodeSPrint (Diag, sizeof (Diag), L"KERNEL VA %lx PA %lx", Kernel.Base, Address);
       DiagDraw (Diag, 2);
-      Print (L"DARWINBOOT: RAM RECORD build=0x%lx stage=%u fb=0x%lx %lux%lu row=%u depth=%u\n",
-             Record[1], Stage, Record[3], Width, Height, RowBytes, Depth);
-    } else {
-      UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD EMPTY MAGIC %lx", Record[0]);
-      DiagDraw (Diag, 0);
-      Print (L"DARWINBOOT: RAM RECORD empty magic=0x%lx\n", Record[0]);
+      UnicodeSPrint (Diag, sizeof (Diag), L"ENTRY PA %lx ARGS PA %lx",
+                     Address + Kernel.Entry - Kernel.Base, ArgsAddress);
+      DiagDraw (Diag, 3);
+      UnicodeSPrint (Diag, sizeof (Diag), L"WINDOW %lx USED %lx BOOT SERVICES ACTIVE",
+                     WindowSize, (UINT64)Used);
+      DiagDraw (Diag, 4);
+      Print (L"DARWINBOOT: DIAG HOLD video 0x%lx %lux%lu row %lu bpp %lu kernel pa 0x%lx entry pa 0x%lx args 0x%lx window 0x%lx\n",
+             Video[0], Video[3], Video[4], Video[2], Video[5], Address,
+             Address + Kernel.Entry - Kernel.Base, ArgsAddress, (UINT64)WindowSize);
+      gBS->Stall (30 * 1000 * 1000);
     }
-    gBS->Stall (30 * 1000 * 1000);
+    {
+      UINT64 RecordAddress = 0;
+      UINT64 RequestedRecordAddress;
+      if (DarwinBootArgDisabled (CommandLine, "darwin-diag-read=1")) {
+        RecordAddress = 0x1E0000000ULL;
+      } else if (DarwinBootArgDisabled (CommandLine, "diag-read-console=1")) {
+        RecordAddress = 0xAC17E000ULL;
+      } else if (DarwinBootArgU64 (CommandLine, "darwin-diag-read-ramoops", &RequestedRecordAddress)) {
+        if (RequestedRecordAddress == 1) {
+          RecordAddress = 0xAC000000ULL;
+        } else if (RequestedRecordAddress == 2) {
+          // Linux's ramoops console reuses the head of this reservation. Keep our
+          // diagnostic record in the final page so it survives an Android boot.
+          RecordAddress = 0xAC1FF000ULL;
+        } else if (RequestedRecordAddress == 3) {
+          RecordAddress = 0xAC2FF000ULL; // final page of the 1 MiB param reservation
+        } else if (RequestedRecordAddress == 4) {
+          RecordAddress = 0xAC4FF000ULL; // safe page inside the 11 MiB MTP reservation
+        } else {
+          RecordAddress = RequestedRecordAddress;
+        }
+      }
+      if (RecordAddress != 0) {
+      volatile UINT64 *Record = (volatile UINT64 *)(UINTN)RecordAddress;
+      CHAR16             Diag[128];
+      UINT32             Stage;
+      UINT32             RowBytes;
+      UINT32             Width;
+      UINT32             Height;
+      UINT32             Depth;
+
+      if (*(volatile UINT32 *)(UINTN)RecordAddress == 0x43474244U) {
+        // Linux persistent_ram_buffer: sig, start, size, then text.
+        volatile UINT32 *Words = (volatile UINT32 *)(UINTN)RecordAddress;
+        UINT32           Start = Words[1];
+        UINT32           Size = Words[2];
+        CHAR16           Text[96];
+        CONST CHAR8      *Source = (CONST CHAR8 *)(UINTN)(RecordAddress + 12 + Start);
+        UINTN            Copy = 80;
+        UINTN            Index;
+        if ((Start > Size) || (Size > 256 * 1024 - 12)) {
+          UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE INVALID %u/%u", Start, Size);
+          DiagDraw (Diag, 0);
+        } else {
+          if (Copy > Size - Start) { Copy = Size - Start; }
+          for (Index = 0; Index < Copy && Source[Index] != 0; Index++) {
+            Text[Index] = (CHAR16)(UINT8)Source[Index];
+          }
+          Text[Index] = 0;
+          UnicodeSPrint (Diag, sizeof (Diag), L"RAM CONSOLE OK %u BYTES", Size);
+          DiagDraw (Diag, 0);
+          DiagDraw (Text, 1);
+          Print (L"DARWINBOOT: RAM CONSOLE start=%u size=%u text=%a\n", Start, Size, Source);
+        }
+      } else if (Record[0] == 0x3130474F4C5A4843ULL) {
+        Stage = (UINT32)Record[2];
+        RowBytes = (UINT32)Record[4];
+        Width = (UINT32)(Record[4] >> 32);
+        Height = (UINT32)Record[5];
+        Depth = (UINT32)(Record[5] >> 32);
+        UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD MAGIC OK");
+        DiagDraw (Diag, 0);
+        UnicodeSPrint (Diag, sizeof (Diag), L"BUILD %lx STAGE %u", Record[1], Stage);
+        DiagDraw (Diag, 1);
+        UnicodeSPrint (Diag, sizeof (Diag), L"FB PA %lx %ux%u ROW %u DEPTH %u",
+                       Record[3], Width, Height, RowBytes, Depth);
+        DiagDraw (Diag, 2);
+        Print (L"DARWINBOOT: RAM RECORD build=0x%lx stage=%u fb=0x%lx %lux%lu row=%u depth=%u\n",
+               Record[1], Stage, Record[3], Width, Height, RowBytes, Depth);
+      } else {
+        UnicodeSPrint (Diag, sizeof (Diag), L"RAM RECORD EMPTY MAGIC %lx", Record[0]);
+        DiagDraw (Diag, 0);
+        Print (L"DARWINBOOT: RAM RECORD empty magic=0x%lx\n", Record[0]);
+      }
+      gBS->Stall (30 * 1000 * 1000);
+      }
     }
+    DEBUG ((DEBUG_ERROR, "entry words %08x %08x %08x %08x\n",
+            ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base)),
+            ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 4)),
+            ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 8)),
+            ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 12))));
+    DEBUG ((DEBUG_ERROR, "CurrentEL %lu  SCTLR_EL1 0x%lx  TCR_EL1 0x%lx\n", DarwinCurrentEl () >> 2, READ_SYSREG (sctlr_el1), READ_SYSREG (tcr_el1)));
+    DEBUG ((DEBUG_ERROR, "ID_AA64MMFR0_EL1 0x%lx  (PARange %lu, 4 KiB granule %a)\n", READ_SYSREG (id_aa64mmfr0_el1),
+            READ_SYSREG (id_aa64mmfr0_el1) & 0xF, (((READ_SYSREG (id_aa64mmfr0_el1) >> 28) & 0xF) == 0xF) ? "NOT supported" : "supported"));
+    DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
+    DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
   }
-  DEBUG ((DEBUG_ERROR, "entry words %08x %08x %08x %08x\n",
-          ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base)),
-          ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 4)),
-          ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 8)),
-          ReadUnaligned32 ((CONST UINT32 *)(UINTN)(Address + Kernel.Entry - Kernel.Base + 12))));
-  DEBUG ((DEBUG_ERROR, "CurrentEL %lu  SCTLR_EL1 0x%lx  TCR_EL1 0x%lx\n", DarwinCurrentEl () >> 2, READ_SYSREG (sctlr_el1), READ_SYSREG (tcr_el1)));
-  DEBUG ((DEBUG_ERROR, "ID_AA64MMFR0_EL1 0x%lx  (PARange %lu, 4 KiB granule %a)\n", READ_SYSREG (id_aa64mmfr0_el1),
-          READ_SYSREG (id_aa64mmfr0_el1) & 0xF, (((READ_SYSREG (id_aa64mmfr0_el1) >> 28) & 0xF) == 0xF) ? "NOT supported" : "supported"));
-  DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
-  DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
   for (Attempt = 0; Attempt < 3; Attempt++) {
     MapSize = Capacity;
     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
@@ -1691,7 +1693,6 @@ DarwinBootEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
   Status = gBS->InstallMultipleProtocolInterfaces (&ImageHandle, &gUniXNULoaderProtocolGuid, &mLoader, NULL);
   if (!EFI_ERROR (Status)) {
     Loaded->Unload = Unload;
-    Print (L"DARWINBOOT: loader v2 installed EL%u\n", (UINT32)(DarwinCurrentEl () >> 2));
   }
   return Status;
 }

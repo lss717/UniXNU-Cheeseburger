@@ -8449,7 +8449,7 @@ index dbe250b..414e1ae 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,445 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,478 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -8784,9 +8784,51 @@ index dbe250b..414e1ae 100644
 +	return 1;
 +}
 +
-+static char cb_obs_compact_cache[3][128];
-+static volatile unsigned int cb_obs_compact_cache_ready;
++#include <kern/locks.h>
++static LCK_GRP_DECLARE(cb_overlay_grp, "cb_overlay");
++static LCK_MTX_DECLARE(cb_overlay_lock, &cb_overlay_grp);
++static bool cb_first_frame;
++static bool cb_background_valid;
++static uint32_t *cb_background;
++extern unsigned int cb_obs_serial_mode;
++void cb_obs_overlay_barrier(void);
++void cb_obs_compact_redraw(bool presented);
 +
++/* The presenter sets present_busy before draining a running heartbeat. */
++void
++cb_obs_overlay_barrier(void)
++{
++	if (!cb_obs_debug_enabled) return;
++	lck_mtx_lock(&cb_overlay_lock);
++	lck_mtx_unlock(&cb_overlay_lock);
++}
++
++/* Save the dimmed pixels once per frame. Text never feeds the next blend. */
++static bool
++cb_overlay_background(void)
++{
++	if (cb_fb_w < CB_FB_COMPACT_X + CB_FB_COMPACT_W ||
++	    cb_fb_h < CB_FB_COMPACT_Y + CB_FB_COMPACT_H) return false;
++	if (!cb_background) {
++		cb_background = kalloc_data(CB_FB_COMPACT_W * CB_FB_COMPACT_H *
++		    sizeof(uint32_t), Z_NOWAIT);
++		if (!cb_background) return false;
++	}
++	for (unsigned y = 0; y < CB_FB_COMPACT_H; y++) {
++		volatile uint32_t *row = cb_fb_pixels +
++		    (CB_FB_COMPACT_Y + y) * cb_fb_stride_px + CB_FB_COMPACT_X;
++		uint32_t *saved = cb_background + y * CB_FB_COMPACT_W;
++		for (unsigned x = 0; x < CB_FB_COMPACT_W; x++) {
++			if (!cb_background_valid) {
++				uint32_t pixel = row[x];
++				saved[x] = (pixel & 0xff000000u) | ((pixel & 0x00fefefeu) >> 1);
++			}
++			row[x] = saved[x];
++		}
++	}
++	cb_background_valid = true;
++	return true;
++}
 +int
 +cheeseburger_fb_heartbeat(unsigned int seconds)
 +{
@@ -8801,7 +8843,7 @@ index dbe250b..414e1ae 100644
 +	 * epoch around destination sampling, so a racing heartbeat marks that
 +	 * sample unavailable instead of being mistaken for surface pixels. */
 +	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) != 0 ||
-+	    __atomic_load_n(&native_legacy_scaler_xform_ok, __ATOMIC_ACQUIRE) != 0) {
++	    (cb_obs_serial_mode && __atomic_load_n(&cb_first_frame, __ATOMIC_ACQUIRE))) {
 +		return 0;
 +	}
 +	if (!cheeseburger_fb_prepare()) {
@@ -8844,13 +8886,14 @@ index dbe250b..414e1ae 100644
 +		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
 +		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
 +	}
-+	strlcpy(cb_obs_compact_cache[0], line1, sizeof(cb_obs_compact_cache[0]));
-+	strlcpy(cb_obs_compact_cache[1], line2, sizeof(cb_obs_compact_cache[1]));
-+	strlcpy(cb_obs_compact_cache[2], line3, sizeof(cb_obs_compact_cache[2]));
-+	__atomic_store_n(&cb_obs_compact_cache_ready, 1, __ATOMIC_RELEASE);
++	lck_mtx_lock(&cb_overlay_lock);
++	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) ||
++	    (cb_obs_serial_mode && __atomic_load_n(&cb_first_frame, __ATOMIC_ACQUIRE)) ||
++	    !cb_overlay_background()) {
++		lck_mtx_unlock(&cb_overlay_lock);
++		return 0;
++	}
 +	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
-+	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
-+	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y, 0xFFFFFFFFu,
 +	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line1);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y + CB_FB_COMPACT_LINE,
@@ -8859,41 +8902,31 @@ index dbe250b..414e1ae 100644
 +	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
 +	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
 +	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
++	lck_mtx_unlock(&cb_overlay_lock);
 +	return 1;
 +}
 +
-+/* Re-paint the tiny debug overlay after a CPU framebuffer copy. A no-op when
-+ * debug is disabled, which is the final Apple image. */
++/* Only a successful IOSurface copy counts. A blank never resets the latch. */
 +void
-+cb_obs_compact_redraw(void)
++cb_obs_compact_redraw(bool presented)
 +{
 +	char line1[96], line2[96], line3[128];
-+	const char *p1, *p2, *p3;
-+	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U)
-+		return;
-+	if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
-+		cb_obs_format_compact_usb(
-+		    __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE),
-+		    line1, sizeof(line1), line2, sizeof(line2), line3, sizeof(line3));
-+		p1 = line1; p2 = line2; p3 = line3;
-+	} else {
-+		if (__atomic_load_n(&cb_obs_compact_cache_ready, __ATOMIC_ACQUIRE) == 0U)
-+			return;
-+		p1 = cb_obs_compact_cache[0];
-+		p2 = cb_obs_compact_cache[1];
-+		p3 = cb_obs_compact_cache[2];
-+	}
-+	if (!cheeseburger_fb_prepare()) return;
-+	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
-+	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
++	if (!cb_obs_debug_enabled) return;
++	if (presented) __atomic_store_n(&cb_first_frame, true, __ATOMIC_RELEASE);
++	cb_background_valid = false;
++	if (cb_obs_serial_mode || !cheeseburger_fb_prepare()) return;
++	cb_obs_format_compact_usb(
++	    __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE),
++	    line1, sizeof(line1), line2, sizeof(line2), line3, sizeof(line3));
++	if (!cb_overlay_background()) return;
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p1);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line1);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
 +	    CB_FB_COMPACT_Y + CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p2);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line2);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
 +	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p3);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
 index 8d6fc13..58e5211 100644
@@ -9090,17 +9123,18 @@ index a45ef94..bc1644c 100644
 diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
 --- a/osfmk/arm64/arm_vm_init.c
 +++ b/osfmk/arm64/arm_vm_init.c
-@@ -364,6 +364,9 @@
+@@ -364,6 +364,10 @@
  SECURITY_READ_ONLY_LATE(static unsigned int)              arm_vm_excluded_count;
  SECURITY_READ_ONLY_LATE(static uint64_t)                  arm_vm_excluded_size;
  
 +/* Cached from /chosen/unixnu-log/debug before IOKit can release the tree. */
 +volatile unsigned int cb_obs_debug_enabled;
++unsigned int cb_obs_serial_mode;
 +
  /*
   * Bounds of the kernelcache; used for accounting.
   */
-@@ -563,6 +566,23 @@
+@@ -563,6 +567,32 @@
  	arm_vm_excluded_count = count;
  	avail_start = (table_pa + count * sizeof(*table) + PAGE_MASK) & ~((pmap_paddr_t)PAGE_MASK);
  	arm_vm_excluded_size = arm_vm_excluded_bytes(gPhysBase, span_end);
@@ -9121,10 +9155,19 @@ diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
 +	}
 +	memcpy(&value, debug, sizeof(value));
 +	cb_obs_debug_enabled = (value == 1U);
++	if (!cb_obs_debug_enabled) return;
++	if (SecureDTGetProperty(log, "serial", (void const **)&debug, &debug_size) != kSuccess ||
++	    debug_size != sizeof(value)) return;
++	memcpy(&value, debug, sizeof(value));
++	if (value != 1U) return;
++	if (SecureDTGetProperty(log, "sinks", (void const **)&debug, &debug_size) != kSuccess ||
++	    debug_size != sizeof(value)) return;
++	memcpy(&value, debug, sizeof(value));
++	cb_obs_serial_mode = (value == 2U);
  }
  
  /* allocate a page for a page table: we support static and dynamic mappings.
-@@ -2096,6 +2116,7 @@
+@@ -2096,6 +2126,7 @@
  	 */
  	avail_start = args->topOfKernelData;
  	arm_vm_excluded_init(args);

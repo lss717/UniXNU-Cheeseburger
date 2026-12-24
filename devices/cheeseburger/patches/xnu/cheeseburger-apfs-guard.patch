@@ -344,7 +344,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  static void
  cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1)
  {
-@@ -2838,3 +3174,4 @@
+@@ -2838,4 +3174,5 @@
  	cb_obs_observe_transfer();
 +	cb_obs_apfs_sample(seconds);
  	(void)cheeseburger_fb_heartbeat(seconds);
@@ -395,7 +395,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  #define CB_FB_PATTERN_X      80u
  #define CB_FB_PATTERN_Y      1640u
  #define CB_FB_PATTERN_W      360u
-@@ -3671,6 +3679,7 @@
+@@ -3713,6 +3721,7 @@
  cheeseburger_fb_heartbeat(unsigned int seconds)
  {
  	char line1[96], line2[96], line3[128], pname[9] = "?";
@@ -403,33 +403,31 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	char srate[8] = "--", drate[8] = "--";
  	unsigned int state, points, snb, dnb, sch, dch, pid, i;
  	unsigned int mgx, mgns;
-@@ -3724,10 +3733,12 @@
+@@ -3766,6 +3775,8 @@
  		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
  		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
  	}
 +	(void)cb_obs_apfs_guard_lines(seconds, apfs1, sizeof(apfs1),
 +	    apfs2, sizeof(apfs2), apfs3, sizeof(apfs3));
- 	strlcpy(cb_obs_compact_cache[0], line1, sizeof(cb_obs_compact_cache[0]));
- 	strlcpy(cb_obs_compact_cache[1], line2, sizeof(cb_obs_compact_cache[1]));
- 	strlcpy(cb_obs_compact_cache[2], line3, sizeof(cb_obs_compact_cache[2]));
- 	__atomic_store_n(&cb_obs_compact_cache_ready, 1, __ATOMIC_RELEASE);
- 	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
- 	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
- 	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
-@@ -3734,6 +3745,16 @@
+ 	lck_mtx_lock(&cb_overlay_lock);
+ 	if (__atomic_load_n(&native_legacy_present_busy, __ATOMIC_ACQUIRE) ||
+ 	    (cb_obs_serial_mode && __atomic_load_n(&cb_first_frame, __ATOMIC_ACQUIRE)) ||
+@@ -3777,6 +3788,18 @@
  	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
  	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
  	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, line3);
-+	cheeseburger_fb_fill(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
-+	    CB_APFS_PANEL_W, CB_APFS_PANEL_H, 0);
-+	cheeseburger_fb_text_small(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
-+	    0xFFFF00FFu, CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs1);
-+	cheeseburger_fb_text_small(CB_APFS_PANEL_X,
-+	    CB_APFS_PANEL_Y + CB_APFS_PANEL_LINE, 0xFFFF00FFu,
-+	    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs2);
-+	cheeseburger_fb_text_small(CB_APFS_PANEL_X,
-+	    CB_APFS_PANEL_Y + 2u * CB_APFS_PANEL_LINE, 0xFFFF00FFu,
-+	    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs3);
++	if (!__atomic_load_n(&cb_first_frame, __ATOMIC_ACQUIRE) && apfs1[0]) {
++		cheeseburger_fb_fill(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
++		    CB_APFS_PANEL_W, CB_APFS_PANEL_H, 0);
++		cheeseburger_fb_text_small(CB_APFS_PANEL_X, CB_APFS_PANEL_Y,
++		    0xFFFF00FFu, CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs1);
++		cheeseburger_fb_text_small(CB_APFS_PANEL_X,
++		    CB_APFS_PANEL_Y + CB_APFS_PANEL_LINE, 0xFFFF00FFu,
++		    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs2);
++		cheeseburger_fb_text_small(CB_APFS_PANEL_X,
++		    CB_APFS_PANEL_Y + 2u * CB_APFS_PANEL_LINE, 0xFFFF00FFu,
++		    CB_APFS_PANEL_X + CB_APFS_PANEL_W, apfs3);
++	}
  	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
+ 	lck_mtx_unlock(&cb_overlay_lock);
  	return 1;
- }
