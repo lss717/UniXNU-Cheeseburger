@@ -308,7 +308,11 @@ private:
                 serial != nullptr ? serial->getLength() : 0);
         storeU32(&cheeseburger_usb_policy_state, policy.state);
         storeU32(&cheeseburger_usb_cdc_requested, policy.cdc_requested);
-        ml_usb_console_arm(policy.cdc_requested != 0 || policy.debug_value == 1U);
+        const int debug_requested = debug != nullptr &&
+            debug->getLength() == 4 && debug->getBytesNoCopy() != nullptr &&
+            cheeseburger_usb_read_le32(
+                static_cast<const uint8_t *>(debug->getBytesNoCopy())) == 1U;
+        ml_usb_console_arm(policy.cdc_requested != 0 || debug_requested);
         if (node != nullptr) {
             node->release();
         }
