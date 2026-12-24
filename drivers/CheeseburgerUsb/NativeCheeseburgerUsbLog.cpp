@@ -10,6 +10,10 @@
 #include <stddef.h>
 #include <string.h>
 #include <kern/clock.h>
+#include <IOKit/IOService.h>
+#include <IOKit/IONotifier.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
 #include "UniXNULogFormat.h"
 #include "UniXNULogRing.h"
 #include "CheeseburgerUsb.h"
@@ -53,6 +57,10 @@ uint64_t uiSummaryUs;
 
 char lastMuxLog[128];
 volatile unsigned int lastMuxSeq;
+bool muxLogCaptured;
+IONotifier *volatile muxDebugNotifier;
+volatile uint32_t muxDebugArming;
+volatile uint32_t muxDebugState;
 
 bool containsText(const char *line,unsigned long length,const char *needle) {
     unsigned long n=0,i;
@@ -82,6 +90,7 @@ void captureMuxLine(const char *line,unsigned long length) {
         lastMuxLog[i]=c;
     }
     lastMuxLog[i]=0;
+    muxLogCaptured=true;
     __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
 }
 
@@ -136,6 +145,44 @@ char *appendHex32(char *out,uint32_t value) {
     for(int shift=28;shift>=0;shift-=4)*out++=hex[(value>>shift)&15];
     return out;
 }
+
+void setMuxDebugState(uint32_t state,const char *note) {
+    const uint32_t previous=__atomic_exchange_n(&muxDebugState,state,__ATOMIC_ACQ_REL);
+    if(previous==state||muxLogCaptured||note==nullptr)return;
+    unsigned long length=0;
+    while(note[length]&&length<sizeof(lastMuxLog)-1U) {
+        lastMuxLog[length]=note[length];
+        ++length;
+    }
+    lastMuxLog[length]=0;
+    __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
+}
+
+void configureMuxDebug(IOService *mux) {
+    if(mux==nullptr)return;
+    OSDictionary *properties=OSDictionary::withCapacity(1);
+    OSNumber *level=OSNumber::withNumber(static_cast<unsigned long long>(15U),32U);
+    bool prepared=false;
+    if(properties!=nullptr&&level!=nullptr) {
+        prepared=properties->setObject("DebugLevel",level);
+    }
+    if(level!=nullptr)level->release();
+    IOReturn result=kIOReturnNoMemory;
+    if(prepared)result=mux->setProperties(properties);
+    if(properties!=nullptr)properties->release();
+    if(result==kIOReturnSuccess) {
+        setMuxDebugState(0x30000000U,"mux DebugLevel=15 ok");
+    } else {
+        setMuxDebugState(0x20000000U|(static_cast<uint32_t>(result)&0x0fffffffU),
+            "mux DebugLevel set failed");
+    }
+}
+
+bool muxDebugMatched(void *,void *,IOService *newService,IONotifier *) {
+    configureMuxDebug(newService);
+    return true;
+}
+
 void appendTimePrefix(char *&p,uint64_t us) {
     p=appendText(p,"t=");p=appendU64(p,us);*p++=' ';
 }
@@ -299,6 +346,33 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
 
 extern "C" volatile uint32_t cheeseburger_usb_panic_snapshot[16] = {0x55535831u};
 
+extern "C" void cheeseburger_usb_arm_mux_debug(void) {
+    if(!__atomic_load_n(&logArmed,__ATOMIC_ACQUIRE)||
+       __atomic_load_n(&cheeseburger_usb_cdc_requested,__ATOMIC_ACQUIRE)!=0U||
+       __atomic_load_n(&muxDebugNotifier,__ATOMIC_ACQUIRE)!=nullptr)return;
+    uint32_t expected=0;
+    if(!__atomic_compare_exchange_n(&muxDebugArming,&expected,1U,false,
+        __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
+    OSDictionary *matching=IOService::serviceMatching("AppleUSBDeviceMux");
+    if(matching==nullptr) {
+        __atomic_store_n(&muxDebugArming,0U,__ATOMIC_RELEASE);
+        setMuxDebugState(0x40000000U,"mux debug match alloc failed");
+        return;
+    }
+    IONotifier *notifier=IOService::addMatchingNotification(
+        gIOMatchedNotification,matching,muxDebugMatched,nullptr,nullptr,0);
+    matching->release();
+    if(notifier==nullptr) {
+        __atomic_store_n(&muxDebugArming,0U,__ATOMIC_RELEASE);
+        setMuxDebugState(0x40000000U,"mux debug notify failed");
+        return;
+    }
+    __atomic_store_n(&muxDebugNotifier,notifier,__ATOMIC_RELEASE);
+    if(__atomic_load_n(&muxDebugState,__ATOMIC_ACQUIRE)==0U) {
+        setMuxDebugState(0x10000000U,"mux DebugLevel wait");
+    }
+}
+
 extern "C" void ml_usb_console_arm(bool armed) {
     if(armed)makeBootId();
     __atomic_store_n(&logArmed,armed?1u:0u,__ATOMIC_RELEASE);
@@ -335,6 +409,7 @@ extern "C" void unixnu_log_cpu_tick(unsigned cpu,unsigned idle) {
 }
 extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
     unsigned int i;
+    cheeseburger_usb_arm_mux_debug();
     if(!out||capacity<2U||__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
         if(out&&capacity)out[0]=0;
         return 0;
