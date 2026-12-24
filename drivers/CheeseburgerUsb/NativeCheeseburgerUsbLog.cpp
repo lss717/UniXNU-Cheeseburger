@@ -51,6 +51,40 @@ uint64_t processSummaryUs;
 char uiSummary[1024];
 uint64_t uiSummaryUs;
 
+char lastMuxLog[128];
+volatile unsigned int lastMuxSeq;
+
+bool containsText(const char *line,unsigned long length,const char *needle) {
+    unsigned long n=0,i;
+    while(needle[n])n++;
+    if(!n||n>length)return false;
+    for(i=0;i+n<=length;i++){
+        unsigned long j=0;
+        while(j<n&&line[i+j]==needle[j])j++;
+        if(j==n)return true;
+    }
+    return false;
+}
+
+void captureMuxLine(const char *line,unsigned long length) {
+    unsigned long copy,i;
+    if(!containsText(line,length,"handleMuxTCPInput")&&
+       !containsText(line,length,"handleConnectResult")&&
+       !containsText(line,length,"newSession")&&
+       !containsText(line,length,"sessionUpcall")&&
+       !containsText(line,length,"sock_")&&
+       !containsText(line,length,"IN  "))return;
+    copy=length;
+    if(copy>sizeof(lastMuxLog)-1)copy=sizeof(lastMuxLog)-1;
+    for(i=0;i<copy;i++){
+        char c=line[i];
+        if(c=='\r'||c=='\n')break;
+        lastMuxLog[i]=c;
+    }
+    lastMuxLog[i]=0;
+    __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
+}
+
 inline uint64_t nowTicks() { return mach_absolute_time(); }
 inline uint64_t ticksToUs(uint64_t ticks) {
     uint64_t ns=0;
@@ -281,6 +315,7 @@ extern "C" void ml_usb_console_note(uint32_t code,uint32_t arg) {
 }
 extern "C" void unixnu_log_capture_kprintf(const char *line,unsigned long length) {
     if(!line||!length||!__atomic_load_n(&logArmed,__ATOMIC_ACQUIRE))return;
+    captureMuxLine(line,length);
     if(length>240)length=240;
     uint64_t us=ticksToUs(nowTicks());
     char framed[300];char *p=framed;
@@ -297,6 +332,17 @@ extern "C" void unixnu_log_cpu_tick(unsigned cpu,unsigned idle) {
     __atomic_store_n(&cpuLastTicks[cpu],nowTicks(),__ATOMIC_RELAXED);
     __atomic_add_fetch(&cpuTicks[cpu],1u,__ATOMIC_RELAXED);
     __atomic_store_n(&cpuState[cpu],idle?1u:2u,__ATOMIC_RELAXED);
+}
+extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
+    unsigned int i;
+    if(!out||capacity<2U||__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
+        if(out&&capacity)out[0]=0;
+        return 0;
+    }
+    for(i=0;i+1U<capacity&&i<sizeof(lastMuxLog)-1U&&lastMuxLog[i];++i)
+        out[i]=lastMuxLog[i];
+    out[i]=0;
+    return (int)i;
 }
 extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) {
     if(!destination||capacity<128||!__atomic_load_n(&txEnabled,__ATOMIC_ACQUIRE))return 0;
