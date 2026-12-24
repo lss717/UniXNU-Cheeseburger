@@ -91,7 +91,7 @@ extern volatile uint32_t cheeseburger_usb_ctl_diag[12];
 extern volatile uint32_t cheeseburger_usb_mux_diag[8];
 /* Last bulk data packet words for the debug-only U1 page.
  * [0..5] last OUT, [6..11] last IN, big-endian byte order. */
-extern volatile uint32_t cheeseburger_usb_mux_pkt[12];
+extern volatile uint32_t cheeseburger_usb_mux_pkt[16];
 /* Private CDC transport counters retained for the STATUS frame.
  * [0] control calls [1] control handled [2] RX submit [3] RX complete
  * [4] RX abort [5] TX submit [6] TX complete [7] TX abort
