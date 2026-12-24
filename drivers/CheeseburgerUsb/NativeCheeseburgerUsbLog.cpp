@@ -215,12 +215,6 @@ char *appendHex32(char *out,uint32_t value) {
     return out;
 }
 
-char *appendHex16(char *out,uint32_t value) {
-    static const char hex[]="0123456789abcdef";
-    for(int shift=12;shift>=0;shift-=4)*out++=hex[(value>>shift)&15];
-    return out;
-}
-
 char appendHexNibble(char *&out,uint32_t value) {
     static const char hex[]="0123456789abcdef";
     if(value>15U)value=15U;
