@@ -8426,7 +8426,7 @@ index dbe250b..414e1ae 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,444 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,445 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -8462,6 +8462,7 @@ index dbe250b..414e1ae 100644
 +extern volatile unsigned long long cb_obs_mg_exit_code;
 +extern volatile unsigned int cb_obs_debug_enabled;
 +extern volatile unsigned int cb_obs_heartbeat_count;
++extern volatile unsigned int cheeseburger_usb_cdc_requested;
 +extern void cb_obs_format_compact_usb(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
 +    size_t line3_size);
