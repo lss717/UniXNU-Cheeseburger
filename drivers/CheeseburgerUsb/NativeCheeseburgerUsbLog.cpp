@@ -61,7 +61,9 @@ char firstMuxIgnore[128];
 char firstMuxSendTrace[128];
 char firstMuxData[128];
 char firstMuxOut[128];
-uint32_t muxDiagAtData[2];
+uint32_t muxSubmitAtData[4];
+uint32_t muxFailAtData[4];
+uint32_t muxCompleteAtData[4];
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -144,10 +146,14 @@ void captureMuxLine(const char *line,unsigned long length) {
         copyMuxLine(firstMuxSendTrace,sizeof(firstMuxSendTrace),line,length);
     }
     if(firstMuxData[0]==0&&hasMuxPayload(line,length)) {
-        __atomic_store_n(&muxDiagAtData[0],
-            __atomic_load_n(&cheeseburger_usb_mux_diag[5],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
-        __atomic_store_n(&muxDiagAtData[1],
-            __atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+        for(unsigned int i=0;i<4U;++i) {
+            __atomic_store_n(&muxSubmitAtData[i],
+                __atomic_load_n(&cheeseburger_usb_mux_ep_submit[i],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+            __atomic_store_n(&muxFailAtData[i],
+                __atomic_load_n(&cheeseburger_usb_mux_ep_fail[i],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+            __atomic_store_n(&muxCompleteAtData[i],
+                __atomic_load_n(&cheeseburger_usb_mux_ep_complete[i],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+        }
         copyMuxLine(firstMuxData,sizeof(firstMuxData),line,length);
     }
     if(firstMuxOut[0]==0&&firstMuxData[0]!=0&&containsText(line,length,"OUT ")) {
@@ -215,21 +221,27 @@ char *appendHex16(char *out,uint32_t value) {
     return out;
 }
 
+char appendHexNibble(char *&out,uint32_t value) {
+    static const char hex[]="0123456789abcdef";
+    if(value>15U)value=15U;
+    *out++=hex[value];
+    return hex[value];
+}
+
 void formatMuxCounterLine(char *out,size_t capacity) {
     if(out==nullptr||capacity==0)return;
     char line[64];char *p=line;
-    const uint32_t submitted=__atomic_load_n(&cheeseburger_usb_mux_diag[5],__ATOMIC_ACQUIRE) -
-        __atomic_load_n(&muxDiagAtData[0],__ATOMIC_ACQUIRE);
-    const uint32_t completed=__atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE) -
-        __atomic_load_n(&muxDiagAtData[1],__ATOMIC_ACQUIRE);
-    p=appendText(p,"DS");p=appendHex16(p,submitted);
-    p=appendText(p," DC");p=appendHex16(p,completed);
-    p=appendText(p," I");p=appendHex32(p,
-        __atomic_load_n(&cheeseburger_usb_mux_pkt[14],__ATOMIC_ACQUIRE));
-    p=appendText(p,"/");p=appendHex16(p,
-        __atomic_load_n(&cheeseburger_usb_mux_pkt[15],__ATOMIC_ACQUIRE));
-    p=appendText(p," L");p=appendHex32(p,
-        __atomic_load_n(&cheeseburger_usb_mux_diag[7],__ATOMIC_ACQUIRE));
+    const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
+        return __atomic_load_n(&values[index],__ATOMIC_ACQUIRE)-snapshot[index];
+    };
+    p=appendText(p,"2S");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,2));
+    p=appendText(p," 2F");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_fail,muxFailAtData,2));
+    p=appendText(p," 2C");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,2));
+    p=appendText(p," 3S");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,3));
+    p=appendText(p," 3F");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_fail,muxFailAtData,3));
+    p=appendText(p," 3C");(void)appendHexNibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,3));
+    p=appendText(p," R");p=appendHex32(p,
+        __atomic_load_n(&cheeseburger_usb_mux_ep_last_status[3],__ATOMIC_ACQUIRE));
     *p=0;
     strlcpy(out,line,capacity);
 }

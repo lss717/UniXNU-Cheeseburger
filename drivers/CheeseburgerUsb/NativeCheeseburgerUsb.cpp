@@ -55,6 +55,10 @@ volatile uint32_t cheeseburger_usb_last_event;
 volatile uint32_t cheeseburger_usb_fault_code;
 volatile uint32_t cheeseburger_usb_ctl_diag[12];
 volatile uint32_t cheeseburger_usb_mux_diag[8];
+volatile uint32_t cheeseburger_usb_mux_ep_submit[4];
+volatile uint32_t cheeseburger_usb_mux_ep_fail[4];
+volatile uint32_t cheeseburger_usb_mux_ep_complete[4];
+volatile uint32_t cheeseburger_usb_mux_ep_last_status[4];
 volatile uint32_t cheeseburger_usb_mux_pkt[16];
 volatile char cheeseburger_usb_mux_peer_text[96];
 volatile uint32_t cheeseburger_usb_mux_peer_ready;
@@ -279,6 +283,12 @@ private:
         }
         for (unsigned i = 0; i < 8; ++i) {
             storeU32(&cheeseburger_usb_mux_diag[i], 0);
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            storeU32(&cheeseburger_usb_mux_ep_submit[i], 0);
+            storeU32(&cheeseburger_usb_mux_ep_fail[i], 0);
+            storeU32(&cheeseburger_usb_mux_ep_complete[i], 0);
+            storeU32(&cheeseburger_usb_mux_ep_last_status[i], 0);
         }
         for (unsigned i = 0; i < 16; ++i) {
             storeU32(&cheeseburger_usb_mux_pkt[i], 0);
