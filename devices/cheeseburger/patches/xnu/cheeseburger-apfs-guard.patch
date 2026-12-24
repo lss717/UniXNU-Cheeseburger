@@ -405,12 +405,16 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	char srate[8] = "--", drate[8] = "--";
  	unsigned int state, points, snb, dnb, sch, dch, pid, i;
  	unsigned int mgx, mgns;
-@@ -3724,6 +3733,8 @@
+@@ -3724,10 +3733,12 @@
  		snprintf(line3, sizeof(line3), "P%u %.8s M%u/%d/%u/%llX", pid,
  		    pname[0] != '\0' ? pname : "?", mgx, mgrv, mgns, mgcode);
  	}
 +	(void)cb_obs_apfs_guard_lines(seconds, apfs1, sizeof(apfs1),
 +	    apfs2, sizeof(apfs2), apfs3, sizeof(apfs3));
+ 	strlcpy(cb_obs_compact_cache[0], line1, sizeof(cb_obs_compact_cache[0]));
+ 	strlcpy(cb_obs_compact_cache[1], line2, sizeof(cb_obs_compact_cache[1]));
+ 	strlcpy(cb_obs_compact_cache[2], line3, sizeof(cb_obs_compact_cache[2]));
+ 	__atomic_store_n(&cb_obs_compact_cache_ready, 1, __ATOMIC_RELEASE);
  	__atomic_add_fetch(&native_legacy_diag_epoch, 1, __ATOMIC_ACQ_REL);
  	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
  	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
