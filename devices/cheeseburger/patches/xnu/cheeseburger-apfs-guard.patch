@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -2815,6 +2815,342 @@
+@@ -2818,6 +2818,342 @@
  	}
  }
  
@@ -344,13 +344,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  static void
  cb_obs_heartbeat(thread_call_param_t param0, thread_call_param_t param1)
  {
-@@ -2828,6 +3164,11 @@
- 	}
- 	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
-+	{
-+		char sample[192];
-+		(void)unixnu_log_sample_processes(sample, sizeof(sample), NULL);
-+	}
+@@ -2837,3 +3173,4 @@
  	cb_obs_observe_transfer();
 +	cb_obs_apfs_sample(seconds);
  	(void)cheeseburger_fb_heartbeat(seconds);
