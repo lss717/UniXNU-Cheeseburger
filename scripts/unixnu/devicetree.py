@@ -304,7 +304,7 @@ def platform_node(name, table):
     return node(name, properties, children)
 
 
-def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon=False, root_policies=False):
+def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon=False, root_policies=False, device_identity=None):
     root = read_fdt(Path(dtb).read_bytes())
     entries = list(root.walk())
     handles = {}
@@ -439,6 +439,12 @@ def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon
     # A configured root 'compatible' goes before the hardware DTS's own entries: an OS identity's board name comes first (the OS
     # reads the first entry as the hardware model) and the board's compatible strings stay matchable after it.
     configured = dict(typed_properties(platform.get('root', {})))
+    if device_identity is not None:
+        from .identity import properties
+        for key, value in properties(device_identity).items():
+            if key in configured:
+                raise Error(f'ADT {key} already configured; refusing to replace it')
+            configured[key] = value
     compatible = configured.pop('compatible', b'') + root.properties['compatible']
     root_properties = [('compatible', compatible), ('#address-cells', struct.pack('<I', 2)),
                        ('#size-cells', struct.pack('<I', 2)), *configured.items()]
