@@ -507,6 +507,23 @@ struct QcomUSBDevice::State {
                 __atomic_store_n(&cheeseburger_usb_mux_pkt[resultBase], UInt32(completion.result), __ATOMIC_RELEASE);
                 __atomic_store_n(&cheeseburger_usb_mux_pkt[resultBase + 1U], completion.bytes, __ATOMIC_RELEASE);
             }
+            if (endpoint == 3 && words[0] == 6U && bytes > 28U &&
+                __atomic_load_n(&cheeseburger_usb_mux_peer_ready, __ATOMIC_ACQUIRE) == 0U) {
+                const bool rst = (completion.diagnostic[21] & 0x04U) != 0U;
+                const unsigned start = rst ? 29U : 28U;
+                if (bytes > start) {
+                    unsigned out = 0;
+                    while (start + out < bytes && out + 1U < sizeof(cheeseburger_usb_mux_peer_text)) {
+                        uint8_t ch = completion.diagnostic[start + out];
+                        if (ch == 0U) break;
+                        if (ch < 0x20U || ch > 0x7eU) ch = '.';
+                        __atomic_store_n(&cheeseburger_usb_mux_peer_text[out], char(ch), __ATOMIC_RELAXED);
+                        ++out;
+                    }
+                    __atomic_store_n(&cheeseburger_usb_mux_peer_text[out], '\0', __ATOMIC_RELEASE);
+                    if (out != 0U) __atomic_store_n(&cheeseburger_usb_mux_peer_ready, 1U, __ATOMIC_RELEASE);
+                }
+            }
         }
         if (endpoint==1 || completion.result!=USB::Result::Success) {
             UInt64 diagnostic[]={UInt64(tag->endpoint),cookie,UInt64(completion.result),completion.bytes,

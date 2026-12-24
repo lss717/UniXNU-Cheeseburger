@@ -57,7 +57,11 @@ uint64_t uiSummaryUs;
 
 char lastMuxLog[128];
 char firstMuxError[128];
+char firstMuxIgnore[128];
+char firstMuxSendTrace[128];
 char firstMuxData[128];
+char firstMuxOut[128];
+uint32_t muxDiagAtData[2];
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -91,8 +95,19 @@ void copyMuxLine(char *destination,size_t capacity,const char *line,
 bool isMuxFailure(const char *line,unsigned long length) {
     return containsText(line,length,"send error")||
            containsText(line,length,"short tcp header")||
+           containsText(line,length,"th.th_flags")||
            containsText(line,length,"th.th_seq")||
+           containsText(line,length,"advertised window")||
            containsText(line,length,"I don't know why");
+}
+
+bool isMuxIgnored(const char *line,unsigned long length) {
+    return containsText(line,length,"duplicate ack");
+}
+
+bool isMuxSendTrace(const char *line,unsigned long length) {
+    return containsText(line,length,"Injecting")||
+           containsText(line,length,"Copying");
 }
 
 bool hasMuxPayload(const char *line,unsigned long length) {
@@ -116,13 +131,27 @@ void captureMuxLine(const char *line,unsigned long length) {
        !containsText(line,length,"newSession")&&
        !containsText(line,length,"sessionUpcall")&&
        !containsText(line,length,"sock_")&&
-       !containsText(line,length,"IN  "))return;
+       !containsText(line,length,"IN  ")&&
+       !containsText(line,length,"OUT "))return;
     copyMuxLine(lastMuxLog,sizeof(lastMuxLog),line,length);
     if(firstMuxError[0]==0&&isMuxFailure(line,length)) {
         copyMuxLine(firstMuxError,sizeof(firstMuxError),line,length);
     }
+    if(firstMuxIgnore[0]==0&&isMuxIgnored(line,length)) {
+        copyMuxLine(firstMuxIgnore,sizeof(firstMuxIgnore),line,length);
+    }
+    if(firstMuxSendTrace[0]==0&&isMuxSendTrace(line,length)) {
+        copyMuxLine(firstMuxSendTrace,sizeof(firstMuxSendTrace),line,length);
+    }
     if(firstMuxData[0]==0&&hasMuxPayload(line,length)) {
+        __atomic_store_n(&muxDiagAtData[0],
+            __atomic_load_n(&cheeseburger_usb_mux_diag[5],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+        __atomic_store_n(&muxDiagAtData[1],
+            __atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
         copyMuxLine(firstMuxData,sizeof(firstMuxData),line,length);
+    }
+    if(firstMuxOut[0]==0&&firstMuxData[0]!=0&&containsText(line,length,"OUT ")) {
+        copyMuxLine(firstMuxOut,sizeof(firstMuxOut),line,length);
     }
     muxLogCaptured=true;
     __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
@@ -189,17 +218,17 @@ char *appendHex16(char *out,uint32_t value) {
 void formatMuxCounterLine(char *out,size_t capacity) {
     if(out==nullptr||capacity==0)return;
     char line[64];char *p=line;
-    p=appendText(p,"C");p=appendHex16(p,
-        __atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE));
-    p=appendText(p," O");p=appendHex32(p,
-        __atomic_load_n(&cheeseburger_usb_mux_pkt[12],__ATOMIC_ACQUIRE));
-    p=appendText(p,"/");p=appendHex16(p,
-        __atomic_load_n(&cheeseburger_usb_mux_pkt[13],__ATOMIC_ACQUIRE));
+    const uint32_t submitted=__atomic_load_n(&cheeseburger_usb_mux_diag[5],__ATOMIC_ACQUIRE) -
+        __atomic_load_n(&muxDiagAtData[0],__ATOMIC_ACQUIRE);
+    const uint32_t completed=__atomic_load_n(&cheeseburger_usb_mux_diag[6],__ATOMIC_ACQUIRE) -
+        __atomic_load_n(&muxDiagAtData[1],__ATOMIC_ACQUIRE);
+    p=appendText(p,"DS");p=appendHex16(p,submitted);
+    p=appendText(p," DC");p=appendHex16(p,completed);
     p=appendText(p," I");p=appendHex32(p,
         __atomic_load_n(&cheeseburger_usb_mux_pkt[14],__ATOMIC_ACQUIRE));
     p=appendText(p,"/");p=appendHex16(p,
         __atomic_load_n(&cheeseburger_usb_mux_pkt[15],__ATOMIC_ACQUIRE));
-    p=appendText(p,"L");p=appendHex32(p,
+    p=appendText(p," L");p=appendHex32(p,
         __atomic_load_n(&cheeseburger_usb_mux_diag[7],__ATOMIC_ACQUIRE));
     *p=0;
     strlcpy(out,line,capacity);
@@ -473,8 +502,20 @@ extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
         if(out&&capacity)out[0]=0;
         return 0;
     }
-    const char *firstRow=firstMuxError[0]?firstMuxError:
-        (firstMuxData[0]?firstMuxData:lastMuxLog);
+    const char *firstRow=lastMuxLog;
+    if(__atomic_load_n(&cheeseburger_usb_mux_peer_ready,__ATOMIC_ACQUIRE)!=0U) {
+        firstRow=const_cast<const char *>(cheeseburger_usb_mux_peer_text);
+    } else if(firstMuxError[0]) {
+        firstRow=firstMuxError;
+    } else if(firstMuxIgnore[0]) {
+        firstRow=firstMuxIgnore;
+    } else if(firstMuxOut[0]) {
+        firstRow=firstMuxOut;
+    } else if(firstMuxSendTrace[0]) {
+        firstRow=firstMuxSendTrace;
+    } else if(firstMuxData[0]) {
+        firstRow=firstMuxData;
+    }
     char secondRow[64];
     formatMuxCounterLine(secondRow,sizeof(secondRow));
     for(i=0;i<44U&&i+1U<capacity;++i)

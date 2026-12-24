@@ -56,6 +56,8 @@ volatile uint32_t cheeseburger_usb_fault_code;
 volatile uint32_t cheeseburger_usb_ctl_diag[12];
 volatile uint32_t cheeseburger_usb_mux_diag[8];
 volatile uint32_t cheeseburger_usb_mux_pkt[16];
+volatile char cheeseburger_usb_mux_peer_text[96];
+volatile uint32_t cheeseburger_usb_mux_peer_ready;
 }
 
 namespace {
@@ -281,6 +283,10 @@ private:
         for (unsigned i = 0; i < 16; ++i) {
             storeU32(&cheeseburger_usb_mux_pkt[i], 0);
         }
+        for (unsigned i = 0; i < 96; ++i) {
+            __atomic_store_n(&cheeseburger_usb_mux_peer_text[i], '\0', __ATOMIC_RELAXED);
+        }
+        storeU32(&cheeseburger_usb_mux_peer_ready, 0);
     }
 
     void readLogPolicy()
