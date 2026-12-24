@@ -503,6 +503,9 @@ struct QcomUSBDevice::State {
             if (!reset) {
                 for (unsigned i = 0; i < 6U; ++i)
                     __atomic_store_n(&cheeseburger_usb_mux_pkt[base + i], words[i], __ATOMIC_RELEASE);
+                const unsigned resultBase = endpoint == 2 ? 12U : 14U;
+                __atomic_store_n(&cheeseburger_usb_mux_pkt[resultBase], UInt32(completion.result), __ATOMIC_RELEASE);
+                __atomic_store_n(&cheeseburger_usb_mux_pkt[resultBase + 1U], completion.bytes, __ATOMIC_RELEASE);
             }
         }
         if (endpoint==1 || completion.result!=USB::Result::Success) {
