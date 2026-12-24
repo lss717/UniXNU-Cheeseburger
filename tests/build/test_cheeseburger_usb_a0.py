@@ -219,7 +219,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_poll_count', observe)
         self.assertIn('cheeseburger_usb_mux_diag', observe)
         self.assertIn('cheeseburger_usb_mux_pkt', observe)
-        self.assertIn('O%08X %08X I%08X %08X', observe)
+        self.assertIn('O%04X F%02X I%04X F%02X', observe)
         self.assertIn('Debug-only AppleUSBDeviceMux page', observe)
         self.assertIn('cb_obs_compact_redraw', observe)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
@@ -246,7 +246,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_ctl_diag[7]', device)
         self.assertIn('volatile uint32_t cheeseburger_usb_ctl_diag[12];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
         self.assertIn('volatile uint32_t cheeseburger_usb_mux_diag[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
-        self.assertIn('volatile uint32_t cheeseburger_usb_mux_pkt[8];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
+        self.assertIn('volatile uint32_t cheeseburger_usb_mux_pkt[12];', (ROOT / 'drivers/CheeseburgerUsb/NativeCheeseburgerUsb.cpp').read_text(encoding='utf-8'))
         self.assertIn('completion.diagnosticBytes', (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBDevice.cpp').read_text(encoding='utf-8'))
         self.assertIn('diagnosticLength()', (ROOT / 'drivers/CheeseburgerUsb/native/USBDeviceRequests.h').read_text(encoding='utf-8'))
 

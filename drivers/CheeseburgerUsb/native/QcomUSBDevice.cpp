@@ -488,9 +488,9 @@ struct QcomUSBDevice::State {
         auto *tag = static_cast<_IOUSBDeviceIORequestTag *>(completion.context);
         const unsigned endpoint = physical(tag->endpoint);
         if ((endpoint == 2 || endpoint == 3) && completion.diagnosticBytes) {
-            const unsigned base = endpoint == 2 ? 0U : 4U;
+            const unsigned base = endpoint == 2 ? 0U : 6U;
             const unsigned bytes = completion.diagnosticBytes;
-            for (unsigned i = 0; i < 4U; ++i) {
+            for (unsigned i = 0; i < 6U; ++i) {
                 UInt32 word = 0;
                 for (unsigned j = 0; j < 4U; ++j) {
                     const unsigned at = i * 4U + j;
