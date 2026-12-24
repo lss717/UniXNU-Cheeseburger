@@ -5509,7 +5509,7 @@ index 84b9a67..f85f560 100644
 +	snprintf(line3, line3_size, "SU%s", su);
 +}
 +
-+static void
++void
 +cb_obs_format_compact_usb(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
 +    size_t line3_size)
@@ -8426,7 +8426,7 @@ index dbe250b..414e1ae 100644
  #include <kern/thread_call.h>
  
  #include <vm/pmap.h>
-@@ -3341,3 +3342,427 @@ vc_set_progressmeter(int new_value)
+@@ -3341,3 +3342,444 @@ vc_set_progressmeter(int new_value)
  }
  
  #endif /* defined(XNU_TARGET_OS_OSX) */
@@ -8461,6 +8461,10 @@ index dbe250b..414e1ae 100644
 +extern volatile unsigned int cb_obs_mg_exit_ns;
 +extern volatile unsigned long long cb_obs_mg_exit_code;
 +extern volatile unsigned int cb_obs_debug_enabled;
++extern volatile unsigned int cb_obs_heartbeat_count;
++extern void cb_obs_format_compact_usb(unsigned int seconds, char *line1,
++    size_t line1_size, char *line2, size_t line2_size, char *line3,
++    size_t line3_size);
 +extern int cb_obs_compact_stack_lines(unsigned int seconds, char *line1,
 +    size_t line1_size, char *line2, size_t line2_size, char *line3,
 +    size_t line3_size);
@@ -8839,20 +8843,33 @@ index dbe250b..414e1ae 100644
 +void
 +cb_obs_compact_redraw(void)
 +{
-+	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U ||
-+	    __atomic_load_n(&cb_obs_compact_cache_ready, __ATOMIC_ACQUIRE) == 0U)
++	char line1[96], line2[96], line3[128];
++	const char *p1, *p2, *p3;
++	if (__atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) == 0U)
 +		return;
++	if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
++		cb_obs_format_compact_usb(
++		    __atomic_load_n(&cb_obs_heartbeat_count, __ATOMIC_ACQUIRE),
++		    line1, sizeof(line1), line2, sizeof(line2), line3, sizeof(line3));
++		p1 = line1; p2 = line2; p3 = line3;
++	} else {
++		if (__atomic_load_n(&cb_obs_compact_cache_ready, __ATOMIC_ACQUIRE) == 0U)
++			return;
++		p1 = cb_obs_compact_cache[0];
++		p2 = cb_obs_compact_cache[1];
++		p3 = cb_obs_compact_cache[2];
++	}
 +	if (!cheeseburger_fb_prepare()) return;
 +	cheeseburger_fb_fill(CB_FB_COMPACT_X, CB_FB_COMPACT_Y,
 +	    CB_FB_COMPACT_W, CB_FB_COMPACT_H, 0);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X, CB_FB_COMPACT_Y, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[0]);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p1);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
 +	    CB_FB_COMPACT_Y + CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[1]);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p2);
 +	cheeseburger_fb_text_small(CB_FB_COMPACT_X,
 +	    CB_FB_COMPACT_Y + 2u * CB_FB_COMPACT_LINE, 0xFFFFFFFFu,
-+	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, cb_obs_compact_cache[2]);
++	    CB_FB_COMPACT_X + CB_FB_COMPACT_W, p3);
 +}
 diff --git a/osfmk/kern/bsd_kern.c b/osfmk/kern/bsd_kern.c
 index 8d6fc13..58e5211 100644
