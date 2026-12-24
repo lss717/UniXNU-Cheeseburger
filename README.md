@@ -40,6 +40,71 @@ Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](http
 
 The main repository contains both its component sources and the OnePlus 5 device tree directly. MSM8998 UEFI integration remains a separate input. The default CI target is `devices/cheeseburger` with `cheeseburger_defconfig` and OS profile `ios-16.6.1-20G81`. The root image targets the dedicated `userdata_ios` partition; Android's original `userdata` partition is left untouched.
 
+## Porting progress
+
+| Feature | Status | Completion date |
+| --- | --- | --- |
+| UEFI boot and XNU kernel startup | ✅ Verified | 2026-12-12 |
+| Eight-core CPU and cluster detection | ✅ Verified | 2026-12-19 |
+| UFS storage and APFS mounting | ✅ Verified | 2026-12-15 |
+| User data persistence across reboots | ✅ Verified | 2026-12-21 |
+| Live USB serial logging | ✅ Verified | 2026-12-20 |
+| Display resolution and scaling | ✅ Verified | 2026-12-21 |
+| Lock screen | ✅ Verified | 2026-12-21 |
+| Touch input | ✅ Verified | 2026-12-21 |
+| Virtual Home via both volume buttons | ✅ Verified | 2026-12-21 |
+| Swipe up to open Control Center | ✅ Verified | 2026-12-22 |
+| Flashlight and brightness control | ✅ Verified | 2026-12-22 |
+| Home screen (CPU rendering) | ✅ Verified | 2026-12-23 |
+| Battery level and charging status | ✅ Verified | 2026-12-23 |
+| Charging after USB reconnection | ✅ Verified | 2026-12-23 |
+| Ringtone vibration and three virtual Home button haptic levels | ✅ Verified | 2026-12-24 |
+| AssistiveTouch Home button | ✅ Verified | 2026-12-21 |
+| Apple USB communication, pairing and reconnection | 🔄 In progress |  |
+| Power button lock and wake | 🔄 In progress |  |
+| System volume control via volume buttons | 🔄 In progress |  |
+| USB serial recovery after rapid reconnections | 🔄 In progress |  |
+| Three boot logging modes | ⏳ Planned |  |
+| Device model and serial number management | ⏳ Planned |  |
+| Display brightness control | ⏳ Planned |  |
+| Automatic brightness | ⏳ Planned |  |
+| Ambient light sensor | ⏳ Planned |  |
+| Proximity sensor | ⏳ Planned |  |
+| Accelerometer | ⏳ Planned |  |
+| Gyroscope | ⏳ Planned |  |
+| Compass | ⏳ Planned |  |
+| Automatic screen rotation | ⏳ Planned |  |
+| GPS positioning | ⏳ Planned |  |
+| NFC | ⏳ Planned |  |
+| Fingerprint recognition | ⏳ Planned |  |
+| Physical Home button | ⏳ Planned |  |
+| Three-position alert slider | ⏳ Planned |  |
+| Wi-Fi | ⏳ Planned |  |
+| Bluetooth connectivity | ⏳ Planned |  |
+| Bluetooth audio | ⏳ Planned |  |
+| Bluetooth Low Energy (BLE) | ⏳ Planned |  |
+| Speaker playback | ⏳ Planned |  |
+| Earpiece playback | ⏳ Planned |  |
+| Microphone recording | ⏳ Planned |  |
+| 3.5 mm headphone jack | ⏳ Planned |  |
+| Front camera | ⏳ Planned |  |
+| Main rear camera | ⏳ Planned |  |
+| Secondary rear camera | ⏳ Planned |  |
+| Video recording | ⏳ Planned |  |
+| USB OTG | ⏳ Planned |  |
+| Dash Charge | ⏳ Planned |  |
+| Dynamic CPU frequency scaling | ⏳ Planned |  |
+| Temperature monitoring and thermal protection | ⏳ Planned |  |
+| Deep sleep and power management | ⏳ Planned |  |
+| Adreno 540 GPU driver | ⏳ Planned |  |
+| Metal graphics API | ⏳ Planned |  |
+| Hardware-accelerated system UI | ⏳ Planned |  |
+| SIM card detection | ⏳ Planned |  |
+| Cellular data | ⏳ Planned |  |
+| Cellular voice calls | ⏳ Planned |  |
+| SMS | ⏳ Planned |  |
+| VoLTE | ⏳ Planned |  |
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
