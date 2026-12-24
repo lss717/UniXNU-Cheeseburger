@@ -92,6 +92,10 @@ extern volatile uint32_t cheeseburger_usb_mux_diag[8];
 /* Last bulk data packet words for the debug-only U1 page.
  * [0..5] last OUT, [6..11] last IN, big-endian byte order. */
 extern volatile uint32_t cheeseburger_usb_mux_pkt[16];
+/* First printable payload received from the mux on bulk IN, such as an
+ * AppleUSBDeviceMux RST diagnostic message.  Debug-only; bounded. */
+extern volatile char cheeseburger_usb_mux_peer_text[96];
+extern volatile uint32_t cheeseburger_usb_mux_peer_ready;
 /* Debug-only: enable AppleUSBDeviceMux runtime DebugLevel as soon as the
  * prelinked mux service matches.  No effect unless /chosen/unixnu-log selects
  * debug logging without requesting CDC. */
