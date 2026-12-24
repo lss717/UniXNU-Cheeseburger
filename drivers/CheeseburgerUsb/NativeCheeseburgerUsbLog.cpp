@@ -56,6 +56,7 @@ char uiSummary[1024];
 uint64_t uiSummaryUs;
 
 char lastMuxLog[128];
+char firstMuxError[128];
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -74,22 +75,36 @@ bool containsText(const char *line,unsigned long length,const char *needle) {
     return false;
 }
 
+void copyMuxLine(char *destination,size_t capacity,const char *line,
+                 unsigned long length) {
+    unsigned long i=0;
+    while(i+1U<capacity&&i<length) {
+        const char c=line[i];
+        if(c=='\r'||c=='\n')break;
+        destination[i]=c;
+        ++i;
+    }
+    destination[i]=0;
+}
+
+bool isMuxFailure(const char *line,unsigned long length) {
+    return containsText(line,length,"send error")||
+           containsText(line,length,"short tcp header")||
+           containsText(line,length,"th.th_seq")||
+           containsText(line,length,"I don't know why");
+}
+
 void captureMuxLine(const char *line,unsigned long length) {
-    unsigned long copy,i;
     if(!containsText(line,length,"handleMuxTCPInput")&&
        !containsText(line,length,"handleConnectResult")&&
        !containsText(line,length,"newSession")&&
        !containsText(line,length,"sessionUpcall")&&
        !containsText(line,length,"sock_")&&
        !containsText(line,length,"IN  "))return;
-    copy=length;
-    if(copy>sizeof(lastMuxLog)-1)copy=sizeof(lastMuxLog)-1;
-    for(i=0;i<copy;i++){
-        char c=line[i];
-        if(c=='\r'||c=='\n')break;
-        lastMuxLog[i]=c;
+    copyMuxLine(lastMuxLog,sizeof(lastMuxLog),line,length);
+    if(firstMuxError[0]==0&&isMuxFailure(line,length)) {
+        copyMuxLine(firstMuxError,sizeof(firstMuxError),line,length);
     }
-    lastMuxLog[i]=0;
     muxLogCaptured=true;
     __atomic_add_fetch(&lastMuxSeq,1u,__ATOMIC_RELEASE);
 }
@@ -408,14 +423,31 @@ extern "C" void unixnu_log_cpu_tick(unsigned cpu,unsigned idle) {
     __atomic_store_n(&cpuState[cpu],idle?1u:2u,__ATOMIC_RELAXED);
 }
 extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
-    unsigned int i;
+    unsigned int i=0;
     cheeseburger_usb_arm_mux_debug();
     if(!out||capacity<2U||__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
         if(out&&capacity)out[0]=0;
         return 0;
     }
-    for(i=0;i+1U<capacity&&i<sizeof(lastMuxLog)-1U&&lastMuxLog[i];++i)
-        out[i]=lastMuxLog[i];
+    const bool haveError=firstMuxError[0]!=0;
+    const char *primary=haveError?firstMuxError:lastMuxLog;
+    while(i+1U<capacity&&i<44U&&primary[i]) {
+        out[i]=primary[i];
+        ++i;
+    }
+    if(!haveError) {
+        out[i]=0;
+        return (int)i;
+    }
+    while(i<44U&&i+1U<capacity)out[i++]=' ';
+    if(strcmp(lastMuxLog,firstMuxError)!=0) {
+        unsigned int j=0;
+        while(j<44U&&i+j+1U<capacity&&lastMuxLog[j]) {
+            out[i+j]=lastMuxLog[j];
+            ++j;
+        }
+        i+=j;
+    }
     out[i]=0;
     return (int)i;
 }
