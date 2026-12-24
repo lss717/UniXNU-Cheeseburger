@@ -5530,11 +5530,11 @@ index 84b9a67..f85f560 100644
 +    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
 +        /* Debug-only AppleUSBDeviceMux page: the final Apple image has
 +         * debug=false and never schedules this heartbeat. */
-+        snprintf(line2, line2_size, "O%04X F%02X I%04X F%02X",
-+            __atomic_load_n(&cheeseburger_usb_mux_pkt[1], __ATOMIC_ACQUIRE) & 0xffffU,
-+            (__atomic_load_n(&cheeseburger_usb_mux_pkt[5], __ATOMIC_ACQUIRE) >> 16) & 0xffU,
-+            __atomic_load_n(&cheeseburger_usb_mux_pkt[7], __ATOMIC_ACQUIRE) & 0xffffU,
-+            (__atomic_load_n(&cheeseburger_usb_mux_pkt[11], __ATOMIC_ACQUIRE) >> 16) & 0xffU);
++        snprintf(line2, line2_size, "O%02X %04X>%04X F%02X I%02X %04X>%04X F%02X",
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[1], __ATOMIC_ACQUIRE) & 0xffffU, (__atomic_load_n(&cheeseburger_usb_mux_pkt[2], __ATOMIC_ACQUIRE) >> 16) & 0xffffU,
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[2], __ATOMIC_ACQUIRE) & 0xffffU, (__atomic_load_n(&cheeseburger_usb_mux_pkt[5], __ATOMIC_ACQUIRE) >> 16) & 0xffU,
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[7], __ATOMIC_ACQUIRE) & 0xffffU, (__atomic_load_n(&cheeseburger_usb_mux_pkt[8], __ATOMIC_ACQUIRE) >> 16) & 0xffffU,
++            __atomic_load_n(&cheeseburger_usb_mux_pkt[8], __ATOMIC_ACQUIRE) & 0xffffU, (__atomic_load_n(&cheeseburger_usb_mux_pkt[11], __ATOMIC_ACQUIRE) >> 16) & 0xffU);
 +        snprintf(line3, line3_size, "M%04X%04X P%04X%04X I%04X%04X C%04X L%08X",
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[0], __ATOMIC_ACQUIRE) & 0xffffU,
 +            __atomic_load_n(&cheeseburger_usb_mux_diag[1], __ATOMIC_ACQUIRE) & 0xffffU,
