@@ -191,7 +191,7 @@ index 84b9a67..f85f560 100644
  
  #include <kern/exc_resource.h>
  #include <kern/kern_types.h>
-@@ -1663,6 +1670,7135 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1663,6 +1670,7142 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
@@ -238,6 +238,8 @@ index 84b9a67..f85f560 100644
 +extern volatile unsigned int cheeseburger_usb_fault_code;
 +extern volatile unsigned int cheeseburger_usb_ctl_diag[12];
 +extern volatile unsigned int cheeseburger_usb_mux_diag[8];
++extern volatile unsigned int unixnu_log_lockdownd_pid;
++extern int unixnu_log_sample_processes(char *out, size_t capacity, uint64_t *sample_ticks);
 +static void cb_obs_publish_compact_stacks(void);
 +void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
 +extern int cheeseburger_fb_paint_pattern(unsigned int which);
@@ -1279,6 +1281,10 @@ index 84b9a67..f85f560 100644
 +		return;
 +	}
 +	seconds = __atomic_add_fetch(&cb_obs_heartbeat_count, 1, __ATOMIC_ACQ_REL);
++	{
++		char sample[192];
++		(void)unixnu_log_sample_processes(sample, sizeof(sample), NULL);
++	}
 +	cb_obs_observe_transfer();
 +	(void)cheeseburger_fb_heartbeat(seconds);
 +	if (cb_obs_page_for_heartbeat(seconds) !=
@@ -5515,10 +5521,11 @@ index 84b9a67..f85f560 100644
 +    size_t line3_size)
 +{
 +#if defined(XNU_CHEESEBURGER_USB) && XNU_CHEESEBURGER_USB
-+    snprintf(line1, line1_size, "HB%06u U1 s%u e%u id%08X", seconds,
++    snprintf(line1, line1_size, "HB%06u U1 s%u e%u id%08X D%u", seconds,
 +        __atomic_load_n(&cheeseburger_usb_stage, __ATOMIC_ACQUIRE),
 +        __atomic_load_n(&cheeseburger_usb_error, __ATOMIC_ACQUIRE),
-+        __atomic_load_n(&cheeseburger_usb_id, __ATOMIC_ACQUIRE));
++        __atomic_load_n(&cheeseburger_usb_id, __ATOMIC_ACQUIRE),
++        __atomic_load_n(&unixnu_log_lockdownd_pid, __ATOMIC_ACQUIRE));
 +    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
 +        /* Debug-only AppleUSBDeviceMux page: the final Apple image has
 +         * debug=false and never schedules this heartbeat. */
