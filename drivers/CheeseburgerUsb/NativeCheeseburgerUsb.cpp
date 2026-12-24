@@ -308,7 +308,7 @@ private:
                 serial != nullptr ? serial->getLength() : 0);
         storeU32(&cheeseburger_usb_policy_state, policy.state);
         storeU32(&cheeseburger_usb_cdc_requested, policy.cdc_requested);
-        ml_usb_console_arm(policy.cdc_requested != 0);
+        ml_usb_console_arm(policy.cdc_requested != 0 || policy.debug_value == 1U);
         if (node != nullptr) {
             node->release();
         }
