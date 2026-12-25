@@ -247,3 +247,24 @@ and use J for read-only inspection before further experiments.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L161-L163
 - https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c#L433-L450
+
+## M diagnostic (w1=11)
+
+Sample 3 requires a fresh L publication and clean mutex release. Existing
+queues are never reused. Send one little-endian VERSION (0, 1, features 0),
+publish TX head 8 after the payload barrier, read back, then write mask
+0x8000 once to PVT1 MPSS IPC register 0x17911008. No interrupt registration,
+retry loop, RX consumption or channel opening. A bus fault is possible on
+first IPC access. Stop and revert to J on fault. Do not force a modem reset.
+
+CB-WM send=0 means guard failed, 1 payload mismatch, 2 head mismatch,
+3 notification write completed locally. At sample 4 (~20 seconds later)
+compare TX tail/head and mask. TX 8/8 indicates consumption. Bit 4 of the
+mask (value 4) indicates RX FIFO presence. Only a bounded, aligned first
+frame in an uncached RX FIFO at tail 0 is decoded. With versionFrame=1,
+cmd=0 is a peer offer, cmd=1 ver=1 features=0 is a matching ACK candidate.
+Correlate with send=3. No frame is inconclusive. M cannot complete two-way
+negotiation and does not establish Wi-Fi service readiness.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L250-L265
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L1179-L1203

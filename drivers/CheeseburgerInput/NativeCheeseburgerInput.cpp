@@ -960,7 +960,26 @@ extern "C" boolean_t pmap_valid_page(ppnum_t);
 extern "C" bool pmap_page_is_excluded(ppnum_t);
 extern "C" uint64_t vm_first_phys, vm_last_phys;
 
-static void w1MutexTest(const volatile uint32_t *base)
+static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
+{
+    IODeviceMemory *mem = IODeviceMemory::withRange(0x17911008, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WM irq-map-failed\n");
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(map->getVirtualAddress());
+    IOLog("CB-WM before-version\n");
+    auto result = cb_smem::sendVersion(s, dst,
+        []() { __asm__ volatile("dsb sy" ::: "memory"); },
+        [irq]() { writeMmio(irq, 0, 0x8000); __asm__ volatile("dsb sy" ::: "memory"); });
+    map->release();
+    IOLog("CB-WM send=%u tx=%u/%u\n", unsigned(result), dst[12], dst[13]);
+}
+
+static void w1MutexTest(const volatile uint32_t *base, bool send = false)
 {
     // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
     constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
@@ -999,17 +1018,20 @@ static void w1MutexTest(const volatile uint32_t *base)
                 [reg]() { return readMmio(reg, 0) == 1; },
                 []() { __asm__ volatile("dsb sy" ::: "memory"); });
         });
-    if (window) window->release();
     map->release();
+    IOLog("CB-WK lock=%u before=%x claim=%x confirm=%x after=%x\n",
+          unsigned(rc), r.before, r.claim, r.confirm, r.after);
     if (base) {
         cb_smem::Snapshot after = {};
         auto check = cb_smem::inspect(base, after, true);
         IOLog("CB-WL publish=%u check=%u mask=%x end=%x sizes=%u/%u/%u\n",
               unsigned(status), unsigned(check), after.mask, after.endOffset,
               after.sizes[0], after.sizes[1], after.sizes[2]);
+        if (send && status == cb_smem::committed && rc == cb_smem::released &&
+            r.after == 0 && check == cb_smem::ok) w1Version(after, dst);
+        if (window) window->release();
     }
-    IOLog("CB-WK lock=%u before=%x claim=%x confirm=%x after=%x\n",
-          unsigned(rc), r.before, r.claim, r.confirm, r.after);
+
 }
 
 static void w1Smem(unsigned sample, unsigned probe)
@@ -1039,7 +1061,7 @@ static void w1Smem(unsigned sample, unsigned probe)
         auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
                                      probe >= 7 ? w1DirectoryRow : nullptr, sample, probe >= 8);
         if (probe >= 8 && fit == cb_smem::fits) {
-            testLock = ((probe == 9 && sample == 4) || (probe == 10 && sample == 3)) && s.offset == 0xf3000 &&
+            testLock = ((probe == 9 && sample == 4) || (probe >= 10 && sample == 3)) && s.offset == 0xf3000 &&
                        l.length == 0x94000 && l.start == 32 && l.limit == l.length;
             IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
                   s.offset + l.start + l.need, l.limit - l.start - l.need);
@@ -1047,8 +1069,16 @@ static void w1Smem(unsigned sample, unsigned probe)
         IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
-    if (testLock && probe == 10)
-        w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()));
+    if (testLock && probe >= 10)
+        w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11);
+    if (probe == 11 && sample == 4 && rc == cb_smem::ok) {
+        uint32_t h = 0, features = 0;
+        __asm__ volatile("dmb oshld" ::: "memory");
+        bool valid = cb_smem::peekVersion(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, h, features);
+        IOLog("CB-WM final mask=%x tx=%u/%u rx=%u/%u versionFrame=%u cmd=%u ver=%u features=%x\n",
+              s.mask, s.indices[0], s.indices[1], s.indices[2], s.indices[3],
+              unsigned(valid), valid ? h & 65535u : 65535u, valid ? h >> 16 : 0u, valid ? features : 0u);
+    }
     map->release();
     if (testLock && probe == 9) w1MutexTest(nullptr);
     IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
@@ -1152,7 +1182,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 10)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 11)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
