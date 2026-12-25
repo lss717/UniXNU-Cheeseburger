@@ -60,12 +60,12 @@ The main repository contains both its component sources and the OnePlus 5 device
 | Charging after USB reconnection | ✅ Verified | 2026-12-23 |
 | Ringtone vibration and three virtual Home button haptic levels | ✅ Verified | 2026-12-24 |
 | AssistiveTouch Home button | ✅ Verified | 2026-12-21 |
-| Apple USB communication, pairing and reconnection | 🔄 In progress |  |
-| Power button lock and wake | 🔄 In progress |  |
-| System volume control via volume buttons | 🔄 In progress |  |
-| USB serial recovery after rapid reconnections | 🔄 In progress |  |
-| Three boot logging modes | ⏳ Planned |  |
-| Device model and serial number management | ⏳ Planned |  |
+| Power button lock and wake | ✅ Verified | 2026-12-25 |
+| Volume buttons and on-screen volume indicator | ✅ Verified | 2026-12-25 |
+| USB serial recovery after rapid reconnections | ✅ Verified | 2026-12-23 |
+| Three boot logging modes | ✅ Verified | 2026-12-25 |
+| Device model and serial number management | ✅ Verified | 2026-12-25 |
+| Apple USB communication, pairing and reconnection | ✅ Verified | 2026-12-26 |
 | Display brightness control | ⏳ Planned |  |
 | Automatic brightness | ⏳ Planned |  |
 | Ambient light sensor | ⏳ Planned |  |
@@ -83,7 +83,7 @@ The main repository contains both its component sources and the OnePlus 5 device
 | Bluetooth connectivity | ⏳ Planned |  |
 | Bluetooth audio | ⏳ Planned |  |
 | Bluetooth Low Energy (BLE) | ⏳ Planned |  |
-| Speaker playback | ⏳ Planned |  |
+| Speaker playback and audible volume changes | ⏳ Planned |  |
 | Earpiece playback | ⏳ Planned |  |
 | Microphone recording | ⏳ Planned |  |
 | 3.5 mm headphone jack | ⏳ Planned |  |
