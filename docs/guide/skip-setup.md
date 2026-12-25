@@ -42,7 +42,7 @@ Grow the seed first with `scripts/seed-data-grow.py` when the tablet's storage i
 
 | Preference file | Values |
 | --- | --- |
-| `com.apple.purplebuddy` | `SetupDone = true`, `SetupFinishedAllSteps = true`, `SetupVersion = 11`, `SetupState = 1`, `daemonizeNeedsToRun = false` |
+| `com.apple.purplebuddy` | `SetupDone = true`, `SetupFinishedAllSteps = true`, `SetupVersion = 11`, `SetupState = SetupUsingAssistant`, `daemonizeNeedsToRun = false` |
 | `com.apple.purplebuddy.notbackedup` | Every mini-buddy flag is `false`: diagnostics, HSA2, keychain sync, Mesa, payment, standard, silent ICDP |
 | `com.apple.managedconfiguration.notbackedup` | `LockdownActivationIndicatesCloudConfigurationAvailable = false` |
 | `com.apple.springboard` | `BKNoWatchdogs = true`, `FBLaunchWatchdogExceptions = { com.apple.purplebuddy: 100 }`, `MCForceShowCloudConfigurationUI = false` |
