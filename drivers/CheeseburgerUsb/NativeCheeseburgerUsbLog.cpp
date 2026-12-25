@@ -167,12 +167,15 @@ void snapshotMuxGate() {
  * that AppleUSBDeviceMux itself sends to its clients on interface
  * activation.  The payload is the same speed word the mux stored in
  * mux+0xc0.  Sent at most 30 times, at most once a second. */
+inline uint64_t nowTicks();
+inline uint64_t ticksToUs(uint64_t ticks);
+
 void repostMuxHostAttached() {
     IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
     if(mux==nullptr)return;
     if(__atomic_load_n(&muxHostAttachReposts,__ATOMIC_ACQUIRE)>=30U)return;
     const volatile uint8_t *b=reinterpret_cast<const volatile uint8_t *>(mux);
-    const uint32_t speed=loadMuxU32(b,0xc0);
+    uint32_t speed=loadMuxU32(b,0xc0);
     if(speed==0)return;
     const uint64_t us=ticksToUs(nowTicks());
     const uint64_t last=__atomic_load_n(&muxHostAttachLastUs,__ATOMIC_ACQUIRE);
