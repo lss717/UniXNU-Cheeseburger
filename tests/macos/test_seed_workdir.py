@@ -134,6 +134,37 @@ class SeedWorkdirTest(unittest.TestCase):
     def test_skip_setup_with_fresh_directories(self):
         self.stage('seed-data-skip-setup.py')
 
+    def test_skip_setup_marks_setup_state_and_preserves_existing_values(self):
+        module = self.module('seed-data-skip-setup.py')
+        seen = {}
+
+        def attach(args):
+            mount = Path(args[args.index('-mountpoint') + 1])
+            prefs = mount / 'mobile/Library/Preferences'
+            prefs.mkdir(parents=True)
+            original = {'Sentinel': 'keep', 'SetupDone': False}
+            (prefs / 'com.apple.purplebuddy.plist').write_bytes(plistlib.dumps(original, fmt=plistlib.FMT_BINARY))
+            seen['mount'] = mount
+            return plistlib.dumps({'system-entities': [{'dev-entry': '/dev/disk99'}]})
+
+        def detach(_args, **_kwargs):
+            prefs = seen['mount'] / 'mobile/Library/Preferences'
+            seen['purple'] = plistlib.loads((prefs / 'com.apple.purplebuddy.plist').read_bytes())
+            return subprocess.CompletedProcess([], 0)
+
+        with patch.object(sys, 'argv', ['skip', '--build=20G81', str(self.base), str(self.output)]), \
+                patch.object(module.subprocess, 'check_output', side_effect=attach), \
+                patch.object(module.subprocess, 'run', side_effect=detach):
+            module.main()
+        self.assertEqual(self.output.read_bytes(), b'new packed seed')
+        self.assertEqual(self.base.read_bytes(), b'original seed')
+        self.assertEqual(seen['purple']['Sentinel'], 'keep')
+        self.assertIs(seen['purple']['SetupDone'], True)
+        self.assertIs(seen['purple']['SetupFinishedAllSteps'], True)
+        self.assertEqual(seen['purple']['SetupVersion'], 11)
+        self.assertEqual(seen['purple']['SetupState'], 1)
+        self.assertIs(seen['purple']['daemonizeNeedsToRun'], False)
+
     def test_auto_dim_only_merges_only_three_keys(self):
         module = self.module('seed-data-skip-setup.py')
         seen = {}

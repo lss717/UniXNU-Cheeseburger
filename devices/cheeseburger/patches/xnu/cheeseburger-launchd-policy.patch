@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8007,6 +8007,65 @@
+@@ -8007,6 +8007,87 @@
  extern void cb_obs_note_launchd(void);
  extern void cb_obs_note_exec_attempt(proc_t p, unsigned int lsd_role);
  extern void cb_obs_note_exec_success(proc_t p, unsigned int lsd_role);
@@ -12,6 +12,11 @@
 + * registered its Mach services and lockdownd hangs forever.  Mark just that
 + * job disabled in launchd's system-domain disabled.plist before the first
 + * launchd exec; a missing service then fails the lookup cleanly.
++ *
++ * iOS 16 lockdownd also treats a new boot as still in PurpleBuddy unless
++ * com.apple.purplebuddy has SetupState; in that state it deletes every pair
++ * record before StartSession.  The checked-in skip-setup seed predates that
++ * key, so seed the same completion preference here before launchd starts.
 + */
 +static int
 +cheeseburger_launchd_policy_file(const char *path, const char *data, size_t length)
@@ -47,6 +52,15 @@
 +	    "<plist version=\"1.0\"><dict>"
 +	    "<key>com.apple.fairplayd.H2</key><true/>"
 +	    "</dict></plist>\n";
++	static const char purplebuddy[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<plist version=\"1.0\"><dict>"
++	    "<key>SetupDone</key><true/>"
++	    "<key>SetupFinishedAllSteps</key><true/>"
++	    "<key>SetupVersion</key><integer>11</integer>"
++	    "<key>daemonizeNeedsToRun</key><false/>"
++	    "<key>SetupState</key><integer>1</integer>"
++	    "</dict></plist>\n";
 +	int error;
 +
 +	error = cheeseburger_launchd_policy_file(
@@ -61,12 +75,20 @@
 +		printf("cheeseburger launchd policy: %s error %d\n",
 +		    "disabled.plist", error);
 +	}
++
++	error = cheeseburger_launchd_policy_file(
++	    "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
++	    purplebuddy, sizeof(purplebuddy) - 1);
++	if (error != 0) {
++		printf("cheeseburger setup state: %s error %d\n",
++		    "com.apple.purplebuddy.plist", error);
++	}
 +}
 +#endif
  
  static int
  load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
-@@ -8153,6 +8212,9 @@
+@@ -8153,6 +8234,9 @@
  	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);
  	if (data_error) panic("offline scratch Data mount failed: %d", data_error);
  #endif
