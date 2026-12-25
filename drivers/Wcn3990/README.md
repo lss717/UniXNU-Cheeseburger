@@ -60,3 +60,19 @@ and stock decompressed kernelcache. Empty per-module maps mean the selected
 relocations resolve, not ABI equivalence. C has 46 prelink entries. Compare
 against B, check first frame, daemon PIDs, controller metaclasses and panics.
 Roll back to B on regression. No Broadcom hardware driver is requested.
+
+## D diagnostic image (w1=2 only)
+
+Use the same C image roots, COM settings and default Data seed. w1=1 stays
+observation-only. At sample 1 with a nonzero destination peak, record all
+six bundle states, then request loads in dependency order. No radio is powered
+by this probe. No load is attempted if the first-frame wait times out with
+zero peak. Samples 2–4 only recheck state and class matches.
+
+CB-WD state is hexadecimal. Bits 1, 2, 4 and 8 mean found, prelinked, loaded
+and started respectively. An already loaded and started module is skipped.
+Missing bundle, nonzero rc or an unloaded post-state stops the chain.
+For a failure, preserve the last load line and rc before changing the image.
+A registered controller class does not establish a device instance or a link.
+Compare CB-W1 meta and service with C, plus SpringBoard, wifid and configd.
+Use C to recover from a load-time regression.
