@@ -316,7 +316,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	}
 +}
 +
-+static void
++void
 +cb_pairfs_note_stat(proc_t p, user_addr_t upath, int error)
 +{
 +	char path[CB_PAIRFS_PATH_BYTES];
@@ -378,7 +378,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	}
 +}
 +
-+static void
++void
 +cb_pairfs_note_read(proc_t p, int fd, int error, user_ssize_t count)
 +{
 +	int marker;
