@@ -26,6 +26,7 @@
 #include "USBConsoleBridge.h"
 
 extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
+extern "C" int cheeseburger_pairfs_tail(char *, unsigned int);
 extern "C" int native_ui_com_telemetry(char *, unsigned long);
 extern "C" volatile unsigned int unixnu_log_lockdownd_pid;
 extern "C" thread_t get_firstthread(task_t);
@@ -746,9 +747,17 @@ extern "C" void unixnu_log_cpu_tick(unsigned cpu,unsigned idle) {
 }
 extern "C" int cheeseburger_iolog_tail(char *out,unsigned int capacity) {
     unsigned int i;
-    cheeseburger_usb_arm_mux_debug();
-    if(!out||capacity<2U||__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
+    if(!out||capacity<2U){
         if(out&&capacity)out[0]=0;
+        return 0;
+    }
+    {
+        const int pairfsLength=cheeseburger_pairfs_tail(out,capacity);
+        if(pairfsLength>0)return pairfsLength;
+    }
+    cheeseburger_usb_arm_mux_debug();
+    if(__atomic_load_n(&lastMuxSeq,__ATOMIC_ACQUIRE)==0U){
+        out[0]=0;
         return 0;
     }
     const char *firstRow=lastMuxLog;
