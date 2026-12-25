@@ -949,7 +949,14 @@ static void w1Restart(unsigned sample)
     IOLog("CB-WG n=%u mss_reset_bit=%u\n", sample, bit);
 }
 
-static void w1Smem(unsigned sample, bool extended, bool layout)
+static void w1DirectoryRow(unsigned sample, unsigned i, uint32_t off, uint32_t len,
+                           uint32_t hosts, cb_smem::Row row)
+{
+    IOLog("CB-WI n=%u i=%u off=%x len=%x hosts=%x row=%u\n",
+          sample, i, off, len, hosts, unsigned(row));
+}
+
+static void w1Smem(unsigned sample, unsigned probe)
 {
     IODeviceMemory *mem = IODeviceMemory::withRange(0x86000000ULL, cb_smem::bytes);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
@@ -961,17 +968,18 @@ static void w1Smem(unsigned sample, bool extended, bool layout)
     }
     cb_smem::Snapshot s = {};
     IOLog("CB-WE n=%u mapped\n", sample);
-    auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, extended);
-    if (layout && rc == cb_smem::ok) {
+    auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, probe >= 4);
+    if (probe >= 6 && rc == cb_smem::ok) {
         cb_smem::Layout l = {};
-        auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l);
+        auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
+                                     probe == 7 ? w1DirectoryRow : nullptr, sample);
         IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
     map->release();
     IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
           unsigned(rc), s.entries, s.offset, s.items, s.mask);
-    if (extended) {
+    if (probe >= 4) {
         IOLog("CB-WF n=%u rc=%u line=%u bytes=%u items=%u cached=%x\n",
               sample, unsigned(rc), s.line, s.cachedBytes, s.cachedItems, s.cachedMask);
         if (rc == cb_smem::ok)
@@ -1070,7 +1078,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 6)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 7)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1093,7 +1101,7 @@ void inputThread(void *context, wait_result_t)
             }
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 w1Load(sample);
-                if (probe >= 3 && sample >= 2) w1Smem(sample, probe >= 4, probe == 6);
+                if (probe >= 3 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && sample >= 2) w1Restart(sample);
             }
             for (const char *name : classes) {

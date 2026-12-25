@@ -2,6 +2,13 @@
 using namespace cb_smem;
 static uint32_t mem[bytes / 4];
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+static Row rows[2];
+static unsigned calls;
+static void collect(unsigned sample, unsigned i, uint32_t, uint32_t, uint32_t, Row row)
+{
+    if (sample == 4 && i < 2) rows[i] = row;
+    ++calls;
+}
 int main()
 {
     Snapshot s = {};
@@ -95,7 +102,23 @@ int main()
     CHECK(extended() == ok && estimate(mem, s, l) == overlap);
     e[12] = toc - 32;
     CHECK(estimate(mem, s, l) == invalidLayout);
+    auto trace = [&]() { calls = 0; return estimate(mem, s, l, collect, 4); };
+    CHECK(trace() == invalidLayout && calls == 2 && rows[0] == targetRow && rows[1] == touchesToc);
+    e[12] = 0xfffffff0;
+    CHECK(trace() == invalidLayout && rows[1] == beyondSmem);
+    e[12] = e[0];
+    e[13] = e[1];
+    e[15] = e[3];
+    CHECK(trace() == invalidLayout && rows[1] == duplicateTarget);
+    e[15] = 1;
+    CHECK(trace() == overlap && rows[1] == reversedHosts);
+    e[15] = 7;
+    CHECK(trace() == overlap && rows[1] == wrongHosts);
+    e[13] = 64;
+    CHECK(trace() == overlap && rows[1] == intersectsTarget);
     e[12] = 4096 + e[1];
+    CHECK(trace() == fits && rows[1] == otherRow);
+    e[15] = 0;
     CHECK(estimate(mem, s, l) == fits);
     s.mask = 1;
     CHECK(estimate(mem, s, l) == existing);
