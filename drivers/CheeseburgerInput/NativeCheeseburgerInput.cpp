@@ -925,6 +925,38 @@ static int w1Visit(proc_t process, void *context)
     return 0;
 }
 
+extern "C" unsigned cb_wifi_kext_state(const char *);
+
+static void w1Load(unsigned sample)
+{
+    const char *ids[] = {
+        "com.apple.iokit.IONetworkingFamily",
+        "com.apple.driver.corecapture",
+        "com.apple.driver.mDNSOffloadUserClient-Embedded",
+        "com.apple.iokit.IOSkywalkFamily",
+        "com.apple.iokit.IOTimeSyncFamily",
+        "com.apple.iokit.IO80211Family",
+    };
+    for (const char *id : ids) {
+        unsigned state = cb_wifi_kext_state(id);
+        IOLog("CB-WD n=%u state=%x %s\n", sample, state, id);
+    }
+    if (sample != 1) return;
+    for (const char *id : ids) {
+        unsigned before = cb_wifi_kext_state(id);
+        if (!before) {
+            IOLog("CB-WD missing %s\n", id);
+            break;
+        }
+        if ((before & 12u) == 12u) continue;
+        IOLog("CB-WD load %s\n", id);
+        kern_return_t rc = OSKextLoadKextWithIdentifier(id);
+        unsigned after = cb_wifi_kext_state(id);
+        IOLog("CB-WD rc=%x pre=%x post=%x %s\n", unsigned(rc), before, after, id);
+        if (rc != KERN_SUCCESS || !(after & 4u)) break;
+    }
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -980,7 +1012,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && probe == 1) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe == 1 || probe == 2)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -998,6 +1030,9 @@ void inputThread(void *context, wait_result_t)
             IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
                   sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
                   seen.springboard, seen.wifid, seen.configd);
+            if (probe == 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
+                w1Load(sample);
+            }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);
                 if (!sym) continue;
