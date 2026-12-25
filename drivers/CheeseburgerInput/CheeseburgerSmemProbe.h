@@ -6,14 +6,15 @@
 namespace cb_smem {
 constexpr uint32_t bytes = 0x200000, toc = bytes - 4096;
 struct Snapshot {
+    uint32_t line, cachedBytes, cachedItems, cachedMask, peerMask, peerValid, version[2];
     uint32_t entries, offset, items, mask, sizes[3], indices[4];
 };
 enum Result : unsigned {
     ok, noTable, badTable, noPartition, badRange, badHeader, badEntry,
-    changed, badDescriptor, badIndex
+    changed, badDescriptor, badIndex, badCache
 };
 
-static inline Result inspect(const volatile uint32_t *base, Snapshot &s)
+static inline Result inspect(const volatile uint32_t *base, Snapshot &s, bool extended = false)
 {
     s = {};
     auto read = [base](uint32_t off) { return base[off / 4]; };
@@ -31,6 +32,7 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s)
             ((off | size) & 3)) return badRange;
         s.offset = off;
         length = size;
+        s.line = read(e + 16);
     }
     if (!length) return noPartition;
     uint32_t p = s.offset, hosts = read(p + 4);
@@ -39,6 +41,28 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s)
         read(p + 8) != length || end < 32 || end > cached || cached > length ||
         (end & 3)) return badHeader;
     uint32_t desc = 0;
+    auto record = [&](uint32_t id, uint32_t data, uint32_t len, bool inCache) {
+        if (id >= 478 && id <= 480) {
+            unsigned k = id - 478;
+            if (s.mask & (1u << k)) return false;
+            s.mask |= 1u << k;
+            if (inCache) s.cachedMask |= 1u << k;
+            s.sizes[k] = len;
+            if (!k) desc = data;
+        }
+        // SMP2P APPS->MPSS 427+1, MPSS->APPS 435+0. Never read entries.
+        if (extended && (id == 428 || id == 435)) {
+            unsigned k = id == 435;
+            if (s.peerMask & (1u << k)) return false;
+            s.peerMask |= 1u << k;
+            if (len >= 20 && read(data) == 0x504d5324 &&
+                read(data + 8) == (k ? 1u : 0x10000u)) {
+                s.version[k] = read(data + 4) & 255;
+                if (s.version[k] == 1) s.peerValid |= 1u << k;
+            }
+        }
+        return true;
+    };
     for (uint32_t pos = 32; pos < end;) {
         if (end - pos < 16 || ++s.items > 1024) return badEntry;
         uint32_t tag = read(p + pos), size = read(p + pos + 4);
@@ -48,15 +72,24 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s)
             size > end - pos - skip || ((size | skip) & 3) ||
             (pad & 0xffff) > size) return badEntry;
         pos += skip;
-        uint32_t id = tag >> 16;
-        if (id >= 478 && id <= 480) {
-            unsigned k = id - 478;
-            if (s.mask & (1u << k)) return badEntry;
-            s.mask |= 1u << k;
-            s.sizes[k] = size - (pad & 0xffff);
-            if (!k) desc = p + pos;
-        }
+        if (!record(tag >> 16, p + pos, size - (pad & 0xffff), false)) return badEntry;
         pos += size;
+    }
+    s.cachedBytes = length - cached;
+    if (extended && s.cachedBytes) {
+        if (!s.line || s.line > 4096 || (s.line & (s.line - 1)) || (cached & 3))
+            return badCache;
+        uint32_t stride = s.line < 16 ? 16 : s.line;
+        for (uint32_t pos = length; pos > cached;) {
+            if (pos - cached < stride || ++s.cachedItems > 1024) return badCache;
+            pos -= stride;
+            uint32_t tag = read(p + pos), size = read(p + pos + 4);
+            uint32_t pad = read(p + pos + 8) & 0xffff;
+            if ((tag & 0xffff) != 0xa5a5 || !size || (size & 3) ||
+                size > pos - cached || pad > size) return badCache;
+            pos -= size;
+            if (!record(tag >> 16, p + pos, size - pad, true)) return badEntry;
+        }
     }
     if (read(p + 12) != end || read(p + 16) != cached) return changed;
     if (desc) {

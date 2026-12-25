@@ -928,7 +928,7 @@ static int w1Visit(proc_t process, void *context)
 
 extern "C" unsigned cb_wifi_kext_state(const char *);
 
-static void w1Smem(unsigned sample)
+static void w1Smem(unsigned sample, bool extended)
 {
     IODeviceMemory *mem = IODeviceMemory::withRange(0x86000000ULL, cb_smem::bytes);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
@@ -940,10 +940,17 @@ static void w1Smem(unsigned sample)
     }
     cb_smem::Snapshot s = {};
     IOLog("CB-WE n=%u mapped\n", sample);
-    auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s);
+    auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, extended);
     map->release();
     IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
           unsigned(rc), s.entries, s.offset, s.items, s.mask);
+    if (extended) {
+        IOLog("CB-WF n=%u rc=%u line=%u bytes=%u items=%u cached=%x\n",
+              sample, unsigned(rc), s.line, s.cachedBytes, s.cachedItems, s.cachedMask);
+        if (rc == cb_smem::ok)
+            IOLog("CB-WF n=%u peer=%x valid=%x ap=%u mp=%u\n", sample,
+                  s.peerMask, s.peerValid, s.version[0], s.version[1]);
+    }
     if (rc == cb_smem::ok && s.mask) {
         IOLog("CB-WE n=%u len=%u/%u/%u tx=%u/%u rx=%u/%u\n", sample,
               s.sizes[0], s.sizes[1], s.sizes[2], s.indices[0], s.indices[1],
@@ -1036,7 +1043,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 3)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 4)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1056,7 +1063,7 @@ void inputThread(void *context, wait_result_t)
                   seen.springboard, seen.wifid, seen.configd);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 w1Load(sample);
-                if (probe == 3 && sample >= 2) w1Smem(sample);
+                if (probe >= 3 && sample >= 2) w1Smem(sample, probe == 4);
             }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);

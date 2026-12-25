@@ -97,3 +97,24 @@ items or other transports. This is not a WLFW service discovery result.
 Reference layouts:
 - https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c
 - https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_smem.c
+
+## F image (w1=4 only)
+
+Repeat the E snapshots with the cached partition walk enabled. Cache headers
+are read backwards using the partition cacheline, with bounds checked before
+every decrement. CB-WE mask now covers both lists. CB-WF cached is the cached
+subset. rc=10 means cached geometry or item validation failed. Ignore all
+partial observations on errors. Do not infer absence from a malformed list.
+
+CB-WF peer bits 1 and 2 identify APPS->MPSS item 428 and MPSS->APPS item 435.
+valid bits indicate magic, endpoint direction and version 1 only. ap/mp are
+the observed header versions. Static headers can survive a reset. Neither
+presence nor absence proves current MSS liveness. No SMP2P entries are read.
+
+The vendor transport allocates descriptor 478 and FIFO 479 locally. It looks
+up peer FIFO 480. Do not equate a missing local allocation with a dead modem.
+Before any allocation, verify remote boot state, spinlock ownership, cache
+coherency and the transport handshake independently.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2435-L2455
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/smp2p.c#L419-L423
