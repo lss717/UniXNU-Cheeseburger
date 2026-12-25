@@ -1034,6 +1034,27 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false)
 
 }
 
+static void w1MssClocks(unsigned sample)
+{
+    // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
+    constexpr uint32_t offsets[] = {0x8a000, 0x8a004, 0x8a03c, 0x4401c};
+    uint32_t raw[4] = {};
+    for (unsigned i = 0; i < 4; ++i) {
+        IODeviceMemory *mem = IODeviceMemory::withRange(kGccBase + offsets[i], 4);
+        IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+        if (mem) mem->release();
+        if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+            if (map) map->release();
+            IOLog("CB-WN n=%u map-failed=%x\n", sample, offsets[i]);
+            return;
+        }
+        IOLog("CB-WN n=%u before=%x\n", sample, offsets[i]);
+        raw[i] = readMmio(static_cast<uintptr_t>(map->getVirtualAddress()), 0);
+        map->release();
+    }
+    IOLog("CB-WN n=%u cfg=%x mnoc=%x snoc=%x q6axi=%x\n", sample, raw[0], raw[1], raw[2], raw[3]);
+}
+
 static void w1Smem(unsigned sample, unsigned probe)
 {
     if (probe >= 9) {
@@ -1043,6 +1064,13 @@ static void w1Smem(unsigned sample, unsigned probe)
               sample, (unsigned long long)vm_first_phys, (unsigned long long)vm_last_phys,
               r.managed, r.excluded, r.outside, r.unknown);
         if (r.managed || r.unknown || r.excluded + r.outside != 512) return;
+    }
+    if (probe == 12) {
+        // PVT1 reserved-memory reg cells, not the stale node suffixes.
+        bool outside = vm_first_phys && vm_last_phys > vm_first_phys &&
+            (vm_first_phys >= 0x94700000ULL || vm_last_phys <= 0x8d000000ULL);
+        IOLog("CB-WN n=%u firmwareSpanOutside=%u\n", sample, unsigned(outside));
+        w1MssClocks(sample);
     }
     bool testLock = false;
     IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::smemBase, cb_smem::bytes);
@@ -1061,7 +1089,7 @@ static void w1Smem(unsigned sample, unsigned probe)
         auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
                                      probe >= 7 ? w1DirectoryRow : nullptr, sample, probe >= 8);
         if (probe >= 8 && fit == cb_smem::fits) {
-            testLock = ((probe == 9 && sample == 4) || (probe >= 10 && sample == 3)) && s.offset == 0xf3000 &&
+            testLock = ((probe == 9 && sample == 4) || (cb_smem::publicationMode(probe) && sample == 3)) && s.offset == 0xf3000 &&
                        l.length == 0x94000 && l.start == 32 && l.limit == l.length;
             IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
                   s.offset + l.start + l.need, l.limit - l.start - l.need);
@@ -1069,8 +1097,15 @@ static void w1Smem(unsigned sample, unsigned probe)
         IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
-    if (testLock && probe >= 10)
+    if (testLock && cb_smem::publicationMode(probe))
         w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11);
+    if (probe == 12 && rc == cb_smem::ok) {
+        uint32_t state = 0;
+        __asm__ volatile("dmb oshld" ::: "memory");
+        auto code = cb_smem::slaveState(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, state);
+        IOLog("CB-WN n=%u slave=%u state=%x fatal=%u ready=%u\n",
+              sample, unsigned(code), state, state & 1, (state >> 1) & 1);
+    }
     if (probe == 11 && sample == 4 && rc == cb_smem::ok) {
         uint32_t h = 0, features = 0;
         __asm__ volatile("dmb oshld" ::: "memory");
@@ -1182,7 +1217,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 11)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 12)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};

@@ -239,5 +239,22 @@ int main()
     CHECK(simulate(0,1,1,0) == released && writes == 21);
     CHECK(simulate(0,1,1,2) == released && writes == 21);
     CHECK(simulate(0,1,1,1) == stillOwned && writes == 21);
+    CHECK(!publicationMode(12) && publicationMode(10) && publicationMode(11));
+    Snapshot n = {};
+    uint32_t state = 0;
+    CHECK(slaveState(mem, n, state) == absent);
+    n.peerMask = n.peerValid = 2;
+    n.inbound = 4096;
+    n.inboundBytes = 40;
+    uint32_t *in = mem + 1024;
+    in[0] = 0x504d5324; in[1] = in[2] = 1; in[3] = 0x10001;
+    in[5] = 0x76616c73; in[6] = 0x656b2d65; in[7] = 0x6c656e72; in[8] = 0; in[9] = 2;
+    CHECK(slaveState(mem, n, state) == foundSlave && state == 2);
+    in[8] = 1;
+    CHECK(slaveState(mem, n, state) == noSlave && state == 0);
+    in[3] = 0x20001;
+    CHECK(slaveState(mem, n, state) == malformed);
+    n.inbound = toc - 4;
+    CHECK(slaveState(mem, n, state) == malformed);
     return 0;
 }

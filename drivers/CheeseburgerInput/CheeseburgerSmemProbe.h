@@ -6,6 +6,7 @@
 namespace cb_smem {
 constexpr uint32_t bytes = 0x200000, toc = bytes - 4096;
 struct Snapshot {
+    uint32_t inbound, inboundBytes;
     uint32_t line, cachedBytes, cachedItems, cachedMask, peerMask, peerValid, version[2];
     uint32_t entries, offset, endOffset, items, mask, sizes[3], offsets[3], indices[4];
 };
@@ -60,7 +61,10 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s, bool ex
             if (len >= 20 && read(data) == 0x504d5324 &&
                 read(data + 8) == (k ? 1u : 0x10000u)) {
                 s.version[k] = read(data + 4) & 255;
-                if (s.version[k] == 1) s.peerValid |= 1u << k;
+                if (s.version[k] == 1) {
+                    s.peerValid |= 1u << k;
+                    if (k && !inCache) { s.inbound = data; s.inboundBytes = len; }
+                }
             }
         }
         return true;
@@ -295,4 +299,31 @@ static inline bool peekVersion(const volatile uint32_t *base, const Snapshot &s,
     features = base[rx/4 + 1];
     return (header & 0xffff) <= 1 && (header >> 16) != 0;
 }
+
+// N: SMP2P item 435, MPSS -> APPS. Read only the named SSR signal.
+enum Signal : unsigned { absent, malformed, noSlave, foundSlave, moving };
+static inline Signal slaveState(const volatile uint32_t *base, const Snapshot &s, uint32_t &state)
+{
+    state = 0;
+    if (!(s.peerMask & 2)) return absent;
+    if (!(s.peerValid & 2) || !s.inbound || (s.inbound & 3) ||
+        s.inbound >= toc || s.inboundBytes > toc - s.inbound || s.inboundBytes < 20)
+        return malformed;
+    const volatile uint32_t *in = base + s.inbound/4;
+    uint32_t counts = in[3], total = counts & 65535, used = counts >> 16;
+    if (in[0] != 0x504d5324 || (in[1] & 255) != 1 || in[2] != 1 ||
+        used > total || total > (s.inboundBytes - 20)/20 || used > 64) return malformed;
+    for (unsigned i = 0; i < used; ++i) {
+        auto entry = in + 5 + i*5;
+        if (entry[0] == 0x76616c73 && entry[1] == 0x656b2d65 &&
+            entry[2] == 0x6c656e72 && !(entry[3] & 255)) {
+            uint32_t value = entry[4];
+            if (in[3] != counts || entry[4] != value) return moving;
+            state = value;
+            return foundSlave;
+        }
+    }
+    return in[3] == counts ? noSlave : moving;
+}
+static inline bool publicationMode(unsigned probe) { return probe == 10 || probe == 11; }
 }
