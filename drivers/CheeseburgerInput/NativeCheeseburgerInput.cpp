@@ -1051,6 +1051,28 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool s
 
 }
 
+static void w1RpmDirectory()
+{
+    constexpr uint32_t address = 0x778000 + 0x7000 - 256;
+    uint32_t words[64] = {};
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, sizeof(words));
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < sizeof(words)) {
+        if (map) map->release();
+        IOLog("CB-WS map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    IOLog("CB-WS before-toc=%x\n", address);
+    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
+    map->release();
+    cb_smem::RpmLayout r = {};
+    unsigned rc = cb_smem::rpmDirectory(words, r);
+    IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
+          rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
+}
+
 static void w1MssClocks(unsigned sample)
 {
     // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
@@ -1234,7 +1256,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 14)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 15)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1265,6 +1287,7 @@ void inputThread(void *context, wait_result_t)
             }
             if (probe == 13) observeMss(sample);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
+                if (probe == 15 && sample == 2) w1RpmDirectory();
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
