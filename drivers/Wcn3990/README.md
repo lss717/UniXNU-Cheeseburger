@@ -24,3 +24,24 @@ messages to wlfw_observe after verifying the transport format. Initialize one ze
 peer per remote and instance. Clear it on remote restart or channel loss.
 No hardware transport, firmware readiness or network interface is provided here.
 Next check the MPSS SMEM layout and actual IPCRTR wire format before attaching a reader.
+
+## Post-frame probe and network A/B test (618ee114)
+
+Use w1=1 on the diagnostic branch. Sample 0 follows HID startup. Sample 1
+waits up to 300 s for a nonzero display peak. Samples 2–4 follow at 20 s
+intervals. Only interpret peak > 0 as observed nonblack output. Compare
+SpringBoard, configd and wifid PID snapshots with the HID control and
+network metaclasses. A missing PID only describes that snapshot.
+
+Build the control normally. For the second build append only
+com.apple.iokit.IONetworkingFamily to kernel.prelink.roots_append or add
+--root com.apple.iokit.IONetworkingFamily to the same emit_prelink.py invocation
+with a separate output and pass that file via build payload --kernel.
+Verify the prelink ID delta is exactly this one bundle (40 to 41).
+Do not enable Wi-Fi hardware for this comparison.
+
+The 20G81 stock IO80211Family closure additionally needs corecapture,
+IOSkywalkFamily, IOTimeSyncFamily and mDNSOffloadUserClient-Embedded.
+Separate prelink attempts for IOSkywalkFamily, IOTimeSyncFamily and
+IO80211Family all stopped at _kern_packet_set_fpd_command. Check the
+XNU source and ABI before linking. Do not substitute a no-op.
