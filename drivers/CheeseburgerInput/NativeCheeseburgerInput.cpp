@@ -904,6 +904,27 @@ namespace {
 bool gInputStarted = false;
 uint32_t gInputGates = 0;
 
+// XNU bsd/sys/proc_internal.h. Callback returns PROC_RETURNED.
+using W1Visit = int (*)(proc_t, void *);
+extern "C" void proc_iterate(unsigned, W1Visit, void *, W1Visit, void *);
+extern "C" volatile uint32_t native_legacy_sample_dst_peak;
+
+struct W1Processes {
+    int springboard, wifid, configd;
+};
+
+static int w1Visit(proc_t process, void *context)
+{
+    auto &seen = *static_cast<W1Processes *>(context);
+    int pid = proc_pid(process);
+    char name[32] = {};
+    proc_name(pid, name, sizeof(name));
+    if (!strcmp(name, "SpringBoard")) seen.springboard = pid;
+    if (!strcmp(name, "wifid")) seen.wifid = pid;
+    if (!strcmp(name, "configd")) seen.configd = pid;
+    return 0;
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -963,8 +984,20 @@ void inputThread(void *context, wait_result_t)
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
-        for (unsigned sample = 0; sample < 4; ++sample) {
-            if (sample) IOSleep(30000);
+        // Bound the wait even if no visible frame ever arrives.
+        for (unsigned sample = 0; sample < 5; ++sample) {
+            if (sample == 1) {
+                for (unsigned elapsed = 0; elapsed < 300; ++elapsed) {
+                    if (__atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) break;
+                    IOSleep(1000);
+                }
+            }
+            if (sample > 1) IOSleep(20000);
+            W1Processes seen = {};
+            proc_iterate(1U /* PROC_ALLPROCLIST */, w1Visit, &seen, nullptr, nullptr);
+            IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
+                  sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
+                  seen.springboard, seen.wifid, seen.configd);
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);
                 if (!sym) continue;
