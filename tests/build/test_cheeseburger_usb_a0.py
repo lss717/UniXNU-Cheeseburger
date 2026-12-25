@@ -95,6 +95,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn("'Interfaces' = (CheeseburgerCDCControl, CheeseburgerCDCData);", persona)
         self.assertIn("'ConfigurationType' = cheeseburgerMux;", persona)
         self.assertIn("'Interfaces' = (AppleUSBMux);", persona)
+        # AMDS reads the Apple platform-capability descriptor's uniqueDeviceID
+        # as the host UDID. Without it AMDS falls back to the 10-character USB
+        # serial and looks up the wrong pairing record.
+        udid = "'ffffffffffffffffffffffffffffffffffffffff'"
+        self.assertEqual(persona.count("'uniqueDeviceID' = " + udid + ";"), 2)
         self.assertNotIn('cheeseburgerComposite', persona)
         console = (ROOT / 'drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp').read_text(encoding='utf-8')
         self.assertIn('isEqualTo("CheeseburgerCDCControl")', console)
