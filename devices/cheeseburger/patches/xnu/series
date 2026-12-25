@@ -26,3 +26,4 @@ cheeseburger-exception-mem-probe.patch
 cheeseburger-realtime-dram-wimg.patch
 cheeseburger-statusbar-legacy.patch
 cheeseburger-apfs-guard.patch
+cheeseburger-skywalk-fpd.patch
