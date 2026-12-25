@@ -264,6 +264,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('LockdownFrameSlots', usb_log)
         self.assertIn('lockdowndOffsets', usb_log)
         self.assertIn('lockdowndFrames', usb_log)
+        launchd_policy = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-launchd-policy.patch').read_text(encoding='utf-8')
+        self.assertIn('com.apple.fairplayd.H2', launchd_policy)
+        self.assertIn('/private/var/db/com.apple.xpc.launchd/disabled.plist', launchd_policy)
+        self.assertIn('cheeseburger_launchd_policy();', launchd_policy)
+        self.assertIn('cheeseburger-launchd-policy.patch', (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8'))
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('if (ok) cb_obs_compact_redraw(surface != nullptr && dstNonblack != 0);', gop)
 

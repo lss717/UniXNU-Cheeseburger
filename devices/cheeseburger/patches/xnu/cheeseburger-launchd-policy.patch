@@ -1,0 +1,78 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8007,6 +8007,65 @@
+ extern void cb_obs_note_launchd(void);
+ extern void cb_obs_note_exec_attempt(proc_t p, unsigned int lsd_role);
+ extern void cb_obs_note_exec_success(proc_t p, unsigned int lsd_role);
++
++#if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
++/*
++ * lockdownd's create_cesm_context waits on a fairplayd MIG reply.  This board
++ * has no FairPlayIOKit user client, so fairplayd.H2 exits after launchd has
++ * registered its Mach services and lockdownd hangs forever.  Mark just that
++ * job disabled in launchd's system-domain disabled.plist before the first
++ * launchd exec; a missing service then fails the lookup cleanly.
++ */
++static int
++cheeseburger_launchd_policy_file(const char *path, const char *data, size_t length)
++{
++	struct nameidata nd;
++	struct vnode_attr va;
++	vfs_context_t ctx = vfs_context_kernel();
++	int fmode = FWRITE | O_CREAT | O_TRUNC;
++	int error;
++
++	NDINIT(&nd, LOOKUP, OP_OPEN, NOFOLLOW, UIO_SYSSPACE,
++	    CAST_USER_ADDR_T(path), ctx);
++	VATTR_INIT(&va);
++	VATTR_SET(&va, va_mode, 0644);
++	error = vn_open_auth(&nd, &fmode, &va, NULLVP);
++	if (error == 0) {
++		if (length != 0) {
++			error = vn_rdwr(UIO_WRITE, nd.ni_vp, (caddr_t)data,
++			    (int)length, 0, UIO_SYSSPACE, 0,
++			    vfs_context_ucred(ctx), NULL, NULL);
++		}
++		(void)vn_close(nd.ni_vp, fmode, ctx);
++		vnode_put(nd.ni_vp);
++	}
++	return error;
++}
++
++static void
++cheeseburger_launchd_policy(void)
++{
++	static const char disabled[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<plist version=\"1.0\"><dict>"
++	    "<key>com.apple.fairplayd.H2</key><true/>"
++	    "</dict></plist>\n";
++	int error;
++
++	error = cheeseburger_launchd_policy_file(
++	    "/private/var/db/com.apple.xpc.launchd/disabled.plist",
++	    disabled, sizeof(disabled) - 1);
++	if (error == 0) {
++		error = cheeseburger_launchd_policy_file(
++		    "/private/var/db/com.apple.xpc.launchd/disabled.migrated",
++		    "", 0);
++	}
++	if (error != 0) {
++		printf("cheeseburger launchd policy: %s error %d\n",
++		    "disabled.plist", error);
++	}
++}
++#endif
+ 
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
+@@ -8153,6 +8212,9 @@
+ 	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);
+ 	if (data_error) panic("offline scratch Data mount failed: %d", data_error);
+ #endif
++#if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
++	cheeseburger_launchd_policy();
++#endif
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
