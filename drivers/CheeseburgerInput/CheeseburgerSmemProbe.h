@@ -196,20 +196,63 @@ static inline Pages checkPages(uint64_t first, uint64_t last, Valid valid, Exclu
 }
 struct LockSample { uint32_t before, claim, confirm, after; };
 enum LockResult : unsigned { busy, lostRace, lostOwner, released, stillOwned };
-template<class Read, class Write>
-static inline LockResult tryOnce(Read read, Write write, LockSample &r)
+template<class Read, class Write, class Work>
+static inline LockResult lockedOnce(Read read, Write write, LockSample &r, Work work)
 {
-    // No waiting, logging or shared memory access while holding mutex 3.
+    // No waiting, logging or dynamic allocation while holding mutex 3.
     r = {};
     r.before = read();
     if (r.before) return busy;
     write(1);
     r.claim = read();
     if (r.claim != 1) return lostRace;
+    work();
     r.confirm = read();
     if (r.confirm != 1) return lostOwner;
     write(0);
     r.after = read();
     return r.after == 1 ? stillOwned : released;
+}
+
+template<class Read, class Write>
+static inline LockResult tryOnce(Read read, Write write, LockSample &r)
+{
+    return lockedOnce(read, write, r, []() {});
+}
+
+constexpr uint32_t mpssOffset = 0xf3000, publishEnd = 0x4060;
+enum Publish : unsigned { skipped, stale, ownerChanged, verifyFailed, committed, cursorFailed };
+template<class Owner, class Fence>
+static inline Publish publishEmpty(const volatile uint32_t *base, volatile uint32_t *part,
+                                   Owner owns, Fence fence)
+{
+    // K geometry only. Check the cursors before parsing, so a populated
+    // partition never triggers a long item walk under the hardware lock.
+    if (part[3] != 32 || part[4] != 0x94000 || part[1] != 0x10000 ||
+        base[toc/4 + 2] != 12 || base[toc/4 + 8 + 7*12] != mpssOffset) return stale;
+    Snapshot s = {};
+    Layout l = {};
+    if (inspect(base, s, true) != ok || s.offset != mpssOffset || s.line != 32 ||
+        s.items || s.cachedBytes || estimate(base, s, l, nullptr, 0, true) != fits ||
+        l.length != 0x94000 || l.start != 32 || l.limit != l.length ||
+        l.desc != mpssOffset + 48 || l.tx != mpssOffset + 96 ||
+        l.tx + 16384 != mpssOffset + publishEnd) return stale;
+    if (!owns()) return ownerChanged;
+    // Keep both entries invisible until all metadata and empty indices are valid.
+    for (unsigned i = 8; i < publishEnd/4; ++i) part[i] = 0;
+    part[8] = (478u << 16) | 0xa5a5;
+    part[9] = 32;
+    part[20] = (479u << 16) | 0xa5a5;
+    part[21] = 16384;
+    fence();
+    if (part[8] != 0x01dea5a5 || part[9] != 32 || part[20] != 0x01dfa5a5 ||
+        part[21] != 16384) return verifyFailed;
+    for (unsigned i = 10; i < 24; ++i)
+        if (i != 20 && i != 21 && part[i]) return verifyFailed;
+    if (part[3] != 32 || part[4] != l.limit) return stale;
+    if (!owns()) return ownerChanged;
+    part[3] = publishEnd;
+    fence();
+    return part[3] == publishEnd ? committed : cursorFailed;
 }
 }
