@@ -608,6 +608,18 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'sparse', 'short frame', 'failure', 'suppressed'):
             self.assertIn(token, test)
 
+    def test_w1_rpm_version_probe_is_bounded_and_logged(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
+        self.assertIn('probe >= 1 && probe <= 17', source)
+        self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
+        for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
+                      'w1RpmSendFrame(', 'w1RpmIrqMap()'):
+            self.assertIn(token, source)
+        for token in ('rpmGate(', 'rpmHeader(0, 1)', 'rpmHeader(1, 1)',
+                      'rpmDecodeFrame(', 'rpmIrqMask = 1'):
+            self.assertIn(token, source + header)
+
 
 if __name__ == '__main__':
     unittest.main()

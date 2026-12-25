@@ -6,6 +6,9 @@
 namespace cb_smem {
 // PVT1 RPM message RAM is separate from the APPS/MPSS SMEM partition.
 // Parse only the 256-byte directory. Never dereference a firmware offset.
+constexpr uint32_t rpmRamBase = 0x778000, rpmRamBytes = 0x7000;
+constexpr uint32_t rpmTocOffset = rpmRamBytes - 256;
+constexpr uint32_t rpmIrqBase = 0x17911008, rpmIrqMask = 1;
 struct RpmLayout { uint32_t tx, txBytes, rx, rxBytes; };
 static inline bool rpmPvt1(const RpmLayout &r)
 {
@@ -20,6 +23,34 @@ static inline unsigned rpmPending(RpmPair a, RpmPair b, uint32_t length, uint32_
     if (a.tail >= length || a.head >= length || ((a.tail | a.head | length) & 7)) return 2;
     pending = a.head >= a.tail ? a.head - a.tail : length - a.tail + a.head;
     return 0;
+}
+
+// U: gate the first RPM GLINK frame on a stable, empty PVT1 queue pair.
+// 0 ready, 1 indices changed between reads, 2 queue occupied, 3 layout.
+static inline unsigned rpmGate(const RpmLayout &r, RpmPair tx, RpmPair tx2,
+                               RpmPair rx, RpmPair rx2)
+{
+    if (!rpmPvt1(r)) return 3;
+    if (tx.tail != tx2.tail || tx.head != tx2.head ||
+        rx.tail != rx2.tail || rx.head != rx2.head) return 1;
+    if (tx.tail || tx.head || rx.tail || rx.head) return 2;
+    return 0;
+}
+
+static inline uint32_t rpmHeader(uint32_t cmd, uint32_t version)
+{
+    return (version << 16) | (cmd & 0xffffu);
+}
+
+// Decode a control command. Version frames are 8 bytes: u16 cmd, u16
+// version, u32 features. Only version 1 VERSION/ACK are meaningful here.
+static inline bool rpmDecodeFrame(uint32_t header, uint32_t features,
+                                  uint32_t &cmd, uint32_t &version, uint32_t &feat)
+{
+    cmd = header & 0xffffu;
+    version = header >> 16;
+    feat = features;
+    return cmd <= 1u && version == 1u;
 }
 
 static inline unsigned rpmDirectory(const uint32_t (&words)[64], RpmLayout &out)
