@@ -380,3 +380,59 @@ issuing RPM requests, identify queue ownership, protocol version and both
 directions of OPEN/OPEN_ACK for rpm_requests with matching channel IDs.
 Do not reset a live queue or assume pending data belongs to this driver.
 See [Linux GLINK native](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_native.c).
+
+## U — single RPM GLINK version exchange (w1=17)
+
+The stock OnePlus 5 PVT1 DTB describes the RPM transport at
+`/soc/qcom,glink-rpm-native-xprt-rpm@778000` with reg
+`<0x778000 0x7000>, <0x17911008 0x4>`, reg-names `msgram` and
+`irq-reg-base`, `qcom,irq-mask = <0x1>`, interrupt SPI 168 and label `rpm`.
+That matches the upstream MSM8998 RPM GLINK node and APCS GLB channel 0.
+The mainline Linux `qcom_glink_rpm` driver parses the same 256-byte TOC and
+PVT1 queue geometry used by S/T, sends one VERSION (cmd 0, version 1,
+features 0) and rings the APCS GLB bit. The downstream LineageOS transport
+supports version 1 with the tracer-packet feature bit (0x4) and negotiates
+features by AND, so an offer of features 0 is valid and requests no optional
+features.
+
+No UniXNU driver other than these diagnostic modes touches 0x778000 or APCS
+GLB bit 0. T observed TX and RX indices at 0/0 on all three samples. U keeps
+the queues untouched unless the TOC still matches PVT1 and all four indices
+read exactly zero twice in a row (`CB-WU gate=0`). A nonempty or changing
+queue stops the probe without writes (`gate=2` or `gate=1`).
+
+At sample 2, after the gate passes, U writes one little-endian VERSION frame
+at TX offset 0, verifies the payload, publishes TX head 8 after a barrier and
+rings APCS GLB bit 0 once. It never resets an index and never writes clocks,
+voltage, MPSS state or a queue tail. Samples 3 and 4 then read the TOC and
+indices again and decode up to four unread 8-byte control frames from the RX
+FIFO without advancing the RX tail.
+
+If sample 3 sees an aligned peer VERSION (cmd 0, version 1) and the TX queue
+is clean with tail/head 8/8, U may append exactly one VERSION_ACK (cmd 1,
+version 1, features 0) at TX offset 8, publish head 16 and ring bit 0 once.
+There is no retry and no second offer. Any malformed frame, unexpected
+command, changing index or occupied queue stops further writes.
+
+Interpret CB-WU lines:
+
+- `send=3` means the local VERSION notification completed; 0 is a gate
+  refusal, 1 a payload readback mismatch and 2 a head readback mismatch.
+- `tx=tail/head` 8/8 shows the peer consumed our VERSION; 16/16 shows it also
+  consumed our VERSION_ACK.
+- `f0..` reports `ok`, `cmd`, `ver` and `feat` for each unread frame. With
+  `ok=1`, cmd 1/ver 1/feat 0 is the matching VERSION_ACK candidate and cmd 0
+  is a peer VERSION offer.
+- `ackSend=3` means the optional VERSION_ACK notification completed.
+- `ready=1` requires a matching ACK, consumed TX state and, if an ACK was
+  sent, a seen peer VERSION. It is only a version-negotiation result; it does
+  not open `rpm_requests` or claim any RPM service is ready.
+
+Do not open a channel, send RPM requests or reset the queues in U. Once the
+version exchange is confirmed, the next mode may attempt one bounded
+`rpm_requests` OPEN/OPEN_ACK exchange.
+
+- https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_rpm.c
+- https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_native.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/arch/arm/boot/dts/qcom/msm8998.dtsi

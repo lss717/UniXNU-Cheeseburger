@@ -40,6 +40,23 @@ int main()
         CHECK(rpmDirectory(t,r) == 2);
         t[0] = 0;
         CHECK(rpmDirectory(t,r) == 1);
+        RpmLayout g = {0x200, 0x6f8, 0x900, 0x6f8};
+        CHECK(rpmGate(g, {0,0}, {0,0}, {0,0}, {0,0}) == 0);
+        CHECK(rpmGate(g, {0,0}, {0,0}, {0,8}, {0,8}) == 2);
+        CHECK(rpmGate(g, {0,0}, {0,8}, {0,0}, {0,0}) == 1);
+        CHECK(rpmGate({0x208, 0x6f8, 0x900, 0x6f8},
+                      {0,0}, {0,0}, {0,0}, {0,0}) == 3);
+        CHECK(rpmHeader(0, 1) == 0x10000);
+        CHECK(rpmHeader(1, 1) == 0x10001);
+        uint32_t cmd = 0, ver = 0, feat = 0;
+        CHECK(rpmDecodeFrame(0x10000, 0, cmd, ver, feat) &&
+              cmd == 0 && ver == 1 && feat == 0);
+        CHECK(rpmDecodeFrame(0x10001, 0, cmd, ver, feat) &&
+              cmd == 1 && ver == 1 && feat == 0);
+        CHECK(rpmDecodeFrame(0x10001, 4, cmd, ver, feat) &&
+              cmd == 1 && ver == 1 && feat == 4);
+        CHECK(!rpmDecodeFrame(0x10002, 0, cmd, ver, feat));
+        CHECK(!rpmDecodeFrame(0x20001, 0, cmd, ver, feat));
     }
     Snapshot s = {};
     auto run = [&]() { return inspect(mem, s); };
