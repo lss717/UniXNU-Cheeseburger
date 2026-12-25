@@ -1,0 +1,795 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2581,6 +2581,529 @@
+ 	return elapsed_ns / 1000000ULL;
+ }
+ 
++
++/*
++ * Focused pair_records VFS observation for Apple USB diagnostics.
++ *
++ * The on-screen U1 page has two 44-column rows available.  This ring stores
++ * the last events under /private/var/root/Library/Lockdown/pair_records and
++ * emits a compact ordered summary.  Basenames are represented by an 8-bit
++ * FNV-1a marker rather than exposing the full HostID in the screen log.
++ */
++#define CB_PAIRFS_PATH_BYTES 192
++#define CB_PAIRFS_EVENT_SLOTS 16
++#define CB_PAIRFS_FD_SLOTS 16
++#define CB_PAIRFS_OP_COUNT 9
++
++enum cb_pairfs_op {
++	CB_PAIRFS_OP_OPEN = 0,
++	CB_PAIRFS_OP_CREATE,
++	CB_PAIRFS_OP_STAT,
++	CB_PAIRFS_OP_READ,
++	CB_PAIRFS_OP_WRITE,
++	CB_PAIRFS_OP_RENAME,
++	CB_PAIRFS_OP_UNLINK,
++	CB_PAIRFS_OP_MKDIR,
++	CB_PAIRFS_OP_RMDIR,
++};
++
++struct cb_pairfs_event {
++	unsigned int seq;
++	unsigned long long when_ms;
++	int pid;
++	int error;
++	unsigned char op;
++	unsigned char proc;
++	unsigned char marker;
++	unsigned char src_marker;
++};
++
++struct cb_pairfs_fd {
++	volatile int valid;
++	volatile int pid;
++	volatile int fd;
++	volatile unsigned int marker;
++};
++
++static LCK_GRP_DECLARE(cb_pairfs_lock_grp, "cb_pairfs");
++static LCK_MTX_DECLARE(cb_pairfs_lock, &cb_pairfs_lock_grp);
++static struct cb_pairfs_event cb_pairfs_ring[CB_PAIRFS_EVENT_SLOTS];
++static unsigned int cb_pairfs_head;
++static unsigned int cb_pairfs_seq;
++static unsigned int cb_pairfs_counts[CB_PAIRFS_OP_COUNT];
++static unsigned int cb_pairfs_errors;
++static unsigned int cb_pairfs_total;
++static struct cb_pairfs_fd cb_pairfs_fds[CB_PAIRFS_FD_SLOTS];
++static volatile unsigned int cb_pairfs_fd_active;
++static unsigned int cb_pairfs_fd_next;
++
++static const char cb_pairfs_op_chars[CB_PAIRFS_OP_COUNT] = {
++	'O', 'C', 'S', 'R', 'W', 'N', 'U', 'M', 'D'
++};
++
++static int
++cb_pairfs_enabled(void)
++{
++	return __atomic_load_n(&cb_obs_debug_enabled, __ATOMIC_ACQUIRE) != 0;
++}
++
++static unsigned char
++cb_pairfs_proc_tag(proc_t p)
++{
++	char c;
++
++	if (p == NULL || p->p_name == NULL) {
++		return (unsigned char)'?';
++	}
++	if (strcmp(p->p_name, "lockdownd") == 0) {
++		return (unsigned char)'L';
++	}
++	c = p->p_name[0];
++	if (c < 0x21 || c > 0x7e) {
++		c = '?';
++	}
++	return (unsigned char)c;
++}
++
++static int
++cb_pairfs_copy_path(user_addr_t upath, char *path, size_t size)
++{
++	size_t len = 0;
++	int error;
++
++	if (path == NULL || size < 2 || upath == 0) {
++		return 0;
++	}
++	error = copyinstr(upath, path, size, &len);
++	path[size - 1] = '\0';
++	if (error != 0 && error != ENAMETOOLONG) {
++		return 0;
++	}
++	return path[0] != '\0';
++}
++
++static int
++cb_pairfs_matches(const char *path)
++{
++	static const char *const prefixes[] = {
++		"/private/var/root/Library/Lockdown/pair_records",
++		"/var/root/Library/Lockdown/pair_records",
++		"/Library/Lockdown/pair_records",
++	};
++	size_t i;
++
++	if (path == NULL || path[0] == '\0') {
++		return 0;
++	}
++	for (i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
++		size_t n = strlen(prefixes[i]);
++		if (strncmp(path, prefixes[i], n) == 0 &&
++		    (path[n] == '\0' || path[n] == '/')) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static unsigned int
++cb_pairfs_marker(const char *path)
++{
++	const char *base = path;
++	const char *p;
++	unsigned int hash = 2166136261U;
++
++	if (path == NULL || path[0] == '\0') {
++		return 0;
++	}
++	for (p = path; *p != '\0'; p++) {
++		if (*p == '/') {
++			base = p + 1;
++		}
++	}
++	if (*base == '\0') {
++		return 0;
++	}
++	for (p = base; *p != '\0'; p++) {
++		hash ^= (unsigned char)*p;
++		hash *= 16777619U;
++	}
++	return hash & 0xffU;
++}
++
++static void
++cb_pairfs_fd_clear(proc_t p, int fd)
++{
++	int pid;
++	unsigned int i;
++
++	if (p == NULL || fd < 0 ||
++	    __atomic_load_n(&cb_pairfs_fd_active, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	pid = proc_getpid(p);
++	for (i = 0; i < CB_PAIRFS_FD_SLOTS; i++) {
++		struct cb_pairfs_fd *slot = &cb_pairfs_fds[i];
++		if (__atomic_load_n(&slot->valid, __ATOMIC_ACQUIRE) != 0 &&
++		    __atomic_load_n(&slot->pid, __ATOMIC_RELAXED) == pid &&
++		    __atomic_load_n(&slot->fd, __ATOMIC_RELAXED) == fd) {
++			__atomic_store_n(&slot->valid, 0, __ATOMIC_RELEASE);
++			__atomic_sub_fetch(&cb_pairfs_fd_active, 1U, __ATOMIC_RELAXED);
++		}
++	}
++}
++
++static void
++cb_pairfs_fd_set(proc_t p, int fd, unsigned int marker)
++{
++	int pid;
++	unsigned int i;
++	unsigned int chosen;
++
++	if (p == NULL || fd < 0) {
++		return;
++	}
++	pid = proc_getpid(p);
++	for (i = 0; i < CB_PAIRFS_FD_SLOTS; i++) {
++		struct cb_pairfs_fd *slot = &cb_pairfs_fds[i];
++		if (__atomic_load_n(&slot->valid, __ATOMIC_ACQUIRE) != 0 &&
++		    __atomic_load_n(&slot->pid, __ATOMIC_RELAXED) == pid &&
++		    __atomic_load_n(&slot->fd, __ATOMIC_RELAXED) == fd) {
++			__atomic_store_n(&slot->marker, marker, __ATOMIC_RELAXED);
++			return;
++		}
++	}
++	chosen = __atomic_fetch_add(&cb_pairfs_fd_next, 1U, __ATOMIC_RELAXED) %
++	    CB_PAIRFS_FD_SLOTS;
++	for (i = 0; i < CB_PAIRFS_FD_SLOTS; i++) {
++		struct cb_pairfs_fd *slot =
++		    &cb_pairfs_fds[(chosen + i) % CB_PAIRFS_FD_SLOTS];
++		if (__atomic_load_n(&slot->valid, __ATOMIC_ACQUIRE) == 0) {
++			__atomic_store_n(&slot->pid, pid, __ATOMIC_RELAXED);
++			__atomic_store_n(&slot->fd, fd, __ATOMIC_RELAXED);
++			__atomic_store_n(&slot->marker, marker, __ATOMIC_RELAXED);
++			__atomic_store_n(&slot->valid, 1, __ATOMIC_RELEASE);
++			__atomic_add_fetch(&cb_pairfs_fd_active, 1U, __ATOMIC_RELAXED);
++			return;
++		}
++	}
++}
++
++static int
++cb_pairfs_fd_lookup(proc_t p, int fd)
++{
++	int pid;
++	unsigned int i;
++
++	if (p == NULL || fd < 0 ||
++	    __atomic_load_n(&cb_pairfs_fd_active, __ATOMIC_ACQUIRE) == 0) {
++		return -1;
++	}
++	pid = proc_getpid(p);
++	for (i = 0; i < CB_PAIRFS_FD_SLOTS; i++) {
++		struct cb_pairfs_fd *slot = &cb_pairfs_fds[i];
++		if (__atomic_load_n(&slot->valid, __ATOMIC_ACQUIRE) != 0 &&
++		    __atomic_load_n(&slot->pid, __ATOMIC_RELAXED) == pid &&
++		    __atomic_load_n(&slot->fd, __ATOMIC_RELAXED) == fd) {
++			return (int)__atomic_load_n(&slot->marker,
++			    __ATOMIC_RELAXED);
++		}
++	}
++	return -1;
++}
++
++static void
++cb_pairfs_fd_rename(proc_t p, unsigned int src_marker,
++    unsigned int dst_marker)
++{
++	int pid;
++	unsigned int i;
++
++	if (p == NULL ||
++	    __atomic_load_n(&cb_pairfs_fd_active, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	pid = proc_getpid(p);
++	for (i = 0; i < CB_PAIRFS_FD_SLOTS; i++) {
++		struct cb_pairfs_fd *slot = &cb_pairfs_fds[i];
++		if (__atomic_load_n(&slot->valid, __ATOMIC_ACQUIRE) != 0 &&
++		    __atomic_load_n(&slot->pid, __ATOMIC_RELAXED) == pid &&
++		    __atomic_load_n(&slot->marker, __ATOMIC_RELAXED) ==
++		    src_marker) {
++			__atomic_store_n(&slot->marker, dst_marker,
++			    __ATOMIC_RELAXED);
++		}
++	}
++}
++
++static void
++cb_pairfs_record(proc_t p, unsigned int op, unsigned int marker,
++    unsigned int src_marker, int error)
++{
++	struct cb_pairfs_event event;
++
++	if (op >= CB_PAIRFS_OP_COUNT) {
++		return;
++	}
++	memset(&event, 0, sizeof(event));
++	event.when_ms = cb_obs_elapsed_ms();
++	event.pid = (p != NULL) ? proc_getpid(p) : 0;
++	event.error = error;
++	event.op = (unsigned char)op;
++	event.proc = cb_pairfs_proc_tag(p);
++	event.marker = (unsigned char)(marker & 0xffU);
++	event.src_marker = (unsigned char)(src_marker & 0xffU);
++	lck_mtx_lock(&cb_pairfs_lock);
++	event.seq = ++cb_pairfs_seq;
++	cb_pairfs_ring[cb_pairfs_head % CB_PAIRFS_EVENT_SLOTS] = event;
++	cb_pairfs_head++;
++	cb_pairfs_counts[op]++;
++	if (error != 0) {
++		cb_pairfs_errors++;
++	}
++	cb_pairfs_total++;
++	lck_mtx_unlock(&cb_pairfs_lock);
++}
++
++static void
++cb_pairfs_note_open(proc_t p, user_addr_t upath, int flags, int error,
++    int fd)
++{
++	char path[CB_PAIRFS_PATH_BYTES];
++	int matches = 0;
++	unsigned int marker = 0;
++
++	if (!cb_pairfs_enabled() ||
++	    !cb_pairfs_copy_path(upath, path, sizeof(path))) {
++		return;
++	}
++	matches = cb_pairfs_matches(path);
++	if (matches) {
++		marker = cb_pairfs_marker(path);
++		cb_pairfs_record(p,
++		    (flags & O_CREAT) != 0 ? CB_PAIRFS_OP_CREATE :
++		    CB_PAIRFS_OP_OPEN, marker, 0, error);
++	}
++	if (error == 0 && fd >= 0) {
++		if (matches) {
++			cb_pairfs_fd_set(p, fd, marker);
++		} else {
++			cb_pairfs_fd_clear(p, fd);
++		}
++	}
++}
++
++static void
++cb_pairfs_note_stat(proc_t p, user_addr_t upath, int error)
++{
++	char path[CB_PAIRFS_PATH_BYTES];
++
++	if (!cb_pairfs_enabled() ||
++	    !cb_pairfs_copy_path(upath, path, sizeof(path)) ||
++	    !cb_pairfs_matches(path)) {
++		return;
++	}
++	cb_pairfs_record(p, CB_PAIRFS_OP_STAT, cb_pairfs_marker(path), 0,
++	    error);
++}
++
++static void
++cb_pairfs_note_dir(proc_t p, user_addr_t upath, unsigned int op, int error)
++{
++	char path[CB_PAIRFS_PATH_BYTES];
++
++	if (!cb_pairfs_enabled() ||
++	    !cb_pairfs_copy_path(upath, path, sizeof(path)) ||
++	    !cb_pairfs_matches(path)) {
++		return;
++	}
++	cb_pairfs_record(p, op, cb_pairfs_marker(path), 0, error);
++}
++
++static void
++cb_pairfs_note_rename(proc_t p, user_addr_t from, user_addr_t to, int error)
++{
++	char from_path[CB_PAIRFS_PATH_BYTES];
++	char to_path[CB_PAIRFS_PATH_BYTES];
++	int have_from;
++	int have_to;
++	int from_match;
++	int to_match;
++	unsigned int from_marker = 0;
++	unsigned int to_marker = 0;
++
++	if (!cb_pairfs_enabled()) {
++		return;
++	}
++	have_from = cb_pairfs_copy_path(from, from_path, sizeof(from_path));
++	have_to = cb_pairfs_copy_path(to, to_path, sizeof(to_path));
++	from_match = have_from && cb_pairfs_matches(from_path);
++	to_match = have_to && cb_pairfs_matches(to_path);
++	if (!from_match && !to_match) {
++		return;
++	}
++	if (from_match) {
++		from_marker = cb_pairfs_marker(from_path);
++	}
++	if (to_match) {
++		to_marker = cb_pairfs_marker(to_path);
++	}
++	cb_pairfs_record(p, CB_PAIRFS_OP_RENAME, to_marker, from_marker,
++	    error);
++	if (error == 0 && from_match && to_match) {
++		cb_pairfs_fd_rename(p, from_marker, to_marker);
++	}
++}
++
++static void
++cb_pairfs_note_read(proc_t p, int fd, int error, user_ssize_t count)
++{
++	int marker;
++
++	(void)count;
++	if (!cb_pairfs_enabled()) {
++		return;
++	}
++	marker = cb_pairfs_fd_lookup(p, fd);
++	if (marker < 0) {
++		return;
++	}
++	cb_pairfs_record(p, CB_PAIRFS_OP_READ, (unsigned int)marker, 0,
++	    error);
++}
++
++static void
++cb_pairfs_note_write(proc_t p, int fd, int error, user_ssize_t wrote)
++{
++	int marker;
++
++	(void)wrote;
++	if (!cb_pairfs_enabled()) {
++		return;
++	}
++	marker = cb_pairfs_fd_lookup(p, fd);
++	if (marker < 0) {
++		return;
++	}
++	cb_pairfs_record(p, CB_PAIRFS_OP_WRITE, (unsigned int)marker, 0,
++	    error);
++}
++
++int
++cheeseburger_pairfs_tail(char *out, unsigned int capacity)
++{
++	struct cb_pairfs_event ring[CB_PAIRFS_EVENT_SLOTS];
++	unsigned int counts[CB_PAIRFS_OP_COUNT];
++	unsigned int head;
++	unsigned int seq;
++	unsigned int errors;
++	unsigned int total;
++	unsigned int slots;
++	unsigned int i;
++	char line_a[48];
++	char line_b[48];
++	char tokens[4][24];
++	int token_len[4];
++	int token_count = 0;
++	int used = 0;
++	int a_len;
++	int b_len;
++
++	if (out == NULL || capacity < 2U) {
++		return 0;
++	}
++	out[0] = '\0';
++	if (!cb_pairfs_enabled()) {
++		return 0;
++	}
++	lck_mtx_lock(&cb_pairfs_lock);
++	total = cb_pairfs_total;
++	if (total == 0) {
++		lck_mtx_unlock(&cb_pairfs_lock);
++		return 0;
++	}
++	memcpy(ring, cb_pairfs_ring, sizeof(ring));
++	memcpy(counts, cb_pairfs_counts, sizeof(counts));
++	head = cb_pairfs_head;
++	seq = cb_pairfs_seq;
++	errors = cb_pairfs_errors;
++	lck_mtx_unlock(&cb_pairfs_lock);
++
++	a_len = snprintf(line_a, sizeof(line_a),
++	    "P%X C%X O%X S%X R%X W%X N%X U%X M%X D%X E%X",
++	    seq, counts[CB_PAIRFS_OP_CREATE], counts[CB_PAIRFS_OP_OPEN],
++	    counts[CB_PAIRFS_OP_STAT], counts[CB_PAIRFS_OP_READ],
++	    counts[CB_PAIRFS_OP_WRITE], counts[CB_PAIRFS_OP_RENAME],
++	    counts[CB_PAIRFS_OP_UNLINK], counts[CB_PAIRFS_OP_MKDIR],
++	    counts[CB_PAIRFS_OP_RMDIR], errors);
++	if (a_len < 0) {
++		a_len = 0;
++	}
++	if (a_len > 44) {
++		a_len = 44;
++	}
++	memset(line_a + a_len, ' ', (size_t)(44 - a_len));
++	line_a[44] = '\0';
++
++	slots = total < CB_PAIRFS_EVENT_SLOTS ? total :
++	    CB_PAIRFS_EVENT_SLOTS;
++	for (i = 0; i < slots && token_count < 4; i++) {
++		struct cb_pairfs_event *event =
++		    &ring[(head - 1U - i) % CB_PAIRFS_EVENT_SLOTS];
++		char op = cb_pairfs_op_chars[event->op];
++		unsigned int err = (unsigned int)event->error & 0xffU;
++		int n;
++
++		if (event->op == CB_PAIRFS_OP_RENAME) {
++			n = snprintf(tokens[token_count],
++			    sizeof(tokens[token_count]),
++			    "%X%cN%02X>%02X%03d%02X",
++			    event->seq & 0xfU, event->proc,
++			    event->src_marker, event->marker,
++			    event->pid % 1000, err);
++		} else {
++			n = snprintf(tokens[token_count],
++			    sizeof(tokens[token_count]),
++			    "%X%c%c%02X%03d%02X",
++			    event->seq & 0xfU, event->proc, op,
++			    event->marker, event->pid % 1000, err);
++		}
++		if (n < 0) {
++			break;
++		}
++		if (used + (token_count != 0 ? 1 : 0) + n > 44) {
++			break;
++		}
++		token_len[token_count] = n;
++		used += n + (token_count != 0 ? 1 : 0);
++		token_count++;
++	}
++	b_len = 0;
++	for (i = (unsigned int)token_count; i > 0; i--) {
++		int n = token_len[i - 1U];
++		if (b_len != 0) {
++			line_b[b_len++] = ' ';
++		}
++		memcpy(line_b + b_len, tokens[i - 1U], (size_t)n);
++		b_len += n;
++	}
++	while (b_len < 44) {
++		line_b[b_len++] = ' ';
++	}
++	line_b[44] = '\0';
++
++	{
++		unsigned int out_len = capacity > 89U ? 88U : capacity - 1U;
++		unsigned int first = out_len < 44U ? out_len : 44U;
++		memcpy(out, line_a, first);
++		if (out_len > 44U) {
++			memcpy(out + 44U, line_b, out_len - 44U);
++		}
++		out[out_len] = '\0';
++		return (int)out_len;
++	}
++}
++
++
+ static unsigned long long
+ cb_obs_tick_seconds(unsigned long long tick)
+ {
+@@ -5788,6 +6311,7 @@
+ 	int should_refresh = 0;
+ 
+ 	(void)mode;
++	cb_pairfs_note_open(p, upath, flags, error, fd);
+ 	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
+ 	    !cb_obs_db_is_mobile_lsd(p)) {
+ 		return;
+@@ -6014,6 +6538,7 @@
+ cb_obs_db_note_mkdir_upath(proc_t p, int fd, user_addr_t upath, int flags,
+     int error)
+ {
++	cb_pairfs_note_dir(p, upath, CB_PAIRFS_OP_MKDIR, error);
+ 	cb_obs_db_note_dir_event(p, CB_OBS_DB_OP_MKDIR, fd, upath,
+ 	    AT_FDCWD, 0, (unsigned int)flags, error);
+ }
+@@ -6031,6 +6556,7 @@
+ 	int short_write;
+ 	int actual_failure;
+ 
++	cb_pairfs_note_write(p, fd, error, wrote);
+ 	if (__atomic_load_n(&cb_obs_launchd_seen, __ATOMIC_ACQUIRE) == 0 ||
+ 	    !cb_obs_db_is_mobile_lsd(p)) {
+ 		return;
+@@ -6217,6 +6743,7 @@
+ cb_obs_db_note_rename_upath(proc_t p, int fromfd, user_addr_t from,
+     int tofd, user_addr_t to, unsigned int flags, int error)
+ {
++	cb_pairfs_note_rename(p, from, to, error);
+ 	cb_obs_db_note_dir_event(p, CB_OBS_DB_OP_RENAME, fromfd, from,
+ 	    tofd, to, flags, error);
+ }
+@@ -6225,6 +6752,7 @@
+ cb_obs_db_note_rmdir_upath(proc_t p, int fd, user_addr_t upath, int flags,
+     int error)
+ {
++	cb_pairfs_note_dir(p, upath, CB_PAIRFS_OP_RMDIR, error);
+ 	cb_obs_db_note_dir_event(p, CB_OBS_DB_OP_RMDIR, fd, upath,
+ 	    AT_FDCWD, 0, (unsigned int)flags, error);
+ }
+@@ -6233,6 +6761,7 @@
+ cb_obs_db_note_unlink_upath(proc_t p, int fd, user_addr_t upath, int flags,
+     int error)
+ {
++	cb_pairfs_note_dir(p, upath, CB_PAIRFS_OP_UNLINK, error);
+ 	cb_obs_db_note_dir_event(p, CB_OBS_DB_OP_UNLINK, fd, upath,
+ 	    AT_FDCWD, 0, (unsigned int)flags, error);
+ }
+diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -299,6 +299,7 @@
+  *	fo_read:???
+  */
+ extern void cb_obs_note_read(proc_t p, int error, user_ssize_t count);
++extern void cb_pairfs_note_read(proc_t p, int fd, int error, user_ssize_t count);
+ 
+ __private_extern__ int
+ dofileread(vfs_context_t ctx, struct fileproc *fp,
+@@ -337,6 +338,7 @@
+ 	if ((error = preparefileread(p, &fp, fd, flags & FOF_OFFSET))) {
+ 		*retval = 0;
+ 		cb_obs_note_read(p, error, 0);
++		cb_pairfs_note_read(p, fd, error, 0);
+ 		return error;
+ 	}
+ 
+@@ -345,6 +347,7 @@
+ 
+ 	error = fp_readv(&context, fp, uio, flags, retval);
+ 	cb_obs_note_read(p, error, error == 0 ? *retval : 0);
++	cb_pairfs_note_read(p, fd, error, error == 0 ? *retval : 0);
+ 
+ 	fp_drop(p, fd, fp, 0);
+ 	return error;
+@@ -361,6 +364,7 @@
+ 	if (nbyte > INT_MAX) {
+ 		*retval = 0;
+ 		cb_obs_note_read(p, EINVAL, 0);
++		cb_pairfs_note_read(p, fd, EINVAL, 0);
+ 		return EINVAL;
+ 	}
+ 
+@@ -370,6 +374,7 @@
+ 	if (uio_addiov(uio, buf, nbyte) != 0) {
+ 		*retval = 0;
+ 		cb_obs_note_read(p, EINVAL, 0);
++		cb_pairfs_note_read(p, fd, EINVAL, 0);
+ 		return EINVAL;
+ 	}
+ 
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -7166,6 +7166,8 @@
+ 	return error;
+ }
+ 
++extern void cb_pairfs_note_stat(proc_t p, user_addr_t path, int error);
++
+ /*
+  * stat_extended: Get file status; with extended security (ACL).
+  *
+@@ -7183,12 +7185,14 @@
+  *
+  */
+ int
+-stat_extended(__unused proc_t p, struct stat_extended_args *uap,
++stat_extended(proc_t p, struct stat_extended_args *uap,
+     __unused int32_t *retval)
+ {
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           uap->xsecurity, uap->xsecurity_size, 0, UIO_USERSPACE, AT_FDCWD,
+ 	           0);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
+@@ -7196,17 +7200,21 @@
+  *	fstatat_internal:???		[see fstatat_internal() in this file]
+  */
+ int
+-stat(__unused proc_t p, struct stat_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++stat(proc_t p, struct stat_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 0, UIO_USERSPACE, AT_FDCWD, 0);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ int
+-stat64(__unused proc_t p, struct stat64_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++stat64(proc_t p, struct stat64_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 1, UIO_USERSPACE, AT_FDCWD, 0);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
+@@ -7226,11 +7234,13 @@
+  *
+  */
+ int
+-stat64_extended(__unused proc_t p, struct stat64_extended_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++stat64_extended(proc_t p, struct stat64_extended_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           uap->xsecurity, uap->xsecurity_size, 1, UIO_USERSPACE, AT_FDCWD,
+ 	           0);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
+@@ -7250,28 +7260,34 @@
+  *
+  */
+ int
+-lstat_extended(__unused proc_t p, struct lstat_extended_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++lstat_extended(proc_t p, struct lstat_extended_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           uap->xsecurity, uap->xsecurity_size, 0, UIO_USERSPACE, AT_FDCWD,
+ 	           AT_SYMLINK_NOFOLLOW);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
+  * Get file status; this version does not follow links.
+  */
+ int
+-lstat(__unused proc_t p, struct lstat_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++lstat(proc_t p, struct lstat_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 0, UIO_USERSPACE, AT_FDCWD, AT_SYMLINK_NOFOLLOW);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ int
+-lstat64(__unused proc_t p, struct lstat64_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++lstat64(proc_t p, struct lstat64_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 1, UIO_USERSPACE, AT_FDCWD, AT_SYMLINK_NOFOLLOW);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
+@@ -7292,34 +7308,44 @@
+  *
+  */
+ int
+-lstat64_extended(__unused proc_t p, struct lstat64_extended_args *uap, __unused int32_t *retval)
+-{
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++lstat64_extended(proc_t p, struct lstat64_extended_args *uap, __unused int32_t *retval)
++{
++	int error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           uap->xsecurity, uap->xsecurity_size, 1, UIO_USERSPACE, AT_FDCWD,
+ 	           AT_SYMLINK_NOFOLLOW);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ int
+-fstatat(__unused proc_t p, struct fstatat_args *uap, __unused int32_t *retval)
+-{
++fstatat(proc_t p, struct fstatat_args *uap, __unused int32_t *retval)
++{
++	int error;
++
+ 	if (uap->flag & ~(AT_SYMLINK_NOFOLLOW | AT_REALDEV | AT_FDONLY | AT_SYMLINK_NOFOLLOW_ANY)) {
+ 		return EINVAL;
+ 	}
+ 
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++	error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 0, UIO_USERSPACE, uap->fd, uap->flag);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ int
+-fstatat64(__unused proc_t p, struct fstatat64_args *uap,
++fstatat64(proc_t p, struct fstatat64_args *uap,
+     __unused int32_t *retval)
+ {
++	int error;
++
+ 	if (uap->flag & ~(AT_SYMLINK_NOFOLLOW | AT_REALDEV | AT_FDONLY | AT_SYMLINK_NOFOLLOW_ANY)) {
+ 		return EINVAL;
+ 	}
+ 
+-	return fstatat_internal(vfs_context_current(), uap->path, uap->ub,
++	error = fstatat_internal(vfs_context_current(), uap->path, uap->ub,
+ 	           0, 0, 1, UIO_USERSPACE, uap->fd, uap->flag);
++	cb_pairfs_note_stat(p, uap->path, error);
++	return error;
+ }
+ 
+ /*
