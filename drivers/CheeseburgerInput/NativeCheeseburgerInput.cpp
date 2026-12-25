@@ -956,9 +956,48 @@ static void w1DirectoryRow(unsigned sample, unsigned i, uint32_t off, uint32_t l
           sample, i, off, len, hosts, unsigned(row));
 }
 
+extern "C" boolean_t pmap_valid_page(ppnum_t);
+extern "C" bool pmap_page_is_excluded(ppnum_t);
+extern "C" uint64_t vm_first_phys, vm_last_phys;
+
+static void w1MutexTest()
+{
+    // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
+    constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WK lock-map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    cb_smem::LockSample r = {};
+    IOLog("CB-WK try-once addr=%x\n", address);
+    auto rc = cb_smem::tryOnce([reg]() { return readMmio(reg, 0); },
+        [reg](uint32_t value) {
+            __asm__ volatile("dmb sy" ::: "memory");
+            writeMmio(reg, 0, value);
+            __asm__ volatile("dsb sy" ::: "memory");
+        }, r);
+    map->release();
+    IOLog("CB-WK lock=%u before=%x claim=%x confirm=%x after=%x\n",
+          unsigned(rc), r.before, r.claim, r.confirm, r.after);
+}
+
 static void w1Smem(unsigned sample, unsigned probe)
 {
-    IODeviceMemory *mem = IODeviceMemory::withRange(0x86000000ULL, cb_smem::bytes);
+    if (probe == 9) {
+        if (PAGE_SIZE != 4096) { IOLog("CB-WK unsupported-page\n"); return; }
+        auto r = cb_smem::checkPages(vm_first_phys, vm_last_phys, pmap_valid_page, pmap_page_is_excluded);
+        IOLog("CB-WK n=%u first=%llx last=%llx managed=%u excluded=%u outside=%u unknown=%u\n",
+              sample, (unsigned long long)vm_first_phys, (unsigned long long)vm_last_phys,
+              r.managed, r.excluded, r.outside, r.unknown);
+        if (r.managed || r.unknown || r.excluded + r.outside != 512) return;
+    }
+    bool testLock = false;
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::smemBase, cb_smem::bytes);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
     if (!map || !map->getVirtualAddress() || map->getLength() < cb_smem::bytes) {
@@ -972,8 +1011,10 @@ static void w1Smem(unsigned sample, unsigned probe)
     if (probe >= 6 && rc == cb_smem::ok) {
         cb_smem::Layout l = {};
         auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
-                                     probe >= 7 ? w1DirectoryRow : nullptr, sample, probe == 8);
-        if (probe == 8 && fit == cb_smem::fits) {
+                                     probe >= 7 ? w1DirectoryRow : nullptr, sample, probe >= 8);
+        if (probe >= 8 && fit == cb_smem::fits) {
+            testLock = probe == 9 && sample == 4 && s.offset == 0xf3000 &&
+                       l.length == 0x94000 && l.start == 32 && l.limit == l.length;
             IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
                   s.offset + l.start + l.need, l.limit - l.start - l.need);
         }
@@ -981,6 +1022,7 @@ static void w1Smem(unsigned sample, unsigned probe)
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
     map->release();
+    if (testLock) w1MutexTest();
     IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
           unsigned(rc), s.entries, s.offset, s.items, s.mask);
     if (probe >= 4) {
@@ -1082,7 +1124,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 8)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 9)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};

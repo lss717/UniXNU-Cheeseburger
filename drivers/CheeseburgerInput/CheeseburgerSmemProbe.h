@@ -177,4 +177,39 @@ static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Lay
     l.tx = l.desc + 32 + 16;
     return fits;
 }
+
+constexpr uint64_t smemBase = 0x86000000ULL;
+struct Pages { unsigned managed, excluded, outside, unknown; };
+template<class Valid, class Excluded>
+static inline Pages checkPages(uint64_t first, uint64_t last, Valid valid, Excluded excluded)
+{
+    Pages r = {};
+    for (uint64_t pa = smemBase; pa < smemBase + bytes; pa += 4096) {
+        uint32_t pn = static_cast<uint32_t>(pa >> 12);
+        if (valid(pn)) ++r.managed;
+        else if (!first || last <= first || ((first | last) & 4095)) ++r.unknown;
+        else if (pa < first || pa >= last) ++r.outside;
+        else if (excluded(pn)) ++r.excluded;
+        else ++r.unknown;
+    }
+    return r;
+}
+struct LockSample { uint32_t before, claim, confirm, after; };
+enum LockResult : unsigned { busy, lostRace, lostOwner, released, stillOwned };
+template<class Read, class Write>
+static inline LockResult tryOnce(Read read, Write write, LockSample &r)
+{
+    // No waiting, logging or shared memory access while holding mutex 3.
+    r = {};
+    r.before = read();
+    if (r.before) return busy;
+    write(1);
+    r.claim = read();
+    if (r.claim != 1) return lostRace;
+    r.confirm = read();
+    if (r.confirm != 1) return lostOwner;
+    write(0);
+    r.after = read();
+    return r.after == 1 ? stillOwned : released;
+}
 }
