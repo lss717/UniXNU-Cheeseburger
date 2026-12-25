@@ -268,3 +268,29 @@ negotiation and does not establish Wi-Fi service readiness.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L250-L265
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L1179-L1203
+
+## N diagnostic (w1=12)
+
+M wrote a local notification but the TX tail did not move. N never takes
+the SMEM lock, publishes queues, sends IPC or resets the modem. Samples
+2–4 read GCC only (cfg, mnoc, snoc and q6axi are raw hex CBCR words).
+Do not infer MPSS execution from clock enable or a cleared restart bit.
+Avoid direct RMB/Q6 reads until the power domain is verified. On a fault
+following CB-WN before, stop and use J as the control.
+
+PVT1 phandles 141/144 resolve to modem [0x8d000000,0x94000000) and
+MBA [0x94500000,0x94700000) using reg, 4 MiB above both node suffixes.
+Both fit in the edk2-msm8998-563bfa6d PIL_REGION starting at 0x8ab00000.
+firmwareSpanOutside=1 checks only disjointness from the live XNU span.
+It does not establish access rights, image loading or authentication.
+
+Item 435, inbound slave-kernel, maps bit 0 to fatal and bit 1 to ready
+via PVT1 phandle 142. CB-WN slave=3 alone makes those bits meaningful.
+0 absent, 1 unsupported or malformed, 2 no named entry, 4 unstable.
+If ready is observed, prioritize transport and IRQ routing. Otherwise
+audit the remote boot provider and dependencies before attempting any
+firmware action. Absence of an inbound entry alone is inconclusive.
+
+- https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/gcc-msm8998.c#L1212-L1256
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smp2p.c#L65-L76
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L145-L146
