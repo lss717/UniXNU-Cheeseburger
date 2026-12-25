@@ -911,7 +911,7 @@ extern "C" void proc_iterate(unsigned, W1Visit, void *, W1Visit, void *);
 extern "C" volatile uint32_t native_legacy_sample_dst_peak;
 
 struct W1Processes {
-    int springboard, wifid, configd;
+    int springboard, wifid, configd, preferences;
 };
 
 static int w1Visit(proc_t process, void *context)
@@ -922,11 +922,32 @@ static int w1Visit(proc_t process, void *context)
     proc_name(pid, name, sizeof(name));
     if (!strcmp(name, "SpringBoard")) seen.springboard = pid;
     if (!strcmp(name, "wifid")) seen.wifid = pid;
+    if (!strcmp(name, "Preferences")) seen.preferences = pid;
     if (!strcmp(name, "configd")) seen.configd = pid;
     return 0;
 }
 
 extern "C" unsigned cb_wifi_kext_state(const char *);
+
+// PVT1 qcom,mss restart_reg matches GCC_MSS_RESTART. Sample only bit 0.
+// A deasserted reset is not proof of firmware execution.
+static void w1Restart(unsigned sample)
+{
+    constexpr uint32_t offset = 0x79000;
+    static_assert(offset + 4 <= kGccBytes, "MSS restart outside GCC");
+    IODeviceMemory *mem = IODeviceMemory::withRange(kGccBase + offset, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WG n=%u reset-map-failed\n", sample);
+        return;
+    }
+    IOLog("CB-WG n=%u before-reset-read\n", sample);
+    uint32_t bit = readMmio(static_cast<uintptr_t>(map->getVirtualAddress()), 0) & 1u;
+    map->release();
+    IOLog("CB-WG n=%u mss_reset_bit=%u\n", sample, bit);
+}
 
 static void w1Smem(unsigned sample, bool extended)
 {
@@ -1043,7 +1064,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 4)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 5)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1061,9 +1082,13 @@ void inputThread(void *context, wait_result_t)
             IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
                   sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
                   seen.springboard, seen.wifid, seen.configd);
+            if (probe == 5) {
+                IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
+            }
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 w1Load(sample);
-                if (probe >= 3 && sample >= 2) w1Smem(sample, probe == 4);
+                if (probe >= 3 && sample >= 2) w1Smem(sample, probe >= 4);
+                if (probe == 5 && sample >= 2) w1Restart(sample);
             }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);
