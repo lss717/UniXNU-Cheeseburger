@@ -12,6 +12,9 @@
 #include <sys/proc.h>
 #include <kern/backtrace.h>
 #include <kern/thread.h>
+#include <kern/task.h>
+#include <vm/vm_map.h>
+#include <libkern/copyio.h>
 #include <kern/clock.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IONotifier.h>
@@ -79,6 +82,9 @@ volatile uint32_t muxHostAttachReposts;
 volatile uint64_t muxHostAttachLastUs;
 volatile uint32_t lockdowndMainPc;
 volatile uint32_t lockdowndMainFrames;
+volatile uint32_t lockdowndMainBase;
+volatile uint32_t lockdowndMainOffset;
+volatile uint32_t lockdowndMainFrame;
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -364,8 +370,47 @@ char appendHexNibble(char *&out,uint32_t value) {
     return hex[value];
 }
 
-/* Diagnostic: sample lockdownd's main thread user backtrace (low 32 bits
- * of the top frame) at most once a second to see where it is stuck. */
+/* Prefix of dyld_all_image_infos and dyld_image_info, as defined by the
+ * 64-bit user ABI in <kdp/kdp_dyld.h>.  Only infoArray[0] (the main
+ * executable) is needed here. */
+struct LockdownDyldAllImageInfosHead {
+    uint32_t version;
+    uint32_t infoArrayCount;
+    uint64_t infoArray;
+};
+struct LockdownDyldImageInfo {
+    uint64_t imageLoadAddress;
+    uint64_t imageFilePath;
+    uint64_t imageFileModDate;
+};
+
+bool readLockdownImageBase(task_t task,uint64_t *base) {
+    if(task==nullptr||base==nullptr)return false;
+    const uint64_t infoAddress=
+        static_cast<uint64_t>(task_get_all_image_info_addr(task));
+    if(infoAddress==0U)return false;
+    vm_map_t map=get_task_map_reference(task);
+    if(map==nullptr)return false;
+    vm_map_t oldMap=vm_map_switch(map);
+    LockdownDyldAllImageInfosHead head={0,0,0};
+    LockdownDyldImageInfo first={0,0,0};
+    bool ok=false;
+    if(copyin(static_cast<user_addr_t>(infoAddress),&head,sizeof(head))==0&&
+       head.infoArrayCount>0U&&head.infoArray!=0U&&
+       copyin(static_cast<user_addr_t>(head.infoArray),&first,sizeof(first))==0&&
+       first.imageLoadAddress!=0U) {
+        *base=first.imageLoadAddress;
+        ok=true;
+    }
+    vm_map_switch(oldMap);
+    vm_map_deallocate(map);
+    return ok;
+}
+
+/* Diagnostic: sample lockdownd's main thread user backtrace at most once a
+ * second.  Report the raw user PC, the main image load base, and the first
+ * frame that falls inside the lockdownd __TEXT (0xec000 bytes).  K is that
+ * frame's index, or f when no frame is inside lockdownd. */
 void sampleLockdowndThreads() {
     static uint64_t lastUs;
     const uint64_t us=ticksToUs(nowTicks());
@@ -377,6 +422,17 @@ void sampleLockdowndThreads() {
     if(p==nullptr)return;
     task_t task=proc_task(p);
     if(task!=nullptr) {
+        __atomic_store_n(&lockdowndMainPc,0U,__ATOMIC_RELEASE);
+        __atomic_store_n(&lockdowndMainFrames,0U,__ATOMIC_RELEASE);
+        __atomic_store_n(&lockdowndMainBase,0U,__ATOMIC_RELEASE);
+        __atomic_store_n(&lockdowndMainOffset,0xffffffffU,__ATOMIC_RELEASE);
+        __atomic_store_n(&lockdowndMainFrame,0xffU,__ATOMIC_RELEASE);
+        uint64_t imageBase=0;
+        const bool haveBase=readLockdownImageBase(task,&imageBase);
+        if(haveBase) {
+            __atomic_store_n(&lockdowndMainBase,
+                static_cast<uint32_t>(imageBase&0xffffffffULL),__ATOMIC_RELEASE);
+        }
         thread_t th=get_firstthread(task);
         if(th!=nullptr) {
             uintptr_t bt[8];
@@ -388,6 +444,17 @@ void sampleLockdowndThreads() {
                 __atomic_store_n(&lockdowndMainPc,
                     static_cast<uint32_t>(bt[0]&0xffffffffULL),__ATOMIC_RELEASE);
                 __atomic_store_n(&lockdowndMainFrames,frames,__ATOMIC_RELEASE);
+                if(haveBase) {
+                    for(unsigned int i=0;i<frames;++i) {
+                        const uintptr_t raw=bt[i]&0x0000ffffffffffffULL;
+                        if(raw>=imageBase&&raw-imageBase<0x00000000000ec000ULL) {
+                            __atomic_store_n(&lockdowndMainOffset,
+                                static_cast<uint32_t>(raw-imageBase),__ATOMIC_RELEASE);
+                            __atomic_store_n(&lockdowndMainFrame,i,__ATOMIC_RELEASE);
+                            break;
+                        }
+                    }
+                }
             }
             thread_deallocate(th);
         }
@@ -409,20 +476,18 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     };
     p=appendText(p," T3");byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_submit[3],__ATOMIC_ACQUIRE));
     *p++='/';byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_complete[3],__ATOMIC_ACQUIRE));
-    const uint32_t gate=__atomic_load_n(&muxGateAtData[0],__ATOMIC_ACQUIRE);
-    p=appendText(p," G");byte(p,(gate>>0)&0xffU);
-    p=appendText(p," F");nibble(p,(gate>>8)&15U);
-    p=appendText(p," S");nibble(p,(gate>>12)&15U);
-    const uint32_t events=__atomic_load_n(&muxEventsSeen,__ATOMIC_ACQUIRE)&
-        ~__atomic_load_n(&muxEventsAtData,__ATOMIC_ACQUIRE);
-    p=appendText(p," E");byte(p,(events>>8)&0xffU);byte(p,events&0xffU);
-    const uint32_t peek=__atomic_load_n(&muxSockPeek,__ATOMIC_ACQUIRE);
-    p=appendText(p," H");byte(p,peek&0xffU);
-    p=appendText(p," N");byte(p,(peek>>16)&0xffU);
-    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>24)&0xffU);
-    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>16)&0xffU);
-    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>8)&0xffU);
-    byte(p,__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)&0xffU);
+    p=appendText(p," P");
+    for(int shift=24;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>shift)&0xffU);
+    p=appendText(p," B");
+    for(int shift=24;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndMainBase,__ATOMIC_ACQUIRE)>>shift)&0xffU);
+    p=appendText(p," O");
+    for(int shift=16;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndMainOffset,__ATOMIC_ACQUIRE)>>shift)&0xffU);
+    p=appendText(p," K");
+    const uint32_t frame=__atomic_load_n(&lockdowndMainFrame,__ATOMIC_ACQUIRE);
+    nibble(p,frame>15U?15U:frame);
+    p=appendText(p," F");
+    const uint32_t frames=__atomic_load_n(&lockdowndMainFrames,__ATOMIC_ACQUIRE);
+    nibble(p,frames>15U?15U:frames);
     *p=0;
     strlcpy(out,line,capacity);
 }
