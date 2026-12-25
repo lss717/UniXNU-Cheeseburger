@@ -7,7 +7,7 @@ namespace cb_smem {
 constexpr uint32_t bytes = 0x200000, toc = bytes - 4096;
 struct Snapshot {
     uint32_t line, cachedBytes, cachedItems, cachedMask, peerMask, peerValid, version[2];
-    uint32_t entries, offset, endOffset, items, mask, sizes[3], indices[4];
+    uint32_t entries, offset, endOffset, items, mask, sizes[3], offsets[3], indices[4];
 };
 enum Result : unsigned {
     ok, noTable, badTable, noPartition, badRange, badHeader, badEntry,
@@ -49,6 +49,7 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s, bool ex
             s.mask |= 1u << k;
             if (inCache) s.cachedMask |= 1u << k;
             s.sizes[k] = len;
+            s.offsets[k] = data;
             if (!k) desc = data;
         }
         // SMP2P APPS->MPSS 427+1, MPSS->APPS 435+0. Never read entries.
@@ -254,5 +255,44 @@ static inline Publish publishEmpty(const volatile uint32_t *base, volatile uint3
     part[3] = publishEnd;
     fence();
     return part[3] == publishEnd ? committed : cursorFailed;
+}
+
+enum SendResult : unsigned { blocked, payloadMismatch, indexMismatch, notified };
+template<class Fence, class Notify>
+static inline SendResult sendVersion(const Snapshot &s, volatile uint32_t *part,
+                                     Fence fence, Notify notify)
+{
+    // Only called for a fresh L publication by this boot's single producer.
+    if (s.offset != mpssOffset || s.mask != 3 || s.cachedMask ||
+        s.endOffset != publishEnd || s.sizes[0] != 32 || s.sizes[1] != 16384 ||
+        s.offsets[0] != mpssOffset + 48 || s.offsets[1] != mpssOffset + 96 ||
+        part[3] != publishEnd || part[12] || part[13] || part[14] || part[15])
+        return blocked;
+    part[24] = 1u << 16; // command 0, version 1, no optional features
+    part[25] = 0;
+    fence();
+    if (part[24] != (1u << 16) || part[25]) return payloadMismatch;
+    if (part[3] != publishEnd || part[12] || part[13]) return blocked;
+    part[13] = 8;
+    fence();
+    if (part[13] != 8) return indexMismatch;
+    fence();
+    notify();
+    return notified;
+}
+
+// Peek only the first unread, aligned command. Never advance the RX tail.
+static inline bool peekVersion(const volatile uint32_t *base, const Snapshot &s,
+                               uint32_t &header, uint32_t &features)
+{
+    uint32_t rx = s.offsets[2], len = s.sizes[2];
+    if (s.offset != mpssOffset || s.mask != 7 || s.cachedMask ||
+        s.offsets[0] != mpssOffset + 48 || rx < mpssOffset + publishEnd ||
+        rx >= mpssOffset + 0x94000 || len > mpssOffset + 0x94000 - rx ||
+        len < 16 || ((rx | len | s.indices[3]) & 7) ||
+        s.indices[2] || !s.indices[3] || s.indices[3] >= len) return false;
+    header = base[rx/4];
+    features = base[rx/4 + 1];
+    return (header & 0xffff) <= 1 && (header >> 16) != 0;
 }
 }
