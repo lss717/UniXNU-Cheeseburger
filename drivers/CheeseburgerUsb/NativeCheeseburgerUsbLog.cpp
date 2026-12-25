@@ -9,6 +9,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/proc.h>
+#include <kern/backtrace.h>
+#include <kern/thread.h>
 #include <kern/clock.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IONotifier.h>
@@ -21,6 +24,8 @@
 
 extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
 extern "C" int native_ui_com_telemetry(char *, unsigned long);
+extern "C" volatile unsigned int unixnu_log_lockdownd_pid;
+extern "C" thread_t get_firstthread(task_t);
 
 namespace {
 constexpr unsigned RingBytes=32768;
@@ -72,6 +77,8 @@ volatile uintptr_t muxSessionAtData;
 volatile uint32_t muxSockPeek;
 volatile uint32_t muxHostAttachReposts;
 volatile uint64_t muxHostAttachLastUs;
+volatile uint32_t lockdowndMainPc;
+volatile uint32_t lockdowndMainFrames;
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -357,10 +364,42 @@ char appendHexNibble(char *&out,uint32_t value) {
     return hex[value];
 }
 
+/* Diagnostic: sample lockdownd's main thread user backtrace (low 32 bits
+ * of the top frame) at most once a second to see where it is stuck. */
+void sampleLockdowndThreads() {
+    static uint64_t lastUs;
+    const uint64_t us=ticksToUs(nowTicks());
+    if(lastUs!=0&&us>=lastUs&&us-lastUs<1000000ULL)return;
+    lastUs=us;
+    const unsigned int pid=__atomic_load_n(&unixnu_log_lockdownd_pid,__ATOMIC_ACQUIRE);
+    if(pid==0)return;
+    proc_t p=proc_find(static_cast<int>(pid));
+    if(p==nullptr)return;
+    task_t task=proc_task(p);
+    if(task!=nullptr) {
+        thread_t th=get_firstthread(task);
+        if(th!=nullptr) {
+            uintptr_t bt[8];
+            struct backtrace_user_info info=BTUINFO_INIT;
+            struct backtrace_control ctl=BTCTL_INIT;
+            ctl.btc_user_thread=th;
+            unsigned int frames=backtrace_user(bt,8,&ctl,&info);
+            if(frames>0U) {
+                __atomic_store_n(&lockdowndMainPc,
+                    static_cast<uint32_t>(bt[0]&0xffffffffULL),__ATOMIC_RELEASE);
+                __atomic_store_n(&lockdowndMainFrames,frames,__ATOMIC_RELEASE);
+            }
+            thread_deallocate(th);
+        }
+    }
+    proc_rele(p);
+}
+
 void formatMuxCounterLine(char *out,size_t capacity) {
     if(out==nullptr||capacity==0)return;
     repostMuxHostAttached();
     sampleMuxSessionSocket();
+    sampleLockdowndThreads();
     char line[64];char *p=line;
     const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
         return __atomic_load_n(&values[index],__ATOMIC_ACQUIRE)-snapshot[index];
@@ -371,10 +410,6 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     const auto byte = [&](char *&at,uint32_t value) {
         nibble(at,(value>>4)&15U);nibble(at,value&15U);
     };
-    p=appendText(p,"D2");nibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,2));
-    *p++='/';nibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,2));
-    p=appendText(p," D3");nibble(p,delta(cheeseburger_usb_mux_ep_submit,muxSubmitAtData,3));
-    *p++='/';nibble(p,delta(cheeseburger_usb_mux_ep_complete,muxCompleteAtData,3));
     p=appendText(p," T3");byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_submit[3],__ATOMIC_ACQUIRE));
     *p++='/';byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_complete[3],__ATOMIC_ACQUIRE));
     const uint32_t gate=__atomic_load_n(&muxGateAtData[0],__ATOMIC_ACQUIRE);
@@ -387,6 +422,10 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     const uint32_t peek=__atomic_load_n(&muxSockPeek,__ATOMIC_ACQUIRE);
     p=appendText(p," H");byte(p,peek&0xffU);
     p=appendText(p," N");byte(p,(peek>>16)&0xffU);
+    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>24)&0xffU);
+    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>16)&0xffU);
+    byte(p,(__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)>>8)&0xffU);
+    byte(p,__atomic_load_n(&lockdowndMainPc,__ATOMIC_ACQUIRE)&0xffU);
     *p=0;
     strlcpy(out,line,capacity);
 }
