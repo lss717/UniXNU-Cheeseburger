@@ -335,5 +335,23 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_ctl_diag[10]', device)
 
 
+    def test_union_filesystems_report_root_fsid_for_cf_user_notification(self):
+        # SpringBoard checks that a CFUserNotification sender and /System
+        # report the same f_fsid.  The SystemOS bindfs union is a separate
+        # filesystem and is rejected as UserDeniedPairing without a prompt.
+        series = (ROOT / 'profiles/arch/arm64/patches/xnu/series').read_text(
+            encoding='utf-8').splitlines()
+        entry = '../../../../../patches/xnu/native-union-statfs-fsid.patch'
+        self.assertIn(entry, series)
+        self.assertLess(series.index('../../../../../patches/xnu/native-union-lower-directory.patch'),
+                        series.index(entry))
+        patch = (ROOT / 'patches/xnu/native-union-statfs-fsid.patch').read_text(encoding='utf-8')
+        self.assertIn('sfs->f_fsid = vsfs->f_fsid;', patch)
+        self.assertIn('mp->mnt_flag & MNT_UNION', patch)
+        self.assertIn('mp->mnt_vnodecovered->v_flag & VROOT', patch)
+        self.assertIn('mp->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS', patch)
+        self.assertIn('sfs->f_fsid = mp->mnt_vnodecovered->v_mount->mnt_vfsstat.f_fsid;', patch)
+
+
 if __name__ == '__main__':
     unittest.main()
