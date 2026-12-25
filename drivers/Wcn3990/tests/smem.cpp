@@ -127,5 +127,51 @@ int main()
     p[4] = p[2] = e[1] += 64;
     p[3] += 8;
     CHECK(estimate(mem, s, l) == unstable);
+    // Identical directory fields from device I samples 2, 3 and 4.
+    const uint32_t observed[][3] = {
+        {0x1ff000, 0x1000, 0xffffffffu},
+        {0x1cf000, 0x30000, 0x20000u},
+        {0x19f000, 0x30000, 0x30000u},
+        {0x193000, 0xc000, 0x30002u},
+        {0x18f000, 0x4000, 0x80000u},
+        {0x18b000, 0x4000, 0x80007u},
+        {0x187000, 0x4000, 0x80001u},
+        {0xf3000, 0x94000, 0x10000u},
+        {0xd3000, 0x20000, 0x20001u},
+        {0xc3000, 0x10000, 0x30001u},
+        {0xc1000, 0x2000, 0x90001u},
+        {0x0, 0xc1000, 0xffffffffu},
+    };
+    t[2] = 12;
+    for (unsigned i = 0; i < 12; ++i) {
+        e[12*i] = observed[i][0];
+        e[12*i+1] = observed[i][1];
+        e[12*i+3] = observed[i][2];
+    }
+    p = mem + 0xf3000/4;
+    p[0] = 0x54525024;
+    p[1] = 0x10000;
+    p[2] = p[4] = 0x94000;
+    p[3] = 32;
+    CHECK(extended() == ok && trace() == invalidLayout && rows[0] == touchesToc);
+    auto j = [&]() { return estimate(mem, s, l, collect, 4, true); };
+    CHECK(j() == fits && rows[0] == directoryPage);
+    CHECK(l.desc == 0xf3030 && l.tx == 0xf3060 && l.tx + 16384 == 0xf7060);
+    CHECK(l.limit - l.start - l.need == 0x8ffa0);
+    e[3] = 0;
+    CHECK(j() == invalidLayout);
+    e[3] = 0xffffffffu;
+    e[1] -= 4;
+    CHECK(j() == invalidLayout);
+    e[1] += 4;
+    e[0] -= 4;
+    CHECK(j() == invalidLayout);
+    e[0] = toc;
+    e[12] = toc;
+    e[13] = 4096;
+    e[15] = 0xffffffffu;
+    CHECK(j() == invalidLayout && rows[1] == touchesToc);
+    e[12] = s.offset + 8;
+    CHECK(j() == overlap);
     return 0;
 }

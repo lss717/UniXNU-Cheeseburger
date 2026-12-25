@@ -112,9 +112,10 @@ struct Layout {
 };
 enum Fit : unsigned { fits, invalidLayout, overlap, existing, tooSmall, unstable };
 enum Row : unsigned { unusedRow, otherRow, targetRow, beyondSmem, touchesToc,
-                      reversedHosts, wrongHosts, intersectsTarget, duplicateTarget };
+                      reversedHosts, wrongHosts, intersectsTarget, duplicateTarget, directoryPage };
 using Trace = void (*)(unsigned, unsigned, uint32_t, uint32_t, uint32_t, Row);
-static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Layout &l, Trace trace = nullptr, unsigned sample = 0)
+static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Layout &l, Trace trace = nullptr, unsigned sample = 0,
+                           bool recognizeDirectory = false)
 {
     l = {};
     auto read = [base](uint32_t off) { return base[off / 4]; };
@@ -139,6 +140,11 @@ static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Lay
         else if (off >= bytes || len > bytes - off) {
             row = beyondSmem;
             error = invalidLayout;
+        } else if (recognizeDirectory && i == 0 && off == toc &&
+                   len == bytes - toc && hosts == 0xffffffffu) {
+            // PVT1 row zero describes the reserved directory itself.
+            // Keep toc as the upper bound for every allocatable range.
+            row = directoryPage;
         } else if (off >= toc || len > toc - off) {
             row = touchesToc;
             error = invalidLayout;

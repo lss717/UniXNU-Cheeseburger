@@ -972,7 +972,11 @@ static void w1Smem(unsigned sample, unsigned probe)
     if (probe >= 6 && rc == cb_smem::ok) {
         cb_smem::Layout l = {};
         auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
-                                     probe == 7 ? w1DirectoryRow : nullptr, sample);
+                                     probe >= 7 ? w1DirectoryRow : nullptr, sample, probe == 8);
+        if (probe == 8 && fit == cb_smem::fits) {
+            IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
+                  s.offset + l.start + l.need, l.limit - l.start - l.need);
+        }
         IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
@@ -1078,7 +1082,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 7)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 8)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
