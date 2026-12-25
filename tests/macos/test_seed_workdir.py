@@ -162,7 +162,7 @@ class SeedWorkdirTest(unittest.TestCase):
         self.assertIs(seen['purple']['SetupDone'], True)
         self.assertIs(seen['purple']['SetupFinishedAllSteps'], True)
         self.assertEqual(seen['purple']['SetupVersion'], 11)
-        self.assertEqual(seen['purple']['SetupState'], 1)
+        self.assertEqual(seen['purple']['SetupState'], 'SetupUsingAssistant')
         self.assertIs(seen['purple']['daemonizeNeedsToRun'], False)
 
     def test_auto_dim_only_merges_only_three_keys(self):

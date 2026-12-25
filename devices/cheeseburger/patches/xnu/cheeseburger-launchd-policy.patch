@@ -59,7 +59,7 @@
 +	    "<key>SetupFinishedAllSteps</key><true/>"
 +	    "<key>SetupVersion</key><integer>11</integer>"
 +	    "<key>daemonizeNeedsToRun</key><false/>"
-+	    "<key>SetupState</key><integer>1</integer>"
++	    "<key>SetupState</key><string>SetupUsingAssistant</string>"
 +	    "</dict></plist>\n";
 +	int error;
 +
