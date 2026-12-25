@@ -41,7 +41,7 @@ skip_setup_args = ["--no-auto-dim"]
 
 | 偏好文件 | 值 |
 | --- | --- |
-| `com.apple.purplebuddy` | `SetupDone = true`、`SetupFinishedAllSteps = true`、`SetupVersion = 11`、`daemonizeNeedsToRun = false` |
+| `com.apple.purplebuddy` | `SetupDone = true`、`SetupFinishedAllSteps = true`、`SetupVersion = 11`、`SetupState = 1`、`daemonizeNeedsToRun = false` |
 | `com.apple.purplebuddy.notbackedup` | 所有 mini-buddy 标志设为 `false`：diagnostics、HSA2、keychain sync、Mesa、payment、standard、silent ICDP |
 | `com.apple.managedconfiguration.notbackedup` | `LockdownActivationIndicatesCloudConfigurationAvailable = false` |
 | `com.apple.springboard` | `BKNoWatchdogs = true`、`FBLaunchWatchdogExceptions = { com.apple.purplebuddy: 100 }`、`MCForceShowCloudConfigurationUI = false` |

@@ -267,6 +267,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         launchd_policy = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-launchd-policy.patch').read_text(encoding='utf-8')
         self.assertIn('com.apple.fairplayd.H2', launchd_policy)
         self.assertIn('/private/var/db/com.apple.xpc.launchd/disabled.plist', launchd_policy)
+        self.assertIn('/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist', launchd_policy)
+        self.assertIn('<key>SetupState</key><integer>1</integer>', launchd_policy)
         self.assertIn('cheeseburger_launchd_policy();', launchd_policy)
         self.assertIn('cheeseburger-launchd-policy.patch', (ROOT / 'devices/cheeseburger/patches/xnu/series').read_text(encoding='utf-8'))
         pairfs = (ROOT / 'devices/cheeseburger/patches/xnu/cheeseburger-pairfs-observe.patch').read_text(encoding='utf-8')
