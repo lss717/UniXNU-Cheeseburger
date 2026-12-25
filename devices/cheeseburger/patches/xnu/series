@@ -28,3 +28,5 @@ cheeseburger-statusbar-legacy.patch
 cheeseburger-apfs-guard.patch
 cheeseburger-launchd-policy.patch
 cheeseburger-pairfs-observe.patch
+cheeseburger-skywalk-fpd.patch
+cheeseburger-wifi-state.patch

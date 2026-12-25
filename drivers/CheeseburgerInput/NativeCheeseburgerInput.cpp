@@ -11,6 +11,7 @@
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
+#include "CheeseburgerSmemProbe.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -904,6 +905,332 @@ namespace {
 bool gInputStarted = false;
 uint32_t gInputGates = 0;
 
+// XNU bsd/sys/proc_internal.h. Callback returns PROC_RETURNED.
+using W1Visit = int (*)(proc_t, void *);
+extern "C" void proc_iterate(unsigned, W1Visit, void *, W1Visit, void *);
+extern "C" volatile uint32_t native_legacy_sample_dst_peak;
+
+struct W1Processes {
+    int springboard, wifid, configd, preferences;
+};
+
+static int w1Visit(proc_t process, void *context)
+{
+    auto &seen = *static_cast<W1Processes *>(context);
+    int pid = proc_pid(process);
+    char name[32] = {};
+    proc_name(pid, name, sizeof(name));
+    if (!strcmp(name, "SpringBoard")) seen.springboard = pid;
+    if (!strcmp(name, "wifid")) seen.wifid = pid;
+    if (!strcmp(name, "Preferences")) seen.preferences = pid;
+    if (!strcmp(name, "configd")) seen.configd = pid;
+    return 0;
+}
+
+extern "C" unsigned cb_wifi_kext_state(const char *);
+
+// PVT1 qcom,mss restart_reg matches GCC_MSS_RESTART. Sample only bit 0.
+// A deasserted reset is not proof of firmware execution.
+static void w1Restart(unsigned sample)
+{
+    constexpr uint32_t offset = 0x79000;
+    static_assert(offset + 4 <= kGccBytes, "MSS restart outside GCC");
+    IODeviceMemory *mem = IODeviceMemory::withRange(kGccBase + offset, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WG n=%u reset-map-failed\n", sample);
+        return;
+    }
+    IOLog("CB-WG n=%u before-reset-read\n", sample);
+    uint32_t bit = readMmio(static_cast<uintptr_t>(map->getVirtualAddress()), 0) & 1u;
+    map->release();
+    IOLog("CB-WG n=%u mss_reset_bit=%u\n", sample, bit);
+}
+
+static void w1DirectoryRow(unsigned sample, unsigned i, uint32_t off, uint32_t len,
+                           uint32_t hosts, cb_smem::Row row)
+{
+    IOLog("CB-WI n=%u i=%u off=%x len=%x hosts=%x row=%u\n",
+          sample, i, off, len, hosts, unsigned(row));
+}
+
+extern "C" boolean_t pmap_valid_page(ppnum_t);
+extern "C" bool pmap_page_is_excluded(ppnum_t);
+extern "C" uint64_t vm_first_phys, vm_last_phys;
+
+static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
+{
+    IODeviceMemory *mem = IODeviceMemory::withRange(0x17911008, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WM irq-map-failed\n");
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(map->getVirtualAddress());
+    IOLog("CB-WM before-version\n");
+    auto result = cb_smem::sendVersion(s, dst,
+        []() { __asm__ volatile("dsb sy" ::: "memory"); },
+        [irq]() { writeMmio(irq, 0, 0x8000); __asm__ volatile("dsb sy" ::: "memory"); });
+    map->release();
+    IOLog("CB-WM send=%u tx=%u/%u\n", unsigned(result), dst[12], dst[13]);
+}
+
+static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool smp = false)
+{
+    // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
+    constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, 4);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+        if (map) map->release();
+        IOLog("CB-WK lock-map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    IOMemoryMap *window = nullptr;
+    if (base) {
+        IODeviceMemory *part = IODeviceMemory::withRange(cb_smem::smemBase + cb_smem::mpssOffset, 0x5000);
+        window = part ? part->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+        if (part) part->release();
+        if (!window || !window->getVirtualAddress() || window->getLength() < 0x5000) {
+            if (window) window->release();
+            map->release();
+            IOLog("CB-WL window-failed\n");
+            return;
+        }
+    }
+    auto dst = window ? reinterpret_cast<volatile uint32_t *>(window->getVirtualAddress()) : nullptr;
+    cb_smem::Publish status = cb_smem::skipped;
+    cb_smem::LockSample r = {};
+    IOLog("CB-WK try-once addr=%x\n", address);
+    auto rc = cb_smem::lockedOnce([reg]() { return readMmio(reg, 0); },
+        [reg](uint32_t value) {
+            __asm__ volatile("dmb sy" ::: "memory");
+            writeMmio(reg, 0, value);
+            __asm__ volatile("dsb sy" ::: "memory");
+        }, r, [&]() {
+            if (dst) status = cb_smem::publishEmpty(base, dst,
+                [reg]() { return readMmio(reg, 0) == 1; },
+                []() { __asm__ volatile("dsb sy" ::: "memory"); }, smp);
+        });
+    map->release();
+    IOLog("CB-WK lock=%u before=%x claim=%x confirm=%x after=%x\n",
+          unsigned(rc), r.before, r.claim, r.confirm, r.after);
+    if (base) {
+        cb_smem::Snapshot after = {};
+        auto check = cb_smem::inspect(base, after, true);
+        IOLog("CB-WL publish=%u check=%u mask=%x end=%x sizes=%u/%u/%u\n",
+              unsigned(status), unsigned(check), after.mask, after.endOffset,
+              after.sizes[0], after.sizes[1], after.sizes[2]);
+        if (smp) {
+            bool notify = status == cb_smem::committed && rc == cb_smem::released &&
+                          !r.after && check == cb_smem::ok && after.endOffset == 392 &&
+                          after.peerValid == 1 && after.items == 1;
+            IOLog("CB-WQ publish=%u peer=%x eligible=%u\n", unsigned(status), after.peerValid, unsigned(notify));
+            if (notify) {
+                IODeviceMemory *bell = IODeviceMemory::withRange(0x17911008, 4);
+                IOMemoryMap *irq = bell ? bell->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+                if (bell) bell->release();
+                if (irq && irq->getVirtualAddress() && irq->getLength() >= 4) {
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    writeMmio(static_cast<uintptr_t>(irq->getVirtualAddress()), 0, 0x4000);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    IOLog("CB-WQ notified=1\n");
+                } else IOLog("CB-WQ irq-map-failed\n");
+                if (irq) irq->release();
+            }
+        } else if (send && status == cb_smem::committed && rc == cb_smem::released &&
+            r.after == 0 && check == cb_smem::ok) w1Version(after, dst);
+        if (window) window->release();
+    }
+
+}
+
+static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
+{
+    if (!cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WT n=%u unexpected-layout\n", sample);
+        return;
+    }
+    IODeviceMemory *mem = IODeviceMemory::withRange(0x778000, 0x1000);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 0x1000) {
+        if (map) map->release();
+        IOLog("CB-WT n=%u map-failed\n", sample);
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    IOLog("CB-WT n=%u before-indices\n", sample);
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    uint32_t sent, received;
+    unsigned tc = cb_smem::rpmPending(tx, pair(r.tx), r.txBytes, sent);
+    unsigned rc = cb_smem::rpmPending(rx, pair(r.rx), r.rxBytes, received);
+    map->release();
+    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample, tx.tail, tx.head, tc, sent);
+    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample, rx.tail, rx.head, rc, received);
+}
+
+static void w1RpmDirectory(unsigned sample = 0)
+{
+    constexpr uint32_t address = 0x778000 + 0x7000 - 256;
+    uint32_t words[64] = {};
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, sizeof(words));
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < sizeof(words)) {
+        if (map) map->release();
+        IOLog("CB-WS map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    IOLog("CB-WS before-toc=%x\n", address);
+    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
+    map->release();
+    cb_smem::RpmLayout r = {};
+    unsigned rc = cb_smem::rpmDirectory(words, r);
+    IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
+          rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
+    if (sample && !rc) w1RpmIndices(sample, r);
+}
+
+static void w1MssClocks(unsigned sample)
+{
+    // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
+    constexpr uint32_t offsets[] = {0x8a000, 0x8a004, 0x8a03c, 0x4401c};
+    uint32_t raw[4] = {};
+    for (unsigned i = 0; i < 4; ++i) {
+        IODeviceMemory *mem = IODeviceMemory::withRange(kGccBase + offsets[i], 4);
+        IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+        if (mem) mem->release();
+        if (!map || !map->getVirtualAddress() || map->getLength() < 4) {
+            if (map) map->release();
+            IOLog("CB-WN n=%u map-failed=%x\n", sample, offsets[i]);
+            return;
+        }
+        IOLog("CB-WN n=%u before=%x\n", sample, offsets[i]);
+        raw[i] = readMmio(static_cast<uintptr_t>(map->getVirtualAddress()), 0);
+        map->release();
+    }
+    IOLog("CB-WN n=%u cfg=%x mnoc=%x snoc=%x q6axi=%x\n", sample, raw[0], raw[1], raw[2], raw[3]);
+}
+
+static void w1Smem(unsigned sample, unsigned probe)
+{
+    if (probe >= 9) {
+        if (PAGE_SIZE != 4096) { IOLog("CB-WK unsupported-page\n"); return; }
+        auto r = cb_smem::checkPages(vm_first_phys, vm_last_phys, pmap_valid_page, pmap_page_is_excluded);
+        IOLog("CB-WK n=%u first=%llx last=%llx managed=%u excluded=%u outside=%u unknown=%u\n",
+              sample, (unsigned long long)vm_first_phys, (unsigned long long)vm_last_phys,
+              r.managed, r.excluded, r.outside, r.unknown);
+        if (r.managed || r.unknown || r.excluded + r.outside != 512) return;
+    }
+    if (probe >= 12) {
+        // PVT1 reserved-memory reg cells, not the stale node suffixes.
+        bool outside = vm_first_phys && vm_last_phys > vm_first_phys &&
+            (vm_first_phys >= 0x94700000ULL || vm_last_phys <= 0x8d000000ULL);
+        IOLog("CB-WN n=%u firmwareSpanOutside=%u\n", sample, unsigned(outside));
+        w1MssClocks(sample);
+    }
+    bool testLock = false;
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::smemBase, cb_smem::bytes);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < cb_smem::bytes) {
+        if (map) map->release();
+        IOLog("CB-WE n=%u map failed\n", sample);
+        return;
+    }
+    cb_smem::Snapshot s = {};
+    IOLog("CB-WE n=%u mapped\n", sample);
+    auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, probe >= 4);
+    if (probe >= 6 && rc == cb_smem::ok) {
+        cb_smem::Layout l = {};
+        auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
+                                     probe >= 7 ? w1DirectoryRow : nullptr, sample, probe >= 8);
+        if (probe >= 8 && fit == cb_smem::fits) {
+            testLock = ((probe == 14 && sample == 2) || (probe == 9 && sample == 4) || (cb_smem::publicationMode(probe) && sample == 3)) && s.offset == 0xf3000 &&
+                       l.length == 0x94000 && l.start == 32 && l.limit == l.length;
+            IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
+                  s.offset + l.start + l.need, l.limit - l.start - l.need);
+        }
+        IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
+              sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
+    }
+    if (testLock && (cb_smem::publicationMode(probe) || probe == 14))
+        w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11, probe == 14);
+    if (probe >= 12 && rc == cb_smem::ok) {
+        uint32_t state = 0;
+        __asm__ volatile("dmb oshld" ::: "memory");
+        auto code = cb_smem::slaveState(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, state);
+        IOLog("CB-WN n=%u slave=%u state=%x fatal=%u ready=%u\n",
+              sample, unsigned(code), state, state & 1, (state >> 1) & 1);
+    }
+    if (probe == 11 && sample == 4 && rc == cb_smem::ok) {
+        uint32_t h = 0, features = 0;
+        __asm__ volatile("dmb oshld" ::: "memory");
+        bool valid = cb_smem::peekVersion(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, h, features);
+        IOLog("CB-WM final mask=%x tx=%u/%u rx=%u/%u versionFrame=%u cmd=%u ver=%u features=%x\n",
+              s.mask, s.indices[0], s.indices[1], s.indices[2], s.indices[3],
+              unsigned(valid), valid ? h & 65535u : 65535u, valid ? h >> 16 : 0u, valid ? features : 0u);
+    }
+    map->release();
+    if (testLock && probe == 9) w1MutexTest(nullptr);
+    IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
+          unsigned(rc), s.entries, s.offset, s.items, s.mask);
+    if (probe >= 4) {
+        IOLog("CB-WF n=%u rc=%u line=%u bytes=%u items=%u cached=%x\n",
+              sample, unsigned(rc), s.line, s.cachedBytes, s.cachedItems, s.cachedMask);
+        if (rc == cb_smem::ok)
+            IOLog("CB-WF n=%u peer=%x valid=%x ap=%u mp=%u\n", sample,
+                  s.peerMask, s.peerValid, s.version[0], s.version[1]);
+    }
+    if (rc == cb_smem::ok && s.mask) {
+        IOLog("CB-WE n=%u len=%u/%u/%u tx=%u/%u rx=%u/%u\n", sample,
+              s.sizes[0], s.sizes[1], s.sizes[2], s.indices[0], s.indices[1],
+              s.indices[2], s.indices[3]);
+    }
+}
+
+static void w1Load(unsigned sample)
+{
+    const char *ids[] = {
+        "com.apple.iokit.IONetworkingFamily",
+        "com.apple.driver.corecapture",
+        "com.apple.driver.mDNSOffloadUserClient-Embedded",
+        "com.apple.iokit.IOSkywalkFamily",
+        "com.apple.iokit.IOTimeSyncFamily",
+        "com.apple.iokit.IO80211Family",
+    };
+    for (const char *id : ids) {
+        unsigned state = cb_wifi_kext_state(id);
+        IOLog("CB-WD n=%u state=%x %s\n", sample, state, id);
+    }
+    if (sample != 1) return;
+    for (const char *id : ids) {
+        unsigned before = cb_wifi_kext_state(id);
+        if (!before) {
+            IOLog("CB-WD missing %s\n", id);
+            break;
+        }
+        if ((before & 12u) == 12u) continue;
+        IOLog("CB-WD load %s\n", id);
+        kern_return_t rc = OSKextLoadKextWithIdentifier(id);
+        unsigned after = cb_wifi_kext_state(id);
+        IOLog("CB-WD rc=%x pre=%x post=%x %s\n", unsigned(rc), before, after, id);
+        if (rc != KERN_SUCCESS || !(after & 4u)) break;
+    }
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -957,6 +1284,60 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    // Diagnostic only. HID timers run independently after device startup.
+    uint32_t probe = 0;
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 16)) {
+        const char *classes[] = {"IOHIDDevice", "IONetworkController",
+            "IONetworkInterface", "IO80211Controller", "IO80211Interface",
+            "IO80211APIUserClient", "AppleBCMWLANCore"};
+        // Bound the wait even if no visible frame ever arrives.
+        auto observeMss = [](unsigned id) {
+            IOLog("CB-WO n=%u peak=%u\n", id,
+                  __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE));
+            w1Smem(id, 13);
+            w1Restart(id);
+        };
+        for (unsigned sample = 0; sample < 5; ++sample) {
+            if (sample == 1) {
+                for (unsigned elapsed = 0; elapsed < 300; ++elapsed) {
+                    if (__atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) break;
+                    if (probe == 13 && cb_smem::preFrameProbe(elapsed))
+                        observeMss(1000 + elapsed);
+                    IOSleep(1000);
+                }
+            }
+            if (sample > 1) IOSleep(20000);
+            W1Processes seen = {};
+            proc_iterate(1U /* PROC_ALLPROCLIST */, w1Visit, &seen, nullptr, nullptr);
+            IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
+                  sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
+                  seen.springboard, seen.wifid, seen.configd);
+            if (probe >= 5) {
+                IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
+            }
+            if (probe == 13) observeMss(sample);
+            if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
+                if (probe == 15 && sample == 2) w1RpmDirectory();
+                if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
+                w1Load(sample);
+                if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+            }
+            for (const char *name : classes) {
+                const OSSymbol *sym = OSSymbol::withCString(name);
+                if (!sym) continue;
+                bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
+                sym->release();
+                OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
+                IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
+                IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
+                      sample, name, unsigned(registered), unsigned(query != nullptr),
+                      unsigned(service != nullptr));
+                if (service) service->release();
+                if (query) query->release();
+            }
+        }
+    }
     thread_terminate(current_thread());
 }
 

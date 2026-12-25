@@ -25,7 +25,7 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         config = (ROOT / 'devices/cheeseburger/configs/cheeseburger_defconfig').read_text(encoding='utf-8')
         self.assertIn('CONFIG_XNU_CHEESEBURGER_USB=y', config)
 
-    def test_board_prelink_appends_two_roots_without_replacing_profile(self):
+    def test_board_prelink_appends_wifi_and_usb_roots_without_replacing_profile(self):
         profile = tomllib.loads((ROOT / 'profiles/os/ios-16.6.1-20G81/profile.toml').read_text(encoding='utf-8'))
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         merged = profiles.merge(profile, board)
@@ -34,10 +34,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         roots = kernel.prelink_roots(merged['kernel']['prelink'])
         self.assertEqual(roots[:len(base)], base)
         self.assertEqual(roots[len(base):], [
+            'com.apple.iokit.IO80211Family',
             'com.apple.driver.AppleUSBDeviceMux',
             'com.apple.iokit.IOUSBDeviceFamily',
         ])
-        self.assertEqual(len(roots), 30)
+        self.assertEqual(len(roots), 31)
         self.assertEqual(len(kernel.prelink_roots({'roots': base, 'roots_append': [
             'com.apple.driver.AppleUSBDeviceMux', 'com.apple.iokit.IOUSBDeviceFamily']})), 30)
         with self.assertRaises(Exception):
