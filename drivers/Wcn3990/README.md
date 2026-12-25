@@ -76,3 +76,24 @@ For a failure, preserve the last load line and rc before changing the image.
 A registered controller class does not establish a device instance or a link.
 Compare CB-W1 meta and service with C, plus SpringBoard, wifid and configd.
 Use C to recover from a load-time regression.
+
+## E image (w1=3 only, read-only SMEM inventory)
+
+Keep D loading behavior. At samples 2, 3 and 4 after nonblack output, map the
+2 MiB SMEM reservation at 0x86000000 read-only and uncached, then release it.
+The vendor PVT1 DTB and MSM8998 PlatformMemoryMapLib agree on this range.
+No writes, spinlocks, mailbox interrupts, FIFO contents or remote boots.
+A successful map is not proof that every region is accessible to this CPU.
+On a fault after CB-WE mapped, stop and revert to D. Do not retry blindly.
+
+CB-WE rc 0 means the uncached APPS/MPSS item walk passed. Values 1..9 mean
+missing TOC, invalid TOC, no APPS/MPSS partition, invalid range, invalid
+partition header, invalid item, changing boundaries, invalid descriptor,
+or index outside FIFO. Only interpret mask on rc 0. Mask bits 1, 2, 4
+identify descriptor 478, TX FIFO 479 and RX FIFO 480. Each index pair is
+tail/head. A nonzero mask can be stale. A zero mask cannot rule out cached
+items or other transports. This is not a WLFW service discovery result.
+
+Reference layouts:
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c
+- https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_smem.c
