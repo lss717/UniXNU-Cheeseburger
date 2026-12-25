@@ -181,3 +181,18 @@ The initial inspector can reject duplicate APPS/MPSS entries before this
 trace runs. If row 4 appears, check whether firmware describes a reserved
 directory region before considering a narrower range rule. Never allocate
 over the directory. H and I do not write shared memory or notify the modem.
+
+## J diagnostic (w1=8)
+
+Only entry zero with offset 0x1ff000, size 0x1000 and hosts 0xffffffff
+may describe the reserved TOC (row 9). Keep checking entry 11 even though
+its hosts field matches. No candidate allocation may use TOC space.
+The shared fixture from all three I samples reproduces fit=1 in I mode
+and fit=0 in J mode. Expected offsets relative to SMEM are desc=0xf3030,
+tx=0xf3060 and exclusive end=0xf7060, spare=0x8ffa0. CB-WJ dry=1 only
+reports arithmetic. Verify all three samples before drawing conclusions.
+
+Linux uses APPS owner 1 with write/readback and an ownership check before
+unlock (drivers/hwspinlock/qcom_hwspinlock.c). The board DTS declares RAM
+including reserved holes. Confirm the live DarwinBoot window and exclusions
+and the platform lock mapping before any write. No lock or SMEM writes in J.
