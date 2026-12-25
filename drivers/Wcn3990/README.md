@@ -311,3 +311,18 @@ region handling alone does not load firmware. Check the boot provider
 and signed image supply before changing clock votes or resetting MSS.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-q6v5-mss.c#L119-L134
+
+## P offline firmware audit
+
+Run the command at the top of this file with the verified PVT1 DTB, OnePlus 5
+Hydrogen OTA 065 and the O run directory. Save stdout outside Git as JSON.
+Only metadata and hashes are emitted. No firmware is installed or executed.
+
+The modem and MBA memory-region phandles select reg values, not node names.
+MODEM.B00 + B01 reproduce MODEM.MDT. Of 28 PT_LOAD entries, 25 have exact
+payload files and 15, 19 and 29 are zero-fill. The memory span is
+[0x8d000000,0x94000000). Preserve relocation flags and validate again
+against the live target before loading. MBA.MBN fits the 2 MiB staging area
+but its internal ELF addresses are distinct from staging. WLANMDSP.MBN
+addresses are also image metadata, not permission to write physical memory.
+This audit does not verify signatures, grant access or establish MPSS readiness.
