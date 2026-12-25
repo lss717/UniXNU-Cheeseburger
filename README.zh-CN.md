@@ -142,8 +142,12 @@ python3 scripts/device_identity.py check cheeseburger-01 --adt /path/to/payload/
 | [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit 服务、用户客户端和电源管理接口 |
 | [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | 一加 5 的 `ios-16.7.16` 分支，仅供对照 |
 | [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | 一加 5 原厂设备树、振动马达和闪光灯驱动 |
-| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO 分区、I²C 引脚复用、BQ27411 电量计和 SMB2 充电状态 |
-| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 时钟、QUP I²C 控制器和 SPMI 仲裁器 |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO 分区、I²C 引脚复用、BQ27411 电量计和 SMB2 充电状态。MSM8998 基带启动及 GLINK 通信 |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 时钟、QUP I²C 控制器和 SPMI 仲裁器。Q6V5 固件加载和 SMEM 分配 |
+| [NWylynko/ios-flame](https://github.com/NWylynko/ios-flame) | Pixel 4 在 iOS 16 上的 WCN3990 初始化、GLINK 队列及 wland 与 en0 的桥接 |
+| [nithinyadavamaraboina-online/IOS-26-Hot](https://github.com/nithinyadavamaraboina-online/IOS-26-Hot) | WCN3990 的 QRTR 服务发现和 WLFW 协议 |
+| [gta4lunix/UniXNU-gta4l](https://github.com/gta4lunix/UniXNU-gta4l) | WCN3990 [移植方案与平台差异分析](https://github.com/gta4lunix/UniXNU-gta4l/blob/main/docs/ios-26-hot-wifi-reference.md) |
+| [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) | WCN6750 接入 wifid、系统设置及设备树 MAC 地址的经验 |
 | [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | XNU 电池状态发布和触感输出架构 |
 | [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 触感设备树配置和 VirtualAudio 路由 |
 | [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | [触感插件](scripts/cheeseburger-haptics-hal.c) 沿用其 AudioServerPlugIn 接口布局，保留 [MIT 许可声明](scripts/LICENSE.hakios-apollo) |

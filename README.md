@@ -140,8 +140,12 @@ We thank the maintainers and contributors of the following projects.
 | [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit services, user clients and power management interfaces |
 | [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | OnePlus 5 port on the `ios-16.7.16` branch, for comparison only |
 | [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | OnePlus device trees, vibration motor and flash LED drivers |
-| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO banks, I²C pin multiplexing, BQ27411 fuel gauge and SMB2 charger status |
-| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 clocks, QUP I²C controller and SPMI arbiter |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO banks, I²C pin multiplexing, BQ27411 fuel gauge and SMB2 charger status. MSM8998 modem startup and GLINK |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 clocks, QUP I²C controller and SPMI arbiter. Q6V5 firmware loading and SMEM allocation |
+| [NWylynko/ios-flame](https://github.com/NWylynko/ios-flame) | Pixel 4 WCN3990 bring-up on iOS 16, GLINK queues and the wland bridge to en0 |
+| [nithinyadavamaraboina-online/IOS-26-Hot](https://github.com/nithinyadavamaraboina-online/IOS-26-Hot) | WCN3990 service discovery over QRTR and the WLFW protocol |
+| [gta4lunix/UniXNU-gta4l](https://github.com/gta4lunix/UniXNU-gta4l) | [Design notes](https://github.com/gta4lunix/UniXNU-gta4l/blob/main/docs/ios-26-hot-wifi-reference.md) on WCN3990 porting and platform differences |
+| [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) | WCN6750 integration with wifid, Settings and device tree MAC addresses |
 | [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | Battery reporting in XNU and haptic output architecture |
 | [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 haptic device tree properties and VirtualAudio routing |
 | [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | The [haptics plug-in](scripts/cheeseburger-haptics-hal.c) follows its AudioServerPlugIn interface layout. See the [MIT notice](scripts/LICENSE.hakios-apollo). |
