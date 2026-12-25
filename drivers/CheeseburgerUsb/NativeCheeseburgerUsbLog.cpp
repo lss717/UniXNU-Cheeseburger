@@ -401,9 +401,6 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     sampleMuxSessionSocket();
     sampleLockdowndThreads();
     char line[64];char *p=line;
-    const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
-        return __atomic_load_n(&values[index],__ATOMIC_ACQUIRE)-snapshot[index];
-    };
     const auto nibble = [](char *&at,uint32_t value) {
         (void)appendHexNibble(at,value);
     };
