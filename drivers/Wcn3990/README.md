@@ -326,3 +326,19 @@ against the live target before loading. MBA.MBN fits the 2 MiB staging area
 but its internal ELF addresses are distinct from staging. WLANMDSP.MBN
 addresses are also image metadata, not permission to write physical memory.
 This audit does not verify signatures, grant access or establish MPSS readiness.
+
+### Q — single outbound SMP2P probe (w1=14)
+
+At sample 2 after a frame has been observed, try mutex 3 once. Only an
+empty K-layout APPS/MPSS partition qualifies. Publish item 428 with a
+340-byte [SMP2P v1](https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smp2p.c)
+payload, one master-kernel entry, zero value and no negotiated features.
+Verify the body before advancing the cursor to 0x188. After a clean unlock
+and successful reparse, ring the PVT1 SMP2P doorbell once (0x17911008,
+mask 0x4000). No GLINK publication, firmware load or reset in this mode.
+
+Look for CB-WQ publish=4, eligible=1 and notified=1. These only establish
+local publication and notification. Use subsequent CB-WN samples to check
+item 435 and slave-kernel bit 1 (ready) and bit 0 (fatal). If absent, check
+MPSS startup prerequisites before trying higher-level Wi-Fi services.
+An occupied partition or missed sample is a skipped test, not a peer timeout.

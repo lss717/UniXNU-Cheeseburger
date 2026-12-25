@@ -229,7 +229,7 @@ constexpr uint32_t mpssOffset = 0xf3000, publishEnd = 0x4060;
 enum Publish : unsigned { skipped, stale, ownerChanged, verifyFailed, committed, cursorFailed };
 template<class Owner, class Fence>
 static inline Publish publishEmpty(const volatile uint32_t *base, volatile uint32_t *part,
-                                   Owner owns, Fence fence)
+                                   Owner owns, Fence fence, bool smp = false)
 {
     // K geometry only. Check the cursors before parsing, so a populated
     // partition never triggers a long item walk under the hardware lock.
@@ -243,6 +243,28 @@ static inline Publish publishEmpty(const volatile uint32_t *base, volatile uint3
         l.desc != mpssOffset + 48 || l.tx != mpssOffset + 96 ||
         l.tx + 16384 != mpssOffset + publishEnd) return stale;
     if (!owns()) return ownerChanged;
+    if (smp) {
+        // 16-byte SMEM header, 340-byte SMP2P v1 payload, 4 bytes padding.
+        // APPS -> MPSS, one master-kernel entry with all signals clear.
+        constexpr uint32_t end = 392;
+        constexpr uint32_t words[] = {
+            (428u << 16) | 0xa5a5, 344, 4, 0,
+            0x504d5324, 1, 0x10000, 0x10010, 0,
+            0x7473616d, 0x6b2d7265, 0x656e7265, 0x6c
+        };
+        auto expected = [&](unsigned i) -> uint32_t {
+            return i < sizeof(words)/sizeof(words[0]) ? words[i] : 0;
+        };
+        for (unsigned i = 8; i < end/4; ++i) part[i] = expected(i - 8);
+        fence();
+        for (unsigned i = 8; i < end/4; ++i)
+            if (part[i] != expected(i - 8)) return verifyFailed;
+        if (part[3] != 32 || part[4] != l.limit) return stale;
+        if (!owns()) return ownerChanged;
+        part[3] = end;
+        fence();
+        return part[3] == end ? committed : cursorFailed;
+    }
     // Keep both entries invisible until all metadata and empty indices are valid.
     for (unsigned i = 8; i < publishEnd/4; ++i) part[i] = 0;
     part[8] = (478u << 16) | 0xa5a5;

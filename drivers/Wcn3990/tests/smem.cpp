@@ -1,3 +1,4 @@
+#include <cstring>
 #include "../../CheeseburgerInput/CheeseburgerSmemProbe.h"
 using namespace cb_smem;
 static uint32_t mem[bytes / 4];
@@ -170,6 +171,14 @@ int main()
     CHECK(publishEmpty(mem, p, owner, [&]() { p[20] = 0; }) == verifyFailed && p[3] == 32);
     unsigned reads = 0;
     CHECK(publishEmpty(mem, p, [&]() { return ++reads == 1; }, fence) == ownerChanged && p[3] == 32);
+    p[98] = 0xbeef;
+    CHECK(publishEmpty(mem, p, owner, [&]() { p[21] = 1; }, true) == verifyFailed && p[3] == 32);
+    CHECK(publishEmpty(mem, p, owner, fence, true) == committed);
+    CHECK(extended() == ok && s.peerValid == 1 && s.items == 1 && s.endOffset == 392);
+    CHECK(p[9] == 344 && p[10] == 4 && p[15] == 0x10010 && !p[16]);
+    CHECK(!std::memcmp(p+17, "master-kernel", 14) && !p[21] && !p[97] && p[98] == 0xbeef);
+    CHECK(publishEmpty(mem, p, owner, fence, true) == stale && p[3] == 392);
+    p[3] = 32;
     p[publishEnd/4] = 0xbeef;
     p[publishEnd/4-1] = 0xcafe;
     CHECK(publishEmpty(mem, p, owner, fence) == committed);

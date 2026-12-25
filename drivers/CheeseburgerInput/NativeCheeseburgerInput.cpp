@@ -979,7 +979,7 @@ static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
     IOLog("CB-WM send=%u tx=%u/%u\n", unsigned(result), dst[12], dst[13]);
 }
 
-static void w1MutexTest(const volatile uint32_t *base, bool send = false)
+static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool smp = false)
 {
     // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
     constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
@@ -1016,7 +1016,7 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false)
         }, r, [&]() {
             if (dst) status = cb_smem::publishEmpty(base, dst,
                 [reg]() { return readMmio(reg, 0) == 1; },
-                []() { __asm__ volatile("dsb sy" ::: "memory"); });
+                []() { __asm__ volatile("dsb sy" ::: "memory"); }, smp);
         });
     map->release();
     IOLog("CB-WK lock=%u before=%x claim=%x confirm=%x after=%x\n",
@@ -1027,7 +1027,24 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false)
         IOLog("CB-WL publish=%u check=%u mask=%x end=%x sizes=%u/%u/%u\n",
               unsigned(status), unsigned(check), after.mask, after.endOffset,
               after.sizes[0], after.sizes[1], after.sizes[2]);
-        if (send && status == cb_smem::committed && rc == cb_smem::released &&
+        if (smp) {
+            bool notify = status == cb_smem::committed && rc == cb_smem::released &&
+                          !r.after && check == cb_smem::ok && after.endOffset == 392 &&
+                          after.peerValid == 1 && after.items == 1;
+            IOLog("CB-WQ publish=%u peer=%x eligible=%u\n", unsigned(status), after.peerValid, unsigned(notify));
+            if (notify) {
+                IODeviceMemory *bell = IODeviceMemory::withRange(0x17911008, 4);
+                IOMemoryMap *irq = bell ? bell->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+                if (bell) bell->release();
+                if (irq && irq->getVirtualAddress() && irq->getLength() >= 4) {
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    writeMmio(static_cast<uintptr_t>(irq->getVirtualAddress()), 0, 0x4000);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    IOLog("CB-WQ notified=1\n");
+                } else IOLog("CB-WQ irq-map-failed\n");
+                if (irq) irq->release();
+            }
+        } else if (send && status == cb_smem::committed && rc == cb_smem::released &&
             r.after == 0 && check == cb_smem::ok) w1Version(after, dst);
         if (window) window->release();
     }
@@ -1089,7 +1106,7 @@ static void w1Smem(unsigned sample, unsigned probe)
         auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l,
                                      probe >= 7 ? w1DirectoryRow : nullptr, sample, probe >= 8);
         if (probe >= 8 && fit == cb_smem::fits) {
-            testLock = ((probe == 9 && sample == 4) || (cb_smem::publicationMode(probe) && sample == 3)) && s.offset == 0xf3000 &&
+            testLock = ((probe == 14 && sample == 2) || (probe == 9 && sample == 4) || (cb_smem::publicationMode(probe) && sample == 3)) && s.offset == 0xf3000 &&
                        l.length == 0x94000 && l.start == 32 && l.limit == l.length;
             IOLog("CB-WJ n=%u end=%x spare=%x dry=1\n", sample,
                   s.offset + l.start + l.need, l.limit - l.start - l.need);
@@ -1097,8 +1114,8 @@ static void w1Smem(unsigned sample, unsigned probe)
         IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
               sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
     }
-    if (testLock && cb_smem::publicationMode(probe))
-        w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11);
+    if (testLock && (cb_smem::publicationMode(probe) || probe == 14))
+        w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11, probe == 14);
     if (probe >= 12 && rc == cb_smem::ok) {
         uint32_t state = 0;
         __asm__ volatile("dmb oshld" ::: "memory");
@@ -1217,7 +1234,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 13)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 14)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
