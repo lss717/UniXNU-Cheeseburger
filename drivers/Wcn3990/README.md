@@ -154,3 +154,30 @@ lock registers, trigger interrupts, reset MSS or write SMEM in H.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2303-L2321
 - https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/msm8998.dtsi#L400
+
+## I diagnostic (w1=7)
+
+H returned fit=1 before calculating need at all three samples. Its
+partition-relative start=0x20 and limit=0x94000 passed the local size checks.
+I retains those constraints. When inspection succeeds and estimation reaches
+the table, CB-WI logs each directory entry without following its offset.
+Use decimal n (sample), i (zero-based entry), row, and hex off, len, hosts.
+The host pair is packed as low and high 16-bit IDs.
+
+| row | interpretation |
+|---|---|
+| 0 | zero length |
+| 1 | other non-intersecting range |
+| 2 | exact target |
+| 3 | outside 2 MiB SMEM |
+| 4 | inside SMEM but touches final 4 KiB TOC |
+| 5 | target range with reversed host order |
+| 6 | target range with different hosts |
+| 7 | other range intersecting target |
+| 8 | repeated exact match during estimation |
+
+Use the first failing row and compare all three samples with CB-WH/WE.
+The initial inspector can reject duplicate APPS/MPSS entries before this
+trace runs. If row 4 appears, check whether firmware describes a reserved
+directory region before considering a narrower range rule. Never allocate
+over the directory. H and I do not write shared memory or notify the modem.

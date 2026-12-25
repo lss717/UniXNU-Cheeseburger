@@ -111,7 +111,10 @@ struct Layout {
     uint32_t length, start, limit, need, desc, tx;
 };
 enum Fit : unsigned { fits, invalidLayout, overlap, existing, tooSmall, unstable };
-static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Layout &l)
+enum Row : unsigned { unusedRow, otherRow, targetRow, beyondSmem, touchesToc,
+                      reversedHosts, wrongHosts, intersectsTarget, duplicateTarget };
+using Trace = void (*)(unsigned, unsigned, uint32_t, uint32_t, uint32_t, Row);
+static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Layout &l, Trace trace = nullptr, unsigned sample = 0)
 {
     l = {};
     auto read = [base](uint32_t off) { return base[off / 4]; };
@@ -124,14 +127,39 @@ static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Lay
     if (l.length > toc - p || l.start < 32 || l.start > l.limit ||
         l.limit > l.length || ((l.start | l.limit) & 7)) return invalidLayout;
     unsigned matches = 0;
+    uint32_t targetHosts = read(p + 4);
+    Fit first = fits;
     for (unsigned i = 0; i < s.entries; ++i) {
         uint32_t e = toc + 32 + i * 48;
         uint32_t off = read(e), len = read(e + 4), hosts = read(e + 12);
-        if (!len) continue;
-        if (off >= toc || len > toc - off) return invalidLayout;
-        if (off == p && len == l.length && hosts == read(p + 4)) ++matches;
-        else if (off < p + l.length && p < off + len) return overlap;
+        // Classify only directory words. Never dereference the row's offset.
+        Row row = otherRow;
+        Fit error = fits;
+        if (!len) row = unusedRow;
+        else if (off >= bytes || len > bytes - off) {
+            row = beyondSmem;
+            error = invalidLayout;
+        } else if (off >= toc || len > toc - off) {
+            row = touchesToc;
+            error = invalidLayout;
+        } else if (off == p && len == l.length) {
+            if (hosts == targetHosts) {
+                row = ++matches == 1 ? targetRow : duplicateTarget;
+                if (matches > 1) error = invalidLayout;
+            } else {
+                row = hosts == ((targetHosts << 16) | (targetHosts >> 16))
+                    ? reversedHosts : wrongHosts;
+                error = overlap;
+            }
+        } else if (off < p + l.length && p < off + len) {
+            row = intersectsTarget;
+            error = overlap;
+        }
+        if (trace) trace(sample, i, off, len, hosts, row);
+        if (first == fits && error != fits) first = error;
+        if (!trace && first != fits) return first;
     }
+    if (first != fits) return first;
     if (matches != 1) return invalidLayout;
     if (s.mask) return existing;
     l.need = 16 + 32 + 16 + 16384;
