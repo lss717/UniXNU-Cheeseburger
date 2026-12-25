@@ -80,13 +80,9 @@ volatile uintptr_t muxSessionAtData;
 volatile uint32_t muxSockPeek;
 volatile uint32_t muxHostAttachReposts;
 volatile uint64_t muxHostAttachLastUs;
-volatile uint32_t lockdowndMainPc;
-volatile uint32_t lockdowndMainFrames;
-volatile uint32_t lockdowndMainBase;
-volatile uint32_t lockdowndMainOffset;
-volatile uint32_t lockdowndMainFrame;
-volatile uint32_t lockdowndNextOffset;
-volatile uint32_t lockdowndNextFrame;
+constexpr unsigned LockdownFrameSlots=5;
+volatile uint32_t lockdowndOffsets[LockdownFrameSlots];
+volatile uint32_t lockdowndFrames[LockdownFrameSlots];
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -413,9 +409,8 @@ bool readLockdownImageBase(task_t task,uint64_t *base) {
 }
 
 /* Diagnostic: sample lockdownd's main thread user backtrace at most once a
- * second.  Report the main image load base and the first two frames that fall
- * inside the lockdownd __TEXT (0xec000 bytes).  K is a frame's index, or f
- * when no such frame was found. */
+ * second.  Record up to five frames that fall inside the lockdownd __TEXT
+ * (0xec000 bytes) with their five-digit offsets and backtrace indices. */
 void sampleLockdowndThreads() {
     static uint64_t lastUs;
     const uint64_t us=ticksToUs(nowTicks());
@@ -427,19 +422,12 @@ void sampleLockdowndThreads() {
     if(p==nullptr)return;
     task_t task=proc_task(p);
     if(task!=nullptr) {
-        __atomic_store_n(&lockdowndMainPc,0U,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndMainFrames,0U,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndMainBase,0U,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndMainOffset,0xffffffffU,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndMainFrame,0xffU,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndNextOffset,0xffffffffU,__ATOMIC_RELEASE);
-        __atomic_store_n(&lockdowndNextFrame,0xffU,__ATOMIC_RELEASE);
+        for(unsigned int i=0;i<LockdownFrameSlots;++i) {
+            __atomic_store_n(&lockdowndOffsets[i],0x000fffffU,__ATOMIC_RELEASE);
+            __atomic_store_n(&lockdowndFrames[i],0xffU,__ATOMIC_RELEASE);
+        }
         uint64_t imageBase=0;
         const bool haveBase=readLockdownImageBase(task,&imageBase);
-        if(haveBase) {
-            __atomic_store_n(&lockdowndMainBase,
-                static_cast<uint32_t>(imageBase&0xffffffffULL),__ATOMIC_RELEASE);
-        }
         thread_t th=get_firstthread(task);
         if(th!=nullptr) {
             uintptr_t bt[8];
@@ -448,24 +436,14 @@ void sampleLockdowndThreads() {
             ctl.btc_user_thread=th;
             unsigned int frames=backtrace_user(bt,8,&ctl,&info);
             if(frames>0U) {
-                __atomic_store_n(&lockdowndMainPc,
-                    static_cast<uint32_t>(bt[0]&0xffffffffULL),__ATOMIC_RELEASE);
-                __atomic_store_n(&lockdowndMainFrames,frames,__ATOMIC_RELEASE);
                 if(haveBase) {
                     unsigned int matches=0;
-                    for(unsigned int i=0;i<frames;++i) {
+                    for(unsigned int i=0;i<frames&&matches<LockdownFrameSlots;++i) {
                         const uintptr_t raw=bt[i]&0x0000ffffffffffffULL;
                         if(raw>=imageBase&&raw-imageBase<0x00000000000ec000ULL) {
-                            if(matches==0U) {
-                                __atomic_store_n(&lockdowndMainOffset,
-                                    static_cast<uint32_t>(raw-imageBase),__ATOMIC_RELEASE);
-                                __atomic_store_n(&lockdowndMainFrame,i,__ATOMIC_RELEASE);
-                            } else {
-                                __atomic_store_n(&lockdowndNextOffset,
-                                    static_cast<uint32_t>(raw-imageBase),__ATOMIC_RELEASE);
-                                __atomic_store_n(&lockdowndNextFrame,i,__ATOMIC_RELEASE);
-                                break;
-                            }
+                            __atomic_store_n(&lockdowndOffsets[matches],
+                                static_cast<uint32_t>(raw-imageBase),__ATOMIC_RELEASE);
+                            __atomic_store_n(&lockdowndFrames[matches],i,__ATOMIC_RELEASE);
                             ++matches;
                         }
                     }
@@ -486,26 +464,15 @@ void formatMuxCounterLine(char *out,size_t capacity) {
     const auto nibble = [](char *&at,uint32_t value) {
         (void)appendHexNibble(at,value);
     };
-    const auto byte = [&](char *&at,uint32_t value) {
-        nibble(at,(value>>4)&15U);nibble(at,value&15U);
-    };
-    p=appendText(p," T3");byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_submit[3],__ATOMIC_ACQUIRE));
-    *p++='/';byte(p,__atomic_load_n(&cheeseburger_usb_mux_ep_complete[3],__ATOMIC_ACQUIRE));
-    p=appendText(p," B");
-    for(int shift=24;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndMainBase,__ATOMIC_ACQUIRE)>>shift)&0xffU);
-    p=appendText(p," O");
-    for(int shift=16;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndMainOffset,__ATOMIC_ACQUIRE)>>shift)&0xffU);
-    p=appendText(p," K");
-    const uint32_t frame=__atomic_load_n(&lockdowndMainFrame,__ATOMIC_ACQUIRE);
-    nibble(p,frame>15U?15U:frame);
-    p=appendText(p," O");
-    for(int shift=16;shift>=0;shift-=8)byte(p,(__atomic_load_n(&lockdowndNextOffset,__ATOMIC_ACQUIRE)>>shift)&0xffU);
-    p=appendText(p," K");
-    const uint32_t nextFrame=__atomic_load_n(&lockdowndNextFrame,__ATOMIC_ACQUIRE);
-    nibble(p,nextFrame>15U?15U:nextFrame);
-    p=appendText(p," F");
-    const uint32_t frames=__atomic_load_n(&lockdowndMainFrames,__ATOMIC_ACQUIRE);
-    nibble(p,frames>15U?15U:frames);
+    for(unsigned int i=0;i<LockdownFrameSlots;++i) {
+        if(i!=0U)*p++=' ';
+        *p++='O';
+        const uint32_t offset=__atomic_load_n(&lockdowndOffsets[i],__ATOMIC_ACQUIRE);
+        for(int shift=16;shift>=0;shift-=4)nibble(p,(offset>>shift)&15U);
+        *p++='/';
+        const uint32_t frame=__atomic_load_n(&lockdowndFrames[i],__ATOMIC_ACQUIRE);
+        nibble(p,frame>15U?15U:frame);
+    }
     *p=0;
     strlcpy(out,line,capacity);
 }
