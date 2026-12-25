@@ -118,3 +118,16 @@ coherency and the transport handshake independently.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2435-L2455
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/smp2p.c#L419-L423
+
+## G diagnostic (w1=5)
+
+Stock 20G81 PreferencesUI.framework Settings.plist and Settings-EDU.plist
+gate WIFI (WiFiSettings, APNetworksController) on requiredCapabilities
+[wifi]. The bundle exists. F showed IO80211 classes without matching active
+services. Check the live capability answer before changing menu visibility.
+A Preferences PID only confirms process presence.
+
+After first frame, samples 2–4 log CB-WG before reading GCC MSS restart
+at 0x179000 and then report bit 0. No register writes or firmware loading.
+A cleared reset bit alone cannot establish firmware or transport readiness.
+If the read faults, return to F and check the mapping before repeating.
