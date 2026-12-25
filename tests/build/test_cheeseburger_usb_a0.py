@@ -259,6 +259,11 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('cheeseburger_usb_mux_ep_submit', usb_log)
         self.assertIn('cheeseburger_usb_mux_peer_text', usb_log)
         self.assertIn('formatMuxCounterLine', usb_log)
+        self.assertIn('readLockdownImageBase', usb_log)
+        self.assertIn('task_get_all_image_info_addr', usb_log)
+        self.assertIn('lockdowndMainBase', usb_log)
+        self.assertIn('lockdowndMainOffset', usb_log)
+        self.assertIn('lockdowndMainFrame', usb_log)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('if (ok) cb_obs_compact_redraw(surface != nullptr && dstNonblack != 0);', gop)
 
