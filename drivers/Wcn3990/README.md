@@ -362,3 +362,21 @@ Codes 1..6 indicate magic, count, geometry, duplicate, missing or overlap.
 Only after validation should a separate test inspect queue indices.
 The parser follows [Linux RPM GLINK](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_rpm.c)
 with extra conservative bounds for indices and the directory.
+
+### T — RPM queue indices (w1=16)
+
+Use RAM-only Data as in R. At samples 2, 3 and 4 (20 s apart after a
+nonblack frame), repeat the S directory check. Only S geometry qualifies:
+TX 0x200, RX 0x900, each 0x6f8 bytes. Read each tail/head pair twice,
+without touching queue contents or writing indices. CB-WT prints the first
+pair in hex and pending bytes in decimal. Interpret pending only with rc=0.
+rc=1 means the pair changed between reads. rc=2 means outside the ring or
+not 8-byte aligned. Stop before any active test on unexpected geometry or
+invalid indices. A zero delta can also miss intervening traffic or wrap.
+
+A moving TX tail or RX head suggests peer activity. Static nonzero values
+could be bootloader residue. Neither establishes a named channel. Before
+issuing RPM requests, identify queue ownership, protocol version and both
+directions of OPEN/OPEN_ACK for rpm_requests with matching channel IDs.
+Do not reset a live queue or assume pending data belongs to this driver.
+See [Linux GLINK native](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_native.c).
