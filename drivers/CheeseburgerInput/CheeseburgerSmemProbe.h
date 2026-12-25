@@ -325,5 +325,9 @@ static inline Signal slaveState(const volatile uint32_t *base, const Snapshot &s
     }
     return in[3] == counts ? noSlave : moving;
 }
+static inline bool preFrameProbe(unsigned elapsed)
+{
+    return elapsed == 10 || (elapsed && elapsed <= 120 && elapsed % 30 == 0);
+}
 static inline bool publicationMode(unsigned probe) { return probe == 10 || probe == 11; }
 }
