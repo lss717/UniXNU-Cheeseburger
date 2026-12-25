@@ -957,6 +957,29 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    // Diagnostic only. HID timers run independently after device startup.
+    uint32_t probe = 0;
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && probe == 1) {
+        const char *classes[] = {"IOHIDDevice", "IONetworkController",
+            "IONetworkInterface", "IO80211Controller", "IO80211Interface",
+            "IO80211APIUserClient", "AppleBCMWLANCore"};
+        for (unsigned sample = 0; sample < 4; ++sample) {
+            if (sample) IOSleep(30000);
+            for (const char *name : classes) {
+                const OSSymbol *sym = OSSymbol::withCString(name);
+                if (!sym) continue;
+                bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
+                sym->release();
+                OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
+                IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
+                IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
+                      sample, name, unsigned(registered), unsigned(query != nullptr),
+                      unsigned(service != nullptr));
+                if (service) service->release();
+                if (query) query->release();
+            }
+        }
+    }
     thread_terminate(current_thread());
 }
 
