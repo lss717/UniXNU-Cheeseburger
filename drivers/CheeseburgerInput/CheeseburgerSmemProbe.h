@@ -7,6 +7,21 @@ namespace cb_smem {
 // PVT1 RPM message RAM is separate from the APPS/MPSS SMEM partition.
 // Parse only the 256-byte directory. Never dereference a firmware offset.
 struct RpmLayout { uint32_t tx, txBytes, rx, rxBytes; };
+static inline bool rpmPvt1(const RpmLayout &r)
+{
+    return r.tx == 0x200 && r.rx == 0x900 && r.txBytes == 0x6f8 && r.rxBytes == 0x6f8;
+}
+
+struct RpmPair { uint32_t tail, head; };
+static inline unsigned rpmPending(RpmPair a, RpmPair b, uint32_t length, uint32_t &pending)
+{
+    pending = 0;
+    if (a.tail != b.tail || a.head != b.head) return 1;
+    if (a.tail >= length || a.head >= length || ((a.tail | a.head | length) & 7)) return 2;
+    pending = a.head >= a.tail ? a.head - a.tail : length - a.tail + a.head;
+    return 0;
+}
+
 static inline unsigned rpmDirectory(const uint32_t (&words)[64], RpmLayout &out)
 {
     out = {};

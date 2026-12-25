@@ -1051,7 +1051,36 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool s
 
 }
 
-static void w1RpmDirectory()
+static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
+{
+    if (!cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WT n=%u unexpected-layout\n", sample);
+        return;
+    }
+    IODeviceMemory *mem = IODeviceMemory::withRange(0x778000, 0x1000);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 0x1000) {
+        if (map) map->release();
+        IOLog("CB-WT n=%u map-failed\n", sample);
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    IOLog("CB-WT n=%u before-indices\n", sample);
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    uint32_t sent, received;
+    unsigned tc = cb_smem::rpmPending(tx, pair(r.tx), r.txBytes, sent);
+    unsigned rc = cb_smem::rpmPending(rx, pair(r.rx), r.rxBytes, received);
+    map->release();
+    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample, tx.tail, tx.head, tc, sent);
+    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample, rx.tail, rx.head, rc, received);
+}
+
+static void w1RpmDirectory(unsigned sample = 0)
 {
     constexpr uint32_t address = 0x778000 + 0x7000 - 256;
     uint32_t words[64] = {};
@@ -1071,6 +1100,7 @@ static void w1RpmDirectory()
     unsigned rc = cb_smem::rpmDirectory(words, r);
     IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
+    if (sample && !rc) w1RpmIndices(sample, r);
 }
 
 static void w1MssClocks(unsigned sample)
@@ -1256,7 +1286,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 15)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 16)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1288,6 +1318,7 @@ void inputThread(void *context, wait_result_t)
             if (probe == 13) observeMss(sample);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 if (probe == 15 && sample == 2) w1RpmDirectory();
+                if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);

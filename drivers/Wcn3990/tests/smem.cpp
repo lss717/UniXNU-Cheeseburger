@@ -13,6 +13,16 @@ static void collect(unsigned sample, unsigned i, uint32_t, uint32_t, uint32_t, R
 int main()
 {
     {
+        CHECK(rpmPvt1({0x200,0x6f8,0x900,0x6f8}));
+        CHECK(!rpmPvt1({0x208,0x6f8,0x900,0x6f8}));
+        uint32_t n = 99;
+        CHECK(!rpmPending({0,0},{0,0},1784,n) && !n);
+        CHECK(!rpmPending({8,32},{8,32},1784,n) && n == 24);
+        CHECK(!rpmPending({1776,8},{1776,8},1784,n) && n == 16);
+        CHECK(rpmPending({0,8},{0,16},1784,n) == 1 && !n);
+        CHECK(rpmPending({8,8},{0,8},1784,n) == 1);
+        CHECK(rpmPending({0,1784},{0,1784},1784,n) == 2);
+        CHECK(rpmPending({4,8},{4,8},1784,n) == 2);
         uint32_t t[64] = {0x67727430, 2, 0x61703272, 0, 256, 0x72326170, 264, 256};
         RpmLayout r = {};
         CHECK(!rpmDirectory(t,r) && r.txBytes == 256 && r.rx == 264);
