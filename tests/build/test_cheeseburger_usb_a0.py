@@ -264,6 +264,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('lockdowndMainBase', usb_log)
         self.assertIn('lockdowndMainOffset', usb_log)
         self.assertIn('lockdowndMainFrame', usb_log)
+        self.assertIn('lockdowndNextOffset', usb_log)
+        self.assertIn('lockdowndNextFrame', usb_log)
         gop = (ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplayCheeseburger.cpp').read_text(encoding='utf-8')
         self.assertIn('if (ok) cb_obs_compact_redraw(surface != nullptr && dstNonblack != 0);', gop)
 
