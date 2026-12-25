@@ -223,3 +223,27 @@ Do not infer GLINK negotiation or WLFW readiness from this test.
 - https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/qcom/msm8998.dtsi#L1002-L1004
 - https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L17-L62
 - https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L126-L133
+
+## L diagnostic (w1=10)
+
+This mode writes volatile APPS/MPSS SMEM. Use K for a mutex-only control.
+At sample 3 only, require K page checks and J fit, map five uncached
+pages at 0x860f3000 and try mutex 3 once. Revalidate the empty partition
+under lock. Prepare item 478 (32-byte descriptor) and 479 (16 KiB TX).
+Verify headers and indices, recheck owner and cursors, then publish both
+with a single uncached cursor advance to 0x4060 after a barrier.
+Do not write RX item 480, send packets, ring the doorbell or reset MSS.
+
+CB-WJ dry=1 and CB-WE for sample 3 describe the pre-write snapshot.
+CB-WL is read back after the release attempt. Publish codes are 0 skipped,
+1 stale geometry, 2 owner changed, 3 staging verification failed, 4 cursor
+committed, 5 cursor readback failed. Unpublished staging bytes can remain.
+Require CB-WK lock=3, publish=4, check=0, mask=3, end=4060, sizes=32/16384/0.
+At sample 4 expect CB-WH fit=3 (existing) and CB-WE mask=3. Inspect additional
+remote items separately. No peer activity without an interrupt is inconclusive.
+A write mapping does not guarantee hardware write permission. Stop on a fault
+or uncertain ownership. Do not rewind the cursor or force unlock. Fully restart
+and use J for read-only inspection before further experiments.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L161-L163
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c#L433-L450
