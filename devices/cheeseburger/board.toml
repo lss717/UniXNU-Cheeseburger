@@ -185,6 +185,7 @@ kernel_args = [
   "sheng-vsync=60",
   "offline-legacy-dot-pitch=163",
   "sheng-aks-publish",
+  "aks-sls=3",
   "gpu-addon=1",
   "sheng-no-lc=1",
   "sheng-gpu-power=7",

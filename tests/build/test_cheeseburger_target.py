@@ -1062,6 +1062,7 @@ class CheeseburgerTargetTests(unittest.TestCase):
         self.assertEqual(buttons['home-button-type'], 1)
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertIn('cb-statusbar-legacy=1', board['payload']['kernel_args'])
+        self.assertIn('aks-sls=3', board['payload']['kernel_args'])
         fixups = board['payload']['text_fixups']
         self.assertEqual(fixups, [
             'dyld_shared_cache_arm64.07,cd2dc,fd7bbfa9fd030091,00008052c0035fd6',
