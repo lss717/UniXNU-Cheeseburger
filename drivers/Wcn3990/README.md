@@ -196,3 +196,30 @@ Linux uses APPS owner 1 with write/readback and an ownership check before
 unlock (drivers/hwspinlock/qcom_hwspinlock.c). The board DTS declares RAM
 including reserved holes. Confirm the live DarwinBoot window and exclusions
 and the platform lock mapping before any write. No lock or SMEM writes in J.
+
+## K diagnostic (w1=9)
+
+Check 512 4 KiB pages at 0x86000000 against the running pmap span,
+pmap_valid_page and pmap_page_is_excluded before mapping SMEM. Reject
+managed or unclassified pages. Outside plus excluded must equal 512.
+This checks XNU allocator coverage only, not remote firmware ownership.
+
+Only sample 4 with the J empty partition geometry and a passing estimate
+may try TCSR mutex 3 at 0x01f43000. This mode writes the mutex register,
+never SMEM. It makes one immediate attempt with zero wait and no retries.
+A CPU bus fault or stalled MMIO is not covered by a software timeout.
+Do not run alongside another local mutex-3 client. The hardware owner ID
+identifies APPS, not an individual thread. No allocation or logging is
+performed while holding the lock.
+
+CB-WK lock results (decimal): 0 already busy, 1 claim lost, 2 owner
+changed, 3 release observed, 4 still owned by APPS. A clean test reads
+before=0 claim=1 confirm=1 after=0. A different final nonzero owner may
+have acquired immediately. Never force unlock. On fault or stuck owner,
+stop and revert to J after a full restart. Missing lock output is not a pass.
+Do not infer GLINK negotiation or WLFW readiness from this test.
+
+- https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/qcom/msm8998.dtsi#L399
+- https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/qcom/msm8998.dtsi#L1002-L1004
+- https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L17-L62
+- https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L126-L133

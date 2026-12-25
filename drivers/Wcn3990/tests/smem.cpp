@@ -173,5 +173,27 @@ int main()
     CHECK(j() == invalidLayout && rows[1] == touchesToc);
     e[12] = s.offset + 8;
     CHECK(j() == overlap);
+    auto no = [](uint32_t) { return false; };
+    auto yes = [](uint32_t) { return true; };
+    CHECK(checkPages(0x180000000ULL, 0x280000000ULL, no, no).outside == 512);
+    CHECK(checkPages(0x80000000, 0xa0000000, no, yes).excluded == 512);
+    CHECK(checkPages(0x80000000, 0xa0000000, no, no).unknown == 512);
+    CHECK(checkPages(0, 0, no, no).unknown == 512);
+    CHECK(checkPages(0x80000000, 0xa0000000,
+        [](uint32_t pn) { return pn == 0x861ff; }, yes).managed == 1);
+    LockSample result = {};
+    unsigned writes = 0;
+    auto simulate = [&](unsigned a, unsigned b, unsigned c, unsigned d) {
+        unsigned values[] = {a,b,c,d}, n = 0;
+        writes = 0;
+        return tryOnce([&]() { return values[n++]; },
+                       [&](uint32_t v) { writes = writes * 10 + 1 + v; }, result);
+    };
+    CHECK(simulate(1,0,0,0) == busy && !writes);
+    CHECK(simulate(0,2,0,0) == lostRace && writes == 2);
+    CHECK(simulate(0,1,3,0) == lostOwner && writes == 2);
+    CHECK(simulate(0,1,1,0) == released && writes == 21);
+    CHECK(simulate(0,1,1,2) == released && writes == 21);
+    CHECK(simulate(0,1,1,1) == stillOwned && writes == 21);
     return 0;
 }
