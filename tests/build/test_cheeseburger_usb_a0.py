@@ -351,6 +351,8 @@ class CheeseburgerUsbA0Tests(unittest.TestCase):
         self.assertIn('mp->mnt_vnodecovered->v_flag & VROOT', patch)
         self.assertIn('mp->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS', patch)
         self.assertIn('sfs->f_fsid = mp->mnt_vnodecovered->v_mount->mnt_vfsstat.f_fsid;', patch)
+        self.assertIn('vsfs->f_mntonname, "/System"', patch)
+        self.assertIn('vsfs->f_mntonname, "/usr"', patch)
 
 
 if __name__ == '__main__':

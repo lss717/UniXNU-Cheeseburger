@@ -1,18 +1,21 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -3516,7 +3516,18 @@
- 	sfs->f_bavail = vsfs->f_bavail;
+@@ -3517,6 +3517,21 @@
  	sfs->f_files = vsfs->f_files;
  	sfs->f_ffree = vsfs->f_ffree;
  	sfs->f_fsid = vsfs->f_fsid;
 +	/*
-+	 * The SystemOS volume is a union over the root volume, and an Apple device has their files on one system partition: BaseBoard's
-+	 * BSPathExistsOnSystemPartition compares this number for /System with the one for a daemon's executable. Report one number.
-+	 * macOS reports the root volume as the union instead (macos-union-one-volume.patch, native_union_identity).
++	 * SpringBoard's BSPathExistsOnSystemPartition compares the f_fsid of a
++	 * CFUserNotification sender with /System.  Report the root volume's
++	 * number for SystemOS unions mounted either directly over root or as
++	 * /System and /usr binds on the root filesystem.
 +	 */
 +#if !XNU_TARGET_OS_OSX
-+	if ((mp->mnt_flag & MNT_UNION) && mp->mnt_vnodecovered != NULLVP && (mp->mnt_vnodecovered->v_flag & VROOT) &&
-+	    (mp->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS)) {
++	if ((mp->mnt_flag & MNT_UNION) && mp->mnt_vnodecovered != NULLVP &&
++	    (mp->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS) &&
++	    ((mp->mnt_vnodecovered->v_flag & VROOT) ||
++	    !strcmp(vsfs->f_mntonname, "/System") ||
++	    !strcmp(vsfs->f_mntonname, "/usr"))) {
 +		sfs->f_fsid = mp->mnt_vnodecovered->v_mount->mnt_vfsstat.f_fsid;
 +	}
 +#endif
