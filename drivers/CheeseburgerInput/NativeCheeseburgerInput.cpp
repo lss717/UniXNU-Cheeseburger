@@ -949,7 +949,7 @@ static void w1Restart(unsigned sample)
     IOLog("CB-WG n=%u mss_reset_bit=%u\n", sample, bit);
 }
 
-static void w1Smem(unsigned sample, bool extended)
+static void w1Smem(unsigned sample, bool extended, bool layout)
 {
     IODeviceMemory *mem = IODeviceMemory::withRange(0x86000000ULL, cb_smem::bytes);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
@@ -962,6 +962,12 @@ static void w1Smem(unsigned sample, bool extended)
     cb_smem::Snapshot s = {};
     IOLog("CB-WE n=%u mapped\n", sample);
     auto rc = cb_smem::inspect(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, extended);
+    if (layout && rc == cb_smem::ok) {
+        cb_smem::Layout l = {};
+        auto fit = cb_smem::estimate(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, l);
+        IOLog("CB-WH n=%u fit=%u len=%x start=%x limit=%x need=%x desc=%x tx=%x\n",
+              sample, unsigned(fit), l.length, l.start, l.limit, l.need, l.desc, l.tx);
+    }
     map->release();
     IOLog("CB-WE n=%u rc=%u count=%u off=%x items=%u mask=%x\n", sample,
           unsigned(rc), s.entries, s.offset, s.items, s.mask);
@@ -1064,7 +1070,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 5)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 6)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1082,13 +1088,13 @@ void inputThread(void *context, wait_result_t)
             IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
                   sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
                   seen.springboard, seen.wifid, seen.configd);
-            if (probe == 5) {
+            if (probe >= 5) {
                 IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
             }
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 w1Load(sample);
-                if (probe >= 3 && sample >= 2) w1Smem(sample, probe >= 4);
-                if (probe == 5 && sample >= 2) w1Restart(sample);
+                if (probe >= 3 && sample >= 2) w1Smem(sample, probe >= 4, probe == 6);
+                if (probe >= 5 && sample >= 2) w1Restart(sample);
             }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);

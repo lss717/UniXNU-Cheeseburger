@@ -131,3 +131,26 @@ After first frame, samples 2–4 log CB-WG before reading GCC MSS restart
 at 0x179000 and then report bit 0. No register writes or firmware loading.
 A cleared reset bit alone cannot establish firmware or transport readiness.
 If the read faults, return to F and check the mapping before repeating.
+
+## H diagnostic (w1=6)
+
+G found no APPS/MPSS items. Both Linux and the OnePlus vendor driver
+allocate their own descriptor and TX FIFO. An empty partition alone cannot
+diagnose a failed modem. H keeps G and estimates a fresh uncached descriptor
+(32 bytes) and TX FIFO (16 KiB), plus two 16-byte headers. No actual allocation.
+
+Read CB-WH after CB-WE mapping for samples 2–4. fit is decimal:
+0 space fits, 1 invalid layout, 2 overlapping partition, 3 existing GLINK
+item (inspect before reuse), 4 insufficient space, 5 changing snapshot.
+Other fields are hex. start/limit are partition-relative, desc/tx are
+SMEM-relative data offsets. Only use offsets on fit=0 with matching CB-WE
+rc=0. Compare all snapshots. An unchanged layout cannot establish ownership.
+
+PVT1 DTB: qcom,ipc-spinlock-sfpb at 0x1f40000, span 0x8000, 8 locks.
+Mainline references TCSR mutex 3 for SMEM. Verify actual lock mapping,
+APPS owner convention, timeout and barriers before implementing allocation.
+Also confirm XNU exclusion and remote readiness independently. Do not touch
+lock registers, trigger interrupts, reset MSS or write SMEM in H.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2303-L2321
+- https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/msm8998.dtsi#L400

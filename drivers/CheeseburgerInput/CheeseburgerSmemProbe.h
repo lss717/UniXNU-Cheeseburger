@@ -7,7 +7,7 @@ namespace cb_smem {
 constexpr uint32_t bytes = 0x200000, toc = bytes - 4096;
 struct Snapshot {
     uint32_t line, cachedBytes, cachedItems, cachedMask, peerMask, peerValid, version[2];
-    uint32_t entries, offset, items, mask, sizes[3], indices[4];
+    uint32_t entries, offset, endOffset, items, mask, sizes[3], indices[4];
 };
 enum Result : unsigned {
     ok, noTable, badTable, noPartition, badRange, badHeader, badEntry,
@@ -40,6 +40,7 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s, bool ex
     if (read(p) != 0x54525024 || (hosts != 1 && hosts != 0x10000) ||
         read(p + 8) != length || end < 32 || end > cached || cached > length ||
         (end & 3)) return badHeader;
+    s.endOffset = end;
     uint32_t desc = 0;
     auto record = [&](uint32_t id, uint32_t data, uint32_t len, bool inCache) {
         if (id >= 478 && id <= 480) {
@@ -102,5 +103,44 @@ static inline Result inspect(const volatile uint32_t *base, Snapshot &s, bool ex
         }
     }
     return ok;
+}
+
+// H: estimate uncached GLINK allocations without taking the remote lock.
+// A successful estimate is never permission to write to SMEM.
+struct Layout {
+    uint32_t length, start, limit, need, desc, tx;
+};
+enum Fit : unsigned { fits, invalidLayout, overlap, existing, tooSmall, unstable };
+static inline Fit estimate(const volatile uint32_t *base, const Snapshot &s, Layout &l)
+{
+    l = {};
+    auto read = [base](uint32_t off) { return base[off / 4]; };
+    uint32_t p = s.offset;
+    if (!p || (p & 7) || p > toc - 32 || !s.entries ||
+        s.entries > (4096 - 32) / 48 || read(toc + 8) != s.entries) return invalidLayout;
+    l.length = read(p + 8);
+    l.start = read(p + 12);
+    l.limit = read(p + 16);
+    if (l.length > toc - p || l.start < 32 || l.start > l.limit ||
+        l.limit > l.length || ((l.start | l.limit) & 7)) return invalidLayout;
+    unsigned matches = 0;
+    for (unsigned i = 0; i < s.entries; ++i) {
+        uint32_t e = toc + 32 + i * 48;
+        uint32_t off = read(e), len = read(e + 4), hosts = read(e + 12);
+        if (!len) continue;
+        if (off >= toc || len > toc - off) return invalidLayout;
+        if (off == p && len == l.length && hosts == read(p + 4)) ++matches;
+        else if (off < p + l.length && p < off + len) return overlap;
+    }
+    if (matches != 1) return invalidLayout;
+    if (s.mask) return existing;
+    l.need = 16 + 32 + 16 + 16384;
+    if (l.limit - l.start < l.need) return tooSmall;
+    if (read(p + 12) != l.start || read(p + 16) != l.limit ||
+        l.limit != l.length - s.cachedBytes || read(toc + 8) != s.entries ||
+        l.start != s.endOffset) return unstable;
+    l.desc = p + l.start + 16;
+    l.tx = l.desc + 32 + 16;
+    return fits;
 }
 }
