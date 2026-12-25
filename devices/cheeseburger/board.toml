@@ -103,11 +103,12 @@ debug = false
 serial = false
 sinks = ["usb"]
 
-# The shared 20G81 prelink list stays in the OS profile.  Board-only Apple
-# USB roots are appended by unixnu.kernel.prelink_roots(), preserving every
+# The shared 20G81 prelink list stays in the OS profile.  Board-only Wi-Fi and
+# Apple USB roots are appended by unixnu.kernel.prelink_roots(), preserving every
 # original root and the profile's kernelcache identity.
 [kernel.prelink]
 roots_append = [
+  "com.apple.iokit.IO80211Family",
   "com.apple.driver.AppleUSBDeviceMux",
   "com.apple.iokit.IOUSBDeviceFamily",
 ]

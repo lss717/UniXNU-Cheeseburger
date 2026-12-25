@@ -45,3 +45,18 @@ IOSkywalkFamily, IOTimeSyncFamily and mDNSOffloadUserClient-Embedded.
 Separate prelink attempts for IOSkywalkFamily, IOTimeSyncFamily and
 IO80211Family all stopped at _kern_packet_set_fpd_command. Check the
 XNU source and ABI before linking. Do not substitute a no-op.
+
+## C image (experimental, no radio enable)
+
+20G81 stock uses offsets 0xd0 and 0xd4 for FPD. Local packet_kern.o DWARF
+places pkt_bufs_max, pkt_bufs_cnt and pkt_chain_count at 0xd0, 0xd2 and
+0xd4. Never write the stock offsets directly. The experimental patch appends
+private sequence and flag fields and clears them on KPKT_INIT. This changes
+the kernel packet size. Consumers, inline accesses and copy paths still need
+runtime qualification. No FPD transfer semantics beyond the setters are claimed.
+
+Run scripts/cheeseburger_wifi_bindings.py with the unstripped XNU executable
+and stock decompressed kernelcache. Empty per-module maps mean the selected
+relocations resolve, not ABI equivalence. C has 46 prelink entries. Compare
+against B, check first frame, daemon PIDs, controller metaclasses and panics.
+Roll back to B on regression. No Broadcom hardware driver is requested.
