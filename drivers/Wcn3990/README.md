@@ -1,0 +1,382 @@
+# Cheeseburger Wi-Fi offline bring-up
+
+Run python scripts/cheeseburger_wifi_audit.py <vendor-kernel.dtb> <stock-OTA.zip> <run-directory>
+with fdt and pyfatfs installed. The run must contain payload-kernel.macho and payload-adt.bin.
+Only the known PVT1 reference tree and XML prelink format are supported.
+
+## W0 inventory (b77f0832)
+
+- Hardware reference: SMEM at 0x86000000 (2 MiB), MPSS GLINK SPI 452, mask 0x8000.
+  IPCRTR uses fragmented data, link 1, transport version 1. ICNSS SPI indices
+  413–418 and 420–425 are not contiguous. These are reference values, not live mappings.
+- Firmware in stock NON-HLOS: MBA.MBN, MODEM.MDT and WLANMDSP.MBN.
+  Board data, calibration source, physical carveouts and live ownership remain unverified.
+- System: 40 unique prelink IDs, no standalone IO80211Family, AppleBCMWLANCore
+  or IONetworkingFamily entries. IO80211APIUserClient strings alone do not prove service
+  registration. Verify built-ins, wifid and matching at runtime before selecting a bridge.
+- No icnss/glink/smem/wlfw/wlan/wifi string hits in this ADT. Check actual reserved
+  ranges and IPC ownership before mapping anything.
+
+## W1 offline
+
+Compile tests/discovery.c as C11 and run it. Supply only reassembled QRTR control
+messages to wlfw_observe after verifying the transport format. Initialize one zeroed
+peer per remote and instance. Clear it on remote restart or channel loss.
+No hardware transport, firmware readiness or network interface is provided here.
+Next check the MPSS SMEM layout and actual IPCRTR wire format before attaching a reader.
+
+## Post-frame probe and network A/B test (618ee114)
+
+Use w1=1 on the diagnostic branch. Sample 0 follows HID startup. Sample 1
+waits up to 300 s for a nonzero display peak. Samples 2–4 follow at 20 s
+intervals. Only interpret peak > 0 as observed nonblack output. Compare
+SpringBoard, configd and wifid PID snapshots with the HID control and
+network metaclasses. A missing PID only describes that snapshot.
+
+Build the control normally. For the second build append only
+com.apple.iokit.IONetworkingFamily to kernel.prelink.roots_append or add
+--root com.apple.iokit.IONetworkingFamily to the same emit_prelink.py invocation
+with a separate output and pass that file via build payload --kernel.
+Verify the prelink ID delta is exactly this one bundle (40 to 41).
+Do not enable Wi-Fi hardware for this comparison.
+
+The 20G81 stock IO80211Family closure additionally needs corecapture,
+IOSkywalkFamily, IOTimeSyncFamily and mDNSOffloadUserClient-Embedded.
+Separate prelink attempts for IOSkywalkFamily, IOTimeSyncFamily and
+IO80211Family all stopped at _kern_packet_set_fpd_command. Check the
+XNU source and ABI before linking. Do not substitute a no-op.
+
+## C image (experimental, no radio enable)
+
+20G81 stock uses offsets 0xd0 and 0xd4 for FPD. Local packet_kern.o DWARF
+places pkt_bufs_max, pkt_bufs_cnt and pkt_chain_count at 0xd0, 0xd2 and
+0xd4. Never write the stock offsets directly. The experimental patch appends
+private sequence and flag fields and clears them on KPKT_INIT. This changes
+the kernel packet size. Consumers, inline accesses and copy paths still need
+runtime qualification. No FPD transfer semantics beyond the setters are claimed.
+
+Run scripts/cheeseburger_wifi_bindings.py with the unstripped XNU executable
+and stock decompressed kernelcache. Empty per-module maps mean the selected
+relocations resolve, not ABI equivalence. C has 46 prelink entries. Compare
+against B, check first frame, daemon PIDs, controller metaclasses and panics.
+Roll back to B on regression. No Broadcom hardware driver is requested.
+
+## D diagnostic image (w1=2 only)
+
+Use the same C image roots, COM settings and default Data seed. w1=1 stays
+observation-only. At sample 1 with a nonzero destination peak, record all
+six bundle states, then request loads in dependency order. No radio is powered
+by this probe. No load is attempted if the first-frame wait times out with
+zero peak. Samples 2–4 only recheck state and class matches.
+
+CB-WD state is hexadecimal. Bits 1, 2, 4 and 8 mean found, prelinked, loaded
+and started respectively. An already loaded and started module is skipped.
+Missing bundle, nonzero rc or an unloaded post-state stops the chain.
+For a failure, preserve the last load line and rc before changing the image.
+A registered controller class does not establish a device instance or a link.
+Compare CB-W1 meta and service with C, plus SpringBoard, wifid and configd.
+Use C to recover from a load-time regression.
+
+## E image (w1=3 only, read-only SMEM inventory)
+
+Keep D loading behavior. At samples 2, 3 and 4 after nonblack output, map the
+2 MiB SMEM reservation at 0x86000000 read-only and uncached, then release it.
+The vendor PVT1 DTB and MSM8998 PlatformMemoryMapLib agree on this range.
+No writes, spinlocks, mailbox interrupts, FIFO contents or remote boots.
+A successful map is not proof that every region is accessible to this CPU.
+On a fault after CB-WE mapped, stop and revert to D. Do not retry blindly.
+
+CB-WE rc 0 means the uncached APPS/MPSS item walk passed. Values 1..9 mean
+missing TOC, invalid TOC, no APPS/MPSS partition, invalid range, invalid
+partition header, invalid item, changing boundaries, invalid descriptor,
+or index outside FIFO. Only interpret mask on rc 0. Mask bits 1, 2, 4
+identify descriptor 478, TX FIFO 479 and RX FIFO 480. Each index pair is
+tail/head. A nonzero mask can be stale. A zero mask cannot rule out cached
+items or other transports. This is not a WLFW service discovery result.
+
+Reference layouts:
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c
+- https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_smem.c
+
+## F image (w1=4 only)
+
+Repeat the E snapshots with the cached partition walk enabled. Cache headers
+are read backwards using the partition cacheline, with bounds checked before
+every decrement. CB-WE mask now covers both lists. CB-WF cached is the cached
+subset. rc=10 means cached geometry or item validation failed. Ignore all
+partial observations on errors. Do not infer absence from a malformed list.
+
+CB-WF peer bits 1 and 2 identify APPS->MPSS item 428 and MPSS->APPS item 435.
+valid bits indicate magic, endpoint direction and version 1 only. ap/mp are
+the observed header versions. Static headers can survive a reset. Neither
+presence nor absence proves current MSS liveness. No SMP2P entries are read.
+
+The vendor transport allocates descriptor 478 and FIFO 479 locally. It looks
+up peer FIFO 480. Do not equate a missing local allocation with a dead modem.
+Before any allocation, verify remote boot state, spinlock ownership, cache
+coherency and the transport handshake independently.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2435-L2455
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/smp2p.c#L419-L423
+
+## G diagnostic (w1=5)
+
+Stock 20G81 PreferencesUI.framework Settings.plist and Settings-EDU.plist
+gate WIFI (WiFiSettings, APNetworksController) on requiredCapabilities
+[wifi]. The bundle exists. F showed IO80211 classes without matching active
+services. Check the live capability answer before changing menu visibility.
+A Preferences PID only confirms process presence.
+
+After first frame, samples 2–4 log CB-WG before reading GCC MSS restart
+at 0x179000 and then report bit 0. No register writes or firmware loading.
+A cleared reset bit alone cannot establish firmware or transport readiness.
+If the read faults, return to F and check the mapping before repeating.
+
+## H diagnostic (w1=6)
+
+G found no APPS/MPSS items. Both Linux and the OnePlus vendor driver
+allocate their own descriptor and TX FIFO. An empty partition alone cannot
+diagnose a failed modem. H keeps G and estimates a fresh uncached descriptor
+(32 bytes) and TX FIFO (16 KiB), plus two 16-byte headers. No actual allocation.
+
+Read CB-WH after CB-WE mapping for samples 2–4. fit is decimal:
+0 space fits, 1 invalid layout, 2 overlapping partition, 3 existing GLINK
+item (inspect before reuse), 4 insufficient space, 5 changing snapshot.
+Other fields are hex. start/limit are partition-relative, desc/tx are
+SMEM-relative data offsets. Only use offsets on fit=0 with matching CB-WE
+rc=0. Compare all snapshots. An unchanged layout cannot establish ownership.
+
+PVT1 DTB: qcom,ipc-spinlock-sfpb at 0x1f40000, span 0x8000, 8 locks.
+Mainline references TCSR mutex 3 for SMEM. Verify actual lock mapping,
+APPS owner convention, timeout and barriers before implementing allocation.
+Also confirm XNU exclusion and remote readiness independently. Do not touch
+lock registers, trigger interrupts, reset MSS or write SMEM in H.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L2303-L2321
+- https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/msm8998.dtsi#L400
+
+## I diagnostic (w1=7)
+
+H returned fit=1 before calculating need at all three samples. Its
+partition-relative start=0x20 and limit=0x94000 passed the local size checks.
+I retains those constraints. When inspection succeeds and estimation reaches
+the table, CB-WI logs each directory entry without following its offset.
+Use decimal n (sample), i (zero-based entry), row, and hex off, len, hosts.
+The host pair is packed as low and high 16-bit IDs.
+
+| row | interpretation |
+|---|---|
+| 0 | zero length |
+| 1 | other non-intersecting range |
+| 2 | exact target |
+| 3 | outside 2 MiB SMEM |
+| 4 | inside SMEM but touches final 4 KiB TOC |
+| 5 | target range with reversed host order |
+| 6 | target range with different hosts |
+| 7 | other range intersecting target |
+| 8 | repeated exact match during estimation |
+
+Use the first failing row and compare all three samples with CB-WH/WE.
+The initial inspector can reject duplicate APPS/MPSS entries before this
+trace runs. If row 4 appears, check whether firmware describes a reserved
+directory region before considering a narrower range rule. Never allocate
+over the directory. H and I do not write shared memory or notify the modem.
+
+## J diagnostic (w1=8)
+
+Only entry zero with offset 0x1ff000, size 0x1000 and hosts 0xffffffff
+may describe the reserved TOC (row 9). Keep checking entry 11 even though
+its hosts field matches. No candidate allocation may use TOC space.
+The shared fixture from all three I samples reproduces fit=1 in I mode
+and fit=0 in J mode. Expected offsets relative to SMEM are desc=0xf3030,
+tx=0xf3060 and exclusive end=0xf7060, spare=0x8ffa0. CB-WJ dry=1 only
+reports arithmetic. Verify all three samples before drawing conclusions.
+
+Linux uses APPS owner 1 with write/readback and an ownership check before
+unlock (drivers/hwspinlock/qcom_hwspinlock.c). The board DTS declares RAM
+including reserved holes. Confirm the live DarwinBoot window and exclusions
+and the platform lock mapping before any write. No lock or SMEM writes in J.
+
+## K diagnostic (w1=9)
+
+Check 512 4 KiB pages at 0x86000000 against the running pmap span,
+pmap_valid_page and pmap_page_is_excluded before mapping SMEM. Reject
+managed or unclassified pages. Outside plus excluded must equal 512.
+This checks XNU allocator coverage only, not remote firmware ownership.
+
+Only sample 4 with the J empty partition geometry and a passing estimate
+may try TCSR mutex 3 at 0x01f43000. This mode writes the mutex register,
+never SMEM. It makes one immediate attempt with zero wait and no retries.
+A CPU bus fault or stalled MMIO is not covered by a software timeout.
+Do not run alongside another local mutex-3 client. The hardware owner ID
+identifies APPS, not an individual thread. No allocation or logging is
+performed while holding the lock.
+
+CB-WK lock results (decimal): 0 already busy, 1 claim lost, 2 owner
+changed, 3 release observed, 4 still owned by APPS. A clean test reads
+before=0 claim=1 confirm=1 after=0. A different final nonzero owner may
+have acquired immediately. Never force unlock. On fault or stuck owner,
+stop and revert to J after a full restart. Missing lock output is not a pass.
+Do not infer GLINK negotiation or WLFW readiness from this test.
+
+- https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/qcom/msm8998.dtsi#L399
+- https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/qcom/msm8998.dtsi#L1002-L1004
+- https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L17-L62
+- https://github.com/torvalds/linux/blob/v6.12/drivers/hwspinlock/qcom_hwspinlock.c#L126-L133
+
+## L diagnostic (w1=10)
+
+This mode writes volatile APPS/MPSS SMEM. Use K for a mutex-only control.
+At sample 3 only, require K page checks and J fit, map five uncached
+pages at 0x860f3000 and try mutex 3 once. Revalidate the empty partition
+under lock. Prepare item 478 (32-byte descriptor) and 479 (16 KiB TX).
+Verify headers and indices, recheck owner and cursors, then publish both
+with a single uncached cursor advance to 0x4060 after a barrier.
+Do not write RX item 480, send packets, ring the doorbell or reset MSS.
+
+CB-WJ dry=1 and CB-WE for sample 3 describe the pre-write snapshot.
+CB-WL is read back after the release attempt. Publish codes are 0 skipped,
+1 stale geometry, 2 owner changed, 3 staging verification failed, 4 cursor
+committed, 5 cursor readback failed. Unpublished staging bytes can remain.
+Require CB-WK lock=3, publish=4, check=0, mask=3, end=4060, sizes=32/16384/0.
+At sample 4 expect CB-WH fit=3 (existing) and CB-WE mask=3. Inspect additional
+remote items separately. No peer activity without an interrupt is inconclusive.
+A write mapping does not guarantee hardware write permission. Stop on a fault
+or uncertain ownership. Do not rewind the cursor or force unlock. Fully restart
+and use J for read-only inspection before further experiments.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L161-L163
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smem.c#L433-L450
+
+## M diagnostic (w1=11)
+
+Sample 3 requires a fresh L publication and clean mutex release. Existing
+queues are never reused. Send one little-endian VERSION (0, 1, features 0),
+publish TX head 8 after the payload barrier, read back, then write mask
+0x8000 once to PVT1 MPSS IPC register 0x17911008. No interrupt registration,
+retry loop, RX consumption or channel opening. A bus fault is possible on
+first IPC access. Stop and revert to J on fault. Do not force a modem reset.
+
+CB-WM send=0 means guard failed, 1 payload mismatch, 2 head mismatch,
+3 notification write completed locally. At sample 4 (~20 seconds later)
+compare TX tail/head and mask. TX 8/8 indicates consumption. Bit 4 of the
+mask (value 4) indicates RX FIFO presence. Only a bounded, aligned first
+frame in an uncached RX FIFO at tail 0 is decoded. With versionFrame=1,
+cmd=0 is a peer offer, cmd=1 ver=1 features=0 is a matching ACK candidate.
+Correlate with send=3. No frame is inconclusive. M cannot complete two-way
+negotiation and does not establish Wi-Fi service readiness.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L250-L265
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c#L1179-L1203
+
+## N diagnostic (w1=12)
+
+M wrote a local notification but the TX tail did not move. N never takes
+the SMEM lock, publishes queues, sends IPC or resets the modem. Samples
+2–4 read GCC only (cfg, mnoc, snoc and q6axi are raw hex CBCR words).
+Do not infer MPSS execution from clock enable or a cleared restart bit.
+Avoid direct RMB/Q6 reads until the power domain is verified. On a fault
+following CB-WN before, stop and use J as the control.
+
+PVT1 phandles 141/144 resolve to modem [0x8d000000,0x94000000) and
+MBA [0x94500000,0x94700000) using reg, 4 MiB above both node suffixes.
+Both fit in the edk2-msm8998-563bfa6d PIL_REGION starting at 0x8ab00000.
+firmwareSpanOutside=1 checks only disjointness from the live XNU span.
+It does not establish access rights, image loading or authentication.
+
+Item 435, inbound slave-kernel, maps bit 0 to fatal and bit 1 to ready
+via PVT1 phandle 142. CB-WN slave=3 alone makes those bits meaningful.
+0 absent, 1 unsupported or malformed, 2 no named entry, 4 unstable.
+If ready is observed, prioritize transport and IRQ routing. Otherwise
+audit the remote boot provider and dependencies before attempting any
+firmware action. Absence of an inbound entry alone is inconclusive.
+
+- https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/gcc-msm8998.c#L1212-L1256
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smp2p.c#L65-L76
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L145-L146
+
+## O diagnostic (w1=13)
+
+Compare N signals before and after the first nonblack frame without any
+SMEM publication or IRQ writes. CB-WO n=0 starts at the HID worker, not
+at power-on. While waiting, 1010, 1030, 1060, 1090 and 1120 identify loop
+iterations at roughly 10, 30, 60, 90 and 120 seconds. n=1 marks the first
+frame or wait timeout (check peak). n=2..4 are 20 seconds apart. Use the
+matching CB-WN and CB-WE lines. A missing entry is not a low ready signal.
+A constant snapshot cannot exclude activity before the worker or between
+samples. No direct reads from the modem power domain.
+
+LineageOS calls pil_boot in modem_powerup. The local DarwinBoot MPSS
+region handling alone does not load firmware. Check the boot provider
+and signed image supply before changing clock votes or resetting MSS.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-q6v5-mss.c#L119-L134
+
+## P offline firmware audit
+
+Run the command at the top of this file with the verified PVT1 DTB, OnePlus 5
+Hydrogen OTA 065 and the O run directory. Save stdout outside Git as JSON.
+Only metadata and hashes are emitted. No firmware is installed or executed.
+
+The modem and MBA memory-region phandles select reg values, not node names.
+MODEM.B00 + B01 reproduce MODEM.MDT. Of 28 PT_LOAD entries, 25 have exact
+payload files and 15, 19 and 29 are zero-fill. The memory span is
+[0x8d000000,0x94000000). Preserve relocation flags and validate again
+against the live target before loading. MBA.MBN fits the 2 MiB staging area
+but its internal ELF addresses are distinct from staging. WLANMDSP.MBN
+addresses are also image metadata, not permission to write physical memory.
+This audit does not verify signatures, grant access or establish MPSS readiness.
+
+### Q — single outbound SMP2P probe (w1=14)
+
+At sample 2 after a frame has been observed, try mutex 3 once. Only an
+empty K-layout APPS/MPSS partition qualifies. Publish item 428 with a
+340-byte [SMP2P v1](https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smp2p.c)
+payload, one master-kernel entry, zero value and no negotiated features.
+Verify the body before advancing the cursor to 0x188. After a clean unlock
+and successful reparse, ring the PVT1 SMP2P doorbell once (0x17911008,
+mask 0x4000). No GLINK publication, firmware load or reset in this mode.
+
+Look for CB-WQ publish=4, eligible=1 and notified=1. These only establish
+local publication and notification. Use subsequent CB-WN samples to check
+item 435 and slave-kernel bit 1 (ready) and bit 0 (fatal). If absent, check
+MPSS startup prerequisites before trying higher-level Wi-Fi services.
+An occupied partition or missed sample is a skipped test, not a peer timeout.
+
+### S — RPM transport prerequisite (w1=15)
+
+PVT1 qcom,mss@4080000 references pm8998_s1_level (CX) and
+pm8998_s9_level (MX). Both request level 384, not 384 microvolts.
+The rpm-smd node uses qcom,rpm-glink and rpm_requests. Its RPM transport
+is distinct from MPSS SMEM. Proxy clocks are xo, qdss_clk and mem_clk.
+Active clocks are iface_clk, bus_clk, gpll0_mss_clk, snoc_axi_clk and
+mnoc_axi_clk. ICNSS has separate supplies. Do not infer their state here.
+
+At sample 2 after a visible frame, read the last 256 bytes of the RPM
+message RAM (0x778000 + 0x7000 - 256) once. No FIFO, index, interrupt,
+clock, power, reset or SMEM writes by this probe. Keep R's RAM-only Data
+setting for this test. If CB-WS before-toc appears without a result, check
+for a mapping/access fault and return to R. Do not retry blindly.
+CB-WS rc=0 means two plausible disjoint queue ranges, not an open channel.
+Codes 1..6 indicate magic, count, geometry, duplicate, missing or overlap.
+Only after validation should a separate test inspect queue indices.
+The parser follows [Linux RPM GLINK](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_rpm.c)
+with extra conservative bounds for indices and the directory.
+
+### T — RPM queue indices (w1=16)
+
+Use RAM-only Data as in R. At samples 2, 3 and 4 (20 s apart after a
+nonblack frame), repeat the S directory check. Only S geometry qualifies:
+TX 0x200, RX 0x900, each 0x6f8 bytes. Read each tail/head pair twice,
+without touching queue contents or writing indices. CB-WT prints the first
+pair in hex and pending bytes in decimal. Interpret pending only with rc=0.
+rc=1 means the pair changed between reads. rc=2 means outside the ring or
+not 8-byte aligned. Stop before any active test on unexpected geometry or
+invalid indices. A zero delta can also miss intervening traffic or wrap.
+
+A moving TX tail or RX head suggests peer activity. Static nonzero values
+could be bootloader residue. Neither establishes a named channel. Before
+issuing RPM requests, identify queue ownership, protocol version and both
+directions of OPEN/OPEN_ACK for rpm_requests with matching channel IDs.
+Do not reset a live queue or assume pending data belongs to this driver.
+See [Linux GLINK native](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_native.c).

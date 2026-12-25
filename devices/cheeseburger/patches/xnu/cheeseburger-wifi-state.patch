@@ -1,0 +1,22 @@
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -4146,6 +4146,18 @@
+ 	return OSKext::lookupKextWithIdentifier(kextIdentifier->getCStringNoCopy());
+ }
+ 
++extern "C" unsigned cb_wifi_kext_state(const char *name);
++extern "C" unsigned
++cb_wifi_kext_state(const char *name)
++{
++	OSSharedPtr<OSKext> kext = OSKext::lookupKextWithIdentifier(name);
++	if (!kext) {
++		return 0;
++	}
++	return 1u | (kext->isPrelinked() ? 2u : 0u) |
++	       (kext->isLoaded() ? 4u : 0u) | (kext->isStarted() ? 8u : 0u);
++}
++
+ /*********************************************************************
+ *********************************************************************/
+ OSSharedPtr<OSKext>

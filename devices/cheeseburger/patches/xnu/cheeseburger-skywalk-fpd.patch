@@ -1,0 +1,65 @@
+diff --git a/bsd/skywalk/packet/packet_var.h b/bsd/skywalk/packet/packet_var.h
+--- a/bsd/skywalk/packet/packet_var.h
++++ b/bsd/skywalk/packet/packet_var.h
+@@ -498,6 +498,9 @@
+ 	/* index of the qset that the pkt comes from */
+ 	uint8_t                  pkt_qset_idx;
+ 	uint8_t                  _pad[1];
++	/* Board-private FPD storage. Keep existing packet fields in place. */
++	uint32_t pkt_fpd_sequence;
++	uint16_t pkt_fpd_flags;
+ } __attribute((aligned(sizeof(uint64_t))));
+ 
+ 
+@@ -558,7 +561,7 @@
+ 	(_p)->pkt_tx_compl = (_txcomp);                                 \
+ } while (0)
+ 
+-#define _KPKT_INIT_FPD_VARS(_p)
++#define _KPKT_INIT_FPD_VARS(_p) do { (_p)->pkt_fpd_sequence = 0; (_p)->pkt_fpd_flags = 0; } while (0)
+ 
+ #define _KPKT_INIT_PRIV_VARS(_p) do {                                   \
+ 	struct __flow *__fl = (_p)->pkt_flow;                           \
+diff --git a/bsd/skywalk/packet/packet_kern.c b/bsd/skywalk/packet/packet_kern.c
+--- a/bsd/skywalk/packet/packet_kern.c
++++ b/bsd/skywalk/packet/packet_kern.c
+@@ -189,6 +189,39 @@
+ kern_packet_get_transport_last_packet(const kern_packet_t ph)
+ {
+ 	return __packet_get_transport_last_packet(ph);
++}
++
++/* 20G81 Skywalk setters. The public XNU packet has a different layout. */
++int kern_packet_set_fpd_sequence_number(kern_packet_t, uint32_t);
++int kern_packet_set_fpd_context_id(kern_packet_t, uint32_t);
++int kern_packet_set_fpd_command(kern_packet_t, uint32_t);
++
++int
++kern_packet_set_fpd_sequence_number(kern_packet_t ph, uint32_t sequence)
++{
++	struct __kern_packet *p = SK_PTR_ADDR_KPKT(ph);
++	p->pkt_fpd_sequence = sequence;
++	p->pkt_fpd_flags |= 0x8000u;
++	return 0;
++}
++
++int
++kern_packet_set_fpd_context_id(kern_packet_t ph, uint32_t context)
++{
++	struct __kern_packet *p = SK_PTR_ADDR_KPKT(ph);
++	p->pkt_fpd_flags |= 0x8000u | (context & 0x3fu);
++	return 0;
++}
++
++int
++kern_packet_set_fpd_command(kern_packet_t ph, uint32_t command)
++{
++	if (command > 7u) {
++		return EINVAL;
++	}
++	struct __kern_packet *p = SK_PTR_ADDR_KPKT(ph);
++	p->pkt_fpd_flags |= 0x8000u | (command << 6);
++	return 0;
+ }
+ 
+ int
