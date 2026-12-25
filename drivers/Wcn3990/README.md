@@ -294,3 +294,20 @@ firmware action. Absence of an inbound entry alone is inconclusive.
 - https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/gcc-msm8998.c#L1212-L1256
 - https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smp2p.c#L65-L76
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/smem.h#L145-L146
+
+## O diagnostic (w1=13)
+
+Compare N signals before and after the first nonblack frame without any
+SMEM publication or IRQ writes. CB-WO n=0 starts at the HID worker, not
+at power-on. While waiting, 1010, 1030, 1060, 1090 and 1120 identify loop
+iterations at roughly 10, 30, 60, 90 and 120 seconds. n=1 marks the first
+frame or wait timeout (check peak). n=2..4 are 20 seconds apart. Use the
+matching CB-WN and CB-WE lines. A missing entry is not a low ready signal.
+A constant snapshot cannot exclude activity before the worker or between
+samples. No direct reads from the modem power domain.
+
+LineageOS calls pil_boot in modem_powerup. The local DarwinBoot MPSS
+region handling alone does not load firmware. Check the boot provider
+and signed image supply before changing clock votes or resetting MSS.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-q6v5-mss.c#L119-L134

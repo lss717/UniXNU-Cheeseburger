@@ -239,6 +239,10 @@ int main()
     CHECK(simulate(0,1,1,0) == released && writes == 21);
     CHECK(simulate(0,1,1,2) == released && writes == 21);
     CHECK(simulate(0,1,1,1) == stillOwned && writes == 21);
+    CHECK(!publicationMode(13));
+    unsigned early = 0;
+    for (unsigned t = 0; t < 300; ++t) early += preFrameProbe(t);
+    CHECK(early == 5 && preFrameProbe(10) && preFrameProbe(120) && !preFrameProbe(0));
     CHECK(!publicationMode(12) && publicationMode(10) && publicationMode(11));
     Snapshot n = {};
     uint32_t state = 0;

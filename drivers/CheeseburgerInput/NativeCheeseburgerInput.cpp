@@ -1065,7 +1065,7 @@ static void w1Smem(unsigned sample, unsigned probe)
               r.managed, r.excluded, r.outside, r.unknown);
         if (r.managed || r.unknown || r.excluded + r.outside != 512) return;
     }
-    if (probe == 12) {
+    if (probe >= 12) {
         // PVT1 reserved-memory reg cells, not the stale node suffixes.
         bool outside = vm_first_phys && vm_last_phys > vm_first_phys &&
             (vm_first_phys >= 0x94700000ULL || vm_last_phys <= 0x8d000000ULL);
@@ -1099,7 +1099,7 @@ static void w1Smem(unsigned sample, unsigned probe)
     }
     if (testLock && cb_smem::publicationMode(probe))
         w1MutexTest(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), probe == 11);
-    if (probe == 12 && rc == cb_smem::ok) {
+    if (probe >= 12 && rc == cb_smem::ok) {
         uint32_t state = 0;
         __asm__ volatile("dmb oshld" ::: "memory");
         auto code = cb_smem::slaveState(reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress()), s, state);
@@ -1217,15 +1217,23 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 12)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 13)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
         // Bound the wait even if no visible frame ever arrives.
+        auto observeMss = [](unsigned id) {
+            IOLog("CB-WO n=%u peak=%u\n", id,
+                  __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE));
+            w1Smem(id, 13);
+            w1Restart(id);
+        };
         for (unsigned sample = 0; sample < 5; ++sample) {
             if (sample == 1) {
                 for (unsigned elapsed = 0; elapsed < 300; ++elapsed) {
                     if (__atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) break;
+                    if (probe == 13 && cb_smem::preFrameProbe(elapsed))
+                        observeMss(1000 + elapsed);
                     IOSleep(1000);
                 }
             }
@@ -1238,10 +1246,11 @@ void inputThread(void *context, wait_result_t)
             if (probe >= 5) {
                 IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
             }
+            if (probe == 13) observeMss(sample);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
                 w1Load(sample);
-                if (probe >= 3 && sample >= 2) w1Smem(sample, probe);
-                if (probe >= 5 && sample >= 2) w1Restart(sample);
+                if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
             }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);
