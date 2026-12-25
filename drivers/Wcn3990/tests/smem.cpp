@@ -12,6 +12,25 @@ static void collect(unsigned sample, unsigned i, uint32_t, uint32_t, uint32_t, R
 }
 int main()
 {
+    {
+        uint32_t t[64] = {0x67727430, 2, 0x61703272, 0, 256, 0x72326170, 264, 256};
+        RpmLayout r = {};
+        CHECK(!rpmDirectory(t,r) && r.txBytes == 256 && r.rx == 264);
+        t[6] = 260;
+        CHECK(rpmDirectory(t,r) == 6 && !r.txBytes);
+        t[6] = 0xfffffffc;
+        CHECK(rpmDirectory(t,r) == 3);
+        t[6] = 0x6e00;
+        CHECK(rpmDirectory(t,r) == 3);
+        t[6] = 264; t[5] = t[2];
+        CHECK(rpmDirectory(t,r) == 4);
+        t[5] = 0;
+        CHECK(rpmDirectory(t,r) == 5);
+        t[1] = 21;
+        CHECK(rpmDirectory(t,r) == 2);
+        t[0] = 0;
+        CHECK(rpmDirectory(t,r) == 1);
+    }
     Snapshot s = {};
     auto run = [&]() { return inspect(mem, s); };
     uint32_t *t = mem + toc / 4, *e = t + 8, *p = mem + 1024;

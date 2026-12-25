@@ -342,3 +342,23 @@ local publication and notification. Use subsequent CB-WN samples to check
 item 435 and slave-kernel bit 1 (ready) and bit 0 (fatal). If absent, check
 MPSS startup prerequisites before trying higher-level Wi-Fi services.
 An occupied partition or missed sample is a skipped test, not a peer timeout.
+
+### S — RPM transport prerequisite (w1=15)
+
+PVT1 qcom,mss@4080000 references pm8998_s1_level (CX) and
+pm8998_s9_level (MX). Both request level 384, not 384 microvolts.
+The rpm-smd node uses qcom,rpm-glink and rpm_requests. Its RPM transport
+is distinct from MPSS SMEM. Proxy clocks are xo, qdss_clk and mem_clk.
+Active clocks are iface_clk, bus_clk, gpll0_mss_clk, snoc_axi_clk and
+mnoc_axi_clk. ICNSS has separate supplies. Do not infer their state here.
+
+At sample 2 after a visible frame, read the last 256 bytes of the RPM
+message RAM (0x778000 + 0x7000 - 256) once. No FIFO, index, interrupt,
+clock, power, reset or SMEM writes by this probe. Keep R's RAM-only Data
+setting for this test. If CB-WS before-toc appears without a result, check
+for a mapping/access fault and return to R. Do not retry blindly.
+CB-WS rc=0 means two plausible disjoint queue ranges, not an open channel.
+Codes 1..6 indicate magic, count, geometry, duplicate, missing or overlap.
+Only after validation should a separate test inspect queue indices.
+The parser follows [Linux RPM GLINK](https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_rpm.c)
+with extra conservative bounds for indices and the directory.

@@ -4,6 +4,33 @@
 // SMEM v1 private partitions, APPS=0 MPSS=1. Only uncached item headers
 // and the four descriptor indices are sampled. No allocation or FIFO reads.
 namespace cb_smem {
+// PVT1 RPM message RAM is separate from the APPS/MPSS SMEM partition.
+// Parse only the 256-byte directory. Never dereference a firmware offset.
+struct RpmLayout { uint32_t tx, txBytes, rx, rxBytes; };
+static inline unsigned rpmDirectory(const uint32_t (&words)[64], RpmLayout &out)
+{
+    out = {};
+    if (words[0] != 0x67727430) return 1;
+    if (words[1] > 20) return 2;
+    RpmLayout r = {};
+    for (unsigned i = 0; i < words[1]; ++i) {
+        const uint32_t *entry = words + 2 + 3*i;
+        bool tx = entry[0] == 0x61703272;
+        if (!tx && entry[0] != 0x72326170) continue;
+        uint32_t offset = entry[1], bytes = entry[2];
+        // Two index words precede each FIFO. Reserve the final TOC.
+        if (((offset | bytes) & 3) || bytes < 16 || offset > 0x6ef8 ||
+            bytes > 0x6ef8 - offset) return 3;
+        if (tx ? r.txBytes : r.rxBytes) return 4;
+        if (tx) { r.tx = offset; r.txBytes = bytes; }
+        else { r.rx = offset; r.rxBytes = bytes; }
+    }
+    if (!r.txBytes || !r.rxBytes) return 5;
+    if (r.tx < r.rx + 8 + r.rxBytes && r.rx < r.tx + 8 + r.txBytes) return 6;
+    out = r;
+    return 0;
+}
+
 constexpr uint32_t bytes = 0x200000, toc = bytes - 4096;
 struct Snapshot {
     uint32_t inbound, inboundBytes;
