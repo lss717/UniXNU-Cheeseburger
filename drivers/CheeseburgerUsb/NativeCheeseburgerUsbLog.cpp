@@ -70,6 +70,8 @@ volatile uint32_t muxGateAtData[2];
 IOService *volatile muxService;
 volatile uintptr_t muxSessionAtData;
 volatile uint32_t muxSockPeek;
+volatile uint32_t muxHostAttachReposts;
+volatile uint64_t muxHostAttachLastUs;
 volatile unsigned int lastMuxSeq;
 bool muxLogCaptured;
 IONotifier *volatile muxDebugNotifier;
@@ -161,6 +163,25 @@ void snapshotMuxGate() {
  * A non-zero count proves the local listener wrote a reply the mux has
  * not delivered yet.  The socket call is only made while the session is
  * still linked and in state 2. */
+/* Diagnostic experiment: re-post the host-attached message (0xe3ff8201)
+ * that AppleUSBDeviceMux itself sends to its clients on interface
+ * activation.  The payload is the same speed word the mux stored in
+ * mux+0xc0.  Sent at most 30 times, at most once a second. */
+void repostMuxHostAttached() {
+    IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
+    if(mux==nullptr)return;
+    if(__atomic_load_n(&muxHostAttachReposts,__ATOMIC_ACQUIRE)>=30U)return;
+    const volatile uint8_t *b=reinterpret_cast<const volatile uint8_t *>(mux);
+    const uint32_t speed=loadMuxU32(b,0xc0);
+    if(speed==0)return;
+    const uint64_t us=ticksToUs(nowTicks());
+    const uint64_t last=__atomic_load_n(&muxHostAttachLastUs,__ATOMIC_ACQUIRE);
+    if(last!=0&&us>=last&&us-last<1000000ULL)return;
+    __atomic_store_n(&muxHostAttachLastUs,us,__ATOMIC_RELEASE);
+    __atomic_add_fetch(&muxHostAttachReposts,1U,__ATOMIC_ACQ_REL);
+    mux->messageClients(0xe3ff8201U,&speed,4);
+}
+
 void sampleMuxSessionSocket() {
     const uintptr_t session=__atomic_load_n(&muxSessionAtData,__ATOMIC_ACQUIRE);
     IOService *mux=__atomic_load_n(&muxService,__ATOMIC_ACQUIRE);
@@ -335,6 +356,7 @@ char appendHexNibble(char *&out,uint32_t value) {
 
 void formatMuxCounterLine(char *out,size_t capacity) {
     if(out==nullptr||capacity==0)return;
+    repostMuxHostAttached();
     sampleMuxSessionSocket();
     char line[64];char *p=line;
     const auto delta = [](volatile uint32_t *values,const uint32_t *snapshot,unsigned index) {
