@@ -47,5 +47,37 @@ int main()
         p[3] = len;
         if (len != 32) CHECK(run() != ok);
     }
+    p[3] = 32;
+    auto extended = [&]() { return inspect(mem, s, true); };
+    CHECK(extended() == ok && !s.cachedItems);
+    p[4] = 4096 - 128;
+    CHECK(extended() == badCache);
+    e[4] = 64;
+    uint32_t *hdr = p + 1024 - 16;
+    hdr[0] = (435u << 16) | 0xa5a5;
+    hdr[1] = 64;
+    hdr[-16] = 0x504d5324;
+    hdr[-15] = 1;
+    hdr[-14] = 1;
+    CHECK(run() == ok && !s.peerMask);
+    CHECK(extended() == ok && s.peerValid == 2 && s.cachedItems == 1);
+    hdr[-14] = 0;
+    CHECK(extended() == ok && s.peerMask == 2 && !s.peerValid);
+    hdr[1] = 68;
+    CHECK(extended() == badCache);
+    hdr[1] = 64;
+    hdr[0] = (480u << 16) | 0xa5a5;
+    CHECK(extended() == ok && s.cachedMask == 4 && s.sizes[2] == 64);
+    p[3] = 32 + 16 + 32;
+    p[8] = (428u << 16) | 0xa5a5;
+    p[9] = 32;
+    p[12] = 0x504d5324;
+    p[13] = 1;
+    p[14] = 0x10000;
+    CHECK(extended() == ok && s.peerValid == 1 && s.mask == 4);
+    hdr[0] = (428u << 16) | 0xa5a5;
+    CHECK(extended() == badEntry);
+    e[4] = 63;
+    CHECK(extended() == badCache);
     return 0;
 }
