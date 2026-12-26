@@ -6,6 +6,7 @@
 #include <cstring>
 
 using namespace cheeseburger_gpu_a2a3;
+namespace a2a2 = cheeseburger_gpu_a2a2;
 
 enum Step : int {
     STEP_NONE = 0,

@@ -22,6 +22,7 @@
 namespace cheeseburger_gpu_a2a3_io {
 
 using namespace cheeseburger_gpu_a2a3;
+namespace a2a2 = cheeseburger_gpu_a2a2;
 
 struct PropBytes {
     const uint8_t *bytes;
