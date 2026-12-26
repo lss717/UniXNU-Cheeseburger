@@ -202,5 +202,59 @@
         "sha256": "efac89c56dd23caad79ba247f61c54a2624b4e0f61c391d2c92f3065c22a6f40"
       }
     }
+  },
+  "lineage_reference": {
+    "repository": "https://github.com/LineageOS/android_kernel_oneplus_msm8998",
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "files": {
+      "drivers/iommu/arm-smmu.c": "cb88c1414d11ab34d344aca0b67636f591f6a0202ec3f5a5060495fd639f6db6",
+      "drivers/gpu/msm/kgsl_iommu.c": "dbf03395f899966e79ae6a3d389737980d56c21308f9349e2fb87c0b6fd7b616",
+      "drivers/gpu/msm/adreno_a5xx.c": "af143085363f159f8642c72a41192393eef0ebd50f97a04ef5272e8463923c40",
+      "drivers/gpu/msm/adreno-gpulist.h": "c893c016c2e019a5abd6dc57ec6e0692a4163f7f5d0d56769e89a1d5ce141a8d",
+      "arch/arm/boot/dts/qcom/msm8998-gpu.dtsi": "0faa88fea16dd7ed044d080caf40dd39ef9548fc6dba172e2508f4922146ab4f",
+      "arch/arm/boot/dts/qcom/msm8998.dtsi": "0f62e3dd52b01cbdaebb1ec4dc22f83a44b5ce80d75b5e0789cad4bcacc4c6b1"
+    },
+    "findings": {
+      "iommu_irq_parse": [
+        "arm-smmu reads #global-interrupts and accumulates IRQ resources beyond that count as context interrupts",
+        "platform_get_irq() obtains each IRQ; with SMMU v2, cfg->irptndx is set to cfg->cbndx",
+        "cbndx is allocated by arm_smmu_alloc_context_idx() or supplied by the KGSL dynamic-domain attribute path"
+      ],
+      "context_banks": [
+        "kgsl_iommu.c recognizes gfx3d_user and gfx3d_secure and initializes ctx->cb_num to -1",
+        "per-process KGSL domains set DOMAIN_ATTR_DYNAMIC then DOMAIN_ATTR_CONTEXT_BANK; cb_num is read back only after attach",
+        "when an iommus property exists, KGSL uses the platform device made by arm-smmu; #iommu-cells=1 arguments are stored as stream IDs"
+      ],
+      "smmu_options": [
+        "qcom,skip-init: arm_smmu_device_reset skips clearing SMR/S2CR and context-bank SCTLR/FSR",
+        "qcom,dynamic: required for dynamic domains and pre-attach DOMAIN_ATTR_CONTEXT_BANK",
+        "qcom,register-save: attach skips the extra regulator vote when register state is retained"
+      ],
+      "zap_pas13": [
+        "msm8998-gpu.dtsi defines qcom,kgsl-hyp with qcom,pas-id=13 and qcom,firmware-name=a540_zap",
+        "A540 gpulist uses zap_name=a540_zap, a530_pm4.fw, a530_pfp.fw and a540_gpmu.fw2, without ADRENO_CPZ_RETENTION",
+        "adreno_a5xx.c calls subsystem_get(a540_zap); the microcode path also requests SCM_SVC_BOOT 0xA resume with PAS ID 13"
+      ],
+      "reserved_gpu": [
+        "LineageOS msm8998.dtsi declares pil_ipa_gpu_region@95200000 with 0x95200000+0x100000",
+        "the pinned stock vendor DTB instead contains 0x95600000+0x100000 at that node and has no memory-region link from qcom,kgsl-hyp"
+      ]
+    }
+  },
+  "negative_link_modules": {
+    "QuartzCore#3": {
+      "index": 3,
+      "name": "downsample_blur_vert_lpf",
+      "stage": "vertex",
+      "wrapper_sha256": "af88f222e898924649e32dbf18e1cd64edad1b274784b3908dde21e96776ad0d",
+      "bitcode_sha256": "1ef9141ffdf03553f008b0c66e268cd88e8e067e74b19cdd306a3d3bb469e659"
+    },
+    "RenderBox#6": {
+      "index": 6,
+      "name": "plane_image_stretch_fragment",
+      "stage": "fragment",
+      "wrapper_sha256": "006662a41fc23507d6810562bcde3016b15b2a37d22581d6c6524de1a7bb3710",
+      "bitcode_sha256": "c6cdc94d8c0ce1692ef2845ede06e89a3ab8afd6dd68189076eacd1ec9939871"
+    }
   }
 }

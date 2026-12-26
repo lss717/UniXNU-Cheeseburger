@@ -106,5 +106,39 @@ class FdtTests(unittest.TestCase):
                          spec["firmware"]["files"]["a540_zap.mdt"]["sha256"])
 
 
+class NegativeLookupTests(unittest.TestCase):
+    def base_nodes(self, *, iommu_cells=1, iommu_raw=None, interrupts=None):
+        return {
+            "/": {"interrupt-parent": be32(1)},
+            "/intc": {"interrupt-controller": b"", "#interrupt-cells": be32(3),
+                      "compatible": b"arm,gic-v3\0", "phandle": be32(1)},
+            "/smmu": {"#iommu-cells": be32(iommu_cells), "phandle": be32(7),
+                      "compatible": b"qcom,smmu-v2\0",
+                      "interrupts": interrupts if interrupts is not None else be32(0, 329, 4)},
+            "/dev": {"iommus": iommu_raw if iommu_raw is not None else be32(7, 0)},
+        }
+
+    def test_missing_iommu_phandle_is_rejected(self):
+        fdt = board.parse_fdt(make_fdt(self.base_nodes(iommu_raw=be32(9, 0))), 0, 0)
+        with self.assertRaisesRegex(board.BoardInventoryError, "missing phandle"):
+            board._resolve_iommu_request(fdt, "/dev", fdt.nodes["/dev"], board._phandles(fdt))
+
+    def test_wrong_iommu_cell_count_is_rejected(self):
+        fdt = board.parse_fdt(make_fdt(self.base_nodes(iommu_cells=2, iommu_raw=be32(7, 0))), 0, 0)
+        with self.assertRaisesRegex(board.BoardInventoryError, "requires 2"):
+            board._resolve_iommu_request(fdt, "/dev", fdt.nodes["/dev"], board._phandles(fdt))
+
+    def test_truncated_interrupt_specifier_is_rejected(self):
+        fdt = board.parse_fdt(make_fdt(self.base_nodes(interrupts=be32(0, 329))), 0, 0)
+        with self.assertRaisesRegex(board.BoardInventoryError, "truncated/unaligned"):
+            board._parse_interrupts(fdt, "/smmu", fdt.nodes["/smmu"], board._phandles(fdt))
+
+    def test_one_cell_iommu_argument_is_recorded_as_stream_id(self):
+        fdt = board.parse_fdt(make_fdt(self.base_nodes()), 0, 0)
+        requests = board._resolve_iommu_request(fdt, "/dev", fdt.nodes["/dev"], board._phandles(fdt))
+        self.assertEqual([0], requests[0]["arg_cells"])
+        self.assertIn("stream ID", requests[0]["lineage_interpretation"])
+
+
 if __name__ == "__main__":
     unittest.main()
