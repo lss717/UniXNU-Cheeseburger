@@ -896,3 +896,28 @@ exec-release IOLog args read several Q6 registers before printing, and
 COM may drop a tail — **death before 114 ms is not asserted**. `pbl=0`
 at 64 ms does not prove PBL failed (vendor waits up to 1 s), only that
 PBL had not reported success within the observed window.
+
+## AJ — AI late-window RMB samples (w1=32)
+
+AJ is an explicit diagnostic (default off; w1=1..31 unchanged) that
+keeps the AI w1=31 0.5..64 ms busy-spin samples as a within-run control
+(s0..s8, CB-AJ lines) and then, from the same t0 (`mach_absolute_time`
+converted to us), samples only `RMB_PBL_STATUS (0x4180004)` and
+`RMB_MBA_STATUS (0x418000c)` near 72/80/88/96/104/112/120/128 ms.
+
+After 64 ms the wait is a bounded yielding wait (`IOSleep(1)` until
+each deadline), not a spin and not extended to 1 s; every emitted line
+carries the real measured elapsed us. If a wake-up overshoots a point,
+that point is skipped — no burst catch-up (`CB-AK n=4 s<ms> us=... pbl=
+... mba=...`). After the late window (or its last emitted sample) a
+Q6-read-free marker `CB-AK n=4 rmb-done us=<elapsed>` is printed before
+the original `IODelay(50000)` + `CB-AG n=4 exec-release` Q6 register
+readback, separating the RMB-only stage from later Q6 access. Then the
+original bounded PBL/MBA poll loop runs and reports changes as before.
+
+No change to reset sequence, power, clocks, firmware, SCM (1 MiB),
+HALT, Data or OTG. All-zero samples (or missing lines) only mean
+completion was not observed; they do not prove the failure is in
+fetch/XPU. If this version also shows only zeros and drop-off, the
+time-schedule tuning path stops. Built and verified at commit 66b4e738:
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-aj-persist`; not booted.
