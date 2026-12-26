@@ -761,3 +761,19 @@ reports idle=0 (not idle). `RST_EVB` is 0, `DBG_CFG` is 1, `STRAP` 0.
 The IMEM PIL block does not hold "modem" (bootloader never wrote it);
 `restart_reason` is not a recognized Qualcomm code. The device remained
 on Apple USB with heartbeats (AB never clears reset).
+
+## AH — AB held-reset modem AXI halt handshake (w1=30)
+
+AH repeats AG (`w1=29`) and, with the Q6 reset still held, performs one
+vendor `pil_q6v5_halt_axi_port` style handshake on the modem HALT port
+only (`0x1f65000`): write `HALTREQ (0x0) = 1`, poll `HALTACK (0x4)` every
+50 us for up to 100 ms, read `IDLE (0x8)`, then write `HALTREQ = 0`.
+
+Single boot: `CB-AQ n=4 halt-modem pre=0/0/0 post-req=1 ack=0 idle=0
+loops=2000` and `CB-AQ n=4 halt-modem clear req=0 ack=0 idle=0`.
+HALTACK stayed 0 for the full 100 ms and IDLE stayed 0; the request was
+cleared back to 0. Wedge between the two readings: either the modem AXI
+port is genuinely wedged (non-idle, no halt ack), or a port whose MSS is
+held in reset does not evaluate halt requests until the Q6 is released;
+no baseline exists yet to separate them. A follow-up handshake on an
+IDLE=1 port (`nc` / `q6`) is the control that decides it.
