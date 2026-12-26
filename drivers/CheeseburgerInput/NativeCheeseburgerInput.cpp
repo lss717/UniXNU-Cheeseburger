@@ -74,6 +74,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerBattery.h"
 #include "CheeseburgerHaptics.h"
 #include "CheeseburgerTorch.h"
+#include "CheeseburgerGpuA1.h"
 
 using namespace cheeseburger_input;
 
@@ -2043,6 +2044,7 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
+    cheeseburger_gpu_a1_io::runGpuA1Once();
     if (gInputStarted) return;
     uint32_t touchPower = 0;
     uint32_t touchStatus = 0;
