@@ -291,6 +291,7 @@ class CommittedEvidenceTests(unittest.TestCase):
                       "cad846b8b923f388e4fa8e2ee62952a69012291c",
                       "0e7ced777b27953040d1dcccca6a200ae2aebc1c",
                       "fd1b5787ee793b1af88a3c9f29b402d1478eb4a7",
+                      "e086cb7fed9625212e8173cbf76e06d798fcb6a8",
                       "PAS 13", "no retry, no write", "explicit on-device permission"):
             self.assertIn(token, text)
         self.assertIn("does not authorize device access", text)
