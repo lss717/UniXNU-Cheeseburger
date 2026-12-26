@@ -652,3 +652,14 @@ and logs the failing register. Expected markers are `CB-AA n=4 mba ...`,
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-q6v5.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-msa.c
+
+## AB — Q6 held-reset control (w1=24)
+
+AB repeats AA's MBA staging, SCM assignment, RMB setup, XO, BHS and memory
+power sequence but stops before clearing `Q6SS_CORE_ARES`/`Q6SS_STOP_CORE` or
+setting `Q6SS_CLK_ENA` in `QDSP6SS_GFMUX_CTL`. It logs `CB-AA n=4 hold
+reset=... gfmux=... pwr=... mem=...`, releases its mappings, and never polls
+PBL or MBA. A stable run isolates the failure to Q6 execution after reset
+release; an immediate reset would place it in the preparation or power
+sequence. It performs no retry, modem authentication, firmware load, or Data
+write.
