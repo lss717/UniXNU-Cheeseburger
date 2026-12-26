@@ -507,10 +507,38 @@ parsed, `matched=1` means `msg#` was 1, and `error=1` means an `"err"` item
 was present. The expected result for `"zzzz"` is a matched msg id and an
 error such as `resource does not exist`; that proves request framing and
 reply parsing without touching CX, MX, a clock or MPSS. No retry is made and
-no second request is sent. X may later send the real CX/MX level votes only
-after W has shown a complete reply.
+no second request is sent. X uses the verified request and reply path for the
+real CX/MX level votes described below.
 
 - https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smd-rpm.c
 - https://github.com/torvalds/linux/blob/master/include/linux/soc/qcom/smd-rpm.h
 - https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/clk-smd-rpm.c
 - https://github.com/torvalds/linux/blob/master/drivers/pmdomain/qcom/rpmpd.c
+
+## X — CX and MX level votes (w1=20)
+
+X runs the V version and `rpm_requests` OPEN handshake at samples 2 to 4.
+It sends no RPM request until `CB-WV n=4 ... ready=1` and both RPM queues are
+drained (TX tail == head and RX tail == head). At sample 4 it sends two
+bounded active votes, one at a time, using the W request format:
+
+- CX: type `rwcx` (`0x78637772`), id 0, key `vlvl`, value 384;
+- MX: type `rwmx` (`0x786d7772`), id 0, key `vlvl`, value 384.
+
+Both requests use `service_type="req\0"`, a 32-byte request body, `msg_id`
+1 for CX and 2 for MX, active flags 0, and a 12-byte `{ key, nbytes=4, value }`
+item. Value 384 is the MSM8998 RPM turbo voltage level used by the stock
+`pm8998_s1_level` (CX) and `pm8998_s9_level` (MX) supplies, not 384 microvolts.
+Each request is sent once and polled for up to 2 seconds for a complete reply.
+X requires `answered=1`, matching `msg#`, and no `err` item before proceeding.
+MX is sent only after CX is accepted and both queues are drained again. X does
+not retry, reset a queue, touch clocks, reset MPSS or load firmware.
+
+Expected log markers are `CB-WX n=4 vote_send=3 msg=1 type=78637772 value=384`,
+`CB-WX n=4 reply=1 msg=1 match=1 err=0`, `CB-WX n=4 cx ... ok=1`, then the
+same sequence for `msg=2 type=786d7772`, ending with
+`CB-WX n=4 vote done cx=1 mx=1 ...`. If CX fails, MX is not sent and the
+final line reports `cx=0 mx=0`.
+
+- https://github.com/torvalds/linux/blob/master/drivers/pmdomain/qcom/rpmpd.c
+- https://github.com/torvalds/linux/blob/master/drivers/regulator/rpm-smd-regulator.c

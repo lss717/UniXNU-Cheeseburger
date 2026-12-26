@@ -611,7 +611,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 19', source)
+        self.assertIn('probe >= 1 && probe <= 20', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -625,7 +625,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 19', source)
+        self.assertIn('probe >= 1 && probe <= 20', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -643,6 +643,20 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             self.assertIn(token, source)
         self.assertIn('ms <= 2000', source)
         self.assertIn('w1RpmRequestSent', source)
+
+    def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('probe >= 1 && probe <= 20', source)
+        self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
+        self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
+        for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
+                      'vote blocked openReady=0', '0x78637772u', '0x786d7772u',
+                      '384u', '0x6c766c76u', 'cxOk', 'mxOk',
+                      'vote done cx=1 mx=%u', 'ms <= 2000'):
+            self.assertIn(token, source)
+        self.assertIn('if (!cxOk)', source)
+        self.assertLess(source.index('if (!cxOk)'), source.index('0x786d7772u'))
+        self.assertLess(source.index('0x78637772u'), source.index('0x786d7772u'))
 
 
 if __name__ == '__main__':

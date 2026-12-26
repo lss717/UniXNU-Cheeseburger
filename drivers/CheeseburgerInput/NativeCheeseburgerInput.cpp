@@ -1797,6 +1797,126 @@ static void w1RpmRequest(unsigned sample)
     map->release();
 }
 
+static unsigned w1RpmVoteSent = 0;
+
+static unsigned w1RpmVoteRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                 const cb_smem::RpmLayout &r, uint32_t msgId,
+                                 uint32_t type, uint32_t value,
+                                 unsigned &answered, unsigned &matched, unsigned &error)
+{
+    w1RpmRequestAnswered = 0;
+    w1RpmRequestMatched = 0;
+    w1RpmRequestError = 0;
+    w1RpmRequestErrorText[0] = 0;
+    uint32_t request[14] = {
+        0x00010009u, 0u, 40u, 0u,
+        0x00716572u, 32u, msgId, 0u,
+        type, 0u, 12u,
+        0x6c766c76u, 4u, value
+    };
+    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
+          sample, send, msgId, type, value);
+    if (send != 3) {
+        answered = matched = error = 0;
+        return 0;
+    }
+    for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
+        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        IOSleep(10);
+    }
+    answered = w1RpmRequestAnswered;
+    matched = w1RpmRequestMatched;
+    error = w1RpmRequestError;
+    return answered;
+}
+
+static void w1RpmVote(unsigned sample)
+{
+    if (sample != 4 || w1RpmVoteSent) return;
+    if (!w1RpmOpenReady) {
+        IOLog("CB-WX n=4 vote blocked openReady=0\n");
+        return;
+    }
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WX n=4 vote toc=%u layout=0\n", drc);
+        return;
+    }
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 0x1000) {
+        if (map) map->release();
+        IOLog("CB-WX n=4 vote map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    IOLog("CB-WX n=4 vote before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
+    if (tx.tail != tx.head || rx.tail != rx.head) {
+        IOLog("CB-WX n=4 vote blocked queues tx=%x/%x rx=%x/%x\n",
+              tx.tail, tx.head, rx.tail, rx.head);
+        map->release();
+        return;
+    }
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WX n=4 vote irq-map-failed\n");
+        map->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    w1RpmVoteSent = 1;
+
+    unsigned answered = 0, matched = 0, error = 0;
+    w1RpmVoteRequest(sample, reg, irq, r, 1, 0x78637772u, 384u,
+                     answered, matched, error);
+    bool cxOk = answered && matched && !error;
+    IOLog("CB-WX n=4 cx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(cxOk));
+    if (!cxOk) {
+        auto afterTx = pair(r.tx);
+        auto afterRx = pair(r.rx);
+        IOLog("CB-WX n=4 vote done cx=0 mx=0 tx=%x/%x rx=%x/%x\n",
+              afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
+        irqMap->release();
+        map->release();
+        return;
+    }
+
+    auto midTx = pair(r.tx);
+    auto midRx = pair(r.rx);
+    if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
+        IOLog("CB-WX n=4 mx blocked queues tx=%x/%x rx=%x/%x\n",
+              midTx.tail, midTx.head, midRx.tail, midRx.head);
+        IOLog("CB-WX n=4 vote done cx=1 mx=0 tx=%x/%x rx=%x/%x\n",
+              midTx.tail, midTx.head, midRx.tail, midRx.head);
+        irqMap->release();
+        map->release();
+        return;
+    }
+    answered = matched = error = 0;
+    w1RpmVoteRequest(sample, reg, irq, r, 2, 0x786d7772u, 384u,
+                     answered, matched, error);
+    bool mxOk = answered && matched && !error;
+    IOLog("CB-WX n=4 mx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(mxOk));
+    auto afterTx = pair(r.tx);
+    auto afterRx = pair(r.rx);
+    IOLog("CB-WX n=4 vote done cx=1 mx=%u tx=%x/%x rx=%x/%x\n",
+          unsigned(mxOk), afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
+    irqMap->release();
+    map->release();
+}
+
 static void w1MssClocks(unsigned sample)
 {
     // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
@@ -1980,7 +2100,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 19)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 20)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2017,6 +2137,8 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 18 && sample >= 2) w1RpmOpen(sample);
                 if (probe == 19 && sample >= 2) w1RpmOpen(sample);
                 if (probe == 19 && sample == 4) w1RpmRequest(sample);
+                if (probe == 20 && sample >= 2) w1RpmOpen(sample);
+                if (probe == 20 && sample == 4) w1RpmVote(sample);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
