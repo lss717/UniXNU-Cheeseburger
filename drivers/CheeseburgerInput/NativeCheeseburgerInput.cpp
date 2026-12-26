@@ -49,6 +49,7 @@ extern "C" void native_cheeseburger_input_static_init(void)
 extern "C" IOService *native_cheeseburger_input_allocate(void);
 extern "C" const uint8_t cb_mba_image[];
 extern "C" const uint8_t cb_mba_image_end[];
+extern "C" uintptr_t ml_static_vtop(uintptr_t);
 
 extern "C" {
 volatile uint32_t cb_input_touch_stage;
@@ -2239,6 +2240,134 @@ static void w1MssProxyClockVotes(unsigned sample)
     rpmMap->release();
 }
 
+// Qualcomm TZ SCM interface used before releasing the modem DSP.  The PIL
+// driver assigns the MBA buffer to the MSS VMID before Q6 may fetch from it;
+// skipping that transfer leaves the XPU to reject the first Q6 access.
+namespace {
+
+constexpr uint32_t kScmSipBase = 0x02000000u;
+constexpr uint32_t kScmSvcInfo = 0x06u;
+constexpr uint32_t kScmSvcMp = 0x0Cu;
+constexpr uint32_t kScmIsCallAvail = 0x01u;
+constexpr uint32_t kScmMemProtAssign = 0x16u;
+constexpr uint32_t kScmSmc64Mask = 0x40000000u;
+constexpr uint32_t kScmAtomicMask = 0x80000000u;
+constexpr uint32_t kScmVersionUnknown = 0xffffffffu;
+constexpr uint32_t kScmVmidHlos = 0x03u;
+constexpr uint32_t kScmVmidMssMsa = 0x0fu;
+constexpr uint32_t kScmPermRead = 0x04u;
+constexpr uint32_t kScmPermWrite = 0x02u;
+
+struct CbScmMemRange {
+    uint64_t addr;
+    uint64_t size;
+};
+static_assert(sizeof(CbScmMemRange) == 16, "unexpected SCM memory range size");
+
+struct CbScmDestPerm {
+    uint32_t vm;
+    uint32_t perm;
+    uint64_t ctx;
+    uint32_t ctxSize;
+    uint32_t reserved;
+};
+static_assert(sizeof(CbScmDestPerm) == 24, "unexpected SCM destination entry size");
+
+alignas(4096) uint8_t cbScmArgsPage[4096];
+uint32_t cbScmVersionMask = kScmVersionUnknown;
+
+static void cbScmSyncCache(void *address, size_t length, bool invalidate)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(address) & ~static_cast<uintptr_t>(63);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(address) + length;
+    for (uintptr_t at = begin; at < end; at += 64) {
+        if (invalidate)
+            __asm__ volatile("dc ivac, %0" :: "r"(at) : "memory");
+        else
+            __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
+    }
+    __asm__ volatile("dsb sy\n\tisb" ::: "memory");
+}
+
+static int64_t cbScmInvoke(uint32_t functionId, uint64_t argInfo,
+                           uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                           bool smc64, uint64_t *out1)
+{
+    register uint64_t x0 __asm__("x0") = functionId;
+    register uint64_t x1 __asm__("x1") = argInfo;
+    register uint64_t x2 __asm__("x2") = a0;
+    register uint64_t x3 __asm__("x3") = a1;
+    register uint64_t x4 __asm__("x4") = a2;
+    register uint64_t x5 __asm__("x5") = a3;
+    register uint64_t x6 __asm__("x6") = 0;
+    do {
+        __asm__ volatile("smc #0"
+            : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6)
+            :
+            : "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+              "x16", "x17", "memory");
+    } while (static_cast<uint32_t>(x0) == 1u);
+    if (out1) *out1 = x1;
+    return smc64 ? static_cast<int64_t>(x0)
+                 : static_cast<int64_t>(static_cast<int32_t>(x0));
+}
+
+static uint32_t cbScmGetVersionMask(void)
+{
+    if (cbScmVersionMask != kScmVersionUnknown) return cbScmVersionMask;
+    const uint32_t base = kScmSipBase | (kScmSvcInfo << 8) | kScmIsCallAvail;
+    const uint64_t probeArg = base | kScmAtomicMask;
+    uint64_t available = 0;
+    int64_t ret = cbScmInvoke(base | kScmAtomicMask | kScmSmc64Mask, 1u,
+                              probeArg, 0, 0, 0, true, &available);
+    if (ret == 0 && available != 0) {
+        cbScmVersionMask = kScmSmc64Mask;
+        return cbScmVersionMask;
+    }
+    available = 0;
+    ret = cbScmInvoke(base | kScmAtomicMask, 1u, probeArg, 0, 0, 0, false, &available);
+    if (ret == 0 && available != 0) {
+        cbScmVersionMask = 0u;
+        return cbScmVersionMask;
+    }
+    return kScmVersionUnknown;
+}
+
+static int cbScmAssignMba(uint64_t address, uint64_t size)
+{
+    const uint32_t mask = cbScmGetVersionMask();
+    if (mask == kScmVersionUnknown) return -1001;
+    bzero(cbScmArgsPage, 320u);
+    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
+    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
+    if (pagePhys == 0 || (pagePhys & 0xfffu) != 0) return -1002;
+
+    CbScmMemRange *range = reinterpret_cast<CbScmMemRange *>(cbScmArgsPage);
+    range[0].addr = address;
+    range[0].size = size;
+    uint32_t *sources = reinterpret_cast<uint32_t *>(cbScmArgsPage + 64u);
+    sources[0] = kScmVmidHlos;
+    CbScmDestPerm *dest = reinterpret_cast<CbScmDestPerm *>(cbScmArgsPage + 128u);
+    dest[0].vm = kScmVmidMssMsa;
+    dest[0].perm = kScmPermRead | kScmPermWrite;
+    uint64_t *extra = reinterpret_cast<uint64_t *>(cbScmArgsPage + 256u);
+    extra[0] = 4u;
+    extra[1] = pagePhys + 128u;
+    extra[2] = sizeof(CbScmDestPerm);
+    cbScmSyncCache(cbScmArgsPage, 320u, false);
+
+    uint64_t ignored = 0;
+    const uint32_t functionId = kScmSipBase | (kScmSvcMp << 8) | kScmMemProtAssign | mask;
+    const int64_t ret = cbScmInvoke(functionId, 0x1117u, pagePhys, sizeof(CbScmMemRange),
+                                    pagePhys + 64u, pagePhys + 256u,
+                                    mask == kScmSmc64Mask, &ignored);
+    cbScmSyncCache(cbScmArgsPage, 320u, true);
+    return ret == 0 ? 0 : static_cast<int>(ret);
+}
+
+}  // namespace
+
 static void w1MssMbaStart(unsigned sample)
 {
     if (sample != 4) return;
@@ -2335,6 +2464,15 @@ static void w1MssMbaStart(unsigned sample)
           static_cast<unsigned>(imageBytes), static_cast<unsigned>(kMbaBase),
           magic, unsigned(copyOk));
     if (!copyOk) { releaseMaps(); return; }
+
+    // Linux pil_mss_reset_load_mba assigns the 1 MiB MBA/DP pool to the
+    // subsystem VMID before reset; qcom,mem-protect-id is 0xF on MSM8998.
+    mbaMap->release();
+    mbaMap = nullptr;
+    const int assignStatus = cbScmAssignMba(kMbaBase, 0x100000ULL);
+    IOLog("CB-AA n=4 scm assign=%d mask=%x\n",
+          assignStatus, static_cast<unsigned>(cbScmVersionMask));
+    if (assignStatus != 0) { releaseMaps(); return; }
 
     uint32_t reset = readMmio(q6, 0x14);
     writeMmio(q6, 0x14, reset | 0x7u);

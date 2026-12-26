@@ -728,6 +728,15 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'done mba=1 modem=0', 'w1MssClocksOk', 'w1MssProxyOk'):
             self.assertIn(token, function)
         self.assertNotIn('0x8d000000', function)
+        self.assertIn('cbScmAssignMba(kMbaBase, 0x100000ULL)', function)
+        self.assertLess(function.index('copy=%u'), function.index('cbScmAssignMba'))
+        self.assertLess(function.index('cbScmAssignMba'), function.index('writeMmio(restart, 0, 0u)'))
+        helpers_start = source.index('constexpr uint32_t kScmSipBase', source.index('Qualcomm TZ SCM interface'))
+        helpers = source[helpers_start:start]
+        for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',
+                      'kScmVmidMssMsa = 0x0fu', 'kScmPermRead = 0x04u',
+                      'kScmPermWrite = 0x02u', '0x02000000u'):
+            self.assertIn(token, helpers)
         for token in ('CHEESEBURGER_MBA_IMAGE', '.incbin',
                       'CheeseburgerMbaImage.o', 'extra_object',
                       'mba_image_embedded'):
