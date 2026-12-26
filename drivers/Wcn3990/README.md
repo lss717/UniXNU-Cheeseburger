@@ -919,5 +919,19 @@ No change to reset sequence, power, clocks, firmware, SCM (1 MiB),
 HALT, Data or OTG. All-zero samples (or missing lines) only mean
 completion was not observed; they do not prove the failure is in
 fetch/XPU. If this version also shows only zeros and drop-off, the
-time-schedule tuning path stops. Built and verified at commit 66b4e738:
-`E:\WindowsData\Project\ios16\img\ab-runs\wifi-aj-persist`; not booted.
+time-schedule tuning path stops. Built and verified at commit 66b4e738.
+
+Single boot (COM11): CB-AJ s0..s8 identical to AI (all pbl=0 mba=0
+through us=64002), then `CB-AK n=4 s72 us=72254 pbl=1 mba=2` and
+`CB-AK n=4 rmb-done us=72294`. `pbl=1` is vendor STATUS_PBL_SUCCESS and
+`mba=2` is STATUS_XPU_UNLOCKED_SCRIBBLED (vendor accepts 1 or 2), so
+**PBL and MBA both reported success by ~72 ms**. No `CB-AG exec-release`
+appeared afterwards and the device went 900E. After `rmb-done` the code
+only does `IODelay(50000)` before that line, so the failure occurs while
+the AP is sleeping, after MBA-ready, not during our Q6 reads.
+
+Known bug in this build: the late-loop skip compared microseconds (`us`)
+against `lateMs[]` in milliseconds, so after the 72 ms sample the
+80..128 ms points were all treated as already passed and skipped
+(`rmb-done` printed at 72294 us). Fix before any reuse of the late
+window. Status: booted once, device now 900E.
