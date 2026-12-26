@@ -86,15 +86,49 @@ int main()
     // individually visible in the plan.
     const CxGdscObservation off = cxRaw(0x00222001U, 0x00000000U);
     CxPlan plan = evaluateCxPlan(deps(), off, kCurrentWriteContract);
-    assert(!plan.write_allowed && !plan.owner_ok && !plan.upstream_ok &&
-           !plan.rollback_ok && !plan.write_path_enabled);
+    assert(!plan.write_allowed && plan.owner == EvidenceState::Unproven &&
+           plan.upstream == EvidenceState::Unproven &&
+           plan.rollback == EvidenceState::Unproven &&
+           !plan.write_path_enabled);
+    assert(std::strcmp(evidenceStateName(plan.owner), "unproven") == 0);
     assert(std::strcmp(plan.reason, "write-contract-unqualified") == 0);
 
-    const WriteContract qualified = {true, true, true, true};
+    const WriteContract qualified = {EvidenceState::Proven, EvidenceState::Proven,
+                                     EvidenceState::Proven, true};
     plan = evaluateCxPlan(deps(), off, qualified);
-    assert(plan.write_allowed && plan.core_bus_ok && plan.owner_ok &&
-           plan.upstream_ok && plan.rollback_ok && plan.write_path_enabled);
+    assert(plan.write_allowed && plan.core_bus_ok &&
+           plan.owner == EvidenceState::Proven &&
+           plan.upstream == EvidenceState::Proven &&
+           plan.rollback == EvidenceState::Proven && plan.write_path_enabled);
     assert(std::strcmp(plan.reason, "write-ready") == 0);
+    assert(std::strcmp(evidenceStateName(EvidenceState::Proven), "proven") == 0);
+    assert(std::strcmp(evidenceStateName(EvidenceState::Unknown), "unknown") == 0);
+
+    // Four admission questions stay independent.  "core_access" is always
+    // blocked in this branch because no KGSL/SMMU/PAS/firmware evidence
+    // exists; the other three follow the register observations only.
+    {
+        Admissions adm = evaluateAdmissions(deps(), plan);
+        assert(adm.gpucc_access == Admission::Granted);
+        assert(adm.bimc_bus == Admission::Granted);
+        assert(adm.cx_operation == Admission::Granted);
+        assert(adm.core_access == Admission::Blocked);
+        assert(std::strcmp(admissionName(adm.core_access), "blocked") == 0);
+
+        adm = evaluateAdmissions(deps(ClockState::Unknown, ClockState::On,
+                                      ClockState::On, ClockState::On), plan);
+        assert(adm.gpucc_access == Admission::Unknown);
+
+        adm = evaluateAdmissions(deps(ClockState::On, ClockState::Off,
+                                      ClockState::On, ClockState::On), plan);
+        assert(adm.bimc_bus == Admission::Blocked);
+
+        adm = evaluateAdmissions(deps(), evaluateCxPlan(deps(), off, kCurrentWriteContract));
+        assert(adm.gpucc_access == Admission::Granted);
+        assert(adm.bimc_bus == Admission::Granted);
+        assert(adm.cx_operation == Admission::Blocked);
+        assert(adm.core_access == Admission::Blocked);
+    }
 
     // Each dependency is a separate fail-closed reason.
     plan = evaluateCxPlan(deps(ClockState::On, ClockState::Off,
@@ -118,9 +152,13 @@ int main()
     assert(std::strcmp(plan.reason, "cx-feedback-conflict") == 0);
     plan = evaluateCxPlan(deps(), cxRaw(0x00222000U, 0x00000000U), qualified);
     assert(std::strcmp(plan.reason, "cx-state-unknown") == 0);
-    plan = evaluateCxPlan(deps(), off, WriteContract{false, true, true, true});
+    plan = evaluateCxPlan(deps(), off,
+                          WriteContract{EvidenceState::Unproven, EvidenceState::Proven,
+                                        EvidenceState::Proven, true});
     assert(std::strcmp(plan.reason, "write-contract-unqualified") == 0);
-    plan = evaluateCxPlan(deps(), off, WriteContract{true, true, true, false});
+    plan = evaluateCxPlan(deps(), off,
+                          WriteContract{EvidenceState::Proven, EvidenceState::Proven,
+                                        EvidenceState::Proven, false});
     assert(std::strcmp(plan.reason, "write-path-disabled") == 0);
 
     // Fully simulated successful sequence: enable write, bounded feedback

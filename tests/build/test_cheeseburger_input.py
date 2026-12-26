@@ -33,6 +33,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
             'CheeseburgerGpuA1Core.h', 'CheeseburgerGpuA1.h',
             'CheeseburgerGpuA2Core.h', 'CheeseburgerGpuA2.h',
+            'CheeseburgerGpuA2A1Core.h', 'CheeseburgerGpuA2A1.h',
         }
         self.assertEqual(set(component['source_files']), expected_sources)
 
@@ -728,7 +729,11 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('"w1"', adapter)
         self.assertIn('"cb-gpu-a1"', adapter)
         self.assertIn('gpuA2aGate(', adapter)
-        self.assertIn('kCurrentWriteContract = {false, false, false, false}', core)
+        self.assertIn('EvidenceState::Unproven', core)
+        self.assertIn('kCurrentWriteContract', core)
+        self.assertIn('evaluateAdmissions', core)
+        self.assertIn('stage=admission', adapter)
+        self.assertIn('evidenceStateName(plan.owner)', adapter)
         self.assertIn('kGpuCxGdscBase = 0x05066004ULL', core)
         self.assertIn('kGpuCxGdscHwCtrl = 0x05066008ULL', core)
         self.assertIn('kGdsTimeoutPolls = 500U', core)
@@ -762,5 +767,56 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
         self.assertIn("('cheeseburger_gpu_a2_core', 'CheeseburgerGpuA2Core.h')", build)
         self.assertIn("ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2.h'", build)
+    def test_gpu_a2a1_is_bounded_bimc_gfx_only_and_wired(self):
+        components = tomllib.loads((ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+        component = next(item for item in components if item['id'] == 'CheeseburgerInput')
+        for name in ('CheeseburgerGpuA2A1Core.h', 'CheeseburgerGpuA2A1.h'):
+            self.assertIn(name, component['source_files'])
+        self.assertIn('CB-GA21', component['runtime_identifiers'])
+
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertNotIn('cb-gpu-a2a1=1', board['payload']['kernel_args'])
+        self.assertNotIn('cb-gpu-a2a=1', board['payload']['kernel_args'])
+
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('#include "CheeseburgerGpuA2A1.h"', native)
+        call = 'cheeseburger_gpu_a2a1_io::runGpuA2A1Once();'
+        self.assertIn(call, native)
+        self.assertLess(native.index(call),
+                        native.index('cheeseburger_gpu_a2_io::runGpuA2AOnce();'))
+
+        core = (INPUT_DIR / 'CheeseburgerGpuA2A1Core.h').read_text(encoding='utf-8')
+        adapter = (INPUT_DIR / 'CheeseburgerGpuA2A1.h').read_text(encoding='utf-8')
+        code = '\n'.join(line for line in adapter.splitlines()
+                          if not line.lstrip().startswith('//'))
+        self.assertIn('kGccBimcGfxOffset = 0x00046040U', core)
+        self.assertIn('kEnablePreDelayUs = 5U', core)
+        self.assertIn('kPollDelayUs = 1U', core)
+        self.assertIn('kMaxEnablePolls = 500U', core)
+        self.assertIn('kMaxReleasePolls = 500U', core)
+        self.assertIn('"cb-gpu-a2a1"', adapter)
+        for token in ('"w1"', '"cb-gpu-a1"', '"cb-gpu-a2a"'):
+            self.assertIn(token, adapter)
+        self.assertIn('a2a1Gate(', adapter)
+        self.assertEqual(code.count('IODeviceMemory::withRange('), 1)
+        self.assertNotIn('kIOMapReadOnly', code)
+        self.assertEqual(code.count('writeGccState32(gcc, res.bimc_gfx_offset'), 2)
+        self.assertEqual(code.count('readGccState32(gcc, res.bimc_gfx_offset)'), 4)
+        for forbidden in ('0x0506', '0x0504', '0x71004', '0x71010',
+                          'rpm', 'kgsl', 'smmu', 'zap', 'gfx3d', 'gdsc'):
+            self.assertNotIn(forbidden, code.lower())
+
+        host = (ROOT / 'tests/macos/cheeseburger_gpu_a2a1_core.cpp').read_text(encoding='utf-8')
+        for token in ('ReadBaseline', 'WriteEnable', 'PollEnable', 'ReadRelease',
+                      'WriteRelease', 'PollRelease', 'already-held',
+                      'baseline-conflict-on', 'baseline-unknown', 'enable-timeout',
+                      'release-write-not-stuck', 'released-still-on',
+                      'm.release_value != m.baseline_raw'):
+            self.assertIn(token, host)
+
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_gpu_a2a1_core', 'CheeseburgerGpuA2A1Core.h')", build)
+        self.assertIn("ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2A1.h'", build)
+
 if __name__ == '__main__':
     unittest.main()

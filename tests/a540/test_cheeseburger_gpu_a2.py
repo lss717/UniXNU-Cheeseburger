@@ -50,10 +50,40 @@ class CheeseburgerGpuA2ATests(unittest.TestCase):
         self.assertIn('kIOMapReadOnly', self.adapter)
         self.assertEqual(1, self.adapter.count('mapReadOnlyWindow(res.gcc_base'))
         self.assertEqual(1, self.adapter.count('mapReadOnlyWindow(res.gpucc_base'))
-        self.assertIn('kCurrentWriteContract = {false, false, false, false}', self.core)
-        self.assertIn('write_path=0', self.adapter)
+        self.assertIn('EvidenceState::Unproven', self.core)
+        self.assertIn('kCurrentWriteContract', self.core)
+        self.assertIn('evidenceStateName', self.core)
+        self.assertIn('admissionName', self.core)
+        self.assertIn('evaluateAdmissions', self.core)
+        self.assertNotIn('write_path=0', self.adapter)
+        self.assertIn('write_path=%s', self.adapter)
+        self.assertIn('evidenceStateName(plan.owner)', self.adapter)
+        self.assertIn('stage=admission', self.adapter)
+        self.assertIn('stage=blockers', self.adapter)
+        self.assertIn('holder_basis=register-observation', self.adapter)
         self.assertIn('writes=0', self.adapter)
         self.assertIn('recovery=not-needed', self.adapter)
+
+    def test_contract_is_evidence_not_measured_voltage(self):
+        for token in ('enum class EvidenceState', 'Unproven = 0', 'Proven = 1',
+                      'Unknown = 2', 'evidenceStateName', 'evidenceStateName(plan.owner)',
+                      'unproven=owner_exclusive,vdd_dig,rollback', 'observed_holder_class'):
+            self.assertIn(token, self.core + '\n' + self.adapter)
+        for token in ('owner=%s vdd_dig=%s rollback=%s core_bus=%s core_bus_ok=%u',
+                      'stage=admission gpucc_access=%s bimc_bus=%s cx_op=%s',
+                      'admissionName(adm.core_access)'):
+            self.assertIn(token, self.adapter)
+        self.assertNotIn('vdd_dig=0', self.adapter)
+        self.assertNotIn('owner=0', self.adapter)
+        self.assertNotIn('rollback=0', self.adapter)
+        for token in ('enum class Admission', 'Granted = 0', 'Blocked = 1', 'Unknown = 2',
+                      'a.core_access = Admission::Blocked',
+                      'a.cx_operation = plan.write_allowed ? Admission::Granted : Admission::Blocked'):
+            self.assertIn(token, self.core)
+        host = read('tests/macos/cheeseburger_gpu_a2_core.cpp')
+        for token in ('evaluateAdmissions', 'Admission::Blocked', 'Admission::Unknown',
+                      'Admission::Granted', 'evidenceStateName(EvidenceState::Proven)'):
+            self.assertIn(token, host)
 
     def test_pvt1_cx_base_hw_ctrl_and_disable_contract_are_explicit(self):
         for token in ('0x05066004ULL', '0x05066008ULL',

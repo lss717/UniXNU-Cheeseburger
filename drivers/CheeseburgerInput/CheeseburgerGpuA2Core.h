@@ -392,23 +392,47 @@ struct Dependencies {
     ClockState cxo;
 };
 
+// Evidence states describe what has been proven.  They are not measured
+// register bits: "Unproven" is not a voltage reading and is not a claim that
+// no other holder exists.
+enum class EvidenceState : uint8_t {
+    Unproven = 0,
+    Proven = 1,
+    Unknown = 2,
+};
+
+static inline const char *evidenceStateName(EvidenceState state)
+{
+    switch (state) {
+    case EvidenceState::Proven: return "proven";
+    case EvidenceState::Unknown: return "unknown";
+    default: return "unproven";
+    }
+}
+
 struct WriteContract {
-    bool owner_exclusive;
-    bool upstream_vdd_dig;
-    bool rollback_verified;
+    EvidenceState owner_exclusive;
+    EvidenceState upstream_vdd_dig;
+    EvidenceState rollback_verified;
     bool write_path_enabled;
 };
 
 // Current GPU branch has no regulator/GDSC owner, cannot verify the RPM-owned
 // VDD_DIG rail, and cannot prove a shared-domain disable because PVT1 enables
-// qcom,no-status-check-on-disable.  Keep the kernel path strictly zero-write.
-constexpr WriteContract kCurrentWriteContract = {false, false, false, false};
+// qcom,no-status-check-on-disable.  All three contract fields are unproven,
+// not measured zero.  Keep the kernel path strictly zero-write.
+constexpr WriteContract kCurrentWriteContract = {
+    EvidenceState::Unproven,
+    EvidenceState::Unproven,
+    EvidenceState::Unproven,
+    false,
+};
 
 struct CxPlan {
     bool write_allowed;
-    bool owner_ok;
-    bool upstream_ok;
-    bool rollback_ok;
+    EvidenceState owner;
+    EvidenceState upstream;
+    EvidenceState rollback;
     bool core_bus_ok;
     bool write_path_enabled;
     const char *reason;
@@ -423,9 +447,9 @@ static inline CxPlan evaluateCxPlan(const Dependencies &deps,
     CxPlan plan = {};
     plan.cx_state = classifyCxState(cx);
     plan.core_bus = coreBusState(deps.bimc_gfx, deps.gpu_bimc_gfx);
-    plan.owner_ok = contract.owner_exclusive;
-    plan.upstream_ok = contract.upstream_vdd_dig;
-    plan.rollback_ok = contract.rollback_verified;
+    plan.owner = contract.owner_exclusive;
+    plan.upstream = contract.upstream_vdd_dig;
+    plan.rollback = contract.rollback_verified;
     plan.core_bus_ok = plan.core_bus == CoreBusState::Ready;
     plan.write_path_enabled = contract.write_path_enabled;
 
@@ -445,7 +469,9 @@ static inline CxPlan evaluateCxPlan(const Dependencies &deps,
     } else if (!plan.core_bus_ok) {
         plan.reason = plan.core_bus == CoreBusState::Unknown
                           ? "core-bus-unknown" : "core-bus-incomplete";
-    } else if (!plan.owner_ok || !plan.upstream_ok || !plan.rollback_ok) {
+    } else if (plan.owner != EvidenceState::Proven ||
+               plan.upstream != EvidenceState::Proven ||
+               plan.rollback != EvidenceState::Proven) {
         plan.reason = "write-contract-unqualified";
     } else if (!plan.write_path_enabled) {
         plan.reason = "write-path-disabled";
@@ -454,6 +480,61 @@ static inline CxPlan evaluateCxPlan(const Dependencies &deps,
         plan.reason = "write-ready";
     }
     return plan;
+}
+
+enum class Admission : uint8_t {
+    Granted = 0,
+    Blocked = 1,
+    Unknown = 2,
+};
+
+static inline const char *admissionName(Admission value)
+{
+    switch (value) {
+    case Admission::Granted: return "granted";
+    case Admission::Unknown: return "unknown";
+    default: return "blocked";
+    }
+}
+
+struct Admissions {
+    Admission gpucc_access;
+    Admission bimc_bus;
+    Admission cx_operation;
+    Admission core_access;
+};
+
+// Four independent admission questions for the A2a zero-write diagnostic:
+//   * GPUCC register access needs GPU_CFG_AHB observed on;
+//   * the GPU BImC path needs both BIMC_GFX and GPU_BIMC_GFX observed on;
+//   * a CX operation additionally needs every CX gate and the full write
+//     contract proven (EvidenceState::Proven);
+//   * GPU core access has no KGSL/SMMU/PAS/firmware evidence in this branch
+//     and is always blocked.  The core-bus register classification being
+//     "incomplete" is not a claim that the CX power domain is off.
+static inline Admissions evaluateAdmissions(const Dependencies &deps,
+                                            const CxPlan &plan)
+{
+    Admissions a = {};
+    if (deps.gpu_cfg_ahb == ClockState::On) {
+        a.gpucc_access = Admission::Granted;
+    } else if (deps.gpu_cfg_ahb == ClockState::Off) {
+        a.gpucc_access = Admission::Blocked;
+    } else {
+        a.gpucc_access = Admission::Unknown;
+    }
+
+    if (plan.core_bus == CoreBusState::Ready) {
+        a.bimc_bus = Admission::Granted;
+    } else if (plan.core_bus == CoreBusState::Unknown) {
+        a.bimc_bus = Admission::Unknown;
+    } else {
+        a.bimc_bus = Admission::Blocked;
+    }
+
+    a.cx_operation = plan.write_allowed ? Admission::Granted : Admission::Blocked;
+    a.core_access = Admission::Blocked;
+    return a;
 }
 
 static inline uint32_t cxEnableWriteValue(uint32_t base_raw)

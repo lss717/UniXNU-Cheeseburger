@@ -197,7 +197,9 @@ static inline void runGpuA2AOnce(void)
     const Dependencies deps = {gcc_ahb_state, gcc_bimc_state,
                                gcc_gpu_bimc_state, cxo_state};
     const CxPlan plan = evaluateCxPlan(deps, cx_raw, kCurrentWriteContract);
-    IOLog("CB-GA2 stage=cx-state state=%s holder=%s own_vote=0 result=%s\n",
+    const Admissions adm = evaluateAdmissions(deps, plan);
+    IOLog("CB-GA2 stage=cx-state state=%s holder=%s holder_basis=register-observation "
+          "own_vote=0 result=%s\n",
           cxStateName(plan.cx_state), cxHolderName(plan.cx_state),
           plan.write_allowed ? "ready" : "skip");
     IOLog("CB-GA2 stage=bus-check gpucc_access=%s bimc_gfx=%s "
@@ -205,10 +207,20 @@ static inline void runGpuA2AOnce(void)
           clockStateName(gcc_ahb_state), clockStateName(gcc_bimc_state),
           clockStateName(gcc_gpu_bimc_state), coreBusStateName(plan.core_bus),
           clockStateName(cxo_state));
-    IOLog("CB-GA2 stage=write-contract result=skip reason=%s "
-          "write_path=0 owner=%u vdd_dig=%u rollback=%u core_bus=%u\n",
-          plan.reason, plan.owner_ok ? 1U : 0U, plan.upstream_ok ? 1U : 0U,
-          plan.rollback_ok ? 1U : 0U, plan.core_bus_ok ? 1U : 0U);
+    IOLog("CB-GA2 stage=admission gpucc_access=%s bimc_bus=%s cx_op=%s "
+          "core_access=%s\n",
+          admissionName(adm.gpucc_access), admissionName(adm.bimc_bus),
+          admissionName(adm.cx_operation), admissionName(adm.core_access));
+    IOLog("CB-GA2 stage=write-contract result=skip reason=%s write_path=%s "
+          "owner=%s vdd_dig=%s rollback=%s core_bus=%s core_bus_ok=%u\n",
+          plan.reason, plan.write_path_enabled ? "enabled" : "disabled",
+          evidenceStateName(plan.owner), evidenceStateName(plan.upstream),
+          evidenceStateName(plan.rollback), coreBusStateName(plan.core_bus),
+          plan.core_bus_ok ? 1U : 0U);
+    IOLog("CB-GA2 stage=blockers unproven=owner_exclusive,vdd_dig,rollback,"
+          "write_path observed_cx_state=%s observed_holder_class=%s "
+          "core_access=blocked\n",
+          cxStateName(plan.cx_state), cxHolderName(plan.cx_state));
     IOLog("CB-GA2 stage=cx-action result=skip reason=%s writes=0 recovery=not-needed\n",
           plan.reason);
     IOLog("CB-GA2 stage=done result=observed reason=%s mmio_reads=%u writes=0 "
