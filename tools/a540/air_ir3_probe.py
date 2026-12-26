@@ -266,7 +266,7 @@ def ensure_zlib(workdir: Path, spec: dict[str, Any], env: dict[str, str], jobs: 
         source.parent.mkdir(parents=True, exist_ok=True)
         if not source.is_dir():
             with tarfile.open(archive, "r:gz") as archive_file:
-                archive_file.extractall(source.parent)
+                archive_file.extractall(source.parent, filter="data")
         run(["sh", "./configure", f"--prefix={prefix}"], cwd=source, env=env, timeout=120)
         run(["make", f"-j{jobs}"], cwd=source, env=env, timeout=300)
         run(["make", "install"], cwd=source, env=env, timeout=120)
@@ -369,19 +369,19 @@ def parse_report_line(text: str) -> dict[str, Any]:
 
 def classify_ir3_log(text: str) -> dict[str, Any]:
     lines = text.splitlines()
-    disasm_lines = []
+    disasm_lines: list[str] = []
     in_disasm = False
     for line in lines:
-        if "; NIR compiler:" in line or line.startswith("; IR3"):
+        if ": NIR compiler" in line:
             in_disasm = True
         if in_disasm:
             disasm_lines.append(line)
     instructions = []
     for line in disasm_lines:
         stripped = line.strip()
-        if not stripped or stripped.startswith(";") or stripped.startswith("00000000:"):
+        if not stripped or stripped.startswith(";") or stripped.startswith("@"):
             continue
-        if re.match(r"^[0-9a-fA-F]{4,}:", stripped):
+        if re.match(r"^[a-z][a-z0-9_.]*\b", stripped):
             instructions.append(stripped)
     registers = sorted({int(value) for value in re.findall(r"\br(\d+)\b", "\n".join(disasm_lines))})
     return {"line_count": len(lines), "disassembly_lines": len(disasm_lines),
@@ -429,11 +429,12 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         require(query_json["gpu_id"] == 540 and query_json["name"] == spec["target"]["expected_fd_name"],
                 f"A540 query resolved to {query_json['name']}/{query_json['gpu_id']}")
 
-        control = temp / "gen5_control.vert"
-        control.write_text("#version 450\nvoid main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); }\n")
+        control = temp / "gen5_control.tgsi"
+        control.write_text("VERT\nDCL IN[0]\nDCL OUT[0], POSITION\nDCL TEMP[0]\n"
+                           "MOV TEMP[0], IN[0]\nMOV OUT[0], TEMP[0]\nEND\n")
         control_run = run([tools["ir3_compiler"], "--chip-id", spec["target"]["physical_chip_id"], control],
                           env=env, timeout=120)
-        require("; NIR compiler:" in control_run.stdout, "gen5 GLSL control did not reach IR3 compilation")
+        require(": NIR compiler" in control_run.stdout, "gen5 TGSI-to-NIR-to-IR3 control did not reach compilation")
         control_stats = classify_ir3_log(control_run.stdout)
 
         compile_results: dict[str, Any] = {}
@@ -493,7 +494,7 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
             "ir3_compiler_sha256": sha256_file(tools["ir3_compiler"]),
             "stage_link_probe_sha256": sha256_file(tools["stage_link_probe"]),
         },
-        "gen5_control": {"chip_query": query_json, "glsl_to_ir3": control_stats},
+        "gen5_control": {"chip_query": query_json, "tgsi_to_nir_to_ir3": control_stats},
         "shaders": compile_results,
         "stage_link": {"positive": positive_json, "negative": negative_json,
                        "negative_pair": "RenderBox#0 plane__vertex -> QuartzCore#17 upsample_frag_lpf"},
