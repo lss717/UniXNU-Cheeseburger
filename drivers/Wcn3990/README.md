@@ -532,7 +532,8 @@ item. Value 384 is the MSM8998 RPM turbo voltage level used by the stock
 Each request is sent once and polled for up to 2 seconds for a complete reply.
 X requires `answered=1`, matching `msg#`, and no `err` item before proceeding.
 MX is sent only after CX is accepted and both queues are drained again. X does
-not retry, reset a queue, touch clocks, reset MPSS or load firmware.
+not send `swen`, retry, reset a queue, touch clocks, reset MPSS or load
+firmware; Y adds the enable vote and GCC clock gates described below.
 
 Expected log markers are `CB-WX n=4 vote_send=3 msg=1 type=78637772 value=384`,
 `CB-WX n=4 reply=1 msg=1 match=1 err=0`, `CB-WX n=4 cx ... ok=1`, then the
@@ -542,3 +543,43 @@ final line reports `cx=0 mx=0`.
 
 - https://github.com/torvalds/linux/blob/master/drivers/pmdomain/qcom/rpmpd.c
 - https://github.com/torvalds/linux/blob/master/drivers/regulator/rpm-smd-regulator.c
+
+## Y — CX/MX enable vote and MSS GCC clock gates (w1=21)
+
+Y first repeats X and requires both `CB-WX ... cx ... ok=1` and
+`CB-WX ... mx ... ok=1`, then sends two bounded active `swen=1` requests with
+the same `rwcx`/`rwmx`, id 0, `service_type="req\0"` format: `msg_id` 3 for
+CX and 4 for MX. This mirrors the stock regulator enable path after the
+`vlvl=384` level votes. Each reply must have `answered=1`, matching `msg#`
+and no `err`; both RPM queues must drain before the next request. No request
+is retried.
+
+After both `swen` votes succeed, Y maps the GCC window and applies the six
+upstream MSM8998 MSS clock enables in the Linux `pil_mss_enable_clks` order:
+
+- `iface_clk`: clear the branch gate in `GCC_MSS_CFG_AHB_CBCR` (`0x8a000`
+  bit 0);
+- `bus_clk`: clear `GCC_BIMC_MSS_Q6_AXI_CBCR` (`0x4401c` bit 0);
+- `mem_clk`: set `GCC_APCS_CLOCK_BRANCH_ENA_VOTE` (`0x52004` bit 10) and
+  wait for `GCC_BOOT_ROM_AHB_CBCR` (`0x38004`);
+- `gpll0_mss_clk`: set `GCC_APCS_CLOCK_BRANCH_ENA_VOTE_1` (`0x5200c`
+  bit 2);
+- `snoc_axi_clk`: clear `GCC_MSS_SNOC_AXI_CBCR` (`0x8a03c` bit 0);
+- `mnoc_axi_clk`: clear `GCC_MSS_MNOC_BIMC_AXI_CBCR` (`0x8a004` bit 0).
+
+Y records `GCC_MSS_Q6_BIMC_AXI_CBCR` (`0x8a040`), `GCC_BOOT_ROM_BCR`
+(`0x38000`) and `GCC_MSS_RESTART` (`0x79000`) before and after, but never
+writes those registers. Branch clocks are considered on when bits 31:28 are
+`0x0` or `0x2`; each write is polled for at most 100 ms and the sequence stops
+at the first failure. Y then releases the GCC mapping and performs no Q6,
+RMB, reset, firmware load, or further RPM traffic.
+
+Expected markers are `CB-WY n=4 swen cx ... ok=1`,
+`CB-WY n=4 swen mx ... ok=1`, `CB-WY n=4 before ...`,
+`CB-WY n=4 iface ... ok=1` through `mnoc ... ok=1`, and
+`CB-WY n=4 clocks done iface=1 bus=1 mem=1 gpll0=1 snoc=1 mnoc=1 ...`.
+If CX/MX votes or either `swen` is rejected, no GCC register is written.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-msa.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-gcc-8998.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/regulator/rpm-smd-regulator.c
