@@ -207,12 +207,11 @@ static bool validate_nir_resources(nir_shader *nir,
 {
    for (unsigned i = 0; i < info->num_resources; i++) {
       const struct air_resource *resource = &info->resources[i];
-      for (unsigned j = 0; j < i; j++) {
-         if (info->resources[j].kind == resource->kind &&
-             info->resources[j].index == resource->index)
-            return set_error(error, error_size,
-                             "duplicate AIR resource binding %s%s", "", "");
-      }
+      /* A module may expose two argument names which alias one Metal binding.
+       * RenderBox#43 resolve_color_fragment does this for image index 0
+       * (image_tex and packed_tex); NIR has one storage image at that
+       * binding.  Validate existence and bounds, but do not turn an AIR
+       * alias into a fabricated duplicate-binding failure. */
       switch (resource->kind) {
       case AIR_RESOURCE_CONSTANT_BUFFER:
          if (resource->index >= nir->info.num_ubos)
@@ -302,11 +301,13 @@ compile_air(struct ir3_compiler *compiler, const char *path,
    compiled->info = info;
 
    if (info.stage != expected_stage) {
-      set_error(error, error_size, "AIR stage mismatch: expected %s%s", stage_name(expected_stage), "");
+      set_error(error, error_size, "AIR stage mismatch: got %s, expected %s",
+                stage_name(info.stage), stage_name(expected_stage));
       return NULL;
    }
    if (!info.entry_point || strcmp(info.entry_point, expected_entry)) {
-      set_error(error, error_size, "AIR entry name mismatch: expected %s%s", expected_entry, "");
+      set_error(error, error_size, "AIR entry name mismatch: got %s, expected %s",
+                info.entry_point ? info.entry_point : "(null)", expected_entry);
       return NULL;
    }
    if (nir->info.stage != expected_stage) {
@@ -364,6 +365,14 @@ static int find_info_varying(const struct air_shader_info *info, unsigned slot)
    return -1;
 }
 
+static unsigned
+varying_base_type(const struct compiled_air *compiled, nir_variable_mode mode,
+                  unsigned slot)
+{
+   nir_variable *var = find_nir_variable(compiled->nir, mode, slot);
+   return var ? (unsigned)glsl_get_base_type(var->type) : 0xffffffffu;
+}
+
 static int find_ir3_output(const struct ir3_shader_variant *variant, unsigned slot)
 {
    for (unsigned i = 0; i < variant->outputs_count; i++)
@@ -405,6 +414,16 @@ static bool check_stage_link(const struct compiled_air *vs,
             snprintf(error, error_size, "slot %u: varying width mismatch (VS %u, FS %u)",
                      fs_varying->slot, vs_varying->components, fs_varying->components);
          }
+         valid = false;
+         continue;
+      }
+      unsigned vs_base = varying_base_type(vs, nir_var_shader_out, fs_varying->slot);
+      unsigned fs_base = varying_base_type(fs, nir_var_shader_in, fs_varying->slot);
+      if (vs_base != fs_base) {
+         if (valid)
+            snprintf(error, error_size,
+                     "slot %u: varying base type mismatch (VS %u, FS %u)",
+                     fs_varying->slot, vs_base, fs_base);
          valid = false;
          continue;
       }
@@ -471,10 +490,20 @@ static void print_compiled_object(const struct compiled_air *compiled)
       const struct air_constant_value *value = &compiled->constants[i];
       if (i)
          putchar(',');
+      const bool overridden = compiled->override.active &&
+         compiled->override.index == value->index;
+      const char *provenance;
+      if (overridden)
+         provenance = value->supplied ?
+            (value->bits ? "synthetic_nonzero_override" : "synthetic_zero_override") :
+            "synthetic_missing_override";
+      else
+         provenance = value->supplied ?
+            (value->bits ? "module_supplied_nonzero" : "module_supplied_zero") :
+            "missing_defaulted_to_zero";
       printf("{\"index\":%u,\"bits\":%" PRIu64 ",\"supplied\":%s,\"provenance\":\"%s\"}",
              value->index, value->bits, value->supplied ? "true" : "false",
-             value->supplied ? (value->bits ? "explicit_nonzero" : "explicit_zero") :
-                               "missing_defaulted_to_zero");
+             provenance);
    }
    printf("],\"override\":");
    if (compiled->override.active) {

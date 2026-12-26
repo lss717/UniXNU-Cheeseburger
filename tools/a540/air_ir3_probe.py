@@ -74,6 +74,20 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def local_mesa_patches(spec: dict[str, Any]) -> list[tuple[Path, str, str]]:
+    patches = spec.get("local_patches", {})
+    require(bool(patches), "manifest does not pin the local A540 Mesa patch")
+    root = ROOT.resolve()
+    result: list[tuple[Path, str, str]] = []
+    for relative, expected in sorted(patches.items()):
+        path = (ROOT / relative).resolve()
+        require(path == root or root in path.parents,
+                f"local Mesa patch escapes the repository: {relative}")
+        _verify_file(path, expected, f"local Mesa patch {relative}")
+        result.append((path, relative, expected))
+    return result
+
+
 def run(command: list[str] | list[Path], *, cwd: Path | None = None, env: dict[str, str] | None = None,
         timeout: int = 900, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
     rendered = [str(item) for item in command]
@@ -139,9 +153,11 @@ def ensure_mesa_source(workdir: Path, spec: dict[str, Any], tarball: Path | None
             expected = json.loads(marker.read_text())
         except json.JSONDecodeError:
             expected = {}
+        local_hashes = {relative: digest for _, relative, digest in local_mesa_patches(spec)}
         if (expected.get("mesa") == mesa["tarball_sha256"] and
                 expected.get("hakios") == spec["upstream"]["hakios"]["commit"] and
-                expected.get("probe") == sha256_file(PROBE_C)):
+                expected.get("probe") == sha256_file(PROBE_C) and
+                expected.get("local_patches") == local_hashes):
             return target
     if target.exists():
         shutil.rmtree(target)
@@ -177,6 +193,9 @@ def patch_mesa(mesa_dir: Path, hakios: Path, spec: dict[str, Any]) -> None:
     for relative in patch_names:
         _verify_file(hakios / relative, spec["upstream"]["hakios"]["patches"][relative], f"Hakios {relative}")
         run(["patch", "-p1", "--batch", "--forward", "-i", hakios / relative], cwd=mesa_dir, timeout=120)
+    for local_patch, relative, _ in local_mesa_patches(spec):
+        print(f"apply local Mesa patch {relative}")
+        run(["patch", "-p1", "--batch", "--forward", "-i", local_patch], cwd=mesa_dir, timeout=120)
     probe_target = mesa_dir / "src/gallium/drivers/freedreno/a540_stage_link_probe.c"
     shutil.copyfile(PROBE_C, probe_target)
     meson_file = mesa_dir / "src/gallium/drivers/freedreno/meson.build"
@@ -186,7 +205,9 @@ def patch_mesa(mesa_dir: Path, hakios: Path, spec: dict[str, Any]) -> None:
     marker = mesa_dir / ".unixnu-a540-patched"
     marker.write_text(json.dumps({"mesa": spec["upstream"]["mesa"]["tarball_sha256"],
                                   "hakios": spec["upstream"]["hakios"]["commit"],
-                                  "probe": sha256_file(PROBE_C)}, sort_keys=True) + "\n")
+                                  "probe": sha256_file(PROBE_C),
+                                  "local_patches": {relative: digest for _, relative, digest in
+                                                    local_mesa_patches(spec)}}, sort_keys=True) + "\n")
 
 
 def ensure_python_tools(workdir: Path) -> tuple[Path, dict[str, str]]:
@@ -615,12 +636,13 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         for index_text in library_spec["required_modules"]:
             index = int(index_text)
             selected[f"{library}#{index}"] = modules[index]
-    for key, expected in spec.get("negative_link_modules", {}).items():
-        module = by_key[key]
-        require(module.index == expected["index"] and module.name == expected["name"] and
-                module.wrapper_sha256 == expected["wrapper_sha256"] and
-                module.bitcode_sha256 == expected["bitcode_sha256"],
-                f"{key}: negative-link module differs from the pin")
+    for group in ("negative_link_modules", "negative_type_modules"):
+        for key, expected in spec.get(group, {}).items():
+            module = by_key[key]
+            require(module.index == expected["index"] and module.name == expected["name"] and
+                    module.wrapper_sha256 == expected["wrapper_sha256"] and
+                    module.bitcode_sha256 == expected["bitcode_sha256"],
+                    f"{key}: {group} module differs from the pin")
     require(len(all_modules) == 188, f"expected 188 library modules, found {len(all_modules)}")
 
     with tempfile.TemporaryDirectory(prefix="a540-ir3-") as temp_name:
@@ -719,7 +741,10 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
             else:
                 require(len(constants) == 1 and constants[0]["supplied"] is False,
                         "RenderBox#5 missing constant provenance changed")
+            value_source = ("hakios_missing_default_zero" if name == "missing" else
+                            f"probe_override_{fc_value}")
             constant_variants.append({"variant": name, "override": override,
+                                      "value_source": value_source, "is_ca_value": False,
                                       "nir_report": nir_report, "mesa_variant": compact_probe(probe_data)})
 
         def link_pair(vs_key: str, fs_key: str) -> dict[str, Any]:
@@ -756,6 +781,27 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         negative_missing = link_refusal("RenderBox#0", "QuartzCore#17", "no vertex output")
         negative_width = link_refusal("QuartzCore#8", "QuartzCore#17", "width mismatch")
         negative_name = link_refusal("QuartzCore#3", "RenderBox#6", "name mismatch")
+        negative_type = link_refusal("QuartzCore#2", "RenderBox#42", "base type mismatch")
+
+        def compile_refusal(bitcode: Path, entry: str, stage: str,
+                            expected_text: str) -> dict[str, Any]:
+            attempt = _attempt([tools["stage_link_probe"], "--compile",
+                                spec["target"]["physical_chip_id"], bitcode, entry, stage],
+                               env, 60)
+            message = _short_error(attempt["stderr"] or attempt["stdout"], "probe refused input")
+            require(not attempt["timed_out"] and attempt["returncode"] not in (0, None),
+                    f"compile precondition {expected_text!r} was not refused")
+            require(expected_text in message,
+                    f"compile precondition refusal lacks {expected_text!r}: {message}")
+            return {"returncode": attempt["returncode"], "expected_error": expected_text,
+                    "actual_error": message}
+
+        compile_preconditions = {
+            "wrong_entry": compile_refusal(bitcodes["QuartzCore#2"], "not_upsample_vert_lpf",
+                                           "vertex", "AIR entry name mismatch"),
+            "wrong_stage": compile_refusal(bitcodes["QuartzCore#2"], "upsample_vert_lpf",
+                                           "fragment", "AIR stage mismatch"),
+        }
 
         corpus = compile_corpus(all_modules, bitcodes, spec["target"]["physical_chip_id"], tools, env, output, jobs)
         (output / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
@@ -769,6 +815,7 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
             "mesa": spec["upstream"]["mesa"]["commit"],
             "mesa_tag": spec["upstream"]["mesa"]["tag"],
             "libdrm": spec["upstream"]["libdrm"]["commit"],
+            "local_mesa_patches": {relative: digest for _, relative, digest in local_mesa_patches(spec)},
         },
         "tools": {
             "air2nir_sha256": sha256_file(tools["air2nir"]),
@@ -783,7 +830,8 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                                        "note": "The missing-value variant is a synthetic zero fallback, not a CoreAnimation constant."},
         "stage_link": {"positive": positive_json, "additional_positive": additional_links,
                        "negative": negative_missing, "negative_width": negative_width,
-                       "negative_name": negative_name},
+                       "negative_type": negative_type, "negative_name": negative_name,
+                       "compile_preconditions": compile_preconditions},
         "corpus_summary": {"total": corpus["total"], "stages": corpus["stages"],
                            "failure_count": corpus["failure_count"], "report": "corpus.json"},
         "qualification": {"air_container": True, "nir": True, "ir3": True,
