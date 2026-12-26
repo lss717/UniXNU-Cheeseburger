@@ -45,6 +45,9 @@ using cheeseburger_gpu_a2a3::kSpinMaxItersPreDelay;
 using cheeseburger_gpu_a2a3::kSpinMaxItersShort;
 using cheeseburger_gpu_a2a3::kSpinMaxItersSettle;
 using cheeseburger_gpu_a2a3::kSpinSettleMaxUs;
+using cheeseburger_gpu_a2a2::PrereqResult;
+using cheeseburger_gpu_a2a3::cxRequestValue;
+using cheeseburger_gpu_a2a3::cxWithdrawValue;
 
 // PVT1 /soc/qcom,gdsc@5066094 (gdsc_gpu_gx) + clock-gpu-8998.c / hwio header.
 constexpr uint32_t kGpuccGxGdscrOffset = 0x00001094U;      // GX_GDSCR
