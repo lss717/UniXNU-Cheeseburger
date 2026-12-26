@@ -483,3 +483,34 @@ ACKed when one was seen, `openAck=1`, `localOpen=1` and drained TX
 been accepted; the next mode may send a bounded `rpm_requests` request.
 
 - https://github.com/xVanTuring/UniXNU-tb128fu/blob/a9c3863dedbee6f319bff16d3b609ec6cef409bf/package/RpmGlink.cpp
+
+## W — one bounded RPM request (w1=19)
+
+W runs the V version and `rpm_requests` OPEN handshake first, then uses the
+known-good V0 SMD RPM request format at sample 4 once `CB-WV ready=1` and both
+RPM queues are drained. The single request is a deliberately nonexistent
+resource, so it exercises the request path and the RPM reply without changing
+any real voltage or clock:
+
+- one TX_DATA frame (cmd 9, lcid 1, param2 0, chunk 40, left 0);
+- payload `qcom_rpm_header { service_type="req\0", length=32 }`,
+  `qcom_rpm_request { msg_id=1, flags=0 active, type=0x7a7a7a7a "zzzz",
+  id=0, data_len=12 }` and `{ key="vlvl", nbytes=4, value=0 }`.
+
+The 40-byte payload is followed by the normal TX barrier and APCS doorbell.
+W polls the RX FIFO for up to 2 seconds, consuming complete frames and
+printing `CB-WX` rows. A reply is a TX_DATA frame whose payload starts with
+`service_type="req\0"` and contains a list of `{ msg_type, length, data }`
+items: `"msg#"` carries the request id and `"err"` carries a text message
+when the resource is rejected. `answered=1` means at least one such item was
+parsed, `matched=1` means `msg#` was 1, and `error=1` means an `"err"` item
+was present. The expected result for `"zzzz"` is a matched msg id and an
+error such as `resource does not exist`; that proves request framing and
+reply parsing without touching CX, MX, a clock or MPSS. No retry is made and
+no second request is sent. X may later send the real CX/MX level votes only
+after W has shown a complete reply.
+
+- https://github.com/torvalds/linux/blob/master/drivers/soc/qcom/smd-rpm.c
+- https://github.com/torvalds/linux/blob/master/include/linux/soc/qcom/smd-rpm.h
+- https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/clk-smd-rpm.c
+- https://github.com/torvalds/linux/blob/master/drivers/pmdomain/qcom/rpmpd.c

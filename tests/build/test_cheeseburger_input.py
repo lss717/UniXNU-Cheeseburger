@@ -611,7 +611,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 18', source)
+        self.assertIn('probe >= 1 && probe <= 19', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -625,13 +625,24 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 18', source)
+        self.assertIn('probe >= 1 && probe <= 19', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
                       'rpm_requests', '0x5f6d7072u', '0x75716572u', '0x73747365u'):
             self.assertIn(token, source)
         self.assertIn('afterTx.tail == afterTx.head', source)
+
+    def test_w1_rpm_request_probe_is_bounded_and_safe(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (probe == 19 && sample >= 2) w1RpmOpen(sample);', source)
+        self.assertIn('if (probe == 19 && sample == 4) w1RpmRequest(sample);', source)
+        for token in ('CB-WX', 'w1RpmRequest(', 'w1RpmRequestPoll(',
+                      'w1RpmParseAnswer(', '0x00716572u', '0x7a7a7a7au',
+                      '0x6c766c76u', '0x2367736du', '0x00727265u', 'msgId = 1'):
+            self.assertIn(token, source)
+        self.assertIn('ms <= 2000', source)
+        self.assertIn('w1RpmRequestSent', source)
 
 
 if __name__ == '__main__':
