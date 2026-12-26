@@ -186,7 +186,7 @@ int main()
     // Only bit 0 of the CX GDSCR is ever modified.
     assert(cxRequestValue(0x00222001U) == 0x00222000U);
     assert(cxWithdrawValue(0x00222000U) == 0x00222001U);
-    assert((cxRequestValue(0x80222001U) & ~kCxSwCollapseMask) == 0x80222001U);
+    assert((cxRequestValue(0x80222001U) | kCxSwCollapseMask) == 0x80222001U);
     assert((cxWithdrawValue(0x00222004U) & ~kCxSwCollapseMask) == 0x00222004U);
     assert(kCxSwCollapseMask == 1U);
     assert(kCxHwControlMask == 2U && kCxSwOverrideMask == 4U);
