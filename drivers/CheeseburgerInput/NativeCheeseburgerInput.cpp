@@ -2404,7 +2404,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2728,6 +2728,9 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
             if (lateRmb) {
                 const unsigned lateMs[] = {72u, 80u, 88u, 96u, 104u, 112u, 120u, 128u};
                 unsigned next = 0;
+                bool readySeen = false;
+                uint64_t readyUs = 0;
+                uint32_t readyMba = 0;
                 while (next < sizeof(lateMs) / sizeof(lateMs[0])) {
                     uint64_t ticks = 0;
                     clock_interval_to_absolutetime_interval(
@@ -2743,15 +2746,75 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
                     const uint64_t us = ns / 1000u;
                     IOLog("CB-AK n=4 s%u us=%llu pbl=%x mba=%x\n",
                           lateMs[next], static_cast<unsigned long long>(us), pbl, mba);
+                    if (pbl == 1u && (mba == 1u || mba == 2u)) {
+                        readySeen = true;
+                        readyUs = us;
+                        readyMba = mba;
+                        if (postReady) break;
+                    }
                     do { ++next; } while (next < sizeof(lateMs) / sizeof(lateMs[0]) &&
-                                           us >= lateMs[next]);
+                                           us >= static_cast<uint64_t>(lateMs[next]) * 1000u);
                 }
-                uint64_t endNs = 0;
-                absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
-                IOLog("CB-AK n=4 rmb-done us=%llu\n",
-                      static_cast<unsigned long long>(endNs / 1000u));
-            }
-        }
+                if (!postReady) {
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog("CB-AK n=4 rmb-done us=%llu\n",
+                          static_cast<unsigned long long>(endNs / 1000u));
+                } else if (!readySeen) {
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog("CB-AL n=4 not-ready us=%llu\n",
+                          static_cast<unsigned long long>(endNs / 1000u));
+                    releaseMaps();
+                    return;
+                } else {
+                    IOLog("CB-AL n=4 ready us=%llu pbl=1 mba=%x\n",
+                          static_cast<unsigned long long>(readyUs), readyMba);
+                    uint32_t lastPbl = 1u, lastMba = readyMba;
+                    bool changed = false;
+                    const unsigned stepMs = 10u;
+                    const unsigned steps = 40u;
+                    for (unsigned s = 1; s <= steps; ++s) {
+                        uint64_t ticks = 0;
+                        clock_interval_to_absolutetime_interval(
+                            (readyUs / 1000u) + s * stepMs, kMillisecondScale, &ticks);
+                        while (mach_absolute_time() < t0 + ticks) {
+                            IOSleep(1);
+                        }
+                        uint64_t ns = 0;
+                        absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+                        const uint64_t us = ns / 1000u;
+                        if ((s % 5u) == 0u) {
+                            IOLog("CB-AL n=4 alive us=%llu\n",
+                                  static_cast<unsigned long long>(us));
+                        }
+                        const uint32_t pbl = readMmio(rmb, 0x04);
+                        const uint32_t mba = readMmio(rmb, 0x0c);
+                        if (pbl != lastPbl || mba != lastMba) {
+                            changed = true;
+                            IOLog("CB-AL n=4 chg us=%llu pbl=%x(%d) mba=%x(%d)\n",
+                                  static_cast<unsigned long long>(us),
+                                  pbl, static_cast<int32_t>(pbl),
+                                  mba, static_cast<int32_t>(mba));
+                            lastPbl = pbl;
+                            lastMba = mba;
+                            if (static_cast<int32_t>(pbl) < 0 ||
+                                static_cast<int32_t>(mba) < 0) {
+                                break;
+                            }
+                        }
+                    }
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog("CB-AL n=4 obs-done us=%llu pbl=%x(%d) mba=%x(%d) chg=%u timeout=%u\n",
+                          static_cast<unsigned long long>(endNs / 1000u),
+                          lastPbl, static_cast<int32_t>(lastPbl),
+                          lastMba, static_cast<int32_t>(lastMba),
+                          unsigned(changed), unsigned(!changed));
+                    releaseMaps();
+                    return;
+                }
+            }        }
         IODelay(50000);
         IOLog("CB-AG n=4 exec-release reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
               readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
@@ -3017,7 +3080,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 32)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 33)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -3063,16 +3126,16 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 32;
+                const bool mbaStartMode = probe >= 23 && probe <= 33;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
                     w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,
-                                  probe == 26, probe == 27, probe == 28 || probe == 31 || probe == 32,
-                                  probe == 29 || probe == 30, probe == 30, probe == 31 || probe == 32,
-                                  probe == 32);
+                                  probe == 26, probe == 27, probe == 28 || probe == 31 || probe == 32 || probe == 33,
+                                  probe == 29 || probe == 30, probe == 30, probe == 31 || probe == 32 || probe == 33,
+                                  probe == 32 || probe == 33, probe == 33);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
