@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "a540"))
+import air_ir3_probe as probe  # noqa: E402
+
+
+class ProbeParsingTests(unittest.TestCase):
+    def test_interface_parser_reads_fields_resources_and_varyings(self):
+        text = (
+            "entry=upsample_frag_lpf\tstage=fragment\n"
+            "inputs_read=0x1f\n"
+            "varying\tslot=32\tcomponents=4\tname=texmat0\n"
+            "resource\tkind=3\tindex=3\tsize=0\tname=texture0\tset=-1\tid=-1\tread=1\twrite=0\tir_write=0\n"
+            "note\tone explicit caveat\n"
+        )
+        parsed = probe.parse_interface(text)
+        self.assertEqual("upsample_frag_lpf", parsed["fields"]["entry"])
+        self.assertEqual("fragment", parsed["fields"]["stage"])
+        self.assertEqual(32, parsed["entries"][0]["slot"])
+        self.assertEqual(3, parsed["entries"][1]["index"])
+        self.assertEqual(["one explicit caveat"], parsed["notes"])
+
+    def test_report_line_parser_requires_module_and_preserves_error(self):
+        parsed = probe.parse_report_line("module=x\treader=ok\ttranslate=ok\tnir_instrs=18\tnotes=a;b\n")
+        self.assertEqual("x", parsed["module"])
+        self.assertEqual("ok", parsed["translate"])
+        self.assertEqual(18, parsed["nir_instrs"])
+        with self.assertRaises(probe.ProbeError):
+            probe.parse_report_line("nothing here\n")
+
+    def test_ir3_classifier_counts_only_disassembly_region(self):
+        log = "; NIR compiler:\nsome nir\n\n; IR3 assembly:\n  0000: mov r0, r1\n  r2 = add r0, r1\n  0010: mov r2, r1\n; comment\n"
+        result = probe.classify_ir3_log(log)
+        self.assertEqual(8, result["line_count"])
+        self.assertEqual(2, result["instruction_like_lines"])
+        self.assertEqual([0, 1, 2], result["register_numbers"])
+        self.assertEqual(2, result["max_register_number"])
+
+    def test_pinned_upstream_and_safety_scope(self):
+        spec = json.loads((ROOT / "tools/a540/target_20g81.json").read_text())
+        self.assertEqual("63fc2b4633bac3af8e57dadab9f5a8d4cb940438", spec["upstream"]["hakios"]["commit"])
+        self.assertEqual("742a20f48c59e8649533c84c4d49dd95b403f5da", spec["upstream"]["mesa"]["commit"])
+        self.assertEqual("76a1e97a9a7c29fa3035bb370d654791bdc23d90", spec["upstream"]["libdrm"]["commit"])
+        c_source = (ROOT / "tools/a540/a540_stage_link_probe.c").read_text()
+        self.assertNotIn("/dev/", c_source)
+        self.assertNotIn("mmap(", c_source)
+        python_source = (ROOT / "tools/a540/air_ir3_probe.py").read_text()
+        self.assertNotIn("fastboot", python_source)
+        self.assertNotIn("ssh ", python_source)
+
+
+if __name__ == "__main__":
+    unittest.main()
