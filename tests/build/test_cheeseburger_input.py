@@ -613,7 +613,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 23', source)
+        self.assertIn('probe >= 1 && probe <= 24', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -627,7 +627,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 23', source)
+        self.assertIn('probe >= 1 && probe <= 24', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -648,7 +648,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 23', source)
+        self.assertIn('probe >= 1 && probe <= 24', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -709,11 +709,12 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
-        self.assertIn('if (probe == 23 && sample >= 2) w1RpmOpen(sample);', source)
-        self.assertIn('if (probe == 23 && sample == 4) w1RpmVote(sample);', source)
-        self.assertIn('if (probe == 23 && sample == 4) w1MssClockEnable(sample);', source)
-        self.assertIn('if (probe == 23 && sample == 4) w1MssProxyClockVotes(sample);', source)
-        self.assertIn('if (probe == 23 && sample == 4) w1MssMbaStart(sample);', source)
+        self.assertIn('const bool mbaStartMode = probe == 23 || probe == 24;', source)
+        self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
+        self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
+        self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
+        self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
+        self.assertIn('if (mbaStartMode && sample == 4) w1MssMbaStart(sample, probe == 24);', source)
         start = source.index('static void w1MssMbaStart')
         end = source.index('static void w1MssClocks', start)
         function = source[start:end]
@@ -726,12 +727,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'readMmio(q6, 0x14)', 'readMmio(q6, 0x30)', 'readMmio(q6, 0x34)', 'readMmio(q6, 0xc4)',
                       'bhs62=%x ok=%u', 'mempwr=%x', 'pbl=%x',
                       'mba status=%x proto=%x meta=%x debug=%x ok=%u',
-                      'done mba=1 modem=0', 'w1MssClocksOk', 'w1MssProxyOk'):
+                      'done mba=1 modem=0', 'w1MssClocksOk', 'w1MssProxyOk',
+                      'if (holdReset)', 'CB-AA n=4 hold reset=%x gfmux=%x pwr=%x mem=%x'):
             self.assertIn(token, function)
         self.assertNotIn('0x8d000000', function)
         self.assertIn('cbScmAssignMba(kMbaBase, 0x100000ULL)', function)
         self.assertLess(function.index('copy=%u'), function.index('cbScmAssignMba'))
         self.assertLess(function.index('cbScmAssignMba'), function.index('writeMmio(restart, 0, 0u)'))
+        hold_at = function.index('if (holdReset)')
+        self.assertLess(function.index('CB-AA n=4 hold', hold_at), function.index('writeMmio(q6, 0x14, reset);', hold_at))
+        self.assertLess(function.index('writeMmio(q6, 0x14, reset);', hold_at),
+                        function.index('writeMmio(q6, 0x20, gfmux);', hold_at))
         helpers_start = source.index('constexpr uint32_t kScmSipBase', source.index('Qualcomm TZ SCM interface'))
         helpers = source[helpers_start:start]
         for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',

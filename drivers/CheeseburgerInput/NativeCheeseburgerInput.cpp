@@ -2391,7 +2391,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample)
+static void w1MssMbaStart(unsigned sample, bool holdReset)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2558,6 +2558,13 @@ static void w1MssMbaStart(unsigned sample)
     writeMmio(q6, 0x30, pwr);
     reset = readMmio(q6, 0x14);
     reset &= ~((1u << 1) | (1u << 0));
+    if (holdReset) {
+        IOLog("CB-AA n=4 hold reset=%x gfmux=%x pwr=%x mem=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(q6, 0x34));
+        releaseMaps();
+        return;
+    }
     writeMmio(q6, 0x14, reset);
     uint32_t gfmux = readMmio(q6, 0x20);
     gfmux |= (1u << 1);
@@ -2797,7 +2804,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 23)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 24)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2843,11 +2850,12 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                if (probe == 23 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 23 && sample == 4) w1RpmVote(sample);
-                if (probe == 23 && sample == 4) w1MssClockEnable(sample);
-                if (probe == 23 && sample == 4) w1MssProxyClockVotes(sample);
-                if (probe == 23 && sample == 4) w1MssMbaStart(sample);
+                const bool mbaStartMode = probe == 23 || probe == 24;
+                if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
+                if (mbaStartMode && sample == 4) w1RpmVote(sample);
+                if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
+                if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
+                if (mbaStartMode && sample == 4) w1MssMbaStart(sample, probe == 24);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
