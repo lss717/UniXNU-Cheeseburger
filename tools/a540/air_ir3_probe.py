@@ -341,7 +341,8 @@ def parse_interface(text: str) -> dict[str, Any]:
             if kind == "note":
                 result["notes"].append(value)
                 break
-            if key in ("kind",):
+            if key == "kind":
+                record["resource_kind"] = int(value)
                 continue
             if re.fullmatch(r"-?\d+", value):
                 record[key] = int(value)
@@ -441,6 +442,8 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         for key in ("QuartzCore#2", "QuartzCore#17", "RenderBox#0", "RenderBox#5"):
             bitcode = bitcodes[key]
             report = parse_report_line(run([tools["air2nir"], "--report", bitcode], env=env, timeout=120).stdout)
+            report.pop("module", None)
+            report["selected_module"] = selected[key].name
             require(report.get("reader") == "ok" and report.get("translate") == "ok",
                     f"{key}: air2nir report did not qualify: {report}")
             interface_run = run([tools["air2nir"], "--interface", bitcode], env=env, timeout=120)

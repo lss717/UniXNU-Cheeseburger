@@ -93,6 +93,11 @@ compile_air(struct ir3_compiler *compiler, const char *path, const char *expecte
       fprintf(stderr, "ir3 compiler refused %s\n", expected_entry);
       return NULL;
    }
+   variant->bin = ir3_shader_assemble(variant);
+   if (!variant->bin) {
+      fprintf(stderr, "ir3 assembler refused %s\n", expected_entry);
+      return NULL;
+   }
    return variant;
 }
 
