@@ -53,15 +53,16 @@ constexpr uint32_t kBatteryBringupDelayMs = 300U;
 constexpr uint32_t kBatteryConsoleWaitMs = 30000U;
 constexpr uint32_t kUsbConsoleDiagPortState = 12U;
 
-// Diagnostic battery modes prefer USB CDC so bring-up is visible on the host
-// console. Wait for the current host session to assert DTR and complete its
-// first log frame, but do not permanently disable the battery/power-source
+// Diagnostic battery modes 1..4 prefer USB CDC so bring-up is visible on the
+// host console. Wait for the current host session to assert DTR and complete
+// its first log frame, but do not permanently disable the battery/power-source
 // service if no console attaches: after the bounded timeout, fall back to
-// local bring-up. A plain production build without CDC requested is never
-// gated on the debug transport.
-static inline bool batteryConsoleReady()
+// local bring-up. Mode 5 is the production snapshot/publish path and is never
+// gated on the debug transport, even when serial logging is requested.
+static inline bool batteryConsoleReady(uint32_t mode)
 {
-    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
+    if (mode >= 5U ||
+        __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
         return true;
     }
     const uint32_t session = __atomic_load_n(
@@ -840,7 +841,7 @@ public:
     bool tick()
     {
         if (done_ || failed_ || pmic_ == nullptr) return false;
-        const bool consoleReady = batteryConsoleReady();
+        const bool consoleReady = batteryConsoleReady(mode_);
         if (!consoleReady_ && !consoleFallback_) {
             if (!consoleReady) {
                 consoleWaitTicks_++;
