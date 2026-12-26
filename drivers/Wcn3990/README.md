@@ -1100,3 +1100,29 @@ all true. Image:
 `E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\cheeseburger-f9f3293-id-20g81-wifi-al-persist.img`
 (81,383,424 B, SHA-256 `0e64814030748294ecd3ee9636686072936419ea9d5ebccdec64802f4587cfb2`).
 Status: built and packed, not booted; waiting for an explicit device command.
+
+### AL single-boot result (w1=34, COM11)
+
+Booted once with `cheeseburger-f9f3293-id-20g81-wifi-al-persist.img`
+(SHA-256 `0e64814030748294ecd3ee9636686072936419ea9d5ebccdec64802f4587cfb2`)
+from fastboot `16149951`; no flash/erase/reset, OTG off, Data unchanged.
+`CB-AJ s0..s8` was unchanged, `CB-AK n=4 s72 us=72367 pbl=1 mba=2` fired,
+then `CB-AM n=4 ready us=72367 pbl=1 mba=2`. The new path logged:
+- `CB-AM n=4 mdt bytes=8412 magic=464c457f ph=52/32/30 entry=8d000000 ok=1`
+- `CB-AM n=4 layout mdt=94600000/3000 align=1 inpool=1 mba-ov=0 args=180c37000 args-ov=0 low32=1 ok=1`
+- `CB-AM n=4 copy bytes=8412 ok=1`
+- `CB-AM n=4 scm mss=0 size=3000`
+- `CB-AM n=4 start meta=94600000 len=0 cmd=1`
+- `CB-AM n=4 status us=34 raw=2(2)`
+- `CB-AM n=4 status us=5051 raw=3(3)`
+- `CB-AM n=4 done us=6778 pbl=1 mba=3(3) chg=1 timeout=0 mss=0 hlos=0 ok=1`
+
+Thus the metadata buffer layout, 8412-byte copy, HLOS→MSS_MSA assignment,
+vendor CMD_META_DATA_READY sequence, status transition 2→3, and MSS→HLOS
+return all succeeded on hardware. After the helper returned, the system
+continued through `CB-WG n=4`, `CB-W1 sample=4`, and the remaining capture:
+last `HB=4705`, Apple USB COM11 remained enumerated (status OK), no 900E
+and no timeout/negative status. `IO80211Controller service=0` and
+`AppleBCMWLANCore service=0` at sample 4 are still expected because AL
+stops after metadata auth and does not share the 112 MiB modem region, load
+MODEM.Bxx, or wait for `STATUS_AUTH_COMPLETE (0x4)`.
