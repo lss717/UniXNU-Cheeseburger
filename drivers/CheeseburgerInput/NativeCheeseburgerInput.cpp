@@ -2247,11 +2247,13 @@ static void w1MssMbaStart(unsigned sample)
               w1MssClocksOk, w1MssProxyOk);
         return;
     }
-    if (cb_mba_image == nullptr || cb_mba_image_end <= cb_mba_image) {
+    const uintptr_t mbaStart = reinterpret_cast<uintptr_t>(cb_mba_image);
+    const uintptr_t mbaEnd = reinterpret_cast<uintptr_t>(cb_mba_image_end);
+    if (mbaEnd <= mbaStart) {
         IOLog("CB-AA n=4 mba unavailable\n");
         return;
     }
-    const uintptr_t imageBytes = static_cast<uintptr_t>(cb_mba_image_end - cb_mba_image);
+    const uintptr_t imageBytes = mbaEnd - mbaStart;
     if (imageBytes < 52u || imageBytes > 0x200000u) {
         IOLog("CB-AA n=4 mba bad-size=%u\n", static_cast<unsigned>(imageBytes));
         return;
