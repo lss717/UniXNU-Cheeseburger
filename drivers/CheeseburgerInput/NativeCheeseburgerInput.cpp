@@ -2404,7 +2404,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2629,6 +2629,34 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
                   haltVals[2][0], haltVals[2][1], haltVals[2][2], haltOk[2]);
             IOLog("CB-AP n=4 q6 rst_evb=%x dbg_cfg=%x strap=%x\n",
                   readMmio(q6, 0x10), readMmio(q6, 0x18), readMmio(q6, 0x110));
+            if (haltTest) {
+                IOMemoryMap *hm = mapPhysical(0x01f65000ULL, 0x10U);
+                if (hm && hm->getVirtualAddress() && hm->getLength() >= 0x10U) {
+                    uintptr_t hb = static_cast<uintptr_t>(hm->getVirtualAddress());
+                    const uint32_t preReq = readMmio(hb, 0x0);
+                    const uint32_t preAck = readMmio(hb, 0x4);
+                    const uint32_t preIdle = readMmio(hb, 0x8);
+                    writeMmio(hb, 0x0, 1u);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    uint32_t ack = 0;
+                    unsigned loops = 0;
+                    for (loops = 0; loops < 2000; ++loops) {
+                        ack = readMmio(hb, 0x4);
+                        if (ack != 0u) break;
+                        IODelay(50);
+                    }
+                    const uint32_t idle = readMmio(hb, 0x8);
+                    IOLog("CB-AQ n=4 halt-modem pre=%x/%x/%x post-req=%x ack=%x idle=%x loops=%u\n",
+                          preReq, preAck, preIdle, readMmio(hb, 0x0), ack, idle, loops);
+                    writeMmio(hb, 0x0, 0u);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    IOLog("CB-AQ n=4 halt-modem clear req=%x ack=%x idle=%x\n",
+                          readMmio(hb, 0x0), readMmio(hb, 0x4), readMmio(hb, 0x8));
+                } else {
+                    IOLog("CB-AQ n=4 halt-modem map-failed\n");
+                }
+                if (hm) hm->release();
+            }
             IOMemoryMap *imem = mapPhysical(0x146bf000ULL, 0x1000U);
             if (imem && imem->getVirtualAddress() && imem->getLength() >= 0x1000U) {
                 uintptr_t im = static_cast<uintptr_t>(imem->getVirtualAddress());
@@ -2937,7 +2965,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 29)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 30)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2983,14 +3011,15 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 29;
+                const bool mbaStartMode = probe >= 23 && probe <= 30;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
-                    w1MssMbaStart(sample, probe == 24 || probe == 29, probe >= 25 && probe <= 27,
-                                  probe == 26, probe == 27, probe == 28, probe == 29);
+                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,
+                                  probe == 26, probe == 27, probe == 28, probe == 29 || probe == 30,
+                                  probe == 30);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
