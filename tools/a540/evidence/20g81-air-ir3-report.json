@@ -295,6 +295,175 @@
         "text_sha256": "9d1fee10433990842b35c29c9ecf35d8bf8b16f4ac79b9d484abbdb697046ae2"
       }
     },
+    "QuartzCore#50": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 49,
+          "instruction_like_lines": 25,
+          "line_count": 108,
+          "max_register_number": 63,
+          "register_numbers": [
+            0,
+            1,
+            63
+          ],
+          "sha256": "b3db53a3c532622b8f05748bb94b96d07a00926a00e98dc792fb92f8d5062ee4"
+        },
+        "saved_as": "disasm/QuartzCore-50.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "c6c92ab60350dd8decde2de1d88a4ed875042e12619b5fabd36494e46e896093",
+        "name": "path_rect_frag_lpf",
+        "wrapper_sha256": "ed576254cf8560672c74791dfeca4cce4a6d655f82c35e2eb622b0ce8f22c3a1"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "p0y",
+              "slot": 32
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "p1y",
+              "slot": 33
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "orientation",
+              "slot": 34
+            }
+          ],
+          "fields": {
+            "entry": "path_rect_frag_lpf",
+            "inputs_read": "0x1",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.fast_saturate.f32,air.fast_fmax.f32,air.fast_fmin.f32",
+          "container": "-",
+          "nir_instrs": 36,
+          "reader": "ok",
+          "selected_module": "path_rect_frag_lpf",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-50.nir",
+        "text_sha256": "86b18d2a26e50ed5841c304bc08e69ad335b6f3aa025f745aa52d85227fac94a"
+      }
+    },
+    "QuartzCore#8": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 92,
+          "instruction_like_lines": 54,
+          "line_count": 304,
+          "max_register_number": 5,
+          "register_numbers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "sha256": "24dbadf6847e113ddf2b323f6dfa6278e61314794e69918f8d0bb80cfd82553d"
+        },
+        "saved_as": "disasm/QuartzCore-8.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "e614ab7a917c27ca9dafbf3e1ec8a614e34381a6efa078c7d63c9c8e847af42a",
+        "name": "path_rect_vert_lpf",
+        "wrapper_sha256": "70886ebe234e35e542e3e1572d39d716f948fdc884eb5f9b1f9af1ffc1ef55c2"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(3p0yf)",
+              "slot": 32
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(3p1yf)",
+              "slot": 33
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(11orientationf)",
+              "slot": 34
+            },
+            {
+              "id": -1,
+              "index": 2,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "mvp_matrix",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 5,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "size",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 16,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 1,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "buffer",
+              "read": 1,
+              "resource_kind": 1,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "path_rect_vert_lpf",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_VERTEX",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.dot.v2f32,air.fast_fmax.f32,air.fast_fmin.f32",
+          "container": "-",
+          "nir_instrs": 192,
+          "reader": "ok",
+          "selected_module": "path_rect_vert_lpf",
+          "stage": "vertex",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-8.nir",
+        "text_sha256": "810565dbb65f787da12601c20dc15f5f147be2e839bcaed7ea79ab46f23ab913"
+      }
+    },
     "RenderBox#0": {
       "ir3": {
         "disassembly": {
@@ -418,6 +587,256 @@
     }
   },
   "stage_link": {
+    "additional_positive": [
+      {
+        "pair": "QuartzCore#8 path_rect_vert_lpf -> QuartzCore#50 path_rect_frag_lpf",
+        "result": {
+          "chip_id": "0x05040001",
+          "fd_dev_gen": 5,
+          "fs": {
+            "binary_bytes": 256,
+            "code_dwords": 64,
+            "constlen": 4,
+            "inputs": [
+              {
+                "bary": true,
+                "compmask": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 0,
+                "regid": 252,
+                "slot": 32,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 1,
+                "regid": 252,
+                "slot": 33,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 2,
+                "regid": 252,
+                "slot": 34,
+                "sysval": false
+              },
+              {
+                "bary": false,
+                "compmask": 3,
+                "flat": false,
+                "half": false,
+                "inloc": 3,
+                "regid": 252,
+                "slot": 56,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 15,
+                "flat": false,
+                "half": false,
+                "inloc": 3,
+                "regid": 0,
+                "slot": 19,
+                "sysval": true
+              }
+            ],
+            "instrlen": 2,
+            "max_half_reg": 4294967295,
+            "max_reg": 1,
+            "outputs": [
+              {
+                "half": false,
+                "regid": 7,
+                "slot": 6
+              }
+            ],
+            "shared_size": 0,
+            "type": 4
+          },
+          "gpu_id": 540,
+          "link": {
+            "cnt": 3,
+            "max_loc": 3,
+            "primid_loc": 255,
+            "varmask": [
+              7,
+              0,
+              0,
+              0
+            ],
+            "vars": [
+              {
+                "compmask": 1,
+                "loc": 0,
+                "regid": 21,
+                "slot": 32
+              },
+              {
+                "compmask": 1,
+                "loc": 1,
+                "regid": 14,
+                "slot": 33
+              },
+              {
+                "compmask": 1,
+                "loc": 2,
+                "regid": 15,
+                "slot": 34
+              }
+            ],
+            "viewid_loc": 255
+          },
+          "missing_vs_outputs": 0,
+          "name": "FD540",
+          "strict_inputs_have_vs_output": true,
+          "vs": {
+            "binary_bytes": 512,
+            "code_dwords": 128,
+            "constlen": 16,
+            "inputs": [
+              {
+                "bary": false,
+                "compmask": 1,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "regid": 0,
+                "slot": 12,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 1,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "regid": 1,
+                "slot": 10,
+                "sysval": true
+              }
+            ],
+            "instrlen": 4,
+            "max_half_reg": 0,
+            "max_reg": 5,
+            "outputs": [
+              {
+                "half": false,
+                "regid": 4,
+                "slot": 0
+              },
+              {
+                "half": false,
+                "regid": 21,
+                "slot": 32
+              },
+              {
+                "half": false,
+                "regid": 14,
+                "slot": 33
+              },
+              {
+                "half": false,
+                "regid": 15,
+                "slot": 34
+              }
+            ],
+            "shared_size": 0,
+            "type": 0
+          }
+        }
+      },
+      {
+        "pair": "RenderBox#0 plane__vertex -> RenderBox#5 plane_color_fragment",
+        "result": {
+          "chip_id": "0x05040001",
+          "fd_dev_gen": 5,
+          "fs": {
+            "binary_bytes": 128,
+            "code_dwords": 32,
+            "constlen": 4,
+            "inputs": [
+              {
+                "bary": false,
+                "compmask": 3,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "regid": 252,
+                "slot": 56,
+                "sysval": true
+              }
+            ],
+            "instrlen": 1,
+            "max_half_reg": 1,
+            "max_reg": 0,
+            "outputs": [
+              {
+                "half": true,
+                "regid": 1,
+                "slot": 4
+              }
+            ],
+            "shared_size": 0,
+            "type": 4
+          },
+          "gpu_id": 540,
+          "link": {
+            "cnt": 0,
+            "max_loc": 0,
+            "primid_loc": 255,
+            "varmask": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "vars": [],
+            "viewid_loc": 255
+          },
+          "missing_vs_outputs": 0,
+          "name": "FD540",
+          "strict_inputs_have_vs_output": true,
+          "vs": {
+            "binary_bytes": 256,
+            "code_dwords": 64,
+            "constlen": 8,
+            "inputs": [
+              {
+                "bary": false,
+                "compmask": 1,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "regid": 0,
+                "slot": 12,
+                "sysval": true
+              }
+            ],
+            "instrlen": 2,
+            "max_half_reg": 0,
+            "max_reg": 2,
+            "outputs": [
+              {
+                "half": false,
+                "regid": 6,
+                "slot": 0
+              }
+            ],
+            "shared_size": 0,
+            "type": 0
+          }
+        }
+      }
+    ],
     "negative": {
       "chip_id": "0x05040001",
       "fd_dev_gen": 5,
@@ -707,7 +1126,7 @@
   "tools": {
     "air2nir_sha256": "4b69199d7a9002815c310f721085f888683b5dba287f420b4d8d8983fbdbe9e0",
     "ir3_compiler_sha256": "bee3155766b949338b51a0ec1aee785aa1b36caccb833a2f370b14c0e61be89e",
-    "stage_link_probe_sha256": "a1dcd13b93302a8eea13a2ac9497857c6c8db32b312234d1475aa7f78acb18ab"
+    "stage_link_probe_sha256": "e2263ef4ae9494f1d7595df3a4a7d129534df692b8dff9fb7c6e65be3380c910"
   },
   "upstream": {
     "hakios": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",

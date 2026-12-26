@@ -2364,6 +2364,212 @@
       "triple": "air64-apple-ios16.6.0",
       "wrapper_sha256": "47a87d4b64ed2ec9ceb781c8a8a70887ddf187440031bb737ec5b5983f3429e5"
     },
+    "QuartzCore#50:path_rect_frag_lpf": {
+      "air_intrinsics": [
+        "air.fast_fmax.f32",
+        "air.fast_fmin.f32",
+        "air.fast_saturate.f32"
+      ],
+      "air_strings": [
+        "air.arg_name",
+        "air.arg_type_name",
+        "air.center",
+        "air.compile.denorms_disable",
+        "air.compile.fast_math_enable",
+        "air.compile.framebuffer_fetch_enable",
+        "air.flat",
+        "air.fragment_input",
+        "air.max_constant_buffers",
+        "air.max_device_buffers",
+        "air.max_read_write_textures",
+        "air.max_samplers",
+        "air.max_textures",
+        "air.max_threadgroup_buffers",
+        "air.no_perspective",
+        "air.position",
+        "air.render_target",
+        "generated(11orientationf)",
+        "generated(3p0yf)",
+        "generated(3p1yf)"
+      ],
+      "air_version": [
+        2,
+        5,
+        0
+      ],
+      "arg_names": [
+        "coverage",
+        "orientation",
+        "p0y",
+        "p1y",
+        "position"
+      ],
+      "arg_types": [
+        "float",
+        "float4"
+      ],
+      "bitcode_sha256": "c6c92ab60350dd8decde2de1d88a4ed875042e12619b5fabd36494e46e896093",
+      "container_type": 1,
+      "definitions": 1,
+      "index": 50,
+      "interface": [
+        {
+          "kind": "render_target",
+          "name": "coverage",
+          "type": "float"
+        },
+        {
+          "interpolation": [
+            "no_perspective",
+            "center"
+          ],
+          "kind": "position",
+          "name": "position",
+          "type": "float4"
+        },
+        {
+          "interpolation": [
+            "flat"
+          ],
+          "kind": "fragment_input",
+          "name": "p0y",
+          "type": "float"
+        },
+        {
+          "interpolation": [
+            "flat"
+          ],
+          "kind": "fragment_input",
+          "name": "p1y",
+          "type": "float"
+        },
+        {
+          "interpolation": [
+            "flat"
+          ],
+          "kind": "fragment_input",
+          "name": "orientation",
+          "type": "float"
+        }
+      ],
+      "library": "QuartzCore",
+      "module_bytes": 3312,
+      "module_offset": 228848,
+      "name": "path_rect_frag_lpf",
+      "stage": "fragment",
+      "triple": "air64-apple-ios16.6.0",
+      "wrapper_sha256": "ed576254cf8560672c74791dfeca4cce4a6d655f82c35e2eb622b0ce8f22c3a1"
+    },
+    "QuartzCore#8:path_rect_vert_lpf": {
+      "air_intrinsics": [
+        "air.dot.v2f32",
+        "air.fast_fmax.f32",
+        "air.fast_fmin.f32"
+      ],
+      "air_strings": [
+        "air.address_space",
+        "air.arg_name",
+        "air.arg_type_align_size",
+        "air.arg_type_name",
+        "air.arg_type_size",
+        "air.buffer",
+        "air.buffer_size",
+        "air.compile.denorms_disable",
+        "air.compile.fast_math_enable",
+        "air.compile.framebuffer_fetch_enable",
+        "air.instance_id",
+        "air.location_index",
+        "air.max_constant_buffers",
+        "air.max_device_buffers",
+        "air.max_read_write_textures",
+        "air.max_samplers",
+        "air.max_textures",
+        "air.max_threadgroup_buffers",
+        "air.position",
+        "air.read",
+        "air.struct_type_info",
+        "air.vertex_id",
+        "air.vertex_output",
+        "generated(11orientationf)",
+        "generated(3p0yf)",
+        "generated(3p1yf)"
+      ],
+      "air_version": [
+        2,
+        5,
+        0
+      ],
+      "arg_names": [
+        "buffer",
+        "index",
+        "instance",
+        "mvp_matrix",
+        "orientation",
+        "p0y",
+        "p1y",
+        "position",
+        "size"
+      ],
+      "arg_types": [
+        "CA::OGL::PathRect",
+        "float",
+        "float4",
+        "float4x4",
+        "ushort"
+      ],
+      "bitcode_sha256": "e614ab7a917c27ca9dafbf3e1ec8a614e34381a6efa078c7d63c9c8e847af42a",
+      "container_type": 0,
+      "definitions": 1,
+      "index": 8,
+      "interface": [
+        {
+          "kind": "position",
+          "name": "position",
+          "type": "float4"
+        },
+        {
+          "kind": "vertex_output",
+          "name": "p0y",
+          "type": "float"
+        },
+        {
+          "kind": "vertex_output",
+          "name": "p1y",
+          "type": "float"
+        },
+        {
+          "kind": "vertex_output",
+          "name": "orientation",
+          "type": "float"
+        },
+        {
+          "kind": "buffer",
+          "location_index": 2,
+          "name": "mvp_matrix",
+          "type": "float4x4"
+        },
+        {
+          "buffer_size": 16,
+          "kind": "buffer",
+          "location_index": 5,
+          "name": "size",
+          "type": "float4"
+        },
+        {
+          "kind": "buffer",
+          "location_index": 1,
+          "name": "buffer",
+          "type": "CA::OGL::PathRect"
+        }
+      ],
+      "library": "QuartzCore",
+      "module_bytes": 4384,
+      "module_offset": 32480,
+      "name": "path_rect_vert_lpf",
+      "stage": "vertex",
+      "triple": "air64-apple-ios16.6.0",
+      "wrapper_sha256": "70886ebe234e35e542e3e1572d39d716f948fdc884eb5f9b1f9af1ffc1ef55c2"
+    },
     "RenderBox#0:plane__vertex": {
       "air_intrinsics": [
         "air.fma.v2f32"
