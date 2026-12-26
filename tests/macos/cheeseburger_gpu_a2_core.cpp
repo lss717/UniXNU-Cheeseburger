@@ -119,8 +119,9 @@ int main()
                                       ClockState::On, ClockState::On), plan);
         assert(adm.gpucc_access == Admission::Unknown);
 
-        adm = evaluateAdmissions(deps(ClockState::On, ClockState::Off,
-                                      ClockState::On, ClockState::On), plan);
+        const Dependencies bus_off = deps(ClockState::On, ClockState::Off,
+                                          ClockState::On, ClockState::On);
+        adm = evaluateAdmissions(bus_off, evaluateCxPlan(bus_off, off, qualified));
         assert(adm.bimc_bus == Admission::Blocked);
 
         adm = evaluateAdmissions(deps(), evaluateCxPlan(deps(), off, kCurrentWriteContract));
