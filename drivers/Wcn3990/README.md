@@ -987,3 +987,29 @@ MODEM.MDT facts: stock OTA NON-HLOS `/IMAGE/MODEM.MDT` 8412 B sha256
 30 phdrs, entry 0x8d000000, loadable paddr span exactly
 0x8d000000..0x94000000; 27 MODEM.Bxx segments totalling 56,682,497 B.
 `mba=2` alone does not prove a 112 MiB XPU violation.
+
+### AK single-boot result (w1=33, COM11)
+
+Booted once with `cheeseburger-e839e6e-id-20g81-wifi-ak-persist.img`
+(SHA-256 `7c26492fc1042e43fd8a2a9d8a49745b90a82bbb53fb4d31705492f6d055dad6`)
+from fastboot `16149951`; no flash/erase/reset, OTG off, Data unchanged.
+`CB-AJ s0..s8` matched AI (through 64 ms `pbl=0 mba=0`), then
+`CB-AK n=4 s72 us=72381 pbl=1 mba=2` and
+`CB-AL n=4 ready us=72381 pbl=1 mba=2`. The Q6-read-free observation
+printed eight `CB-AL alive` markers (us=124262, 172039, 223121,
+272040, 322935, 372563, 424560, 472165) and completed:
+`CB-AL n=4 obs-done us=472234 pbl=1(1) mba=2(2) chg=0 timeout=1`.
+There was no status change, no negative status, and no Q6 register read
+in this window. After the branch returned, sample 4 continued
+(`CB-WG n=4`, `CB-W1 sample=4 ... IO80211Controller service=0`), Apple
+USB COM11 stayed enumerated (status OK), and no 900E occurred.
+
+This rules out PBL/MBA startup itself as the immediate cause of the AJ
+drop: when the diagnostic stops before the post-`rmb-done` Q6 reads,
+the AP remains alive for about 472 ms and reaches sample 4 with
+`pbl=1 mba=2` unchanged. It narrows the AJ failure window to the skipped
+tail after `rmb-done` (50 ms delay, the `exec-release` argument reads of
+Q6 0x14/0x20/0x30 and RMB 0x04/0x0c, and the following start/poll path).
+It does not yet identify which Q6 read or later access caused 900E; a
+minimal follow-up should separate those reads rather than run another
+timing sweep.
