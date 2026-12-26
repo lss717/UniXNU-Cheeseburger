@@ -1799,11 +1799,13 @@ static void w1RpmRequest(unsigned sample)
 
 static unsigned w1RpmVoteSent = 0;
 static unsigned w1RpmVoteCxOk = 0, w1RpmVoteMxOk = 0;
+static unsigned w1MssClocksOk = 0;
 
-static unsigned w1RpmVoteRequestKey(unsigned sample, uintptr_t reg, uintptr_t irq,
-                                    const cb_smem::RpmLayout &r, uint32_t msgId,
-                                    uint32_t type, uint32_t key, uint32_t value,
-                                    unsigned &answered, unsigned &matched, unsigned &error)
+static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                const cb_smem::RpmLayout &r, uint32_t msgId,
+                                uint32_t state, uint32_t type, uint32_t id,
+                                uint32_t key, uint32_t value,
+                                unsigned &answered, unsigned &matched, unsigned &error)
 {
     w1RpmRequestAnswered = 0;
     w1RpmRequestMatched = 0;
@@ -1811,8 +1813,8 @@ static unsigned w1RpmVoteRequestKey(unsigned sample, uintptr_t reg, uintptr_t ir
     w1RpmRequestErrorText[0] = 0;
     uint32_t request[14] = {
         0x00010009u, 0u, 40u, 0u,
-        0x00716572u, 32u, msgId, 0u,
-        type, 0u, 12u,
+        0x00716572u, 32u, msgId, state,
+        type, id, 12u,
         key, 4u, value
     };
     unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
@@ -1830,6 +1832,15 @@ static unsigned w1RpmVoteRequestKey(unsigned sample, uintptr_t reg, uintptr_t ir
     matched = w1RpmRequestMatched;
     error = w1RpmRequestError;
     return answered;
+}
+
+static unsigned w1RpmVoteRequestKey(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                    const cb_smem::RpmLayout &r, uint32_t msgId,
+                                    uint32_t type, uint32_t key, uint32_t value,
+                                    unsigned &answered, unsigned &matched, unsigned &error)
+{
+    return w1RpmKvpRequest(sample, reg, irq, r, msgId, 0u, type, 0u, key, value,
+                           answered, matched, error);
 }
 
 static unsigned w1RpmVoteRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
@@ -1992,6 +2003,7 @@ static bool w1MssGateEnable(uintptr_t gcc, uint32_t offset, uint32_t mask,
 static void w1MssClockEnable(unsigned sample)
 {
     if (sample != 4) return;
+    w1MssClocksOk = 0;
     if (!w1RpmVoteCxOk || !w1RpmVoteMxOk) {
         IOLog("CB-WY n=4 clocks blocked cx=%u mx=%u\n",
               w1RpmVoteCxOk, w1RpmVoteMxOk);
@@ -2141,10 +2153,85 @@ static void w1MssClockEnable(unsigned sample)
     memBcr = readMmio(gcc, kMemBcr);
     IOLog("CB-WY n=4 after iface=%x bus=%x mem=%x vote=%x vote1=%x snoc=%x mnoc=%x q6bimc=%x restart=%x bcr=%x\n",
           iface, bus, mem, memVote, gpllVote, snoc, mnoc, q6bimc, restart, memBcr);
+    const bool clocksOk = ifaceOk && busOk && memOk && gpllOk && snocOk && mnocOk;
+    w1MssClocksOk = clocksOk ? 1U : 0U;
     IOLog("CB-WY n=4 clocks done iface=%u bus=%u mem=%u gpll0=%u snoc=%u mnoc=%u q6bimc=%u\n",
           unsigned(ifaceOk), unsigned(busOk), unsigned(memOk), unsigned(gpllOk),
           unsigned(snocOk), unsigned(mnocOk), unsigned(w1MssClockOn(q6bimc)));
     gccMap->release();
+}
+
+static void w1MssProxyClockVotes(unsigned sample)
+{
+    if (sample != 4) return;
+    if (!w1RpmVoteCxOk || !w1RpmVoteMxOk || !w1MssClocksOk) {
+        IOLog("CB-WZ n=4 proxy blocked cx=%u mx=%u clocks=%u\n",
+              w1RpmVoteCxOk, w1RpmVoteMxOk, w1MssClocksOk);
+        return;
+    }
+
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WZ n=4 proxy toc=%u layout=0\n", drc);
+        return;
+    }
+    IODeviceMemory *rpmMem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *rpmMap = rpmMem
+        ? rpmMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (rpmMem) rpmMem->release();
+    if (!rpmMap || !rpmMap->getVirtualAddress() || rpmMap->getLength() < 0x1000) {
+        if (rpmMap) rpmMap->release();
+        IOLog("CB-WZ n=4 proxy map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WZ n=4 proxy irq-map-failed\n");
+        rpmMap->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+
+    auto sendOne = [&](uint32_t msgId, uint32_t state, uint32_t id,
+                       uint32_t key, uint32_t value) -> bool {
+        auto tx = pair(r.tx);
+        auto rx = pair(r.rx);
+        if (tx.tail != tx.head || rx.tail != rx.head) {
+            IOLog("CB-WZ n=4 proxy msg=%u blocked queues tx=%x/%x rx=%x/%x\n",
+                  msgId, tx.tail, tx.head, rx.tail, rx.head);
+            return false;
+        }
+        unsigned answered = 0, matched = 0, error = 0;
+        w1RpmKvpRequest(sample, reg, irq, r, msgId, state, 0x306b6c63u,
+                        id, key, value, answered, matched, error);
+        const bool ok = answered && matched && !error;
+        IOLog("CB-WZ n=4 proxy msg=%u state=%u id=%u key=%x value=%u "
+              "answered=%u matched=%u error=%u ok=%u\n",
+              msgId, state, id, key, value,
+              answered, matched, error, unsigned(ok));
+        return ok;
+    };
+
+    const bool xoActive = sendOne(5, 0u, 0u, 0x62616e45u, 1u);
+    const bool xoSleep = xoActive ? sendOne(6, 1u, 0u, 0x62616e45u, 1u) : false;
+    const bool qdssActive = xoSleep
+        ? sendOne(7, 0u, 1u, 0x54415453u, 2147484u) : false;
+    const bool qdssSleep = qdssActive
+        ? sendOne(8, 1u, 1u, 0x54415453u, 2147484u) : false;
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    IOLog("CB-WZ n=4 proxy done xo=%u qdss=%u tx=%x/%x rx=%x/%x\n",
+          unsigned(xoActive && xoSleep), unsigned(qdssActive && qdssSleep),
+          tx.tail, tx.head, rx.tail, rx.head);
+    irqMap->release();
+    rpmMap->release();
 }
 
 static void w1MssClocks(unsigned sample)
@@ -2330,7 +2417,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 21)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 22)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2372,6 +2459,10 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 21 && sample >= 2) w1RpmOpen(sample);
                 if (probe == 21 && sample == 4) w1RpmVote(sample);
                 if (probe == 21 && sample == 4) w1MssClockEnable(sample);
+                if (probe == 22 && sample >= 2) w1RpmOpen(sample);
+                if (probe == 22 && sample == 4) w1RpmVote(sample);
+                if (probe == 22 && sample == 4) w1MssClockEnable(sample);
+                if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
