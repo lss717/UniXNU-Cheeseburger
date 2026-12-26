@@ -613,7 +613,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 25', source)
+        self.assertIn('probe >= 1 && probe <= 26', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -627,7 +627,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 25', source)
+        self.assertIn('probe >= 1 && probe <= 26', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -648,7 +648,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 25', source)
+        self.assertIn('probe >= 1 && probe <= 26', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -709,12 +709,13 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
-        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 25;', source)
+        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 26;', source)
         self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
-        self.assertIn('w1MssMbaStart(sample, probe == 24, probe == 25);', source)
+        self.assertIn('w1MssMbaStart(sample, probe == 24, probe == 25 || probe == 26,\n'
+                      '                                  probe == 26);', source)
         start = source.index('static void w1MssMbaStart')
         end = source.index('static void w1MssClocks', start)
         function = source[start:end]
@@ -730,7 +731,9 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'done mba=1 modem=0', 'w1MssClocksOk', 'w1MssProxyOk',
                       'if (holdReset)', 'CB-AA n=4 hold reset=%x gfmux=%x pwr=%x mem=%x',
                       'steppedRelease', 'CB-AC n=4 release', 'CB-AC n=4 clock-pre',
-                      'CB-AC n=4 clock-post'):
+                      'CB-AC n=4 clock-post', 'lowScm', 'CB-AD n=4 scm page',
+                      'CB-AD n=4 scm roundtrip', 'cbScmAssignMbaInPage',
+                      'kMbaBase + 0x100000ULL', 'staticPhys'):
             self.assertIn(token, function)
         self.assertNotIn('0x8d000000', function)
         self.assertIn('cbScmAssignMba(kMbaBase, 0x100000ULL)', function)
@@ -749,7 +752,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         helpers = source[helpers_start:start]
         for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',
                       'kScmVmidMssMsa = 0x0fu', 'kScmPermRead = 0x04u',
-                      'kScmPermWrite = 0x02u', '0x02000000u'):
+                      'kScmPermWrite = 0x02u', 'kScmPermExec = 0x01u', '0x02000000u'):
             self.assertIn(token, helpers)
         for token in ('CHEESEBURGER_MBA_IMAGE', '.incbin',
                       'CheeseburgerMbaImage.o', 'extra_object',

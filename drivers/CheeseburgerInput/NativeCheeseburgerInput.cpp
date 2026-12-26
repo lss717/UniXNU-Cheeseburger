@@ -2280,6 +2280,7 @@ constexpr uint32_t kScmVmidHlos = 0x03u;
 constexpr uint32_t kScmVmidMssMsa = 0x0fu;
 constexpr uint32_t kScmPermRead = 0x04u;
 constexpr uint32_t kScmPermWrite = 0x02u;
+constexpr uint32_t kScmPermExec = 0x01u;
 
 struct CbScmMemRange {
     uint64_t addr;
@@ -2357,41 +2358,53 @@ static uint32_t cbScmGetVersionMask(void)
     return kScmVersionUnknown;
 }
 
-static int cbScmAssignMba(uint64_t address, uint64_t size)
+static int cbScmAssignMbaInPage(uint8_t *page, uint64_t pagePhys,
+                                uint32_t sourceVm, uint32_t destVm,
+                                uint32_t destPerm, uint64_t address,
+                                uint64_t size, bool cacheable)
 {
     const uint32_t mask = cbScmGetVersionMask();
     if (mask == kScmVersionUnknown) return -1001;
-    bzero(cbScmArgsPage, 320u);
-    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
-    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
-    if (pagePhys == 0 || (pagePhys & 0xfffu) != 0) return -1002;
+    if (page == nullptr || (pagePhys & 0xfffu) != 0) return -1002;
+    bzero(page, 320u);
 
-    CbScmMemRange *range = reinterpret_cast<CbScmMemRange *>(cbScmArgsPage);
+    CbScmMemRange *range = reinterpret_cast<CbScmMemRange *>(page);
     range[0].addr = address;
     range[0].size = size;
-    uint32_t *sources = reinterpret_cast<uint32_t *>(cbScmArgsPage + 64u);
-    sources[0] = kScmVmidHlos;
-    CbScmDestPerm *dest = reinterpret_cast<CbScmDestPerm *>(cbScmArgsPage + 128u);
-    dest[0].vm = kScmVmidMssMsa;
-    dest[0].perm = kScmPermRead | kScmPermWrite;
-    uint64_t *extra = reinterpret_cast<uint64_t *>(cbScmArgsPage + 256u);
+    uint32_t *sources = reinterpret_cast<uint32_t *>(page + 64u);
+    sources[0] = sourceVm;
+    CbScmDestPerm *dest = reinterpret_cast<CbScmDestPerm *>(page + 128u);
+    dest[0].vm = destVm;
+    dest[0].perm = destPerm;
+    uint64_t *extra = reinterpret_cast<uint64_t *>(page + 256u);
     extra[0] = 4u;
     extra[1] = pagePhys + 128u;
     extra[2] = sizeof(CbScmDestPerm);
-    cbScmSyncCache(cbScmArgsPage, 320u, false);
+    if (cacheable) cbScmSyncCache(page, 320u, false);
+    else __asm__ volatile("dsb sy" ::: "memory");
 
     uint64_t ignored = 0;
     const uint32_t functionId = kScmSipBase | (kScmSvcMp << 8) | kScmMemProtAssign | mask;
     const int64_t ret = cbScmInvoke(functionId, 0x1117u, pagePhys, sizeof(CbScmMemRange),
                                     pagePhys + 64u, pagePhys + 256u,
                                     mask == kScmSmc64Mask, &ignored);
-    cbScmSyncCache(cbScmArgsPage, 320u, true);
+    if (cacheable) cbScmSyncCache(page, 320u, true);
+    else __asm__ volatile("dsb sy" ::: "memory");
     return ret == 0 ? 0 : static_cast<int>(ret);
+}
+
+static int cbScmAssignMba(uint64_t address, uint64_t size)
+{
+    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
+    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
+    return cbScmAssignMbaInPage(cbScmArgsPage, pagePhys, kScmVmidHlos,
+                                kScmVmidMssMsa, kScmPermRead | kScmPermWrite,
+                                address, size, true);
 }
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2490,9 +2503,35 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease)
 
     // Linux pil_mss_reset_load_mba assigns the 1 MiB MBA/DP pool to the
     // subsystem VMID before reset; qcom,mem-protect-id is 0xF on MSM8998.
-    mbaMap->release();
-    mbaMap = nullptr;
-    const int assignStatus = cbScmAssignMba(kMbaBase, 0x100000ULL);
+    int assignStatus = -1;
+    if (lowScm) {
+        const uint64_t lowPhys = kMbaBase + 0x100000ULL;
+        uint8_t *lowPage = reinterpret_cast<uint8_t *>(
+            static_cast<uintptr_t>(mbaMap->getVirtualAddress()) + 0x100000ULL);
+        const uint64_t staticPhys = ml_static_vtop(
+            reinterpret_cast<uintptr_t>(cbScmArgsPage));
+        IOLog("CB-AD n=4 scm page static=%llx low=%llx\n",
+              static_cast<unsigned long long>(staticPhys),
+              static_cast<unsigned long long>(lowPhys));
+        const int toMss = cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidHlos, kScmVmidMssMsa,
+            kScmPermRead | kScmPermWrite, kMbaBase, 0x100000ULL, false);
+        const int toHlos = toMss == 0 ? cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidMssMsa, kScmVmidHlos,
+            kScmPermRead | kScmPermWrite | kScmPermExec, kMbaBase, 0x100000ULL, false) : -1;
+        const int finalMss = toHlos == 0 ? cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidHlos, kScmVmidMssMsa,
+            kScmPermRead | kScmPermWrite, kMbaBase, 0x100000ULL, false) : -1;
+        IOLog("CB-AD n=4 scm roundtrip mss=%d hlos=%d final=%d mask=%x\n",
+              toMss, toHlos, finalMss, static_cast<unsigned>(cbScmVersionMask));
+        assignStatus = finalMss;
+        mbaMap->release();
+        mbaMap = nullptr;
+    } else {
+        mbaMap->release();
+        mbaMap = nullptr;
+        assignStatus = cbScmAssignMba(kMbaBase, 0x100000ULL);
+    }
     IOLog("CB-AA n=4 scm assign=%d mask=%x\n",
           assignStatus, static_cast<unsigned>(cbScmVersionMask));
     if (assignStatus != 0) { releaseMaps(); return; }
@@ -2823,7 +2862,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 25)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 26)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2869,13 +2908,14 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 25;
+                const bool mbaStartMode = probe >= 23 && probe <= 26;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
-                    w1MssMbaStart(sample, probe == 24, probe == 25);
+                    w1MssMbaStart(sample, probe == 24, probe == 25 || probe == 26,
+                                  probe == 26);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);

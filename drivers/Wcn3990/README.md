@@ -674,3 +674,13 @@ release writes with 50 ms USB-log barriers. It first clears
 before resuming the AA PBL/MBA poll. The mode still performs no retry or Data
 write; it exists only to place the first observed reset after Q6 reset release
 or after core clock enable/execution.
+
+## AD — low-memory SCM round-trip (w1=26)
+
+AD repeats AC's staged Q6 release while moving the SCM argument page out of
+the kernel image into the unused second MiB of the fixed MBA reserve
+(`0x94600000`). It logs the static kernel page and low physical page, performs
+HLOS->MSS, MSS->HLOS, and final HLOS->MSS boundary assignments with the same
+`MEM_PROT_ASSIGN_ID` payload, then continues the AC release sequence. This
+separately tests descriptor physical address, SCM ownership transitions, and
+Q6 execution without changing the MBA image or Data.
