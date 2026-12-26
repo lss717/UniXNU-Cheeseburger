@@ -221,8 +221,11 @@ def ensure_libdrm(workdir: Path, spec: dict[str, Any], venv: Path, env: dict[str
     build = _ensure_managed(workdir / "build/libdrm", workdir)
     meson = venv / "bin/meson"
     if not (prefix / "lib/pkgconfig/libdrm.pc").is_file():
-        options = ["-Dtests=false", "-Dintel=false", "-Dradeon=false", "-Damdgpu=false", "-Dnouveau=false",
-                   "-Dvmwgfx=false", "-Dvc4=false", "-Dfreedreno=true", "-Detnaviv=false"]
+        if build.exists():
+            shutil.rmtree(build)
+        options = ["-Dtests=false", "-Dintel=disabled", "-Dradeon=disabled", "-Damdgpu=disabled",
+                   "-Dnouveau=disabled", "-Dvmwgfx=disabled", "-Dvc4=disabled", "-Dfreedreno=enabled",
+                   "-Detnaviv=disabled", "-Dman-pages=disabled", "-Dvalgrind=disabled"]
         run([meson, "setup", build, source, f"--prefix={prefix}", "--buildtype=release", *options],
             env=env, timeout=300)
         run(["ninja", "-C", build, "install"], env=env, timeout=600)
