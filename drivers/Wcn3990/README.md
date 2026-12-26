@@ -764,16 +764,37 @@ on Apple USB with heartbeats (AB never clears reset).
 
 ## AH — AB held-reset modem AXI halt handshake (w1=30)
 
-AH repeats AG (`w1=29`) and, with the Q6 reset still held, performs one
-vendor `pil_q6v5_halt_axi_port` style handshake on the modem HALT port
-only (`0x1f65000`): write `HALTREQ (0x0) = 1`, poll `HALTACK (0x4)` every
-50 us for up to 100 ms, read `IDLE (0x8)`, then write `HALTREQ = 0`.
+AH repeats AG (`w1=29`) and, with the Q6 reset still held, runs one
+vendor `pil_q6v5_halt_axi_port`-style handshake on the modem HALT port
+only (`0x1f65000`): write `HALTREQ (0x0) = 1`, poll `HALTACK (0x4)`
+with `IODelay(50)` up to 2000 iterations, read `IDLE (0x8)`, then write
+`HALTREQ = 0`.
 
 Single boot: `CB-AQ n=4 halt-modem pre=0/0/0 post-req=1 ack=0 idle=0
 loops=2000` and `CB-AQ n=4 halt-modem clear req=0 ack=0 idle=0`.
-HALTACK stayed 0 for the full 100 ms and IDLE stayed 0; the request was
-cleared back to 0. Wedge between the two readings: either the modem AXI
-port is genuinely wedged (non-idle, no halt ack), or a port whose MSS is
-held in reset does not evaluate halt requests until the Q6 is released;
-no baseline exists yet to separate them. A follow-up handshake on an
-IDLE=1 port (`nc` / `q6`) is the control that decides it.
+HALTACK stayed 0 and IDLE stayed 0; the request was cleared back to 0.
+The `t=` timestamps (microseconds) put `CB-AP q6 rst_evb` at 578909104
+and the `CB-AQ` line at 579566635: the loop took ~657 ms, not the
+nominal 100 ms (~329 us per iteration). XNU `IODelay(50)` goes through
+`delay_for_interval()` and may block (`assert_wait_deadline` +
+`thread_block`) instead of spinning. So the real no-ACK window was about
+657 ms; IDLE was read only before the request and after the loop, not
+continuously.
+
+Interpretation is open: either the modem AXI port is genuinely wedged
+(non-idle, no halt ack), or a port whose MSS is held in reset does not
+evaluate halt requests. `q6`/`nc` read IDLE=1 at AG but may sit in
+different reset/clock domains, and `pil-q6v5.c:191..208` notes that
+after a successful halt the port stays halted until reset. A w1=31
+cross-port HALTREQ handshake on nc/q6 is therefore NOT a valid control
+and is cancelled. Do not clear the Q6 reset after an AH-state handshake.
+
+## PIL HALT usage in the vendor driver (source check)
+
+LineageOS 18.1 (9932c9e3) `pil-q6v5.c:190-209`
+`pil_q6v5_halt_axi_port()` is only reached from `pil_mss_shutdown()`
+(`pil-msa.c:283-338`, `.shutdown`), its cleanup callers
+(`__pil_mss_deinit_image` :363, `pil_msa_auth_modem_mdt` failure path
+:771) and `pil_shutdown()` (`peripheral-loader.c:1086-1107`). The
+vendor cold-boot path `pil_boot()` never asserts HALTREQ before MBA
+load. HALT_ACK_TIMEOUT_US is 25000 (25 ms), poll interval 50 us.
