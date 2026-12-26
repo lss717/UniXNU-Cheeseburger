@@ -2,6 +2,7 @@
 """Build and audit the cheeseburger S3320 + PM8998 IOHIDDevice archive."""
 import hashlib
 import json
+import os
 import struct
 import shutil
 import subprocess
@@ -199,7 +200,41 @@ def object_symbols(data):
     return image, symbols
 
 
-def audit_and_bind(abi):
+def build_mba_image_object():
+    env = os.environ.get('CHEESEBURGER_MBA_IMAGE')
+    asm = OUT / 'CheeseburgerMbaImage.S'
+    digest = None
+    if env:
+        source = Path(env)
+        require(source.is_file(), f'CHEESEBURGER_MBA_IMAGE not found: {env}')
+        data = source.read_bytes()
+        require(52 <= len(data) <= 2 * 1024 * 1024,
+                f'CHEESEBURGER_MBA_IMAGE size out of range: {len(data)}')
+        require(data[:4] == b'\x7fELF', 'CHEESEBURGER_MBA_IMAGE is not ELF')
+        digest = hashlib.sha256(data).hexdigest()
+        path = str(source.resolve()).replace('\\', '/').replace('"', '\\"')
+        asm.write_text(
+            '.section __TEXT,__const\n'
+            '.balign 8\n'
+            '.globl _cb_mba_image\n'
+            '_cb_mba_image:\n'
+            f'.incbin "{path}"\n'
+            '.globl _cb_mba_image_end\n'
+            '_cb_mba_image_end:\n', encoding='utf-8')
+    else:
+        asm.write_text(
+            '.section __TEXT,__const\n'
+            '.balign 8\n'
+            '.globl _cb_mba_image\n'
+            '_cb_mba_image:\n'
+            '.globl _cb_mba_image_end\n'
+            '_cb_mba_image_end:\n', encoding='utf-8')
+    obj = OUT / 'CheeseburgerMbaImage.o'
+    run(['xcrun', 'clang', '-target', TRIPLE, '-c', str(asm), '-o', str(obj)])
+    return obj, digest
+
+
+def audit_and_bind(abi, extra_object=None):
     obj = OUT / f'{CLASS_NAME}.o'
     raw = obj.read_bytes()
     image, symbols = object_symbols(raw)
@@ -270,7 +305,10 @@ def audit_and_bind(abi):
     check_object(late_raw, 'NativeCheeseburgerInput late object')
     archive = OUT / 'libCheeseburgerInput.a'
     archive.unlink(missing_ok=True)
-    run(['xcrun', 'ar', 'rcs', str(archive), str(late), str(binding_obj)])
+    members = [str(late), str(binding_obj)]
+    if extra_object is not None:
+        members.append(str(extra_object))
+    run(['xcrun', 'ar', 'rcs', str(archive), *members])
     return bindings, archive, owned, compiled
 
 
@@ -302,7 +340,8 @@ def main():
         key: value for key, value in abi.items() if key not in ('methods', 'base', 'names')
     }, indent=2) + '\n')
     print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeCheeseburgerInput'], text=True), end='')
-    bindings, archive, owned, compiled = audit_and_bind(abi)
+    mba_object, mba_sha256 = build_mba_image_object()
+    bindings, archive, owned, compiled = audit_and_bind(abi, mba_object)
     host_test = run_host_test()
     report = {
         'kernelcache_sha256': KERNELCACHE_SHA,
@@ -312,6 +351,8 @@ def main():
         'owned_slots': owned,
         'bindings': {name: hex(value) for name, value in sorted(bindings.items())},
         'archive_sha256': sha(archive),
+        'mba_image_embedded': mba_sha256 is not None,
+        'mba_image_sha256': mba_sha256,
         'source_sha256': {
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
