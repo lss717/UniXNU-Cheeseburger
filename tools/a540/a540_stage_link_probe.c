@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,8 +17,27 @@
 #include "ir3/ir3_gallium.h"
 #include "ir3/ir3_nir.h"
 #include "nir.h"
-#include "nir_builder.h"
+#include "util/bitset.h"
 #include "util/ralloc.h"
+
+struct fc_override {
+   bool active;
+   unsigned index;
+   bool supplied;
+   uint64_t bits;
+   bool has_explicit_value;
+   char mode[32];
+};
+
+struct compiled_air {
+   struct ir3_shader_variant *variant;
+   struct air_shader_info info;
+   nir_shader *nir;
+   struct air_constant_value *constants;
+   unsigned num_constants;
+   void *ralloc_ctx;
+   struct fc_override override;
+};
 
 static void *read_file(const char *path, size_t *size)
 {
@@ -43,36 +64,260 @@ static void *read_file(const char *path, size_t *size)
    return data;
 }
 
-static struct ir3_shader_variant *
-compile_air(struct ir3_compiler *compiler, const char *path, const char *expected_entry,
-            gl_shader_stage expected_stage)
+static bool set_error(char *error, size_t size, const char *text, const char *a,
+                      const char *b)
+{
+   if (error && size)
+      snprintf(error, size, text, a ? a : "", b ? b : "");
+   return false;
+}
+
+static const char *canonical_name(const char *name, char *buffer, size_t size)
+{
+   if (!name)
+      return "-";
+   if (!strncmp(name, "generated(", 10)) {
+      const char *p = name + 10;
+      const char *digits = p;
+      unsigned long length = 0;
+      while (isdigit((unsigned char)*p)) {
+         length = length * 10 + (unsigned long)(*p - '0');
+         p++;
+      }
+      if (p != digits && length > 0 && length < size) {
+         memcpy(buffer, p, length);
+         buffer[length] = '\0';
+         return buffer;
+      }
+   }
+   return name;
+}
+
+static const char *stage_name(gl_shader_stage stage)
+{
+   switch (stage) {
+   case MESA_SHADER_VERTEX: return "vertex";
+   case MESA_SHADER_FRAGMENT: return "fragment";
+   case MESA_SHADER_COMPUTE: return "kernel";
+   default: return "other";
+   }
+}
+
+static const char *resource_kind_name(enum air_resource_kind kind)
+{
+   switch (kind) {
+   case AIR_RESOURCE_CONSTANT_BUFFER: return "constant_buffer";
+   case AIR_RESOURCE_DEVICE_BUFFER: return "device_buffer";
+   case AIR_RESOURCE_THREADGROUP_BUFFER: return "threadgroup_buffer";
+   case AIR_RESOURCE_TEXTURE: return "texture";
+   case AIR_RESOURCE_IMAGE: return "image";
+   case AIR_RESOURCE_SAMPLER: return "sampler";
+   default: return "unknown";
+   }
+}
+
+static void json_string(const char *value)
+{
+   putchar('"');
+   if (!value)
+      value = "";
+   for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+      switch (*p) {
+      case '"': fputs("\\\"", stdout); break;
+      case '\\': fputs("\\\\", stdout); break;
+      case '\n': fputs("\\n", stdout); break;
+      case '\r': fputs("\\r", stdout); break;
+      case '\t': fputs("\\t", stdout); break;
+      default:
+         if (*p < 0x20)
+            printf("\\u%04x", *p);
+         else
+            putchar(*p);
+      }
+   }
+   putchar('"');
+}
+
+static nir_variable *find_nir_variable(nir_shader *nir, nir_variable_mode mode,
+                                       unsigned slot)
+{
+   nir_foreach_variable_with_modes(var, nir, mode) {
+      if (var->data.location == slot)
+         return var;
+   }
+   return NULL;
+}
+
+static bool validate_nir_interface(nir_shader *nir,
+                                   const struct air_shader_info *info,
+                                   gl_shader_stage stage, char *error,
+                                   size_t error_size)
+{
+   nir_variable_mode mode = stage == MESA_SHADER_FRAGMENT ?
+      nir_var_shader_in : nir_var_shader_out;
+
+   for (unsigned i = 0; i < info->num_varyings; i++) {
+      const struct air_varying *varying = &info->varyings[i];
+      nir_variable *var = find_nir_variable(nir, mode, varying->slot);
+      if (!var) {
+         char slot[32];
+         snprintf(slot, sizeof(slot), "%u", varying->slot);
+         return set_error(error, error_size,
+                          "AIR varying slot %s has no matching NIR variable%s",
+                          slot, "");
+      }
+      unsigned components = glsl_get_vector_elements(var->type);
+      if (components != varying->components) {
+         char got[32], want[32];
+         snprintf(got, sizeof(got), "%u", components);
+         snprintf(want, sizeof(want), "%u", varying->components);
+         return set_error(error, error_size,
+                          "AIR varying width mismatch at slot %s: NIR %s", got, want);
+      }
+      char left[128], right[128];
+      const char *air_name = canonical_name(varying->name, left, sizeof(left));
+      const char *nir_name = canonical_name(var->name, right, sizeof(right));
+      if (strcmp(air_name, nir_name)) {
+         char slot[32];
+         snprintf(slot, sizeof(slot), "%u", varying->slot);
+         return set_error(error, error_size,
+                          "AIR/NIR varying name mismatch at slot %s: %s", slot,
+                          air_name);
+      }
+      if (stage == MESA_SHADER_FRAGMENT) {
+         enum gl_interp_mode expected = varying->flat ? INTERP_MODE_FLAT :
+            varying->no_perspective ? INTERP_MODE_NOPERSPECTIVE : INTERP_MODE_SMOOTH;
+         if (var->data.interpolation != expected) {
+            snprintf(error, error_size,
+                     "AIR interpolation flag differs from NIR at slot %u", varying->slot);
+            return false;
+         }
+         if (!!var->data.centroid != varying->centroid ||
+             !!var->data.sample != varying->sample)
+            return set_error(error, error_size,
+                             "AIR centroid/sample flag differs from NIR%s%s", "", "");
+      }
+   }
+   return true;
+}
+
+static bool validate_nir_resources(nir_shader *nir,
+                                    const struct air_shader_info *info,
+                                    char *error, size_t error_size)
+{
+   for (unsigned i = 0; i < info->num_resources; i++) {
+      const struct air_resource *resource = &info->resources[i];
+      for (unsigned j = 0; j < i; j++) {
+         if (info->resources[j].kind == resource->kind &&
+             info->resources[j].index == resource->index)
+            return set_error(error, error_size,
+                             "duplicate AIR resource binding %s%s", "", "");
+      }
+      switch (resource->kind) {
+      case AIR_RESOURCE_CONSTANT_BUFFER:
+         if (resource->index >= nir->info.num_ubos)
+            return set_error(error, error_size, "AIR constant buffer is absent from NIR%s%s", "", "");
+         break;
+      case AIR_RESOURCE_DEVICE_BUFFER:
+         if (resource->index >= nir->info.num_ssbos)
+            return set_error(error, error_size, "AIR storage buffer is absent from NIR%s%s", "", "");
+         break;
+      case AIR_RESOURCE_TEXTURE:
+         if (resource->index >= nir->info.num_textures ||
+             !BITSET_TEST(nir->info.textures_used, resource->index))
+            return set_error(error, error_size, "AIR texture is absent from NIR%s%s", "", "");
+         break;
+      case AIR_RESOURCE_IMAGE:
+         if (resource->index >= nir->info.num_images ||
+             !BITSET_TEST(nir->info.images_used, resource->index))
+            return set_error(error, error_size, "AIR image is absent from NIR%s%s", "", "");
+         break;
+      case AIR_RESOURCE_SAMPLER:
+         if (resource->index >= 32)
+            return set_error(error, error_size, "AIR sampler index exceeds NIR capacity%s%s", "", "");
+         break;
+      case AIR_RESOURCE_THREADGROUP_BUFFER:
+         break;
+      }
+   }
+   return true;
+}
+
+static struct compiled_air *
+compile_air(struct ir3_compiler *compiler, const char *path,
+            const char *expected_entry, gl_shader_stage expected_stage,
+            const struct fc_override *override, char *error, size_t error_size)
 {
    size_t size = 0;
    void *bitcode = read_file(path, &size);
    if (!bitcode) {
-      fprintf(stderr, "cannot read %s: %s\n", path, strerror(errno));
+      set_error(error, error_size, "cannot read bitcode %s%s", path, "");
       return NULL;
    }
-   struct air_constant_value *constants = NULL;
-   unsigned num_constants = air_module_function_constants(NULL, bitcode, size, &constants);
+
+   struct compiled_air *compiled = calloc(1, sizeof(*compiled));
+   if (!compiled) {
+      free(bitcode);
+      set_error(error, error_size, "out of memory%s%s", "", "");
+      return NULL;
+   }
+   compiled->ralloc_ctx = ralloc_context(NULL);
+   compiled->num_constants = air_module_function_constants(compiled->ralloc_ctx,
+                                                           bitcode, size,
+                                                           &compiled->constants);
+   if (override && override->active) {
+      bool found = false;
+      for (unsigned i = 0; i < compiled->num_constants; i++) {
+         if (compiled->constants[i].index == override->index) {
+            compiled->constants[i].bits = override->bits;
+            compiled->constants[i].supplied = override->supplied;
+            found = true;
+            break;
+         }
+      }
+      if (!found) {
+         free(bitcode);
+         set_error(error, error_size, "function constant override %s has no declared target%s",
+                   override->mode, "");
+         return NULL;
+      }
+      compiled->override = *override;
+   }
+
    const struct air_to_nir_options options = {
-      .constants = constants,
-      .num_constants = num_constants,
+      .constants = compiled->constants,
+      .num_constants = compiled->num_constants,
       .library_wrapper = false,
    };
    struct air_shader_info info;
-   const char *error = NULL;
-   nir_shader *nir = air_to_nir(NULL, bitcode, size, NULL, &options,
-                                ir3_get_compiler_options(compiler), &info, &error);
+   const char *air_error = NULL;
+   nir_shader *nir = air_to_nir(compiled->ralloc_ctx, bitcode, size, NULL, &options,
+                                ir3_get_compiler_options(compiler), &info, &air_error);
    free(bitcode);
    if (!nir) {
-      fprintf(stderr, "AIR refusal for %s: %s\n", expected_entry, error ? error : "(no message)");
+      set_error(error, error_size, "AIR translation refused: %s%s", air_error, "");
+      return NULL;
+   }
+   compiled->nir = nir;
+   compiled->info = info;
+
+   if (info.stage != expected_stage) {
+      set_error(error, error_size, "AIR stage mismatch: expected %s%s", stage_name(expected_stage), "");
+      return NULL;
+   }
+   if (!info.entry_point || strcmp(info.entry_point, expected_entry)) {
+      set_error(error, error_size, "AIR entry name mismatch: expected %s%s", expected_entry, "");
       return NULL;
    }
    if (nir->info.stage != expected_stage) {
-      fprintf(stderr, "stage mismatch: expected %u, got %u\n", expected_stage, nir->info.stage);
+      set_error(error, error_size, "NIR stage differs from expected %s%s", stage_name(expected_stage), "");
       return NULL;
    }
+   if (!validate_nir_interface(nir, &info, expected_stage, error, error_size))
+      return NULL;
+   if (!validate_nir_resources(nir, &info, error, error_size))
+      return NULL;
+
    bool progress = false;
    NIR_PASS(progress, nir, nir_lower_system_values);
    NIR_PASS(progress, nir, nir_lower_compute_system_values, NULL);
@@ -96,61 +341,197 @@ compile_air(struct ir3_compiler *compiler, const char *path, const char *expecte
    variant->const_state = rzalloc_size(variant, sizeof(*variant->const_state));
    shader->variants = variant;
    shader->variant_count = 1;
+
    if (ir3_compile_shader_nir(compiler, shader, variant)) {
-      fprintf(stderr, "ir3 compiler refused %s\n", expected_entry);
+      set_error(error, error_size, "IR3 compiler refused %s%s", expected_entry, "");
       return NULL;
    }
    variant->bin = ir3_shader_assemble(variant);
    if (!variant->bin) {
-      fprintf(stderr, "ir3 assembler refused %s\n", expected_entry);
+      set_error(error, error_size, "IR3 assembler refused %s%s", expected_entry, "");
       return NULL;
    }
-   return variant;
+   compiled->variant = variant;
+   return compiled;
 }
 
-static int
-find_output(const struct ir3_shader_variant *vs, unsigned slot)
+static int find_info_varying(const struct air_shader_info *info, unsigned slot)
 {
-   for (unsigned i = 0; i < vs->outputs_count; i++)
-      if (vs->outputs[i].slot == slot)
+   for (unsigned i = 0; i < info->num_varyings; i++)
+      if (info->varyings[i].slot == slot)
          return (int)i;
    return -1;
 }
 
-static bool
-check_stage_link(const struct ir3_shader_variant *vs, const struct ir3_shader_variant *fs,
-                 int *missing_count)
+static int find_ir3_output(const struct ir3_shader_variant *variant, unsigned slot)
 {
-   *missing_count = 0;
-   for (unsigned i = 0; i < fs->inputs_count; i++) {
-      if (fs->inputs[i].sysval || fs->inputs[i].slot == VARYING_SLOT_POS)
-         continue;
-      if (find_output(vs, fs->inputs[i].slot) < 0)
-         (*missing_count)++;
-   }
-   return *missing_count == 0;
+   for (unsigned i = 0; i < variant->outputs_count; i++)
+      if (variant->outputs[i].slot == slot)
+         return (int)i;
+   return -1;
 }
 
-static void
-print_entries(const struct ir3_shader_variant *variant)
+static int find_ir3_input(const struct ir3_shader_variant *variant, unsigned slot)
 {
-   printf("{\"type\":%u,\"binary_bytes\":%u,\"code_dwords\":%u,"
+   for (unsigned i = 0; i < variant->inputs_count; i++)
+      if (!variant->inputs[i].sysval && variant->inputs[i].slot == slot)
+         return (int)i;
+   return -1;
+}
+
+static bool check_stage_link(const struct compiled_air *vs,
+                             const struct compiled_air *fs,
+                             int *missing_count, char *error,
+                             size_t error_size)
+{
+   *missing_count = 0;
+   bool valid = true;
+   for (unsigned i = 0; i < fs->info.num_varyings; i++) {
+      const struct air_varying *fs_varying = &fs->info.varyings[i];
+      int vs_info_index = find_info_varying(&vs->info, fs_varying->slot);
+      int vs_output = find_ir3_output(vs->variant, fs_varying->slot);
+      if (vs_info_index < 0 || vs_output < 0) {
+         (*missing_count)++;
+         if (valid)
+            snprintf(error, error_size, "fragment varying slot %u has no vertex output",
+                     fs_varying->slot);
+         valid = false;
+         continue;
+      }
+      const struct air_varying *vs_varying = &vs->info.varyings[vs_info_index];
+      if (vs_varying->components != fs_varying->components) {
+         if (valid) {
+            snprintf(error, error_size, "slot %u: varying width mismatch (VS %u, FS %u)",
+                     fs_varying->slot, vs_varying->components, fs_varying->components);
+         }
+         valid = false;
+         continue;
+      }
+      char vs_name[128], fs_name[128];
+      const char *left = canonical_name(vs_varying->name, vs_name, sizeof(vs_name));
+      const char *right = canonical_name(fs_varying->name, fs_name, sizeof(fs_name));
+      if (strcmp(left, right)) {
+         if (valid)
+            snprintf(error, error_size, "slot %u: varying name mismatch (VS %s, FS %s)",
+                     fs_varying->slot, left, right);
+         valid = false;
+         continue;
+      }
+      int fs_input = find_ir3_input(fs->variant, fs_varying->slot);
+      if (fs_input < 0) {
+         if (valid)
+            snprintf(error, error_size, "slot %u: fragment IR3 input is missing", fs_varying->slot);
+         valid = false;
+         continue;
+      }
+      unsigned mask = (1u << fs_varying->components) - 1u;
+      if (fs->variant->inputs[fs_input].compmask != mask) {
+         if (valid)
+            snprintf(error, error_size, "slot %u: IR3 component mask 0x%x != 0x%x",
+                     fs_varying->slot, fs->variant->inputs[fs_input].compmask, mask);
+         valid = false;
+         continue;
+      }
+      if (fs->variant->inputs[fs_input].flat != fs_varying->flat) {
+         if (valid)
+            snprintf(error, error_size, "slot %u: IR3 flat flag differs from AIR", fs_varying->slot);
+         valid = false;
+         continue;
+      }
+      if (fs_varying->no_perspective) {
+         nir_variable *var = find_nir_variable(fs->nir, nir_var_shader_in, fs_varying->slot);
+         if (!var || var->data.interpolation != INTERP_MODE_NOPERSPECTIVE) {
+            if (valid)
+               snprintf(error, error_size, "slot %u: no_perspective interpolation was lost", fs_varying->slot);
+            valid = false;
+         }
+      }
+   }
+   return valid;
+}
+
+static void print_compiled_object(const struct compiled_air *compiled)
+{
+   const struct ir3_shader_variant *variant = compiled->variant;
+   printf("{\"entry\":");
+   json_string(compiled->info.entry_point);
+   printf(",\"stage\":\"%s\",\"binary_bytes\":%u,\"code_dwords\":%u,"
           "\"max_reg\":%u,\"max_half_reg\":%u,\"constlen\":%u,\"instrlen\":%u,"
-          "\"shared_size\":%u,\"outputs\":[",
-          variant->type, variant->info.size, variant->info.sizedwords,
+          "\"shared_size\":%u,\"vertex_attributes\":{\"count\":%u,\"read_mask\":%u},"
+          "\"render_targets\":%u,\"fbfetch_targets\":%u,\"raster_order_groups\":%u,",
+          stage_name(compiled->info.stage), variant->info.size, variant->info.sizedwords,
           variant->info.max_reg, variant->info.max_half_reg, variant->constlen,
-          variant->instrlen, variant->shared_size);
+          variant->instrlen, variant->shared_size, compiled->info.num_vertex_attributes,
+          compiled->info.vertex_attributes_read, compiled->info.num_render_targets,
+          compiled->info.fbfetch_targets, compiled->info.raster_order_groups);
+
+   printf("\"function_constants\":[");
+   for (unsigned i = 0; i < compiled->num_constants; i++) {
+      const struct air_constant_value *value = &compiled->constants[i];
+      if (i)
+         putchar(',');
+      printf("{\"index\":%u,\"bits\":%" PRIu64 ",\"supplied\":%s,\"provenance\":\"%s\"}",
+             value->index, value->bits, value->supplied ? "true" : "false",
+             value->supplied ? (value->bits ? "explicit_nonzero" : "explicit_zero") :
+                               "missing_defaulted_to_zero");
+   }
+   printf("],\"override\":");
+   if (compiled->override.active) {
+      printf("{\"index\":%u,\"mode\":\"%s\",\"bits\":%" PRIu64 ",\"supplied\":%s}",
+             compiled->override.index, compiled->override.mode, compiled->override.bits,
+             compiled->override.supplied ? "true" : "false");
+   } else {
+      printf("null");
+   }
+
+   printf(",\"resources\":[");
+   for (unsigned i = 0; i < compiled->info.num_resources; i++) {
+      const struct air_resource *resource = &compiled->info.resources[i];
+      if (i)
+         putchar(',');
+      printf("{\"kind\":%u,\"kind_name\":\"%s\",\"index\":%u,\"size\":%u,"
+             "\"read\":%s,\"write\":%s,\"ir_write\":%s,\"name\":",
+             resource->kind, resource_kind_name(resource->kind), resource->index,
+             resource->size, resource->read ? "true" : "false",
+             resource->write ? "true" : "false", resource->ir_write ? "true" : "false");
+      json_string(resource->name);
+      putchar('}');
+   }
+   printf("],\"varyings\":[");
+   for (unsigned i = 0; i < compiled->info.num_varyings; i++) {
+      const struct air_varying *varying = &compiled->info.varyings[i];
+      char canonical[128];
+      nir_variable *var = find_nir_variable(compiled->nir,
+            compiled->info.stage == MESA_SHADER_FRAGMENT ? nir_var_shader_in : nir_var_shader_out,
+            varying->slot);
+      if (i)
+         putchar(',');
+      printf("{\"name\":"); json_string(varying->name);
+      printf(",\"canonical_name\":"); json_string(canonical_name(varying->name, canonical, sizeof(canonical)));
+      printf(",\"slot\":%u,\"components\":%u,\"base_type\":%u,"
+             "\"flat\":%s,\"centroid\":%s,\"sample\":%s,\"no_perspective\":%s}",
+             varying->slot, varying->components, var ? (unsigned)glsl_get_base_type(var->type) : 0u,
+             varying->flat ? "true" : "false", varying->centroid ? "true" : "false",
+             varying->sample ? "true" : "false", varying->no_perspective ? "true" : "false");
+   }
+   printf("],\"notes\":[");
+   for (unsigned i = 0; i < compiled->info.num_notes; i++) {
+      if (i)
+         putchar(',');
+      json_string(compiled->info.notes[i]);
+   }
+   printf("],\"outputs\":[");
    for (unsigned i = 0; i < variant->outputs_count; i++) {
       const struct ir3_shader_output *out = &variant->outputs[i];
       if (i)
-         printf(",");
+         putchar(',');
       printf("{\"slot\":%u,\"regid\":%u,\"half\":%s}", out->slot, out->regid,
              out->half ? "true" : "false");
    }
    printf("],\"inputs\":[");
    for (unsigned i = 0; i < variant->inputs_count; i++) {
       if (i)
-         printf(",");
+         putchar(',');
       printf("{\"slot\":%u,\"regid\":%u,\"compmask\":%u,\"inloc\":%u,"
              "\"sysval\":%s,\"bary\":%s,\"flat\":%s,\"half\":%s}",
              variant->inputs[i].slot, variant->inputs[i].regid,
@@ -163,8 +544,54 @@ print_entries(const struct ir3_shader_variant *variant)
    printf("]}");
 }
 
-static int
-query(const char *chip_text)
+static bool parse_stage(const char *text, gl_shader_stage *stage)
+{
+   if (!strcmp(text, "vertex"))
+      *stage = MESA_SHADER_VERTEX;
+   else if (!strcmp(text, "fragment"))
+      *stage = MESA_SHADER_FRAGMENT;
+   else if (!strcmp(text, "kernel") || !strcmp(text, "compute"))
+      *stage = MESA_SHADER_COMPUTE;
+   else
+      return false;
+   return true;
+}
+
+static bool parse_override(const char *text, struct fc_override *override)
+{
+   char *end = NULL;
+   unsigned long index = strtoul(text, &end, 10);
+   if (!end || *end != '=' || index > 0xfffffffful)
+      return false;
+   override->active = true;
+   override->index = (unsigned)index;
+   const char *mode = end + 1;
+   if (!strcmp(mode, "missing")) {
+      override->supplied = false;
+      override->bits = 0;
+      snprintf(override->mode, sizeof(override->mode), "missing");
+   } else if (!strcmp(mode, "zero")) {
+      override->supplied = true;
+      override->bits = 0;
+      snprintf(override->mode, sizeof(override->mode), "explicit_zero");
+   } else if (!strcmp(mode, "one")) {
+      override->supplied = true;
+      override->bits = 1;
+      snprintf(override->mode, sizeof(override->mode), "explicit_one");
+   } else if (!strncmp(mode, "value:", 6)) {
+      char *value_end = NULL;
+      override->bits = strtoull(mode + 6, &value_end, 0);
+      if (!value_end || *value_end)
+         return false;
+      override->supplied = true;
+      snprintf(override->mode, sizeof(override->mode), "explicit_value");
+   } else {
+      return false;
+   }
+   return true;
+}
+
+static int query(const char *chip_text)
 {
    char *end = NULL;
    uint64_t chip = strtoull(chip_text, &end, 0);
@@ -187,9 +614,53 @@ query(const char *chip_text)
    return 0;
 }
 
-static int
-link_air(const char *chip_text, const char *vs_path, const char *fs_path, const char *vs_name,
-         const char *fs_name)
+static int compile_command(const char *chip_text, const char *path,
+                           const char *entry, const char *stage_text,
+                           const char *override_text)
+{
+   char *end = NULL;
+   uint64_t chip = strtoull(chip_text, &end, 0);
+   if (!end || *end || chip == 0) {
+      fprintf(stderr, "invalid chip id %s\n", chip_text);
+      return 2;
+   }
+   gl_shader_stage stage;
+   if (!parse_stage(stage_text, &stage)) {
+      fprintf(stderr, "invalid stage %s\n", stage_text);
+      return 2;
+   }
+   struct fc_override override = {0};
+   if (override_text && !parse_override(override_text, &override)) {
+      fprintf(stderr, "invalid function constant override %s\n", override_text);
+      return 2;
+   }
+   const struct fd_dev_id id = {.gpu_id = 0, .chip_id = chip};
+   const struct fd_dev_info *info = fd_dev_info_raw(&id);
+   if (!info || fd_dev_gen(&id) != 5) {
+      fprintf(stderr, "A540 target did not resolve to gen5: 0x%llx\n", (unsigned long long)chip);
+      return 3;
+   }
+   struct ir3_compiler_options options = { .disable_cache = true };
+   struct ir3_compiler *compiler = ir3_compiler_create(NULL, &id, info, &options);
+   if (!compiler)
+      return 4;
+   glsl_type_singleton_init_or_ref();
+   char error[512] = {0};
+   struct compiled_air *compiled = compile_air(compiler, path, entry, stage,
+                                                override_text ? &override : NULL,
+                                                error, sizeof(error));
+   if (!compiled) {
+      fprintf(stderr, "%s\n", error);
+      return 5;
+   }
+   print_compiled_object(compiled);
+   putchar('\n');
+   glsl_type_singleton_decref();
+   return 0;
+}
+
+static int link_air(const char *chip_text, const char *vs_path, const char *fs_path,
+                    const char *vs_name, const char *fs_name)
 {
    char *end = NULL;
    uint64_t chip = strtoull(chip_text, &end, 0);
@@ -200,63 +671,85 @@ link_air(const char *chip_text, const char *vs_path, const char *fs_path, const 
    const struct fd_dev_id id = {.gpu_id = 0, .chip_id = chip};
    const struct fd_dev_info *info = fd_dev_info_raw(&id);
    if (!info || fd_dev_gen(&id) != 5) {
-      fprintf(stderr, "A540 target did not resolve to a gen5 fd_dev_info: 0x%llx\n",
-              (unsigned long long)chip);
+      fprintf(stderr, "A540 target did not resolve to gen5: 0x%llx\n", (unsigned long long)chip);
       return 3;
    }
    struct ir3_compiler_options options = { .disable_cache = true };
    struct ir3_compiler *compiler = ir3_compiler_create(NULL, &id, info, &options);
-   if (!compiler) {
-      fprintf(stderr, "ir3_compiler_create failed for 0x%llx\n", (unsigned long long)chip);
+   if (!compiler)
       return 4;
-   }
    glsl_type_singleton_init_or_ref();
-   struct ir3_shader_variant *vs = compile_air(compiler, vs_path, vs_name, MESA_SHADER_VERTEX);
-   struct ir3_shader_variant *fs = compile_air(compiler, fs_path, fs_name, MESA_SHADER_FRAGMENT);
-   if (!vs || !fs)
+   char error[512] = {0};
+   struct compiled_air *vs = compile_air(compiler, vs_path, vs_name, MESA_SHADER_VERTEX,
+                                          NULL, error, sizeof(error));
+   if (!vs) {
+      fprintf(stderr, "VS %s\n", error);
       return 5;
+   }
+   error[0] = '\0';
+   struct compiled_air *fs = compile_air(compiler, fs_path, fs_name, MESA_SHADER_FRAGMENT,
+                                          NULL, error, sizeof(error));
+   if (!fs) {
+      fprintf(stderr, "FS %s\n", error);
+      return 5;
+   }
+
    int missing = 0;
-   bool linked = check_stage_link(vs, fs, &missing);
+   char link_error[512] = {0};
+   bool linked = check_stage_link(vs, fs, &missing, link_error, sizeof(link_error));
    struct ir3_shader_linkage linkage = {0};
-   ir3_link_shaders(&linkage, vs, fs, true);
-   printf("{\"chip_id\":\"0x%08llx\",\"fd_dev_gen\":%u,\"gpu_id\":%u,\"name\":\"%s\","
-          "\"vs\":", (unsigned long long)chip, fd_dev_gen(&id), fd_dev_gpu_id(&id), fd_dev_name(&id));
-   print_entries(vs);
+   if (linked)
+      ir3_link_shaders(&linkage, vs->variant, fs->variant, true);
+
+   printf("{\"chip_id\":\"0x%08llx\",\"fd_dev_gen\":%u,\"gpu_id\":%u,\"name\":\"%s\",\"vs\":",
+          (unsigned long long)chip, fd_dev_gen(&id), fd_dev_gpu_id(&id), fd_dev_name(&id));
+   print_compiled_object(vs);
    printf(",\"fs\":");
-   print_entries(fs);
-   printf(",\"strict_inputs_have_vs_output\":%s,\"missing_vs_outputs\":%d,"
-          "\"link\":{\"max_loc\":%u,\"cnt\":%u,\"primid_loc\":%u,\"viewid_loc\":%u,"
-          "\"varmask\":[%u,%u,%u,%u],\"vars\":[",
-          linked ? "true" : "false", missing, linkage.max_loc, linkage.cnt,
-          linkage.primid_loc, linkage.viewid_loc, linkage.varmask[0], linkage.varmask[1],
-          linkage.varmask[2], linkage.varmask[3]);
-   for (unsigned i = 0; i < linkage.cnt; i++) {
-      if (i)
-         printf(",");
-      printf("{\"slot\":%u,\"regid\":%u,\"compmask\":%u,\"loc\":%u}",
-             linkage.var[i].slot, linkage.var[i].regid, linkage.var[i].compmask,
-             linkage.var[i].loc);
+   print_compiled_object(fs);
+   printf(",\"strict_inputs_have_vs_output\":%s,\"missing_vs_outputs\":%d,\"first_error\":",
+          linked ? "true" : "false", missing);
+   if (linked)
+      printf("null");
+   else
+      json_string(link_error[0] ? link_error : "stage-link precheck refused the pair");
+   printf(",\"link\":{\"called\":%s,\"max_loc\":%u,\"cnt\":%u,\"primid_loc\":%u,"
+          "\"viewid_loc\":%u,\"varmask\":[%u,%u,%u,%u],\"vars\":[",
+          linked ? "true" : "false", linked ? linkage.max_loc : 0,
+          linked ? linkage.cnt : 0, linked ? linkage.primid_loc : 255,
+          linked ? linkage.viewid_loc : 255, linked ? linkage.varmask[0] : 0,
+          linked ? linkage.varmask[1] : 0, linked ? linkage.varmask[2] : 0,
+          linked ? linkage.varmask[3] : 0);
+   if (linked) {
+      for (unsigned i = 0; i < linkage.cnt; i++) {
+         if (i)
+            putchar(',');
+         printf("{\"slot\":%u,\"regid\":%u,\"compmask\":%u,\"loc\":%u}",
+                linkage.var[i].slot, linkage.var[i].regid, linkage.var[i].compmask,
+                linkage.var[i].loc);
+      }
    }
    printf("]}}\n");
    glsl_type_singleton_decref();
    return linked ? 0 : 6;
 }
 
-static void
-usage(const char *program)
+static void usage(const char *program)
 {
    fprintf(stderr,
            "usage:\n"
            "  %s --query CHIP_ID\n"
-           "  %s --link CHIP_ID VS.bc FS.bc VS_NAME FS_NAME\n",
-           program, program);
+           "  %s --compile CHIP_ID FILE.bc ENTRY STAGE [CONSTANT_INDEX=missing|zero|one|value:N]\n"
+           "  %s --link CHIP_ID VS.bc FS.bc VS_ENTRY FS_ENTRY\n",
+           program, program, program);
 }
 
-int
-main(int argc, char **argv)
+int main(int argc, char **argv)
 {
    if (argc == 3 && !strcmp(argv[1], "--query"))
       return query(argv[2]);
+   if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--compile"))
+      return compile_command(argv[2], argv[3], argv[4], argv[5],
+                             argc == 7 ? argv[6] : NULL);
    if (argc == 7 && !strcmp(argv[1], "--link"))
       return link_air(argv[2], argv[3], argv[4], argv[5], argv[6]);
    usage(argv[0]);
