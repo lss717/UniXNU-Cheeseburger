@@ -888,9 +888,11 @@ Built and verified at commit 20f939e0 as
 `E:\WindowsData\Project\ios16\img\ab-runs\wifi-ai-persist`. Single boot
 (COM11): `CB-AJ n=4 s0 us=2 pbl=0 mba=0`, then s1..s8 at us=502, 1002,
 2001, 4003, 8003, 16003, 32002, 64002 — all `pbl=0 mba=0`. Last HB
-t=250294083 (49.7 ms after s0); no `CB-AG n=4 exec-release` (would be
-s8+50 ms ~114 ms after s0); device then went 900E. So the device
-survives at least 64 ms after the STOP_CORE clear, PBL_STATUS is still 0
-through 64 ms, and death occurs before ~114 ms. `pbl=0` at 64 ms does
-not prove PBL failed (vendor waits up to 1 s), only that PBL had not
-reported success within the observed window.
+t=250294083 (49.7 ms after s0); no `CB-AG n=4 exec-release` appeared;
+device then went 900E. So the device is alive at least through s8
+(64.0 ms after the STOP_CORE clear) and PBL_STATUS is still 0 there.
+The ~114 ms "next line" is only nominal: IODelay may overrun, the
+exec-release IOLog args read several Q6 registers before printing, and
+COM may drop a tail — **death before 114 ms is not asserted**. `pbl=0`
+at 64 ms does not prove PBL failed (vendor waits up to 1 s), only that
+PBL had not reported success within the observed window.
