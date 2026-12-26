@@ -77,6 +77,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA1.h"
 #include "CheeseburgerGpuA2.h"
 #include "CheeseburgerGpuA2A1.h"
+#include "CheeseburgerGpuA2A2.h"
 
 using namespace cheeseburger_input;
 
@@ -2046,6 +2047,7 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
+    cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
     cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
     cheeseburger_gpu_a2_io::runGpuA2AOnce();
     cheeseburger_gpu_a1_io::runGpuA1Once();

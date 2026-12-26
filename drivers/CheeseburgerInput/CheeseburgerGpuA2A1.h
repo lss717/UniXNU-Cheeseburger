@@ -186,11 +186,14 @@ static inline void runGpuA2A1Once(void)
                                          : res.poll_delay_us);
             const uint32_t raw = readGccState32(gcc, res.bimc_gfx_offset);
             action = machineEnablePolled(m, raw);
-            IOLog("CB-GA21 stage=enable-poll reg=bimc_gfx raw=%08x state=%s "
-                  "polls=%u result=%s\n",
-                  raw, enableObsName(classifyEnableObservation(raw)),
-                  m.enable_polls,
-                  action == Action::PollEnable ? "poll" : "done");
+            // No IOLog inside the poll loop: log only the terminating poll so
+            // the 5 us + N x 1 us budget is not stretched by serial logging.
+            if (action != Action::PollEnable) {
+                IOLog("CB-GA21 stage=enable-poll reg=bimc_gfx raw=%08x state=%s "
+                      "polls=%u result=done\n",
+                      raw, enableObsName(classifyEnableObservation(raw)),
+                      m.enable_polls);
+            }
             break;
         }
         case Action::ReadRelease: {
@@ -213,11 +216,13 @@ static inline void runGpuA2A1Once(void)
             IODelay(res.poll_delay_us);
             const uint32_t raw = readGccState32(gcc, res.bimc_gfx_offset);
             action = machineReleasePolled(m, raw);
-            IOLog("CB-GA21 stage=release-poll reg=bimc_gfx raw=%08x state=%s "
-                  "polls=%u recovery=%s\n",
-                  raw,
-                  releaseRecoveryName(classifyReleaseObservation(raw)),
-                  m.release_polls, m.recovery);
+            if (action != Action::PollRelease) {
+                IOLog("CB-GA21 stage=release-poll reg=bimc_gfx raw=%08x state=%s "
+                      "polls=%u recovery=%s\n",
+                      raw,
+                      releaseRecoveryName(classifyReleaseObservation(raw)),
+                      m.release_polls, m.recovery);
+            }
             break;
         }
         default:
