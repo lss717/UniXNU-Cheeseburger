@@ -362,6 +362,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'kBatteryBringupDelayMs',
                 'kBatteryStageGapMs',
                 'batteryConsoleReady',
+                'mode >= 5U',
+                'batteryConsoleReady(mode_)',
                 'cheeseburger_usb_console_tx_ready',
                 'kBatteryConsoleWaitMs',
                 'consoleFallback_',
