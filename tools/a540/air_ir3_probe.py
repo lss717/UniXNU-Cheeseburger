@@ -220,7 +220,8 @@ def ensure_libdrm(workdir: Path, spec: dict[str, Any], venv: Path, env: dict[str
     prefix = _ensure_managed(workdir / "deps/libdrm", workdir)
     build = _ensure_managed(workdir / "build/libdrm", workdir)
     meson = venv / "bin/meson"
-    if not (prefix / "lib/pkgconfig/libdrm.pc").is_file():
+    pkg_configs = list(prefix.rglob("libdrm.pc"))
+    if not pkg_configs:
         if build.exists():
             shutil.rmtree(build)
         options = ["-Dtests=false", "-Dintel=disabled", "-Dradeon=disabled", "-Damdgpu=disabled",
@@ -229,11 +230,14 @@ def ensure_libdrm(workdir: Path, spec: dict[str, Any], venv: Path, env: dict[str
         run([meson, "setup", build, source, f"--prefix={prefix}", "--buildtype=release", *options],
             env=env, timeout=300)
         run(["ninja", "-C", build, "install"], env=env, timeout=600)
-    require((prefix / "lib/pkgconfig/libdrm.pc").is_file(), "libdrm install did not produce a pkg-config file")
-    env["PKG_CONFIG_PATH"] = str(prefix / "lib/pkgconfig") + os.pathsep + env.get("PKG_CONFIG_PATH", "")
+        pkg_configs = list(prefix.rglob("libdrm.pc"))
+    require(bool(pkg_configs), "libdrm install did not produce a pkg-config file")
+    pc_dirs = sorted({item.parent for item in pkg_configs})
+    lib_dirs = sorted({item.parent.parent for item in pkg_configs} | {prefix / "lib"})
+    env["PKG_CONFIG_PATH"] = os.pathsep.join([*(str(item) for item in pc_dirs), env.get("PKG_CONFIG_PATH", "")])
     env["CPATH"] = str(prefix / "include") + os.pathsep + env.get("CPATH", "")
-    env["LIBRARY_PATH"] = str(prefix / "lib") + os.pathsep + env.get("LIBRARY_PATH", "")
-    env["LD_LIBRARY_PATH"] = str(prefix / "lib") + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    env["LIBRARY_PATH"] = os.pathsep.join([*(str(item) for item in lib_dirs), env.get("LIBRARY_PATH", "")])
+    env["LD_LIBRARY_PATH"] = os.pathsep.join([*(str(item) for item in lib_dirs), env.get("LD_LIBRARY_PATH", "")])
     return prefix
 
 
