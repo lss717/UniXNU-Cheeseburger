@@ -9,6 +9,7 @@ GPU device.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -384,11 +385,204 @@ def classify_ir3_log(text: str) -> dict[str, Any]:
             continue
         if re.match(r"^[a-z][a-z0-9_.]*\b", stripped):
             instructions.append(stripped)
-    registers = sorted({int(value) for value in re.findall(r"\br(\d+)\b", "\n".join(disasm_lines))})
     return {"line_count": len(lines), "disassembly_lines": len(disasm_lines),
-            "instruction_like_lines": len(instructions), "register_numbers": registers,
-            "max_register_number": max(registers) if registers else None,
+            "instruction_like_lines": len(instructions),
             "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+CONTAINER_STAGES = {0: "vertex", 1: "fragment", 2: "kernel"}
+NORMAL_STAGES = {"MESA_SHADER_VERTEX": "vertex", "MESA_SHADER_FRAGMENT": "fragment",
+                 "MESA_SHADER_COMPUTE": "kernel"}
+
+
+def _resource_identity(kind: int, index: int, size: int, name: str | None,
+                       read: bool, write: bool) -> tuple[Any, ...]:
+    return (kind, index, size, name or "-", int(bool(read)), int(bool(write)))
+
+
+def interface_resources(interface: dict[str, Any]) -> list[tuple[Any, ...]]:
+    return sorted(_resource_identity(
+        int(item["resource_kind"]), int(item["index"]), int(item.get("size", 0)),
+        str(item.get("name", "-")), bool(item.get("read", 0)), bool(item.get("write", 0)))
+        for item in interface["entries"] if item.get("kind") == "resource")
+
+
+def probe_resources(probe: dict[str, Any]) -> list[tuple[Any, ...]]:
+    return sorted(_resource_identity(
+        int(item["kind"]), int(item["index"]), int(item.get("size", 0)),
+        item.get("name"), bool(item.get("read", False)), bool(item.get("write", False)))
+        for item in probe["resources"])
+
+
+def interface_varyings(interface: dict[str, Any]) -> list[tuple[str, int, int]]:
+    return sorted((str(item["name"]), int(item["slot"]), int(item["components"]))
+                  for item in interface["entries"] if item.get("kind") == "varying")
+
+
+def probe_varyings(probe: dict[str, Any]) -> list[tuple[str, int, int]]:
+    return sorted((str(item["name"]), int(item["slot"]), int(item["components"]))
+                  for item in probe["varyings"])
+
+
+def validate_probe_against_interface(key: str, module: air.ParsedModule,
+                                     interface: dict[str, Any], probe: dict[str, Any]) -> None:
+    fields = interface["fields"]
+    expected_stage = CONTAINER_STAGES[module.container_type]
+    require(fields.get("entry") == module.name, f"{key}: NIR interface entry differs")
+    require(probe.get("entry") == module.name, f"{key}: probe entry differs")
+    require(NORMAL_STAGES.get(fields.get("stage", "")) == expected_stage,
+            f"{key}: NIR interface stage differs")
+    require(probe.get("stage") == expected_stage, f"{key}: probe stage differs")
+    require(interface_resources(interface) == probe_resources(probe),
+            f"{key}: resources differ between air2nir interface and Mesa variant")
+    require(interface_varyings(interface) == probe_varyings(probe),
+            f"{key}: varying names/slots/components differ between interface and Mesa variant")
+    for varying in probe["varyings"]:
+        require(0 < varying["components"] <= 4, f"{key}: invalid varying vector width")
+    for resource in probe["resources"]:
+        require(0 <= resource["kind"] <= 5, f"{key}: invalid resource kind")
+        require(resource["index"] < 128, f"{key}: resource index exceeds bounded table")
+
+
+def _attempt(command: list[Path | str], env: dict[str, str], timeout: int) -> dict[str, Any]:
+    rendered = [str(item) for item in command]
+    try:
+        result = subprocess.run(rendered, env=env, text=True, capture_output=True, timeout=timeout)
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr,
+                "timed_out": False}
+    except subprocess.TimeoutExpired as error:
+        stdout = error.stdout or ""
+        stderr = error.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", "replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        return {"returncode": None, "stdout": stdout, "stderr": stderr, "timed_out": True}
+
+
+def _short_error(text: str, fallback: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return (lines[-1] if lines else fallback)[:1000]
+
+
+def _compile_corpus_module(module: air.ParsedModule, bitcode: Path, chip_text: str,
+                           tools: dict[str, Path], env: dict[str, str], failures_dir: Path) -> dict[str, Any]:
+    key = f"{module.library}#{module.index}"
+    result: dict[str, Any] = {
+        "library": module.library, "index": module.index, "name": module.name,
+        "stage": CONTAINER_STAGES[module.container_type],
+        "wrapper_sha256": module.wrapper_sha256, "bitcode_sha256": module.bitcode_sha256,
+        "reader": "not-run", "nir": "not-run", "ir3": "not-run", "assemble": "not-run",
+        "first_failure": None, "stats": None, "failure_log": None,
+    }
+    air_attempt = _attempt([tools["air2nir"], "--report", bitcode], env, 30)
+    raw_logs = {"key": key, "air2nir": air_attempt, "probe": None}
+    if air_attempt["timed_out"]:
+        result.update(reader="timeout", nir="not-run")
+        result["first_failure"] = {"stage": "reader", "message": "air2nir timeout after 30s"}
+    elif air_attempt["returncode"] is not None and air_attempt["returncode"] < 0:
+        result.update(reader="crash", nir="not-run")
+        result["first_failure"] = {"stage": "reader", "message": f"air2nir killed by signal {-air_attempt['returncode']}"}
+    else:
+        report_lines = [line for line in air_attempt["stdout"].splitlines() if line.startswith("module=")]
+        if not report_lines:
+            result.update(reader="fail", nir="not-run")
+            result["first_failure"] = {"stage": "reader", "message": _short_error(air_attempt["stderr"] or air_attempt["stdout"], "no module report line")}
+        else:
+            report = {}
+            for part in report_lines[0].split("\t"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    report[k] = v
+            if report.get("crash"):
+                result.update(reader="crash", nir="not-run")
+                result["first_failure"] = {"stage": "reader", "message": f"air2nir module {report['crash']}"}
+            elif report.get("reader") != "ok":
+                result["reader"] = "fail"
+                result["first_failure"] = {"stage": "reader", "message": report.get("error", "AIR reader failed")}
+            else:
+                result["reader"] = "ok"
+                if air_attempt["returncode"] != 0:
+                    result["nir"] = "fail"
+                    result["first_failure"] = {"stage": "reader", "message": _short_error(air_attempt["stderr"], f"air2nir exit {air_attempt['returncode']}")}
+                elif report.get("translate") != "ok":
+                    result["nir"] = "fail"
+                    result["first_failure"] = {"stage": "nir", "message": report.get("error", "AIR translation failed")}
+                else:
+                    result["nir"] = "ok"
+                    result["nir_instrs"] = int(report.get("nir_instrs", 0))
+                    result["air_calls"] = report.get("calls", "")
+                    result["air_notes"] = report.get("notes", "")
+                    probe_attempt = _attempt(
+                        [tools["stage_link_probe"], "--compile", chip_text, bitcode, module.name,
+                         CONTAINER_STAGES[module.container_type]], env, 60)
+                    raw_logs["probe"] = probe_attempt
+                    if probe_attempt["timed_out"]:
+                        result["ir3"] = "timeout"
+                        result["first_failure"] = {"stage": "ir3", "message": "A540 compile probe timeout after 60s"}
+                    elif probe_attempt["returncode"] is not None and probe_attempt["returncode"] < 0:
+                        result["ir3"] = "crash"
+                        result["first_failure"] = {"stage": "ir3", "message": f"probe killed by signal {-probe_attempt['returncode']}"}
+                    elif probe_attempt["returncode"] != 0:
+                        message = _short_error(probe_attempt["stderr"] or probe_attempt["stdout"], "probe failed")
+                        if "IR3 assembler refused" in message:
+                            result.update(ir3="ok", assemble="fail")
+                            result["first_failure"] = {"stage": "assemble", "message": message}
+                        elif "IR3 compiler refused" in message:
+                            result.update(ir3="fail", assemble="not-run")
+                            result["first_failure"] = {"stage": "ir3", "message": message}
+                        else:
+                            result.update(ir3="not-run", assemble="not-run")
+                            result["first_failure"] = {"stage": "air_contract", "message": message}
+                    else:
+                        probe = json.loads(probe_attempt["stdout"])
+                        result.update(ir3="ok", assemble="ok", stats={
+                            "binary_bytes": probe["binary_bytes"], "code_dwords": probe["code_dwords"],
+                            "max_reg": probe["max_reg"], "max_half_reg": probe["max_half_reg"],
+                            "constlen": probe["constlen"], "instrlen": probe["instrlen"],
+                            "function_constants": probe["function_constants"],
+                            "resource_count": len(probe["resources"]),
+                            "varying_count": len(probe["varyings"]),
+                        })
+    if result["first_failure"] is not None:
+        failures_dir.mkdir(parents=True, exist_ok=True)
+        safe = f"{module.library}-{module.index:03d}.json"
+        (failures_dir / safe).write_text(json.dumps(raw_logs, indent=2) + "\n")
+        result["failure_log"] = f"failures/{safe}"
+    return result
+
+
+def compile_corpus(modules: list[air.ParsedModule], bitcodes: dict[str, Path], chip_text: str,
+                   tools: dict[str, Path], env: dict[str, str], output: Path, jobs: int) -> dict[str, Any]:
+    failures_dir = output / "failures"
+    with ThreadPoolExecutor(max_workers=max(1, min(jobs, 8))) as pool:
+        futures = [pool.submit(_compile_corpus_module, module, bitcodes[f"{module.library}#{module.index}"],
+                               chip_text, tools, env, failures_dir) for module in modules]
+        results = [future.result() for future in futures]
+    results.sort(key=lambda item: (item["library"], item["index"]))
+    stage_summary = {}
+    for stage in ("vertex", "fragment", "kernel"):
+        rows = [item for item in results if item["stage"] == stage]
+        stage_summary[stage] = {
+            "total": len(rows),
+            "reader_ok": sum(item["reader"] == "ok" for item in rows),
+            "nir_ok": sum(item["nir"] == "ok" for item in rows),
+            "ir3_ok": sum(item["ir3"] == "ok" for item in rows),
+            "assemble_ok": sum(item["assemble"] == "ok" for item in rows),
+            "timeout": sum(any(item[key] == "timeout" for key in ("reader", "nir", "ir3", "assemble"))
+                           for item in rows),
+            "crash": sum(any(item[key] == "crash" for key in ("reader", "nir", "ir3", "assemble"))
+                         for item in rows),
+        }
+    failures = [item for item in results if item["first_failure"] is not None]
+    return {"schema": 1, "total": len(results), "stages": stage_summary,
+            "failure_count": len(failures), "failures": failures, "results": results,
+            "qualification": {"isolated_subprocess_per_module": True,
+                              "reader": all(item["reader"] == "ok" for item in results),
+                              "nir": all(item["nir"] == "ok" for item in results),
+                              "ir3": all(item["ir3"] == "ok" for item in results),
+                              "assemble": all(item["assemble"] == "ok" for item in results),
+                              "pixels": False}}
 
 
 def probe_paths(tools: dict[str, Any], workdir: Path) -> Path:
@@ -396,7 +590,7 @@ def probe_paths(tools: dict[str, Any], workdir: Path) -> Path:
 
 
 def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, spec: dict[str, Any],
-              tools_info: dict[str, Any], jobs: int = 4) -> dict[str, Any]:
+              tools_info: dict[str, Any], jobs: int = 4) -> tuple[dict[str, Any], dict[str, Any]]:
     tools = tools_info["paths"]
     env = dict(tools_info["env"])
     env["IR3_SHADER_DEBUG"] = "asmroundtrip"
@@ -406,6 +600,8 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
     disasm_dir.mkdir(parents=True, exist_ok=True)
     nir_dir.mkdir(parents=True, exist_ok=True)
 
+    all_modules: list[air.ParsedModule] = []
+    by_key: dict[str, air.ParsedModule] = {}
     selected: dict[str, air.ParsedModule] = {}
     for library, path in (("QuartzCore", quartzcore), ("RenderBox", renderbox)):
         data = path.read_bytes()
@@ -413,13 +609,25 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         require(len(data) == library_spec["bytes"] and air.sha256_bytes(data) == library_spec["sha256"],
                 f"{library}: input differs from the pinned 20G81 library")
         modules, _ = air.parse_metallib(data, library, spec["target"], library_spec)
+        all_modules.extend(modules)
+        for module in modules:
+            by_key[f"{library}#{module.index}"] = module
         for index_text in library_spec["required_modules"]:
             index = int(index_text)
             selected[f"{library}#{index}"] = modules[index]
+    for key, expected in spec.get("negative_link_modules", {}).items():
+        module = by_key[key]
+        require(module.index == expected["index"] and module.name == expected["name"] and
+                module.wrapper_sha256 == expected["wrapper_sha256"] and
+                module.bitcode_sha256 == expected["bitcode_sha256"],
+                f"{key}: negative-link module differs from the pin")
+    require(len(all_modules) == 188, f"expected 188 library modules, found {len(all_modules)}")
+
     with tempfile.TemporaryDirectory(prefix="a540-ir3-") as temp_name:
         temp = Path(temp_name)
         bitcodes: dict[str, Path] = {}
-        for key, module in selected.items():
+        for module in all_modules:
+            key = f"{module.library}#{module.index}"
             path = temp / (key.replace("#", "-") + ".bc")
             path.write_bytes(module.bitcode)
             bitcodes[key] = path
@@ -443,38 +651,100 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                         "RenderBox#0", "RenderBox#5"]
         for key in ordered_keys:
             require(key in selected, f"manifest does not select required probe module {key}")
+            module = selected[key]
             bitcode = bitcodes[key]
             report = parse_report_line(run([tools["air2nir"], "--report", bitcode], env=env, timeout=120).stdout)
             report.pop("module", None)
-            report["selected_module"] = selected[key].name
+            report["selected_module"] = module.name
             require(report.get("reader") == "ok" and report.get("translate") == "ok",
                     f"{key}: air2nir report did not qualify: {report}")
-            interface_run = run([tools["air2nir"], "--interface", bitcode], env=env, timeout=120)
-            interface = parse_interface(interface_run.stdout)
+            interface = parse_interface(run([tools["air2nir"], "--interface", bitcode], env=env, timeout=120).stdout)
             nir_run = run([tools["air2nir"], bitcode], env=env, timeout=120)
             nir_target = nir_dir / (key.replace("#", "-") + ".nir")
             nir_target.write_text(nir_run.stdout)
+            probe_run = run([tools["stage_link_probe"], "--compile", spec["target"]["physical_chip_id"],
+                             bitcode, module.name, CONTAINER_STAGES[module.container_type]], env=env, timeout=180)
+            probe = json.loads(probe_run.stdout)
+            validate_probe_against_interface(key, module, interface, probe)
             ir3_run = run([tools["ir3_compiler"], "--chip-id", spec["target"]["physical_chip_id"], bitcode],
                           env=env, timeout=180)
             disasm_target = disasm_dir / (key.replace("#", "-") + ".ir3.log")
             disasm_target.write_text(ir3_run.stdout)
             compile_results[key] = {
-                "module": {"name": selected[key].name, "wrapper_sha256": selected[key].wrapper_sha256,
-                           "bitcode_sha256": selected[key].bitcode_sha256},
-                "nir": {"report": report, "interface": interface, "text_sha256": hashlib.sha256(nir_run.stdout.encode()).hexdigest(),
+                "module": {"library": module.library, "index": module.index, "name": module.name,
+                           "stage": CONTAINER_STAGES[module.container_type],
+                           "wrapper_sha256": module.wrapper_sha256, "bitcode_sha256": module.bitcode_sha256},
+                "nir": {"report": report, "interface": interface,
+                        "text_sha256": hashlib.sha256(nir_run.stdout.encode()).hexdigest(),
                         "saved_as": str(nir_target.relative_to(output))},
-                "ir3": {"disassembly": classify_ir3_log(ir3_run.stdout),
+                "ir3": {"disassembly": classify_ir3_log(ir3_run.stdout), "mesa_variant": probe,
+                        "binary_bytes": probe["binary_bytes"], "code_dwords": probe["code_dwords"],
+                        "max_reg": probe["max_reg"], "max_half_reg": probe["max_half_reg"],
                         "saved_as": str(disasm_target.relative_to(output))},
             }
 
+        def compact_probe(probe: dict[str, Any]) -> dict[str, Any]:
+            return {"entry": probe["entry"], "stage": probe["stage"], "binary_bytes": probe["binary_bytes"],
+                    "code_dwords": probe["code_dwords"], "max_reg": probe["max_reg"],
+                    "max_half_reg": probe["max_half_reg"], "constlen": probe["constlen"],
+                    "instrlen": probe["instrlen"], "function_constants": probe["function_constants"],
+                    "override": probe["override"]}
+
+        constant_variants = []
+        rb5_module = selected["RenderBox#5"]
+        rb5_bc = bitcodes["RenderBox#5"]
+        for name, fc_value, override in (("missing", None, None),
+                                         ("explicit_zero", 0, "1=zero"),
+                                         ("explicit_nonzero", 1, "1=one")):
+            args: list[Path | str] = [tools["air2nir"]]
+            if fc_value is not None:
+                args += ["--fc", f"1={fc_value}"]
+            args += ["--report", rb5_bc]
+            fc_report = run(args, env=env, timeout=120).stdout
+            if name == "missing":
+                nir_report = compile_results["RenderBox#5"]["nir"]["report"]
+                probe_data = compile_results["RenderBox#5"]["ir3"]["mesa_variant"]
+            else:
+                nir_report = parse_report_line(fc_report)
+                nir_report.pop("module", None)
+                nir_report["selected_module"] = rb5_module.name
+                probe_cmd: list[Path | str] = [tools["stage_link_probe"], "--compile",
+                                               spec["target"]["physical_chip_id"], rb5_bc, rb5_module.name,
+                                               "fragment", override]
+                probe_data = json.loads(run(probe_cmd, env=env, timeout=180).stdout)
+            constants = probe_data["function_constants"]
+            if name != "missing":
+                require(len(constants) == 1 and constants[0]["supplied"] is True,
+                        f"RenderBox#5 {name}: constant was not explicitly supplied")
+            else:
+                require(len(constants) == 1 and constants[0]["supplied"] is False,
+                        "RenderBox#5 missing constant provenance changed")
+            constant_variants.append({"variant": name, "override": override,
+                                      "nir_report": nir_report, "mesa_variant": compact_probe(probe_data)})
+
         def link_pair(vs_key: str, fs_key: str) -> dict[str, Any]:
             linked = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
-                          bitcodes[vs_key], bitcodes[fs_key], selected[vs_key].name, selected[fs_key].name],
-                         env=env, timeout=120)
+                          bitcodes[vs_key], bitcodes[fs_key], by_key[vs_key].name, by_key[fs_key].name],
+                         env=env, timeout=180)
             linked_json = json.loads(linked.stdout)
-            require(linked_json["strict_inputs_have_vs_output"] and linked_json["missing_vs_outputs"] == 0,
-                    f"positive {vs_key}/{fs_key} stage link did not match every fragment varying")
+            require(linked_json["strict_inputs_have_vs_output"] and linked_json["missing_vs_outputs"] == 0 and
+                    linked_json["link"]["called"] is True,
+                    f"positive {vs_key}/{fs_key} stage link did not pass the precheck")
             return linked_json
+
+        def link_refusal(vs_key: str, fs_key: str, expected_text: str) -> dict[str, Any]:
+            refused = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
+                           bitcodes[vs_key], bitcodes[fs_key], by_key[vs_key].name, by_key[fs_key].name],
+                          env=env, timeout=180, check=False)
+            require(refused.returncode == 6,
+                    f"{vs_key}/{fs_key}: expected precheck refusal 6, got {refused.returncode}: {refused.stderr[-2000:]}")
+            refused_json = json.loads(refused.stdout)
+            require(refused_json["link"]["called"] is False,
+                    f"{vs_key}/{fs_key}: linker was called after precheck refusal")
+            require(not refused_json["strict_inputs_have_vs_output"], f"{vs_key}/{fs_key}: precheck did not refuse")
+            require(expected_text in refused_json.get("first_error", ""),
+                    f"{vs_key}/{fs_key}: first_error {refused_json.get('first_error')!r} lacks {expected_text!r}")
+            return refused_json
 
         positive_json = link_pair("QuartzCore#2", "QuartzCore#17")
         additional_links = [
@@ -483,16 +753,12 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
             {"pair": "RenderBox#0 plane__vertex -> RenderBox#5 plane_color_fragment",
              "result": link_pair("RenderBox#0", "RenderBox#5")},
         ]
+        negative_missing = link_refusal("RenderBox#0", "QuartzCore#17", "no vertex output")
+        negative_width = link_refusal("QuartzCore#8", "QuartzCore#17", "width mismatch")
+        negative_name = link_refusal("QuartzCore#3", "RenderBox#6", "name mismatch")
 
-        negative = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
-                        bitcodes["RenderBox#0"], bitcodes["QuartzCore#17"],
-                        selected["RenderBox#0"].name, selected["QuartzCore#17"].name],
-                       env=env, timeout=120, check=False)
-        if negative.returncode != 6:
-            raise ProbeError(f"negative stage-link mismatch returned {negative.returncode}, expected 6\n{negative.stderr[-3000:]}")
-        negative_json = json.loads(negative.stdout)
-        require(not negative_json["strict_inputs_have_vs_output"] and negative_json["missing_vs_outputs"] > 0,
-                "negative stage link was not refused for a missing VS output")
+        corpus = compile_corpus(all_modules, bitcodes, spec["target"]["physical_chip_id"], tools, env, output, jobs)
+        (output / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
 
     report = {
         "schema": 1,
@@ -511,17 +777,24 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         },
         "gen5_control": {"chip_query": query_json, "tgsi_to_nir_to_ir3": control_stats},
         "shaders": compile_results,
+        "function_constant_variants": {"module": "RenderBox#5 plane_color_fragment", "index": 1,
+                                       "declared_type": "i1", "module_default": None,
+                                       "variants": constant_variants,
+                                       "note": "The missing-value variant is a synthetic zero fallback, not a CoreAnimation constant."},
         "stage_link": {"positive": positive_json, "additional_positive": additional_links,
-                       "negative": negative_json,
-                       "negative_pair": "RenderBox#0 plane__vertex -> QuartzCore#17 upsample_frag_lpf"},
+                       "negative": negative_missing, "negative_width": negative_width,
+                       "negative_name": negative_name},
+        "corpus_summary": {"total": corpus["total"], "stages": corpus["stages"],
+                           "failure_count": corpus["failure_count"], "report": "corpus.json"},
         "qualification": {"air_container": True, "nir": True, "ir3": True,
-                          "ir3_stage_link_registers": True, "hardware": False, "pixels": False},
+                          "ir3_stage_link_registers": True,
+                          "full_corpus_compile": corpus["qualification"],
+                          "hardware": False, "pixels": False},
         "policies": {"original_proprietary_files_modified": False,
                      "proprietary_content_in_report": False, "air_bitcode_in_report": False,
                      "hardware_access": False, "rpm_access": False},
     }
-    return report
-
+    return report, corpus
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -552,7 +825,7 @@ def main(argv: list[str] | None = None) -> int:
             tools_info = {"paths": tools, "env": env}
         else:
             tools_info = build_tools(workdir, spec, args.jobs)
-        report = run_probe(workdir, output, args.quartzcore, args.renderbox, spec, tools_info, args.jobs)
+        report, corpus = run_probe(workdir, output, args.quartzcore, args.renderbox, spec, tools_info, args.jobs)
     except (ProbeError, air.InventoryError, OSError, KeyError, ValueError, json.JSONDecodeError) as error:
         parser.exit(2, f"FAIL: {error}\n")
     output.mkdir(parents=True, exist_ok=True)
@@ -561,11 +834,14 @@ def main(argv: list[str] | None = None) -> int:
     print("PASS: gen5 control", report["gen5_control"]["chip_query"])
     for key, value in report["shaders"].items():
         print(f"PASS: {key} {value['module']['name']} NIR instrs={value['nir']['report'].get('nir_instrs')} "
-              f"IR3 instrs={value['ir3']['disassembly']['instruction_like_lines']}")
+              f"IR3 instrs={value['ir3']['disassembly']['instruction_like_lines']} "
+              f"max_reg={value['ir3']['max_reg']} dwords={value['ir3']['code_dwords']}")
     print("PASS: stage link max_loc", report["stage_link"]["positive"]["link"]["max_loc"],
           "cnt", report["stage_link"]["positive"]["link"]["cnt"])
-    print("PASS: negative stage link missing outputs", report["stage_link"]["negative"]["missing_vs_outputs"])
+    print("PASS: corpus", {key: value["assemble_ok"] for key, value in report["corpus_summary"]["stages"].items()},
+          "failures", report["corpus_summary"]["failure_count"])
     print(target)
+    print(output / "corpus.json")
     return 0
 
 

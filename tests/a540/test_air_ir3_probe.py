@@ -37,8 +37,35 @@ class ProbeParsingTests(unittest.TestCase):
         result = probe.classify_ir3_log(log)
         self.assertEqual(7, result["line_count"])
         self.assertEqual(3, result["instruction_like_lines"])
-        self.assertEqual([0, 1, 2], result["register_numbers"])
-        self.assertEqual(2, result["max_register_number"])
+        self.assertNotIn("register_numbers", result)
+        self.assertNotIn("max_register_number", result)
+        self.assertEqual(64, len(result["sha256"]))
+
+    def test_interface_crosscheck_rejects_resource_or_varying_difference(self):
+        module = type("Module", (), {"container_type": 0, "name": "f"})()
+        interface = {
+            "fields": {"entry": "f", "stage": "MESA_SHADER_VERTEX"},
+            "entries": [
+                {"kind": "resource", "resource_kind": 0, "index": 2, "size": 16,
+                 "name": "mvp", "read": 1, "write": 0},
+                {"kind": "varying", "name": "generated(4dataDv4_f)", "slot": 32, "components": 4},
+            ],
+        }
+        probe_data = {
+            "entry": "f", "stage": "vertex",
+            "resources": [{"kind": 0, "index": 2, "size": 16, "name": "mvp",
+                           "read": True, "write": False}],
+            "varyings": [{"name": "generated(4dataDv4_f)", "slot": 32, "components": 4}],
+        }
+        probe.validate_probe_against_interface("Test#0", module, interface, probe_data)
+        bad_resource = json.loads(json.dumps(probe_data))
+        bad_resource["resources"][0]["index"] = 3
+        with self.assertRaisesRegex(probe.ProbeError, "resources differ"):
+            probe.validate_probe_against_interface("Test#0", module, interface, bad_resource)
+        bad_width = json.loads(json.dumps(probe_data))
+        bad_width["varyings"][0]["components"] = 2
+        with self.assertRaisesRegex(probe.ProbeError, "varying"):
+            probe.validate_probe_against_interface("Test#0", module, interface, bad_width)
 
     def test_pinned_upstream_and_safety_scope(self):
         spec = json.loads((ROOT / "tools/a540/target_20g81.json").read_text())
