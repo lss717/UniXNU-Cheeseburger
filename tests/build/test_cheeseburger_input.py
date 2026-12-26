@@ -613,7 +613,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 30', source)
+        self.assertIn('probe >= 1 && probe <= 31', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -627,7 +627,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 30', source)
+        self.assertIn('probe >= 1 && probe <= 31', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -648,7 +648,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 30', source)
+        self.assertIn('probe >= 1 && probe <= 31', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -709,14 +709,14 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
-        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 30;', source)
+        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 31;', source)
         self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
         self.assertIn('w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,\n'
-                      '                                  probe == 26, probe == 27, probe == 28, probe == 29 || probe == 30,\n'
-                      '                                  probe == 30);', source)
+                      '                                  probe == 26, probe == 27, probe == 28 || probe == 31,\n'
+                      '                                  probe == 29 || probe == 30, probe == 30, probe == 31);', source)
         start = source.index('static void w1MssMbaStart')
         end = source.index('static void w1MssClocks', start)
         function = source[start:end]
@@ -736,7 +736,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'CB-AD n=4 scm roundtrip', 'cbScmAssignMbaInPage',
                       'splitRelease', 'CB-AG n=4 core-release', 'CB-AG n=4 clock-stopped',
                       'CB-AG n=4 exec-release', 'abDiag', 'haltTest', 'CB-AP n=4 halt', 'CB-AP n=4 q6 rst_evb', 'CB-AP n=4 imem',
-                      'CB-AQ n=4 halt-modem',
+                      'CB-AQ n=4 halt-modem', 'earlyRmb', 'CB-AJ n=4 s0', 'CB-AJ n=4 s%u',
                       'kMbaBase + 0x100000ULL', 'staticPhys'):
             self.assertIn(token, function)
         self.assertNotIn('0x8d000000', function)

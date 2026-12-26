@@ -2404,7 +2404,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2700,6 +2700,32 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
         reset &= ~1u;
         writeMmio(q6, 0x14, reset);
         __asm__ volatile("dsb sy" ::: "memory");
+        if (earlyRmb) {
+            const uint64_t t0 = mach_absolute_time();
+            uint32_t pbl0 = readMmio(rmb, 0x04);
+            uint32_t mba0 = readMmio(rmb, 0x0c);
+            uint64_t ns0 = 0;
+            absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns0);
+            IOLog("CB-AJ n=4 s0 us=%llu pbl=%x mba=%x\n",
+                  static_cast<unsigned long long>(ns0 / 1000u), pbl0, mba0);
+            const unsigned sampleUs[] = {500u, 1000u, 2000u, 4000u, 8000u,
+                                         16000u, 32000u, 64000u};
+            for (unsigned i = 0; i < sizeof(sampleUs) / sizeof(sampleUs[0]); ++i) {
+                uint64_t ticks = 0;
+                clock_interval_to_absolutetime_interval(
+                    sampleUs[i], kMicrosecondScale, &ticks);
+                const uint64_t deadline = t0 + ticks;
+                while (mach_absolute_time() < deadline) {
+                    __asm__ volatile("yield" ::: "memory");
+                }
+                const uint32_t pbl = readMmio(rmb, 0x04);
+                const uint32_t mba = readMmio(rmb, 0x0c);
+                uint64_t ns = 0;
+                absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+                IOLog("CB-AJ n=4 s%u us=%llu pbl=%x mba=%x\n", i + 1,
+                      static_cast<unsigned long long>(ns / 1000u), pbl, mba);
+            }
+        }
         IODelay(50000);
         IOLog("CB-AG n=4 exec-release reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
               readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
@@ -2965,7 +2991,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 30)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 31)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -3011,15 +3037,15 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 30;
+                const bool mbaStartMode = probe >= 23 && probe <= 31;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
                     w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,
-                                  probe == 26, probe == 27, probe == 28, probe == 29 || probe == 30,
-                                  probe == 30);
+                                  probe == 26, probe == 27, probe == 28 || probe == 31,
+                                  probe == 29 || probe == 30, probe == 30, probe == 31);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
