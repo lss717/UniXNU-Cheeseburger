@@ -282,6 +282,19 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertEqual("writeback_ignored",
                          report["completion_contract"]["reopen_stale_generation"]["stale_writeback"])
 
+    def test_qc_tile_and_wifi_crosscheck_remains_read_only(self):
+        text = (ROOT / "tools/a540/A540-QC72-75-WIFI-CROSSCHECK.md").read_text()
+        for token in ("tile_downsample_1", "tile_downsample_8",
+                      "supportsTileShaders=false", "184/188",
+                      "cb9da7541cb8bace72459994010f068d5d69f34c",
+                      "4ada2c49ea76b3c2da619cefffcf23fdc6cdcd42",
+                      "cad846b8b923f388e4fa8e2ee62952a69012291c",
+                      "0e7ced777b27953040d1dcccca6a200ae2aebc1c",
+                      "fd1b5787ee793b1af88a3c9f29b402d1478eb4a7",
+                      "PAS 13", "no retry, no write", "explicit on-device permission"):
+            self.assertIn(token, text)
+        self.assertIn("does not authorize device access", text)
+
     def test_board_and_firmware_evidence_are_pinned_metadata_only(self):
         board = load("20g81-board-inventory.json")
         self.assertEqual("0x05040001", board["board"]["chip_id"])
