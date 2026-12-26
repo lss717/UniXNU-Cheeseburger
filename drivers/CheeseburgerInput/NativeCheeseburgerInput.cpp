@@ -1320,6 +1320,292 @@ static void w1RpmVersion(unsigned sample)
     map->release();
 }
 
+static unsigned w1RpmOpenPhase = 0;
+static unsigned w1RpmPeerVersion = 0, w1RpmVersionAckSent = 0, w1RpmVersioned = 0;
+static unsigned w1RpmRemoteOpen = 0, w1RpmOpenAckSent = 0;
+static unsigned w1RpmLocalOpenSent = 0, w1RpmOwnOpened = 0;
+static uint32_t w1RpmRcid = 0;
+
+static unsigned w1RpmReadToc(uint32_t words[64], cb_smem::RpmLayout &r)
+{
+    IODeviceMemory *toc = IODeviceMemory::withRange(
+        cb_smem::rpmRamBase + cb_smem::rpmTocOffset, 256);
+    IOMemoryMap *map = toc
+        ? toc->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
+    if (toc) toc->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 256) {
+        if (map) map->release();
+        return 0xffffffffu;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
+    map->release();
+    return cb_smem::rpmDirectory(words, r);
+}
+
+static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
+                              const cb_smem::RpmLayout &r,
+                              const uint32_t *words, uint32_t bytes)
+{
+    if (!cb_smem::rpmPvt1(r) || !words || (bytes & 7u) || bytes < 8 || bytes > r.txBytes - 8)
+        return 0;
+    uint32_t head = readMmio(reg, r.tx + 4);
+    uint32_t tail = readMmio(reg, r.tx);
+    if (head >= r.txBytes || tail >= r.txBytes || ((head | tail | r.txBytes) & 7))
+        return 0;
+    uint32_t freeBytes = tail <= head ? r.txBytes - head + tail : tail - head;
+    if (freeBytes < bytes + 8) return 0;
+    uint32_t at = head;
+    for (uint32_t i = 0; i < bytes / 4; ++i) {
+        writeMmio(reg, r.tx + 8 + at, words[i]);
+        at += 4;
+        if (at >= r.txBytes) at -= r.txBytes;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    at = head;
+    for (uint32_t i = 0; i < bytes / 4; ++i) {
+        if (readMmio(reg, r.tx + 8 + at) != words[i]) return 1;
+        at += 4;
+        if (at >= r.txBytes) at -= r.txBytes;
+    }
+    if (readMmio(reg, r.tx + 4) != head) return 0;
+    uint32_t newHead = head + bytes;
+    while (newHead >= r.txBytes) newHead -= r.txBytes;
+    writeMmio(reg, r.tx + 4, newHead);
+    __asm__ volatile("dsb sy" ::: "memory");
+    if (readMmio(reg, r.tx + 4) != newHead) return 2;
+    __asm__ volatile("dsb sy" ::: "memory");
+    writeMmio(irq, 0, cb_smem::rpmIrqMask);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 3;
+}
+
+static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
+                          const cb_smem::RpmLayout &r, unsigned &messages,
+                          unsigned &bad)
+{
+    uint32_t tail = readMmio(reg, r.rx);
+    uint32_t head = readMmio(reg, r.rx + 4);
+    if (tail >= r.rxBytes || head >= r.rxBytes || ((tail | head | r.rxBytes) & 7)) {
+        IOLog("CB-WV n=%u rx-bad tail=%x head=%x\n", sample, tail, head);
+        bad = 1;
+        return;
+    }
+    uint32_t available = head >= tail ? head - tail : r.rxBytes - tail + head;
+    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
+        uint32_t at = start + delta;
+        while (at >= r.rxBytes) at -= r.rxBytes;
+        return readMmio(reg, r.rx + 8 + at);
+    };
+    uint32_t off = 0;
+    while (off + 8 <= available && messages < 16) {
+        uint32_t start = tail + off;
+        if (start >= r.rxBytes) start -= r.rxBytes;
+        uint32_t word0 = wordAt(start, 0);
+        uint32_t word1 = wordAt(start, 4);
+        uint32_t cmd = word0 & 0xffffu;
+        uint32_t p1 = word0 >> 16;
+        uint32_t p2 = word1;
+        uint32_t chunk = 0;
+        if (cmd == 9 || cmd == 12) {
+            if (off + 16 > available) { bad = 1; break; }
+            chunk = wordAt(start, 8);
+        }
+        uint32_t len = 0;
+        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
+        if (frc || len < 8 || (len & 7) || len > available - off) {
+            IOLog("CB-WV n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
+                  sample, messages, frc, len, cmd, p1, p2, available - off);
+            bad = 1;
+            break;
+        }
+        IOLog("CB-WV n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
+              sample, messages, len, cmd, p1, p2);
+        char openName[33] = {};
+        uint32_t openWords[4] = {};
+        uint32_t openNameBytes = 0;
+        bool openIsRpm = false;
+        if (cmd == 2) {
+            openNameBytes = p2 & 0xffffu;
+            uint32_t copy = openNameBytes < 32 ? openNameBytes : 32;
+            for (uint32_t i = 0; i < copy; i += 4) {
+                uint32_t w = wordAt(start, 8 + i);
+                if (i / 4 < 4) openWords[i / 4] = w;
+                for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
+                    openName[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
+            }
+            for (uint32_t i = 0; i < copy; ++i)
+                if (openName[i] && (openName[i] < 0x20 || openName[i] > 0x7e)) openName[i] = '?';
+            openName[copy] = 0;
+            openIsRpm = (openNameBytes == 12 || openNameBytes == 13) &&
+                        !strncmp(openName, "rpm_requests", 12);
+            IOLog("CB-WV n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
+                  sample, messages, unsigned(openIsRpm), openNameBytes,
+                  openName[0] ? openName : "?", openWords[0], openWords[1], openWords[2], openWords[3]);
+        } else if (cmd == 9 || cmd == 12) {
+            uint32_t left = wordAt(start, 12);
+            IOLog("CB-WV n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+        }
+        uint32_t newTail = tail + off + len;
+        while (newTail >= r.rxBytes) newTail -= r.rxBytes;
+        writeMmio(reg, r.rx, newTail);
+        __asm__ volatile("dsb sy" ::: "memory");
+        if ((cmd == 0 || cmd == 1) && p1 != 1) bad = 1;
+        if (cmd == 0 && p1 == 1) {
+            w1RpmPeerVersion = 1;
+            w1RpmVersioned = 1;
+            if (!w1RpmVersionAckSent) {
+                uint32_t ack[2] = {cb_smem::rpmHeader(1, 1), 0};
+                unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
+                IOLog("CB-WV n=%u m=%u verAck=%u\n", sample, messages, st);
+                if (st == 3) w1RpmVersionAckSent = 1; else bad = 1;
+            }
+        } else if (cmd == 1 && p1 == 1) {
+            w1RpmVersioned = 1;
+        } else if (cmd == 2) {
+            if (openIsRpm) {
+                w1RpmRemoteOpen = 1;
+                w1RpmRcid = p1;
+                if (!w1RpmOpenAckSent) {
+                    uint32_t ack[2] = {cb_smem::rpmHeader(4, p1), 0};
+                    unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
+                    IOLog("CB-WV n=%u m=%u openAck=%u rcid=%u\n", sample, messages, st, p1);
+                    if (st == 3) w1RpmOpenAckSent = 1; else bad = 1;
+                }
+            }
+        } else if (cmd == 4) {
+            if (p1 == 1) {
+                w1RpmOwnOpened = 1;
+                IOLog("CB-WV n=%u m=%u localOpenAck=1\n", sample, messages);
+            }
+        }
+        off += len;
+        ++messages;
+        if (bad) break;
+    }
+    if (off != available) {
+        IOLog("CB-WV n=%u partial=%u left=%u\n", sample, messages, available - off);
+        bad = 1;
+    }
+}
+
+static void w1RpmOpen(unsigned sample)
+{
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu) {
+        IOLog("CB-WV n=%u toc-map-failed\n", sample);
+        return;
+    }
+    IOLog("CB-WV n=%u rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
+          sample, drc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
+    if (drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WV n=%u gate=3\n", sample);
+        return;
+    }
+
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 0x1000) {
+        if (map) map->release();
+        IOLog("CB-WV n=%u map-failed\n", sample);
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+
+    if (sample == 2) {
+        if (w1RpmOpenPhase) {
+            IOLog("CB-WV n=2 gate=4 state=%u\n", w1RpmOpenPhase);
+            map->release();
+            return;
+        }
+        auto tx = pair(r.tx);
+        auto rx = pair(r.rx);
+        auto tx2 = pair(r.tx);
+        auto rx2 = pair(r.rx);
+        unsigned gate = cb_smem::rpmGate(r, tx, tx2, rx, rx2);
+        if (gate) {
+            IOLog("CB-WV n=2 gate=%u tx=%x/%x rx=%x/%x\n",
+                  gate, tx.tail, tx.head, rx.tail, rx.head);
+            map->release();
+            return;
+        }
+        IOMemoryMap *irqMap = w1RpmIrqMap();
+        if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+            if (irqMap) irqMap->release();
+            IOLog("CB-WV n=2 irq-map-failed\n");
+            map->release();
+            return;
+        }
+        unsigned send = w1RpmSendFrame(reg,
+            static_cast<uintptr_t>(irqMap->getVirtualAddress()),
+            r, 0, cb_smem::rpmHeader(0, 1), 0);
+        if (send == 3) w1RpmOpenPhase = 1;
+        auto afterTx = pair(r.tx);
+        auto afterRx = pair(r.rx);
+        IOLog("CB-WV n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
+              send, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
+              unsigned(send == 3));
+        irqMap->release();
+        map->release();
+        return;
+    }
+
+    auto beforeTx = pair(r.tx);
+    auto beforeRx = pair(r.rx);
+    IOLog("CB-WV n=%u before tx=%x/%x rx=%x/%x\n",
+          sample, beforeTx.tail, beforeTx.head, beforeRx.tail, beforeRx.head);
+    if (!w1RpmOpenPhase) {
+        IOLog("CB-WV n=%u blocked state=0\n", sample);
+        map->release();
+        return;
+    }
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WV n=%u irq-map-failed\n", sample);
+        map->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    unsigned messages = 0, bad = 0;
+    w1RpmOpenPoll(sample, reg, irq, r, messages, bad);
+
+    if (!bad && !w1RpmLocalOpenSent && w1RpmRemoteOpen && w1RpmVersioned) {
+        uint32_t open[6] = {
+            cb_smem::rpmHeader(2, 1), 13u,
+            0x5f6d7072u, 0x75716572u, 0x73747365u, 0u
+        };
+        unsigned st = w1RpmTxAppend(reg, irq, r, open, sizeof(open));
+        IOLog("CB-WV n=%u openSend=%u lcid=1 rcid=%u\n", sample, st, w1RpmRcid);
+        if (st == 3) {
+            w1RpmLocalOpenSent = 1;
+            w1RpmOpenPhase = 2;
+        } else {
+            bad = 1;
+        }
+    }
+
+    auto afterTx = pair(r.tx);
+    auto afterRx = pair(r.rx);
+    bool ready = !bad && w1RpmOwnOpened && w1RpmRemoteOpen && w1RpmVersioned &&
+                 w1RpmOpenAckSent && w1RpmLocalOpenSent &&
+                 (!w1RpmPeerVersion || w1RpmVersionAckSent) &&
+                 afterTx.tail == afterTx.head;
+    IOLog("CB-WV n=%u after tx=%x/%x rx=%x/%x msgs=%u bad=%u version=%u peerVer=%u verAck=%u remoteOpen=%u rcid=%u openAck=%u localOpen=%u ownAck=%u ready=%u\n",
+          sample, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
+          messages, bad, w1RpmVersioned, w1RpmPeerVersion, w1RpmVersionAckSent,
+          w1RpmRemoteOpen, w1RpmRcid, w1RpmOpenAckSent, w1RpmLocalOpenSent,
+          w1RpmOwnOpened, unsigned(ready));
+    irqMap->release();
+    map->release();
+}
+
 static void w1MssClocks(unsigned sample)
 {
     // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
@@ -1503,7 +1789,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 17)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 18)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -1537,6 +1823,7 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 15 && sample == 2) w1RpmDirectory();
                 if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
                 if (probe == 17 && sample >= 2) w1RpmVersion(sample);
+                if (probe == 18 && sample >= 2) w1RpmOpen(sample);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
