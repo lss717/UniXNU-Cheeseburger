@@ -259,8 +259,6 @@ class CheeseburgerBattery {
     uint32_t lastUsbinAdcErr_ = 0U;
     bool apsdCcFixAttempted_ = false;
     bool adapterAllowAttempted_ = false;
-    bool otgOffAttempted_ = false;
-    bool otgOffInitDone_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -382,18 +380,19 @@ class CheeseburgerBattery {
         if (pmic_ != nullptr && (pmic_->usbinAdcEnabled() || pmic_->otgOffFixEnabled())) {
             (void)pmic_->readOtgState();
         }
-        // Explicit experiment: clear CMD_OTG.OTG_EN once at startup, before
-        // any unplug, so the DRP FSM cannot start the boost during its
-        // unattached DFP phase (measured: boost enabled after replug caused a
-        // VBUS conflict / VBUS_ERROR and prevented charging).
-        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() && !otgOffInitDone_) {
-            otgOffInitDone_ = true;
-            if (pmic_->otgStateValid() && (pmic_->otgCmd_ & 0x01U) != 0U) {
-                const bool ok = pmic_->disableOtgBoost();
-                IOLog("CB-BATT typec-otg init action=%s tick=%u cmd=%02x sts=%02x\n",
-                      ok ? "off" : "failed", ticks_,
-                      pmic_->otgCmd_, pmic_->otgStatus_);
-            }
+        // OTG boost is not adapted on this board and conflicts with charging
+        // (measured: boost enabled after replug caused a VBUS conflict /
+        // VBUS_ERROR and prevented charging).  Keep it off continuously, not
+        // merely once at startup: whenever the PMIC reports the boost command
+        // or state enabled, clear CMD_OTG.OTG_EN before publishing charger
+        // state.  disableOtgBoost() performs ownership checks, reads back and
+        // restores the captured byte on failure.
+        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() &&
+            pmic_->otgStateValid() && pmic_->otgBoostOn()) {
+            const bool ok = pmic_->disableOtgBoost();
+            IOLog("CB-BATT typec-otg keep-off action=%s tick=%u cmd=%02x sts=%02x\n",
+                  ok ? "off" : "failed", ticks_,
+                  pmic_->otgCmd_, pmic_->otgStatus_);
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
@@ -445,14 +444,12 @@ class CheeseburgerBattery {
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
             adapterAllowAttempted_ = false;
-            otgOffAttempted_ = false;
         }
         if (typecAttached) {
             usbRecoveryArmed_ = false;
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
             adapterAllowAttempted_ = false;
-            otgOffAttempted_ = false;
         }
         prevVbusError_ = typecVbusError;
         prevUv_ = usbinUv;
@@ -488,16 +485,6 @@ class CheeseburgerBattery {
             const bool ok = pmic_->setUsbinAdapterAllow(kUsbinAdapterAllowVendorRemoval);
             IOLog("CB-BATT typec-allow action=%s tick=%u adc=%u/%umV\n",
                   ok ? "set07" : "failed", ticks_,
-                  pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
-        }
-        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() &&
-            usbinUv && (typecVbusError || !typecAttached) &&
-            !otgOffAttempted_ && pmic_->usbinAdcValid_ &&
-            pmic_->usbinAdcMv_ >= kUsbinPresentMv && pmic_->otgBoostOn()) {
-            otgOffAttempted_ = true;
-            const bool ok = pmic_->disableOtgBoost();
-            IOLog("CB-BATT typec-otg action=%s tick=%u adc=%u/%umV\n",
-                  ok ? "off" : "failed", ticks_,
                   pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
         }
 

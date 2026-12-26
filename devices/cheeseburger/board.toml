@@ -265,8 +265,9 @@ sleep-disabled = 1
 # Experimental single-variable step: 1 writes USBIN_ADAPTER_ALLOW=0x07
 # (vendor removal value 5V_OR_9V_TO_12V) once per replug.
 "cheeseburger-battery-allow" = 0
-# Experimental single-variable step: 1 clears CMD_OTG.OTG_EN when the OTG
-# boost is reported enabled while USBIN ADC shows ~5 V but UV=1.
+# OTG boost is not adapted and conflicts with charging. 1 continuously clears
+# CMD_OTG.OTG_EN whenever the PMIC reports OTG requested or active (including
+# after replug); 0 disables the enforcement. Keep 1 on all normal images.
 "cheeseburger-battery-otg-off" = 1
 
 # Development bring-up: demote non-initproc critical-process crash panics
