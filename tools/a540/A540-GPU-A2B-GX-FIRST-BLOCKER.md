@@ -78,9 +78,9 @@ open a second RPM transport or treat its private request as sole ownership.
 PVT1 `/soc/cpr4-ctrl@5061000` is
 `compatible = "qcom,cpr4-msm8998-v2-mmss-regulator"` with `reg-names`:
 
-- `cpr_ctrl` = `0x05061000 + 0x4000`
-- `fuse_base` = `0x00784000 + 0x1000`
-- `aging_allowed` = `0x05065204 + 4`
+- `cpr_ctrl` = `0x05061000`, size `0x4000`
+- `fuse_base` = `0x00784000`, size `0x1000`
+- `aging_allowed` = `0x05065204`, size `4`
 
 Its `/thread@0/regulator` is `regulator-name = "gfx_corner"` with
 `qcom,cpr-corners = 8`, `qcom,cpr-fuse-corners = 4`,
@@ -154,29 +154,70 @@ normal `gdsc_enable()` request path.
 
 ## 5. What is still missing before an actual GX write experiment
 
-A first blocker is not a GX bit that merely needs to be set: the A2b observation
-`gx-sw-collapsed` only records the current no-request state.  The next actual
-missing owner/interface is:
+The A2b.1 observation `gx-sw-collapsed` only records the no-request state; it
+does not prove that nobody owns a vote, that supply is absent, or that a write
+is safe.  The earlier claim that the project had only a VERSION/open exchange
+was based on the GPU branch's stale W-only fork point (`f25b714a`).  A
+read-only check of main `6842d577` found the later W1/X RPM diagnostic in
+`drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp` (`w1RpmKvpRequest`,
+`w1RpmParseAnswer`, `w1RpmVote`) using the same pinned 14-word layout.  The
+`../img/ab-runs/wifi-x-persist/com.txt` sample records `rwcx` and `rwmx`
+msg 1/2 with `vlvl=384`, `match=1`, `err=0`.
 
-1. a shared `pm8998_s9_level` RPM-SMD `rwmx`/id 0 level-vote provider with a
-   documented current-owner, ack, and reverse-vote path;
-2. a CPR4/PM8005 S1/SPMI plus `gfx_mem_acc_corner` regulator provider that
-   runs the fuse calibration and exposes `gfx_corner` safely;
+That observation proves the existing channel accepted two requests.  It does
+**not** prove the measured MX voltage, the current shared aggregate, the
+`swen` state, sleep-set behavior, or that a withdrawal was accepted.  The old
+diagnostic also sets `answered` after any item even when `msg_id` does not
+match, so it is not itself a shared-owner completion primitive.  The GPU branch
+still has no production RPM owner and must not open a second reader.
+
+The remaining prerequisites are therefore:
+
+1. a single shared `pm8998_s9_level` RPM-SMD `rwmx`/id 0 owner with a
+   documented active/sleep baseline, strict `msg_id` completion, and reverse-vote
+   path; an accepted request is insufficient until the baseline and rollback
+   are observed;
+2. a CPR4/PM8005 S1/SPMI plus `gfx_mem_acc_corner` provider chain, including
+   on-device fuse words, calibrated PM8005 target voltage, and controller
+   programming; DTB corner tables and raw fuse conversion are not an actual
+   calibrated voltage;
 3. a graphics clock/PLL and GDSC-probe owner for `gfx3d_clk_src` and the
    one-time GDSCR wait/control-field setup.
 
-The current UniXNU tree has no regulator/SPMI/CPR4 framework for this path,
-and the existing Wi-Fi diagnostic RPM code is not a reusable regulator vote
-API: it only performs a diagnostic VERSION/open exchange and one malformed
-`zzzz/lvlv` request/reply check.  Reusing it would violate the requirement
-to avoid a second RPM consumer and would not establish a voltage vote or its
-rollback.  The minimum independent verification before any GX request is
-therefore a bounded, reversible `pm8998_s9_level` vote through that shared
-owner, with request/reply correlation and reverse-vote evidence, plus an
-offline check of the CPR4/clock prerequisites.  Do not substitute 180MHz,
-corner 1, MX 0x80, or any raw RPM/CPR4 number for that missing owner.
+The first blocker is reported as the first missing input by `CheeseburgerGpuSupplyCore.h`.
+Starting from PVT1 facts and no live owners it is
+`spmi-bus-owner-missing`; after that are PM8005 S1, CPR4 controller, the four
+on-die init-voltage fuses plus revision fuse, CPR4 calibration/programming
+owner, a calibrated PM8005 target, `gfx_mem_acc`, shared MX owner/baseline,
+`gfx3d_clk_src`, GDSC probe setup, and verified GX GDSCR wait bits.  Each
+blocker returns an acquisition method rather than guessing a register value.
+`MxVoteManager` is deliberately not wired into the kernel; the current GPU
+branch still sends no real RPM request and no GX/PLL/CPR/PMIC/SPMI write.
 
-## 6. A2b.1 serial and host-only changes
+## 6. A2b.2 shared MX and supply offline core
+
+`CheeseburgerRpmMxCore.h` implements the reusable shared transport boundary
+and protocol state machine only: one `RpmSingleReaderChannel` claim is
+exclusive, and the sole `MxVoteManager` owns submit/receive through that
+channel.  It fixes the resource to `rwmx` id 0, keeps active/sleep and
+`vlvl`/`swen` cells separate, aggregates effective client demands by max, and
+emits only changes.  A known 384 baseline with GPU 128 emits zero writes;
+lower-baseline apply/withdraw, concurrent changes, wrong IDs, malformed and
+truncated frames, duplicates, rejection, timeout/late ACK, submit failure, and
+CX-hold exclusion are covered by host tests.  Timeout or submit failure leaves
+the resource `unknown` with no retry or automatic zeroing.  The manager is a
+production integration point for an already-created owner, not permission to
+open one.
+
+`CheeseburgerGpuSupplyCore.h` pins the PM8005 S1 SPMI range/address, CPR4-v2
+corner/frequency and fuse-field layout, MSM8998 partial-binning sentinel and
+open-loop conversion, mem-acc selector encoding (`1 -> 1`, `2 -> 0` at bit 0),
+and the ordered blocker/acquisition model.  Its open-loop conversion is raw
+fuse arithmetic, not a final runtime voltage.  These headers are offline-only
+until a single production owner, on-device fuses, baseline, and rollback
+evidence exist; neither is included by `NativeCheeseburgerInput.cpp`.
+
+## 7. A2b.1 serial and host-only changes
 
 `CheeseburgerGpuA2BCore.h` now models the complete future enable/rollback
 sequence in `simulateGxPowerCycle()` and `GxStep`, including the BCR pulse,
