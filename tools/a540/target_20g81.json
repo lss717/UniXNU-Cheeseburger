@@ -261,12 +261,12 @@
     "tools/a540/patches/a5xx-air-half.patch": "9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43"
   },
   "negative_type_modules": {
-    "RenderBox#42": {
-      "index": 42,
-      "name": "uber_resolve_fragment",
+    "RenderBox#35": {
+      "index": 35,
+      "name": "mask_accumulate_fragment",
       "stage": "fragment",
-      "wrapper_sha256": "b4930139de2030f6cafac8627fe817e9fa84ae8df9b2ee9e152c46bc2336979f",
-      "bitcode_sha256": "3e81d4a79972c92ded53e254da56d5242c99366bd3a7697e8d927e24488f120e"
+      "wrapper_sha256": "8209f5071f0a2f5e0bb47292cd9d0ade04848a570be27d7d06e621442947084c",
+      "bitcode_sha256": "ba8bd3099a160af81c04a50c207adf126b293b45e2dd5b0aadb4a3d5e17e7cac"
     }
   }
 }

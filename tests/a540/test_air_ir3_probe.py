@@ -72,6 +72,7 @@ class ProbeParsingTests(unittest.TestCase):
         self.assertEqual("63fc2b4633bac3af8e57dadab9f5a8d4cb940438", spec["upstream"]["hakios"]["commit"])
         self.assertEqual("742a20f48c59e8649533c84c4d49dd95b403f5da", spec["upstream"]["mesa"]["commit"])
         self.assertEqual("76a1e97a9a7c29fa3035bb370d654791bdc23d90", spec["upstream"]["libdrm"]["commit"])
+        self.assertEqual("mask_accumulate_fragment", spec["negative_type_modules"]["RenderBox#35"]["name"])
         c_source = (ROOT / "tools/a540/a540_stage_link_probe.c").read_text()
         self.assertNotIn("/dev/", c_source)
         self.assertNotIn("mmap(", c_source)
