@@ -684,3 +684,57 @@ HLOS->MSS, MSS->HLOS, and final HLOS->MSS boundary assignments with the same
 `MEM_PROT_ASSIGN_ID` payload, then continues the AC release sequence. This
 separately tests descriptor physical address, SCM ownership transitions, and
 Q6 execution without changing the MBA image or Data.
+
+## AE — STRAP_ACC write diagnostic (w1=27)
+
+AE repeats AC (`w1=25`) and adds one read of `QDSP6SS_STRAP_ACC`
+(`0x110`) before the Q6 reset assert, then writes `0x20` (the mainline
+MSM8998 value) and logs `CB-AE n=4 strap pre=%x post=%x`. Nothing else
+changes.
+
+Single boot: `CB-AE n=4 strap pre=0 post=20`, then the same
+`CB-AC n=4 release reset=4 gfmux=100 pwr=30c0000 mem=1fffffff` and
+`CB-AC n=4 clock-pre ...` with no `clock-post`; the device dropped off
+USB to 900E. The bootloader left STRAP_ACC at 0 and writing 0x20 is not
+sufficient to fix the failure.
+
+## AF — split CORE_ARES / STOP_CORE release (w1=28)
+
+Vendor-driver evidence, checked before changing anything: LineageOS 18.1
+`android_kernel_oneplus_msm8998` ships the same `drivers/soc/qcom/pil-q6v5.c`
+(sha256 `aa33f401...84f4`) and the cheeseburger DTB selects
+`compatible = "qcom,pil-q6v55-mss"` with `qcom,qdsp6v62-1-2`,
+`qcom,pil-self-auth`, `qcom,mem-protect-id = <0xF>` and no
+`qcom,override-acc`. `pil_q6v5_reset()` therefore runs
+`__pil_q6v55_reset()`, which asserts
+`CORE_ARES | BUS_ARES_ENA | STOP_CORE`, enables XO/BHS/LDO/memory,
+clears `QDSP6SS_PWR_CTL` clamps, then clears `CORE_ARES | STOP_CORE`
+in one write and finally sets `Q6SS_CLK_ENA` in `QDSP6SS_GFMUX_CTL`.
+The vendor intends the simultaneous clear; the mainline split order is
+not this device's production sequence.
+
+AF is a stage-separation diagnostic only. It keeps the vendor sequence
+through memory power, then clears only `CORE_ARES` (`reset=5`), enables
+GFMUX while `STOP_CORE` stays set (`gfmux=102`), logs
+`CB-AG n=4 clock-stopped ...`, then clears `STOP_CORE` and logs
+`CB-AG n=4 exec-release ...`.
+
+Single boot: `CB-AG n=4 core-release reset=5 gfmux=100 pwr=30c0000`;
+`CB-AG n=4 clock-stopped reset=5 gfmux=102 pwr=30c0000 rmb=0/0`;
+the heartbeat continues for ~48 ms after clock-stopped (~100 ms after
+the GFMUX write). After clearing `STOP_CORE` there is no
+`exec-release`/`start` line and the device disappears from USB.
+Clock-on with the core held stopped is stable; the failure is tied to
+the STOP_CORE release (execution start), not to clock enable or the
+reset-clear ordering.
+
+## WLFW host and MPSS prerequisite
+
+The cheeseburger DTB carries `qcom,wcn3990-wifi` and
+`qcom,icnss@18800000`. LineageOS 18.1 `drivers/soc/qcom/icnss.c`
+connects through `qmi_connect_to_service(..., WLFW_SERVICE_ID_V01 =
+0x45, ...)` and registers a `subsys_notif_register_notifier("modem", ...)`
+handler with an `ICNSS_MODEM_CRASHED` state. WLFW is a QMI service hosted
+by the MPSS, and the WCN3990 firmware (`WLANMDSP.MBN`) is loaded through
+it. MPSS startup is therefore a prerequisite for the WCN3990 Wi-Fi path
+on this board.
