@@ -96,7 +96,7 @@ class CheeseburgerGpuA2BTests(unittest.TestCase):
         doc = read('tools/a540/A540-GPU-A2B-GX-FIRST-BLOCKER.md')
         flat = ' '.join(doc.split())
         for token in ('A2b', 'CB-GA2B', 'cb-gpu-a2b', 'gdsc_gpu_gx',
-                      '0x05066094', '0x05065070', '0x05065098', '0x05065130',
+                      '0x05066094', '0x05066070', '0x05066098', '0x05065130',
                       '0x05066090', 'SW_COLLAPSE', 'HW_CONTROL', 'SW_OVERRIDE',
                       'PWR_ON', 'parent-supply', 'gfx_vreg', 'gfx_corner',
                       'CPR4', 'vdd_gpucc', 'vdd_mx', 'vdd_gpu_mx', 'pm8998_s9_level',

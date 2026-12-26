@@ -29,8 +29,8 @@ int main()
     assert(kGpuccGxDomainMiscOffset == 0x00000130U);
     assert(kGpuccGxBcrOffset == 0x00006090U);
     assert(0x05065000ULL + kGpuccGxGdscrOffset == 0x05066094ULL);
-    assert(0x05065000ULL + kGpuccGfx3dCmdRcgrOffset == 0x05065070ULL);
-    assert(0x05065000ULL + kGpuccGfx3dCbcrOffset == 0x05065098ULL);
+    assert(0x05065000ULL + kGpuccGfx3dCmdRcgrOffset == 0x05066070ULL);
+    assert(0x05065000ULL + kGpuccGfx3dCbcrOffset == 0x05066098ULL);
 
     // GX GDSCR decoder: SW_COLLAPSE bit0, HW_CONTROL bit1, SW_OVERRIDE bit2,
     // PWR_ON bit31 (same gdsc.c bit layout as CX).

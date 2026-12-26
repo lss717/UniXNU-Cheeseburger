@@ -79,8 +79,8 @@ confirmed):
 
 - `GX_GDSCR` 0x05066094: `SW_COLLAPSE` bit0, `HW_CONTROL` bit1,
   `SW_OVERRIDE` bit2, `PWR_ON` bit31 (same bit layout as CX);
-- `GFX3D_CMD_RCGR` 0x05065070: root clock command/status (bit31 root status);
-- `GFX3D_CBCR` 0x05065098: branch enable bit0 and halt nibble 31:28.
+- `GFX3D_CMD_RCGR` 0x05066070: root clock command/status (bit31 root status);
+- `GFX3D_CBCR` 0x05066098: branch enable bit0 and halt nibble 31:28.
 
 Unknown / not observable here: actual CPR4 `gfx_corner` voltage and
 `vdd_gpucc`/`vdd_mx`/`vdd_gpu_mx` votes, RPM states, TZ/HYP votes on GX
@@ -108,8 +108,8 @@ Write set is unchanged from A2a.3: GCC `0x00046040` bit0 <= 2 writes
 clamp.  Reuses the bounded `mach_absolute_time` `spinForUs` waits and the
 A2a.3 admission/late-on/withdraw state machine.
 
-GX read points (`readGxSample`: GDSCR 0x05066094, GFX3D_CMD_RCGR 0x05065070,
-GFX3D_CBCR 0x05065098):
+GX read points (`readGxSample`: GDSCR 0x05066094, GFX3D_CMD_RCGR 0x05066070,
+GFX3D_CBCR 0x05066098):
 
 1. **pre** — before holding BIMC (only if `GPU_CFG_AHB` is on);
 2. **on** — only after the CX request's `hw_ctrl` feedback shows bit31=1
