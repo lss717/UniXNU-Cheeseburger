@@ -584,12 +584,19 @@ def compile_corpus(modules: list[air.ParsedModule], bitcodes: dict[str, Path], c
     stage_summary = {}
     for stage in ("vertex", "fragment", "kernel"):
         rows = [item for item in results if item["stage"] == stage]
+        phase_status = {}
+        for phase in ("reader", "nir", "ir3", "assemble"):
+            phase_status[phase] = {
+                status: sum(item[phase] == status for item in rows)
+                for status in ("ok", "fail", "timeout", "crash", "not-run")
+            }
         stage_summary[stage] = {
             "total": len(rows),
             "reader_ok": sum(item["reader"] == "ok" for item in rows),
             "nir_ok": sum(item["nir"] == "ok" for item in rows),
             "ir3_ok": sum(item["ir3"] == "ok" for item in rows),
             "assemble_ok": sum(item["assemble"] == "ok" for item in rows),
+            "phase_status": phase_status,
             "timeout": sum(any(item[key] == "timeout" for key in ("reader", "nir", "ir3", "assemble"))
                            for item in rows),
             "crash": sum(any(item[key] == "crash" for key in ("reader", "nir", "ir3", "assemble"))
