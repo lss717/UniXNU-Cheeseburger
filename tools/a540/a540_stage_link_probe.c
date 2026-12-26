@@ -476,11 +476,11 @@ static void print_compiled_object(const struct compiled_air *compiled)
    printf("{\"entry\":");
    json_string(compiled->info.entry_point);
    printf(",\"stage\":\"%s\",\"binary_bytes\":%u,\"code_dwords\":%u,"
-          "\"max_reg\":%u,\"max_half_reg\":%u,\"constlen\":%u,\"instrlen\":%u,"
+          "\"max_reg\":%d,\"max_half_reg\":%d,\"constlen\":%u,\"instrlen\":%u,"
           "\"shared_size\":%u,\"vertex_attributes\":{\"count\":%u,\"read_mask\":%u},"
           "\"render_targets\":%u,\"fbfetch_targets\":%u,\"raster_order_groups\":%u,",
           stage_name(compiled->info.stage), variant->info.size, variant->info.sizedwords,
-          variant->info.max_reg, variant->info.max_half_reg, variant->constlen,
+          (int)variant->info.max_reg, (int)variant->info.max_half_reg, variant->constlen,
           variant->instrlen, variant->shared_size, compiled->info.num_vertex_attributes,
           compiled->info.vertex_attributes_read, compiled->info.num_render_targets,
           compiled->info.fbfetch_targets, compiled->info.raster_order_groups);
