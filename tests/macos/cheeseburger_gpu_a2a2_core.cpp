@@ -42,6 +42,7 @@ static Summary goodSummary()
     s.total_elapsed_us = 30U;
     s.recovery = "restored-off";
     s.first_error = "none";
+    s.own_clock_opened = true;
     return s;
 }
 
