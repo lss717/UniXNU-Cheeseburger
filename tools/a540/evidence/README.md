@@ -141,6 +141,41 @@ resource names at image index 0 as aliases of one NIR image binding.
 This qualifies the offline compiler path only. It does not qualify hardware
 execution, firmware loading, SMMU ownership, Metal API behaviour or pixels.
 
+## Host-side V0/V1 command and ring contract
+
+`a5xx-host-v0-v1.json` is emitted by `a5xx_host_probe.py` with no device,
+MMIO, DRM ioctl, firmware, or RPM access.
+
+- Pinned sources: Mesa `freedreno_pm4.h` SHA-256
+  `74f9a3fd...d996c` and `adreno_pm4.xml` SHA-256 `38910be0...8af7218`;
+  LineageOS `9932c9e3` `adreno_ringbuffer.c` blob
+  `f478a34d1129425835e16dbd0391c31d214f085d` and `adreno_pm4types.h` blob
+  `ec2c29b929c16838e2ce2af021dd9b2f798cbb8c`.
+- Fixed header golden vectors cover type-4 register packets and type-7
+  `CP_EVENT_WRITE`, `CP_NOP`, `CP_WAIT_FOR_IDLE`, and `CP_MEM_WRITE`.
+- V0 command digest is
+  `e3257f90670dc9ca7c5f54e26373a3aac19c1bb879385c51e28c12b2fb05fcda`
+  over 8 little-endian dwords. The independent decoder reconstructs all three
+  packets and payloads.
+- Ring tests separately establish the empty/full sentinel rule and the fixed
+  final dword: `wptr == rptr` remains empty, equality at the RPTR boundary is
+  refused, and index `15` of a 16-dword ring stays `0xA5A5A5A5` throughout a
+  tail wrap. A tail wrap writes one CP_NOP header with skip count `1` at index
+  `14`, places the next packet at `0`, and never writes index `15`.
+- Failure cases prove refused allocations leave both WPTR and the entire ring
+  snapshot unchanged.
+- IOVA tests cover high/low 32-bit split, guard boundaries, alias refusal,
+  free/reallocation generations, a window ending at `2^64`, and overflow.
+- V1 is a fixed marker-only submission: empty NOP then
+  `CP_EVENT_WRITE(CACHE_FLUSH_TS | IRQ)` with low/high marker IOVA and fence
+  `0x12345678`. Its digest is
+  `bf2991689e4bcc6c8a7e92b830fd060cd82f671b13df00f5d5320d7ad39ce5d2`.
+  A matching page writeback is authoritative; IRQ and RPTR alone leave the
+  fence pending. Duplicate/late IRQ, duplicate writeback, timeout quarantine,
+  sequence wrap, and stale-generation writeback after reopen are covered.
+- The report explicitly sets `hardware=false`, `pixels=false`, and
+  `device_access=false`.
+
 ## Hardware and firmware static inventory
 
 - `vendor-kernel.dtb`: `8345201` bytes, SHA-256 `29a50c3e...f532255e1`, 20

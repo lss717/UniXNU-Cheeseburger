@@ -256,6 +256,32 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertTrue(int_link["link"]["called"])
         self.assertEqual(16, int_link["link"]["max_loc"])
 
+    def test_host_v0_v1_evidence_pins_fixed_command_and_fence_contract(self):
+        report = load("a5xx-host-v0-v1.json")
+        q = report["qualification"]
+        self.assertTrue(q["host_encoder_contract"] and q["independent_decoder"])
+        self.assertFalse(q["hardware"] or q["pixels"] or q["device_access"])
+        self.assertEqual("742a20f48c59e8649533c84c4d49dd95b403f5da",
+                         report["provenance"]["mesa_commit"])
+        self.assertEqual("9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+                         report["provenance"]["lineage_commit"])
+        self.assertEqual("e3257f90670dc9ca7c5f54e26373a3aac19c1bb879385c51e28c12b2fb05fcda",
+                         report["v0"]["command_sha256_le32"])
+        self.assertEqual("bf2991689e4bcc6c8a7e92b830fd060cd82f671b13df00f5d5320d7ad39ce5d2",
+                         report["v1"]["command_sha256_le32"])
+        ring = report["v0"]["ring_contract"]
+        self.assertEqual(0xA5A5A5A5, ring["tail_one_dword_wrap"]["fixed_last_word"])
+        self.assertEqual(1, ring["tail_one_dword_wrap"]["pad_skip_dwords"])
+        self.assertEqual(0xA5A5A5A5,
+                         ring["exact_fill_and_atomic_refusal"]["fixed_last_word"])
+        self.assertTrue(ring["atomic_insufficient_space"]["storage_unchanged"])
+        self.assertEqual("completed", report["v1"]["completion"]["final_status"])
+        self.assertEqual(1, report["v1"]["completion"]["completed_count"])
+        self.assertEqual("quarantined",
+                         report["completion_contract"]["timeout_quarantine"]["status"])
+        self.assertEqual("writeback_ignored",
+                         report["completion_contract"]["reopen_stale_generation"]["stale_writeback"])
+
     def test_board_and_firmware_evidence_are_pinned_metadata_only(self):
         board = load("20g81-board-inventory.json")
         self.assertEqual("0x05040001", board["board"]["chip_id"])

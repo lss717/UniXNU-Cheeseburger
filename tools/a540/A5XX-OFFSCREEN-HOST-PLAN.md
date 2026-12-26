@@ -1,6 +1,7 @@
 # Host-side A5xx offscreen command-stream and resource-boundary test plan
 
-Status: design only. These tests are intended to run on the host without
+Status: V0/V1 implemented in `a5xx_host.py`; V2/V3 remain planned. These
+tests run on the host without
 opening `/dev`, mapping MMIO, issuing DRM ioctls, loading firmware, voting RPM,
 creating a Metal device, or submitting work to a phone.
 
