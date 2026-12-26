@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// GPU-A2a.3: independent, default-off, single reversible CX GDSC request.
+//
+// Writes: GCC + 0x00046040 bit 0 (own BIMC_GFX hold/release, <= 2) and
+// GPUCC + 0x00001004 (CX GDSCR) bit 0 only (request/withdraw, <= 2).
+// hw_ctrl 0x05066008 is read-only feedback.  No GX/PLL/CPR/RPM/KGSL/Q6/SMMU/
+// PAS/firmware access.  All IOLog during the hold are deferred until after the
+// hold has been released (or retained and the transaction is finished).
+#pragma once
+
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <kern/clock.h>
+#include <libkern/c++/OSData.h>
+#include <pexpert/pexpert.h>
+#include <stdint.h>
+
+#include "CheeseburgerGpuA2A3Core.h"
+
+namespace cheeseburger_gpu_a2a3_io {
+
+using namespace cheeseburger_gpu_a2a3;
+
+struct PropBytes {
+    const uint8_t *bytes;
+    size_t length;
+};
+
+static inline PropBytes readProperty(IORegistryEntry *entry, const char *key)
+{
+    PropBytes result = {nullptr, 0U};
+    if (entry == nullptr || key == nullptr) return result;
+    OSData *data = OSDynamicCast(OSData, entry->getProperty(key));
+    if (data == nullptr) return result;
+    result.bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+    result.length = data->getLength();
+    if (result.bytes == nullptr) result.length = 0U;
+    return result;
+}
+
+static inline IOMemoryMap *mapWindow(uint64_t base, uint32_t bytes, bool read_only)
+{
+    IODeviceMemory *memory = IODeviceMemory::withRange(
+        static_cast<IOPhysicalAddress>(base), static_cast<IOPhysicalLength>(bytes));
+    if (memory == nullptr) return nullptr;
+    const IOOptionBits flags = kIOMapAnywhere | kIOMapInhibitCache |
+                               (read_only ? kIOMapReadOnly : 0U);
+    IOMemoryMap *mapping = memory->map(flags);
+    memory->release();
+    if (mapping == nullptr || mapping->getVirtualAddress() == 0 ||
+        mapping->getLength() < static_cast<IOByteCount>(bytes)) {
+        if (mapping != nullptr) mapping->release();
+        return nullptr;
+    }
+    return mapping;
+}
+
+static inline uint32_t readState32(uintptr_t base, uint32_t offset)
+{
+    const uint32_t value = *reinterpret_cast<volatile uint32_t *>(base + offset);
+    __asm__ volatile("dmb oshld" ::: "memory");
+    return value;
+}
+
+static inline void writeState32(uintptr_t base, uint32_t offset, uint32_t value)
+{
+    *reinterpret_cast<volatile uint32_t *>(base + offset) = value;
+    __asm__ volatile("dmb oshst" ::: "memory");
+}
+
+static inline uint64_t elapsedUs(uint64_t start_ticks)
+{
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time() - start_ticks, &ns);
+    return ns / 1000ULL;
+}
+
+static inline void setFirstErr(Summary &s, const char *reason)
+{
+    if (s.first_error == nullptr || strcmp(s.first_error, "none") == 0) {
+        s.first_error = reason;
+    }
+}
+
+static inline void readGccSample(uintptr_t gcc, const a2a2::ResourcePlan &res,
+                                 Sample &out, uint32_t &reads)
+{
+    memset(&out, 0, sizeof(out));
+    out.bimc_gfx = readState32(gcc, res.bimc_gfx_offset);
+    out.gpu_bimc_gfx = readState32(gcc, res.gpu_bimc_gfx_offset);
+    out.gpu_cfg_ahb = readState32(gcc, res.gpu_cfg_ahb_offset);
+    reads += 3U;
+}
+
+static inline void readGpuccGated(uintptr_t gpucc, const a2a2::ResourcePlan &res,
+                                  Sample &out, uint32_t &reads)
+{
+    if (gpucc == 0U) return;
+    if (branchClockState(out.gpu_cfg_ahb) != ClockState::On) return;
+    out.gpucc_read = true;
+    out.cxo_cbcr = readState32(gpucc, res.cxo_cbcr_offset);
+    ++reads;
+    if (branchClockState(out.cxo_cbcr) != ClockState::On) return;
+    if (branchClockState(out.gpu_bimc_gfx) != ClockState::On) return;
+    out.cx_gdscr = readState32(gpucc, res.cx_gdscr_offset);
+    out.cx_hw_ctrl = readState32(gpucc, res.cx_hw_ctrl_offset);
+    reads += 2U;
+    out.cx_read = true;
+}
+
+static inline void logSampleA3(const char *stage, const Sample &s)
+{
+    IOLog("CB-GA23 stage=%s bimc_gfx=%08x(%s) gpu_bimc_gfx=%08x(%s) "
+          "gpu_cfg_ahb=%08x(%s) cxo=%08x(%s) cx_gdscr=%08x cx_hw_ctrl=%08x cx_read=%u\n",
+          stage,
+          s.bimc_gfx, clockStateName(branchClockState(s.bimc_gfx)),
+          s.gpu_bimc_gfx, clockStateName(branchClockState(s.gpu_bimc_gfx)),
+          s.gpu_cfg_ahb, clockStateName(branchClockState(s.gpu_cfg_ahb)),
+          s.cxo_cbcr, clockStateName(branchClockState(s.cxo_cbcr)),
+          s.cx_gdscr, s.cx_hw_ctrl, s.cx_read ? 1U : 0U);
+}
+
+static inline void finishA3(const Summary &sum, const CxRequestMachine &cx,
+                            const char *blocker, const char *cx_result,
+                            const char *retained, uint64_t total_us)
+{
+    const uint32_t total_writes = sum.writes + cx.writes;
+    IOLog("CB-GA23 stage=summary result=%s blocker=%s cx_result=%s retained=%s "
+          "before[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
+          "during[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
+          "after[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
+          "bimc_writes=%u cx_writes=%u total_writes=%u reads=%u "
+          "enable_polls=%u release_polls=%u feedback_polls=%u "
+          "enable_us=%llu release_us=%llu total_us=%llu late_on=%u "
+          "withdraw_state=%s first_error=%s cx_first_error=%s\n",
+          sum.writes > 0U ? "tested" : "observed", blocker, cx_result, retained,
+          sum.before.bimc_gfx, sum.before.gpu_bimc_gfx, sum.before.gpu_cfg_ahb,
+          sum.before.cxo_cbcr, sum.before.cx_gdscr, sum.before.cx_hw_ctrl,
+          sum.during.bimc_gfx, sum.during.gpu_bimc_gfx, sum.during.gpu_cfg_ahb,
+          sum.during.cxo_cbcr, sum.during.cx_gdscr, sum.during.cx_hw_ctrl,
+          sum.after.bimc_gfx, sum.after.gpu_bimc_gfx, sum.after.gpu_cfg_ahb,
+          sum.after.cxo_cbcr, sum.after.cx_gdscr, sum.after.cx_hw_ctrl,
+          sum.writes, cx.writes, total_writes, sum.reads + cx.feedback_polls,
+          sum.enable_polls, sum.release_polls, cx.feedback_polls,
+          (unsigned long long)sum.enable_elapsed_us,
+          (unsigned long long)sum.release_elapsed_us,
+          (unsigned long long)total_us,
+          sum.enable_late_on ? 1U : 0U,
+          cxWithdrawStateName(cx.withdraw_state),
+          sum.first_error == nullptr ? "none" : sum.first_error,
+          cxReqFirstError(cx));
+    IOLog("CB-GA23 stage=done result=%s blocker=%s cx_result=%s retained=%s "
+          "writes=%u reads=%u elapsed_us=%llu first_error=%s\n",
+          sum.writes > 0U ? "tested" : "observed", blocker, cx_result, retained,
+          total_writes, sum.reads + cx.feedback_polls,
+          (unsigned long long)total_us,
+          sum.first_error == nullptr ? "none" : sum.first_error);
+}
+
+static inline void finishSkipA3(const char *stage, const char *reason, uint32_t reads)
+{
+    IOLog("CB-GA23 stage=%s result=skip reason=%s\n", stage, reason);
+    IOLog("CB-GA23 stage=done result=skip reason=%s reads=%u writes=0 "
+          "recovery=not-needed first_error=%s\n", reason, reads, reason);
+}
+
+static inline void runGpuA2A3Once(void)
+{
+    uint32_t requested = 0U;
+    const bool requested_present = PE_parse_boot_argn(
+        "cb-gpu-a2a3", &requested, sizeof(requested)) != 0;
+    if (!requested_present || requested != 1U) return;
+
+    static OnceGate once = {false};
+    if (!once.tryEnter()) return;
+
+    IOLog("CB-GA23 stage=gate source=bootarg arg=1 mode=cx-single-request result=open\n");
+
+    uint32_t w1 = 0U, a1 = 0U, a2a = 0U, a2a1 = 0U, a2a2 = 0U;
+    const bool w1_present = PE_parse_boot_argn("w1", &w1, sizeof(w1)) != 0;
+    const bool a1_present = PE_parse_boot_argn("cb-gpu-a1", &a1, sizeof(a1)) != 0;
+    const bool a2a_present = PE_parse_boot_argn("cb-gpu-a2a", &a2a, sizeof(a2a)) != 0;
+    const bool a2a1_present = PE_parse_boot_argn("cb-gpu-a2a1", &a2a1, sizeof(a2a1)) != 0;
+    const bool a2a2_present = PE_parse_boot_argn("cb-gpu-a2a2", &a2a2, sizeof(a2a2)) != 0;
+    const GateDecision gate = a3Gate(
+        requested_present, requested, w1_present, w1, a1_present, a1,
+        a2a_present, a2a, a2a1_present, a2a1, a2a2_present, a2a2);
+    if (gate != GateDecision::Enabled) {
+        IOLog("CB-GA23 stage=gate source=conflict result=skip reason=%s\n",
+              gateDecisionReason(gate));
+        finishSkipA3("gate", gateDecisionReason(gate), 0U);
+        return;
+    }
+
+    IORegistryEntry *log_node = IORegistryEntry::fromPath(
+        "/chosen/unixnu-log", gIODTPlane);
+    const PropBytes debug = readProperty(log_node, "debug");
+    const PropBytes sinks = readProperty(log_node, "sinks");
+    const PropBytes serial = readProperty(log_node, "serial");
+    const LogPolicy policy = parseExactDebugLogPolicy(
+        log_node != nullptr, debug.bytes, debug.length,
+        sinks.bytes, sinks.length, serial.bytes, serial.length);
+    if (log_node != nullptr) log_node->release();
+    if (policy.state != LogPolicyState::Enabled) {
+        IOLog("CB-GA23 stage=gate source=log-policy reason=%s result=skip\n",
+              logPolicyReason(policy.state));
+        finishSkipA3("gate", logPolicyReason(policy.state), 0U);
+        return;
+    }
+
+    IORegistryEntry *root = IORegistryEntry::fromPath("/", gIODTPlane);
+    const PropBytes board_id = readProperty(root, "unixnu,board-id");
+    const PropBytes compatible = readProperty(root, "compatible");
+    const bool board_ok = boardIdentityMatches(
+        board_id.bytes, board_id.length, compatible.bytes, compatible.length);
+    if (root != nullptr) root->release();
+    if (!board_ok) {
+        finishSkipA3("board", "wrong-board", 0U);
+        return;
+    }
+    IOLog("CB-GA23 stage=board source=adt id=oneplus,cheeseburger result=ok\n");
+
+    const a2a2::ResourcePlan &res = a2a2::kPinnedResourcePlan;
+    if (!a2a2::pinnedResourcePlanValid(res)) {
+        finishSkipA3("resource", "resource-plan-invalid", 0U);
+        return;
+    }
+    IOLog("CB-GA23 stage=resource source=20g81-vendor-dtb+lineage-9932c9e3 "
+          "gcc=%x+%x gpucc=%x+%x bimc_gfx_off=%x cx_gdscr=%x cx_hw_ctrl=%x "
+          "enable_max=%u enable_deadline_us=%llu cx_feedback_max=%u "
+          "cx_feedback_deadline_us=%llu cx_settle_us=%u result=ok\n",
+          static_cast<unsigned>(res.gcc_base), static_cast<unsigned>(res.gcc_bytes),
+          static_cast<unsigned>(res.gpucc_base), static_cast<unsigned>(res.gpucc_bytes),
+          res.bimc_gfx_offset, res.cx_gdscr_offset, res.cx_hw_ctrl_offset,
+          res.max_enable_polls, (unsigned long long)res.enable_deadline_us,
+          res.max_cx_feedback_polls, (unsigned long long)res.cx_feedback_deadline_us,
+          res.cx_withdraw_settle_us);
+
+    IOMemoryMap *gcc_map = mapWindow(res.gcc_base, res.gcc_bytes, false);
+    IOMemoryMap *gpucc_map = mapWindow(res.gpucc_base, res.gpucc_bytes, false);
+    if (gcc_map == nullptr || gpucc_map == nullptr) {
+        if (gpucc_map != nullptr) gpucc_map->release();
+        if (gcc_map != nullptr) gcc_map->release();
+        finishSkipA3("mmio", "map-failed", 0U);
+        return;
+    }
+    const uintptr_t gcc = static_cast<uintptr_t>(gcc_map->getVirtualAddress());
+    const uintptr_t gpucc = static_cast<uintptr_t>(gpucc_map->getVirtualAddress());
+
+    const uint64_t t0 = mach_absolute_time();
+    Summary sum;
+    memset(&sum, 0, sizeof(sum));
+    sum.recovery = "not-needed";
+    sum.first_error = "none";
+    CxRequestMachine cx;
+    memset(&cx, 0, sizeof(cx));
+    cx.withdraw_state = CxWithdrawState::NotRequested;
+    cx.recovery = "not-needed";
+
+    const char *blocker = "none";
+    const char *retained = "none";
+    uint64_t total_us = 0;
+
+    // ---- before ----
+    readGccSample(gcc, res, sum.before, sum.reads);
+    readGpuccGated(gpucc, res, sum.before, sum.reads);
+    logSampleA3("before", sum.before);
+
+    const BaselineClass base = classifyBaseline(sum.before.bimc_gfx);
+    if (base != BaselineClass::Off) {
+        blocker = base == BaselineClass::AlreadyHeld ? "already-held" :
+                  (base == BaselineClass::ConflictOn ? "baseline-conflict-on" :
+                                                       "baseline-unknown");
+        setFirstErr(sum, blocker);
+        total_us = elapsedUs(t0);
+        finishA3(sum, cx, blocker, "not-requested", retained, total_us);
+        gpucc_map->release();
+        gcc_map->release();
+        return;
+    }
+
+    // ---- hold BIMC_GFX ----
+    const uint32_t recheck = readState32(gcc, res.bimc_gfx_offset);
+    ++sum.reads;
+    if (recheck != sum.before.bimc_gfx) {
+        blocker = "concurrent-change-before-enable";
+        setFirstErr(sum, blocker);
+        total_us = elapsedUs(t0);
+        finishA3(sum, cx, blocker, "not-requested", retained, total_us);
+        gpucc_map->release();
+        gcc_map->release();
+        return;
+    }
+
+    const uint32_t enable_value = a2a2::enableWriteValue(recheck);
+    const uint64_t t_hold = mach_absolute_time();
+    writeState32(gcc, res.bimc_gfx_offset, enable_value);
+    sum.writes = 1U;
+    sum.own_clock_opened = true;
+
+    uint32_t epolls = 0U;
+    uint32_t eraw = recheck;
+    a2a2::EnableObs eobs = a2a2::EnableObs::StillHalted;
+    for (;;) {
+        if (epolls == 0U) sum.enable_delay_start_us = elapsedUs(t_hold);
+        IODelay(epolls == 0U ? res.enable_pre_delay_us : res.poll_delay_us);
+        if (epolls == 0U) sum.enable_delay_end_us = elapsedUs(t_hold);
+        eraw = readState32(gcc, res.bimc_gfx_offset);
+        ++sum.reads;
+        ++epolls;
+        if (epolls == 1U) sum.enable_first_read_us = elapsedUs(t_hold);
+        eobs = a2a2::classifyEnableObservation(eraw);
+        const uint64_t eus = elapsedUs(t_hold);
+        if (eobs == a2a2::EnableObs::On) {
+            if (eus > res.enable_deadline_us) {
+                sum.enable_late_on = true;
+                setFirstErr(sum, "enable-late-on");
+            }
+            break;
+        }
+        if (eobs != a2a2::EnableObs::StillHalted) break;
+        if (epolls >= res.max_enable_polls) { setFirstErr(sum, "enable-timeout"); break; }
+        if (eus > res.enable_deadline_us) { setFirstErr(sum, "enable-timeout"); break; }
+    }
+    sum.enable_polls = epolls;
+    sum.enable_elapsed_us = elapsedUs(t_hold);
+    sum.enable_raw = eraw;
+    if (eobs == a2a2::EnableObs::StillHalted) setFirstErr(sum, "enable-timeout");
+    else if (eobs == a2a2::EnableObs::Lost) setFirstErr(sum, "enable-bit-lost");
+    else if (eobs == a2a2::EnableObs::Invalid) setFirstErr(sum, "enable-poll-invalid");
+
+    int cx_attempt = 0;   // 0 = not attempted, 1 = attempted
+    if (strcmp(sum.first_error, "none") == 0 && !sum.enable_late_on) {
+        // ---- during ----
+        readGccSample(gcc, res, sum.during, sum.reads);
+        readGpuccGated(gpucc, res, sum.during, sum.reads);
+
+        const PrereqResult adm = evaluateCxWriteAdmission(sum);
+        if (!adm.ready) {
+            blocker = adm.first_blocker;
+        } else {
+            // Re-read both CX registers immediately before the write.
+            const uint32_t gdscr_re = readState32(gpucc, res.cx_gdscr_offset);
+            const uint32_t hw_re = readState32(gpucc, res.cx_hw_ctrl_offset);
+            sum.reads += 2U;
+            if (gdscr_re != sum.during.cx_gdscr || hw_re != sum.during.cx_hw_ctrl) {
+                blocker = "cx-concurrent-change-before-write";
+            } else {
+                CxReqAction act = cxReqBegin(cx, sum);
+                if (act != CxReqAction::WriteRequest) {
+                    blocker = cxReqFirstError(cx);
+                } else {
+                    cx_attempt = 1;
+                    const uint32_t cx_req = cxRequestValue(gdscr_re);
+                    writeState32(gpucc, res.cx_gdscr_offset, cx_req);
+                    act = cxReqRequestWritten(cx, cx_req);
+                    const uint64_t t_cx = mach_absolute_time();
+                    uint32_t fraw = 0U;
+                    for (;;) {
+                        IODelay(res.poll_delay_us);
+                        fraw = readState32(gpucc, res.cx_hw_ctrl_offset);
+                        sum.reads++;
+                        const uint64_t fus = elapsedUs(t_cx);
+                        act = cxReqFeedbackObserved(cx, fraw, fus);
+                        if (act != CxReqAction::PollFeedback) break;
+                    }
+                    // withdraw check (fresh GDSCR read)
+                    const uint32_t gdscr_w = readState32(gpucc, res.cx_gdscr_offset);
+                    sum.reads++;
+                    act = cxReqWithdrawObserved(cx, gdscr_w);
+                    if (act == CxReqAction::WriteWithdraw) {
+                        const uint32_t cx_wd = cxWithdrawValue(gdscr_w);
+                        writeState32(gpucc, res.cx_gdscr_offset, cx_wd);
+                        act = cxReqWithdrawWritten(cx, cx_wd);
+                    }
+                    if (act == CxReqAction::ReadAfterSettle) {
+                        IODelay(res.cx_withdraw_settle_us);
+                        const uint32_t gdscr_s = readState32(gpucc, res.cx_gdscr_offset);
+                        const uint32_t hw_s = readState32(gpucc, res.cx_hw_ctrl_offset);
+                        sum.reads += 2U;
+                        (void)cxReqSettled(cx, gdscr_s, hw_s);
+                    }
+                    if (cx.withdraw_state != CxWithdrawState::Confirmed) {
+                        blocker = cxReqFirstError(cx);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- release BIMC_GFX only when the CX model allows it ----
+    if (cxReqClockReleaseAllowed(cx)) {
+        const uint32_t rel_read = readState32(gcc, res.bimc_gfx_offset);
+        ++sum.reads;
+        sum.release_read_raw = rel_read;
+        if (rel_read == 0xffffffffU) {
+            setFirstErr(sum, "release-read-invalid");
+            sum.recovery = "uncertain-invalid";
+        } else if ((rel_read & 1U) == 0U) {
+            const a2a2::ReleaseObs robs0 = a2a2::classifyReleaseObservation(rel_read);
+            sum.recovery = a2a2::releaseRecoveryName(robs0);
+            if (robs0 == a2a2::ReleaseObs::Invalid) setFirstErr(sum, "release-read-unknown");
+        } else {
+            const uint32_t rel_value = a2a2::releaseWriteValue(rel_read);
+            sum.release_write_value = rel_value;
+            writeState32(gcc, res.bimc_gfx_offset, rel_value);
+            ++sum.writes;
+            sum.own_clock_opened = false;
+            const uint64_t r0 = mach_absolute_time();
+            uint32_t rpolls = 0U;
+            uint32_t rraw = rel_value;
+            a2a2::ReleaseObs robs = a2a2::ReleaseObs::StillOn;
+            for (;;) {
+                IODelay(res.poll_delay_us);
+                rraw = readState32(gcc, res.bimc_gfx_offset);
+                ++sum.reads;
+                ++rpolls;
+                robs = a2a2::classifyReleaseObservation(rraw);
+                if (robs != a2a2::ReleaseObs::StillOn) break;
+                if (rpolls >= res.max_release_polls) break;
+                if (elapsedUs(r0) > res.release_deadline_us) break;
+            }
+            sum.release_polls = rpolls;
+            sum.release_elapsed_us = elapsedUs(r0);
+            sum.release_poll_raw = rraw;
+            sum.recovery = a2a2::releaseRecoveryName(robs);
+            if (robs == a2a2::ReleaseObs::NotStuck) setFirstErr(sum, "release-write-not-stuck");
+            else if (robs == a2a2::ReleaseObs::Invalid) setFirstErr(sum, "release-poll-invalid");
+        }
+    } else {
+        // Retain our BIMC_GFX hold: withdrawal is uncertain/conflicted.
+        retained = retainedResources(cx);
+    }
+
+    // ---- after ----
+    readGccSample(gcc, res, sum.after, sum.reads);
+    readGpuccGated(gpucc, res, sum.after, sum.reads);
+    logSampleA3("after", sum.after);
+
+    total_us = elapsedUs(t0);
+
+    // ---- deferred logging of the hold (clock already released or retained) ----
+    IOLog("CB-GA23 stage=enable-write reg=bimc_gfx before=%08x write=%08x writes=1 result=ok\n",
+          recheck, enable_value);
+    IOLog("CB-GA23 stage=enable-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
+          "elapsed_us=%llu late_on=%u delay_start_us=%llu delay_end_us=%llu "
+          "first_read_us=%llu result=%s\n",
+          sum.enable_raw, a2a2::enableObsName(a2a2::classifyEnableObservation(sum.enable_raw)),
+          sum.enable_polls, (unsigned long long)sum.enable_elapsed_us,
+          sum.enable_late_on ? 1U : 0U,
+          (unsigned long long)sum.enable_delay_start_us,
+          (unsigned long long)sum.enable_delay_end_us,
+          (unsigned long long)sum.enable_first_read_us,
+          sum.enable_late_on ? "late-on" :
+              (a2a2::classifyEnableObservation(sum.enable_raw) == a2a2::EnableObs::On ? "on" : "not-on"));
+    if (sum.during.cx_read) logSampleA3("during", sum.during);
+    if (cx_attempt) {
+        IOLog("CB-GA23 stage=cx-request reg=cx_gdscr write_bit0=0 cx_writes=%u "
+              "withdraw_state=%s feedback_polls=%u first_error=%s\n",
+              cx.writes, cxWithdrawStateName(cx.withdraw_state),
+              cx.feedback_polls, cxReqFirstError(cx));
+    }
+    if (cx.withdraw_state == CxWithdrawState::Confirmed) {
+        IOLog("CB-GA23 stage=cx-withdraw reg=cx_gdscr write_bit0=1 cx_writes=%u "
+              "settle_raw=%08x settle_hw=%08x recovery=%s\n",
+              cx.writes, cx.settle_raw, cx.settle_hw_raw,
+              cx.recovery == nullptr ? "not-needed" : cx.recovery);
+    } else if (cx.withdraw_state == CxWithdrawState::Uncertain) {
+        IOLog("CB-GA23 stage=cx-withdraw result=uncertain retained=cx-domain "
+              "withdraw_state=%s first_error=%s\n",
+              cxWithdrawStateName(cx.withdraw_state), cxReqFirstError(cx));
+    }
+    if (sum.release_read_raw != 0U) {
+        IOLog("CB-GA23 stage=release-write reg=bimc_gfx before=%08x write=%08x writes=%u "
+              "recovery=%s\n", sum.release_read_raw, sum.release_write_value,
+              sum.writes, sum.recovery);
+    }
+    if (sum.release_polls > 0U) {
+        IOLog("CB-GA23 stage=release-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
+              "elapsed_us=%llu recovery=%s\n",
+              sum.release_poll_raw,
+              a2a2::releaseRecoveryName(a2a2::classifyReleaseObservation(sum.release_poll_raw)),
+              sum.release_polls, (unsigned long long)sum.release_elapsed_us,
+              sum.recovery);
+    }
+
+    const char *cx_result = cxOutcomeName(cx);
+    finishA3(sum, cx, blocker, cx_result, retained, total_us);
+    gpucc_map->release();
+    gcc_map->release();
+}
+
+}  // namespace cheeseburger_gpu_a2a3_io

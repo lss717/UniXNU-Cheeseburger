@@ -78,12 +78,20 @@ class CheeseburgerGpuA2A2Tests(unittest.TestCase):
         self.assertIn('res.max_release_polls', code)
         # No IOLog inside the enable poll loop (between polling start and the
         # assignment of the elapsed measurement).
-        start = code.index('const uint64_t e0 = mach_absolute_time();')
+        start = code.index('const uint64_t t_hold = mach_absolute_time();')
         end = code.index('sum.enable_polls = epolls;')
         self.assertNotIn('IOLog(', code[start:end])
         start = code.index('const uint64_t r0 = mach_absolute_time();')
         end = code.index('sum.release_polls = rpolls;')
         self.assertNotIn('IOLog(', code[start:end])
+        # Deadline-first late-on semantics and the timing record.
+        self.assertIn('enable-late-on', code)
+        self.assertIn('late_on=%u', code)
+        self.assertIn('enable_delay_start_us', code)
+        self.assertIn('enable_delay_end_us', code)
+        self.assertIn('enable_first_read_us', code)
+        self.assertIn('enable_late_on', code)
+        self.assertIn('delay_start_us=%llu delay_end_us=%llu', code)
         # Fixed-size summary + elapsed_us are emitted after the rollback.
         self.assertIn('stage=summary result=%s', code)
         self.assertIn('elapsed_us=%llu', code)

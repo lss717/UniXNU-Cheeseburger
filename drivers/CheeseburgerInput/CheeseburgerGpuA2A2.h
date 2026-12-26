@@ -312,30 +312,48 @@ static inline void runGpuA2A2Once(void)
     }
 
     const uint32_t enable_value = enableWriteValue(recheck);
+    const uint64_t t_hold = mach_absolute_time();  // reference point: just before the write
     writeState32(gcc, res.bimc_gfx_offset, enable_value);
     sum.writes = 1U;
     sum.own_clock_opened = true;
-    IOLog("CB-GA22 stage=enable-write reg=bimc_gfx before=%08x write=%08x "
-          "writes=1 result=ok\n", recheck, enable_value);
 
-    // Bounded enable poll: NO logging inside the loop.  Both a poll count and
-    // a monotonic deadline stop the loop; the summary is logged afterwards.
-    const uint64_t e0 = mach_absolute_time();
+    // Bounded enable poll.  Deadline first, state second: an ON observation
+    // that arrives after the monotonic deadline is "late-on" - a real state
+    // reading, not a success - and forces the safe rollback path.  No IOLog
+    // is emitted while the clock is held.
     uint32_t epolls = 0U;
     uint32_t eraw = recheck;
     EnableObs eobs = EnableObs::StillHalted;
     for (;;) {
+        if (epolls == 0U) sum.enable_delay_start_us = elapsedUs(t_hold);
         IODelay(epolls == 0U ? res.enable_pre_delay_us : res.poll_delay_us);
+        if (epolls == 0U) sum.enable_delay_end_us = elapsedUs(t_hold);
         eraw = readState32(gcc, res.bimc_gfx_offset);
         ++sum.reads;
         ++epolls;
+        if (epolls == 1U) sum.enable_first_read_us = elapsedUs(t_hold);
         eobs = classifyEnableObservation(eraw);
+        const uint64_t eus = elapsedUs(t_hold);
+        if (eobs == EnableObs::On) {
+            if (eus > res.enable_deadline_us) {
+                sum.enable_late_on = true;
+                setFirst(sum, "enable-late-on");
+            }
+            break;
+        }
         if (eobs != EnableObs::StillHalted) break;
-        if (epolls >= res.max_enable_polls) break;
-        if (elapsedUs(e0) >= res.enable_deadline_us) break;
+        if (epolls >= res.max_enable_polls) {
+            setFirst(sum, "enable-timeout");
+            break;
+        }
+        if (eus > res.enable_deadline_us) {
+            setFirst(sum, "enable-timeout");
+            break;
+        }
     }
     sum.enable_polls = epolls;
-    sum.enable_elapsed_us = elapsedUs(e0);
+    sum.enable_elapsed_us = elapsedUs(t_hold);
+    sum.enable_raw = eraw;
     if (eobs == EnableObs::StillHalted) {
         setFirst(sum, "enable-timeout");
     } else if (eobs == EnableObs::Lost) {
@@ -343,12 +361,8 @@ static inline void runGpuA2A2Once(void)
     } else if (eobs == EnableObs::Invalid) {
         setFirst(sum, "enable-poll-invalid");
     }
-    IOLog("CB-GA22 stage=enable-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
-          "elapsed_us=%llu result=%s\n",
-          eraw, enableObsName(eobs), epolls, (unsigned long long)sum.enable_elapsed_us,
-          eobs == EnableObs::On ? "on" : "not-on");
 
-    // ---- during the hold: sample GCC + GPUCC + CX (gated) ----
+    // ---- during the hold: sample GCC + GPUCC + CX (gated); no logging yet ----
     readGccSample(gcc, res, sum.during, sum.reads);
     if (gpucc_map == nullptr && !sum.gpucc_map_failed &&
         branchClockState(sum.during.gpu_cfg_ahb) == ClockState::On) {
@@ -360,29 +374,24 @@ static inline void runGpuA2A2Once(void)
         }
     }
     readGpuccGated(gpucc, res, sum.during, sum.reads);
-    logSample("during", sum.during);
 
     // ---- release: fresh read, clear only our own bit 0 ----
     const uint32_t rel_read = readState32(gcc, res.bimc_gfx_offset);
     ++sum.reads;
+    sum.release_read_raw = rel_read;
     if (rel_read == 0xffffffffU) {
         setFirst(sum, "release-read-invalid");
         sum.recovery = "uncertain-invalid";
-        IOLog("CB-GA22 stage=release-read reg=bimc_gfx raw=%08x result=invalid\n",
-              rel_read);
     } else if ((rel_read & 1U) == 0U) {
-        const ReleaseObs robs = classifyReleaseObservation(rel_read);
-        sum.recovery = releaseRecoveryName(robs);
-        if (robs == ReleaseObs::Invalid) setFirst(sum, "release-read-unknown");
-        IOLog("CB-GA22 stage=release-read reg=bimc_gfx raw=%08x result=already-clear "
-              "recovery=%s\n", rel_read, sum.recovery);
+        const ReleaseObs robs0 = classifyReleaseObservation(rel_read);
+        sum.recovery = releaseRecoveryName(robs0);
+        if (robs0 == ReleaseObs::Invalid) setFirst(sum, "release-read-unknown");
     } else {
         const uint32_t rel_value = releaseWriteValue(rel_read);
+        sum.release_write_value = rel_value;
         writeState32(gcc, res.bimc_gfx_offset, rel_value);
         ++sum.writes;
         sum.own_clock_opened = false;
-        IOLog("CB-GA22 stage=release-write reg=bimc_gfx before=%08x write=%08x "
-              "writes=%u result=ok\n", rel_read, rel_value, sum.writes);
 
         const uint64_t r0 = mach_absolute_time();
         uint32_t rpolls = 0U;
@@ -396,22 +405,53 @@ static inline void runGpuA2A2Once(void)
             robs = classifyReleaseObservation(rraw);
             if (robs != ReleaseObs::StillOn) break;
             if (rpolls >= res.max_release_polls) break;
-            if (elapsedUs(r0) >= res.release_deadline_us) break;
+            if (elapsedUs(r0) > res.release_deadline_us) break;
         }
         sum.release_polls = rpolls;
         sum.release_elapsed_us = elapsedUs(r0);
+        sum.release_poll_raw = rraw;
         sum.recovery = releaseRecoveryName(robs);
         if (robs == ReleaseObs::NotStuck) setFirst(sum, "release-write-not-stuck");
         else if (robs == ReleaseObs::Invalid) setFirst(sum, "release-poll-invalid");
-        IOLog("CB-GA22 stage=release-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
-              "elapsed_us=%llu recovery=%s\n",
-              rraw, releaseRecoveryName(robs), rpolls,
-              (unsigned long long)sum.release_elapsed_us, sum.recovery);
     }
 
     // ---- after the release ----
     readGccSample(gcc, res, sum.after, sum.reads);
     readGpuccGated(gpucc, res, sum.after, sum.reads);
+
+    // ---- deferred logging: everything about the hold is emitted only after
+    // the clock has been released again ----
+    IOLog("CB-GA22 stage=enable-write reg=bimc_gfx before=%08x write=%08x "
+          "writes=1 result=ok\n", recheck, enable_value);
+    IOLog("CB-GA22 stage=enable-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
+          "elapsed_us=%llu late_on=%u delay_start_us=%llu delay_end_us=%llu "
+          "first_read_us=%llu result=%s\n",
+          sum.enable_raw, enableObsName(classifyEnableObservation(sum.enable_raw)),
+          sum.enable_polls, (unsigned long long)sum.enable_elapsed_us,
+          sum.enable_late_on ? 1U : 0U,
+          (unsigned long long)sum.enable_delay_start_us,
+          (unsigned long long)sum.enable_delay_end_us,
+          (unsigned long long)sum.enable_first_read_us,
+          sum.enable_late_on ? "late-on" :
+              (classifyEnableObservation(sum.enable_raw) == EnableObs::On ? "on" : "not-on"));
+    logSample("during", sum.during);
+    if (sum.release_read_raw == 0xffffffffU) {
+        IOLog("CB-GA22 stage=release-read reg=bimc_gfx raw=%08x result=invalid\n",
+              sum.release_read_raw);
+    } else if ((sum.release_read_raw & 1U) == 0U) {
+        IOLog("CB-GA22 stage=release-read reg=bimc_gfx raw=%08x result=already-clear "
+              "recovery=%s\n", sum.release_read_raw, sum.recovery);
+    } else {
+        IOLog("CB-GA22 stage=release-write reg=bimc_gfx before=%08x write=%08x "
+              "writes=%u result=ok\n",
+              sum.release_read_raw, sum.release_write_value, sum.writes);
+        IOLog("CB-GA22 stage=release-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
+              "elapsed_us=%llu recovery=%s\n",
+              sum.release_poll_raw,
+              releaseRecoveryName(classifyReleaseObservation(sum.release_poll_raw)),
+              sum.release_polls, (unsigned long long)sum.release_elapsed_us,
+              sum.recovery);
+    }
     logSample("after", sum.after);
 
     sum.total_elapsed_us = elapsedUs(t0);

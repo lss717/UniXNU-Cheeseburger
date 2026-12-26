@@ -74,6 +74,7 @@ constexpr uint64_t kReleaseDeadlineUs = 2000U;
 // gdsc.c constants used by the (not yet armed) CX single-request model.
 constexpr uint32_t kCxSwCollapseMask = 1U << 0U;
 constexpr uint32_t kCxHwControlMask = 1U << 1U;
+constexpr uint32_t kCxSwOverrideMask = 1U << 2U;
 constexpr uint32_t kCxPwrOnMask = 1U << 31U;
 constexpr uint32_t kCxWithdrawSettleUs = 100U;  // TIMEOUT_US in gdsc.c
 constexpr uint32_t kMaxCxFeedbackPolls = 500U;  // PVT1 qcom,gds-timeout
@@ -224,6 +225,14 @@ struct Summary {
     uint32_t writes;
     bool own_clock_opened;
     bool gpucc_map_failed;
+    bool enable_late_on;
+    uint32_t enable_raw;
+    uint32_t release_read_raw;
+    uint32_t release_write_value;
+    uint32_t release_poll_raw;
+    uint64_t enable_delay_start_us;
+    uint64_t enable_delay_end_us;
+    uint64_t enable_first_read_us;
     const char *recovery;
     const char *first_error;
 };
@@ -270,6 +279,11 @@ static inline PrereqResult evaluateCxPrereq(const Summary &s)
     if (cxo != ClockState::On) {
         r.first_blocker = cxo == ClockState::Off ? "cxo-off" : "cxo-unknown";
         r.evidence = "read GPUCC+0x1020 (CXO_CBCR) while GPU_CFG_AHB is on";
+        return r;
+    }
+    if (s.enable_late_on) {
+        r.first_blocker = "enable-late-on";
+        r.evidence = "re-run with a monotonic deadline; a late on is not a success";
         return r;
     }
     const ClockState bimc = branchClockState(s.during.bimc_gfx);
@@ -340,6 +354,113 @@ static inline PrereqResult evaluateCxPrereq(const Summary &s)
     return r;
 }
 
+// Live admission while our own BIMC_GFX hold is still applied.  This is the
+// same gate set as evaluateCxPrereq() except that it does NOT require the
+// post-release recovery to be restored-off (that is a post-release acceptance
+// check).  It additionally requires that we are the holder: own_clock_opened,
+// an on-time enable poll, no recorded transaction error, and every gate/CX
+// state observed valid during the hold.
+static inline PrereqResult evaluateCxWriteAdmission(const Summary &s)
+{
+    PrereqResult r = {false, "none", "none"};
+    if (!s.own_clock_opened) {
+        r.first_blocker = "bimc-not-held";
+        r.evidence = "admission is only valid while this transaction holds BIMC_GFX";
+        return r;
+    }
+    if (s.enable_late_on) {
+        r.first_blocker = "enable-late-on";
+        r.evidence = "enable poll completed after the deadline; no CX write allowed";
+        return r;
+    }
+    if (s.first_error != nullptr && strcmp(s.first_error, "none") != 0) {
+        r.first_blocker = s.first_error;
+        r.evidence = "fix the held transaction error before admitting a CX write";
+        return r;
+    }
+    if (s.gpucc_map_failed) {
+        r.first_blocker = "gpucc-map-failed";
+        r.evidence = "map GPUCC 0x05065000+0x9000 after GPU_CFG_AHB is on";
+        return r;
+    }
+    const ClockState ahb = branchClockState(s.during.gpu_cfg_ahb);
+    if (ahb != ClockState::On) {
+        r.first_blocker = ahb == ClockState::Off ? "gpucc-access-off" : "gpucc-access-unknown";
+        r.evidence = "read GCC+0x71004 (GPU_CFG_AHB) while BIMC_GFX is held";
+        return r;
+    }
+    const ClockState gpu_bimc = branchClockState(s.during.gpu_bimc_gfx);
+    if (gpu_bimc != ClockState::On) {
+        r.first_blocker = gpu_bimc == ClockState::Off ? "gpu-bimc-gfx-off" : "gpu-bimc-gfx-unknown";
+        r.evidence = "read GCC+0x71010 (GPU_BIMC_GFX) while BIMC_GFX is held";
+        return r;
+    }
+    const ClockState cxo = branchClockState(s.during.cxo_cbcr);
+    if (cxo != ClockState::On) {
+        r.first_blocker = cxo == ClockState::Off ? "cxo-off" : "cxo-unknown";
+        r.evidence = "read GPUCC+0x1020 (CXO_CBCR) while GPU_CFG_AHB is on";
+        return r;
+    }
+    const ClockState bimc = branchClockState(s.during.bimc_gfx);
+    if (bimc != ClockState::On) {
+        r.first_blocker = "bimc-gfx-not-on";
+        r.evidence = "read GCC+0x46040 during the hold";
+        return r;
+    }
+    if (!s.during.cx_read) {
+        r.first_blocker = "cx-read-not-performed";
+        r.evidence = "re-run with GPU_CFG_AHB + GPU_BIMC_GFX + CXO observed on";
+        return r;
+    }
+    const CxGdscBits d = decodeCxGdsc({s.during.cx_gdscr, s.during.cx_hw_ctrl});
+    if (d.invalid_sentinel) {
+        r.first_blocker = "cx-sentinel";
+        r.evidence = "read CX GDSCR 0x05066004 and hw_ctrl 0x05066008";
+        return r;
+    }
+    if (d.hw_control != 0U) {
+        r.first_blocker = "cx-hw-control";
+        r.evidence = "read CX GDSCR 0x05066004 bit1 (HW_CONTROL)";
+        return r;
+    }
+    if (d.sw_override != 0U) {
+        r.first_blocker = "cx-sw-override";
+        r.evidence = "read CX GDSCR 0x05066004 bit2 (SW_OVERRIDE)";
+        return r;
+    }
+    if (d.pwr_on != 0U) {
+        r.first_blocker = "cx-pwr-on";
+        r.evidence = "read CX GDSCR 0x05066004 bit31 (PWR_ON)";
+        return r;
+    }
+    if (d.sw_collapse == 0U) {
+        r.first_blocker = "cx-sw-collapse-clear";
+        r.evidence = "read CX GDSCR 0x05066004 bit0 (SW_COLLAPSE)";
+        return r;
+    }
+    if (d.hw_feedback_pwr_on != 0U) {
+        r.first_blocker = "cx-hw-feedback-on";
+        r.evidence = "read CX hw_ctrl 0x05066008 bit31";
+        return r;
+    }
+    if (!s.before.cx_read) {
+        r.first_blocker = "cx-before-not-read";
+        r.evidence = "read CX GDSCR + hw_ctrl before enabling BIMC_GFX";
+        return r;
+    }
+    const CxGdscBits b = decodeCxGdsc({s.before.cx_gdscr, s.before.cx_hw_ctrl});
+    if (b.invalid_sentinel || b.hw_control != 0U || b.sw_override != 0U ||
+        b.pwr_on != 0U || b.sw_collapse == 0U || b.hw_feedback_pwr_on != 0U) {
+        r.first_blocker = "cx-before-not-off-collapsed";
+        r.evidence = "compare before/during CX GDSCR + hw_ctrl snapshots";
+        return r;
+    }
+    r.ready = true;
+    r.first_blocker = "none";
+    r.evidence = "same-transaction live admission satisfied while holding BIMC_GFX";
+    return r;
+}
+
 // ---------------------------------------------------------------------------
 // Pure model of the future, separately gated CX single-request experiment.
 // NOT wired to MMIO in this version.  The order enforced here is:
@@ -367,11 +488,31 @@ enum class CxReqAction : uint8_t {
     ReadAfterSettle = 5,
 };
 
+// Ownership/withdrawal of our CX request, kept separate from the phase and
+// from the hardware feedback so that "clock may be released" never derives
+// from a phase transition alone.
+enum class CxWithdrawState : uint8_t {
+    NotRequested = 0,   // no CX write was issued
+    Confirmed = 1,      // settle read saw SW_COLLAPSE=1 and no control conflict
+    Uncertain = 2,      // request issued but withdrawal not confirmed / conflict
+};
+
+static inline const char *cxWithdrawStateName(CxWithdrawState state)
+{
+    switch (state) {
+    case CxWithdrawState::Confirmed: return "withdrawn-confirmed";
+    case CxWithdrawState::Uncertain: return "withdraw-uncertain";
+    default: return "not-requested";
+    }
+}
+
 struct CxRequestMachine {
     CxReqPhase phase;
+    CxWithdrawState withdraw_state;
     uint32_t feedback_polls;
     uint32_t writes;
     bool own_request;
+    bool late_on;
     uint32_t request_raw;
     uint32_t feedback_raw;
     uint32_t withdraw_read_raw;
@@ -379,6 +520,7 @@ struct CxRequestMachine {
     uint32_t settle_hw_raw;
     const char *first_error;
     const char *recovery;
+    const char *retained;
 };
 
 static inline void cxReqSetError(CxRequestMachine &m, const char *reason)
@@ -391,11 +533,16 @@ static inline const char *cxReqFirstError(const CxRequestMachine &m)
     return m.first_error == nullptr ? "none" : m.first_error;
 }
 
+// cxReqBegin only uses the live (holding) admission; the post-release
+// restored-off check is NOT part of the admission here (it cannot be, while
+// we are still holding the clock).
 static inline CxReqAction cxReqBegin(CxRequestMachine &m, const Summary &s)
 {
     memset(&m, 0, sizeof(m));
     m.recovery = "not-needed";
-    const PrereqResult pr = evaluateCxPrereq(s);
+    m.retained = "none";
+    m.withdraw_state = CxWithdrawState::NotRequested;
+    const PrereqResult pr = evaluateCxWriteAdmission(s);
     if (!pr.ready) {
         m.first_error = pr.first_blocker;
         m.phase = CxReqPhase::Done;
@@ -416,6 +563,8 @@ static inline CxReqAction cxReqRequestWritten(CxRequestMachine &m, uint32_t writ
     return CxReqAction::PollFeedback;
 }
 
+// Deadline first, state second: an ON observation that arrives after the
+// deadline is a "late-on", not a success.  The real value is still recorded.
 static inline CxReqAction cxReqFeedbackObserved(CxRequestMachine &m, uint32_t hw_ctrl_raw,
                                                 uint64_t elapsed_us)
 {
@@ -427,11 +576,19 @@ static inline CxReqAction cxReqFeedbackObserved(CxRequestMachine &m, uint32_t hw
         m.phase = CxReqPhase::WithdrawRead;
         return CxReqAction::ReadBeforeWithdraw;
     }
-    if ((hw_ctrl_raw & kCxPwrOnMask) != 0U) {
+    const bool on = (hw_ctrl_raw & kCxPwrOnMask) != 0U;
+    if (on) {
+        // State is real; if it arrived after the deadline it is late-on and
+        // must go straight to the safe withdrawal path, never "success".
+        if (elapsed_us > kCxFeedbackDeadlineUs) {
+            m.late_on = true;
+            cxReqSetError(m, "cx-late-on");
+        }
         m.phase = CxReqPhase::WithdrawRead;
         return CxReqAction::ReadBeforeWithdraw;
     }
-    if (m.feedback_polls >= kMaxCxFeedbackPolls || elapsed_us >= kCxFeedbackDeadlineUs) {
+    if (elapsed_us >= kCxFeedbackDeadlineUs ||
+        m.feedback_polls >= kMaxCxFeedbackPolls) {
         cxReqSetError(m, "cx-enable-timeout");
         m.phase = CxReqPhase::WithdrawRead;
         return CxReqAction::ReadBeforeWithdraw;
@@ -445,21 +602,42 @@ static inline CxReqAction cxReqWithdrawObserved(CxRequestMachine &m, uint32_t gd
     m.withdraw_read_raw = gdscr_raw;
     if (gdscr_raw == 0xffffffffU) {
         cxReqSetError(m, "cx-withdraw-read-invalid");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
         m.recovery = "uncertain-invalid";
         m.phase = CxReqPhase::Done;
         return CxReqAction::None;
     }
     if ((gdscr_raw & kCxHwControlMask) != 0U) {
         cxReqSetError(m, "cx-hw-control");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
         m.recovery = "blocked-hw-control";
-        m.own_request = false;
+        m.phase = CxReqPhase::Done;
+        return CxReqAction::None;
+    }
+    if ((gdscr_raw & kCxSwOverrideMask) != 0U) {
+        cxReqSetError(m, "cx-sw-override");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
+        m.recovery = "blocked-sw-override";
+        m.phase = CxReqPhase::Done;
+        return CxReqAction::None;
+    }
+    // A control bit that changed since our request write is also a conflict.
+    if (((gdscr_raw ^ m.request_raw) &
+         (kCxHwControlMask | kCxSwOverrideMask)) != 0U) {
+        cxReqSetError(m, "cx-control-changed");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
+        m.recovery = "blocked-control-change";
         m.phase = CxReqPhase::Done;
         return CxReqAction::None;
     }
     if ((gdscr_raw & kCxSwCollapseMask) != 0U) {
-        // Somebody (or the hardware) already collapsed it: never write, just
-        // observe the settled state.
-        m.own_request = false;
+        // Someone (or hardware) already collapsed it: skip the write but still
+        // confirm with the settle read before calling the withdrawal Confirmed.
+        m.withdraw_state = CxWithdrawState::Uncertain;
         m.phase = CxReqPhase::SettleObserve;
         return CxReqAction::ReadAfterSettle;
     }
@@ -471,17 +649,13 @@ static inline CxReqAction cxReqWithdrawWritten(CxRequestMachine &m, uint32_t wri
 {
     if (m.phase != CxReqPhase::WithdrawWrite) return CxReqAction::None;
     ++m.writes;
-    m.own_request = false;
+    // Do NOT clear own_request here: the write is only a request to withdraw.
+    // Withdrawal becomes Confirmed only after the 100 us settle read shows
+    // SW_COLLAPSE=1 with no control-bit conflict.
     m.withdraw_read_raw = written;
+    m.withdraw_state = CxWithdrawState::Uncertain;
     m.phase = CxReqPhase::SettleObserve;
     return CxReqAction::ReadAfterSettle;
-}
-
-static inline bool cxReqClockReleaseAllowed(const CxRequestMachine &m)
-{
-    // The BIMC_GFX bit we opened may only be released after our own CX
-    // request has been withdrawn (or the machine never started).
-    return m.phase == CxReqPhase::Done && !m.own_request;
 }
 
 static inline CxReqAction cxReqSettled(CxRequestMachine &m, uint32_t gdscr_raw,
@@ -492,22 +666,47 @@ static inline CxReqAction cxReqSettled(CxRequestMachine &m, uint32_t gdscr_raw,
     m.settle_hw_raw = hw_ctrl_raw;
     if (gdscr_raw == 0xffffffffU || hw_ctrl_raw == 0xffffffffU) {
         cxReqSetError(m, "cx-settle-sentinel");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
         m.recovery = "uncertain-invalid";
+        m.phase = CxReqPhase::Done;
+        return CxReqAction::None;
+    }
+    if ((gdscr_raw & (kCxHwControlMask | kCxSwOverrideMask)) != 0U) {
+        cxReqSetError(m, "cx-settle-control-conflict");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
+        m.recovery = "uncertain-control";
         m.phase = CxReqPhase::Done;
         return CxReqAction::None;
     }
     if ((gdscr_raw & kCxSwCollapseMask) == 0U) {
         cxReqSetError(m, "cx-withdraw-not-stuck");
+        m.withdraw_state = CxWithdrawState::Uncertain;
+        m.retained = "cx-domain";
         m.recovery = "withdraw-not-stuck";
         m.phase = CxReqPhase::Done;
         return CxReqAction::None;
     }
     // SW_COLLAPSE=1 proves only that our own request was withdrawn, not that
     // the CX domain lost power.  hw_ctrl bit31 is the hardware feedback.
+    m.own_request = false;
+    m.withdraw_state = CxWithdrawState::Confirmed;
     m.recovery = (hw_ctrl_raw & kCxPwrOnMask) != 0U
                      ? "released-still-on" : "restored-off";
     m.phase = CxReqPhase::Done;
     return CxReqAction::None;
+}
+
+// The BIMC_GFX bit we opened may only be released after our CX request is
+// either never issued or confirmed withdrawn.  Uncertain/conflict keeps both
+// the CX domain (request may still be asserted) and our BIMC_GFX bit retained.
+static inline bool cxReqClockReleaseAllowed(const CxRequestMachine &m)
+{
+    if (m.own_request) return false;
+    if (m.phase != CxReqPhase::Done) return false;
+    return m.withdraw_state == CxWithdrawState::NotRequested ||
+           m.withdraw_state == CxWithdrawState::Confirmed;
 }
 
 }  // namespace cheeseburger_gpu_a2a2

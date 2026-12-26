@@ -177,11 +177,14 @@ int main()
     // Pure CX single-request model (NOT wired to kernel MMIO in this version).
     {
         Summary s = goodSummary();
-        s.recovery = "released-still-on";  // not ready
+        s.enable_late_on = true;  // late-on must never admit a CX write
+        assert(std::strcmp(evaluateCxPrereq(s).first_blocker, "enable-late-on") == 0);
+        assert(std::strcmp(evaluateCxWriteAdmission(s).first_blocker, "enable-late-on") == 0);
         CxRequestMachine m;
         CxReqAction a = cxReqBegin(m, s);
         assert(a == CxReqAction::None);
-        assert(std::strcmp(cxReqFirstError(m), "bimc-gfx-not-restored") == 0);
+        assert(std::strcmp(cxReqFirstError(m), "enable-late-on") == 0);
+        assert(m.withdraw_state == CxWithdrawState::NotRequested);
         assert(cxReqClockReleaseAllowed(m));  // no request was ever made
     }
 
@@ -210,13 +213,17 @@ int main()
         assert(m.own_request && !cxReqClockReleaseAllowed(m));
         a = cxReqWithdrawWritten(m, 0x00222001U);
         assert(a == CxReqAction::ReadAfterSettle);
-        assert(m.writes == 2U && !m.own_request && !cxReqClockReleaseAllowed(m));
+        assert(m.writes == 2U && m.own_request);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
+        assert(!cxReqClockReleaseAllowed(m));
 
         // After 100 us settle: SW_COLLAPSE=1, hw_ctrl bit31 clear -> restored-off.
         a = cxReqSettled(m, 0x00222001U, 0x00005ff4U);
         assert(a == CxReqAction::None);
         assert(std::strcmp(m.recovery, "restored-off") == 0);
         assert(std::strcmp(cxReqFirstError(m), "none") == 0);
+        assert(m.withdraw_state == CxWithdrawState::Confirmed);
+        assert(!m.own_request);
         assert(cxReqClockReleaseAllowed(m));  // now the BIMC_GFX bit may be released
     }
 
@@ -246,6 +253,24 @@ int main()
         assert(m.writes == 1U);
         assert(std::strcmp(cxReqFirstError(m), "cx-hw-control") == 0);
         assert(std::strcmp(m.recovery, "blocked-hw-control") == 0);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
+        assert(m.own_request);
+        assert(std::strcmp(m.retained, "cx-domain") == 0);
+        assert(!cxReqClockReleaseAllowed(m));
+    }
+    // SW_OVERRIDE appearing at withdraw read is also a control conflict.
+    {
+        Summary s = goodSummary();
+        CxRequestMachine m;
+        (void)cxReqBegin(m, s);
+        (void)cxReqRequestWritten(m, 0x00222000U);
+        (void)cxReqFeedbackObserved(m, 0x80005ff4U, 1U);
+        CxReqAction a = cxReqWithdrawObserved(m, 0x00222004U);
+        assert(a == CxReqAction::None);
+        assert(m.writes == 1U);
+        assert(std::strcmp(cxReqFirstError(m), "cx-sw-override") == 0);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
+        assert(!cxReqClockReleaseAllowed(m));
     }
 
     // Feedback timeout: bounded by count and wall time, then withdraw once.
@@ -272,6 +297,28 @@ int main()
         assert(a == CxReqAction::ReadBeforeWithdraw);
         assert(std::strcmp(cxReqFirstError(m), "cx-enable-timeout") == 0);
     }
+    // Boundary: ON exactly at the deadline is accepted; one microsecond later
+    // is a late-on (state preserved, but no success and no escalation).
+    {
+        Summary s = goodSummary();
+        CxRequestMachine m;
+        (void)cxReqBegin(m, s);
+        (void)cxReqRequestWritten(m, 0x00222000U);
+        CxReqAction a = cxReqFeedbackObserved(m, 0x80005ff4U, kCxFeedbackDeadlineUs);
+        assert(a == CxReqAction::ReadBeforeWithdraw);
+        assert(!m.late_on);
+        assert(std::strcmp(cxReqFirstError(m), "none") == 0);
+    }
+    {
+        Summary s = goodSummary();
+        CxRequestMachine m;
+        (void)cxReqBegin(m, s);
+        (void)cxReqRequestWritten(m, 0x00222000U);
+        CxReqAction a = cxReqFeedbackObserved(m, 0x80005ff4U, kCxFeedbackDeadlineUs + 1U);
+        assert(a == CxReqAction::ReadBeforeWithdraw);
+        assert(m.late_on);
+        assert(std::strcmp(cxReqFirstError(m), "cx-late-on") == 0);
+    }
 
     // Feedback sentinel also leads to withdraw-read, never a retry loop.
     {
@@ -294,9 +341,12 @@ int main()
         (void)cxReqFeedbackObserved(m, 0x80005ff4U, 1U);
         CxReqAction a = cxReqWithdrawObserved(m, 0x00222001U);
         assert(a == CxReqAction::ReadAfterSettle);
-        assert(m.writes == 1U && !m.own_request);
+        assert(m.writes == 1U && m.own_request);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
         (void)cxReqSettled(m, 0x00222001U, 0x00005ff4U);
         assert(std::strcmp(m.recovery, "restored-off") == 0);
+        assert(m.withdraw_state == CxWithdrawState::Confirmed);
+        assert(!m.own_request);
     }
 
     // Withdraw write not sticking: reported, no retry.
@@ -312,6 +362,9 @@ int main()
         assert(std::strcmp(cxReqFirstError(m), "cx-withdraw-not-stuck") == 0);
         assert(std::strcmp(m.recovery, "withdraw-not-stuck") == 0);
         assert(m.writes == 2U);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
+        assert(std::strcmp(m.retained, "cx-domain") == 0);
+        assert(!cxReqClockReleaseAllowed(m));
     }
 
     // Sentinel at settle: uncertain, no retry.
@@ -326,6 +379,8 @@ int main()
         (void)cxReqSettled(m, 0xffffffffU, 0x00005ff4U);
         assert(std::strcmp(cxReqFirstError(m), "cx-settle-sentinel") == 0);
         assert(std::strcmp(m.recovery, "uncertain-invalid") == 0);
+        assert(m.withdraw_state == CxWithdrawState::Uncertain);
+        assert(!cxReqClockReleaseAllowed(m));
     }
 
     // Out-of-order calls are ignored.
