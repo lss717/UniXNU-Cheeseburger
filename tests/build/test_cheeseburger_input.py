@@ -673,7 +673,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       '0x8a000', '0x8a004', '0x8a03c', '0x8a040',
                       '0x4401c', '0x38004', '0x38000', '0x52004',
                       '0x5200c', '0x79000', 'clocks blocked',
-                      'swen cx', 'swen mx', 'clocks done'):
+                      'swen cx', 'swen mx', 'clocks done',
+                      '0x0000616du', '100u', 'cxload'):
             self.assertIn(token, function)
         self.assertIn('static bool w1MssClockOn(', source)
         self.assertIn('state == 0u || state == 0x20000000u', source)
@@ -693,16 +694,16 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         function = source[start:end]
         for token in ('CB-WZ', 'proxy blocked', 'w1MssClocksOk', 'w1RpmKvpRequest',
                       '0x306b6c63u', '0x62616e45u', '0x54415453u', '2147484u',
-                      'sendOne(5, 0u, 0u, 0x62616e45u, 1u)',
-                      'sendOne(6, 1u, 0u, 0x62616e45u, 1u)',
-                      'sendOne(7, 0u, 1u, 0x54415453u, 2147484u)',
-                      'sendOne(8, 1u, 1u, 0x54415453u, 2147484u)',
+                      'sendOne(6, 0u, 0u, 0x62616e45u, 1u)',
+                      'sendOne(7, 1u, 0u, 0x62616e45u, 1u)',
+                      'sendOne(8, 0u, 1u, 0x54415453u, 2147484u)',
+                      'sendOne(9, 1u, 1u, 0x54415453u, 2147484u)',
                       'proxy done'):
             self.assertIn(token, function)
         self.assertNotIn('writeMmio', function)
-        self.assertLess(function.index('sendOne(5,'), function.index('sendOne(6,'))
         self.assertLess(function.index('sendOne(6,'), function.index('sendOne(7,'))
         self.assertLess(function.index('sendOne(7,'), function.index('sendOne(8,'))
+        self.assertLess(function.index('sendOne(8,'), function.index('sendOne(9,'))
         self.assertIn('uint32_t state, uint32_t type, uint32_t id', source)
 
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
