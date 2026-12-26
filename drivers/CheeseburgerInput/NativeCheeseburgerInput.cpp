@@ -2391,7 +2391,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2565,10 +2565,29 @@ static void w1MssMbaStart(unsigned sample, bool holdReset)
         releaseMaps();
         return;
     }
-    writeMmio(q6, 0x14, reset);
     uint32_t gfmux = readMmio(q6, 0x20);
+    writeMmio(q6, 0x14, reset);
+    if (steppedRelease) {
+        __asm__ volatile("dsb sy" ::: "memory");
+        IODelay(50000);
+        IOLog("CB-AC n=4 release reset=%x gfmux=%x pwr=%x mem=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(q6, 0x34));
+        IODelay(50000);
+        IOLog("CB-AC n=4 clock-pre reset=%x gfmux=%x pwr=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30));
+        IODelay(50000);
+    }
     gfmux |= (1u << 1);
     writeMmio(q6, 0x20, gfmux);
+    if (steppedRelease) {
+        __asm__ volatile("dsb sy" ::: "memory");
+        IODelay(50000);
+        IOLog("CB-AC n=4 clock-post reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+        IODelay(50000);
+    }
     __asm__ volatile("dsb sy" ::: "memory");
     IOLog("CB-AA n=4 start reset=%x gfmux=%x pwr=%x\n",
           reset, gfmux, readMmio(q6, 0x30));
@@ -2804,7 +2823,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 24)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 25)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2850,12 +2869,13 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe == 23 || probe == 24;
+                const bool mbaStartMode = probe >= 23 && probe <= 25;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
-                if (mbaStartMode && sample == 4) w1MssMbaStart(sample, probe == 24);
+                if (mbaStartMode && sample == 4)
+                    w1MssMbaStart(sample, probe == 24, probe == 25);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);

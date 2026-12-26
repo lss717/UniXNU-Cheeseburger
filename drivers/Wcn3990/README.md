@@ -663,3 +663,14 @@ PBL or MBA. A stable run isolates the failure to Q6 execution after reset
 release; an immediate reset would place it in the preparation or power
 sequence. It performs no retry, modem authentication, firmware load, or Data
 write.
+
+## AC — staged Q6 release diagnostic (w1=25)
+
+AC repeats AB through memory power, then separates the final two upstream
+release writes with 50 ms USB-log barriers. It first clears
+`Q6SS_CORE_ARES`/`Q6SS_STOP_CORE` while leaving `Q6SS_CLK_ENA` clear and logs
+`CB-AC n=4 release ...`. After `CB-AC n=4 clock-pre ...`, it sets
+`Q6SS_CLK_ENA` and logs `CB-AC n=4 clock-post reset=... gfmux=... pwr=... rmb=...`
+before resuming the AA PBL/MBA poll. The mode still performs no retry or Data
+write; it exists only to place the first observed reset after Q6 reset release
+or after core clock enable/execution.
