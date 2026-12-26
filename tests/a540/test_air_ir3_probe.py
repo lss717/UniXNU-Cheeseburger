@@ -33,10 +33,10 @@ class ProbeParsingTests(unittest.TestCase):
             probe.parse_report_line("nothing here\n")
 
     def test_ir3_classifier_counts_only_disassembly_region(self):
-        log = "; NIR compiler:\nsome nir\n\n; IR3 assembly:\n  0000: mov r0, r1\n  r2 = add r0, r1\n  0010: mov r2, r1\n; comment\n"
+        log = "; VERT: NIR compiler\n; num_ubos: 0\n@in(r0.x)\nmov.u32u32 r1.x, r0.x\nfma.f32 r2.x, r1.x, r1.x, r1.x\nend\n; comment\n"
         result = probe.classify_ir3_log(log)
-        self.assertEqual(8, result["line_count"])
-        self.assertEqual(2, result["instruction_like_lines"])
+        self.assertEqual(7, result["line_count"])
+        self.assertEqual(3, result["instruction_like_lines"])
         self.assertEqual([0, 1, 2], result["register_numbers"])
         self.assertEqual(2, result["max_register_number"])
 
