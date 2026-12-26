@@ -2474,24 +2474,25 @@ static void w1MssMbaStart(unsigned sample)
           assignStatus, static_cast<unsigned>(cbScmVersionMask));
     if (assignStatus != 0) { releaseMaps(); return; }
 
-    uint32_t reset = readMmio(q6, 0x14);
-    writeMmio(q6, 0x14, reset | 0x7u);
     writeMmio(restart, 0, 0u);
+    __asm__ volatile("dsb sy" ::: "memory");
+    IODelay(2);
     writeMmio(rmb, 0x00, static_cast<uint32_t>(kMbaBase));
     writeMmio(rmb, 0x14, 0u);
     writeMmio(rmb, 0x18, 0u);
     __asm__ volatile("dsb sy" ::: "memory");
-    IOSleep(2);
     IOLog("CB-AA n=4 loaded rmb image=%x code=%x/%x restart=%x\n",
           readMmio(rmb, 0x00), readMmio(rmb, 0x14), readMmio(rmb, 0x18),
           readMmio(restart, 0));
+    uint32_t reset = readMmio(q6, 0x14);
+    writeMmio(q6, 0x14, reset | 0x7u);
 
     uint32_t xo = readMmio(q6, 0x38);
     if ((xo & 1u) == 0u) writeMmio(q6, 0x38, xo | 1u);
     for (unsigned i = 0; i < 200; ++i) {
         xo = readMmio(q6, 0x38);
         if ((xo & (1u << 31)) == 0u) break;
-        IOSleep(1);
+        IODelay(1);
     }
     const bool xoOk = (xo & (1u << 31)) == 0u;
     IOLog("CB-AA n=4 xo=%x ok=%u\n", xo, unsigned(xoOk));
@@ -2501,12 +2502,12 @@ static void w1MssMbaStart(unsigned sample)
     pwr |= (1u << 24);
     writeMmio(q6, 0x30, pwr);
     __asm__ volatile("dsb sy" ::: "memory");
-    IOSleep(1);
+    IODelay(1);
     uint32_t bhs62 = 0;
     for (unsigned i = 0; i < 200; ++i) {
         bhs62 = readMmio(q6, 0xc4);
         if ((bhs62 & 1u) != 0u) break;
-        IOSleep(1);
+        IODelay(1);
     }
     const bool bhsOk = (bhs62 & 1u) != 0u;
     IOLog("CB-AA n=4 bhs62=%x ok=%u\n", bhs62, unsigned(bhsOk));
@@ -2524,7 +2525,7 @@ static void w1MssMbaStart(unsigned sample)
         mem |= (1u << bit);
         writeMmio(q6, 0x34, mem);
         mem = readMmio(q6, 0x34);
-        IOSleep(1);
+        IODelay(1);
     }
     IOLog("CB-AA n=4 mempwr=%x\n", mem);
     pwr = readMmio(q6, 0x30);
@@ -2542,20 +2543,40 @@ static void w1MssMbaStart(unsigned sample)
     IOLog("CB-AA n=4 start reset=%x gfmux=%x pwr=%x\n",
           reset, gfmux, readMmio(q6, 0x30));
 
-    uint32_t pbl = 0;
-    for (unsigned ms = 0; ms <= 1000; ms += 10) {
+    uint32_t pbl = 0, mbaStatus = 0;
+    uint32_t lastPbl = 0xffffffffu, lastMba = 0xffffffffu;
+    for (unsigned ms = 0; ms <= 1000; ++ms) {
         pbl = readMmio(rmb, 0x04);
+        mbaStatus = readMmio(rmb, 0x0c);
+        if (pbl != lastPbl || mbaStatus != lastMba || ms == 0 || ms == 1 ||
+            ms == 2 || ms == 5 || ms == 10 || ms == 20 || ms == 50 ||
+            ms == 100 || ms == 200 || ms == 500 || ms == 1000) {
+            IOLog("CB-AA n=4 post ms=%u pbl=%x mba=%x cmd=%x code=%x/%x debug=%x q6=%x/%x/%x\n",
+                  ms, pbl, mbaStatus, readMmio(rmb, 0x08), readMmio(rmb, 0x14),
+                  readMmio(rmb, 0x18), readMmio(rmb, 0x20), readMmio(q6, 0x14),
+                  readMmio(q6, 0x20), readMmio(q6, 0x30));
+        }
+        lastPbl = pbl;
+        lastMba = mbaStatus;
         if (pbl != 0u) break;
-        IOSleep(10);
+        IODelay(1000);
     }
     IOLog("CB-AA n=4 pbl=%x\n", pbl);
     if (pbl != 1u) { releaseMaps(); return; }
 
-    uint32_t mbaStatus = 0;
-    for (unsigned ms = 0; ms <= 5000; ms += 10) {
+    for (unsigned ms = 0; ms <= 5000; ++ms) {
+        const uint32_t before = mbaStatus;
         mbaStatus = readMmio(rmb, 0x0c);
+        if (mbaStatus != before || ms == 0 || ms == 1 || ms == 2 || ms == 5 ||
+            ms == 10 || ms == 20 || ms == 50 || ms == 100 || ms == 200 ||
+            ms == 500 || ms == 1000 || ms == 2000 || ms == 5000) {
+            IOLog("CB-AA n=4 mba-poll ms=%u status=%x proto=%x meta=%x debug=%x q6=%x/%x/%x\n",
+                  ms, mbaStatus, readMmio(rmb, 0x1c), readMmio(rmb, 0x10),
+                  readMmio(rmb, 0x20), readMmio(q6, 0x14), readMmio(q6, 0x20),
+                  readMmio(q6, 0x30));
+        }
         if (mbaStatus != 0u) break;
-        IOSleep(10);
+        IODelay(1000);
     }
     const bool mbaOk = mbaStatus == 1u || mbaStatus == 2u;
     IOLog("CB-AA n=4 mba status=%x proto=%x meta=%x debug=%x ok=%u\n",
