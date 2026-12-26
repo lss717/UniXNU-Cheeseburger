@@ -614,3 +614,37 @@ Expected markers are `CB-WZ n=4 proxy msg=5 state=0 id=0 key=62616e45 value=1
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-gcc-8998.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-rpm.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/clock-rpm.h
+
+## AA — MBA staging and Q6 self-auth start (w1=23)
+
+AA first repeats Z and requires both `CB-WY ... clocks done ...` and
+`CB-WZ ... proxy done xo=1 qdss=1 ...`. It also requires the board input
+build to provide an MBA image through the optional local build variable
+`CHEESEBURGER_MBA_IMAGE`; the normal repository contains an empty stub and
+never commits proprietary firmware. When set, the build script emits an
+assembly `.incbin` object defining `cb_mba_image` and `cb_mba_image_end` and
+adds it to `libCheeseburgerInput.a`. Without it AA logs `mba unavailable` and
+writes nothing.
+
+AA checks the embedded image is a 52-byte-or-larger ELF no larger than
+2 MiB, verifies the `0x94500000..0x94700000` staging range is outside the
+live XNU physical span, and records the pre-load Q6/RMB state without
+writes. It then copies the MBA image to `0x94500000`, verifies readback, and
+writes only the upstream self-auth entry registers (`RMB_MBA_IMAGE =
+0x94500000`, zero DP `RMB_PMI_CODE_START`/`LENGTH`, and `GCC_MSS_RESTART = 0`
+after asserting Q6 resets). The Q6 power/reset sequence follows
+`__pil_q6v55_reset`: assert core/bus resets, enable `QDSP6SS_XO_CBCR`, bring
+up BHS and require `QDSP6V62SS_BHS_STATUS` bit 0, bypass LDO, clear the QMC
+memory clamp, set memory power bits 28 through 0 one at a time, clear WL/IO
+clamps, release core reset and stop, then enable the core clock. It polls
+`RMB_PBL_STATUS` (must be 1) and `RMB_MBA_STATUS` (must be 1 or 2) for up to
+1 s and 5 s respectively and logs protocol/meta/debug registers.
+
+AA does not load `MODEM.MDT` or any `MODEM.Bxx` segment, does not release the
+modem for Wi-Fi service, and does not retry. On any check or timeout it stops
+and logs the failing register. Expected markers are `CB-AA n=4 mba ...`,
+`pre q6`, `pre rmb`, `bhs62=... ok=1`, `pbl=1`, `mba status=... ok=1`, and
+`CB-AA n=4 done mba=1 modem=0`.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-q6v5.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-msa.c

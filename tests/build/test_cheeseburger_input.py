@@ -613,7 +613,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 22', source)
+        self.assertIn('probe >= 1 && probe <= 23', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -627,7 +627,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 22', source)
+        self.assertIn('probe >= 1 && probe <= 23', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -648,7 +648,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 22', source)
+        self.assertIn('probe >= 1 && probe <= 23', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -689,7 +689,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (probe == 22 && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);', source)
         start = source.index('static void w1MssProxyClockVotes')
-        end = source.index('static void w1MssClocks', start)
+        end = source.index('static void w1MssMbaStart', start)
         function = source[start:end]
         for token in ('CB-WZ', 'proxy blocked', 'w1MssClocksOk', 'w1RpmKvpRequest',
                       '0x306b6c63u', '0x62616e45u', '0x54415453u', '2147484u',
@@ -704,6 +704,34 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertLess(function.index('sendOne(6,'), function.index('sendOne(7,'))
         self.assertLess(function.index('sendOne(7,'), function.index('sendOne(8,'))
         self.assertIn('uint32_t state, uint32_t type, uint32_t id', source)
+
+    def test_w1_mss_mba_start_is_gated_and_bounded(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn('if (probe == 23 && sample >= 2) w1RpmOpen(sample);', source)
+        self.assertIn('if (probe == 23 && sample == 4) w1RpmVote(sample);', source)
+        self.assertIn('if (probe == 23 && sample == 4) w1MssClockEnable(sample);', source)
+        self.assertIn('if (probe == 23 && sample == 4) w1MssProxyClockVotes(sample);', source)
+        self.assertIn('if (probe == 23 && sample == 4) w1MssMbaStart(sample);', source)
+        start = source.index('static void w1MssMbaStart')
+        end = source.index('static void w1MssClocks', start)
+        function = source[start:end]
+        for token in ('CB-AA', 'mba blocked clocks=', 'mba unavailable',
+                      'mba bad-size=', 'mba bad-magic=', 'mba blocked overlap=',
+                      'cb_mba_image', 'cb_mba_image_end', '0x464c457fu',
+                      '0x04080000ULL', '0x04180000ULL', '0x00179000ULL',
+                      '0x94500000ULL', 'kMbaBytes = 0x200000U',
+                      'pre q6 reset=', 'pre rmb image=', 'copy=%u',
+                      'readMmio(q6, 0x14)', 'readMmio(q6, 0x30)', 'readMmio(q6, 0x34)', 'readMmio(q6, 0xc4)',
+                      'bhs62=%x ok=%u', 'mempwr=%x', 'pbl=%x',
+                      'mba status=%x proto=%x meta=%x debug=%x ok=%u',
+                      'done mba=1 modem=0', 'w1MssClocksOk', 'w1MssProxyOk'):
+            self.assertIn(token, function)
+        self.assertNotIn('0x8d000000', function)
+        for token in ('CHEESEBURGER_MBA_IMAGE', '.incbin',
+                      'CheeseburgerMbaImage.o', 'extra_object',
+                      'mba_image_embedded'):
+            self.assertIn(token, builder)
 
 
 if __name__ == '__main__':
