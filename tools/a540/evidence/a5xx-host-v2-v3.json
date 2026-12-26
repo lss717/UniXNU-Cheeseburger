@@ -1,0 +1,187 @@
+{
+  "provenance": {
+    "a5xx_xml_sha256": "5d77e21ffdb5a82e8f26b37f00f26404b67be2a70c7f333fd7748c15416f0466",
+    "fd5_draw_c_sha256": "0ac09aa5fac5431972bded3f7cb6077e0429f7c2661456a8a7672bb8f63c7e5c",
+    "fd5_emit_c_sha256": "784b61bc4a2a1f1243319570af6ac6eb573e822538256e8d894b862cfab4e062",
+    "fd5_format_c_sha256": "65f06be8895f7674cbbcb319ee36e0fec02aa09f9df40a0e0cae840ade8073a9",
+    "fd5_gmem_c_sha256": "580dbe66d1ddccdcedf1ad5e20af97b752ff9ca203aaf03426e0dc8bb7cbc81f",
+    "lineage_adreno_pm4types_h_blob": "ec2c29b929c16838e2ce2af021dd9b2f798cbb8c",
+    "lineage_adreno_ringbuffer_c_blob": "f478a34d1129425835e16dbd0391c31d214f085d",
+    "lineage_commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "mesa_adreno_pm4_xml_sha256": "38910be0ba35799374c66b16a5538b407bd0032406934609c8d8a5fe48af7218",
+    "mesa_commit": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+    "mesa_freedreno_pm4_h_sha256": "74f9a3fda2ea27a21535ae310d911df3d30fb06f336eda70a9408be5309d996c",
+    "note": "The stream is a host-reviewed A5xx clear/draw fragment. It does not claim a complete firmware/GPU execution context."
+  },
+  "qualification": {
+    "decoded_matches_cpu_reference": true,
+    "device_access": false,
+    "gpu_execution_ready": false,
+    "hardware": false,
+    "host_command_model": true,
+    "pixels": false
+  },
+  "schema": 1,
+  "v2": {
+    "clear_256x256_rgba8_linear": {
+      "clear_color_dword": 4281344016,
+      "clear_rgba": [
+        16,
+        32,
+        48,
+        255
+      ],
+      "cpu_reference_sha256": "2ad7a8b543330f22287a208e1810812b3356c929cbb49aecd45198afee570846",
+      "decoded": {
+        "clear_control_at_blit": 242,
+        "clear_control_final": 0,
+        "fence_address": 8598323200,
+        "fence_value": 286326785,
+        "pitch": 1024,
+        "pixel_format": "RGBA8",
+        "render_control": 0,
+        "target_iova": 8589938688,
+        "target_size": 262144
+      },
+      "decoded_matches_cpu_reference": true,
+      "decoded_result_sha256": "2ad7a8b543330f22287a208e1810812b3356c929cbb49aecd45198afee570846",
+      "fence_did_not_fill_pixels": true,
+      "framebuffer": {
+        "format": "RGBA8",
+        "height": 256,
+        "pitch": 1024,
+        "row_tail_bytes": 0,
+        "sentinel_byte": 165,
+        "size_bytes": 262144,
+        "width": 256
+      },
+      "row_tail_sentinels_intact": true,
+      "stream_dwords": 54,
+      "stream_sha256_le32": "3643faafd26850391ef5a684170d963e4c8ea0aee415c72d82405349a4f4e8fd"
+    },
+    "clear_63x37_noncompact_bgra8": {
+      "clear_color_dword": 1141973555,
+      "clear_rgba": [
+        17,
+        34,
+        51,
+        68
+      ],
+      "cpu_reference_sha256": "ea518bf9394b3f3cddb34c06695b9255a4c3d315d35ded209cd28a2b4b99deed",
+      "decoded": {
+        "clear_control_at_blit": 242,
+        "clear_control_final": 0,
+        "fence_address": 12893290496,
+        "fence_value": 286326786,
+        "pitch": 320,
+        "pixel_format": "BGRA8",
+        "render_control": 0,
+        "target_iova": 12884905984,
+        "target_size": 11840
+      },
+      "decoded_matches_cpu_reference": true,
+      "decoded_result_sha256": "ea518bf9394b3f3cddb34c06695b9255a4c3d315d35ded209cd28a2b4b99deed",
+      "fence_did_not_fill_pixels": true,
+      "framebuffer": {
+        "format": "BGRA8",
+        "height": 37,
+        "pitch": 320,
+        "row_tail_bytes": 68,
+        "sentinel_byte": 165,
+        "size_bytes": 11840,
+        "width": 63
+      },
+      "row_tail_sentinels_intact": true,
+      "stream_dwords": 54,
+      "stream_sha256_le32": "2932ddad7452eb42f8780745db5d091125b10d7a77ec83660ac8b3a033d61f8b"
+    }
+  },
+  "v3": {
+    "triangle_63x37_noncompact_bgra8": {
+      "cpu_reference_sha256": "6247a7fc6a844ace77f1599d1e3b66a1242b4fa8db5a34e591a5fb7a789c719c",
+      "decoded": {
+        "blend_control": 0,
+        "count": 3,
+        "depth_format": 0,
+        "draw_count": 1,
+        "first_index": 0,
+        "index_iova": 30064775168,
+        "index_size": 1,
+        "instances": 1,
+        "max_indices": 3,
+        "prim_type": 4,
+        "render_control": 0,
+        "source_select": 0,
+        "viewport": {
+          "xoffset": 31.5,
+          "xscale": 31.5,
+          "yoffset": 18.5,
+          "yscale": 18.5,
+          "zoffset": 0.5,
+          "zscale": 0.5
+        }
+      },
+      "decoded_matches_cpu_reference": true,
+      "decoded_result_sha256": "6247a7fc6a844ace77f1599d1e3b66a1242b4fa8db5a34e591a5fb7a789c719c",
+      "fence_did_not_fill_pixels": true,
+      "framebuffer": {
+        "format": "BGRA8",
+        "height": 37,
+        "pitch": 320,
+        "row_tail_bytes": 68,
+        "sentinel_byte": 215,
+        "size_bytes": 11840,
+        "width": 63
+      },
+      "index_count": 3,
+      "indices_u16": [
+        0,
+        1,
+        2
+      ],
+      "negative_out_of_range_index": "16-bit index exceeds the bound vertex buffer",
+      "pixels_changed_from_sentinel": 1860,
+      "resource_hashes": {
+        "indices_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0",
+        "vertices_sha256": "f192c5c2a7d6e367a7d8446d83b546a97a4ad66f776b28bbdbfa3722c46e6cde"
+      },
+      "row_tail_sentinels_intact": true,
+      "shader_contract": {
+        "fragment": {
+          "blend": "disabled",
+          "depth": "disabled",
+          "kind": "host_solid_color"
+        },
+        "gpu_executable": false,
+        "vertex": {
+          "input_layout": "float32 x, float32 y, uint32 color",
+          "kind": "host_synthetic_ndc_passthrough",
+          "outputs": [
+            "ndc_xy",
+            "color"
+          ],
+          "stride": 12
+        }
+      },
+      "shader_contract_sha256": "cc50c9634b6882965444b1e77cb964bcf8570d36011ce98a2dd8ac7cbd31d9bf",
+      "stream_dwords": 57,
+      "stream_sha256_le32": "ea4fc6ad92423b03dda5eede5e784df0c73cf926beac09c597b0ce1bf8dcc9ec",
+      "vertex_color_dword": 4292954668,
+      "vertex_stride": 12,
+      "vertices_ndc": [
+        [
+          -0.75,
+          -0.55
+        ],
+        [
+          0.7,
+          -0.35
+        ],
+        [
+          -0.05,
+          0.65
+        ]
+      ]
+    }
+  }
+}

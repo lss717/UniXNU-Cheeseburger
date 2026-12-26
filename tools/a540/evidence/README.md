@@ -176,6 +176,39 @@ MMIO, DRM ioctl, firmware, or RPM access.
 - The report explicitly sets `hardware=false`, `pixels=false`, and
   `device_access=false`.
 
+## Host-side V2/V3 clear and triangle fragments
+
+`a5xx-host-v2-v3.json` is emitted by `a5xx_offscreen_probe.py`.  The record is
+explicitly `hardware=false`, `pixels=false`, and `gpu_execution_ready=false`:
+it models reviewed A5xx command fragments, not a complete firmware/GPU
+execution context.
+
+- Pinned A5xx layout sources are Mesa 25.0.7 `a5xx.xml` (`5d77e21f...f0466`),
+  `fd5_draw.c` (`0ac09aa5...3c7e5c`), `fd5_emit.c` (`784b61bc...b4e062`),
+  `fd5_gmem.c` (`580dbe66...bc81f`), and `fd5_format.c`
+  (`65f06be8...8073a9`).
+- V2 `clear_256x256_rgba8_linear`: 54 PM4 dwords, digest
+  `3643faaf...f4e8fd`, clear dword `0xff302010`; CPU-reference and decoded
+  output SHA-256 are both `2ad7a8b5...e570846`.
+- V2 `clear_63x37_noncompact_bgra8`: pitch `320`, active row `252`, row-tail
+  sentinel `68` bytes, 54 PM4 dwords, digest `2932ddad...d61f8b`, clear dword
+  `0x44112233`; CPU-reference and decoded output SHA-256 are both
+  `ea518bf9...b99deed`. All 37 row tails remain `0xA5`.
+- V3 `triangle_63x37_noncompact_bgra8`: fixed three-vertex NDC triangle,
+  16-bit indices `[0,1,2]`, one draw, depth disabled, blend disabled, scissor
+  and viewport equal to the target. The 57-dword fragment digest is
+  `ea4fc6ad...dcc9ec`; CPU-reference and decoded-image SHA-256 are both
+  `6247a7fc...89c719c`; 1,860 bytes changed from the sentinel image and every
+  row tail remains `0xD7`. Its synthetic shader contract SHA-256 is
+  `cc50c963...1d9bf` and is explicitly `gpu_executable=false`; no IR3 binary is
+  claimed for this host-only triangle.
+- The V3 negative case replaces index 2 with `9` and is rejected before
+  rasterization with `16-bit index exceeds the bound vertex buffer`.
+- In both V2 and V3, a matching simulated fence writeback completes the
+  `CompletionModel` while the target bytearray remains entirely at its sentinel.
+  Pixel changes occur only through an explicit `apply_decoded_clear` or
+  `execute_decoded_triangle` call, so a fence cannot fabricate correct pixels.
+
 ## Hardware and firmware static inventory
 
 - `vendor-kernel.dtb`: `8345201` bytes, SHA-256 `29a50c3e...f532255e1`, 20

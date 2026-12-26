@@ -146,7 +146,13 @@ LineageOS-matched ring allocation (empty/full sentinel and fixed final dword
 kept separate), guarded 64-bit IOVA generations, event-write completion words,
 and timeout/quarantine/reopen completion state. `a5xx_host_probe.py` emits the
 committed V0/V1 evidence, and `a5xx_numeric.py` models only the CPU 16-bit value
-contract. None of these modules access a device.
+contract. `a5xx_offscreen.py` implements the host V2 fast-clear fragments and
+V3 indexed-triangle model from the pinned A5xx register layout, including a
+63x37 non-compact BGRA8 target with row-tail sentinels. `a5xx_offscreen_probe.py`
+emits separate CPU-reference and decoder-driven images and proves a simulated
+fence never fills pixels. These are reviewed host fragments, not a claim of a
+complete GPU execution context or hardware pixels; none of the modules access a
+device.
 
 ## Committed evidence
 
