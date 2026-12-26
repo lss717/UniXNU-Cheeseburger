@@ -43,6 +43,10 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertEqual(27, report["shaders"]["QuartzCore#2"]["ir3"]["disassembly"]["instruction_like_lines"])
         self.assertEqual(211, report["shaders"]["QuartzCore#17"]["nir"]["report"]["nir_instrs"])
         self.assertEqual(70, report["shaders"]["QuartzCore#17"]["ir3"]["disassembly"]["instruction_like_lines"])
+        self.assertEqual(192, report["shaders"]["QuartzCore#8"]["nir"]["report"]["nir_instrs"])
+        self.assertEqual(54, report["shaders"]["QuartzCore#8"]["ir3"]["disassembly"]["instruction_like_lines"])
+        self.assertEqual(36, report["shaders"]["QuartzCore#50"]["nir"]["report"]["nir_instrs"])
+        self.assertEqual(25, report["shaders"]["QuartzCore#50"]["ir3"]["disassembly"]["instruction_like_lines"])
         positive = report["stage_link"]["positive"]
         self.assertTrue(positive["strict_inputs_have_vs_output"])
         self.assertEqual(0, positive["missing_vs_outputs"])
@@ -51,6 +55,16 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertEqual([15, 19, 21], [item["regid"] for item in positive["link"]["vars"]])
         self.assertEqual(256, positive["vs"]["binary_bytes"])
         self.assertEqual(640, positive["fs"]["binary_bytes"])
+        additional = report["stage_link"]["additional_positive"]
+        self.assertEqual(2, len(additional))
+        path_rect = additional[0]["result"]
+        self.assertTrue(path_rect["strict_inputs_have_vs_output"])
+        self.assertEqual(3, path_rect["link"]["cnt"])
+        self.assertEqual(3, path_rect["link"]["max_loc"])
+        plane = additional[1]["result"]
+        self.assertTrue(plane["strict_inputs_have_vs_output"])
+        self.assertEqual(0, plane["link"]["cnt"])
+        self.assertEqual(0, plane["link"]["max_loc"])
         negative = report["stage_link"]["negative"]
         self.assertFalse(negative["strict_inputs_have_vs_output"])
         self.assertEqual(3, negative["missing_vs_outputs"])
