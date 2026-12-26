@@ -20,6 +20,7 @@ namespace cheeseburger_gpu_a2a3 {
 
 using cheeseburger_gpu_a2::ClockState;
 using cheeseburger_gpu_a2::branchClockState;
+using cheeseburger_gpu_a2::clockStateName;
 using cheeseburger_gpu_a2::OnceGate;
 using cheeseburger_gpu_a2::LogPolicy;
 using cheeseburger_gpu_a2::LogPolicyState;

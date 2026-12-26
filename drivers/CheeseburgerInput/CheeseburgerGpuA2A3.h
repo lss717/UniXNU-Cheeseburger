@@ -269,10 +269,10 @@ static inline void runGpuA2A3Once(void)
     readGpuccGated(gpucc, res, sum.before, sum.reads);
     logSampleA3("before", sum.before);
 
-    const BaselineClass base = classifyBaseline(sum.before.bimc_gfx);
-    if (base != BaselineClass::Off) {
-        blocker = base == BaselineClass::AlreadyHeld ? "already-held" :
-                  (base == BaselineClass::ConflictOn ? "baseline-conflict-on" :
+    const a2a2::BaselineClass base = a2a2::classifyBaseline(sum.before.bimc_gfx);
+    if (base != a2a2::BaselineClass::Off) {
+        blocker = base == a2a2::BaselineClass::AlreadyHeld ? "already-held" :
+                  (base == a2a2::BaselineClass::ConflictOn ? "baseline-conflict-on" :
                                                        "baseline-unknown");
         setFirstErr(sum, blocker);
         total_us = elapsedUs(t0);
