@@ -1,0 +1,186 @@
+{
+  "schema": 1,
+  "target": {
+    "device": "cheeseburger",
+    "soc": "MSM8998",
+    "gpu": "Adreno 540",
+    "os_profile": "ios-16.6.1-20G81",
+    "physical_chip_id": "0x05040001",
+    "fd_dev_generation": 5,
+    "expected_fd_name": "FD540",
+    "air_triple": "air64-apple-ios16.6.0",
+    "air_version": [
+      2,
+      5,
+      0
+    ],
+    "mtlb_version": [
+      2,
+      5,
+      3,
+      0
+    ],
+    "mtlb_header_hex": "4d544c42010002000700008210000600"
+  },
+  "upstream": {
+    "hakios": {
+      "repository": "https://github.com/oosexgang/hakios-xnu-kernel.git",
+      "commit": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",
+      "tree": "0ea5a84c2b411d0e2f9c7bcbf1779e13141f817a",
+      "patches": {
+        "tools/mesa/air-frontend.patch": "c29e06eb539b713b8bc5340e37a49d3e39fb16426da79043ec2b49fd3953737a",
+        "tools/mesa/air-ir3.patch": "ce474060257c128199f9dc87a62ca40efc6ab7cc1089273c6bd59ccb7cbae86f",
+        "tools/mesa/ir3-round-default.patch": "2065de1cb4fc0fcc5f9a8fee214b6a5112ea6182f983f192e0c235980879bb8e",
+        "tools/mesa/ir3-shift-split.patch": "26ca6b1e512ca3a43bb2d1cab3942d247f914e5a1fa34432462ab93d33c369ef",
+        "tools/mesa/ir3-ssbo-subdword.patch": "a545a0cdfec12b604ae0acca7d7b5b4b8c7f5789029ba3e82eeebbd40414624a"
+      },
+      "air_files": {
+        "air_bitcode.c": "ca969c530025038e7370c4291ea3cb47ba770c638f238c58b4f81eb78251033b",
+        "air_bitcode.h": "0b13de6db8417b1fa45f140a3bc454e92d693721a9d190d821f1d282caf02fa5",
+        "air_intrinsics.c": "f234c4134cdd087d010b9ad7c5640ec36a716d340aa3c77d91ff2c095e131bb2",
+        "air_layout.c": "dbcebf6a54c508264cd6dde1684913732a3d3beddac01c18785bc4e2682a0063",
+        "air_metallib.c": "934bea3f4f338ba8c727a85c9a4c3cbe070fb594695f704238fff1f352bbf4b7",
+        "air_module.c": "20dabdbb4142fd1b8d45c65976ea2714962977146c2df44f2dc20c5b88123948",
+        "air_module.h": "829ed284d3f0c815aff38c08d8483b781e904ed5f5e36643076e3ae4554ffee2",
+        "air_print.c": "bf69217c8ffa6f1c68e837660a8a14a4ef683d68bb00e3b0a74ae54a37651f04",
+        "air_private.h": "8f88a010f10f47d0875e38a8d42acb3b8c2ead3f823df073f33be315470743ee",
+        "air_run.c": "01f7c5056ba3d77b0ad3ef63b46e169606aabaeb2de514c6f04c76e4b9e5db9e",
+        "air_stitch.c": "2fbd96455e7213e238885fcb8b713968c2da46bb65083e953cfca7b59e942473",
+        "air_to_nir.c": "6a1b27ef1d744ade7b03d573f1e0e5a305eb6cbe790e6980ac9947a08b97a6e4",
+        "air2nir.c": "efa6224689282e5752573ea5b797bd1519bc24d3cec455cd3b28580c9d5c3618",
+        "meson.build": "9762c9232070ce206ad3bbe51f3638133ec67c8fc85c47087bbe4fbc64014c31",
+        "nir_air.h": "5d23150ed33786f2a49a59b2e181b6978bd10095b8909d07da9a4b6ccb0da81f"
+      }
+    },
+    "mesa": {
+      "repository": "https://github.com/chaotic-cx/mesa-mirror.git",
+      "tag": "mesa-25.0.7",
+      "tag_object": "081368f804161ae8d482118cea90551a7e95030c",
+      "commit": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+      "tarball": "https://archive.mesa3d.org/mesa-25.0.7.tar.xz",
+      "tarball_sha256": "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6"
+    },
+    "libdrm": {
+      "repository": "https://gitlab.freedesktop.org/mesa/drm.git",
+      "tag": "libdrm-2.4.125",
+      "tag_object": "d93237133895dd77d9786ab7f1277455619f1d46",
+      "commit": "76a1e97a9a7c29fa3035bb370d654791bdc23d90"
+    }
+  },
+  "libraries": {
+    "QuartzCore": {
+      "relative_path": "System/Library/Frameworks/QuartzCore.framework/default.metallib",
+      "bytes": 1014752,
+      "sha256": "dfddb26f7695ed229496a4cdf33506ea6670c8d605ceb1037ca380eeac1aa574",
+      "functions": 141,
+      "stages": {
+        "vertex": 39,
+        "fragment": 95,
+        "kernel": 7
+      },
+      "required_modules": {
+        "2": {
+          "name": "upsample_vert_lpf",
+          "type": 0,
+          "stage": "vertex",
+          "wrapper_sha256": "47a87d4b64ed2ec9ceb781c8a8a70887ddf187440031bb737ec5b5983f3429e5",
+          "bitcode_sha256": "590d0de59bb7fc64e81e059105517472da7476e81782f6c251aaf4988c5c8030"
+        },
+        "17": {
+          "name": "upsample_frag_lpf",
+          "type": 1,
+          "stage": "fragment",
+          "wrapper_sha256": "66794256678d3e1b59e015245036c913f98e04717f8ba98ea74283d9416a99d7",
+          "bitcode_sha256": "22de9a7742fb452a892544410a528864e850dc9cd69a39fe9899f825ac4f56d0"
+        }
+      }
+    },
+    "RenderBox": {
+      "relative_path": "System/Library/PrivateFrameworks/RenderBox.framework/default.metallib",
+      "bytes": 655496,
+      "sha256": "ebc56770fd93e6049839dd7576ed5916e7676ca485093f12a61176a559d7906f",
+      "functions": 47,
+      "stages": {
+        "vertex": 18,
+        "fragment": 29
+      },
+      "required_modules": {
+        "0": {
+          "name": "plane__vertex",
+          "type": 0,
+          "stage": "vertex",
+          "wrapper_sha256": "818f38981a45bcb0761ec00788fb0269d309c9d3a8e2960a40d4ac7f2811b225",
+          "bitcode_sha256": "06a19ff3f883ba068f60bf73bc94decbc086e978d991684fc3dfd0edf0a3d52d"
+        },
+        "5": {
+          "name": "plane_color_fragment",
+          "type": 1,
+          "stage": "fragment",
+          "wrapper_sha256": "b8b8179c0a9def52a374d1329e1edd9849b7be7e72fb4c171774af9cdb31c1c2",
+          "bitcode_sha256": "6b0cd7a0f73ec9c38c465d8edecabc180d7851ad38bd924f8dcd1b05ec0044a5"
+        }
+      }
+    }
+  },
+  "board": {
+    "dtb_filename": "vendor-kernel.dtb",
+    "dtb": {
+      "bytes": 8345201,
+      "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "fdt_count": 20,
+      "board_id": [
+        8,
+        0,
+        16859,
+        24
+      ],
+      "pvt1_offset": 1264149,
+      "pvt1_bytes": 421383
+    },
+    "expected": {
+      "chip_id": "0x05040001"
+    }
+  },
+  "firmware": {
+    "ota_filename": "OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip",
+    "ota_bytes": 2583359039,
+    "ota_sha256": "6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd",
+    "transfer_list": "vendor.transfer.list",
+    "new_data": "vendor.new.dat",
+    "logical_block_bytes": 4096,
+    "files": {
+      "a530_pm4.fw": {
+        "bytes": 19652,
+        "sha256": "a02c9be11787472d4ab0173ed8552afbde1f31b1e81bcd87adf1fcea97b6115f"
+      },
+      "a530_pfp.fw": {
+        "bytes": 16820,
+        "sha256": "cc4f2b1cd6b3a9401592e2498ec43b87ba926a23848fa231f417ab08df9c47ba"
+      },
+      "a540_gpmu.fw2": {
+        "bytes": 11736,
+        "sha256": "57d7653c4dcc1130ac2c31512ec7fbb6348613d4bcd99b9b6221e3f9ee52f535"
+      },
+      "a540_zap.mdt": {
+        "bytes": 6684,
+        "sha256": "530c0a89308b275231bbcbaf0eb3104cccbb885e9014993aea5d6d81aa9063be"
+      },
+      "a540_zap.b00": {
+        "bytes": 148,
+        "sha256": "5302ecf8978c825bdc9d8455a828a4ac1e1d762cf09ff821f9f506fb89a549e5"
+      },
+      "a540_zap.b01": {
+        "bytes": 6536,
+        "sha256": "31ffe8852081684e50f4902459274bd69762a09d050510c6a3dcf33a5822adbb"
+      },
+      "a540_zap.b02": {
+        "bytes": 4916,
+        "sha256": "997933766e93f7692329f397808f8c23128a58b565d6305e48608cfce711e5d7"
+      },
+      "a540_zap.elf": {
+        "bytes": 17204,
+        "sha256": "efac89c56dd23caad79ba247f61c54a2624b4e0f61c391d2c92f3065c22a6f40"
+      }
+    }
+  }
+}
