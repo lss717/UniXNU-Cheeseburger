@@ -279,7 +279,8 @@ def run_host_test():
     for stem, include in (
             ('cheeseburger_input_core', 'CheeseburgerInputCore.h'),
             ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h'),
-            ('cheeseburger_gpu_a1_core', 'CheeseburgerGpuA1Core.h')):
+            ('cheeseburger_gpu_a1_core', 'CheeseburgerGpuA1Core.h'),
+            ('cheeseburger_gpu_a2_core', 'CheeseburgerGpuA2Core.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -327,6 +328,8 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerTorch.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA1Core.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA1.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2Core.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
             )
         },

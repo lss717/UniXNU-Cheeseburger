@@ -13,7 +13,8 @@ def driver_source():
         'CheeseburgerMmio.h', 'CheeseburgerQup.h', 'CheeseburgerTouch.h',
         'CheeseburgerPmic.h', 'CheeseburgerBattery.h', 'CheeseburgerHaptics.h',
         'CheeseburgerTorch.h', 'CheeseburgerGpuA1Core.h',
-        'CheeseburgerGpuA1.h', 'NativeCheeseburgerInput.cpp',
+        'CheeseburgerGpuA1.h', 'CheeseburgerGpuA2Core.h',
+        'CheeseburgerGpuA2.h', 'NativeCheeseburgerInput.cpp',
     ]
     return '\n'.join((INPUT_DIR / name).read_text(encoding='utf-8') for name in ordered)
 
@@ -31,6 +32,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
             'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
             'CheeseburgerGpuA1Core.h', 'CheeseburgerGpuA1.h',
+            'CheeseburgerGpuA2Core.h', 'CheeseburgerGpuA2.h',
         }
         self.assertEqual(set(component['source_files']), expected_sources)
 
@@ -684,7 +686,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('stage=gpucc-read', adapter)
         self.assertIn('stage=core', adapter)
         for token in ('writeMmio(', 'write32(', 'writeState32', 'registerService',
-                      'IOService::start(', 'PE_parse_boot_argn("w1"', 'w1Rpm',
+                      'IOService::start(',
+                      'w1Rpm',
                       'w1Smem', 'IOSleep(', 'IODelay(', 'mapReadOnlyWindow(plan.kgsl_base',
                       'mapReadOnlyWindow(0x05000000'):
             self.assertNotIn(token, combined)
@@ -700,5 +703,64 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn("('cheeseburger_gpu_a1_core', 'CheeseburgerGpuA1Core.h')", build)
         self.assertIn("ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA1.h'", build)
 
+    def test_gpu_a2a_is_zero_write_contract_gated_and_wired(self):
+        components = tomllib.loads((ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+        component = next(item for item in components if item['id'] == 'CheeseburgerInput')
+        for name in ('CheeseburgerGpuA2Core.h', 'CheeseburgerGpuA2.h'):
+            self.assertIn(name, component['source_files'])
+        self.assertIn('CB-GA2', component['runtime_identifiers'])
+
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        self.assertNotIn('cb-gpu-a2a=1', board['payload']['kernel_args'])
+        self.assertNotIn('w1=', ' '.join(board['payload']['kernel_args']))
+        self.assertIn('gpu-addon=1', board['payload']['kernel_args'])
+
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('#include "CheeseburgerGpuA2.h"', native)
+        call = 'cheeseburger_gpu_a2_io::runGpuA2AOnce();'
+        self.assertIn(call, native)
+        self.assertLess(native.index(call), native.index('cheeseburger_gpu_a1_io::runGpuA1Once();'))
+
+        core = (INPUT_DIR / 'CheeseburgerGpuA2Core.h').read_text(encoding='utf-8')
+        adapter = (INPUT_DIR / 'CheeseburgerGpuA2.h').read_text(encoding='utf-8')
+        combined = core + '\n' + adapter
+        self.assertIn('"cb-gpu-a2a"', adapter)
+        self.assertIn('"w1"', adapter)
+        self.assertIn('"cb-gpu-a1"', adapter)
+        self.assertIn('gpuA2aGate(', adapter)
+        self.assertIn('kCurrentWriteContract = {false, false, false, false}', core)
+        self.assertIn('kGpuCxGdscBase = 0x05066004ULL', core)
+        self.assertIn('kGpuCxGdscHwCtrl = 0x05066008ULL', core)
+        self.assertIn('kGdsTimeoutPolls = 500U', core)
+        self.assertIn('kDisableSettleUs = 100U', core)
+        self.assertIn('no_status_check_on_disable', core)
+        self.assertIn('core-bus-incomplete', core)
+        self.assertIn('vote-released-still-on', core)
+        self.assertIn('write-contract-unqualified', core)
+        self.assertIn('reg=cx_hw_ctrl', adapter)
+        self.assertIn('stage=cx-state', adapter)
+        self.assertIn('stage=bus-check', adapter)
+        self.assertIn('stage=write-contract', adapter)
+        self.assertIn('recovery=not-needed first_error=%s', adapter)
+        self.assertIn('kIOMapReadOnly', adapter)
+        for token in ('writeMmio(', 'write32(', 'writeState32', 'kIOMapWrite',
+                      'registerService', 'IOService::start(',
+                      'w1Rpm', 'w1Smem', 'IOSleep(', 'IODelay(', 'thread_',
+                      'mapReadOnlyWindow(plan.kgsl', 'mapReadOnlyWindow(0x05000000',
+                      'a540_zap', 'subsystem_get', 'gpu_gx_gdscr',
+                      'gpucc_gx_gdscr'):
+            self.assertNotIn(token, combined)
+        self.assertNotIn('0x05040001', combined.lower())
+
+        host = (ROOT / 'tests/macos/cheeseburger_gpu_a2_core.cpp').read_text(encoding='utf-8')
+        for token in ('gpuA2aGate', 'kEnableMaxPolls', 'kDisableSettleUs',
+                      'OffCollapsed', 'HwControl', 'FeedbackConflict',
+                      'ExternalOrPending', 'vote-released-still-on',
+                      'hw-control-raced', 'enable-timeout', 'disable-write-not-stuck',
+                      'WriteEnable', 'WriteDisable', 'writes == 2U'):
+            self.assertIn(token, host)
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_gpu_a2_core', 'CheeseburgerGpuA2Core.h')", build)
+        self.assertIn("ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2.h'", build)
 if __name__ == '__main__':
     unittest.main()
