@@ -405,6 +405,28 @@ def build_inventory(spec: dict[str, Any], paths: dict[str, Path], llvm_dis: Path
     return report
 
 
+
+def compact_inventory(report: dict[str, Any]) -> dict[str, Any]:
+    """Return the commit-safe inventory: names, counts and hashes only."""
+    return {
+        "schema": report["schema"],
+        "target": report["target"],
+        "tool": report["tool"],
+        "inputs": [{"name": item["name"], "bytes": item["bytes"], "sha256": item["sha256"],
+                    "functions": item["functions"], "stages_from_type": item["stages_from_type"]}
+                   for item in report["inputs"]],
+        "modules": [{"library": item["library"], "index": item["index"], "name": item["name"],
+                     "container_type": item["container_type"], "stage": item["stage"],
+                     "wrapper_sha256": item["wrapper_sha256"], "bitcode_sha256": item["bitcode_sha256"],
+                     "module_offset": item["module_offset"], "module_bytes": item["module_bytes"]}
+                    for item in report["modules"]],
+        "stage_counts": report["stage_counts"],
+        "selected": report["selected"],
+        "stage_link_contract": report["stage_link_contract"],
+        "qualification": report["qualification"],
+        "policies": report["policies"],
+    }
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
@@ -428,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     target = args.output / "inventory.json"
     target.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    index_target = args.output / "inventory-index.json"
+    index_target.write_text(json.dumps(compact_inventory(report), indent=2, sort_keys=True) + "\n")
     print(f"PASS: QuartzCore {report['inputs'][0]['functions']} + RenderBox {report['inputs'][1]['functions']} "
           f"= {len(report['modules'])} modules decoded and verified")
     print("PASS: stages", report["stage_counts"], "; selected", len(report["selected"]), "modules")

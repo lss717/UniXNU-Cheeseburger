@@ -173,5 +173,25 @@ class TargetManifestTests(unittest.TestCase):
                          spec["libraries"]["QuartzCore"]["required_modules"]["17"]["bitcode_sha256"])
 
 
+class CompactInventoryTests(unittest.TestCase):
+    def test_compact_inventory_drops_raw_module_metadata(self):
+        report = {
+            "schema": 1, "target": {"x": 1}, "tool": {"llvm": "20"}, 
+            "inputs": [{"name": "A", "bytes": 1, "sha256": "aa", "functions": 1,
+                        "stages_from_type": {"vertex": 1}, "extra": "drop"}],
+            "modules": [{"library": "A", "index": 0, "name": "f", "container_type": 0,
+                         "stage": "vertex", "wrapper_sha256": "bb", "bitcode_sha256": "cc",
+                         "module_offset": 0, "module_bytes": 4, "air_intrinsics": ["drop"]}],
+            "stage_counts": {"vertex": 1}, "selected": {"A#0:f": {"name": "f"}},
+            "stage_link_contract": {"status": "contract"}, "qualification": {"air_container": True},
+            "policies": {"hardware_access": False},
+        }
+        compact = air.compact_inventory(report)
+        self.assertEqual(1, len(compact["modules"]))
+        self.assertNotIn("air_intrinsics", compact["modules"][0])
+        self.assertNotIn("extra", compact["inputs"][0])
+        self.assertEqual(report["stage_link_contract"], compact["stage_link_contract"])
+
+
 if __name__ == "__main__":
     unittest.main()
