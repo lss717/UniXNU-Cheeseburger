@@ -256,5 +256,17 @@
       "wrapper_sha256": "006662a41fc23507d6810562bcde3016b15b2a37d22581d6c6524de1a7bb3710",
       "bitcode_sha256": "c6cdc94d8c0ce1692ef2845ede06e89a3ab8afd6dd68189076eacd1ec9939871"
     }
+  },
+  "local_patches": {
+    "tools/a540/patches/a5xx-air-half.patch": "9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43"
+  },
+  "negative_type_modules": {
+    "RenderBox#42": {
+      "index": 42,
+      "name": "uber_resolve_fragment",
+      "stage": "fragment",
+      "wrapper_sha256": "b4930139de2030f6cafac8627fe817e9fa84ae8df9b2ee9e152c46bc2336979f",
+      "bitcode_sha256": "3e81d4a79972c92ded53e254da56d5242c99366bd3a7697e8d927e24488f120e"
+    }
   }
 }

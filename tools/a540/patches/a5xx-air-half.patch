@@ -1,0 +1,57 @@
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -4950,6 +4950,32 @@
+          create_frag_input(ctx, coord, idx, ncomp);
+       cp_instrs(ctx->last_dst, instr.rpts, ncomp);
+ 
++      /* A5xx flat inputs use ldlv.u32, so the raw load is always a
++       * full-width U32.  Convert it to the 16-bit type requested by NIR
++       * before ir3_put_def marks the destination as half. */
++      if (ctx->compiler->gen < 6 && ctx->compiler->flat_bypass &&
++          coord == NULL && intr->def.bit_size == 16) {
++         nir_alu_type base_type =
++            nir_alu_type_get_base_type(nir_intrinsic_dest_type(intr));
++         nir_op op;
++         switch (base_type) {
++         case nir_type_float:
++            op = nir_op_f2f16;
++            break;
++         case nir_type_int:
++            op = nir_op_i2i16;
++            break;
++         case nir_type_uint:
++            op = nir_op_u2u16;
++            break;
++         default:
++            unreachable("unsupported 16-bit flat input type");
++         }
++         struct ir3_instruction_rpt converted =
++            create_cov(ctx, ncomp, instr, 32, op);
++         cp_instrs(ctx->last_dst, converted.rpts, ncomp);
++      }
++
+       if (slot == VARYING_SLOT_PRIMITIVE_ID)
+          so->reads_primid = true;
+ 
+--- a/src/freedreno/ir3/ir3_validate.c
++++ b/src/freedreno/ir3/ir3_validate.c
+@@ -449,8 +449,17 @@
+          break;
+       case OPC_STIB:
+          validate_assert(ctx, !(instr->srcs[0]->flags & IR3_REG_HALF));
+-         validate_assert(ctx, !(instr->srcs[1]->flags & IR3_REG_HALF));
+-         validate_reg_size(ctx, instr->srcs[3], instr->cat6.type);
++         if (ctx->ir->compiler->gen >= 6) {
++            validate_assert(ctx, !(instr->srcs[1]->flags & IR3_REG_HALF));
++            validate_reg_size(ctx, instr->srcs[3], instr->cat6.type);
++         } else {
++            /* A4xx/A5xx place the stored value in src1, unlike A6xx where it
++             * is src3.  The type-sized value is the only operand that may be
++             * half-precision. */
++            validate_reg_size(ctx, instr->srcs[1], instr->cat6.type);
++            validate_assert(ctx, !(instr->srcs[2]->flags & IR3_REG_HALF));
++            validate_assert(ctx, !(instr->srcs[3]->flags & IR3_REG_HALF));
++         }
+          break;
+       case OPC_GETFIBERID:
+       case OPC_GETSPID:

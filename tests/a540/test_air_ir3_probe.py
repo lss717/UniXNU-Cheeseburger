@@ -75,9 +75,28 @@ class ProbeParsingTests(unittest.TestCase):
         c_source = (ROOT / "tools/a540/a540_stage_link_probe.c").read_text()
         self.assertNotIn("/dev/", c_source)
         self.assertNotIn("mmap(", c_source)
+        self.assertIn("AIR entry name mismatch: got %s, expected %s", c_source)
+        self.assertIn("AIR stage mismatch: got %s, expected %s", c_source)
+        self.assertIn("varying base type mismatch", c_source)
+        self.assertNotIn("duplicate AIR resource binding", c_source)
         python_source = (ROOT / "tools/a540/air_ir3_probe.py").read_text()
         self.assertNotIn("fastboot", python_source)
         self.assertNotIn("ssh ", python_source)
+        self.assertIn("local_mesa_patches", python_source)
+
+    def test_local_mesa_half_io_patch_is_pinned(self):
+        import hashlib
+        spec = json.loads((ROOT / "tools/a540/target_20g81.json").read_text())
+        patches = spec["local_patches"]
+        self.assertEqual({"tools/a540/patches/a5xx-air-half.patch"}, set(patches))
+        path = ROOT / "tools/a540/patches/a5xx-air-half.patch"
+        self.assertEqual(patches["tools/a540/patches/a5xx-air-half.patch"],
+                         hashlib.sha256(path.read_bytes()).hexdigest())
+        text = path.read_text()
+        self.assertIn("src/freedreno/ir3/ir3_compiler_nir.c", text)
+        self.assertIn("src/freedreno/ir3/ir3_validate.c", text)
+        self.assertIn("A5xx flat inputs use ldlv.u32", text)
+        self.assertIn("A4xx/A5xx place the stored value in src1", text)
 
 
 if __name__ == "__main__":
