@@ -1,0 +1,149 @@
+{
+  "files": [
+    {
+      "bytes": 19652,
+      "extents": [
+        {
+          "blocks": 5,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36340
+        }
+      ],
+      "inode": 797,
+      "name": "a530_pm4.fw",
+      "sha256": "a02c9be11787472d4ab0173ed8552afbde1f31b1e81bcd87adf1fcea97b6115f"
+    },
+    {
+      "bytes": 16820,
+      "extents": [
+        {
+          "blocks": 5,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36335
+        }
+      ],
+      "inode": 796,
+      "name": "a530_pfp.fw",
+      "sha256": "cc4f2b1cd6b3a9401592e2498ec43b87ba926a23848fa231f417ab08df9c47ba"
+    },
+    {
+      "bytes": 11736,
+      "extents": [
+        {
+          "blocks": 3,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36368
+        }
+      ],
+      "inode": 808,
+      "name": "a540_gpmu.fw2",
+      "sha256": "57d7653c4dcc1130ac2c31512ec7fbb6348613d4bcd99b9b6221e3f9ee52f535"
+    },
+    {
+      "bytes": 6684,
+      "extents": [
+        {
+          "blocks": 2,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36381
+        }
+      ],
+      "inode": 813,
+      "name": "a540_zap.mdt",
+      "sha256": "530c0a89308b275231bbcbaf0eb3104cccbb885e9014993aea5d6d81aa9063be"
+    },
+    {
+      "bytes": 148,
+      "extents": [
+        {
+          "blocks": 1,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36371
+        }
+      ],
+      "inode": 809,
+      "name": "a540_zap.b00",
+      "sha256": "5302ecf8978c825bdc9d8455a828a4ac1e1d762cf09ff821f9f506fb89a549e5"
+    },
+    {
+      "bytes": 6536,
+      "extents": [
+        {
+          "blocks": 2,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36372
+        }
+      ],
+      "inode": 810,
+      "name": "a540_zap.b01",
+      "sha256": "31ffe8852081684e50f4902459274bd69762a09d050510c6a3dcf33a5822adbb"
+    },
+    {
+      "bytes": 4916,
+      "extents": [
+        {
+          "blocks": 2,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36374
+        }
+      ],
+      "inode": 811,
+      "name": "a540_zap.b02",
+      "sha256": "997933766e93f7692329f397808f8c23128a58b565d6305e48608cfce711e5d7"
+    },
+    {
+      "bytes": 17204,
+      "extents": [
+        {
+          "blocks": 5,
+          "initialized": true,
+          "logical": 0,
+          "physical": 36376
+        }
+      ],
+      "inode": 812,
+      "name": "a540_zap.elf",
+      "sha256": "efac89c56dd23caad79ba247f61c54a2624b4e0f61c391d2c92f3065c22a6f40"
+    }
+  ],
+  "input": {
+    "bytes": 2583359039,
+    "filename": "OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip",
+    "sha256": "6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd"
+  },
+  "policies": {
+    "firmware_bytes_written_to_repo": false,
+    "proprietary_content_in_report": false
+  },
+  "qualification": {
+    "ext4_inode_and_extent_read": true,
+    "firmware_hashes": true,
+    "firmware_loaded": false,
+    "hardware_access": false,
+    "ota_zip_integrity": true,
+    "transfer_list_validated": true
+  },
+  "schema": 1,
+  "vendor_image": {
+    "erase_commands": 1,
+    "ext4": {
+      "block_bytes": 4096,
+      "blocks": 258044,
+      "features_incompat": 66,
+      "inode_size": 256,
+      "inodes": 64512
+    },
+    "logical_block_bytes": 4096,
+    "logical_blocks": 262144,
+    "mapped_new_blocks": 240051,
+    "new_commands": 235,
+    "zero_commands": 6
+  }
+}

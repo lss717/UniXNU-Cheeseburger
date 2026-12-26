@@ -1,0 +1,421 @@
+{
+  "board": {
+    "chip_id": "0x05040001",
+    "clock_controllers": {
+      "gfxcc": {
+        "mmio": [
+          {
+            "base": "0x5065000",
+            "name": "cc_base",
+            "size": 36864
+          }
+        ],
+        "path": "/soc/qcom,gfxcc@5065000",
+        "retains_vdd_mx_alias": true,
+        "vdd_gpu_mx": {
+          "label": "pm8998_s9_level",
+          "path": "/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level",
+          "phandle": "0x5a",
+          "property": "vdd_gpu_mx-supply"
+        },
+        "vdd_gpucc": {
+          "label": "gfx_corner",
+          "path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+          "phandle": "0x2c",
+          "property": "vdd_gpucc-supply"
+        },
+        "vdd_mx": {
+          "label": "pm8998_s9_level",
+          "path": "/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level",
+          "phandle": "0x5a",
+          "property": "vdd_mx-supply"
+        }
+      },
+      "gpucc": {
+        "mmio": [
+          {
+            "base": "0x5065000",
+            "name": "cc_base",
+            "size": 36864
+          }
+        ],
+        "path": "/soc/qcom,gpucc@5065000",
+        "vdd_dig": {
+          "label": "pm8998_s1_level",
+          "path": "/soc/qcom,rpm-smd/rpm-regulator-smpa1/regulator-s1-level",
+          "phandle": "0x58",
+          "property": "vdd_dig-supply"
+        }
+      }
+    },
+    "kgsl": {
+      "bus_cases": 13,
+      "clock_names": [
+        "core_clk",
+        "iface_clk",
+        "rbbmtimer_clk",
+        "mem_clk",
+        "mem_iface_clk",
+        "isense_clk",
+        "rbcpr_clk",
+        "iref_clk"
+      ],
+      "gpmu_firmware": "a540_gpmu.fw2",
+      "gpmu_version_cells": [
+        3,
+        0
+      ],
+      "highest_bank_bit": 15,
+      "initial_pwrlevel": 6,
+      "interrupts": [
+        {
+          "flags": 0,
+          "gic_type": "SPI",
+          "index": 0,
+          "number": 300
+        }
+      ],
+      "lmloadkill_disable": true,
+      "mmio": [
+        {
+          "base": "0x5000000",
+          "name": "kgsl_3d0_reg_memory",
+          "size": 262144
+        }
+      ],
+      "path": "/soc/qcom,kgsl-3d0@5000000",
+      "pwrlevels": [
+        {
+          "bus_freq_index": 12,
+          "frequency_hz": 710000000,
+          "index": 0
+        },
+        {
+          "bus_freq_index": 12,
+          "frequency_hz": 670000000,
+          "index": 1
+        },
+        {
+          "bus_freq_index": 11,
+          "frequency_hz": 596000000,
+          "index": 2
+        },
+        {
+          "bus_freq_index": 11,
+          "frequency_hz": 515000000,
+          "index": 3
+        },
+        {
+          "bus_freq_index": 9,
+          "frequency_hz": 414000000,
+          "index": 4
+        },
+        {
+          "bus_freq_index": 8,
+          "frequency_hz": 342000000,
+          "index": 5
+        },
+        {
+          "bus_freq_index": 5,
+          "frequency_hz": 257000000,
+          "index": 6
+        },
+        {
+          "bus_freq_index": 0,
+          "frequency_hz": 27000000,
+          "index": 7
+        }
+      ],
+      "zap_shader": "a540_zap"
+    },
+    "power_domains": {
+      "gpu_cx": {
+        "mmio": [
+          {
+            "base": "0x5066004",
+            "name": "base",
+            "size": 4
+          },
+          {
+            "base": "0x5066008",
+            "name": "hw_ctrl_addr",
+            "size": 4
+          }
+        ],
+        "path": "/soc/qcom,gdsc@5066004",
+        "supplier": {
+          "label": "gdsc_gpu_cx",
+          "path": "/soc/qcom,gdsc@5066004",
+          "phandle": "0xd5",
+          "property": "vddcx-supply"
+        }
+      },
+      "gpu_gx": {
+        "force_enable_root_clk": true,
+        "mmio": [
+          {
+            "base": "0x5066094",
+            "name": "base",
+            "size": 4
+          },
+          {
+            "base": "0x5065130",
+            "name": "domain_addr",
+            "size": 4
+          },
+          {
+            "base": "0x5066090",
+            "name": "sw_reset",
+            "size": 4
+          }
+        ],
+        "parent": {
+          "label": "gfx_corner",
+          "path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+          "phandle": "0x2c",
+          "property": "parent-supply"
+        },
+        "path": "/soc/qcom,gdsc@5066094",
+        "reset_aon_logic": true,
+        "retain_periph": true,
+        "supplier": {
+          "label": "gdsc_gpu_gx",
+          "path": "/soc/qcom,gdsc@5066094",
+          "phandle": "0x1b3",
+          "property": "vdd-supply"
+        }
+      }
+    },
+    "reserved_gpu": {
+      "no_map": true,
+      "path": "/reserved-memory/pil_ipa_gpu_region@95200000",
+      "regions": [
+        {
+          "base": "0x95600000",
+          "name": "reg0",
+          "size": 1048576
+        }
+      ]
+    },
+    "reserved_memory": [
+      {
+        "base": "0x9fff7000",
+        "no_map": false,
+        "path": "/reserved-memory/bootloader_log_mem@9fff7000",
+        "size": 1048576
+      },
+      {
+        "base": "0x8d000000",
+        "no_map": true,
+        "path": "/reserved-memory/modem_region@8cc00000",
+        "size": 117440512
+      },
+      {
+        "base": "0xac400000",
+        "no_map": false,
+        "path": "/reserved-memory/mtp_mem@ac400000",
+        "size": 11534336
+      },
+      {
+        "base": "0xac200000",
+        "no_map": false,
+        "path": "/reserved-memory/param_mem@ac200000",
+        "size": 1048576
+      },
+      {
+        "base": "0x8b200000",
+        "no_map": true,
+        "path": "/reserved-memory/pil_adsp_region@0x8b200000",
+        "size": 31457280
+      },
+      {
+        "base": "0x95600000",
+        "no_map": true,
+        "path": "/reserved-memory/pil_ipa_gpu_region@95200000",
+        "size": 1048576
+      },
+      {
+        "base": "0x94500000",
+        "no_map": true,
+        "path": "/reserved-memory/pil_mba_region@94100000",
+        "size": 2097152
+      },
+      {
+        "base": "0x94700000",
+        "no_map": true,
+        "path": "/reserved-memory/pil_slpi_region@94300000",
+        "size": 15728640
+      },
+      {
+        "base": "0x94000000",
+        "no_map": true,
+        "path": "/reserved-memory/pil_video_region@93c00000",
+        "size": 5242880
+      },
+      {
+        "base": "0xac000000",
+        "no_map": false,
+        "path": "/reserved-memory/ramoops_mem@ac000000",
+        "size": 2097152
+      },
+      {
+        "base": "0x85800000",
+        "no_map": true,
+        "path": "/reserved-memory/removed_regions@85800000",
+        "size": 57671680
+      },
+      {
+        "base": "0x9d600000",
+        "no_map": false,
+        "path": "/reserved-memory/splash_region@9d600000",
+        "size": 37748736
+      },
+      {
+        "base": "0x8ab00000",
+        "no_map": true,
+        "path": "/reserved-memory/spss_region@8ab00000",
+        "size": 7340032
+      }
+    ],
+    "rpm": {
+      "channel": "rpm_requests",
+      "compatible": "qcom,rpm-glink",
+      "edge": "rpm",
+      "ownership": "shared with Wi-Fi; GPU must not open or drive a second transport",
+      "path": "/soc/qcom,rpm-smd"
+    },
+    "smmu": {
+      "context_banks": [
+        {
+          "gpu_offset": "0x48000",
+          "iommus": [
+            "0x1b5",
+            "0x0"
+          ],
+          "path": "/soc/qcom,kgsl-iommu/gfx3d_user"
+        },
+        {
+          "gpu_offset": null,
+          "iommus": [
+            "0x1b5",
+            "0x2"
+          ],
+          "path": "/soc/qcom,kgsl-iommu/gfx3d_secure"
+        }
+      ],
+      "hyp_secure_alloc": true,
+      "interrupts": null,
+      "micro_mmu_control": "0x6000",
+      "mmio": [
+        {
+          "base": "0x5040000",
+          "name": "reg0",
+          "size": 65536
+        }
+      ],
+      "path": "/soc/qcom,kgsl-iommu",
+      "protect": [
+        "0x40000",
+        "0x10000"
+      ],
+      "retention": true,
+      "secure_align_mask": "0xfff"
+    },
+    "validation": {
+      "blockers": [
+        "vendor DTB has no /soc/qcom,kgsl-iommu interrupts property; SMMU IRQ numbers/routing are unverified"
+      ],
+      "gpu_reserved_overlaps_mmio": [],
+      "hardware_access_allowed": false,
+      "mmio_overlaps": [
+        {
+          "disposition": "shared-controller-register-map",
+          "left": [
+            "/soc/qcom,gpucc@5065000:cc_base",
+            "/soc/qcom,gfxcc@5065000:cc_base"
+          ],
+          "right": [
+            "/soc/qcom,gdsc@5066094:domain_addr"
+          ]
+        },
+        {
+          "disposition": "shared-controller-register-map",
+          "left": [
+            "/soc/qcom,gpucc@5065000:cc_base",
+            "/soc/qcom,gfxcc@5065000:cc_base"
+          ],
+          "right": [
+            "/soc/qcom,gdsc@5066004:base"
+          ]
+        },
+        {
+          "disposition": "shared-controller-register-map",
+          "left": [
+            "/soc/qcom,gpucc@5065000:cc_base",
+            "/soc/qcom,gfxcc@5065000:cc_base"
+          ],
+          "right": [
+            "/soc/qcom,gdsc@5066004:hw_ctrl_addr"
+          ]
+        },
+        {
+          "disposition": "shared-controller-register-map",
+          "left": [
+            "/soc/qcom,gpucc@5065000:cc_base",
+            "/soc/qcom,gfxcc@5065000:cc_base"
+          ],
+          "right": [
+            "/soc/qcom,gdsc@5066094:sw_reset"
+          ]
+        },
+        {
+          "disposition": "shared-controller-register-map",
+          "left": [
+            "/soc/qcom,gpucc@5065000:cc_base",
+            "/soc/qcom,gfxcc@5065000:cc_base"
+          ],
+          "right": [
+            "/soc/qcom,gdsc@5066094:base"
+          ]
+        }
+      ],
+      "reserved_overlaps": [],
+      "shared_mmio_aliases": [
+        [
+          "/soc/qcom,gpucc@5065000:cc_base",
+          "/soc/qcom,gfxcc@5065000:cc_base"
+        ]
+      ],
+      "unexpected_mmio_overlaps": []
+    }
+  },
+  "input": {
+    "board_id": [
+      8,
+      0,
+      16859,
+      24
+    ],
+    "bytes": 8345201,
+    "fdt_count": 20,
+    "filename": "vendor-kernel.dtb",
+    "pvt1_bytes": 421383,
+    "pvt1_index": 3,
+    "pvt1_offset": 1264149,
+    "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1"
+  },
+  "policies": {
+    "allow_a740_parameters": false,
+    "hardware_access": false,
+    "proprietary_content_in_report": false,
+    "rpm_transport_must_be_shared": true
+  },
+  "qualification": {
+    "firmware_loaded": false,
+    "hardware_access": false,
+    "power_sequence_qualified": false,
+    "rpm_accessed": false,
+    "static_dtb_inventory": true
+  },
+  "schema": 1
+}
