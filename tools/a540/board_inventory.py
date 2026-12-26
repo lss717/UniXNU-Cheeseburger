@@ -213,9 +213,148 @@ def _supply(fdt: Fdt, props: dict[str, bytes], name: str, phandles: dict[int, tu
     return {"property": key, "phandle": hex_value(phandle), "path": path, "label": label}
 
 
+def _decode(text: bytes | None) -> str:
+    return "" if text is None else text.rstrip(b"\0").decode("utf-8", "replace")
+
+
+def _text_list(blob: bytes | None, what: str) -> list[str]:
+    return strings(blob, what) if blob is not None else []
+
+
+def _interrupt_parent(fdt: Fdt, path: str,
+                      phandles: dict[int, tuple[str, dict[str, bytes]]]) -> dict[str, Any]:
+    current = path
+    while True:
+        props = fdt.nodes.get(current)
+        if props is not None and "interrupt-parent" in props:
+            values = u32_values(props["interrupt-parent"], current + " interrupt-parent")
+            require(len(values) == 1, f"{current}: interrupt-parent must be one phandle cell")
+            target = phandles.get(values[0])
+            require(target is not None, f"{current}: unresolved interrupt-parent phandle 0x{values[0]:x}")
+            controller_path, controller = target
+            require("interrupt-controller" in controller,
+                    f"{controller_path}: interrupt-parent target is not an interrupt controller")
+            cells = u32_values(controller.get("#interrupt-cells"), controller_path + " #interrupt-cells")
+            require(len(cells) == 1 and 1 <= cells[0] <= 4,
+                    f"{controller_path}: invalid #interrupt-cells")
+            return {"phandle": hex_value(values[0]), "inherited_from": current,
+                    "controller_path": controller_path, "controller_cells": cells[0],
+                    "controller_compatible": _text_list(controller.get("compatible"), controller_path + " compatible")}
+        if current == "/":
+            break
+        current = current.rsplit("/", 1)[0] or "/"
+    raise BoardInventoryError(f"{path}: no interrupt-parent found on node or ancestors")
+
+
+def _parse_interrupts(fdt: Fdt, path: str, props: dict[str, bytes],
+                      phandles: dict[int, tuple[str, dict[str, bytes]]]) -> dict[str, Any]:
+    parent = _interrupt_parent(fdt, path, phandles)
+    raw = props.get("interrupts")
+    require(raw is not None, f"{path}: missing interrupts property")
+    values = u32_values(raw, path + " interrupts")
+    cells = parent["controller_cells"]
+    require(len(values) > 0 and len(values) % cells == 0,
+            f"{path}: truncated/unaligned interrupts: {len(values)} cells for #{cells}")
+    flags_names = {0: "none", 1: "edge-rising", 2: "edge-falling", 3: "edge-both",
+                   4: "level-high", 8: "level-low"}
+    entries = []
+    for index in range(0, len(values), cells):
+        chunk = values[index:index + cells]
+        if cells == 3 and "arm,gic" in " ".join(parent["controller_compatible"]):
+            kind, number, flags = chunk
+            entries.append({"index": index // cells,
+                            "gic_type": {0: "SPI", 1: "PPI"}.get(kind, hex_value(kind)),
+                            "number": number, "flags": flags,
+                            "trigger": flags_names.get(flags, hex_value(flags))})
+        else:
+            entries.append({"index": index // cells, "cells": chunk})
+    return {**parent, "raw_cells": values, "count": len(entries), "entries": entries}
+
+
+def _resolve_iommu_request(fdt: Fdt, path: str, props: dict[str, bytes],
+                           phandles: dict[int, tuple[str, dict[str, bytes]]]) -> list[dict[str, Any]]:
+    raw = props.get("iommus")
+    require(raw is not None, f"{path}: missing iommus property")
+    values = u32_values(raw, path + " iommus")
+    require(len(values) >= 2, f"{path}: truncated iommus")
+    records = []
+    cursor = 0
+    while cursor < len(values):
+        phandle = values[cursor]
+        target = phandles.get(phandle)
+        require(target is not None, f"{path}: iommus references missing phandle 0x{phandle:x}")
+        provider_path, provider = target
+        require("#iommu-cells" in provider, f"{provider_path}: missing #iommu-cells")
+        cell_values = u32_values(provider["#iommu-cells"], provider_path + " #iommu-cells")
+        require(len(cell_values) == 1 and cell_values[0] <= 8, f"{provider_path}: invalid #iommu-cells")
+        cells = cell_values[0]
+        require(cursor + 1 + cells <= len(values),
+                f"{path}: iommus has {len(values) - cursor - 1} argument cell(s), provider requires {cells}")
+        args = values[cursor + 1:cursor + 1 + cells]
+        records.append({"provider_path": provider_path, "provider_phandle": hex_value(phandle),
+                        "provider_compatible": _text_list(provider.get("compatible"), provider_path + " compatible"),
+                        "iommu_cells": cells, "arg_cells": args,
+                        "lineage_interpretation": (
+                            "arm_smmu_parse_iommus_properties stores args[0] as a stream ID when #iommu-cells=1; "
+                            "it is not a context-bank index") if cells == 1 else "opaque multi-cell iommu specifier"})
+        cursor += 1 + cells
+    require(cursor == len(values), f"{path}: trailing/truncated iommu specifier cells")
+    return records
+
+
+
+LINEAGE_MARKERS = {
+    "drivers/iommu/arm-smmu.c": [
+        "#global-interrupts", "smmu->num_context_irqs++;",
+        'of_parse_phandle_with_args(master, "iommus",',
+        "entry->streamids[entry->num_sids - 1]", "iommu_spec.args[0]",
+        "cfg->irptndx = cfg->cbndx;", "arm_smmu_alloc_context_idx",
+        "DOMAIN_ATTR_CONTEXT_BANK", '"qcom,skip-init"', '"qcom,register-save"', '"qcom,dynamic"',
+    ],
+    "drivers/gpu/msm/kgsl_iommu.c": [
+        "gfx3d_user", "gfx3d_secure", "ctx->cb_num = -1;", "DOMAIN_ATTR_DYNAMIC",
+        "DOMAIN_ATTR_CONTEXT_BANK", 'of_find_property(node, "iommus", NULL)', "qcom,gpu-offset",
+    ],
+    "drivers/gpu/msm/adreno_a5xx.c": [
+        "subsystem_get(adreno_dev->gpucore->zap_name)", "desc.args[1] = 13;",
+        "SCM_SVC_BOOT, 0xA", "ADRENO_CPZ_RETENTION",
+    ],
+    "drivers/gpu/msm/adreno-gpulist.h": [
+        '.zap_name = "a540_zap"', '.gpmufw_name = "a540_gpmu.fw2"',
+        '.pm4fw_name = "a530_pm4.fw"', '.pfpfw_name = "a530_pfp.fw"',
+    ],
+    "arch/arm/boot/dts/qcom/msm8998-gpu.dtsi": [
+        "qcom,pas-id = <13>;", 'qcom,firmware-name = "a540_zap";',
+        "iommus = <&kgsl_smmu 0>;", "iommus = <&kgsl_smmu 2>;",
+        'compatible = "qcom,kgsl-smmu-v2";',
+    ],
+    "arch/arm/boot/dts/qcom/msm8998.dtsi": [
+        "pil_ipa_gpu_region@95200000", "reg = <0 0x95200000 0 0x100000>;",
+    ],
+}
+
+
+def review_lineage(directory: Path | None, spec: dict[str, Any]) -> dict[str, Any]:
+    reference = spec["lineage_reference"]
+    report: dict[str, Any] = {"repository": reference["repository"], "commit": reference["commit"],
+                              "files_verified": False, "files": [], "findings": reference["findings"]}
+    if directory is None:
+        return report
+    for relative, expected in reference["files"].items():
+        path = directory / relative
+        require(path.is_file(), f"lineage reference file missing: {relative}")
+        actual = sha256_bytes(path.read_bytes())
+        require(actual == expected, f"lineage reference SHA-256 differs: {relative}")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        missing = [marker for marker in LINEAGE_MARKERS.get(relative, []) if marker not in text]
+        require(not missing, f"lineage reference markers missing in {relative}: {missing[:3]}")
+        report["files"].append({"path": relative, "sha256": actual})
+    report["files_verified"] = True
+    return report
+
 def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) -> dict[str, Any]:
     kgsl_path, kgsl = _node(fdt, "/qcom,kgsl-3d0@5000000")
-    iommu_path, iommu = _node(fdt, "/qcom,kgsl-iommu")
+    wrapper_path, wrapper = _node(fdt, "/qcom,kgsl-iommu")
     gpucc_path, gpucc = _node(fdt, "/qcom,gpucc@5065000")
     gfxcc_path, gfxcc = _node(fdt, "/qcom,gfxcc@5065000")
     cx_path, cx = _node(fdt, "/qcom,gdsc@5066004")
@@ -229,7 +368,7 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
     require(len(chip_id) == 1, "kgsl qcom,chipid must be one cell")
     initial = u32_values(kgsl.get("qcom,initial-pwrlevel"), "kgsl initial-pwrlevel")
     pwrlevels = []
-    for path, props in sorted(fdt.nodes.items(), key=lambda item: item[0]):
+    for path, props in sorted(fdt.nodes.items()):
         if "/qcom,gpu-pwrlevels/qcom,gpu-pwrlevel@" not in path or "qcom,gpu-freq" not in props:
             continue
         index = int(path.rsplit("@", 1)[1])
@@ -237,16 +376,63 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
         bus_freq = u32_values(props.get("qcom,bus-freq", b"\0" * 4), path + " bus")[0]
         pwrlevels.append({"index": index, "frequency_hz": frequency, "bus_freq_index": bus_freq})
     pwrlevels.sort(key=lambda item: item["index"])
-    interrupts = []
-    if "interrupts" in kgsl:
-        values = u32_values(kgsl["interrupts"], "kgsl interrupts")
-        require(len(values) % 3 == 0, "kgsl interrupts must be 3 cells each")
-        for index, (kind, number, flags) in enumerate(zip(values[0::3], values[1::3], values[2::3])):
-            interrupts.append({"index": index, "gic_type": "SPI" if kind == 0 else "PPI" if kind == 1 else hex_value(kind),
-                               "number": number, "flags": flags})
-    iommu_regs = _regions({k: v for k, v in iommu.items() if k != "qcom,protect"}, iommu_path)
+
+    kgsl_interrupts = _parse_interrupts(fdt, kgsl_path, kgsl, phandles)
+
+    user_requests = _resolve_iommu_request(fdt, user_path, user, phandles)
+    secure_requests = _resolve_iommu_request(fdt, secure_path, secure, phandles)
+    require(len(user_requests) == 1 and len(secure_requests) == 1,
+            "expected exactly one iommu specifier per KGSL context request")
+    user_req, secure_req = user_requests[0], secure_requests[0]
+    require(user_req["provider_path"] == secure_req["provider_path"],
+            "gfx3d_user and gfx3d_secure resolve to different SMMU providers")
+    require(user_req["iommu_cells"] == 1 and secure_req["iommu_cells"] == 1,
+            "KGSL SMMU provider must have #iommu-cells=1")
+    provider_path, provider = phandles[int(user_req["provider_phandle"], 16)]
+    require(provider_path.startswith("/soc/arm,smmu-kgsl@"),
+            f"unexpected KGSL SMMU provider path {provider_path}")
+    provider_compat = _text_list(provider.get("compatible"), provider_path + " compatible")
+    require("qcom,smmu-v2" in provider_compat, "KGSL SMMU provider is not qcom,smmu-v2")
+
+    wrapper_mmio = _regions({k: v for k, v in wrapper.items() if k != "qcom,protect"}, wrapper_path)
+    provider_mmio = _regions(provider, provider_path)
+    require(wrapper_mmio == provider_mmio,
+            "KGSL SMMU wrapper and provider MMIO ranges differ")
+
+    global_values = u32_values(provider.get("#global-interrupts"), provider_path + " #global-interrupts")
+    require(len(global_values) == 1, "KGSL SMMU provider #global-interrupts must be one cell")
+    global_count = global_values[0]
+    provider_interrupts = _parse_interrupts(fdt, provider_path, provider, phandles)
+    require(global_count <= provider_interrupts["count"],
+            f"{provider_path}: #global-interrupts={global_count} exceeds {provider_interrupts['count']} IRQ entries")
+    require(provider_interrupts["count"] - global_count > 0,
+            f"{provider_path}: no context IRQ candidates after #global-interrupts={global_count}")
+    candidates = []
+    for irq_index in range(global_count, provider_interrupts["count"]):
+        entry = provider_interrupts["entries"][irq_index]
+        candidates.append({"provider_irq_index": irq_index,
+                           "context_irq_index": irq_index - global_count,
+                           **entry,
+                           "candidate_cbndx_if_v2_irptndx_equals_cbndx": irq_index - global_count,
+                           "verified": False})
+
+    wrapper_compat = _text_list(wrapper.get("compatible"), wrapper_path + " compatible")
+    require("qcom,kgsl-smmu-v2" in wrapper_compat, "KGSL wrapper is not qcom,kgsl-smmu-v2")
+    kgsl_options = {
+        "skip_init": "qcom,skip-init" in provider,
+        "dynamic": "qcom,dynamic" in provider,
+        "register_save": "qcom,register-save" in provider,
+        "semantics": {
+            "skip_init": "arm_smmu_device_reset does not clear SMR/S2CR or context-bank SCTLR/FSR",
+            "dynamic": "enables dynamic domains and DOMAIN_ATTR_CONTEXT_BANK before attach",
+            "register_save": "attach skips the extra regulator vote when retaining register state",
+        },
+    }
+
     points: list[dict[str, Any]] = []
-    for name, props in ((kgsl_path, kgsl), (gpucc_path, gpucc), (gfxcc_path, gfxcc), (cx_path, cx), (gx_path, gx), (iommu_path, iommu)):
+    for name, props in ((kgsl_path, kgsl), (gpucc_path, gpucc), (gfxcc_path, gfxcc),
+                        (cx_path, cx), (gx_path, gx), (wrapper_path, wrapper),
+                        (provider_path, provider)):
         for region in _regions(props, name):
             points.append({"owner": name, **region})
     for prop, label in (("qcom,gpu-qtimer", "gpu-qtimer"), ("qcom,gpu-qdss-stm", "gpu-qdss-stm")):
@@ -270,6 +456,7 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
                 mmio_overlaps.append({"left": left_names, "right": right_names,
                                       "disposition": "shared-controller-register-map" if controller_alias else "unexpected"})
     mmio_conflicts = [item for item in mmio_overlaps if item["disposition"] == "unexpected"]
+
     all_reserved = []
     for path, props in sorted(fdt.nodes.items()):
         if path.startswith("/reserved-memory/") and "reg" in props:
@@ -283,35 +470,51 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
             if left_base < right_base + right["size"] and right_base < left_base + left["size"]:
                 reserved_overlaps.append({"left": left["path"], "right": right["path"]})
 
-    smmu_cbs = []
-    for path, props in ((user_path, user), (secure_path, secure)):
-        if "iommus" not in props:
-            smmu_cbs.append({"path": path, "iommus": None})
-            continue
-        values = u32_values(props["iommus"], path + " iommus")
-        smmu_cbs.append({"path": path, "iommus": [hex_value(value) for value in values],
+    contexts = []
+    for role, path, props, request in (("user", user_path, user, user_req),
+                                       ("secure", secure_path, secure, secure_req)):
+        contexts.append({"role": role, "path": path,
+                         "compatible": _text_list(props.get("compatible"), path + " compatible"),
                          "gpu_offset": hex_value(u32_values(props["qcom,gpu-offset"], "gpu-offset")[0])
-                         if "qcom,gpu-offset" in props else None})
+                         if "qcom,gpu-offset" in props else None,
+                         "iommu_request": request,
+                         "stream_id_argument": request["arg_cells"][0],
+                         "context_bank_number_from_dt": None,
+                         "context_bank_note": "not inferred from stream ID; assigned at arm-smmu attach time"})
+
     reserved_gpu = _regions(reserved, reserved_path, cells=2)
-    rpm_props = {"compatible": rpm.get("compatible", b"").rstrip(b"\0").decode("utf-8", "replace"),
-                 "channel": rpm.get("rpm-channel-name", b"").rstrip(b"\0").decode("utf-8", "replace"),
-                 "edge": rpm.get("qcom,glink-edge", b"").rstrip(b"\0").decode("utf-8", "replace")}
+    pil_candidates = []
+    for path, props in fdt.nodes.items():
+        if "qcom,pas-id" in props and u32_values(props["qcom,pas-id"], path + " pas-id") == [13]:
+            pil_candidates.append((path, props))
+    require(len(pil_candidates) == 1, f"expected one PAS 13 loader node, found {len(pil_candidates)}")
+    pil_path, pil = pil_candidates[0]
+    require("qcom,pil-tz-generic" in _text_list(pil.get("compatible"), pil_path + " compatible"),
+            "PAS 13 node is not qcom,pil-tz-generic")
+    pil_firmware = _decode(pil.get("qcom,firmware-name"))
+    require(pil_firmware == _decode(kgsl.get("qcom,zap-shader")),
+            "PAS 13 firmware name differs from kgsl qcom,zap-shader")
+
+    rpm_props = {"compatible": _decode(rpm.get("compatible")),
+                 "channel": _decode(rpm.get("rpm-channel-name")),
+                 "edge": _decode(rpm.get("qcom,glink-edge"))}
     gpmu_version = u32_values(kgsl.get("qcom,gpmu-version"), "gpmu version") if "qcom,gpmu-version" in kgsl else []
-    blockers = []
-    if "interrupts" not in iommu:
-        blockers.append("vendor DTB has no /soc/qcom,kgsl-iommu interrupts property; SMMU IRQ numbers/routing are unverified")
-    if len(chip_id) != 1:
-        blockers.append("kgsl chip id is not a single cell")
+    blockers = [
+        "provider IRQ routing is runtime-initialized: #global-interrupts=0 yields three context candidates, "
+        "but stream IDs 0/2 are not verified context-bank numbers or verified IRQ mappings",
+        "qcom,skip-init and qcom,register-save require preserving existing SMMU state; do not reset or reprogram without ownership",
+        "PAS 13 / a540_zap load and SCM resume boundary belong to TrustZone/PIL; no loader or ownership path is qualified",
+        "vendor DTB has no memory-region link from qcom,kgsl-hyp to the 0x95600000 reserved GPU region",
+    ]
     return {
         "chip_id": f"0x{chip_id[0]:08x}",
-        "kgsl": {"path": kgsl_path, "mmio": _regions(kgsl, kgsl_path), "interrupts": interrupts,
+        "kgsl": {"path": kgsl_path, "mmio": _regions(kgsl, kgsl_path), "interrupts": kgsl_interrupts,
                  "highest_bank_bit": u32_values(kgsl.get("qcom,highest-bank-bit"), "highest-bank-bit")[0],
                  "initial_pwrlevel": initial[0] if initial else None,
                  "lmloadkill_disable": "qcom,gpu-quirk-lmloadkill-disable" in kgsl,
-                 "gpmu_firmware": kgsl.get("qcom,gpmu-firmware", b"").rstrip(b"\0").decode("utf-8", "replace"),
-                 "gpmu_version_cells": gpmu_version,
-                 "zap_shader": kgsl.get("qcom,zap-shader", b"").rstrip(b"\0").decode("utf-8", "replace"),
-                 "clock_names": strings(kgsl.get("clock-names"), "kgsl clock-names") if "clock-names" in kgsl else [],
+                 "gpmu_firmware": _decode(kgsl.get("qcom,gpmu-firmware")),
+                 "gpmu_version_cells": gpmu_version, "zap_shader": _decode(kgsl.get("qcom,zap-shader")),
+                 "clock_names": _text_list(kgsl.get("clock-names"), "kgsl clock-names"),
                  "bus_cases": u32_values(kgsl.get("qcom,msm-bus,num-cases"), "bus cases")[0]
                  if "qcom,msm-bus,num-cases" in kgsl else None,
                  "pwrlevels": pwrlevels},
@@ -330,16 +533,47 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
                        "retain_periph": "qcom,retain-periph" in gx, "reset_aon_logic": "qcom,reset-aon-logic" in gx,
                        "force_enable_root_clk": "qcom,force-enable-root-clk" in gx},
         },
-        "smmu": {"path": iommu_path, "mmio": iommu_regs,
-                 "protect": [hex_value(value) for value in u32_values(iommu.get("qcom,protect"), "qcom,protect")]
-                 if "qcom,protect" in iommu else [],
-                 "micro_mmu_control": hex_value(u32_values(iommu.get("qcom,micro-mmu-control"), "micro-mmu-control")[0])
-                 if "qcom,micro-mmu-control" in iommu else None,
-                 "secure_align_mask": hex_value(u32_values(iommu.get("qcom,secure_align_mask"), "secure-align-mask")[0])
-                 if "qcom,secure_align_mask" in iommu else None,
-                 "retention": "qcom,retention" in iommu, "hyp_secure_alloc": "qcom,hyp_secure_alloc" in iommu,
-                 "context_banks": smmu_cbs, "interrupts": None},
+        "smmu": {
+            "mmio": provider_mmio,
+            "wrapper": {"path": wrapper_path, "compatible": wrapper_compat, "mmio": wrapper_mmio,
+                        "protect": [hex_value(value) for value in u32_values(wrapper.get("qcom,protect"), "qcom,protect")]
+                        if "qcom,protect" in wrapper else [],
+                        "micro_mmu_control": hex_value(u32_values(wrapper.get("qcom,micro-mmu-control"), "micro-mmu-control")[0])
+                        if "qcom,micro-mmu-control" in wrapper else None,
+                        "secure_align_mask": hex_value(u32_values(wrapper.get("qcom,secure_align_mask"), "secure-align-mask")[0])
+                        if "qcom,secure_align_mask" in wrapper else None,
+                        "retention": "qcom,retention" in wrapper, "hyp_secure_alloc": "qcom,hyp_secure_alloc" in wrapper,
+                        "clock_names": _text_list(wrapper.get("clock-names"), "wrapper clock-names")},
+            "provider": {"path": provider_path, "phandle": user_req["provider_phandle"],
+                         "compatible": provider_compat, "mmio": provider_mmio,
+                         "iommu_cells": user_req["iommu_cells"], "global_interrupt_count": global_count,
+                         "interrupts": {**provider_interrupts, "global_count": global_count,
+                                        "context_irq_candidates": candidates},
+                         "options": kgsl_options, "qcom_tz_device_id": _decode(provider.get("qcom-tz-device-id")),
+                         "vdd": _supply(fdt, provider, "vdd", phandles),
+                         "clock_names": _text_list(provider.get("clock-names"), provider_path + " clock-names"),
+                         "attach_impl_defs": {"bytes": len(provider.get("attach-impl-defs", b"")),
+                                              "sha256": sha256_bytes(provider.get("attach-impl-defs", b""))}},
+            "context_requests": contexts,
+            "context_bank_allocation": {
+                "verified_cbndx": None,
+                "stream_ids_from_dt": {"user": user_req["arg_cells"][0], "secure": secure_req["arg_cells"][0]},
+                "note": "LineageOS arm-smmu parses the one-cell iommus argument as a stream ID; context banks are allocated at attach time unless a static-cb table supplies a mapping.",
+            },
+            "irq_mapping": {"global_irq_count": global_count,
+                            "context_irq_candidate_count": len(candidates),
+                            "verified_context_bank_to_irq": False,
+                            "note": "arm-smmu takes the three provider IRQs after the zero global interrupts as context IRQ slots; SMMU v2 sets irptndx=cbndx, but the actual cbndx allocation is not known from DT."},
+        },
         "reserved_gpu": {"path": reserved_path, "regions": reserved_gpu, "no_map": "no-map" in reserved},
+        "zap_pas": {"loader": {"path": pil_path, "compatible": _text_list(pil.get("compatible"), pil_path + " compatible"),
+                               "pas_id": 13, "firmware_name": pil_firmware,
+                               "memory_region_property": hex_value(u32_values(pil["memory-region"], "memory-region")[0])
+                               if "memory-region" in pil else None},
+                    "kgsl_zap_shader": _decode(kgsl.get("qcom,zap-shader")),
+                    "lineage_flow": ["subsystem_get(\"a540_zap\")", "SCM_SVC_BOOT 0xA resume with args {0, 13}",
+                                     "A540 gpulist has ADRENO_CONTENT_PROTECTION and no ADRENO_CPZ_RETENTION"],
+                    "hardware_access_allowed": False},
         "reserved_memory": all_reserved,
         "rpm": {"path": rpm_path, **rpm_props, "ownership": "shared with Wi-Fi; GPU must not open or drive a second transport"},
         "validation": {"mmio_overlaps": mmio_overlaps, "unexpected_mmio_overlaps": mmio_conflicts,
@@ -355,8 +589,7 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
                        "hardware_access_allowed": False, "blockers": blockers},
     }
 
-
-def build_report(raw: bytes, spec: dict[str, Any]) -> dict[str, Any]:
+def build_report(raw: bytes, spec: dict[str, Any], lineage_dir: Path | None = None) -> dict[str, Any]:
     board = spec["board"]
     file_spec = board["dtb"]
     require(len(raw) == file_spec["bytes"], f"DTB container size {len(raw)} != {file_spec['bytes']}")
@@ -380,6 +613,7 @@ def build_report(raw: bytes, spec: dict[str, Any]) -> dict[str, Any]:
                   "fdt_count": len(fdts), "pvt1_index": selected.index, "pvt1_offset": selected.offset,
                   "pvt1_bytes": selected.total, "board_id": file_spec["board_id"]},
         "board": registers,
+        "lineage_reference": review_lineage(lineage_dir, spec),
         "policies": {"proprietary_content_in_report": False, "hardware_access": False,
                      "rpm_transport_must_be_shared": True, "allow_a740_parameters": False},
     }
@@ -390,11 +624,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--dtb", type=Path, required=True)
+    parser.add_argument("--lineage-dir", type=Path, default=None,
+                        help="optional checkout of the pinned LineageOS commit for source verification")
     parser.add_argument("--output", type=Path, default=ROOT / "build/a540/board-inventory.json")
     args = parser.parse_args(argv)
     spec = json.loads(args.manifest.read_text())
     try:
-        report = build_report(args.dtb.read_bytes(), spec)
+        report = build_report(args.dtb.read_bytes(), spec, args.lineage_dir)
     except (BoardInventoryError, OSError, KeyError, ValueError) as error:
         parser.exit(2, f"FAIL: {error}\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
