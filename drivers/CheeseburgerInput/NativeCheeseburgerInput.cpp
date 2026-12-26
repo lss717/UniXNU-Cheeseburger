@@ -2404,7 +2404,7 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
 
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2604,7 +2604,6 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
     pwr &= ~(1u << 20);
     writeMmio(q6, 0x30, pwr);
     reset = readMmio(q6, 0x14);
-    reset &= ~((1u << 1) | (1u << 0));
     if (holdReset) {
         IOLog("CB-AA n=4 hold reset=%x gfmux=%x pwr=%x mem=%x\n",
               readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
@@ -2613,27 +2612,60 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
         return;
     }
     uint32_t gfmux = readMmio(q6, 0x20);
-    writeMmio(q6, 0x14, reset);
-    if (steppedRelease) {
+    if (splitRelease) {
+        // Diagnostic only.  LineageOS/stock __pil_q6v55_reset clears
+        // CORE_ARES and STOP_CORE in one write and then sets GFMUX.  The
+        // mainline driver splits that write; this mode separates core clock
+        // enable (STOP_CORE still set) from execution start (STOP_CORE clear).
+        reset &= ~(1u << 1);
+        writeMmio(q6, 0x14, reset);
         __asm__ volatile("dsb sy" ::: "memory");
         IODelay(50000);
-        IOLog("CB-AC n=4 release reset=%x gfmux=%x pwr=%x mem=%x\n",
-              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
-              readMmio(q6, 0x34));
-        IODelay(50000);
-        IOLog("CB-AC n=4 clock-pre reset=%x gfmux=%x pwr=%x\n",
+        IOLog("CB-AG n=4 core-release reset=%x gfmux=%x pwr=%x\n",
               readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30));
         IODelay(50000);
-    }
-    gfmux |= (1u << 1);
-    writeMmio(q6, 0x20, gfmux);
-    if (steppedRelease) {
+        gfmux = readMmio(q6, 0x20);
+        gfmux |= (1u << 1);
+        writeMmio(q6, 0x20, gfmux);
         __asm__ volatile("dsb sy" ::: "memory");
         IODelay(50000);
-        IOLog("CB-AC n=4 clock-post reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+        IOLog("CB-AG n=4 clock-stopped reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
               readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
               readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
         IODelay(50000);
+        reset = readMmio(q6, 0x14);
+        reset &= ~1u;
+        writeMmio(q6, 0x14, reset);
+        __asm__ volatile("dsb sy" ::: "memory");
+        IODelay(50000);
+        IOLog("CB-AG n=4 exec-release reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+        IODelay(50000);
+    } else {
+        reset &= ~((1u << 1) | (1u << 0));
+        writeMmio(q6, 0x14, reset);
+        if (steppedRelease) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            IODelay(50000);
+            IOLog("CB-AC n=4 release reset=%x gfmux=%x pwr=%x mem=%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+                  readMmio(q6, 0x34));
+            IODelay(50000);
+            IOLog("CB-AC n=4 clock-pre reset=%x gfmux=%x pwr=%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30));
+            IODelay(50000);
+        }
+        gfmux |= (1u << 1);
+        writeMmio(q6, 0x20, gfmux);
+        if (steppedRelease) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            IODelay(50000);
+            IOLog("CB-AC n=4 clock-post reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+                  readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+            IODelay(50000);
+        }
     }
     __asm__ volatile("dsb sy" ::: "memory");
     IOLog("CB-AA n=4 start reset=%x gfmux=%x pwr=%x\n",
@@ -2870,7 +2902,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 27)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 28)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2916,14 +2948,14 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 27;
+                const bool mbaStartMode = probe >= 23 && probe <= 28;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
                     w1MssMbaStart(sample, probe == 24, probe >= 25 && probe <= 27,
-                                  probe == 26, probe == 27);
+                                  probe == 26, probe == 27, probe == 28);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
