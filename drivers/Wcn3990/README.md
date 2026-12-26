@@ -1013,3 +1013,90 @@ Q6 0x14/0x20/0x30 and RMB 0x04/0x0c, and the following start/poll path).
 It does not yet identify which Q6 read or later access caused 900E; a
 minimal follow-up should separate those reads rather than run another
 timing sweep.
+
+## AL — MODEM.MDT metadata authentication (w1=34)
+
+Independent diagnostic, default off (`probe >= 1 && probe <= 34`; w1=1..33
+and no-w1 unchanged). It is tagged `CB-AM` on the wire to avoid reusing AK's
+`CB-AL`. It repeats the validated AA→Z clocks/proxy/MBA setup and the split
+CORE_ARES/GFMUX/STOP_CORE sequence, then the same AI/AJ early and late RMB
+samples. Once `pbl==1` and `mba in {1,2}` is observed, it calls
+`w1MssMdtAuth(rmb)` immediately and returns. If the 128 ms late window never
+sees MBA ready, it logs `CB-AM n=4 not-ready` and returns. From the STOP_CORE
+clear onward the AL path reads RMB only: there is no Q6 read, no fall-through
+to `CB-AG exec-release`, and no other post-ready path.
+
+### Firmware embedding and runtime validation
+
+The normal repository still ships empty stubs. Setting the optional build
+variable `CHEESEBURGER_MODEM_MDT` to the stock 20G81 `MODEM.MDT` embeds the
+exact 8412-byte file as `_cb_modem_mdt_image` .. `_cb_modem_mdt_image_end`
+through `CheeseburgerModemMdtImage.S` in `libCheeseburgerInput.a`. The builder
+rejects any size other than 8412, any SHA-256 other than
+`f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`, or a
+non-ELF blob. `build-report.json` records `modem_mdt_image_embedded`,
+`modem_mdt_image_sha256` and `modem_mdt_image_size`. At runtime AL checks the
+8412-byte length and the ELF32 header (phoff 52, phentsize 32, phnum 30,
+entry 0x8d000000), logging `CB-AM n=4 mdt ... ok=1` before any buffer write.
+
+### Metadata buffer and ownership
+
+Vendor `pil_msa_auth_modem_mdt` allocates `size=8412` through the fixed
+`qcom,pil-mba-mem` removed-DMA device: the 2 MiB `pil_mba_mem` region at
+0x94500000..0x94700000. The vendor first-fit `removed_alloc` gives the 1 MiB
+MBA allocation pages 0..255 (0x94500000..0x94600000); the metadata request is
+PAGE_ALIGN(8412)=0x3000 (three pages, order 2, 4K aligned) and lands at
+0x94600000..0x94603000. AL uses exactly that 0x94600000/0x3000 slice:
+- 4 KiB aligned and below 4 GiB (DMA_BIT_MASK(32));
+- inside the reserved 2 MiB pool, disjoint from the 1 MiB MBA range;
+- disjoint from `cbScmArgsPage`, whose static physical page was measured at
+  0x180c33000 in AD, and from the XNU physical span checked before MBA copy;
+- AD's low-SCM diagnostic once reused 0x94600000 as a scratch SCM page, but
+  AL never enables `lowScm`; each diagnostic is a fresh boot and AL maps,
+  copies and releases its own mapping before any SCM transfer.
+
+`mapPhysical(0x94600000, 0x3000)` is the same inhibited-cache device mapping
+used for MBA (`kIOMapInhibitCache` → `VM_WIMG_IO` for this DRAM range). AL
+copies the 8412 bytes, executes `dsb sy`, verifies all 8412 bytes by readback,
+then releases the CPU mapping. It does not access the buffer again while MSS
+owns it. The buffer is not a 112 MiB modem-range share.
+
+### SCM and vendor authentication sequence
+
+After the copy passes, AL calls the proven `MEM_PROT_ASSIGN_ID` path for
+0x94600000/0x3000, HLOS (3) → MSS_MSA (0xF), read|write. If that SCM call is
+nonzero it logs and returns without any RMB write. With the transfer accepted,
+AL writes only RMB registers: `RMB_PMI_CODE_LENGTH (0x18)=0`,
+`RMB_PMI_META_DATA (0x10)=0x94600000`, then `RMB_MBA_COMMAND (0x08)=1`
+(CMD_META_DATA_READY), with `dsb sy`. It polls `RMB_MBA_STATUS (0x0c)` using a
+10 s mach-time deadline and `IODelay(50)`, logging every raw value as
+`CB-AM n=4 status us=... raw=%x(%d)`. Status `0x3` is success; a negative
+signed value or the 10 s timeout stops the poll. There is no retry.
+
+Regardless of success, negative status or timeout, AL makes exactly one
+attempt to return the 0x3000 range MSS (0xF) → HLOS (3), read|write|exec,
+matching vendor `pil_assign_mem_to_linux`. No buffer is reclaimed or reused if
+that return call fails, and the helper never accesses the metadata buffer
+again. It logs the final raw/signed status, true elapsed microseconds, buffer
+return rc and `ok=1` only when status==3 and the HLOS return succeeded:
+`CB-AM n=4 done us=... pbl=... mba=%x(%d) chg=... timeout=... mss=... hlos=... ok=...`.
+AL never loads MODEM.Bxx, never shares the 112 MiB modem region, never starts
+the full modem image and does not change Data or OTG.
+
+### Built artifact (not booted)
+
+Built and verified at commit `f9f32932` with `CHEESEBURGER_MBA_IMAGE`,
+`CHEESEBURGER_MODEM_MDT`, the AF 40G Data seed, GPU addon and owner trust
+cache; `debug=true`/`serial=true`, command line 994+NUL=995 bytes including
+`w1=34`. kernel `5d116149e0af4833578513ee61ed549d6178c5903056bd8c510322abf97dc229`;
+payload `d4c93d7abec9f6d5d70047ed740fb5ecb4121848cbbd4e9aea0d4f29381e7773`;
+payload-kernel `7ef00696b15df4c23cd74f686b9e8911be30d51b63f24f99e27d9e489d1a9bb5`;
+ADT `9ec2da0199a93bd840350566f6ae19b0f37abf3fb26e8cf166f35e9bf8c4bca9`;
+trust `b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290`.
+The payload kernel contains the exact MDT once at 0x73168 and MBA once at
+0x3aec0; ADT `/chosen/unixnu-log` has debug=1/serial=1. Verification reports
+payload/kernel/ADT/trust matches, trust mapping and DarwinBoot cache validity
+all true. Image:
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\cheeseburger-f9f3293-id-20g81-wifi-al-persist.img`
+(81,383,424 B, SHA-256 `0e64814030748294ecd3ee9636686072936419ea9d5ebccdec64802f4587cfb2`).
+Status: built and packed, not booted; waiting for an explicit device command.
