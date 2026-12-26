@@ -738,3 +738,26 @@ handler with an `ICNSS_MODEM_CRASHED` state. WLFW is a QMI service hosted
 by the MPSS, and the WCN3990 firmware (`WLANMDSP.MBN`) is loaded through
 it. MPSS startup is therefore a prerequisite for the WCN3990 Wi-Fi path
 on this board.
+
+## AG — AB held-reset read-only HALT/IMEM diagnostic (w1=29)
+
+AG repeats AB (`w1=24`) and, while the Q6 reset is still held (`reset=7`,
+`gfmux=100`), adds read-only reads and logs `CB-AP n=4`:
+
+- HALT ports `0x1f63000` (q6), `0x1f65000` (modem), `0x1f64000` (nc):
+  `+0x0` HALTREQ, `+0x4` HALTACK, `+0x8` IDLE (each map is 0x10).
+- `QDSP6SS_RST_EVB (q6+0x10)`, `QDSP6SS_DBG_CFG (q6+0x18)`,
+  `QDSP6SS_STRAP_ACC (q6+0x110)`.
+- IMEM `0x146bf000`: `restart_reason@0x65c`, `dload_type@0x1c`,
+  `mem_dump_table@0x10` (2 words), and `qcom,msm-imem-pil@0x94c`
+  (`name[8]`, `start`, `size` as 5 words).
+
+Single boot (COM11): `CB-AP n=4 halt q6=0/0/1 ok=1 modem=0/0/0 ok=1
+nc=0/0/1 ok=1`; `CB-AP n=4 q6 rst_evb=0 dbg_cfg=1 strap=0`;
+`CB-AP n=4 imem rr=1eb09df3 dload=ffffffff md=9fff2400/0
+pil=86a0cc30/357cd954/d8fe8966/4284ad2b/41e3e140`. No HALTREQ/HALTACK
+is left by the bootloader; q6 and nc report idle=1 while the modem port
+reports idle=0 (not idle). `RST_EVB` is 0, `DBG_CFG` is 1, `STRAP` 0.
+The IMEM PIL block does not hold "modem" (bootloader never wrote it);
+`restart_reason` is not a recognized Qualcomm code. The device remained
+on Apple USB with heartbeats (AB never clears reset).
