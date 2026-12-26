@@ -258,7 +258,51 @@
     }
   },
   "local_patches": {
-    "tools/a540/patches/a5xx-air-half.patch": "9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43"
+    "tools/a540/patches/a5xx-air-half.patch": "2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa"
+  },
+  "semantic_modules": {
+    "RenderBox#18": {
+      "index": 18,
+      "name": "stroke_joins_vertex",
+      "stage": "vertex",
+      "wrapper_sha256": "f4875a86b6672ea110edf45f557684fc07d72c5ffab385e5a7b548beacb47e90",
+      "bitcode_sha256": "585d0781769c3fe932845193e80816a77a5c1c63e7063969639da650e6cee771"
+    },
+    "RenderBox#21": {
+      "index": 21,
+      "name": "stroke_joins_fragment",
+      "stage": "fragment",
+      "wrapper_sha256": "e1cf68ced4d78942aba4c0a021f63e11d98ce1f6063244b278f2a79d6a506395",
+      "bitcode_sha256": "6744b99f327d3e1db131f22258ca8b568294ba96e5acdb29987fb951880cdc32"
+    },
+    "RenderBox#27": {
+      "index": 27,
+      "name": "path_exterior_vertex",
+      "stage": "vertex",
+      "wrapper_sha256": "6f60ab9397717bdaaef33c42273875d03235cea394f3b516e8a42dcca56ecc24",
+      "bitcode_sha256": "bc4b4f616da5132d4445cb9262c27a2e5e7e485e4540147233d853294f6b41bd"
+    },
+    "RenderBox#30": {
+      "index": 30,
+      "name": "path_exterior_fragment",
+      "stage": "fragment",
+      "wrapper_sha256": "9dc4f58b5572973b43249428a0430d9d695082ab972271e7c92712bf723bc1aa",
+      "bitcode_sha256": "cbd3ca0b0a6e61fb6f1a911053ed0f60f7104402a9ad05ac598ab5b30f57d7e8"
+    },
+    "QuartzCore#137": {
+      "index": 137,
+      "name": "inplace_copy_lph",
+      "stage": "fragment",
+      "wrapper_sha256": "016643f5fa177581fc9a54606610afeefd738faf945c164c45441590ea0237cf",
+      "bitcode_sha256": "e97c0027be462d29dcf19e95e0e1811ba69e39c5e7edddccf30865d93ae9122d"
+    },
+    "QuartzCore#138": {
+      "index": 138,
+      "name": "stroke_line_frag_lph",
+      "stage": "fragment",
+      "wrapper_sha256": "16e9dfc350563ddb5ca3b565d4fff5c2abe5eff27740b5474d51e34a56f7920b",
+      "bitcode_sha256": "4daf0b8413cc2cb255bfac060116ad45316d7e933475a3931baaf54cbdce7754"
+    }
   },
   "negative_type_modules": {
     "RenderBox#35": {

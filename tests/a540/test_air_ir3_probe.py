@@ -41,6 +41,21 @@ class ProbeParsingTests(unittest.TestCase):
         self.assertNotIn("max_register_number", result)
         self.assertEqual(64, len(result["sha256"]))
 
+    def test_semantic_disassembly_keeps_scheduling_prefixes_and_headers(self):
+        log = (
+            "; VERT: NIR compiler\n"
+            "cov.f32f16 (even)hr0.x, r1.x\n"
+            "(sy)cov.f16f32 (even)r3.y, hr1.z\n"
+            "  ldlv.u32 r2.x, l[2], 1\n"
+            "stib.typed.2d.f16.4 g[3], r0.w, r3.z, r5.y\n"
+            "; VERT: outputs: r3.y (VARYING_SLOT_VAR3)\n"
+        )
+        lines = probe.extract_semantic_disassembly(log)
+        self.assertIn("(sy)cov.f16f32 (even)r3.y, hr1.z", lines)
+        self.assertIn("ldlv.u32 r2.x, l[2], 1", lines)
+        self.assertIn("stib.typed.2d.f16.4 g[3], r0.w, r3.z, r5.y", lines)
+        self.assertIn("; VERT: outputs: r3.y (VARYING_SLOT_VAR3)", lines)
+
     def test_interface_crosscheck_rejects_resource_or_varying_difference(self):
         module = type("Module", (), {"container_type": 0, "name": "f"})()
         interface = {
@@ -95,9 +110,14 @@ class ProbeParsingTests(unittest.TestCase):
                          hashlib.sha256(path.read_bytes()).hexdigest())
         text = path.read_text()
         self.assertIn("src/freedreno/ir3/ir3_compiler_nir.c", text)
+        self.assertIn("src/freedreno/ir3/ir3.h", text)
         self.assertIn("src/freedreno/ir3/ir3_validate.c", text)
         self.assertIn("A5xx flat inputs use ldlv.u32", text)
-        self.assertIn("A4xx/A5xx place the stored value in src1", text)
+        self.assertIn("A5xx VPC output registers only carry an 8-bit register id", text)
+        self.assertIn("ir3_validate_stib_types", text)
+        self.assertIn("nir_op_f2f32", text)
+        self.assertIn("nir_op_i2i32", text)
+        self.assertIn("nir_op_u2u32", text)
 
 
 if __name__ == "__main__":

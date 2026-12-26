@@ -18,17 +18,16 @@ content is committed.
 
 ## Gen5 compiler and stage link
 
-Runtime code revision used for the report: `c9d35583c42ccd7efdf68b8dd68eefce16567e80`.
-
 - Host: Linux x86_64 `ai`, Python 3.12.13.
 - Pins: Hakios `63fc2b4633bac3af8e57dadab9f5a8d4cb940438`, Mesa
   `mesa-25.0.7` commit `742a20f48c59e8649533c84c4d49dd95b403f5da`, libdrm
   `libdrm-2.4.125` commit `76a1e97a9a7c29fa3035bb370d654791bdc23d90`, zlib
   `1.3.1`.
 - Local patch: `tools/a540/patches/a5xx-air-half.patch`, SHA-256
-  `9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43`.
-  It fixes A5xx flat 16-bit loads and A5xx typed-image validation without
-  relaxing A6xx or unrelated checks.
+  `2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa`.
+  It lowers A5xx flat 16-bit fragment inputs, widens 16-bit A5xx vertex outputs
+  before VPC, and factors the A5xx/A6xx `stib` type-position check into a shared
+  validator predicate without relaxing unrelated checks.
 - Gen5 query: physical chip `0x05040001` resolves to `FD540`, generation `5`,
   `4` SP cores, highest bank bit `15`.
 - TGSI -> NIR -> IR3 control: passed.
@@ -55,6 +54,11 @@ report does not infer register occupancy from disassembly text such as `r63`.
 - Expanded positive QuartzCore #8 -> #50: `cnt=3`, `max_loc=3`, locations
   `0/1/2`, registers `21/14/15`.
 - RenderBox #0 -> #5: `cnt=0`, `max_loc=0`.
+- RenderBox #27 -> #30 (`half` slot 35): `cnt=4`, `max_loc=5`; the VS output is
+  full and its disassembly contains `cov.f16f32`, while the FS keeps `ldlv.u32`
+  followed by `cov.f32f16`.
+- RenderBox #18 -> #21 (`signed int` slot 37): `cnt=6`, `max_loc=16`; the VS
+  contains `cov.s16s32` and the FS contains `cov.s32s16`.
 - Negative missing-output RenderBox #0 -> QuartzCore #17: refused with
   `missing_vs_outputs=3`.
 - Negative width QuartzCore #8 -> #17: refused at slot 32, `VS 1, FS 4`.
@@ -66,6 +70,25 @@ report does not infer register occupancy from disassembly text such as `r63`.
   after a rejected precheck.
 - Wrong-entry and wrong-stage compile probes both return `5` with the exact AIR
   entry/stage mismatch messages.
+
+Synthetic stage-link cases in `synthetic_stage_link` cover partial `0x3`, sparse
+`0xb`, two disjoint sparse packed ranges, empty mask, mask beyond declared
+width, packed-end beyond `total_in`, `inloc == total_in`, and packed overlap.
+Only precheck-passing cases invoke `ir3_link_shaders()`. For sparse `0xb`, the
+declared width is 4, consumed components are `popcount=3`, and the packed span
+is 3 dwords; Mesa's `util_last_bit`-based varmask marks a conservative 4-dword
+span, which is recorded separately. The two-range case is packed as `[0,3)` and
+`[3,5)`, while Mesa's varmask is bits `0..5`, `max_loc=6`.
+
+`stib_typed_sources` records the shared validator predicate for gen5 src1 and
+gen6 src3, with f16/u16/s16 positive cases and wrong-position, wrong-size, and
+extra-half negative cases.
+
+`half_varying_semantics` independently records CPU widening/narrowing vectors
+for half zero/negative-zero/subnormal/normal/finite/infinity extrema, signed
+int16 boundaries, and uint16 boundaries. All 22 round-trip exactly. The report
+marks all hardware values unverified and notes that the 20G81 corpus has no
+unsigned 16-bit varying pair.
 
 ### Function constants
 

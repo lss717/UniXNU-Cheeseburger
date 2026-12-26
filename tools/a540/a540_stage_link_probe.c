@@ -389,6 +389,36 @@ static int find_ir3_input(const struct ir3_shader_variant *variant, unsigned slo
    return -1;
 }
 
+static unsigned
+component_count(unsigned mask)
+{
+   unsigned count = 0;
+   while (mask) {
+      count += mask & 1u;
+      mask >>= 1;
+   }
+   return count;
+}
+
+static unsigned
+component_last_bit(unsigned mask)
+{
+   unsigned last = 0;
+   while (mask) {
+      last++;
+      mask >>= 1;
+   }
+   return last;
+}
+
+static unsigned
+declared_component_mask(unsigned components)
+{
+   if (components == 0 || components > 4)
+      return 0;
+   return (1u << components) - 1u;
+}
+
 static bool check_stage_link(const struct compiled_air *vs,
                              const struct compiled_air *fs,
                              int *missing_count, char *error,
@@ -444,11 +474,36 @@ static bool check_stage_link(const struct compiled_air *vs,
          valid = false;
          continue;
       }
-      unsigned mask = (1u << fs_varying->components) - 1u;
-      if (fs->variant->inputs[fs_input].compmask != mask) {
+      unsigned declared_mask = declared_component_mask(fs_varying->components);
+      if (!declared_mask) {
          if (valid)
-            snprintf(error, error_size, "slot %u: IR3 component mask 0x%x != 0x%x",
-                     fs_varying->slot, fs->variant->inputs[fs_input].compmask, mask);
+            snprintf(error, error_size, "slot %u: unsupported declared width %u",
+                     fs_varying->slot, fs_varying->components);
+         valid = false;
+         continue;
+      }
+      unsigned compmask = fs->variant->inputs[fs_input].compmask;
+      if (!compmask) {
+         if (valid)
+            snprintf(error, error_size, "slot %u: IR3 component mask is empty", fs_varying->slot);
+         valid = false;
+         continue;
+      }
+      if (compmask & ~declared_mask) {
+         if (valid)
+            snprintf(error, error_size,
+                     "slot %u: IR3 component mask 0x%x exceeds declared mask 0x%x",
+                     fs_varying->slot, compmask, declared_mask);
+         valid = false;
+         continue;
+      }
+      unsigned consumed = component_count(compmask);
+      unsigned inloc = fs->variant->inputs[fs_input].inloc;
+      if (inloc >= fs->variant->total_in || consumed > fs->variant->total_in - inloc) {
+         if (valid)
+            snprintf(error, error_size,
+                     "slot %u: packed VPC range [%u,%u) exceeds total_in %u",
+                     fs_varying->slot, inloc, inloc + consumed, fs->variant->total_in);
          valid = false;
          continue;
       }
@@ -467,6 +522,34 @@ static bool check_stage_link(const struct compiled_air *vs,
          }
       }
    }
+
+   if (valid) {
+      bool *packed = calloc(fs->variant->total_in + 1u, sizeof(*packed));
+      if (!packed) {
+         snprintf(error, error_size, "out of memory while checking packed VPC ranges");
+         return false;
+      }
+      for (unsigned i = 0; i < fs->info.num_varyings && valid; i++) {
+         const struct air_varying *varying = &fs->info.varyings[i];
+         int input = find_ir3_input(fs->variant, varying->slot);
+         if (input < 0)
+            continue;
+         unsigned mask = fs->variant->inputs[input].compmask;
+         unsigned consumed = component_count(mask);
+         unsigned start = fs->variant->inputs[input].inloc;
+         for (unsigned j = 0; j < consumed; j++) {
+            if (packed[start + j]) {
+               snprintf(error, error_size,
+                        "slot %u: packed VPC range [%u,%u) overlaps another input",
+                        varying->slot, start, start + consumed);
+               valid = false;
+               break;
+            }
+            packed[start + j] = true;
+         }
+      }
+      free(packed);
+   }
    return valid;
 }
 
@@ -477,13 +560,15 @@ static void print_compiled_object(const struct compiled_air *compiled)
    json_string(compiled->info.entry_point);
    printf(",\"stage\":\"%s\",\"binary_bytes\":%u,\"code_dwords\":%u,"
           "\"max_reg\":%d,\"max_half_reg\":%d,\"constlen\":%u,\"instrlen\":%u,"
-          "\"shared_size\":%u,\"vertex_attributes\":{\"count\":%u,\"read_mask\":%u},"
+          "\"shared_size\":%u,\"total_in\":%u,\"varying_in\":%u,"
+          "\"vertex_attributes\":{\"count\":%u,\"read_mask\":%u},"
           "\"render_targets\":%u,\"fbfetch_targets\":%u,\"raster_order_groups\":%u,",
           stage_name(compiled->info.stage), variant->info.size, variant->info.sizedwords,
           (int)variant->info.max_reg, (int)variant->info.max_half_reg, variant->constlen,
-          variant->instrlen, variant->shared_size, compiled->info.num_vertex_attributes,
-          compiled->info.vertex_attributes_read, compiled->info.num_render_targets,
-          compiled->info.fbfetch_targets, compiled->info.raster_order_groups);
+          variant->instrlen, variant->shared_size, variant->total_in, variant->varying_in,
+          compiled->info.num_vertex_attributes, compiled->info.vertex_attributes_read,
+          compiled->info.num_render_targets, compiled->info.fbfetch_targets,
+          compiled->info.raster_order_groups);
 
    printf("\"function_constants\":[");
    for (unsigned i = 0; i < compiled->num_constants; i++) {
@@ -562,10 +647,17 @@ static void print_compiled_object(const struct compiled_air *compiled)
    for (unsigned i = 0; i < variant->inputs_count; i++) {
       if (i)
          putchar(',');
+      int info_index = find_info_varying(&compiled->info, variant->inputs[i].slot);
+      unsigned declared = info_index >= 0 ?
+         compiled->info.varyings[info_index].components : 0;
+      unsigned consumed = component_count(variant->inputs[i].compmask);
       printf("{\"slot\":%u,\"regid\":%u,\"compmask\":%u,\"inloc\":%u,"
-             "\"sysval\":%s,\"bary\":%s,\"flat\":%s,\"half\":%s}",
+             "\"declared_components\":%u,\"consumed_components\":%u,"
+             "\"packed_end\":%u,\"sysval\":%s,\"bary\":%s,"
+             "\"flat\":%s,\"half\":%s}",
              variant->inputs[i].slot, variant->inputs[i].regid,
              variant->inputs[i].compmask, variant->inputs[i].inloc,
+             declared, consumed, variant->inputs[i].inloc + consumed,
              variant->inputs[i].sysval ? "true" : "false",
              variant->inputs[i].bary ? "true" : "false",
              variant->inputs[i].flat ? "true" : "false",
@@ -763,6 +855,263 @@ static int link_air(const char *chip_text, const char *vs_path, const char *fs_p
    return linked ? 0 : 6;
 }
 
+struct synthetic_spec {
+   unsigned slot;
+   unsigned components;
+   unsigned compmask;
+   unsigned inloc;
+   unsigned regid;
+};
+
+struct synthetic_case {
+   const char *name;
+   unsigned input_count;
+   struct synthetic_spec inputs[2];
+   unsigned total_in;
+   bool expected_accept;
+};
+
+static int link_synthetic(const char *chip_text)
+{
+   char *end = NULL;
+   uint64_t chip = strtoull(chip_text, &end, 0);
+   if (!end || *end || chip == 0) {
+      fprintf(stderr, "invalid chip id %s\n", chip_text);
+      return 2;
+   }
+   const struct fd_dev_id id = {.gpu_id = 0, .chip_id = chip};
+   const struct fd_dev_info *info = fd_dev_info_raw(&id);
+   if (!info || fd_dev_gen(&id) != 5) {
+      fprintf(stderr, "A540 target did not resolve to gen5: 0x%llx\n",
+              (unsigned long long)chip);
+      return 3;
+   }
+
+   static const struct synthetic_case cases[] = {
+      {
+         .name = "partial_0x3", .input_count = 1, .total_in = 5,
+         .inputs = {{32, 4, 0x3, 2, 8}}, .expected_accept = true,
+      },
+      {
+         .name = "sparse_0xb", .input_count = 1, .total_in = 5,
+         .inputs = {{32, 4, 0xb, 1, 8}}, .expected_accept = true,
+      },
+      {
+         .name = "multi_sparse_disjoint_packed", .input_count = 2,
+         .total_in = 5, .expected_accept = true,
+         .inputs = {{32, 4, 0xb, 0, 7}, {33, 3, 0x5, 3, 11}},
+      },
+      {
+         .name = "reject_zero_mask", .input_count = 1, .total_in = 4,
+         .inputs = {{32, 4, 0x0, 0, 8}}, .expected_accept = false,
+      },
+      {
+         .name = "reject_mask_exceeds_declared", .input_count = 1,
+         .total_in = 4, .inputs = {{32, 2, 0x5, 0, 8}},
+         .expected_accept = false,
+      },
+      {
+         .name = "reject_packed_overrun", .input_count = 1, .total_in = 5,
+         .inputs = {{32, 4, 0xb, 3, 8}}, .expected_accept = false,
+      },
+      {
+         .name = "reject_inloc_at_total_in", .input_count = 1, .total_in = 4,
+         .inputs = {{32, 4, 0x1, 4, 8}}, .expected_accept = false,
+      },
+      {
+         .name = "reject_packed_overlap", .input_count = 2, .total_in = 4,
+         .inputs = {{32, 4, 0x3, 0, 7}, {33, 4, 0x1, 1, 10}},
+         .expected_accept = false,
+      },
+   };
+
+   glsl_type_singleton_init_or_ref();
+   printf("{\"cases\":[");
+   for (unsigned c = 0; c < ARRAY_SIZE(cases); c++) {
+      const struct synthetic_case *test = &cases[c];
+      nir_shader *vs_nir =
+         nir_shader_create(NULL, MESA_SHADER_VERTEX, NULL, NULL);
+      nir_shader *fs_nir =
+         nir_shader_create(NULL, MESA_SHADER_FRAGMENT, NULL, NULL);
+      struct compiled_air vs = {0}, fs = {0};
+      struct ir3_shader_variant vs_variant = {0}, fs_variant = {0};
+      struct air_varying vs_vars[2] = {{0}}, fs_vars[2] = {{0}};
+
+      vs.variant = &vs_variant;
+      vs.nir = vs_nir;
+      vs.info.stage = MESA_SHADER_VERTEX;
+      vs.info.entry_point = test->name;
+      vs.info.num_varyings = test->input_count;
+      vs.info.varyings = vs_vars;
+      vs_variant.type = MESA_SHADER_VERTEX;
+
+      fs.variant = &fs_variant;
+      fs.nir = fs_nir;
+      fs.info.stage = MESA_SHADER_FRAGMENT;
+      fs.info.entry_point = test->name;
+      fs.info.num_varyings = test->input_count;
+      fs.info.varyings = fs_vars;
+      fs_variant.type = MESA_SHADER_FRAGMENT;
+      fs_variant.total_in = test->total_in;
+      fs_variant.inputs_count = test->input_count;
+      vs_variant.outputs_count = test->input_count;
+
+      for (unsigned i = 0; i < test->input_count; i++) {
+         const struct synthetic_spec *spec = &test->inputs[i];
+         vs_vars[i] = (struct air_varying){
+            .name = "synthetic", .slot = spec->slot,
+            .components = spec->components, .flat = true,
+         };
+         fs_vars[i] = vs_vars[i];
+         nir_variable *vs_var = nir_variable_create(
+            vs_nir, nir_var_shader_out,
+            glsl_vector_type(GLSL_TYPE_FLOAT, spec->components), "synthetic");
+         nir_variable *fs_var = nir_variable_create(
+            fs_nir, nir_var_shader_in,
+            glsl_vector_type(GLSL_TYPE_FLOAT, spec->components), "synthetic");
+         vs_var->data.location = spec->slot;
+         vs_var->data.interpolation = INTERP_MODE_FLAT;
+         fs_var->data.location = spec->slot;
+         fs_var->data.interpolation = INTERP_MODE_FLAT;
+
+         vs_variant.outputs[i].slot = spec->slot;
+         vs_variant.outputs[i].regid = spec->regid;
+         vs_variant.outputs[i].half = false;
+         fs_variant.inputs[i].slot = spec->slot;
+         fs_variant.inputs[i].compmask = spec->compmask;
+         fs_variant.inputs[i].inloc = spec->inloc;
+         fs_variant.inputs[i].bary = true;
+         fs_variant.inputs[i].flat = true;
+      }
+
+      int missing = 0;
+      char error[512] = {0};
+      bool accepted = check_stage_link(&vs, &fs, &missing, error, sizeof(error));
+      struct ir3_shader_linkage linkage = {0};
+      if (accepted)
+         ir3_link_shaders(&linkage, &vs_variant, &fs_variant, true);
+
+      if (c)
+         putchar(',');
+      printf("{\"name\":\"%s\",\"expected_accept\":%s,\"accepted\":%s,"
+             "\"reason\":",
+             test->name, test->expected_accept ? "true" : "false",
+             accepted ? "true" : "false");
+      if (accepted)
+         printf("null");
+      else
+         json_string(error[0] ? error : "precheck refused synthetic pair");
+      printf(",\"total_in\":%u,\"missing_vs_outputs\":%d,\"inputs\":[",
+             test->total_in, missing);
+      for (unsigned i = 0; i < test->input_count; i++) {
+         const struct synthetic_spec *spec = &test->inputs[i];
+         unsigned consumed = component_count(spec->compmask);
+         if (i)
+            putchar(',');
+         printf("{\"slot\":%u,\"declared_components\":%u,\"compmask\":%u,"
+                "\"consumed_components\":%u,\"packed_start\":%u,"
+                "\"packed_end\":%u,\"mesa_last_bit_span\":%u}",
+                spec->slot, spec->components, spec->compmask, consumed,
+                spec->inloc, spec->inloc + consumed,
+                component_last_bit(spec->compmask));
+      }
+      printf("],\"link\":{\"called\":%s,\"max_loc\":%u,\"cnt\":%u,"
+             "\"primid_loc\":%u,\"viewid_loc\":%u,"
+             "\"varmask\":[%u,%u,%u,%u],\"vars\":[",
+             accepted ? "true" : "false", accepted ? linkage.max_loc : 0,
+             accepted ? linkage.cnt : 0,
+             accepted ? linkage.primid_loc : 255,
+             accepted ? linkage.viewid_loc : 255,
+             accepted ? linkage.varmask[0] : 0,
+             accepted ? linkage.varmask[1] : 0,
+             accepted ? linkage.varmask[2] : 0,
+             accepted ? linkage.varmask[3] : 0);
+      if (accepted) {
+         for (unsigned i = 0; i < linkage.cnt; i++) {
+            if (i)
+               putchar(',');
+            printf("{\"slot\":%u,\"regid\":%u,\"compmask\":%u,\"loc\":%u}",
+                   linkage.var[i].slot, linkage.var[i].regid,
+                   linkage.var[i].compmask, linkage.var[i].loc);
+         }
+      }
+      printf("]}}");
+
+      ralloc_free(vs_nir);
+      ralloc_free(fs_nir);
+   }
+   printf("]}\n");
+   glsl_type_singleton_decref();
+   return 0;
+}
+
+struct synthetic_stib_case {
+   const char *name;
+   unsigned gen;
+   type_t type;
+   bool src0_half;
+   bool src1_half;
+   bool src2_half;
+   bool src3_half;
+   bool expected_accept;
+};
+
+static const char *stib_type_name(type_t type)
+{
+   switch (type) {
+   case TYPE_F16: return "f16";
+   case TYPE_F32: return "f32";
+   case TYPE_U16: return "u16";
+   case TYPE_U32: return "u32";
+   case TYPE_S16: return "s16";
+   case TYPE_S32: return "s32";
+   default: return "other";
+   }
+}
+
+static int probe_stib_types(void)
+{
+   static const struct synthetic_stib_case cases[] = {
+      { "a5_f16_src1_half", 5, TYPE_F16, false, true, false, false, true },
+      { "a5_u16_src1_half", 5, TYPE_U16, false, true, false, false, true },
+      { "a5_s16_src1_half", 5, TYPE_S16, false, true, false, false, true },
+      { "a5_f16_src1_full", 5, TYPE_F16, false, false, false, false, false },
+      { "a5_f32_src1_half", 5, TYPE_F32, false, true, false, false, false },
+      { "a5_f16_src2_half", 5, TYPE_F16, false, true, true, false, false },
+      { "a5_f16_src3_half", 5, TYPE_F16, false, true, false, true, false },
+      { "a5_f16_src0_half", 5, TYPE_F16, true, true, false, false, false },
+      { "a6_f16_src3_half", 6, TYPE_F16, false, false, false, true, true },
+      { "a6_u16_src3_half", 6, TYPE_U16, false, false, false, true, true },
+      { "a6_s16_src3_half", 6, TYPE_S16, false, false, false, true, true },
+      { "a6_f16_src1_half_only", 6, TYPE_F16, false, true, false, false, false },
+      { "a6_f16_src3_full", 6, TYPE_F16, false, false, false, false, false },
+      { "a6_f16_src1_and_src3_half", 6, TYPE_F16, false, true, false, true, false },
+   };
+
+   printf("{\"cases\":[");
+   for (unsigned i = 0; i < ARRAY_SIZE(cases); i++) {
+      const struct synthetic_stib_case *test = &cases[i];
+      struct ir3_compiler compiler = { .gen = test->gen };
+      bool accepted = ir3_validate_stib_types(
+         &compiler, test->type, test->src0_half, test->src1_half,
+         test->src2_half, test->src3_half);
+      if (i)
+         putchar(',');
+      printf("{\"name\":\"%s\",\"compiler_gen\":%u,\"type\":\"%s\","
+             "\"src0_half\":%s,\"src1_half\":%s,\"src2_half\":%s,"
+             "\"src3_half\":%s,\"expected_accept\":%s,\"accepted\":%s}",
+             test->name, test->gen, stib_type_name(test->type),
+             test->src0_half ? "true" : "false",
+             test->src1_half ? "true" : "false",
+             test->src2_half ? "true" : "false",
+             test->src3_half ? "true" : "false",
+             test->expected_accept ? "true" : "false",
+             accepted ? "true" : "false");
+   }
+   printf("]}\n");
+   return 0;
+}
+
 static void usage(const char *program)
 {
    fprintf(stderr,
@@ -782,6 +1131,10 @@ int main(int argc, char **argv)
                              argc == 7 ? argv[6] : NULL);
    if (argc == 7 && !strcmp(argv[1], "--link"))
       return link_air(argv[2], argv[3], argv[4], argv[5], argv[6]);
+   if (argc == 3 && !strcmp(argv[1], "--link-synthetic"))
+      return link_synthetic(argv[2]);
+   if (argc == 2 && !strcmp(argv[1], "--stib-types"))
+      return probe_stib_types();
    usage(argv[0]);
    return 2;
 }

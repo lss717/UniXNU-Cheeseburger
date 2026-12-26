@@ -49,7 +49,9 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertFalse(q["full_corpus_compile"]["assemble"])
         self.assertFalse(q["full_corpus_compile"]["pixels"])
         self.assertEqual("742a20f48c59e8649533c84c4d49dd95b403f5da", report["upstream"]["mesa"])
-        self.assertIn("tools/a540/patches/a5xx-air-half.patch", report["upstream"]["local_mesa_patches"])
+        self.assertEqual(
+            "2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa",
+            report["upstream"]["local_mesa_patches"]["tools/a540/patches/a5xx-air-half.patch"])
         self.assertEqual("FD540", report["gen5_control"]["chip_query"]["name"])
         self.assertEqual(540, report["gen5_control"]["chip_query"]["gpu_id"])
         self.assertEqual(5, report["gen5_control"]["chip_query"]["fd_dev_gen"])
@@ -73,7 +75,7 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertEqual(256, positive["vs"]["binary_bytes"])
         self.assertEqual(640, positive["fs"]["binary_bytes"])
         additional = report["stage_link"]["additional_positive"]
-        self.assertEqual(2, len(additional))
+        self.assertEqual(4, len(additional))
         path_rect = additional[0]["result"]
         self.assertTrue(path_rect["strict_inputs_have_vs_output"])
         self.assertEqual(3, path_rect["link"]["cnt"])
@@ -147,6 +149,112 @@ class CommittedEvidenceTests(unittest.TestCase):
             self.assertIn("imageblock input", failure["first_failure"]["message"])
             self.assertIn("supportsTileShaders", failure["first_failure"]["message"])
             self.assertIn("Apple4", failure["first_failure"]["message"])
+
+
+    def test_synthetic_link_sparse_masks_and_stib_source_contract(self):
+        report = load("20g81-air-ir3-report.json")
+        synthetic = {item["name"]: item for item in report["synthetic_stage_link"]["cases"]}
+        self.assertEqual({
+            "partial_0x3", "sparse_0xb", "multi_sparse_disjoint_packed",
+            "reject_zero_mask", "reject_mask_exceeds_declared",
+            "reject_packed_overrun", "reject_inloc_at_total_in",
+            "reject_packed_overlap",
+        }, set(synthetic))
+        for name, case in synthetic.items():
+            self.assertEqual(case["expected_accept"], case["accepted"], name)
+            self.assertEqual(case["accepted"], case["link"]["called"], name)
+
+        partial = synthetic["partial_0x3"]
+        self.assertEqual((4, 3, 2, 2, 4), (
+            partial["inputs"][0]["declared_components"],
+            partial["inputs"][0]["compmask"],
+            partial["inputs"][0]["consumed_components"],
+            partial["inputs"][0]["packed_start"],
+            partial["inputs"][0]["packed_end"]))
+        self.assertEqual((1, 4, [12, 0, 0, 0]), (
+            partial["link"]["cnt"], partial["link"]["max_loc"],
+            partial["link"]["varmask"]))
+        self.assertEqual({"slot": 32, "regid": 8, "compmask": 3, "loc": 2},
+                         partial["link"]["vars"][0])
+
+        sparse = synthetic["sparse_0xb"]
+        self.assertEqual((4, 3, 4), (
+            sparse["inputs"][0]["mesa_last_bit_span"],
+            sparse["inputs"][0]["consumed_components"],
+            sparse["inputs"][0]["packed_end"]))
+        self.assertEqual((1, 5, [30, 0, 0, 0]), (
+            sparse["link"]["cnt"], sparse["link"]["max_loc"],
+            sparse["link"]["varmask"]))
+        self.assertEqual({"slot": 32, "regid": 8, "compmask": 0xb, "loc": 1},
+                         sparse["link"]["vars"][0])
+
+        multi = synthetic["multi_sparse_disjoint_packed"]
+        self.assertEqual([(3, 0, 3), (2, 3, 5)], [
+            (item["consumed_components"], item["packed_start"], item["packed_end"])
+            for item in multi["inputs"]])
+        self.assertEqual([(0xb, 0), (0x5, 3)], [
+            (item["compmask"], item["loc"]) for item in multi["link"]["vars"]])
+        # Actual packed ranges are disjoint [0,3)+[3,5), while Mesa's
+        # util_last_bit varmask conservatively marks [0,4)+[3,6).
+        self.assertEqual((2, 6, [63, 0, 0, 0]), (
+            multi["link"]["cnt"], multi["link"]["max_loc"],
+            multi["link"]["varmask"]))
+        self.assertEqual("slot 32: IR3 component mask is empty",
+                         synthetic["reject_zero_mask"]["reason"])
+        self.assertIn("exceeds declared mask", synthetic["reject_mask_exceeds_declared"]["reason"])
+        self.assertIn("exceeds total_in", synthetic["reject_packed_overrun"]["reason"])
+        self.assertIn("overlaps another input", synthetic["reject_packed_overlap"]["reason"])
+
+        stib = {item["name"]: item for item in report["stib_typed_sources"]["cases"]}
+        for name, case in stib.items():
+            self.assertEqual(case["expected_accept"], case["accepted"], name)
+        for name in ("a5_f16_src1_half", "a5_u16_src1_half", "a5_s16_src1_half",
+                     "a6_f16_src3_half", "a6_u16_src3_half", "a6_s16_src3_half"):
+            self.assertTrue(stib[name]["accepted"], name)
+        for name in ("a5_f16_src1_full", "a5_f32_src1_half", "a5_f16_src2_half",
+                     "a5_f16_src3_half", "a6_f16_src1_half_only", "a6_f16_src3_full"):
+            self.assertFalse(stib[name]["accepted"], name)
+
+    def test_half_varying_direction_and_cpu_reference_are_distinct(self):
+        report = load("20g81-air-ir3-report.json")
+        semantics = report["half_varying_semantics"]
+        vectors = semantics["conversion_vectors"]
+        self.assertEqual(22, len(vectors))
+        self.assertTrue(all(item["exact_roundtrip"] for item in vectors))
+        by_key = {(item["kind"], item["source_16"]): item for item in vectors}
+        self.assertEqual((0x3F800000, 0x3C00), (
+            by_key[("float16", 0x3C00)]["widened_32"],
+            by_key[("float16", 0x3C00)]["narrowed_16"]))
+        self.assertEqual(0xFFFF8000, by_key[("int16", 0x8000)]["widened_32"])
+        self.assertEqual(0x0000FFFF, by_key[("uint16", 0xFFFF)]["widened_32"])
+        self.assertIsNone(semantics["unsigned_16bit_real_pair"])
+        self.assertIn("u2u32/u2u16", semantics["note"])
+
+        pairs = {item["label"]: item for item in semantics["real_pairs"]}
+        self.assertEqual({"float16_flat", "int16_flat"}, set(pairs))
+        for item in pairs.values():
+            self.assertFalse(item["vs_output"]["half"])
+            self.assertFalse(item["fs_input"]["half"])
+            self.assertFalse(item["hardware_value_verified"])
+            self.assertTrue(any("ldlv.u32" in line for line in item["fs_key_instructions"]))
+        self.assertTrue(any("cov.f16f32" in line
+                            for line in pairs["float16_flat"]["vs_key_instructions"]))
+        self.assertTrue(any("cov.f32f16" in line
+                            for line in pairs["float16_flat"]["fs_key_instructions"]))
+        self.assertTrue(any("cov.s16s32" in line
+                            for line in pairs["int16_flat"]["vs_key_instructions"]))
+        self.assertTrue(any("cov.s32s16" in line
+                            for line in pairs["int16_flat"]["fs_key_instructions"]))
+
+        additional = report["stage_link"]["additional_positive"]
+        by_pair = {item["pair"]: item["result"] for item in additional}
+        half_link = by_pair["RenderBox#27 path_exterior_vertex -> RenderBox#30 path_exterior_fragment"]
+        self.assertTrue(half_link["link"]["called"])
+        self.assertEqual([3, 1, 1, 1],
+                         [item["compmask"] for item in half_link["link"]["vars"]])
+        int_link = by_pair["RenderBox#18 stroke_joins_vertex -> RenderBox#21 stroke_joins_fragment"]
+        self.assertTrue(int_link["link"]["called"])
+        self.assertEqual(16, int_link["link"]["max_loc"])
 
     def test_board_and_firmware_evidence_are_pinned_metadata_only(self):
         board = load("20g81-board-inventory.json")

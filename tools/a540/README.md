@@ -55,9 +55,15 @@ Hakios patches. That patch is not a validator waiver:
   widened by an explicit full-width load plus `f2f16`/`i2i16`/`u2u16`
   conversion, preserving the A5xx `ldlv` type rule and supplying the half
   destination requested by NIR.
+- A5xx VPC outputs have no half/full selector. A 16-bit vertex output is now
+  widened numerically (`f2f32`/`i2i32`/`u2u32`) before `end`, so the value sent
+  over VPC is f32/s32/u32; the fragment stage explicitly narrows matching
+  16-bit flat inputs after `ldlv.u32`.
 - A5xx `stib` stores its typed value in source 1; A6xx stores it in source 3.
-  Validation now checks the operand position for the compiled generation while
-  still rejecting half precision in the image base, coordinates, and offset.
+  The shared `ir3_validate_stib_types()` predicate checks operand position and
+  type for both generations and rejects half precision in image base,
+  coordinates, and offset. Synthetic positive/negative cases cover f16/u16/s16
+  at src1 on gen5 and src3 on gen6.
 
 The tool first queries the real Freedreno device table for physical ID
 `0x05040001`, requires `FD540`/gen 5, and compiles a minimal control. It then
@@ -68,9 +74,21 @@ with these checks:
   wrong-entry and wrong-stage probes must be refused with status 5
 - NIR/AIR resources and varyings match in name, slot, width, base type,
   interpolation mode, IR3 component mask, and flat/no-perspective semantics
-- stage-link prechecks cover missing VS output, width mismatch, base-type
-  mismatch, and same-slot name mismatch; a precheck refusal must report
-  `link.called=false`
+- stage-link prechecks distinguish declared width, actual consumed components
+  (`popcount(compmask)`), and packed VPC `inloc` span. Partial (`0x3`) and sparse
+  (`0xb`) masks are accepted only when every bit is within the declared width,
+  the packed span fits `total_in`, and packed ranges do not overlap. Empty,
+  out-of-width, out-of-range, and overlapping cases are rejected with
+  `link.called=false`.
+- synthetic stage-link cases record Mesa 25.0.7 `ir3_link_shaders()` results.
+  In particular, sparse `0xb` consumes three packed locations but Mesa's
+  `util_last_bit` varmask conservatively marks four; the report preserves both
+  facts rather than approximating one with the other
+- real 16-bit VS/FS pairs come from RenderBox #27/#30 (half) and #18/#21
+  (signed int), with a CPU bit-level reference for half, signed, and unsigned
+  representative/boundary values. Real disassembly must show `cov.f16f32` /
+  `cov.f32f16` and `cov.s16s32` / `cov.s32s16`; hardware value semantics remain
+  explicitly unverified
 - RenderBox #5 function constant 1 (`i1`) is tested in missing, explicit-zero,
   and explicit-nonzero variants; the report marks every variant as synthetic
   rather than a real CoreAnimation constant and records bits, supplied state,
