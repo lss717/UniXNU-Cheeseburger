@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "compiler/air/air_module.h"
 #include "compiler/air/nir_air.h"
 #include "compiler/glsl_types.h"
 #include "freedreno_dev_info.h"
@@ -52,7 +53,13 @@ compile_air(struct ir3_compiler *compiler, const char *path, const char *expecte
       fprintf(stderr, "cannot read %s: %s\n", path, strerror(errno));
       return NULL;
    }
-   const struct air_to_nir_options options = { .library_wrapper = false };
+   struct air_constant_value *constants = NULL;
+   unsigned num_constants = air_module_function_constants(NULL, bitcode, size, &constants);
+   const struct air_to_nir_options options = {
+      .constants = constants,
+      .num_constants = num_constants,
+      .library_wrapper = false,
+   };
    struct air_shader_info info;
    const char *error = NULL;
    nir_shader *nir = air_to_nir(NULL, bitcode, size, NULL, &options,
