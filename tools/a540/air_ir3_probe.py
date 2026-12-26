@@ -249,6 +249,35 @@ def bison_version(env: dict[str, str]) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
+
+def ensure_zlib(workdir: Path, spec: dict[str, Any], env: dict[str, str], jobs: int) -> Path:
+    pin = spec["upstream"]["zlib"]
+    cache = _ensure_managed(workdir / "cache", workdir)
+    cache.mkdir(parents=True, exist_ok=True)
+    archive = cache / f"zlib-{pin['version']}.tar.gz"
+    if not archive.exists():
+        print(f"download {pin['url']}")
+        urllib.request.urlretrieve(pin["url"], archive)
+    require(archive.stat().st_size == pin["bytes"], "zlib archive size differs from the pin")
+    _verify_file(archive, pin["sha256"], f"zlib {pin['version']} archive")
+    prefix = _ensure_managed(workdir / "deps/zlib", workdir)
+    source = _ensure_managed(workdir / "sources" / f"zlib-{pin['version']}", workdir)
+    if not (prefix / "include/zlib.h").is_file():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        if not source.is_dir():
+            with tarfile.open(archive, "r:gz") as archive_file:
+                archive_file.extractall(source.parent)
+        run(["sh", "./configure", f"--prefix={prefix}"], cwd=source, env=env, timeout=120)
+        run(["make", f"-j{jobs}"], cwd=source, env=env, timeout=300)
+        run(["make", "install"], cwd=source, env=env, timeout=120)
+    require((prefix / "include/zlib.h").is_file(), "zlib install did not produce zlib.h")
+    pkg_dirs = [prefix / "lib/pkgconfig", prefix / "lib64/pkgconfig", *[item.parent for item in prefix.rglob("zlib.pc")]]
+    env["PKG_CONFIG_PATH"] = os.pathsep.join([*(str(item) for item in sorted(set(pkg_dirs))), env.get("PKG_CONFIG_PATH", "")])
+    env["CPATH"] = str(prefix / "include") + os.pathsep + env.get("CPATH", "")
+    env["LIBRARY_PATH"] = str(prefix / "lib") + os.pathsep + env.get("LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = str(prefix / "lib") + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    return prefix
+
 def build_tools(workdir: Path, spec: dict[str, Any], jobs: int) -> dict[str, Any]:
     hakios = ensure_hakios(workdir, spec)
     mesa = ensure_mesa_source(workdir, spec, None)
@@ -258,19 +287,22 @@ def build_tools(workdir: Path, spec: dict[str, Any], jobs: int) -> dict[str, Any
     version = bison_version(env)
     require(version >= (3, 0), f"bison >= 3.0 is required; found {version[0]}.{version[1]}")
     ensure_libdrm(workdir, spec, venv, env)
+    ensure_zlib(workdir, spec, env, jobs)
     build = _ensure_managed(workdir / "build/mesa", workdir)
     meson = venv / "bin/meson"
+    options = [
+        "-Dplatforms=", "-Dgallium-drivers=freedreno", "-Dfreedreno-kmds=msm",
+        "-Dvulkan-drivers=", "-Dglx=disabled", "-Degl=disabled", "-Dgbm=disabled",
+        "-Dllvm=disabled", "-Dopengl=true", "-Dgles2=enabled", "-Dshader-cache=disabled",
+        "-Dvalgrind=disabled", "-Dlibunwind=disabled", "-Dglvnd=disabled", "-Dvideo-codecs=",
+        "-Dtools=", "-Dgallium-vdpau=disabled", "-Dgallium-va=disabled", "-Dgallium-xa=disabled",
+        "-Dlmsensors=disabled", "-Dbuild-tests=false", "-Dzstd=disabled", "-Dzlib=enabled",
+        "-Dxmlconfig=disabled", "-Dexpat=disabled",
+    ]
     if not (build / "build.ninja").is_file():
-        options = [
-            "-Dplatforms=", "-Dgallium-drivers=freedreno", "-Dfreedreno-kmds=msm",
-            "-Dvulkan-drivers=", "-Dglx=disabled", "-Degl=disabled", "-Dgbm=disabled",
-            "-Dllvm=disabled", "-Dopengl=true", "-Dgles2=enabled", "-Dshader-cache=disabled",
-            "-Dvalgrind=disabled", "-Dlibunwind=disabled", "-Dglvnd=disabled", "-Dvideo-codecs=",
-            "-Dtools=", "-Dgallium-vdpau=disabled", "-Dgallium-va=disabled", "-Dgallium-xa=disabled",
-            "-Dlmsensors=disabled", "-Dbuild-tests=false", "-Dzstd=disabled", "-Dzlib=disabled",
-            "-Dxmlconfig=disabled", "-Dexpat=disabled",
-        ]
         run([meson, "setup", build, mesa, "--buildtype=debugoptimized", *options], env=env, timeout=600)
+    else:
+        run([meson, "setup", "--reconfigure", build, mesa, *options], env=env, timeout=600)
     run(["ninja", "-C", build, f"-j{jobs}",
          "src/compiler/air/air2nir",
          "src/gallium/drivers/freedreno/ir3_compiler",
