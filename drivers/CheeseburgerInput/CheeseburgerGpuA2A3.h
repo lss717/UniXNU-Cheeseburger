@@ -78,6 +78,45 @@ static inline uint64_t elapsedUs(uint64_t start_ticks)
     return ns / 1000ULL;
 }
 
+static inline uint64_t ticksUs(uint64_t delta_ticks)
+{
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(delta_ticks, &ns);
+    return ns / 1000ULL;
+}
+
+struct SpinOutcome {
+    uint64_t elapsed_us;
+    bool reached;
+    bool frozen;
+    bool overshoot;
+};
+
+// Bounded short spin using mach_absolute_time (interrupts and preemption
+// remain enabled).  No IODelay/IOPause here: IODelay(5) was measured at
+// ~20086 us on this kernel.  If time does not advance or the spin is
+// preempted beyond the phase limit, the caller must take the safe path.
+static inline SpinOutcome spinForUs(uint32_t target_us, uint32_t max_iters,
+                                    uint64_t phase_max_us)
+{
+    const uint64_t start = mach_absolute_time();
+    uint64_t last = start;
+    bool advanced = false;
+    for (uint32_t i = 0U; i < max_iters; ++i) {
+        const uint64_t now = mach_absolute_time();
+        if (now != last) advanced = true;
+        last = now;
+        if (ticksUs(now - start) >= target_us) break;
+        __asm__ volatile("yield" ::: "memory");
+    }
+    SpinOutcome o;
+    o.elapsed_us = ticksUs(last - start);
+    o.reached = o.elapsed_us >= target_us;
+    o.frozen = !advanced && target_us != 0U;
+    o.overshoot = o.elapsed_us > phase_max_us;
+    return o;
+}
+
 static inline void setFirstErr(Summary &s, const char *reason)
 {
     if (s.first_error == nullptr || strcmp(s.first_error, "none") == 0) {
@@ -304,10 +343,16 @@ static inline void runGpuA2A3Once(void)
     uint32_t epolls = 0U;
     uint32_t eraw = recheck;
     a2a2::EnableObs eobs = a2a2::EnableObs::StillHalted;
+    bool timer_failed = false;
     for (;;) {
         if (epolls == 0U) sum.enable_delay_start_us = elapsedUs(t_hold);
-        IODelay(epolls == 0U ? res.enable_pre_delay_us : res.poll_delay_us);
+        const uint32_t wait_us = epolls == 0U ? res.enable_pre_delay_us : res.poll_delay_us;
+        const SpinOutcome sp = spinForUs(
+            wait_us, epolls == 0U ? kSpinMaxItersPreDelay : kSpinMaxItersShort,
+            res.enable_deadline_us);
         if (epolls == 0U) sum.enable_delay_end_us = elapsedUs(t_hold);
+        if (sp.frozen) { setFirstErr(sum, "timer-frozen"); timer_failed = true; break; }
+        if (sp.overshoot) { setFirstErr(sum, "spin-overshoot"); timer_failed = true; break; }
         eraw = readState32(gcc, res.bimc_gfx_offset);
         ++sum.reads;
         ++epolls;
@@ -328,11 +373,17 @@ static inline void runGpuA2A3Once(void)
     sum.enable_polls = epolls;
     sum.enable_elapsed_us = elapsedUs(t_hold);
     sum.enable_raw = eraw;
-    if (eobs == a2a2::EnableObs::StillHalted) setFirstErr(sum, "enable-timeout");
-    else if (eobs == a2a2::EnableObs::Lost) setFirstErr(sum, "enable-bit-lost");
-    else if (eobs == a2a2::EnableObs::Invalid) setFirstErr(sum, "enable-poll-invalid");
+    if (!timer_failed) {
+        if (eobs == a2a2::EnableObs::StillHalted) setFirstErr(sum, "enable-timeout");
+        else if (eobs == a2a2::EnableObs::Lost) setFirstErr(sum, "enable-bit-lost");
+        else if (eobs == a2a2::EnableObs::Invalid) setFirstErr(sum, "enable-poll-invalid");
+    }
+    if (strcmp(sum.first_error, "none") != 0) blocker = sum.first_error;
 
     int cx_attempt = 0;   // 0 = not attempted, 1 = attempted
+    uint64_t hold_before_cx_us = 0U;
+    uint64_t cx_fb_us = 0U;
+    uint64_t cx_settle_us = 0U;
     if (strcmp(sum.first_error, "none") == 0 && !sum.enable_late_on) {
         // ---- during ----
         readGccSample(gcc, res, sum.during, sum.reads);
@@ -342,49 +393,87 @@ static inline void runGpuA2A3Once(void)
         if (!adm.ready) {
             blocker = adm.first_blocker;
         } else {
-            // Re-read both CX registers immediately before the write.
-            const uint32_t gdscr_re = readState32(gpucc, res.cx_gdscr_offset);
-            const uint32_t hw_re = readState32(gpucc, res.cx_hw_ctrl_offset);
-            sum.reads += 2U;
-            if (gdscr_re != sum.during.cx_gdscr || hw_re != sum.during.cx_hw_ctrl) {
-                blocker = "cx-concurrent-change-before-write";
+            // Current-time hold check (not the old enable poll elapsed) and
+            // immediate control-ownership re-check before any CX write.
+            hold_before_cx_us = elapsedUs(t_hold);
+            if (hold_before_cx_us > res.enable_deadline_us) {
+                blocker = "hold-late-before-cx-write";
             } else {
-                CxReqAction act = cxReqBegin(cx, sum);
-                if (act != CxReqAction::WriteRequest) {
-                    blocker = cxReqFirstError(cx);
+                const uint32_t own_raw = readState32(gcc, res.bimc_gfx_offset);
+                ++sum.reads;
+                const uint32_t gdscr_re = readState32(gpucc, res.cx_gdscr_offset);
+                const uint32_t hw_re = readState32(gpucc, res.cx_hw_ctrl_offset);
+                sum.reads += 2U;
+                if (branchClockState(own_raw) != ClockState::On) {
+                    blocker = "hold-lost-before-cx-write";
+                } else if (gdscr_re != sum.during.cx_gdscr ||
+                           hw_re != sum.during.cx_hw_ctrl) {
+                    blocker = "cx-concurrent-change-before-write";
                 } else {
-                    cx_attempt = 1;
-                    const uint32_t cx_req = cxRequestValue(gdscr_re);
-                    writeState32(gpucc, res.cx_gdscr_offset, cx_req);
-                    act = cxReqRequestWritten(cx, cx_req);
-                    const uint64_t t_cx = mach_absolute_time();
-                    uint32_t fraw = 0U;
-                    for (;;) {
-                        IODelay(res.poll_delay_us);
-                        fraw = readState32(gpucc, res.cx_hw_ctrl_offset);
-                        sum.reads++;
-                        const uint64_t fus = elapsedUs(t_cx);
-                        act = cxReqFeedbackObserved(cx, fraw, fus);
-                        if (act != CxReqAction::PollFeedback) break;
-                    }
-                    // withdraw check (fresh GDSCR read)
-                    const uint32_t gdscr_w = readState32(gpucc, res.cx_gdscr_offset);
-                    sum.reads++;
-                    act = cxReqWithdrawObserved(cx, gdscr_w);
-                    if (act == CxReqAction::WriteWithdraw) {
-                        const uint32_t cx_wd = cxWithdrawValue(gdscr_w);
-                        writeState32(gpucc, res.cx_gdscr_offset, cx_wd);
-                        act = cxReqWithdrawWritten(cx, cx_wd);
-                    }
-                    if (act == CxReqAction::ReadAfterSettle) {
-                        IODelay(res.cx_withdraw_settle_us);
-                        const uint32_t gdscr_s = readState32(gpucc, res.cx_gdscr_offset);
-                        const uint32_t hw_s = readState32(gpucc, res.cx_hw_ctrl_offset);
-                        sum.reads += 2U;
-                        (void)cxReqSettled(cx, gdscr_s, hw_s);
-                    }
-                    if (cx.withdraw_state != CxWithdrawState::Confirmed) {
+                    CxReqAction act = cxReqBegin(cx, sum);
+                    if (act != CxReqAction::WriteRequest) {
                         blocker = cxReqFirstError(cx);
+                    } else {
+                        cx_attempt = 1;
+                        const uint32_t cx_req = cxRequestValue(gdscr_re);
+                        const uint64_t t_cx = mach_absolute_time();  // before the write
+                        writeState32(gpucc, res.cx_gdscr_offset, cx_req);
+                        act = cxReqRequestWritten(cx, cx_req);
+                        uint32_t fraw = 0U;
+                        bool fb_timer_failed = false;
+                        for (;;) {
+                            const SpinOutcome fsp = spinForUs(
+                                res.poll_delay_us, kSpinMaxItersShort,
+                                res.cx_feedback_deadline_us);
+                            if (fsp.frozen || fsp.overshoot) {
+                                fb_timer_failed = true;
+                                blocker = fsp.frozen ? "cx-timer-frozen"
+                                                     : "cx-spin-overshoot";
+                                break;
+                            }
+                            fraw = readState32(gpucc, res.cx_hw_ctrl_offset);
+                            ++sum.reads;
+                            const uint64_t fus = elapsedUs(t_cx);
+                            cx_fb_us = fus;
+                            act = cxReqFeedbackObserved(cx, fraw, fus);
+                            if (act != CxReqAction::PollFeedback) break;
+                        }
+                        if (!fb_timer_failed) {
+                            cx_fb_us = elapsedUs(t_cx);
+                            // withdraw check (fresh GDSCR read)
+                            const uint32_t gdscr_w = readState32(gpucc, res.cx_gdscr_offset);
+                            ++sum.reads;
+                            act = cxReqWithdrawObserved(cx, gdscr_w);
+                            if (act == CxReqAction::WriteWithdraw) {
+                                const uint32_t cx_wd = cxWithdrawValue(gdscr_w);
+                                writeState32(gpucc, res.cx_gdscr_offset, cx_wd);
+                                act = cxReqWithdrawWritten(cx, cx_wd);
+                            }
+                            if (act == CxReqAction::ReadAfterSettle) {
+                                const SpinOutcome ssp = spinForUs(
+                                    res.cx_withdraw_settle_us, kSpinMaxItersSettle,
+                                    kSpinSettleMaxUs);
+                                cx_settle_us = ssp.elapsed_us;
+                                if (!ssp.reached || ssp.frozen || ssp.overshoot) {
+                                    // Insufficient settle: never claim Confirmed.
+                                    cx.withdraw_state = CxWithdrawState::Uncertain;
+                                    blocker = ssp.frozen ? "cx-settle-timer-frozen" :
+                                              (ssp.overshoot ? "cx-settle-overshoot"
+                                                             : "cx-settle-wait-short");
+                                } else {
+                                    const uint32_t gdscr_s =
+                                        readState32(gpucc, res.cx_gdscr_offset);
+                                    const uint32_t hw_s =
+                                        readState32(gpucc, res.cx_hw_ctrl_offset);
+                                    sum.reads += 2U;
+                                    (void)cxReqSettled(cx, gdscr_s, hw_s);
+                                }
+                            }
+                            if (cx.withdraw_state != CxWithdrawState::Confirmed &&
+                                strcmp(blocker, "none") == 0) {
+                                blocker = cxReqFirstError(cx);
+                            }
+                        }
                     }
                 }
             }
@@ -406,26 +495,29 @@ static inline void runGpuA2A3Once(void)
         } else {
             const uint32_t rel_value = a2a2::releaseWriteValue(rel_read);
             sum.release_write_value = rel_value;
+            const uint64_t t_rel = mach_absolute_time();   // before the write
             writeState32(gcc, res.bimc_gfx_offset, rel_value);
             ++sum.writes;
             sum.own_clock_opened = false;
-            const uint64_t r0 = mach_absolute_time();
             uint32_t rpolls = 0U;
             uint32_t rraw = rel_value;
             a2a2::ReleaseObs robs = a2a2::ReleaseObs::StillOn;
             for (;;) {
-                IODelay(res.poll_delay_us);
+                const SpinOutcome rsp = spinForUs(res.poll_delay_us, kSpinMaxItersShort,
+                                                  res.release_deadline_us);
+                if (rsp.frozen) { setFirstErr(sum, "release-timer-frozen"); break; }
                 rraw = readState32(gcc, res.bimc_gfx_offset);
                 ++sum.reads;
                 ++rpolls;
                 robs = a2a2::classifyReleaseObservation(rraw);
                 if (robs != a2a2::ReleaseObs::StillOn) break;
                 if (rpolls >= res.max_release_polls) break;
-                if (elapsedUs(r0) > res.release_deadline_us) break;
+                if (elapsedUs(t_rel) > res.release_deadline_us) break;
             }
             sum.release_polls = rpolls;
-            sum.release_elapsed_us = elapsedUs(r0);
+            sum.release_elapsed_us = elapsedUs(t_rel);
             sum.release_poll_raw = rraw;
+            sum.release_late = sum.release_elapsed_us > res.release_deadline_us;
             sum.recovery = a2a2::releaseRecoveryName(robs);
             if (robs == a2a2::ReleaseObs::NotStuck) setFirstErr(sum, "release-write-not-stuck");
             else if (robs == a2a2::ReleaseObs::Invalid) setFirstErr(sum, "release-poll-invalid");
@@ -487,6 +579,29 @@ static inline void runGpuA2A3Once(void)
               sum.recovery);
     }
 
+    if (strcmp(blocker, "none") == 0 && sum.first_error != nullptr &&
+        strcmp(sum.first_error, "none") != 0) {
+        blocker = sum.first_error;
+    }
+    if (strcmp(blocker, "none") == 0 && strcmp(cxReqFirstError(cx), "none") != 0) {
+        blocker = cxReqFirstError(cx);
+    }
+    IOLog("CB-GA23 stage=result blocker=%s cx_first_error=%s hw_ctrl=%08x "
+          "hold_us=%llu enable_us=%llu cx_fb_us=%llu cx_settle_us=%llu "
+          "release_us=%llu total_us=%llu bimc_writes=%u cx_writes=%u "
+          "withdraw=%s retained=%s late_on=%u release_late=%u\n",
+          blocker, cxReqFirstError(cx),
+          sum.during.cx_read ? sum.during.cx_hw_ctrl : sum.before.cx_hw_ctrl,
+          (unsigned long long)(hold_before_cx_us != 0U ? hold_before_cx_us
+                                                       : sum.enable_elapsed_us),
+          (unsigned long long)sum.enable_elapsed_us,
+          (unsigned long long)cx_fb_us,
+          (unsigned long long)cx_settle_us,
+          (unsigned long long)sum.release_elapsed_us,
+          (unsigned long long)total_us,
+          sum.writes, cx.writes,
+          cxWithdrawStateName(cx.withdraw_state), retained,
+          sum.enable_late_on ? 1U : 0U, sum.release_late ? 1U : 0U);
     const char *cx_result = cxOutcomeName(cx);
     finishA3(sum, cx, blocker, cx_result, retained, total_us);
     gpucc_map->release();

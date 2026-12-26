@@ -233,6 +233,9 @@ struct Summary {
     uint64_t enable_delay_start_us;
     uint64_t enable_delay_end_us;
     uint64_t enable_first_read_us;
+    uint64_t cx_feedback_elapsed_us;
+    uint64_t cx_settle_us;
+    bool release_late;
     const char *recovery;
     const char *first_error;
 };
@@ -557,6 +560,7 @@ static inline CxReqAction cxReqRequestWritten(CxRequestMachine &m, uint32_t writ
     if (m.phase != CxReqPhase::RequestWrite) return CxReqAction::None;
     ++m.writes;
     m.own_request = true;
+    m.withdraw_state = CxWithdrawState::Uncertain;  // request is active
     m.request_raw = written;
     m.feedback_polls = 0U;
     m.phase = CxReqPhase::FeedbackPoll;

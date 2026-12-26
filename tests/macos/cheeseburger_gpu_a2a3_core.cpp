@@ -38,6 +38,10 @@ struct Scenario {
     uint32_t withdraw_read_gdscr = 0x00222000U;
     uint32_t settle_gdscr = 0x00222001U;
     uint32_t settle_hw = 0x00005ff4U;
+
+    bool timer_frozen = false;
+    uint64_t hold_before_cx_us = 100U;
+    bool settle_wait_short = false;
 };
 
 struct Result {
@@ -102,7 +106,9 @@ static Result simulate(const Scenario &sc)
     s.enable_polls = 1U;
     s.enable_raw = sc.enable_raw;
     s.enable_elapsed_us = sc.enable_elapsed_us;
-    if (sc.enable_timeout || eobs == a2a2::EnableObs::StillHalted) {
+    if (sc.timer_frozen) {
+        s.first_error = "timer-frozen";
+    } else if (sc.enable_timeout || eobs == a2a2::EnableObs::StillHalted) {
         s.first_error = "enable-timeout";
     } else if (eobs == a2a2::EnableObs::On) {
         if (sc.enable_elapsed_us > a2a2::kEnableDeadlineUs) {
@@ -128,6 +134,8 @@ static Result simulate(const Scenario &sc)
         const PrereqResult adm = evaluateCxWriteAdmission(s);
         if (!adm.ready) {
             r.blocker = adm.first_blocker;
+        } else if (sc.hold_before_cx_us > a2a2::kEnableDeadlineUs) {
+            r.blocker = "hold-late-before-cx-write";
         } else if (sc.recheck_gdscr != s.during.cx_gdscr ||
                    sc.recheck_hw != s.during.cx_hw_ctrl) {
             r.blocker = "cx-concurrent-change-before-write";
@@ -148,7 +156,16 @@ static Result simulate(const Scenario &sc)
                 act = CxReqAction::ReadAfterSettle;
             }
             if (act == CxReqAction::ReadAfterSettle) {
-                (void)cxReqSettled(cx, sc.settle_gdscr, sc.settle_hw);
+                if (sc.settle_wait_short) {
+                    cx.withdraw_state = CxWithdrawState::Uncertain;
+                    r.blocker = "cx-settle-wait-short";
+                } else {
+                    (void)cxReqSettled(cx, sc.settle_gdscr, sc.settle_hw);
+                }
+            }
+            if (cx.first_error != nullptr && std::strcmp(r.blocker, "none") == 0 &&
+                std::strcmp(r.blocker, "cx-settle-wait-short") != 0) {
+                r.blocker = cx.first_error;
             }
         }
     }
@@ -340,6 +357,66 @@ int main()
         assert(r.cx_writes == 0U && !r.cx_requested);
         assert(r.bimc_writes == 2U && r.clock_released);
         assert(std::strcmp(r.blocker, "cx-concurrent-change-before-write") == 0);
+    }
+
+    // Real 20086/20089 us sample from the A2a.3 run: enable on but late-on,
+    // zero CX writes, clock released.
+    {
+        Scenario sc;
+        sc.enable_elapsed_us = 20086U;
+        Result r = simulate(sc);
+        assert(r.enable_late_on);
+        assert(std::strcmp(r.blocker, "enable-late-on") == 0);
+        assert(r.cx_writes == 0U && !r.cx_requested && r.bimc_writes == 2U);
+    }
+    {
+        Scenario sc;
+        sc.enable_elapsed_us = 20089U;
+        Result r = simulate(sc);
+        assert(r.enable_late_on && r.cx_writes == 0U);
+    }
+
+    // Hold succeeded on time, but by the time of the CX write the current
+    // clock says the hold is already older than the deadline: no CX write.
+    {
+        Scenario sc;
+        sc.hold_before_cx_us = a2a2::kEnableDeadlineUs + 1U;
+        Result r = simulate(sc);
+        assert(std::strcmp(r.blocker, "hold-late-before-cx-write") == 0);
+        assert(r.cx_writes == 0U && r.bimc_writes == 2U && r.clock_released);
+    }
+
+    // Frozen monotonic clock: safe path, no CX write, clock released.
+    {
+        Scenario sc;
+        sc.timer_frozen = true;
+        Result r = simulate(sc);
+        assert(std::strcmp(r.blocker, "timer-frozen") == 0);
+        assert(r.cx_writes == 0U && r.bimc_writes == 2U && r.clock_released);
+    }
+
+    // CX feedback timeout: state stays off after the request, but the model
+    // still withdraws and confirms; reported as cx-enable-timeout.
+    {
+        Scenario sc;
+        sc.feedback_raw = 0x00005ff4U;  // hw_ctrl bit31 never set
+        sc.feedback_elapsed_us = kCxFeedbackDeadlineUs;
+        Result r = simulate(sc);
+        assert(std::strcmp(r.blocker, "cx-enable-timeout") == 0);
+        assert(r.cx_writes == 2U);
+        assert(r.withdraw_state == CxWithdrawState::Confirmed);
+        assert(r.clock_released && r.bimc_writes == 2U);
+    }
+
+    // Settle wait shorter than 100 us: cannot claim Confirmed; both the CX
+    // domain and our BIMC_GFX bit are retained.
+    {
+        Scenario sc;
+        sc.settle_wait_short = true;
+        Result r = simulate(sc);
+        assert(std::strcmp(r.blocker, "cx-settle-wait-short") == 0);
+        assert(r.withdraw_state == CxWithdrawState::Uncertain);
+        assert(r.cx_writes == 2U && r.bimc_writes == 1U && !r.clock_released);
     }
 
     // Rejected live admission (gate not on during hold): no CX write.

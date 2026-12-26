@@ -57,6 +57,35 @@ first MMIO return time in microseconds with `mach_absolute_time()` +
 held: every hold-related log line and the fixed-size `Summary` are printed
 only after the hold has been released (or explicitly retained).
 
+### Bounded short spins instead of IODelay
+
+The A2a.3 run measured `delay_start_us=0`, `delay_end_us=20086`,
+`first_read_us=20088`, `elapsed_us=20089`: the ~20 ms was spent inside the
+5 us `IODelay(5)` (preemptible `IOLib`/`clock` path, not hardware latency).
+A2a.3 therefore never calls `IODelay()`/`IOPause()`; it uses a small
+bounded spin (`spinForUs`) over `mach_absolute_time()` differences with
+`absolutetime_to_nanoseconds()` conversion, keeping interrupts and
+preemption enabled.  Budgets: 5 us pre-delay (`kSpinMaxItersPreDelay`),
+1 us poll gaps (`kSpinMaxItersShort`), 100 us CX withdraw settle
+(`kSpinMaxItersSettle`, phase limit 1000 us).  A spin that never advances
+(`timer-frozen`), is preempted past the phase limit (`spin-overshoot` /
+`cx-spin-overshoot` / `cx-settle-overshoot`) or ends short
+(`cx-settle-wait-short`) takes the safe path: no CX escalation, and a
+short settle can never be `withdrawn-confirmed`.  The 2000 us deadline
+is unchanged.
+
+Before the CX write the adapter re-checks the *current* hold elapsed
+(`elapsedUs(t_hold) > 2000` -> `hold-late-before-cx-write`) and re-reads
+BIMC_GFX (`hold-lost-before-cx-write`) plus both CX registers; it never
+relies on the old enable-poll value.  CX feedback timing and BIMC release
+timing both start **before** their write (`t_cx`, `t_rel`).  A late release
+still distinguishes the observed state (`restored-off` with
+`release_late=1`) from a deadline timeout.  The short `CB-GA23 stage=result`
+line prints the real `blocker`, `cx_first_error`, raw `hw_ctrl`, phase
+durations (`hold_us`, `enable_us`, `cx_fb_us`, `cx_settle_us`,
+`release_us`, `total_us`), `bimc_writes`, `cx_writes`, `withdraw`,
+`retained`, `late_on` and `release_late`.
+
 ## 3. Execution order (same transaction)
 
 1. before sample (GCC + gated GPUCC/CX), baseline must be `0x80000000`

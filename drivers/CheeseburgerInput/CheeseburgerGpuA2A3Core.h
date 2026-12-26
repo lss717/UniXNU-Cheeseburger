@@ -70,6 +70,12 @@ using cheeseburger_gpu_a2a2::kCxWithdrawSettleUs;
 using cheeseburger_gpu_a2a2::kMaxCxFeedbackPolls;
 using cheeseburger_gpu_a2a2::kCxFeedbackDeadlineUs;
 
+// Bounded short-spin budgets (interrupts/preemption stay enabled).
+constexpr uint32_t kSpinMaxItersPreDelay = 40000U;   // 5 us pre-delay
+constexpr uint32_t kSpinMaxItersShort = 20000U;     // 1 us poll gap
+constexpr uint32_t kSpinMaxItersSettle = 200000U;   // 100 us settle
+constexpr uint64_t kSpinSettleMaxUs = 1000U;        // settle phase limit
+
 enum class GateDecision : uint8_t {
     Disabled = 0,
     Enabled = 1,

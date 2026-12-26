@@ -84,6 +84,19 @@ class CheeseburgerGpuA2A3Tests(unittest.TestCase):
         self.assertNotIn('IOLog(', code[hold_pos:rel_pos])
         self.assertIn('cx-concurrent-change-before-write', code)
         self.assertIn('cxReqFeedbackObserved(cx, fraw, fus)', code)
+        # No IODelay/IOPause in the A2a.3 adapter: bounded mach_absolute_time spin.
+        self.assertNotIn('IODelay(', code)
+        self.assertNotIn('IOPause(', code)
+        for token in ('spinForUs(', 'ticksUs(', 'mach_absolute_time()', 'kSpinMaxItersPreDelay',
+                      'kSpinMaxItersShort', 'kSpinMaxItersSettle', 'kSpinSettleMaxUs',
+                      'timer-frozen', 'spin-overshoot', 'hold-late-before-cx-write',
+                      'hold-lost-before-cx-write', 'cx-timer-frozen', 'cx-spin-overshoot',
+                      'cx-settle-wait-short', 'cx-settle-timer-frozen', 'cx-settle-overshoot',
+                      'stage=result', 'release_late=%u', 'hold_us=%llu', 'cx_fb_us=%llu',
+                      'cx_settle_us=%llu'):
+            self.assertIn(token, code)
+        self.assertIn('const uint64_t t_cx = mach_absolute_time();', code)
+        self.assertIn('const uint64_t t_rel = mach_absolute_time();', code)
 
     def test_a2a2_late_on_and_withdraw_state_fixes(self):
         for token in ('enable_late_on', 'enable-late-on', 'cx-late-on',
@@ -99,7 +112,9 @@ class CheeseburgerGpuA2A3Tests(unittest.TestCase):
 
     def test_host_regression_covers_real_sample_races_and_counts(self):
         host = read('tests/macos/cheeseburger_gpu_a2a3_core.cpp')
-        for token in ('20329', 'enable-late-on', 'cx-late-on', 'kEnableDeadlineUs',
+        for token in ('20329', '20086', '20089', 'enable-late-on', 'cx-late-on',
+                      'hold-late-before-cx-write', 'timer-frozen', 'cx-enable-timeout',
+                      'cx-settle-wait-short', 'kEnableDeadlineUs',
                       'kCxFeedbackDeadlineUs', 'cx-concurrent-change-before-write',
                       'cx-hw-control', 'cx-sw-override', 'cx-withdraw-not-stuck',
                       'cx-settle-sentinel', 'cx-feedback-sentinel',
