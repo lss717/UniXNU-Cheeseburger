@@ -176,7 +176,7 @@ class TargetManifestTests(unittest.TestCase):
 class CompactInventoryTests(unittest.TestCase):
     def test_compact_inventory_drops_raw_module_metadata(self):
         report = {
-            "schema": 1, "target": {"x": 1}, "tool": {"llvm": "20"}, 
+            "schema": 1, "target": {"x": 1}, "tool": {"llvm": "20"},
             "inputs": [{"name": "A", "bytes": 1, "sha256": "aa", "functions": 1,
                         "stages_from_type": {"vertex": 1}, "extra": "drop"}],
             "modules": [{"library": "A", "index": 0, "name": "f", "container_type": 0,

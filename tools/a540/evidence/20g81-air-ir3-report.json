@@ -1,0 +1,718 @@
+{
+  "gen5_control": {
+    "chip_query": {
+      "chip": 5,
+      "chip_id": "0x05040001",
+      "fd_dev_gen": 5,
+      "gpu_id": 540,
+      "highest_bank_bit": 15,
+      "name": "FD540",
+      "num_sp_cores": 4,
+      "tile_max_h": 4064,
+      "tile_max_w": 1024
+    },
+    "tgsi_to_nir_to_ir3": {
+      "disassembly_lines": 48,
+      "instruction_like_lines": 32,
+      "line_count": 48,
+      "max_register_number": 4,
+      "register_numbers": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "sha256": "d2b405a14027ad3ba1b2d37eb8bb5fb46b400855f2ea1db2e1e8faa2031e1329"
+    }
+  },
+  "host": {
+    "machine": "x86_64",
+    "python": "3.12.13",
+    "system": "Linux"
+  },
+  "policies": {
+    "air_bitcode_in_report": false,
+    "hardware_access": false,
+    "original_proprietary_files_modified": false,
+    "proprietary_content_in_report": false,
+    "rpm_access": false
+  },
+  "qualification": {
+    "air_container": true,
+    "hardware": false,
+    "ir3": true,
+    "ir3_stage_link_registers": true,
+    "nir": true,
+    "pixels": false
+  },
+  "schema": 1,
+  "shaders": {
+    "QuartzCore#17": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 104,
+          "instruction_like_lines": 70,
+          "line_count": 337,
+          "max_register_number": 5,
+          "register_numbers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "sha256": "b6dbde1ad81b2f5460c71a587af6e9c793052059353a16ace14d8aa0e6afe246"
+        },
+        "saved_as": "disasm/QuartzCore-17.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "22de9a7742fb452a892544410a528864e850dc9cd69a39fe9899f825ac4f56d0",
+        "name": "upsample_frag_lpf",
+        "wrapper_sha256": "66794256678d3e1b59e015245036c913f98e04717f8ba98ea74283d9416a99d7"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "texmat0",
+              "slot": 32
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "axis",
+              "slot": 33
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "texcoord0",
+              "slot": 34
+            },
+            {
+              "id": -1,
+              "index": 3,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "texture0",
+              "read": 1,
+              "resource_kind": 3,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "sampler0",
+              "read": 1,
+              "resource_kind": 5,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 6,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "edr_scale",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 4,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "upsample_frag_lpf",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.sample_texture_2d.v4f32,air.dot.v2f32,air.mix.v2f32,air.fast_floor.v2f32",
+          "container": "-",
+          "nir_instrs": 211,
+          "reader": "ok",
+          "selected_module": "upsample_frag_lpf",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-17.nir",
+        "text_sha256": "7e6f99523f156fdb845f26df827375a8c289752843d50b812e4ac46092da7e6d"
+      }
+    },
+    "QuartzCore#2": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 62,
+          "instruction_like_lines": 27,
+          "line_count": 173,
+          "max_register_number": 5,
+          "register_numbers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "sha256": "2d38a94e4668c53dbc806748d805e1633ebd9f261cd261df807aeea3ab763708"
+        },
+        "saved_as": "disasm/QuartzCore-2.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "590d0de59bb7fc64e81e059105517472da7476e81782f6c251aaf4988c5c8030",
+        "name": "upsample_vert_lpf",
+        "wrapper_sha256": "47a87d4b64ed2ec9ceb781c8a8a70887ddf187440031bb737ec5b5983f3429e5"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "bits": 32,
+              "components": 4,
+              "decl": "float4",
+              "driver_location": 0,
+              "fc": "-",
+              "index": 0,
+              "kind": "attribute",
+              "location": "VERT_ATTRIB_GENERIC0",
+              "name": "position",
+              "type": "float",
+              "used": "yes"
+            },
+            {
+              "bits": 32,
+              "components": 2,
+              "decl": "float2",
+              "driver_location": 1,
+              "fc": "-",
+              "index": 1,
+              "kind": "attribute",
+              "location": "VERT_ATTRIB_GENERIC1",
+              "name": "texcoord0",
+              "type": "float",
+              "used": "yes"
+            },
+            {
+              "bits": 32,
+              "components": 4,
+              "decl": "float4",
+              "driver_location": -1,
+              "fc": "-",
+              "index": 3,
+              "kind": "attribute",
+              "location": "VERT_ATTRIB_GENERIC3",
+              "name": "color",
+              "type": "float",
+              "used": "no"
+            },
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "generated(7texmat0Dv4_f)",
+              "slot": 32
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "generated(4axisDv2_f)",
+              "slot": 33
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "generated(9texcoord0Dv2_f)",
+              "slot": 34
+            },
+            {
+              "id": -1,
+              "index": 2,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "mvp_matrix",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 3,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "texmat0",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 16,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 5,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "axis",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 8,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "upsample_vert_lpf",
+            "inputs_read": "0x18000",
+            "stage": "MESA_SHADER_VERTEX",
+            "vertex_attributes": "3",
+            "vertex_attributes_read": "0x3"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "",
+          "container": "-",
+          "nir_instrs": 88,
+          "reader": "ok",
+          "selected_module": "upsample_vert_lpf",
+          "stage": "vertex",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-2.nir",
+        "text_sha256": "9d1fee10433990842b35c29c9ecf35d8bf8b16f4ac79b9d484abbdb697046ae2"
+      }
+    },
+    "RenderBox#0": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 54,
+          "instruction_like_lines": 24,
+          "line_count": 151,
+          "max_register_number": 2,
+          "register_numbers": [
+            0,
+            1,
+            2
+          ],
+          "sha256": "410f4315500eb6084437ae031413fc2746b5440159730def9276fefcce7a1433"
+        },
+        "saved_as": "disasm/RenderBox-0.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "06a19ff3f883ba068f60bf73bc94decbc086e978d991684fc3dfd0edf0a3d52d",
+        "name": "plane__vertex",
+        "wrapper_sha256": "818f38981a45bcb0761ec00788fb0269d309c9d3a8e2960a40d4ac7f2811b225"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "globals",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 28,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "plane__vertex",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_VERTEX",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.fma.v2f32",
+          "container": "-",
+          "nir_instrs": 81,
+          "reader": "ok",
+          "selected_module": "plane__vertex",
+          "stage": "vertex",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-0.nir",
+        "text_sha256": "6c8718542e93205a59e84738fd8cf42f6126b0db5d4ea2c4f979ee2d6d913ac0"
+      }
+    },
+    "RenderBox#5": {
+      "ir3": {
+        "disassembly": {
+          "disassembly_lines": 35,
+          "instruction_like_lines": 15,
+          "line_count": 109,
+          "max_register_number": 63,
+          "register_numbers": [
+            0,
+            63
+          ],
+          "sha256": "9677fff39d18c70888f2c6af0bebccd1ad7d96dd909cd83085dd944f001db7d0"
+        },
+        "saved_as": "disasm/RenderBox-5.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "6b0cd7a0f73ec9c38c465d8edecabc180d7851ad38bd924f8dcd1b05ec0044a5",
+        "name": "plane_color_fragment",
+        "wrapper_sha256": "b8b8179c0a9def52a374d1329e1edd9849b7be7e72fb4c171774af9cdb31c1c2"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "globals",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 36,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "plane_color_fragment",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": [
+            "the function constant RB::Shader::Constant::_format_state (index 1, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ]
+        },
+        "report": {
+          "calls": "",
+          "container": "-",
+          "fc": 1,
+          "nir_instrs": 57,
+          "notes": "the function constant RB::Shader::Constant::_format_state (index 1, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero",
+          "reader": "ok",
+          "selected_module": "plane_color_fragment",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-5.nir",
+        "text_sha256": "55affbebd8ec71608841963d17269afc569fe7b3659956d6029e5a4320be2958"
+      }
+    }
+  },
+  "stage_link": {
+    "negative": {
+      "chip_id": "0x05040001",
+      "fd_dev_gen": 5,
+      "fs": {
+        "binary_bytes": 640,
+        "code_dwords": 160,
+        "constlen": 8,
+        "inputs": [
+          {
+            "bary": true,
+            "compmask": 15,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "regid": 252,
+            "slot": 32,
+            "sysval": false
+          },
+          {
+            "bary": true,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 4,
+            "regid": 252,
+            "slot": 33,
+            "sysval": false
+          },
+          {
+            "bary": true,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 6,
+            "regid": 252,
+            "slot": 34,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 8,
+            "regid": 0,
+            "slot": 56,
+            "sysval": true
+          }
+        ],
+        "instrlen": 5,
+        "max_half_reg": 4294967295,
+        "max_reg": 5,
+        "outputs": [
+          {
+            "half": false,
+            "regid": 7,
+            "slot": 4
+          }
+        ],
+        "shared_size": 0,
+        "type": 4
+      },
+      "gpu_id": 540,
+      "link": {
+        "cnt": 0,
+        "max_loc": 8,
+        "primid_loc": 255,
+        "varmask": [
+          255,
+          0,
+          0,
+          0
+        ],
+        "vars": [],
+        "viewid_loc": 255
+      },
+      "missing_vs_outputs": 3,
+      "name": "FD540",
+      "strict_inputs_have_vs_output": false,
+      "vs": {
+        "binary_bytes": 256,
+        "code_dwords": 64,
+        "constlen": 8,
+        "inputs": [
+          {
+            "bary": false,
+            "compmask": 1,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "regid": 0,
+            "slot": 12,
+            "sysval": true
+          }
+        ],
+        "instrlen": 2,
+        "max_half_reg": 0,
+        "max_reg": 2,
+        "outputs": [
+          {
+            "half": false,
+            "regid": 6,
+            "slot": 0
+          }
+        ],
+        "shared_size": 0,
+        "type": 0
+      }
+    },
+    "negative_pair": "RenderBox#0 plane__vertex -> QuartzCore#17 upsample_frag_lpf",
+    "positive": {
+      "chip_id": "0x05040001",
+      "fd_dev_gen": 5,
+      "fs": {
+        "binary_bytes": 640,
+        "code_dwords": 160,
+        "constlen": 8,
+        "inputs": [
+          {
+            "bary": true,
+            "compmask": 15,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "regid": 252,
+            "slot": 32,
+            "sysval": false
+          },
+          {
+            "bary": true,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 4,
+            "regid": 252,
+            "slot": 33,
+            "sysval": false
+          },
+          {
+            "bary": true,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 6,
+            "regid": 252,
+            "slot": 34,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 3,
+            "flat": false,
+            "half": false,
+            "inloc": 8,
+            "regid": 0,
+            "slot": 56,
+            "sysval": true
+          }
+        ],
+        "instrlen": 5,
+        "max_half_reg": 4294967295,
+        "max_reg": 5,
+        "outputs": [
+          {
+            "half": false,
+            "regid": 7,
+            "slot": 4
+          }
+        ],
+        "shared_size": 0,
+        "type": 4
+      },
+      "gpu_id": 540,
+      "link": {
+        "cnt": 3,
+        "max_loc": 8,
+        "primid_loc": 255,
+        "varmask": [
+          255,
+          0,
+          0,
+          0
+        ],
+        "vars": [
+          {
+            "compmask": 15,
+            "loc": 0,
+            "regid": 15,
+            "slot": 32
+          },
+          {
+            "compmask": 3,
+            "loc": 4,
+            "regid": 19,
+            "slot": 33
+          },
+          {
+            "compmask": 3,
+            "loc": 6,
+            "regid": 21,
+            "slot": 34
+          }
+        ],
+        "viewid_loc": 255
+      },
+      "missing_vs_outputs": 0,
+      "name": "FD540",
+      "strict_inputs_have_vs_output": true,
+      "vs": {
+        "binary_bytes": 256,
+        "code_dwords": 64,
+        "constlen": 12,
+        "inputs": [
+          {
+            "bary": false,
+            "compmask": 15,
+            "flat": true,
+            "half": false,
+            "inloc": 0,
+            "regid": 0,
+            "slot": 15,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 3,
+            "flat": true,
+            "half": false,
+            "inloc": 0,
+            "regid": 4,
+            "slot": 16,
+            "sysval": false
+          }
+        ],
+        "instrlen": 2,
+        "max_half_reg": 4294967295,
+        "max_reg": 5,
+        "outputs": [
+          {
+            "half": false,
+            "regid": 7,
+            "slot": 0
+          },
+          {
+            "half": false,
+            "regid": 15,
+            "slot": 32
+          },
+          {
+            "half": false,
+            "regid": 19,
+            "slot": 33
+          },
+          {
+            "half": false,
+            "regid": 21,
+            "slot": 34
+          }
+        ],
+        "shared_size": 0,
+        "type": 0
+      }
+    }
+  },
+  "target": {
+    "air_triple": "air64-apple-ios16.6.0",
+    "air_version": [
+      2,
+      5,
+      0
+    ],
+    "device": "cheeseburger",
+    "expected_fd_name": "FD540",
+    "fd_dev_generation": 5,
+    "gpu": "Adreno 540",
+    "mtlb_header_hex": "4d544c42010002000700008210000600",
+    "mtlb_version": [
+      2,
+      5,
+      3,
+      0
+    ],
+    "os_profile": "ios-16.6.1-20G81",
+    "physical_chip_id": "0x05040001",
+    "soc": "MSM8998"
+  },
+  "tools": {
+    "air2nir_sha256": "4b69199d7a9002815c310f721085f888683b5dba287f420b4d8d8983fbdbe9e0",
+    "ir3_compiler_sha256": "bee3155766b949338b51a0ec1aee785aa1b36caccb833a2f370b14c0e61be89e",
+    "stage_link_probe_sha256": "a1dcd13b93302a8eea13a2ac9497857c6c8db32b312234d1475aa7f78acb18ab"
+  },
+  "upstream": {
+    "hakios": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",
+    "libdrm": "76a1e97a9a7c29fa3035bb370d654791bdc23d90",
+    "mesa": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+    "mesa_tag": "mesa-25.0.7"
+  }
+}

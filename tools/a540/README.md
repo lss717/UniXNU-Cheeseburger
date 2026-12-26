@@ -85,6 +85,13 @@ python3 tools/a540/firmware_manifest.py \
   --output /path/outside/git/firmware-manifest.json
 ```
 
+## Committed evidence
+
+[evidence](evidence/README.md) stores the compact AIR module index and the
+metadata-only A0/B1 reports produced from the pinned inputs.  The full AIR
+inventory, decoded NIR and IR3 disassembly remain local output and are not
+tracked by Git.
+
 ## Negative tests
 
 ```sh
