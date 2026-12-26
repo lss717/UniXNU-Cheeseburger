@@ -611,7 +611,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 17', source)
+        self.assertIn('probe >= 1 && probe <= 18', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -622,6 +622,16 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('w1RpmScan(', source)
         self.assertIn('openReq=', source)
         self.assertIn('received > 128', source)
+
+    def test_w1_rpm_open_probe_is_bounded_and_logged(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('probe >= 1 && probe <= 18', source)
+        self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
+        for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
+                      'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
+                      'rpm_requests', '0x5f6d7072u', '0x75716572u', '0x73747365u'):
+            self.assertIn(token, source)
+        self.assertIn('afterTx.tail == afterTx.head', source)
 
 
 if __name__ == '__main__':

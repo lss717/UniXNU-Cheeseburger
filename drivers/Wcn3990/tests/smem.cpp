@@ -67,6 +67,8 @@ int main()
         CHECK(!rpmFrameBytes(12, 0, 4, fb) && fb == 24);
         CHECK(rpmFrameBytes(5, 0, 0, fb) == 1);
         CHECK(rpmFrameBytes(9, 0, 0x10001, fb) == 2);
+        CHECK(rpmHeader(2, 1) == 0x10002);
+        CHECK(rpmHeader(4, 3) == 0x30004);
     }
     Snapshot s = {};
     auto run = [&]() { return inspect(mem, s); };

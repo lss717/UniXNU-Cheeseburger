@@ -436,10 +436,50 @@ Interpret CB-WU lines:
   service is ready.
 
 Do not open a channel, send RPM requests or reset the queues in U. Once the
-version exchange is confirmed, the next mode may attempt one bounded
-`rpm_requests` OPEN/OPEN_ACK exchange.
+version exchange is confirmed, V performs the bounded `rpm_requests`
+OPEN/OPEN_ACK exchange described below.
 
 - https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_rpm.c
 - https://github.com/torvalds/linux/blob/master/drivers/rpmsg/qcom_glink_native.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/arch/arm/boot/dts/qcom/msm8998.dtsi
+
+## V — rpm_requests channel open (w1=18)
+
+V reuses the U gate: at sample 2 it requires the PVT1 TOC and all four RPM
+GFIFO indices to read zero twice in a row, then sends one VERSION (cmd 0,
+version 1, features 0), publishes TX head 8 and rings APCS GLB bit 0 once.
+It never resets an index. Samples 3 and 4 walk complete RX messages in order;
+the RX tail is advanced only by the length of a frame whose header, size and
+optional OPEN name were fully validated. This is normal message consumption,
+not a queue reset. VERSION, VERSION_ACK, OPEN_ACK, CLOSE, CLOSE_ACK, RX_DONE,
+signals and READ_NOTIF are 8 bytes; OPEN is 8 + align8(param2 & 0xffff), and
+TX_DATA/TX_DATA_CONT are 16 + align8(chunk).
+
+For every consumed frame V logs `CB-WV m=.. len=.. cmd=.. p1=.. p2=..` and:
+
+- a v1 peer VERSION (cmd 0) earns exactly one VERSION_ACK (cmd 1, version 1,
+  features 0), sent at the current TX head;
+- a peer OPEN named `rpm_requests` (name length 12 or 13, compared over the
+  12-byte channel name) earns exactly one OPEN_ACK (cmd 4, param1=rcid,
+  param2=0) and records `rcid`; other OPENs, including `glink_ssr`, are
+  consumed and logged without an ACK;
+- a v1 peer VERSION_ACK marks version negotiation complete;
+- an OPEN_ACK with param1=1 marks our local channel open;
+- other recognised frames are consumed and logged only; unsupported commands,
+  partial frames or trailing bytes set bad=1 and stop the walk.
+
+After the sample 3 poll, if version negotiation is complete and the RPM has
+opened `rpm_requests`, V sends exactly one local OPEN (cmd 2, lcid 1,
+param2=13, payload `rpm_requests\0` padded to 16 bytes) and rings once.
+Sample 4 polls again for the RPM's OPEN_ACK(1) and reports:
+
+`CB-WV n=4 after tx=tail/head rx=tail/head msgs=.. bad=.. version=.. peerVer=..`
+`verAck=.. remoteOpen=.. rcid=.. openAck=.. localOpen=.. ownAck=.. ready=..`
+
+`ready=1` requires `ownAck=1`, `remoteOpen=1`, `version=1`, the peer VERSION
+ACKed when one was seen, `openAck=1`, `localOpen=1` and drained TX
+(tail == head). V sends no RPM request and does not claim any RPM vote has
+been accepted; the next mode may send a bounded `rpm_requests` request.
+
+- https://github.com/xVanTuring/UniXNU-tb128fu/blob/a9c3863dedbee6f319bff16d3b609ec6cef409bf/package/RpmGlink.cpp
