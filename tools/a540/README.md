@@ -140,8 +140,13 @@ python3 tools/a540/firmware_manifest.py \
 ```
 
 The host-side offscreen command-stream and resource-boundary test design is in
-[A5XX-OFFSCREEN-HOST-PLAN.md](A5XX-OFFSCREEN-HOST-PLAN.md). It is a plan for
-pure host tests and does not access a device.
+[A5XX-OFFSCREEN-HOST-PLAN.md](A5XX-OFFSCREEN-HOST-PLAN.md). The pure-Python
+`a5xx_host.py` V0/V1 implementation covers independent PM4 header decoding,
+LineageOS-matched ring allocation (empty/full sentinel and fixed final dword
+kept separate), guarded 64-bit IOVA generations, event-write completion words,
+and timeout/quarantine/reopen completion state. `a5xx_host_probe.py` emits the
+committed V0/V1 evidence, and `a5xx_numeric.py` models only the CPU 16-bit value
+contract. None of these modules access a device.
 
 ## Committed evidence
 
