@@ -798,3 +798,65 @@ LineageOS 18.1 (9932c9e3) `pil-q6v5.c:190-209`
 :771) and `pil_shutdown()` (`peripheral-loader.c:1086-1107`). The
 vendor cold-boot path `pil_boot()` never asserts HALTREQ before MBA
 load. HALT_ACK_TIMEOUT_US is 25000 (25 ms), poll interval 50 us.
+
+## MBA/PBL handoff audit (offline, no device action)
+
+Vendor path (LineageOS 18.1 9932c9e3): `pil_mss_reset_load_mba()`
+(`pil-msa.c:554-685`) → `pil_mss_reset()` (`:469-552`) →
+`pil_q6v5_reset()` → `__pil_q6v55_reset()` (`pil-q6v5.c:358-558`).
+`pil_boot()` then goes `mem_setup` (skipped: no `qcom,pas-id` /
+`qcom,pil-mss-memsetup`) → `pil_assign_mem_to_subsys_and_linux(modem)`
+→ load MODEM.Bxx → auth.
+
+- Firmware: `request_firmware("mba.mbn")` unless `non_elf_image`
+  (`mba.b00`); `request_firmware("msadp")` optional. Stock OTA
+  `firmware-update/NON-HLOS.bin` sha256 `75ff67a0…732d` (matches
+  `img/wifi-fpd/NON-HLOS.bin`), FAT lists `/IMAGE/MBA.MBN` 230056 B
+  sha256 `1ed9ea23…66e` and **no `msadp`** (410 files, no adp/msa/dp
+  hit) → `dp_size=0`, `mba_dp_size=SZ_1M` (1 MiB), exactly what the
+  1 MiB SCM assignment covers. The same 230056 B appear once in
+  `payload-kernel.macho` at offset `0x3ae90` (latest build).
+- DMA/staging: vendor uses `dma_alloc_attrs(dma_dev, mba_dp_size,
+  32-bit mask, SKIP_ZEROING|STRONGLY_ORDERED)` from `qcom,pil-mba-mem`
+  (`pil_mba_region` 0x94500000 + 2 MiB); local writes 0x94500000..+
+  1 MiB through `mapPhysical()` = `IODeviceMemory::map(... |
+  kIOMapInhibitCache)`. XNU maps `kIOInhibitCache` to `VM_WIMG_IO`
+  (`IOMemoryDescriptor.cpp:362`), and `wimg_to_pte()` uses
+  `CACHE_ATTRINDX_POSTED_COMBINED_REORDERED` when `is_dram_addr(pa)`
+  (ADT dram-base 0x80000000, dram-size 0x1fccc0000 → true). Non-cached
+  device mapping + `dsb sy` + readback (`copy=1`); no CPU cache to
+  flush. The vendor DMA address within the 2 MiB pool is not read back
+  in any log (assumed 0x94500000; RMB_MBA_IMAGE is written with that
+  same value, so self-consistent).
+- SCM: vendor `pil_assign_mem_to_subsys()` = `hyp_assign_phys(addr,
+  size, {VMID_HLOS}, {VMID_MSS_MSA}, {PERM_READ|PERM_WRITE})`
+  (`peripheral-loader.c:324-338`; `subsys_vmid` from
+  `qcom,mem-protect-id=<0xF>` at :874). Local `cbScmAssignMba(0x94500000,
+  0x100000)` sends the same HLOS→0xF RW request through the ARM64
+  7-arg `MEM_PROT_ASSIGN` (0x1117) layout; args page static kernel page
+  phys `0x180c33000` (AD log), civac/ivac around the SMC.
+- RMB: vendor writes `RMB_MBA_IMAGE (0x00)=start`, `RMB_PMI_CODE_START
+  (0x14)=0`, `RMB_PMI_CODE_LENGTH (0x18)=0` after restart=0/clocks, then
+  `__pil_q6v55_reset`; same fields/order local. `RST_EVB` (0x10) is only
+  written in the non-self-auth branch; local reads 0. DP fields zero in
+  both. `QDSP6SS_DBG_CFG` (0x18) is 1 (bootloader default); vendor
+  writes it only if `modem_dbg_cfg!=0`.
+- Differences vs vendor found: (1) local enables GCC clocks before
+  writing `GCC_MSS_RESTART=0` (vendor restart=0 then clks); (2) local
+  never writes the IMEM `qcom,msm-imem-pil` info (name "modem", start,
+  size; local read is garbage, vendor writes it at pil_desc_init /
+  pil_setup_region — crash-dump metadata only); (3) local `IODelay`
+  can block (~329 us for 50 us) whereas vendor uses spinning udelay;
+  (4) no `pil_mss_power_up` vreg/cxrail_bhs (absent from this DTB in
+  both); (5) no pre-MBA modem_region assignment (vendor also does not;
+  mainline 4360f93ac39c is for `has_alt_reset` warm-reset devices —
+  only sdm845 in v5.10 — and is not this vendor driver).
+- Evidence gap: no post-release reading of `RMB_PBL_STATUS`/
+  `RMB_MBA_STATUS` (AF died before the first post-release log line; it
+  proves nothing about entering PBL, let alone MBA). Existing IMEM
+  restart_reason reads were non-standard (0x1eb09df3 / 0x1eb01df2) and
+  cannot tell PBL-stage from MBA-stage. Minimal new evidence needed:
+  read RMB_PBL_STATUS and RMB_MBA_STATUS immediately after writing
+  reset=4 (STOP_CORE clear), then sample them at short intervals; 1/2
+  means PBL/MBA reached the vendor success status, 0 means the failure
+  is at/before PBL completion.
