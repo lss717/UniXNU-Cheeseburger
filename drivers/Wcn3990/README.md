@@ -926,12 +926,64 @@ through us=64002), then `CB-AK n=4 s72 us=72254 pbl=1 mba=2` and
 `CB-AK n=4 rmb-done us=72294`. `pbl=1` is vendor STATUS_PBL_SUCCESS and
 `mba=2` is STATUS_XPU_UNLOCKED_SCRIBBLED (vendor accepts 1 or 2), so
 **PBL and MBA both reported success by ~72 ms**. No `CB-AG exec-release`
-appeared afterwards and the device went 900E. After `rmb-done` the code
-only does `IODelay(50000)` before that line, so the failure occurs while
-the AP is sleeping, after MBA-ready, not during our Q6 reads.
+appeared afterwards and the device went 900E. **Caveat:** the
+exec-release IOLog arguments read several Q6 MMIO registers (0x14/0x20/
+0x30 + RMB) before the line prints, so a missing line cannot tell whether
+the AP was already dead before those reads or whether a readback hung;
+it does not prove death at ~40 ms.
 
-Known bug in this build: the late-loop skip compared microseconds (`us`)
-against `lateMs[]` in milliseconds, so after the 72 ms sample the
-80..128 ms points were all treated as already passed and skipped
-(`rmb-done` printed at 72294 us). Fix before any reuse of the late
-window. Status: booted once, device now 900E.
+Known bug (fixed in w1=33): the late-loop skip compared microseconds
+(`us`) against `lateMs[]` in milliseconds, so after the 72 ms sample the
+80..128 ms points were skipped (`rmb-done` printed at 72294 us).
+Status: booted once, device now 900E.
+
+## AK — post-MBA-ready RMB-only observation (w1=33)
+
+Explicit diagnostic, default off (w1=1..32 and no-w1 unchanged). Reuses
+the AI/AJ handoff and the fixed AJ late loop (`us >= lateMs[next] *
+1000u`; boundary tests cover 72 254 / 79 999 / 80 000 / 127 999 /
+128 000 us). When the late loop sees `pbl==1 && mba in {1,2}` it breaks
+immediately and prints `CB-AL n=4 ready us=<us> pbl=1 mba=<x>`; if the
+whole 128 ms window passes without that, it prints
+`CB-AL n=4 not-ready us=<us>` and returns.
+
+From ready it runs a bounded post-MBA-ready observation with **no Q6
+register reads** (no exec-release, no start/poll Q6 reads):
+- 40 steps x 10 ms (≈400 ms after ready) of `IOSleep(1)` waits;
+- every 50 ms a Q6-read-free liveness marker `CB-AL n=4 alive us=<us>`
+  is printed *before* any MMIO read in that step;
+- only `RMB_PBL_STATUS (0x04)` and `RMB_MBA_STATUS (0x0c)` are read;
+  on change it prints `CB-AL n=4 chg us=... pbl=%x(%d) mba=%x(%d)`
+  (raw + int32), breaks early on a negative signed status;
+- ends with `CB-AL n=4 obs-done us=... pbl=%x(%d) mba=%x(%d) chg=0/1
+  timeout=0/1` (timeout=1 when no status change was seen) and returns
+  (skipping the old exec-release / start / poll path).
+
+No SCM change, no auth command, no MODEM segment load, no Data/OTG
+change. Built and verified at commit e839e6e9.
+
+## Vendor post-MBA-ready order and MODEM.MDT facts (offline)
+
+After MBA ready (`pbl=1`, `mba=1/2`) the vendor's next step is **not**
+the 112 MiB modem-region share: `pil_msa_mss_reset_mba_load_auth_mdt`
+(`pil-msa.c:784-796`) calls `pil_msa_auth_modem_mdt` (`:687-782`):
+dma_alloc a 4K-aligned metadata buffer (whole MODEM.MDT, 8412 B →
+0x3000 aligned), SCM-assign it HLOS→MSS RW, `RMB_PMI_CODE_LENGTH=0`,
+`RMB_PMI_META_DATA=mdata_phys`, `RMB_MBA_COMMAND=CMD_META_DATA_READY
+(0x1)`, poll `RMB_MBA_STATUS` for `STATUS_META_DATA_AUTH_SUCCESS (0x3)`
+or negative (timeout 10 s); on failure `pil_mss_shutdown` + reclaim the
+MBA buffer to Linux + free; on success reclaim the metadata buffer.
+Only after init_image returns does `pil_boot` (`peripheral-loader.c:
+992-1031`) do `mem_setup` (no-op on this board: no `qcom,pas-id` /
+`qcom,pil-mss-memsetup`), then `pil_assign_mem_to_subsys_and_linux`
+(modem region 0x8d000000 + 0x7000000, HLOS+MSS RW), then load
+MODEM.Bxx via `pil_load_seg`/`pil_msa_mba_verify_blob` (RMB_PMI_CODE_
+START, `CMD_LOAD_READY 0x2`, accumulated RMB_PMI_CODE_LENGTH), then
+`pil_reclaim_mem`, then `pil_msa_mba_auth` waits
+`STATUS_AUTH_COMPLETE (0x4)` and reclaims/frees MBA/DP.
+
+MODEM.MDT facts: stock OTA NON-HLOS `/IMAGE/MODEM.MDT` 8412 B sha256
+`f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`;
+30 phdrs, entry 0x8d000000, loadable paddr span exactly
+0x8d000000..0x94000000; 27 MODEM.Bxx segments totalling 56,682,497 B.
+`mba=2` alone does not prove a 112 MiB XPU violation.
