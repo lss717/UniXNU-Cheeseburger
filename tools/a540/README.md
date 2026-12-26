@@ -143,7 +143,7 @@ The host-side offscreen command-stream and resource-boundary test design is in
 [A5XX-OFFSCREEN-HOST-PLAN.md](A5XX-OFFSCREEN-HOST-PLAN.md). The read-only
 boundary audit for the four unsupported tile kernels and the mainline Wi-Fi
 X/Z/AA state is in
-[A540-QC72-75-WIFI-CROSSCHECK.md](A540-QC72-75-WIFI-CROSSCHECK.md). The pure-Python
+[A540-QC72-75-WIFI-CROSSCHECK.md](A540-QC72-75-WIFI-CROSSCHECK.md). The A2a CX-only GDSC owner/rollback audit is in\n[A540-GPU-A2A-CX-BOUNDARY.md](A540-GPU-A2A-CX-BOUNDARY.md); it records the\nPVT1 `base`/`hw_ctrl_addr` split, `gds-timeout=500`, no-status-check disable\nsemantics, and why this branch keeps the A2a hardware path zero-write. The\npure-Python
 `a5xx_host.py` V0/V1 implementation covers independent PM4 header decoding,
 LineageOS-matched ring allocation (empty/full sentinel and fixed final dword
 kept separate), guarded 64-bit IOVA generations, event-write completion words,
