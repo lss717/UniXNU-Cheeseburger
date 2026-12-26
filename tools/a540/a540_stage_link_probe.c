@@ -185,7 +185,7 @@ static bool validate_nir_interface(nir_shader *nir,
                           air_name);
       }
       if (stage == MESA_SHADER_FRAGMENT) {
-         enum gl_interp_mode expected = varying->flat ? INTERP_MODE_FLAT :
+         enum glsl_interp_mode expected = varying->flat ? INTERP_MODE_FLAT :
             varying->no_perspective ? INTERP_MODE_NOPERSPECTIVE : INTERP_MODE_SMOOTH;
          if (var->data.interpolation != expected) {
             snprintf(error, error_size,
@@ -323,6 +323,7 @@ compile_air(struct ir3_compiler *compiler, const char *path,
    NIR_PASS(progress, nir, nir_lower_compute_system_values, NULL);
    NIR_PASS(progress, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
             ir3_glsl_type_size, nir_lower_io_use_interpolated_input_intrinsics);
+   (void)progress;
    nir_validate_shader(nir, "a540 after AIR lowering");
    const struct ir3_shader_nir_options lower_options = {0};
    ir3_nir_lower_io_to_temporaries(nir);
