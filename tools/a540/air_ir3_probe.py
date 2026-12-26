@@ -781,7 +781,7 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         negative_missing = link_refusal("RenderBox#0", "QuartzCore#17", "no vertex output")
         negative_width = link_refusal("QuartzCore#8", "QuartzCore#17", "width mismatch")
         negative_name = link_refusal("QuartzCore#3", "RenderBox#6", "name mismatch")
-        negative_type = link_refusal("QuartzCore#2", "RenderBox#42", "base type mismatch")
+        negative_type = link_refusal("QuartzCore#8", "RenderBox#35", "base type mismatch")
 
         def compile_refusal(bitcode: Path, entry: str, stage: str,
                             expected_text: str) -> dict[str, Any]:
