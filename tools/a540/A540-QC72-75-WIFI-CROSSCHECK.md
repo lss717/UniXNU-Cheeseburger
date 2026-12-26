@@ -57,11 +57,16 @@ Inspected in the separate main worktree without modifying it:
   `MODEM.MDT`/segments.
 - `298af0f255df07373ea12a15c08b8102b2633f65`: fixes the AA image-range null
   comparison before any hardware write.
-- `fd1b5787ee793b1af88a3c9f29b402d1478eb4a7`: latest observed main commit:
-  before Q6 reset it calls `cbScmAssignMba(0x94500000, 0x100000)` so the
-  1 MiB MBA/DP pool is assigned to the MSS VMID (`0x0f`, read/write) through
-  the SCM mem-protect call (`0x1117`). This is code plus host tests in main; it
-  is not a new on-device qualification claim.
+- `fd1b5787ee793b1af88a3c9f29b402d1478eb4a7`: before Q6 reset it calls
+  `cbScmAssignMba(0x94500000, 0x100000)` so the 1 MiB MBA/DP pool is assigned
+  to the MSS VMID (`0x0f`, read/write) through the SCM mem-protect call
+  (`0x1117`).
+- `e086cb7fed9625212e8173cbf76e06d798fcb6a8`: current observed main HEAD.
+  It reorders the Q6 bring-up to write restart/RMB image metadata before
+  asserting Q6 reset, uses fixed `IODelay` timing for reset/XO/BHS/polls, and
+  logs PBL/MBA transitions at bounded intervals. It still ends at
+  `done mba=1 modem=0` and does not load modem firmware. These are code plus
+  host-test changes in main; they are not an on-device qualification claim.
 
 This is static read-only inspection. No phone, RPM, MMIO, firmware, main
 worktree file, or Wi-Fi runtime state was touched by the GPU worktree.
