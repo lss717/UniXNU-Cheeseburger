@@ -92,12 +92,26 @@
           "wrapper_sha256": "47a87d4b64ed2ec9ceb781c8a8a70887ddf187440031bb737ec5b5983f3429e5",
           "bitcode_sha256": "590d0de59bb7fc64e81e059105517472da7476e81782f6c251aaf4988c5c8030"
         },
+        "8": {
+          "name": "path_rect_vert_lpf",
+          "type": 0,
+          "stage": "vertex",
+          "wrapper_sha256": "70886ebe234e35e542e3e1572d39d716f948fdc884eb5f9b1f9af1ffc1ef55c2",
+          "bitcode_sha256": "e614ab7a917c27ca9dafbf3e1ec8a614e34381a6efa078c7d63c9c8e847af42a"
+        },
         "17": {
           "name": "upsample_frag_lpf",
           "type": 1,
           "stage": "fragment",
           "wrapper_sha256": "66794256678d3e1b59e015245036c913f98e04717f8ba98ea74283d9416a99d7",
           "bitcode_sha256": "22de9a7742fb452a892544410a528864e850dc9cd69a39fe9899f825ac4f56d0"
+        },
+        "50": {
+          "name": "path_rect_frag_lpf",
+          "type": 1,
+          "stage": "fragment",
+          "wrapper_sha256": "ed576254cf8560672c74791dfeca4cce4a6d655f82c35e2eb622b0ce8f22c3a1",
+          "bitcode_sha256": "c6c92ab60350dd8decde2de1d88a4ed875042e12619b5fabd36494e46e896093"
         }
       }
     },

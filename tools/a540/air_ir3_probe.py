@@ -439,7 +439,10 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         control_stats = classify_ir3_log(control_run.stdout)
 
         compile_results: dict[str, Any] = {}
-        for key in ("QuartzCore#2", "QuartzCore#17", "RenderBox#0", "RenderBox#5"):
+        ordered_keys = ["QuartzCore#2", "QuartzCore#17", "QuartzCore#8", "QuartzCore#50",
+                        "RenderBox#0", "RenderBox#5"]
+        for key in ordered_keys:
+            require(key in selected, f"manifest does not select required probe module {key}")
             bitcode = bitcodes[key]
             report = parse_report_line(run([tools["air2nir"], "--report", bitcode], env=env, timeout=120).stdout)
             report.pop("module", None)
@@ -464,13 +467,22 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                         "saved_as": str(disasm_target.relative_to(output))},
             }
 
-        positive = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
-                        bitcodes["QuartzCore#2"], bitcodes["QuartzCore#17"],
-                        selected["QuartzCore#2"].name, selected["QuartzCore#17"].name],
-                       env=env, timeout=120)
-        positive_json = json.loads(positive.stdout)
-        require(positive_json["strict_inputs_have_vs_output"] and positive_json["missing_vs_outputs"] == 0,
-                "positive QuartzCore #2/#17 stage link did not match every fragment varying")
+        def link_pair(vs_key: str, fs_key: str) -> dict[str, Any]:
+            linked = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
+                          bitcodes[vs_key], bitcodes[fs_key], selected[vs_key].name, selected[fs_key].name],
+                         env=env, timeout=120)
+            linked_json = json.loads(linked.stdout)
+            require(linked_json["strict_inputs_have_vs_output"] and linked_json["missing_vs_outputs"] == 0,
+                    f"positive {vs_key}/{fs_key} stage link did not match every fragment varying")
+            return linked_json
+
+        positive_json = link_pair("QuartzCore#2", "QuartzCore#17")
+        additional_links = [
+            {"pair": "QuartzCore#8 path_rect_vert_lpf -> QuartzCore#50 path_rect_frag_lpf",
+             "result": link_pair("QuartzCore#8", "QuartzCore#50")},
+            {"pair": "RenderBox#0 plane__vertex -> RenderBox#5 plane_color_fragment",
+             "result": link_pair("RenderBox#0", "RenderBox#5")},
+        ]
 
         negative = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
                         bitcodes["RenderBox#0"], bitcodes["QuartzCore#17"],
@@ -499,7 +511,8 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         },
         "gen5_control": {"chip_query": query_json, "tgsi_to_nir_to_ir3": control_stats},
         "shaders": compile_results,
-        "stage_link": {"positive": positive_json, "negative": negative_json,
+        "stage_link": {"positive": positive_json, "additional_positive": additional_links,
+                       "negative": negative_json,
                        "negative_pair": "RenderBox#0 plane__vertex -> QuartzCore#17 upsample_frag_lpf"},
         "qualification": {"air_container": True, "nir": True, "ir3": True,
                           "ir3_stage_link_registers": True, "hardware": False, "pixels": False},
@@ -548,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
     print("PASS: gen5 control", report["gen5_control"]["chip_query"])
     for key, value in report["shaders"].items():
         print(f"PASS: {key} {value['module']['name']} NIR instrs={value['nir']['report'].get('nir_instrs')} "
-              f"IR3 dwords={value['ir3']['disassembly']['instruction_like_lines']}")
+              f"IR3 instrs={value['ir3']['disassembly']['instruction_like_lines']}")
     print("PASS: stage link max_loc", report["stage_link"]["positive"]["link"]["max_loc"],
           "cnt", report["stage_link"]["positive"]["link"]["cnt"])
     print("PASS: negative stage link missing outputs", report["stage_link"]["negative"]["missing_vs_outputs"])
