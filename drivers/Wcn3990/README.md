@@ -1126,3 +1126,131 @@ and no timeout/negative status. `IO80211Controller service=0` and
 `AppleBCMWLANCore service=0` at sample 4 are still expected because AL
 stops after metadata auth and does not share the 112 MiB modem region, load
 MODEM.Bxx, or wait for `STATUS_AUTH_COMPLETE (0x4)`.
+
+## AM — offline modem load manifest, DTB/budget audit and next-stage gates
+
+No `w1=35` kernel mode, boot image or device boot was produced in this round.
+The real-segment preflight cannot be made truthful on the current image: the
+25 `MODEM.Bxx` payloads total 56,674,085 bytes and the ABL ramdisk window has
+only 8,384,512 bytes of headroom (see below). A mode that checked only the
+already-embedded `MODEM.MDT` would repeat AL and add no decisive evidence, so
+the useful deliverable is the offline manifest, the real memory/budget audit,
+and the verified next-stage gate.
+
+### Independent stock-firmware audit
+
+`scripts/cheeseburger_wifi_audit.py` now parses the raw stock `NON-HLOS.bin`
+(FAT32), the appended PVT1 FDT and the AL run's payload/ADT/boot image. It
+generates per-segment records, hashes, relocation/gap/cumulative fields,
+negative tests and a memory-budget report. The generated manifest is
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\modem-load-manifest.json`
+(32,951 B, SHA-256 `e36dc7810aba4afb65edffa9285752a4662efe44388ada5a8d1d8bc4809dcd9b`);
+the canonical segment manifest hash is
+`419f45b577a32858241e786d43428580497cc579c866a130648842e70eda8448`.
+
+Stock `MODEM.MDT` (8412 B, SHA-256
+`f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`) is
+`MODEM.B00` (1012 B = ELF header + 30×32-byte phdr table) + `MODEM.B01`
+(7400 B); there are 27 `MODEM.Bxx` files totaling 56,682,497 bytes. The MDT
+has 30 phdrs, of which indices 2..29 are 28 loadable `PT_LOAD` records and 25
+carry file payloads (56,674,085 bytes). Indices 15, 19 and 29 have
+`filesz=0` and are pure `memsz` zero-fill (3 records). `sum(filesz)=0x0360c725`,
+`sum(memsz)=0x06f155f1` (116,479,473 B), total `memsz-filesz` zero-fill
+=59,805,388 B. Sorted load segments span `0x8d000000..0x94000000`
+(`span=0x07000000`, 112 MiB), with nonzero inter-segment gaps totaling
+`0x0eaa0f` (961,039 B), equal to `span - sum(memsz)`. Entry is `0x8d000000`
+inside segment index 2. All 28 load records have `p_flags` bit 27 set
+(relocatable) and the lowest has `p_align=0x100000`; with region start
+`0x8d000000`, `base_addr=0x8d000000`, relocation delta is zero and all 28
+`relocated_address` values equal their original `p_paddr`.
+
+Per vendor `peripheral-loader.c:517-518,721,835-855,1002-1024` and
+`pil-msa.c:798-814`, load order is the sorted segment list; each segment copies
+`filesz` bytes, zeroes `memsz-filesz` bytes (including the full zero-fill for
+indices 15/19/29), and calls `verify_blob` with `seg->sz` (=`memsz`), not the
+file length or address span. The resulting `RMB_PMI_CODE_LENGTH` sequence has
+28 calls, starts with `RMB_PMI_CODE_START=0x8d000000` and
+`CMD_LOAD_READY=2` once, and ends at `0x06f155f1`.
+
+### FDT, XNU/UEFI and runtime-window audit
+
+The actual appended PVT1 DTB in the AL image (SHA-256
+`53ce0056760e48b9dfedcb268f0f7cd5534139153946f9d7bb310af652359ec0`)
+resolves `/soc/qcom,mss@4080000/memory-region` to
+`modem_region@8cc00000 reg=<0x8d000000 0x07000000>` and the nested
+`qcom,mba-mem@0` memory-region to
+`pil_mba_region@94100000 reg=<0x94500000 0x00200000>` (the node-name suffixes
+are stale; only `reg` was used). The other `reserved-memory` reg ranges are
+`removed_regions 0x85800000+0x3700000`, `spss 0x8ab00000+0x700000`,
+`pil_adsp 0x8b200000+0x1e00000`, `pil_video 0x94000000+0x500000`,
+`pil_slpi 0x94700000+0xf00000`, `pil_ipa_gpu 0x95600000+0x100000`,
+`splash 0x9d600000+0x2400000` and `ramoops 0xac000000+0x200000`. Pairwise
+reserved-memory overlaps and overlaps with the audited runtime windows are
+empty. The payload ADT reports `dram-base=0x80000000`, `dram-size=0x1fccc0000`;
+the AL runtime log reports the XNU window `0x180004000..0x280004000`, while
+the firmware FD is `0xd0000000+0x600000`, `dtb_store=0xd0007ff8+8`, the ABL
+initrd is `0x809ff800..0x855ff800` (payload 0x04c00000) and the live DTB is
+`0x807ff000..0x809ff000`. None touches `modem_mem` or `pil_mba_mem`.
+`outside-unused-pil=1` is absent from the XNU command line, so DarwinBoot's
+`ReleaseOutsideUnusedPil` is false and the PIL carveouts are not added to the
+outside-free list. The `CB-WN firmwareSpanOutside=1` message is emitted by
+`w1Smem()` at sample 4 *after* `w1MssMbaStart()` and is only a log; a later
+load stage must still perform its own pre-gate and must not use that log as a
+substitute for DTB/ownership checks.
+
+### ABL ramdisk budget and why no AM image was packed
+
+ABL's live window (`abl_ramdisk_top=0x85600000`, padding 0x800, 2 MiB live
+DTB + 0x800, DRAM base 0x80000000) permits at most 88,076,288 bytes of
+ramdisk payload. The AL payload is 79,691,776 bytes (headroom 8,384,512 B;
+FAT free bytes 19,122,176 B; the payload volume after stripping all FAT
+free space is still 60,569,600 B). The 25 file segments need
+56,674,085 bytes: adding them to the current payload would require
+136,365,861 B (over by 48,289,573 B), and even after stripping FAT free
+space 117,243,685 B exceeds the ABL maximum by 29,167,397 B. zlib-9 produces
+29,989,394 B for the segment payload, still above the theoretical 27,506,688
+B available after stripping the current FAT slack. (LZMA-6 gives 24,979,796 B,
+but XNU has no LZMA decoder here, the payload volume/packing would have to be
+resized, and the boot payload FAT is not readable by XNU after handoff; data
+must instead be in the kernel image or a mapped reserved region.) The actual
+AL boot image audit confirms one embedded `MODEM.MDT`, one `MBA.MBN`, zero of
+25 `MODEM.Bxx` payloads present, and `precheck_ready=false`. Hence no
+manifest-only AM image is presented as a real-segment preflight.
+
+### Vendor next-stage contract (not executed)
+
+Per `peripheral-loader.c:992-1024,1033-1078` and `pil-msa.c:824-864`, the
+self-auth path after AL's `init_image` is:
+
+1. `mem_setup` is a no-op here (no `qcom,pas-id` / `qcom,pil-mss-memsetup`).
+2. **Share** `0x8d000000+0x07000000` via `pil_assign_mem_to_subsys_and_linux`:
+   source `[VMID_HLOS]`; destinations `[{HLOS,RW},{MSS_MSA(0xF),RW}]` (two
+   destinations). The existing `cbScmAssignMbaInPage()` is single-destination
+   and must not be reused as if it could perform this share. The QCPE ABI is
+   `0x1117` with x2=batch phys, x3=batch bytes, x4=source list phys, and x5
+   pointing to the extra-argument u64 array `{source_bytes, dest_phys,
+   dest_bytes, 0}` (see `scm_qcpe.c:756-789`); a new generic multi-VM helper is
+   required.
+3. Load the 28 sorted segments (filesz copies plus `memsz-filesz` zeroing;
+   zero-only 15/19/29), calling `verify_blob` with each `memsz`; total
+   `RMB_PMI_CODE_LENGTH=0x06f155f1`, `CODE_START=0x8d000000`, `CMD_LOAD_READY=2`
+   once. No Q6 reads are allowed after MBA-ready and no HALT writes are used.
+4. Reclaim the modem region with the **multi-source** vendor call
+   `pil_reclaim_mem`: sources `[HLOS,MSS_MSA]`, destination `[HLOS,RWX]`; on
+   any error the same return path must be attempted once and no segment or RMB
+   state is retried/reused.
+5. Only then `auth_and_reset=pil_msa_mba_auth` polls `RMB_MBA_STATUS` for
+   `STATUS_AUTH_COMPLETE (0x4)` for up to 10 s (50 µs poll), then reclaims the
+   1 MiB MBA allocation from MSS_MSA to HLOS (`RWX`) and frees it. Timeout or
+   negative status stops with no retry. Full MPSS service and QMI WLFW service
+   0x45/icnss must become ready before any Wi-Fi service claim.
+
+### Next meaningful stage (requires separate approval)
+
+Do not combine the unverified 112 MiB share and a full modem load in one
+device run. The next safe device experiment, after implementing the generic
+multi-VM SCM helper and its tests, is a single **share+reclaim-only** step
+(no segment copies, no load commands, no full baseband start) to verify the
+two-destination/two-source SCM ABI and rollback. Segment-byte delivery design
+(compressed kernel blob plus a bounded decoder, or another approved local
+transport) must be validated separately before the first segment-load test.
