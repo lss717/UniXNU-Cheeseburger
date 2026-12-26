@@ -547,12 +547,13 @@ final line reports `cx=0 mx=0`.
 ## Y — CX/MX enable vote and MSS GCC clock gates (w1=21)
 
 Y first repeats X and requires both `CB-WX ... cx ... ok=1` and
-`CB-WX ... mx ... ok=1`, then sends two bounded active `swen=1` requests with
-the same `rwcx`/`rwmx`, id 0, `service_type="req\0"` format: `msg_id` 3 for
-CX and 4 for MX. This mirrors the stock regulator enable path after the
-`vlvl=384` level votes. Each reply must have `answered=1`, matching `msg#`
-and no `err`; both RPM queues must drain before the next request. No request
-is retried.
+`CB-WX ... mx ... ok=1`, then sends the `regulator_set_load(vreg_cx,
+100000)` request as `rwcx` id 0, key `ma` (`0x0000616d`), value 100 mA
+(`msg_id` 3), followed by bounded active `swen=1` requests for `rwcx` and
+`rwmx` (`msg_id` 4 and 5). This mirrors the stock proxy-vote sequence after
+the `vlvl=384` level votes. Each reply must have `answered=1`, matching
+`msg#` and no `err`; RPM queues must drain before the next request. No
+request is retried.
 
 After both `swen` votes succeed, Y maps the GCC window and applies the six
 upstream MSM8998 MSS clock enables in the Linux `pil_mss_enable_clks` order:
@@ -593,10 +594,10 @@ requests through the already-open `rpm_requests` channel. All use
 and a 12-byte `{ key, nbytes=4, value }` item; active uses flags 0 and sleep
 uses flags 1:
 
-- `msg_id=5`, XO active, id 0, key `bEnA` (`0x62616e45`), value 1;
-- `msg_id=6`, XO sleep, id 0, key `bEnA`, value 1;
-- `msg_id=7`, QDSS active, id 1, key `STAT` (`0x54415453`), value 2147484;
-- `msg_id=8`, QDSS sleep, id 1, key `STAT`, value 2147484.
+- `msg_id=6`, XO active, id 0, key `bEnA` (`0x62616e45`), value 1;
+- `msg_id=7`, XO sleep, id 0, key `bEnA`, value 1;
+- `msg_id=8`, QDSS active, id 1, key `STAT` (`0x54415453`), value 2147484;
+- `msg_id=9`, QDSS sleep, id 1, key `STAT`, value 2147484.
 
 This follows the downstream MSM8998 clock provider: `cxo_clk_src` is an RPM
 branch clock at 19.2 MHz, so the branch conversion sends 1; `qdss_clk` is a
@@ -607,8 +608,8 @@ up to 2 seconds for `msg#`, and must return `answered=1`, matching `msg#` and
 no `err`; TX and RX indices must drain before the next request. No retry is
 made. Z performs no GCC write, Q6/RMB access, reset or firmware load.
 
-Expected markers are `CB-WZ n=4 proxy msg=5 state=0 id=0 key=62616e45 value=1
-... ok=1`, the matching `msg=6/7/8` rows, and
+Expected markers are `CB-WZ n=4 proxy msg=6 state=0 id=0 key=62616e45 value=1
+... ok=1`, the matching `msg=7/8/9` rows, and
 `CB-WZ n=4 proxy done xo=1 qdss=1 tx=... rx=...`.
 
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-gcc-8998.c
@@ -630,15 +631,18 @@ AA checks the embedded image is a 52-byte-or-larger ELF no larger than
 2 MiB, verifies the `0x94500000..0x94700000` staging range is outside the
 live XNU physical span, and records the pre-load Q6/RMB state without
 writes. It then copies the MBA image to `0x94500000`, verifies readback, and
-writes only the upstream self-auth entry registers (`RMB_MBA_IMAGE =
-0x94500000`, zero DP `RMB_PMI_CODE_START`/`LENGTH`, and `GCC_MSS_RESTART = 0`
-after asserting Q6 resets). The Q6 power/reset sequence follows
-`__pil_q6v55_reset`: assert core/bus resets, enable `QDSP6SS_XO_CBCR`, bring
+assigns the 1 MiB MBA/DP pool at `0x94500000` from `VMID_HLOS` (3) to
+`VMID_MSS_MSA` (0xF, matching `qcom,mem-protect-id`) through the SCM
+`MEM_PROT_ASSIGN_ID` (0x16) call, then writes only the upstream self-auth
+entry registers (`RMB_MBA_IMAGE = 0x94500000`, zero DP
+`RMB_PMI_CODE_START`/`LENGTH`, and `GCC_MSS_RESTART = 0`). The Q6
+power/reset sequence follows `__pil_q6v55_reset` with the upstream
+microsecond delays: assert core/bus resets, enable `QDSP6SS_XO_CBCR`, bring
 up BHS and require `QDSP6V62SS_BHS_STATUS` bit 0, bypass LDO, clear the QMC
 memory clamp, set memory power bits 28 through 0 one at a time, clear WL/IO
-clamps, release core reset and stop, then enable the core clock. It polls
+clamps, release core reset and stop, then enable the core clock. It samples
 `RMB_PBL_STATUS` (must be 1) and `RMB_MBA_STATUS` (must be 1 or 2) for up to
-1 s and 5 s respectively and logs protocol/meta/debug registers.
+1 s and 5 s respectively and logs protocol/meta/debug and Q6 registers.
 
 AA does not load `MODEM.MDT` or any `MODEM.Bxx` segment, does not release the
 modem for Wi-Fi service, and does not retry. On any check or timeout it stops

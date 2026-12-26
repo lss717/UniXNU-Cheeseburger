@@ -2051,7 +2051,30 @@ static void w1MssClockEnable(unsigned sample)
     uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
 
     unsigned answered = 0, matched = 0, error = 0;
-    w1RpmVoteRequestKey(sample, reg, irq, r, 3, 0x78637772u, 0x6e657773u, 1u,
+    // pil_q6v5_make_proxy_votes calls regulator_set_load(vreg_cx, 100000)
+    // before regulator_enable: rwcx key "ma" = 100 mA.
+    w1RpmVoteRequestKey(sample, reg, irq, r, 3, 0x78637772u, 0x0000616du, 100u,
+                        answered, matched, error);
+    bool cxLoadOk = answered && matched && !error;
+    IOLog("CB-WY n=4 cxload answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(cxLoadOk));
+    if (!cxLoadOk) {
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+    auto loadTx = pair(r.tx);
+    auto loadRx = pair(r.rx);
+    if (loadTx.tail != loadTx.head || loadRx.tail != loadRx.head) {
+        IOLog("CB-WY n=4 cxload blocked queues tx=%x/%x rx=%x/%x\n",
+              loadTx.tail, loadTx.head, loadRx.tail, loadRx.head);
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+
+    answered = matched = error = 0;
+    w1RpmVoteRequestKey(sample, reg, irq, r, 4, 0x78637772u, 0x6e657773u, 1u,
                         answered, matched, error);
     bool cxSwenOk = answered && matched && !error;
     IOLog("CB-WY n=4 swen cx answered=%u matched=%u error=%u ok=%u\n",
@@ -2072,7 +2095,7 @@ static void w1MssClockEnable(unsigned sample)
         return;
     }
     answered = matched = error = 0;
-    w1RpmVoteRequestKey(sample, reg, irq, r, 4, 0x786d7772u, 0x6e657773u, 1u,
+    w1RpmVoteRequestKey(sample, reg, irq, r, 5, 0x786d7772u, 0x6e657773u, 1u,
                         answered, matched, error);
     bool mxSwenOk = answered && matched && !error;
     IOLog("CB-WY n=4 swen mx answered=%u matched=%u error=%u ok=%u\n",
@@ -2223,12 +2246,12 @@ static void w1MssProxyClockVotes(unsigned sample)
         return ok;
     };
 
-    const bool xoActive = sendOne(5, 0u, 0u, 0x62616e45u, 1u);
-    const bool xoSleep = xoActive ? sendOne(6, 1u, 0u, 0x62616e45u, 1u) : false;
+    const bool xoActive = sendOne(6, 0u, 0u, 0x62616e45u, 1u);
+    const bool xoSleep = xoActive ? sendOne(7, 1u, 0u, 0x62616e45u, 1u) : false;
     const bool qdssActive = xoSleep
-        ? sendOne(7, 0u, 1u, 0x54415453u, 2147484u) : false;
+        ? sendOne(8, 0u, 1u, 0x54415453u, 2147484u) : false;
     const bool qdssSleep = qdssActive
-        ? sendOne(8, 1u, 1u, 0x54415453u, 2147484u) : false;
+        ? sendOne(9, 1u, 1u, 0x54415453u, 2147484u) : false;
     auto tx = pair(r.tx);
     auto rx = pair(r.rx);
     const bool proxyOk = xoActive && xoSleep && qdssActive && qdssSleep;
