@@ -1326,7 +1326,7 @@ static unsigned w1RpmRemoteOpen = 0, w1RpmOpenAckSent = 0;
 static unsigned w1RpmLocalOpenSent = 0, w1RpmOwnOpened = 0;
 static uint32_t w1RpmRcid = 0;
 
-static unsigned w1RpmReadToc(uint32_t words[64], cb_smem::RpmLayout &r)
+static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
 {
     IODeviceMemory *toc = IODeviceMemory::withRange(
         cb_smem::rpmRamBase + cb_smem::rpmTocOffset, 256);
