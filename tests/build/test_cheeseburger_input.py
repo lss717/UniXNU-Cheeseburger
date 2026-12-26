@@ -459,10 +459,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'cheeseburger-battery-otg-off',
                 'otgOffFixEnabled()',
                 'disableOtgBoost()',
-                'CB-BATT typec-otg',
-                'otgOffAttempted_',
-                'otgOffInitDone_',
-                'CB-BATT typec-otg init',
+                'CB-BATT typec-otg keep-off',
                 'amperageMa = static_cast<int32_t>(currentRawMa_)',
                 'adapterAllowAttempted_',
                 'kUsbinPresentMv = 4300U',
@@ -476,6 +473,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                 'absolutetime_to_nanoseconds'):
             self.assertIn(token, combined)
         self.assertNotIn('data-reset', source)
+        self.assertNotIn('otgOffAttempted_', source)
+        self.assertNotIn('otgOffInitDone_', source)
         self.assertIn('cheeseburger-torch', source)
         self.assertIn('cheeseburger-battery', source)
         self.assertIn('cheeseburger-battery-recover', source)
