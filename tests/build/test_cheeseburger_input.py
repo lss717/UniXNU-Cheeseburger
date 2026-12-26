@@ -617,8 +617,11 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
             self.assertIn(token, source)
         for token in ('rpmGate(', 'rpmHeader(0, 1)', 'rpmHeader(1, 1)',
-                      'rpmDecodeFrame(', 'rpmIrqMask = 1'):
+                      'rpmDecodeFrame(', 'rpmFrameBytes(', 'rpmIrqMask = 1'):
             self.assertIn(token, source + header)
+        self.assertIn('w1RpmScan(', source)
+        self.assertIn('openReq=', source)
+        self.assertIn('received > 128', source)
 
 
 if __name__ == '__main__':

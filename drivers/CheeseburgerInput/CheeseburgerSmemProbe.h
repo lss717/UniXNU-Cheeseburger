@@ -53,6 +53,32 @@ static inline bool rpmDecodeFrame(uint32_t header, uint32_t features,
     return cmd <= 1u && version == 1u;
 }
 
+static inline uint32_t rpmAlign8(uint32_t n)
+{
+    return (n + 7u) & ~7u;
+}
+
+// Padded bytes for one GLINK command. 0 ok, 1 unsupported, 2 invalid size.
+static inline unsigned rpmFrameBytes(uint32_t cmd, uint32_t param2, uint32_t chunk,
+                                     uint32_t &bytes)
+{
+    bytes = 8;
+    switch (cmd) {
+    case 0: case 1: case 3: case 4: case 6: case 7: case 8:
+    case 11: case 13: case 14: case 15:
+        return 0;
+    case 2:
+        bytes = 8 + rpmAlign8(param2 & 0xffffu);
+        return 0;
+    case 9: case 12:
+        if (chunk > 0x10000u) return 2;
+        bytes = 16 + rpmAlign8(chunk);
+        return 0;
+    default:
+        return 1;
+    }
+}
+
 static inline unsigned rpmDirectory(const uint32_t (&words)[64], RpmLayout &out)
 {
     out = {};

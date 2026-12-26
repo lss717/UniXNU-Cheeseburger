@@ -405,8 +405,13 @@ At sample 2, after the gate passes, U writes one little-endian VERSION frame
 at TX offset 0, verifies the payload, publishes TX head 8 after a barrier and
 rings APCS GLB bit 0 once. It never resets an index and never writes clocks,
 voltage, MPSS state or a queue tail. Samples 3 and 4 then read the TOC and
-indices again and decode up to four unread 8-byte control frames from the RX
-FIFO without advancing the RX tail.
+indices again. Up to 128 unread bytes of the RX FIFO are walked as complete
+variable-length GLINK messages without advancing the RX tail. VERSION,
+VERSION_ACK, OPEN_ACK, CLOSE, CLOSE_ACK, RX_DONE, signals and READ_NOTIF are
+8 bytes; OPEN is 8 + align8(param2 & 0xffff) with the channel name in its
+payload; TX_DATA and TX_DATA_CONT are 16 + align8(chunk). An unknown command,
+a truncated message, a size overflow or leftover bytes stops the walk and sets
+bad=1. U only reports OPEN; it never acknowledges or opens a channel.
 
 If sample 3 sees an aligned peer VERSION (cmd 0, version 1) and the TX queue
 is clean with tail/head 8/8, U may append exactly one VERSION_ACK (cmd 1,
@@ -420,13 +425,15 @@ Interpret CB-WU lines:
   refusal, 1 a payload readback mismatch and 2 a head readback mismatch.
 - `tx=tail/head` 8/8 shows the peer consumed our VERSION; 16/16 shows it also
   consumed our VERSION_ACK.
-- `f0..` reports `ok`, `cmd`, `ver` and `feat` for each unread frame. With
-  `ok=1`, cmd 1/ver 1/feat 0 is the matching VERSION_ACK candidate and cmd 0
-  is a peer VERSION offer.
+- `m=.. len=.. cmd=.. p1=.. p2=..` is one complete unread message. For a
+  VERSION/ACK, cmd 0/1, p1 is the version and p2 is the advertised features.
+- `m=.. open=1 ... name=..` reports an OPEN payload; `openReq=1` means its
+  name matched `rpm_requests`. `frames=..` counts complete messages parsed.
 - `ackSend=3` means the optional VERSION_ACK notification completed.
-- `ready=1` requires a matching ACK, consumed TX state and, if an ACK was
-  sent, a seen peer VERSION. It is only a version-negotiation result; it does
-  not open `rpm_requests` or claim any RPM service is ready.
+- `ready=1` requires a matching version-1 VERSION_ACK, consumed TX state and,
+  if an ACK was sent, consumed TX state 16/16. It is only a version
+  negotiation result; it does not open `rpm_requests` or claim any RPM
+  service is ready.
 
 Do not open a channel, send RPM requests or reset the queues in U. Once the
 version exchange is confirmed, the next mode may attempt one bounded

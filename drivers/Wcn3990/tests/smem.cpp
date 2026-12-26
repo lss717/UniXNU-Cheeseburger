@@ -57,6 +57,16 @@ int main()
               cmd == 1 && ver == 1 && feat == 4);
         CHECK(!rpmDecodeFrame(0x10002, 0, cmd, ver, feat));
         CHECK(!rpmDecodeFrame(0x20001, 0, cmd, ver, feat));
+        CHECK(rpmAlign8(13) == 16);
+        uint32_t fb = 0;
+        CHECK(!rpmFrameBytes(0, 0, 0, fb) && fb == 8);
+        CHECK(!rpmFrameBytes(1, 0, 0, fb) && fb == 8);
+        CHECK(!rpmFrameBytes(2, 13, 0, fb) && fb == 24);
+        CHECK(!rpmFrameBytes(2, 0x1000c, 0, fb) && fb == 24);
+        CHECK(!rpmFrameBytes(9, 0, 40, fb) && fb == 56);
+        CHECK(!rpmFrameBytes(12, 0, 4, fb) && fb == 24);
+        CHECK(rpmFrameBytes(5, 0, 0, fb) == 1);
+        CHECK(rpmFrameBytes(9, 0, 0x10001, fb) == 2);
     }
     Snapshot s = {};
     auto run = [&]() { return inspect(mem, s); };
