@@ -583,3 +583,34 @@ If CX/MX votes or either `swen` is rejected, no GCC register is written.
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/pil-msa.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-gcc-8998.c
 - https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/regulator/rpm-smd-regulator.c
+
+## Z — RPM XO and QDSS proxy votes (w1=22)
+
+Z first repeats Y and requires `CB-WY n=4 clocks done ...` with all six GCC
+clocks successful (`w1MssClocksOk=1`). It then sends four more bounded RPM KVP
+requests through the already-open `rpm_requests` channel. All use
+`service_type="req\0"`, type `0x306b6c63` (`"clk0"`, `RPM_MISC_CLK_TYPE`),
+and a 12-byte `{ key, nbytes=4, value }` item; active uses flags 0 and sleep
+uses flags 1:
+
+- `msg_id=5`, XO active, id 0, key `bEnA` (`0x62616e45`), value 1;
+- `msg_id=6`, XO sleep, id 0, key `bEnA`, value 1;
+- `msg_id=7`, QDSS active, id 1, key `STAT` (`0x54415453`), value 2147484;
+- `msg_id=8`, QDSS sleep, id 1, key `STAT`, value 2147484.
+
+This follows the downstream MSM8998 clock provider: `cxo_clk_src` is an RPM
+branch clock at 19.2 MHz, so the branch conversion sends 1; `qdss_clk` is a
+non-branch clock handed off with `INT_MAX` Hz and converted to kHz with
+round-up (`ceil(INT_MAX / 1000) = 2147484`). Both active and sleep sets are
+sent as the driver `clk_prepare` path does. Each request is sent once, waits
+up to 2 seconds for `msg#`, and must return `answered=1`, matching `msg#` and
+no `err`; TX and RX indices must drain before the next request. No retry is
+made. Z performs no GCC write, Q6/RMB access, reset or firmware load.
+
+Expected markers are `CB-WZ n=4 proxy msg=5 state=0 id=0 key=62616e45 value=1
+... ok=1`, the matching `msg=6/7/8` rows, and
+`CB-WZ n=4 proxy done xo=1 qdss=1 tx=... rx=...`.
+
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-gcc-8998.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/clk/msm/clock-rpm.c
+- https://github.com/LineageOS/android_kernel_oneplus_msm8998/blob/9932c9e387c8e9a82f3ce57b2104216c3ae958bb/include/soc/qcom/clock-rpm.h

@@ -614,7 +614,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 21', source)
+        self.assertIn('probe >= 1 && probe <= 22', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -628,7 +628,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 21', source)
+        self.assertIn('probe >= 1 && probe <= 22', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -649,7 +649,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 21', source)
+        self.assertIn('probe >= 1 && probe <= 22', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -681,6 +681,30 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (w1MssClockOn(after)) return true;', source)
         self.assertIn('for (unsigned i = 0; i < 100; ++i)', source)
         self.assertNotIn('writeMmio(gcc, kRestart', function)
+        self.assertIn('w1MssClocksOk', source)
+
+    def test_w1_mss_proxy_clock_votes_are_bounded_and_gated(self):
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (probe == 22 && sample >= 2) w1RpmOpen(sample);', source)
+        self.assertIn('if (probe == 22 && sample == 4) w1RpmVote(sample);', source)
+        self.assertIn('if (probe == 22 && sample == 4) w1MssClockEnable(sample);', source)
+        self.assertIn('if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);', source)
+        start = source.index('static void w1MssProxyClockVotes')
+        end = source.index('static void w1MssClocks', start)
+        function = source[start:end]
+        for token in ('CB-WZ', 'proxy blocked', 'w1MssClocksOk', 'w1RpmKvpRequest',
+                      '0x306b6c63u', '0x62616e45u', '0x54415453u', '2147484u',
+                      'sendOne(5, 0u, 0u, 0x62616e45u, 1u)',
+                      'sendOne(6, 1u, 0u, 0x62616e45u, 1u)',
+                      'sendOne(7, 0u, 1u, 0x54415453u, 2147484u)',
+                      'sendOne(8, 1u, 1u, 0x54415453u, 2147484u)',
+                      'proxy done'):
+            self.assertIn(token, function)
+        self.assertNotIn('writeMmio', function)
+        self.assertLess(function.index('sendOne(5,'), function.index('sendOne(6,'))
+        self.assertLess(function.index('sendOne(6,'), function.index('sendOne(7,'))
+        self.assertLess(function.index('sendOne(7,'), function.index('sendOne(8,'))
+        self.assertIn('uint32_t state, uint32_t type, uint32_t id', source)
 
 
 if __name__ == '__main__':
