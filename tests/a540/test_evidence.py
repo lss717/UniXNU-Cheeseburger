@@ -11,6 +11,12 @@ def load(name):
 
 
 class CommittedEvidenceTests(unittest.TestCase):
+    def test_committed_reports_contain_no_host_paths_or_binary_content(self):
+        for path in sorted(EVIDENCE.glob("*.json")):
+            text = path.read_text()
+            for marker in ("/Users/", "/Volumes/", "/home/", "/tmp/", "BC\xc0\xde", "\x7fELF"):
+                self.assertNotIn(marker, text, f"{path.name} contains {marker!r}")
+
     def test_air_inventory_index_is_complete_and_contains_no_raw_air(self):
         report = load("20g81-air-inventory-index.json")
         self.assertEqual(188, len(report["modules"]))

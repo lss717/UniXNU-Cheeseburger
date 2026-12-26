@@ -1,7 +1,7 @@
 # A540 native Metal offline qualification
 
 This directory contains the reproducible, non-hardware checks for the OnePlus 5
-Adreno 540 path on iOS 16.6.1 build 20G81.  It does not register a Metal device,
+Adreno 540 path on iOS 16.6.1 build 20G81. It does not register a Metal device,
 touch RPM/Wi-Fi, map GPU registers, load firmware, execute a GPU submission, or
 modify CPU desktop defaults.
 
@@ -12,18 +12,23 @@ modify CPU desktop defaults.
 - OnePlus 5 PVT1 `vendor-kernel.dtb` container hash, board ID, and PVT1 extent
 - QuartzCore (`141` modules: `39` vertex, `95` fragment, `7` kernel)
 - RenderBox (`47` modules: `18` vertex, `29` fragment)
-- QuartzCore #2 `upsample_vert_lpf` and #17 `upsample_frag_lpf`
+- QuartzCore #2 `upsample_vert_lpf` and #17 `upsample_frag_lpf`, plus the
+  expanded path and RenderBox compile/link samples
 - Hakios main `63fc2b4633bac3af8e57dadab9f5a8d4cb940438`
 - Mesa `mesa-25.0.7` commit `742a20f48c59e8649533c84c4d49dd95b403f5da`
 - libdrm `libdrm-2.4.125` commit `76a1e97a9a7c29fa3035bb370d654791bdc23d90`
+- The A540-only local Mesa patch `patches/a5xx-air-half.patch`, whose SHA-256
+  is pinned in the manifest
+- LineageOS reference commit `9932c9e387c8e9a82f3ce57b2104216c3ae958bb`
 - Android 10 OTA and the eight `/vendor/firmware` A5xx files
 
 The proprietary OTA, firmware, metallibs, AIR, and build caches are never
-committed.  The manifest stores only metadata and SHA-256 values.
+committed. The manifest and committed reports contain only metadata and
+SHA-256 values.
 
 ## 1. AIR inventory
 
-The three proprietary files remain outside the report.  The tool decodes every
+The three proprietary files remain outside the report. The tool decodes every
 module in temporary files and emits only names, hashes, metadata, and counts.
 
 ```sh
@@ -37,21 +42,47 @@ python3 tools/a540/air_inventory.py \
 Assertions cover the exact library hashes, MTLB section/extent geometry, every
 record's wrapper SHA-256 and bitcode SHA-256, the exact 141/47 counts, every
 LLVM decode, the `air64-apple-ios16.6.0` triple, function-stage metadata, and
-the selected `upsample_*_lpf` interfaces.  The report explicitly leaves NIR,
-IR3, hardware, and pixels unqualified.
+the selected interfaces.
 
-## 2. A540 gen5 compiler and stage link
+## 2. A540 gen5 compiler, stage link, and full corpus
 
 `air_ir3_probe.py` builds an isolated Mesa 25.0.7 host compiler from the pinned
-Mesa tarball, Hakios patches, and libdrm revision under `--workdir`.  It first
-queries the real Freedreno device table for physical ID `0x05040001`, requires
-`FD540`/gen 5, and compiles a minimal GLSL-to-NIR-to-IR3 control.  It then reads
-the selected QuartzCore and RenderBox bitcode and runs:
+Mesa tarball, Hakios patches, and libdrm revision under `--workdir`. It then
+applies the repository-local `patches/a5xx-air-half.patch` after the pinned
+Hakios patches. That patch is not a validator waiver:
 
-1. Hakios AIR frontend -> validated NIR (`air2nir --report/--interface`).
-2. Mesa IR3 compiler for chip ID `0x05040001`.
-3. Mesa `ir3_link_shaders()` for `upsample_vert_lpf` + `upsample_frag_lpf`.
-4. A negative stage-link check with mismatched vertex/fragment inputs.
+- A5xx flat fragment inputs use `ldlv.u32`.  A 16-bit NIR flat input is now
+  widened by an explicit full-width load plus `f2f16`/`i2i16`/`u2u16`
+  conversion, preserving the A5xx `ldlv` type rule and supplying the half
+  destination requested by NIR.
+- A5xx `stib` stores its typed value in source 1; A6xx stores it in source 3.
+  Validation now checks the operand position for the compiled generation while
+  still rejecting half precision in the image base, coordinates, and offset.
+
+The tool first queries the real Freedreno device table for physical ID
+`0x05040001`, requires `FD540`/gen 5, and compiles a minimal control. It then
+runs `air2nir`, the Mesa variant compiler, assembly, and `ir3_link_shaders()`
+with these checks:
+
+- real AIR entry name and stage are enforced before IR3 compilation; negative
+  wrong-entry and wrong-stage probes must be refused with status 5
+- NIR/AIR resources and varyings match in name, slot, width, base type,
+  interpolation mode, IR3 component mask, and flat/no-perspective semantics
+- stage-link prechecks cover missing VS output, width mismatch, base-type
+  mismatch, and same-slot name mismatch; a precheck refusal must report
+  `link.called=false`
+- RenderBox #5 function constant 1 (`i1`) is tested in missing, explicit-zero,
+  and explicit-nonzero variants; the report marks every variant as synthetic
+  rather than a real CoreAnimation constant and records bits, supplied state,
+  and provenance
+- the full 188-module corpus runs one isolated subprocess per module and keeps
+  the first failure plus raw logs for every failure; counts are reported per
+  stage and per phase (`reader`, `nir`, `ir3`, `assemble`)
+
+RenderBox #43 `resolve_color_fragment` exposes two AIR names (`image_tex` and
+`packed_tex`) aliasing image index 0.  That is an AIR alias, not a duplicate
+binding: NIR has one storage image at that binding, so the probe validates the
+binding exists and does not invent a duplicate-resource failure.
 
 ```sh
 python3 tools/a540/air_ir3_probe.py \
@@ -61,17 +92,22 @@ python3 tools/a540/air_ir3_probe.py \
   --renderbox /path/to/RenderBox.framework/default.metallib
 ```
 
-The output directory contains `report.json`, the generated NIR, and IR3
-disassembly logs.  Those outputs are local qualification artifacts and are not
-committed.
+The output directory contains `report.json`, `corpus.json`, failure logs, and
+local NIR/IR3 disassembly. Those outputs are qualification artifacts and are not
+committed. `max_half_reg=-1` is Mesa's sentinel for a variant that uses no half
+registers; it is not an unsigned register occupancy of 255.
 
 ## 3. Board and firmware inventories
 
-The board audit parses the pinned vendor DTB container only:
+The board audit parses the pinned vendor DTB container only. It resolves the
+`gfx3d_user`/`gfx3d_secure` `iommus` phandles to the SMMU provider, keeps KGSL
+and provider IRQs separate, and optionally verifies the pinned LineageOS source
+snapshot used for the software-path reference:
 
 ```sh
 python3 tools/a540/board_inventory.py \
   --dtb /path/to/vendor-kernel.dtb \
+  --lineage-dir /path/outside/git/lineage-9932c9e3 \
   --output /path/outside/git/board-inventory.json
 ```
 
@@ -85,10 +121,14 @@ python3 tools/a540/firmware_manifest.py \
   --output /path/outside/git/firmware-manifest.json
 ```
 
+The host-side offscreen command-stream and resource-boundary test design is in
+[A5XX-OFFSCREEN-HOST-PLAN.md](A5XX-OFFSCREEN-HOST-PLAN.md). It is a plan for
+pure host tests and does not access a device.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
-metadata-only A0/B1 reports produced from the pinned inputs.  The full AIR
+metadata-only A0/B1 reports produced from the pinned inputs. The full AIR
 inventory, decoded NIR and IR3 disassembly remain local output and are not
 tracked by Git.
 
@@ -98,8 +138,9 @@ tracked by Git.
 python -m unittest discover -s tests/a540 -p 'test_*.py' -v
 ```
 
-The tests reject truncated containers, wrong MTLB versions, changed wrapper
-hashes, out-of-range module extents, duplicate tags, missing ENDT, bad FDT
-magic/counts, duplicate phandles, overlapping transfer ranges, bad ext4
-superblocks, and truncated extent records.  The real-input checks still need
-the external files described by the manifest.
+The tests reject malformed MTLB/bitcode containers, wrong pins, bad FDT/
+phandle/cell/interrupt records, overlapping firmware extents, and truncated
+ext4 data. They also pin the local Mesa patch, stage-link negative cases,
+function-constant provenance, corpus counts, and the static SMMU/LineageOS
+inventory. The real-input checks still need the external files described by
+the manifest.
