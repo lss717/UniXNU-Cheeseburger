@@ -27,6 +27,8 @@ IOHID_SLOTS = 207
 IOHID_PURE_SLOT = 180
 IOSERVICE_SLOTS = 168
 CLASS_NAME = 'NativeCheeseburgerInput'
+MODEM_MDT_SIZE = 8412
+MODEM_MDT_SHA256 = 'f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1'
 
 
 def run(command, **kwargs):
@@ -234,7 +236,43 @@ def build_mba_image_object():
     return obj, digest
 
 
-def audit_and_bind(abi, extra_object=None):
+def build_modem_mdt_image_object():
+    env = os.environ.get('CHEESEBURGER_MODEM_MDT')
+    asm = OUT / 'CheeseburgerModemMdtImage.S'
+    digest = None
+    if env:
+        source = Path(env)
+        require(source.is_file(), f'CHEESEBURGER_MODEM_MDT not found: {env}')
+        data = source.read_bytes()
+        require(len(data) == MODEM_MDT_SIZE,
+                f'MODEM.MDT size mismatch: {len(data)} != {MODEM_MDT_SIZE}')
+        digest = hashlib.sha256(data).hexdigest()
+        require(digest == MODEM_MDT_SHA256,
+                f'MODEM.MDT sha256 mismatch: {digest}')
+        require(data[:4] == b'\x7fELF', 'MODEM.MDT is not ELF')
+        path = str(source.resolve()).replace('\\', '/').replace('"', '\\"')
+        asm.write_text(
+            '.section __TEXT,__const\n'
+            '.balign 8\n'
+            '.globl _cb_modem_mdt_image\n'
+            '_cb_modem_mdt_image:\n'
+            f'.incbin "{path}"\n'
+            '.globl _cb_modem_mdt_image_end\n'
+            '_cb_modem_mdt_image_end:\n', encoding='utf-8')
+    else:
+        asm.write_text(
+            '.section __TEXT,__const\n'
+            '.balign 8\n'
+            '.globl _cb_modem_mdt_image\n'
+            '_cb_modem_mdt_image:\n'
+            '.globl _cb_modem_mdt_image_end\n'
+            '_cb_modem_mdt_image_end:\n', encoding='utf-8')
+    obj = OUT / 'CheeseburgerModemMdtImage.o'
+    run(['xcrun', 'clang', '-target', TRIPLE, '-c', str(asm), '-o', str(obj)])
+    return obj, digest
+
+
+def audit_and_bind(abi, extra_object=None, mdt_object=None):
     obj = OUT / f'{CLASS_NAME}.o'
     raw = obj.read_bytes()
     image, symbols = object_symbols(raw)
@@ -308,6 +346,8 @@ def audit_and_bind(abi, extra_object=None):
     members = [str(late), str(binding_obj)]
     if extra_object is not None:
         members.append(str(extra_object))
+    if mdt_object is not None:
+        members.append(str(mdt_object))
     run(['xcrun', 'ar', 'rcs', str(archive), *members])
     return bindings, archive, owned, compiled
 
@@ -341,7 +381,8 @@ def main():
     }, indent=2) + '\n')
     print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeCheeseburgerInput'], text=True), end='')
     mba_object, mba_sha256 = build_mba_image_object()
-    bindings, archive, owned, compiled = audit_and_bind(abi, mba_object)
+    mdt_object, mdt_sha256 = build_modem_mdt_image_object()
+    bindings, archive, owned, compiled = audit_and_bind(abi, mba_object, mdt_object)
     host_test = run_host_test()
     report = {
         'kernelcache_sha256': KERNELCACHE_SHA,
@@ -353,6 +394,9 @@ def main():
         'archive_sha256': sha(archive),
         'mba_image_embedded': mba_sha256 is not None,
         'mba_image_sha256': mba_sha256,
+        'modem_mdt_image_embedded': mdt_sha256 is not None,
+        'modem_mdt_image_sha256': mdt_sha256,
+        'modem_mdt_image_size': MODEM_MDT_SIZE if mdt_sha256 is not None else 0,
         'source_sha256': {
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',

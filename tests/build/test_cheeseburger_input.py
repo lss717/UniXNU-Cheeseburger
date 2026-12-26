@@ -613,7 +613,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 33', source)
+        self.assertIn('probe >= 1 && probe <= 34', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -627,7 +627,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 33', source)
+        self.assertIn('probe >= 1 && probe <= 34', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -648,7 +648,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 33', source)
+        self.assertIn('probe >= 1 && probe <= 34', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -690,7 +690,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (probe == 22 && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);', source)
         start = source.index('static void w1MssProxyClockVotes')
-        end = source.index('static void w1MssMbaStart', start)
+        end = source.index('static void w1MssMdtAuth', start)
         function = source[start:end]
         for token in ('CB-WZ', 'proxy blocked', 'w1MssClocksOk', 'w1RpmKvpRequest',
                       '0x306b6c63u', '0x62616e45u', '0x54415453u', '2147484u',
@@ -709,15 +709,18 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
-        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 33;', source)
+        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 34;', source)
         self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
-        self.assertIn('w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,\n'
-                      '                                  probe == 26, probe == 27, probe == 28 || probe == 31 || probe == 32 || probe == 33,\n'
-                      '                                  probe == 29 || probe == 30, probe == 30, probe == 31 || probe == 32 || probe == 33,\n'
-                      '                                  probe == 32 || probe == 33, probe == 33);', source)
+        self.assertIn('w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,\n'
+                      '                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,\n'
+                      '                                  probe == 28 || (probe >= 31 && probe <= 34),\n'
+                      '                                  probe == 29 || probe == 30, probe == 30,\n'
+                      '                                  probe >= 31 && probe <= 34,\n'
+                      '                                  probe >= 32 && probe <= 34,\n'
+                      '                                  probe == 33 || probe == 34, probe == 34);', source)
         start = source.index('static void w1MssMbaStart')
         end = source.index('static void w1MssClocks', start)
         function = source[start:end]
@@ -741,9 +744,35 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'lateRmb', 'CB-AK n=4 s%u', 'CB-AK n=4 rmb-done', 'IOSleep(1)',
                       'postReady', 'CB-AL n=4 ready', 'CB-AL n=4 alive', 'CB-AL n=4 chg',
                       'CB-AL n=4 obs-done', 'CB-AL n=4 not-ready',
+                      'mdtAuth', 'CB-AM n=4 ready', 'CB-AM n=4 not-ready', 'w1MssMdtAuth(rmb)',
                       'us >= static_cast<uint64_t>(lateMs[next]) * 1000u',
                       'kMbaBase + 0x100000ULL', 'staticPhys'):
             self.assertIn(token, function)
+        # The MODEM.MDT branch must return before the old Q6 read path.
+        mdt_branch = function.index('} else if (mdtAuth) {')
+        mdt_call = function.index('w1MssMdtAuth(rmb);', mdt_branch)
+        mdt_return = function.index('return;', mdt_call)
+        old_exec = function.index('CB-AG n=4 exec-release', mdt_return)
+        self.assertLess(mdt_return, old_exec)
+        # The new helper is RMB-only and uses the stock 2 MiB pil_mba_mem layout.
+        helper_start = source.index('static void w1MssMdtAuth')
+        helper_end = source.index('}  // namespace', helper_start)
+        helper = source[helper_start:helper_end]
+        for token in ('CB-AM n=4 mdt unavailable', 'cb_modem_mdt_image',
+                      'cb_modem_mdt_image_end', '8412u', '0x94600000ULL',
+                      '0x3000ULL', '0x100000ULL', '0x200000ULL',
+                      'argsOverlap', 'low32', 'CB-AM n=4 copy',
+                      'cbScmAssignMba(kMdtBase, kMdtTransferBytes)',
+                      'cbScmAssignMssToHlos(kMdtBase, kMdtTransferBytes)',
+                      'writeMmio(rmb, 0x18u, 0u)',
+                      'writeMmio(rmb, 0x10u, static_cast<uint32_t>(kMdtBase))',
+                      'writeMmio(rmb, 0x08u, 0x01u)',
+                      'readMmio(rmb, 0x0cu)',
+                      'status == 0x03u', 'timedOut', 'CB-AM n=4 done'):
+            self.assertIn(token, helper)
+        self.assertNotIn('readMmio(q6', helper)
+        self.assertNotIn('writeMmio(q6', helper)
+        self.assertNotIn('CB-AG', helper)
         late_ms = (72, 80, 88, 96, 104, 112, 120, 128)
         def next_late(us, nxt):
             while nxt < len(late_ms) and us >= late_ms[nxt] * 1000:
@@ -771,11 +800,16 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         helpers = source[helpers_start:start]
         for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',
                       'kScmVmidMssMsa = 0x0fu', 'kScmPermRead = 0x04u',
-                      'kScmPermWrite = 0x02u', 'kScmPermExec = 0x01u', '0x02000000u'):
+                      'kScmPermWrite = 0x02u', 'kScmPermExec = 0x01u', '0x02000000u',
+                      'cbScmAssignMssToHlos', 'w1MssMdtAuth'):
             self.assertIn(token, helpers)
-        for token in ('CHEESEBURGER_MBA_IMAGE', '.incbin',
-                      'CheeseburgerMbaImage.o', 'extra_object',
-                      'mba_image_embedded'):
+        for token in ('CHEESEBURGER_MBA_IMAGE', 'CHEESEBURGER_MODEM_MDT',
+                      'MODEM_MDT_SHA256', '.incbin',
+                      'CheeseburgerMbaImage.o', 'CheeseburgerModemMdtImage.o',
+                      'extra_object', 'mdt_object',
+                      'mba_image_embedded', 'modem_mdt_image_embedded',
+                      'modem_mdt_image_sha256',
+                      'f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1'):
             self.assertIn(token, builder)
 
 

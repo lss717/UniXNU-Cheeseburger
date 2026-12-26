@@ -49,6 +49,8 @@ extern "C" void native_cheeseburger_input_static_init(void)
 extern "C" IOService *native_cheeseburger_input_allocate(void);
 extern "C" const uint8_t cb_mba_image[];
 extern "C" const uint8_t cb_mba_image_end[];
+extern "C" const uint8_t cb_modem_mdt_image[];
+extern "C" const uint8_t cb_modem_mdt_image_end[];
 extern "C" uintptr_t ml_static_vtop(uintptr_t);
 
 extern "C" {
@@ -2402,9 +2404,165 @@ static int cbScmAssignMba(uint64_t address, uint64_t size)
                                 address, size, true);
 }
 
+static int cbScmAssignMssToHlos(uint64_t address, uint64_t size)
+{
+    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
+    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
+    return cbScmAssignMbaInPage(cbScmArgsPage, pagePhys, kScmVmidMssMsa,
+                                kScmVmidHlos,
+                                kScmPermRead | kScmPermWrite | kScmPermExec,
+                                address, size, true);
+}
+
+// w1=34 (AL): run only the stock MODEM.MDT metadata authentication after
+// MBA is ready.  This path uses RMB only; it must never read Q6 registers.
+// The metadata buffer is the upper half of the 2 MiB pil_mba_mem region:
+// vendor dma_alloc_attrs allocates the 1 MiB MBA first, then the 4K-aligned
+// 0x3000 metadata allocation at 0x94600000.
+static void w1MssMdtAuth(uintptr_t rmb)
+{
+    constexpr uint64_t kMdtBase = 0x94600000ULL;
+    constexpr uint64_t kMdtTransferBytes = 0x3000ULL;
+    constexpr uint32_t kMdtImageBytes = 8412u;
+    constexpr uint64_t kMbaBase = 0x94500000ULL;
+    constexpr uint64_t kMbaAssignedBytes = 0x100000ULL;
+    constexpr uint64_t kMbaPoolBytes = 0x200000ULL;
+
+    const uintptr_t srcStart = reinterpret_cast<uintptr_t>(cb_modem_mdt_image);
+    const uintptr_t srcEnd = reinterpret_cast<uintptr_t>(cb_modem_mdt_image_end);
+    if (srcEnd <= srcStart) {
+        IOLog("CB-AM n=4 mdt unavailable\n");
+        return;
+    }
+    const uintptr_t srcBytes = srcEnd - srcStart;
+    if (srcBytes != kMdtImageBytes) {
+        IOLog("CB-AM n=4 mdt bad-size=%u\n",
+              static_cast<unsigned>(srcBytes));
+        return;
+    }
+    const uint8_t *src = cb_modem_mdt_image;
+    auto le16 = [src](unsigned off) -> uint32_t {
+        return static_cast<uint32_t>(src[off]) |
+               (static_cast<uint32_t>(src[off + 1]) << 8);
+    };
+    auto le32 = [src](unsigned off) -> uint32_t {
+        return static_cast<uint32_t>(src[off]) |
+               (static_cast<uint32_t>(src[off + 1]) << 8) |
+               (static_cast<uint32_t>(src[off + 2]) << 16) |
+               (static_cast<uint32_t>(src[off + 3]) << 24);
+    };
+    const uint32_t magic = le32(0);
+    const uint32_t entry = le32(24);
+    const uint32_t phoff = le32(28);
+    const uint32_t phentsize = le16(42);
+    const uint32_t phnum = le16(44);
+    const bool headerOk = magic == 0x464c457fu && phoff == 52u &&
+                          phentsize == 32u && phnum == 30u &&
+                          entry == 0x8d000000u;
+    IOLog("CB-AM n=4 mdt bytes=%u magic=%x ph=%u/%u/%u entry=%x ok=%u\n",
+          static_cast<unsigned>(srcBytes), magic, phoff, phentsize, phnum,
+          entry, unsigned(headerOk));
+    if (!headerOk) return;
+
+    const uint64_t argsPhys = static_cast<uint64_t>(ml_static_vtop(
+        reinterpret_cast<uintptr_t>(cbScmArgsPage)));
+    const bool aligned = (kMdtBase & 0xfffULL) == 0ULL;
+    const bool inPool = kMdtBase >= kMbaBase &&
+                        kMdtBase + kMdtTransferBytes <= kMbaBase + kMbaPoolBytes;
+    const bool mbaOverlap =
+        kMdtBase < (kMbaBase + kMbaAssignedBytes) &&
+        (kMdtBase + kMdtTransferBytes) > kMbaBase;
+    const bool argsOverlap = argsPhys != 0ULL &&
+        kMdtBase < (argsPhys + 0x1000ULL) &&
+        (kMdtBase + kMdtTransferBytes) > argsPhys;
+    const bool low32 = (kMdtBase + kMdtTransferBytes) <= 0x100000000ULL;
+    const bool layoutOk = aligned && inPool && !mbaOverlap && !argsOverlap &&
+                          low32;
+    IOLog("CB-AM n=4 layout mdt=%llx/%x align=%u inpool=%u mba-ov=%u "
+          "args=%llx args-ov=%u low32=%u ok=%u\n",
+          static_cast<unsigned long long>(kMdtBase),
+          static_cast<unsigned>(kMdtTransferBytes), unsigned(aligned),
+          unsigned(inPool), unsigned(mbaOverlap),
+          static_cast<unsigned long long>(argsPhys), unsigned(argsOverlap),
+          unsigned(low32), unsigned(layoutOk));
+    if (!layoutOk) return;
+
+    IOMemoryMap *mdtMap = mapPhysical(
+        kMdtBase, static_cast<uint32_t>(kMdtTransferBytes));
+    if (!mdtMap || !mdtMap->getVirtualAddress() ||
+        mdtMap->getLength() < kMdtTransferBytes) {
+        IOLog("CB-AM n=4 map-failed\n");
+        if (mdtMap) mdtMap->release();
+        return;
+    }
+    volatile uint8_t *dst = reinterpret_cast<volatile uint8_t *>(
+        mdtMap->getVirtualAddress());
+    for (uintptr_t i = 0; i < srcBytes; ++i) dst[i] = src[i];
+    __asm__ volatile("dsb sy" ::: "memory");
+    bool copyOk = true;
+    for (uintptr_t i = 0; i < srcBytes; ++i) {
+        if (dst[i] != src[i]) { copyOk = false; break; }
+    }
+    mdtMap->release();
+    IOLog("CB-AM n=4 copy bytes=%u ok=%u\n",
+          static_cast<unsigned>(srcBytes), unsigned(copyOk));
+    if (!copyOk) return;
+
+    const int toMss = cbScmAssignMba(kMdtBase, kMdtTransferBytes);
+    IOLog("CB-AM n=4 scm mss=%d size=%llx\n", toMss,
+          static_cast<unsigned long long>(kMdtTransferBytes));
+    if (toMss != 0) return;
+
+    __asm__ volatile("dsb sy" ::: "memory");
+    writeMmio(rmb, 0x18u, 0u);  // RMB_PMI_CODE_LENGTH = 0
+    writeMmio(rmb, 0x10u, static_cast<uint32_t>(kMdtBase));
+    const uint64_t t0 = mach_absolute_time();
+    writeMmio(rmb, 0x08u, 0x01u);  // CMD_META_DATA_READY
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOLog("CB-AM n=4 start meta=%llx len=%x cmd=1\n",
+          static_cast<unsigned long long>(kMdtBase), 0u);
+
+    uint64_t timeoutTicks = 0;
+    clock_interval_to_absolutetime_interval(
+        10000u, kMillisecondScale, &timeoutTicks);
+    uint32_t status = 0xffffffffu;
+    uint32_t lastLogged = 0xfffffffeu;
+    bool changed = false;
+    bool timedOut = false;
+    for (;;) {
+        status = readMmio(rmb, 0x0cu);
+        const uint64_t now = mach_absolute_time();
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(now - t0, &ns);
+        const uint64_t us = ns / 1000u;
+        if (status != lastLogged) {
+            changed = true;
+            lastLogged = status;
+            IOLog("CB-AM n=4 status us=%llu raw=%x(%d)\n",
+                  static_cast<unsigned long long>(us), status,
+                  static_cast<int32_t>(status));
+        }
+        if (static_cast<int32_t>(status) < 0) break;
+        if (status == 0x03u) break;
+        if ((now - t0) >= timeoutTicks) { timedOut = true; break; }
+        IODelay(50);
+    }
+
+    const int toHlos = cbScmAssignMssToHlos(kMdtBase, kMdtTransferBytes);
+    uint64_t endNs = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+    const uint32_t pbl = readMmio(rmb, 0x04u);
+    const bool ok = status == 0x03u && !timedOut && toHlos == 0;
+    IOLog("CB-AM n=4 done us=%llu pbl=%x mba=%x(%d) chg=%u timeout=%u "
+          "mss=%d hlos=%d ok=%u\n",
+          static_cast<unsigned long long>(endNs / 1000u), pbl, status,
+          static_cast<int32_t>(status), unsigned(changed),
+          unsigned(timedOut), toMss, toHlos, unsigned(ok));
+}
+
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady, bool mdtAuth)
 {
     if (sample != 4) return;
     if (!w1MssClocksOk || !w1MssProxyOk) {
@@ -2763,8 +2921,15 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
                 } else if (!readySeen) {
                     uint64_t endNs = 0;
                     absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
-                    IOLog("CB-AL n=4 not-ready us=%llu\n",
+                    IOLog(mdtAuth ? "CB-AM n=4 not-ready us=%llu\n"
+                                  : "CB-AL n=4 not-ready us=%llu\n",
                           static_cast<unsigned long long>(endNs / 1000u));
+                    releaseMaps();
+                    return;
+                } else if (mdtAuth) {
+                    IOLog("CB-AM n=4 ready us=%llu pbl=1 mba=%x\n",
+                          static_cast<unsigned long long>(readyUs), readyMba);
+                    w1MssMdtAuth(rmb);
                     releaseMaps();
                     return;
                 } else {
@@ -3080,7 +3245,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 33)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -3126,16 +3291,19 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 22 && sample == 4) w1RpmVote(sample);
                 if (probe == 22 && sample == 4) w1MssClockEnable(sample);
                 if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 33;
+                const bool mbaStartMode = probe >= 23 && probe <= 34;
                 if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
                 if (mbaStartMode && sample == 4) w1RpmVote(sample);
                 if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
                 if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
                 if (mbaStartMode && sample == 4)
-                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30, probe >= 25 && probe <= 27,
-                                  probe == 26, probe == 27, probe == 28 || probe == 31 || probe == 32 || probe == 33,
-                                  probe == 29 || probe == 30, probe == 30, probe == 31 || probe == 32 || probe == 33,
-                                  probe == 32 || probe == 33, probe == 33);
+                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
+                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,
+                                  probe == 28 || (probe >= 31 && probe <= 34),
+                                  probe == 29 || probe == 30, probe == 30,
+                                  probe >= 31 && probe <= 34,
+                                  probe >= 32 && probe <= 34,
+                                  probe == 33 || probe == 34, probe == 34);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
