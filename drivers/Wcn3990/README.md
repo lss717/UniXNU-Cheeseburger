@@ -860,3 +860,29 @@ Vendor path (LineageOS 18.1 9932c9e3): `pil_mss_reset_load_mba()`
   reset=4 (STOP_CORE clear), then sample them at short intervals; 1/2
   means PBL/MBA reached the vendor success status, 0 means the failure
   is at/before PBL completion.
+
+## AI — AF early RMB PBL/MBA observation (w1=31)
+
+AI is an explicit diagnostic option (default off; none of w1=1..30 or
+no-w1 change). It reuses the w1=28 (AF) split path unchanged: clear
+CORE_ARES only, enable GFMUX with STOP_CORE set, then clear STOP_CORE
+(5->4). It inherits no AH HALTREQ write and changes no power, clock
+order, firmware, SCM (still 1 MiB), Data or OTG state.
+
+Right after the final `writeMmio(q6,0x14,reset)` and `dsb sy` — before
+the 50 ms delay and the Q6 readback in `CB-AG exec-release` — AI samples
+`RMB_PBL_STATUS` (0x4180004) and `RMB_MBA_STATUS` (0x418000c) (RMB base
+0x4180000). Time is `mach_absolute_time()` converted with
+`absolutetime_to_nanoseconds()`, relative to the first sample:
+- immediate first sample: `CB-AJ n=4 s0 us=<elapsed> pbl=<x> mba=<x>`;
+- bounded follow-up samples (busy spin to 0.5/1/2/4/8/16/32/64 ms):
+  `CB-AJ n=4 s<N> us=<elapsed> pbl=<x> mba=<x>` (no IODelay inference);
+- then the original AF code resumes (50 ms delay, `CB-AG exec-release`,
+  PBL/MBA poll).
+
+Status-code reading: `pbl=1` is vendor `STATUS_PBL_SUCCESS`; `mba=1/2`
+are XPU unlocked (unlocked / unlocked scribbled). All-zero samples (or
+no `s0` line at all) only mean completion was not observed, not that
+the failure happened before PBL. A non-1 PBL value is an error code.
+Built and verified at commit 20f939e0 as
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-ai-persist`; not booted.
