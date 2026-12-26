@@ -519,6 +519,8 @@ struct CxRequestMachine {
     uint32_t request_raw;
     uint32_t feedback_raw;
     uint32_t withdraw_read_raw;
+    uint32_t withdraw_write_value;
+    bool feedback_valid;
     uint32_t settle_raw;
     uint32_t settle_hw_raw;
     const char *first_error;
@@ -575,6 +577,7 @@ static inline CxReqAction cxReqFeedbackObserved(CxRequestMachine &m, uint32_t hw
     if (m.phase != CxReqPhase::FeedbackPoll) return CxReqAction::None;
     ++m.feedback_polls;
     m.feedback_raw = hw_ctrl_raw;
+    m.feedback_valid = (hw_ctrl_raw != 0xffffffffU);
     if (hw_ctrl_raw == 0xffffffffU) {
         cxReqSetError(m, "cx-feedback-sentinel");
         m.phase = CxReqPhase::WithdrawRead;
@@ -656,7 +659,7 @@ static inline CxReqAction cxReqWithdrawWritten(CxRequestMachine &m, uint32_t wri
     // Do NOT clear own_request here: the write is only a request to withdraw.
     // Withdrawal becomes Confirmed only after the 100 us settle read shows
     // SW_COLLAPSE=1 with no control-bit conflict.
-    m.withdraw_read_raw = written;
+    m.withdraw_write_value = written;  // keep withdraw_read_raw as the pre-write read
     m.withdraw_state = CxWithdrawState::Uncertain;
     m.phase = CxReqPhase::SettleObserve;
     return CxReqAction::ReadAfterSettle;

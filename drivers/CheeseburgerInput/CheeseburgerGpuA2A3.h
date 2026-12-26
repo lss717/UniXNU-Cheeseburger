@@ -182,7 +182,7 @@ static inline void finishA3(const Summary &sum, const CxRequestMachine &cx,
           sum.during.cxo_cbcr, sum.during.cx_gdscr, sum.during.cx_hw_ctrl,
           sum.after.bimc_gfx, sum.after.gpu_bimc_gfx, sum.after.gpu_cfg_ahb,
           sum.after.cxo_cbcr, sum.after.cx_gdscr, sum.after.cx_hw_ctrl,
-          sum.writes, cx.writes, total_writes, sum.reads + cx.feedback_polls,
+          sum.writes, cx.writes, total_writes, sum.reads,
           sum.enable_polls, sum.release_polls, cx.feedback_polls,
           (unsigned long long)sum.enable_elapsed_us,
           (unsigned long long)sum.release_elapsed_us,
@@ -194,7 +194,7 @@ static inline void finishA3(const Summary &sum, const CxRequestMachine &cx,
     IOLog("CB-GA23 stage=done result=%s blocker=%s cx_result=%s retained=%s "
           "writes=%u reads=%u elapsed_us=%llu first_error=%s\n",
           sum.writes > 0U ? "tested" : "observed", blocker, cx_result, retained,
-          total_writes, sum.reads + cx.feedback_polls,
+          total_writes, sum.reads,
           (unsigned long long)total_us,
           sum.first_error == nullptr ? "none" : sum.first_error);
 }
@@ -351,8 +351,12 @@ static inline void runGpuA2A3Once(void)
             wait_us, epolls == 0U ? kSpinMaxItersPreDelay : kSpinMaxItersShort,
             res.enable_deadline_us);
         if (epolls == 0U) sum.enable_delay_end_us = elapsedUs(t_hold);
-        if (sp.frozen) { setFirstErr(sum, "timer-frozen"); timer_failed = true; break; }
-        if (sp.overshoot) { setFirstErr(sum, "spin-overshoot"); timer_failed = true; break; }
+        if (!sp.reached) {
+            setFirstErr(sum, sp.frozen ? "timer-frozen" :
+                              (sp.overshoot ? "spin-overshoot" : "spin-short"));
+            timer_failed = true;
+            break;
+        }
         eraw = readState32(gcc, res.bimc_gfx_offset);
         ++sum.reads;
         ++epolls;
@@ -425,10 +429,11 @@ static inline void runGpuA2A3Once(void)
                             const SpinOutcome fsp = spinForUs(
                                 res.poll_delay_us, kSpinMaxItersShort,
                                 res.cx_feedback_deadline_us);
-                            if (fsp.frozen || fsp.overshoot) {
+                            if (!fsp.reached) {
                                 fb_timer_failed = true;
                                 blocker = fsp.frozen ? "cx-timer-frozen"
-                                                     : "cx-spin-overshoot";
+                                          : (fsp.overshoot ? "cx-spin-overshoot"
+                                                           : "cx-spin-short");
                                 break;
                             }
                             fraw = readState32(gpucc, res.cx_hw_ctrl_offset);
@@ -505,12 +510,16 @@ static inline void runGpuA2A3Once(void)
             for (;;) {
                 const SpinOutcome rsp = spinForUs(res.poll_delay_us, kSpinMaxItersShort,
                                                   res.release_deadline_us);
-                if (rsp.frozen) { setFirstErr(sum, "release-timer-frozen"); break; }
+                if (!rsp.reached) {
+                    setFirstErr(sum, rsp.frozen ? "release-timer-frozen" : "release-spin-short");
+                    // Still read once to classify the actual release state.
+                }
                 rraw = readState32(gcc, res.bimc_gfx_offset);
                 ++sum.reads;
                 ++rpolls;
                 robs = a2a2::classifyReleaseObservation(rraw);
                 if (robs != a2a2::ReleaseObs::StillOn) break;
+                if (!rsp.reached) break;
                 if (rpolls >= res.max_release_polls) break;
                 if (elapsedUs(t_rel) > res.release_deadline_us) break;
             }
@@ -586,12 +595,16 @@ static inline void runGpuA2A3Once(void)
     if (strcmp(blocker, "none") == 0 && strcmp(cxReqFirstError(cx), "none") != 0) {
         blocker = cxReqFirstError(cx);
     }
-    IOLog("CB-GA23 stage=result blocker=%s cx_first_error=%s hw_ctrl=%08x "
+    IOLog("CB-GA23 stage=result blocker=%s cx_first_error=%s "
+          "pre_hw=%08x on_hw=%08x on_hw_valid=%u withdraw_pre_gdscr=%08x "
+          "withdraw_write=%08x settle_hw=%08x "
           "hold_us=%llu enable_us=%llu cx_fb_us=%llu cx_settle_us=%llu "
           "release_us=%llu total_us=%llu bimc_writes=%u cx_writes=%u "
           "withdraw=%s retained=%s late_on=%u release_late=%u\n",
           blocker, cxReqFirstError(cx),
           sum.during.cx_read ? sum.during.cx_hw_ctrl : sum.before.cx_hw_ctrl,
+          cx.feedback_raw, cx.feedback_valid ? 1U : 0U,
+          cx.withdraw_read_raw, cx.withdraw_write_value, cx.settle_hw_raw,
           (unsigned long long)(hold_before_cx_us != 0U ? hold_before_cx_us
                                                        : sum.enable_elapsed_us),
           (unsigned long long)sum.enable_elapsed_us,
