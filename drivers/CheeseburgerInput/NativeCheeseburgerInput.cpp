@@ -1134,6 +1134,78 @@ static unsigned w1RpmSendFrame(uintptr_t reg, uintptr_t irq,
     return 3;
 }
 
+static void w1RpmScan(unsigned sample, uintptr_t reg,
+                      const cb_smem::RpmLayout &r,
+                      const cb_smem::RpmPair &rx, uint32_t available,
+                      unsigned &messages, unsigned &versionSeen,
+                      unsigned &ackSeen, unsigned &openSeen,
+                      unsigned &openRequests, unsigned &bad)
+{
+    uint32_t off = 0;
+    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
+        uint32_t at = start + delta;
+        while (at >= r.rxBytes) at -= r.rxBytes;
+        return readMmio(reg, r.rx + 8 + at);
+    };
+    while (off + 8 <= available && messages < 16) {
+        uint32_t start = rx.tail + off;
+        if (start >= r.rxBytes) start -= r.rxBytes;
+        uint32_t word0 = wordAt(start, 0);
+        uint32_t word1 = wordAt(start, 4);
+        uint32_t cmd = word0 & 0xffffu;
+        uint32_t p1 = word0 >> 16;
+        uint32_t p2 = word1;
+        uint32_t chunk = 0;
+        if (cmd == 9 || cmd == 12) {
+            if (off + 16 > available) { bad = 1; break; }
+            chunk = wordAt(start, 8);
+        }
+        uint32_t len = 0;
+        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
+        if (frc || len < 8 || (len & 7) || len > available - off) {
+            IOLog("CB-WU n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
+                  sample, messages, frc, len, cmd, p1, p2, available - off);
+            bad = 1;
+            break;
+        }
+        IOLog("CB-WU n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
+              sample, messages, len, cmd, p1, p2);
+        if (cmd == 2) {
+            uint32_t nameBytes = p2 & 0xffffu;
+            char text[33] = {};
+            uint32_t words[4] = {};
+            uint32_t copy = nameBytes < 32 ? nameBytes : 32;
+            for (uint32_t i = 0; i < copy; i += 4) {
+                uint32_t w = wordAt(start, 8 + i);
+                if (i / 4 < 4) words[i / 4] = w;
+                for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
+                    text[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
+            }
+            for (uint32_t i = 0; i < copy; ++i)
+                if (text[i] && (text[i] < 0x20 || text[i] > 0x7e)) text[i] = '?';
+            text[copy] = 0;
+            bool match = (nameBytes == 12 || nameBytes == 13) &&
+                         !strncmp(text, "rpm_requests", 12);
+            if (match) openRequests = 1;
+            openSeen = 1;
+            IOLog("CB-WU n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
+                  sample, messages, unsigned(match), nameBytes, text[0] ? text : "?",
+                  words[0], words[1], words[2], words[3]);
+        } else if (cmd == 9 || cmd == 12) {
+            uint32_t left = wordAt(start, 12);
+            IOLog("CB-WU n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+        } else if (cmd == 0 || cmd == 1) {
+            if (p1 == 1) {
+                if (cmd == 0) versionSeen = 1;
+                else ackSeen = 1;
+            } else bad = 1;
+        }
+        off += len;
+        ++messages;
+    }
+    if (off != available) bad = 1;
+}
+
 static void w1RpmVersion(unsigned sample)
 {
     uint32_t words[64] = {};
@@ -1214,31 +1286,16 @@ static void w1RpmVersion(unsigned sample)
     uint32_t sent = 0, received = 0;
     unsigned tc = cb_smem::rpmPending(tx, tx2, r.txBytes, sent);
     unsigned rc = cb_smem::rpmPending(rx, rx2, r.rxBytes, received);
-    unsigned frames = 0, bad = 0, versionSeen = 0, ack = 0;
+    unsigned frames = 0, bad = 0, versionSeen = 0, ack = 0, openSeen = 0, openReq = 0;
     if (!rc) {
-        if ((received & 7) || received > 32) bad = 1;
-        else {
-            frames = received / 8;
-            for (unsigned i = 0; i < frames; ++i) {
-                uint32_t off = rx.tail + i * 8;
-                if (off >= r.rxBytes) off -= r.rxBytes;
-                uint32_t header = readMmio(reg, r.rx + 8 + off);
-                uint32_t features = readMmio(reg, r.rx + 12 + off);
-                uint32_t cmd = 0, ver = 0, feat = 0;
-                bool ok = cb_smem::rpmDecodeFrame(header, features, cmd, ver, feat);
-                IOLog("CB-WU n=%u f=%u ok=%u cmd=%u ver=%u feat=%x\n",
-                      sample, i, unsigned(ok), cmd, ver, feat);
-                if (!ok) bad = 1;
-                else if (cmd == 0 && ver == 1) versionSeen = 1;
-                else if (cmd == 1 && ver == 1) {
-                    if (feat == 0) ack = 1;
-                    else bad = 1;
-                }
-            }
-        }
+        if ((received & 7) || received > 128) bad = 1;
+        else if (received)
+            w1RpmScan(sample, reg, r, rx, received, frames, versionSeen, ack,
+                      openSeen, openReq, bad);
     }
-    IOLog("CB-WU n=%u tx=%x/%x tc=%u pending=%u rx=%x/%x rc=%u pending=%u frames=%u bad=%u\n",
-          sample, tx.tail, tx.head, tc, sent, rx.tail, rx.head, rc, received, frames, bad);
+    IOLog("CB-WU n=%u tx=%x/%x tc=%u pending=%u rx=%x/%x rc=%u pending=%u frames=%u bad=%u open=%u openReq=%u\n",
+          sample, tx.tail, tx.head, tc, sent, rx.tail, rx.head, rc, received, frames, bad,
+          openSeen, openReq);
 
     unsigned ackSend = 0;
     if (sample == 3 && w1RpmState == 1 && !tc && !rc && !bad &&
@@ -1257,7 +1314,7 @@ static void w1RpmVersion(unsigned sample)
 
     const uint32_t expected = w1RpmState == 2 ? 16 : 8;
     bool consumed = w1RpmState != 0 && !tc && tx.tail == expected && tx.head == expected;
-    bool ready = consumed && !rc && !bad && ack && (w1RpmState != 2 || versionSeen);
+    bool ready = consumed && !rc && !bad && ack;
     IOLog("CB-WU n=%u ackSend=%u state=%u version=%u ack=%u ready=%u\n",
           sample, ackSend, w1RpmState, versionSeen, ack, unsigned(ready));
     map->release();
