@@ -1,7 +1,8 @@
 # 20G81 A540 offline evidence
 
-All JSON files in this directory contain metadata and hashes only.  No AIR
-bitcode, metallib, OTA, firmware, kernel image, NIR or IR3 binary is committed.
+All JSON files in this directory contain metadata and hashes only. No AIR
+bitcode, metallib, OTA, firmware, kernel image, NIR, IR3 binary, or proprietary
+content is committed.
 
 ## AIR inventory
 
@@ -10,52 +11,109 @@ bitcode, metallib, OTA, firmware, kernel image, NIR or IR3 binary is committed.
 - RenderBox: `47` modules, `18` vertex / `29` fragment.
 - All decoded triples: `air64-apple-ios16.6.0`; MTLB `VERS=(2,5,3,0)`.
 - Input hashes: QuartzCore `dfddb26f...1aa574`, RenderBox `ebc56770...0d7906f`.
-- Selected modules:
-  - QuartzCore #2 `upsample_vert_lpf`: bitcode `590d0de5...8c5c8030`.
-  - QuartzCore #17 `upsample_frag_lpf`: bitcode `22de9a77...ac4f56d0`.
-  - RenderBox #0 `plane__vertex`: bitcode `06a19ff3...df0a3d52d`.
-  - RenderBox #5 `plane_color_fragment`: bitcode `6b0cd7a0...ec0044a5`.
-  - QuartzCore #8 `path_rect_vert_lpf`: bitcode `e614ab7a...e847af42a`.
-  - QuartzCore #50 `path_rect_frag_lpf`: bitcode `c6c92ab6...e896093`.
+- Selected modules: QuartzCore #2 `upsample_vert_lpf`, #17
+  `upsample_frag_lpf`, #8 `path_rect_vert_lpf`, #50 `path_rect_frag_lpf`,
+  RenderBox #0 `plane__vertex`, #5 `plane_color_fragment`.
 - Tool: macOS x86_64, Python 3.12.16, LLVM 20.1.8 `llvm-dis`.
 
-Source commit used for code: `0ffb7640966f629b321ad75dac3146bbd25e40ca`.
+## Gen5 compiler and stage link
 
-## Gen5 and AIR -> NIR -> IR3
+Runtime code revision used for the report: `c9d35583c42ccd7efdf68b8dd68eefce16567e80`.
 
-- Host: Linux x86_64 `ai`, Python 3.12.13, Bison 3.8.2.
+- Host: Linux x86_64 `ai`, Python 3.12.13.
 - Pins: Hakios `63fc2b4633bac3af8e57dadab9f5a8d4cb940438`, Mesa
   `mesa-25.0.7` commit `742a20f48c59e8649533c84c4d49dd95b403f5da`, libdrm
   `libdrm-2.4.125` commit `76a1e97a9a7c29fa3035bb370d654791bdc23d90`, zlib
   `1.3.1`.
+- Local patch: `tools/a540/patches/a5xx-air-half.patch`, SHA-256
+  `9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43`.
+  It fixes A5xx flat 16-bit loads and A5xx typed-image validation without
+  relaxing A6xx or unrelated checks.
 - Gen5 query: physical chip `0x05040001` resolves to `FD540`, generation `5`,
   `4` SP cores, highest bank bit `15`.
-- TGSI -> NIR -> IR3 control: passed, 32 instruction-like lines, max register 4.
-- `upsample_vert_lpf`: AIR reader ok, NIR translated/validated, `88` NIR
-  instructions, IR3 disassembly `27` instruction lines, max register `5`.
-- `upsample_frag_lpf`: AIR reader ok, NIR translated/validated, `211` NIR
-  instructions, IR3 disassembly `70` instruction lines, max register `5`.
-- `plane__vertex`: `81` NIR instructions, `24` IR3 instruction lines, max
-  register `2`.
-- `plane_color_fragment`: `57` NIR instructions, `15` IR3 instruction lines.
-- `path_rect_vert_lpf`: `192` NIR instructions, `54` IR3 instruction lines, max
-  register `5`.
-- `path_rect_frag_lpf`: `36` NIR instructions, `25` IR3 instruction lines.
-- Positive stage link: Mesa `ir3_link_shaders()` linked QuartzCore #2 and #17;
-  `cnt=3`, `max_loc=8`, slots `32/33/34` at locations `0/4/6`, masks `15/3/3`.
-  Assigned IR3 registers `15/19/21`. Vertex binary `256` bytes / `64` dwords,
-  fragment binary `640` bytes / `160` dwords.
-- Expanded flat path pair: QuartzCore #8 -> #50 linked with `cnt=3`,
-  `max_loc=3`, locations `0/1/2`, masks `1/1/1`, registers `21/14/15`.
-- RenderBox `plane__vertex` -> `plane_color_fragment` compiled and linked with
-  no generic varying inputs (`cnt=0`, `max_loc=0`), as expected for that pair.
-- First expanded failure: `plane_color_fragment` was refused because function
-  constant 1 had no value.  Fix: `a540_stage_link_probe.c` now obtains the AIR
-  function-constant table with `air_module_function_constants()` and passes it
-  to `air_to_nir()` (zero defaults, matching Hakios `ir3_compiler`).  The pair
-  then compiled and linked.
-- Negative stage link: RenderBox #0 -> QuartzCore #17 was refused with
-  `missing_vs_outputs=3` (`strict_inputs_have_vs_output=false`).
+- TGSI -> NIR -> IR3 control: passed.
+- QuartzCore #2: NIR `88`, IR3 disassembly `27` lines, binary `256` bytes /
+  `64` dwords, `max_reg=5`, `max_half_reg=-1`.
+- QuartzCore #17: NIR `211`, IR3 `70` lines, binary `640` bytes / `160` dwords,
+  `max_reg=5`, `max_half_reg=-1`.
+- QuartzCore #8: NIR `192`, IR3 `54` lines, binary `512` bytes / `128` dwords,
+  `max_reg=5`, `max_half_reg=0`.
+- QuartzCore #50: NIR `36`, IR3 `25` lines, binary `256` bytes / `64` dwords,
+  `max_reg=1`, `max_half_reg=-1`.
+- RenderBox #0: NIR `81`, IR3 `24` lines, binary `256` bytes / `64` dwords,
+  `max_reg=2`, `max_half_reg=0`.
+- RenderBox #5: NIR `57`, IR3 `15` lines, binary `128` bytes / `32` dwords,
+  `max_reg=0`, `max_half_reg=1`.
+
+`max_half_reg=-1` is Mesa's signed sentinel for no half register use. The
+report does not infer register occupancy from disassembly text such as `r63`.
+
+### Stage-link checks
+
+- Positive QuartzCore #2 -> #17: `cnt=3`, `max_loc=8`, slots `32/33/34` at
+  locations `0/4/6`, masks `15/3/3`, registers `15/19/21`.
+- Expanded positive QuartzCore #8 -> #50: `cnt=3`, `max_loc=3`, locations
+  `0/1/2`, registers `21/14/15`.
+- RenderBox #0 -> #5: `cnt=0`, `max_loc=0`.
+- Negative missing-output RenderBox #0 -> QuartzCore #17: refused with
+  `missing_vs_outputs=3`.
+- Negative width QuartzCore #8 -> #17: refused at slot 32, `VS 1, FS 4`.
+- Negative base-type QuartzCore #8 -> RenderBox #35: refused at slot 32,
+  `VS 2, FS 1`.
+- Negative name QuartzCore #3 -> RenderBox #6: refused at slot 32,
+  `texcoord0` versus `image_coord`.
+- In all four precheck refusals, `link.called=false`; the linker is not invoked
+  after a rejected precheck.
+- Wrong-entry and wrong-stage compile probes both return `5` with the exact AIR
+  entry/stage mismatch messages.
+
+### Function constants
+
+RenderBox #5 `plane_color_fragment` declares function constant index `1` with
+type `i1` and no module default value. The report records three compile variants
+and explicitly marks all as non-CA values:
+
+- `missing`: `supplied=false`, bits `0`, provenance
+  `missing_defaulted_to_zero`, source `hakios_missing_default_zero`.
+- `explicit_zero`: `supplied=true`, bits `0`, provenance
+  `synthetic_zero_override`, source `probe_override_0`.
+- `explicit_nonzero`: `supplied=true`, bits `1`, provenance
+  `synthetic_nonzero_override`, source `probe_override_1`.
+
+The missing-value variant is a synthetic zero fallback, not evidence of the real
+CoreAnimation pipeline constant.
+
+### Full two-library corpus
+
+Each of the 188 modules ran in its own subprocess. `corpus.json` retains the
+per-module first failure and failure log reference.
+
+| Stage | Modules | Reader | NIR | IR3 | Assemble | Timeout | Crash |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vertex | 57 | 57 | 57 | 57 | 57 | 0 | 0 |
+| fragment | 124 | 124 | 124 | 124 | 124 | 0 | 0 |
+| kernel | 7 | 7 | 3 | 3 | 3 | 0 | 0 |
+| **total** | **188** | **188** | **184** | **184** | **184** | **0** | **0** |
+
+The only four failures are QuartzCore #72-#75
+`tile_downsample_{1,2,4,8}`. The AIR reader decodes them, but AIR translation
+refuses their imageblock input with an explicit tile-shader explanation:
+CoreAnimation builds these only behind `supportsTileShaders` / Apple4, while the
+planned device path claims at most Apple2. They are recorded as expected,
+unsupported NIR inputs, not IR3 crashes.
+
+The previous six A5xx half-precision failures were fixed and now pass through
+IR3 assembly:
+
+- `QuartzCore#137 inplace_copy_lph`: `stib` typed half value at src1.
+- `QuartzCore#138 stroke_line_frag_lph`: flat `ldlv` half conversion.
+- `RenderBox#20 stroke_lines_fragment`: flat `ldlv` half conversion.
+- `RenderBox#21 stroke_joins_fragment`: flat half/integer conversion.
+- `RenderBox#30 path_exterior_fragment`: flat `ldlv` half conversion.
+- `RenderBox#42 uber_resolve_fragment`: `stib` typed half value at src1.
+
+RenderBox #43 `resolve_color_fragment` also passes after treating its two AIR
+resource names at image index 0 as aliases of one NIR image binding.
 
 This qualifies the offline compiler path only. It does not qualify hardware
 execution, firmware loading, SMMU ownership, Metal API behaviour or pixels.
@@ -67,19 +125,41 @@ execution, firmware loading, SMMU ownership, Metal API behaviour or pixels.
   `<8 0 16859 24>`.
 - GPU: `kgsl-3d0` at `0x05000000+0x40000`, chip ID `0x05040001`, GIC SPI 300,
   highest bank bit 15, initial pwrlevel 6, 8 power levels, 13 bus cases.
-- Clock controllers: shared `GPUCC/GFXCC` mapping at `0x05065000+0x9000`;
-  CX GDSC at `0x05066004/08`; GX GDSC at `0x05066094`, domain
-  `0x05065130`, reset `0x05066090`.
-- SMMU v2: `0x05040000+0x10000`, user/secure stream identities `0/2`,
-  micro-MMU control `0x6000`, `qcom,gpu-offset=0x48000`, retention enabled.
-- Reserved GPU region: `0x95600000+0x100000`, `no-map=true`.
+- Clock controllers: shared `GPUCC/GFXCC` mapping at `0x05065000+0x9000`; CX
+  GDSC at `0x05066004/08`; GX GDSC at `0x05066094`, domain `0x05065130`, reset
+  `0x05066090`.
+- SMMU wrapper/provider split: `/soc/qcom,kgsl-iommu` is
+  `qcom,kgsl-smmu-v2`; its `gfx3d_user` and `gfx3d_secure` child `iommus`
+  phandles resolve to `/soc/arm,smmu-kgsl@5040000` (`qcom,smmu-v2`, phandle
+  `0x1b5`, `#iommu-cells=1`).
+- Stream ID arguments are `user=0` and `secure=2`; they are not context-bank
+  numbers. No verified context-bank mapping is inferred from DT.
+- Provider `#global-interrupts=0`; provider `interrupts` contains three specifiers
+  decoded through parent GIC `0x1` as SPI `329/330/331` with flags `4/4/1`.
+  These are unverified context-IRQ candidates; KGSL's own SPI 300 is separate.
+- Provider options: `qcom,skip-init=true`, `qcom,dynamic=true`,
+  `qcom,register-save=true`; reset/programming must preserve existing SMMU
+  state until ownership is established.
+- LineageOS reference `9932c9e387c8e9a82f3ce57b2104216c3ae958bb`: six pinned
+  source files verified by SHA-256, including `arm-smmu.c`, `kgsl_iommu.c`,
+  `adreno_a5xx.c`, `adreno-gpulist.h`, `msm8998-gpu.dtsi`, and `msm8998.dtsi`.
+- ZAP/PAS: `/soc/qcom,kgsl-hyp` is `qcom,pil-tz-generic`, `qcom,pas-id=13`,
+  firmware `a540_zap`; the LineageOS path calls `subsystem_get("a540_zap")` and
+  the SCM/PAS 13 resume path. The stock DTB has no `memory-region` link from
+  this node to the GPU reserved region.
+- Reserved GPU region: `0x95600000+0x100000`, `no-map=true`. The LineageOS DTSI
+  source uses `0x95200000+0x100000`; the stock vendor DTB value is authoritative
+  for the target build.
 - OTA: `2583359039` bytes, SHA-256 `6ed7a0c5...b1b4a45acd`; all eight
   `/vendor/firmware` A5xx entries matched the pinned SHA-256 values.
 
 Blockers retained for the next hardware phase:
 
-1. The pinned vendor DTB has no SMMU global interrupt property; IRQ routing must
-   be resolved before enabling SMMU faults.
-2. Firmware load authority and secure/ZAP residency are not yet qualified.
-3. No CPU-side hardware access was performed. No GPU power, RPM vote, SMMU
+1. The three provider IRQs are only unverified context-IRQ candidates; actual
+   context-bank allocation and CB-to-IRQ mapping occur at arm-smmu attach time.
+2. `qcom,skip-init` and `qcom,register-save` mean a new consumer must not reset
+   or reprogram SMMU state without proving ownership.
+3. PAS 13 / `a540_zap` loading and SCM resume are TrustZone/PIL boundaries and
+   are not qualified.
+4. No CPU-side hardware access was performed. No GPU power, RPM vote, SMMU
    programming, firmware load, queue submit or pixel test is claimed.

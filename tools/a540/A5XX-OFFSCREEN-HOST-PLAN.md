@@ -1,0 +1,154 @@
+# Host-side A5xx offscreen command-stream and resource-boundary test plan
+
+Status: design only. These tests are intended to run on the host without
+opening `/dev`, mapping MMIO, issuing DRM ioctls, loading firmware, voting RPM,
+creating a Metal device, or submitting work to a phone.
+
+## 1. Purpose and boundary
+
+The unit under test is a pure host model of the A540 command encoder and
+resource table. It has no hardware-backed success path. Hardware qualification
+starts only after this host contract passes and after separate authorization.
+
+The model has four replaceable seams:
+
+1. `Pm4Encoder`: writes little-endian 32-bit packets and validates packet type,
+   opcode, and payload length.
+2. `RingAllocator`: reserves packet extents in a fixed-size ring, inserts NOPs,
+   and computes WPTR/RPTR in dwords.
+3. `IovaAllocator`: assigns aligned IOVAs from a fixed window and maintains
+   `(base, size, generation, mapping)` records.
+4. `CompletionModel`: consumes only modeled fence interrupts and tracks
+   completed sequence numbers; it never reads an interrupt controller.
+
+The production A5xx encoder will later be checked against the same golden
+vectors, so the tests do not encode device state or reuse a binary-only oracle.
+
+## 2. Pinned inputs
+
+Every vector records these inputs in JSON metadata:
+
+- physical chip ID `0x05040001`, Freedreno name `FD540`, generation `5`
+- ring `size_dwords` and starting IOVA/base offset
+- resource table with `base`, `size`, alignment, read/write flags, and guard
+  pages
+- shader binary hashes produced by the offline AIR/IR3 probe
+- deterministic scheduler seed and the expected sequence of packet indices
+- Mesa 25.0.7 plus the repository's A5xx patch hash
+
+No proprietary shader or firmware bytes are stored in the host-repository
+fixtures. Tests use small synthetic shaders or hashes of locally supplied
+binary inputs.
+
+## 3. Fixed command-stream vectors
+
+### V0: encoder and ring framing
+
+- Encode a fixed packet sequence using NOP and register-write packets.
+- Assert that each packet has a legal type/opcode/length and cannot cross the
+  ring end.
+- Force the ring tail to within one packet of the end and require the allocator
+  to reserve a NOP pad before wrapping.
+- Assert `WPTR = (start + emitted_dwords) % ring_dwords` and that the reserved
+  tail word is never written.
+- Snapshot the exact dword list and SHA-256; repeated runs must be byte-identical.
+
+### V1: marker-only submission
+
+- One shader-less submission writes a known fence sequence to a 64-byte marker
+  buffer at a fixed IOVA, followed by the fixed completion packet sequence.
+- Host golden expectations: packet count, ring WPTR, marker IOVA, fence ID, and
+  `completion_count=1`.
+- Simulated completion before interrupt delivery must still produce exactly one
+  completed fence.
+
+### V2: clear-only A5xx offscreen job
+
+- Fixed 256x256 RGBA8 linear color target, row pitch 1024 bytes, no depth,
+  one color attachment, no MSAA, fixed viewport/scissor.
+- Resource table contains target, 4 KiB guard page before, and 4 KiB guard page
+  after. The valid range is exactly 256 KiB.
+- Compare the emitted command stream against a reviewed golden snapshot
+  generated from the pinned Freedreno A5xx state layout. Golden data is stored as
+  dwords plus a provenance hash, not as a black-box capture.
+- Simulated fence completion produces a CPU-visible expected clear pattern; no
+  hardware or syscall is involved.
+
+### V3: fixed triangle with a synthetic shader
+
+- Fixed vertex/index buffers, 16-bit indices, one viewport, depth disabled,
+  scissor equal to the render target, fixed blend state.
+- Shader binaries are the already qualified host outputs; only their hashes and
+  sizes enter the golden JSON.
+- Submission sequence: wait for previous fence, encode state/draw/end, flush
+  marker, wait for fence, retire resources.
+- Assert deterministic packet dwords, fence order, resource lifetime, and
+  generated CPU reference pixels. Pixel comparison is a host model check only,
+  not an A540 hardware pixel claim.
+
+## 4. Resource-boundary cases
+
+The following cases are table-driven and must all fail before any command is
+emitted unless explicitly marked valid:
+
+- `size == 0`, `size > max_buffer_bytes`, unaligned base for the resource class
+- `offset + size` arithmetic overflow at 32-bit and 64-bit boundaries
+- object crossing the end of the IOVA window
+- address overlapping either guard page or wrapping onto a second object
+- two live allocations sharing a range or aliasing with different owners
+- a stale generation used after free/reallocation
+- resource used in a submission after its mapping was unmapped
+- buffer count, descriptor count, binding index, or offset beyond the bounded
+  table (reject rather than truncate)
+- command packet length causing ring overflow or a payload crossing the ring
+  wrap point
+
+Guard-page tests must assert both the exact accepted range and every rejected
+boundary (`base-1`, `base+size`, `base+size+1`, and end-of-window).
+
+## 5. Fence, timeout, and interrupt state machine
+
+Use a deterministic state machine with an explicit event queue. The following
+events must produce identical results regardless of delivery timing:
+
+- normal advance, interrupt, and completion for fence `N`
+- interrupt delivered twice for one completion (second is ignored)
+- late interrupt for stale fence `N-1` after `N` completed (ignored, no state
+  change)
+- completion observed before interrupt delivery (idempotent)
+- timeout for `N` while a stale interrupt for `N-1` arrives (stale is ignored)
+- timeout followed by late completion for `N`: quarantine `N`, never recycle
+  its ring range or buffers until explicit recovery
+
+Assertions: monotonic `last_completed`, at most one completion per fence,
+`timed_out` cannot transition back to success, and no buffer reference count
+drops below zero.
+
+## 6. Reset and recovery contract
+
+The host model exposes `request_timeout`, `reset_in_progress`, and
+`recovery_required` states. A timed-out ring segment remains quarantined. Reset
+clears only modeled ring state, allocations, and pending fences; it must not
+pretend to reset SMMU, firmware, or clocks. Reopening a queue starts at a new
+sequence epoch so an old interrupt cannot complete a new submission.
+
+## 7. Fixed test harness and output
+
+Each host vector writes:
+
+- `vector_id`, `seed`, and input hashes
+- encoded packet count, dword count, and `sha256(command_stream)`
+- final WPTR/RPTR, fence state, allocation count, and checks
+- expected-versus-actual JSON diff on failure
+
+The test process returns nonzero on any mismatch and writes no device access
+logs. A test that cannot prove all four seams are pure host code must be
+rejected rather than skipped silently.
+
+## 8. Stage exit criteria
+
+Host work may advance to a hardware-probe design only when all V0-V3 vectors,
+resource boundaries, and fence/timeout cases pass, the command stream digest is
+reviewed, and the CPU/GPU safety gates in `CHEESEBURGER-A540-METAL-PLAN.md` are
+rechecked. Passing these tests does not authorize writing Data, touching RPM,
+mapping SMMU/GPU registers, loading firmware, or enabling the system GPU.

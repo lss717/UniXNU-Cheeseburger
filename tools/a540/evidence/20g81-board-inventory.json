@@ -67,14 +67,30 @@
       ],
       "highest_bank_bit": 15,
       "initial_pwrlevel": 6,
-      "interrupts": [
-        {
-          "flags": 0,
-          "gic_type": "SPI",
-          "index": 0,
-          "number": 300
-        }
-      ],
+      "interrupts": {
+        "controller_cells": 3,
+        "controller_compatible": [
+          "arm,gic-v3"
+        ],
+        "controller_path": "/soc/interrupt-controller@17a00000",
+        "count": 1,
+        "entries": [
+          {
+            "flags": 0,
+            "gic_type": "SPI",
+            "index": 0,
+            "number": 300,
+            "trigger": "none"
+          }
+        ],
+        "inherited_from": "/",
+        "phandle": "0x1",
+        "raw_cells": [
+          0,
+          300,
+          0
+        ]
+      },
       "lmloadkill_disable": true,
       "mmio": [
         {
@@ -285,27 +301,68 @@
       "path": "/soc/qcom,rpm-smd"
     },
     "smmu": {
-      "context_banks": [
+      "context_bank_allocation": {
+        "note": "LineageOS arm-smmu parses the one-cell iommus argument as a stream ID; context banks are allocated at attach time unless a static-cb table supplies a mapping.",
+        "stream_ids_from_dt": {
+          "secure": 2,
+          "user": 0
+        },
+        "verified_cbndx": null
+      },
+      "context_requests": [
         {
-          "gpu_offset": "0x48000",
-          "iommus": [
-            "0x1b5",
-            "0x0"
+          "compatible": [
+            "qcom,smmu-kgsl-cb"
           ],
-          "path": "/soc/qcom,kgsl-iommu/gfx3d_user"
+          "context_bank_note": "not inferred from stream ID; assigned at arm-smmu attach time",
+          "context_bank_number_from_dt": null,
+          "gpu_offset": "0x48000",
+          "iommu_request": {
+            "arg_cells": [
+              0
+            ],
+            "iommu_cells": 1,
+            "lineage_interpretation": "arm_smmu_parse_iommus_properties stores args[0] as a stream ID when #iommu-cells=1; it is not a context-bank index",
+            "provider_compatible": [
+              "qcom,smmu-v2"
+            ],
+            "provider_path": "/soc/arm,smmu-kgsl@5040000",
+            "provider_phandle": "0x1b5"
+          },
+          "path": "/soc/qcom,kgsl-iommu/gfx3d_user",
+          "role": "user",
+          "stream_id_argument": 0
         },
         {
-          "gpu_offset": null,
-          "iommus": [
-            "0x1b5",
-            "0x2"
+          "compatible": [
+            "qcom,smmu-kgsl-cb"
           ],
-          "path": "/soc/qcom,kgsl-iommu/gfx3d_secure"
+          "context_bank_note": "not inferred from stream ID; assigned at arm-smmu attach time",
+          "context_bank_number_from_dt": null,
+          "gpu_offset": null,
+          "iommu_request": {
+            "arg_cells": [
+              2
+            ],
+            "iommu_cells": 1,
+            "lineage_interpretation": "arm_smmu_parse_iommus_properties stores args[0] as a stream ID when #iommu-cells=1; it is not a context-bank index",
+            "provider_compatible": [
+              "qcom,smmu-v2"
+            ],
+            "provider_path": "/soc/arm,smmu-kgsl@5040000",
+            "provider_phandle": "0x1b5"
+          },
+          "path": "/soc/qcom,kgsl-iommu/gfx3d_secure",
+          "role": "secure",
+          "stream_id_argument": 2
         }
       ],
-      "hyp_secure_alloc": true,
-      "interrupts": null,
-      "micro_mmu_control": "0x6000",
+      "irq_mapping": {
+        "context_irq_candidate_count": 3,
+        "global_irq_count": 0,
+        "note": "arm-smmu takes the three provider IRQs after the zero global interrupts as context IRQ slots; SMMU v2 sets irptndx=cbndx, but the actual cbndx allocation is not known from DT.",
+        "verified_context_bank_to_irq": false
+      },
       "mmio": [
         {
           "base": "0x5040000",
@@ -313,17 +370,161 @@
           "size": 65536
         }
       ],
-      "path": "/soc/qcom,kgsl-iommu",
-      "protect": [
-        "0x40000",
-        "0x10000"
-      ],
-      "retention": true,
-      "secure_align_mask": "0xfff"
+      "provider": {
+        "attach_impl_defs": {
+          "bytes": 160,
+          "sha256": "83c691fa014457922c05268b5c944ce5ced796ecbb4377b9f069f046259e76ac"
+        },
+        "clock_names": [
+          "gcc_gpu_cfg_ahb_clk",
+          "gcc_bimc_gfx_clk",
+          "gcc_gpu_bimc_gfx_clk"
+        ],
+        "compatible": [
+          "qcom,smmu-v2"
+        ],
+        "global_interrupt_count": 0,
+        "interrupts": {
+          "context_irq_candidates": [
+            {
+              "candidate_cbndx_if_v2_irptndx_equals_cbndx": 0,
+              "context_irq_index": 0,
+              "flags": 4,
+              "gic_type": "SPI",
+              "index": 0,
+              "number": 329,
+              "provider_irq_index": 0,
+              "trigger": "level-high",
+              "verified": false
+            },
+            {
+              "candidate_cbndx_if_v2_irptndx_equals_cbndx": 1,
+              "context_irq_index": 1,
+              "flags": 4,
+              "gic_type": "SPI",
+              "index": 1,
+              "number": 330,
+              "provider_irq_index": 1,
+              "trigger": "level-high",
+              "verified": false
+            },
+            {
+              "candidate_cbndx_if_v2_irptndx_equals_cbndx": 2,
+              "context_irq_index": 2,
+              "flags": 1,
+              "gic_type": "SPI",
+              "index": 2,
+              "number": 331,
+              "provider_irq_index": 2,
+              "trigger": "edge-rising",
+              "verified": false
+            }
+          ],
+          "controller_cells": 3,
+          "controller_compatible": [
+            "arm,gic-v3"
+          ],
+          "controller_path": "/soc/interrupt-controller@17a00000",
+          "count": 3,
+          "entries": [
+            {
+              "flags": 4,
+              "gic_type": "SPI",
+              "index": 0,
+              "number": 329,
+              "trigger": "level-high"
+            },
+            {
+              "flags": 4,
+              "gic_type": "SPI",
+              "index": 1,
+              "number": 330,
+              "trigger": "level-high"
+            },
+            {
+              "flags": 1,
+              "gic_type": "SPI",
+              "index": 2,
+              "number": 331,
+              "trigger": "edge-rising"
+            }
+          ],
+          "global_count": 0,
+          "inherited_from": "/",
+          "phandle": "0x1",
+          "raw_cells": [
+            0,
+            329,
+            4,
+            0,
+            330,
+            4,
+            0,
+            331,
+            1
+          ]
+        },
+        "iommu_cells": 1,
+        "mmio": [
+          {
+            "base": "0x5040000",
+            "name": "reg0",
+            "size": 65536
+          }
+        ],
+        "options": {
+          "dynamic": true,
+          "register_save": true,
+          "semantics": {
+            "dynamic": "enables dynamic domains and DOMAIN_ATTR_CONTEXT_BANK before attach",
+            "register_save": "attach skips the extra regulator vote when retaining register state",
+            "skip_init": "arm_smmu_device_reset does not clear SMR/S2CR or context-bank SCTLR/FSR"
+          },
+          "skip_init": true
+        },
+        "path": "/soc/arm,smmu-kgsl@5040000",
+        "phandle": "0x1b5",
+        "qcom_tz_device_id": "GPU",
+        "vdd": {
+          "label": "gdsc_gpu_cx",
+          "path": "/soc/qcom,gdsc@5066004",
+          "phandle": "0xd5",
+          "property": "vdd-supply"
+        }
+      },
+      "wrapper": {
+        "clock_names": [
+          "iface_clk",
+          "mem_clk",
+          "mem_iface_clk"
+        ],
+        "compatible": [
+          "qcom,kgsl-smmu-v2"
+        ],
+        "hyp_secure_alloc": true,
+        "micro_mmu_control": "0x6000",
+        "mmio": [
+          {
+            "base": "0x5040000",
+            "name": "reg0",
+            "size": 65536
+          }
+        ],
+        "path": "/soc/qcom,kgsl-iommu",
+        "protect": [
+          "0x40000",
+          "0x10000"
+        ],
+        "retention": true,
+        "secure_align_mask": "0xfff"
+      }
     },
     "validation": {
       "blockers": [
-        "vendor DTB has no /soc/qcom,kgsl-iommu interrupts property; SMMU IRQ numbers/routing are unverified"
+        "provider IRQ routing is runtime-initialized: #global-interrupts=0 yields three context candidates, but stream IDs 0/2 are not verified context-bank numbers or verified IRQ mappings",
+        "qcom,skip-init and qcom,register-save require preserving existing SMMU state; do not reset or reprogram without ownership",
+        "PAS 13 / a540_zap load and SCM resume boundary belong to TrustZone/PIL; no loader or ownership path is qualified",
+        "vendor DTB has no memory-region link from qcom,kgsl-hyp to the 0x95600000 reserved GPU region"
       ],
       "gpu_reserved_overlaps_mmio": [],
       "hardware_access_allowed": false,
@@ -384,9 +585,31 @@
         [
           "/soc/qcom,gpucc@5065000:cc_base",
           "/soc/qcom,gfxcc@5065000:cc_base"
+        ],
+        [
+          "/soc/qcom,kgsl-iommu:reg0",
+          "/soc/arm,smmu-kgsl@5040000:reg0"
         ]
       ],
       "unexpected_mmio_overlaps": []
+    },
+    "zap_pas": {
+      "hardware_access_allowed": false,
+      "kgsl_zap_shader": "a540_zap",
+      "lineage_flow": [
+        "subsystem_get(\"a540_zap\")",
+        "SCM_SVC_BOOT 0xA resume with args {0, 13}",
+        "A540 gpulist has ADRENO_CONTENT_PROTECTION and no ADRENO_CPZ_RETENTION"
+      ],
+      "loader": {
+        "compatible": [
+          "qcom,pil-tz-generic"
+        ],
+        "firmware_name": "a540_zap",
+        "memory_region_property": null,
+        "pas_id": 13,
+        "path": "/soc/qcom,kgsl-hyp"
+      }
     }
   },
   "input": {
@@ -403,6 +626,63 @@
     "pvt1_index": 3,
     "pvt1_offset": 1264149,
     "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1"
+  },
+  "lineage_reference": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "files": [
+      {
+        "path": "drivers/iommu/arm-smmu.c",
+        "sha256": "cb88c1414d11ab34d344aca0b67636f591f6a0202ec3f5a5060495fd639f6db6"
+      },
+      {
+        "path": "drivers/gpu/msm/kgsl_iommu.c",
+        "sha256": "dbf03395f899966e79ae6a3d389737980d56c21308f9349e2fb87c0b6fd7b616"
+      },
+      {
+        "path": "drivers/gpu/msm/adreno_a5xx.c",
+        "sha256": "af143085363f159f8642c72a41192393eef0ebd50f97a04ef5272e8463923c40"
+      },
+      {
+        "path": "drivers/gpu/msm/adreno-gpulist.h",
+        "sha256": "c893c016c2e019a5abd6dc57ec6e0692a4163f7f5d0d56769e89a1d5ce141a8d"
+      },
+      {
+        "path": "arch/arm/boot/dts/qcom/msm8998-gpu.dtsi",
+        "sha256": "0faa88fea16dd7ed044d080caf40dd39ef9548fc6dba172e2508f4922146ab4f"
+      },
+      {
+        "path": "arch/arm/boot/dts/qcom/msm8998.dtsi",
+        "sha256": "0f62e3dd52b01cbdaebb1ec4dc22f83a44b5ce80d75b5e0789cad4bcacc4c6b1"
+      }
+    ],
+    "files_verified": true,
+    "findings": {
+      "context_banks": [
+        "kgsl_iommu.c recognizes gfx3d_user and gfx3d_secure and initializes ctx->cb_num to -1",
+        "per-process KGSL domains set DOMAIN_ATTR_DYNAMIC then DOMAIN_ATTR_CONTEXT_BANK; cb_num is read back only after attach",
+        "when an iommus property exists, KGSL uses the platform device made by arm-smmu; #iommu-cells=1 arguments are stored as stream IDs"
+      ],
+      "iommu_irq_parse": [
+        "arm-smmu reads #global-interrupts and accumulates IRQ resources beyond that count as context interrupts",
+        "platform_get_irq() obtains each IRQ; with SMMU v2, cfg->irptndx is set to cfg->cbndx",
+        "cbndx is allocated by arm_smmu_alloc_context_idx() or supplied by the KGSL dynamic-domain attribute path"
+      ],
+      "reserved_gpu": [
+        "LineageOS msm8998.dtsi declares pil_ipa_gpu_region@95200000 with 0x95200000+0x100000",
+        "the pinned stock vendor DTB instead contains 0x95600000+0x100000 at that node and has no memory-region link from qcom,kgsl-hyp"
+      ],
+      "smmu_options": [
+        "qcom,skip-init: arm_smmu_device_reset skips clearing SMR/S2CR and context-bank SCTLR/FSR",
+        "qcom,dynamic: required for dynamic domains and pre-attach DOMAIN_ATTR_CONTEXT_BANK",
+        "qcom,register-save: attach skips the extra regulator vote when register state is retained"
+      ],
+      "zap_pas13": [
+        "msm8998-gpu.dtsi defines qcom,kgsl-hyp with qcom,pas-id=13 and qcom,firmware-name=a540_zap",
+        "A540 gpulist uses zap_name=a540_zap, a530_pm4.fw, a530_pfp.fw and a540_gpmu.fw2, without ADRENO_CPZ_RETENTION",
+        "adreno_a5xx.c calls subsystem_get(a540_zap); the microcode path also requests SCM_SVC_BOOT 0xA resume with PAS ID 13"
+      ]
+    },
+    "repository": "https://github.com/LineageOS/android_kernel_oneplus_msm8998"
   },
   "policies": {
     "allow_a740_parameters": false,
