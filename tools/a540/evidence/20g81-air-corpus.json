@@ -1917,7 +1917,7 @@
       "stage": "vertex",
       "stats": {
         "binary_bytes": 1024,
-        "code_dwords": 226,
+        "code_dwords": 228,
         "constlen": 16,
         "function_constants": [
           {
@@ -2998,12 +2998,12 @@
       "stage": "vertex",
       "stats": {
         "binary_bytes": 256,
-        "code_dwords": 34,
+        "code_dwords": 36,
         "constlen": 4,
         "function_constants": [],
         "instrlen": 1,
         "max_half_reg": 0,
-        "max_reg": 4,
+        "max_reg": 5,
         "resource_count": 2,
         "varying_count": 2
       },
@@ -3026,7 +3026,7 @@
       "stage": "vertex",
       "stats": {
         "binary_bytes": 256,
-        "code_dwords": 36,
+        "code_dwords": 38,
         "constlen": 8,
         "function_constants": [],
         "instrlen": 1,
@@ -3422,7 +3422,7 @@
         "constlen": 12,
         "function_constants": [],
         "instrlen": 4,
-        "max_half_reg": 1,
+        "max_half_reg": 0,
         "max_reg": 5,
         "resource_count": 2,
         "varying_count": 5
@@ -3446,10 +3446,10 @@
       "stage": "vertex",
       "stats": {
         "binary_bytes": 640,
-        "code_dwords": 132,
+        "code_dwords": 160,
         "constlen": 16,
         "function_constants": [],
-        "instrlen": 4,
+        "instrlen": 5,
         "max_half_reg": 1,
         "max_reg": 5,
         "resource_count": 3,
@@ -5550,7 +5550,7 @@
       "stage": "vertex",
       "stats": {
         "binary_bytes": 640,
-        "code_dwords": 130,
+        "code_dwords": 132,
         "constlen": 12,
         "function_constants": [
           {
@@ -5834,8 +5834,8 @@
       "reader": "ok",
       "stage": "vertex",
       "stats": {
-        "binary_bytes": 1408,
-        "code_dwords": 352,
+        "binary_bytes": 1536,
+        "code_dwords": 354,
         "constlen": 12,
         "function_constants": [
           {

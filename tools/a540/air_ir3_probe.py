@@ -29,6 +29,7 @@ DEFAULT_MANIFEST = ROOT / "tools/a540/target_20g81.json"
 PROBE_C = ROOT / "tools/a540/a540_stage_link_probe.c"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import air_inventory as air  # noqa: E402
+import a5xx_numeric  # noqa: E402
 
 PIP_PINS = ["meson==1.7.0", "mako==1.3.10", "PyYAML==6.0.2", "packaging==25.0"]
 MESA_TARGET_BLOCK = r'''
@@ -411,6 +412,27 @@ def classify_ir3_log(text: str) -> dict[str, Any]:
             "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
+def extract_semantic_disassembly(text: str) -> list[str]:
+    """Keep the conversion/fetch/store and interface lines needed for review."""
+    result: list[str] = []
+    in_disasm = False
+    for line in text.splitlines():
+        if ": NIR compiler" in line:
+            in_disasm = True
+        if not in_disasm:
+            continue
+        stripped = line.strip()
+        if (stripped.startswith("; VERT: outputs:") or
+                stripped.startswith("; FRAG: inputs:")):
+            result.append(stripped)
+            continue
+        if re.match(r"^(?:\([a-z]+\))*"
+                    r"(?:cov\.[a-z0-9]+|ldlv(?:\.u32)?|stib(?:\.u32)?)\b",
+                    stripped):
+            result.append(stripped)
+    return result
+
+
 CONTAINER_STAGES = {0: "vertex", 1: "fragment", 2: "kernel"}
 NORMAL_STAGES = {"MESA_SHADER_VERTEX": "vertex", "MESA_SHADER_FRAGMENT": "fragment",
                  "MESA_SHADER_COMPUTE": "kernel"}
@@ -643,7 +665,9 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         for index_text in library_spec["required_modules"]:
             index = int(index_text)
             selected[f"{library}#{index}"] = modules[index]
-    for group in ("negative_link_modules", "negative_type_modules"):
+    for key in spec.get("semantic_modules", {}):
+        selected[key] = by_key[key]
+    for group in ("negative_link_modules", "negative_type_modules", "semantic_modules"):
         for key, expected in spec.get(group, {}).items():
             module = by_key[key]
             require(module.index == expected["index"] and module.name == expected["name"] and
@@ -676,8 +700,11 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
         control_stats = classify_ir3_log(control_run.stdout)
 
         compile_results: dict[str, Any] = {}
-        ordered_keys = ["QuartzCore#2", "QuartzCore#17", "QuartzCore#8", "QuartzCore#50",
-                        "RenderBox#0", "RenderBox#5"]
+        ordered_keys = [
+            "QuartzCore#2", "QuartzCore#17", "QuartzCore#8", "QuartzCore#50",
+            "RenderBox#0", "RenderBox#5", "RenderBox#18", "RenderBox#21",
+            "RenderBox#27", "RenderBox#30", "QuartzCore#137", "QuartzCore#138",
+        ]
         for key in ordered_keys:
             require(key in selected, f"manifest does not select required probe module {key}")
             module = selected[key]
@@ -707,6 +734,7 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                         "text_sha256": hashlib.sha256(nir_run.stdout.encode()).hexdigest(),
                         "saved_as": str(nir_target.relative_to(output))},
                 "ir3": {"disassembly": classify_ir3_log(ir3_run.stdout), "mesa_variant": probe,
+                        "key_instructions": extract_semantic_disassembly(ir3_run.stdout),
                         "binary_bytes": probe["binary_bytes"], "code_dwords": probe["code_dwords"],
                         "max_reg": probe["max_reg"], "max_half_reg": probe["max_half_reg"],
                         "saved_as": str(disasm_target.relative_to(output))},
@@ -754,6 +782,44 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                                       "value_source": value_source, "is_ca_value": False,
                                       "nir_report": nir_report, "mesa_variant": compact_probe(probe_data)})
 
+        synthetic_link = json.loads(run(
+            [tools["stage_link_probe"], "--link-synthetic", spec["target"]["physical_chip_id"]],
+            env=env, timeout=60).stdout)
+        stib_types = json.loads(run(
+            [tools["stage_link_probe"], "--stib-types"], env=env, timeout=60).stdout)
+
+        def varying_at(probe: dict[str, Any], slot: int, field: str) -> dict[str, Any]:
+            matches = [item for item in probe[field] if int(item.get("slot", -1)) == slot]
+            require(len(matches) == 1,
+                    f"expected one {field} entry at slot {slot}, found {len(matches)}")
+            return matches[0]
+
+        semantic_pairs: list[dict[str, Any]] = []
+        for label, vs_key, fs_key, slot in (
+                ("float16_flat", "RenderBox#27", "RenderBox#30", 35),
+                ("int16_flat", "RenderBox#18", "RenderBox#21", 37)):
+            vs_probe = compile_results[vs_key]["ir3"]["mesa_variant"]
+            fs_probe = compile_results[fs_key]["ir3"]["mesa_variant"]
+            vs_varying = varying_at(vs_probe, slot, "varyings")
+            fs_varying = varying_at(fs_probe, slot, "varyings")
+            vs_output = varying_at(vs_probe, slot, "outputs")
+            fs_input = varying_at(fs_probe, slot, "inputs")
+            semantic_pairs.append({
+                "label": label,
+                "vs": vs_key,
+                "fs": fs_key,
+                "slot": slot,
+                "declared_components": {
+                    "vs": vs_varying["components"], "fs": fs_varying["components"]},
+                "declared_base_type_code": {
+                    "vs": vs_varying["base_type"], "fs": fs_varying["base_type"]},
+                "vs_output": vs_output,
+                "fs_input": fs_input,
+                "vs_key_instructions": compile_results[vs_key]["ir3"]["key_instructions"],
+                "fs_key_instructions": compile_results[fs_key]["ir3"]["key_instructions"],
+                "hardware_value_verified": False,
+            })
+
         def link_pair(vs_key: str, fs_key: str) -> dict[str, Any]:
             linked = run([tools["stage_link_probe"], "--link", spec["target"]["physical_chip_id"],
                           bitcodes[vs_key], bitcodes[fs_key], by_key[vs_key].name, by_key[fs_key].name],
@@ -784,6 +850,10 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
              "result": link_pair("QuartzCore#8", "QuartzCore#50")},
             {"pair": "RenderBox#0 plane__vertex -> RenderBox#5 plane_color_fragment",
              "result": link_pair("RenderBox#0", "RenderBox#5")},
+            {"pair": "RenderBox#27 path_exterior_vertex -> RenderBox#30 path_exterior_fragment",
+             "result": link_pair("RenderBox#27", "RenderBox#30")},
+            {"pair": "RenderBox#18 stroke_joins_vertex -> RenderBox#21 stroke_joins_fragment",
+             "result": link_pair("RenderBox#18", "RenderBox#21")},
         ]
         negative_missing = link_refusal("RenderBox#0", "QuartzCore#17", "no vertex output")
         negative_width = link_refusal("QuartzCore#8", "QuartzCore#17", "width mismatch")
@@ -839,6 +909,17 @@ def run_probe(workdir: Path, output: Path, quartzcore: Path, renderbox: Path, sp
                        "negative": negative_missing, "negative_width": negative_width,
                        "negative_type": negative_type, "negative_name": negative_name,
                        "compile_preconditions": compile_preconditions},
+        "synthetic_stage_link": synthetic_link,
+        "stib_typed_sources": stib_types,
+        "half_varying_semantics": {
+            "conversion_vectors": a5xx_numeric.conversion_cases(),
+            "real_pairs": semantic_pairs,
+            "unsigned_16bit_real_pair": None,
+            "note": ("The 20G81 corpus has no unsigned 16-bit varying pair. "
+                     "Its u16 semantics are covered by the CPU bit reference and "
+                     "the compiler path's u2u32/u2u16 conversion selection; "
+                     "all hardware value semantics remain unverified."),
+        },
         "corpus_summary": {"total": corpus["total"], "stages": corpus["stages"],
                            "failure_count": corpus["failure_count"], "report": "corpus.json"},
         "qualification": {"air_container": True, "nir": True, "ir3": True,

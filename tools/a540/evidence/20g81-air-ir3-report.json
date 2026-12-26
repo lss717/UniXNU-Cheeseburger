@@ -267,6 +267,284 @@
       "sha256": "d2b405a14027ad3ba1b2d37eb8bb5fb46b400855f2ea1db2e1e8faa2031e1329"
     }
   },
+  "half_varying_semantics": {
+    "conversion_vectors": [
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 0,
+        "source_16": 0,
+        "widened_32": 0
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 32768,
+        "source_16": 32768,
+        "widened_32": 2147483648
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 15360,
+        "source_16": 15360,
+        "widened_32": 1065353216
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 48128,
+        "source_16": 48128,
+        "widened_32": 3212836864
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 1,
+        "source_16": 1,
+        "widened_32": 864026624
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 1023,
+        "source_16": 1023,
+        "widened_32": 947896320
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 1024,
+        "source_16": 1024,
+        "widened_32": 947912704
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 31743,
+        "source_16": 31743,
+        "widened_32": 1199562752
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 31744,
+        "source_16": 31744,
+        "widened_32": 2139095040
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "float16",
+        "narrowed_16": 64512,
+        "source_16": 64512,
+        "widened_32": 4286578688
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 32768,
+        "source_16": 32768,
+        "widened_32": 4294934528
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 32769,
+        "source_16": 32769,
+        "widened_32": 4294934529
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 65535,
+        "source_16": 65535,
+        "widened_32": 4294967295
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 0,
+        "source_16": 0,
+        "widened_32": 0
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 1,
+        "source_16": 1,
+        "widened_32": 1
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "int16",
+        "narrowed_16": 32767,
+        "source_16": 32767,
+        "widened_32": 32767
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 0,
+        "source_16": 0,
+        "widened_32": 0
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 1,
+        "source_16": 1,
+        "widened_32": 1
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 32767,
+        "source_16": 32767,
+        "widened_32": 32767
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 32768,
+        "source_16": 32768,
+        "widened_32": 32768
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 65534,
+        "source_16": 65534,
+        "widened_32": 65534
+      },
+      {
+        "exact_roundtrip": true,
+        "kind": "uint16",
+        "narrowed_16": 65535,
+        "source_16": 65535,
+        "widened_32": 65535
+      }
+    ],
+    "note": "The 20G81 corpus has no unsigned 16-bit varying pair. Its u16 semantics are covered by the CPU bit reference and the compiler path's u2u32/u2u16 conversion selection; all hardware value semantics remain unverified.",
+    "real_pairs": [
+      {
+        "declared_base_type_code": {
+          "fs": 3,
+          "vs": 3
+        },
+        "declared_components": {
+          "fs": 1,
+          "vs": 1
+        },
+        "fs": "RenderBox#30",
+        "fs_input": {
+          "bary": true,
+          "compmask": 1,
+          "consumed_components": 1,
+          "declared_components": 1,
+          "flat": true,
+          "half": false,
+          "inloc": 4,
+          "packed_end": 5,
+          "regid": 252,
+          "slot": 35,
+          "sysval": false
+        },
+        "fs_key_instructions": [
+          "ldlv.u32 r1.x, l[4], 1",
+          "ldlv.u32 r1.y, l[0], 1",
+          "ldlv.u32 r1.z, l[1], 1",
+          "ldlv.u32 r1.w, l[2], 1",
+          "ldlv.u32 r2.x, l[3], 1",
+          "cov.u32f32 r0.x, r0.x",
+          "cov.u32f32 r0.y, r0.y",
+          "cov.f32f16 (even)hr0.x, r1.x",
+          "cov.f32f16 (even)hr0.w, r5.w",
+          "cov.f32f16 (even)hr1.x, r5.y",
+          "; FRAG: inputs: r1.y (VARYING_SLOT_VAR0 slot=32 cm=3,il=0,b=1) r1.w (VARYING_SLOT_VAR1 slot=33 cm=1,il=2,b=1) r2.x (VARYING_SLOT_VAR2 slot=34 cm=1,il=3,b=1) r1.x (VARYING_SLOT_VAR3 slot=35 cm=1,il=4,b=1) r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=5,b=0) r0.x (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=5,b=0)"
+        ],
+        "hardware_value_verified": false,
+        "label": "float16_flat",
+        "slot": 35,
+        "vs": "RenderBox#27",
+        "vs_key_instructions": [
+          "cov.s32f32 (even)r2.w, r0.y",
+          "cov.s32f32 (even)r0.y, r0.y",
+          "cov.s32f16 (even)hr1.y, r1.w",
+          "(sy)cov.f16f32 (even)r3.y, hr1.z",
+          "; VERT: outputs: r1.y (VARYING_SLOT_POS) r2.y (VARYING_SLOT_VAR0) r2.w (VARYING_SLOT_VAR1) r3.x (VARYING_SLOT_VAR2) r3.y (VARYING_SLOT_VAR3)"
+        ],
+        "vs_output": {
+          "half": false,
+          "regid": 13,
+          "slot": 35
+        }
+      },
+      {
+        "declared_base_type_code": {
+          "fs": 8,
+          "vs": 8
+        },
+        "declared_components": {
+          "fs": 1,
+          "vs": 1
+        },
+        "fs": "RenderBox#21",
+        "fs_input": {
+          "bary": true,
+          "compmask": 1,
+          "consumed_components": 1,
+          "declared_components": 1,
+          "flat": true,
+          "half": false,
+          "inloc": 15,
+          "packed_end": 16,
+          "regid": 252,
+          "slot": 37,
+          "sysval": false
+        },
+        "fs_key_instructions": [
+          "ldlv.u32 r1.z, l[14], 1",
+          "ldlv.u32 r1.w, l[15], 1",
+          "ldlv.u32 r2.x, l[0], 1",
+          "ldlv.u32 r2.y, l[1], 1",
+          "ldlv.u32 r2.z, l[2], 1",
+          "ldlv.u32 r2.w, l[3], 1",
+          "ldlv.u32 r3.x, l[4], 1",
+          "ldlv.u32 r3.y, l[5], 1",
+          "ldlv.u32 r3.z, l[6], 1",
+          "ldlv.u32 r3.w, l[7], 1",
+          "ldlv.u32 r4.w, l[8], 1",
+          "ldlv.u32 r5.x, l[9], 1",
+          "ldlv.u32 r5.y, l[10], 1",
+          "ldlv.u32 r5.z, l[11], 1",
+          "cov.u32f32 r0.x, r0.x",
+          "cov.u32f32 r0.y, r0.y",
+          "cov.f32f16 (even)hr0.z, r1.z",
+          "cov.s32s16 hr0.w, r1.w",
+          "cov.f32f16 (even)hr1.z, r1.x",
+          "; FRAG: inputs: r2.x (VARYING_SLOT_VAR0 slot=32 cm=f,il=0,b=1) r3.x (VARYING_SLOT_VAR1 slot=33 cm=f,il=4,b=1) r4.w (VARYING_SLOT_VAR2 slot=34 cm=f,il=8,b=1) r4.x (VARYING_SLOT_VAR3 slot=35 cm=3,il=12,b=1) r1.z (VARYING_SLOT_VAR4 slot=36 cm=1,il=14,b=1) r1.w (VARYING_SLOT_VAR5 slot=37 cm=1,il=15,b=1) r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=16,b=0) r0.x (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=16,b=0) r1.x (SYSTEM_VALUE_BARYCENTRIC_LINEAR_PIXEL slot=60 cm=3,il=16,b=0)"
+        ],
+        "hardware_value_verified": false,
+        "label": "int16_flat",
+        "slot": 37,
+        "vs": "RenderBox#18",
+        "vs_key_instructions": [
+          "cov.u16u32 r0.z, hr0.x",
+          "(jp)cov.u16u32 r5.y, hr2.y",
+          "cov.f32f16 (even)hr2.z, r4.y",
+          "(sy)cov.f16f32 (even)r3.z, hr2.w",
+          "cov.s16s32 r3.w, hr3.x",
+          "; VERT: outputs: r5.x (VARYING_SLOT_POS) r0.x (VARYING_SLOT_VAR0) r1.x (VARYING_SLOT_VAR1) r2.x (VARYING_SLOT_VAR2) r3.x (VARYING_SLOT_VAR3) r3.z (VARYING_SLOT_VAR4) r3.w (VARYING_SLOT_VAR5)"
+        ],
+        "vs_output": {
+          "half": false,
+          "regid": 15,
+          "slot": 37
+        }
+      }
+    ],
+    "unsigned_16bit_real_pair": null
+  },
   "host": {
     "machine": "x86_64",
     "python": "3.12.13",
@@ -297,6 +575,490 @@
   },
   "schema": 1,
   "shaders": {
+    "QuartzCore#137": {
+      "ir3": {
+        "binary_bytes": 256,
+        "code_dwords": 64,
+        "disassembly": {
+          "disassembly_lines": 52,
+          "instruction_like_lines": 24,
+          "line_count": 89,
+          "sha256": "f86925fb54a4c6ce1fefb2963ef757e64a71c82c49489b92cbef162389a8905a"
+        },
+        "key_instructions": [
+          "ldlv.u32 r2.x, l[2], 1",
+          "cov.u16u32 r2.y, hr0.x",
+          "stib.typed.2d.f16.4 g[3], r0.w, r3.z, r5.y",
+          "; FRAG: inputs: r2.z (VARYING_SLOT_POS slot=0 cm=0,il=0,b=0) r2.z (VARYING_SLOT_VAR1 slot=33 cm=3,il=0,b=1) r2.x (VARYING_SLOT_LAYER slot=22 cm=1,il=2,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=3,b=0) r0.z (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=3,b=0) r0.x (SYSTEM_VALUE_SAMPLE_ID slot=25 cm=1,il=3,b=0)"
+        ],
+        "max_half_reg": 1,
+        "max_reg": 5,
+        "mesa_variant": {
+          "binary_bytes": 256,
+          "code_dwords": 64,
+          "constlen": 4,
+          "entry": "inplace_copy_lph",
+          "fbfetch_targets": 1,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 0,
+              "consumed_components": 0,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 0,
+              "regid": 252,
+              "slot": 0,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 2,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 2,
+              "regid": 252,
+              "slot": 33,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": true,
+              "half": false,
+              "inloc": 2,
+              "packed_end": 3,
+              "regid": 252,
+              "slot": 22,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 3,
+              "packed_end": 5,
+              "regid": 0,
+              "slot": 56,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 3,
+              "packed_end": 7,
+              "regid": 2,
+              "slot": 19,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": false,
+              "half": true,
+              "inloc": 3,
+              "packed_end": 4,
+              "regid": 0,
+              "slot": 25,
+              "sysval": true
+            }
+          ],
+          "instrlen": 2,
+          "max_half_reg": 1,
+          "max_reg": 5,
+          "notes": [
+            "the framebuffer fetch reads its layer from VARYING_SLOT_LAYER, which nir_lower_fb_read asks for and this module cannot write: for a LAYERED render target the pipeline's vertex stage must write air.render_target_array_index, or the fetch reads an undefined layer. A single-layer target is unaffected -- there is no second layer in the descriptor to reach",
+            "raster order group 0 on image 3 (tex): a6xx orders a whole draw or nothing (GRAS_SC_CNTL.SINGLE_PRIM_MODE), never one resource, so the runtime must set pipe_blend_state.blend_coherent and the ordering given is coarser than the shader asked for"
+          ],
+          "outputs": [],
+          "override": null,
+          "raster_order_groups": 1,
+          "render_targets": 0,
+          "resources": [
+            {
+              "index": 3,
+              "ir_write": false,
+              "kind": 4,
+              "kind_name": "image",
+              "name": "tex",
+              "read": false,
+              "size": 0,
+              "write": true
+            }
+          ],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 3,
+          "varying_in": 2,
+          "varyings": [
+            {
+              "base_type": 3,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "color",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "texcoord0_0",
+              "centroid": false,
+              "components": 2,
+              "flat": false,
+              "name": "texcoord0_0",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/QuartzCore-137.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "e97c0027be462d29dcf19e95e0e1811ba69e39c5e7edddccf30865d93ae9122d",
+        "index": 137,
+        "library": "QuartzCore",
+        "name": "inplace_copy_lph",
+        "stage": "fragment",
+        "wrapper_sha256": "016643f5fa177581fc9a54606610afeefd738faf945c164c45441590ea0237cf"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "color",
+              "slot": 32
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "texcoord0_0",
+              "slot": 33
+            },
+            {
+              "id": -1,
+              "index": 3,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "tex",
+              "read": 0,
+              "resource_kind": 4,
+              "set": -1,
+              "size": 0,
+              "write": 1
+            }
+          ],
+          "fields": {
+            "entry": "inplace_copy_lph",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": [
+            "the framebuffer fetch reads its layer from VARYING_SLOT_LAYER, which nir_lower_fb_read asks for and this module cannot write: for a LAYERED render target the pipeline's vertex stage must write air.render_target_array_index, or the fetch reads an undefined layer. A single-layer target is unaffected -- there is no second layer in the descriptor to reach",
+            "raster order group 0 on image 3 (tex): a6xx orders a whole draw or nothing (GRAS_SC_CNTL.SINGLE_PRIM_MODE), never one resource, so the runtime must set pipe_blend_state.blend_coherent and the ordering given is coarser than the shader asked for"
+          ]
+        },
+        "report": {
+          "calls": "air.write_texture_2d.i16.v4f16,air.convert.u.v2i16.f.v2f32",
+          "container": "-",
+          "nir_instrs": 17,
+          "notes": "the framebuffer fetch reads its layer from VARYING_SLOT_LAYER, which nir_lower_fb_read asks for and this module cannot write: for a LAYERED render target the pipeline's vertex stage must write air.render_target_array_index, or the fetch reads an undefined layer. A single-layer target is unaffected -- there is no second layer in the descriptor to reach;raster order group 0 on image 3 (tex): a6xx orders a whole draw or nothing (GRAS_SC_CNTL.SINGLE_PRIM_MODE), never one resource, so the runtime must set pipe_blend_state.blend_coherent and the ordering given is coarser than the shader asked for",
+          "reader": "ok",
+          "selected_module": "inplace_copy_lph",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-137.nir",
+        "text_sha256": "0027b8b484c54ae6dc0f6ec81d41d1990ee8c5379e941a40fa59d68955d7ccbf"
+      }
+    },
+    "QuartzCore#138": {
+      "ir3": {
+        "binary_bytes": 256,
+        "code_dwords": 64,
+        "disassembly": {
+          "disassembly_lines": 49,
+          "instruction_like_lines": 21,
+          "line_count": 105,
+          "sha256": "d6beb482a2ff15a283aceb937d59bad65b5aa385c1cc4e6c206e889a7adc1287"
+        },
+        "key_instructions": [
+          "ldlv.u32 r0.z, l[0], 1",
+          "ldlv.u32 r0.w, l[1], 1",
+          "ldlv.u32 r1.x, l[2], 1",
+          "ldlv.u32 r1.y, l[3], 1",
+          "cov.f32f16 (even)hr1.x, r1.w",
+          "; FRAG: inputs: r0.z (VARYING_SLOT_VAR0 slot=32 cm=f,il=0,b=1) r1.z (VARYING_SLOT_VAR1 slot=33 cm=1,il=4,b=1) r1.w (VARYING_SLOT_VAR2 slot=34 cm=1,il=5,b=1) r2.x (VARYING_SLOT_VAR3 slot=35 cm=1,il=6,b=1) r0.x (VARYING_SLOT_VAR4 slot=36 cm=1,il=7,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=8,b=0)"
+        ],
+        "max_half_reg": 2,
+        "max_reg": 2,
+        "mesa_variant": {
+          "binary_bytes": 256,
+          "code_dwords": 64,
+          "constlen": 0,
+          "entry": "stroke_line_frag_lph",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": true,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 4,
+              "regid": 252,
+              "slot": 32,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": false,
+              "half": false,
+              "inloc": 4,
+              "packed_end": 5,
+              "regid": 252,
+              "slot": 33,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": false,
+              "half": false,
+              "inloc": 5,
+              "packed_end": 6,
+              "regid": 252,
+              "slot": 34,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": false,
+              "half": false,
+              "inloc": 6,
+              "packed_end": 7,
+              "regid": 252,
+              "slot": 35,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": false,
+              "half": false,
+              "inloc": 7,
+              "packed_end": 8,
+              "regid": 252,
+              "slot": 36,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 8,
+              "packed_end": 10,
+              "regid": 0,
+              "slot": 56,
+              "sysval": true
+            }
+          ],
+          "instrlen": 2,
+          "max_half_reg": 2,
+          "max_reg": 2,
+          "notes": [],
+          "outputs": [
+            {
+              "half": true,
+              "regid": 5,
+              "slot": 4
+            },
+            {
+              "half": true,
+              "regid": 5,
+              "slot": 5
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 2,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 8,
+          "varying_in": 5,
+          "varyings": [
+            {
+              "base_type": 3,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": true,
+              "name": "color",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "dist_CD",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "dist_CD",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "dist_FE",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "dist_FE",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 34
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "dist_EC",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "dist_EC",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 35
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "dist_FD",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "dist_FD",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 36
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/QuartzCore-138.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "4daf0b8413cc2cb255bfac060116ad45316d7e933475a3931baaf54cbdce7754",
+        "index": 138,
+        "library": "QuartzCore",
+        "name": "stroke_line_frag_lph",
+        "stage": "fragment",
+        "wrapper_sha256": "16e9dfc350563ddb5ca3b565d4fff5c2abe5eff27740b5474d51e34a56f7920b"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "color",
+              "slot": 32
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "dist_CD",
+              "slot": 33
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "dist_FE",
+              "slot": 34
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "dist_EC",
+              "slot": 35
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "dist_FD",
+              "slot": 36
+            }
+          ],
+          "fields": {
+            "entry": "stroke_line_frag_lph",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.fast_saturate.f32",
+          "container": "-",
+          "nir_instrs": 34,
+          "reader": "ok",
+          "selected_module": "stroke_line_frag_lph",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/QuartzCore-138.nir",
+        "text_sha256": "14f5284f7648d553e968921b2b5a5a333a25bd2db6e06c3ecb585cd8c890d913"
+      }
+    },
     "QuartzCore#17": {
       "ir3": {
         "binary_bytes": 640,
@@ -307,6 +1069,9 @@
           "line_count": 337,
           "sha256": "b6dbde1ad81b2f5460c71a587af6e9c793052059353a16ace14d8aa0e6afe246"
         },
+        "key_instructions": [
+          "; FRAG: inputs: r2.x (VARYING_SLOT_VAR0 slot=32 cm=f,il=0,b=1) r1.y (VARYING_SLOT_VAR1 slot=33 cm=3,il=4,b=1) r0.z (VARYING_SLOT_VAR2 slot=34 cm=3,il=6,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=8,b=0)"
+        ],
         "max_half_reg": -1,
         "max_reg": 5,
         "mesa_variant": {
@@ -320,9 +1085,12 @@
             {
               "bary": true,
               "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
               "flat": false,
               "half": false,
               "inloc": 0,
+              "packed_end": 4,
               "regid": 252,
               "slot": 32,
               "sysval": false
@@ -330,9 +1098,12 @@
             {
               "bary": true,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 2,
               "flat": false,
               "half": false,
               "inloc": 4,
+              "packed_end": 6,
               "regid": 252,
               "slot": 33,
               "sysval": false
@@ -340,9 +1111,12 @@
             {
               "bary": true,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 2,
               "flat": false,
               "half": false,
               "inloc": 6,
+              "packed_end": 8,
               "regid": 252,
               "slot": 34,
               "sysval": false
@@ -350,9 +1124,12 @@
             {
               "bary": false,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 8,
+              "packed_end": 10,
               "regid": 0,
               "slot": 56,
               "sysval": true
@@ -406,6 +1183,8 @@
           ],
           "shared_size": 0,
           "stage": "fragment",
+          "total_in": 8,
+          "varying_in": 3,
           "varyings": [
             {
               "base_type": 2,
@@ -546,6 +1325,9 @@
           "line_count": 173,
           "sha256": "2d38a94e4668c53dbc806748d805e1633ebd9f261cd261df807aeea3ab763708"
         },
+        "key_instructions": [
+          "; VERT: outputs: r1.w (VARYING_SLOT_POS) r3.w (VARYING_SLOT_VAR0) r4.w (VARYING_SLOT_VAR1) r5.y (VARYING_SLOT_VAR2)"
+        ],
         "max_half_reg": -1,
         "max_reg": 5,
         "mesa_variant": {
@@ -559,9 +1341,12 @@
             {
               "bary": false,
               "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
               "flat": true,
               "half": false,
               "inloc": 0,
+              "packed_end": 4,
               "regid": 0,
               "slot": 15,
               "sysval": false
@@ -569,9 +1354,12 @@
             {
               "bary": false,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
               "flat": true,
               "half": false,
               "inloc": 0,
+              "packed_end": 2,
               "regid": 4,
               "slot": 16,
               "sysval": false
@@ -640,6 +1428,8 @@
           ],
           "shared_size": 0,
           "stage": "vertex",
+          "total_in": 6,
+          "varying_in": 0,
           "varyings": [
             {
               "base_type": 2,
@@ -819,6 +1609,13 @@
           "line_count": 108,
           "sha256": "b3db53a3c532622b8f05748bb94b96d07a00926a00e98dc792fb92f8d5062ee4"
         },
+        "key_instructions": [
+          "ldlv.u32 r1.x, l[1], 1",
+          "ldlv.u32 r1.y, l[0], 1",
+          "ldlv.u32 r1.z, l[2], 1",
+          "cov.u32f32 r0.y, r0.y",
+          "; FRAG: inputs: r1.y (VARYING_SLOT_VAR0 slot=32 cm=1,il=0,b=1) r1.x (VARYING_SLOT_VAR1 slot=33 cm=1,il=1,b=1) r1.z (VARYING_SLOT_VAR2 slot=34 cm=1,il=2,b=1) r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=3,b=0) r0.x (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=3,b=0)"
+        ],
         "max_half_reg": -1,
         "max_reg": 1,
         "mesa_variant": {
@@ -832,9 +1629,12 @@
             {
               "bary": true,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
               "flat": true,
               "half": false,
               "inloc": 0,
+              "packed_end": 1,
               "regid": 252,
               "slot": 32,
               "sysval": false
@@ -842,9 +1642,12 @@
             {
               "bary": true,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
               "flat": true,
               "half": false,
               "inloc": 1,
+              "packed_end": 2,
               "regid": 252,
               "slot": 33,
               "sysval": false
@@ -852,9 +1655,12 @@
             {
               "bary": true,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
               "flat": true,
               "half": false,
               "inloc": 2,
+              "packed_end": 3,
               "regid": 252,
               "slot": 34,
               "sysval": false
@@ -862,9 +1668,12 @@
             {
               "bary": false,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 3,
+              "packed_end": 5,
               "regid": 252,
               "slot": 56,
               "sysval": true
@@ -872,9 +1681,12 @@
             {
               "bary": false,
               "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 3,
+              "packed_end": 7,
               "regid": 0,
               "slot": 19,
               "sysval": true
@@ -897,6 +1709,8 @@
           "resources": [],
           "shared_size": 0,
           "stage": "fragment",
+          "total_in": 3,
+          "varying_in": 3,
           "varyings": [
             {
               "base_type": 2,
@@ -1001,6 +1815,10 @@
           "line_count": 304,
           "sha256": "24dbadf6847e113ddf2b323f6dfa6278e61314794e69918f8d0bb80cfd82553d"
         },
+        "key_instructions": [
+          "cov.u16u32 r0.z, hr0.x",
+          "; VERT: outputs: r1.x (VARYING_SLOT_POS) r5.y (VARYING_SLOT_VAR0) r3.z (VARYING_SLOT_VAR1) r3.w (VARYING_SLOT_VAR2)"
+        ],
         "max_half_reg": 0,
         "max_reg": 5,
         "mesa_variant": {
@@ -1014,9 +1832,12 @@
             {
               "bary": false,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 0,
+              "packed_end": 1,
               "regid": 0,
               "slot": 12,
               "sysval": true
@@ -1024,9 +1845,12 @@
             {
               "bary": false,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 0,
+              "packed_end": 1,
               "regid": 1,
               "slot": 10,
               "sysval": true
@@ -1095,6 +1919,8 @@
           ],
           "shared_size": 0,
           "stage": "vertex",
+          "total_in": 2,
+          "varying_in": 0,
           "varyings": [
             {
               "base_type": 2,
@@ -1235,6 +2061,11 @@
           "line_count": 151,
           "sha256": "410f4315500eb6084437ae031413fc2746b5440159730def9276fefcce7a1433"
         },
+        "key_instructions": [
+          "cov.u16f32 (even)r0.z, hr0.x",
+          "cov.u16f32 (even)r0.w, hr0.y",
+          "; VERT: outputs: r1.z (VARYING_SLOT_POS)"
+        ],
         "max_half_reg": 0,
         "max_reg": 2,
         "mesa_variant": {
@@ -1248,9 +2079,12 @@
             {
               "bary": false,
               "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 0,
+              "packed_end": 1,
               "regid": 0,
               "slot": 12,
               "sysval": true
@@ -1284,6 +2118,8 @@
           ],
           "shared_size": 0,
           "stage": "vertex",
+          "total_in": 1,
+          "varying_in": 0,
           "varyings": [],
           "vertex_attributes": {
             "count": 0,
@@ -1338,6 +2174,1177 @@
         "text_sha256": "6c8718542e93205a59e84738fd8cf42f6126b0db5d4ea2c4f979ee2d6d913ac0"
       }
     },
+    "RenderBox#18": {
+      "ir3": {
+        "binary_bytes": 2304,
+        "code_dwords": 576,
+        "disassembly": {
+          "disassembly_lines": 323,
+          "instruction_like_lines": 248,
+          "line_count": 1326,
+          "sha256": "2e06218195d94de18d30a5c87af88280361c349a94e46d82e2537d1204715ab9"
+        },
+        "key_instructions": [
+          "cov.u16u32 r0.z, hr0.x",
+          "(jp)cov.u16u32 r5.y, hr2.y",
+          "cov.f32f16 (even)hr2.z, r4.y",
+          "(sy)cov.f16f32 (even)r3.z, hr2.w",
+          "cov.s16s32 r3.w, hr3.x",
+          "; VERT: outputs: r5.x (VARYING_SLOT_POS) r0.x (VARYING_SLOT_VAR0) r1.x (VARYING_SLOT_VAR1) r2.x (VARYING_SLOT_VAR2) r3.x (VARYING_SLOT_VAR3) r3.z (VARYING_SLOT_VAR4) r3.w (VARYING_SLOT_VAR5)"
+        ],
+        "max_half_reg": 3,
+        "max_reg": 5,
+        "mesa_variant": {
+          "binary_bytes": 2304,
+          "code_dwords": 576,
+          "constlen": 12,
+          "entry": "stroke_joins_vertex",
+          "fbfetch_targets": 0,
+          "function_constants": [
+            {
+              "bits": 0,
+              "index": 0,
+              "provenance": "missing_defaulted_to_zero",
+              "supplied": false
+            }
+          ],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 1,
+              "regid": 0,
+              "slot": 12,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 1,
+              "regid": 1,
+              "slot": 10,
+              "sysval": true
+            }
+          ],
+          "instrlen": 18,
+          "max_half_reg": 3,
+          "max_reg": 5,
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 20,
+              "slot": 0
+            },
+            {
+              "half": false,
+              "regid": 0,
+              "slot": 32
+            },
+            {
+              "half": false,
+              "regid": 4,
+              "slot": 33
+            },
+            {
+              "half": false,
+              "regid": 8,
+              "slot": 34
+            },
+            {
+              "half": false,
+              "regid": 12,
+              "slot": 35
+            },
+            {
+              "half": false,
+              "regid": 14,
+              "slot": 36
+            },
+            {
+              "half": false,
+              "regid": 15,
+              "slot": 37
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 0,
+          "resources": [
+            {
+              "index": 0,
+              "ir_write": false,
+              "kind": 0,
+              "kind_name": "constant_buffer",
+              "name": "globals",
+              "read": true,
+              "size": 44,
+              "write": false
+            },
+            {
+              "index": 1,
+              "ir_write": false,
+              "kind": 1,
+              "kind_name": "device_buffer",
+              "name": "points",
+              "read": true,
+              "size": 0,
+              "write": false
+            }
+          ],
+          "shared_size": 0,
+          "stage": "vertex",
+          "total_in": 2,
+          "varying_in": 0,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line0",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "generated(12stroke_line0Dv4_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line1",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "generated(12stroke_line1Dv4_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line2",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "generated(12stroke_line2Dv4_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 34
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_position",
+              "centroid": false,
+              "components": 2,
+              "flat": false,
+              "name": "generated(15stroke_positionDv2_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 35
+            },
+            {
+              "base_type": 3,
+              "canonical_name": "stroke_alpha",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "generated(12stroke_alphaDh)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 36
+            },
+            {
+              "base_type": 8,
+              "canonical_name": "stroke_join",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "generated(11stroke_joins)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 37
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/RenderBox-18.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "585d0781769c3fe932845193e80816a77a5c1c63e7063969639da650e6cee771",
+        "index": 18,
+        "library": "RenderBox",
+        "name": "stroke_joins_vertex",
+        "stage": "vertex",
+        "wrapper_sha256": "f4875a86b6672ea110edf45f557684fc07d72c5ffab385e5a7b548beacb47e90"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "generated(12stroke_line0Dv4_f)",
+              "slot": 32
+            },
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "generated(12stroke_line1Dv4_f)",
+              "slot": 33
+            },
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "generated(12stroke_line2Dv4_f)",
+              "slot": 34
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "generated(15stroke_positionDv2_f)",
+              "slot": 35
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(12stroke_alphaDh)",
+              "slot": 36
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(11stroke_joins)",
+              "slot": 37
+            },
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "globals",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 44,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 1,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "points",
+              "read": 1,
+              "resource_kind": 1,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "stroke_joins_vertex",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_VERTEX",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ]
+        },
+        "report": {
+          "calls": "air.normalize_function_constant_predicate.i8,air.fast_fmax.f32,air.fma.v2f32,air.dot.v2f32,air.fast_rsqrt.f32,air.fast_fabs.f32,air.fast_sqrt.f32",
+          "container": "-",
+          "fc": 1,
+          "nir_instrs": 814,
+          "notes": "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero",
+          "reader": "ok",
+          "selected_module": "stroke_joins_vertex",
+          "stage": "vertex",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-18.nir",
+        "text_sha256": "1ef2ca1faa32dd01c5b60f2597b74ca7680054ca7dcd4ca541d55319728be7a6"
+      }
+    },
+    "RenderBox#21": {
+      "ir3": {
+        "binary_bytes": 768,
+        "code_dwords": 192,
+        "disassembly": {
+          "disassembly_lines": 120,
+          "instruction_like_lines": 76,
+          "line_count": 402,
+          "sha256": "14a689eb1fc6e03b95d7a1fb4152b71053fc78ae86a702132f74f0553cfd27c6"
+        },
+        "key_instructions": [
+          "ldlv.u32 r1.z, l[14], 1",
+          "ldlv.u32 r1.w, l[15], 1",
+          "ldlv.u32 r2.x, l[0], 1",
+          "ldlv.u32 r2.y, l[1], 1",
+          "ldlv.u32 r2.z, l[2], 1",
+          "ldlv.u32 r2.w, l[3], 1",
+          "ldlv.u32 r3.x, l[4], 1",
+          "ldlv.u32 r3.y, l[5], 1",
+          "ldlv.u32 r3.z, l[6], 1",
+          "ldlv.u32 r3.w, l[7], 1",
+          "ldlv.u32 r4.w, l[8], 1",
+          "ldlv.u32 r5.x, l[9], 1",
+          "ldlv.u32 r5.y, l[10], 1",
+          "ldlv.u32 r5.z, l[11], 1",
+          "cov.u32f32 r0.x, r0.x",
+          "cov.u32f32 r0.y, r0.y",
+          "cov.f32f16 (even)hr0.z, r1.z",
+          "cov.s32s16 hr0.w, r1.w",
+          "cov.f32f16 (even)hr1.z, r1.x",
+          "; FRAG: inputs: r2.x (VARYING_SLOT_VAR0 slot=32 cm=f,il=0,b=1) r3.x (VARYING_SLOT_VAR1 slot=33 cm=f,il=4,b=1) r4.w (VARYING_SLOT_VAR2 slot=34 cm=f,il=8,b=1) r4.x (VARYING_SLOT_VAR3 slot=35 cm=3,il=12,b=1) r1.z (VARYING_SLOT_VAR4 slot=36 cm=1,il=14,b=1) r1.w (VARYING_SLOT_VAR5 slot=37 cm=1,il=15,b=1) r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=16,b=0) r0.x (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=16,b=0) r1.x (SYSTEM_VALUE_BARYCENTRIC_LINEAR_PIXEL slot=60 cm=3,il=16,b=0)"
+        ],
+        "max_half_reg": 2,
+        "max_reg": 5,
+        "mesa_variant": {
+          "binary_bytes": 768,
+          "code_dwords": 192,
+          "constlen": 8,
+          "entry": "stroke_joins_fragment",
+          "fbfetch_targets": 0,
+          "function_constants": [
+            {
+              "bits": 0,
+              "index": 0,
+              "provenance": "missing_defaulted_to_zero",
+              "supplied": false
+            }
+          ],
+          "inputs": [
+            {
+              "bary": true,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 4,
+              "regid": 252,
+              "slot": 32,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
+              "flat": true,
+              "half": false,
+              "inloc": 4,
+              "packed_end": 8,
+              "regid": 252,
+              "slot": 33,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
+              "flat": true,
+              "half": false,
+              "inloc": 8,
+              "packed_end": 12,
+              "regid": 252,
+              "slot": 34,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 2,
+              "flat": false,
+              "half": false,
+              "inloc": 12,
+              "packed_end": 14,
+              "regid": 252,
+              "slot": 35,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": true,
+              "half": false,
+              "inloc": 14,
+              "packed_end": 15,
+              "regid": 252,
+              "slot": 36,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": true,
+              "half": false,
+              "inloc": 15,
+              "packed_end": 16,
+              "regid": 252,
+              "slot": 37,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 16,
+              "packed_end": 18,
+              "regid": 252,
+              "slot": 56,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 16,
+              "packed_end": 20,
+              "regid": 0,
+              "slot": 19,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 16,
+              "packed_end": 18,
+              "regid": 4,
+              "slot": 60,
+              "sysval": true
+            }
+          ],
+          "instrlen": 6,
+          "max_half_reg": 2,
+          "max_reg": 5,
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ],
+          "outputs": [
+            {
+              "half": true,
+              "regid": 8,
+              "slot": 5
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 2,
+          "resources": [
+            {
+              "index": 0,
+              "ir_write": false,
+              "kind": 0,
+              "kind_name": "constant_buffer",
+              "name": "globals",
+              "read": true,
+              "size": 44,
+              "write": false
+            }
+          ],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 16,
+          "varying_in": 6,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line0",
+              "centroid": false,
+              "components": 4,
+              "flat": true,
+              "name": "stroke_line0",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line1",
+              "centroid": false,
+              "components": 4,
+              "flat": true,
+              "name": "stroke_line1",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_line2",
+              "centroid": false,
+              "components": 4,
+              "flat": true,
+              "name": "stroke_line2",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 34
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "stroke_position",
+              "centroid": false,
+              "components": 2,
+              "flat": false,
+              "name": "stroke_position",
+              "no_perspective": true,
+              "sample": false,
+              "slot": 35
+            },
+            {
+              "base_type": 3,
+              "canonical_name": "stroke_alpha",
+              "centroid": false,
+              "components": 1,
+              "flat": true,
+              "name": "stroke_alpha",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 36
+            },
+            {
+              "base_type": 8,
+              "canonical_name": "stroke_join",
+              "centroid": false,
+              "components": 1,
+              "flat": true,
+              "name": "stroke_join",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 37
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/RenderBox-21.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "6744b99f327d3e1db131f22258ca8b568294ba96e5acdb29987fb951880cdc32",
+        "index": 21,
+        "library": "RenderBox",
+        "name": "stroke_joins_fragment",
+        "stage": "fragment",
+        "wrapper_sha256": "e1cf68ced4d78942aba4c0a021f63e11d98ce1f6063244b278f2a79d6a506395"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "stroke_line0",
+              "slot": 32
+            },
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "stroke_line1",
+              "slot": 33
+            },
+            {
+              "components": 4,
+              "kind": "varying",
+              "name": "stroke_line2",
+              "slot": 34
+            },
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "stroke_position",
+              "slot": 35
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "stroke_alpha",
+              "slot": 36
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "stroke_join",
+              "slot": 37
+            },
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "globals",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 44,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "stroke_joins_fragment",
+            "inputs_read": "0x1",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ]
+        },
+        "report": {
+          "calls": "air.normalize_function_constant_predicate.i8,air.fast_saturate.f32,air.convert.f.f16.s.i32,air.fast_fmax.f32,air.dot.v2f32",
+          "container": "-",
+          "fc": 1,
+          "nir_instrs": 205,
+          "notes": "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero",
+          "reader": "ok",
+          "selected_module": "stroke_joins_fragment",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-21.nir",
+        "text_sha256": "e6a97ab6b9ae4ddb597bfa233ecb5fd84106a08f362495a078738cafbfb402c0"
+      }
+    },
+    "RenderBox#27": {
+      "ir3": {
+        "binary_bytes": 1536,
+        "code_dwords": 354,
+        "disassembly": {
+          "disassembly_lines": 208,
+          "instruction_like_lines": 140,
+          "line_count": 824,
+          "sha256": "f45ece06fbf8453de2aa40a6d102d3df42d08062cf499c72bf2adef4797f9aa1"
+        },
+        "key_instructions": [
+          "cov.s32f32 (even)r2.w, r0.y",
+          "cov.s32f32 (even)r0.y, r0.y",
+          "cov.s32f16 (even)hr1.y, r1.w",
+          "(sy)cov.f16f32 (even)r3.y, hr1.z",
+          "; VERT: outputs: r1.y (VARYING_SLOT_POS) r2.y (VARYING_SLOT_VAR0) r2.w (VARYING_SLOT_VAR1) r3.x (VARYING_SLOT_VAR2) r3.y (VARYING_SLOT_VAR3)"
+        ],
+        "max_half_reg": 1,
+        "max_reg": 5,
+        "mesa_variant": {
+          "binary_bytes": 1536,
+          "code_dwords": 354,
+          "constlen": 12,
+          "entry": "path_exterior_vertex",
+          "fbfetch_targets": 0,
+          "function_constants": [
+            {
+              "bits": 0,
+              "index": 0,
+              "provenance": "missing_defaulted_to_zero",
+              "supplied": false
+            }
+          ],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 1,
+              "regid": 0,
+              "slot": 12,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 1,
+              "regid": 1,
+              "slot": 10,
+              "sysval": true
+            }
+          ],
+          "instrlen": 11,
+          "max_half_reg": 1,
+          "max_reg": 5,
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 5,
+              "slot": 0
+            },
+            {
+              "half": false,
+              "regid": 9,
+              "slot": 32
+            },
+            {
+              "half": false,
+              "regid": 11,
+              "slot": 33
+            },
+            {
+              "half": false,
+              "regid": 12,
+              "slot": 34
+            },
+            {
+              "half": false,
+              "regid": 13,
+              "slot": 35
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 0,
+          "resources": [
+            {
+              "index": 0,
+              "ir_write": false,
+              "kind": 0,
+              "kind_name": "constant_buffer",
+              "name": "globals",
+              "read": true,
+              "size": 48,
+              "write": false
+            },
+            {
+              "index": 1,
+              "ir_write": false,
+              "kind": 1,
+              "kind_name": "device_buffer",
+              "name": "segments",
+              "read": true,
+              "size": 0,
+              "write": false
+            }
+          ],
+          "shared_size": 0,
+          "stage": "vertex",
+          "total_in": 2,
+          "varying_in": 0,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "path_y",
+              "centroid": false,
+              "components": 2,
+              "flat": false,
+              "name": "generated(6path_yDv2_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "path_slope",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "generated(10path_slopef)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "path_intercept",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "generated(14path_interceptf)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 34
+            },
+            {
+              "base_type": 3,
+              "canonical_name": "path_value",
+              "centroid": false,
+              "components": 1,
+              "flat": false,
+              "name": "generated(10path_valueDh)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 35
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/RenderBox-27.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "bc4b4f616da5132d4445cb9262c27a2e5e7e485e4540147233d853294f6b41bd",
+        "index": 27,
+        "library": "RenderBox",
+        "name": "path_exterior_vertex",
+        "stage": "vertex",
+        "wrapper_sha256": "6f60ab9397717bdaaef33c42273875d03235cea394f3b516e8a42dcca56ecc24"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "generated(6path_yDv2_f)",
+              "slot": 32
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(10path_slopef)",
+              "slot": 33
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(14path_interceptf)",
+              "slot": 34
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "generated(10path_valueDh)",
+              "slot": 35
+            },
+            {
+              "id": -1,
+              "index": 0,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "globals",
+              "read": 1,
+              "resource_kind": 0,
+              "set": -1,
+              "size": 48,
+              "write": 0
+            },
+            {
+              "id": -1,
+              "index": 1,
+              "ir_write": 0,
+              "kind": "resource",
+              "name": "segments",
+              "read": 1,
+              "resource_kind": 1,
+              "set": -1,
+              "size": 0,
+              "write": 0
+            }
+          ],
+          "fields": {
+            "entry": "path_exterior_vertex",
+            "inputs_read": "0x0",
+            "stage": "MESA_SHADER_VERTEX",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": [
+            "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+          ]
+        },
+        "report": {
+          "calls": "air.convert.f.f16.s.i32,air.fast_fmin.f32,air.fast_fabs.f32,air.fma.v2f32,air.convert.f.f32.s.i32",
+          "container": "-",
+          "fc": 1,
+          "nir_instrs": 466,
+          "notes": "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero",
+          "reader": "ok",
+          "selected_module": "path_exterior_vertex",
+          "stage": "vertex",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-27.nir",
+        "text_sha256": "d7799a256f63944673fee6f4cdeb55f88f944f8e04927338c6b0afef5e4f5e96"
+      }
+    },
+    "RenderBox#30": {
+      "ir3": {
+        "binary_bytes": 640,
+        "code_dwords": 160,
+        "disassembly": {
+          "disassembly_lines": 97,
+          "instruction_like_lines": 61,
+          "line_count": 241,
+          "sha256": "cdec58468c171d3f595fbd02f9bfef87b5e14e4a1081f5305a7027449d827feb"
+        },
+        "key_instructions": [
+          "ldlv.u32 r1.x, l[4], 1",
+          "ldlv.u32 r1.y, l[0], 1",
+          "ldlv.u32 r1.z, l[1], 1",
+          "ldlv.u32 r1.w, l[2], 1",
+          "ldlv.u32 r2.x, l[3], 1",
+          "cov.u32f32 r0.x, r0.x",
+          "cov.u32f32 r0.y, r0.y",
+          "cov.f32f16 (even)hr0.x, r1.x",
+          "cov.f32f16 (even)hr0.w, r5.w",
+          "cov.f32f16 (even)hr1.x, r5.y",
+          "; FRAG: inputs: r1.y (VARYING_SLOT_VAR0 slot=32 cm=3,il=0,b=1) r1.w (VARYING_SLOT_VAR1 slot=33 cm=1,il=2,b=1) r2.x (VARYING_SLOT_VAR2 slot=34 cm=1,il=3,b=1) r1.x (VARYING_SLOT_VAR3 slot=35 cm=1,il=4,b=1) r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=5,b=0) r0.x (SYSTEM_VALUE_FRAG_COORD slot=19 cm=f,il=5,b=0)"
+        ],
+        "max_half_reg": 1,
+        "max_reg": 5,
+        "mesa_variant": {
+          "binary_bytes": 640,
+          "code_dwords": 160,
+          "constlen": 4,
+          "entry": "path_exterior_fragment",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": true,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 2,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 2,
+              "regid": 252,
+              "slot": 32,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": true,
+              "half": false,
+              "inloc": 2,
+              "packed_end": 3,
+              "regid": 252,
+              "slot": 33,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": true,
+              "half": false,
+              "inloc": 3,
+              "packed_end": 4,
+              "regid": 252,
+              "slot": 34,
+              "sysval": false
+            },
+            {
+              "bary": true,
+              "compmask": 1,
+              "consumed_components": 1,
+              "declared_components": 1,
+              "flat": true,
+              "half": false,
+              "inloc": 4,
+              "packed_end": 5,
+              "regid": 252,
+              "slot": 35,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 5,
+              "packed_end": 7,
+              "regid": 252,
+              "slot": 56,
+              "sysval": true
+            },
+            {
+              "bary": false,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 5,
+              "packed_end": 9,
+              "regid": 0,
+              "slot": 19,
+              "sysval": true
+            }
+          ],
+          "instrlen": 5,
+          "max_half_reg": 1,
+          "max_reg": 5,
+          "notes": [],
+          "outputs": [
+            {
+              "half": true,
+              "regid": 5,
+              "slot": 5
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 2,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 5,
+          "varying_in": 4,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "path_y",
+              "centroid": false,
+              "components": 2,
+              "flat": true,
+              "name": "path_y",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "path_slope",
+              "centroid": false,
+              "components": 1,
+              "flat": true,
+              "name": "path_slope",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 33
+            },
+            {
+              "base_type": 2,
+              "canonical_name": "path_intercept",
+              "centroid": false,
+              "components": 1,
+              "flat": true,
+              "name": "path_intercept",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 34
+            },
+            {
+              "base_type": 3,
+              "canonical_name": "path_value",
+              "centroid": false,
+              "components": 1,
+              "flat": true,
+              "name": "path_value",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 35
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "saved_as": "disasm/RenderBox-30.ir3.log"
+      },
+      "module": {
+        "bitcode_sha256": "cbd3ca0b0a6e61fb6f1a911053ed0f60f7104402a9ad05ac598ab5b30f57d7e8",
+        "index": 30,
+        "library": "RenderBox",
+        "name": "path_exterior_fragment",
+        "stage": "fragment",
+        "wrapper_sha256": "9dc4f58b5572973b43249428a0430d9d695082ab972271e7c92712bf723bc1aa"
+      },
+      "nir": {
+        "interface": {
+          "entries": [
+            {
+              "components": 2,
+              "kind": "varying",
+              "name": "path_y",
+              "slot": 32
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "path_slope",
+              "slot": 33
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "path_intercept",
+              "slot": 34
+            },
+            {
+              "components": 1,
+              "kind": "varying",
+              "name": "path_value",
+              "slot": 35
+            }
+          ],
+          "fields": {
+            "entry": "path_exterior_fragment",
+            "inputs_read": "0x1",
+            "stage": "MESA_SHADER_FRAGMENT",
+            "vertex_attributes": "0",
+            "vertex_attributes_read": "0x0"
+          },
+          "notes": []
+        },
+        "report": {
+          "calls": "air.mix.f32,air.fast_saturate.f32,air.fast_saturate.v2f32,air.fast_fmin.f32,air.fast_fmax.f32,air.convert.f.v2f32.s.v2i16,air.convert.s.v2i16.f.v2f32",
+          "container": "-",
+          "nir_instrs": 110,
+          "reader": "ok",
+          "selected_module": "path_exterior_fragment",
+          "stage": "fragment",
+          "translate": "ok"
+        },
+        "saved_as": "nir/RenderBox-30.nir",
+        "text_sha256": "bbcdbeffb5d23e72969409d57c80d43fa68021fafab4860471f12cadd132e48e"
+      }
+    },
     "RenderBox#5": {
       "ir3": {
         "binary_bytes": 128,
@@ -1348,6 +3355,9 @@
           "line_count": 109,
           "sha256": "9677fff39d18c70888f2c6af0bebccd1ad7d96dd909cd83085dd944f001db7d0"
         },
+        "key_instructions": [
+          "; FRAG: inputs: r63.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=0,b=0)"
+        ],
         "max_half_reg": 1,
         "max_reg": 0,
         "mesa_variant": {
@@ -1368,9 +3378,12 @@
             {
               "bary": false,
               "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
               "flat": false,
               "half": false,
               "inloc": 0,
+              "packed_end": 2,
               "regid": 252,
               "slot": 56,
               "sysval": true
@@ -1406,6 +3419,8 @@
           ],
           "shared_size": 0,
           "stage": "fragment",
+          "total_in": 0,
+          "varying_in": 0,
           "varyings": [],
           "vertex_attributes": {
             "count": 0,
@@ -1484,9 +3499,12 @@
               {
                 "bary": true,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
                 "flat": true,
                 "half": false,
                 "inloc": 0,
+                "packed_end": 1,
                 "regid": 252,
                 "slot": 32,
                 "sysval": false
@@ -1494,9 +3512,12 @@
               {
                 "bary": true,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
                 "flat": true,
                 "half": false,
                 "inloc": 1,
+                "packed_end": 2,
                 "regid": 252,
                 "slot": 33,
                 "sysval": false
@@ -1504,9 +3525,12 @@
               {
                 "bary": true,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
                 "flat": true,
                 "half": false,
                 "inloc": 2,
+                "packed_end": 3,
                 "regid": 252,
                 "slot": 34,
                 "sysval": false
@@ -1514,9 +3538,12 @@
               {
                 "bary": false,
                 "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 3,
+                "packed_end": 5,
                 "regid": 252,
                 "slot": 56,
                 "sysval": true
@@ -1524,9 +3551,12 @@
               {
                 "bary": false,
                 "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 3,
+                "packed_end": 7,
                 "regid": 0,
                 "slot": 19,
                 "sysval": true
@@ -1549,6 +3579,8 @@
             "resources": [],
             "shared_size": 0,
             "stage": "fragment",
+            "total_in": 3,
+            "varying_in": 3,
             "varyings": [
               {
                 "base_type": 2,
@@ -1637,9 +3669,12 @@
               {
                 "bary": false,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 0,
+                "packed_end": 1,
                 "regid": 0,
                 "slot": 12,
                 "sysval": true
@@ -1647,9 +3682,12 @@
               {
                 "bary": false,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 0,
+                "packed_end": 1,
                 "regid": 1,
                 "slot": 10,
                 "sysval": true
@@ -1718,6 +3756,8 @@
             ],
             "shared_size": 0,
             "stage": "vertex",
+            "total_in": 2,
+            "varying_in": 0,
             "varyings": [
               {
                 "base_type": 2,
@@ -1784,9 +3824,12 @@
               {
                 "bary": false,
                 "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 0,
+                "packed_end": 2,
                 "regid": 252,
                 "slot": 56,
                 "sysval": true
@@ -1822,6 +3865,8 @@
             ],
             "shared_size": 0,
             "stage": "fragment",
+            "total_in": 0,
+            "varying_in": 0,
             "varyings": [],
             "vertex_attributes": {
               "count": 0,
@@ -1857,9 +3902,12 @@
               {
                 "bary": false,
                 "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
                 "flat": false,
                 "half": false,
                 "inloc": 0,
+                "packed_end": 1,
                 "regid": 0,
                 "slot": 12,
                 "sysval": true
@@ -1893,7 +3941,860 @@
             ],
             "shared_size": 0,
             "stage": "vertex",
+            "total_in": 1,
+            "varying_in": 0,
             "varyings": [],
+            "vertex_attributes": {
+              "count": 0,
+              "read_mask": 0
+            }
+          }
+        }
+      },
+      {
+        "pair": "RenderBox#27 path_exterior_vertex -> RenderBox#30 path_exterior_fragment",
+        "result": {
+          "chip_id": "0x05040001",
+          "fd_dev_gen": 5,
+          "first_error": null,
+          "fs": {
+            "binary_bytes": 640,
+            "code_dwords": 160,
+            "constlen": 4,
+            "entry": "path_exterior_fragment",
+            "fbfetch_targets": 0,
+            "function_constants": [],
+            "inputs": [
+              {
+                "bary": true,
+                "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 2,
+                "flat": true,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 2,
+                "regid": 252,
+                "slot": 32,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 2,
+                "packed_end": 3,
+                "regid": 252,
+                "slot": 33,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 3,
+                "packed_end": 4,
+                "regid": 252,
+                "slot": 34,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 4,
+                "packed_end": 5,
+                "regid": 252,
+                "slot": 35,
+                "sysval": false
+              },
+              {
+                "bary": false,
+                "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 5,
+                "packed_end": 7,
+                "regid": 252,
+                "slot": 56,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 5,
+                "packed_end": 9,
+                "regid": 0,
+                "slot": 19,
+                "sysval": true
+              }
+            ],
+            "instrlen": 5,
+            "max_half_reg": 1,
+            "max_reg": 5,
+            "notes": [],
+            "outputs": [
+              {
+                "half": true,
+                "regid": 5,
+                "slot": 5
+              }
+            ],
+            "override": null,
+            "raster_order_groups": 0,
+            "render_targets": 2,
+            "resources": [],
+            "shared_size": 0,
+            "stage": "fragment",
+            "total_in": 5,
+            "varying_in": 4,
+            "varyings": [
+              {
+                "base_type": 2,
+                "canonical_name": "path_y",
+                "centroid": false,
+                "components": 2,
+                "flat": true,
+                "name": "path_y",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 32
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "path_slope",
+                "centroid": false,
+                "components": 1,
+                "flat": true,
+                "name": "path_slope",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 33
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "path_intercept",
+                "centroid": false,
+                "components": 1,
+                "flat": true,
+                "name": "path_intercept",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 34
+              },
+              {
+                "base_type": 3,
+                "canonical_name": "path_value",
+                "centroid": false,
+                "components": 1,
+                "flat": true,
+                "name": "path_value",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 35
+              }
+            ],
+            "vertex_attributes": {
+              "count": 0,
+              "read_mask": 0
+            }
+          },
+          "gpu_id": 540,
+          "link": {
+            "called": true,
+            "cnt": 4,
+            "max_loc": 5,
+            "primid_loc": 255,
+            "varmask": [
+              31,
+              0,
+              0,
+              0
+            ],
+            "vars": [
+              {
+                "compmask": 3,
+                "loc": 0,
+                "regid": 9,
+                "slot": 32
+              },
+              {
+                "compmask": 1,
+                "loc": 2,
+                "regid": 11,
+                "slot": 33
+              },
+              {
+                "compmask": 1,
+                "loc": 3,
+                "regid": 12,
+                "slot": 34
+              },
+              {
+                "compmask": 1,
+                "loc": 4,
+                "regid": 13,
+                "slot": 35
+              }
+            ],
+            "viewid_loc": 255
+          },
+          "missing_vs_outputs": 0,
+          "name": "FD540",
+          "strict_inputs_have_vs_output": true,
+          "vs": {
+            "binary_bytes": 1536,
+            "code_dwords": 354,
+            "constlen": 12,
+            "entry": "path_exterior_vertex",
+            "fbfetch_targets": 0,
+            "function_constants": [
+              {
+                "bits": 0,
+                "index": 0,
+                "provenance": "missing_defaulted_to_zero",
+                "supplied": false
+              }
+            ],
+            "inputs": [
+              {
+                "bary": false,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 1,
+                "regid": 0,
+                "slot": 12,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 1,
+                "regid": 1,
+                "slot": 10,
+                "sysval": true
+              }
+            ],
+            "instrlen": 11,
+            "max_half_reg": 1,
+            "max_reg": 5,
+            "notes": [
+              "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+            ],
+            "outputs": [
+              {
+                "half": false,
+                "regid": 5,
+                "slot": 0
+              },
+              {
+                "half": false,
+                "regid": 9,
+                "slot": 32
+              },
+              {
+                "half": false,
+                "regid": 11,
+                "slot": 33
+              },
+              {
+                "half": false,
+                "regid": 12,
+                "slot": 34
+              },
+              {
+                "half": false,
+                "regid": 13,
+                "slot": 35
+              }
+            ],
+            "override": null,
+            "raster_order_groups": 0,
+            "render_targets": 0,
+            "resources": [
+              {
+                "index": 0,
+                "ir_write": false,
+                "kind": 0,
+                "kind_name": "constant_buffer",
+                "name": "globals",
+                "read": true,
+                "size": 48,
+                "write": false
+              },
+              {
+                "index": 1,
+                "ir_write": false,
+                "kind": 1,
+                "kind_name": "device_buffer",
+                "name": "segments",
+                "read": true,
+                "size": 0,
+                "write": false
+              }
+            ],
+            "shared_size": 0,
+            "stage": "vertex",
+            "total_in": 2,
+            "varying_in": 0,
+            "varyings": [
+              {
+                "base_type": 2,
+                "canonical_name": "path_y",
+                "centroid": false,
+                "components": 2,
+                "flat": false,
+                "name": "generated(6path_yDv2_f)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 32
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "path_slope",
+                "centroid": false,
+                "components": 1,
+                "flat": false,
+                "name": "generated(10path_slopef)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 33
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "path_intercept",
+                "centroid": false,
+                "components": 1,
+                "flat": false,
+                "name": "generated(14path_interceptf)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 34
+              },
+              {
+                "base_type": 3,
+                "canonical_name": "path_value",
+                "centroid": false,
+                "components": 1,
+                "flat": false,
+                "name": "generated(10path_valueDh)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 35
+              }
+            ],
+            "vertex_attributes": {
+              "count": 0,
+              "read_mask": 0
+            }
+          }
+        }
+      },
+      {
+        "pair": "RenderBox#18 stroke_joins_vertex -> RenderBox#21 stroke_joins_fragment",
+        "result": {
+          "chip_id": "0x05040001",
+          "fd_dev_gen": 5,
+          "first_error": null,
+          "fs": {
+            "binary_bytes": 768,
+            "code_dwords": 192,
+            "constlen": 8,
+            "entry": "stroke_joins_fragment",
+            "fbfetch_targets": 0,
+            "function_constants": [
+              {
+                "bits": 0,
+                "index": 0,
+                "provenance": "missing_defaulted_to_zero",
+                "supplied": false
+              }
+            ],
+            "inputs": [
+              {
+                "bary": true,
+                "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 4,
+                "flat": true,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 4,
+                "regid": 252,
+                "slot": 32,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 4,
+                "flat": true,
+                "half": false,
+                "inloc": 4,
+                "packed_end": 8,
+                "regid": 252,
+                "slot": 33,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 4,
+                "flat": true,
+                "half": false,
+                "inloc": 8,
+                "packed_end": 12,
+                "regid": 252,
+                "slot": 34,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 2,
+                "flat": false,
+                "half": false,
+                "inloc": 12,
+                "packed_end": 14,
+                "regid": 252,
+                "slot": 35,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 14,
+                "packed_end": 15,
+                "regid": 252,
+                "slot": 36,
+                "sysval": false
+              },
+              {
+                "bary": true,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 1,
+                "flat": true,
+                "half": false,
+                "inloc": 15,
+                "packed_end": 16,
+                "regid": 252,
+                "slot": 37,
+                "sysval": false
+              },
+              {
+                "bary": false,
+                "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 16,
+                "packed_end": 18,
+                "regid": 252,
+                "slot": 56,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 15,
+                "consumed_components": 4,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 16,
+                "packed_end": 20,
+                "regid": 0,
+                "slot": 19,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 3,
+                "consumed_components": 2,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 16,
+                "packed_end": 18,
+                "regid": 4,
+                "slot": 60,
+                "sysval": true
+              }
+            ],
+            "instrlen": 6,
+            "max_half_reg": 2,
+            "max_reg": 5,
+            "notes": [
+              "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+            ],
+            "outputs": [
+              {
+                "half": true,
+                "regid": 8,
+                "slot": 5
+              }
+            ],
+            "override": null,
+            "raster_order_groups": 0,
+            "render_targets": 2,
+            "resources": [
+              {
+                "index": 0,
+                "ir_write": false,
+                "kind": 0,
+                "kind_name": "constant_buffer",
+                "name": "globals",
+                "read": true,
+                "size": 44,
+                "write": false
+              }
+            ],
+            "shared_size": 0,
+            "stage": "fragment",
+            "total_in": 16,
+            "varying_in": 6,
+            "varyings": [
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line0",
+                "centroid": false,
+                "components": 4,
+                "flat": true,
+                "name": "stroke_line0",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 32
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line1",
+                "centroid": false,
+                "components": 4,
+                "flat": true,
+                "name": "stroke_line1",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 33
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line2",
+                "centroid": false,
+                "components": 4,
+                "flat": true,
+                "name": "stroke_line2",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 34
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_position",
+                "centroid": false,
+                "components": 2,
+                "flat": false,
+                "name": "stroke_position",
+                "no_perspective": true,
+                "sample": false,
+                "slot": 35
+              },
+              {
+                "base_type": 3,
+                "canonical_name": "stroke_alpha",
+                "centroid": false,
+                "components": 1,
+                "flat": true,
+                "name": "stroke_alpha",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 36
+              },
+              {
+                "base_type": 8,
+                "canonical_name": "stroke_join",
+                "centroid": false,
+                "components": 1,
+                "flat": true,
+                "name": "stroke_join",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 37
+              }
+            ],
+            "vertex_attributes": {
+              "count": 0,
+              "read_mask": 0
+            }
+          },
+          "gpu_id": 540,
+          "link": {
+            "called": true,
+            "cnt": 6,
+            "max_loc": 16,
+            "primid_loc": 255,
+            "varmask": [
+              65535,
+              0,
+              0,
+              0
+            ],
+            "vars": [
+              {
+                "compmask": 15,
+                "loc": 0,
+                "regid": 0,
+                "slot": 32
+              },
+              {
+                "compmask": 15,
+                "loc": 4,
+                "regid": 4,
+                "slot": 33
+              },
+              {
+                "compmask": 15,
+                "loc": 8,
+                "regid": 8,
+                "slot": 34
+              },
+              {
+                "compmask": 3,
+                "loc": 12,
+                "regid": 12,
+                "slot": 35
+              },
+              {
+                "compmask": 1,
+                "loc": 14,
+                "regid": 14,
+                "slot": 36
+              },
+              {
+                "compmask": 1,
+                "loc": 15,
+                "regid": 15,
+                "slot": 37
+              }
+            ],
+            "viewid_loc": 255
+          },
+          "missing_vs_outputs": 0,
+          "name": "FD540",
+          "strict_inputs_have_vs_output": true,
+          "vs": {
+            "binary_bytes": 2304,
+            "code_dwords": 576,
+            "constlen": 12,
+            "entry": "stroke_joins_vertex",
+            "fbfetch_targets": 0,
+            "function_constants": [
+              {
+                "bits": 0,
+                "index": 0,
+                "provenance": "missing_defaulted_to_zero",
+                "supplied": false
+              }
+            ],
+            "inputs": [
+              {
+                "bary": false,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 1,
+                "regid": 0,
+                "slot": 12,
+                "sysval": true
+              },
+              {
+                "bary": false,
+                "compmask": 1,
+                "consumed_components": 1,
+                "declared_components": 0,
+                "flat": false,
+                "half": false,
+                "inloc": 0,
+                "packed_end": 1,
+                "regid": 1,
+                "slot": 10,
+                "sysval": true
+              }
+            ],
+            "instrlen": 18,
+            "max_half_reg": 3,
+            "max_reg": 5,
+            "notes": [
+              "the function constant RB::Shader::Constant::_render_state (index 0, i1 true, which Metal obliges a pipeline to supply) is read and no pipeline supplied a value, so it was taken as zero"
+            ],
+            "outputs": [
+              {
+                "half": false,
+                "regid": 20,
+                "slot": 0
+              },
+              {
+                "half": false,
+                "regid": 0,
+                "slot": 32
+              },
+              {
+                "half": false,
+                "regid": 4,
+                "slot": 33
+              },
+              {
+                "half": false,
+                "regid": 8,
+                "slot": 34
+              },
+              {
+                "half": false,
+                "regid": 12,
+                "slot": 35
+              },
+              {
+                "half": false,
+                "regid": 14,
+                "slot": 36
+              },
+              {
+                "half": false,
+                "regid": 15,
+                "slot": 37
+              }
+            ],
+            "override": null,
+            "raster_order_groups": 0,
+            "render_targets": 0,
+            "resources": [
+              {
+                "index": 0,
+                "ir_write": false,
+                "kind": 0,
+                "kind_name": "constant_buffer",
+                "name": "globals",
+                "read": true,
+                "size": 44,
+                "write": false
+              },
+              {
+                "index": 1,
+                "ir_write": false,
+                "kind": 1,
+                "kind_name": "device_buffer",
+                "name": "points",
+                "read": true,
+                "size": 0,
+                "write": false
+              }
+            ],
+            "shared_size": 0,
+            "stage": "vertex",
+            "total_in": 2,
+            "varying_in": 0,
+            "varyings": [
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line0",
+                "centroid": false,
+                "components": 4,
+                "flat": false,
+                "name": "generated(12stroke_line0Dv4_f)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 32
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line1",
+                "centroid": false,
+                "components": 4,
+                "flat": false,
+                "name": "generated(12stroke_line1Dv4_f)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 33
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_line2",
+                "centroid": false,
+                "components": 4,
+                "flat": false,
+                "name": "generated(12stroke_line2Dv4_f)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 34
+              },
+              {
+                "base_type": 2,
+                "canonical_name": "stroke_position",
+                "centroid": false,
+                "components": 2,
+                "flat": false,
+                "name": "generated(15stroke_positionDv2_f)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 35
+              },
+              {
+                "base_type": 3,
+                "canonical_name": "stroke_alpha",
+                "centroid": false,
+                "components": 1,
+                "flat": false,
+                "name": "generated(12stroke_alphaDh)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 36
+              },
+              {
+                "base_type": 8,
+                "canonical_name": "stroke_join",
+                "centroid": false,
+                "components": 1,
+                "flat": false,
+                "name": "generated(11stroke_joins)",
+                "no_perspective": false,
+                "sample": false,
+                "slot": 37
+              }
+            ],
             "vertex_attributes": {
               "count": 0,
               "read_mask": 0
@@ -1929,9 +4830,12 @@
           {
             "bary": true,
             "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 4,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 4,
             "regid": 252,
             "slot": 32,
             "sysval": false
@@ -1939,9 +4843,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 4,
+            "packed_end": 6,
             "regid": 252,
             "slot": 33,
             "sysval": false
@@ -1949,9 +4856,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 6,
+            "packed_end": 8,
             "regid": 252,
             "slot": 34,
             "sysval": false
@@ -1959,9 +4869,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 8,
+            "packed_end": 10,
             "regid": 0,
             "slot": 56,
             "sysval": true
@@ -2015,6 +4928,8 @@
         ],
         "shared_size": 0,
         "stage": "fragment",
+        "total_in": 8,
+        "varying_in": 3,
         "varyings": [
           {
             "base_type": 2,
@@ -2084,9 +4999,12 @@
           {
             "bary": false,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 0,
             "slot": 12,
             "sysval": true
@@ -2120,6 +5038,8 @@
         ],
         "shared_size": 0,
         "stage": "vertex",
+        "total_in": 1,
+        "varying_in": 0,
         "varyings": [],
         "vertex_attributes": {
           "count": 0,
@@ -2161,9 +5081,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 2,
             "regid": 252,
             "slot": 32,
             "sysval": false
@@ -2171,9 +5094,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 2,
+            "packed_end": 4,
             "regid": 252,
             "slot": 56,
             "sysval": true
@@ -2181,9 +5107,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 2,
+            "packed_end": 4,
             "regid": 0,
             "slot": 60,
             "sysval": true
@@ -2261,6 +5190,8 @@
         ],
         "shared_size": 0,
         "stage": "fragment",
+        "total_in": 2,
+        "varying_in": 1,
         "varyings": [
           {
             "base_type": 2,
@@ -2308,9 +5239,12 @@
           {
             "bary": false,
             "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 0,
             "flat": true,
             "half": false,
             "inloc": 0,
+            "packed_end": 4,
             "regid": 0,
             "slot": 15,
             "sysval": false
@@ -2318,9 +5252,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": true,
             "half": false,
             "inloc": 0,
+            "packed_end": 2,
             "regid": 4,
             "slot": 16,
             "sysval": false
@@ -2369,6 +5306,8 @@
         ],
         "shared_size": 0,
         "stage": "vertex",
+        "total_in": 6,
+        "varying_in": 0,
         "varyings": [
           {
             "base_type": 2,
@@ -2410,9 +5349,12 @@
           {
             "bary": true,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 1,
             "flat": true,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 252,
             "slot": 32,
             "sysval": false
@@ -2420,9 +5362,12 @@
           {
             "bary": true,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 1,
             "flat": true,
             "half": false,
             "inloc": 1,
+            "packed_end": 2,
             "regid": 252,
             "slot": 33,
             "sysval": false
@@ -2430,9 +5375,12 @@
           {
             "bary": true,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 1,
             "flat": false,
             "half": false,
             "inloc": 2,
+            "packed_end": 3,
             "regid": 252,
             "slot": 34,
             "sysval": false
@@ -2440,9 +5388,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 3,
+            "packed_end": 5,
             "regid": 252,
             "slot": 56,
             "sysval": true
@@ -2450,9 +5401,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 3,
+            "packed_end": 5,
             "regid": 0,
             "slot": 60,
             "sysval": true
@@ -2488,6 +5442,8 @@
         ],
         "shared_size": 0,
         "stage": "fragment",
+        "total_in": 3,
+        "varying_in": 3,
         "varyings": [
           {
             "base_type": 1,
@@ -2557,9 +5513,12 @@
           {
             "bary": false,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 0,
             "slot": 12,
             "sysval": true
@@ -2567,9 +5526,12 @@
           {
             "bary": false,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 1,
             "slot": 10,
             "sysval": true
@@ -2638,6 +5600,8 @@
         ],
         "shared_size": 0,
         "stage": "vertex",
+        "total_in": 2,
+        "varying_in": 0,
         "varyings": [
           {
             "base_type": 2,
@@ -2694,9 +5658,12 @@
           {
             "bary": true,
             "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 4,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 4,
             "regid": 252,
             "slot": 32,
             "sysval": false
@@ -2704,9 +5671,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 4,
+            "packed_end": 6,
             "regid": 252,
             "slot": 33,
             "sysval": false
@@ -2714,9 +5684,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 6,
+            "packed_end": 8,
             "regid": 252,
             "slot": 34,
             "sysval": false
@@ -2724,9 +5697,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 8,
+            "packed_end": 10,
             "regid": 0,
             "slot": 56,
             "sysval": true
@@ -2780,6 +5756,8 @@
         ],
         "shared_size": 0,
         "stage": "fragment",
+        "total_in": 8,
+        "varying_in": 3,
         "varyings": [
           {
             "base_type": 2,
@@ -2849,9 +5827,12 @@
           {
             "bary": false,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 0,
             "slot": 12,
             "sysval": true
@@ -2859,9 +5840,12 @@
           {
             "bary": false,
             "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 1,
             "regid": 1,
             "slot": 10,
             "sysval": true
@@ -2930,6 +5914,8 @@
         ],
         "shared_size": 0,
         "stage": "vertex",
+        "total_in": 2,
+        "varying_in": 0,
         "varyings": [
           {
             "base_type": 2,
@@ -2986,9 +5972,12 @@
           {
             "bary": true,
             "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 4,
             "flat": false,
             "half": false,
             "inloc": 0,
+            "packed_end": 4,
             "regid": 252,
             "slot": 32,
             "sysval": false
@@ -2996,9 +5985,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 4,
+            "packed_end": 6,
             "regid": 252,
             "slot": 33,
             "sysval": false
@@ -3006,9 +5998,12 @@
           {
             "bary": true,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 2,
             "flat": false,
             "half": false,
             "inloc": 6,
+            "packed_end": 8,
             "regid": 252,
             "slot": 34,
             "sysval": false
@@ -3016,9 +6011,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": false,
             "half": false,
             "inloc": 8,
+            "packed_end": 10,
             "regid": 0,
             "slot": 56,
             "sysval": true
@@ -3072,6 +6070,8 @@
         ],
         "shared_size": 0,
         "stage": "fragment",
+        "total_in": 8,
+        "varying_in": 3,
         "varyings": [
           {
             "base_type": 2,
@@ -3160,9 +6160,12 @@
           {
             "bary": false,
             "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 0,
             "flat": true,
             "half": false,
             "inloc": 0,
+            "packed_end": 4,
             "regid": 0,
             "slot": 15,
             "sysval": false
@@ -3170,9 +6173,12 @@
           {
             "bary": false,
             "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
             "flat": true,
             "half": false,
             "inloc": 0,
+            "packed_end": 2,
             "regid": 4,
             "slot": 16,
             "sysval": false
@@ -3241,6 +6247,8 @@
         ],
         "shared_size": 0,
         "stage": "vertex",
+        "total_in": 6,
+        "varying_in": 0,
         "varyings": [
           {
             "base_type": 2,
@@ -3283,6 +6291,477 @@
       }
     }
   },
+  "stib_typed_sources": {
+    "cases": [
+      {
+        "accepted": true,
+        "compiler_gen": 5,
+        "expected_accept": true,
+        "name": "a5_f16_src1_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": true,
+        "compiler_gen": 5,
+        "expected_accept": true,
+        "name": "a5_u16_src1_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "u16"
+      },
+      {
+        "accepted": true,
+        "compiler_gen": 5,
+        "expected_accept": true,
+        "name": "a5_s16_src1_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "s16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 5,
+        "expected_accept": false,
+        "name": "a5_f16_src1_full",
+        "src0_half": false,
+        "src1_half": false,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 5,
+        "expected_accept": false,
+        "name": "a5_f32_src1_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f32"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 5,
+        "expected_accept": false,
+        "name": "a5_f16_src2_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": true,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 5,
+        "expected_accept": false,
+        "name": "a5_f16_src3_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": true,
+        "type": "f16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 5,
+        "expected_accept": false,
+        "name": "a5_f16_src0_half",
+        "src0_half": true,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": true,
+        "compiler_gen": 6,
+        "expected_accept": true,
+        "name": "a6_f16_src3_half",
+        "src0_half": false,
+        "src1_half": false,
+        "src2_half": false,
+        "src3_half": true,
+        "type": "f16"
+      },
+      {
+        "accepted": true,
+        "compiler_gen": 6,
+        "expected_accept": true,
+        "name": "a6_u16_src3_half",
+        "src0_half": false,
+        "src1_half": false,
+        "src2_half": false,
+        "src3_half": true,
+        "type": "u16"
+      },
+      {
+        "accepted": true,
+        "compiler_gen": 6,
+        "expected_accept": true,
+        "name": "a6_s16_src3_half",
+        "src0_half": false,
+        "src1_half": false,
+        "src2_half": false,
+        "src3_half": true,
+        "type": "s16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 6,
+        "expected_accept": false,
+        "name": "a6_f16_src1_half_only",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 6,
+        "expected_accept": false,
+        "name": "a6_f16_src3_full",
+        "src0_half": false,
+        "src1_half": false,
+        "src2_half": false,
+        "src3_half": false,
+        "type": "f16"
+      },
+      {
+        "accepted": false,
+        "compiler_gen": 6,
+        "expected_accept": false,
+        "name": "a6_f16_src1_and_src3_half",
+        "src0_half": false,
+        "src1_half": true,
+        "src2_half": false,
+        "src3_half": true,
+        "type": "f16"
+      }
+    ]
+  },
+  "synthetic_stage_link": {
+    "cases": [
+      {
+        "accepted": true,
+        "expected_accept": true,
+        "inputs": [
+          {
+            "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 4,
+            "mesa_last_bit_span": 2,
+            "packed_end": 4,
+            "packed_start": 2,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": true,
+          "cnt": 1,
+          "max_loc": 4,
+          "primid_loc": 255,
+          "varmask": [
+            12,
+            0,
+            0,
+            0
+          ],
+          "vars": [
+            {
+              "compmask": 3,
+              "loc": 2,
+              "regid": 8,
+              "slot": 32
+            }
+          ],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "partial_0x3",
+        "reason": null,
+        "total_in": 5
+      },
+      {
+        "accepted": true,
+        "expected_accept": true,
+        "inputs": [
+          {
+            "compmask": 11,
+            "consumed_components": 3,
+            "declared_components": 4,
+            "mesa_last_bit_span": 4,
+            "packed_end": 4,
+            "packed_start": 1,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": true,
+          "cnt": 1,
+          "max_loc": 5,
+          "primid_loc": 255,
+          "varmask": [
+            30,
+            0,
+            0,
+            0
+          ],
+          "vars": [
+            {
+              "compmask": 11,
+              "loc": 1,
+              "regid": 8,
+              "slot": 32
+            }
+          ],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "sparse_0xb",
+        "reason": null,
+        "total_in": 5
+      },
+      {
+        "accepted": true,
+        "expected_accept": true,
+        "inputs": [
+          {
+            "compmask": 11,
+            "consumed_components": 3,
+            "declared_components": 4,
+            "mesa_last_bit_span": 4,
+            "packed_end": 3,
+            "packed_start": 0,
+            "slot": 32
+          },
+          {
+            "compmask": 5,
+            "consumed_components": 2,
+            "declared_components": 3,
+            "mesa_last_bit_span": 3,
+            "packed_end": 5,
+            "packed_start": 3,
+            "slot": 33
+          }
+        ],
+        "link": {
+          "called": true,
+          "cnt": 2,
+          "max_loc": 6,
+          "primid_loc": 255,
+          "varmask": [
+            63,
+            0,
+            0,
+            0
+          ],
+          "vars": [
+            {
+              "compmask": 11,
+              "loc": 0,
+              "regid": 7,
+              "slot": 32
+            },
+            {
+              "compmask": 5,
+              "loc": 3,
+              "regid": 11,
+              "slot": 33
+            }
+          ],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "multi_sparse_disjoint_packed",
+        "reason": null,
+        "total_in": 5
+      },
+      {
+        "accepted": false,
+        "expected_accept": false,
+        "inputs": [
+          {
+            "compmask": 0,
+            "consumed_components": 0,
+            "declared_components": 4,
+            "mesa_last_bit_span": 0,
+            "packed_end": 0,
+            "packed_start": 0,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": false,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "reject_zero_mask",
+        "reason": "slot 32: IR3 component mask is empty",
+        "total_in": 4
+      },
+      {
+        "accepted": false,
+        "expected_accept": false,
+        "inputs": [
+          {
+            "compmask": 5,
+            "consumed_components": 2,
+            "declared_components": 2,
+            "mesa_last_bit_span": 3,
+            "packed_end": 2,
+            "packed_start": 0,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": false,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "reject_mask_exceeds_declared",
+        "reason": "slot 32: IR3 component mask 0x5 exceeds declared mask 0x3",
+        "total_in": 4
+      },
+      {
+        "accepted": false,
+        "expected_accept": false,
+        "inputs": [
+          {
+            "compmask": 11,
+            "consumed_components": 3,
+            "declared_components": 4,
+            "mesa_last_bit_span": 4,
+            "packed_end": 6,
+            "packed_start": 3,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": false,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "reject_packed_overrun",
+        "reason": "slot 32: packed VPC range [3,6) exceeds total_in 5",
+        "total_in": 5
+      },
+      {
+        "accepted": false,
+        "expected_accept": false,
+        "inputs": [
+          {
+            "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 4,
+            "mesa_last_bit_span": 1,
+            "packed_end": 5,
+            "packed_start": 4,
+            "slot": 32
+          }
+        ],
+        "link": {
+          "called": false,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "reject_inloc_at_total_in",
+        "reason": "slot 32: packed VPC range [4,5) exceeds total_in 4",
+        "total_in": 4
+      },
+      {
+        "accepted": false,
+        "expected_accept": false,
+        "inputs": [
+          {
+            "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 4,
+            "mesa_last_bit_span": 2,
+            "packed_end": 2,
+            "packed_start": 0,
+            "slot": 32
+          },
+          {
+            "compmask": 1,
+            "consumed_components": 1,
+            "declared_components": 4,
+            "mesa_last_bit_span": 1,
+            "packed_end": 2,
+            "packed_start": 1,
+            "slot": 33
+          }
+        ],
+        "link": {
+          "called": false,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "reject_packed_overlap",
+        "reason": "slot 33: packed VPC range [1,2) overlaps another input",
+        "total_in": 4
+      }
+    ]
+  },
   "target": {
     "air_triple": "air64-apple-ios16.6.0",
     "air_version": [
@@ -3307,14 +6786,14 @@
   },
   "tools": {
     "air2nir_sha256": "4b69199d7a9002815c310f721085f888683b5dba287f420b4d8d8983fbdbe9e0",
-    "ir3_compiler_sha256": "1e7b658e89e3297280cdc5ab928a74735b8acbb8afed60cb106e0862b51648c6",
-    "stage_link_probe_sha256": "afe0701cf078ba9ab2c12850d8628187d913093083867bbc8aeca4319c72b4c0"
+    "ir3_compiler_sha256": "68f5aa61054face9519a8cb523b5f73848d3181a5cd53f4766b6cfd965b00aef",
+    "stage_link_probe_sha256": "75d1bd8c1e78abaeb6421c08447bd95bd7a6a4c5749e2eebe9dcddd376fe90bb"
   },
   "upstream": {
     "hakios": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",
     "libdrm": "76a1e97a9a7c29fa3035bb370d654791bdc23d90",
     "local_mesa_patches": {
-      "tools/a540/patches/a5xx-air-half.patch": "9b7af7b5710843e43e55fc6ba42963d10e72de3bcba37a7a8628761f22eccd43"
+      "tools/a540/patches/a5xx-air-half.patch": "2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa"
     },
     "mesa": "742a20f48c59e8649533c84c4d49dd95b403f5da",
     "mesa_tag": "mesa-25.0.7"

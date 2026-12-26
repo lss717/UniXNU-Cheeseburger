@@ -1,6 +1,6 @@
 --- a/src/freedreno/ir3/ir3_compiler_nir.c
 +++ b/src/freedreno/ir3/ir3_compiler_nir.c
-@@ -4950,6 +4950,32 @@
+@@ -4943,6 +4943,32 @@
           create_frag_input(ctx, coord, idx, ncomp);
        cp_instrs(ctx->last_dst, instr.rpts, ncomp);
  
@@ -33,25 +33,98 @@
        if (slot == VARYING_SLOT_PRIMITIVE_ID)
           so->reads_primid = true;
  
+@@ -5230,9 +5256,42 @@
+    }
+ 
+    struct ir3_instruction *const *src = ir3_get_src(ctx, &intr->src[0]);
+-   for (int i = 0; i < ncomp; i++) {
+-      unsigned idx = (n * 4) + i + frac;
+-      ctx->outputs[idx] = src[i];
++   if (ctx->so->type == MESA_SHADER_VERTEX && ctx->compiler->gen == 5 &&
++       nir_src_bit_size(intr->src[0]) == 16) {
++      /* A5xx VPC output registers only carry an 8-bit register id, with no
++       * half/full selector.  Widen a 16-bit vertex output before END so the
++       * value written to VPC is a numeric f32/s32/u32.  The fragment stage
++       * then explicitly narrows it again when its NIR input is 16-bit. */
++      nir_alu_type base_type =
++         nir_alu_type_get_base_type(nir_intrinsic_src_type(intr));
++      nir_op op;
++      switch (base_type) {
++      case nir_type_float:
++         op = nir_op_f2f32;
++         break;
++      case nir_type_int:
++         op = nir_op_i2i32;
++         break;
++      case nir_type_uint:
++         op = nir_op_u2u32;
++         break;
++      default:
++         unreachable("unsupported 16-bit vertex output type");
++      }
++      struct ir3_instruction_rpt source = {0};
++      for (int i = 0; i < ncomp; i++)
++         source.rpts[i] = (struct ir3_instruction *)src[i];
++      struct ir3_instruction_rpt widened =
++         create_cov(ctx, ncomp, source, 16, op);
++      for (int i = 0; i < ncomp; i++) {
++         unsigned idx = (n * 4) + i + frac;
++         ctx->outputs[idx] = widened.rpts[i];
++      }
++   } else {
++      for (int i = 0; i < ncomp; i++) {
++         unsigned idx = (n * 4) + i + frac;
++         ctx->outputs[idx] = src[i];
++      }
+    }
+ }
+ 
+--- a/src/freedreno/ir3/ir3.h
++++ b/src/freedreno/ir3/ir3.h
+@@ -2109,6 +2109,9 @@
+ 
+ /* validate: */
+ void ir3_validate(struct ir3 *ir);
++bool ir3_validate_stib_types(const struct ir3_compiler *compiler, type_t type,
++                             bool src0_half, bool src1_half, bool src2_half,
++                             bool src3_half);
+ 
+ /* dump: */
+ void ir3_print(struct ir3 *ir);
 --- a/src/freedreno/ir3/ir3_validate.c
 +++ b/src/freedreno/ir3/ir3_validate.c
-@@ -449,8 +449,17 @@
+@@ -46,6 +46,18 @@
+          validate_error(ctx, #cond, __FILE__, __LINE__);                       \
+       }                                                                        \
+    } while (0)
++
++bool
++ir3_validate_stib_types(const struct ir3_compiler *compiler, type_t type,
++                        bool src0_half, bool src1_half, bool src2_half,
++                        bool src3_half)
++{
++   if (src0_half)
++      return false;
++   if (compiler->gen >= 6)
++      return !src1_half && (type_size(type) <= 16) == src3_half;
++   return (type_size(type) <= 16) == src1_half && !src2_half && !src3_half;
++}
+ 
+ static unsigned
+ reg_class_flags(struct ir3_register *reg)
+@@ -448,9 +460,12 @@
+          validate_assert(ctx, !(instr->srcs[2]->flags & IR3_REG_HALF));
           break;
        case OPC_STIB:
-          validate_assert(ctx, !(instr->srcs[0]->flags & IR3_REG_HALF));
+-         validate_assert(ctx, !(instr->srcs[0]->flags & IR3_REG_HALF));
 -         validate_assert(ctx, !(instr->srcs[1]->flags & IR3_REG_HALF));
 -         validate_reg_size(ctx, instr->srcs[3], instr->cat6.type);
-+         if (ctx->ir->compiler->gen >= 6) {
-+            validate_assert(ctx, !(instr->srcs[1]->flags & IR3_REG_HALF));
-+            validate_reg_size(ctx, instr->srcs[3], instr->cat6.type);
-+         } else {
-+            /* A4xx/A5xx place the stored value in src1, unlike A6xx where it
-+             * is src3.  The type-sized value is the only operand that may be
-+             * half-precision. */
-+            validate_reg_size(ctx, instr->srcs[1], instr->cat6.type);
-+            validate_assert(ctx, !(instr->srcs[2]->flags & IR3_REG_HALF));
-+            validate_assert(ctx, !(instr->srcs[3]->flags & IR3_REG_HALF));
-+         }
++         validate_assert(ctx, ir3_validate_stib_types(
++            ctx->ir->compiler, instr->cat6.type,
++            instr->srcs[0]->flags & IR3_REG_HALF,
++            instr->srcs[1]->flags & IR3_REG_HALF,
++            instr->srcs[2]->flags & IR3_REG_HALF,
++            instr->srcs[3]->flags & IR3_REG_HALF));
           break;
        case OPC_GETFIBERID:
        case OPC_GETSPID:
