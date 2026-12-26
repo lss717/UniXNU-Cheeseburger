@@ -216,6 +216,374 @@ def _supply(fdt: Fdt, props: dict[str, bytes], name: str, phandles: dict[int, tu
 def _decode(text: bytes | None) -> str:
     return "" if text is None else text.rstrip(b"\0").decode("utf-8", "replace")
 
+GPUCC_BASE = 0x05065000
+GPUCC_BYTES = 0x00009000
+GPUCC_HWIO_REFERENCE = {
+    "repository": "https://github.com/LineageOS/android_kernel_oneplus_msm8998",
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "path": "include/dt-bindings/clock/msm-clocks-hwio-8998.h",
+    "sha256": "38b29e3327e977d2d8e405ff73d8a856536fd0ef8d9e1c0c44ea32394ac86461",
+    "registers": {
+        "GPUCC_CXO_CBCR": 0x01020,
+        "GPUCC_GFX3D_CMD_RCGR": 0x01070,
+        "GPU_GX_BCR": 0x01090,
+        "GPUCC_GFX3D_CBCR": 0x01098,
+        "GPUCC_GX_DOMAIN_MISC": 0x00130,
+    },
+}
+# These two offsets come from clock-gpu-8998.c:44-45.  The hardware base is
+# cross-checked against the GPUCC window below.
+GPU_GDSC_OFFSETS = {"GPU_CX_GDSCR": 0x01004, "GPU_GX_GDSCR": 0x01094}
+GPU_CX_HW_CTRL_OFFSET = 0x01008  # PVT1 gdsc_gpu_cx hw_ctrl_addr - GPUCC base
+
+
+def _resolved_supply(fdt: Fdt, props: dict[str, bytes], name: str,
+                     phandles: dict[int, tuple[str, dict[str, bytes]]])         -> tuple[dict[str, Any] | None, str | None, dict[str, bytes] | None]:
+    info = _supply(fdt, props, name, phandles)
+    if info is None:
+        return None, None, None
+    require(info.get("resolved", True), f"{name}-supply has an unresolved phandle")
+    path = info["path"]
+    node = fdt.nodes.get(path)
+    require(node is not None, f"{name}-supply target {path} is missing")
+    return info, path, node
+
+
+def _u32_scalar(props: dict[str, bytes], key: str, what: str) -> int:
+    values = u32_values(props.get(key), what)
+    require(len(values) == 1, f"{what}: expected one u32 cell")
+    return values[0]
+
+
+def _parse_fmax_table(props: dict[str, bytes], path: str, prop: str,
+                      fields: tuple[str, ...]) -> list[dict[str, int]]:
+    values = u32_values(props.get(prop), f"{path} {prop}")
+    width = len(fields)
+    require(values and len(values) % width == 0,
+            f"{path} {prop}: expected one or more {width}-cell rows")
+    rows = [dict(zip(fields, values[i:i + width])) for i in range(0, len(values), width)]
+    require(all(rows[i]["frequency_hz"] < rows[i + 1]["frequency_hz"]
+                for i in range(len(rows) - 1)),
+            f"{path} {prop}: frequencies must be strictly increasing")
+    require(rows[0]["frequency_hz"] == 0, f"{path} {prop}: first row must be the zero row")
+    return rows
+
+
+def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
+               *, kgsl: dict[str, bytes], kgsl_path: str,
+               gpucc_path: str, gpucc: dict[str, bytes],
+               gfxcc_path: str, gfxcc: dict[str, bytes],
+               cx_path: str, cx: dict[str, bytes],
+               gx_path: str, gx: dict[str, bytes],
+               initial_pwrlevel: int | None,
+               pwrlevels: list[dict[str, Any]]) -> dict[str, Any]:
+    gpucc_mmio = _regions(gpucc, gpucc_path)
+    gfxcc_mmio = _regions(gfxcc, gfxcc_path)
+    require(gpucc_mmio and gfxcc_mmio, "GPUCC/GFXCC mmio window is missing")
+    require(gpucc_mmio == gfxcc_mmio,
+            "GPUCC and GFXCC nodes must alias the same register window")
+    require(len(gpucc_mmio) == 1, "GPUCC/GFXCC must expose exactly one cc_base region")
+    base = int(gpucc_mmio[0]["base"], 16)
+    size = gpucc_mmio[0]["size"]
+    require(base == GPUCC_BASE and size == GPUCC_BYTES,
+            f"unexpected GPUCC window {gpucc_mmio[0]}")
+
+    def region(regions: list[dict[str, Any]], name: str, owner: str) -> dict[str, Any]:
+        matches = [item for item in regions if item["name"] == name]
+        require(len(matches) == 1, f"{owner}: expected one {name} region")
+        return matches[0]
+
+    cx_regions = _regions(cx, cx_path)
+    gx_regions = _regions(gx, gx_path)
+    cx_gdscr = region(cx_regions, "base", cx_path)
+    cx_hw_ctrl = region(cx_regions, "hw_ctrl_addr", cx_path)
+    gx_gdscr = region(gx_regions, "base", gx_path)
+    gx_domain = region(gx_regions, "domain_addr", gx_path)
+    gx_bcr = region(gx_regions, "sw_reset", gx_path)
+
+    derived = {
+        "GPU_CX_GDSCR": int(cx_gdscr["base"], 16) - base,
+        "GPU_CX_HW_CTRL": int(cx_hw_ctrl["base"], 16) - base,
+        "GPU_GX_GDSCR": int(gx_gdscr["base"], 16) - base,
+        "GPUCC_GX_DOMAIN_MISC": int(gx_domain["base"], 16) - base,
+        "GPU_GX_BCR": int(gx_bcr["base"], 16) - base,
+    }
+    expected_offsets = {
+        **GPUCC_HWIO_REFERENCE["registers"],
+        **GPU_GDSC_OFFSETS,
+        "GPU_CX_HW_CTRL": GPU_CX_HW_CTRL_OFFSET,
+    }
+    require(expected_offsets["GPU_CX_GDSCR"] == derived["GPU_CX_GDSCR"],
+            "CX GDSCR offset differs from clock-gpu-8998.c")
+    require(expected_offsets["GPU_CX_HW_CTRL"] == derived["GPU_CX_HW_CTRL"],
+            "CX hw_ctrl offset differs from PVT1")
+    require(expected_offsets["GPU_GX_GDSCR"] == derived["GPU_GX_GDSCR"],
+            "GX GDSCR offset differs from PVT1/clock-gpu-8998.c")
+    require(expected_offsets["GPUCC_GX_DOMAIN_MISC"] == derived["GPUCC_GX_DOMAIN_MISC"],
+            "GX domain offset differs from PVT1/HWIO")
+    require(expected_offsets["GPU_GX_BCR"] == derived["GPU_GX_BCR"],
+            "GX BCR offset differs from PVT1/HWIO")
+    require(all(0 <= offset and offset + 4 <= size for offset in expected_offsets.values()),
+            "GPUCC register offset falls outside the 0x9000 window")
+    register_map = [{"name": name, "offset": hex_value(offset),
+                     "address": hex_value(base + offset)}
+                    for name, offset in sorted(expected_offsets.items(), key=lambda kv: kv[1])]
+
+    gfxcc_compat = _text_list(gfxcc.get("compatible"), gfxcc_path + " compatible")
+    require(gfxcc_compat == ["qcom,gfxcc-8998-v2"],
+            f"{gfxcc_path}: expected qcom,gfxcc-8998-v2, got {gfxcc_compat}")
+    speedbin = _parse_fmax_table(gfxcc, gfxcc_path, "qcom,gfxfreq-speedbin0",
+                                 ("frequency_hz", "gfx_corner", "mx_level"))
+    mx_speedbin = _parse_fmax_table(gfxcc, gfxcc_path, "qcom,gfxfreq-mx-speedbin0",
+                                    ("frequency_hz", "mx_level"))
+    require(len(speedbin) == len(mx_speedbin) == 9,
+            "gfx3d/mx FMAX tables must both contain the zero row plus eight corners")
+    require([row["frequency_hz"] for row in speedbin] ==
+            [row["frequency_hz"] for row in mx_speedbin],
+            "gfx3d and mx FMAX frequency rows differ")
+    require(all(a["mx_level"] == b["mx_level"] for a, b in zip(speedbin, mx_speedbin)),
+            "gfx3d and mx FMAX MX-level columns differ")
+    require([row["gfx_corner"] for row in speedbin[1:]] == list(range(1, 9)),
+            "gfx3d FMAX corner column is not 1..8")
+    require(speedbin[0] == {"frequency_hz": 0, "gfx_corner": 0, "mx_level": 0} and
+            mx_speedbin[0] == {"frequency_hz": 0, "mx_level": 0},
+            "zero FMAX row is malformed")
+    require(speedbin[1] == {"frequency_hz": 180000000, "gfx_corner": 1, "mx_level": 0x80} and
+            speedbin[-1] == {"frequency_hz": 710000000, "gfx_corner": 8, "mx_level": 0x180},
+            "pinned GFX FMAX endpoints differ")
+
+    gfxcc_supply = {}
+    for prop, key in (("vdd_gpucc", "vdd_gpucc"), ("vdd_mx", "vdd_mx"),
+                      ("vdd_gpu_mx", "vdd_gpu_mx")):
+        info, path, _ = _resolved_supply(fdt, gfxcc, prop, phandles)
+        require(info is not None and path is not None,
+                f"{gfxcc_path}: missing {prop}-supply")
+        gfxcc_supply[key] = {"info": info, "path": path}
+    require(gfxcc_supply["vdd_mx"]["path"] == gfxcc_supply["vdd_gpu_mx"]["path"],
+            "vdd_mx and vdd_gpu_mx must resolve to the same shared MX regulator")
+    require(gfxcc_supply["vdd_mx"]["info"]["label"] == "pm8998_s9_level" and
+            gfxcc_supply["vdd_mx"]["info"]["label"] == gfxcc_supply["vdd_gpu_mx"]["info"]["label"],
+            "shared MX regulator label differs from pm8998_s9_level")
+
+    mx_path = gfxcc_supply["vdd_mx"]["path"]
+    mx_node = fdt.nodes[mx_path]
+    require("qcom,rpm-smd-regulator" in _text_list(mx_node.get("compatible"), mx_path + " compatible"),
+            "MX target is not qcom,rpm-smd-regulator")
+    mx_parent_path = mx_path.rsplit("/", 1)[0]
+    mx_parent = fdt.nodes.get(mx_parent_path)
+    require(mx_parent is not None, "MX RPM resource parent is missing")
+    require("qcom,rpm-smd-regulator-resource" in
+            _text_list(mx_parent.get("compatible"), mx_parent_path + " compatible"),
+            "MX parent is not qcom,rpm-smd-regulator-resource")
+    require(_decode(mx_parent.get("qcom,resource-name")) == "rwmx" and
+            _u32_scalar(mx_parent, "qcom,resource-id", "rwmx resource-id") == 0,
+            "MX RPM resource is not rwmx id 0")
+    mx_transport = {
+        "path": mx_path,
+        "label": gfxcc_supply["vdd_mx"]["info"]["label"],
+        "transport": "rpm-smd",
+        "rpm_resource_parent": mx_parent_path,
+        "resource_name": _decode(mx_parent.get("qcom,resource-name")),
+        "resource_id": _u32_scalar(mx_parent, "qcom,resource-id", "rwmx resource-id"),
+        "regulator_type": _u32_scalar(mx_parent, "qcom,regulator-type", "rwmx regulator-type"),
+        "set": _u32_scalar(mx_node, "qcom,set", "pm8998_s9_level qcom,set"),
+        "min_level": _u32_scalar(mx_node, "regulator-min-microvolt", "pm8998_s9_level min"),
+        "max_level": _u32_scalar(mx_node, "regulator-max-microvolt", "pm8998_s9_level max"),
+        "aliases": ["vdd_mx", "vdd_gpu_mx"],
+        "shared": True,
+        "must_use_single_owner": True,
+    }
+
+    cpr4_path, cpr4 = _node(fdt, "/soc/cpr4-ctrl@5061000")
+    cpr4_compat = _text_list(cpr4.get("compatible"), cpr4_path + " compatible")
+    require(cpr4_compat == ["qcom,cpr4-msm8998-v2-mmss-regulator"],
+            f"{cpr4_path}: unexpected CPR4 compatible {cpr4_compat}")
+    cpr4_regions = _regions(cpr4, cpr4_path)
+    cpr_core = region(cpr4_regions, "cpr_ctrl", cpr4_path)
+    cpr_fuse = region(cpr4_regions, "fuse_base", cpr4_path)
+    cpr_aging = region(cpr4_regions, "aging_allowed", cpr4_path)
+    cpr_holder_path, cpr_holder = _node(
+        fdt, "/soc/cpr4-ctrl@5061000/thread@0/regulator")
+    cpr_vdd, cpr_vdd_path, cpr_vdd_node = _resolved_supply(fdt, cpr4, "vdd", phandles)
+    require(cpr_vdd is not None and cpr_vdd_path is not None and cpr_vdd_node is not None and
+            cpr_vdd["label"] == "pm8005_s1",
+            "CPR4 vdd-supply must resolve to pm8005_s1")
+    require("qcom,qpnp-regulator" in
+            _text_list(cpr_vdd_node.get("compatible"), cpr_vdd_path + " compatible"),
+            "pm8005_s1 is not a qcom,qpnp-regulator")
+    require(cpr_vdd_path.startswith("/soc/qcom,spmi@800f000/qcom,pm8005@"),
+            "pm8005_s1 is not under the expected SPMI PM8005 node")
+    pm8005_reg = u32_values(cpr_vdd_node.get("reg"), cpr_vdd_path + " reg")
+    require(pm8005_reg == [0x1400, 0x100],
+            f"{cpr_vdd_path}: unexpected pm8005_s1 reg {pm8005_reg}")
+
+    cpr_mem_info, cpr_mem_path, cpr_mem_node = _resolved_supply(fdt, cpr4, "mem-acc", phandles)
+    require(cpr_mem_info is not None and cpr_mem_path is not None and cpr_mem_node is not None and
+            cpr_mem_info["label"] == "gfx_mem_acc_corner",
+            "CPR4 mem-acc-supply must resolve to gfx_mem_acc_corner")
+    require("qcom,mem-acc-regulator" in
+            _text_list(cpr_mem_node.get("compatible"), cpr_mem_path + " compatible"),
+            "gfx_mem_acc_corner is not qcom,mem-acc-regulator")
+    cpr_mem_regions = _regions(cpr_mem_node, cpr_mem_path)
+    require(len(cpr_mem_regions) == 1,
+            "gfx_mem_acc_corner must expose one acc-sel-l1 region")
+
+    corner_count = _u32_scalar(cpr_holder, "qcom,cpr-corners", "CPR4 corner count")
+    fuse_corner_count = _u32_scalar(cpr_holder, "qcom,cpr-fuse-corners", "CPR4 fuse corners")
+    fuse_combos = _u32_scalar(cpr_holder, "qcom,cpr-fuse-combos", "CPR4 fuse combos")
+    corner_fmax_map = u32_values(cpr_holder.get("qcom,cpr-corner-fmax-map"),
+                                 "CPR4 corner-fmax-map")
+    corner_freqs = u32_values(cpr_holder.get("qcom,corner-frequencies"),
+                              "CPR4 corner-frequencies")
+    mem_acc_voltage = u32_values(cpr_holder.get("qcom,mem-acc-voltage"),
+                                 "CPR4 mem-acc-voltage")
+    require(corner_count == 8 and fuse_corner_count == 4 and fuse_combos == 8,
+            "CPR4 corner/fuse counts differ from the pinned eight-corner v2 layout")
+    require(corner_fmax_map == [1, 3, 5, 8],
+            f"CPR4 corner-fmax-map is {corner_fmax_map}, expected [1, 3, 5, 8]")
+    require(len(corner_freqs) == corner_count and len(mem_acc_voltage) == corner_count,
+            "CPR4 per-corner arrays do not match corner count")
+    require(corner_freqs == [row["frequency_hz"] for row in speedbin[1:]],
+            "CPR4 corner frequencies differ from the GFX FMAX table")
+    require(_u32_scalar(cpr_holder, "regulator-min-microvolt", "gfx_corner min") == 1 and
+            _u32_scalar(cpr_holder, "regulator-max-microvolt", "gfx_corner max") == 8,
+            "gfx_corner regulator range is not corner 1..8")
+    require("qcom,cpr-target-quotients" in cpr_holder and
+            len(cpr_holder["qcom,cpr-target-quotients"]) > 0,
+            "CPR4 target quotients are missing")
+    require("qcom,cpr-ro-scaling-factor" in cpr_holder and
+            len(cpr_holder["qcom,cpr-ro-scaling-factor"]) > 0,
+            "CPR4 RO scaling factors are missing")
+    cpr4 = {
+        "path": cpr4_path,
+        "compatible": cpr4_compat,
+        "regions": cpr4_regions,
+        "ctrl_name": _decode(cpr4.get("qcom,cpr-ctrl-name")),
+        "holder_path": cpr_holder_path,
+        "regulator_name": _decode(cpr_holder.get("regulator-name")),
+        "corners": corner_count,
+        "fuse_corners": fuse_corner_count,
+        "fuse_combos": fuse_combos,
+        "corner_fmax_map": corner_fmax_map,
+        "corner_frequencies_hz": corner_freqs,
+        "mem_acc_voltage": mem_acc_voltage,
+        "target_quotients_bytes": len(cpr_holder.get("qcom,cpr-target-quotients", b"")),
+        "ro_scaling_factor_bytes": len(cpr_holder.get("qcom,cpr-ro-scaling-factor", b"")),
+        "voltage_floor_cells": len(u32_values(cpr_holder.get("qcom,cpr-voltage-floor", b""),
+                                               "CPR4 voltage-floor"))
+        if "qcom,cpr-voltage-floor" in cpr_holder else 0,
+        "aging_ref_corner": _u32_scalar(cpr_holder, "qcom,cpr-aging-ref-corner",
+                                        "CPR4 aging-ref-corner"),
+        "aging_ref_voltage_uv": _u32_scalar(cpr4, "qcom,cpr-aging-ref-voltage",
+                                            "CPR4 aging-ref-voltage"),
+        "vdd_supply": cpr_vdd,
+        "pm8005_s1": {
+            "path": cpr_vdd_path,
+            "compatible": _text_list(cpr_vdd_node.get("compatible"),
+                                     cpr_vdd_path + " compatible"),
+            "reg_base": hex_value(pm8005_reg[0]),
+            "reg_size": pm8005_reg[1],
+            "enable_time_us": _u32_scalar(cpr_vdd_node, "qcom,enable-time",
+                                          "pm8005_s1 enable-time"),
+            "min_uv": _u32_scalar(cpr_vdd_node, "regulator-min-microvolt",
+                                  "pm8005_s1 min"),
+            "max_uv": _u32_scalar(cpr_vdd_node, "regulator-max-microvolt",
+                                  "pm8005_s1 max"),
+            "transport": "spmi",
+        },
+        "mem_acc_supply": {
+            **cpr_mem_info,
+            "compatible": _text_list(cpr_mem_node.get("compatible"),
+                                     cpr_mem_path + " compatible"),
+            "mmio": cpr_mem_regions,
+            "corner_acc_map": u32_values(cpr_mem_node.get("qcom,corner-acc-map"),
+                                         "mem_acc corner-acc-map"),
+            "acc_sel_l1_bit_pos": _u32_scalar(cpr_mem_node, "qcom,acc-sel-l1-bit-pos",
+                                              "mem_acc bit pos"),
+            "acc_sel_l1_bit_size": _u32_scalar(cpr_mem_node, "qcom,acc-sel-l1-bit-size",
+                                               "mem_acc bit size"),
+            "min_uv": _u32_scalar(cpr_mem_node, "regulator-min-microvolt", "mem_acc min"),
+            "max_uv": _u32_scalar(cpr_mem_node, "regulator-max-microvolt", "mem_acc max"),
+        },
+        "fuse_base": cpr_fuse,
+        "aging_allowed": cpr_aging,
+        "calibration": {
+            "fuse_driven": True,
+            "requires_device_fuse_read_and_controller_programming": True,
+            "actual_runtime_voltage_derivable_from_dtb": False,
+            "note": "CPR4 reads on-die fuses, target quotients and scaling factors, "
+                    "then programs open/closed-loop state; do not use DT corner numbers "
+                    "as raw MMIO writes.",
+        },
+    }
+    require(cpr4["regulator_name"] == "gfx_corner" and cpr4["ctrl_name"] == "gfx",
+            "CPR4 holder is not gfx_corner/gfx")
+
+    initial_target = None
+    if initial_pwrlevel is not None:
+        matching_levels = [row for row in pwrlevels if row["index"] == initial_pwrlevel]
+        require(len(matching_levels) == 1,
+                f"qcom,initial-pwrlevel={initial_pwrlevel} is absent from pwrlevels")
+        level = matching_levels[0]
+        matching_fmax = [row for row in speedbin if row["frequency_hz"] == level["frequency_hz"]]
+        require(len(matching_fmax) == 1,
+                f"initial pwrlevel {initial_pwrlevel} frequency {level['frequency_hz']} "
+                "is absent from qcom,gfxfreq-speedbin0")
+        fmax = matching_fmax[0]
+        initial_target = {
+            "pwrlevel_index": initial_pwrlevel,
+            "frequency_hz": level["frequency_hz"],
+            "fmax_row_index": speedbin.index(fmax),
+            "gfx_corner": fmax["gfx_corner"],
+            "mx_level": hex_value(fmax["mx_level"]),
+            "first_nonzero_table_row": {
+                "frequency_hz": speedbin[1]["frequency_hz"],
+                "gfx_corner": speedbin[1]["gfx_corner"],
+                "mx_level": hex_value(speedbin[1]["mx_level"]),
+            },
+            "note": "Stock KGSL default comes from qcom,initial-pwrlevel; "
+                    "the first nonzero FMAX row is table data and not a write value.",
+        }
+
+    return {
+        "gpucc_window": {"base": hex_value(base), "size": size,
+                         "aliased_by_gpucc_and_gfxcc": True},
+        "gpucc_register_map": register_map,
+        "hwio_reference": {
+            **GPUCC_HWIO_REFERENCE,
+            "registers": {name: hex_value(offset)
+                          for name, offset in GPUCC_HWIO_REFERENCE["registers"].items()},
+        },
+        "gfxcc_compatible": gfxcc_compat,
+        "fmax": {
+            "gfx3d_speedbin0": speedbin,
+            "mx_speedbin0": mx_speedbin,
+            "table_only_not_a_write_permit": True,
+        },
+        "initial_target": initial_target,
+        "cpr4": cpr4,
+        "shared_mx": mx_transport,
+        "dependency_summary": [
+            "gdsc_gpu_gx.parent-supply -> CPR4 gfx_corner (eight corners, v2)",
+            "gfx_corner.vdd-supply -> pm8005_s1 (SPMI qcom,qpnp-regulator)",
+            "gfx_corner.mem-acc-supply -> gfx_mem_acc_corner",
+            "gfxcc.vdd_gpucc-supply -> CPR4 gfx_corner",
+            "gfxcc.vdd_mx/vdd_gpu_mx -> pm8998_s9_level (RPM-SMD rwmx id 0)",
+            "gfx3d_clk_src vdd_class -> vdd_gpucc (CPR4) + vdd_mx (shared MX)",
+            "gpucc_mx_clk vdd_class -> vdd_gpu_mx (same shared MX handle)",
+        ],
+        "blockers": [
+            "PM8005 S1 is an SPMI qpnp-regulator; UniXNU has no regulator/SPMI owner for it.",
+            "CPR4 gfx_corner requires on-device fuse calibration and a regulator provider; "
+            "DT corner values do not establish the calibrated voltage.",
+            "pm8998_s9_level is a shared RPM-SMD rwmx/id 0 resource; no reusable GPU vote API "
+            "is present and opening a second RPM transport is forbidden.",
+            "gfx3d_clk_src/core_root_clk and the GDSC probe-time GDSCR wait/control-field "
+            "configuration still lack a single qualified owner.",
+        ],
+    }
+
+
 
 def _text_list(blob: bytes | None, what: str) -> list[str]:
     return strings(blob, what) if blob is not None else []
@@ -376,6 +744,11 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
         bus_freq = u32_values(props.get("qcom,bus-freq", b"\0" * 4), path + " bus")[0]
         pwrlevels.append({"index": index, "frequency_hz": frequency, "bus_freq_index": bus_freq})
     pwrlevels.sort(key=lambda item: item["index"])
+    gfx_power = _gfx_power(
+        fdt, phandles, kgsl=kgsl, kgsl_path=kgsl_path,
+        gpucc_path=gpucc_path, gpucc=gpucc, gfxcc_path=gfxcc_path, gfxcc=gfxcc,
+        cx_path=cx_path, cx=cx, gx_path=gx_path, gx=gx,
+        initial_pwrlevel=initial[0] if initial else None, pwrlevels=pwrlevels)
 
     kgsl_interrupts = _parse_interrupts(fdt, kgsl_path, kgsl, phandles)
 
@@ -518,6 +891,7 @@ def _gpu_registers(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]]) 
                  "bus_cases": u32_values(kgsl.get("qcom,msm-bus,num-cases"), "bus cases")[0]
                  if "qcom,msm-bus,num-cases" in kgsl else None,
                  "pwrlevels": pwrlevels},
+        "gfx_power": gfx_power,
         "clock_controllers": {
             "gpucc": {"path": gpucc_path, "mmio": _regions(gpucc, gpucc_path), "vdd_dig": _supply(fdt, gpucc, "vdd_dig", phandles)},
             "gfxcc": {"path": gfxcc_path, "mmio": _regions(gfxcc, gfxcc_path),
@@ -634,7 +1008,8 @@ def main(argv: list[str] | None = None) -> int:
     except (BoardInventoryError, OSError, KeyError, ValueError) as error:
         parser.exit(2, f"FAIL: {error}\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
+                           encoding="utf-8", newline="\n")
     gpu = report["board"]
     print(f"PASS: PVT1 FDT #{report['input']['pvt1_index']} chip {gpu['chip_id']} "
           f"MMIO {len(gpu['kgsl']['mmio'])} kgsl regions, {len(gpu['kgsl']['pwrlevels'])} power levels")

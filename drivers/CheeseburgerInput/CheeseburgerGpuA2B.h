@@ -162,13 +162,14 @@ static inline void readGpuccGated(uintptr_t gpucc, const a2a2::ResourcePlan &res
 
 static inline void logSampleA3(const char *stage, const Sample &s)
 {
-    IOLog("CB-GA2B stage=%s bimc_gfx=%08x(%s) gpu_bimc_gfx=%08x(%s) "
-          "gpu_cfg_ahb=%08x(%s) cxo=%08x(%s) cx_gdscr=%08x cx_hw_ctrl=%08x cx_read=%u\n",
+    IOLog("CB-GA2B %s clocks b=%08x(%s) gb=%08x(%s)\n",
           stage,
           s.bimc_gfx, clockStateName(branchClockState(s.bimc_gfx)),
-          s.gpu_bimc_gfx, clockStateName(branchClockState(s.gpu_bimc_gfx)),
-          s.gpu_cfg_ahb, clockStateName(branchClockState(s.gpu_cfg_ahb)),
-          s.cxo_cbcr, clockStateName(branchClockState(s.cxo_cbcr)),
+          s.gpu_bimc_gfx, clockStateName(branchClockState(s.gpu_bimc_gfx)));
+    IOLog("CB-GA2B %s clocks ahb=%08x(%s)\n",
+          stage, s.gpu_cfg_ahb, clockStateName(branchClockState(s.gpu_cfg_ahb)));
+    IOLog("CB-GA2B %s gpucc cxo=%08x(%s) cx=%08x cxhw=%08x cxr=%u\n",
+          stage, s.cxo_cbcr, clockStateName(branchClockState(s.cxo_cbcr)),
           s.cx_gdscr, s.cx_hw_ctrl, s.cx_read ? 1U : 0U);
 }
 
@@ -177,43 +178,45 @@ static inline void finishA3(const Summary &sum, const CxRequestMachine &cx,
                             const char *retained, uint64_t total_us)
 {
     const uint32_t total_writes = sum.writes + cx.writes;
-    IOLog("CB-GA2B stage=summary result=%s blocker=%s cx_result=%s retained=%s "
-          "before[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
-          "during[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
-          "after[bimc=%08x gpu_bimc=%08x ahb=%08x cxo=%08x cx=%08x cxhw=%08x] "
-          "bimc_writes=%u cx_writes=%u total_writes=%u reads=%u "
-          "enable_polls=%u release_polls=%u feedback_polls=%u "
-          "enable_us=%llu release_us=%llu total_us=%llu late_on=%u "
-          "withdraw_state=%s first_error=%s cx_first_error=%s\n",
-          sum.writes > 0U ? "tested" : "observed", blocker, cx_result, retained,
+    IOLog("CB-GA2B summary result=%s blocker=%s\n",
+          sum.writes > 0U ? "tested" : "observed", blocker);
+    IOLog("CB-GA2B summary cx=%s retained=%s\n", cx_result, retained);
+    IOLog("CB-GA2B summary before b=%08x gb=%08x ahb=%08x cxo=%08x cx=%08x hw=%08x\n",
           sum.before.bimc_gfx, sum.before.gpu_bimc_gfx, sum.before.gpu_cfg_ahb,
-          sum.before.cxo_cbcr, sum.before.cx_gdscr, sum.before.cx_hw_ctrl,
+          sum.before.cxo_cbcr, sum.before.cx_gdscr, sum.before.cx_hw_ctrl);
+    IOLog("CB-GA2B summary during b=%08x gb=%08x ahb=%08x cxo=%08x cx=%08x hw=%08x\n",
           sum.during.bimc_gfx, sum.during.gpu_bimc_gfx, sum.during.gpu_cfg_ahb,
-          sum.during.cxo_cbcr, sum.during.cx_gdscr, sum.during.cx_hw_ctrl,
+          sum.during.cxo_cbcr, sum.during.cx_gdscr, sum.during.cx_hw_ctrl);
+    IOLog("CB-GA2B summary after b=%08x gb=%08x ahb=%08x cxo=%08x cx=%08x hw=%08x\n",
           sum.after.bimc_gfx, sum.after.gpu_bimc_gfx, sum.after.gpu_cfg_ahb,
-          sum.after.cxo_cbcr, sum.after.cx_gdscr, sum.after.cx_hw_ctrl,
+          sum.after.cxo_cbcr, sum.after.cx_gdscr, sum.after.cx_hw_ctrl);
+    IOLog("CB-GA2B summary writes b=%u c=%u t=%u reads=%u en_p=%u rel_p=%u fb_p=%u\n",
           sum.writes, cx.writes, total_writes, sum.reads,
-          sum.enable_polls, sum.release_polls, cx.feedback_polls,
+          sum.enable_polls, sum.release_polls, cx.feedback_polls);
+    IOLog("CB-GA2B summary time en=%llu rel=%llu total=%llu late=%u rel_late=%u\n",
           (unsigned long long)sum.enable_elapsed_us,
           (unsigned long long)sum.release_elapsed_us,
           (unsigned long long)total_us,
-          sum.enable_late_on ? 1U : 0U,
+          sum.enable_late_on ? 1U : 0U, sum.release_late ? 1U : 0U);
+    IOLog("CB-GA2B summary state wd=%s first=%s cxe=%s\n",
           cxWithdrawStateName(cx.withdraw_state),
           sum.first_error == nullptr ? "none" : sum.first_error,
           cxReqFirstError(cx));
-    IOLog("CB-GA2B stage=done result=%s blocker=%s cx_result=%s retained=%s "
-          "writes=%u reads=%u elapsed_us=%llu first_error=%s\n",
-          sum.writes > 0U ? "tested" : "observed", blocker, cx_result, retained,
-          total_writes, sum.reads,
-          (unsigned long long)total_us,
+    IOLog("CB-GA2B stage=done result=%s cx=%s\n",
+          sum.writes > 0U ? "tested" : "observed", cx_result);
+    IOLog("CB-GA2B done retained=%s writes=%u\n", retained, total_writes);
+    IOLog("CB-GA2B done reads=%u elapsed_us=%llu\n",
+          sum.reads, (unsigned long long)total_us);
+    IOLog("CB-GA2B done first_error=%s\n",
           sum.first_error == nullptr ? "none" : sum.first_error);
 }
 
 static inline void finishSkipA3(const char *stage, const char *reason, uint32_t reads)
 {
     IOLog("CB-GA2B stage=%s result=skip reason=%s\n", stage, reason);
-    IOLog("CB-GA2B stage=done result=skip reason=%s reads=%u writes=0 "
-          "recovery=not-needed first_error=%s\n", reason, reads, reason);
+    IOLog("CB-GA2B stage=done result=skip reason=%s\n", reason);
+    IOLog("CB-GA2B done reads=%u writes=0 recovery=not-needed\n", reads);
+    IOLog("CB-GA2B done first_error=%s\n", reason);
 }
 
 static inline void runGpuA2BOnce(void)
@@ -279,13 +282,13 @@ static inline void runGpuA2BOnce(void)
         finishSkipA3("resource", "resource-plan-invalid", 0U);
         return;
     }
-    IOLog("CB-GA2B stage=resource source=20g81-vendor-dtb+lineage-9932c9e3 "
-          "gcc=%x+%x gpucc=%x+%x bimc_gfx_off=%x cx_gdscr=%x cx_hw_ctrl=%x "
-          "enable_max=%u enable_deadline_us=%llu cx_feedback_max=%u "
-          "cx_feedback_deadline_us=%llu cx_settle_us=%u result=ok\n",
+    IOLog("CB-GA2B stage=resource source=20g81-vendor-dtb+lineage-9932c9e3 result=ok\n");
+    IOLog("CB-GA2B resource gcc=%x+%x gpucc=%x+%x\n",
           static_cast<unsigned>(res.gcc_base), static_cast<unsigned>(res.gcc_bytes),
-          static_cast<unsigned>(res.gpucc_base), static_cast<unsigned>(res.gpucc_bytes),
-          res.bimc_gfx_offset, res.cx_gdscr_offset, res.cx_hw_ctrl_offset,
+          static_cast<unsigned>(res.gpucc_base), static_cast<unsigned>(res.gpucc_bytes));
+    IOLog("CB-GA2B resource bimc_off=%x cx=%x cxhw=%x\n",
+          res.bimc_gfx_offset, res.cx_gdscr_offset, res.cx_hw_ctrl_offset);
+    IOLog("CB-GA2B limits en_max=%u en_us=%llu fb_max=%u fb_us=%llu cx_settle=%u\n",
           res.max_enable_polls, (unsigned long long)res.enable_deadline_us,
           res.max_cx_feedback_polls, (unsigned long long)res.cx_feedback_deadline_us,
           res.cx_withdraw_settle_us);
@@ -583,46 +586,45 @@ static inline void runGpuA2BOnce(void)
     // ---- deferred logging of the hold (clock already released or retained) ----
     IOLog("CB-GA2B stage=enable-write reg=bimc_gfx before=%08x write=%08x writes=1 result=ok\n",
           recheck, enable_value);
-    IOLog("CB-GA2B stage=enable-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
-          "elapsed_us=%llu late_on=%u delay_start_us=%llu delay_end_us=%llu "
-          "first_read_us=%llu result=%s\n",
-          sum.enable_raw, a2a2::enableObsName(a2a2::classifyEnableObservation(sum.enable_raw)),
-          sum.enable_polls, (unsigned long long)sum.enable_elapsed_us,
-          sum.enable_late_on ? 1U : 0U,
-          (unsigned long long)sum.enable_delay_start_us,
-          (unsigned long long)sum.enable_delay_end_us,
-          (unsigned long long)sum.enable_first_read_us,
+    IOLog("CB-GA2B enable-poll raw=%08x polls=%u late=%u res=%s\n",
+          sum.enable_raw, sum.enable_polls, sum.enable_late_on ? 1U : 0U,
           sum.enable_late_on ? "late-on" :
               (a2a2::classifyEnableObservation(sum.enable_raw) == a2a2::EnableObs::On ? "on" : "not-on"));
+    IOLog("CB-GA2B enable-poll state=%s elapsed_us=%llu\n",
+          a2a2::enableObsName(a2a2::classifyEnableObservation(sum.enable_raw)),
+          (unsigned long long)sum.enable_elapsed_us);
+    IOLog("CB-GA2B enable-wait d0=%llu d1=%llu first=%llu\n",
+          (unsigned long long)sum.enable_delay_start_us,
+          (unsigned long long)sum.enable_delay_end_us,
+          (unsigned long long)sum.enable_first_read_us);
     if (sum.during.cx_read) logSampleA3("during", sum.during);
     if (cx_attempt) {
-        IOLog("CB-GA2B stage=cx-request reg=cx_gdscr write_bit0=0 cx_writes=%u "
-              "withdraw_state=%s feedback_polls=%u first_error=%s\n",
-              cx.writes, cxWithdrawStateName(cx.withdraw_state),
-              cx.feedback_polls, cxReqFirstError(cx));
+        IOLog("CB-GA2B cxreq wr_bit0=0 cx_writes=%u wd=%s fb_polls=%u\n",
+              cx.writes, cxWithdrawStateName(cx.withdraw_state), cx.feedback_polls);
+        IOLog("CB-GA2B cxreq fb_valid=%u on_hw=%08x first_error=%s\n",
+              cx.feedback_valid ? 1U : 0U, cx.feedback_raw, cxReqFirstError(cx));
     }
     if (cx.withdraw_state == CxWithdrawState::Confirmed) {
-        IOLog("CB-GA2B stage=cx-withdraw reg=cx_gdscr write_bit0=1 cx_writes=%u "
-              "settle_raw=%08x settle_hw=%08x recovery=%s\n",
-              cx.writes, cx.settle_raw, cx.settle_hw_raw,
+        IOLog("CB-GA2B cxwithdraw cx_writes=%u pre_gdscr=%08x wr=%08x\n",
+              cx.writes, cx.withdraw_read_raw, cx.withdraw_write_value);
+        IOLog("CB-GA2B cxwithdraw settle_raw=%08x settle_hw=%08x rec=%s\n",
+              cx.settle_raw, cx.settle_hw_raw,
               cx.recovery == nullptr ? "not-needed" : cx.recovery);
     } else if (cx.withdraw_state == CxWithdrawState::Uncertain) {
-        IOLog("CB-GA2B stage=cx-withdraw result=uncertain retained=cx-domain "
-              "withdraw_state=%s first_error=%s\n",
-              cxWithdrawStateName(cx.withdraw_state), cxReqFirstError(cx));
+        IOLog("CB-GA2B cxwithdraw result=uncertain retained=cx-domain wd=%s\n",
+              cxWithdrawStateName(cx.withdraw_state));
+        IOLog("CB-GA2B cxwithdraw first_error=%s\n", cxReqFirstError(cx));
     }
     if (sum.release_read_raw != 0U) {
-        IOLog("CB-GA2B stage=release-write reg=bimc_gfx before=%08x write=%08x writes=%u "
-              "recovery=%s\n", sum.release_read_raw, sum.release_write_value,
-              sum.writes, sum.recovery);
+        IOLog("CB-GA2B release-write before=%08x write=%08x writes=%u\n",
+              sum.release_read_raw, sum.release_write_value, sum.writes);
     }
     if (sum.release_polls > 0U) {
-        IOLog("CB-GA2B stage=release-poll reg=bimc_gfx raw=%08x state=%s polls=%u "
-              "elapsed_us=%llu recovery=%s\n",
+        IOLog("CB-GA2B release-poll raw=%08x state=%s polls=%u elapsed_us=%llu\n",
               sum.release_poll_raw,
               a2a2::releaseRecoveryName(a2a2::classifyReleaseObservation(sum.release_poll_raw)),
-              sum.release_polls, (unsigned long long)sum.release_elapsed_us,
-              sum.recovery);
+              sum.release_polls, (unsigned long long)sum.release_elapsed_us);
+        IOLog("CB-GA2B release recovery=%s\n", sum.recovery);
     }
 
     if (strcmp(blocker, "none") == 0 && sum.first_error != nullptr &&
@@ -632,38 +634,50 @@ static inline void runGpuA2BOnce(void)
     if (strcmp(blocker, "none") == 0 && strcmp(cxReqFirstError(cx), "none") != 0) {
         blocker = cxReqFirstError(cx);
     }
-    IOLog("CB-GA2B stage=result blocker=%s cx_first_error=%s "
-          "pre_hw=%08x on_hw=%08x on_hw_valid=%u withdraw_pre_gdscr=%08x "
-          "withdraw_write=%08x settle_hw=%08x "
-          "hold_us=%llu enable_us=%llu cx_fb_us=%llu cx_settle_us=%llu "
-          "release_us=%llu total_us=%llu bimc_writes=%u cx_writes=%u "
-          "withdraw=%s retained=%s late_on=%u release_late=%u\n",
-          blocker, cxReqFirstError(cx),
+    IOLog("CB-GA2B stage=result blocker=%s cx_first_error=%s\n",
+          blocker, cxReqFirstError(cx));
+    IOLog("CB-GA2B result pre_hw=%08x on_hw=%08x on_hw_valid=%u\n",
           sum.during.cx_read ? sum.during.cx_hw_ctrl : sum.before.cx_hw_ctrl,
-          cx.feedback_raw, cx.feedback_valid ? 1U : 0U,
-          cx.withdraw_read_raw, cx.withdraw_write_value, cx.settle_hw_raw,
+          cx.feedback_raw, cx.feedback_valid ? 1U : 0U);
+    IOLog("CB-GA2B result withdraw_pre=%08x withdraw_write=%08x settle_hw=%08x\n",
+          cx.withdraw_read_raw, cx.withdraw_write_value, cx.settle_hw_raw);
+    IOLog("CB-GA2B result bimc_writes=%u cx_writes=%u withdraw=%s retained=%s\n",
+          sum.writes, cx.writes, cxWithdrawStateName(cx.withdraw_state), retained);
+    IOLog("CB-GA2B result late_on=%u release_late=%u\n",
+          sum.enable_late_on ? 1U : 0U, sum.release_late ? 1U : 0U);
+    IOLog("CB-GA2B timing hold_us=%llu enable_us=%llu cx_fb_us=%llu\n",
           (unsigned long long)(hold_before_cx_us != 0U ? hold_before_cx_us
                                                        : sum.enable_elapsed_us),
-          (unsigned long long)sum.enable_elapsed_us,
-          (unsigned long long)cx_fb_us,
+          (unsigned long long)sum.enable_elapsed_us, (unsigned long long)cx_fb_us);
+    IOLog("CB-GA2B timing cx_settle_us=%llu release_us=%llu total_us=%llu\n",
           (unsigned long long)cx_settle_us,
           (unsigned long long)sum.release_elapsed_us,
-          (unsigned long long)total_us,
-          sum.writes, cx.writes,
-          cxWithdrawStateName(cx.withdraw_state), retained,
-          sum.enable_late_on ? 1U : 0U, sum.release_late ? 1U : 0U);
-    const char *gx_blocker = gx_probed ? gxFirstBlocker(gx_on) : "gx-not-probed";
-    IOLog("CB-GA2B stage=gx probed=%u blocker=%s evidence=%s "
-          "pre[gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)] "
-          "on[gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)] "
-          "post[gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)]\n",
-          gx_probed ? 1U : 0U, gx_blocker, gxBlockerEvidence(gx_blocker),
-          gx_pre.gx_gdscr, gxStateName(gx_pre.gx_gdscr), gx_pre.gfx3d_cmd_rcgr,
-          gx_pre.gfx3d_cbcr, gfx3dClockName(gx_pre.gfx3d_cbcr),
-          gx_on.gx_gdscr, gxStateName(gx_on.gx_gdscr), gx_on.gfx3d_cmd_rcgr,
-          gx_on.gfx3d_cbcr, gfx3dClockName(gx_on.gfx3d_cbcr),
-          gx_post.gx_gdscr, gxStateName(gx_post.gx_gdscr), gx_post.gfx3d_cmd_rcgr,
-          gx_post.gfx3d_cbcr, gfx3dClockName(gx_post.gfx3d_cbcr));
+          (unsigned long long)total_us);
+
+    const char *gx_blocker = gx_probed ? gxFirstBlocker(gx_on) : "gx-read-not-performed";
+    if (gx_pre.valid) {
+        IOLog("CB-GA2B gxpre v=1 gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)\n",
+              gx_pre.gx_gdscr, gxSampleStateName(gx_pre), gx_pre.gfx3d_cmd_rcgr,
+              gx_pre.gfx3d_cbcr, gxSampleClockName(gx_pre));
+    } else {
+        IOLog("CB-GA2B gxpre v=0 result=not-read\n");
+    }
+    if (gx_on.valid) {
+        IOLog("CB-GA2B gxon v=1 gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)\n",
+              gx_on.gx_gdscr, gxSampleStateName(gx_on), gx_on.gfx3d_cmd_rcgr,
+              gx_on.gfx3d_cbcr, gxSampleClockName(gx_on));
+    } else {
+        IOLog("CB-GA2B gxon v=0 result=not-read\n");
+    }
+    if (gx_post.valid) {
+        IOLog("CB-GA2B gxpost v=1 gdscr=%08x(%s) rcgr=%08x cbcr=%08x(%s)\n",
+              gx_post.gx_gdscr, gxSampleStateName(gx_post), gx_post.gfx3d_cmd_rcgr,
+              gx_post.gfx3d_cbcr, gxSampleClockName(gx_post));
+    } else {
+        IOLog("CB-GA2B gxpost v=0 result=not-read\n");
+    }
+    IOLog("CB-GA2B gxresult probed=%u blocker=%s code=%s\n",
+          gx_probed ? 1U : 0U, gx_blocker, gxBlockerCode(gx_blocker));
     const char *cx_result = cxOutcomeName(cx);
     finishA3(sum, cx, blocker, cx_result, retained, total_us);
     gpucc_map->release();

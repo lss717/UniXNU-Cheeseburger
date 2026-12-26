@@ -140,5 +140,170 @@ class NegativeLookupTests(unittest.TestCase):
         self.assertIn("stream ID", requests[0]["lineage_interpretation"])
 
 
+class GpuPowerInventoryTests(unittest.TestCase):
+    def make_nodes(self):
+        speed = [0, 0, 0]
+        mx = [0, 0]
+        for corner, (freq, mx_level) in enumerate((
+                (180000000, 0x80), (257000000, 0x80), (342000000, 0x80),
+                (414000000, 0x80), (515000000, 0x100), (596000000, 0x100),
+                (670000000, 0x180), (710000000, 0x180)), 1):
+            speed += [freq, corner, mx_level]
+            mx += [freq, mx_level]
+        return {
+            "/soc/qcom,gpucc@5065000": {"reg": be32(0x05065000, 0x9000)},
+            "/soc/qcom,gfxcc@5065000": {
+                "compatible": b"qcom,gfxcc-8998-v2\0",
+                "reg": be32(0x05065000, 0x9000),
+                "vdd_gpucc-supply": be32(0x2c),
+                "vdd_mx-supply": be32(0x5a),
+                "vdd_gpu_mx-supply": be32(0x5a),
+                "qcom,gfxfreq-speedbin0": be32(*speed),
+                "qcom,gfxfreq-mx-speedbin0": be32(*mx),
+            },
+            "/soc/qcom,gdsc@5066004": {
+                "reg": be32(0x05066004, 4, 0x05066008, 4),
+                "reg-names": b"base\0hw_ctrl_addr\0",
+            },
+            "/soc/qcom,gdsc@5066094": {
+                "reg": be32(0x05066094, 4, 0x05065130, 4, 0x05066090, 4),
+                "reg-names": b"base\0domain_addr\0sw_reset\0",
+            },
+            "/soc/cpr4-ctrl@5061000": {
+                "compatible": b"qcom,cpr4-msm8998-v2-mmss-regulator\0",
+                "reg": be32(0x05061000, 0x4000, 0x00784000, 0x1000, 0x05065204, 4),
+                "reg-names": b"cpr_ctrl\0fuse_base\0aging_allowed\0",
+                "qcom,cpr-ctrl-name": b"gfx\0",
+                "vdd-supply": be32(0xd0),
+                "mem-acc-supply": be32(0xd1),
+                "qcom,cpr-aging-ref-voltage": be32(0x109a00),
+            },
+            "/soc/cpr4-ctrl@5061000/thread@0/regulator": {
+                "phandle": be32(0x2c),
+                "regulator-name": b"gfx_corner\0",
+                "qcom,cpr-corners": be32(8),
+                "qcom,cpr-fuse-corners": be32(4),
+                "qcom,cpr-fuse-combos": be32(8),
+                "qcom,cpr-corner-fmax-map": be32(1, 3, 5, 8),
+                "qcom,corner-frequencies": be32(
+                    180000000, 257000000, 342000000, 414000000,
+                    515000000, 596000000, 670000000, 710000000),
+                "qcom,mem-acc-voltage": be32(1, 1, 1, 2, 2, 2, 2, 2),
+                "qcom,cpr-target-quotients": b"\0" * 512,
+                "qcom,cpr-ro-scaling-factor": b"\0" * 512,
+                "qcom,cpr-voltage-floor": be32(*([500000] * 8)),
+                "qcom,cpr-aging-ref-corner": be32(8),
+                "regulator-min-microvolt": be32(1),
+                "regulator-max-microvolt": be32(8),
+            },
+            "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400": {
+                "phandle": be32(0xd0),
+                "compatible": b"qcom,qpnp-regulator\0",
+                "reg": be32(0x1400, 0x100),
+                "regulator-name": b"pm8005_s1\0",
+                "qcom,enable-time": be32(500),
+                "regulator-min-microvolt": be32(516000),
+                "regulator-max-microvolt": be32(1088000),
+            },
+            "/soc/regulator@1fcf004": {
+                "phandle": be32(0xd1),
+                "compatible": b"qcom,mem-acc-regulator\0",
+                "reg": be32(0x01fcf004, 4),
+                "regulator-name": b"gfx_mem_acc_corner\0",
+                "qcom,corner-acc-map": be32(1, 0),
+                "qcom,acc-sel-l1-bit-pos": be32(0),
+                "qcom,acc-sel-l1-bit-size": be32(1),
+                "regulator-min-microvolt": be32(1),
+                "regulator-max-microvolt": be32(2),
+            },
+            "/soc/qcom,rpm-smd/rpm-regulator-smpa9": {
+                "compatible": b"qcom,rpm-smd-regulator-resource\0",
+                "qcom,resource-name": b"rwmx\0",
+                "qcom,resource-id": be32(0),
+                "qcom,regulator-type": be32(1),
+            },
+            "/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level": {
+                "phandle": be32(0x5a),
+                "compatible": b"qcom,rpm-smd-regulator\0",
+                "regulator-name": b"pm8998_s9_level\0",
+                "qcom,set": be32(3),
+                "regulator-min-microvolt": be32(16),
+                "regulator-max-microvolt": be32(384),
+            },
+        }
+
+    def call(self, nodes):
+        fdt = board.Fdt(0, 0, 1, nodes)
+        phandles = board._phandles(fdt)
+        return board._gfx_power(
+            fdt, phandles, kgsl={}, kgsl_path="/soc/qcom,kgsl-3d0@5000000",
+            gpucc_path="/soc/qcom,gpucc@5065000",
+            gpucc=nodes["/soc/qcom,gpucc@5065000"],
+            gfxcc_path="/soc/qcom,gfxcc@5065000",
+            gfxcc=nodes["/soc/qcom,gfxcc@5065000"],
+            cx_path="/soc/qcom,gdsc@5066004",
+            cx=nodes["/soc/qcom,gdsc@5066004"],
+            gx_path="/soc/qcom,gdsc@5066094",
+            gx=nodes["/soc/qcom,gdsc@5066094"],
+            initial_pwrlevel=6,
+            pwrlevels=[{"index": 6, "frequency_hz": 257000000}])
+
+    def test_positive_gfxcc_cpr4_and_mx_contract(self):
+        power = self.call(self.make_nodes())
+        self.assertEqual(power["initial_target"]["frequency_hz"], 257000000)
+        self.assertEqual(power["initial_target"]["gfx_corner"], 2)
+        self.assertEqual(power["initial_target"]["mx_level"], "0x80")
+        self.assertEqual(power["cpr4"]["corners"], 8)
+        self.assertEqual(power["cpr4"]["pm8005_s1"]["transport"], "spmi")
+        self.assertEqual(power["cpr4"]["mem_acc_supply"]["label"], "gfx_mem_acc_corner")
+        self.assertEqual(power["shared_mx"]["resource_name"], "rwmx")
+        self.assertEqual(power["shared_mx"]["resource_id"], 0)
+        self.assertEqual(power["hwio_reference"]["registers"]["GPU_GX_BCR"], "0x1090")
+        self.assertTrue(power["shared_mx"]["must_use_single_owner"])
+        self.assertEqual(len(power["blockers"]), 4)
+
+    def test_wrong_gx_bcr_address_is_rejected(self):
+        nodes = self.make_nodes()
+        nodes["/soc/qcom,gdsc@5066094"]["reg"] = be32(
+            0x05066094, 4, 0x05065130, 4, 0x05066098, 4)
+        with self.assertRaisesRegex(board.BoardInventoryError, "GX BCR offset differs"):
+            self.call(nodes)
+
+    def test_bad_fmax_row_count_is_rejected(self):
+        nodes = self.make_nodes()
+        nodes["/soc/qcom,gfxcc@5065000"]["qcom,gfxfreq-speedbin0"] = be32(
+            0, 0, 0, 180000000, 1)
+        with self.assertRaisesRegex(board.BoardInventoryError, "3-cell rows"):
+            self.call(nodes)
+
+    def test_mx_alias_mismatch_is_rejected(self):
+        nodes = self.make_nodes()
+        nodes["/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level-other"] = {
+            "phandle": be32(0x5b),
+            "compatible": b"qcom,rpm-smd-regulator\0",
+            "regulator-name": b"other_mx\0",
+            "qcom,set": be32(3),
+            "regulator-min-microvolt": be32(16),
+            "regulator-max-microvolt": be32(384),
+        }
+        nodes["/soc/qcom,gfxcc@5065000"]["vdd_gpu_mx-supply"] = be32(0x5b)
+        with self.assertRaisesRegex(board.BoardInventoryError, "same shared MX regulator"):
+            self.call(nodes)
+
+    def test_pm8005_must_be_spmi_qpnp_not_rpm(self):
+        nodes = self.make_nodes()
+        nodes["/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400"]["compatible"] = \
+            b"qcom,rpm-smd-regulator\0"
+        with self.assertRaisesRegex(board.BoardInventoryError,
+                                    "pm8005_s1 is not a qcom,qpnp-regulator"):
+            self.call(nodes)
+
+    def test_missing_cpr4_calibration_arrays_are_rejected(self):
+        nodes = self.make_nodes()
+        del nodes["/soc/cpr4-ctrl@5061000/thread@0/regulator"]["qcom,cpr-target-quotients"]
+        with self.assertRaisesRegex(board.BoardInventoryError, "target quotients"):
+            self.call(nodes)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,135 +1,196 @@
-# GPU-A2b: first real GX power-up blocker and read-only GX/GFX3D probe
+# GPU-A2b.1: GX power-up dependency audit, corrected addresses, and unarmed GX sequence model
 
-Status: source audit + independent default-off probe (`cb-gpu-a2b=1`, log tag
-`CB-GA2B`).  A2b reuses the proven A2a.3 single reversible CX transaction and,
-only while the CX `hw_ctrl` power feedback is ON, **reads** three GPUCC GX /
-GFX3D words.  It never writes GX, GFX3D, PLL, CPR, RPM, reset or clamp; GX/ID
-reads are not part of this probe.  This document does not authorize device
-access by itself.  A read-only observation is **not a write permit**.
+Status: offline audit and host-only simulation for `cb-gpu-a2b=1`.  A2b proved that a held CX
+transaction still sees `GX_GDSCR` with `SW_COLLAPSE=1/PWR_ON=0`, classified as
+`gx-sw-collapsed`.  That observation only says no GX request was made.  It
+does not prove that nobody owns a vote, that supply is absent, or that GX
+power-up failed.  This revision does **not** issue any GX write and no new
+GX write is permitted by this document.  A read-only observation is not a
+write permit.
 
-## 1. PVT1 FDT #3 (vendor DTB) and LineageOS 9932c9e3 facts
+## 1. Corrected GPUCC/GFXCC register map
 
-`gdsc_gpu_gx` (`/soc/qcom,gdsc@5066094`, phandle `0x1b3`):
+PVT1 `/soc/qcom,gpucc@5065000` and `/soc/qcom,gfxcc@5065000` alias the same
+`0x05065000 + 0x9000` window.  The earlier A2b `0x00006090` GPU_GX_BCR value
+was wrong; the PVT1 `sw_reset` address is `0x05066090`, and LineageOS
+`9932c9e3` `include/dt-bindings/clock/msm-clocks-hwio-8998.h` defines
+`GPU_GX_BCR = 0x01090`.
 
-| Property | PVT1 value |
-| --- | --- |
-| `reg` / `reg-names` | `base` = `0x05066094`, `domain_addr` = `0x05065130`, `sw_reset` = `0x05066090` |
-| `qcom,retain-periph` | present |
-| `qcom,reset-aon-logic` | present |
-| `clock-names` / `clocks` | `core_root_clk` = `&clock_gfx clk_gfx3d_clk_src` (gfx3d_clk_src) |
-| `qcom,force-enable-root-clk` | present |
-| `parent-supply` | phandle `0x2c` = CPR4 `gfx_corner` (`gfx_vreg`) |
-| `qcom,no-status-check-on-disable`, `qcom,gds-timeout`, `hw_ctrl_addr` | absent (defaults apply) |
+| Name | Offset from GPUCC base | Physical address | Source |
+| --- | --- | --- | --- |
+| `GPUCC_CXO_CBCR` | `0x1020` | `0x05066020` | LineageOS HWIO header |
+| `GPU_CX_GDSCR` | `0x1004` | `0x05066004` | PVT1 `gdsc_gpu_cx` + `clock-gpu-8998.c` |
+| `GPU_CX_HW_CTRL` | `0x1008` | `0x05066008` | PVT1 `hw_ctrl_addr` |
+| `GPUCC_GFX3D_CMD_RCGR` | `0x1070` | `0x05066070` | LineageOS HWIO header |
+| `GPUCC_GFX3D_CBCR` | `0x1098` | `0x05066098` | LineageOS HWIO header |
+| `GPUCC_GX_DOMAIN_MISC` | `0x0130` | `0x05065130` | PVT1 `domain_addr` + HWIO |
+| `GPU_GX_BCR` | `0x1090` | `0x05066090` | PVT1 `sw_reset` + HWIO |
+| `GPU_GX_GDSCR` | `0x1094` | `0x05066094` | PVT1 `base` + `clock-gpu-8998.c` |
 
-`kgsl-3d0` is the only consumer of `gdsc_gpu_gx`: `vdd-supply = <&gdsc_gpu_gx>`
-(and `vddcx-supply = <&gdsc_gpu_cx>`), `regulator-names = "vddcx", "vdd"`.
-`gdsc_gpu_gx` is not referenced by any other node.
+The pinned HWIO source is LineageOS commit
+`9932c9e387c8e9a82f3ce57b2104216c3ae958bb`, path
+`include/dt-bindings/clock/msm-clocks-hwio-8998.h`, SHA-256
+`38b29e3327e977d2d8e405ff73d8a856536fd0ef8d9e1c0c44ea32394ac86461`.
+`board_inventory.py` now parses the PVT1 bases, derives DTB offsets, compares
+all eight addresses against the pinned HWIO/GDSC offsets, and fails on a
+mismatch.  `20g81-board-inventory.json` stores the resulting register map.
 
-GPUCC `gfxcc` (`0x05065000 + 0x9000`) carries `vdd_gpucc-supply` = CPR4
-`gfx_corner` (`gfx_vreg`), `vdd_mx-supply` and `vdd_gpu_mx-supply` =
-`pm8998_s9_level` (MX rail), plus `qcom,gfxfreq-speedbin0` /
-`qcom,gfxfreq-mx-speedbin0` FMAX tables.  `clock-gpu-8998.c`:
+## 2. PVT1 gfxcc-8998-v2, FMAX tables, and the actual default target
 
-- `gfx3d_clk_src` (RCG) has `vdd_class = &vdd_gpucc`, `force_enable_rcgr = true`;
-  `gpucc_gfx3d_clk` is the branch from it; `gpucc_mx_clk` and the GPU PLL use
-  `vdd_gpucc_mx` (CPR4/MX); `rbbmtimer`/`isense` use `vdd_dig` FMAX classes.
-- `msm_gfxcc_8998_probe()` gets `vdd_gpucc`, `vdd_mx`, `vdd_gpu_mx` regulators
-  (regulator_get only), then calls `enable_gfx_crc()`.
-- `enable_gfx_crc()` is a one-time probe-time CRC calibration: rate set →
-  clear CX `SW_COLLAPSE` → `udelay(10)` → `regulator_enable(vdd_gpucc)` →
-  toggle `GPU_GX_BCR` (0x05066090) and `GPUCC_GX_DOMAIN_MISC` (0x05065130)
-  reset bits → clear GX `SW_COLLAPSE` (0x05066094) → enable `gpucc_gfx3d_clk`
-  → CRC register writes → disable clock → set GX `SW_COLLAPSE` → clamp IO →
-  `regulator_disable(vdd_gpucc)` → set CX `SW_COLLAPSE`.  It is **init code,
-  not the normal request path** and is not copied by A2b.
+`/soc/qcom,gfxcc@5065000` is `compatible = "qcom,gfxcc-8998-v2"`.  Its
+FMAX properties are parsed as follows (`clock-gpu-8998.c:326-380`):
 
-`drivers/clk/msm/gdsc.c` normal request path (`gdsc_enable`/`gdsc_disable`)
-for GX (has no `hw_ctrl_addr`; `qcom,gds-timeout` absent so default
-`TIMEOUT_US` 100):
+- `qcom,gfxfreq-speedbin0` contains 3-cell rows
+  `<frequency_hz gfx_corner mx_level>`.
+- `qcom,gfxfreq-mx-speedbin0` contains 2-cell rows
+  `<frequency_hz mx_level>` and has the same frequency and MX columns.
 
-1. `force_root_en` → `clk_prepare_enable(core_root_clk)` (gfx3d_clk_src);
-2. `reset_aon` → assert then de-assert `GMEM_RESET` (bit 4) on
-   `domain_addr` 0x05065130 (1 us each way); then clear `GMEM_CLAMP_IO`
-   (bit 0) on `domain_addr`;
-3. read GX GDSCR 0x05066094: if `HW_CONTROL` (bit1) set → `-EBUSY`
-   (no write); else clear `SW_COLLAPSE` (bit0), `mb()`, `udelay(1)`, poll
-   **base GDSCR bit31 `PWR_ON`** up to `gds_timeout` (100) × 1 us — timeout
-   at 100 us (single pass, no `hw_ctrl_addr` retry);
-4. on success two `udelay(1)`s, then `clk_disable_unprepare(core_root_clk)`;
-   `toggle_mem=true` (no `qcom,retain-mem`) and `retain-periph` present →
-   `toggle_periph=false` (peripheral retention untouched).
+The pinned table is:
 
-Disable is the reverse: root clock on → `HW_CONTROL` check → set
-`SW_COLLAPSE` → since GX has no `qcom,no-status-check-on-disable`, it polls
-base `PWR_ON` for 0 up to 100 us → set `GMEM_CLAMP_IO` → root clock off.
+| Frequency | GFX corner | MX level |
+| --- | --- | --- |
+| `0` | `0` | `0` |
+| `180000000` | `1` | `0x80` |
+| `257000000` | `2` | `0x80` |
+| `342000000` | `3` | `0x80` |
+| `414000000` | `4` | `0x80` |
+| `515000000` | `5` | `0x100` |
+| `596000000` | `6` | `0x100` |
+| `670000000` | `7` | `0x180` |
+| `710000000` | `8` | `0x180` |
 
-Normal KGSL owner order (`kgsl_pwrctrl.c`): `kgsl_pwrctrl_enable()` does
-`pwrrail(ON)` (regulators in DT order: `vddcx` first then `vdd`, i.e.
-`gdsc_gpu_cx` then `gdsc_gpu_gx`) → `kgsl_pwrctrl_clk(ON)` (clocks incl.
-`gfx3d_clk_src`/`gpucc_gfx3d_clk`, `gpu_cfg_ahb`, `bimc_gfx`, ...) →
-`kgsl_pwrctrl_axi(ON)`; disable is reversed.  In gdsc terms enabling GX
-requires `GPUCC` register access (`GPU_CFG_AHB`), the `core_root_clk`
-(gfx3d_clk_src) and the `vdd_gpucc`/CPR4 `gfx_corner` plus `vdd_mx` votes.
+The first nonzero table row is 180MHz/corner 1/MX 0x80.  It is **only a
+table entry**, not a raw value to write.  The stock KGSL default comes from
+PVT1 `qcom,initial-pwrlevel = 6`; `pwrlevel@6` is `257000000` Hz, which maps
+to FMAX row 2: GFX corner 2 and MX 0x80.  Thus 180MHz is not the current
+stock default.  Neither number is a write permit.
 
-## 2. Observable vs unknown, and the first GX blocker
+`gfx3d_clk_src` has `vdd_class = &vdd_gpucc` with two regulators, so its
+`vdd_uv` table records both the CPR4 `gfx_corner` corner and the `vdd_mx`
+level.  `gpucc_mx_clk` separately has `vdd_class = &vdd_gpucc_mx`; in PVT1
+both `vdd_mx-supply` and `vdd_gpu_mx-supply` resolve to the same
+`pm8998_s9_level` regulator.  Both are therefore votes on one shared MX
+resource and must go through a **single shared owner**; a GPU driver must not
+open a second RPM transport or treat its private request as sole ownership.
 
-Observable read-only in A2b (GPUCC window, only while CX `hw_ctrl` bit31 = 1
-and the transaction is on time, error-free, with ownership and gates
-confirmed):
+## 3. CPR4, PM8005 S1, mem-acc, and shared MX dependencies
 
-- `GX_GDSCR` 0x05066094: `SW_COLLAPSE` bit0, `HW_CONTROL` bit1,
-  `SW_OVERRIDE` bit2, `PWR_ON` bit31 (same bit layout as CX);
-- `GFX3D_CMD_RCGR` 0x05066070: root clock command/status (bit31 root status);
-- `GFX3D_CBCR` 0x05066098: branch enable bit0 and halt nibble 31:28.
+PVT1 `/soc/cpr4-ctrl@5061000` is
+`compatible = "qcom,cpr4-msm8998-v2-mmss-regulator"` with `reg-names`:
 
-Unknown / not observable here: actual CPR4 `gfx_corner` voltage and
-`vdd_gpucc`/`vdd_mx`/`vdd_gpu_mx` votes, RPM states, TZ/HYP votes on GX
-GDSCR, whether `gfx3d_clk_src` parent PLL is up, GPU core liveness, SMMU/PAS,
-firmware.  A CX `hw_ctrl` bit31 = 1 does **not** imply GX is powered.
+- `cpr_ctrl` = `0x05061000 + 0x4000`
+- `fuse_base` = `0x00784000 + 0x1000`
+- `aging_allowed` = `0x05065204 + 4`
 
-Expected first blocker (to be confirmed by the A2b run): with no KGSL /
-regulator owner in UniXNU, GX GDSCR reads like the CX baseline
-(`SW_COLLAPSE=1`, `PWR_ON=0`) → **`gx-sw-collapsed`** ("no one has requested
-GX; owner missing"); GFX3D branch is expected off (`GFX3D_CBCR` enable=0 /
-nibble 8).  `gxFirstBlocker()` classifies the observed word as
-`gx-sw-collapsed`, `gx-hw-control`, `gx-sw-override`, `gx-requested-no-feedback`,
-`gx-pwr-on`, `gx-pwr-on-collapsed`, `gx-gdscr-invalid` or
-`gx-read-not-performed`.  These are observations, **not a write permit**.
+Its `/thread@0/regulator` is `regulator-name = "gfx_corner"` with
+`qcom,cpr-corners = 8`, `qcom,cpr-fuse-corners = 4`,
+`qcom,cpr-fuse-combos = 8`, `qcom,cpr-corner-fmax-map = [1, 3, 5, 8]`,
+eight `qcom,corner-frequencies` matching the GFX table,
+`qcom,mem-acc-voltage = [1, 1, 1, 2, 2, 2, 2, 2]`, a 512-byte target-quotient
+array, a 512-byte RO scaling-factor array, and an aging reference corner 8 at
+`0x109a00` uV.  `cpr3-mmss-regulator.c` / `cpr3-regulator.c` read on-die
+fuses, adjust target quotients, calculate open-loop voltages, run aging, and
+program the CPR4 open/closed-loop state.  `cpr3_regulator_set_voltage()`
+only stores a corner while the regulator is disabled; `regulator_enable()`
+turns on the underlying supply and then updates CPR state.  The actual
+calibrated voltage for this part is therefore **not derivable from DTB** and
+must not be replaced with a guessed MMIO value.
 
-## 3. A2b probe transaction
+The CPR4 supplies are:
 
-Default off (`cb-gpu-a2b=1`), mutually exclusive with `w1`, `cb-gpu-a1`,
-`cb-gpu-a2a`, `cb-gpu-a2a1`, `cb-gpu-a2a2`, `cb-gpu-a2a3`; same debug/serial/
-sinks policy, board identity and pinned resource plan as A2a.3.
+- `vdd-supply` -> `pm8005_s1` at
+  `/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400`,
+  `compatible = "qcom,qpnp-regulator"`, `reg = <0x1400 0x100>`,
+  `qcom,enable-time = 500` us, 516000..1088000 uV.  This is an **SPMI**
+  regulator, not an RPM-SMD regulator.
+- `mem-acc-supply` -> `gfx_mem_acc_corner` at `/soc/regulator@1fcf004`,
+  `compatible = "qcom,mem-acc-regulator"`, `reg = <0x1fcf004 4>`,
+  `acc-sel-l1` bit position 0, size 1, `corner-acc-map = [1, 0]`.
 
-Write set is unchanged from A2a.3: GCC `0x00046040` bit0 <= 2 writes
-(BIMC_GFX hold/release) and GPUCC/CX GDSCR `0x05066004` bit0 <= 2 writes
-(`SW_COLLAPSE` request/withdraw).  No writes to GX/GFX3D/PLL/CPR/RPM/reset/
-clamp.  Reuses the bounded `mach_absolute_time` `spinForUs` waits and the
-A2a.3 admission/late-on/withdraw state machine.
+The shared MX target is `/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level`
+(`regulator-name = "pm8998_s9_level"`), `qcom,set = <3>`, level range 16..384.
+Its parent `/soc/qcom,rpm-smd/rpm-regulator-smpa9` is a
+`qcom,rpm-smd-regulator-resource` with `qcom,resource-name = "rwmx"`,
+`qcom,resource-id = <0>`, and `qcom,regulator-type = <1>` (SMPS).  The 384
+value is an RPM **level**, not 384 uV.  This resource is shared with other
+owners, so the GPU path requires a coordinated vote and a matching reverse
+vote; it cannot be treated as an exclusive GPU rail.
 
-GX read points (`readGxSample`: GDSCR 0x05066094, GFX3D_CMD_RCGR 0x05066070,
-GFX3D_CBCR 0x05066098):
+## 4. Normal GDSC sequence and the one-time probe writes
 
-1. **pre** — before holding BIMC (only if `GPU_CFG_AHB` is on);
-2. **on** — only after the CX request's `hw_ctrl` feedback shows bit31=1
-   with `feedback_valid`, no error and no late-on, and before the CX
-   withdraw; timeout/conflict skips the GX read and goes straight to rollback;
-3. **post** — after the CX withdraw / BIMC release.
+PVT1 `gdsc_gpu_gx` is `/soc/qcom,gdsc@5066094` with `base=0x05066094`,
+`domain_addr=0x05065130`, `sw_reset=0x05066090`, `qcom,retain-periph`,
+`qcom,reset-aon-logic`, `qcom,force-enable-root-clk`, and `parent-supply`
+pointing to `gfx_vreg`/`gfx_corner`.  It does not set `qcom,skip-logic-collapse`, so
+`toggle_logic` is true.  `gdsc_probe()` also clears `HW_CONTROL` and
+`SW_OVERRIDE` and programs the GDSCR wait fields once; the LN `gdsc_enable()`
+sequence is not valid without that owner state.  The current read-only A2b
+value `0x00222001` has wait bits `0x222`, whereas the `gdsc_probe()` default
+would program `EN_FEW_WAIT = 8` (`0x282000`); the simulation therefore
+tracks `gdscr_init_applied` and rejects `gx-gdscr-wait-unverified` until an
+owner proves the probe configuration.  This is not a reason to write GX now.
 
-The probe logs `CB-GA2B stage=gx probed=... blocker=... evidence=...`
-`pre[...] on[...] post[...]` plus the standard A2a.3 `summary`/`done`, and
-keeps all hold-period logging deferred until after rollback.
+With that prerequisite, the normal `gdsc_enable()` order is:
 
-## 4. Minimal next reversible experiment (proposal only, not armed)
+1. hold the `core_root_clk` reference (`gfx3d_clk_src`, because
+   `force-enable-root-clk` is present);
+2. assert the `BLK_ARES` bit 0 of `GPU_GX_BCR` for at least 1 us, then de-assert it;
+3. assert `GMEM_RESET` bit 4 on `GPUCC_GX_DOMAIN_MISC` for at least 1 us,
+   then de-assert it;
+4. clear `GMEM_CLAMP_IO` bit 0;
+5. read `GX_GDSCR`; if `HW_CONTROL=1`, return `-EBUSY`;
+6. clear `SW_COLLAPSE` (1 -> 0 request), wait 1 us, poll base `PWR_ON` bit 31
+   up to the default 100 us (no `hw_ctrl_addr`, no retry);
+7. release the temporary root-clock reference.
 
-After A2b confirms `gx-sw-collapsed` / `GFX3D off` and the gates are clean,
-the smallest possible reversible next experiment would be a single GX GDSCR
-`SW_COLLAPSE` clear (0→1→0) while CX is held, with the same admission gate
-(gates on, `GX_GDSCR` fresh re-read shows `SW_COLLAPSE=1`, `HW_CONTROL=0`,
-`SW_OVERRIDE=0`, `PWR_ON=0`), `gds.c`-faithful 100 us poll on base `PWR_ON`
-(no `hw_ctrl_addr`), `core_root_clk` (gfx3d_clk_src) state observation, and
-reverse-order withdrawal before releasing CX/BIMC.  It would require its own
-review of owner (kgsl vdd regulator absent), CPR4 `gfx_corner` / `vdd_gpucc`
-/ `vdd_mx` votes and TZ votes — none of which A2b can prove.  A2b does not
-perform it and its read-only results are not a write permit.
+The disable path is the reverse of the owner order: while the clock is held,
+check `HW_CONTROL`, set `SW_COLLAPSE` (0 -> 1 withdrawal), poll `PWR_OFF` for
+up to 100 us (GX has no `qcom,no-status-check-on-disable`), set
+`GMEM_CLAMP_IO`, then release the root clock.  `kgsl_pwrctrl` wider order is
+`pwrrail` (`vddcx` then `vdd`, CX then GX) -> `clk` -> `axi`; its disable path reverses that with
+`axi` off, `clk` off, then GX rail and CX rail.  `enable_gfx_crc()` is a
+different, one-time probe-time CRC calibration sequence and is not the
+normal `gdsc_enable()` request path.
+
+## 5. What is still missing before an actual GX write experiment
+
+A first blocker is not a GX bit that merely needs to be set: the A2b observation
+`gx-sw-collapsed` only records the current no-request state.  The next actual
+missing owner/interface is:
+
+1. a shared `pm8998_s9_level` RPM-SMD `rwmx`/id 0 level-vote provider with a
+   documented current-owner, ack, and reverse-vote path;
+2. a CPR4/PM8005 S1/SPMI plus `gfx_mem_acc_corner` regulator provider that
+   runs the fuse calibration and exposes `gfx_corner` safely;
+3. a graphics clock/PLL and GDSC-probe owner for `gfx3d_clk_src` and the
+   one-time GDSCR wait/control-field setup.
+
+The current UniXNU tree has no regulator/SPMI/CPR4 framework for this path,
+and the existing Wi-Fi diagnostic RPM code is not a reusable regulator vote
+API: it only performs a diagnostic VERSION/open exchange and one malformed
+`zzzz/lvlv` request/reply check.  Reusing it would violate the requirement
+to avoid a second RPM consumer and would not establish a voltage vote or its
+rollback.  The minimum independent verification before any GX request is
+therefore a bounded, reversible `pm8998_s9_level` vote through that shared
+owner, with request/reply correlation and reverse-vote evidence, plus an
+offline check of the CPR4/clock prerequisites.  Do not substitute 180MHz,
+corner 1, MX 0x80, or any raw RPM/CPR4 number for that missing owner.
+
+## 6. A2b.1 serial and host-only changes
+
+`CheeseburgerGpuA2BCore.h` now models the complete future enable/rollback
+sequence in `simulateGxPowerCycle()` and `GxStep`, including the BCR pulse,
+AON/GMEM reset, clamp, `HW_CONTROL` checks, `PWR_ON`/`PWR_OFF` waits, reverse
+votes, and retained-resource outcomes.  It is pure logic and is **not wired**
+to the I/O adapter; `CheeseburgerGpuA2B.h` contains no GX/GFX3D write.
+The only MMIO writes remain BIMC_GFX bit 0 (2) and CX GDSCR bit 0 (2), and
+no new GX writes are added.
+
+The A2b serial format is split into short lines so the previous 252-byte
+chat-line limit cannot truncate the evidence: `gxpre`, `gxon`, and `gxpost`
+each report `v=1` and raw `gdscr/rcgr/cbcr`, or `v=0 result=not-read` when
+the corresponding read was not performed; CX `cxreq`/`cxwithdraw`/`stage=done`
+are separate.  Host tests compute a conservative worst-case length with
+32-byte `%s` fields and 20-digit `%llu` fields and require every `CB-GA2B`
+line to remain at most 160 bytes.  Hold-period logging remains deferred until
+after rollback.

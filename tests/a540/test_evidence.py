@@ -337,5 +337,40 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertEqual(4096, firmware["vendor_image"]["ext4"]["block_bytes"])
 
 
+    def test_gfx_power_evidence_pins_offsets_fmax_cpr4_and_shared_mx(self):
+        board = load("20g81-board-inventory.json")["board"]
+        power = board["gfx_power"]
+        self.assertEqual(power["gpucc_window"],
+                         {"base": "0x5065000", "size": 36864,
+                          "aliased_by_gpucc_and_gfxcc": True})
+        addresses = {row["name"]: (row["offset"], row["address"])
+                     for row in power["gpucc_register_map"]}
+        self.assertEqual(addresses["GPU_GX_BCR"], ("0x1090", "0x5066090"))
+        self.assertEqual(addresses["GPU_GX_GDSCR"], ("0x1094", "0x5066094"))
+        self.assertEqual(addresses["GPUCC_GFX3D_CMD_RCGR"], ("0x1070", "0x5066070"))
+        self.assertEqual(addresses["GPUCC_GFX3D_CBCR"], ("0x1098", "0x5066098"))
+        self.assertEqual(addresses["GPUCC_CXO_CBCR"], ("0x1020", "0x5066020"))
+        self.assertEqual(addresses["GPUCC_GX_DOMAIN_MISC"], ("0x130", "0x5065130"))
+        target = power["initial_target"]
+        self.assertEqual((target["pwrlevel_index"], target["frequency_hz"],
+                          target["gfx_corner"], target["mx_level"]),
+                         (6, 257000000, 2, "0x80"))
+        self.assertEqual(target["first_nonzero_table_row"],
+                         {"frequency_hz": 180000000, "gfx_corner": 1, "mx_level": "0x80"})
+        self.assertEqual(power["fmax"]["gfx3d_speedbin0"][1]["mx_level"], 0x80)
+        self.assertEqual(power["fmax"]["mx_speedbin0"][-1]["mx_level"], 0x180)
+        cpr = power["cpr4"]
+        self.assertEqual(cpr["corner_fmax_map"], [1, 3, 5, 8])
+        self.assertEqual(cpr["mem_acc_voltage"], [1, 1, 1, 2, 2, 2, 2, 2])
+        self.assertFalse(cpr["calibration"]["actual_runtime_voltage_derivable_from_dtb"])
+        self.assertEqual(cpr["pm8005_s1"]["transport"], "spmi")
+        self.assertEqual(cpr["pm8005_s1"]["compatible"], ["qcom,qpnp-regulator"])
+        shared = power["shared_mx"]
+        self.assertEqual((shared["transport"], shared["resource_name"],
+                          shared["resource_id"], shared["max_level"]),
+                         ("rpm-smd", "rwmx", 0, 384))
+        self.assertTrue(shared["must_use_single_owner"])
+
+
 if __name__ == "__main__":
     unittest.main()

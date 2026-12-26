@@ -48,6 +48,323 @@
         }
       }
     },
+    "gfx_power": {
+      "blockers": [
+        "PM8005 S1 is an SPMI qpnp-regulator; UniXNU has no regulator/SPMI owner for it.",
+        "CPR4 gfx_corner requires on-device fuse calibration and a regulator provider; DT corner values do not establish the calibrated voltage.",
+        "pm8998_s9_level is a shared RPM-SMD rwmx/id 0 resource; no reusable GPU vote API is present and opening a second RPM transport is forbidden.",
+        "gfx3d_clk_src/core_root_clk and the GDSC probe-time GDSCR wait/control-field configuration still lack a single qualified owner."
+      ],
+      "cpr4": {
+        "aging_allowed": {
+          "base": "0x5065204",
+          "name": "aging_allowed",
+          "size": 4
+        },
+        "aging_ref_corner": 8,
+        "aging_ref_voltage_uv": 1088000,
+        "calibration": {
+          "actual_runtime_voltage_derivable_from_dtb": false,
+          "fuse_driven": true,
+          "note": "CPR4 reads on-die fuses, target quotients and scaling factors, then programs open/closed-loop state; do not use DT corner numbers as raw MMIO writes.",
+          "requires_device_fuse_read_and_controller_programming": true
+        },
+        "compatible": [
+          "qcom,cpr4-msm8998-v2-mmss-regulator"
+        ],
+        "corner_fmax_map": [
+          1,
+          3,
+          5,
+          8
+        ],
+        "corner_frequencies_hz": [
+          180000000,
+          257000000,
+          342000000,
+          414000000,
+          515000000,
+          596000000,
+          670000000,
+          710000000
+        ],
+        "corners": 8,
+        "ctrl_name": "gfx",
+        "fuse_base": {
+          "base": "0x784000",
+          "name": "fuse_base",
+          "size": 4096
+        },
+        "fuse_combos": 8,
+        "fuse_corners": 4,
+        "holder_path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+        "mem_acc_supply": {
+          "acc_sel_l1_bit_pos": 0,
+          "acc_sel_l1_bit_size": 1,
+          "compatible": [
+            "qcom,mem-acc-regulator"
+          ],
+          "corner_acc_map": [
+            1,
+            0
+          ],
+          "label": "gfx_mem_acc_corner",
+          "max_uv": 2,
+          "min_uv": 1,
+          "mmio": [
+            {
+              "base": "0x1fcf004",
+              "name": "acc-sel-l1",
+              "size": 4
+            }
+          ],
+          "path": "/soc/regulator@1fcf004",
+          "phandle": "0xd1",
+          "property": "mem-acc-supply"
+        },
+        "mem_acc_voltage": [
+          1,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "path": "/soc/cpr4-ctrl@5061000",
+        "pm8005_s1": {
+          "compatible": [
+            "qcom,qpnp-regulator"
+          ],
+          "enable_time_us": 500,
+          "max_uv": 1088000,
+          "min_uv": 516000,
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+          "reg_base": "0x1400",
+          "reg_size": 256,
+          "transport": "spmi"
+        },
+        "regions": [
+          {
+            "base": "0x5061000",
+            "name": "cpr_ctrl",
+            "size": 16384
+          },
+          {
+            "base": "0x784000",
+            "name": "fuse_base",
+            "size": 4096
+          },
+          {
+            "base": "0x5065204",
+            "name": "aging_allowed",
+            "size": 4
+          }
+        ],
+        "regulator_name": "gfx_corner",
+        "ro_scaling_factor_bytes": 512,
+        "target_quotients_bytes": 512,
+        "vdd_supply": {
+          "label": "pm8005_s1",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+          "phandle": "0xd0",
+          "property": "vdd-supply"
+        },
+        "voltage_floor_cells": 8
+      },
+      "dependency_summary": [
+        "gdsc_gpu_gx.parent-supply -> CPR4 gfx_corner (eight corners, v2)",
+        "gfx_corner.vdd-supply -> pm8005_s1 (SPMI qcom,qpnp-regulator)",
+        "gfx_corner.mem-acc-supply -> gfx_mem_acc_corner",
+        "gfxcc.vdd_gpucc-supply -> CPR4 gfx_corner",
+        "gfxcc.vdd_mx/vdd_gpu_mx -> pm8998_s9_level (RPM-SMD rwmx id 0)",
+        "gfx3d_clk_src vdd_class -> vdd_gpucc (CPR4) + vdd_mx (shared MX)",
+        "gpucc_mx_clk vdd_class -> vdd_gpu_mx (same shared MX handle)"
+      ],
+      "fmax": {
+        "gfx3d_speedbin0": [
+          {
+            "frequency_hz": 0,
+            "gfx_corner": 0,
+            "mx_level": 0
+          },
+          {
+            "frequency_hz": 180000000,
+            "gfx_corner": 1,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 257000000,
+            "gfx_corner": 2,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 342000000,
+            "gfx_corner": 3,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 414000000,
+            "gfx_corner": 4,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 515000000,
+            "gfx_corner": 5,
+            "mx_level": 256
+          },
+          {
+            "frequency_hz": 596000000,
+            "gfx_corner": 6,
+            "mx_level": 256
+          },
+          {
+            "frequency_hz": 670000000,
+            "gfx_corner": 7,
+            "mx_level": 384
+          },
+          {
+            "frequency_hz": 710000000,
+            "gfx_corner": 8,
+            "mx_level": 384
+          }
+        ],
+        "mx_speedbin0": [
+          {
+            "frequency_hz": 0,
+            "mx_level": 0
+          },
+          {
+            "frequency_hz": 180000000,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 257000000,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 342000000,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 414000000,
+            "mx_level": 128
+          },
+          {
+            "frequency_hz": 515000000,
+            "mx_level": 256
+          },
+          {
+            "frequency_hz": 596000000,
+            "mx_level": 256
+          },
+          {
+            "frequency_hz": 670000000,
+            "mx_level": 384
+          },
+          {
+            "frequency_hz": 710000000,
+            "mx_level": 384
+          }
+        ],
+        "table_only_not_a_write_permit": true
+      },
+      "gfxcc_compatible": [
+        "qcom,gfxcc-8998-v2"
+      ],
+      "gpucc_register_map": [
+        {
+          "address": "0x5065130",
+          "name": "GPUCC_GX_DOMAIN_MISC",
+          "offset": "0x130"
+        },
+        {
+          "address": "0x5066004",
+          "name": "GPU_CX_GDSCR",
+          "offset": "0x1004"
+        },
+        {
+          "address": "0x5066008",
+          "name": "GPU_CX_HW_CTRL",
+          "offset": "0x1008"
+        },
+        {
+          "address": "0x5066020",
+          "name": "GPUCC_CXO_CBCR",
+          "offset": "0x1020"
+        },
+        {
+          "address": "0x5066070",
+          "name": "GPUCC_GFX3D_CMD_RCGR",
+          "offset": "0x1070"
+        },
+        {
+          "address": "0x5066090",
+          "name": "GPU_GX_BCR",
+          "offset": "0x1090"
+        },
+        {
+          "address": "0x5066094",
+          "name": "GPU_GX_GDSCR",
+          "offset": "0x1094"
+        },
+        {
+          "address": "0x5066098",
+          "name": "GPUCC_GFX3D_CBCR",
+          "offset": "0x1098"
+        }
+      ],
+      "gpucc_window": {
+        "aliased_by_gpucc_and_gfxcc": true,
+        "base": "0x5065000",
+        "size": 36864
+      },
+      "hwio_reference": {
+        "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+        "path": "include/dt-bindings/clock/msm-clocks-hwio-8998.h",
+        "registers": {
+          "GPUCC_CXO_CBCR": "0x1020",
+          "GPUCC_GFX3D_CBCR": "0x1098",
+          "GPUCC_GFX3D_CMD_RCGR": "0x1070",
+          "GPUCC_GX_DOMAIN_MISC": "0x130",
+          "GPU_GX_BCR": "0x1090"
+        },
+        "repository": "https://github.com/LineageOS/android_kernel_oneplus_msm8998",
+        "sha256": "38b29e3327e977d2d8e405ff73d8a856536fd0ef8d9e1c0c44ea32394ac86461"
+      },
+      "initial_target": {
+        "first_nonzero_table_row": {
+          "frequency_hz": 180000000,
+          "gfx_corner": 1,
+          "mx_level": "0x80"
+        },
+        "fmax_row_index": 2,
+        "frequency_hz": 257000000,
+        "gfx_corner": 2,
+        "mx_level": "0x80",
+        "note": "Stock KGSL default comes from qcom,initial-pwrlevel; the first nonzero FMAX row is table data and not a write value.",
+        "pwrlevel_index": 6
+      },
+      "shared_mx": {
+        "aliases": [
+          "vdd_mx",
+          "vdd_gpu_mx"
+        ],
+        "label": "pm8998_s9_level",
+        "max_level": 384,
+        "min_level": 16,
+        "must_use_single_owner": true,
+        "path": "/soc/qcom,rpm-smd/rpm-regulator-smpa9/regulator-s9-level",
+        "regulator_type": 1,
+        "resource_id": 0,
+        "resource_name": "rwmx",
+        "rpm_resource_parent": "/soc/qcom,rpm-smd/rpm-regulator-smpa9",
+        "set": 3,
+        "shared": true,
+        "transport": "rpm-smd"
+      }
+    },
     "kgsl": {
       "bus_cases": 13,
       "clock_names": [
