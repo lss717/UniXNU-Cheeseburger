@@ -259,3 +259,18 @@ Blockers retained for the next hardware phase:
    are not qualified.
 4. No CPU-side hardware access was performed. No GPU power, RPM vote, SMMU
    programming, firmware load, queue submit or pixel test is claimed.
+
+
+## CPR4/QFPROM read-path qualification (A2b.6)
+
+`20g81-cpr4-fuse-read-path.json` is emitted by `qfprom_read_path_audit.py`.
+It pins the PVT1 CPR4 fuse window at `0x00784000+0x1000`, verifies the LineageOS
+`9932c9e3` field/read path hashes, and records Hakios
+`63fc2b4633bac3af8e57dadab9f5a8d4cb940438` `hakios.adreno.c` as a sibling
+`ml_io_map` corrected-fuse precedent only. It keeps
+`hardware_read_allowed=false`: XNU mapping/XPU/TZ permission and one-owner/race
+freedom for MSM8998 remain unproven. The Android dmesg absence of nonzero
+`fuse_corner[N] offset=` lines is recorded as `candidate-zero-from-log-absence`,
+not as a hardware fuse value. No raw fuse rows are stored; a future approved
+capture must pass `cpr4_fuse_capture.py` and contain only rows 39, 41, 65, 66
+and 100.
