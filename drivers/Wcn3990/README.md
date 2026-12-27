@@ -1018,8 +1018,10 @@ timing sweep.
 
 ## AL — MODEM.MDT metadata authentication (w1=34)
 
-Independent diagnostic, default off (`probe >= 1 && probe <= 34`; w1=1..33
-and no-w1 unchanged). It is tagged `CB-AM` on the wire to avoid reusing AK's
+Independent diagnostic, default off (`probe >= 1 && probe <= 34` at the AL
+commit; the later A4 dispatcher extends the range to 35 while keeping
+`w1=34` on the original 201203 profile). It is tagged `CB-AM` on the wire to
+avoid reusing AK's
 `CB-AL`. It repeats the validated AA→Z clocks/proxy/MBA setup and the split
 CORE_ARES/GFMUX/STOP_CORE sequence, then the same AI/AJ early and late RMB
 samples. Once `pbl==1` and `mba in {1,2}` is observed, it calls
@@ -1131,7 +1133,8 @@ MODEM.Bxx, or wait for `STATUS_AUTH_COMPLETE (0x4)`.
 
 ## AM — offline modem load manifest, DTB/budget audit and next-stage gates
 
-No `w1=35` kernel mode, boot image or device boot was produced in this round.
+No `w1=35` kernel mode, boot image or device boot was produced in this AM
+round; `w1=35` is assigned later to the isolated 200908 A4 profile below.
 The real-segment preflight cannot be made truthful on the current image: the
 25 `MODEM.Bxx` payloads total 56,674,085 bytes and the ABL ramdisk window has
 only 8,384,512 bytes of headroom (see below). A mode that checked only the
@@ -1806,3 +1809,156 @@ format strings and `runModemInspect`/`readModemInspectFile`; the UFS `-Werror`
 compile log is zero bytes. Windows `tests/build/test_cheeseburger*.py` is
 102/102 and the Mac host/driver checks pass. The image is packed but not
 booted; an explicit hardware-test instruction is still required.
+
+## A4 — isolated 200908 MBA/MDT authentication profile (w1=35)
+
+### Old AL audit and retained fallback
+
+The original AL baseline was built at commit
+`f9f32932d94fd0143a4d545e85f7c98bbdcf3331` and packed at
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\cheeseburger-f9f3293-id-20g81-wifi-al-persist.img`
+(81,383,424 B; SHA-256
+`0e64814030748294ecd3ee9636686072936419ea9d5ebccdec64802f4587cfb2`).
+Its payload kernel (`7ef00696b15df4c23cd74f686b9e8911be30d51b63f24f99e27d9e489d1a9bb5`)
+contains the 201203 pair only: MBA.MBN 230,056 B
+`1ed9ea23ed10195763ce5547686d62d3619424e37906785741416ef07ef0e66e`
+once at `0x3aec0`, and MODEM.MDT 8,412 B
+`f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`
+once at `0x73168`; neither 200908 blob occurs in that image. The archived
+`legacy-al-embedded-scan.json` records those counts.
+
+That older builder checked MBA only as an ELF in the 52 B..2 MiB size window
+and recorded its digest without comparing it to a pinned value. It pinned the
+old MDT size/hash, but the runtime `w1MssMdtAuth` checked only the 8,412-byte
+length and the ELF header (`phoff=52`, `phentsize=32`, `phnum=30`,
+`entry=0x8d000000`). It did not prove the MBA digest, the B00+B01 split,
+the 30 program headers or the 28 loadable-segment boundaries. The successful
+`CB-AM` hardware authentication (201203 firmware) therefore cannot be reused
+as evidence for the live 200908 firmware, whose MBA and MDT digests both differ.
+
+The original AL image and the strict A3 200908 verifier image remain outside
+Git as rollback evidence. The A4 change does not alter default build
+behavior or any device partition, and `w1=34` remains the old-profile selector when an old
+AL-equivalent build embeds the 201203 pair. A4 images embed the 200908 pair
+only, so `w1=34` is intentionally rejected on the A4 image.
+
+### Same-version 200908 profile and build gating
+
+New host-side metadata lives in `scripts/cheeseburger_mss_auth_profile.py`
+with the no-firmware header `drivers/CheeseburgerInput/CheeseburgerMssAuthCore.h`.
+The 200908 profile is derived from the audited OEM
+`cheeseburger_23_O.01_200908_repack.zip` rescue image and pins:
+
+- MBA.MBN 230,056 B, SHA-256
+  `1aeb6aad7e5f08d48ce5d5fcef8efd86693a8ef9f718bc68f28b81c006325309`;
+- MODEM.MDT 8,412 B, SHA-256
+  `1f1161b535c3697f87637b21f5b4f6d5f161607909dad357d752eea18cc8ac68`;
+- MODEM.B00 1,012 B, SHA-256
+  `1cf9df57e7b0e107b4dcc14c66ba7652ff51a9fa67ffe2c1e615c9ae19e06917`;
+- MODEM.B01 7,400 B, SHA-256
+  `7308df54fdcc8d609e6170056f4d0f9823132bd1927e0a53a71704bd35193b83`;
+- exact `B00 || B01 == MDT` equality;
+- a 30-entry ELF32 program-header table with 28 loadable segments, 25
+  file-bearing segments, zero-only indices `[15,19,29]`, PH14
+  `filesz=memsz=1188`, PH17 `filesz=15683641, memsz=31154176`, span
+  `0x8d000000..0x94000000`, `sum_filesz=56674141`,
+  `sum_memsz=116483561`, `sum_zero_fill=59809420` and `gap_total=956951`.
+
+The legacy 201203 profile is retained in the same table with its own full
+MBA/MDT/B00/B01 digests, 1196-byte PH14, 15,683,577-byte PH17, `sum_filesz`
+56,674,085, `sum_memsz` 116,479,473, `sum_zero_fill` 59,805,388 and
+`gap_total` 961,039. Both the host validator and runtime `classifyPair()`
+reject old-MBA/new-MDT, new-MBA/old-MDT, unknown digests and partial B00/B01
+inputs. Host tests cover every mixed pair and each layout boundary.
+
+`scripts/build-cheeseburger-input.py` accepts two mutually exclusive input
+sets. The legacy set still uses `CHEESEBURGER_MBA_IMAGE` and
+`CHEESEBURGER_MODEM_MDT` (optional B00/B01). The isolated 200908 set requires
+all four variables `CHEESEBURGER_MBA_200908_IMAGE`,
+`CHEESEBURGER_MODEM_MDT_200908`, `CHEESEBURGER_MODEM_B00_200908` and
+`CHEESEBURGER_MODEM_B01_200908`. With no inputs all four image blob ranges
+remain empty stubs and normal builds are unchanged. With 200908 inputs the
+archive embeds
+`_cb_mba_200908_image`..`_end` and `_cb_modem_mdt_200908_image`..`_end` once
+each; `input-build-report.json` records the profile, B00+B01 equality, layout
+summary and embedded counts.
+
+### Runtime path and safety boundary
+
+`w1=35` is a separate, default-off selector. It validates both embedded blobs
+with runtime SHA-256 and the same 28-segment layout check, logs
+`CB-AN n=4 auth profile=200908 ...`, and then follows the existing AL
+split-release/early-RMB/late-RMB sequence. When `pbl=1` and `mba in {1,2}` is
+observed, it calls the same metadata-only path with the 200908 MDT:
+
+- metadata staging remains `0x94600000/0x3000`, the upper half of the 2 MiB
+  `pil_mba_mem` pool, disjoint from the 1 MiB MBA at `0x94500000`;
+- copy 8,412 bytes, `dsb sy`, read back all bytes, then release the CPU map;
+- one `MEM_PROT_ASSIGN` HLOS→MSS_MSA transfer for only that 0x3000 range;
+- write only RMB `PMI_CODE_LENGTH=0`, `PMI_META_DATA=0x94600000` and
+  `CMD_META_DATA_READY=1`;
+- poll RMB status for at most 10 s, accepting only `0x3` and stopping on a
+  negative value or timeout;
+- attempt exactly one MSS_MSA→HLOS return of the same range and report
+  `ok=1` only when status is 3 and the return rc is 0.
+
+From the STOP_CORE clear onward the path reads only RMB; it never falls back
+to Q6 reads. It adds no SCM operation type, does not share the 112 MiB modem
+range, does not load MODEM.Bxx or start the full baseband, and does not touch
+Data or OTG.
+
+### Offline validation and packed artifact
+
+The A4 implementation is committed as `4b98bbd3` and the digest-initializer
+fix as `6ddda5c3` (`6ddda5c3e6e1dc7d50d9675417153771457d21de`). Mac built the
+audited 200908 profile with `-Werror` object audit passing and all four host
+core tests passing; Windows and Mac each report 110/110 Cheeseburger Python
+tests (Mac's 6 external-sample skips are intentional). The full compile log
+still records the two pre-existing warnings (`CheeseburgerHaptics.h:57` shadow
+and the existing `readyUs/stepMs` narrowing); neither is in the new profile
+or authentication code. The profile-validation report records all pinned
+digests, `b00_b01_equals_mdt=true`, 30 PH / 28 loadable / 25 files and all
+layout totals.
+
+The packed image is outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a4-auth-200908-6ddda5c3-20261227-1929\cheeseburger-6ddda5c3-20g81-a4-auth-200908.img`
+(also mirrored from Mac `/Users/lss/ios16/ab-runs/a4-auth-200908-6ddda5c3-20261227-1929/`):
+81,383,424 B, SHA-256
+`55b7cd323e0dfb344af44313bda792ac23bc7ed90cc8becdf0a655b91241a354`.
+Payload is `677220d9...55a89e`; payload-kernel is
+`689052a1...97b76b22`; pre-pack kernel is `9d533326...e502591`; ADT is
+`3e41f6ec...92f3039`; trust cache is `b49eef61...ba87290` and GPU addon is
+`f67fd641...f1a6a`. The archive is `16f0653c...edcf755b`.
+
+The command line is 994 B + NUL = 995/1024 bytes, with `cufsroot=1`,
+`offline-scaler-cpu=1`, `w1=35`, and no `cufsmodem=1`,
+`cufsmodemverify=1` or `w1=34`. ADT `/chosen/unixnu-log` is verified as
+`debug=1`, `sinks=2`, `serial=1`. `verify.json` reports payload/kernel/ADT
+matches, trust-cache mapping and DarwinBoot cache validity all true. The
+image's embedded scan finds 200908 MBA/MDT once each at `0x3b050` and
+`0x732f8`, with both legacy 201203 blobs absent; the legacy AL scan finds the
+inverse and is archived beside it as `legacy-al-embedded-scan.json`.
+
+### Next hardware acceptance and stop conditions
+
+**Status: A4 is packed and read-back verified, not booted. No fastboot, ADB or
+device state change was performed in this round.** Wait for an explicit user
+hardware-test instruction before a single temporary `fastboot boot` of the
+A4 image with `w1=35`; keep OTG off and Data unchanged. Because the live
+200908 pair differs from the successful old AL 201203 pair, a same-version
+AL-equivalent MBA_STATUS check is still meaningful evidence and should not
+be replaced by a loader-only preflight yet.
+
+Expected new lines are the `CB-AN ... auth profile=200908` summary (30 PH, 28
+loadable, 25 files, sums above), `CB-AN n=4 ready ...`, the MDT header and
+layout lines, `copy bytes=8412 ok=1`, `scm mss=0 size=3000`,
+`start meta=94600000 len=0 cmd=1`, status values ending at `raw=3(3)`, and
+`CB-AN n=4 done ... mba=3(3) ... timeout=0 mss=0 hlos=0 ok=1`. Intermediate
+status values may vary, but final status must be 3. Heartbeats, root media,
+Data and the desktop must remain stable with no panic, 900E or UFS timeout.
+
+Stop immediately without retry or automatic reboot on any profile rejection
+(`mba-size`, `mdt-size`, `mixed-profile`, `unknown-profile`,
+`profile-mismatch` or a layout error), `layout mdt` `ok=0`, copy failure,
+nonzero `toMss`/`toHlos`, negative or timed-out RMB status, failure to reach
+`mba=3(3)`, any panic/900E/UFS timeout/reset, or root/Data/desktop regression.
