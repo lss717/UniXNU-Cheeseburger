@@ -167,3 +167,47 @@ and the Mac worktree was clean after the build.
 This image is ready for a **single explicitly authorized read-only boot**; it
 has not been started on the phone. Stop on any non-`ok` result, fault, timeout,
 unexpected mapping/owner/consumer/lane state, or any nonzero write counter.
+
+## On-device read-only result (2026-12-27)
+
+With explicit user authorization, one temporary `fastboot -s 16149951 boot`
+was executed for the verified image `529fb9a0...`; return code was 0 and the
+command took 12,175 ms. No flash, erase, Data reset, PMIC/RPM write or GPU
+power action was performed. Capture ran for 300 s on COM11 and recorded 6,710
+UXNL1 frames / 5,554,652 payload bytes.
+
+The probe passed:
+
+- `map result=ok matches=1 apid=1 own=0 raw=00051400`, PPID `0x514`, SID 5,
+  peripheral `0x14`, owner raw `00000000`, write/IRQ owner EE0;
+- known consumers `a0=4 a1=218 a2=219 r=-1 o=-1 active=5 scan=11`, owners all
+  zero, lanes `h=6/0/0 t=16/0/0 c=0/0/0`;
+- local probe lane `before 0/0/0`, after `g=7 a=0 p=0`;
+- identity `ok type=1c subtype=0a reads=2`;
+- `capture result=success reads=5 wr_txn=0 wr_cb=0`;
+- configuration matches the A2b.4 reference exactly: set `02f0/752000`, mode
+  `06/auto`, enable `00/0`, ULS `0460/1120000`, step `81/4363`, summary
+  `disabled`, baseline `internal=1 reference=1 drift=0 compat=1`;
+- `writes obsreads=7 obs_cmd=7 pmicwr=0 provider_wr=0 wr_cb=0 err=0` and
+  `stage=done result=ok obsreads=7 obs_cmd=7 pmicwr=0 provider_wr=0 wr_cb=0`.
+
+One capture event logged a USB sequence gap at sequence 5784 (`dropped=167`),
+well after the A2b14 probe frames 52/53, so no probe frame was dropped. A
+concurrent kernel log interleaved the prefix of the `probe-lane after` line
+(`56929733 CB-GA2B14 probe-lane after g=7 a=0 p=0`); the payload is intact and
+the clean `writes`/`done` lines independently report `obsreads=7 obs_cmd=7` and
+zero writes. The actual `com.txt` passed `verify_a2b14_com()` (`18` records,
+`result=ok`, `zero_pmic_write=true`).
+
+Stability: 4,739 heartbeats with IDs 2..4740, no missing IDs, all `stage=18`,
+all `err=0`; no `panic(`, `Kernel trap`, `Kernel data abort`, `Undefined
+kernel`, `900E` or `CUFSROOT FAIL`; `Data store mode=2` was present; final
+heartbeat showed `cpu=on=8` and `live=1/1/1080x1920`. `fastboot devices` was
+empty after the run and Apple USB COM11 remained enumerated.
+
+Compact evidence is `evidence/20g81-a2b14-on-device.json`. Full raw logs and
+the 300 s capture remain outside Git under
+`img/ab-runs/gpu-a2b14-readonly-a673ac19-20261227-2120/on-device-20261227-213709/`.
+This result proves only the read-only preflight scope; it does not establish
+global RPM/SPMI exclusivity, actual rail voltage, write acceptance or any
+voltage/clock/GX write permit.

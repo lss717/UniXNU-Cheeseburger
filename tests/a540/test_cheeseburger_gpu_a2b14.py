@@ -169,6 +169,48 @@ class CheeseburgerGpuA2B14ReadOnlyPreflightTests(unittest.TestCase):
         self.assertIn("'CheeseburgerGpuA2B14Core.h'", build_test)
         self.assertIn("'CheeseburgerGpuA2B14.h'", build_test)
 
+    def test_on_device_evidence_is_compact_successful_and_non_authorizing(self):
+        evidence = json.loads((ROOT / 'tools/a540/evidence/20g81-a2b14-on-device.json').read_text(
+            encoding='utf-8'))
+        result = evidence['a2b14']
+        self.assertTrue(result['gate_open'] and result['board_pass'])
+        self.assertEqual(result['mapping']['result'], 'ok')
+        self.assertEqual(result['mapping']['matches'], 1)
+        self.assertEqual(result['mapping']['apid'], 1)
+        self.assertEqual(result['ownership']['ppid'], '514')
+        self.assertEqual(result['ownership']['sid'], 5)
+        self.assertEqual(result['ownership']['owner'], 0)
+        self.assertEqual(result['ownership']['read_owner'], 'unknown')
+        self.assertEqual(result['identity']['result'], 'ok')
+        self.assertEqual(result['identity']['type'], '1c')
+        self.assertEqual(result['identity']['subtype'], '0a')
+        self.assertEqual(result['capture']['result'], 'success')
+        self.assertEqual(result['capture']['reads'], 5)
+        self.assertEqual(result['probe_lane_before'], [0, 0, 0])
+        self.assertEqual(result['probe_lane_after'], [7, 0, 0])
+        self.assertEqual(result['baseline'], {
+            'internal_ok': 1, 'reference_match': 1, 'drift': 0, 'compatible': 1})
+        for key in ('done', 'writes'):
+            self.assertEqual(result[key]['obsreads'], 7)
+            self.assertEqual(result[key]['obs_cmd'], 7)
+            self.assertEqual(result[key]['pmicwr'], 0)
+            self.assertEqual(result[key]['provider_wr'], 0)
+            self.assertEqual(result[key]['wr_cb'], 0)
+        self.assertEqual(result['done']['result'], 'ok')
+        self.assertEqual(result['com_parser']['result'], 'ok')
+        self.assertTrue(result['probe_lane_after_prefix_interleaved'])
+        self.assertEqual(evidence['capture']['gaps'],
+                         [{'boot': '0201b642', 'dropped': 167,
+                           'expected': 5784, 'seq': 5784}])
+        self.assertTrue(evidence['capture']['probe_before_gap'])
+        self.assertEqual(evidence['system']['heartbeat_missing_count'], 0)
+        self.assertEqual(evidence['system']['stage_non18'], 0)
+        self.assertEqual(evidence['system']['err_nonzero'], 0)
+        self.assertTrue(all(v == 0 for v in evidence['system']['fault_counts'].values()))
+        self.assertFalse(evidence['interpretation']['voltage_or_power_write_permit'])
+        self.assertEqual(evidence['image']['sha256'],
+                         '529fb9a0dbddb5ed8401bd69dd432c2ea4bc6062f882c60c5c49152bae7b65a4')
+
     def test_audit_rejects_tampered_adapter(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

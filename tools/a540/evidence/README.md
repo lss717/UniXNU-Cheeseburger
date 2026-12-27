@@ -389,3 +389,16 @@ keeps observer read-command MMIO writes distinct from PMIC peripheral writes
 and leaves global ownership, separate read owner, actual rail and write
 acceptance explicitly unknown. The report is `hardware_access=false`,
 `device_run=false`, `runtime_write_permit=false`.
+
+## A2b.14 on-device read-only result
+
+`20g81-a2b14-on-device.json` is the compact masked result of the single
+authorized run. The preflight returned `result=ok`: unique APID 1 / PPID
+`0x514`, EE0 ownership, FTS426 identity, five capture reads, seven observer
+commands, baseline drift 0 and zero PMIC/provider/write-callback writes. The
+capture had one post-probe USB sequence gap and one concurrent-log prefix
+interleaving on the `probe-lane after` line; the actual COM text still passed
+the A2b14 parser. Heartbeats 2..4740 were contiguous with `stage=18 err=0`, and
+no kernel fault signatures or `900E` were found. Raw logs remain outside Git;
+the compact record keeps voltage/power write permission false and leaves
+global owner, actual rail voltage and write acceptance explicitly unknown.
