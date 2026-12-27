@@ -1576,7 +1576,7 @@ and `summary.json` `4ed50d84289cd291d9321577a2818c00b01510fd25e9ce65173c3c704ba4
 A2 is limited to the GPT/BPB/version-file read check; firmware segment loading
 remains A3/A4 work and no SCM or modem load was performed here.
 
-### A3 full 25-file read/hash diagnostic (offline implemented, default-off)
+### A3 full 25-file read/hash diagnostic (hardware-tested; stopped at stage 6)
 
 `cufsmodemverify=1` adds a default-off, detached-thread diagnostic for the
 next verification step. It requires `cufsroot=1`, `cufsmodem=1`, a passed A2
@@ -1653,6 +1653,38 @@ The pack/verify report has payload `58509e50...d493b178`, embedded kernel
 and all payload/kernel/ADT/trust mapping checks true. The ADT logging properties
 are `debug=1`, `sinks=2`, `serial=1`; the embedded kernel contains all
 `CUFSMODVFY` format strings, `ufs-modem-verify-*` properties and the manifest
-entries, and the UFS `-Werror` compile log is zero bytes. The image is packed
-but **has not been booted**; an A3 hardware test still requires a separate
-explicit device-test instruction.
+entries, and the UFS `-Werror` compile log is zero bytes.
+
+A single authorized A3 `fastboot boot` on 2026-12-27 returned 0 in 12.198 s.
+After a 300 s CDC capture (6,743 UXNL1 frames; two USB capture gaps did not
+affect the A3 lines), the complete A3 output was:
+
+```text
+CUFSMODVFY start files=25 bytes=56674085 peak=18910000 max-reads=4096 max-blocks=16384
+CUFSMODVFY done ok=0 stage=6 files=0/25 bytes=0 reads=4 blocks=17 us=25952 peak=18910000 failed=13 reason=target-metadata
+```
+
+The four completed reads / 17 blocks are the BPB (1), both FAT16 mirrors (8),
+root directory (4) and `IMAGE` directory (4). Thus the BPB, FAT mirror
+equality, root `IMAGE` lookup and `IMAGE` directory read succeeded, and target
+13 (`MODEM.B14`) was rejected during directory metadata validation before the
+file loop: no file byte read, cluster-chain walk or SHA-256 comparison ran.
+This build did not log the actual `MODEM.B14` attributes/size/first-cluster or
+the failing sub-condition, so the failure is a real mismatch against the fixed
+AM manifest metadata but must not yet be attributed to a specific field or to
+a corrupt hash.
+
+The system remained stable and on the desktop: heartbeat IDs 2..4762 (4,761
+unique, no gaps), all `stage=18 err=0`, last `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`; zero panic/trap/abort/undefined/900E; `Data store
+mode=2` and the persistent RAM-block line present. `fastboot devices` was
+empty and Apple USB `COM11` remained enumerated after capture. Per the stop
+rule there was no retry, no SCM and no modem load. Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a3-cufsmodemverify-9bb1c71d-20261227-1542\on-device-20261227-155032\`:
+`com.txt` SHA-256 `c2153f3085e163b63024e5009f170d15b433a444fa1cc0d6afb973a3ad323a5e`,
+`summary.json` `5ab767b3533863a235272c4a996acd7a1923acd31cc944a0c36cdc927eb0944d`
+and `key-lines.txt` `b23cb4d2e3e4fcf2e05a447ae0f79b8ff936ddb8d81aa6b72d45675fc6c11403`.
+The next minimal step is a metadata-detail diagnostic that logs actual versus
+expected attribute, size and cluster for the first rejected target, then
+reconciles the live `IMAGE` directory against the offline AM manifest before
+any file-hash run is attempted again.
