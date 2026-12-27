@@ -587,7 +587,7 @@ void testOwnershipEvidenceGate()
     expectNoAction(sharePartial.nextAction());
 
     ShareReclaimFlow shareWrongModem;
-    assert(!shareWrongModem.init(shareEvidence(), {0x8d000800ULL, 0x07000000ULL},
+    assert(!shareWrongModem.init(shareEvidence(), {0x8d001000ULL, 0x07000000ULL},
                                  kNowTick, kBootSession));
     assert(shareWrongModem.evidenceError() == OwnershipEvidenceError::RangeMismatch);
     expectNoAction(shareWrongModem.nextAction());
