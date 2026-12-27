@@ -120,6 +120,16 @@ trust cache `b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290`,
 and firmware `0e2a5d3e3a1fd402b37dccb84e6e7bce3d9a15ff426c139b39cfddc3b0220f86`.
 Payload/kernel/ADT/trust verification is all true and the command line is
 1,018 B + NUL = 1,019/1,024 bytes with `cufsroot=1`, `offline-scaler-cpu=1`,
-`cufsmodem=1`, `cufsmodemverify=1`, no `w1=`. The strict image is packed but
-has not been booted; its expected full path is `files=25/25 bytes=56674141`
-with `reads=3478 blocks=13913`.
+`cufsmodem=1`, `cufsmodemverify=1`, no `w1=`. The strict image was booted once from fastboot on 2026-12-27 (`fastboot`
+returned 0 in 4.434 s; no flash/erase/write was performed). All 25 segment
+records logged `hash=1`, followed by `CUFSMODVFY done ok=1 stage=0 files=25/25
+bytes=56674141 reads=3478 blocks=13913 us=1584263 peak=18910000 failed=0
+reason=ok`; the 3,474 file reads plus 4 metadata reads account for the total.
+
+A 300 s COM11 capture then recorded 4,663 heartbeats spanning IDs 2..4666
+(only IDs 6 and 1413 were absent during dense output bursts); every captured
+heartbeat had `stage=18 err=0`, and the last state was `cpu=on=8`,
+`ui=stg=11`, `live=1/1/1080x1920`, with both SHNGROOT windows published and
+`Data store mode=2`. There were zero panic, 900E, UFS timeout/reset, verifier
+failure or unread events. This completes the read-only A3 verification for the
+200908 profile; A4 remains a separate review and was not entered.
