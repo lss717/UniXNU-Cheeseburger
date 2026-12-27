@@ -2232,9 +2232,10 @@ zero times. The reused owner trust cache is `b49eef61...ba87290`, GPU addon is
 
 ### Next hardware acceptance and stop conditions
 
-**Status: A6 is packed and read-back verified, not booted. No fastboot, ADB or
-device state change was performed. Wait for an explicit user instruction before
-one temporary `fastboot boot`; keep OTG off and Data unchanged.**
+**Status: the original A6 image (`200a730a...a51765`) was booted once on
+2026-12-27 and failed in the rehearsal at stage 7 because of a test-side
+B00/B01 comparison bug. It is superseded by A6b below and must not be reused.
+The device was left running; no automatic retry or reset was performed.**
 
 The single hardware acceptance run should capture COM for at least 300 s and
 require the complete `CUFSMODRHY` start/plan/28-segment/done sequence with
@@ -2245,3 +2246,54 @@ error, unexpected `cleanup=0`, ownership-related discovery, or subsystem fault.
 A5 remains the rollback image. This result does not authorize the full 112 MiB
 share, actual target segment writes, final modem authentication or Q6 boot; those
 remain a separately reviewed stage.
+
+### A6 first hardware result and A6b correction (not booted)
+
+The single authorized A6 boot returned fastboot `rc=0` in 12.217 s. The COM
+capture recorded 5,403 UXNL1 frames / 5,280,918 payload bytes (two reported USB
+frame gaps, none affecting heartbeat continuity). The complete A6 result was:
+
+```text
+t=79196976 CheeseburgerUfs: CUFSMODRHY start profile=200908 targets=29 segs=28 files=25 zero=3 peak=31236160 window=31154176 max-reads=4096 max-blocks=16384 ordinary=1
+t=79272541 CheeseburgerUfs: CUFSMODRHY done ok=0 stage=7 segs=0 files=0 zero=0 file-bytes=0 mem-bytes=0 tail-zero=0 gaps=0 span=0 peak=31236160 window=31154176 reads=22 blocks=89 us=75448 failed-ph=0 name=none reason=b00b01-mismatch cleanup=1
+```
+
+No plan, segment or target access followed (`segs=0`; no SCM/Q6 path was
+reached). The first failure was a local comparison bug: the driver compared
+the concatenated B00+B01 buffer with a shifted copy of itself before comparing
+it with the MDT. Firmware digests and the offline B00+B01 reconstruction were
+correct. Commit `781fcf83` removes the invalid comparison and keeps the exact
+checks `b00Size + b01Size == mdtSize` and
+`memcmp(b00b01Buffer, mdtBuffer, mdtSize) == 0`; `ac0919bf` tightens the
+regression. The device remained stable for the full capture: 4,866 heartbeats,
+IDs 2..4867 with no gaps, every `stage=18 err=0`; SHNGROOT and Data remained
+published; zero panic/900E/UFS-reset faults. Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6-mss-rehearsal-0f703fd7-20261227-2233\on-device-20261227-225150\`;
+`summary.json` SHA-256
+`13632792dae1d3f760d4f6ebbe6664706c948ddee75f69e249e5759dd8af2c7` and
+`fault-scan.txt` `f754730e83369d0dda414d4db6780985e7e44c1b5b48042e278f556da8581b00`.
+
+The corrected **A6b** image was rebuilt from commit `ac0919bf` and packaged
+outside the device at
+`E:\WindowsData\Project\ios16\img\ab-runs\a6b-mss-rehearsal-ac0919bf-20261227-2301\cheeseburger-ac0919bf-20g81-a6b-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6b-mss-rehearsal-ac0919bf-20261227-2301/`):
+81,383,424 B, SHA-256
+`88bedd934167b3ecdd4f02082dbc49d2c8fefae6f7ff8bb140632cd5d9427b3e`.
+Payload is `115a154b45dfd279b8ddcbfb293e6201631332b8b1914ad2c6c7838f19a0de67`;
+payload-kernel is `3ef1ef590c418467aaa7fb45e496bb5676361a79da5a660af89df9793c690a38`;
+prepack kernel is `d273053366e511ef1e44004ce5ab6b3d610c91d67bbde2a089315f4c3ea52abc`;
+ADT is `12cf707e1e50faee2db828ab6df53e173fad911ff2e524f70efe5909a97f8606`.
+The command line remains 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`.
+`verify.json` reports all payload/kernel/ADT/trust matches plus valid trust
+cache and ADT mapping; `plan-audit.json` is `ok=true` (SHA-256
+`06ecf9373164d547007bd265b712f499d4e57f803aa04ddff05055feab661bc0`), and
+the embedded scan has 200908 MBA/MDT once each and 201203 zero times. Both Mac
+and Windows archived directories have identical 29-file hash sets.
+
+**Status: A6b is packed and read-back verified, not booted. The failed A6 run
+is not retried; wait for a new explicit user instruction before one temporary
+`fastboot boot` of A6b. Keep OTG off and Data unchanged.** Acceptance requires
+the complete 28-segment `CUFSMODRHY` sequence and `done ok=1 stage=0 segs=28
+files=25 zero=3 ... cleanup=1`, 300 s stable heartbeat/UI/Data, and no
+panic/900E/UFS timeout/reset. Stop without retry on any failed summary.
