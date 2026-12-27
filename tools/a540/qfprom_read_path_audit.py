@@ -68,6 +68,89 @@ def overlap(left_start: int, left_size: int, right_start: int, right_size: int) 
     return left_start < right_start + right_size and right_start < left_start + left_size
 
 
+def audit_dtb_region_users(dtb_path: Path) -> dict:
+    """List DTB nodes whose reg ranges overlap the CPR4 fuse page."""
+    import board_inventory as board
+
+    raw = dtb_path.read_bytes()
+    fdt = board.parse_container(raw)[3]
+
+    def cells_for(path: str, prop: str, default: int) -> int:
+        node = fdt.nodes.get(path)
+        if node is None or prop not in node:
+            return default
+        values = board.u32_values(node[prop], f"{path} {prop}")
+        require(len(values) == 1 and values[0] <= 4,
+                f"{path}: invalid {prop}")
+        return values[0]
+
+    users = []
+    for path, node in fdt.nodes.items():
+        if "reg" not in node:
+            continue
+        parent = path.rsplit("/", 1)[0] or "/"
+        address_cells = cells_for(parent, "#address-cells", 2)
+        size_cells = cells_for(parent, "#size-cells", 1)
+        if size_cells == 0:
+            continue
+        stride = address_cells + size_cells
+        values = board.u32_values(node["reg"], f"{path} reg")
+        if stride == 0 or len(values) % stride != 0:
+            continue
+        names = []
+        if "reg-names" in node:
+            names = [part.decode("utf-8", errors="strict")
+                     for part in node["reg-names"].split(b"\0") if part]
+        for index in range(0, len(values), stride):
+            address_words = values[index:index + address_cells]
+            size_words = values[index + address_cells:index + stride]
+            base = 0
+            for word in address_words:
+                base = (base << 32) | word
+            size = 0
+            for word in size_words:
+                size = (size << 32) | word
+            if size == 0 or not (base < EXPECTED_FUSE_BASE + EXPECTED_FUSE_SIZE and
+                                 EXPECTED_FUSE_BASE < base + size):
+                continue
+            region = index // stride
+            region_name = names[region] if region < len(names) else f"reg{region}"
+            users.append({
+                "path": path,
+                "region": region_name,
+                "base": f"0x{base:08x}",
+                "size": size,
+                "covers_entire_fuse_page": (
+                    base <= EXPECTED_FUSE_BASE and
+                    base + size >= EXPECTED_FUSE_BASE + EXPECTED_FUSE_SIZE),
+                "within_fuse_page": (
+                    base >= EXPECTED_FUSE_BASE and
+                    base + size <= EXPECTED_FUSE_BASE + EXPECTED_FUSE_SIZE),
+                "named_as_fuse_or_qfprom": (
+                    "fuse" in region_name.lower() or
+                    "qfprom" in region_name.lower() or
+                    "cpr" in path.lower()),
+                "compatible": [
+                    part.decode("utf-8", errors="replace")
+                    for part in node.get("compatible", b"").split(b"\0") if part
+                ],
+            })
+    users.sort(key=lambda item: (item["path"], item["region"]))
+    return {
+        "selected_fdt_index": 3,
+        "fuse_page": f"0x{EXPECTED_FUSE_BASE:08x}..0x{EXPECTED_FUSE_BASE + EXPECTED_FUSE_SIZE - 1:08x}",
+        "overlapping_nodes": users,
+        "shared_by_multiple_linux_subsystems": len(users) > 1,
+        "named_fuse_or_qfprom_consumers": sum(
+            1 for item in users if item["named_as_fuse_or_qfprom"]),
+        "note": (
+            "Multiple Linux DT consumers map the QFPROM fuse page.  Named "
+            "fuse/qfprom consumers read fuse fields on the target; this is "
+            "not a write owner or XNU runtime authorization."
+        ),
+    }
+
+
 def audit_board(board_report: dict) -> dict:
     board = board_report.get("board", {})
     chip_id = parse_int(board.get("chip_id"), "board.chip_id")
@@ -212,7 +295,8 @@ def audit_android_log(text: str | None) -> dict:
 def build_report(board_report: dict, lineage_mmss_text: str | None = None,
                  lineage_util_text: str | None = None,
                  hakios_text: str | None = None,
-                 android_text: str | None = None) -> dict:
+                 android_text: str | None = None,
+                 dtb_path: Path | None = None) -> dict:
     board_facts = audit_board(board_report)
     lineage_facts = None
     if lineage_mmss_text is not None:
@@ -231,6 +315,7 @@ def build_report(board_report: dict, lineage_mmss_text: str | None = None,
                 "Hakios adreno source does not match the pinned file hash")
         require(hakios_facts["tokens_verified"], "Hakios QFPROM reference tokens not fully matched")
     android_facts = audit_android_log(android_text)
+    dtb_users = audit_dtb_region_users(dtb_path) if dtb_path is not None else None
     blockers = [
         "msm8998-xnu-qfprom-mapping-attributes-unverified",
         "msm8998-el1-xpu-tz-read-permission-unverified",
@@ -240,6 +325,7 @@ def build_report(board_report: dict, lineage_mmss_text: str | None = None,
     return {
         "schema": 1,
         "board": board_facts,
+        "dtb_region_users": dtb_users,
         "lineage_reference": lineage_facts,
         "hakios_reference": hakios_facts,
         "android_log_cross_check": android_facts,
@@ -252,7 +338,8 @@ def build_report(board_report: dict, lineage_mmss_text: str | None = None,
                 "prove one exclusive owner and no concurrent reader for the named rows",
                 "capture only rows 39, 41, 65, 66 and 100 through cpr4_fuse_capture.py; never dump raw rows into git",
             ],
-            "no_hardware_probe_added": True,
+            "default_off_probe_implemented": True,
+            "probe_execution_authorized": False,
         },
     }
 
@@ -263,6 +350,7 @@ def main() -> int:
     parser.add_argument("--lineage-dir", type=Path)
     parser.add_argument("--hakios-adreno", type=Path)
     parser.add_argument("--android-log", type=Path)
+    parser.add_argument("--dtb", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     board_report = json.loads(args.board_evidence.read_text(encoding="utf-8"))
@@ -275,7 +363,7 @@ def main() -> int:
         hakios = args.hakios_adreno.read_text(encoding="utf-8")
     if args.android_log:
         android = args.android_log.read_text(encoding="utf-8", errors="replace")
-    report = build_report(board_report, mmss, util, hakios, android)
+    report = build_report(board_report, mmss, util, hakios, android, args.dtb)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(

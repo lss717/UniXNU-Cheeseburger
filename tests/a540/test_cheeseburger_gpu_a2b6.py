@@ -174,7 +174,8 @@ class CheeseburgerGpuA2B6Tests(unittest.TestCase):
 
     def test_committed_read_path_audit_stays_blocked_and_grounded(self):
         self.assertFalse(self.audit['qualification']['hardware_read_allowed'])
-        self.assertTrue(self.audit['qualification']['no_hardware_probe_added'])
+        self.assertTrue(self.audit['qualification']['default_off_probe_implemented'])
+        self.assertFalse(self.audit['qualification']['probe_execution_authorized'])
         blockers = self.audit['qualification']['blockers']
         self.assertEqual(len(blockers), 4)
         self.assertIn('msm8998-xnu-qfprom-mapping-attributes-unverified', blockers)
@@ -189,6 +190,16 @@ class CheeseburgerGpuA2B6Tests(unittest.TestCase):
         self.assertEqual(self.audit['android_log_cross_check']['classification'],
                          'candidate-zero-from-log-absence')
         self.assertFalse(self.audit['android_log_cross_check']['accepted_as_hardware_value'])
+        dtb_users = self.audit['dtb_region_users']
+        self.assertTrue(dtb_users['shared_by_multiple_linux_subsystems'])
+        self.assertEqual(dtb_users['named_fuse_or_qfprom_consumers'], 7)
+        self.assertEqual(len(dtb_users['overlapping_nodes']), 8)
+        paths = {item['path'] for item in dtb_users['overlapping_nodes']}
+        self.assertIn('/soc/cpr4-ctrl@5061000', paths)
+        self.assertIn('/soc/cprh-ctrl@179c8000', paths)
+        self.assertIn('/soc/qcom,cpu-clock-8998@179c0000', paths)
+        self.assertIn('/soc/qusb@c012000', paths)
+        self.assertIn('/soc/qcom,dp_ctrl@c990000', paths)
         text = (ROOT / 'tools/a540/evidence/20g81-cpr4-fuse-read-path.json').read_text(
             encoding='utf-8')
         self.assertNotIn('E:\\\\', text)
