@@ -251,6 +251,10 @@ void testFailures()
     uint8_t legacyMdt[8412];
     syntheticMdt(legacyMdt, kLegacy201203Profile);
     assert(compileLoadPlan(legacyMdt, sizeof(legacyMdt), kFirmware200908Profile,
+                           &rejected) == PlanError::MdtLayout);
+    uint8_t currentMdt[8412];
+    syntheticMdt(currentMdt, kFirmware200908Profile);
+    assert(compileLoadPlan(currentMdt, sizeof(currentMdt), kLegacy201203Profile,
                            &rejected) == PlanError::Profile);
     delete[] window;
 }
