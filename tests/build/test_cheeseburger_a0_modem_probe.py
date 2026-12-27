@@ -32,7 +32,7 @@ def readlink_command(path):
             "else printf '__MISSING__\\n'; fi")
 
 
-def make_entries(partitions):
+def make_entries(partitions, residual_unused=False):
     raw = bytearray(ENTRY_COUNT * ENTRY_SIZE)
     for index, (name, first_lba, last_lba, type_seed) in enumerate(partitions):
         at = index * ENTRY_SIZE
@@ -41,6 +41,9 @@ def make_entries(partitions):
         struct.pack_into("<QQQ", raw, at + 32, first_lba, last_lba, 0)
         encoded = name.encode("utf-16le")
         raw[at + 56:at + 56 + len(encoded)] = encoded
+    if residual_unused:
+        unused = (ENTRY_COUNT - 1) * ENTRY_SIZE
+        raw[unused + 16:unused + 32] = b"\xa5" * 16
     return bytes(raw)
 
 
@@ -59,11 +62,12 @@ def make_header(my_lba, alternate_lba, entries_lba, entries_crc,
 
 
 def make_blocks(partitions, backup_partitions=None, *,
-                first_usable=FIRST_USABLE, last_usable=LAST_USABLE):
+                first_usable=FIRST_USABLE, last_usable=LAST_USABLE,
+                residual_unused=False):
     if backup_partitions is None:
         backup_partitions = partitions
-    primary_entries = make_entries(partitions)
-    backup_entries = make_entries(backup_partitions)
+    primary_entries = make_entries(partitions, residual_unused)
+    backup_entries = make_entries(backup_partitions, residual_unused)
     primary_pad = primary_entries + bytes(BLOCK - len(primary_entries))
     backup_pad = backup_entries + bytes(BLOCK - len(backup_entries))
     primary_crc = zlib.crc32(primary_entries) & 0xFFFFFFFF
@@ -131,13 +135,15 @@ class MockTransport:
 
 
 class A0ModemProbeTests(unittest.TestCase):
-    def fixture(self, partitions=None, backup_partitions=None, **kwargs):
+    def fixture(self, partitions=None, backup_partitions=None,
+                residual_unused=False, **kwargs):
         if partitions is None:
             partitions = [
                 ("modem", 6, 28165, 0x11),
                 ("userdata", 28166, 29998, 0x22),
             ]
-        blocks = make_blocks(partitions, backup_partitions, **kwargs)
+        blocks = make_blocks(partitions, backup_partitions,
+                             residual_unused=residual_unused, **kwargs)
         shell_map = make_shell_map()
         return blocks, shell_map
 
@@ -169,6 +175,12 @@ class A0ModemProbeTests(unittest.TestCase):
             self.assertTrue(command.startswith(("if [ -e ", "cat /sys/")), command)
             for forbidden in ("mount", "reboot", "fastboot", "write", " rm "):
                 self.assertNotIn(forbidden, command)
+
+    def test_unused_entry_residual_fields_are_ignored_when_backup_matches(self):
+        blocks, shell_map = self.fixture(residual_unused=True)
+        report = collect_a0(MockTransport(blocks, shell_map))
+        self.assertEqual(report["target"]["name"], "modem")
+        self.assertTrue(report["gpt"]["backup_matches"])
 
     def test_missing_disagreeing_or_non_partition_aliases_reject(self):
         blocks, shell_map = self.fixture()

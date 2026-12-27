@@ -202,7 +202,7 @@ def make_fat16(extra_image_entry=None, corrupt_mirror=False, loop=False):
     }
 
 
-def make_gpt(partitions, block_size=512, disk_blocks=128):
+def make_gpt(partitions, block_size=512, disk_blocks=128, residual_unused=False):
     first_usable = 6
     last_usable = disk_blocks - 2
     entry_count = 4
@@ -216,6 +216,9 @@ def make_gpt(partitions, block_size=512, disk_blocks=128):
                          first_lba, last_lba, 0)
         encoded = name.encode("utf-16le")
         entries[offset + 56:offset + 56 + len(encoded)] = encoded
+    if residual_unused:
+        unused = (entry_count - 1) * entry_size
+        entries[unused + 16:unused + 32] = b"\xa5" * 16
     entries_crc = zlib.crc32(entries) & 0xFFFFFFFF
     disk_guid = uuid.UUID(int=0x123456789ABCDEF).bytes_le
 
@@ -321,6 +324,18 @@ class SchemeAOfflineAuditTests(unittest.TestCase):
             audit_nonhlos(image, expected_modem_build="WRONG.VERSION")
         with self.assertRaises(AuditError):
             audit_nonhlos(image, expected_mdt_sha256="0" * 64)
+
+    def test_gpt_unused_entry_residual_bytes_are_ignored_only_when_backup_matches(self):
+        primary, backup = make_gpt(
+            [("persist", 6, 9, 0x11), ("userdata", 10, 120, 0x22)],
+            residual_unused=True)
+        report = audit_gpt(primary, backup, block_size=512, expected_disk_blocks=128)
+        self.assertEqual(report["primary"]["partition_count"], 2)
+        self.assertTrue(report["backup_matches"])
+        bad = bytearray(backup)
+        bad[6 * 512 + 3 * 128 + 16] ^= 0xFF
+        with self.assertRaises(AuditError):
+            audit_gpt(primary, bytes(bad), block_size=512, expected_disk_blocks=128)
 
     def test_gpt_primary_backup_and_invariants(self):
         partitions = [("persist", 6, 9, 0x11), ("userdata", 10, 120, 0x22)]

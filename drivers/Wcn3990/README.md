@@ -1363,8 +1363,10 @@ experiment is run.
 
 ## Scheme A0/A1 — read-only modem partition and NON-HLOS FAT audit (offline)
 
-No UFS access, partition read/write, fastboot action, Data/OTG change or
-image packing change was performed.
+The first LUN0/A1 audit used only existing local captures and made no device
+access. A later explicitly authorized recovery-ADB A0 pass read only the
+parent disk's GPT metadata blocks; no modem body, partition write,
+Data/OTG change or image-packing change was performed.
 
 ### A0 evidence status
 
@@ -1377,20 +1379,33 @@ blocks (121,911,640,064 B), has 14 partitions (`ssd`, `persist`, `cache`,
 **no `modem` partition**.
 
 `img/android-dmesg-ramoops.txt` shows six direct-access UFS LUNs
-(`sda`..`sdf`) with partition layouts, and
-`img/ab-runs/persistent-channel-20261213/twrp-readonly-audit.log` resolves
-only `/dev/block/by-name/userdata_ios -> /dev/block/sda14`. The TWRP recovery
-ramdisk contains `/firmware vfat /dev/block/bootdevice/by-name/modem` (and a
-`/modem` eMMC alias), proving the `by-name/modem` name exists on this device,
-but the existing evidence does not record its symlink target, UFS LUN,
-partition GUID, first/last LBA or size. A0 therefore remains **unresolved**;
-no target LUN or sector range is guessed.
+(`sda`..`sdf`) with partition layouts. On 2026-12-27 an explicitly authorized
+TWRP recovery ADB pass resolved both `/dev/block/by-name/modem` and
+`/dev/block/bootdevice/by-name/modem` to `/dev/block/sde10`; its sysfs realpath
+is `/sys/devices/soc/1da4000.ufshc/host0/target0:0:0/0:0:0:4/block/sde/sde10`
+with parent disk `/sys/devices/soc/1da4000.ufshc/host0/target0:0:0/0:0:0:4/block/sde`
+(SCSI address `0:0:0:4`, LUN 4, 4096-byte logical blocks, 1,048,576-block /
+4,294,967,296-byte disk).
 
-Minimal future read-only evidence needed: `readlink -f
-/dev/block/bootdevice/by-name/modem` (or `/dev/block/by-name/modem`), the
-corresponding `/dev/block/sdX` plus UFS LUN number, block sizes/size64, and a
-primary + backup GPT capture of that LUN with CRC, name, GUID and partition
-bounds verified.
+Sysfs reports partition number 10, `start=14416` 512-byte units
+(7,380,992 B → first logical LBA 1802), and `size=225280` 512-byte units
+(115,343,360 B = 28,160 × 4096 B → last logical LBA 29961). The unique GPT
+`modem` entry is index 10 and matches those sysfs bounds. Primary and backup
+GPT header/entry CRCs, 64-entry tables, primary/backup byte equality, GUID
+and name uniqueness, non-overlap and usable-range checks all pass. Entry 47
+is type-GUID zero with residual bytes in its remaining fields; per UEFI it is
+an unused slot and is ignored while the primary and backup entry tables must
+still match byte-for-byte. This LUN contains the `modem` partition; the
+earlier LUN0 capture remains a negative sample with no `modem` entry.
+
+The A0 pass read only seven metadata blocks (28,672 B total: MBR, primary
+GPT header and two entry blocks, backup GPT header and two entry blocks).
+The host report is outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a0-modem-evidence-20261227\a0-modem-gpt.json`
+(SHA-256 `303e3be6b61478dd0902fed2568283d1a4208d803ab746750295121de007273e`);
+it contains no ADB serial (confirmed absent). A0 is **resolved**; no firmware
+body or filesystem was read, and A2 still requires a separate explicit
+instruction.
 
 ### A1 offline FAT validation
 
@@ -1430,7 +1445,7 @@ are unique; the parser reports duplicates and refuses ambiguous resolution.
 `2020-12-03 03:28:31` and Version `1.0`. The full report is outside Git at
 `E:\WindowsData\Project\ios16\img\ab-runs\a0-a1-modem-20261227\nonhlos-fat-audit.json`.
 
-### A0 host-side read-only collector (implemented, not executed here)
+### A0 host-side read-only collector (implemented and executed once in recovery)
 
 `scripts/cheeseburger_a0_modem_probe.py` is the host-side collector for an
 already-authorized same-device recovery ADB session. It never calls
@@ -1468,7 +1483,7 @@ deliberately sets `filesystem_verified=false` and `firmware_body_read=false`.
 Mock tests in `tests/build/test_cheeseburger_a0_modem_probe.py` cover the
 valid path, missing/disagreeing aliases, sysfs path/number/size/LBA
 mismatches, full sysfs parent-path conflicts, bad primary/backup GPT data,
-entry-table overlap, missing modem entry, forbidden-command absence,
-transport argv/timeout, short and oversized `dd` results, nonzero return,
-timeout failure, and the existing LUN0 negative sample. They make no ADB
-or device calls.
+entry-table overlap, zero-type residual unused entries, missing modem entry,
+forbidden-command absence, transport argv/timeout, short and oversized `dd`
+results, nonzero return, timeout failure, and the existing LUN0 negative
+sample. The mock suite makes no ADB or device calls.

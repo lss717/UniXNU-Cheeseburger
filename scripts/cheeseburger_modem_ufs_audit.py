@@ -643,8 +643,10 @@ def _parse_gpt_entries(entries_bytes, header):
         raw = entries_bytes[index * entry_size:(index + 1) * entry_size]
         type_raw = raw[:16]
         if type_raw == bytes(16):
-            if any(raw[16:]):
-                raise AuditError("unused GPT entry has nonempty fields")
+            # UEFI defines an entry as unused when PartitionTypeGUID is zero.
+            # Some vendor GPTs leave stale bytes in the remaining fields of an
+            # unused slot; ignore those bytes, but audit_gpt still requires the
+            # primary and backup entry tables to be byte-identical.
             continue
         unique_raw = raw[16:32]
         if unique_raw == bytes(16):
