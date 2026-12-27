@@ -265,7 +265,7 @@ int main(int argc, char **argv)
 	    inspect::kOfflineB14FullSha256[31] == 0xdaU);
 	CHECK(std::strcmp(modem::kFiles[0].name, "MODEM.B02") == 0);
 	CHECK(modem::kFiles[0].size == 8496U);
-	CHECK(modem::kFiles[0].sha256[0] == 0x37U && modem::kFiles[0].sha256[31] == 0xaaU);
+	CHECK(modem::kFiles[0].sha256[0] == 0x32U && modem::kFiles[0].sha256[31] == 0xcfU);
 	CHECK(std::strcmp(modem::kFiles[12].name, "MODEM.B14") == 0);
 	CHECK(modem::kFiles[12].size == 1188U && modem::kFiles[12].mem_size == 1188U);
 	CHECK(modem::kFiles[12].sha256[0] == 0x85U && modem::kFiles[12].sha256[31] == 0xdaU);
@@ -274,10 +274,10 @@ int main(int argc, char **argv)
 	CHECK(modem::kFiles[14].sha256[0] == 0x43U && modem::kFiles[14].sha256[31] == 0xd9U);
 	CHECK(std::strcmp(modem::kFiles[10].name, "MODEM.B12") == 0);
 	CHECK(modem::kFiles[10].size == 18860848U);
-	CHECK(modem::kFiles[10].sha256[0] == 0xf1U && modem::kFiles[10].sha256[31] == 0xadU);
+	CHECK(modem::kFiles[10].sha256[0] == 0xafU && modem::kFiles[10].sha256[31] == 0xb2U);
 	CHECK(std::strcmp(modem::kFiles[24].name, "MODEM.B28") == 0);
 	CHECK(modem::kFiles[24].size == 429824U);
-	CHECK(modem::kFiles[24].sha256[0] == 0xf8U && modem::kFiles[24].sha256[31] == 0xfeU);
+	CHECK(modem::kFiles[24].sha256[0] == 0x35U && modem::kFiles[24].sha256[31] == 0xcaU);
 
 	uint32_t cluster_count = 0U;
 	CHECK(ufs::fat16_cluster_count_for_size(1U, 16384U, &cluster_count));
