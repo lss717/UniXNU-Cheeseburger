@@ -2601,8 +2601,8 @@ bool CheeseburgerUfs::runModemRehearsal()
     b01Size = inspect::kAuxiliaryFiles[inspect::kAuxiliaryB01Index].size;
     mdtSize = inspect::kAuxiliaryFiles[inspect::kAuxiliaryMdtIndex].size;
     if (b00Size + b01Size != mdtSize ||
-        memcmp(b00b01Buffer, b00b01Buffer + b00Size, mdtSize) != 0 ||
         memcmp(b00b01Buffer, mdtBuffer, mdtSize) != 0) {
+        failedName = "MODEM.B00+MODEM.B01";
         reason = "b00b01-mismatch";
         goto done;
     }

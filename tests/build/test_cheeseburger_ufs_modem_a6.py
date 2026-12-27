@@ -53,6 +53,8 @@ class CheeseburgerUfsModemA6Tests(unittest.TestCase):
                           '8d000000ULL', '0x8d000000'):
             self.assertNotIn(forbidden, body)
         self.assertNotIn('modem_region', body)
+        self.assertIn('memcmp(b00b01Buffer, mdtBuffer, mdtSize) == 0', body)
+        self.assertNotIn('memcmp(b00b01Buffer, b00b01Buffer + b00Size, mdtSize)', body)
 
     def test_bounded_window_and_guard_are_largest_segment_not_112mib(self):
         core = CORE.read_text(encoding='utf-8')
