@@ -1,0 +1,46 @@
+{
+  "hardware_access": false,
+  "kernel_wired": false,
+  "monitored_only_not_written": [
+    "mode 0x45",
+    "upper_limit 0x68/0x69",
+    "step 0x61"
+  ],
+  "next_gate": "add a strictly scoped two-byte SPMI write callback behind the existing PmicButtons owner, then adapt A2b.9 to typed provider outcomes and replay the complete enable/target/restore/disable sequence before any hardware experiment",
+  "provider_model": {
+    "enable_time_us": 500,
+    "enable_write_preserves_low_bits_and_toggles_bit7": true,
+    "external_enabled_baseline_is_not_disabled": true,
+    "owner_binding_required": true,
+    "prewrite_read_checks_expected_state": true,
+    "readback_verifies_applied_state": true,
+    "runtime_failure_latches_fault_no_retry": true,
+    "slew_delay_uses_pinned_step_and_6mv_per_us_floor": true,
+    "snapshot_decode_reuses_a2b4": true,
+    "voltage_write_is_two_byte_le_mv_pair": true,
+    "write_unknown_preserves_conservative_own_flags": true
+  },
+  "remaining_integration_gaps": [
+    "no kernel multi-byte SPMI write primitive is bound to PmicButtons yet",
+    "no kernel adapter instantiates Pm8005S1ProviderCore",
+    "A2b.9 PowerLeaseProvider returns bool; it must be extended for typed WriteUnknown/TimingFailed outcomes before real wiring",
+    "no calibrated PM8005 target is authorized; 660 mV remains a model prediction",
+    "PM8005 S1 provider is not a permit to touch RPM/Wi-Fi/Data or any PMIC register"
+  ],
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B4Core.h": "3b73c9b21567a24e340a742e48daf920b81479adf64e1d6d99a2b25a7b28709e",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+    "tests/macos/cheeseburger_pmic8005_provider_core.cpp": "435523ead0b1c41f5376b1db4df263b9c4d9d7e8814bd125ef407094e379d921"
+  },
+  "review_base_commit": "cfae676e811c79ec00ed511c98a471d55597128d",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "source_audit": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 13,
+    "file": "drivers/regulator/qpnp-regulator.c",
+    "sha256": "a046f9bda937c5ff71171e107a5fb22601de7e2da7727d2b3a9d4e60cecdf3e7",
+    "status": "verified"
+  },
+  "status": "offline-provider-core-only"
+}

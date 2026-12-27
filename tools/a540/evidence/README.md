@@ -354,3 +354,15 @@ quarantine, and four fixed expected request frames with values
 constructed channels can still claim one raw transport, so global
 single-reader/writer evidence remains mandatory. The file is offline evidence
 only, with `hardware_access=false` and `runtime_write_permit=false`.
+
+
+## A2b.12 PM8005 provider model
+
+`20g81-a2b12-pmic8005-provider.json` pins the offline
+`Pm8005S1ProviderCore` and 13 LineageOS `qpnp-regulator.c` facts for the QPNP
+COMMON2 two-byte little-endian mV write, masked bit-7 enable/disable, software
+shadow voltage read and FTSMPS2 slew calculation. The report records the
+synthetic host sequence (`0x80`, `bc 02`, `f0 02`, `0x00` with `500/6/6 us`
+waits), typed write outcomes and the remaining kernel-adapter gaps. It is
+`offline-provider-core-only`, `hardware_access=false` and
+`runtime_write_permit=false`.

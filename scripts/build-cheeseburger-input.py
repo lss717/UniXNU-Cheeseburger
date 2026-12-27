@@ -369,6 +369,7 @@ def run_host_test():
             ('cheeseburger_shared_rpm_owner_core', 'CheeseburgerSharedRpmOwnerCore.h'),
             ('cheeseburger_gpu_supply_core', 'CheeseburgerGpuSupplyCore.h'),
             ('cheeseburger_gpu_power_lease_core', 'CheeseburgerGpuPowerLeaseCore.h'),
+            ('cheeseburger_pmic8005_provider_core', 'CheeseburgerPmic8005ProviderCore.h'),
             ('cheeseburger_gpu_a2b3_core', 'CheeseburgerGpuA2B3Core.h'),
             ('cheeseburger_gpu_a2b4_core', 'CheeseburgerGpuA2B4Core.h'),
             ('cheeseburger_gpu_a2b7_core', 'CheeseburgerGpuA2B7Core.h')):

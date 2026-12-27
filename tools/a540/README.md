@@ -193,6 +193,14 @@ and hands the channel to `MxVoteManager` only once. W1 raw selection or ring
 touch latches quarantine; the raw transport is never exposed. The host replay
 uses four fixed wire vectors (`128/1/64/0`) and is not a production transport.
 
+The A2b.12 PM8005 S1 provider core is in
+[A540-GPU-A2B12-PMIC8005-PROVIDER.md](A540-GPU-A2B12-PMIC8005-PROVIDER.md).
+`CheeseburgerPmic8005ProviderCore.h` is callback-only: it validates the
+FTS426/COMMON2 baseline, models the masked enable/disable bit and one two-byte
+little-endian mV voltage write, checks pre-state/readback, applies the pinned
+500 us enable and slew waits, and latches a fault on conflicts/unknown writes.
+It does not implement SPMI or PMIC access and is not wired into the kernel.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
