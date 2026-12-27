@@ -1791,3 +1791,18 @@ final `done` line. Properties cover `ufs-modem-inspect-requested/ok/stage`,
 `ph14-filesz/ph14-memsz` and `mdt-concat-ok`. A completed inspection may have
 `ok=1` with recorded size/digest differences; structural errors return `ok=0`
 at the failing stage.
+
+The supplemental inventory image was packed from commit `923d3616` at
+`E:\WindowsData\Project\ios16\img\ab-runs\a3-inspect-923d3616-20261227-1715\cheeseburger-923d3616-20g81-a3-inspect.img`
+(81,383,424 B; SHA-256
+`f19ec99aa29d37b31593d7dc09f682b7bc58f0128143ce0b8f7ba5853aa10649`).
+The command line is 1019 B + NUL = 1020/1024 with `cufsroot=1`,
+`offline-scaler-cpu=1`, `cufsmodem=1`, `cufsmodeminspect=1`, no
+`cufsmodemverify` and no `w1=`. Payload is `d30e466f...afe04b7`, embedded
+kernel `8e5b4f30...b8e8db2`, ADT `0c728b72...d7b2190cc`, and the verify
+report has all payload/kernel/ADT/trust checks true; ADT logging is
+`debug=1 sinks=2 serial=1`. The embedded kernel contains all `CUFSMODINV`
+format strings and `runModemInspect`/`readModemInspectFile`; the UFS `-Werror`
+compile log is zero bytes. Windows `tests/build/test_cheeseburger*.py` is
+102/102 and the Mac host/driver checks pass. The image is packed but not
+booted; an explicit hardware-test instruction is still required.
