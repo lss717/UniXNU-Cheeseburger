@@ -2547,7 +2547,7 @@ bool CheeseburgerUfs::runModemRehearsal()
             goto done;
         }
         ufs::Fat16Entry entry = {};
-        entry.attributes = result.attributes;
+        entry.attributes = static_cast<uint8_t>(result.attributes);
         entry.first_cluster = result.first_cluster;
         entry.size = result.size;
         const uint32_t failure = ufs::fat16_target_metadata_failure_mask(
@@ -2574,9 +2574,10 @@ bool CheeseburgerUfs::runModemRehearsal()
             capture = b00b01Buffer;
             captureBytes = kModemInspectB00B01BufferBytes;
         } else if (i == inspect::kAuxiliaryB01Index) {
-            const uint32_t b00Size = inspect::kAuxiliaryFiles[inspect::kAuxiliaryB00Index].size;
-            capture = b00b01Buffer + b00Size;
-            captureBytes = kModemInspectB00B01BufferBytes - b00Size;
+            const uint32_t b00CaptureSize =
+                inspect::kAuxiliaryFiles[inspect::kAuxiliaryB00Index].size;
+            capture = b00b01Buffer + b00CaptureSize;
+            captureBytes = kModemInspectB00B01BufferBytes - b00CaptureSize;
         }
         const int readStatus = readModemInspectFile(
             geometry, fatTables, fatBytes, result.first_cluster, result.size,
@@ -2766,8 +2767,9 @@ done:
           static_cast<unsigned long long>(completedTailZero),
           static_cast<unsigned long long>(completedGapBytes),
           static_cast<unsigned long long>(plan.summary.spanBytes),
-          kModemRehearsePeakBufferBytes, kModemRehearseWindowBytes,
-          reads, static_cast<unsigned long long>(blocksRead),
+          static_cast<unsigned long long>(kModemRehearsePeakBufferBytes),
+          kModemRehearseWindowBytes, reads,
+          static_cast<unsigned long long>(blocksRead),
           static_cast<unsigned long long>(totalUs), failedPh, failedName,
           reason, cleanupOk ? 1U : 0U);
     return ok;
