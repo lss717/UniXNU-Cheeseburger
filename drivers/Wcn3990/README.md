@@ -2345,3 +2345,125 @@ captures include the full suffix, followed by a separately approved test if
 needed. The A6b result remains limited to the ordinary-buffer rehearsal; it
 does not authorize the 112 MiB share, real segment writes, final modem
 authentication or Q6 boot. The ownership conclusion remains `unknown`.
+
+## A6c — short CUFSMODRHY records and log evidence reconciliation
+
+A6c addresses the 252-character console clipping observed in A6b without
+changing global COM, boot arguments, the A3 read budget or the bounded-memory
+rehearsal. `NativeCheeseburgerUfs.cpp` now emits each segment as two lines:
+
+- a metadata line: `seg/ph`, `copy|zero`, filename, offset, sizes, tail, gap,
+  and trailing `ok=1`;
+- a digest line keyed by the same `seg/ph`: full `sha256`, `hash=1`, `dst=1`,
+  `zero=1`, clusters, time and `ok=1`.
+
+The final records put `ok`, `stage`, `reason` and `cleanup` first:
+
+```text
+CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u reason=%s cleanup=%u segs=%u files=%u zero=%u failed-ph=%u name=%s
+CheeseburgerUfs: CUFSMODRHY bytes file=%llu mem=%llu tail=%llu gaps=%llu span=%llu
+CheeseburgerUfs: CUFSMODRHY res peak=%u win=%u reads=%u blocks=%llu us=%llu
+```
+
+The worst-case calculation includes `CheeseburgerUfs: `, a 20-digit `t=`
+timestamp, 64 hexadecimal digest bytes and all maximum-width numeric fields.
+The repository test bounds the worst-case line at **220 characters**, leaving
+at least **32 characters** below the measured 252-character cap.
+
+`scripts/cheeseburger_mss_rehearsal_log_audit.py` parses the reconstructed
+JSONL stream and distinguishes four cases rather than collapsing them:
+
+- `observed_pass`: 28 correlated `seg/ph` pairs, complete `done ok=1 reason=ok
+  cleanup=1`, complete bytes/resources and no truncation;
+- `incomplete_log_truncated`: a line reaches the 252-character cap;
+- `incomplete_log_missing_lines`: a complete-looking capture lost a meta or
+  digest line; the missing `seg/ph` is named;
+- `failed`: an observed `done ok=0` with its explicit reason and cleanup.
+
+Dropped capture frames are reported separately and never turned into an
+inferred rehearsal failure. The auditor never promotes an unobserved field
+from successful code path into observed evidence. The offline replay in
+`log-format-replay.json` covers the 28 real 200908 segments, a single lost
+digest line (seg 8), a single truncated line (seg 8), a `done ok=0` failure,
+and capture-only drops; the expected statuses are exactly the four categories
+above. SHA-256 of `log-format-replay.json` is
+`eb9d3d570995d149592740d6c052f74e266ebc495426dff1c3532c61fa31c7a2`.
+
+## A7 — explicit ownership evidence and boot-mode audit (offline)
+
+`CheeseburgerMssLoadCore.h` now has one `validateOwnershipEvidence()` gate used
+by both `MssLoadFlow::init()` and `ShareReclaimFlow::init()`. Evidence carries
+the exact modem/MBA/MDT ranges, owners, covered components, source bits, conflict
+count, boot-session ID, observation tick and max age. Both flows reject before
+emitting any action on:
+
+- missing runtime source;
+- partial component coverage or range mismatch;
+- ownership conflict;
+- stale or future observation;
+- evidence from a different boot session;
+- an owner mismatch against the explicit expected baseline.
+
+`MssLoadFlow` no longer derives three owners from valid ranges. Its positive and
+negative host tests cover the accepted complete baseline and every rejection
+category; `ShareReclaimFlow` uses the same gate with the modem-only requirement.
+The current workspace has no accepted runtime source, so the audit remains
+`unknown`, `share_reclaim_allowed=false`, `load_flow_ready=false`, with
+classification error `missing-source`.
+
+`scripts/cheeseburger_mss_ownership_audit.py` now reads the observed A6b boot
+mode and computes classification instead of calling a fixed `classify(false,
+false)`. The boot-mode comparison is:
+
+- **Cold boot:** vendor `peripheral-loader.c` `pil_boot()` sources the full
+  region from HLOS into HLOS+MSS and later reclaims it to MSS; `pil-msa.c`
+  assumes Linux already owns the region after cold boot. This is a vendor
+  assumption/path, not evidence that UniXNU executed it.
+- **Fastboot temporary boot:** the observed A6b boot used `fastboot ... boot`;
+  no vendor PIL full-range transition, SCM ownership query or handoff trace was
+  observed. DTB reservation, pmap absence and A4's `0x94600000/0x3000` metadata
+  transfer do not prove ownership of the 112 MiB range.
+- **SSR:** `pil-msa.c` has a `pil->modem_ssr` branch that returns `phy_addr/
+  phy_sz` to Linux before metadata assignment; no SSR occurred and no SSR
+  ownership trace exists for this boot.
+
+No matching bootloader/TZ image or handoff log is present in the workspace.
+The audit therefore lists the exact missing evidence: a same-boot full-range
+source, accepted source class (`boot_handoff`, `scm_query` or `runtime_scm`),
+boot-session ID, observation time/freshness, full component coverage, conflict
+state and owner values. It marks `static_audit_exhausted=true` and
+`do_not_rerun_until` new same-boot runtime or bootloader/TZ evidence is
+available. The next offline work is to inspect the matching bootloader/TZ or a
+vendor read-only ownership-query interface; do not repeat the static audit or
+send a share request with an unknown owner.
+
+### A6c build and read-back
+
+The A6c image was built from commit `b6757c04` (implementation `c8a3e460`) and
+packaged at
+`E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\a6c-mss-rehearsal-b6757c04-20261227-2346\\cheeseburger-b6757c04-20g81-a6c-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6c-mss-rehearsal-b6757c04-20261227-2346/`):
+81,383,424 B, SHA-256
+`4aa2c47ee933dcdb0a7160be535949e0d729dd01c141d345f61b5ae97dfbc765`.
+Payload is `c9cd3ee76bd8162336fbbd6261e5e6bba3bb4e3f0b4e3b95e21ade557fa52824`;
+payload-kernel is `58fe5028ac9c7b6a1fd00c410f58e72c56cc0c8ebe16db63afbaeee2d8984d1c`;
+prepack kernel is `8c305722c4b8993183974341b7ee4af11c97d08674ceb90b7f5da94daf1133ec`;
+ADT is `676524892da2e16842b3d250d2d87adc769f188d72c21b94a80540f72dc4c1c5`.
+The command line remains 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`; no new
+boot argument was added. `verify.json` reports all payload/kernel/ADT/trust
+matches, trust validity and ADT trust-cache mapping true. `plan-audit.json` is
+`ok=true` (SHA-256
+`5ec30590de9980580cc0eaac3aa56baab669b47fa6098c859ceebf078c9069e8`);
+`ownership-audit.json` SHA-256
+`3a72f1445d17efb55f595fb111cacc16c3fd8130c1d5aff1276cff6cdda2f855`;
+`rehearsal-audit.json` SHA-256
+`911759fd2a9da970128e4dfb9debd389b57f4eb2961b87da976238202af2debf`.
+
+Windows and Mac Cheeseburger tests are **132/132** (Mac skips the same 8
+external samples); Mac component `-Werror` builds and `unixnu build kernel`
+passed. The Windows and Mac archived directories have identical 30-file hash
+sets. A6c is **packed and read-back verified, not booted**; A6b remains the last
+hardware-functional baseline and A5 remains the fallback. No device action is
+performed in this round. Any future hardware run requires an explicit new user
+instruction; the 112 MiB ownership gate remains closed.
