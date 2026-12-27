@@ -106,6 +106,45 @@ class FdtTests(unittest.TestCase):
                          spec["firmware"]["files"]["a540_zap.mdt"]["sha256"])
 
 
+class SupplyConsumerTests(unittest.TestCase):
+    def test_reverse_lookup_uses_only_nonempty_supply_properties(self):
+        nodes = {
+            "/": {},
+            "/regulator": {"phandle": be32(7), "regulator-name": b"pm8005_s1\0"},
+            "/consumer-a": {"vdd-supply": be32(7), "compatible": b"qcom,cpr4\0"},
+            "/consumer-b": {"parent-supply": be32(7)},
+            "/optional": {"vdd-supply": b""},
+            "/decoy": {"qcom,not-a-rail": be32(7)},
+            "/other": {"vdd-supply": be32(8)},
+            "/unrelated": {"phandle": be32(8)},
+        }
+        fdt = board.parse_fdt(make_fdt(nodes), 0, 0)
+        result = board._reverse_supply_consumers(fdt, board._phandles(fdt), 7)
+        self.assertEqual(result["supplier"]["path"], "/regulator")
+        self.assertEqual(result["supplier"]["phandle"], "0x7")
+        self.assertEqual(result["supplier"]["regulator_name"], "pm8005_s1")
+        self.assertEqual([(c["path"], c["property"]) for c in result["consumers"]],
+                         [("/consumer-a", "vdd-supply"),
+                          ("/consumer-b", "parent-supply")])
+        self.assertEqual(result["consumers"][0]["compatible"], ["qcom,cpr4"])
+
+    def test_reverse_lookup_rejects_multi_cell_supply(self):
+        nodes = {
+            "/": {},
+            "/regulator": {"phandle": be32(7)},
+            "/consumer": {"vdd-supply": be32(7, 0)},
+        }
+        fdt = board.parse_fdt(make_fdt(nodes), 0, 0)
+        with self.assertRaisesRegex(board.BoardInventoryError, "one phandle"):
+            board._reverse_supply_consumers(fdt, board._phandles(fdt), 7)
+
+    def test_reverse_lookup_rejects_unknown_supplier(self):
+        nodes = {"/": {}, "/regulator": {"phandle": be32(7)}}
+        fdt = board.parse_fdt(make_fdt(nodes), 0, 0)
+        with self.assertRaisesRegex(board.BoardInventoryError, "unresolved supplier"):
+            board._reverse_supply_consumers(fdt, board._phandles(fdt), 9)
+
+
 class NegativeLookupTests(unittest.TestCase):
     def base_nodes(self, *, iommu_cells=1, iommu_raw=None, interrupts=None):
         return {

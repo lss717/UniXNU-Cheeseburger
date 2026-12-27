@@ -418,3 +418,19 @@ calls, and the evidence keeps `actual-rail-state-unknown`,
 `rpm-production-owner-missing`, `w1=0` not global-owner proof and
 `authorizes_write=false`. It is offline-only and does not alter historical
 A2b.14 evidence or add an image/write path.
+
+## A2b.16 interface correction and external-consumer audit
+
+`20g81-a2b16-external-consumer.json` composes the A2b.15 S1 evidence gate with
+the unchanged A2b.13 SPMI emit gate and pins the semantic PVT1 supply chain:
+`PM8005 S1 -> CPR4 vdd -> gfx_corner -> {gdsc_gpu_gx, gfxcc, msm-thermal}`,
+plus `gdsc_gpu_gx -> kgsl`; `mem-acc` is a separate CPR4 input. The report
+states that S1 itself has no proven RPM hardware dependency while the current
+A2b.13 implementation still rejects an emit at
+`Blocked/RpmOwnerBlocked` (`rpm-owner-or-w1-conflict`). It separates historical
+Linux/Android dmesg evidence, current XNU source and unknown vendor UEFI/TZ
+handoff; no current XNU runtime consumer or production PM8005 write callback is
+found. It also records that PM8005 COMMON2 `get_voltage` is a cached setpoint
+and CPR3 `get_voltage` is a corner selector, so no independent actual-rail or
+power-good observation exists. The report remains offline-only with
+`hardware_access=false`, `runtime_write_permit=false` and no new image.

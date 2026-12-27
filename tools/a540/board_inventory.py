@@ -213,6 +213,54 @@ def _supply(fdt: Fdt, props: dict[str, bytes], name: str, phandles: dict[int, tu
     return {"property": key, "phandle": hex_value(phandle), "path": path, "label": label}
 
 
+def _reverse_supply_consumers(
+        fdt: Fdt,
+        phandles: dict[int, tuple[str, dict[str, bytes]]],
+        supplier_phandle: int) -> dict[str, Any]:
+    """Return consumers that reference one supplier only through *-supply cells.
+
+    Empty *-supply properties are optional placeholders and are ignored.  A
+    non-empty supply property must carry exactly one phandle; this avoids both
+    accidental binary scans and silent truncation of multi-cell properties.
+    Non-supply properties are never considered even when an integer happens to
+    equal the phandle value.
+    """
+    target = phandles.get(supplier_phandle)
+    require(target is not None, f"unresolved supplier phandle 0x{supplier_phandle:x}")
+    supplier_path, supplier_props = target
+    supplier_label = (
+        supplier_props.get("regulator-name", b"").rstrip(b"\0").decode("utf-8", "replace")
+        or supplier_path.rsplit("/", 1)[-1]
+    )
+    consumers = []
+    for path, props in sorted(fdt.nodes.items()):
+        for prop, raw in sorted(props.items()):
+            if not prop.endswith("-supply"):
+                continue
+            values = u32_values(raw, f"{path} {prop}")
+            if not values:
+                continue
+            require(len(values) == 1,
+                    f"{path} {prop}: supply property must contain one phandle")
+            if values[0] != supplier_phandle:
+                continue
+            consumers.append({
+                "path": path,
+                "property": prop,
+                "compatible": (strings(props.get("compatible"), path + " compatible")
+                               if "compatible" in props else []),
+                "regulator_name": _decode(props.get("regulator-name")),
+            })
+    return {
+        "supplier": {
+            "path": supplier_path,
+            "phandle": hex_value(supplier_phandle),
+            "regulator_name": supplier_label,
+        },
+        "consumers": consumers,
+    }
+
+
 def _decode(text: bytes | None) -> str:
     return "" if text is None else text.rstrip(b"\0").decode("utf-8", "replace")
 

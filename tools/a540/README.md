@@ -232,6 +232,20 @@ actual decision keeps global ownership, external consumers, RPM sharing and
 actual rail state unknown; the first missing S1 evidence is external consumer
 state, not `w1=0` or `enable=0`.
 
+The A2b.16 interface correction and external-consumer audit is in
+[A540-GPU-A2B16-INTERFACE-AND-EXTERNAL-CONSUMERS.md](A540-GPU-A2B16-INTERFACE-AND-EXTERNAL-CONSUMERS.md).
+`CheeseburgerGpuA2B16Core.h` composes the A2b.15 S1 evidence gate with the
+unchanged A2b.13 SPMI emit gate over the same inputs. It distinguishes the
+SPMI-only S1 hardware path from the current implementation's extra RPM/W1
+exclusion, and the host test proves that local S1 readiness without RPM owner
+evidence still stops at `Blocked/RpmOwnerBlocked` with zero callbacks. A new
+semantic `*-supply` reverse lookup yields the PVT1 chain
+`PM8005 S1 -> CPR4 -> gfx_corner -> {gdsc_gpu_gx, gfxcc, msm-thermal}` and
+`gdsc_gpu_gx -> kgsl`; mem-acc is a separate sibling input. The audit separates
+historical Android evidence, current XNU source/runtime, and unknown firmware
+handoff. It finds no independent actual-rail measurement, so no new diagnostic
+image is justified.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
