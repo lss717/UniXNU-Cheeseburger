@@ -356,7 +356,8 @@ def run_host_test():
     outputs = []
     for stem, include in (
             ('cheeseburger_input_core', 'CheeseburgerInputCore.h'),
-            ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h')):
+            ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h'),
+            ('cheeseburger_mss_load_core', 'CheeseburgerMssLoadCore.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -402,6 +403,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMmio.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerQup.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerTouch.h',

@@ -979,8 +979,10 @@ Only after init_image returns does `pil_boot` (`peripheral-loader.c:
 (modem region 0x8d000000 + 0x7000000, HLOS+MSS RW), then load
 MODEM.Bxx via `pil_load_seg`/`pil_msa_mba_verify_blob` (RMB_PMI_CODE_
 START, `CMD_LOAD_READY 0x2`, accumulated RMB_PMI_CODE_LENGTH), then
-`pil_reclaim_mem`, then `pil_msa_mba_auth` waits
-`STATUS_AUTH_COMPLETE (0x4)` and reclaims/frees MBA/DP.
+`pil_reclaim_mem(..., desc->subsys_vmid)` hands the modem region from
+sources `[HLOS,MSS_MSA]` to destination `[MSS_MSA,RW]`. Only after that
+does `pil_msa_mba_auth` wait for `STATUS_AUTH_COMPLETE (0x4)` and
+reclaim/free MBA/DP back to HLOS.
 
 MODEM.MDT facts: stock OTA NON-HLOS `/IMAGE/MODEM.MDT` 8412 B sha256
 `f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`;
@@ -1219,38 +1221,142 @@ manifest-only AM image is presented as a real-segment preflight.
 
 ### Vendor next-stage contract (not executed)
 
-Per `peripheral-loader.c:992-1024,1033-1078` and `pil-msa.c:824-864`, the
+Per `peripheral-loader.c:324-392,992-1078` and `pil-msa.c:824-864`, the
 self-auth path after AL's `init_image` is:
 
 1. `mem_setup` is a no-op here (no `qcom,pas-id` / `qcom,pil-mss-memsetup`).
-2. **Share** `0x8d000000+0x07000000` via `pil_assign_mem_to_subsys_and_linux`:
-   source `[VMID_HLOS]`; destinations `[{HLOS,RW},{MSS_MSA(0xF),RW}]` (two
-   destinations). The existing `cbScmAssignMbaInPage()` is single-destination
-   and must not be reused as if it could perform this share. The QCPE ABI is
-   `0x1117` with x2=batch phys, x3=batch bytes, x4=source list phys, and x5
+2. **Share** `0x8d000000+0x07000000` via
+   `pil_assign_mem_to_subsys_and_linux`: source `[VMID_HLOS]`;
+   destinations `[{HLOS,RW},{MSS_MSA(0xF),RW}]` (two destinations). The
+   existing `cbScmAssignMbaInPage()` is single-destination and must not be
+   reused as if it could perform this share. The QCPE ABI is `0x1117`
+   with x2=batch phys, x3=batch bytes, x4=source list phys, and x5
    pointing to the extra-argument u64 array `{source_bytes, dest_phys,
-   dest_bytes, 0}` (see `scm_qcpe.c:756-789`); a new generic multi-VM helper is
-   required.
+   dest_bytes, 0}` (see `scm_qcpe.c:756-789` and
+   `secure_buffer.c:293-355`); the new generic helper lays out the same
+   page with one source and two destination entries.
 3. Load the 28 sorted segments (filesz copies plus `memsz-filesz` zeroing;
    zero-only 15/19/29), calling `verify_blob` with each `memsz`; total
-   `RMB_PMI_CODE_LENGTH=0x06f155f1`, `CODE_START=0x8d000000`, `CMD_LOAD_READY=2`
-   once. No Q6 reads are allowed after MBA-ready and no HALT writes are used.
-4. Reclaim the modem region with the **multi-source** vendor call
-   `pil_reclaim_mem`: sources `[HLOS,MSS_MSA]`, destination `[HLOS,RWX]`; on
-   any error the same return path must be attempted once and no segment or RMB
-   state is retried/reused.
-5. Only then `auth_and_reset=pil_msa_mba_auth` polls `RMB_MBA_STATUS` for
-   `STATUS_AUTH_COMPLETE (0x4)` for up to 10 s (50 µs poll), then reclaims the
-   1 MiB MBA allocation from MSS_MSA to HLOS (`RWX`) and frees it. Timeout or
-   negative status stops with no retry. Full MPSS service and QMI WLFW service
-   0x45/icnss must become ready before any Wi-Fi service claim.
+   `RMB_PMI_CODE_LENGTH=0x06f155f1`, `CODE_START=0x8d000000`,
+   `CMD_LOAD_READY=2` once. No Q6 reads are allowed after MBA-ready and
+   no HALT writes are used.
+4. **Handoff to MSS after successful segment loading.** Vendor calls
+   `pil_reclaim_mem(desc, region_start, size, desc->subsys_vmid)` with
+   `subsys_vmid=0xF`: sources `[HLOS,MSS_MSA]`, destination
+   `[MSS_MSA,RW]`. This removes HLOS and transfers the modem region to
+   MSS (`hyp_assign=false`). It is **not** a return to HLOS.
+5. `auth_and_reset=pil_msa_mba_auth` polls `RMB_MBA_STATUS` for
+   `STATUS_AUTH_COMPLETE (0x4)` for up to 10 s (50 µs poll), then always
+   returns the 1 MiB MBA allocation from source `[MSS_MSA]` to
+   destination `[HLOS,RWX]` and frees it. On auth success the modem region
+   remains MSS-owned. On auth failure `pil_boot`'s
+   `err_auth_and_reset` path calls `pil_assign_mem_to_linux` from the
+   **MSS-only** source `[MSS_MSA]` to `[HLOS,RWX]`; this is a distinct
+   request from shared-state rollback.
+6. Failure and rollback classification:
+   - Share failure before any transfer leaves `hyp_assign=false`; the
+     vendor skips multi-source rollback and returns. The flow is terminal
+     and does not retry.
+   - If segment loading fails after a successful share, or in a dedicated
+     share+return-only experiment, vendor `pil_reclaim_mem(...,
+     VMID_HLOS)` uses sources `[HLOS,MSS_MSA]` and destination
+     `[HLOS,RWX]`.
+   - A failed or ambiguous handoff/reclaim/ownership result must isolate
+     immediately and stop; never issue a blind retry or touch the range
+     while its owner is unknown.
+7. Keep the three buffers distinct:
+   - **MDT metadata** `0x94600000+0x3000`: HLOS -> MSS -> HLOS (AL
+     completed this path).
+   - **MBA/DP** `0x94500000+0x100000` (no DP on this board): current reset
+     setup leaves it MSS-owned; auth completion/failure returns
+     MSS-only -> HLOS RWX.
+   - **Modem image** `0x8d000000+0x07000000`: share HLOS ->
+     {HLOS,MSS}; successful segment load handoff -> MSS-only; auth
+     failure MSS-only -> HLOS RWX.
+
+Full MPSS service and QMI WLFW service 0x45/icnss must become ready
+before any Wi-Fi service claim.
 
 ### Next meaningful stage (requires separate approval)
 
 Do not combine the unverified 112 MiB share and a full modem load in one
-device run. The next safe device experiment, after implementing the generic
-multi-VM SCM helper and its tests, is a single **share+reclaim-only** step
-(no segment copies, no load commands, no full baseband start) to verify the
-two-destination/two-source SCM ABI and rollback. Segment-byte delivery design
-(compressed kernel blob plus a bounded decoder, or another approved local
-transport) must be validated separately before the first segment-load test.
+device run. The host-tested core now models both the full vendor ownership
+state machine and an independent **share+reclaim-only** flow (no segment
+copies, no RMB writes, no `CMD_LOAD_READY`, no full baseband start). A
+device experiment using that flow still requires explicit approval plus a
+runtime preflight proving the reserved range is unused and reversible;
+otherwise the safe deliverable remains offline validation only. Segment-byte
+delivery design (compressed kernel blob plus a bounded device decoder, or
+another approved local transport) must be validated separately before the
+first segment-load test.
+
+## AN — multi-VM SCM core and packed-payload feasibility (offline only)
+
+No device boot, no SCM call, no modem-region write, no segment copy and no
+Data/OTG change was performed in this round. AL (`w1=34`, `f9f32932`) remains
+the last device baseline.
+
+### QCPE request construction and ownership state machine
+
+`drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h` is a host-testable
+pure core for the seven-argument `MEM_PROT_ASSIGN_ID (0x16)` call. It keeps
+the previously qualified page offsets (`range=0`, `source=64`,
+`destination=128`, `extra=256`) and builds both the legacy one-source/
+one-destination request and the vendor multi-VM forms:
+
+- share modem: `[HLOS] -> [HLOS RW, MSS_MSA RW]`;
+- shared rollback/share+return: `[HLOS, MSS_MSA] -> [HLOS RWX]`;
+- post-load handoff: `[HLOS, MSS_MSA] -> [MSS_MSA RW]`;
+- post-handoff auth failure or MBA return: `[MSS_MSA] -> [HLOS RWX]`;
+- MDT allocation: `[HLOS] -> [MSS_MSA RW]`.
+
+`MssLoadFlow` models the vendor sequence and stops after any unknown or
+failed ownership result. `ShareReclaimFlow` is the bounded share+return-only
+shape for a future AN diagnostic. Its `init()` requires an explicit confirmed
+HLOS ownership argument; range alignment, DRAM membership, a reserved-memory
+node or exclusion from the XNU window do not prove ownership. An unconfirmed
+owner is rejected before any request can be emitted.
+
+The existing `NativeCheeseburgerInput.cpp` single-target helper now calls the
+same core layout function, preserving the AL `0x1117` page/register layout
+while exposing `cbScmMemProtInPage` for future multi-VM callers. No new w1
+mode or default-path hardware action was added. Host mock coverage checks
+normal success, share rejection, shared rollback, handoff/reclaim failure,
+post-handoff auth failure, timeout/ambiguous auth, MBA and modem return
+failures, and immediate isolation without retry.
+
+### Real FAT/ABL packed-payload measurement
+
+An offline prototype used the actual AL payload FAT, the stock 25
+`MODEM.Bxx` payloads, host `TianoCompress`, and `scripts/unixnu/ramdisk.py`
+(`UNXNFAT1`/1 MiB chunks):
+
+- AL logical payload files: 59,926,592 B; 25 segment file payloads:
+  56,674,085 B; 4 KiB-aligned segment bundle: 56,729,600 B;
+- inner Tiano segment bundle: 30,671,496 B in 55 chunks, SHA-256
+  `0e0e4f56282f5af94ad1930b7b367d12d4ea54538736f8e026f8fc891541ee8d`;
+- simulated kernel with an appended segment blob: 88,584,840 B (this is a
+  size/budget simulation, not a valid Mach-O or bootable kernel);
+- 128 MiB logical FAT packed to 43,481,976 B outer UNXNFAT1, leaving
+  44,594,312 B under ABL's 88,076,288 B ramdisk cap;
+- outer decode matched the logical FAT byte-for-byte; all non-kernel payload
+  files (Data seed, trust cache, GPU addon, ADT and config) were unchanged;
+  every one of the 25 extracted segment SHA-256 values matched after the
+  outer decode, FAT readback and inner decode.
+
+Reports are outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\an-packed-payload-report.json`
+and `an-segment-bundle-report.json`.
+
+This does **not** make a packed boot image bootable yet. The current
+`CheeseburgerBootMemoryDxe` exposes the ABL initrd as a raw block device and
+does not recognize `UNXNFAT1`; `UniXNURamDiskDxe` is not in the
+`cheeseburger.fdf` and depends on the Mu-Silicium entry HOB rather than
+`PcdDeviceTreeStore`. DxeCore does publish `EFI_DECOMPRESS_PROTOCOL` (Tiano;
+`SCRATCH_DATA=13,376` B on the build host), so a future firmware change can
+reuse it with a 1 MiB chunk cache for the outer payload. Separately, the
+kernel has no Tiano decoder; the packed segment blob must either be decoded
+by a trusted boot-stage component into a validated destination before
+handoff, or use a separately audited bounded kernel decoder. Until that
+device path exists, no truthful AN boot image is built and no segment-load
+experiment is run.

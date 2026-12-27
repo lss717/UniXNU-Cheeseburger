@@ -41,6 +41,7 @@
 #include "OriginalHidDeviceABI.h"
 #include "CheeseburgerInputCore.h"
 #include "CheeseburgerPmicCore.h"
+#include "CheeseburgerMssLoadCore.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -2272,9 +2273,7 @@ namespace {
 
 constexpr uint32_t kScmSipBase = 0x02000000u;
 constexpr uint32_t kScmSvcInfo = 0x06u;
-constexpr uint32_t kScmSvcMp = 0x0Cu;
 constexpr uint32_t kScmIsCallAvail = 0x01u;
-constexpr uint32_t kScmMemProtAssign = 0x16u;
 constexpr uint32_t kScmSmc64Mask = 0x40000000u;
 constexpr uint32_t kScmAtomicMask = 0x80000000u;
 constexpr uint32_t kScmVersionUnknown = 0xffffffffu;
@@ -2283,21 +2282,6 @@ constexpr uint32_t kScmVmidMssMsa = 0x0fu;
 constexpr uint32_t kScmPermRead = 0x04u;
 constexpr uint32_t kScmPermWrite = 0x02u;
 constexpr uint32_t kScmPermExec = 0x01u;
-
-struct CbScmMemRange {
-    uint64_t addr;
-    uint64_t size;
-};
-static_assert(sizeof(CbScmMemRange) == 16, "unexpected SCM memory range size");
-
-struct CbScmDestPerm {
-    uint32_t vm;
-    uint32_t perm;
-    uint64_t ctx;
-    uint32_t ctxSize;
-    uint32_t reserved;
-};
-static_assert(sizeof(CbScmDestPerm) == 24, "unexpected SCM destination entry size");
 
 alignas(4096) uint8_t cbScmArgsPage[4096];
 uint32_t cbScmVersionMask = kScmVersionUnknown;
@@ -2360,39 +2344,53 @@ static uint32_t cbScmGetVersionMask(void)
     return kScmVersionUnknown;
 }
 
+static int cbScmMemProtInPage(
+    uint8_t *page, uint64_t pagePhys,
+    const cheeseburger_mss::ScmMemProtSpec &spec, bool cacheable)
+{
+    const uint32_t mask = cbScmGetVersionMask();
+    if (mask == kScmVersionUnknown) return -1001;
+    cheeseburger_mss::ScmMemProtRequest request{};
+    if (cheeseburger_mss::layoutScmMemProtRequest(page, pagePhys, spec,
+                                                  &request) !=
+        cheeseburger_mss::ScmLayoutError::Ok) {
+        return -1002;
+    }
+    if (cacheable) {
+        cbScmSyncCache(page, cheeseburger_mss::kScmMemProtClearBytes, false);
+    } else {
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
+    uint64_t ignored = 0;
+    const bool smc64 = mask == kScmSmc64Mask;
+    const uint32_t functionId =
+        cheeseburger_mss::scmMemProtFunctionId(request, smc64);
+    const int64_t ret = cbScmInvoke(
+        functionId, request.argumentInfo, request.registerArgs[0],
+        request.registerArgs[1], request.registerArgs[2],
+        request.registerArgs[3], smc64, &ignored);
+    if (cacheable) {
+        cbScmSyncCache(page, cheeseburger_mss::kScmMemProtClearBytes, true);
+    } else {
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    return ret == 0 ? 0 : static_cast<int>(ret);
+}
+
 static int cbScmAssignMbaInPage(uint8_t *page, uint64_t pagePhys,
                                 uint32_t sourceVm, uint32_t destVm,
                                 uint32_t destPerm, uint64_t address,
                                 uint64_t size, bool cacheable)
 {
-    const uint32_t mask = cbScmGetVersionMask();
-    if (mask == kScmVersionUnknown) return -1001;
-    if (page == nullptr || (pagePhys & 0xfffu) != 0) return -1002;
-    bzero(page, 320u);
-
-    CbScmMemRange *range = reinterpret_cast<CbScmMemRange *>(page);
-    range[0].addr = address;
-    range[0].size = size;
-    uint32_t *sources = reinterpret_cast<uint32_t *>(page + 64u);
-    sources[0] = sourceVm;
-    CbScmDestPerm *dest = reinterpret_cast<CbScmDestPerm *>(page + 128u);
-    dest[0].vm = destVm;
-    dest[0].perm = destPerm;
-    uint64_t *extra = reinterpret_cast<uint64_t *>(page + 256u);
-    extra[0] = 4u;
-    extra[1] = pagePhys + 128u;
-    extra[2] = sizeof(CbScmDestPerm);
-    if (cacheable) cbScmSyncCache(page, 320u, false);
-    else __asm__ volatile("dsb sy" ::: "memory");
-
-    uint64_t ignored = 0;
-    const uint32_t functionId = kScmSipBase | (kScmSvcMp << 8) | kScmMemProtAssign | mask;
-    const int64_t ret = cbScmInvoke(functionId, 0x1117u, pagePhys, sizeof(CbScmMemRange),
-                                    pagePhys + 64u, pagePhys + 256u,
-                                    mask == kScmSmc64Mask, &ignored);
-    if (cacheable) cbScmSyncCache(page, 320u, true);
-    else __asm__ volatile("dsb sy" ::: "memory");
-    return ret == 0 ? 0 : static_cast<int>(ret);
+    cheeseburger_mss::ScmMemProtSpec spec{};
+    spec.rangeCount = 1U;
+    spec.ranges[0] = {address, size};
+    spec.sourceCount = 1U;
+    spec.sources[0] = sourceVm;
+    spec.destinationCount = 1U;
+    spec.destinations[0] = {destVm, destPerm, 0ULL, 0U, 0U};
+    return cbScmMemProtInPage(page, pagePhys, spec, cacheable);
 }
 
 static int cbScmAssignMba(uint64_t address, uint64_t size)

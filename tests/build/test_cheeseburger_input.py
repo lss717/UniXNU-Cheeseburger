@@ -26,7 +26,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertEqual(component['build'], ['build-cheeseburger-input.py'])
         expected_sources = {
             'NativeCheeseburgerInput.cpp', 'CheeseburgerInputCore.h',
-            'CheeseburgerPmicCore.h', 'CheeseburgerMmio.h', 'CheeseburgerQup.h',
+            'CheeseburgerPmicCore.h', 'CheeseburgerMssLoadCore.h',
+            'CheeseburgerMmio.h', 'CheeseburgerQup.h',
             'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
             'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
         }
@@ -604,6 +605,26 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'HapticAction::StopCancel'):
             self.assertIn(token, test)
 
+    def test_mss_scm_core_covers_multi_vm_layout_and_isolation(self):
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn('cheeseburger_mss_load_core', build)
+        self.assertIn('CheeseburgerMssLoadCore.h', build)
+        header = (INPUT_DIR / 'CheeseburgerMssLoadCore.h').read_text(encoding='utf-8')
+        test = (ROOT / 'tests/macos/cheeseburger_mss_load_core.cpp').read_text(encoding='utf-8')
+        for token in ('ShareHlosAndMss', 'ReturnSharedToHlos', 'ReturnMssToHlos',
+                      'HandoffSharedToMss', 'MbaReturnPending', 'ModemReturnPending',
+                      'ScmOwnership::Unknown', 'confirmedOwnership',
+                      'ScmOwnership::HlosOnly', 'onAuthTimeout'):
+            self.assertIn(token, header)
+        for token in ('ShareReclaimFlow', 'MssLoadFlow', 'SharedRollbackPending',
+                      'CompleteAuthFailedReturned', 'CompleteMssOwned',
+                      'MbaReturnResult', 'onAuthAmbiguous', 'unprovenOwnership',
+                      'ScmOwnership::Unknown'):
+            self.assertIn(token, test)
+        source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertIn('#include "CheeseburgerMssLoadCore.h"', source)
+        self.assertIn('cbScmMemProtInPage', source)
+
     def test_offline_core_test_covers_required_protocol_cases(self):
         test = (ROOT / 'tests/macos/cheeseburger_input_core.cpp').read_text(encoding='utf-8').lower()
         for token in ('decodetouchframe', 'normalizeaxis', 'sampledebouncedbutton',
@@ -797,7 +818,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertLess(pre_log, gfmux_write)
         self.assertLess(gfmux_write, post_log)
         helpers_start = source.index('constexpr uint32_t kScmSipBase', source.index('Qualcomm TZ SCM interface'))
-        helpers = source[helpers_start:start]
+        core = (INPUT_DIR / 'CheeseburgerMssLoadCore.h').read_text(encoding='utf-8')
+        helpers = source[helpers_start:start] + '\n' + core
         for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',
                       'kScmVmidMssMsa = 0x0fu', 'kScmPermRead = 0x04u',
                       'kScmPermWrite = 0x02u', 'kScmPermExec = 0x01u', '0x02000000u',
