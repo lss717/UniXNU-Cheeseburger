@@ -89,6 +89,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B3.h"
 #include "CheeseburgerGpuA2B4.h"
 #include "CheeseburgerGpuA2B7.h"
+#include "CheeseburgerGpuA2B14.h"
 
 using namespace cheeseburger_input;
 
@@ -832,10 +833,14 @@ public:
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
                        pmic_.owner_[0], pmic_.owner_[1], pmic_.owner_[2],
                        pmic_.rawPon_, pmic_.rawGpio5_, pmic_.rawGpio6_);
-                // A2b.3/A2b.4/A2b.7 are deliberately invoked only after the
-                // shared PMIC manager is live.  They are default-off and never
-                // change input/startup success.  A2b.7 is the read-only QFPROM
-                // fuse probe; its gate rejects every mixed probe argument.
+                // A2b.3/A2b.4/A2b.7/A2b.14 are deliberately invoked only
+                // after the shared PMIC manager is live.  A2b.14 is the
+                // default-off read-only PM8005 preflight and has no write
+                // callbacks.  Selecting it suppresses every other GPU probe.
+                uint32_t a2b14_requested = 0U;
+                const bool a2b14_selected = PE_parse_boot_argn(
+                    "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
+                    a2b14_requested == 1U;
                 uint32_t a2b7_requested = 0U;
                 const bool a2b7_selected = PE_parse_boot_argn(
                     "cb-gpu-a2b7", &a2b7_requested, sizeof(a2b7_requested)) != 0 &&
@@ -844,7 +849,9 @@ public:
                 const bool a2b4_selected = PE_parse_boot_argn(
                     "cb-gpu-a2b4", &a2b4_requested, sizeof(a2b4_requested)) != 0 &&
                     a2b4_requested == 1U;
-                if (a2b7_selected) {
+                if (a2b14_selected) {
+                    cheeseburger_gpu_a2b14_io::runGpuA2B14Once(pmic_);
+                } else if (a2b7_selected) {
                     cheeseburger_gpu_a2b7_io::runGpuA2B7Once();
                 } else if (a2b4_selected) {
                     cheeseburger_gpu_a2b4_io::runGpuA2B4Once(pmic_);
@@ -3270,8 +3277,14 @@ void inputThread(void *context, wait_result_t)
     }
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
+    // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
+    // even when both boot arguments are present; A2b.14's own gate then skips.
+    uint32_t a2b14_guard = 0;
+    const bool a2b14_guard_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b14", &a2b14_guard, sizeof(a2b14_guard)) && a2b14_guard == 1U;
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
+    if (!a2b14_guard_selected &&
+        PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -3356,10 +3369,10 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
-    // A2b.3/A2b.4/A2b.7 need the shared PMIC manager initialized by the key
-    // instance, which happens later in inputThread.  When any is selected,
-    // suppress all earlier GPU probes here; their gates still reject mixed
-    // old arguments and A2b.7's gate rejects A2b.3/A2b.4 as well.
+    // A2b.3/A2b.4/A2b.7/A2b.14 need the shared PMIC manager initialized by
+    // the key instance, which happens later in inputThread.  When any is
+    // selected, suppress all earlier GPU probes here; their gates still reject
+    // mixed old arguments.
     uint32_t a2b3_requested = 0U;
     const bool a2b3_selected = PE_parse_boot_argn(
         "cb-gpu-a2b3", &a2b3_requested, sizeof(a2b3_requested)) != 0 &&
@@ -3372,15 +3385,21 @@ extern "C" void native_cheeseburger_input_start(void)
     const bool a2b7_selected = PE_parse_boot_argn(
         "cb-gpu-a2b7", &a2b7_requested, sizeof(a2b7_requested)) != 0 &&
         a2b7_requested == 1U;
+    uint32_t a2b14_requested = 0U;
+    const bool a2b14_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
+        a2b14_requested == 1U;
     if (!a2b3_selected) {
         if (!a2b4_selected) {
             if (!a2b7_selected) {
-                cheeseburger_gpu_a2b_io::runGpuA2BOnce();
-                cheeseburger_gpu_a2a3_io::runGpuA2A3Once();
-                cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
-                cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
-                cheeseburger_gpu_a2_io::runGpuA2AOnce();
-                cheeseburger_gpu_a1_io::runGpuA1Once();
+                if (!a2b14_selected) {
+                    cheeseburger_gpu_a2b_io::runGpuA2BOnce();
+                    cheeseburger_gpu_a2a3_io::runGpuA2A3Once();
+                    cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
+                    cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
+                    cheeseburger_gpu_a2_io::runGpuA2AOnce();
+                    cheeseburger_gpu_a1_io::runGpuA1Once();
+                }
             }
         }
     }

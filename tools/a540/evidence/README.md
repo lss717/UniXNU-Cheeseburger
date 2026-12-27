@@ -377,3 +377,15 @@ encoding facts for a single PM8005 S1 `0x40/0x41` two-byte `EXT_WRITEL`:
 `command=0x0401`, `data=lsb|(msb<<8)`. The report records split-write rejection,
 W1/RPM owner exclusion, lane poisoning, and no production PMIC write entry;
 all flags remain offline and non-authorizing.
+
+## A2b.14 read-only PM8005 preflight
+
+`20g81-a2b14-readonly-preflight.json` pins the A2b.14 host adapter/core and
+the provider read-only change. It records five read callbacks and no write
+callbacks, the default-off/explicit-once gate, W1 and prior-probe exclusion,
+the seven-command observer path, the exact A2b.4 baseline comparison, and the
+SPMI v3 ownership/mapping facts from LineageOS `9932c9e3`. The COM contract
+keeps observer read-command MMIO writes distinct from PMIC peripheral writes
+and leaves global ownership, separate read owner, actual rail and write
+acceptance explicitly unknown. The report is `hardware_access=false`,
+`device_run=false`, `runtime_write_permit=false`.

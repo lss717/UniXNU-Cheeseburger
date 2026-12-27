@@ -19,7 +19,7 @@ LINEAGE_HASH = "a046f9bda937c5ff71171e107a5fb22601de7e2da7727d2b3a9d4e60cecdf3e7
 
 REPO_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h":
-        "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+        "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
     "tests/macos/cheeseburger_pmic8005_provider_core.cpp":
         "435523ead0b1c41f5376b1db4df263b9c4d9d7e8814bd125ef407094e379d921",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B4Core.h":

@@ -1,0 +1,116 @@
+{
+  "a2b14_contract": {
+    "baseline_reference": {
+      "enable_raw": "0x00",
+      "mode_raw": "0x06",
+      "slew_uv_per_us": 4363,
+      "step_raw": "0x81",
+      "upper_limit_raw": "0x0460",
+      "upper_limit_uv": 1120000,
+      "voltage_raw": "0x02f0",
+      "voltage_uv": 752000
+    },
+    "boot_arg": "cb-gpu-a2b14=1",
+    "capture_reads": 5,
+    "dedicated_probe_lane": true,
+    "default_off": true,
+    "explicit_once": true,
+    "identity_reads": 2,
+    "observable_vs_unknown": {
+      "observable": [
+        "unique APID/PPID mapping from the 512-entry table",
+        "ownership field low three bits and reserved bits",
+        "TYPE/SUBTYPE identity before configuration reads",
+        "five whitelisted COMMON2/step reads via provider.capture",
+        "known PmicButtons consumer APIDs and dedicated lane state",
+        "observer command count and zero PMIC peripheral writes",
+        "new-boot configuration equality with the A2b.4 baseline"
+      ],
+      "unknown": [
+        "global exclusive RPM/SPMI owner identity across all XNU consumers",
+        "separate read-owner field (v3 exposes no independent one)",
+        "actual PM8005 rail voltage or load state",
+        "hardware write acceptance and reversible write behavior"
+      ]
+    },
+    "observer_commands": 7,
+    "pmic_peripheral_writes": 0,
+    "prior_gpu_probes_mutually_exclusive": true,
+    "provider_arm_reachable": false,
+    "provider_read_callbacks": 5,
+    "provider_write_callbacks": 0,
+    "provider_write_transactions": 0,
+    "rpm_queue_consumed": false,
+    "rpm_transport_opened": false,
+    "rpm_vote_sent": false,
+    "shared_pmic_lock_used_for_snapshot": true,
+    "w1_mutually_exclusive": true
+  },
+  "com_parser_self_test": {
+    "accepts_synthetic_success": true,
+    "observer_count": true,
+    "pmic_write": true,
+    "read_owner_overclaim": true,
+    "result_mismatch": true
+  },
+  "device_run": false,
+  "hardware_access": false,
+  "kernel_wired": true,
+  "linux_spmi_contract": {
+    "hardware_acceptance_not_proven_by_source": true,
+    "observer_read_command_is_mmio_not_pmic_write": true,
+    "owner_mask": "0x7",
+    "v2_mode_checks_write_owner_but_is_not_v3": true,
+    "v3_find_apid_aliases_write_owner_and_irq_owner": true,
+    "v3_mapping_offset": "0x0800 + 4 * apid",
+    "v3_mode_v1_v3_does_not_check_owner": true,
+    "v3_mode_v1_v3_sets_read_and_write_permission_bits": true,
+    "v3_ownership_offset": "0x0700 + 4 * apid"
+  },
+  "next_gate": "with explicit on-device authorization, boot this read-only image once and verify the CB-GA2B14 gate, mapping, identity, five captures, lane count, baseline comparison and zero PMIC writes; do not proceed to any write path",
+  "remaining_blockers": [
+    "no on-device A2b.14 run has been authorized yet",
+    "global exclusive owner remains unproven; absence of a visible conflict is not proof",
+    "no production RPM owner/transport or calibrated PM8005 target is present",
+    "no CPR4 calibration, mem-acc, gfx3d root-clock or GX GDSC write owner is present"
+  ],
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h": "c49291d158c0f67e34b95568a00f160b5af449e6e38b7afe57add7a90f410b8f",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B14Core.h": "e4b1a74f90290c240b7b267246ef0fa5fe78a655498894e4571afa2d316f30f0",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "af6bf0b38728faea67fd6a3e2837937d13c93f253be537a9cc47e20432892f4b",
+    "tests/macos/cheeseburger_gpu_a2b14_core.cpp": "b31e5abeca350646f194a7b0b04332ed8095b5437ed38f3d1a5e1a5a7dbf8865"
+  },
+  "review_base_commit": "401da8b6b97023ca5a6bb35047837bf691c64d36",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "source_audit": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 22,
+    "file": "drivers/spmi/spmi-pmic-arb.c",
+    "sha256": "f815416387a74b3311af6af9bdbc06d2fb63df03ba95668ddbecdb6791a2c9b5",
+    "status": "verified"
+  },
+  "status": "read-only-kernel-preflight-and-host-replay",
+  "v1_com_acceptance": {
+    "done_line_required": true,
+    "required_prefix": "CB-GA2B14",
+    "stop_on": [
+      "w1 or another GPU probe conflict",
+      "mapping/owner mismatch or ambiguity",
+      "known consumer APID collision or lane busy/poisoned",
+      "identity mismatch, capture read failure/timeout, or observer count mismatch",
+      "baseline drift or invalid configuration",
+      "any nonzero pmicwr/provider_wr/wr_cb"
+    ],
+    "success_requires": [
+      "map result=ok matches=1",
+      "ownership own=0 wr_ee=0 irq_ee=0 read_owner=unknown",
+      "identity result=ok type=1c subtype=0a reads=2",
+      "capture result=success reads=5 wr_txn=0 wr_cb=0",
+      "probe-lane before g=0 a=0 p=0 and after g=7 a=0 p=0",
+      "baseline internal=1 reference=1 drift=0 compat=1",
+      "obsreads=7 obs_cmd=7 pmicwr=0 provider_wr=0 wr_cb=0"
+    ]
+  }
+}

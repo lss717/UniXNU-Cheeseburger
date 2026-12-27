@@ -211,6 +211,17 @@ rollback. The SPMI command core encodes only one `0x40/0x41` two-byte
 writes, and gates on the existing single SPMI owner, shared lock/lane and
 A2b.10 RPM/W1 exclusion. It has no production write entry.
 
+The A2b.14 read-only PM8005 preflight is in
+[A540-GPU-A2B14-READONLY-PREFLIGHT.md](A540-GPU-A2B14-READONLY-PREFLIGHT.md).
+`CheeseburgerGpuA2B14.h` is the first kernel adapter that reuses `PmicButtons`
+and its shared lock/lane to bind only the five provider read callbacks, with
+all write callbacks null; it snapshots the actual APID/PPID/ownership and
+consumer lanes, checks FTS426 identity, runs `provider.capture()`, compares the
+new-boot snapshot with the A2b.4 baseline and emits an explicit
+observable-vs-unknown COM contract. It never arms the provider, writes PMIC
+registers, opens RPM or sends a vote; `w1` and all earlier GPU probes are
+suppressed while it is selected.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the

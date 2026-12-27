@@ -30,7 +30,7 @@ REPO_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":
         "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h":
-        "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+        "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
     "drivers/CheeseburgerInput/CheeseburgerPmic8005SpmiWriteCore.h":
         "3e7b4d5f901c3e307e9940745d03a648ee3d0a16c58dff6e78d9625511febb3a",
     "tests/macos/cheeseburger_gpu_a2b13_lease_provider.cpp":

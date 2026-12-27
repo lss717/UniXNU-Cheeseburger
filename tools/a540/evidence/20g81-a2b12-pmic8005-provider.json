@@ -29,7 +29,7 @@
   ],
   "repo_files": {
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B4Core.h": "3b73c9b21567a24e340a742e48daf920b81479adf64e1d6d99a2b25a7b28709e",
-    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
     "tests/macos/cheeseburger_pmic8005_provider_core.cpp": "435523ead0b1c41f5376b1db4df263b9c4d9d7e8814bd125ef407094e379d921"
   },
   "review_base_commit": "cfae676e811c79ec00ed511c98a471d55597128d",

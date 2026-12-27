@@ -162,11 +162,16 @@ public:
     {
     }
 
-    bool ioReady() const
+    bool readsReady() const
     {
         return io_.read_voltage_pair != nullptr && io_.read_mode != nullptr &&
                io_.read_enable != nullptr && io_.read_upper_limit_pair != nullptr &&
-               io_.read_step != nullptr && io_.write_voltage_pair != nullptr &&
+               io_.read_step != nullptr;
+    }
+
+    bool ioReady() const
+    {
+        return readsReady() && io_.write_voltage_pair != nullptr &&
                io_.write_enable != nullptr && io_.wait_us != nullptr;
     }
 
@@ -174,7 +179,8 @@ public:
     // group.  No PMIC write is performed.
     Pm8005ProviderOutcome capture(Pm8005ConfigObservation *observation)
     {
-        if (observation == nullptr || !ioReady()) return Pm8005ProviderOutcome::MissingIo;
+        if (observation == nullptr || !readsReady())
+            return Pm8005ProviderOutcome::MissingIo;
         memset(observation, 0, sizeof(*observation));
         observation->voltage_read = readVoltagePair(&observation->voltage_lsb,
                                                      &observation->voltage_msb);

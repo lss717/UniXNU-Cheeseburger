@@ -21,7 +21,7 @@
     "drivers/CheeseburgerInput/CheeseburgerGpuPmic8005LeaseAdapter.h": "7f5813fc01df86d764e5dfa8ee2c6d2291de9b86e4904e516c9ad0c024858b3f",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerGpuProviderResult.h": "88c6ddc6eceb236de4580ad5ee8d9350a5bccfe5145d148fce134322cc5eee7a",
-    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
     "drivers/CheeseburgerInput/CheeseburgerPmic8005SpmiWriteCore.h": "3e7b4d5f901c3e307e9940745d03a648ee3d0a16c58dff6e78d9625511febb3a",
     "tests/macos/cheeseburger_gpu_a2b13_lease_provider.cpp": "5baf94fcbe8a269de2887d74b7b6fff0b5774c257166adfb0efaeaeb495fa876",
     "tests/macos/cheeseburger_gpu_power_lease_core.cpp": "ed7fc06c981fd6e152dfb0e409975ccb040b8b701d346a7ec288f46e711d38e0",
