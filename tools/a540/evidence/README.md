@@ -402,3 +402,19 @@ the A2b14 parser. Heartbeats 2..4740 were contiguous with `stage=18 err=0`, and
 no kernel fault signatures or `900E` were found. Raw logs remain outside Git;
 the compact record keeps voltage/power write permission false and leaves
 global owner, actual rail voltage and write acceptance explicitly unknown.
+
+## A2b.15 owner semantics and read-only pre-write audit
+
+`20g81-a2b15-owner-prewrite.json` pins the 18 normalized CB-GA2B14 records,
+the observed arbiter version `0x30000000`/features `3`, PVT1 SPMI/PM8005 FDT
+facts, 31 LineageOS `spmi-pmic-arb.c` version-ownership facts, and the
+non-authorizing pre-write decision. It records that the board dispatches to
+`pmic_arb_v3` -> `pmic_arb_ppid_to_apid_v2` + `mode_v1_v3`, so the single raw
+ownership-table field is aliased to write/IRQ owner in source (not an
+independent read-owner observation), while the v5 map-bit branch is not
+selected. The A2b.13 provider binding is blocked by unknown external consumer
+state, the lease preflight remains blocked with zero provider/MX/transport
+calls, and the evidence keeps `actual-rail-state-unknown`,
+`rpm-production-owner-missing`, `w1=0` not global-owner proof and
+`authorizes_write=false`. It is offline-only and does not alter historical
+A2b.14 evidence or add an image/write path.

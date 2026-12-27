@@ -222,6 +222,16 @@ observable-vs-unknown COM contract. It never arms the provider, writes PMIC
 registers, opens RPM or sends a vote; `w1` and all earlier GPU probes are
 suppressed while it is selected.
 
+The A2b.15 owner-semantics and read-only pre-write audit is in
+[A540-GPU-A2B15-OWNER-PREWRITE.md](A540-GPU-A2B15-OWNER-PREWRITE.md).
+`CheeseburgerGpuA2B15Core.h` resolves the board's observed `0x30000000` SPMI
+v3 branch separately from the raw ownership field, replays the exact 18
+A2b.14 records and feeds the resulting local owner/baseline observations into
+the A2b.13 provider and lease preconditions without writing hardware. The
+actual decision keeps global ownership, external consumers, RPM sharing and
+actual rail state unknown; the first missing S1 evidence is external consumer
+state, not `w1=0` or `enable=0`.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
