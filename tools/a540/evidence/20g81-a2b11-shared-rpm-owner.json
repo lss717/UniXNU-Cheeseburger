@@ -40,7 +40,7 @@
     "w1_selection_blocks_and_quarantines": true
   },
   "pinned_files": {
-    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "d9367a29436eee4544408cb90db9012f19b101f355b26df41f482fd689dc975a",
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
     "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",

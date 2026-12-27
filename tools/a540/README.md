@@ -201,6 +201,16 @@ little-endian mV voltage write, checks pre-state/readback, applies the pinned
 500 us enable and slew waits, and latches a fault on conflicts/unknown writes.
 It does not implement SPMI or PMIC access and is not wired into the kernel.
 
+The A2b.13 typed integration and SPMI command model is in
+[A540-GPU-A2B13-TYPED-LEASE-SPMI.md](A540-GPU-A2B13-TYPED-LEASE-SPMI.md).
+Provider callbacks now carry structured write effect, verification, ownership
+and rollback permission. `SupplyLeaseMachine` separates PM8005 enable/voltage
+bits and retains unsafe writes/verification/timing conflicts without automatic
+rollback. The SPMI command core encodes only one `0x40/0x41` two-byte
+`EXT_WRITEL` (`command 0x0401`, `data=lsb|(msb<<8)`), rejects split one-byte
+writes, and gates on the existing single SPMI owner, shared lock/lane and
+A2b.10 RPM/W1 exclusion. It has no production write entry.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the

@@ -21,7 +21,7 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
         "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":
-        "d9367a29436eee4544408cb90db9012f19b101f355b26df41f482fd689dc975a",
+        "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "tests/macos/cheeseburger_shared_rpm_owner_core.cpp":
         "c4cfa406b25e863758aa2604b399269f93d333fe3a063c9b41aee6ee4e06f1b1",
 }

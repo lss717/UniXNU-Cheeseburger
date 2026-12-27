@@ -366,3 +366,14 @@ synthetic host sequence (`0x80`, `bc 02`, `f0 02`, `0x00` with `500/6/6 us`
 waits), typed write outcomes and the remaining kernel-adapter gaps. It is
 `offline-provider-core-only`, `hardware_access=false` and
 `runtime_write_permit=false`.
+
+
+## A2b.13 typed lease/provider integration and SPMI command core
+
+`20g81-a2b13-lease-provider.json` pins the typed provider result, concrete
+PM8005 adapter, revised lease bits/rollback handling, and host two-core
+mock-bus regression. It also pins the LineageOS `spmi-pmic-arb.c` command
+encoding facts for a single PM8005 S1 `0x40/0x41` two-byte `EXT_WRITEL`:
+`command=0x0401`, `data=lsb|(msb<<8)`. The report records split-write rejection,
+W1/RPM owner exclusion, lane poisoning, and no production PMIC write entry;
+all flags remain offline and non-authorizing.

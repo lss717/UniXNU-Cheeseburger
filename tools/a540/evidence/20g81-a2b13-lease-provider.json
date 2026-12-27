@@ -1,0 +1,73 @@
+{
+  "hardware_access": false,
+  "kernel_wired": false,
+  "lease_semantics": {
+    "baseline_enabled_is_not_owned_or_disabled": true,
+    "downstream_steps_stop_after_unsafe_result": true,
+    "not_applied_provider_fault_does_not_assume_rollback": true,
+    "restore_failure_retains_enable_and_voltage_and_skips_disable": true,
+    "same_value_voltage_noop_leaves_no_voltage_obligation": true,
+    "separate_pm8005_enable_and_voltage_bits": true
+  },
+  "next_gate": "keep the command path host-only until the PmicButtons owner adapter can hold the shared lock and dedicated lane, and real hardware evidence closes the target/owner/rollback conditions",
+  "production_pmic_write_entry": false,
+  "remaining_blockers": [
+    "the two-byte command is only connected to a host fake bus; no PmicButtons production write primitive or kernel caller exists",
+    "no calibrated PM8005 target is authorized; 660 mV remains a model prediction",
+    "no production XNU RPM owner/transport is present",
+    "CPR4 calibration, mem-acc, gfx3d root-clock and GX GDSC owners remain absent"
+  ],
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuPmic8005LeaseAdapter.h": "7f5813fc01df86d764e5dfa8ee2c6d2291de9b86e4904e516c9ad0c024858b3f",
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
+    "drivers/CheeseburgerInput/CheeseburgerGpuProviderResult.h": "88c6ddc6eceb236de4580ad5ee8d9350a5bccfe5145d148fce134322cc5eee7a",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "6735c21bc5f5d677d136636e2171cb95ea23ae189cc6daca3e81320c3ab85a9b",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005SpmiWriteCore.h": "3e7b4d5f901c3e307e9940745d03a648ee3d0a16c58dff6e78d9625511febb3a",
+    "tests/macos/cheeseburger_gpu_a2b13_lease_provider.cpp": "5baf94fcbe8a269de2887d74b7b6fff0b5774c257166adfb0efaeaeb495fa876",
+    "tests/macos/cheeseburger_gpu_power_lease_core.cpp": "ed7fc06c981fd6e152dfb0e409975ccb040b8b701d346a7ec288f46e711d38e0",
+    "tests/macos/cheeseburger_pmic8005_spmi_write_core.cpp": "d7c5b721b0df16d7787ad8cf2596107d4615d56c20c3b294701afefd136b5bb0"
+  },
+  "review_base_commit": "faa24617d7befb3ca23ed807971f1157c7e94a4d",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "source_audit": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 7,
+    "file": "drivers/spmi/spmi-pmic-arb.c",
+    "sha256": "f815416387a74b3311af6af9bdbc06d2fb63df03ba95668ddbecdb6791a2c9b5",
+    "status": "verified"
+  },
+  "spmi_command_model": {
+    "command_word": "0x0401",
+    "data_layout": "lsb | (msb << 8)",
+    "ee": 0,
+    "extension_opcode": "EXT_WRITEL",
+    "length": 2,
+    "offset": "0x40",
+    "one_emit_per_transaction": true,
+    "ppid": "0x0514",
+    "rpm_owner_and_w1_mutex_reused": true,
+    "sid": 5,
+    "single_shared_owner_lock_lane_gate": true,
+    "split_one_byte_writes_rejected": true
+  },
+  "status": "offline-typed-integration-and-command-model",
+  "typed_result_contract": {
+    "ownership_field": "held_by_us",
+    "pm8005_typed_integration": true,
+    "rollback_permission_field": "rollback_safe",
+    "unknown_and_verify_failures_block_automatic_rollback": true,
+    "verification_values": [
+      "not-required",
+      "verified",
+      "failed",
+      "conflict",
+      "timing-failed"
+    ],
+    "write_effect_values": [
+      "none",
+      "applied",
+      "unknown"
+    ]
+  }
+}

@@ -13,6 +13,7 @@
 #include "CheeseburgerGpuSupplyCore.h"
 #include "CheeseburgerRpmMxCore.h"
 #include "CheeseburgerRpmOwnerCore.h"
+#include "CheeseburgerGpuProviderResult.h"
 
 namespace cheeseburger_gpu_power_lease {
 
@@ -31,12 +32,23 @@ using cheeseburger_rpm_owner::RpmOwnerEvidence;
 using cheeseburger_rpm_owner::assessRpmOwner;
 using cheeseburger_rpm_owner::rpmOwnerBlockerName;
 using cheeseburger_rpm_owner::rpmOwnerReady;
+using cheeseburger_gpu_provider::ProviderOperationResult;
+using cheeseburger_gpu_provider::ProviderOutcome;
+using cheeseburger_gpu_provider::ProviderVerification;
+using cheeseburger_gpu_provider::ProviderWriteEffect;
+using cheeseburger_gpu_provider::providerCompleted;
+using cheeseburger_gpu_provider::providerFailure;
+using cheeseburger_gpu_provider::providerMayAffectResource;
+using cheeseburger_gpu_provider::providerOperationCompleted;
+using cheeseburger_gpu_provider::providerOutcomeName;
 
-constexpr uint32_t kLeasePm8005Bit = 1U << 0U;
+constexpr uint32_t kLeasePm8005EnableBit = 1U << 0U;
 constexpr uint32_t kLeaseGfxCornerBit = 1U << 1U;
 constexpr uint32_t kLeaseGfxMemAccBit = 1U << 2U;
 constexpr uint32_t kLeaseSharedMxBit = 1U << 3U;
 constexpr uint32_t kLeaseRootClockBit = 1U << 4U;
+constexpr uint32_t kLeasePm8005VoltageBit = 1U << 5U;
+constexpr uint32_t kLeasePm8005Bit = kLeasePm8005EnableBit | kLeasePm8005VoltageBit;
 
 enum class LeaseState : uint8_t {
     Blocked = 0,
@@ -140,11 +152,12 @@ struct PowerLeaseTargets {
 
 struct PowerLeaseProvider {
     void *context;
-    bool (*pm8005_set_enabled)(void *context, bool enabled);
-    bool (*pm8005_set_voltage)(void *context, uint32_t uv);
-    bool (*gfx_corner_set_enabled)(void *context, bool enabled, uint32_t corner);
-    bool (*gfx_mem_acc_set_selector)(void *context, uint32_t selector);
-    bool (*gfx3d_root_clock_set_enabled)(void *context, bool enabled);
+    ProviderOperationResult (*pm8005_set_enabled)(void *context, bool enabled);
+    ProviderOperationResult (*pm8005_set_voltage)(void *context, uint32_t uv);
+    ProviderOperationResult (*gfx_corner_set_enabled)(void *context, bool enabled,
+                                                       uint32_t corner);
+    ProviderOperationResult (*gfx_mem_acc_set_selector)(void *context, uint32_t selector);
+    ProviderOperationResult (*gfx3d_root_clock_set_enabled)(void *context, bool enabled);
 };
 
 struct PowerLeaseTraceEntry {
@@ -163,6 +176,9 @@ struct PowerLeaseResult {
     uint32_t mx_steps;
     uint32_t trace_count;
     PowerLeaseTraceEntry trace[kPowerLeaseMaxTrace];
+    bool last_provider_result_valid;
+    LeaseOp last_provider_op;
+    ProviderOperationResult last_provider_result;
 };
 
 // The machine deliberately reuses cheeseburger_rpm_mx::MxVoteManager for all
@@ -183,7 +199,9 @@ public:
           own_pm8005_enable_(false), own_pm8005_voltage_(false),
           own_gfx_corner_(false), own_gfx_mem_acc_(false),
           own_root_clock_(false), mx_demands_set_(false), mx_applied_count_(0U),
-          release_phase_(ReleasePhase::RootClock), withdraw_started_(false)
+          release_phase_(ReleasePhase::RootClock), withdraw_started_(false),
+          last_provider_result_valid_(false), last_provider_op_(LeaseOp::Pm8005Enable),
+          last_provider_result_()
     {
         memset(trace_, 0, sizeof(trace_));
         preflight();
@@ -202,6 +220,9 @@ public:
         out.trace_count = trace_count_;
         memcpy(out.trace, trace_, sizeof(out.trace));
         if (out.trace_count > kPowerLeaseMaxTrace) out.trace_count = kPowerLeaseMaxTrace;
+        out.last_provider_result_valid = last_provider_result_valid_;
+        out.last_provider_op = last_provider_op_;
+        out.last_provider_result = last_provider_result_;
         return out;
     }
 
@@ -284,39 +305,120 @@ private:
         }
     }
 
-    bool callProvider(bool (*fn)(void *, bool), bool value, LeaseOp op)
+    ProviderOperationResult missingProviderResult() const
     {
-        ++provider_calls_;
-        const bool ok = fn != nullptr && fn(provider_.context, value);
-        trace(op, ok);
-        return ok;
+        return providerFailure(ProviderOutcome::InvalidState, ProviderWriteEffect::None,
+                               ProviderVerification::NotRequired, false, false);
     }
 
-    bool callVoltage(uint32_t voltage, LeaseOp op,
-                     bool (*fn)(void *, uint32_t))
+    void rememberProviderResult(LeaseOp op, const ProviderOperationResult &result)
     {
-        ++provider_calls_;
-        const bool ok = fn != nullptr && fn(provider_.context, voltage);
-        trace(op, ok);
-        return ok;
+        last_provider_result_valid_ = true;
+        last_provider_op_ = op;
+        last_provider_result_ = result;
+        trace(op, providerOperationCompleted(result) && result.rollback_safe);
     }
 
-    bool callCorner(uint32_t corner, bool enabled, LeaseOp op)
+    ProviderOperationResult callProvider(ProviderOperationResult (*fn)(void *, bool),
+                                         bool value, LeaseOp op)
     {
         ++provider_calls_;
-        const bool ok = provider_.gfx_corner_set_enabled != nullptr &&
-            provider_.gfx_corner_set_enabled(provider_.context, enabled, corner);
-        trace(op, ok);
-        return ok;
+        const ProviderOperationResult result =
+            fn != nullptr ? fn(provider_.context, value) : missingProviderResult();
+        rememberProviderResult(op, result);
+        return result;
     }
 
-    bool callMemAcc(uint32_t selector, LeaseOp op)
+    ProviderOperationResult callVoltage(uint32_t voltage, LeaseOp op,
+                                        ProviderOperationResult (*fn)(void *, uint32_t))
     {
         ++provider_calls_;
-        const bool ok = provider_.gfx_mem_acc_set_selector != nullptr &&
-            provider_.gfx_mem_acc_set_selector(provider_.context, selector);
-        trace(op, ok);
-        return ok;
+        const ProviderOperationResult result =
+            fn != nullptr ? fn(provider_.context, voltage) : missingProviderResult();
+        rememberProviderResult(op, result);
+        return result;
+    }
+
+    ProviderOperationResult callCorner(uint32_t corner, bool enabled, LeaseOp op)
+    {
+        ++provider_calls_;
+        const ProviderOperationResult result =
+            provider_.gfx_corner_set_enabled != nullptr
+                ? provider_.gfx_corner_set_enabled(provider_.context, enabled, corner)
+                : missingProviderResult();
+        rememberProviderResult(op, result);
+        return result;
+    }
+
+    ProviderOperationResult callMemAcc(uint32_t selector, LeaseOp op)
+    {
+        ++provider_calls_;
+        const ProviderOperationResult result =
+            provider_.gfx_mem_acc_set_selector != nullptr
+                ? provider_.gfx_mem_acc_set_selector(provider_.context, selector)
+                : missingProviderResult();
+        rememberProviderResult(op, result);
+        return result;
+    }
+
+    bool acceptAcquireResult(const ProviderOperationResult &result, uint32_t bit,
+                             bool &own, const char *fallback_reason)
+    {
+        const bool affected = providerMayAffectResource(result);
+        if (affected) {
+            own = result.held_by_us;
+            held_mask_ |= bit;
+        }
+        if (!providerOperationCompleted(result)) {
+            if (!result.rollback_safe) {
+                retainAll(providerOutcomeName(result.outcome));
+                return false;
+            }
+            startRollback(fallback_reason);
+            return false;
+        }
+        if (!result.rollback_safe) {
+            if (!affected) held_mask_ &= ~bit;
+            retainAll("provider-step-not-rollback-safe");
+            return false;
+        }
+        // A completed write with no retained ownership is only valid when no
+        // physical change was made (the no-op path).  Do not let a provider
+        // silently discard a rollback obligation.
+        if (result.effect != ProviderWriteEffect::None && !result.held_by_us) {
+            held_mask_ |= bit;
+            retainAll("provider-effect-without-ownership");
+            return false;
+        }
+        own = result.held_by_us;
+        if (own) held_mask_ |= bit;
+        else held_mask_ &= ~bit;
+        return true;
+    }
+
+    bool acceptReleaseResult(const ProviderOperationResult &result, uint32_t bit,
+                             bool &own, const char *fallback_reason)
+    {
+        if (providerOperationCompleted(result) && result.rollback_safe &&
+            !result.held_by_us) {
+            own = false;
+            held_mask_ &= ~bit;
+            return true;
+        }
+        if (providerMayAffectResource(result) || result.held_by_us) {
+            own = true;
+            held_mask_ |= bit;
+        }
+        if (providerOperationCompleted(result) && !result.held_by_us) {
+            own = false;
+            held_mask_ &= ~bit;
+        }
+        if (!result.rollback_safe || result.held_by_us || !providerOperationCompleted(result)) {
+            retainAll(!result.rollback_safe ? providerOutcomeName(result.outcome)
+                                             : fallback_reason);
+            return false;
+        }
+        return true;
     }
 
     void preflight()
@@ -400,50 +502,43 @@ private:
         switch (state_) {
         case LeaseState::AcquirePm8005Enable:
             if (!baseline_.pm8005_enabled) {
-                if (!callProvider(provider_.pm8005_set_enabled, true, LeaseOp::Pm8005Enable)) {
-                    startRollback("pm8005-enable-failed");
+                const ProviderOperationResult result =
+                    callProvider(provider_.pm8005_set_enabled, true, LeaseOp::Pm8005Enable);
+                if (!acceptAcquireResult(result, kLeasePm8005EnableBit,
+                                         own_pm8005_enable_, "pm8005-enable-failed"))
                     return true;
-                }
-                own_pm8005_enable_ = true;
-                held_mask_ |= kLeasePm8005Bit;
             }
             state_ = LeaseState::AcquirePm8005Voltage;
             return true;
         case LeaseState::AcquirePm8005Voltage:
             if (!baseline_.pm8005_enabled ||
                 baseline_.pm8005_set_uv != targets_.pm8005_target_uv) {
-                if (!callVoltage(targets_.pm8005_target_uv,
-                                 LeaseOp::Pm8005SetVoltage,
-                                 provider_.pm8005_set_voltage)) {
-                    startRollback("pm8005-voltage-failed");
+                const ProviderOperationResult result =
+                    callVoltage(targets_.pm8005_target_uv, LeaseOp::Pm8005SetVoltage,
+                                provider_.pm8005_set_voltage);
+                if (!acceptAcquireResult(result, kLeasePm8005VoltageBit,
+                                         own_pm8005_voltage_, "pm8005-voltage-failed"))
                     return true;
-                }
-                own_pm8005_voltage_ = true;
-                held_mask_ |= kLeasePm8005Bit;
             }
             state_ = LeaseState::AcquireGfxCorner;
             return true;
         case LeaseState::AcquireGfxCorner:
             if (!baseline_.gfx_corner_enabled) {
-                if (!callCorner(targets_.gfx_corner, true,
-                                LeaseOp::GfxCornerEnable)) {
-                    startRollback("gfx-corner-enable-failed");
+                const ProviderOperationResult result =
+                    callCorner(targets_.gfx_corner, true, LeaseOp::GfxCornerEnable);
+                if (!acceptAcquireResult(result, kLeaseGfxCornerBit, own_gfx_corner_,
+                                         "gfx-corner-enable-failed"))
                     return true;
-                }
-                own_gfx_corner_ = true;
-                held_mask_ |= kLeaseGfxCornerBit;
             }
             state_ = LeaseState::AcquireGfxMemAcc;
             return true;
         case LeaseState::AcquireGfxMemAcc:
             if (baseline_.gfx_mem_acc_selector != targets_.gfx_mem_acc_selector) {
-                if (!callMemAcc(targets_.gfx_mem_acc_selector,
-                                LeaseOp::GfxMemAccSelect)) {
-                    startRollback("gfx-mem-acc-failed");
+                const ProviderOperationResult result =
+                    callMemAcc(targets_.gfx_mem_acc_selector, LeaseOp::GfxMemAccSelect);
+                if (!acceptAcquireResult(result, kLeaseGfxMemAccBit, own_gfx_mem_acc_,
+                                         "gfx-mem-acc-failed"))
                     return true;
-                }
-                own_gfx_mem_acc_ = true;
-                held_mask_ |= kLeaseGfxMemAccBit;
             }
             state_ = LeaseState::AcquireSharedMx;
             return true;
@@ -451,13 +546,12 @@ private:
             return acquireMx(now_ms);
         case LeaseState::AcquireRootClock:
             if (!baseline_.gfx3d_root_clock_enabled) {
-                if (!callProvider(provider_.gfx3d_root_clock_set_enabled, true,
-                                  LeaseOp::Gfx3dRootClockEnable)) {
-                    startRollback("gfx3d-root-clock-enable-failed");
+                const ProviderOperationResult result = callProvider(
+                    provider_.gfx3d_root_clock_set_enabled, true,
+                    LeaseOp::Gfx3dRootClockEnable);
+                if (!acceptAcquireResult(result, kLeaseRootClockBit, own_root_clock_,
+                                         "gfx3d-root-clock-enable-failed"))
                     return true;
-                }
-                own_root_clock_ = true;
-                held_mask_ |= kLeaseRootClockBit;
             }
             state_ = LeaseState::Ready;
             return false;
@@ -609,13 +703,12 @@ private:
         switch (release_phase_) {
         case ReleasePhase::RootClock:
             if (own_root_clock_) {
-                if (!callProvider(provider_.gfx3d_root_clock_set_enabled, false,
-                                  LeaseOp::Gfx3dRootClockDisable)) {
-                    retainAll("rollback-root-clock-failed");
+                const ProviderOperationResult result = callProvider(
+                    provider_.gfx3d_root_clock_set_enabled, false,
+                    LeaseOp::Gfx3dRootClockDisable);
+                if (!acceptReleaseResult(result, kLeaseRootClockBit, own_root_clock_,
+                                         "rollback-root-clock-failed"))
                     return;
-                }
-                own_root_clock_ = false;
-                held_mask_ &= ~kLeaseRootClockBit;
             }
             release_phase_ = ReleasePhase::SharedMx;
             return;
@@ -667,49 +760,44 @@ private:
             return;
         case ReleasePhase::GfxMemAcc:
             if (own_gfx_mem_acc_) {
-                if (!callMemAcc(baseline_.gfx_mem_acc_selector,
-                                LeaseOp::GfxMemAccRestore)) {
-                    retainAll("rollback-mem-acc-failed");
+                const ProviderOperationResult result = callMemAcc(
+                    baseline_.gfx_mem_acc_selector, LeaseOp::GfxMemAccRestore);
+                if (!acceptReleaseResult(result, kLeaseGfxMemAccBit, own_gfx_mem_acc_,
+                                         "rollback-mem-acc-failed"))
                     return;
-                }
-                own_gfx_mem_acc_ = false;
-                held_mask_ &= ~kLeaseGfxMemAccBit;
             }
             release_phase_ = ReleasePhase::GfxCorner;
             return;
         case ReleasePhase::GfxCorner:
             if (own_gfx_corner_) {
-                if (!callCorner(baseline_.gfx_corner, false,
-                                LeaseOp::GfxCornerDisable)) {
-                    retainAll("rollback-gfx-corner-failed");
+                const ProviderOperationResult result = callCorner(
+                    baseline_.gfx_corner, false, LeaseOp::GfxCornerDisable);
+                if (!acceptReleaseResult(result, kLeaseGfxCornerBit, own_gfx_corner_,
+                                         "rollback-gfx-corner-failed"))
                     return;
-                }
-                own_gfx_corner_ = false;
-                held_mask_ &= ~kLeaseGfxCornerBit;
             }
             release_phase_ = ReleasePhase::Pm8005Voltage;
             return;
         case ReleasePhase::Pm8005Voltage:
             if (own_pm8005_voltage_) {
-                if (!callVoltage(baseline_.pm8005_set_uv,
-                                 LeaseOp::Pm8005RestoreVoltage,
-                                 provider_.pm8005_set_voltage)) {
-                    retainAll("rollback-pm8005-voltage-failed");
+                const ProviderOperationResult result = callVoltage(
+                    baseline_.pm8005_set_uv, LeaseOp::Pm8005RestoreVoltage,
+                    provider_.pm8005_set_voltage);
+                if (!acceptReleaseResult(result, kLeasePm8005VoltageBit,
+                                         own_pm8005_voltage_,
+                                         "rollback-pm8005-voltage-failed"))
                     return;
-                }
-                own_pm8005_voltage_ = false;
             }
             release_phase_ = ReleasePhase::Pm8005Disable;
             return;
         case ReleasePhase::Pm8005Disable:
             if (own_pm8005_enable_) {
-                if (!callProvider(provider_.pm8005_set_enabled, false,
-                                  LeaseOp::Pm8005Disable)) {
-                    retainAll("rollback-pm8005-disable-failed");
+                const ProviderOperationResult result = callProvider(
+                    provider_.pm8005_set_enabled, false, LeaseOp::Pm8005Disable);
+                if (!acceptReleaseResult(result, kLeasePm8005EnableBit,
+                                         own_pm8005_enable_,
+                                         "rollback-pm8005-disable-failed"))
                     return;
-                }
-                own_pm8005_enable_ = false;
-                held_mask_ &= ~kLeasePm8005Bit;
             }
             release_phase_ = ReleasePhase::Done;
             return;
@@ -782,6 +870,9 @@ private:
     uint32_t mx_applied_count_;
     ReleasePhase release_phase_;
     bool withdraw_started_;
+    bool last_provider_result_valid_;
+    LeaseOp last_provider_op_;
+    ProviderOperationResult last_provider_result_;
 };
 
 }  // namespace cheeseburger_gpu_power_lease

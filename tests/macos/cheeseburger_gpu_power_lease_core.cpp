@@ -10,6 +10,7 @@ using namespace cheeseburger_gpu_power_lease;
 using namespace cheeseburger_gpu_supply;
 using namespace cheeseburger_rpm_mx;
 using namespace cheeseburger_rpm_owner;
+using namespace cheeseburger_gpu_provider;
 
 struct FakeTransport : RpmTransport {
     struct Submission {
@@ -82,60 +83,63 @@ struct FakeProvider {
     uint32_t mem_acc = 0;
     bool root_clock = false;
 
-    bool record(int op)
+    ProviderOperationResult record(int op, bool held)
     {
         ops.push_back(op);
         if (fail_op == op) {
             fail_op = 0;
-            return false;
+            return providerFailure(ProviderOutcome::NotApplied,
+                                   ProviderWriteEffect::None,
+                                   ProviderVerification::NotRequired,
+                                   false, true);
         }
-        return true;
+        return providerCompleted(true, held);
     }
 };
 
-static bool pm_set_enabled(void *context, bool enabled)
+static ProviderOperationResult pm_set_enabled(void *context, bool enabled)
 {
     FakeProvider *p = static_cast<FakeProvider *>(context);
-    if (!p->record(enabled ? kPmEnable : kPmDisable)) return false;
-    p->pm_enabled = enabled;
-    return true;
+    ProviderOperationResult r = p->record(enabled ? kPmEnable : kPmDisable, enabled);
+    if (providerOperationCompleted(r)) p->pm_enabled = enabled;
+    return r;
 }
 
-static bool pm_set_voltage(void *context, uint32_t uv)
+static ProviderOperationResult pm_set_voltage(void *context, uint32_t uv)
 {
     FakeProvider *p = static_cast<FakeProvider *>(context);
-    if (!p->record(kPmSetVoltage)) return false;
-    p->pm_uv = uv;
-    return true;
+    const bool held = uv != 752000U;
+    ProviderOperationResult r = p->record(kPmSetVoltage, held);
+    if (providerOperationCompleted(r)) p->pm_uv = uv;
+    return r;
 }
 
-static bool gfx_set(void *context, bool enabled, uint32_t corner)
+static ProviderOperationResult gfx_set(void *context, bool enabled, uint32_t corner)
 {
     FakeProvider *p = static_cast<FakeProvider *>(context);
-    if (!p->record(enabled ? kGfxEnable : kGfxDisable)) return false;
-    p->gfx_enabled = enabled;
-    p->gfx_corner = corner;
-    return true;
+    ProviderOperationResult r = p->record(enabled ? kGfxEnable : kGfxDisable, enabled);
+    if (providerOperationCompleted(r)) {
+        p->gfx_enabled = enabled;
+        p->gfx_corner = corner;
+    }
+    return r;
 }
 
-static bool mem_acc_set(void *context, uint32_t selector)
+static ProviderOperationResult mem_acc_set(void *context, uint32_t selector)
 {
     FakeProvider *p = static_cast<FakeProvider *>(context);
-    // The same callback seals both the acquire and rollback trace; the state
-    // machine decides which phase it is in, so classify by the previous
-    // values is unnecessary for the basic test.  Record select/restore in the
-    // test via a dedicated operation wrapper when needed.
-    if (!p->record(kMemAccSelect)) return false;
-    p->mem_acc = selector;
-    return true;
+    ProviderOperationResult r = p->record(kMemAccSelect, selector != 2U);
+    if (providerOperationCompleted(r)) p->mem_acc = selector;
+    return r;
 }
 
-static bool root_clock_set(void *context, bool enabled)
+static ProviderOperationResult root_clock_set(void *context, bool enabled)
 {
     FakeProvider *p = static_cast<FakeProvider *>(context);
-    if (!p->record(enabled ? kRootClockEnable : kRootClockDisable)) return false;
-    p->root_clock = enabled;
-    return true;
+    ProviderOperationResult r = p->record(enabled ? kRootClockEnable : kRootClockDisable,
+                                          enabled);
+    if (providerOperationCompleted(r)) p->root_clock = enabled;
+    return r;
 }
 
 static PowerLeaseProvider provider_ops(FakeProvider *p)
