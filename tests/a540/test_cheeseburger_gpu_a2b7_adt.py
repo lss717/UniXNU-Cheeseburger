@@ -154,6 +154,24 @@ class CheeseburgerGpuA2B7AdtTests(unittest.TestCase):
             self.assertFalse(result['ok'], kwargs)
             self.assertIn(blocker, result['blockers'], kwargs)
 
+    def test_committed_pack_replay_records_old_failure_and_new_pass(self):
+        replay = json.loads((ROOT / 'tools/a540/evidence/20g81-a2b7-adt-replay.json')
+                            .read_text(encoding='utf-8'))
+        self.assertFalse(replay['old_package']['gate_replay']['ok'])
+        self.assertIn('missing-resource-node',
+                      replay['old_package']['gate_replay']['blockers'])
+        self.assertEqual(replay['old_package']['boot_gate_replay_error'],
+                         'missing-resource-node')
+        self.assertTrue(replay['new_package']['gate_replay']['ok'])
+        self.assertEqual(replay['new_package']['gate_replay']['blockers'], [])
+        self.assertEqual(replay['new_package']['gate_replay']
+                         ['driver_match_properties_present'], [])
+        self.assertTrue(replay['new_package']['command_line']['ok'])
+        self.assertFalse(replay['boundary']['hardware_execution'])
+        self.assertFalse(replay['boundary']['hardware_access_proven'])
+        self.assertEqual(replay['boundary']['writes'], 0)
+        self.assertFalse(replay['boundary']['raw_fuse_rows_committed'])
+
     def test_command_line_gate_requires_clean_a2b7_args(self):
         base = {'entry': [{'id': 'xnu', 'args': (
             'cufsroot=1 offline-scaler-cpu=1 cb-gpu-a2b7=1 '

@@ -274,3 +274,19 @@ freedom for MSM8998 remain unproven. The Android dmesg absence of nonzero
 not as a hardware fuse value. No raw fuse rows are stored; a future approved
 capture must pass `cpr4_fuse_capture.py` and contain only rows 39, 41, 65, 66
 and 100.
+
+
+## A2b.7 ADT resource and pack gate replay
+
+`20g81-a2b7-adt-resource.json` is the minimal description derived and validated
+from PVT1 DTB #3 (`0x00784000+0x1000`, rows 39/41/65/66/100, board ID, CPR4
+compatible and full vendor DTB SHA-256). It is intended only for the temporary
+A2b.7 experimental ADT node, which has no `compatible` or `device_type` driver
+matching property.
+
+`20g81-a2b7-adt-replay.json` records the packaging gate replay for the two
+A2b.7 builds. The old `c9820de4` package had no resource node and fails with
+`missing-resource-node`; the corrected `6d1cfa85` package passes the ADT and
+command-line gate while still recording `hardware_execution=false`,
+`hardware_access_proven=false`, `writes=0`, and no raw fuse rows. These are
+offline metadata checks only; no on-device execution is implied.
