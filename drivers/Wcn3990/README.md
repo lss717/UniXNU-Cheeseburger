@@ -1939,26 +1939,51 @@ image's embedded scan finds 200908 MBA/MDT once each at `0x3b050` and
 `0x732f8`, with both legacy 201203 blobs absent; the legacy AL scan finds the
 inverse and is archived beside it as `legacy-al-embedded-scan.json`.
 
-### Next hardware acceptance and stop conditions
+### A4 single-boot result (w1=35, COM11)
 
-**Status: A4 is packed and read-back verified, not booted. No fastboot, ADB or
-device state change was performed in this round.** Wait for an explicit user
-hardware-test instruction before a single temporary `fastboot boot` of the
-A4 image with `w1=35`; keep OTG off and Data unchanged. Because the live
-200908 pair differs from the successful old AL 201203 pair, a same-version
-AL-equivalent MBA_STATUS check is still meaningful evidence and should not
-be replaced by a loader-only preflight yet.
+On 2026-12-27, after the explicit user instruction, one temporary
+`fastboot -s 16149951 boot` of the A4 image returned `rc=0` in 12.164 s
+(12.186 s wall time); there was no flash, erase, write, reset or Data/OTG
+change. The device enumerated as Apple USB `COM11`, and a 300 s capture
+recorded 6,811 UXNL1 frames / 5,661,215 payload bytes. The complete `CB-AN`
+sequence was:
 
-Expected new lines are the `CB-AN ... auth profile=200908` summary (30 PH, 28
-loadable, 25 files, sums above), `CB-AN n=4 ready ...`, the MDT header and
-layout lines, `copy bytes=8412 ok=1`, `scm mss=0 size=3000`,
-`start meta=94600000 len=0 cmd=1`, status values ending at `raw=3(3)`, and
-`CB-AN n=4 done ... mba=3(3) ... timeout=0 mss=0 hlos=0 ok=1`. Intermediate
-status values may vary, but final status must be 3. Heartbeats, root media,
-Data and the desktop must remain stable with no panic, 900E or UFS timeout.
+```text
+CB-AN n=4 auth profile=200908 mba-bytes=230056 mdt-bytes=8412 mba-sha256=1 mdt-sha256=1 layout=1 ph=30 load=28 files=25 sum-filesz=56674141 sum-memsz=116483561 span=8d000000..94000000
+CB-AN n=4 ready us=72595 pbl=1 mba=2
+CB-AN n=4 mdt bytes=8412 magic=464c457f ph=52/32/30 entry=8d000000 ok=1
+CB-AN n=4 layout mdt=94600000/3000 align=1 inpool=1 mba-ov=0 args=180c3f000 args-ov=0 low32=1 ok=1
+CB-AN n=4 copy bytes=8412 ok=1
+CB-AN n=4 scm mss=0 size=3000
+CB-AN n=4 start meta=94600000 len=0 cmd=1
+CB-AN n=4 status us=36 raw=2(2)
+CB-AN n=4 status us=5038 raw=3(3)
+CB-AN n=4 done us=6734 pbl=1 mba=3(3) chg=1 timeout=0 mss=0 hlos=0 ok=1
+```
 
-Stop immediately without retry or automatic reboot on any profile rejection
-(`mba-size`, `mdt-size`, `mixed-profile`, `unknown-profile`,
-`profile-mismatch` or a layout error), `layout mdt` `ok=0`, copy failure,
-nonzero `toMss`/`toHlos`, negative or timed-out RMB status, failure to reach
-`mba=3(3)`, any panic/900E/UFS timeout/reset, or root/Data/desktop regression.
+The final line satisfies the acceptance gate: same-version 200908 MBA/MDT
+digests and layout passed, metadata copy and HLOS→MSS transfer succeeded,
+RMB reached `0x3`, the 0x3000 range was returned with both SCM return codes 0,
+and the final status was `mba=3(3) timeout=0 mss=0 hlos=0 ok=1`. This is the
+same-version 200908 hardware evidence that the old 201203 AL run could not
+provide. After the helper returned, `CB-WG` and `CB-W1` continued normally;
+`IO80211Controller service=0` and `AppleBCMWLANCore service=0` remain expected
+because A4 stops after metadata authentication and does not load the full
+modem or share the 112 MiB range. No `CB-AM`, rejection, layout/copy failure
+or stop condition occurred.
+
+Stability over the 300 s capture: heartbeat IDs 2..4728 (4,727 unique, no
+gaps), every heartbeat `stage=18 err=0`; last state `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`; both SHNGROOT windows were published; `Data store
+mode=2`; zero panic, 900E, UFS timeout/reset or verifier error. No retry was
+performed and the device remained running after the capture.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a4-auth-200908-6ddda5c3-20261227-1929\on-device-20261227-195722\`:
+`com.txt` SHA-256 `5b0252ac0dc1b8fc58265d30e8667e725bdc06722dab98e1fe0f742879f9429a`,
+`summary.json` `db0b49f704a07d945a3bdfa6ae422ee7324b07fb4e5a80fbb39ab7d3a05ea943`,
+`key-lines.txt` `25d55910bc51ff433a888065f3cef986b9f82f2e74dcbf099cc789ec1cf48a6d`,
+`fastboot-boot.txt` `fb8f710cc5139ecd05e471e26c8693533651e12a4a33f4b95b1bef9ddb6d8727`
+and `fault-scan.txt` `d3ff95f65484215befbe4729e17c6ce5a1bbf873768ee29898287529221d6821`.
+The summary reports 6,811 frames, 4,727 heartbeats, zero missing, zero faults
+and `a4.ok=true`.
