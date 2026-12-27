@@ -354,6 +354,27 @@ int main(int argc, char **argv)
 	CHECK(found_entry.first_cluster == 6792U);
 	CHECK((found_entry.attributes & 0x10U) != 0U);
 
+	ufs::Fat16Entry candidate = {};
+	candidate.attributes = 0x20U;
+	candidate.first_cluster = 2860U;
+	candidate.size = 1196U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 0U);
+	candidate.attributes = 0x30U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 1U);
+	candidate.attributes = 0x20U;
+	candidate.size = 1197U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 2U);
+	candidate.size = 1196U;
+	candidate.first_cluster = 0U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 4U);
+	candidate.first_cluster = 7037U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 0U);
+	candidate.first_cluster = 7038U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 4U);
+	candidate.attributes = 0x30U;
+	candidate.size = 1U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 7U);
+
 	uint8_t verinfo_dir[ufs::kModemFatClusterBytes] = {};
 	const char version_text[] =
 	    "{\n"

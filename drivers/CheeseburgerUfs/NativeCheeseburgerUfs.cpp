@@ -1172,6 +1172,12 @@ bool CheeseburgerUfs::runModemVerify()
     uint64_t blocksRead = 0ULL;
     uint32_t completedFiles = 0U;
     uint32_t failedFile = 0U;
+    uint32_t failedAttributes = 0U;
+    uint32_t failedSize = 0U;
+    uint32_t failedCluster = 0U;
+    uint32_t expectedSize = 0U;
+    uint32_t clusterMax = 0U;
+    uint32_t metadataFailureMask = 0U;
     uint64_t verifiedBytes = 0ULL;
     bool ok = false;
     const char *reason = "prerequisite";
@@ -1280,13 +1286,25 @@ bool CheeseburgerUfs::runModemVerify()
                 reason = "duplicate-target";
                 goto done;
             }
-            if ((entry.attributes & 0x18U) != 0U ||
-                entry.size != modem::kFiles[index].size ||
-                entry.first_cluster < 2U ||
-                entry.first_cluster >= geometry.data_clusters + 2U) {
+            const uint32_t failure = ufs::fat16_target_metadata_failure_mask(
+                entry, modem::kFiles[index].size, geometry.data_clusters);
+            if (failure != 0U) {
                 failedFile = index + 1U;
+                failedAttributes = entry.attributes;
+                failedSize = entry.size;
+                failedCluster = entry.first_cluster;
+                expectedSize = modem::kFiles[index].size;
+                clusterMax = geometry.data_clusters + 1U;
+                metadataFailureMask = failure;
                 stage = 6U;
-                reason = "target-metadata";
+                reason = (failure & 1U) != 0U ? "target-attrs" :
+                    ((failure & 2U) != 0U ? "target-size" : "target-cluster");
+                IOLog("CheeseburgerUfs: CUFSMODVFY detail f=%02u name=%s attr=0x%02x attr-bad=%u size=%u expected-size=%u size-bad=%u cluster=%u cluster-max=%u cluster-bad=%u mask=%u\n",
+                      index + 1U, modem::kFiles[index].name,
+                      failedAttributes, (failure & 1U) != 0U ? 1U : 0U,
+                      failedSize, expectedSize, (failure & 2U) != 0U ? 1U : 0U,
+                      failedCluster, clusterMax, (failure & 4U) != 0U ? 1U : 0U,
+                      metadataFailureMask);
                 goto done;
             }
             targets[index] = entry;
@@ -1429,6 +1447,12 @@ done:
     setNumberProperty(this, "ufs-modem-verify-elapsed-us", totalUs);
     setNumberProperty(this, "ufs-modem-verify-peak-bytes", kModemVerifyPeakBufferBytes);
     setNumberProperty(this, "ufs-modem-verify-failed-file", failedFile);
+    setNumberProperty(this, "ufs-modem-verify-failed-attributes", failedAttributes);
+    setNumberProperty(this, "ufs-modem-verify-failed-size", failedSize);
+    setNumberProperty(this, "ufs-modem-verify-failed-cluster", failedCluster);
+    setNumberProperty(this, "ufs-modem-verify-expected-size", expectedSize);
+    setNumberProperty(this, "ufs-modem-verify-cluster-max", clusterMax);
+    setNumberProperty(this, "ufs-modem-verify-metadata-mask", metadataFailureMask);
     IOLog("CheeseburgerUfs: CUFSMODVFY done ok=%u stage=%u files=%u/%u bytes=%llu reads=%u blocks=%llu us=%llu peak=%llu failed=%u reason=%s\n",
           ok ? 1U : 0U, stage, completedFiles, modem::kFileCount,
           static_cast<unsigned long long>(verifiedBytes), reads,

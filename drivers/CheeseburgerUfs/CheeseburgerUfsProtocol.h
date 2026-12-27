@@ -873,6 +873,23 @@ static inline bool fat16_find_unique_short_entry(const uint8_t *directory,
     return true;
 }
 
+static inline uint32_t fat16_target_metadata_failure_mask(
+    const Fat16Entry &entry, uint32_t expected_size, uint32_t data_clusters)
+{
+    uint32_t mask = 0U;
+    if ((entry.attributes & 0x18U) != 0U) {
+        mask |= 1U;
+    }
+    if (entry.size != expected_size) {
+        mask |= 2U;
+    }
+    if (entry.first_cluster < 2U || data_clusters >= UINT32_MAX - 1U ||
+        entry.first_cluster >= data_clusters + 2U) {
+        mask |= 4U;
+    }
+    return mask;
+}
+
 static inline bool text_contains_json_string(const uint8_t *text, size_t text_bytes,
     const char *key, const char *value)
 {

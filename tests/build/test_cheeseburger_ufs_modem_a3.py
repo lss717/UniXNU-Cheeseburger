@@ -121,6 +121,22 @@ class CheeseburgerUfsModemA3Tests(unittest.TestCase):
             self.assertNotIn(forbidden, verify_body)
         self.assertIn('fat16_table_next_cluster', PROTOCOL.read_text(encoding='utf-8'))
 
+    def test_a3_metadata_failure_detail_is_logged_and_published(self):
+        source = DRIVER.read_text(encoding='utf-8')
+        protocol = PROTOCOL.read_text(encoding='utf-8')
+        self.assertIn('fat16_target_metadata_failure_mask', protocol)
+        for text in (
+            'CUFSMODVFY detail f=%02u name=%s attr=0x%02x attr-bad=%u size=%u expected-size=%u size-bad=%u cluster=%u cluster-max=%u cluster-bad=%u mask=%u',
+            'target-attrs', 'target-size', 'target-cluster',
+            'ufs-modem-verify-failed-attributes',
+            'ufs-modem-verify-failed-size',
+            'ufs-modem-verify-failed-cluster',
+            'ufs-modem-verify-expected-size',
+            'ufs-modem-verify-cluster-max',
+            'ufs-modem-verify-metadata-mask',
+        ):
+            self.assertIn(text, source)
+
     def test_a3_boot_argument_is_default_off_and_manifest_is_small_metadata(self):
         board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
         self.assertFalse(any('cufsmodemverify' in arg for arg in board['payload']['kernel_args']))
