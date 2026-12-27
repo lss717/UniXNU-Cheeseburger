@@ -2074,28 +2074,60 @@ including `cheeseburger_mss_plan_core_test`, with the component `-Werror`
 object audit passing. The two pre-existing compile warnings remain as
 documented for A4.
 
-### Next hardware acceptance and stop conditions
+### A5 single-boot result (w1=36, COM11)
 
-**Status: A5 is packed and read-back verified, not booted. No fastboot, ADB or
-device state change was performed in this round.** Wait for an explicit user
-hardware-test instruction before a single temporary `fastboot boot` of the
-A5 image with `w1=36`; keep OTG off and Data unchanged.
+On 2026-12-27, after the explicit user hardware-test instruction, one temporary
+`fastboot -s 16149951 boot` of the A5 image returned `rc=0` in 12.218 s.
+No flash, erase, reset, target write, SCM request or Q6 start was performed;
+OTG remained off and Data was not modified.
 
-Expected success summary on COM:
+The Apple USB `COM11` capture recorded 6,966 UXNL1 frames and 5,676,243
+payload bytes. The reconstructed `CB-MP` sequence contained all 36 expected
+lines (start, source, plan, boot, live, 30 program headers and done), with all
+30 program headers `ok=1` and the final acceptance line:
 
 ```text
 CB-MP n=1 start profile=200908 target=8d000000/7000000
 CB-MP n=1 source profile=200908 mba-sha256=1 mdt-sha256=1 layout=1
 CB-MP n=1 plan ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512
-CB-MP n=1 boot dram=80000000/1fccc0000 xnu=... vm=... usable=... top=... adt=... video=... bootargs=...
-CB-MP n=1 live excluded=<n>/64 outside=<n>/64 payload=3 pmap-valid=0/28672 pmap-excluded=<n>
-CB-MP n=1 done ok=1 reason=ok ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 payloads=3 outside=<n> excluded=<n> pmap-valid=0/28672
+CB-MP n=1 boot dram=80000000/1fccc0000 xnu=180004000/100000000 vm=180004000/280004000 usable=fccbc000 top=184eb0000 adt=184cbd000/4bac video=9d400000/7e9000 bootargs=1801b0858/480
+CB-MP n=1 live excluded=1/64 outside=8/64 payload=3 pmap-valid=0/28672 pmap-excluded=0
+CB-MP n=1 done ok=1 reason=ok ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 payloads=3 outside=8 excluded=1 pmap-valid=0/28672
 ```
 
-The 30 per-program-header `CB-MP n=1 ph=... ok=1` lines must all be present.
-Stop immediately without retry or automatic reboot on any `CB-MP done ok=0`
-reason (including missing/malformed/full outside table, `outside-overlap`,
-`payload-overlap`, `xnu-overlap`, `excluded-*`, `reserved-*`,
-`pmap-valid-pages` or `totals`), on any missing ADT/boot-args evidence, or on
-panic/900E/UFS timeout/reset or root/Data/desktop regression. This mode never
-writes or shares the target, never issues SCM and never starts Q6.
+The live-memory result proves the 200908 load plan fits the audited 112 MiB
+`modem_region` without intersecting the XNU boot window, `topOfKernelData`,
+ADT, boot-args, video, live payload ranges or the 64-slot excluded/outside
+tables. None of the 28,672 target pages was reported as a valid pmap page.
+
+Stability over the capture was clean: 4,709 heartbeats, IDs 2..4710 with no
+gaps, every sample `stage=18 err=0`; the final heartbeat was `HB=4710` at
+`t=4901018153` with `cpu=on=8`, `ui=stg=11` and
+`live=1/1/1080x1920`. Both SHNGROOT windows were published, Data remained
+`mode=2 lba=19015354 blocks=10486081 bytes=42950987776`, and the fault scan
+found no panic, kernel trap, Data abort, undefined instruction, 900E, UFS
+timeout/reset or `CB-MP done ok=0`.
+
+Raw serial frames interleaved `tx=<n>` heartbeat fragments into the long
+boot, PH12 and PH25 lines. The raw capture is preserved unchanged; analysis
+must remove complete `tx=<n>` lines before joining fragments. In particular,
+the split `xnu=180` + `004000/100000000` reconstructs to
+`xnu=180004000/100000000`. The derived `key-lines.txt` and `summary.json`
+use the corrected reconstruction.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a5-mss-plan-56b62f3b-20261227-210831\on-device-20261227-212736\`:
+`com.txt` SHA-256
+`f828b25e1f9f781d6dce82b375a0eff6881cd6a953a804aae602a418a2425fae`;
+`com.raw` `8b59760e5e8bac7a1f367adde095e7a2942be2f10687cb428a446c8bb9ebb73a`;
+`com.txt.jsonl` `327f7b3f8a4e25fc896be131e0f1e91d6d962f4b3e2a51c4cc0d6fe276195cd4`;
+`summary.json` `4aa0c47abd6cbe6906a48a7adb82949911e83a54d5677ffac644d014952abb25`;
+`key-lines.txt` `2bf083df4a72c9ffd4610bd381850d2e8fc80554ec2a6e5c01be0b30c37998b5`;
+`fastboot-boot.txt` `730766e996bec0550de386ea8e56bf41caeecad2da6b1d329e313bdbcd885d36`;
+and `fault-scan.txt` `d3ff95f65484215befbe4729e17c6ce5a1bbf873768ee29898287529221d6821`.
+
+**Status: A5 read-only load-plan preflight passed on hardware.** The
+predeclared stop conditions were all clear, and this mode never wrote or
+shared the 112 MiB target, issued SCM, loaded `MODEM.Bxx` or started Q6.
+Any subsequent sharing or full-segment loading requires a separate reviewed
+stage; it is not authorized or implemented by this result.
