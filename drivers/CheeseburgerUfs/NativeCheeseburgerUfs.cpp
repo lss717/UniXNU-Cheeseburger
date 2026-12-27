@@ -16,6 +16,8 @@
 // With cufsmodemverify=1 (and cufsroot/cufsmodem already enabled), a detached
 // diagnostic thread reads all 25 AM segment files through the same LUN 4
 // transport and verifies each length and SHA-256 in bounded ordinary memory.
+// With cufsmodeminspect=1, a separate default-off diagnostic inventories all
+// available metadata and hashes without changing the strict A3 verifier.
 
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -40,6 +42,7 @@
 #include "CheeseburgerUfs.h"
 #include "CheeseburgerUfsProtocol.h"
 #include "CheeseburgerModemManifest.h"
+#include "CheeseburgerModemInspect.h"
 
 #ifndef CHEESEBURGER_UFS_BUILD_ID
 #define CHEESEBURGER_UFS_BUILD_ID "unqualified"
@@ -96,6 +99,7 @@ enum class UfsNodeRole {
 
 namespace ufs = cheeseburger_ufs_protocol;
 namespace modem = cheeseburger_ufs_modem_manifest;
+namespace inspect = cheeseburger_ufs_modem_inspect;
 
 constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
 bool gAllowUnverifiedRoot = false;
@@ -130,6 +134,13 @@ static_assert(kModemVerifyDirectoryBytes == 16384U,
     "modem directory buffer changed");
 static_assert(kModemVerifyPeakBufferBytes == 18910000ULL,
     "modem verification peak buffer changed");
+constexpr uint32_t kModemInspectMdtBufferBytes = 16384U;
+constexpr uint32_t kModemInspectB00B01BufferBytes = 16384U;
+constexpr uint32_t kModemInspectPeakBufferBytes =
+    kModemVerifyFatTablesBytes + kModemVerifyDirectoryBytes +
+    kModemInspectMdtBufferBytes + kModemInspectB00B01BufferBytes;
+static_assert(kModemInspectPeakBufferBytes == 81920U,
+    "modem inspection buffer budget changed");
 
 constexpr uint32_t kRegCapability = 0x00;
 constexpr uint32_t kRegInterruptStatus = 0x20;
@@ -147,6 +158,8 @@ constexpr uint32_t kFatalStatus = 0x71880;
 // SHNGROOT intact; the image builder no longer reserves a log tail.
 constexpr uint64_t kMarkerLba = ufs::kTargetMarkerLba;
 constexpr uint32_t kLogicalBlockBytes = ufs::kTargetBlockBytes;
+constexpr uint32_t kModemInspectMaxStreamBytes =
+    kModemVerifyMaxBlocks * kLogicalBlockBytes;
 constexpr uint32_t kMaxReadBlocks = kDataBytes / kLogicalBlockBytes;
 constexpr uint32_t kRootWindowSectorBytes = ufs::kShngrootWindowBlockBytes;
 constexpr uint32_t kRootWindowTransferSectors = 128;
@@ -398,6 +411,47 @@ void rootMediaDiagnosticThread(void *argument, wait_result_t)
           static_cast<unsigned>(__atomic_load_n(&cheeseburger_ufs_shngroot_published, __ATOMIC_ACQUIRE)));
     thread_terminate(current_thread());
 }
+
+constexpr int kModemInspectReadStructure = -1;
+constexpr int kModemInspectReadBudget = 0;
+constexpr int kModemInspectReadOk = 1;
+constexpr uint32_t kModemInspectHighCluster = 1U << 0;
+constexpr uint32_t kModemInspectSizeDiff = 1U << 1;
+constexpr uint32_t kModemInspectHashRead = 1U << 2;
+constexpr uint32_t kModemInspectHashOk = 1U << 3;
+constexpr uint32_t kModemInspectPrefixOk = 1U << 4;
+constexpr uint32_t kModemInspectUnread = 1U << 5;
+
+struct ModemInspectTarget {
+    const char *name;
+    const char *short_name;
+    const uint8_t *expected_hash;
+    uint32_t expected_size;
+    uint32_t program_header_index;
+    uint32_t expected_memsz;
+    uint8_t kind;
+};
+
+struct ModemInspectResult {
+    uint32_t matches;
+    uint32_t attributes;
+    uint32_t first_cluster;
+    uint32_t size;
+    uint32_t flags;
+    uint32_t clusters;
+    uint64_t elapsed_us;
+    uint8_t digest[32];
+};
+
+void formatSha256Hex(const uint8_t digest[32], char out[65])
+{
+    static const char hex[] = "0123456789abcdef";
+    for (unsigned index = 0; index < 32U; ++index) {
+        out[index * 2U] = hex[(digest[index] >> 4) & 0x0fU];
+        out[index * 2U + 1U] = hex[digest[index] & 0x0fU];
+    }
+    out[64] = '\0';
+}
 }
 
 bool cstring_equals(const char *left, const char *right)
@@ -451,6 +505,8 @@ private:
     bool modemCheckPassed_ = false;
     bool modemVerifyEnabled_ = false;
     uint32_t modemVerifyStarted_ = 0;
+    bool modemInspectEnabled_ = false;
+    uint32_t modemInspectStarted_ = 0;
     uint32_t rootDiagnosticSeconds_ = 0;
     bool online_ = false;
     uint64_t capacityBlocks_ = 0;
@@ -474,6 +530,17 @@ private:
     bool runModemVerify();
     void startModemVerifyIfRequested();
     static void modemVerifyThread(void *argument, wait_result_t);
+    int readModemInspectFile(const ufs::Fat16Geometry &geometry,
+                             const uint8_t *fatTable, uint32_t fatBytes,
+                             uint32_t firstCluster, uint32_t logicalSize,
+                             uint8_t *clusterBuffer, uint32_t clusterBufferBytes,
+                             uint8_t *captureBuffer, uint32_t captureBytes,
+                             uint32_t *reads, uint64_t *blocksRead,
+                             uint8_t digest[32], uint64_t *elapsedUs,
+                             uint32_t *clustersRead, const char **reason);
+    bool runModemInspect();
+    void startModemInspectIfRequested();
+    static void modemInspectThread(void *argument, wait_result_t);
     void publishRootWindows();
     static void publishRootWindowsThread(void *argument, wait_result_t);
 
@@ -1504,6 +1571,652 @@ void CheeseburgerUfs::modemVerifyThread(void *argument, wait_result_t)
     owner->release();
 }
 
+int CheeseburgerUfs::readModemInspectFile(
+    const ufs::Fat16Geometry &geometry, const uint8_t *fatTable, uint32_t fatBytes,
+    uint32_t firstCluster, uint32_t logicalSize, uint8_t *clusterBuffer,
+    uint32_t clusterBufferBytes, uint8_t *captureBuffer, uint32_t captureBytes,
+    uint32_t *reads, uint64_t *blocksRead, uint8_t digest[32],
+    uint64_t *elapsedUs, uint32_t *clustersRead, const char **reason)
+{
+    if (geometry.cluster_bytes == 0U || geometry.sectors_per_cluster == 0U ||
+        fatTable == nullptr || clusterBuffer == nullptr ||
+        clusterBufferBytes < geometry.cluster_bytes || reads == nullptr ||
+        blocksRead == nullptr || digest == nullptr || elapsedUs == nullptr ||
+        clustersRead == nullptr || reason == nullptr || logicalSize == 0U ||
+        firstCluster < 2U || firstCluster >= geometry.data_clusters + 2U) {
+        if (reason != nullptr) *reason = "arguments";
+        return kModemInspectReadStructure;
+    }
+    if (captureBuffer != nullptr && logicalSize > captureBytes) {
+        *reason = "capture-bounds";
+        return kModemInspectReadStructure;
+    }
+    uint32_t clustersNeeded = 0U;
+    if (!ufs::fat16_cluster_count_for_size(logicalSize, geometry.cluster_bytes,
+                                           &clustersNeeded)) {
+        *reason = "cluster-count";
+        return kModemInspectReadStructure;
+    }
+    if (!ufs::fat16_chain_shape_valid(fatTable, fatBytes, firstCluster,
+                                      clustersNeeded, geometry.data_clusters)) {
+        *reason = "chain-shape";
+        return kModemInspectReadStructure;
+    }
+    const uint64_t blocksNeeded =
+        static_cast<uint64_t>(clustersNeeded) * geometry.sectors_per_cluster;
+    if (*reads > kModemVerifyMaxReads || *blocksRead > kModemVerifyMaxBlocks ||
+        clustersNeeded > kModemVerifyMaxReads - *reads ||
+        blocksNeeded > kModemVerifyMaxBlocks - *blocksRead) {
+        *reason = "budget";
+        return kModemInspectReadBudget;
+    }
+
+    const uint64_t began = mach_absolute_time();
+    SHA256_CTX context;
+    uint8_t localDigest[32] = {};
+    SHA256_Init(&context);
+    uint32_t cluster = firstCluster;
+    uint32_t remaining = logicalSize;
+    uint32_t staged = 0U;
+    for (uint32_t step = 0U; step < clustersNeeded; ++step) {
+        uint64_t block = 0ULL;
+        if (!ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                    cluster, &block)) {
+            *reason = "cluster";
+            return kModemInspectReadStructure;
+        }
+        if (!readModemVerifyBlocks(block, geometry.sectors_per_cluster,
+                                   clusterBuffer, clusterBufferBytes,
+                                   reads, blocksRead)) {
+            *reason = "read";
+            return kModemInspectReadStructure;
+        }
+        const uint32_t take = remaining > geometry.cluster_bytes ?
+            geometry.cluster_bytes : remaining;
+        if (captureBuffer != nullptr) {
+            memcpy(captureBuffer + staged, clusterBuffer, take);
+        }
+        SHA256_Update(&context, clusterBuffer, take);
+        staged += take;
+        remaining -= take;
+        uint32_t next = 0U;
+        bool eoc = false;
+        if (!ufs::fat16_table_next_cluster(fatTable, fatBytes, cluster,
+                                           &next, &eoc)) {
+            *reason = "fat";
+            return kModemInspectReadStructure;
+        }
+        if (step + 1U < clustersNeeded) {
+            if (eoc) {
+                *reason = "chain-short";
+                return kModemInspectReadStructure;
+            }
+            cluster = next;
+        } else if (!eoc) {
+            *reason = "chain-long";
+            return kModemInspectReadStructure;
+        }
+        if ((*reads & 0x3fU) == 0U) {
+            IOSleep(1);
+        }
+    }
+    if (remaining != 0U || staged != logicalSize) {
+        *reason = "file-shape";
+        return kModemInspectReadStructure;
+    }
+    SHA256_Final(localDigest, &context);
+    uint64_t ns = 0ULL;
+    absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
+    memcpy(digest, localDigest, sizeof(localDigest));
+    *elapsedUs = (ns + 500ULL) / 1000ULL;
+    *clustersRead = clustersNeeded;
+    *reason = "ok";
+    return kModemInspectReadOk;
+}
+
+bool CheeseburgerUfs::runModemInspect()
+{
+    const uint64_t started = mach_absolute_time();
+    uint32_t stage = 1U;
+    uint32_t reads = 0U;
+    uint64_t blocksRead = 0ULL;
+    uint32_t completedFiles = 0U;
+    uint32_t unreadCount = 0U;
+    uint32_t sizeDiffCount = 0U;
+    uint32_t digestDiffCount = 0U;
+    uint32_t failedTarget = 0U;
+    const char *failedName = "none";
+    const char *reason = "prerequisite";
+    bool ok = false;
+    uint8_t *fatTables = nullptr;
+    uint8_t *directory = nullptr;
+    uint8_t *mdtBuffer = nullptr;
+    uint8_t *b00b01Buffer = nullptr;
+    ufs::Fat16Geometry geometry = {};
+    ufs::Fat16Entry imageDirectory = {};
+    bool imageDone = false;
+    uint32_t fatBytes = 0U;
+    uint32_t rootBytes = 0U;
+    uint32_t imageCluster = 0U;
+    uint64_t imageLba = 0ULL;
+    uint32_t ph14Filesz = 0U;
+    uint32_t ph14Memsz = 0U;
+    bool mdtConcatChecked = false;
+    bool mdtConcatOk = false;
+    ModemInspectTarget targets[modem::kFileCount + inspect::kAuxiliaryFileCount];
+    ModemInspectResult results[modem::kFileCount + inspect::kAuxiliaryFileCount] = {};
+    uint32_t order[modem::kFileCount + inspect::kAuxiliaryFileCount] = {};
+    uint32_t orderCount = 0U;
+    constexpr uint32_t kTargetCount =
+        modem::kFileCount + inspect::kAuxiliaryFileCount;
+    for (uint32_t i = 0U; i < modem::kFileCount; ++i) {
+        targets[i] = {modem::kFiles[i].name, modem::kFiles[i].short_name,
+                      modem::kFiles[i].sha256, modem::kFiles[i].size,
+                      modem::kFiles[i].program_header_index,
+                      modem::kFiles[i].mem_size, 0U};
+    }
+    for (uint32_t i = 0U; i < inspect::kAuxiliaryFileCount; ++i) {
+        targets[modem::kFileCount + i] = {
+            inspect::kAuxiliaryFiles[i].name,
+            inspect::kAuxiliaryFiles[i].short_name,
+            inspect::kAuxiliaryFiles[i].sha256,
+            inspect::kAuxiliaryFiles[i].size,
+            inspect::kAuxiliaryFiles[i].program_header_index < 0 ?
+                0xffffffffU : static_cast<uint32_t>(inspect::kAuxiliaryFiles[i].program_header_index),
+            0U, static_cast<uint8_t>(i + 1U)};
+    }
+    order[orderCount++] = modem::kFileCount + inspect::kAuxiliaryMbaIndex;
+    order[orderCount++] = modem::kFileCount + inspect::kAuxiliaryMdtIndex;
+    order[orderCount++] = modem::kFileCount + inspect::kAuxiliaryB00Index;
+    order[orderCount++] = modem::kFileCount + inspect::kAuxiliaryB01Index;
+    order[orderCount++] = inspect::kB14ManifestIndex;
+    for (uint32_t i = 0U; i < modem::kFileCount; ++i) {
+        if (i != inspect::kB14ManifestIndex) {
+            order[orderCount++] = i;
+        }
+    }
+    order[orderCount++] = modem::kFileCount + inspect::kAuxiliaryWlanIndex;
+
+    IOLog("CheeseburgerUfs: CUFSMODINV start seg=%u aux=%u total=%u peak=%u max-reads=%u max-blocks=%llu max-stream=%u\n",
+          modem::kFileCount, inspect::kAuxiliaryFileCount, kTargetCount,
+          kModemInspectPeakBufferBytes, kModemVerifyMaxReads,
+          static_cast<unsigned long long>(kModemVerifyMaxBlocks),
+          kModemInspectMaxStreamBytes);
+
+    if (!online_ || lock_ == nullptr || dmaBytes_ == nullptr ||
+        !rootStorageEnabled_ || !modemCheckEnabled_ || !modemCheckPassed_) {
+        stage = 1U;
+        reason = "prerequisite";
+        goto done;
+    }
+
+    stage = 2U;
+    fatTables = static_cast<uint8_t *>(IOMalloc(kModemVerifyFatTablesBytes));
+    directory = static_cast<uint8_t *>(IOMalloc(kModemVerifyDirectoryBytes));
+    mdtBuffer = static_cast<uint8_t *>(IOMalloc(kModemInspectMdtBufferBytes));
+    b00b01Buffer = static_cast<uint8_t *>(IOMalloc(kModemInspectB00B01BufferBytes));
+    if (fatTables == nullptr || directory == nullptr || mdtBuffer == nullptr ||
+        b00b01Buffer == nullptr) {
+        reason = "alloc";
+        goto done;
+    }
+
+    stage = 3U;
+    if (!readModemVerifyBlocks(ufs::kModemPartitionFirstLba, 1U, directory,
+                               kModemVerifyDirectoryBytes, &reads, &blocksRead) ||
+        !ufs::fat16_parse_modem_bpb(directory, kLogicalBlockBytes,
+                                    ufs::kModemPartitionBlocks, &geometry)) {
+        reason = "bpb";
+        goto done;
+    }
+    fatBytes = geometry.fat_size_sectors * geometry.bytes_per_sector;
+    if (fatBytes != kModemVerifyFatBytes ||
+        geometry.bytes_per_sector != kLogicalBlockBytes ||
+        geometry.sectors_per_cluster != ufs::kModemFatSectorsPerCluster ||
+        !readModemVerifyBlocks(
+            ufs::kModemPartitionFirstLba + geometry.reserved_sectors,
+            geometry.fat_count * geometry.fat_size_sectors,
+            fatTables, kModemVerifyFatTablesBytes, &reads, &blocksRead) ||
+        memcmp(fatTables, fatTables + fatBytes, fatBytes) != 0) {
+        reason = "fat";
+        goto done;
+    }
+
+    stage = 4U;
+    rootBytes = geometry.root_dir_sectors * kLogicalBlockBytes;
+    if (rootBytes > kModemVerifyDirectoryBytes ||
+        !readModemVerifyBlocks(
+            ufs::kModemPartitionFirstLba + geometry.root_dir_start_sector,
+            geometry.root_dir_sectors, directory, kModemVerifyDirectoryBytes,
+            &reads, &blocksRead) ||
+        !ufs::fat16_find_unique_short_entry(
+            directory, rootBytes, ufs::kModemImageDirectoryShortName,
+            &imageDirectory) ||
+        (imageDirectory.attributes & 0x18U) != 0x10U ||
+        imageDirectory.size != 0U || imageDirectory.first_cluster < 2U ||
+        imageDirectory.first_cluster >= geometry.data_clusters + 2U) {
+        reason = "root-image";
+        goto done;
+    }
+
+    stage = 5U;
+    imageCluster = imageDirectory.first_cluster;
+    for (uint32_t step = 0U; step < kModemVerifyMaxImageDirClusters; ++step) {
+        if (!ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                    imageCluster, &imageLba) ||
+            !readModemVerifyBlocks(imageLba, geometry.sectors_per_cluster,
+                                   directory, kModemVerifyDirectoryBytes,
+                                   &reads, &blocksRead)) {
+            reason = "image-read";
+            goto done;
+        }
+        const uint32_t directoryBytes =
+            geometry.sectors_per_cluster * kLogicalBlockBytes;
+        for (uint32_t i = 0U; i < kTargetCount; ++i) {
+            ufs::Fat16DirectoryMatch match = {};
+            if (!ufs::fat16_scan_short_name(directory, directoryBytes,
+                                            targets[i].short_name, &match)) {
+                reason = "dir-scan";
+                goto done;
+            }
+            if (match.count == 0U) {
+                continue;
+            }
+            if (results[i].matches == 0U) {
+                results[i].attributes = match.first.attributes;
+                results[i].first_cluster = match.first.first_cluster;
+                results[i].size = match.first.size;
+            }
+            if (match.high_cluster_nonzero) {
+                results[i].flags |= kModemInspectHighCluster;
+            }
+            results[i].matches += match.count;
+        }
+        uint32_t next = 0U;
+        bool eoc = false;
+        if (!ufs::fat16_table_next_cluster(fatTables, fatBytes, imageCluster,
+                                           &next, &eoc)) {
+            reason = "image-fat";
+            goto done;
+        }
+        if (eoc) {
+            imageDone = true;
+            break;
+        }
+        imageCluster = next;
+    }
+    if (!imageDone) {
+        reason = "image-loop";
+        goto done;
+    }
+
+    stage = 6U;
+    for (uint32_t i = 0U; i < kTargetCount; ++i) {
+        const uint32_t sizeDiff = results[i].matches == 1U &&
+            results[i].size != targets[i].expected_size ? 1U : 0U;
+        if (sizeDiff != 0U) {
+            sizeDiffCount++;
+        }
+        if (i < modem::kFileCount) {
+            IOLog("CheeseburgerUfs: CUFSMODINV meta n=%02u name=%s matches=%u attr=0x%02x cluster=%u size=%u expected=%u size-diff=%u\n",
+                  i + 1U, targets[i].name, results[i].matches,
+                  results[i].attributes, results[i].first_cluster,
+                  results[i].size, targets[i].expected_size, sizeDiff);
+        } else {
+            IOLog("CheeseburgerUfs: CUFSMODINV auxmeta n=%02u name=%s matches=%u attr=0x%02x cluster=%u size=%u expected=%u size-diff=%u\n",
+                  i - modem::kFileCount + 1U, targets[i].name,
+                  results[i].matches, results[i].attributes,
+                  results[i].first_cluster, results[i].size,
+                  targets[i].expected_size, sizeDiff);
+        }
+    }
+
+    for (uint32_t i = 0U; i < kTargetCount; ++i) {
+        if (failedTarget != 0U) {
+            break;
+        }
+        const ModemInspectResult &result = results[i];
+        const ModemInspectTarget &target = targets[i];
+        if (result.matches == 0U) {
+            failedTarget = i + 1U;
+            failedName = target.name;
+            reason = "missing-target";
+            break;
+        }
+        if (result.matches > 1U) {
+            failedTarget = i + 1U;
+            failedName = target.name;
+            reason = "duplicate-target";
+            break;
+        }
+        if ((result.attributes & 0x18U) != 0U) {
+            failedTarget = i + 1U;
+            failedName = target.name;
+            reason = "target-attrs";
+            break;
+        }
+        bool sizeSafe = false;
+        if (target.kind == 2U) {
+            sizeSafe = result.size >= 52U &&
+                result.size <= kModemInspectMdtBufferBytes;
+        } else if (target.kind == 3U || target.kind == 4U) {
+            sizeSafe = result.size != 0U &&
+                result.size <= kModemInspectB00B01BufferBytes;
+        } else {
+            sizeSafe = result.size != 0U &&
+                result.size <= kModemInspectMaxStreamBytes;
+        }
+        if (!sizeSafe) {
+            failedTarget = i + 1U;
+            failedName = target.name;
+            reason = "size-bounds";
+            break;
+        }
+        if ((result.flags & kModemInspectHighCluster) != 0U ||
+            result.first_cluster < 2U ||
+            result.first_cluster >= geometry.data_clusters + 2U) {
+            failedTarget = i + 1U;
+            failedName = target.name;
+            reason = "target-cluster";
+            break;
+        }
+    }
+    if (failedTarget == 0U &&
+        results[modem::kFileCount + inspect::kAuxiliaryB00Index].size +
+            results[modem::kFileCount + inspect::kAuxiliaryB01Index].size >
+            kModemInspectB00B01BufferBytes) {
+        failedTarget = modem::kFileCount + inspect::kAuxiliaryB01Index + 1U;
+        failedName = "MODEM.B01";
+        reason = "b00b01-bounds";
+    }
+    if (failedTarget != 0U) {
+        goto done;
+    }
+
+    stage = 7U;
+    for (uint32_t oi = 0U; oi < orderCount; ++oi) {
+        const uint32_t t = order[oi];
+        const ModemInspectTarget &target = targets[t];
+        ModemInspectResult &result = results[t];
+        uint8_t *capture = nullptr;
+        uint32_t captureBytes = 0U;
+        if (target.kind == 2U) {
+            capture = mdtBuffer;
+            captureBytes = kModemInspectMdtBufferBytes;
+        } else if (target.kind == 3U) {
+            capture = b00b01Buffer;
+            captureBytes = kModemInspectB00B01BufferBytes;
+        } else if (target.kind == 4U) {
+            const uint32_t b00Size =
+                results[modem::kFileCount + inspect::kAuxiliaryB00Index].size;
+            capture = b00b01Buffer + b00Size;
+            captureBytes = kModemInspectB00B01BufferBytes - b00Size;
+        }
+        uint8_t digest[32] = {};
+        uint64_t elapsedUs = 0ULL;
+        uint32_t clusters = 0U;
+        const char *readReason = "ok";
+        const int readStatus = readModemInspectFile(
+            geometry, fatTables, fatBytes, result.first_cluster, result.size,
+            directory, kModemVerifyDirectoryBytes, capture, captureBytes,
+            &reads, &blocksRead, digest, &elapsedUs, &clusters, &readReason);
+        if (readStatus == kModemInspectReadBudget) {
+            result.flags |= kModemInspectUnread;
+            unreadCount++;
+            IOLog("CheeseburgerUfs: CUFSMODINV unread n=%02u name=%s size=%u expected=%u reason=budget\n",
+                  t < modem::kFileCount ? t + 1U : t - modem::kFileCount + 1U,
+                  target.name, result.size, target.expected_size);
+            continue;
+        }
+        if (readStatus != kModemInspectReadOk) {
+            stage = 7U;
+            reason = readReason;
+            failedTarget = t + 1U;
+            failedName = target.name;
+            goto done;
+        }
+        result.flags |= kModemInspectHashRead;
+        result.clusters = clusters;
+        result.elapsed_us = elapsedUs;
+        memcpy(result.digest, digest, sizeof(digest));
+        const bool sizeOk = result.size == target.expected_size;
+        const bool hashOk = sizeOk && memcmp(digest, target.expected_hash, 32U) == 0;
+        if (!sizeOk) {
+            result.flags |= kModemInspectSizeDiff;
+        }
+        if (hashOk) {
+            result.flags |= kModemInspectHashOk;
+        } else {
+            digestDiffCount++;
+        }
+        completedFiles++;
+
+        char digestHex[65];
+        formatSha256Hex(digest, digestHex);
+        if (t < modem::kFileCount) {
+            IOLog("CheeseburgerUfs: CUFSMODINV hash n=%02u name=%s size=%u expected=%u digest=%s hash-ok=%u\n",
+                  t + 1U, target.name, result.size, target.expected_size,
+                  digestHex, hashOk ? 1U : 0U);
+        } else {
+            IOLog("CheeseburgerUfs: CUFSMODINV auxhash n=%02u name=%s size=%u expected=%u digest=%s hash-ok=%u\n",
+                  t - modem::kFileCount + 1U, target.name, result.size,
+                  target.expected_size, digestHex, hashOk ? 1U : 0U);
+        }
+
+        if (t == inspect::kB14ManifestIndex) {
+            const bool prefixOk = result.size == inspect::kB14PrefixSize &&
+                memcmp(digest, inspect::kOfflineB14Prefix1188Sha256, 32U) == 0;
+            if (prefixOk) {
+                result.flags |= kModemInspectPrefixOk;
+            }
+            char prefixHex[65];
+            formatSha256Hex(inspect::kOfflineB14Prefix1188Sha256, prefixHex);
+            IOLog("CheeseburgerUfs: CUFSMODINV b14 size=%u offline-full=%u digest=%s prefix-size=%u prefix-sha256=%s prefix-ok=%u full-ok=%u\n",
+                  result.size, inspect::kOfflineB14Size, digestHex,
+                  inspect::kB14PrefixSize, prefixHex, prefixOk ? 1U : 0U,
+                  hashOk ? 1U : 0U);
+        }
+
+        if (t == modem::kFileCount + inspect::kAuxiliaryMdtIndex) {
+            ufs::Elf32Layout layout = {};
+            if (!ufs::elf32_parse_layout(mdtBuffer, result.size, &layout)) {
+                stage = 8U;
+                reason = "mdt-elf";
+                failedTarget = t + 1U;
+                failedName = target.name;
+                goto done;
+            }
+            for (uint32_t index = 0U; index < layout.program_header_count; ++index) {
+                ufs::Elf32ProgramHeader ph = {};
+                if (!ufs::elf32_program_header(mdtBuffer, result.size, layout,
+                                               index, &ph)) {
+                    stage = 8U;
+                    reason = "mdt-ph";
+                    failedTarget = t + 1U;
+                    failedName = target.name;
+                    goto done;
+                }
+                IOLog("CheeseburgerUfs: CUFSMODINV ph i=%02u type=%u offset=%u paddr=0x%08x filesz=%u memsz=%u flags=0x%08x align=%u\n",
+                      index, ph.type, ph.offset, ph.paddr, ph.filesz, ph.memsz,
+                      ph.flags, ph.align);
+            }
+            if (layout.program_header_count <= inspect::kB14ProgramHeaderIndex) {
+                stage = 8U;
+                reason = "mdt-ph14-missing";
+                failedTarget = t + 1U;
+                failedName = target.name;
+                goto done;
+            }
+            ufs::Elf32ProgramHeader ph14 = {};
+            if (!ufs::elf32_program_header(mdtBuffer, result.size, layout,
+                                           inspect::kB14ProgramHeaderIndex, &ph14)) {
+                stage = 8U;
+                reason = "mdt-ph14";
+                failedTarget = t + 1U;
+                failedName = target.name;
+                goto done;
+            }
+            ph14Filesz = ph14.filesz;
+            ph14Memsz = ph14.memsz;
+            const uint32_t liveB14 =
+                results[inspect::kB14ManifestIndex].size;
+            IOLog("CheeseburgerUfs: CUFSMODINV ph14 p-filesz=%u p-memsz=%u live-b14=%u expected-filesz=%u expected-memsz=%u filesz-live-ok=%u filesz-expected-ok=%u memsz-expected-ok=%u\n",
+                  ph14Filesz, ph14Memsz, liveB14,
+                  inspect::kOfflineMdtPh14Filesz,
+                  inspect::kOfflineMdtPh14Memsz,
+                  ph14Filesz == liveB14 ? 1U : 0U,
+                  ph14Filesz == inspect::kOfflineMdtPh14Filesz ? 1U : 0U,
+                  ph14Memsz == inspect::kOfflineMdtPh14Memsz ? 1U : 0U);
+            for (uint32_t i = 0U; i < modem::kFileCount; ++i) {
+                const uint32_t phIndex = modem::kFiles[i].program_header_index;
+                if (phIndex >= layout.program_header_count) {
+                    stage = 8U;
+                    reason = "mdt-ph-index";
+                    failedTarget = i + 1U;
+                    failedName = modem::kFiles[i].name;
+                    goto done;
+                }
+                ufs::Elf32ProgramHeader ph = {};
+                if (!ufs::elf32_program_header(mdtBuffer, result.size, layout,
+                                               phIndex, &ph)) {
+                    stage = 8U;
+                    reason = "mdt-ph-read";
+                    failedTarget = i + 1U;
+                    failedName = modem::kFiles[i].name;
+                    goto done;
+                }
+                IOLog("CheeseburgerUfs: CUFSMODINV phmap n=%02u name=%s ph=%u filesz=%u memsz=%u live=%u expected=%u filesz-live-ok=%u filesz-expected-ok=%u memsz-expected-ok=%u\n",
+                      i + 1U, modem::kFiles[i].name, phIndex,
+                      ph.filesz, ph.memsz, results[i].size,
+                      modem::kFiles[i].size,
+                      ph.filesz == results[i].size ? 1U : 0U,
+                      ph.filesz == modem::kFiles[i].size ? 1U : 0U,
+                      ph.memsz == modem::kFiles[i].mem_size ? 1U : 0U);
+            }
+        }
+
+        if (t == modem::kFileCount + inspect::kAuxiliaryB01Index) {
+            const uint32_t mdtIndex =
+                modem::kFileCount + inspect::kAuxiliaryMdtIndex;
+            const uint32_t b00Index =
+                modem::kFileCount + inspect::kAuxiliaryB00Index;
+            const uint32_t b01Index =
+                modem::kFileCount + inspect::kAuxiliaryB01Index;
+            const bool allRead =
+                (results[mdtIndex].flags & kModemInspectHashRead) != 0U &&
+                (results[b00Index].flags & kModemInspectHashRead) != 0U &&
+                (results[b01Index].flags & kModemInspectHashRead) != 0U;
+            if (allRead) {
+                mdtConcatChecked = true;
+                const uint32_t total =
+                    results[b00Index].size + results[b01Index].size;
+                const bool lengthOk = total == results[mdtIndex].size;
+                const bool bytesOk = lengthOk &&
+                    memcmp(b00b01Buffer, mdtBuffer, total) == 0;
+                mdtConcatOk = bytesOk;
+                IOLog("CheeseburgerUfs: CUFSMODINV concat b00=%u b01=%u total=%u mdt=%u length-ok=%u bytes-ok=%u\n",
+                      results[b00Index].size, results[b01Index].size, total,
+                      results[mdtIndex].size, lengthOk ? 1U : 0U,
+                      bytesOk ? 1U : 0U);
+            }
+        }
+    }
+
+    stage = 0U;
+    reason = "complete";
+    ok = true;
+
+done:
+    if (fatTables != nullptr) IOFree(fatTables, kModemVerifyFatTablesBytes);
+    if (directory != nullptr) IOFree(directory, kModemVerifyDirectoryBytes);
+    if (mdtBuffer != nullptr) IOFree(mdtBuffer, kModemInspectMdtBufferBytes);
+    if (b00b01Buffer != nullptr) IOFree(b00b01Buffer, kModemInspectB00B01BufferBytes);
+    uint64_t totalNs = 0ULL;
+    absolutetime_to_nanoseconds(mach_absolute_time() - started, &totalNs);
+    const uint64_t totalUs = (totalNs + 500ULL) / 1000ULL;
+    const bool b14Read =
+        (results[inspect::kB14ManifestIndex].flags & kModemInspectHashRead) != 0U;
+    const bool b14PrefixOk =
+        (results[inspect::kB14ManifestIndex].flags & kModemInspectPrefixOk) != 0U;
+    char b14DigestHex[65] = "unread";
+    if (b14Read) {
+        formatSha256Hex(results[inspect::kB14ManifestIndex].digest, b14DigestHex);
+    }
+    setProperty("ufs-modem-inspect-ok", ok);
+    setNumberProperty(this, "ufs-modem-inspect-stage", stage);
+    setNumberProperty(this, "ufs-modem-inspect-read", completedFiles);
+    setNumberProperty(this, "ufs-modem-inspect-total", kTargetCount);
+    setNumberProperty(this, "ufs-modem-inspect-unread", unreadCount);
+    setNumberProperty(this, "ufs-modem-inspect-size-diffs", sizeDiffCount);
+    setNumberProperty(this, "ufs-modem-inspect-digest-diffs", digestDiffCount);
+    setNumberProperty(this, "ufs-modem-inspect-reads", reads);
+    setNumberProperty(this, "ufs-modem-inspect-blocks", blocksRead);
+    setNumberProperty(this, "ufs-modem-inspect-elapsed-us", totalUs);
+    setNumberProperty(this, "ufs-modem-inspect-peak-bytes", kModemInspectPeakBufferBytes);
+    setNumberProperty(this, "ufs-modem-inspect-failed", failedTarget);
+    setNumberProperty(this, "ufs-modem-inspect-b14-size", results[inspect::kB14ManifestIndex].size);
+    setProperty("ufs-modem-inspect-b14-prefix-ok", b14PrefixOk);
+    setProperty("ufs-modem-inspect-b14-digest", b14DigestHex);
+    setNumberProperty(this, "ufs-modem-inspect-ph14-filesz", ph14Filesz);
+    setNumberProperty(this, "ufs-modem-inspect-ph14-memsz", ph14Memsz);
+    setProperty("ufs-modem-inspect-mdt-concat-ok", mdtConcatOk);
+    IOLog("CheeseburgerUfs: CUFSMODINV done ok=%u stage=%u read=%u/%u unread=%u size-diffs=%u digest-diffs=%u reads=%u blocks=%llu us=%llu peak=%u b14-prefix-ok=%u mdt-concat-checked=%u mdt-concat-ok=%u ph14-filesz=%u ph14-memsz=%u failed=%u name=%s reason=%s\n",
+          ok ? 1U : 0U, stage, completedFiles, kTargetCount, unreadCount,
+          sizeDiffCount, digestDiffCount, reads,
+          static_cast<unsigned long long>(blocksRead),
+          static_cast<unsigned long long>(totalUs),
+          kModemInspectPeakBufferBytes, b14PrefixOk ? 1U : 0U,
+          mdtConcatChecked ? 1U : 0U, mdtConcatOk ? 1U : 0U,
+          ph14Filesz, ph14Memsz, failedTarget, failedName, reason);
+    return ok;
+}
+
+void CheeseburgerUfs::startModemInspectIfRequested()
+{
+    if (!modemInspectEnabled_) {
+        return;
+    }
+    if (modemVerifyEnabled_) {
+        setProperty("ufs-modem-inspect-skipped", true);
+        setNumberProperty(this, "ufs-modem-inspect-stage", 1U);
+        setProperty("ufs-modem-inspect-ok", false);
+        IOLog("CheeseburgerUfs: CUFSMODINV skip reason=strict-selected\n");
+        return;
+    }
+    if (!rootStorageEnabled_ || !modemCheckEnabled_ || !modemCheckPassed_ ||
+        !online_ || lock_ == nullptr || dmaBytes_ == nullptr) {
+        setProperty("ufs-modem-inspect-skipped", true);
+        setNumberProperty(this, "ufs-modem-inspect-stage", 1U);
+        setProperty("ufs-modem-inspect-ok", false);
+        IOLog("CheeseburgerUfs: CUFSMODINV skip reason=prerequisite\n");
+        return;
+    }
+    if (__atomic_exchange_n(&modemInspectStarted_, 1U, __ATOMIC_ACQ_REL) != 0U) {
+        return;
+    }
+    retain();
+    thread_t thread = nullptr;
+    if (kernel_thread_start(&CheeseburgerUfs::modemInspectThread, this,
+                            &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    } else {
+        __atomic_store_n(&modemInspectStarted_, 0U, __ATOMIC_RELEASE);
+        setProperty("ufs-modem-inspect-skipped", true);
+        setNumberProperty(this, "ufs-modem-inspect-stage", 9U);
+        setProperty("ufs-modem-inspect-ok", false);
+        IOLog("CheeseburgerUfs: CUFSMODINV skip reason=thread-start\n");
+        release();
+    }
+}
+
+void CheeseburgerUfs::modemInspectThread(void *argument, wait_result_t)
+{
+    auto *owner = static_cast<CheeseburgerUfs *>(argument);
+    IOSleep(5000);
+    owner->runModemInspect();
+    owner->release();
+}
+
 static CheeseburgerUfs *gRootStorage = nullptr;
 
 class CheeseburgerShngrootWindow : public IOBlockStorageDevice {
@@ -1923,6 +2636,7 @@ void CheeseburgerUfs::publishRootWindowsThread(void *argument, wait_result_t)
     auto *owner = static_cast<CheeseburgerUfs *>(argument);
     owner->publishRootWindows();
     owner->startModemVerifyIfRequested();
+    owner->startModemInspectIfRequested();
     owner->release();
 }
 
@@ -2014,6 +2728,11 @@ bool CheeseburgerUfs::start(IOService *provider)
         modemVerifyEnabled_ = modemVerify != 0U;
     }
     setProperty("ufs-modem-verify-requested", modemVerifyEnabled_);
+    unsigned modemInspect = 0;
+    if (PE_parse_boot_argn("cufsmodeminspect", &modemInspect, sizeof(modemInspect))) {
+        modemInspectEnabled_ = modemInspect != 0U;
+    }
+    setProperty("ufs-modem-inspect-requested", modemInspectEnabled_);
     unsigned unverifiedRoot = 0;
     gAllowUnverifiedRoot = PE_parse_boot_argn("cb-skip-cs", &unverifiedRoot,
         sizeof(unverifiedRoot)) && unverifiedRoot != 0;
@@ -2028,6 +2747,10 @@ bool CheeseburgerUfs::start(IOService *provider)
         if (modemVerifyEnabled_ && !rootStorageEnabled_) {
             setProperty("ufs-modem-verify-skipped", true);
             IOLog("CheeseburgerUfs: CUFSMODVFY skip reason=requires-cufsroot-cufsmodem\n");
+        }
+        if (modemInspectEnabled_ && !rootStorageEnabled_) {
+            setProperty("ufs-modem-inspect-skipped", true);
+            IOLog("CheeseburgerUfs: CUFSMODINV skip reason=requires-cufsroot-cufsmodem\n");
         }
 
         if (readOnlyDiag_) {

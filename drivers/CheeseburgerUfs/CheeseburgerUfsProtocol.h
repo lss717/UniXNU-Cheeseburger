@@ -833,6 +833,35 @@ static inline bool fat16_table_next_cluster(const uint8_t *table, size_t table_b
     return true;
 }
 
+static inline bool fat16_chain_shape_valid(const uint8_t *table, size_t table_bytes,
+    uint32_t first_cluster, uint32_t cluster_count, uint32_t data_clusters)
+{
+    if (table == nullptr || cluster_count == 0U || first_cluster < 2U ||
+        data_clusters >= UINT32_MAX - 1U || first_cluster >= data_clusters + 2U) {
+        return false;
+    }
+    uint32_t cluster = first_cluster;
+    for (uint32_t index = 0U; index < cluster_count; ++index) {
+        if (cluster < 2U || cluster >= data_clusters + 2U) {
+            return false;
+        }
+        uint32_t next = 0U;
+        bool eoc = false;
+        if (!fat16_table_next_cluster(table, table_bytes, cluster, &next, &eoc)) {
+            return false;
+        }
+        if (index + 1U < cluster_count) {
+            if (eoc) {
+                return false;
+            }
+            cluster = next;
+        } else if (!eoc) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static inline bool fat16_find_unique_short_entry(const uint8_t *directory,
     size_t directory_bytes, const char *short_name, Fat16Entry *out)
 {
@@ -870,6 +899,112 @@ static inline bool fat16_find_unique_short_entry(const uint8_t *directory,
         return false;
     }
     *out = result;
+    return true;
+}
+
+struct Fat16DirectoryMatch {
+    uint32_t count;
+    bool high_cluster_nonzero;
+    Fat16Entry first;
+};
+
+static inline bool fat16_scan_short_name(const uint8_t *directory,
+    size_t directory_bytes, const char *short_name, Fat16DirectoryMatch *out)
+{
+    if (directory == nullptr || out == nullptr || short_name == nullptr ||
+        strlen(short_name) != 11U || (directory_bytes % 32U) != 0U) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    for (size_t offset = 0; offset + 32U <= directory_bytes; offset += 32U) {
+        const uint8_t *entry = directory + offset;
+        if (entry[0] == 0x00U) {
+            break;
+        }
+        if (entry[0] == 0xe5U) {
+            continue;
+        }
+        const uint8_t attributes = entry[11];
+        if ((attributes & 0x0fU) == 0x0fU || (attributes & 0x08U) != 0U ||
+            memcmp(entry, short_name, 11U) != 0) {
+            continue;
+        }
+        if (out->count == 0U) {
+            out->first.attributes = attributes;
+            out->first.first_cluster = get_le16(entry + 26);
+            out->first.size = get_le32(entry + 28);
+        }
+        if (get_le16(entry + 20) != 0U) {
+            out->high_cluster_nonzero = true;
+        }
+        if (out->count != UINT32_MAX) {
+            ++out->count;
+        }
+    }
+    return true;
+}
+
+struct Elf32Layout {
+    uint32_t program_header_offset;
+    uint32_t program_header_entry_size;
+    uint32_t program_header_count;
+};
+
+struct Elf32ProgramHeader {
+    uint32_t type;
+    uint32_t offset;
+    uint32_t vaddr;
+    uint32_t paddr;
+    uint32_t filesz;
+    uint32_t memsz;
+    uint32_t flags;
+    uint32_t align;
+};
+
+static inline bool elf32_parse_layout(const uint8_t *data, size_t bytes,
+    Elf32Layout *out)
+{
+    if (data == nullptr || out == nullptr || bytes < 52U ||
+        data[0] != 0x7fU || data[1] != 'E' || data[2] != 'L' || data[3] != 'F' ||
+        data[4] != 1U || data[5] != 1U || data[6] != 1U) {
+        return false;
+    }
+    const uint32_t phoff = get_le32(data + 28);
+    const uint32_t ehsize = get_le16(data + 40);
+    const uint32_t phentsize = get_le16(data + 42);
+    const uint32_t phnum = get_le16(data + 44);
+    if (ehsize != 52U || phentsize != 32U || phnum == 0U || phnum > 64U ||
+        phoff < 52U || static_cast<uint64_t>(phoff) +
+            static_cast<uint64_t>(phnum) * phentsize > bytes) {
+        return false;
+    }
+    out->program_header_offset = phoff;
+    out->program_header_entry_size = phentsize;
+    out->program_header_count = phnum;
+    return true;
+}
+
+static inline bool elf32_program_header(const uint8_t *data, size_t bytes,
+    const Elf32Layout &layout, uint32_t index, Elf32ProgramHeader *out)
+{
+    if (data == nullptr || out == nullptr || index >= layout.program_header_count ||
+        layout.program_header_entry_size != 32U) {
+        return false;
+    }
+    const uint64_t offset = static_cast<uint64_t>(layout.program_header_offset) +
+        static_cast<uint64_t>(index) * 32ULL;
+    if (offset > bytes || bytes - static_cast<size_t>(offset) < 32U) {
+        return false;
+    }
+    const uint8_t *entry = data + static_cast<size_t>(offset);
+    out->type = get_le32(entry + 0);
+    out->offset = get_le32(entry + 4);
+    out->vaddr = get_le32(entry + 8);
+    out->paddr = get_le32(entry + 12);
+    out->filesz = get_le32(entry + 16);
+    out->memsz = get_le32(entry + 20);
+    out->flags = get_le32(entry + 24);
+    out->align = get_le32(entry + 28);
     return true;
 }
 

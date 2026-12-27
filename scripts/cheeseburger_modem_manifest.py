@@ -54,19 +54,26 @@ def extract_requirements(document: dict) -> list[dict]:
         name = segment["file"]
         size = segment.get("filesz")
         digest = segment.get("sha256")
+        program_header_index = segment.get("index")
+        mem_size = segment.get("memsz")
         if not isinstance(name, str) or name in seen_names:
             raise ManifestError(f"duplicate or invalid target name: {name!r}")
         if not isinstance(size, int) or size <= 0:
             raise ManifestError(f"invalid size for {name}: {size!r}")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ManifestError(f"invalid SHA-256 for {name}: {digest!r}")
+        if (not isinstance(program_header_index, int) or program_header_index < 0 or
+                not isinstance(mem_size, int) or mem_size < size):
+            raise ManifestError(f"invalid program-header metadata for {name}")
         short = short_name(name)
         if short in seen_short:
             raise ManifestError(f"duplicate 8.3 short name: {short!r}")
         seen_names.add(name)
         seen_short.add(short)
         rows.append({"name": name, "short_name": short,
-                     "size": size, "sha256": digest})
+                     "size": size, "sha256": digest,
+                     "program_header_index": program_header_index,
+                     "mem_size": mem_size})
 
     if len(rows) != EXPECTED_FILE_COUNT:
         raise ManifestError(f"expected {EXPECTED_FILE_COUNT} file segments, got {len(rows)}")
@@ -96,6 +103,8 @@ def render_header(rows: list[dict], manifest_sha256: str = CANONICAL_MANIFEST_SH
         "    const char *short_name;",
         "    uint32_t size;",
         "    uint8_t sha256[32];",
+        "    uint32_t program_header_index;",
+        "    uint32_t mem_size;",
         "};",
         "",
         f'static constexpr char kCanonicalManifestSha256[] = "{manifest_sha256}";',
@@ -109,6 +118,7 @@ def render_header(rows: list[dict], manifest_sha256: str = CANONICAL_MANIFEST_SH
             "    {",
             f'        "{row["name"]}", "{row["short_name"]}", {row["size"]}U,',
             f"        {{{values}}},",
+            f"        {row['program_header_index']}U, {row['mem_size']}U,",
             "    },",
         ])
     total = sum(row["size"] for row in rows)

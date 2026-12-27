@@ -4,9 +4,11 @@
 #include <string>
 #include "CheeseburgerUfsProtocol.h"
 #include "CheeseburgerModemManifest.h"
+#include "CheeseburgerModemInspect.h"
 
 namespace ufs = cheeseburger_ufs_protocol;
 namespace modem = cheeseburger_ufs_modem_manifest;
+namespace inspect = cheeseburger_ufs_modem_inspect;
 
 #define CHECK(condition) do { \
 	if (!(condition)) { \
@@ -240,6 +242,24 @@ int main(int argc, char **argv)
 	}
 	CHECK(manifest_bytes == modem::kTotalBytes);
 	CHECK(manifest_max == modem::kMaxFileBytes);
+	CHECK(modem::kFiles[0].program_header_index == 2U);
+	CHECK(modem::kFiles[0].mem_size == 12288U);
+	CHECK(modem::kFiles[10].program_header_index == 12U);
+	CHECK(modem::kFiles[10].mem_size == 18862080U);
+	CHECK(modem::kFiles[24].program_header_index == 28U);
+	CHECK(inspect::kAuxiliaryFileCount == 5U);
+	CHECK(std::strcmp(inspect::kAuxiliaryFiles[inspect::kAuxiliaryMbaIndex].name,
+	    "MBA.MBN") == 0);
+	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryMbaIndex].size == 230056U);
+	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryMdtIndex].size == 8412U);
+	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryB00Index].size == 1012U);
+	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryB01Index].size == 7400U);
+	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryWlanIndex].size == 3388504U);
+	CHECK(inspect::kB14ManifestIndex == 12U && inspect::kB14ProgramHeaderIndex == 14U);
+	CHECK(inspect::kOfflineB14Prefix1188Sha256[0] == 0xc5U &&
+	    inspect::kOfflineB14Prefix1188Sha256[31] == 0xe6U);
+	CHECK(inspect::kOfflineB14FullSha256[0] == 0xdcU &&
+	    inspect::kOfflineB14FullSha256[31] == 0x83U);
 	CHECK(std::strcmp(modem::kFiles[0].name, "MODEM.B02") == 0);
 	CHECK(modem::kFiles[0].size == 8496U);
 	CHECK(modem::kFiles[0].sha256[0] == 0x37U && modem::kFiles[0].sha256[31] == 0xaaU);
@@ -374,6 +394,85 @@ int main(int argc, char **argv)
 	candidate.attributes = 0x30U;
 	candidate.size = 1U;
 	CHECK(ufs::fat16_target_metadata_failure_mask(candidate, 1196U, 7036U) == 7U);
+
+	uint8_t scan_dir[ufs::kModemFatRootDirSectors * ufs::kTargetBlockBytes] = {};
+	make_fat_entry(scan_dir, "MODEM   B14", 0x20U, 2860U, 1188U);
+	make_fat_entry(scan_dir + 32U, "MODEM   B14", 0x20U, 2861U, 1188U);
+	ufs::Fat16DirectoryMatch scan = {};
+	CHECK(ufs::fat16_scan_short_name(scan_dir, sizeof(scan_dir), "MODEM   B14", &scan));
+	CHECK(scan.count == 2U);
+	CHECK(scan.first.attributes == 0x20U);
+	CHECK(scan.first.first_cluster == 2860U);
+	CHECK(scan.first.size == 1188U);
+	CHECK(!scan.high_cluster_nonzero);
+	make_fat_entry(scan_dir + 64U, "OTHER   BIN", 0x20U, 1U, 1U);
+	CHECK(ufs::fat16_scan_short_name(scan_dir, sizeof(scan_dir), "MISSING BIN", &scan));
+	CHECK(scan.count == 0U);
+	put_le16_local(scan_dir + 32U + 20U, 1U);
+	CHECK(ufs::fat16_scan_short_name(scan_dir, sizeof(scan_dir), "MODEM   B14", &scan));
+	CHECK(scan.count == 2U && scan.high_cluster_nonzero);
+	CHECK(!ufs::fat16_scan_short_name(scan_dir, 31U, "MODEM   B14", &scan));
+
+	uint8_t cross_chunk[32] = {};
+	make_fat_entry(cross_chunk, "MODEM   B14", 0x20U, 2860U, 1188U);
+	ufs::Fat16DirectoryMatch first_chunk = {};
+	ufs::Fat16DirectoryMatch second_chunk = {};
+	CHECK(ufs::fat16_scan_short_name(cross_chunk, sizeof(cross_chunk),
+	    "MODEM   B14", &first_chunk));
+	CHECK(ufs::fat16_scan_short_name(cross_chunk, sizeof(cross_chunk),
+	    "MODEM   B14", &second_chunk));
+	CHECK(first_chunk.count == 1U && second_chunk.count == 1U);
+	CHECK(first_chunk.count + second_chunk.count == 2U);
+	make_fat_entry(cross_chunk, "MODEM   B14", 0x20U, 2860U, 1196U);
+	CHECK(ufs::fat16_scan_short_name(cross_chunk, sizeof(cross_chunk),
+	    "MODEM   B14", &first_chunk));
+	CHECK(first_chunk.first.size == 1196U);
+	make_fat_entry(cross_chunk, "MODEM   B14", 0x20U, 2860U, 1188U);
+	CHECK(ufs::fat16_scan_short_name(cross_chunk, sizeof(cross_chunk),
+	    "MODEM   B14", &first_chunk));
+	CHECK(first_chunk.first.size == 1188U);
+	ufs::Fat16Entry size_candidate = first_chunk.first;
+	CHECK(ufs::fat16_target_metadata_failure_mask(size_candidate, 1196U, 7036U) == 2U);
+	size_candidate.size = 1196U;
+	CHECK(ufs::fat16_target_metadata_failure_mask(size_candidate, 1196U, 7036U) == 0U);
+
+	uint8_t shape_fat[16384] = {};
+	put_le16_local(shape_fat + 2U * 2U, 3U);
+	put_le16_local(shape_fat + 3U * 2U, 0xfff8U);
+	CHECK(ufs::fat16_chain_shape_valid(shape_fat, sizeof(shape_fat), 2U, 2U, 7036U));
+	put_le16_local(shape_fat + 2U * 2U, 0xfff8U);
+	CHECK(!ufs::fat16_chain_shape_valid(shape_fat, sizeof(shape_fat), 2U, 2U, 7036U));
+	put_le16_local(shape_fat + 2U * 2U, 2U);
+	put_le16_local(shape_fat + 3U * 2U, 2U);
+	CHECK(!ufs::fat16_chain_shape_valid(shape_fat, sizeof(shape_fat), 2U, 2U, 7036U));
+	put_le16_local(shape_fat + 2U * 2U, 7038U);
+	put_le16_local(shape_fat + 3U * 2U, 0xfff8U);
+	CHECK(!ufs::fat16_chain_shape_valid(shape_fat, sizeof(shape_fat), 2U, 2U, 7036U));
+	put_le16_local(shape_fat + 2U * 2U, 0xfff7U);
+	CHECK(!ufs::fat16_chain_shape_valid(shape_fat, sizeof(shape_fat), 2U, 1U, 7036U));
+
+	uint8_t elf[52U + 2U * 32U] = {};
+	elf[0] = 0x7fU; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+	elf[4] = 1U; elf[5] = 1U; elf[6] = 1U;
+	ufs::put_le32(elf + 28U, 52U);
+	put_le16_local(elf + 40U, 52U);
+	put_le16_local(elf + 42U, 32U);
+	put_le16_local(elf + 44U, 2U);
+	ufs::put_le32(elf + 52U + 32U + 0U, 1U);
+	ufs::put_le32(elf + 52U + 32U + 4U, 23920640U);
+	ufs::put_le32(elf + 52U + 32U + 16U, 1196U);
+	ufs::put_le32(elf + 52U + 32U + 20U, 1196U);
+	ufs::Elf32Layout layout = {};
+	CHECK(ufs::elf32_parse_layout(elf, sizeof(elf), &layout));
+	CHECK(layout.program_header_count == 2U);
+	ufs::Elf32ProgramHeader ph = {};
+	CHECK(ufs::elf32_program_header(elf, sizeof(elf), layout, 1U, &ph));
+	CHECK(ph.type == 1U && ph.offset == 23920640U);
+	CHECK(ph.filesz == 1196U && ph.memsz == 1196U);
+	CHECK(!ufs::elf32_program_header(elf, sizeof(elf), layout, 2U, &ph));
+	CHECK(!ufs::elf32_parse_layout(elf, 52U + 32U, &layout));
+	elf[0] = 0U;
+	CHECK(!ufs::elf32_parse_layout(elf, sizeof(elf), &layout));
 
 	uint8_t verinfo_dir[ufs::kModemFatClusterBytes] = {};
 	const char version_text[] =

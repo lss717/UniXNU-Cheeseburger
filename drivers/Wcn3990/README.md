@@ -1738,3 +1738,56 @@ The next minimal action is a read-only live metadata sweep of all 25 targets
 and hashing of the live 1188-byte `MODEM.B14` (or obtaining a matching firmware
 variant), then re-auditing the fixed manifest before any further A3 file-hash
 run or A4 work.
+
+### A3 supplemental read-only inventory (default-off, separate from strict A3)
+
+`cufsmodeminspect=1` is a separate, default-off diagnostic; strict
+`cufsmodemverify=1` remains unchanged. When both flags are present, strict A3
+is selected and inspection logs `skip reason=strict-selected`. Inspection
+requires `cufsroot=1`, `cufsmodem=1`, a passed A2 check and online root
+storage. It runs from a detached thread after both SHNGROOT windows are
+published, waits 5 s for root/Data services, and uses the same A3 read limits
+(4,096 commands / 16,384 blocks), lock/queue timeout path and ordinary memory
+only. Its additional buffers are bounded at 81,920 B: 32 KiB FAT mirrors +
+16 KiB directory/read cluster + 16 KiB MDT capture + 16 KiB B00+B01 capture.
+It never shares the 112 MiB modem window, issues SCM, writes a device block,
+or touches Q6/OTG/Data.
+
+One full root/IMAGE directory pass inventories all 30 required names: the 25
+manifest segment files plus `MBA.MBN`, `MODEM.MDT`, `MODEM.B00`, `MODEM.B01`
+and `WLANMDSP.MBN`. For each it records match count, attributes, first cluster,
+actual size and expected size. A duplicate is counted across all directory
+clusters and a missing name is reported only after the directory scan; missing
+and duplicate are separate reasons. Structural faults (directory/FAT loop,
+out-of-bounds cluster, non-regular file, unsafe size or chain shape failure)
+stop before any file body is read. A positive size differing from the fixed
+manifest is recorded and allowed to continue, so the live 1188-byte `MODEM.B14`
+is inventoried without padding or truncation.
+
+Streaming body order is `MBA.MBN`, `MODEM.MDT`, `MODEM.B00`, `MODEM.B01`,
+`MODEM.B14`, the remaining 24 manifest segments, then `WLANMDSP.MBN`. Each
+file is hashed over its exact logical length with no read beyond its final
+allocated cluster; if the shared read budget cannot fit a later target it is
+logged as `unread reason=budget` instead of being silently omitted. MDT is
+parsed as little-endian ELF32, all program headers are logged, every manifest
+file is mapped to its AM program-header index (with `p_filesz`, `p_memsz`,
+live directory size, expected size and per-field checks), and PH14
+(`p_filesz`/`p_memsz`, live `MODEM.B14` size) is called out explicitly. B00
+and B01 are each hashed and the concatenated bytes are compared with the live
+MDT. The live B14 digest is compared both to its full offline 1196-byte hash
+and to the offline 1188-byte prefix hash
+`c5a304989b99872bd0446f4922481a3db706bc324ec748101910050f32667fe6`; the
+full hash cannot match when the logical length is 1188 and no prefix match is
+reported as a full-file match.
+
+The stock-size expected read path is 3,703 SCSI commands / 14,813 blocks:
+4 metadata commands / 17 blocks plus 3,699 file clusters (3,474 manifest
+clusters + 15 MBA + 1 MDT + 1 B00 + 1 B01 + 207 WLANMDSP) / 14,796 blocks.
+The diagnostics log `CUFSMODINV start`, per-target `meta`/`auxmeta`,
+`unread`, `hash`/`auxhash`, `b14`, all `ph`, `ph14`, `phmap`, `concat` and a
+final `done` line. Properties cover `ufs-modem-inspect-requested/ok/stage`,
+`read/total/unread`, `size-diffs/digest-diffs`, `reads/blocks/elapsed-us`,
+`peak-bytes`, `failed`, `b14-size`, `b14-prefix-ok`, `b14-digest`,
+`ph14-filesz/ph14-memsz` and `mdt-concat-ok`. A completed inspection may have
+`ok=1` with recorded size/digest differences; structural errors return `ok=0`
+at the failing stage.
