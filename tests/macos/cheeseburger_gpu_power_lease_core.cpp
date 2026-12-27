@@ -9,6 +9,7 @@
 using namespace cheeseburger_gpu_power_lease;
 using namespace cheeseburger_gpu_supply;
 using namespace cheeseburger_rpm_mx;
+using namespace cheeseburger_rpm_owner;
 
 struct FakeTransport : RpmTransport {
     struct Submission {
@@ -197,6 +198,19 @@ static GpuSupplyInputs make_supply()
     return s;
 }
 
+static RpmOwnerEvidence make_rpm_owner()
+{
+    RpmOwnerEvidence o = {};
+    o.production_owner_ready = true;
+    o.owner_identity_verified = true;
+    o.global_single_reader_proven = true;
+    o.global_single_writer_proven = true;
+    o.transport_bound_to_owner = true;
+    o.rx_dispatch_owner_ready = true;
+    o.queues_quiescent = true;
+    return o;
+}
+
 static PowerLeaseBaseline make_baseline()
 {
     PowerLeaseBaseline b = {};
@@ -211,6 +225,7 @@ static PowerLeaseBaseline make_baseline()
     b.gfx3d_root_clock_known = true;
     b.gfx3d_root_clock_enabled = false;
     b.external_consumer_state_known = true;
+    b.rpm_owner = make_rpm_owner();
     return b;
 }
 
@@ -274,6 +289,61 @@ int main()
         const PowerLeaseResult r = m.result();
         assert(r.state == LeaseState::Blocked);
         assert(std::strcmp(r.blocker, "external-consumer-state-unknown") == 0);
+        assert(provider.ops.empty() && mx.transport.writes.empty());
+    }
+
+    // The W1 raw diagnostic and the production MxVoteManager cannot share one
+    // boot's RPM rings.  Selection blocks before any provider or MX action.
+    {
+        GpuSupplyInputs supply = make_supply();
+        PowerLeaseBaseline baseline = make_baseline();
+        baseline.rpm_owner.w1_raw_diagnostic_selected = true;
+        PowerLeaseTargets targets = make_targets();
+        MxHarness mx(384U, 1U);
+        FakeProvider provider;
+        PowerLeaseProvider ops = provider_ops(&provider);
+        SupplyLeaseMachine m(supply, baseline, targets, ops, mx.mx);
+        const PowerLeaseResult r = m.result();
+        assert(r.state == LeaseState::Blocked);
+        assert(std::strcmp(r.blocker, "rpm-w1-raw-diagnostic-selected") == 0);
+        assert(provider.ops.empty());
+        assert(mx.transport.submit_attempts == 0U);
+        assert(mx.transport.writes.empty());
+    }
+
+    // A completed W1 raw run still leaves the rings unreconciled.  Empty rings
+    // and a passed probe are not a hand-off proof.
+    {
+        GpuSupplyInputs supply = make_supply();
+        PowerLeaseBaseline baseline = make_baseline();
+        baseline.rpm_owner.w1_raw_ring_touched = true;
+        PowerLeaseTargets targets = make_targets();
+        MxHarness mx(384U, 1U);
+        FakeProvider provider;
+        PowerLeaseProvider ops = provider_ops(&provider);
+        SupplyLeaseMachine m(supply, baseline, targets, ops, mx.mx);
+        const PowerLeaseResult r = m.result();
+        assert(r.state == LeaseState::Blocked);
+        assert(std::strcmp(r.blocker, "rpm-w1-raw-state-unreconciled") == 0);
+        assert(provider.ops.empty() && mx.transport.writes.empty());
+    }
+
+    // RpmSingleReaderChannel::claim() and a ready supply are local facts only:
+    // without global single-reader/single-writer proof and one transport owner,
+    // no provider or MX step may run.
+    {
+        GpuSupplyInputs supply = make_supply();
+        PowerLeaseBaseline baseline = make_baseline();
+        baseline.rpm_owner.global_single_reader_proven = false;
+        baseline.rpm_owner.global_single_writer_proven = false;
+        PowerLeaseTargets targets = make_targets();
+        MxHarness mx(384U, 1U);
+        FakeProvider provider;
+        PowerLeaseProvider ops = provider_ops(&provider);
+        SupplyLeaseMachine m(supply, baseline, targets, ops, mx.mx);
+        const PowerLeaseResult r = m.result();
+        assert(r.state == LeaseState::Blocked);
+        assert(std::strcmp(r.blocker, "rpm-single-reader-unproven") == 0);
         assert(provider.ops.empty() && mx.transport.writes.empty());
     }
 

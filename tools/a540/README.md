@@ -175,6 +175,16 @@ the PM8005 S1 -> CPR4 gfx_corner -> mem-acc -> shared MX/rwmx -> root-clock
 dependency order, using the existing `MxVoteManager` and injected offline
 providers, with reverse rollback and retained-resource outcomes.
 
+The A2b.10 shared-RPM ownership review is in
+[A540-GPU-A2B10-RPM-OWNER-BOUNDARY.md](A540-GPU-A2B10-RPM-OWNER-BOUNDARY.md).
+It pins the main `w1RpmOpen`/`w1RpmVote` direct-ring diagnostic, the MSS GCC
+clock requests, and the A2b.9 single-owner/MX assumptions. The new
+`CheeseburgerRpmOwnerCore.h` is a default-deny offline admission gate: a local
+`RpmSingleReaderChannel` claim, a W1 raw probe, a second reader/writer, an
+unbound transport, missing RX dispatch, or non-quiescent rings block the power
+lease before any provider or MX step. It is not a production RPM owner and
+does not authorize a second channel.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the

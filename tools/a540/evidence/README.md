@@ -329,3 +329,16 @@ quotient deltas. The file is explicitly `experimental_only=true`,
 capture access-proof contract. `20g81-board-inventory.json` now also records
 the PVT1 `qcom,cpr-enable`/`qcom,cpr-hw-closed-loop` presence and the KGSL
 regulator order `[vddcx,vdd]`.
+
+
+## A2b.10 main W1/MSS RPM-owner review
+
+`20g81-a2b10-rpm-owner-audit.json` pins GPU commit `448032d1` and 25 exact
+source facts across `NativeCheeseburgerInput.cpp`, `CheeseburgerRpmMxCore.h`,
+`CheeseburgerRpmOwnerCore.h`, and `CheeseburgerGpuPowerLeaseCore.h`. It records
+that the main `w1` probes map and mutate the shared RPM rings directly, send
+`rwcx/rwmx vlvl=384` and MSS `swen` requests without a production baseline or
+withdrawal path, and do not use `MxVoteManager`. The A2b.10 owner gate makes
+W1 selection/ring touch, a second reader/writer, and missing global ownership
+proof explicit blockers; the report remains `hardware_access=false` and
+`runtime_write_permit=false`.

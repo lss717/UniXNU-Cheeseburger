@@ -12,6 +12,7 @@
 
 #include "CheeseburgerGpuSupplyCore.h"
 #include "CheeseburgerRpmMxCore.h"
+#include "CheeseburgerRpmOwnerCore.h"
 
 namespace cheeseburger_gpu_power_lease {
 
@@ -25,6 +26,11 @@ using cheeseburger_rpm_mx::MxSet;
 using cheeseburger_rpm_mx::MxState;
 using cheeseburger_rpm_mx::MxStepResult;
 using cheeseburger_rpm_mx::MxVoteManager;
+using cheeseburger_rpm_owner::RpmOwnerAssessment;
+using cheeseburger_rpm_owner::RpmOwnerEvidence;
+using cheeseburger_rpm_owner::assessRpmOwner;
+using cheeseburger_rpm_owner::rpmOwnerBlockerName;
+using cheeseburger_rpm_owner::rpmOwnerReady;
 
 constexpr uint32_t kLeasePm8005Bit = 1U << 0U;
 constexpr uint32_t kLeaseGfxCornerBit = 1U << 1U;
@@ -118,6 +124,10 @@ struct PowerLeaseBaseline {
     // True only when the provider has proved that no unmanaged consumer can
     // be disturbed by changing the shared PM8005/CPR4/mem-acc state.
     bool external_consumer_state_known;
+    // Global RPM owner evidence.  A zero-initialized value blocks: a local
+    // RpmSingleReaderChannel claim or a completed W1 raw diagnostic is never
+    // sufficient to hand the shared rings to MxVoteManager.
+    RpmOwnerEvidence rpm_owner;
 };
 
 struct PowerLeaseTargets {
@@ -315,6 +325,11 @@ private:
         blocker_ = "none";
         if (assessment_.first_blocker != cheeseburger_gpu_supply::SupplyBlocker::None) {
             blocker_ = supplyBlockerName(assessment_.first_blocker);
+            return;
+        }
+        const RpmOwnerAssessment rpm_owner = assessRpmOwner(baseline_.rpm_owner);
+        if (!rpmOwnerReady(rpm_owner)) {
+            blocker_ = rpmOwnerBlockerName(rpm_owner.first_blocker);
             return;
         }
         if (cx_hold_active_) {
