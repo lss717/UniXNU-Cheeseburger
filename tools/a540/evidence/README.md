@@ -290,3 +290,11 @@ A2b.7 builds. The old `c9820de4` package had no resource node and fails with
 command-line gate while still recording `hardware_execution=false`,
 `hardware_access_proven=false`, `writes=0`, and no raw fuse rows. These are
 offline metadata checks only; no on-device execution is implied.
+
+
+`20g81-a2b7-on-device.json` records the compact masked result of the single
+authorized A2b.7 run: five reads, `writes=0`, revision 2, limitation 0, init
+`7/4/5/4`, force-highest 0, all four offset fields zero, and aging init diff 0.
+The COM bridge still reports `blocked` with `access-proof-missing`; no XPU/TZ or
+global owner proof was fabricated and `model_input` remains null. Raw COM logs
+and the full capture remain outside Git under `img/ab-runs/`.

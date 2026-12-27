@@ -131,6 +131,31 @@ class CheeseburgerGpuA2B7ComTests(unittest.TestCase):
             self.assertTrue(any(marker in item for item in report['blockers']),
                             (marker, report['blockers']))
 
+    def test_recorded_a2b7_on_device_observation_keeps_proof_unknown(self):
+        report = json.loads(
+            (ROOT / 'tools/a540/evidence/20g81-a2b7-on-device.json').read_text(
+                encoding='utf-8'))
+        fields = report['probe']['fields']
+        self.assertEqual(fields['fusing_rev'], 2)
+        self.assertEqual(fields['limitation'], 0)
+        self.assertEqual(fields['init_voltage_raw'], [7, 4, 5, 4])
+        self.assertEqual(fields['offset_voltage_raw'], [0, 0, 0, 0])
+        self.assertEqual(fields['offset_voltage_uv'], [0, 0, 0, 0])
+        self.assertEqual(fields['aging_init_quot_diff_raw'], 0)
+        self.assertEqual(fields['force_highest_corner'], 0)
+        self.assertEqual(report['probe']['reads'], 5)
+        self.assertEqual(report['probe']['writes'], 0)
+        self.assertEqual(report['probe']['bridge_status'], 'blocked')
+        self.assertEqual(report['probe']['bridge_blockers'],
+                         ['access-proof-missing'])
+        self.assertIsNone(report['probe']['model_input'])
+        self.assertFalse(report['probe']['access_proof_known'])
+        self.assertFalse(report['probe']['owner_proof_known'])
+        self.assertTrue(report['system']['heartbeat_contiguous'])
+        self.assertEqual(report['system']['panic_count'], 0)
+        self.assertEqual(report['system']['kernel_trap_count'], 0)
+        self.assertEqual(report['system']['kernel_data_abort_count'], 0)
+
     def test_noise_and_capture_prefix_are_ignored_but_duplicate_keys_rejected(self):
         text = 'unrelated line\n[0.1] ' + '\nprefix text\n'.join(com_lines()) + '\n'
         report = bridge.bridge_com(text, self.observation)

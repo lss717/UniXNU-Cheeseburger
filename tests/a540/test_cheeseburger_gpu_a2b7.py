@@ -136,7 +136,9 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
                       'unixnu,dtb-sha256', 'missing-resource-node',
                       'cpr4_com_bridge.py', 'access-proof-missing',
                       'cross-boot', 'volatile load', 'global hardware exclusivity',
-                      'old package'):
+                      'old package', 'reads=5 writes=0 zero=1',
+                      'access-proof-missing', 'HB=2..4231',
+                      '6,101 UXNL1 frames', 'no flash, erase'):
             self.assertIn(token, flat)
         self.assertIn('A540-GPU-A2B7-QFPROM-READ-PROBE.md',
                       (ROOT / 'tools/a540/README.md').read_text(encoding='utf-8'))

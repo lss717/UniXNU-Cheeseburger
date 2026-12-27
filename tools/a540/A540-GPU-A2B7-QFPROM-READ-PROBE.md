@@ -1,9 +1,11 @@
 # GPU-A2b.7: default-off five-row QFPROM/CPR4 fuse read-only probe
 
 Status: default-off kernel adapter, minimal PVT1-derived ADT resource gate and
-COM-to-validator bridge are implemented.  This round performs no hardware
-execution and adds no write path.  Execution is only for an explicitly
-authorized test image after explicit user authorization.
+COM-to-validator bridge are implemented.  The once-authorized A2b.7 run was
+executed and returned the five masked rows with `writes=0`; this remains a
+read-only probe and not a write path.  The code-only preparation performed no
+hardware execution; execution required explicit user authorization, and the
+single authorized result is recorded in section 5.
 
 ## 1. Correction from the first A2b.7 package
 
@@ -105,3 +107,44 @@ were observed with `writes=0`; if a map/read faults, the CPU baseline image
 must be restored and the probe must not retry.  It does not authorize CPR4
 programming, PM8005 S1 target writes, shared MX voting, GX power/reset, SMMU,
 PAS/ZAP, firmware or GPU execution.
+
+
+## 5. Authorized single-run result (2026-12-27)
+
+The corrected image (`e817702e9197e5e00baf177925ec4b2499a29c8048bb431e6db50f62da31c57d`, built from code commit
+`6d1cfa85`) was booted exactly once with `fastboot -s 16149951 boot`; the boot
+completed with `rc=0` in 4.426 s.  It performed no flash, erase, Data reset or retry.  The 300-second USB CDC capture produced 6,101 UXNL1 frames / 4,961,103
+payload bytes with no reported USB sequence gap.
+
+The complete probe sequence was observed:
+
+```text
+CB-GA2B7 stage=gate source=bootarg arg=1 result=open
+CB-GA2B7 stage=board ok=1 result=ok
+CB-GA2B7 stage=resource source=dtb-digest base=784000 size=1000 rows=5 result=ok
+CB-GA2B7 stage=fuse rev=2 lim=0 force=0 result=ok
+CB-GA2B7 stage=init raw=7/4/5/4
+CB-GA2B7 stage=offset raw=0/0/0/0 uv=0/0/0/0
+CB-GA2B7 stage=aging raw=00 diff=0
+CB-GA2B7 stage=summary result=ok reads=5 writes=0 zero=1
+CB-GA2B7 stage=done result=ok reads=5 writes=0
+```
+
+The bridge decoded the result and still left `model_input=null` with
+`status=blocked` and `blockers=["access-proof-missing"]`; it did not infer or
+fabricate XPU/TZ permission, owner proof or global exclusivity.  The four
+offset fields are observationally zero, but the offline model is not promoted
+to `offset_voltage_fuses_present=true` until an independently reviewed access
+proof is supplied.
+
+System stability during the capture: 4,230 contiguous heartbeat records
+`HB=2..4231` all `stage=18 err=0`, last `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`; `panic(`, `Kernel trap`, `Kernel data abort`,
+`Undefined kernel` and `900E` are all zero.  `Data store mode=2` and
+`NativeRamBlock: persistent state=0` were present.  The device remained
+enumerated as Apple USB serial COM11 and `fastboot devices` was empty after the
+capture.
+
+Evidence archive (outside Git, raw logs are not committed):
+`img/ab-runs/gpu-a2b7-qfprom-adt-6d1cfa85-20261227-1719/on-device-20261227-172605/`.
+Compact masked evidence is `tools/a540/evidence/20g81-a2b7-on-device.json`.
