@@ -508,6 +508,42 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
     require("qcom,cpr-ro-scaling-factor" in cpr_holder and
             len(cpr_holder["qcom,cpr-ro-scaling-factor"]) > 0,
             "CPR4 RO scaling factors are missing")
+    target_quotients = u32_values(
+        cpr_holder.get("qcom,cpr-target-quotients"),
+        "CPR4 target quotients")
+    ro_scaling_factors = u32_values(
+        cpr_holder.get("qcom,cpr-ro-scaling-factor"),
+        "CPR4 RO scaling factors")
+    closed_loop_adjustment = u32_values(
+        cpr_holder.get("qcom,cpr-closed-loop-voltage-adjustment"),
+        "CPR4 closed-loop voltage adjustment")
+    fused_closed_loop_map = u32_values(
+        cpr_holder.get("qcom,cpr-fused-closed-loop-voltage-adjustment-map"),
+        "CPR4 fused closed-loop voltage adjustment map")
+    aging_ro_scaling_factor = _u32_scalar(
+        cpr_holder, "qcom,cpr-aging-ro-scaling-factor",
+        "CPR4 aging RO scaling factor")
+    aging_allow_voltage_adjustment = _u32_scalar(
+        cpr_holder, "qcom,allow-aging-voltage-adjustment",
+        "CPR4 allow aging voltage adjustment")
+    aging_allow_open_loop_adjustment = _u32_scalar(
+        cpr_holder, "qcom,allow-aging-open-loop-voltage-adjustment",
+        "CPR4 allow aging open-loop voltage adjustment")
+    aging_max_adjustment_uv = _u32_scalar(
+        cpr_holder, "qcom,cpr-aging-max-voltage-adjustment",
+        "CPR4 aging max voltage adjustment")
+    require(len(target_quotients) == corner_count * 16 and
+            len(ro_scaling_factors) == corner_count * 16,
+            "CPR4 target quotient/RO scale arrays must cover 8 corners x 16 ROs")
+    require(len(closed_loop_adjustment) == corner_count * fuse_combo_count,
+            "CPR4 closed-loop adjustment array does not cover every fuse combo")
+    require(len(fused_closed_loop_map) == corner_count and
+            fused_closed_loop_map == [0, 0, 0, 0, 1, 2, 3, 4],
+            "CPR4 fused closed-loop adjustment map differs from [0,0,0,0,1,2,3,4]")
+    require(aging_ro_scaling_factor > 0 and
+            aging_allow_voltage_adjustment in (0, 1) and
+            aging_allow_open_loop_adjustment in (0, 1),
+            "CPR4 aging/RO policy properties are invalid")
     cpr4 = {
         "path": cpr4_path,
         "compatible": cpr4_compat,
@@ -523,6 +559,21 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
         "mem_acc_voltage": mem_acc_voltage,
         "target_quotients_bytes": len(cpr_holder.get("qcom,cpr-target-quotients", b"")),
         "ro_scaling_factor_bytes": len(cpr_holder.get("qcom,cpr-ro-scaling-factor", b"")),
+        "target_quotients_by_corner": [
+            target_quotients[i * 16:(i + 1) * 16] for i in range(corner_count)
+        ],
+        "ro_scaling_factors_by_corner": [
+            ro_scaling_factors[i * 16:(i + 1) * 16] for i in range(corner_count)
+        ],
+        "closed_loop_voltage_adjustment_by_combo_uv": [
+            closed_loop_adjustment[i * corner_count:(i + 1) * corner_count]
+            for i in range(fuse_combo_count)
+        ],
+        "fused_closed_loop_voltage_adjustment_map": fused_closed_loop_map,
+        "aging_ro_scaling_factor": aging_ro_scaling_factor,
+        "aging_allow_voltage_adjustment": aging_allow_voltage_adjustment,
+        "aging_allow_open_loop_voltage_adjustment": aging_allow_open_loop_adjustment,
+        "aging_max_voltage_adjustment_uv": aging_max_adjustment_uv,
         "voltage_step_uv": voltage_step_uv,
         "allow_voltage_interpolation": allow_interpolation,
         "scaled_open_loop_voltage_as_ceiling": scaled_open_loop_ceiling,

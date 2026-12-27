@@ -238,7 +238,7 @@ int main()
            r.limitation == kCpr4LimitationNone &&
            r.force_highest_corner == 0U);
     assert(r.coverage == Cpr4CalibrationCoverage::OpenLoopVoltageOnly &&
-           !r.target_quotients_covered && !r.aging_covered &&
+           !r.target_quotients_covered && r.aging_covered &&
            !r.calibration_complete);
     const uint32_t expected_reported[4] = {516000U, 658000U, 812000U, 1004000U};
     const uint32_t expected_fused[4] = {576000U, 658000U, 812000U, 1004000U};
@@ -418,7 +418,7 @@ int main()
     assert(r.status == Cpr4CalibrationStatus::Ok &&
            r.fuse_combo == 2U && r.interpolation_allowed &&
            r.coverage == Cpr4CalibrationCoverage::OpenLoopVoltageOnly &&
-           !r.target_quotients_covered && !r.aging_covered &&
+           !r.target_quotients_covered && r.aging_covered &&
            !r.calibration_complete);
     for (uint32_t i = 0U; i < 4U; ++i) {
         assert(r.fuse_corner_reported_uv[i] == expected_observed_reported[i]);
@@ -434,6 +434,172 @@ int main()
            r.initial_frequency_hz == 257000000U &&
            r.initial_open_loop_uv == 660000U &&
            r.initial_mem_acc_mask == 1U);
+
+    // Exact PVT1 DT target-quotient table after the explicit closed-loop
+    // adjustment selected for fuse combo 2 and increasing monotonicity.
+    const uint32_t expected_observed_quotients[8][16] = {
+        {0, 0, 0, 0, 544, 588, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0},
+        {0, 0, 0, 0, 557, 597, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0},
+        {0, 0, 0, 0, 694, 736, 0, 0, 0, 0, 0, 0, 0, 0, 345, 0},
+        {0, 0, 0, 0, 781, 825, 0, 0, 0, 0, 0, 0, 0, 0, 412, 0},
+        {0, 0, 0, 0, 964, 1013, 0, 0, 0, 0, 1143, 0, 1138, 1055, 0, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1368, 0, 1353, 1221, 0, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1491, 0, 1453, 1276, 0, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1627, 0, 1578, 1353, 0, 0},
+    };
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            assert(r.target_quotients_dt_adjusted[i][j] ==
+                   expected_observed_quotients[i][j]);
+            assert(r.target_quotients[i][j] ==
+                   expected_observed_quotients[i][j]);
+        }
+    }
+    assert(!r.offset_voltage_fuses_present);
+    assert(!r.aging_allowed && r.aging_covered);
+    assert(r.aging_adjustment_uv == 0 && r.aging_open_loop_adjustment_uv == 0);
+
+    int32_t quotient_adjust = 0;
+    assert(cpr3QuotAdjustment(2377, 90000, &quotient_adjust) &&
+           quotient_adjust == 213);
+    assert(cpr3QuotAdjustment(-2377, 90000, &quotient_adjust) &&
+           quotient_adjust == -213);
+    assert(cpr3QuotAdjustment(2377, -90000, &quotient_adjust) &&
+           quotient_adjust == -213);
+    assert(cpr3QuotAdjustment(-2377, -90000, &quotient_adjust) &&
+           quotient_adjust == 213);
+    int32_t voltage_adjust = 0;
+    assert(cpr3VoltageAdjustment(1620, 10, &voltage_adjust) &&
+           voltage_adjust == 6172);
+    assert(cpr3VoltageAdjustment(0, 10, &voltage_adjust) &&
+           voltage_adjust == 0);
+    assert(cpr3RoundUpSigned(6172, kCpr4VoltageStepUv) == 8000);
+
+    // Offset fuse raw values are 4-bit sign/magnitude on a 10 mV grid.  The
+    // DTB map applies fused corners 0..3 only to GFX corners 5..8.
+    Cpr4FuseWords fused = observed;
+    fused.offset_voltage_present = true;
+    fused.offset_voltage[0] = 0U;
+    fused.offset_voltage[1] = 1U;
+    fused.offset_voltage[2] = 8U;   // sign bit set, zero magnitude
+    fused.offset_voltage[3] = 15U;  // -70 mV
+    Cpr4OfflineResult with_offsets = computeCpr4Offline(fused);
+    assert(with_offsets.status == Cpr4CalibrationStatus::Ok);
+    assert(with_offsets.offset_voltage_fuses_present);
+    assert(with_offsets.offset_voltage_uv[0] == 0 &&
+           with_offsets.offset_voltage_uv[1] == 10000 &&
+           with_offsets.offset_voltage_uv[2] == 0 &&
+           with_offsets.offset_voltage_uv[3] == -70000);
+    assert(with_offsets.fused_closed_loop_adjustment_by_corner_uv[4] == 0 &&
+           with_offsets.fused_closed_loop_adjustment_by_corner_uv[5] == 10000 &&
+           with_offsets.fused_closed_loop_adjustment_by_corner_uv[6] == 0 &&
+           with_offsets.fused_closed_loop_adjustment_by_corner_uv[7] == -70000);
+    assert(with_offsets.target_quotients_covered);
+    assert(with_offsets.aging_covered);
+    assert(with_offsets.coverage ==
+           Cpr4CalibrationCoverage::OpenLoopAndTargetQuotients);
+    assert(!with_offsets.calibration_complete);
+    assert(with_offsets.target_quotients[5][10] == 1389U);
+    assert(with_offsets.target_quotients[6][10] == 1491U);
+    assert(with_offsets.target_quotients[7][10] == 1491U); // increasing clamp
+    assert(with_offsets.target_quotients[7][12] == 1453U);
+    assert(with_offsets.target_quotients[7][13] == 1276U);
+
+    // Explicit zero offset fuses are present data, unlike an absent field.
+    Cpr4FuseWords explicit_zero_offsets = observed;
+    explicit_zero_offsets.offset_voltage_present = true;
+    Cpr4OfflineResult zero_offsets = computeCpr4Offline(explicit_zero_offsets);
+    assert(zero_offsets.status == Cpr4CalibrationStatus::Ok);
+    assert(zero_offsets.offset_voltage_fuses_present);
+    assert(zero_offsets.target_quotients_covered);
+    assert(zero_offsets.coverage ==
+           Cpr4CalibrationCoverage::OpenLoopAndTargetQuotients);
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        assert(zero_offsets.offset_voltage_uv[i] == 0);
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            assert(zero_offsets.target_quotients[i][j] ==
+                   expected_observed_quotients[i][j]);
+        }
+    }
+
+    // A non-positive fused adjustment selects decreasing monotonicity.
+    Cpr4FuseWords negative_offset = observed;
+    negative_offset.offset_voltage_present = true;
+    negative_offset.offset_voltage[3] = 15U;
+    Cpr4OfflineResult decreasing = computeCpr4Offline(negative_offset);
+    assert(decreasing.status == Cpr4CalibrationStatus::Ok);
+    assert(decreasing.target_quotients_covered);
+    assert(decreasing.target_quotients[7][10] == 1476U);
+    assert(decreasing.target_quotients[6][10] == 1476U);
+    assert(decreasing.target_quotients[5][10] == 1368U);
+
+    // Missing offset fuse words must never become zero.  With aging enabled,
+    // an explicit offset set still stays incomplete until both aging inputs
+    // exist.  The actual PVT1 policy disables aging, so its disabled state is
+    // covered without inventing an aging-fuse value.
+    Cpr4FuseWords aging_missing = fused;
+    aging_missing.offset_voltage[0] = 0U;
+    aging_missing.offset_voltage[1] = 0U;
+    aging_missing.offset_voltage[2] = 0U;
+    aging_missing.offset_voltage[3] = 0U;
+    Cpr4OfflineResult aging_blocked =
+        computeCpr4OfflineWithPolicy(aging_missing, true, true);
+    assert(aging_blocked.status == Cpr4CalibrationStatus::Ok);
+    assert(aging_blocked.aging_allowed);
+    assert(!aging_blocked.aging_covered);
+    assert(!aging_blocked.target_quotients_covered);
+    assert(aging_blocked.coverage == Cpr4CalibrationCoverage::OpenLoopVoltageOnly);
+    assert(aging_blocked.aging_adjustment_uv == 0);
+
+    Cpr4FuseWords aging_ready = aging_missing;
+    aging_ready.aging_init_quot_diff_present = true;
+    aging_ready.aging_init_quot_diff = 0x89U;  // sign + magnitude 9 => -9
+    aging_ready.aging_measured_quot_diff_present = true;
+    aging_ready.aging_measured_quot_diff = 1;
+    Cpr4OfflineResult aged =
+        computeCpr4OfflineWithPolicy(aging_ready, true, true);
+    assert(aged.status == Cpr4CalibrationStatus::Ok);
+    assert(aged.aging_covered && aged.target_quotients_covered);
+    assert(aged.aging_init_quot_diff == -9);
+    assert(aged.aging_measured_quot_diff == 1);
+    assert(aged.aging_adjustment_uv == 6172);
+    assert(aged.aging_open_loop_adjustment_uv == 8000);
+    assert(aged.initial_open_loop_uv == 668000U);
+    assert(aged.target_quotients[0][4] == 558U);
+    assert(aged.target_quotients[4][10] == 1156U);
+    assert(aged.target_quotients[7][13] == 1364U);
+    assert(aged.level[0].floor_uv == 616000U &&
+           aged.level[0].open_loop_uv == 656000U &&
+           aged.level[0].ceiling_uv == 656000U);
+    assert(!aged.calibration_complete);
+
+    Cpr4FuseWords supplied_but_disabled = fused;
+    supplied_but_disabled.aging_init_quot_diff_present = true;
+    supplied_but_disabled.aging_init_quot_diff = 10U;
+    supplied_but_disabled.aging_measured_quot_diff_present = true;
+    supplied_but_disabled.aging_measured_quot_diff = 20;
+    Cpr4OfflineResult disabled_with_inputs =
+        computeCpr4Offline(supplied_but_disabled);
+    assert(disabled_with_inputs.status == Cpr4CalibrationStatus::Ok);
+    assert(disabled_with_inputs.aging_init_quot_diff_present &&
+           disabled_with_inputs.aging_init_quot_diff == 10);
+    assert(disabled_with_inputs.aging_measured_quot_diff_present &&
+           disabled_with_inputs.aging_measured_quot_diff == 20);
+    assert(disabled_with_inputs.aging_covered);
+    assert(disabled_with_inputs.aging_adjustment_uv == 0);
+
+    Cpr4FuseWords bad_offset = fused;
+    bad_offset.offset_voltage[0] = 16U;
+    assert(computeCpr4Offline(bad_offset).status ==
+           Cpr4CalibrationStatus::InvalidFuseValue);
+    Cpr4FuseWords bad_aging = aging_ready;
+    bad_aging.aging_init_quot_diff = 0x100U;
+    assert(computeCpr4OfflineWithPolicy(bad_aging, true, true).status ==
+           Cpr4CalibrationStatus::InvalidFuseValue);
+    Cpr4FuseWords bad_aging_disabled = supplied_but_disabled;
+    bad_aging_disabled.aging_init_quot_diff = 0x100U;
+    assert(computeCpr4Offline(bad_aging_disabled).status ==
+           Cpr4CalibrationStatus::InvalidFuseValue);
 
     // Missing/invalid calibration fields stay blocked; synthetic or imported
     // data never becomes a calibration owner or a write permit.

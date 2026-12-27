@@ -1,5 +1,6 @@
 """Offline CPR4 dmesg import, model-boundary and A2b.5 regression checks."""
 from pathlib import Path
+import copy
 import hashlib
 import json
 import sys
@@ -87,10 +88,64 @@ class CheeseburgerGpuA2B5Tests(unittest.TestCase):
             'opp_710_expected_uv': 964000, 'opp_710_observed_uv': 964000,
         })
         self.assertFalse(report['target_quotients_covered'])
-        self.assertFalse(report['aging_covered'])
+        self.assertTrue(report['aging_policy_covered'])
+        self.assertTrue(report['aging_covered'])
         self.assertFalse(report['calibration_complete'])
         self.assertFalse(report['actual_rail_voltage_measured'])
         self.assertFalse(report['write_permit'])
+
+        targets = report['reference_target_quotients']
+        self.assertEqual(targets['status'], 'partial')
+        self.assertEqual(targets['coverage'], 'explicit-dt-adjustment-only')
+        self.assertEqual(targets['fuse_combo'], 2)
+        self.assertFalse(targets['target_quotients_final_verified'])
+        self.assertIsNone(targets['target_quotients_final'])
+        self.assertFalse(targets['offset_voltage_fuses_present'])
+        self.assertEqual(targets['target_quotients_after_explicit_adjustment'], [
+            [0, 0, 0, 0, 544, 588, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0],
+            [0, 0, 0, 0, 557, 597, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0],
+            [0, 0, 0, 0, 694, 736, 0, 0, 0, 0, 0, 0, 0, 0, 345, 0],
+            [0, 0, 0, 0, 781, 825, 0, 0, 0, 0, 0, 0, 0, 0, 412, 0],
+            [0, 0, 0, 0, 964, 1013, 0, 0, 0, 0, 1143, 0, 1138, 1055, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1368, 0, 1353, 1221, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1491, 0, 1453, 1276, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1627, 0, 1578, 1353, 0, 0],
+        ])
+        aging = targets['aging_policy']
+        self.assertFalse(aging['allow_aging_voltage_adjustment'])
+        self.assertTrue(aging['allow_aging_open_loop_voltage_adjustment'])
+        self.assertFalse(aging['effective_aging_required'])
+        self.assertFalse(aging['aging_adjustment_applied'])
+        self.assertEqual(aging['aging_ro_scaling_factor'], 1620)
+        self.assertEqual(aging['aging_max_adjustment_uv'], 15000)
+
+    def test_target_quotient_reference_is_signed_truncating_and_policy_aware(self):
+        self.assertEqual(parser.cpr3_quot_adjustment(2377, 90000), 213)
+        self.assertEqual(parser.cpr3_quot_adjustment(-2377, 90000), -213)
+        self.assertEqual(parser.cpr3_quot_adjustment(2377, -90000), -213)
+        self.assertEqual(parser.cpr3_quot_adjustment(-2377, -90000), 213)
+        self.assertEqual(parser.cpr3_quot_adjustment(2377, 38000), 90)
+
+        enabled = copy.deepcopy(self.cpr)
+        enabled['aging_allow_voltage_adjustment'] = 1
+        enabled_report = parser.build_report(
+            sample_text(), 'synthetic-aging-enabled', enabled, b'\n')
+        targets = enabled_report['reference_target_quotients']
+        self.assertTrue(targets['aging_policy']['effective_aging_required'])
+        self.assertFalse(targets['aging_policy']['aging_adjustment_applied'])
+        self.assertFalse(targets['target_quotients_covered'])
+        self.assertFalse(enabled_report['aging_covered'])
+        self.assertFalse(enabled_report['calibration_complete'])
+
+        broken = copy.deepcopy(self.cpr)
+        broken['fused_closed_loop_voltage_adjustment_map'] = [0, 0, 0, 0, 1, 2, 3, 3]
+        with self.assertRaisesRegex(parser.ObservationError, 'fused closed-loop map'):
+            parser.reference_target_quotients(
+                parser.parse_cpr4_observation(sample_text(), broken),
+                broken,
+                parser.reference_voltage_plan(
+                    parser.parse_cpr4_observation(sample_text(), broken), broken))
+
     def test_parser_requires_explicit_fields_and_rejects_ambiguity(self):
         base = sample_text()
         obs = parser.parse_cpr4_observation(base, self.cpr)
@@ -171,10 +226,18 @@ class CheeseburgerGpuA2B5Tests(unittest.TestCase):
                 'voltage_source_level',
                 'quotient_source_level',
                 'mem_acc_selector = kCpr4MemAccVoltage[i]',
-                'target_quotients_covered = false',
-                'aging_covered = false',
-                'calibration_complete = false',
-                'Cpr4CalibrationCoverage::OpenLoopVoltageOnly'):
+                'kCpr4TargetQuotients', 'kCpr4RoScalingFactors',
+                'kCpr4ClosedLoopVoltageAdjustmentByComboUv',
+                'kCpr4FusedClosedLoopVoltageAdjustmentMap',
+                'cpr3QuotAdjustment', 'cpr3VoltageAdjustment',
+                'cpr3EnforceIncreasingQuotients',
+                'cpr3EnforceDecreasingQuotients',
+                'offset_voltage_present', 'aging_init_quot_diff_present',
+                'aging_measured_quot_diff_present',
+                'result.target_quotients_covered =',
+                'result.aging_covered =', 'result.calibration_complete = false',
+                'Cpr4CalibrationCoverage::OpenLoopVoltageOnly',
+                'Cpr4CalibrationCoverage::OpenLoopAndTargetQuotients'):
             self.assertIn(token, supply)
         self.assertNotIn('computeCpr4Offline(const Cpr4FuseWords &fuses,\n', supply)
         for forbidden in ('mapPhysical(', 'IOMemoryMap', 'readMmio(', 'writeMmio(',
@@ -237,8 +300,10 @@ class CheeseburgerGpuA2B5Tests(unittest.TestCase):
                 'r.initial_open_loop_uv == 660000U',
                 'observed.fusing_rev = 2U',
                 'observed.init_voltage[0] = 7U',
-                'target_quotients_covered', 'aging_covered',
-                'calibration_complete'):
+                'expected_observed_quotients', 'with_offsets.target_quotients_covered',
+                'aging_missing', 'aged.target_quotients_covered',
+                'cpr3QuotAdjustment', 'target_quotients_covered',
+                'aging_covered', 'calibration_complete'):
             self.assertIn(token, host)
 
 

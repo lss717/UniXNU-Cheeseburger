@@ -30,6 +30,7 @@ constexpr uint32_t kMemAccCornerMap[2] = {1U, 0U};
 constexpr uint32_t kCpr4CornerCount = 8U;
 constexpr uint32_t kCpr4FuseCornerCount = 4U;
 constexpr uint32_t kCpr4FuseComboCount = 8U;
+constexpr uint32_t kCpr4RoCount = 16U;
 constexpr uint32_t kCpr4CornerFmaxMap[kCpr4FuseCornerCount] = {1U, 3U, 5U, 8U};
 constexpr uint32_t kCpr4CornerFrequenciesHz[kCpr4CornerCount] = {
     180000000U, 257000000U, 342000000U, 414000000U,
@@ -53,6 +54,54 @@ constexpr bool kCpr4FloorToCeilingMaxRangePresent = true;
 constexpr bool kCpr4OpenLoopAdjustmentPresent = false;
 constexpr bool kCpr4OpenLoopMinDiffPresent = false;
 constexpr uint32_t kCpr4FmaxCornerIndex[kCpr4FuseCornerCount] = {0U, 2U, 4U, 7U};
+// Exact qcom,cpr-target-quotients and qcom,cpr-ro-scaling-factor arrays from
+// PVT1 FDT #3.  RO entries are zero for masked/unused ring oscillators.
+constexpr uint32_t kCpr4TargetQuotients[kCpr4CornerCount][kCpr4RoCount] = {
+    {0U, 0U, 0U, 0U, 331U, 357U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 115U, 0U},
+    {0U, 0U, 0U, 0U, 467U, 500U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 199U, 0U},
+    {0U, 0U, 0U, 0U, 628U, 665U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 290U, 0U},
+    {0U, 0U, 0U, 0U, 762U, 805U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 397U, 0U},
+    {0U, 0U, 0U, 0U, 964U, 1013U, 0U, 0U, 0U, 0U, 1143U, 0U, 1138U, 1055U, 0U, 0U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1306U, 0U, 1289U, 1168U, 0U, 0U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1468U, 0U, 1429U, 1256U, 0U, 0U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1627U, 0U, 1578U, 1353U, 0U, 0U},
+};
+constexpr uint32_t kCpr4RoScalingFactors[kCpr4CornerCount][kCpr4RoCount] = {
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+    {0U, 0U, 0U, 0U, 2377U, 2571U, 0U, 0U, 0U, 0U, 2168U, 0U, 2209U, 1849U, 1997U, 0U},
+};
+// qcom,cpr-closed-loop-voltage-adjustment has one 8-corner tuple per fuse
+// combo.  PVT1 repeats the same tuple for combos 0..7.
+constexpr int32_t kCpr4ClosedLoopVoltageAdjustmentByComboUv
+    [kCpr4FuseComboCount][kCpr4CornerCount] = {
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+    {90000, 38000, 28000, 8000, 0, 29000, 11000, 0},
+};
+constexpr uint32_t kCpr4FusedClosedLoopVoltageAdjustmentMap
+    [kCpr4CornerCount] = {0U, 0U, 0U, 0U, 1U, 2U, 3U, 4U};
+constexpr uint32_t kCpr4AgingRoScalingFactor = 1620U;
+constexpr bool kCpr4AgingPolicyAllowed = false;
+constexpr bool kCpr4AgingOpenLoopAdjustmentAllowed = true;
+constexpr uint32_t kCpr4AgingRefCorner = 8U;
+constexpr uint32_t kCpr4AgingRefVoltageUv = 1088000U;
+constexpr uint32_t kCpr4AgingMaxAdjustmentUv = 15000U;
+constexpr uint32_t kCpr4AgingDerateUnity = 1000U;
+constexpr uint32_t kCpr4OffsetVoltageFuseLength = 4U;
+constexpr uint32_t kCpr4AgingInitQuotDiffFuseLength = 8U;
+constexpr uint32_t kCpr4OffsetVoltageStepUv = 10000U;
+constexpr int32_t kCpr4AgingInitQuotDiffScale = 1;
 constexpr uint32_t kCpr4VoltageCeilingByComboUv[kCpr4FuseComboCount][kCpr4CornerCount] = {
     {716000U, 716000U, 772000U, 880000U, 908000U, 948000U, 1016000U, 1088000U},
     {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
@@ -124,8 +173,8 @@ constexpr uint32_t kCpr4ForceHighestCornerMax = 1U;
 
 struct Cpr4FuseWords {
     // "available" covers the original fusing_rev + four init_voltage words.
-    // limitation and force_highest_corner carry explicit presence bits because
-    // missing fields must not silently become driver value 0.
+    // Every later fuse or runtime input carries an explicit presence bit:
+    // missing fields must never silently become driver value 0.
     bool available;
     uint32_t fusing_rev;
     uint32_t init_voltage[kCpr4FuseCornerCount];
@@ -133,6 +182,12 @@ struct Cpr4FuseWords {
     uint32_t limitation;
     bool force_highest_corner_present;
     uint32_t force_highest_corner;
+    bool offset_voltage_present;
+    uint32_t offset_voltage[kCpr4FuseCornerCount];
+    bool aging_init_quot_diff_present;
+    uint32_t aging_init_quot_diff;
+    bool aging_measured_quot_diff_present;
+    int32_t aging_measured_quot_diff;
 };
 
 enum class Cpr4CalibrationStatus {
@@ -308,6 +363,66 @@ static inline uint32_t cpr3RoundUpVoltage(uint32_t uv, uint32_t step_uv)
     return ((uv + step_uv - 1U) / step_uv) * step_uv;
 }
 
+// cpr3_quot_adjustment() and cpr3_voltage_adjustment() from cpr3-util.c.
+// Both multiply magnitudes first and truncate toward zero; the sign is the
+// product of the two input signs.  Returning bool makes overflowing inputs a
+// rejected offline vector instead of relying on implementation-defined wrap.
+static inline bool cpr3QuotAdjustment(int32_t ro_scale, int32_t volt_adjust,
+                                      int32_t *out_quot_adjust)
+{
+    if (out_quot_adjust == nullptr) return false;
+    const int64_t ro_mag = ro_scale < 0 ? -static_cast<int64_t>(ro_scale)
+                                        : static_cast<int64_t>(ro_scale);
+    const int64_t volt_mag = volt_adjust < 0
+        ? -static_cast<int64_t>(volt_adjust)
+        : static_cast<int64_t>(volt_adjust);
+    const uint64_t magnitude =
+        (static_cast<uint64_t>(ro_mag) * static_cast<uint64_t>(volt_mag)) /
+        1000000ULL;
+    if (magnitude > 2147483647ULL) return false;
+    const int64_t signed_magnitude = static_cast<int64_t>(magnitude);
+    const int64_t value = ((ro_scale < 0) != (volt_adjust < 0))
+        ? -signed_magnitude : signed_magnitude;
+    if (value < -2147483647LL - 1LL || value > 2147483647LL) return false;
+    *out_quot_adjust = static_cast<int32_t>(value);
+    return true;
+}
+
+static inline bool cpr3VoltageAdjustment(int32_t ro_scale, int32_t quot_adjust,
+                                         int32_t *out_volt_adjust)
+{
+    if (out_volt_adjust == nullptr) return false;
+    if (ro_scale == 0) {
+        *out_volt_adjust = 0;
+        return true;
+    }
+    const int64_t ro_mag = ro_scale < 0 ? -static_cast<int64_t>(ro_scale)
+                                        : static_cast<int64_t>(ro_scale);
+    const int64_t quot_mag = quot_adjust < 0
+        ? -static_cast<int64_t>(quot_adjust)
+        : static_cast<int64_t>(quot_adjust);
+    const uint64_t numerator =
+        static_cast<uint64_t>(quot_mag) * 1000000ULL;
+    const uint64_t magnitude =
+        numerator / static_cast<uint64_t>(ro_mag);
+    if (magnitude > 2147483647ULL) return false;
+    const int64_t signed_magnitude = static_cast<int64_t>(magnitude);
+    const int64_t value = ((ro_scale < 0) != (quot_adjust < 0))
+        ? -signed_magnitude : signed_magnitude;
+    if (value < -2147483647LL - 1LL || value > 2147483647LL) return false;
+    *out_volt_adjust = static_cast<int32_t>(value);
+    return true;
+}
+
+static inline int32_t cpr3RoundUpSigned(int32_t value, uint32_t step)
+{
+    if (step == 0U) return value;
+    const int64_t step_signed = static_cast<int64_t>(step);
+    return static_cast<int32_t>((static_cast<int64_t>(value) +
+                                 step_signed - 1LL) / step_signed *
+                                step_signed);
+}
+
 static inline uint32_t cpr4FuseCornerForLevel(uint32_t level)
 {
     for (uint32_t j = 0U; j < kCpr4FuseCornerCount; ++j) {
@@ -319,6 +434,7 @@ static inline uint32_t cpr4FuseCornerForLevel(uint32_t level)
 enum class Cpr4CalibrationCoverage : uint8_t {
     MissingFields = 0,
     OpenLoopVoltageOnly,
+    OpenLoopAndTargetQuotients,
     Complete,
 };
 
@@ -329,6 +445,8 @@ static inline const char *cpr4CalibrationCoverageName(
     case Cpr4CalibrationCoverage::MissingFields: return "missing-fields";
     case Cpr4CalibrationCoverage::OpenLoopVoltageOnly:
         return "open-loop-voltage-only";
+    case Cpr4CalibrationCoverage::OpenLoopAndTargetQuotients:
+        return "open-loop-and-target-quotients";
     case Cpr4CalibrationCoverage::Complete: return "complete";
     default: return "invalid";
     }
@@ -365,26 +483,96 @@ struct Cpr4OfflineResult {
     uint32_t initial_frequency_hz;
     uint32_t initial_open_loop_uv;
     uint32_t initial_mem_acc_mask;
+    bool offset_voltage_fuses_present;
+    int32_t offset_voltage_uv[kCpr4FuseCornerCount];
+    int32_t fused_closed_loop_adjustment_by_corner_uv[kCpr4CornerCount];
+    uint32_t target_quotients_dt_adjusted[kCpr4CornerCount][kCpr4RoCount];
+    uint32_t target_quotients[kCpr4CornerCount][kCpr4RoCount];
+    bool aging_policy_present;
+    bool aging_allowed;
+    bool aging_open_loop_adjustment_allowed;
+    bool aging_init_quot_diff_present;
+    int32_t aging_init_quot_diff;
+    bool aging_measured_quot_diff_present;
+    int32_t aging_measured_quot_diff;
+    int32_t aging_adjustment_uv;
+    int32_t aging_open_loop_adjustment_uv;
     bool target_quotients_covered;
     bool aging_covered;
     bool calibration_complete;
 };
 
-// Offline transcription of cpr3_msm8996_mmss_calculate_open_loop_voltages(),
-// cpr3_limit_open_loop_voltages(), cpr3_open_loop_voltage_as_ceiling(),
-// cpr3_limit_floor_voltages() and the MSM8998 partial-binning override,
-// using the pinned PVT1 DTB tables.  The actual DT interpolation policy is
-// fixed by kCpr4AllowVoltageInterpolation and can only be disabled by the
-// fuse limitation value 3.  It consumes synthetic or already-captured inputs
-// only; it never reads fuses and is not a CPR4 programming request.
-static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
-    const Cpr4FuseWords &fuses, bool dt_allow_voltage_interpolation)
+static inline bool cpr3AddQuotientAdjustment(uint32_t *target_quot,
+                                               int32_t ro_scale,
+                                               int32_t volt_adjust_uv)
+{
+    if (target_quot == nullptr) return false;
+    if (*target_quot == 0U) return true;
+    int32_t adjustment = 0;
+    if (!cpr3QuotAdjustment(ro_scale, volt_adjust_uv, &adjustment)) return false;
+    const int64_t updated = static_cast<int64_t>(*target_quot) + adjustment;
+    if (updated < 0 || updated > 0xffffffffLL) return false;
+    *target_quot = static_cast<uint32_t>(updated);
+    return true;
+}
+
+static inline void cpr3EnforceIncreasingQuotients(
+    uint32_t target_quot[kCpr4CornerCount][kCpr4RoCount])
+{
+    for (uint32_t i = 1U; i < kCpr4CornerCount; ++i) {
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            if (target_quot[i][j] != 0U &&
+                target_quot[i][j] < target_quot[i - 1U][j]) {
+                target_quot[i][j] = target_quot[i - 1U][j];
+            }
+        }
+    }
+}
+
+static inline void cpr3EnforceDecreasingQuotients(
+    uint32_t target_quot[kCpr4CornerCount][kCpr4RoCount])
+{
+    for (int32_t i = static_cast<int32_t>(kCpr4CornerCount) - 2; i >= 0; --i) {
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            const uint32_t index = static_cast<uint32_t>(i);
+            if (target_quot[index + 1U][j] != 0U &&
+                target_quot[index][j] > target_quot[index + 1U][j]) {
+                target_quot[index][j] = target_quot[index + 1U][j];
+            }
+        }
+    }
+}
+
+// Offline transcription of the pinned MSM8998 CPR4-v2 path:
+//   cpr3_parse_common_corner_data(),
+//   cpr3_adjust_target_quotients(),
+//   cpr3_msm8996_mmss_calculate_open_loop_voltages(),
+//   cpr3_limit_open_loop_voltages(),
+//   cpr3_open_loop_voltage_as_ceiling(),
+//   cpr3_limit_floor_voltages(),
+//   cpr3_msm8998_partial_binning_override(), and
+//   cpr3_regulator_readjust_volt_and_quot() for a supplied aging sample.
+//
+// Target quotients, RO scaling, explicit closed-loop adjustment, fused offset
+// mapping and whether aging is allowed all come from the pinned PVT1 DTB and
+// LineageOS 9932c9e3.  Missing offset fuses or an enabled aging policy without
+// both its fuse and measurement remain explicitly incomplete.  This function
+// consumes only synthetic or previously captured inputs and is not a hardware
+// read, a controller programming request or a write permit.
+static inline Cpr4OfflineResult computeCpr4OfflineWithPolicy(
+    const Cpr4FuseWords &fuses,
+    bool dt_allow_voltage_interpolation,
+    bool dt_aging_allowed)
 {
     Cpr4OfflineResult result = {};
     result.status = Cpr4CalibrationStatus::FuseWordsMissing;
     result.coverage = Cpr4CalibrationCoverage::MissingFields;
     result.fuse_combo = 0xffffffffU;
     result.dt_allow_voltage_interpolation = dt_allow_voltage_interpolation;
+    result.aging_policy_present = true;
+    result.aging_allowed = dt_aging_allowed;
+    result.aging_open_loop_adjustment_allowed =
+        kCpr4AgingOpenLoopAdjustmentAllowed;
     if (!fuses.available) return result;
     if (!fuses.limitation_present || !fuses.force_highest_corner_present) {
         result.status = Cpr4CalibrationStatus::FuseFieldsMissing;
@@ -480,12 +668,14 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
 
     uint32_t floor_uv[kCpr4CornerCount] = {};
     uint32_t ceiling_uv[kCpr4CornerCount] = {};
+    uint32_t absolute_ceiling_uv[kCpr4CornerCount] = {};
     for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
         floor_uv[i] = cpr3RoundUpVoltage(kCpr4VoltageFloorUv[i],
                                          kCpr4VoltageStepUv);
-        ceiling_uv[i] = cpr3RoundUpVoltage(
+        absolute_ceiling_uv[i] = cpr3RoundUpVoltage(
             kCpr4VoltageCeilingByComboUv[result.fuse_combo][i],
             kCpr4VoltageStepUv);
+        ceiling_uv[i] = absolute_ceiling_uv[i];
         if (floor_uv[i] > ceiling_uv[i]) {
             result.status = Cpr4CalibrationStatus::InvalidFuseValue;
             return result;
@@ -526,9 +716,6 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
     }
 
     if (fuses.force_highest_corner != 0U) {
-        // cpr3_msm8998_partial_binning_override(): force-highest takes
-        // priority over every partial-binning sentinel and keeps each
-        // physical corner's frequency.
         for (uint32_t k = 0U; k < kCpr4CornerCount - 1U; ++k) {
             floor_uv[k] = floor_uv[kCpr4CornerCount - 1U];
             open_loop[k] = open_loop[kCpr4CornerCount - 1U];
@@ -538,10 +725,6 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
             partial_override[k] = false;
         }
     } else {
-        // cpr3_msm8998_partial_binning_override(): raw 0xF copies parameters
-        // from the next fuse corner and raw 0xE from the first higher safe
-        // fuse corner; in both cases safe-corner voltages are applied, while
-        // mem-acc is parsed afterwards per physical corner by cpr3_mem_acc_init.
         for (uint32_t i = 0U; i <= 1U; ++i) {
             if (original[i] != 0x0eU && original[i] != 0x0fU) continue;
             uint32_t safe = i + 1U;
@@ -566,6 +749,193 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
         }
     }
 
+    // Target quotients are parsed before open-loop selection and adjusted by
+    // the explicit DT voltage adjustment selected for this fuse combo, then by
+    // the fused offset map when all four 4-bit offset fuses are present.
+    uint32_t quotients_dt_pre[kCpr4CornerCount][kCpr4RoCount] = {};
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j)
+            quotients_dt_pre[i][j] = kCpr4TargetQuotients[i][j];
+        const int32_t voltage_adjust =
+            kCpr4ClosedLoopVoltageAdjustmentByComboUv[result.fuse_combo][i];
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            if (!cpr3AddQuotientAdjustment(
+                    &quotients_dt_pre[i][j],
+                    static_cast<int32_t>(kCpr4RoScalingFactors[i][j]),
+                    voltage_adjust)) {
+                result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                return result;
+            }
+        }
+    }
+    cpr3EnforceIncreasingQuotients(quotients_dt_pre);
+
+    uint32_t quotients_fused_pre[kCpr4CornerCount][kCpr4RoCount] = {};
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i)
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j)
+            quotients_fused_pre[i][j] = quotients_dt_pre[i][j];
+
+    result.offset_voltage_fuses_present = fuses.offset_voltage_present;
+    if (fuses.offset_voltage_present) {
+        int32_t fuse_offset_uv[kCpr4FuseCornerCount] = {};
+        for (uint32_t i = 0U; i < kCpr4FuseCornerCount; ++i) {
+            if (fuses.offset_voltage[i] >=
+                (1U << kCpr4OffsetVoltageFuseLength)) {
+                result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                return result;
+            }
+            int32_t converted = 0;
+            if (!cpr3ConvertOpenLoopVoltageFuse(
+                    0, static_cast<int32_t>(kCpr4OffsetVoltageStepUv),
+                    fuses.offset_voltage[i], kCpr4OffsetVoltageFuseLength,
+                    &converted)) {
+                result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                return result;
+            }
+            fuse_offset_uv[i] = converted;
+            result.offset_voltage_uv[i] = converted;
+        }
+        bool any_positive = false;
+        for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+            const uint32_t mapped =
+                kCpr4FusedClosedLoopVoltageAdjustmentMap[i];
+            int32_t adjustment = 0;
+            if (mapped != 0U) {
+                if (mapped > kCpr4FuseCornerCount) {
+                    result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                    return result;
+                }
+                adjustment = fuse_offset_uv[mapped - 1U];
+            }
+            result.fused_closed_loop_adjustment_by_corner_uv[i] = adjustment;
+            if (adjustment > 0) any_positive = true;
+            for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+                if (!cpr3AddQuotientAdjustment(
+                        &quotients_fused_pre[i][j],
+                        static_cast<int32_t>(kCpr4RoScalingFactors[i][j]),
+                        adjustment)) {
+                    result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                    return result;
+                }
+            }
+        }
+        if (any_positive)
+            cpr3EnforceIncreasingQuotients(quotients_fused_pre);
+        else
+            cpr3EnforceDecreasingQuotients(quotients_fused_pre);
+    }
+
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        const uint32_t source = quotient_source[i];
+        for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+            result.target_quotients_dt_adjusted[i][j] =
+                quotients_dt_pre[source][j];
+            result.target_quotients[i][j] =
+                fuses.offset_voltage_present ? quotients_fused_pre[source][j]
+                                             : quotients_dt_pre[source][j];
+        }
+    }
+
+    // Aging policy.  PVT1 explicitly disables aging, so no aging fuse or
+    // runtime measurement is required for this policy.  Supplied fields are
+    // still decoded and recorded; if a future/synthetic policy enables aging,
+    // both the init-quotient-difference fuse and measured quotient difference
+    // are required before the aging term is accepted.
+    bool aging_init_ok = false;
+    bool aging_measured_ok = false;
+    if (fuses.aging_init_quot_diff_present) {
+        if (fuses.aging_init_quot_diff >=
+            (1U << kCpr4AgingInitQuotDiffFuseLength)) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        int32_t converted = 0;
+        if (!cpr3ConvertOpenLoopVoltageFuse(
+                0, kCpr4AgingInitQuotDiffScale,
+                fuses.aging_init_quot_diff,
+                kCpr4AgingInitQuotDiffFuseLength, &converted)) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        result.aging_init_quot_diff_present = true;
+        result.aging_init_quot_diff = converted;
+        aging_init_ok = true;
+    }
+    if (fuses.aging_measured_quot_diff_present) {
+        result.aging_measured_quot_diff_present = true;
+        result.aging_measured_quot_diff = fuses.aging_measured_quot_diff;
+        aging_measured_ok = true;
+    }
+
+    result.aging_covered = !dt_aging_allowed;
+    if (dt_aging_allowed && aging_init_ok && aging_measured_ok) {
+        const int64_t quotient_delta =
+            static_cast<int64_t>(result.aging_measured_quot_diff) -
+            static_cast<int64_t>(result.aging_init_quot_diff);
+        if (quotient_delta < -2147483647LL - 1LL ||
+            quotient_delta > 2147483647LL) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        int32_t aging_voltage = 0;
+        if (!cpr3VoltageAdjustment(
+                static_cast<int32_t>(kCpr4AgingRoScalingFactor),
+                static_cast<int32_t>(quotient_delta), &aging_voltage)) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        int64_t derived_voltage =
+            (static_cast<int64_t>(aging_voltage) *
+             static_cast<int64_t>(kCpr4AgingDerateUnity)) / 1000LL;
+        if (derived_voltage > static_cast<int64_t>(kCpr4AgingMaxAdjustmentUv))
+            derived_voltage = kCpr4AgingMaxAdjustmentUv;
+        if (derived_voltage < -2147483647LL - 1LL ||
+            derived_voltage > 2147483647LL) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        const int32_t applied_voltage = static_cast<int32_t>(derived_voltage);
+        result.aging_adjustment_uv = applied_voltage;
+        const int32_t rounded_open_loop = kCpr4AgingOpenLoopAdjustmentAllowed
+            ? cpr3RoundUpSigned(applied_voltage, kCpr4VoltageStepUv) : 0;
+        result.aging_open_loop_adjustment_uv = rounded_open_loop;
+        for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+            const uint32_t ro_source = quotient_source[i];
+            for (uint32_t j = 0U; j < kCpr4RoCount; ++j) {
+                if (!cpr3AddQuotientAdjustment(
+                        &result.target_quotients[i][j],
+                        static_cast<int32_t>(kCpr4RoScalingFactors[ro_source][j]),
+                        applied_voltage)) {
+                    result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                    return result;
+                }
+            }
+            const int64_t absolute_ceiling =
+                absolute_ceiling_uv[voltage_source[i]];
+            int64_t aged_ceiling = static_cast<int64_t>(ceiling_uv[i]) +
+                rounded_open_loop;
+            if (aged_ceiling > absolute_ceiling)
+                aged_ceiling = absolute_ceiling;
+            int64_t aged_floor = static_cast<int64_t>(floor_uv[i]) +
+                rounded_open_loop;
+            if (aged_floor > aged_ceiling) aged_floor = aged_ceiling;
+            int64_t aged_open_loop = static_cast<int64_t>(open_loop[i]) +
+                rounded_open_loop;
+            if (aged_open_loop > aged_ceiling)
+                aged_open_loop = aged_ceiling;
+            if (aged_ceiling < 0 || aged_floor < 0 || aged_open_loop < 0 ||
+                aged_ceiling > 0xffffffffLL || aged_floor > 0xffffffffLL ||
+                aged_open_loop > 0xffffffffLL) {
+                result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+                return result;
+            }
+            ceiling_uv[i] = static_cast<uint32_t>(aged_ceiling);
+            floor_uv[i] = static_cast<uint32_t>(aged_floor);
+            open_loop[i] = static_cast<uint32_t>(aged_open_loop);
+        }
+        result.aging_covered = true;
+    }
+
     for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
         Cpr4OfflineLevel &level = result.level[i];
         level.frequency_hz = kCpr4CornerFrequenciesHz[i];
@@ -576,9 +946,6 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
         level.floor_uv = floor_uv[i];
         level.open_loop_uv = open_loop[i];
         level.ceiling_uv = ceiling_uv[i];
-        // cpr3_mem_acc_init() runs after the partial-binning override and
-        // therefore applies the per-physical-corner DTB value, not a copied
-        // sentinel source.
         level.mem_acc_selector = kCpr4MemAccVoltage[i];
         const uint32_t selector = level.mem_acc_selector;
         uint32_t map_value = 0U;
@@ -592,16 +959,23 @@ static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
     result.initial_open_loop_uv = result.level[initial_index].open_loop_uv;
     result.initial_mem_acc_mask =
         result.level[initial_index].mem_acc_encoded_mask;
-    // This model covers open-loop voltage/floor/ceiling and mem-acc mapping
-    // only.  Target quotients, RO scaling, offset-voltage fuses, aging fuses
-    // and measured aging are outside this result and must never be inferred
-    // as calibrated.
-    result.target_quotients_covered = false;
-    result.aging_covered = false;
+
+    result.target_quotients_covered =
+        fuses.offset_voltage_present && result.aging_covered;
     result.calibration_complete = false;
-    result.coverage = Cpr4CalibrationCoverage::OpenLoopVoltageOnly;
+    result.coverage = result.target_quotients_covered
+        ? Cpr4CalibrationCoverage::OpenLoopAndTargetQuotients
+        : Cpr4CalibrationCoverage::OpenLoopVoltageOnly;
     result.status = Cpr4CalibrationStatus::Ok;
     return result;
+}
+
+static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
+    const Cpr4FuseWords &fuses, bool dt_allow_voltage_interpolation)
+{
+    return computeCpr4OfflineWithPolicy(fuses,
+                                        dt_allow_voltage_interpolation,
+                                        kCpr4AgingPolicyAllowed);
 }
 
 static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses)

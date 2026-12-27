@@ -41,6 +41,115 @@ def round_up(value: int, step: int) -> int:
     return ((value + step - 1) // step) * step
 
 
+def cpr3_quot_adjustment(ro_scale: int, volt_adjust: int) -> int:
+    sign = -1 if (ro_scale < 0) != (volt_adjust < 0) else 1
+    return sign * (abs(ro_scale) * abs(volt_adjust) // 1_000_000)
+
+
+def reference_target_quotients(observation: dict, cpr: dict,
+                               voltage_plan: dict) -> dict:
+    """Return the DT-only target-quotient plan and explicit incompleteness.
+
+    The explicit closed-loop adjustment is fully present in the pinned DTB and
+    can be reproduced.  The four 4-bit offset-voltage fuse fields are not in
+    the Android dmesg, so the fused adjustment and its monotonicity direction
+    cannot be finalized.  No missing fuse is replaced with zero.
+    """
+    if observation["limitation_value"] == 2:
+        return {
+            "status": "blocked",
+            "coverage": "unsupported-chip",
+            "target_quotients_covered": False,
+            "target_quotients_final_verified": False,
+            "reason": "CPR limitation value 2 is unsupported by the driver",
+        }
+
+    combo = observation["fusing_revision"]
+    initial = cpr["target_quotients_by_corner"]
+    ro_scale = cpr["ro_scaling_factors_by_corner"]
+    adjustments_all = cpr["closed_loop_voltage_adjustment_by_combo_uv"]
+    fused_map = cpr["fused_closed_loop_voltage_adjustment_map"]
+    require(len(initial) == 8 and all(len(row) == 16 for row in initial),
+            "target quotient table must be 8 corners x 16 ROs")
+    require(len(ro_scale) == 8 and all(len(row) == 16 for row in ro_scale),
+            "RO scaling table must be 8 corners x 16 ROs")
+    require(len(adjustments_all) == 8 and
+            all(len(row) == 8 for row in adjustments_all),
+            "closed-loop adjustment table must be 8 combos x 8 corners")
+    require(fused_map == [0, 0, 0, 0, 1, 2, 3, 4],
+            "fused closed-loop map differs from the pinned DTB table")
+    require(0 <= combo < 8, "fusing revision is outside the DTB combo table")
+    adjustments = adjustments_all[combo]
+    require(all(0 <= value <= 0x7fffffff for row in initial for value in row) and
+            all(0 <= value <= 0x7fffffff for row in ro_scale for value in row) and
+            all(0 <= value <= 0x7fffffff for value in adjustments),
+            "DT target/RO/adjustment value exceeds the signed source domain")
+
+    adjusted = [list(row) for row in initial]
+    for corner in range(8):
+        for ro in range(16):
+            if adjusted[corner][ro]:
+                adjusted[corner][ro] += cpr3_quot_adjustment(
+                    ro_scale[corner][ro], adjustments[corner])
+    for corner in range(1, 8):
+        for ro in range(16):
+            if (adjusted[corner][ro] and
+                    adjusted[corner][ro] < adjusted[corner - 1][ro]):
+                adjusted[corner][ro] = adjusted[corner - 1][ro]
+
+    # cpr3_msm8998_partial_binning_override() copies the already-adjusted
+    # target_quot array from the selected quotient source level.
+    levels = voltage_plan.get("levels") if isinstance(voltage_plan, dict) else None
+    if isinstance(levels, list) and len(levels) == 8:
+        mapped = [list(adjusted[levels[i]["quotient_source_level"]])
+                  for i in range(8)]
+    else:
+        mapped = [list(row) for row in adjusted]
+
+    aging_allowed = bool(cpr["aging_allow_voltage_adjustment"])
+    aging_open_loop_allowed = bool(cpr["aging_allow_open_loop_voltage_adjustment"])
+    return {
+        "status": "partial",
+        "coverage": "explicit-dt-adjustment-only",
+        "fuse_combo": combo,
+        "explicit_adjustment_uv": adjustments,
+        "ro_scaling_factors_by_corner": [list(row) for row in ro_scale],
+        "target_quotients_initial": [list(row) for row in initial],
+        "target_quotients_after_explicit_adjustment": mapped,
+        "target_quotients_final": None,
+        "target_quotients_final_verified": False,
+        "target_quotients_covered": False,
+        "fused_closed_loop_map": fused_map,
+        "offset_voltage_fuses_present": False,
+        "offset_voltage_fuse_fields": [
+            {"row": 65, "bits": [56, 59], "fuse_corner": 0},
+            {"row": 65, "bits": [52, 55], "fuse_corner": 1},
+            {"row": 65, "bits": [48, 51], "fuse_corner": 2},
+            {"row": 65, "bits": [44, 47], "fuse_corner": 3},
+        ],
+        "aging_policy": {
+            "allow_aging_voltage_adjustment": aging_allowed,
+            "allow_aging_open_loop_voltage_adjustment": aging_open_loop_allowed,
+            "aging_ro_scaling_factor": cpr["aging_ro_scaling_factor"],
+            "aging_max_adjustment_uv": cpr["aging_max_voltage_adjustment_uv"],
+            "effective_aging_required": aging_allowed,
+            "aging_adjustment_applied": False,
+            "aging_init_quot_diff_observed": False,
+            "aging_measurement_observed": False,
+            "reason": (
+                "DT explicitly disables aging; no aging adjustment is applied"
+                if not aging_allowed else
+                "aging is enabled but init-quotient-difference fuse and "
+                "measured quotient difference are absent"
+            ),
+        },
+        "reason": (
+            "four 4-bit offset-voltage fuse values are absent; final fused "
+            "adjustment and its monotonic-direction selection remain unverified"
+        ),
+    }
+
+
 def reference_voltage_plan(observation: dict, cpr: dict) -> dict:
     if observation["limitation_value"] == 2:
         return {
@@ -307,6 +416,8 @@ def build_report(text: str, source_label: str, cpr: dict, source_bytes: bytes) -
         }
     else:
         plan = reference_voltage_plan(observation, cpr)
+    targets = reference_target_quotients(observation, cpr, plan)
+    aging_allowed = bool(cpr["aging_allow_voltage_adjustment"])
     return {
         "schema": 1,
         "source": {
@@ -317,14 +428,16 @@ def build_report(text: str, source_label: str, cpr: dict, source_bytes: bytes) -
         },
         "observed": observation,
         "reference_voltage_plan": plan,
+        "reference_target_quotients": targets,
         "calibration_complete": False,
         "target_quotients_covered": False,
-        "aging_covered": False,
+        "aging_policy_covered": True,
+        "aging_covered": not aging_allowed,
         "actual_rail_voltage_measured": False,
         "write_permit": False,
         "missing_for_completion": [
-            "target quotient, RO scaling-factor and offset-voltage calibration input handling",
-            "aging initial quotient difference and measured aging adjustment",
+            "four 4-bit offset-voltage fuse values; final fused target quotients are unverified",
+            "aging init quotient difference and measured quotient difference (if aging is enabled; actual DTB disables aging)",
             "single CPR4 calibration/programming owner",
             "PM8005 S1 target voltage and write authority",
             "shared MX baseline and mem-acc/GX clock/GDSC owners",

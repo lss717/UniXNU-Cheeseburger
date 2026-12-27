@@ -191,8 +191,11 @@ class GpuPowerInventoryTests(unittest.TestCase):
                     180000000, 257000000, 342000000, 414000000,
                     515000000, 596000000, 670000000, 710000000),
                 "qcom,mem-acc-voltage": be32(1, 1, 1, 2, 2, 2, 2, 2),
-                "qcom,cpr-target-quotients": b"\0" * 512,
-                "qcom,cpr-ro-scaling-factor": b"\0" * 512,
+                "qcom,cpr-target-quotients": be32(*(list(range(128)))),
+                "qcom,cpr-ro-scaling-factor": be32(*([1] * 128)),
+                "qcom,cpr-closed-loop-voltage-adjustment": be32(*([0] * 64)),
+                "qcom,cpr-fused-closed-loop-voltage-adjustment-map": be32(
+                    0, 0, 0, 0, 1, 2, 3, 4),
                 "qcom,cpr-voltage-floor": be32(*([500000] * 8)),
                 "qcom,cpr-voltage-ceiling": be32(*([700000] * 64)),
                 "qcom,cpr-open-loop-voltage-fuse-adjustment": be32(*([0] * 32)),
@@ -200,6 +203,10 @@ class GpuPowerInventoryTests(unittest.TestCase):
                 "qcom,allow-voltage-interpolation": b"",
                 "qcom,cpr-scaled-open-loop-voltage-as-ceiling": b"",
                 "qcom,cpr-aging-ref-corner": be32(8),
+                "qcom,cpr-aging-ro-scaling-factor": be32(1620),
+                "qcom,allow-aging-voltage-adjustment": be32(0),
+                "qcom,allow-aging-open-loop-voltage-adjustment": be32(1),
+                "qcom,cpr-aging-max-voltage-adjustment": be32(15000),
                 "regulator-min-microvolt": be32(1),
                 "regulator-max-microvolt": be32(8),
             },
@@ -285,6 +292,17 @@ class GpuPowerInventoryTests(unittest.TestCase):
         self.assertEqual(power["hwio_reference"]["registers"]["GPU_GX_BCR"], "0x1090")
         self.assertTrue(power["shared_mx"]["must_use_single_owner"])
         self.assertEqual(len(power["blockers"]), 4)
+        cpr = power["cpr4"]
+        self.assertEqual(cpr["target_quotients_by_corner"][0], list(range(16)))
+        self.assertEqual(cpr["ro_scaling_factors_by_corner"][7], [1] * 16)
+        self.assertEqual(cpr["closed_loop_voltage_adjustment_by_combo_uv"][2],
+                         [0] * 8)
+        self.assertEqual(cpr["fused_closed_loop_voltage_adjustment_map"],
+                         [0, 0, 0, 0, 1, 2, 3, 4])
+        self.assertEqual(cpr["aging_ro_scaling_factor"], 1620)
+        self.assertEqual(cpr["aging_allow_voltage_adjustment"], 0)
+        self.assertEqual(cpr["aging_allow_open_loop_voltage_adjustment"], 1)
+        self.assertEqual(cpr["aging_max_voltage_adjustment_uv"], 15000)
 
     def test_wrong_gx_bcr_address_is_rejected(self):
         nodes = self.make_nodes()
@@ -326,6 +344,21 @@ class GpuPowerInventoryTests(unittest.TestCase):
         nodes = self.make_nodes()
         del nodes["/soc/cpr4-ctrl@5061000/thread@0/regulator"]["qcom,cpr-target-quotients"]
         with self.assertRaisesRegex(board.BoardInventoryError, "target quotients"):
+            self.call(nodes)
+
+    def test_bad_fused_adjustment_map_and_aging_length_are_rejected(self):
+        nodes = self.make_nodes()
+        nodes["/soc/cpr4-ctrl@5061000/thread@0/regulator"][
+            "qcom,cpr-fused-closed-loop-voltage-adjustment-map"] = be32(
+                0, 0, 0, 0, 1, 2, 3, 3)
+        with self.assertRaisesRegex(board.BoardInventoryError,
+                                    "fused closed-loop adjustment map"):
+            self.call(nodes)
+        nodes = self.make_nodes()
+        nodes["/soc/cpr4-ctrl@5061000/thread@0/regulator"][
+            "qcom,cpr-ro-scaling-factor"] = be32(*([1] * 127))
+        with self.assertRaisesRegex(board.BoardInventoryError,
+                                    "target quotient/RO scale arrays"):
             self.call(nodes)
 
 
