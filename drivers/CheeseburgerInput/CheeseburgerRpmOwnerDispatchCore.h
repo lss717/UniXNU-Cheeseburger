@@ -10,6 +10,7 @@
 
 #include "CheeseburgerRpmMxCore.h"
 #include "CheeseburgerRpmRxDispatchCore.h"
+#include "CheeseburgerRpmReplyReassemblyCore.h"
 
 namespace cheeseburger_rpm_owner_transport {
 
@@ -17,6 +18,8 @@ using cheeseburger_rpm_rx::RpmRxFrame;
 using cheeseburger_rpm_rx::RpmRxFrameKind;
 using cheeseburger_rpm_rx::RpmRxReject;
 using cheeseburger_rpm_rx::classifyRpmRxFrame;
+using cheeseburger_rpm_reassembly::RpmReassemblyAction;
+using cheeseburger_rpm_reassembly::RpmReassemblyResult;
 using cheeseburger_rpm_mx::RpmReceiveStatus;
 using cheeseburger_rpm_mx::RpmTransport;
 using cheeseburger_rpm_mx::RpmReply;
@@ -34,12 +37,14 @@ enum class RpmOwnerDispatchAction : uint8_t {
     DroppedPendingReply,
     ReplyBeforeOpen,
     Rejected,
+    ChunkAccepted,
 };
 
 struct RpmOwnerDispatchResult {
     RpmOwnerDispatchAction action;
     RpmRxFrame frame;
     uint32_t ack_rcid;
+    RpmReassemblyResult reassembly;
 };
 
 using RpmRawSubmitFn = bool (*)(void *context, const uint32_t *words,
@@ -105,8 +110,10 @@ static inline void buildRpmOpenAck(uint32_t rcid, uint32_t out[2])
 class RpmOwnerDispatchTransport final : public RpmTransport {
 public:
     explicit RpmOwnerDispatchTransport(RpmRawSubmitFn raw_submit = nullptr,
-                                       void *context = nullptr)
-        : raw_submit_(raw_submit), context_(context)
+                                       void *context = nullptr,
+                                       bool enable_reassembly = false)
+        : raw_submit_(raw_submit), context_(context),
+          reassembly_enabled_(enable_reassembly)
     {
     }
 
@@ -205,10 +212,31 @@ public:
             return result;
 
         case RpmRxFrameKind::DataChunk:
-            // Reassembly is not implemented here; a non-final chunk must never
-            // appear to MxVoteManager as a complete reply.
             ++chunks_seen_;
-            result.action = RpmOwnerDispatchAction::ChunkNotDelivered;
+            if (!reassembly_enabled_) {
+                // A2b.19 compatibility mode: a non-final chunk never appears to
+                // MxVoteManager as a complete reply.
+                result.action = RpmOwnerDispatchAction::ChunkNotDelivered;
+                return result;
+            }
+            if (!open_ready_) {
+                quarantine();
+                result.action = RpmOwnerDispatchAction::Rejected;
+                return result;
+            }
+            result.reassembly = reassembler_.ingestFrame(
+                result.frame, words, word_count, remote_rcid_);
+            if (result.reassembly.action == RpmReassemblyAction::NeedMore) {
+                result.action = RpmOwnerDispatchAction::ChunkAccepted;
+                return result;
+            }
+            if (result.reassembly.action == RpmReassemblyAction::Complete) {
+                return queueReplyPayload(result.reassembly.payload_words,
+                                         result.reassembly.payload_word_count,
+                                         result);
+            }
+            quarantine();
+            result.action = RpmOwnerDispatchAction::Rejected;
             return result;
 
         case RpmRxFrameKind::OtherControl:
@@ -216,30 +244,17 @@ public:
             result.action = RpmOwnerDispatchAction::OtherControlIgnored;
             return result;
 
-        case RpmRxFrameKind::CompleteReply: {
-            if (!open_ready_) {
-                ++replies_before_open_;
-                result.action = RpmOwnerDispatchAction::ReplyBeforeOpen;
-                return result;
-            }
-            if (reply_pending_) {
-                ++dropped_pending_replies_;
-                result.action = RpmOwnerDispatchAction::DroppedPendingReply;
-                return result;
-            }
-            if (result.frame.payload_word_count == 0u ||
-                result.frame.payload_word_count > kRpmOwnerReplyCapacityWords) {
+        case RpmRxFrameKind::CompleteReply:
+            if (reassembly_enabled_ &&
+                (reassembler_.active() ||
+                 result.frame.p1 != remote_rcid_)) {
                 quarantine();
                 result.action = RpmOwnerDispatchAction::Rejected;
                 return result;
             }
-            memcpy(reply_words_, words + result.frame.payload_word_offset,
-                   result.frame.payload_word_count * sizeof(uint32_t));
-            reply_word_count_ = result.frame.payload_word_count;
-            reply_pending_ = true;
-            result.action = RpmOwnerDispatchAction::ReplyQueued;
-            return result;
-        }
+            return queueReplyPayload(
+                words + result.frame.payload_word_offset,
+                result.frame.payload_word_count, result);
 
         default:
             quarantine();
@@ -254,7 +269,8 @@ public:
     {
         ++submit_calls_;
         if (!isValidOwnerMxRequest(words, word_count) || raw_submit_ == nullptr ||
-            !open_ready_ || quarantined_ || reply_pending_)
+            !open_ready_ || quarantined_ || reply_pending_ ||
+            (reassembly_enabled_ && reassembler_.active()))
             return false;
         if (!raw_submit_(context_, words, word_count)) return false;
         ++submitted_requests_;
@@ -280,6 +296,9 @@ public:
 
     bool openReady() const { return open_ready_; }
     bool quarantined() const { return quarantined_; }
+    bool reassemblyEnabled() const { return reassembly_enabled_; }
+    bool reassemblyActive() const { return !quarantined_ && reassembler_.active(); }
+    bool reassemblyQuarantined() const { return quarantined_ || reassembler_.quarantined(); }
     bool replyPending() const { return reply_pending_; }
     uint32_t remoteRcid() const { return remote_rcid_; }
     uint32_t submitCalls() const { return submit_calls_; }
@@ -292,6 +311,33 @@ public:
     uint32_t droppedPendingReplies() const { return dropped_pending_replies_; }
 
 private:
+    RpmOwnerDispatchResult queueReplyPayload(const uint32_t *payload,
+                                             uint32_t word_count,
+                                             RpmOwnerDispatchResult result)
+    {
+        if (!open_ready_) {
+            ++replies_before_open_;
+            result.action = RpmOwnerDispatchAction::ReplyBeforeOpen;
+            return result;
+        }
+        if (reply_pending_) {
+            ++dropped_pending_replies_;
+            result.action = RpmOwnerDispatchAction::DroppedPendingReply;
+            return result;
+        }
+        if (payload == nullptr || word_count == 0u ||
+            word_count > kRpmOwnerReplyCapacityWords) {
+            quarantine();
+            result.action = RpmOwnerDispatchAction::Rejected;
+            return result;
+        }
+        memcpy(reply_words_, payload, word_count * sizeof(uint32_t));
+        reply_word_count_ = word_count;
+        reply_pending_ = true;
+        result.action = RpmOwnerDispatchAction::ReplyQueued;
+        return result;
+    }
+
     void updateReady()
     {
         if (quarantined_) {
@@ -314,6 +360,8 @@ private:
 
     RpmRawSubmitFn raw_submit_;
     void *context_;
+    bool reassembly_enabled_;
+    cheeseburger_rpm_reassembly::RpmReplyReassembler reassembler_;
 
     bool version_request_sent_ = false;
     bool peer_version_requested_ = false;

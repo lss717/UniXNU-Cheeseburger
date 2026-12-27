@@ -39,6 +39,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2A3Core.h', 'CheeseburgerGpuA2A3.h',
             'CheeseburgerGpuA2BCore.h', 'CheeseburgerGpuA2B.h',
             'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h',
+            'CheeseburgerRpmReplyReassemblyCore.h',
             'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
             'CheeseburgerSharedRpmOwnerCore.h', 'CheeseburgerGpuProviderResult.h',
             'CheeseburgerGpuSupplyCore.h',
@@ -1111,5 +1112,41 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'PASS: GPU-A2b.19 owner RPM dispatch transport regressions'):
             self.assertIn(token, host)
 
+
+    def test_gpu_a2b20_reply_reassembly_is_bounded_and_opt_in(self):
+        core = (INPUT_DIR / 'CheeseburgerRpmReplyReassemblyCore.h').read_text(
+            encoding='utf-8')
+        for forbidden in ('writeMmio', 'readMmio', 'IOMemoryMap', 'IODeviceMemory',
+                          'rpmRamBase', '0x778000'):
+            self.assertNotIn(forbidden, core)
+        for token in ('kRpmReassemblyMaxBytes', 'frame.cmd != 9u', 'frame.cmd != 12u',
+                      'frame.left != remaining_bytes_ - frame.chunk',
+                      'parseRpmReply(words_, words)', 'RpmReassemblyReject::Overflow',
+                      'RpmReassemblyReject::FinalMalformed'):
+            self.assertIn(token, core)
+        owner = (INPUT_DIR / 'CheeseburgerRpmOwnerDispatchCore.h').read_text(
+            encoding='utf-8')
+        for token in ('bool enable_reassembly = false', 'reassembly_enabled_',
+                      'RpmOwnerDispatchAction::ChunkAccepted',
+                      'reassembler_.ingestFrame(', 'reassembler_.active()',
+                      'queueReplyPayload('):
+            self.assertIn(token, owner)
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertNotIn('CheeseburgerRpmReplyReassemblyCore.h', native)
+        self.assertNotIn('RpmReplyReassembler', native)
+        component = next(item for item in tomllib.loads(
+            (ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+            if item['id'] == 'CheeseburgerInput')
+        self.assertIn('CheeseburgerRpmReplyReassemblyCore.h', component['source_files'])
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_rpm_reply_reassembly_core', "
+                      "'CheeseburgerRpmReplyReassemblyCore.h')", build)
+        host = (ROOT / 'tests/macos/cheeseburger_rpm_reply_reassembly_core.cpp').read_text(
+            encoding='utf-8')
+        for token in ('innerReply', 'chunkFrame', 'UnexpectedContinuation',
+                      'MissingContinuation', 'IdentityMismatch',
+                      'DroppedPendingReply', '&RawOwner::submit, &raw, true',
+                      'PASS: GPU-A2b.20 RPM reply chunk reassembly regressions'):
+            self.assertIn(token, host)
 if __name__ == '__main__':
     unittest.main()

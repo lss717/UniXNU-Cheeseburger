@@ -62,10 +62,12 @@ than truncated. A second complete reply while one is pending yields
 `DroppedPendingReply` and cannot overwrite the first.
 
 `DataChunk`, `cmd=12`, non-final `left != 0` chunks and `OtherControl` frames
-never become replies. This core deliberately does not implement multi-chunk
-reassembly: a non-final chunk is reported as `ChunkNotDelivered`, and the
-mainline owner must later add bounded reassembly before it can present one
-complete strict inner reply. Rejected or malformed frames latch quarantine.
+never become replies in the A2b.19 compatibility default
+(`enable_reassembly=false`). This core deliberately does not implement
+multi-chunk reassembly in that mode: a non-final chunk is reported as
+`ChunkNotDelivered`. A2b.20 adds an explicit opt-in bounded reassembly path;
+without it the mainline owner must not present partial bytes as a complete
+strict inner reply. Rejected or malformed frames latch quarantine.
 
 ## Integration boundary (mainline-only)
 
