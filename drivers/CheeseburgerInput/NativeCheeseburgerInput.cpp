@@ -41,12 +41,18 @@
 #include "OriginalHidDeviceABI.h"
 #include "CheeseburgerInputCore.h"
 #include "CheeseburgerPmicCore.h"
+#include "CheeseburgerMssLoadCore.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_cheeseburger_input_static_init(void)
     __asm__("__GLOBAL__sub_I_NativeCheeseburgerInput.cpp");
 extern "C" IOService *native_cheeseburger_input_allocate(void);
+extern "C" const uint8_t cb_mba_image[];
+extern "C" const uint8_t cb_mba_image_end[];
+extern "C" const uint8_t cb_modem_mdt_image[];
+extern "C" const uint8_t cb_modem_mdt_image_end[];
+extern "C" uintptr_t ml_static_vtop(uintptr_t);
 
 extern "C" {
 volatile uint32_t cb_input_touch_stage;
@@ -1825,6 +1831,1263 @@ static void w1RpmRequest(unsigned sample)
     map->release();
 }
 
+static unsigned w1RpmVoteSent = 0;
+static unsigned w1RpmVoteCxOk = 0, w1RpmVoteMxOk = 0;
+static unsigned w1MssClocksOk = 0, w1MssProxyOk = 0;
+
+static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                const cb_smem::RpmLayout &r, uint32_t msgId,
+                                uint32_t state, uint32_t type, uint32_t id,
+                                uint32_t key, uint32_t value,
+                                unsigned &answered, unsigned &matched, unsigned &error)
+{
+    w1RpmRequestAnswered = 0;
+    w1RpmRequestMatched = 0;
+    w1RpmRequestError = 0;
+    w1RpmRequestErrorText[0] = 0;
+    uint32_t request[14] = {
+        0x00010009u, 0u, 40u, 0u,
+        0x00716572u, 32u, msgId, state,
+        type, id, 12u,
+        key, 4u, value
+    };
+    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
+          sample, send, msgId, type, value);
+    if (send != 3) {
+        answered = matched = error = 0;
+        return 0;
+    }
+    for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
+        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        IOSleep(10);
+    }
+    answered = w1RpmRequestAnswered;
+    matched = w1RpmRequestMatched;
+    error = w1RpmRequestError;
+    return answered;
+}
+
+static unsigned w1RpmVoteRequestKey(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                    const cb_smem::RpmLayout &r, uint32_t msgId,
+                                    uint32_t type, uint32_t key, uint32_t value,
+                                    unsigned &answered, unsigned &matched, unsigned &error)
+{
+    return w1RpmKvpRequest(sample, reg, irq, r, msgId, 0u, type, 0u, key, value,
+                           answered, matched, error);
+}
+
+static unsigned w1RpmVoteRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
+                                 const cb_smem::RpmLayout &r, uint32_t msgId,
+                                 uint32_t type, uint32_t value,
+                                 unsigned &answered, unsigned &matched, unsigned &error)
+{
+    return w1RpmVoteRequestKey(sample, reg, irq, r, msgId, type, 0x6c766c76u, value,
+                               answered, matched, error);
+}
+
+static void w1RpmVote(unsigned sample)
+{
+    if (sample != 4 || w1RpmVoteSent) return;
+    if (!w1RpmOpenReady) {
+        IOLog("CB-WX n=4 vote blocked openReady=0\n");
+        return;
+    }
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WX n=4 vote toc=%u layout=0\n", drc);
+        return;
+    }
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < 0x1000) {
+        if (map) map->release();
+        IOLog("CB-WX n=4 vote map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    IOLog("CB-WX n=4 vote before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
+    if (tx.tail != tx.head || rx.tail != rx.head) {
+        IOLog("CB-WX n=4 vote blocked queues tx=%x/%x rx=%x/%x\n",
+              tx.tail, tx.head, rx.tail, rx.head);
+        map->release();
+        return;
+    }
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WX n=4 vote irq-map-failed\n");
+        map->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    w1RpmVoteSent = 1;
+    w1RpmVoteCxOk = 0;
+    w1RpmVoteMxOk = 0;
+
+    unsigned answered = 0, matched = 0, error = 0;
+    w1RpmVoteRequest(sample, reg, irq, r, 1, 0x78637772u, 384u,
+                     answered, matched, error);
+    bool cxOk = answered && matched && !error;
+    w1RpmVoteCxOk = cxOk ? 1U : 0U;
+    IOLog("CB-WX n=4 cx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(cxOk));
+    if (!cxOk) {
+        auto afterTx = pair(r.tx);
+        auto afterRx = pair(r.rx);
+        IOLog("CB-WX n=4 vote done cx=0 mx=0 tx=%x/%x rx=%x/%x\n",
+              afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
+        irqMap->release();
+        map->release();
+        return;
+    }
+
+    auto midTx = pair(r.tx);
+    auto midRx = pair(r.rx);
+    if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
+        IOLog("CB-WX n=4 mx blocked queues tx=%x/%x rx=%x/%x\n",
+              midTx.tail, midTx.head, midRx.tail, midRx.head);
+        IOLog("CB-WX n=4 vote done cx=1 mx=0 tx=%x/%x rx=%x/%x\n",
+              midTx.tail, midTx.head, midRx.tail, midRx.head);
+        irqMap->release();
+        map->release();
+        return;
+    }
+    answered = matched = error = 0;
+    w1RpmVoteRequest(sample, reg, irq, r, 2, 0x786d7772u, 384u,
+                     answered, matched, error);
+    bool mxOk = answered && matched && !error;
+    w1RpmVoteMxOk = mxOk ? 1U : 0U;
+    IOLog("CB-WX n=4 mx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(mxOk));
+    auto afterTx = pair(r.tx);
+    auto afterRx = pair(r.rx);
+    IOLog("CB-WX n=4 vote done cx=1 mx=%u tx=%x/%x rx=%x/%x\n",
+          unsigned(mxOk), afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
+    irqMap->release();
+    map->release();
+}
+
+static bool w1MssClockOn(uint32_t cbcr)
+{
+    const uint32_t state = cbcr & 0xf0000000u;
+    return state == 0u || state == 0x20000000u;
+}
+
+static bool w1MssBranchEnable(uintptr_t gcc, uint32_t offset,
+                              uint32_t &before, uint32_t &after)
+{
+    before = readMmio(gcc, offset);
+    after = before;
+    if ((before & 1u) == 0u) {
+        writeMmio(gcc, offset, before | 1u);
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    after = readMmio(gcc, offset);
+    if (w1MssClockOn(after)) return true;
+    for (unsigned i = 0; i < 100; ++i) {
+        IOSleep(1);
+        after = readMmio(gcc, offset);
+        if (w1MssClockOn(after)) return true;
+    }
+    return false;
+}
+
+static bool w1MssVoteClockEnable(uintptr_t gcc, uint32_t voteOffset, uint32_t mask,
+                                 uint32_t cbcrOffset, uint32_t &afterVote,
+                                 uint32_t &afterCbcr)
+{
+    const uint32_t beforeVote = readMmio(gcc, voteOffset);
+    afterVote = beforeVote;
+    if ((beforeVote & mask) == 0u) {
+        writeMmio(gcc, voteOffset, beforeVote | mask);
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    afterVote = readMmio(gcc, voteOffset);
+    afterCbcr = readMmio(gcc, cbcrOffset);
+    if (w1MssClockOn(afterCbcr)) return true;
+    for (unsigned i = 0; i < 100; ++i) {
+        IOSleep(1);
+        afterCbcr = readMmio(gcc, cbcrOffset);
+        if (w1MssClockOn(afterCbcr)) return true;
+    }
+    return false;
+}
+
+static bool w1MssGateEnable(uintptr_t gcc, uint32_t offset, uint32_t mask,
+                            uint32_t &before, uint32_t &after)
+{
+    before = readMmio(gcc, offset);
+    after = before;
+    if ((before & mask) == mask) return true;
+    writeMmio(gcc, offset, before | mask);
+    __asm__ volatile("dsb sy" ::: "memory");
+    after = readMmio(gcc, offset);
+    return (after & mask) == mask;
+}
+
+static void w1MssClockEnable(unsigned sample)
+{
+    if (sample != 4) return;
+    w1MssClocksOk = 0;
+    if (!w1RpmVoteCxOk || !w1RpmVoteMxOk) {
+        IOLog("CB-WY n=4 clocks blocked cx=%u mx=%u\n",
+              w1RpmVoteCxOk, w1RpmVoteMxOk);
+        return;
+    }
+
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WY n=4 swen toc=%u layout=0\n", drc);
+        return;
+    }
+    IODeviceMemory *rpmMem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *rpmMap = rpmMem
+        ? rpmMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (rpmMem) rpmMem->release();
+    if (!rpmMap || !rpmMap->getVirtualAddress() || rpmMap->getLength() < 0x1000) {
+        if (rpmMap) rpmMap->release();
+        IOLog("CB-WY n=4 swen map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    if (tx.tail != tx.head || rx.tail != rx.head) {
+        IOLog("CB-WY n=4 swen blocked queues tx=%x/%x rx=%x/%x\n",
+              tx.tail, tx.head, rx.tail, rx.head);
+        rpmMap->release();
+        return;
+    }
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WY n=4 swen irq-map-failed\n");
+        rpmMap->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+
+    unsigned answered = 0, matched = 0, error = 0;
+    // pil_q6v5_make_proxy_votes calls regulator_set_load(vreg_cx, 100000)
+    // before regulator_enable: rwcx key "ma" = 100 mA.
+    w1RpmVoteRequestKey(sample, reg, irq, r, 3, 0x78637772u, 0x0000616du, 100u,
+                        answered, matched, error);
+    bool cxLoadOk = answered && matched && !error;
+    IOLog("CB-WY n=4 cxload answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(cxLoadOk));
+    if (!cxLoadOk) {
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+    auto loadTx = pair(r.tx);
+    auto loadRx = pair(r.rx);
+    if (loadTx.tail != loadTx.head || loadRx.tail != loadRx.head) {
+        IOLog("CB-WY n=4 cxload blocked queues tx=%x/%x rx=%x/%x\n",
+              loadTx.tail, loadTx.head, loadRx.tail, loadRx.head);
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+
+    answered = matched = error = 0;
+    w1RpmVoteRequestKey(sample, reg, irq, r, 4, 0x78637772u, 0x6e657773u, 1u,
+                        answered, matched, error);
+    bool cxSwenOk = answered && matched && !error;
+    IOLog("CB-WY n=4 swen cx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(cxSwenOk));
+    if (!cxSwenOk) {
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+
+    auto midTx = pair(r.tx);
+    auto midRx = pair(r.rx);
+    if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
+        IOLog("CB-WY n=4 swen mx blocked queues tx=%x/%x rx=%x/%x\n",
+              midTx.tail, midTx.head, midRx.tail, midRx.head);
+        irqMap->release();
+        rpmMap->release();
+        return;
+    }
+    answered = matched = error = 0;
+    w1RpmVoteRequestKey(sample, reg, irq, r, 5, 0x786d7772u, 0x6e657773u, 1u,
+                        answered, matched, error);
+    bool mxSwenOk = answered && matched && !error;
+    IOLog("CB-WY n=4 swen mx answered=%u matched=%u error=%u ok=%u\n",
+          answered, matched, error, unsigned(mxSwenOk));
+    irqMap->release();
+    rpmMap->release();
+    if (!mxSwenOk) return;
+
+    IOMemoryMap *gccMap = mapPhysical(kGccBase, kGccBytes);
+    if (!gccMap || !gccMap->getVirtualAddress() || gccMap->getLength() < kGccBytes) {
+        if (gccMap) gccMap->release();
+        IOLog("CB-WY n=4 gcc-map-failed\n");
+        return;
+    }
+    uintptr_t gcc = static_cast<uintptr_t>(gccMap->getVirtualAddress());
+    constexpr uint32_t kIface = 0x8a000;
+    constexpr uint32_t kMnoc = 0x8a004;
+    constexpr uint32_t kSnoc = 0x8a03c;
+    constexpr uint32_t kQ6Bimc = 0x8a040;
+    constexpr uint32_t kBus = 0x4401c;
+    constexpr uint32_t kMem = 0x38004;
+    constexpr uint32_t kMemBcr = 0x38000;
+    constexpr uint32_t kMemVote = 0x52004;
+    constexpr uint32_t kGpllVote = 0x5200c;
+    constexpr uint32_t kRestart = 0x79000;
+
+    uint32_t iface0 = readMmio(gcc, kIface);
+    uint32_t bus0 = readMmio(gcc, kBus);
+    uint32_t mem0 = readMmio(gcc, kMem);
+    uint32_t memVote0 = readMmio(gcc, kMemVote);
+    uint32_t gpllVote0 = readMmio(gcc, kGpllVote);
+    uint32_t snoc0 = readMmio(gcc, kSnoc);
+    uint32_t mnoc0 = readMmio(gcc, kMnoc);
+    uint32_t q6bimc = readMmio(gcc, kQ6Bimc);
+    uint32_t restart = readMmio(gcc, kRestart);
+    uint32_t memBcr = readMmio(gcc, kMemBcr);
+    IOLog("CB-WY n=4 before iface=%x bus=%x mem=%x vote=%x vote1=%x snoc=%x mnoc=%x q6bimc=%x restart=%x bcr=%x\n",
+          iface0, bus0, mem0, memVote0, gpllVote0, snoc0, mnoc0, q6bimc,
+          restart, memBcr);
+
+    uint32_t iface = iface0, bus = bus0, mem = mem0;
+    uint32_t memVote = memVote0, gpllVote = gpllVote0;
+    uint32_t snoc = snoc0, mnoc = mnoc0;
+    bool ifaceOk = w1MssBranchEnable(gcc, kIface, iface0, iface);
+    IOLog("CB-WY n=4 iface ok=%u before=%x after=%x\n",
+          unsigned(ifaceOk), iface0, iface);
+    bool busOk = false;
+    if (ifaceOk) {
+        busOk = w1MssBranchEnable(gcc, kBus, bus0, bus);
+        IOLog("CB-WY n=4 bus ok=%u before=%x after=%x\n",
+              unsigned(busOk), bus0, bus);
+    }
+    bool memOk = false;
+    if (ifaceOk && busOk) {
+        memOk = w1MssVoteClockEnable(gcc, kMemVote, 1u << 10, kMem,
+                                     memVote, mem);
+        IOLog("CB-WY n=4 mem ok=%u before=%x after=%x vote=%x\n",
+              unsigned(memOk), mem0, mem, memVote);
+    }
+    bool gpllOk = false;
+    if (ifaceOk && busOk && memOk) {
+        gpllOk = w1MssGateEnable(gcc, kGpllVote, 1u << 2,
+                                 gpllVote0, gpllVote);
+        IOLog("CB-WY n=4 gpll0 ok=%u before=%x after=%x\n",
+              unsigned(gpllOk), gpllVote0, gpllVote);
+    }
+    bool snocOk = false;
+    if (ifaceOk && busOk && memOk && gpllOk) {
+        snocOk = w1MssBranchEnable(gcc, kSnoc, snoc0, snoc);
+        IOLog("CB-WY n=4 snoc ok=%u before=%x after=%x\n",
+              unsigned(snocOk), snoc0, snoc);
+    }
+    bool mnocOk = false;
+    if (ifaceOk && busOk && memOk && gpllOk && snocOk) {
+        mnocOk = w1MssBranchEnable(gcc, kMnoc, mnoc0, mnoc);
+        IOLog("CB-WY n=4 mnoc ok=%u before=%x after=%x\n",
+              unsigned(mnocOk), mnoc0, mnoc);
+    }
+    q6bimc = readMmio(gcc, kQ6Bimc);
+    restart = readMmio(gcc, kRestart);
+    memBcr = readMmio(gcc, kMemBcr);
+    IOLog("CB-WY n=4 after iface=%x bus=%x mem=%x vote=%x vote1=%x snoc=%x mnoc=%x q6bimc=%x restart=%x bcr=%x\n",
+          iface, bus, mem, memVote, gpllVote, snoc, mnoc, q6bimc, restart, memBcr);
+    const bool clocksOk = ifaceOk && busOk && memOk && gpllOk && snocOk && mnocOk;
+    w1MssClocksOk = clocksOk ? 1U : 0U;
+    IOLog("CB-WY n=4 clocks done iface=%u bus=%u mem=%u gpll0=%u snoc=%u mnoc=%u q6bimc=%u\n",
+          unsigned(ifaceOk), unsigned(busOk), unsigned(memOk), unsigned(gpllOk),
+          unsigned(snocOk), unsigned(mnocOk), unsigned(w1MssClockOn(q6bimc)));
+    gccMap->release();
+}
+
+static void w1MssProxyClockVotes(unsigned sample)
+{
+    if (sample != 4) return;
+    w1MssProxyOk = 0;
+    if (!w1RpmVoteCxOk || !w1RpmVoteMxOk || !w1MssClocksOk) {
+        IOLog("CB-WZ n=4 proxy blocked cx=%u mx=%u clocks=%u\n",
+              w1RpmVoteCxOk, w1RpmVoteMxOk, w1MssClocksOk);
+        return;
+    }
+
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) {
+        IOLog("CB-WZ n=4 proxy toc=%u layout=0\n", drc);
+        return;
+    }
+    IODeviceMemory *rpmMem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    IOMemoryMap *rpmMap = rpmMem
+        ? rpmMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (rpmMem) rpmMem->release();
+    if (!rpmMap || !rpmMap->getVirtualAddress() || rpmMap->getLength() < 0x1000) {
+        if (rpmMap) rpmMap->release();
+        IOLog("CB-WZ n=4 proxy map-failed\n");
+        return;
+    }
+    uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
+    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
+        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
+    };
+    IOMemoryMap *irqMap = w1RpmIrqMap();
+    if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
+        if (irqMap) irqMap->release();
+        IOLog("CB-WZ n=4 proxy irq-map-failed\n");
+        rpmMap->release();
+        return;
+    }
+    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+
+    auto sendOne = [&](uint32_t msgId, uint32_t state, uint32_t id,
+                       uint32_t key, uint32_t value) -> bool {
+        auto tx = pair(r.tx);
+        auto rx = pair(r.rx);
+        if (tx.tail != tx.head || rx.tail != rx.head) {
+            IOLog("CB-WZ n=4 proxy msg=%u blocked queues tx=%x/%x rx=%x/%x\n",
+                  msgId, tx.tail, tx.head, rx.tail, rx.head);
+            return false;
+        }
+        unsigned answered = 0, matched = 0, error = 0;
+        w1RpmKvpRequest(sample, reg, irq, r, msgId, state, 0x306b6c63u,
+                        id, key, value, answered, matched, error);
+        const bool ok = answered && matched && !error;
+        IOLog("CB-WZ n=4 proxy msg=%u state=%u id=%u key=%x value=%u "
+              "answered=%u matched=%u error=%u ok=%u\n",
+              msgId, state, id, key, value,
+              answered, matched, error, unsigned(ok));
+        return ok;
+    };
+
+    const bool xoActive = sendOne(6, 0u, 0u, 0x62616e45u, 1u);
+    const bool xoSleep = xoActive ? sendOne(7, 1u, 0u, 0x62616e45u, 1u) : false;
+    const bool qdssActive = xoSleep
+        ? sendOne(8, 0u, 1u, 0x54415453u, 2147484u) : false;
+    const bool qdssSleep = qdssActive
+        ? sendOne(9, 1u, 1u, 0x54415453u, 2147484u) : false;
+    auto tx = pair(r.tx);
+    auto rx = pair(r.rx);
+    const bool proxyOk = xoActive && xoSleep && qdssActive && qdssSleep;
+    if (proxyOk) w1MssProxyOk = 1U;
+    IOLog("CB-WZ n=4 proxy done xo=%u qdss=%u tx=%x/%x rx=%x/%x\n",
+          unsigned(xoActive && xoSleep), unsigned(qdssActive && qdssSleep),
+          tx.tail, tx.head, rx.tail, rx.head);
+    irqMap->release();
+    rpmMap->release();
+}
+
+// Qualcomm TZ SCM interface used before releasing the modem DSP.  The PIL
+// driver assigns the MBA buffer to the MSS VMID before Q6 may fetch from it;
+// skipping that transfer leaves the XPU to reject the first Q6 access.
+namespace {
+
+constexpr uint32_t kScmSipBase = 0x02000000u;
+constexpr uint32_t kScmSvcInfo = 0x06u;
+constexpr uint32_t kScmIsCallAvail = 0x01u;
+constexpr uint32_t kScmSmc64Mask = 0x40000000u;
+constexpr uint32_t kScmAtomicMask = 0x80000000u;
+constexpr uint32_t kScmVersionUnknown = 0xffffffffu;
+constexpr uint32_t kScmVmidHlos = 0x03u;
+constexpr uint32_t kScmVmidMssMsa = 0x0fu;
+constexpr uint32_t kScmPermRead = 0x04u;
+constexpr uint32_t kScmPermWrite = 0x02u;
+constexpr uint32_t kScmPermExec = 0x01u;
+
+alignas(4096) uint8_t cbScmArgsPage[4096];
+uint32_t cbScmVersionMask = kScmVersionUnknown;
+
+static void cbScmSyncCache(void *address, size_t length, bool invalidate)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(address) & ~static_cast<uintptr_t>(63);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(address) + length;
+    for (uintptr_t at = begin; at < end; at += 64) {
+        if (invalidate)
+            __asm__ volatile("dc ivac, %0" :: "r"(at) : "memory");
+        else
+            __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
+    }
+    __asm__ volatile("dsb sy\n\tisb" ::: "memory");
+}
+
+static int64_t cbScmInvoke(uint32_t functionId, uint64_t argInfo,
+                           uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                           bool smc64, uint64_t *out1)
+{
+    register uint64_t x0 __asm__("x0") = functionId;
+    register uint64_t x1 __asm__("x1") = argInfo;
+    register uint64_t x2 __asm__("x2") = a0;
+    register uint64_t x3 __asm__("x3") = a1;
+    register uint64_t x4 __asm__("x4") = a2;
+    register uint64_t x5 __asm__("x5") = a3;
+    register uint64_t x6 __asm__("x6") = 0;
+    do {
+        __asm__ volatile("smc #0"
+            : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6)
+            :
+            : "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+              "x16", "x17", "memory");
+    } while (static_cast<uint32_t>(x0) == 1u);
+    if (out1) *out1 = x1;
+    return smc64 ? static_cast<int64_t>(x0)
+                 : static_cast<int64_t>(static_cast<int32_t>(x0));
+}
+
+static uint32_t cbScmGetVersionMask(void)
+{
+    if (cbScmVersionMask != kScmVersionUnknown) return cbScmVersionMask;
+    const uint32_t base = kScmSipBase | (kScmSvcInfo << 8) | kScmIsCallAvail;
+    const uint64_t probeArg = base | kScmAtomicMask;
+    uint64_t available = 0;
+    int64_t ret = cbScmInvoke(base | kScmAtomicMask | kScmSmc64Mask, 1u,
+                              probeArg, 0, 0, 0, true, &available);
+    if (ret == 0 && available != 0) {
+        cbScmVersionMask = kScmSmc64Mask;
+        return cbScmVersionMask;
+    }
+    available = 0;
+    ret = cbScmInvoke(base | kScmAtomicMask, 1u, probeArg, 0, 0, 0, false, &available);
+    if (ret == 0 && available != 0) {
+        cbScmVersionMask = 0u;
+        return cbScmVersionMask;
+    }
+    return kScmVersionUnknown;
+}
+
+static int cbScmMemProtInPage(
+    uint8_t *page, uint64_t pagePhys,
+    const cheeseburger_mss::ScmMemProtSpec &spec, bool cacheable)
+{
+    const uint32_t mask = cbScmGetVersionMask();
+    if (mask == kScmVersionUnknown) return -1001;
+    cheeseburger_mss::ScmMemProtRequest request{};
+    if (cheeseburger_mss::layoutScmMemProtRequest(page, pagePhys, spec,
+                                                  &request) !=
+        cheeseburger_mss::ScmLayoutError::Ok) {
+        return -1002;
+    }
+    if (cacheable) {
+        cbScmSyncCache(page, cheeseburger_mss::kScmMemProtClearBytes, false);
+    } else {
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
+    uint64_t ignored = 0;
+    const bool smc64 = mask == kScmSmc64Mask;
+    const uint32_t functionId =
+        cheeseburger_mss::scmMemProtFunctionId(request, smc64);
+    const int64_t ret = cbScmInvoke(
+        functionId, request.argumentInfo, request.registerArgs[0],
+        request.registerArgs[1], request.registerArgs[2],
+        request.registerArgs[3], smc64, &ignored);
+    if (cacheable) {
+        cbScmSyncCache(page, cheeseburger_mss::kScmMemProtClearBytes, true);
+    } else {
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    return ret == 0 ? 0 : static_cast<int>(ret);
+}
+
+static int cbScmAssignMbaInPage(uint8_t *page, uint64_t pagePhys,
+                                uint32_t sourceVm, uint32_t destVm,
+                                uint32_t destPerm, uint64_t address,
+                                uint64_t size, bool cacheable)
+{
+    cheeseburger_mss::ScmMemProtSpec spec{};
+    spec.rangeCount = 1U;
+    spec.ranges[0] = {address, size};
+    spec.sourceCount = 1U;
+    spec.sources[0] = sourceVm;
+    spec.destinationCount = 1U;
+    spec.destinations[0] = {destVm, destPerm, 0ULL, 0U, 0U};
+    return cbScmMemProtInPage(page, pagePhys, spec, cacheable);
+}
+
+static int cbScmAssignMba(uint64_t address, uint64_t size)
+{
+    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
+    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
+    return cbScmAssignMbaInPage(cbScmArgsPage, pagePhys, kScmVmidHlos,
+                                kScmVmidMssMsa, kScmPermRead | kScmPermWrite,
+                                address, size, true);
+}
+
+static int cbScmAssignMssToHlos(uint64_t address, uint64_t size)
+{
+    const uintptr_t pageVirt = reinterpret_cast<uintptr_t>(cbScmArgsPage);
+    const uintptr_t pagePhys = ml_static_vtop(pageVirt);
+    return cbScmAssignMbaInPage(cbScmArgsPage, pagePhys, kScmVmidMssMsa,
+                                kScmVmidHlos,
+                                kScmPermRead | kScmPermWrite | kScmPermExec,
+                                address, size, true);
+}
+
+// w1=34 (AL): run only the stock MODEM.MDT metadata authentication after
+// MBA is ready.  This path uses RMB only; it must never read Q6 registers.
+// The metadata buffer is the upper half of the 2 MiB pil_mba_mem region:
+// vendor dma_alloc_attrs allocates the 1 MiB MBA first, then the 4K-aligned
+// 0x3000 metadata allocation at 0x94600000.
+static void w1MssMdtAuth(uintptr_t rmb)
+{
+    constexpr uint64_t kMdtBase = 0x94600000ULL;
+    constexpr uint64_t kMdtTransferBytes = 0x3000ULL;
+    constexpr uint32_t kMdtImageBytes = 8412u;
+    constexpr uint64_t kMbaBase = 0x94500000ULL;
+    constexpr uint64_t kMbaAssignedBytes = 0x100000ULL;
+    constexpr uint64_t kMbaPoolBytes = 0x200000ULL;
+
+    const uintptr_t srcStart = reinterpret_cast<uintptr_t>(cb_modem_mdt_image);
+    const uintptr_t srcEnd = reinterpret_cast<uintptr_t>(cb_modem_mdt_image_end);
+    if (srcEnd <= srcStart) {
+        IOLog("CB-AM n=4 mdt unavailable\n");
+        return;
+    }
+    const uintptr_t srcBytes = srcEnd - srcStart;
+    if (srcBytes != kMdtImageBytes) {
+        IOLog("CB-AM n=4 mdt bad-size=%u\n",
+              static_cast<unsigned>(srcBytes));
+        return;
+    }
+    const uint8_t *src = cb_modem_mdt_image;
+    auto le16 = [src](unsigned off) -> uint32_t {
+        return static_cast<uint32_t>(src[off]) |
+               (static_cast<uint32_t>(src[off + 1]) << 8);
+    };
+    auto le32 = [src](unsigned off) -> uint32_t {
+        return static_cast<uint32_t>(src[off]) |
+               (static_cast<uint32_t>(src[off + 1]) << 8) |
+               (static_cast<uint32_t>(src[off + 2]) << 16) |
+               (static_cast<uint32_t>(src[off + 3]) << 24);
+    };
+    const uint32_t magic = le32(0);
+    const uint32_t entry = le32(24);
+    const uint32_t phoff = le32(28);
+    const uint32_t phentsize = le16(42);
+    const uint32_t phnum = le16(44);
+    const bool headerOk = magic == 0x464c457fu && phoff == 52u &&
+                          phentsize == 32u && phnum == 30u &&
+                          entry == 0x8d000000u;
+    IOLog("CB-AM n=4 mdt bytes=%u magic=%x ph=%u/%u/%u entry=%x ok=%u\n",
+          static_cast<unsigned>(srcBytes), magic, phoff, phentsize, phnum,
+          entry, unsigned(headerOk));
+    if (!headerOk) return;
+
+    const uint64_t argsPhys = static_cast<uint64_t>(ml_static_vtop(
+        reinterpret_cast<uintptr_t>(cbScmArgsPage)));
+    const bool aligned = (kMdtBase & 0xfffULL) == 0ULL;
+    const bool inPool = kMdtBase >= kMbaBase &&
+                        kMdtBase + kMdtTransferBytes <= kMbaBase + kMbaPoolBytes;
+    const bool mbaOverlap =
+        kMdtBase < (kMbaBase + kMbaAssignedBytes) &&
+        (kMdtBase + kMdtTransferBytes) > kMbaBase;
+    const bool argsOverlap = argsPhys != 0ULL &&
+        kMdtBase < (argsPhys + 0x1000ULL) &&
+        (kMdtBase + kMdtTransferBytes) > argsPhys;
+    const bool low32 = (kMdtBase + kMdtTransferBytes) <= 0x100000000ULL;
+    const bool layoutOk = aligned && inPool && !mbaOverlap && !argsOverlap &&
+                          low32;
+    IOLog("CB-AM n=4 layout mdt=%llx/%x align=%u inpool=%u mba-ov=%u "
+          "args=%llx args-ov=%u low32=%u ok=%u\n",
+          static_cast<unsigned long long>(kMdtBase),
+          static_cast<unsigned>(kMdtTransferBytes), unsigned(aligned),
+          unsigned(inPool), unsigned(mbaOverlap),
+          static_cast<unsigned long long>(argsPhys), unsigned(argsOverlap),
+          unsigned(low32), unsigned(layoutOk));
+    if (!layoutOk) return;
+
+    IOMemoryMap *mdtMap = mapPhysical(
+        kMdtBase, static_cast<uint32_t>(kMdtTransferBytes));
+    if (!mdtMap || !mdtMap->getVirtualAddress() ||
+        mdtMap->getLength() < kMdtTransferBytes) {
+        IOLog("CB-AM n=4 map-failed\n");
+        if (mdtMap) mdtMap->release();
+        return;
+    }
+    volatile uint8_t *dst = reinterpret_cast<volatile uint8_t *>(
+        mdtMap->getVirtualAddress());
+    for (uintptr_t i = 0; i < srcBytes; ++i) dst[i] = src[i];
+    __asm__ volatile("dsb sy" ::: "memory");
+    bool copyOk = true;
+    for (uintptr_t i = 0; i < srcBytes; ++i) {
+        if (dst[i] != src[i]) { copyOk = false; break; }
+    }
+    mdtMap->release();
+    IOLog("CB-AM n=4 copy bytes=%u ok=%u\n",
+          static_cast<unsigned>(srcBytes), unsigned(copyOk));
+    if (!copyOk) return;
+
+    const int toMss = cbScmAssignMba(kMdtBase, kMdtTransferBytes);
+    IOLog("CB-AM n=4 scm mss=%d size=%llx\n", toMss,
+          static_cast<unsigned long long>(kMdtTransferBytes));
+    if (toMss != 0) return;
+
+    __asm__ volatile("dsb sy" ::: "memory");
+    writeMmio(rmb, 0x18u, 0u);  // RMB_PMI_CODE_LENGTH = 0
+    writeMmio(rmb, 0x10u, static_cast<uint32_t>(kMdtBase));
+    const uint64_t t0 = mach_absolute_time();
+    writeMmio(rmb, 0x08u, 0x01u);  // CMD_META_DATA_READY
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOLog("CB-AM n=4 start meta=%llx len=%x cmd=1\n",
+          static_cast<unsigned long long>(kMdtBase), 0u);
+
+    uint64_t timeoutTicks = 0;
+    clock_interval_to_absolutetime_interval(
+        10000u, kMillisecondScale, &timeoutTicks);
+    uint32_t status = 0xffffffffu;
+    uint32_t lastLogged = 0xfffffffeu;
+    bool changed = false;
+    bool timedOut = false;
+    for (;;) {
+        status = readMmio(rmb, 0x0cu);
+        const uint64_t now = mach_absolute_time();
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(now - t0, &ns);
+        const uint64_t us = ns / 1000u;
+        if (status != lastLogged) {
+            changed = true;
+            lastLogged = status;
+            IOLog("CB-AM n=4 status us=%llu raw=%x(%d)\n",
+                  static_cast<unsigned long long>(us), status,
+                  static_cast<int32_t>(status));
+        }
+        if (static_cast<int32_t>(status) < 0) break;
+        if (status == 0x03u) break;
+        if ((now - t0) >= timeoutTicks) { timedOut = true; break; }
+        IODelay(50);
+    }
+
+    const int toHlos = cbScmAssignMssToHlos(kMdtBase, kMdtTransferBytes);
+    uint64_t endNs = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+    const uint32_t pbl = readMmio(rmb, 0x04u);
+    const bool ok = status == 0x03u && !timedOut && toHlos == 0;
+    IOLog("CB-AM n=4 done us=%llu pbl=%x mba=%x(%d) chg=%u timeout=%u "
+          "mss=%d hlos=%d ok=%u\n",
+          static_cast<unsigned long long>(endNs / 1000u), pbl, status,
+          static_cast<int32_t>(status), unsigned(changed),
+          unsigned(timedOut), toMss, toHlos, unsigned(ok));
+}
+
+}  // namespace
+
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady, bool mdtAuth)
+{
+    if (sample != 4) return;
+    if (!w1MssClocksOk || !w1MssProxyOk) {
+        IOLog("CB-AA n=4 mba blocked clocks=%u proxy=%u\n",
+              w1MssClocksOk, w1MssProxyOk);
+        return;
+    }
+    const uintptr_t mbaStart = reinterpret_cast<uintptr_t>(cb_mba_image);
+    const uintptr_t mbaEnd = reinterpret_cast<uintptr_t>(cb_mba_image_end);
+    if (mbaEnd <= mbaStart) {
+        IOLog("CB-AA n=4 mba unavailable\n");
+        return;
+    }
+    const uintptr_t imageBytes = mbaEnd - mbaStart;
+    if (imageBytes < 52u || imageBytes > 0x200000u) {
+        IOLog("CB-AA n=4 mba bad-size=%u\n", static_cast<unsigned>(imageBytes));
+        return;
+    }
+    const uint32_t magic = static_cast<uint32_t>(cb_mba_image[0]) |
+        (static_cast<uint32_t>(cb_mba_image[1]) << 8) |
+        (static_cast<uint32_t>(cb_mba_image[2]) << 16) |
+        (static_cast<uint32_t>(cb_mba_image[3]) << 24);
+    if (magic != 0x464c457fu) {
+        IOLog("CB-AA n=4 mba bad-magic=%x\n", magic);
+        return;
+    }
+
+    constexpr uint64_t kQ6Base = 0x04080000ULL;
+    constexpr uint64_t kRmbBase = 0x04180000ULL;
+    constexpr uint64_t kRestartBase = 0x00179000ULL;
+    constexpr uint64_t kMbaBase = 0x94500000ULL;
+    constexpr uint32_t kMbaBytes = 0x200000U;
+    const bool outside = vm_first_phys && vm_last_phys > vm_first_phys &&
+        (kMbaBase + kMbaBytes <= vm_first_phys || kMbaBase >= vm_last_phys);
+    if (!outside) {
+        IOLog("CB-AA n=4 mba blocked overlap=%llx/%llx\n",
+              static_cast<unsigned long long>(vm_first_phys),
+              static_cast<unsigned long long>(vm_last_phys));
+        return;
+    }
+
+    IOMemoryMap *q6Map = mapPhysical(kQ6Base, 0x200U);
+    IOMemoryMap *rmbMap = mapPhysical(kRmbBase, 0x100U);
+    IOMemoryMap *restartMap = mapPhysical(kRestartBase, 4U);
+    IOMemoryMap *mbaMap = mapPhysical(kMbaBase, kMbaBytes);
+    auto releaseMaps = [&]() {
+        if (mbaMap) mbaMap->release();
+        if (restartMap) restartMap->release();
+        if (rmbMap) rmbMap->release();
+        if (q6Map) q6Map->release();
+    };
+    if (!q6Map || !q6Map->getVirtualAddress() || q6Map->getLength() < 0x200U ||
+        !rmbMap || !rmbMap->getVirtualAddress() || rmbMap->getLength() < 0x100U ||
+        !restartMap || !restartMap->getVirtualAddress() || restartMap->getLength() < 4U ||
+        !mbaMap || !mbaMap->getVirtualAddress() || mbaMap->getLength() < kMbaBytes) {
+        IOLog("CB-AA n=4 map-failed q6=%u rmb=%u restart=%u mba=%u\n",
+              unsigned(q6Map != nullptr), unsigned(rmbMap != nullptr),
+              unsigned(restartMap != nullptr), unsigned(mbaMap != nullptr));
+        releaseMaps();
+        return;
+    }
+    uintptr_t q6 = static_cast<uintptr_t>(q6Map->getVirtualAddress());
+    uintptr_t rmb = static_cast<uintptr_t>(rmbMap->getVirtualAddress());
+    uintptr_t restart = static_cast<uintptr_t>(restartMap->getVirtualAddress());
+
+    IOLog("CB-AA n=4 pre q6 reset=%x gfmux=%x pwr=%x mem=%x xo=%x bhs=%x bhs62=%x\n",
+          readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+          readMmio(q6, 0x34), readMmio(q6, 0x38), readMmio(q6, 0x78),
+          readMmio(q6, 0xc4));
+    IOLog("CB-AA n=4 pre rmb image=%x pbl=%x cmd=%x status=%x meta=%x code=%x/%x proto=%x restart=%x\n",
+          readMmio(rmb, 0x00), readMmio(rmb, 0x04), readMmio(rmb, 0x08),
+          readMmio(rmb, 0x0c), readMmio(rmb, 0x10), readMmio(rmb, 0x14),
+          readMmio(rmb, 0x18), readMmio(rmb, 0x1c), readMmio(restart, 0));
+
+    volatile uint32_t *mbaDst = reinterpret_cast<volatile uint32_t *>(
+        mbaMap->getVirtualAddress());
+    const uint32_t *mbaSrc = reinterpret_cast<const uint32_t *>(cb_mba_image);
+    const uintptr_t words = imageBytes / 4U;
+    for (uintptr_t i = 0; i < words; ++i) mbaDst[i] = mbaSrc[i];
+    volatile uint8_t *mbaDstBytes = reinterpret_cast<volatile uint8_t *>(mbaDst);
+    for (uintptr_t i = words * 4U; i < imageBytes; ++i) mbaDstBytes[i] = cb_mba_image[i];
+    __asm__ volatile("dsb sy" ::: "memory");
+    bool copyOk = true;
+    for (uintptr_t i = 0; i < words; ++i) {
+        if (mbaDst[i] != mbaSrc[i]) { copyOk = false; break; }
+    }
+    if (copyOk) {
+        for (uintptr_t i = words * 4U; i < imageBytes; ++i) {
+            if (mbaDstBytes[i] != cb_mba_image[i]) { copyOk = false; break; }
+        }
+    }
+    IOLog("CB-AA n=4 mba size=%u base=%x magic=%x copy=%u\n",
+          static_cast<unsigned>(imageBytes), static_cast<unsigned>(kMbaBase),
+          magic, unsigned(copyOk));
+    if (!copyOk) { releaseMaps(); return; }
+
+    // Linux pil_mss_reset_load_mba assigns the 1 MiB MBA/DP pool to the
+    // subsystem VMID before reset; qcom,mem-protect-id is 0xF on MSM8998.
+    int assignStatus = -1;
+    if (lowScm) {
+        const uint64_t lowPhys = kMbaBase + 0x100000ULL;
+        uint8_t *lowPage = reinterpret_cast<uint8_t *>(
+            static_cast<uintptr_t>(mbaMap->getVirtualAddress()) + 0x100000ULL);
+        const uint64_t staticPhys = ml_static_vtop(
+            reinterpret_cast<uintptr_t>(cbScmArgsPage));
+        IOLog("CB-AD n=4 scm page static=%llx low=%llx\n",
+              static_cast<unsigned long long>(staticPhys),
+              static_cast<unsigned long long>(lowPhys));
+        const int toMss = cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidHlos, kScmVmidMssMsa,
+            kScmPermRead | kScmPermWrite, kMbaBase, 0x100000ULL, false);
+        const int toHlos = toMss == 0 ? cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidMssMsa, kScmVmidHlos,
+            kScmPermRead | kScmPermWrite | kScmPermExec, kMbaBase, 0x100000ULL, false) : -1;
+        const int finalMss = toHlos == 0 ? cbScmAssignMbaInPage(
+            lowPage, lowPhys, kScmVmidHlos, kScmVmidMssMsa,
+            kScmPermRead | kScmPermWrite, kMbaBase, 0x100000ULL, false) : -1;
+        IOLog("CB-AD n=4 scm roundtrip mss=%d hlos=%d final=%d mask=%x\n",
+              toMss, toHlos, finalMss, static_cast<unsigned>(cbScmVersionMask));
+        assignStatus = finalMss;
+        mbaMap->release();
+        mbaMap = nullptr;
+    } else {
+        mbaMap->release();
+        mbaMap = nullptr;
+        assignStatus = cbScmAssignMba(kMbaBase, 0x100000ULL);
+    }
+    IOLog("CB-AA n=4 scm assign=%d mask=%x\n",
+          assignStatus, static_cast<unsigned>(cbScmVersionMask));
+    if (assignStatus != 0) { releaseMaps(); return; }
+
+    writeMmio(restart, 0, 0u);
+    __asm__ volatile("dsb sy" ::: "memory");
+    IODelay(2);
+    writeMmio(rmb, 0x00, static_cast<uint32_t>(kMbaBase));
+    writeMmio(rmb, 0x14, 0u);
+    writeMmio(rmb, 0x18, 0u);
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOLog("CB-AA n=4 loaded rmb image=%x code=%x/%x restart=%x\n",
+          readMmio(rmb, 0x00), readMmio(rmb, 0x14), readMmio(rmb, 0x18),
+          readMmio(restart, 0));
+    uint32_t strap = readMmio(q6, 0x110);
+    if (strapAcc) {
+        writeMmio(q6, 0x110, 0x20u);
+        __asm__ volatile("dsb sy" ::: "memory");
+        IOLog("CB-AE n=4 strap pre=%x post=%x\n", strap, readMmio(q6, 0x110));
+    } else {
+        IOLog("CB-AE n=4 strap pre=%x\n", strap);
+    }
+    uint32_t reset = readMmio(q6, 0x14);
+    writeMmio(q6, 0x14, reset | 0x7u);
+
+    uint32_t xo = readMmio(q6, 0x38);
+    if ((xo & 1u) == 0u) writeMmio(q6, 0x38, xo | 1u);
+    for (unsigned i = 0; i < 200; ++i) {
+        xo = readMmio(q6, 0x38);
+        if ((xo & (1u << 31)) == 0u) break;
+        IODelay(1);
+    }
+    const bool xoOk = (xo & (1u << 31)) == 0u;
+    IOLog("CB-AA n=4 xo=%x ok=%u\n", xo, unsigned(xoOk));
+    if (!xoOk) { releaseMaps(); return; }
+
+    uint32_t pwr = readMmio(q6, 0x30);
+    pwr |= (1u << 24);
+    writeMmio(q6, 0x30, pwr);
+    __asm__ volatile("dsb sy" ::: "memory");
+    IODelay(1);
+    uint32_t bhs62 = 0;
+    for (unsigned i = 0; i < 200; ++i) {
+        bhs62 = readMmio(q6, 0xc4);
+        if ((bhs62 & 1u) != 0u) break;
+        IODelay(1);
+    }
+    const bool bhsOk = (bhs62 & 1u) != 0u;
+    IOLog("CB-AA n=4 bhs62=%x ok=%u\n", bhs62, unsigned(bhsOk));
+    if (!bhsOk) { releaseMaps(); return; }
+
+    pwr |= (1u << 25);
+    writeMmio(q6, 0x30, pwr);
+    pwr = readMmio(q6, 0x30);
+    pwr &= ~(1u << 22);
+    writeMmio(q6, 0x30, pwr);
+    pwr |= (1u << 18) | (1u << 19);
+    writeMmio(q6, 0x30, pwr);
+    uint32_t mem = readMmio(q6, 0x34);
+    for (int bit = 28; bit >= 0; --bit) {
+        mem |= (1u << bit);
+        writeMmio(q6, 0x34, mem);
+        mem = readMmio(q6, 0x34);
+        IODelay(1);
+    }
+    IOLog("CB-AA n=4 mempwr=%x\n", mem);
+    pwr = readMmio(q6, 0x30);
+    pwr &= ~(1u << 21);
+    writeMmio(q6, 0x30, pwr);
+    pwr &= ~(1u << 20);
+    writeMmio(q6, 0x30, pwr);
+    reset = readMmio(q6, 0x14);
+    if (holdReset) {
+        IOLog("CB-AA n=4 hold reset=%x gfmux=%x pwr=%x mem=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(q6, 0x34));
+        if (abDiag) {
+            constexpr uint64_t kHaltBases[3] = {0x01f63000ULL, 0x01f65000ULL, 0x01f64000ULL};
+            uint32_t haltVals[3][3] = {};
+            unsigned haltOk[3] = {};
+            for (int i = 0; i < 3; ++i) {
+                IOMemoryMap *hm = mapPhysical(kHaltBases[i], 0x10U);
+                if (hm && hm->getVirtualAddress() && hm->getLength() >= 0x10U) {
+                    uintptr_t hb = static_cast<uintptr_t>(hm->getVirtualAddress());
+                    haltVals[i][0] = readMmio(hb, 0x0);
+                    haltVals[i][1] = readMmio(hb, 0x4);
+                    haltVals[i][2] = readMmio(hb, 0x8);
+                    haltOk[i] = 1;
+                }
+                if (hm) hm->release();
+            }
+            IOLog("CB-AP n=4 halt q6=%x/%x/%x ok=%u modem=%x/%x/%x ok=%u nc=%x/%x/%x ok=%u\n",
+                  haltVals[0][0], haltVals[0][1], haltVals[0][2], haltOk[0],
+                  haltVals[1][0], haltVals[1][1], haltVals[1][2], haltOk[1],
+                  haltVals[2][0], haltVals[2][1], haltVals[2][2], haltOk[2]);
+            IOLog("CB-AP n=4 q6 rst_evb=%x dbg_cfg=%x strap=%x\n",
+                  readMmio(q6, 0x10), readMmio(q6, 0x18), readMmio(q6, 0x110));
+            if (haltTest) {
+                IOMemoryMap *hm = mapPhysical(0x01f65000ULL, 0x10U);
+                if (hm && hm->getVirtualAddress() && hm->getLength() >= 0x10U) {
+                    uintptr_t hb = static_cast<uintptr_t>(hm->getVirtualAddress());
+                    const uint32_t preReq = readMmio(hb, 0x0);
+                    const uint32_t preAck = readMmio(hb, 0x4);
+                    const uint32_t preIdle = readMmio(hb, 0x8);
+                    writeMmio(hb, 0x0, 1u);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    uint32_t ack = 0;
+                    unsigned loops = 0;
+                    for (loops = 0; loops < 2000; ++loops) {
+                        ack = readMmio(hb, 0x4);
+                        if (ack != 0u) break;
+                        IODelay(50);
+                    }
+                    const uint32_t idle = readMmio(hb, 0x8);
+                    IOLog("CB-AQ n=4 halt-modem pre=%x/%x/%x post-req=%x ack=%x idle=%x loops=%u\n",
+                          preReq, preAck, preIdle, readMmio(hb, 0x0), ack, idle, loops);
+                    writeMmio(hb, 0x0, 0u);
+                    __asm__ volatile("dsb sy" ::: "memory");
+                    IOLog("CB-AQ n=4 halt-modem clear req=%x ack=%x idle=%x\n",
+                          readMmio(hb, 0x0), readMmio(hb, 0x4), readMmio(hb, 0x8));
+                } else {
+                    IOLog("CB-AQ n=4 halt-modem map-failed\n");
+                }
+                if (hm) hm->release();
+            }
+            IOMemoryMap *imem = mapPhysical(0x146bf000ULL, 0x1000U);
+            if (imem && imem->getVirtualAddress() && imem->getLength() >= 0x1000U) {
+                uintptr_t im = static_cast<uintptr_t>(imem->getVirtualAddress());
+                IOLog("CB-AP n=4 imem rr=%x dload=%x md=%x/%x pil=%08x/%08x/%x/%x/%x\n",
+                      readMmio(im, 0x65c), readMmio(im, 0x1c),
+                      readMmio(im, 0x10), readMmio(im, 0x14),
+                      readMmio(im, 0x94c), readMmio(im, 0x950),
+                      readMmio(im, 0x954), readMmio(im, 0x958), readMmio(im, 0x95c));
+                imem->release();
+            } else {
+                IOLog("CB-AP n=4 imem map-failed\n");
+                if (imem) imem->release();
+            }
+        }
+        releaseMaps();
+        return;
+    }
+    uint32_t gfmux = readMmio(q6, 0x20);
+    if (splitRelease) {
+        // Diagnostic only.  LineageOS/stock __pil_q6v55_reset clears
+        // CORE_ARES and STOP_CORE in one write and then sets GFMUX.  The
+        // mainline driver splits that write; this mode separates core clock
+        // enable (STOP_CORE still set) from execution start (STOP_CORE clear).
+        reset &= ~(1u << 1);
+        writeMmio(q6, 0x14, reset);
+        __asm__ volatile("dsb sy" ::: "memory");
+        IODelay(50000);
+        IOLog("CB-AG n=4 core-release reset=%x gfmux=%x pwr=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30));
+        IODelay(50000);
+        gfmux = readMmio(q6, 0x20);
+        gfmux |= (1u << 1);
+        writeMmio(q6, 0x20, gfmux);
+        __asm__ volatile("dsb sy" ::: "memory");
+        IODelay(50000);
+        IOLog("CB-AG n=4 clock-stopped reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+        IODelay(50000);
+        reset = readMmio(q6, 0x14);
+        reset &= ~1u;
+        writeMmio(q6, 0x14, reset);
+        __asm__ volatile("dsb sy" ::: "memory");
+        if (earlyRmb) {
+            const uint64_t t0 = mach_absolute_time();
+            uint32_t pbl0 = readMmio(rmb, 0x04);
+            uint32_t mba0 = readMmio(rmb, 0x0c);
+            uint64_t ns0 = 0;
+            absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns0);
+            IOLog("CB-AJ n=4 s0 us=%llu pbl=%x mba=%x\n",
+                  static_cast<unsigned long long>(ns0 / 1000u), pbl0, mba0);
+            const unsigned sampleUs[] = {500u, 1000u, 2000u, 4000u, 8000u,
+                                         16000u, 32000u, 64000u};
+            for (unsigned i = 0; i < sizeof(sampleUs) / sizeof(sampleUs[0]); ++i) {
+                uint64_t ticks = 0;
+                clock_interval_to_absolutetime_interval(
+                    sampleUs[i], kMicrosecondScale, &ticks);
+                const uint64_t deadline = t0 + ticks;
+                while (mach_absolute_time() < deadline) {
+                    __asm__ volatile("yield" ::: "memory");
+                }
+                const uint32_t pbl = readMmio(rmb, 0x04);
+                const uint32_t mba = readMmio(rmb, 0x0c);
+                uint64_t ns = 0;
+                absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+                IOLog("CB-AJ n=4 s%u us=%llu pbl=%x mba=%x\n", i + 1,
+                      static_cast<unsigned long long>(ns / 1000u), pbl, mba);
+            }
+            if (lateRmb) {
+                const unsigned lateMs[] = {72u, 80u, 88u, 96u, 104u, 112u, 120u, 128u};
+                unsigned next = 0;
+                bool readySeen = false;
+                uint64_t readyUs = 0;
+                uint32_t readyMba = 0;
+                while (next < sizeof(lateMs) / sizeof(lateMs[0])) {
+                    uint64_t ticks = 0;
+                    clock_interval_to_absolutetime_interval(
+                        lateMs[next], kMillisecondScale, &ticks);
+                    if (mach_absolute_time() < t0 + ticks) {
+                        IOSleep(1);
+                        continue;
+                    }
+                    const uint32_t pbl = readMmio(rmb, 0x04);
+                    const uint32_t mba = readMmio(rmb, 0x0c);
+                    uint64_t ns = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+                    const uint64_t us = ns / 1000u;
+                    IOLog("CB-AK n=4 s%u us=%llu pbl=%x mba=%x\n",
+                          lateMs[next], static_cast<unsigned long long>(us), pbl, mba);
+                    if (pbl == 1u && (mba == 1u || mba == 2u)) {
+                        readySeen = true;
+                        readyUs = us;
+                        readyMba = mba;
+                        if (postReady) break;
+                    }
+                    do { ++next; } while (next < sizeof(lateMs) / sizeof(lateMs[0]) &&
+                                           us >= static_cast<uint64_t>(lateMs[next]) * 1000u);
+                }
+                if (!postReady) {
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog("CB-AK n=4 rmb-done us=%llu\n",
+                          static_cast<unsigned long long>(endNs / 1000u));
+                } else if (!readySeen) {
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog(mdtAuth ? "CB-AM n=4 not-ready us=%llu\n"
+                                  : "CB-AL n=4 not-ready us=%llu\n",
+                          static_cast<unsigned long long>(endNs / 1000u));
+                    releaseMaps();
+                    return;
+                } else if (mdtAuth) {
+                    IOLog("CB-AM n=4 ready us=%llu pbl=1 mba=%x\n",
+                          static_cast<unsigned long long>(readyUs), readyMba);
+                    w1MssMdtAuth(rmb);
+                    releaseMaps();
+                    return;
+                } else {
+                    IOLog("CB-AL n=4 ready us=%llu pbl=1 mba=%x\n",
+                          static_cast<unsigned long long>(readyUs), readyMba);
+                    uint32_t lastPbl = 1u, lastMba = readyMba;
+                    bool changed = false;
+                    const unsigned stepMs = 10u;
+                    const unsigned steps = 40u;
+                    for (unsigned s = 1; s <= steps; ++s) {
+                        uint64_t ticks = 0;
+                        clock_interval_to_absolutetime_interval(
+                            (readyUs / 1000u) + s * stepMs, kMillisecondScale, &ticks);
+                        while (mach_absolute_time() < t0 + ticks) {
+                            IOSleep(1);
+                        }
+                        uint64_t ns = 0;
+                        absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+                        const uint64_t us = ns / 1000u;
+                        if ((s % 5u) == 0u) {
+                            IOLog("CB-AL n=4 alive us=%llu\n",
+                                  static_cast<unsigned long long>(us));
+                        }
+                        const uint32_t pbl = readMmio(rmb, 0x04);
+                        const uint32_t mba = readMmio(rmb, 0x0c);
+                        if (pbl != lastPbl || mba != lastMba) {
+                            changed = true;
+                            IOLog("CB-AL n=4 chg us=%llu pbl=%x(%d) mba=%x(%d)\n",
+                                  static_cast<unsigned long long>(us),
+                                  pbl, static_cast<int32_t>(pbl),
+                                  mba, static_cast<int32_t>(mba));
+                            lastPbl = pbl;
+                            lastMba = mba;
+                            if (static_cast<int32_t>(pbl) < 0 ||
+                                static_cast<int32_t>(mba) < 0) {
+                                break;
+                            }
+                        }
+                    }
+                    uint64_t endNs = 0;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
+                    IOLog("CB-AL n=4 obs-done us=%llu pbl=%x(%d) mba=%x(%d) chg=%u timeout=%u\n",
+                          static_cast<unsigned long long>(endNs / 1000u),
+                          lastPbl, static_cast<int32_t>(lastPbl),
+                          lastMba, static_cast<int32_t>(lastMba),
+                          unsigned(changed), unsigned(!changed));
+                    releaseMaps();
+                    return;
+                }
+            }        }
+        IODelay(50000);
+        IOLog("CB-AG n=4 exec-release reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+        IODelay(50000);
+    } else {
+        reset &= ~((1u << 1) | (1u << 0));
+        writeMmio(q6, 0x14, reset);
+        if (steppedRelease) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            IODelay(50000);
+            IOLog("CB-AC n=4 release reset=%x gfmux=%x pwr=%x mem=%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+                  readMmio(q6, 0x34));
+            IODelay(50000);
+            IOLog("CB-AC n=4 clock-pre reset=%x gfmux=%x pwr=%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30));
+            IODelay(50000);
+        }
+        gfmux |= (1u << 1);
+        writeMmio(q6, 0x20, gfmux);
+        if (steppedRelease) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            IODelay(50000);
+            IOLog("CB-AC n=4 clock-post reset=%x gfmux=%x pwr=%x rmb=%x/%x\n",
+                  readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+                  readMmio(rmb, 0x04), readMmio(rmb, 0x0c));
+            IODelay(50000);
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOLog("CB-AA n=4 start reset=%x gfmux=%x pwr=%x\n",
+          reset, gfmux, readMmio(q6, 0x30));
+
+    uint32_t pbl = 0, mbaStatus = 0;
+    uint32_t lastPbl = 0xffffffffu, lastMba = 0xffffffffu;
+    for (unsigned ms = 0; ms <= 1000; ++ms) {
+        pbl = readMmio(rmb, 0x04);
+        mbaStatus = readMmio(rmb, 0x0c);
+        if (pbl != lastPbl || mbaStatus != lastMba || ms == 0 || ms == 1 ||
+            ms == 2 || ms == 5 || ms == 10 || ms == 20 || ms == 50 ||
+            ms == 100 || ms == 200 || ms == 500 || ms == 1000) {
+            IOLog("CB-AA n=4 post ms=%u pbl=%x mba=%x cmd=%x code=%x/%x debug=%x q6=%x/%x/%x\n",
+                  ms, pbl, mbaStatus, readMmio(rmb, 0x08), readMmio(rmb, 0x14),
+                  readMmio(rmb, 0x18), readMmio(rmb, 0x20), readMmio(q6, 0x14),
+                  readMmio(q6, 0x20), readMmio(q6, 0x30));
+        }
+        lastPbl = pbl;
+        lastMba = mbaStatus;
+        if (pbl != 0u) break;
+        IODelay(1000);
+    }
+    IOLog("CB-AA n=4 pbl=%x\n", pbl);
+    if (pbl != 1u) { releaseMaps(); return; }
+
+    for (unsigned ms = 0; ms <= 5000; ++ms) {
+        const uint32_t before = mbaStatus;
+        mbaStatus = readMmio(rmb, 0x0c);
+        if (mbaStatus != before || ms == 0 || ms == 1 || ms == 2 || ms == 5 ||
+            ms == 10 || ms == 20 || ms == 50 || ms == 100 || ms == 200 ||
+            ms == 500 || ms == 1000 || ms == 2000 || ms == 5000) {
+            IOLog("CB-AA n=4 mba-poll ms=%u status=%x proto=%x meta=%x debug=%x q6=%x/%x/%x\n",
+                  ms, mbaStatus, readMmio(rmb, 0x1c), readMmio(rmb, 0x10),
+                  readMmio(rmb, 0x20), readMmio(q6, 0x14), readMmio(q6, 0x20),
+                  readMmio(q6, 0x30));
+        }
+        if (mbaStatus != 0u) break;
+        IODelay(1000);
+    }
+    const bool mbaOk = mbaStatus == 1u || mbaStatus == 2u;
+    IOLog("CB-AA n=4 mba status=%x proto=%x meta=%x debug=%x ok=%u\n",
+          mbaStatus, readMmio(rmb, 0x1c), readMmio(rmb, 0x10),
+          readMmio(rmb, 0x20), unsigned(mbaOk));
+    if (mbaOk) {
+        IOLog("CB-AA n=4 post q6 reset=%x gfmux=%x pwr=%x mem=%x\n",
+              readMmio(q6, 0x14), readMmio(q6, 0x20), readMmio(q6, 0x30),
+              readMmio(q6, 0x34));
+        IOLog("CB-AA n=4 done mba=1 modem=0\n");
+    }
+    releaseMaps();
+}
+
 static void w1MssClocks(unsigned sample)
 {
     // GCC branch controls only. No Q6 or RMB accesses to a possibly unpowered domain.
@@ -2008,7 +3271,7 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 19)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -2045,6 +3308,28 @@ void inputThread(void *context, wait_result_t)
                 if (probe == 18 && sample >= 2) w1RpmOpen(sample);
                 if (probe == 19 && sample >= 2) w1RpmOpen(sample);
                 if (probe == 19 && sample == 4) w1RpmRequest(sample);
+                if (probe == 20 && sample >= 2) w1RpmOpen(sample);
+                if (probe == 20 && sample == 4) w1RpmVote(sample);
+                if (probe == 21 && sample >= 2) w1RpmOpen(sample);
+                if (probe == 21 && sample == 4) w1RpmVote(sample);
+                if (probe == 21 && sample == 4) w1MssClockEnable(sample);
+                if (probe == 22 && sample >= 2) w1RpmOpen(sample);
+                if (probe == 22 && sample == 4) w1RpmVote(sample);
+                if (probe == 22 && sample == 4) w1MssClockEnable(sample);
+                if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
+                const bool mbaStartMode = probe >= 23 && probe <= 34;
+                if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
+                if (mbaStartMode && sample == 4) w1RpmVote(sample);
+                if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
+                if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
+                if (mbaStartMode && sample == 4)
+                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
+                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,
+                                  probe == 28 || (probe >= 31 && probe <= 34),
+                                  probe == 29 || probe == 30, probe == 30,
+                                  probe >= 31 && probe <= 34,
+                                  probe >= 32 && probe <= 34,
+                                  probe == 33 || probe == 34, probe == 34);
                 w1Load(sample);
                 if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
                 if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);

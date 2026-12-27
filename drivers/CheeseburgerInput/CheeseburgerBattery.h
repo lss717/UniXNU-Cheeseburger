@@ -53,13 +53,16 @@ constexpr uint32_t kBatteryBringupDelayMs = 300U;
 constexpr uint32_t kBatteryConsoleWaitMs = 30000U;
 constexpr uint32_t kUsbConsoleDiagPortState = 12U;
 
-// Diagnostic battery modes are run with USB CDC. Do not start touching UFS or
-// PMIC state until the current host session has asserted DTR and its first log
-// frame has actually completed on the wire. A plain production build without
-// CDC requested is never gated on the debug transport.
-static inline bool batteryConsoleReady()
+// Diagnostic battery modes 1..4 prefer USB CDC so bring-up is visible on the
+// host console. Wait for the current host session to assert DTR and complete
+// its first log frame, but do not permanently disable the battery/power-source
+// service if no console attaches: after the bounded timeout, fall back to
+// local bring-up. Mode 5 is the production snapshot/publish path and is never
+// gated on the debug transport, even when serial logging is requested.
+static inline bool batteryConsoleReady(uint32_t mode)
 {
-    if (__atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
+    if (mode >= 5U ||
+        __atomic_load_n(&cheeseburger_usb_cdc_requested, __ATOMIC_ACQUIRE) == 0U) {
         return true;
     }
     const uint32_t session = __atomic_load_n(
@@ -256,8 +259,6 @@ class CheeseburgerBattery {
     uint32_t lastUsbinAdcErr_ = 0U;
     bool apsdCcFixAttempted_ = false;
     bool adapterAllowAttempted_ = false;
-    bool otgOffAttempted_ = false;
-    bool otgOffInitDone_ = false;
     ChargerSignals pendingCharger_ = {};
     bool havePendingCharger_ = false;
 
@@ -379,18 +380,19 @@ class CheeseburgerBattery {
         if (pmic_ != nullptr && (pmic_->usbinAdcEnabled() || pmic_->otgOffFixEnabled())) {
             (void)pmic_->readOtgState();
         }
-        // Explicit experiment: clear CMD_OTG.OTG_EN once at startup, before
-        // any unplug, so the DRP FSM cannot start the boost during its
-        // unattached DFP phase (measured: boost enabled after replug caused a
-        // VBUS conflict / VBUS_ERROR and prevented charging).
-        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() && !otgOffInitDone_) {
-            otgOffInitDone_ = true;
-            if (pmic_->otgStateValid() && (pmic_->otgCmd_ & 0x01U) != 0U) {
-                const bool ok = pmic_->disableOtgBoost();
-                IOLog("CB-BATT typec-otg init action=%s tick=%u cmd=%02x sts=%02x\n",
-                      ok ? "off" : "failed", ticks_,
-                      pmic_->otgCmd_, pmic_->otgStatus_);
-            }
+        // OTG boost is not adapted on this board and conflicts with charging
+        // (measured: boost enabled after replug caused a VBUS conflict /
+        // VBUS_ERROR and prevented charging).  Keep it off continuously, not
+        // merely once at startup: whenever the PMIC reports the boost command
+        // or state enabled, clear CMD_OTG.OTG_EN before publishing charger
+        // state.  disableOtgBoost() performs ownership checks, reads back and
+        // restores the captured byte on failure.
+        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() &&
+            pmic_->otgStateValid() && pmic_->otgBoostOn()) {
+            const bool ok = pmic_->disableOtgBoost();
+            IOLog("CB-BATT typec-otg keep-off action=%s tick=%u cmd=%02x sts=%02x\n",
+                  ok ? "off" : "failed", ticks_,
+                  pmic_->otgCmd_, pmic_->otgStatus_);
         }
         const uint8_t raw[10] = {
             static_cast<uint8_t>(pmic_ ? pmic_->chargerChgrStatus1_ : 0U),
@@ -442,14 +444,12 @@ class CheeseburgerBattery {
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
             adapterAllowAttempted_ = false;
-            otgOffAttempted_ = false;
         }
         if (typecAttached) {
             usbRecoveryArmed_ = false;
             usbRecoveryAttempted_ = false;
             apsdCcFixAttempted_ = false;
             adapterAllowAttempted_ = false;
-            otgOffAttempted_ = false;
         }
         prevVbusError_ = typecVbusError;
         prevUv_ = usbinUv;
@@ -485,16 +485,6 @@ class CheeseburgerBattery {
             const bool ok = pmic_->setUsbinAdapterAllow(kUsbinAdapterAllowVendorRemoval);
             IOLog("CB-BATT typec-allow action=%s tick=%u adc=%u/%umV\n",
                   ok ? "set07" : "failed", ticks_,
-                  pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
-        }
-        if (pmic_ != nullptr && pmic_->otgOffFixEnabled() &&
-            usbinUv && (typecVbusError || !typecAttached) &&
-            !otgOffAttempted_ && pmic_->usbinAdcValid_ &&
-            pmic_->usbinAdcMv_ >= kUsbinPresentMv && pmic_->otgBoostOn()) {
-            otgOffAttempted_ = true;
-            const bool ok = pmic_->disableOtgBoost();
-            IOLog("CB-BATT typec-otg action=%s tick=%u adc=%u/%umV\n",
-                  ok ? "off" : "failed", ticks_,
                   pmic_->usbinAdcRaw_, pmic_->usbinAdcMv_);
         }
 
@@ -776,6 +766,7 @@ class BatteryBringup {
     bool done_ = true;
     bool failed_ = false;
     bool consoleReady_ = false;
+    bool consoleFallback_ = false;
     uint32_t consoleWaitTicks_ = 0U;
 
     void releaseGauge()
@@ -825,6 +816,7 @@ public:
         done_ = (pmic_ == nullptr || mode_ == 0U);
         failed_ = false;
         consoleReady_ = false;
+        consoleFallback_ = false;
         consoleWaitTicks_ = 0U;
         if (mode_ != 0U) {
             IOLog("CB-BATT bringup armed mode=%u delay_ms=%u cdc_wait=%u\n",
@@ -836,26 +828,25 @@ public:
     bool tick()
     {
         if (done_ || failed_ || pmic_ == nullptr) return false;
-        const bool consoleReady = batteryConsoleReady();
-        if (!consoleReady_) {
+        const bool consoleReady = batteryConsoleReady(mode_);
+        if (!consoleReady_ && !consoleFallback_) {
             if (!consoleReady) {
                 consoleWaitTicks_++;
                 if (consoleWaitTicks_ * kBatteryStageGapMs >= kBatteryConsoleWaitMs) {
-                    IOLog("CB-BATT bringup mode=%u stage=com-ready result=failed timeout_ms=%u\n",
+                    IOLog("CB-BATT bringup mode=%u stage=com-ready timeout_ms=%u fallback=1\n",
                           mode_, kBatteryConsoleWaitMs);
-                    releaseGauge();
-                    done_ = true;
-                    failed_ = true;
-                    return false;
+                    consoleFallback_ = true;
+                } else {
+                    return true;
                 }
-                return true;
+            } else {
+                consoleReady_ = true;
+                consoleWaitTicks_ = 0U;
+                const uint32_t session = __atomic_load_n(
+                    &cheeseburger_usb_console_diag[kUsbConsoleDiagPortState], __ATOMIC_ACQUIRE);
+                IOLog("CB-BATT bringup mode=%u console-ready=1 session=%x\n", mode_, session);
             }
-            consoleReady_ = true;
-            consoleWaitTicks_ = 0U;
-            const uint32_t session = __atomic_load_n(
-                &cheeseburger_usb_console_diag[kUsbConsoleDiagPortState], __ATOMIC_ACQUIRE);
-            IOLog("CB-BATT bringup mode=%u console-ready=1 session=%x\n", mode_, session);
-        } else if (!consoleReady) {
+        } else if (consoleReady_ && !consoleReady) {
             consoleReady_ = false;
             consoleWaitTicks_ = 0U;
             IOLog("CB-BATT bringup mode=%u console-lost waiting\n", mode_);
@@ -985,6 +976,7 @@ public:
         done_ = true;
         failed_ = false;
         consoleReady_ = false;
+        consoleFallback_ = false;
         consoleWaitTicks_ = 0U;
     }
 };
