@@ -1407,7 +1407,7 @@ fault, overlap and duplicate names.
 The stock `NON-HLOS.bin` (111,333,376 B, SHA-256 `75ff67a0...b8cb732d`) is
 FAT16 with 4096-byte sectors, 4 sectors/cluster (16 KiB clusters), two FAT
 copies and 512 root entries. Its BPB declares 28,160 sectors but the supplied
-image contains 27,180 sectors: 979 trailing sectors (4,009,984 B) are not
+image contains 27,181 sectors: 979 trailing sectors (4,009,984 B) are not
 present. Every reachable directory/file extent is still inside the source
 (the last live cluster ends exactly at byte 111,333,376), and any truncation
 that cuts a used cluster is rejected.
@@ -1429,3 +1429,38 @@ are unique; the parser reports duplicates and refuses ambiguous resolution.
 `MSM8998.LA.1.1.c6-00017-STD.PROD-1.271073.1.277412.1`, timestamp
 `2020-12-03 03:28:31` and Version `1.0`. The full report is outside Git at
 `E:\WindowsData\Project\ios16\img\ab-runs\a0-a1-modem-20261227\nonhlos-fat-audit.json`.
+
+### A0 host-side read-only collector (implemented, not executed here)
+
+`scripts/cheeseburger_a0_modem_probe.py` is the host-side collector for an
+already-authorized same-device recovery ADB session. It never calls
+`fastboot`, `adb root`, mount, reboot, write, or read the modem partition
+body. It uses `adb -s SERIAL exec-out` only for `readlink -f`, small sysfs
+`cat` attributes, and bounded `dd` reads of the parent disk's GPT metadata
+blocks. The required command is:
+
+```text
+python scripts/cheeseburger_a0_modem_probe.py --serial <RECOVERY_SERIAL> --output <host-report.json>
+```
+
+Acceptance is strict: both configured `by-name/modem` paths must exist and
+resolve to the same `/dev/block/sdXk`; sysfs `partition`, `start`, `size`,
+parent disk, SCSI address/LUN, logical block size and disk capacity must
+match; sysfs 512-byte sectors are converted to logical-block LBAs; the
+partition size must be `0x6e00000` (115,343,360 B = 28,160 × 4096 B) as
+confirmed by the read-only fastboot query. The tool then reads only LBA 0
+(MBR), LBA 1 (primary GPT header), primary entry table, the last LBA
+(backup GPT header), and the backup entry table, caps every read, verifies
+that all metadata is outside `[first_usable_lba,last_usable_lba]`, and
+reuses `audit_gpt` for primary/backup CRC, table, GUID, unique-name,
+non-overlap and boundary consistency. It additionally checks that the
+single GPT `modem` entry's index and start/end match sysfs. Fastboot's
+`partition-type:modem=raw` is recorded only as bootloader reporting and is
+not treated as filesystem evidence; the report deliberately sets
+`filesystem_verified=false` and `firmware_body_read=false`.
+
+Mock tests in `tests/build/test_cheeseburger_a0_modem_probe.py` cover the
+valid path, missing/disagreeing aliases, sysfs path/number/size/LBA
+mismatches, bad primary/backup GPT data, entry-table overlap, missing modem
+entry, forbidden-command absence and the existing LUN0 negative sample.
+They make no ADB or device calls.

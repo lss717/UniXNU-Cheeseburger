@@ -215,6 +215,7 @@ class FatVolume:
             "available_clusters": self.available_clusters,
             "data_offset": self.data_offset,
             "source_bytes": self.size,
+            "available_sectors": self.size // self.bytes_per_sector,
             "declared_volume_bytes": self.total_sectors * self.bytes_per_sector,
             "trailing_missing_sectors": self.trailing_missing_sectors,
             "trailing_missing_bytes": self.trailing_missing_bytes,
@@ -621,6 +622,11 @@ def _decode_gpt_header(block):
         "entry_size": entry_size,
         "entries_crc": entries_crc,
     }
+
+
+def decode_gpt_header(block):
+    """Public, read-only validation of one GPT header block."""
+    return _decode_gpt_header(block)
 
 
 def _parse_gpt_entries(entries_bytes, header):
