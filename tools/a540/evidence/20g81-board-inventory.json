@@ -176,6 +176,7 @@
           710000000
         ],
         "corners": 8,
+        "cpr_enable_present": true,
         "ctrl_name": "gfx",
         "floor_to_ceiling_max_range_uv": [
           40000,
@@ -205,6 +206,7 @@
           4
         ],
         "holder_path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+        "hw_closed_loop_property_present": false,
         "mem_acc_supply": {
           "acc_sel_l1_bit_pos": 0,
           "acc_sel_l1_bit_size": 1,
@@ -1012,6 +1014,10 @@
           "frequency_hz": 27000000,
           "index": 7
         }
+      ],
+      "regulator_names": [
+        "vddcx",
+        "vdd"
       ],
       "zap_shader": "a540_zap"
     },

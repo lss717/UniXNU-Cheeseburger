@@ -316,3 +316,16 @@ promote the A2b.7 zero offsets into `model_input`.
 the pinned XNU source and the compact A2b.7 evidence. It records
 `source_recheck=verified`, `mapping_contract=verified-source-contract` and the
 same three missing-proof blockers; it is not an accepted write or power permit.
+
+## A2b.9 offset sensitivity and power-lease evidence
+
+`20g81-a2b9-offset-experiment.json` compares missing offsets, the A2b.7
+observed all-zero offsets and two synthetic nonzero perturbations through the
+pinned PVT1/LinageOS CPR4-v2 arithmetic. It reproduces the four Android
+open-loop points `586000/668000/802000/964000 uV`, shows that offsets do not
+change open-loop voltage or closed-loop enable, and records per-corner target
+quotient deltas. The file is explicitly `experimental_only=true`,
+`authorization_effect=none`, `write_permit=false` and cannot satisfy the
+capture access-proof contract. `20g81-board-inventory.json` now also records
+the PVT1 `qcom,cpr-enable`/`qcom,cpr-hw-closed-loop` presence and the KGSL
+regulator order `[vddcx,vdd]`.

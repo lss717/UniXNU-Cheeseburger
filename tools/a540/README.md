@@ -165,6 +165,16 @@ reviewed evidence for XPU/TZ read policy, read side-effect freedom and
 owner/quiescence. Bare permission/owner booleans are rejected. The A2b.7 values
 remain blocked and are not CPR4 or power-write authority.
 
+The A2b.9 CPR4 offset sensitivity experiment and GX supply-lease state-machine
+work is in [A540-GPU-A2B9-OFFSET-AND-POWER-LEASE.md](A540-GPU-A2B9-OFFSET-AND-POWER-LEASE.md).
+`a2b9_offset_experiment.py` keeps the A2b.7 bridge blocked while comparing
+missing, zero and perturbed offset cases per GFX corner; the output is
+experimental only and cannot enter the capture/authorization path.
+`CheeseburgerGpuPowerLeaseCore.h` adds the missing transaction coordinator for
+the PM8005 S1 -> CPR4 gfx_corner -> mem-acc -> shared MX/rwmx -> root-clock
+dependency order, using the existing `MxVoteManager` and injected offline
+providers, with reverse rollback and retained-resource outcomes.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
