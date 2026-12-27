@@ -434,3 +434,13 @@ found. It also records that PM8005 COMMON2 `get_voltage` is a cached setpoint
 and CPR3 `get_voltage` is a corner selector, so no independent actual-rail or
 power-good observation exists. The report remains offline-only with
 `hardware_access=false`, `runtime_write_permit=false` and no new image.
+
+## A2b.17 rail-read and W1/RPM transport design
+
+`20g81-a2b17-rail-rpm-design.json` records the same-value no-op write counts,
+the absence of a platform-proven PM8005 S1 VREG_OK/PGOOD or VADC/RRADC
+channel, the VADC/RRADC conversion/config write requirements, and the current
+XNU USBIN_V-only RRADC path. It also pins the mainline W1 direct-ring call
+sites and the proposed single-owner `RpmTransport` / owner RX dispatch /
+Active-Sleep baseline / `SharedRpmOwner` handoff design. All flags remain
+offline, non-authorizing and image-free.

@@ -265,3 +265,15 @@ ext4 data. They also pin the local Mesa patch, stage-link negative cases,
 function-constant provenance, corpus counts, and the static SMMU/LineageOS
 inventory. The real-input checks still need the external files described by
 the manifest.
+
+The A2b.17 rail-read and W1/RPM transport design audit is in
+[A540-GPU-A2B17-RAIL-READ-AND-RPM-TRANSPORT.md](A540-GPU-A2B17-RAIL-READ-AND-RPM-TRANSPORT.md).
+It pins the same-value `NoChange` path: the provider performs zero bus writes
+and the A2b.13 lease performs only enable/disable writes, never a voltage pair.
+It finds no VREG_OK/PGOOD binding or VADC/RRADC channel for PM8005 S1; the
+existing XNU RRADC path is USBIN_V-only and needs trigger/continuous writes.
+No PM8005 rail-read or write experiment is justified. The remaining work is an
+independent mainline W1/RPM single-transport design: one ring/IRQ owner, one
+RpmTransport, owner-only handshake and RX dispatch, authoritative Active/Sleep
+baseline capture, and one SharedRpmOwner/MxVoteManager handoff for Wi-Fi and
+future GPU clients. No Wi-Fi or mainline code is changed here.
