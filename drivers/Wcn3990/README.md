@@ -1625,8 +1625,11 @@ load, Q6 read or remote-start operation, and does not change Data or OTG.
 Properties are `ufs-modem-verify-requested`, `ufs-modem-verify-ok`,
 `ufs-modem-verify-stage`, `ufs-modem-verify-files`, `ufs-modem-verify-bytes`,
 `ufs-modem-verify-reads`, `ufs-modem-verify-blocks`,
-`ufs-modem-verify-elapsed-us`, `ufs-modem-verify-peak-bytes` and
-`ufs-modem-verify-failed-file`. Stage values are: 0 pass; 1 prerequisite or
+`ufs-modem-verify-elapsed-us`, `ufs-modem-verify-peak-bytes`,
+`ufs-modem-verify-failed-file`, `ufs-modem-verify-failed-attributes`,
+`ufs-modem-verify-failed-size`, `ufs-modem-verify-failed-cluster`,
+`ufs-modem-verify-expected-size`, `ufs-modem-verify-cluster-max` and
+`ufs-modem-verify-metadata-mask`. Stage values are: 0 pass; 1 prerequisite or
 skipped request; 2 buffer allocation; 3 BPB/FAT read or mirror mismatch;
 4 root directory/`IMAGE`; 5 `IMAGE` directory chain; 6 target coverage or
 metadata; 7 segment chain/read/budget; 8 SHA-256 mismatch; 9 thread start.
@@ -1684,7 +1687,20 @@ rule there was no retry, no SCM and no modem load. Evidence is under
 `com.txt` SHA-256 `c2153f3085e163b63024e5009f170d15b433a444fa1cc0d6afb973a3ad323a5e`,
 `summary.json` `5ab767b3533863a235272c4a996acd7a1923acd31cc944a0c36cdc927eb0944d`
 and `key-lines.txt` `b23cb4d2e3e4fcf2e05a447ae0f79b8ff936ddb8d81aa6b72d45675fc6c11403`.
-The next minimal step is a metadata-detail diagnostic that logs actual versus
-expected attribute, size and cluster for the first rejected target, then
-reconciles the live `IMAGE` directory against the offline AM manifest before
-any file-hash run is attempted again.
+
+The following metadata-detail implementation addresses that stop point. On
+the first rejected target it classifies the failure as `target-attrs`,
+`target-size` or `target-cluster`, logs `CUFSMODVFY detail f=... name=...
+attr=0x.. attr-bad=.. size=.. expected-size=.. size-bad=.. cluster=..
+cluster-max=.. cluster-bad=.. mask=..`, and publishes the actual/expected
+values plus mask bit 0=attributes, bit 1=size, bit 2=cluster. The pure mask
+helper has host negative coverage. A new diagnostic image was packed from
+commit `edc17afd` at
+`E:\WindowsData\Project\ios16\img\ab-runs\a3-metadata-detail-edc17afd-20261227-1610\cheeseburger-edc17afd-20g81-a3-metadata-detail.img`
+(81,383,424 B; SHA-256
+`684151da6aa104f377719c94e3e73ba1a74cea77b7063f38f22d4287e9b84dc3`).
+Its command line is again 1019/1024 bytes with `cufsroot=1`,
+`cufsmodem=1`, `cufsmodemverify=1`; payload/kernel/ADT/trust verification
+is all true. This updated image is packed but not booted; one explicit A3
+detail-test instruction is still required. No file-hash run should be
+attempted if metadata validation still fails.
