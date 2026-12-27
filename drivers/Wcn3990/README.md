@@ -1455,8 +1455,8 @@ that all metadata is outside `[first_usable_lba,last_usable_lba]`, and
 reuses `audit_gpt` for primary/backup CRC, table, GUID, unique-name,
 non-overlap and boundary consistency. It additionally checks that the
 single GPT `modem` entry's index and start/end match sysfs. Fastboot's
-`partition-type:modem=raw` is recorded only as bootloader reporting and is
-not treated as filesystem evidence; the report deliberately sets
+`partition-type:modem=raw` is treated only as bootloader reporting and is
+not used as filesystem evidence; the report deliberately sets
 `filesystem_verified=false` and `firmware_body_read=false`.
 
 Mock tests in `tests/build/test_cheeseburger_a0_modem_probe.py` cover the
