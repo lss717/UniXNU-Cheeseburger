@@ -63,6 +63,7 @@
         },
         "aging_ref_corner": 8,
         "aging_ref_voltage_uv": 1088000,
+        "allow_voltage_interpolation": true,
         "calibration": {
           "actual_runtime_voltage_derivable_from_dtb": false,
           "fuse_driven": true,
@@ -90,6 +91,16 @@
         ],
         "corners": 8,
         "ctrl_name": "gfx",
+        "floor_to_ceiling_max_range_uv": [
+          40000,
+          40000,
+          40000,
+          40000,
+          40000,
+          40000,
+          50000,
+          50000
+        ],
         "fuse_base": {
           "base": "0x784000",
           "name": "fuse_base",
@@ -131,6 +142,56 @@
           2,
           2,
           2
+        ],
+        "open_loop_voltage_fuse_adjustment_by_combo_uv": [
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ],
+          [
+            60000,
+            0,
+            0,
+            0
+          ]
         ],
         "path": "/soc/cpr4-ctrl@5061000",
         "pm8005_s1": {
@@ -175,6 +236,7 @@
         ],
         "regulator_name": "gfx_corner",
         "ro_scaling_factor_bytes": 512,
+        "scaled_open_loop_voltage_as_ceiling": true,
         "target_quotients_bytes": 512,
         "vdd_supply": {
           "label": "pm8005_s1",
@@ -182,7 +244,100 @@
           "phandle": "0xd0",
           "property": "vdd-supply"
         },
-        "voltage_floor_cells": 8
+        "voltage_ceiling_by_combo_uv": [
+          [
+            716000,
+            716000,
+            772000,
+            880000,
+            908000,
+            948000,
+            1016000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ],
+          [
+            724000,
+            724000,
+            772000,
+            832000,
+            916000,
+            968000,
+            1024000,
+            1088000
+          ]
+        ],
+        "voltage_floor_cells": 8,
+        "voltage_floor_uv": [
+          516000,
+          516000,
+          532000,
+          584000,
+          632000,
+          672000,
+          712000,
+          756000
+        ],
+        "voltage_step_uv": 4000
       },
       "dependency_summary": [
         "gdsc_gpu_gx.parent-supply -> CPR4 gfx_corner (eight corners, v2)",

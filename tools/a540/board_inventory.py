@@ -463,12 +463,40 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
                               "CPR4 corner-frequencies")
     mem_acc_voltage = u32_values(cpr_holder.get("qcom,mem-acc-voltage"),
                                  "CPR4 mem-acc-voltage")
+    voltage_ceiling = u32_values(cpr_holder.get("qcom,cpr-voltage-ceiling"),
+                                 "CPR4 voltage-ceiling")
+    voltage_floor = u32_values(cpr_holder.get("qcom,cpr-voltage-floor"),
+                               "CPR4 voltage-floor")
+    fuse_voltage_adjust = u32_values(
+        cpr_holder.get("qcom,cpr-open-loop-voltage-fuse-adjustment"),
+        "CPR4 open-loop voltage fuse adjustment")
+    floor_to_ceiling_range = u32_values(
+        cpr_holder.get("qcom,cpr-floor-to-ceiling-max-range"),
+        "CPR4 floor-to-ceiling max range")
+    voltage_step_uv = _u32_scalar(cpr4, "qcom,voltage-step",
+                                  "CPR4 voltage step")
+    allow_interpolation = "qcom,allow-voltage-interpolation" in cpr_holder
+    scaled_open_loop_ceiling = (
+        "qcom,cpr-scaled-open-loop-voltage-as-ceiling" in cpr_holder)
+    fuse_combo_count = _u32_scalar(cpr_holder, "qcom,cpr-fuse-combos",
+                                   "CPR4 fuse combos")
     require(corner_count == 8 and fuse_corner_count == 4 and fuse_combos == 8,
             "CPR4 corner/fuse counts differ from the pinned eight-corner v2 layout")
     require(corner_fmax_map == [1, 3, 5, 8],
             f"CPR4 corner-fmax-map is {corner_fmax_map}, expected [1, 3, 5, 8]")
     require(len(corner_freqs) == corner_count and len(mem_acc_voltage) == corner_count,
             "CPR4 per-corner arrays do not match corner count")
+    require(voltage_step_uv == 4000,
+            f"CPR4 voltage step is {voltage_step_uv}, expected 4000 uV")
+    require(len(voltage_floor) == corner_count and
+            len(floor_to_ceiling_range) == corner_count,
+            "CPR4 floor/range arrays do not match corner count")
+    require(len(voltage_ceiling) == corner_count * fuse_combo_count,
+            "CPR4 voltage-ceiling array does not cover every fuse combo")
+    require(len(fuse_voltage_adjust) == fuse_corner_count * fuse_combo_count,
+            "CPR4 fuse adjustment array does not cover every fuse combo")
+    require(allow_interpolation and scaled_open_loop_ceiling,
+            "PVT1 CPR4 interpolation/scaled-open-loop bool properties changed")
     require(corner_freqs == [row["frequency_hz"] for row in speedbin[1:]],
             "CPR4 corner frequencies differ from the GFX FMAX table")
     require(_u32_scalar(cpr_holder, "regulator-min-microvolt", "gfx_corner min") == 1 and
@@ -495,9 +523,20 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
         "mem_acc_voltage": mem_acc_voltage,
         "target_quotients_bytes": len(cpr_holder.get("qcom,cpr-target-quotients", b"")),
         "ro_scaling_factor_bytes": len(cpr_holder.get("qcom,cpr-ro-scaling-factor", b"")),
-        "voltage_floor_cells": len(u32_values(cpr_holder.get("qcom,cpr-voltage-floor", b""),
-                                               "CPR4 voltage-floor"))
-        if "qcom,cpr-voltage-floor" in cpr_holder else 0,
+        "voltage_step_uv": voltage_step_uv,
+        "allow_voltage_interpolation": allow_interpolation,
+        "scaled_open_loop_voltage_as_ceiling": scaled_open_loop_ceiling,
+        "voltage_floor_uv": voltage_floor,
+        "voltage_ceiling_by_combo_uv": [
+            voltage_ceiling[i * corner_count:(i + 1) * corner_count]
+            for i in range(fuse_combo_count)
+        ],
+        "open_loop_voltage_fuse_adjustment_by_combo_uv": [
+            fuse_voltage_adjust[i * fuse_corner_count:(i + 1) * fuse_corner_count]
+            for i in range(fuse_combo_count)
+        ],
+        "floor_to_ceiling_max_range_uv": floor_to_ceiling_range,
+        "voltage_floor_cells": len(voltage_floor),
         "aging_ref_corner": _u32_scalar(cpr_holder, "qcom,cpr-aging-ref-corner",
                                         "CPR4 aging-ref-corner"),
         "aging_ref_voltage_uv": _u32_scalar(cpr4, "qcom,cpr-aging-ref-voltage",

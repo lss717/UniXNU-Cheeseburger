@@ -81,6 +81,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2A3.h"
 #include "CheeseburgerGpuA2B.h"
 #include "CheeseburgerGpuA2B3.h"
+#include "CheeseburgerGpuA2B4.h"
 
 using namespace cheeseburger_input;
 
@@ -824,10 +825,19 @@ public:
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
                        pmic_.owner_[0], pmic_.owner_[1], pmic_.owner_[2],
                        pmic_.rawPon_, pmic_.rawGpio5_, pmic_.rawGpio6_);
-                // A2b.3 is deliberately invoked only after the shared PMIC
-                // manager is live.  It is default-off and never changes
-                // input/startup success.
-                cheeseburger_gpu_a2b3_io::runGpuA2B3Once(pmic_);
+                // A2b.3/A2b.4 are deliberately invoked only after the shared
+                // PMIC manager is live.  They are default-off and never change
+                // input/startup success.  A2b.4 selection is exclusive with
+                // A2b.3; its gate rejects any mixed probe arguments.
+                uint32_t a2b4_requested = 0U;
+                const bool a2b4_selected = PE_parse_boot_argn(
+                    "cb-gpu-a2b4", &a2b4_requested, sizeof(a2b4_requested)) != 0 &&
+                    a2b4_requested == 1U;
+                if (a2b4_selected) {
+                    cheeseburger_gpu_a2b4_io::runGpuA2B4Once(pmic_);
+                } else {
+                    cheeseburger_gpu_a2b3_io::runGpuA2B3Once(pmic_);
+                }
             } else {
                 cb_input_keys_stage = 0xffU;
                 IOLog("CB-IN keys unavailable\n");
@@ -2054,20 +2064,27 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
-    // A2b.3 needs the shared PMIC manager initialized by the key instance,
-    // which happens later in inputThread.  When it is selected, suppress all
-    // earlier GPU probes here; the A2b.3 gate still rejects mixed old args.
+    // A2b.3/A2b.4 need the shared PMIC manager initialized by the key
+    // instance, which happens later in inputThread.  When either is selected,
+    // suppress all earlier GPU probes here; their gates still reject mixed
+    // old arguments and the A2b.4 gate rejects A2b.3 too.
     uint32_t a2b3_requested = 0U;
     const bool a2b3_selected = PE_parse_boot_argn(
         "cb-gpu-a2b3", &a2b3_requested, sizeof(a2b3_requested)) != 0 &&
         a2b3_requested == 1U;
+    uint32_t a2b4_requested = 0U;
+    const bool a2b4_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b4", &a2b4_requested, sizeof(a2b4_requested)) != 0 &&
+        a2b4_requested == 1U;
     if (!a2b3_selected) {
-        cheeseburger_gpu_a2b_io::runGpuA2BOnce();
-        cheeseburger_gpu_a2a3_io::runGpuA2A3Once();
-        cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
-        cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
-        cheeseburger_gpu_a2_io::runGpuA2AOnce();
-        cheeseburger_gpu_a1_io::runGpuA1Once();
+        if (!a2b4_selected) {
+            cheeseburger_gpu_a2b_io::runGpuA2BOnce();
+            cheeseburger_gpu_a2a3_io::runGpuA2A3Once();
+            cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
+            cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
+            cheeseburger_gpu_a2_io::runGpuA2AOnce();
+            cheeseburger_gpu_a1_io::runGpuA1Once();
+        }
     }
     if (gInputStarted) return;
     uint32_t touchPower = 0;

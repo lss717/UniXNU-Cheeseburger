@@ -42,6 +42,36 @@ constexpr uint32_t kCpr4VoltageFloorUv[kCpr4CornerCount] = {
 constexpr uint32_t kCpr4VoltageCeilingUv[kCpr4CornerCount] = {
     716000U, 716000U, 772000U, 880000U, 908000U, 948000U, 1016000U, 1088000U,
 };
+// Full PVT1 CPR4 v2 DTB tables selected by fuse combo (MSM8998 has no
+// speed-bin fuse, so fuse_combo == fusing_rev).  qcom,allow-voltage-
+// interpolation and qcom,cpr-scaled-open-loop-voltage-as-ceiling are both
+// present as empty boolean properties in the pinned FDT.
+constexpr uint32_t kCpr4VoltageStepUv = 4000U;
+constexpr bool kCpr4AllowVoltageInterpolation = true;
+constexpr bool kCpr4ScaledOpenLoopAsCeiling = true;
+constexpr bool kCpr4FloorToCeilingMaxRangePresent = true;
+constexpr bool kCpr4OpenLoopAdjustmentPresent = false;
+constexpr bool kCpr4OpenLoopMinDiffPresent = false;
+constexpr uint32_t kCpr4FmaxCornerIndex[kCpr4FuseCornerCount] = {0U, 2U, 4U, 7U};
+constexpr uint32_t kCpr4VoltageCeilingByComboUv[kCpr4FuseComboCount][kCpr4CornerCount] = {
+    {716000U, 716000U, 772000U, 880000U, 908000U, 948000U, 1016000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+    {724000U, 724000U, 772000U, 832000U, 916000U, 968000U, 1024000U, 1088000U},
+};
+constexpr uint32_t kCpr4FuseAdjustmentByComboUv[kCpr4FuseComboCount][kCpr4FuseCornerCount] = {
+    {60000U, 0U, 0U, 0U}, {60000U, 0U, 0U, 0U},
+    {60000U, 0U, 0U, 0U}, {60000U, 0U, 0U, 0U},
+    {60000U, 0U, 0U, 0U}, {60000U, 0U, 0U, 0U},
+    {60000U, 0U, 0U, 0U}, {60000U, 0U, 0U, 0U},
+};
+constexpr uint32_t kCpr4FloorToCeilingMaxRangeUv[kCpr4CornerCount] = {
+    40000U, 40000U, 40000U, 40000U, 40000U, 40000U, 50000U, 50000U,
+};
 // qcom,initial-pwrlevel = <6>; pwrlevel@6 is 257 MHz, FMAX row 2, GFX
 // corner 2 (one-based) and MX 0x80.  These remain table facts, not writes.
 constexpr uint32_t kInitialPwrLevel = 6U;
@@ -229,6 +259,208 @@ static inline MemAccEncoding encodeGfxMemAccSelector(bool provider_ready,
     return result;
 }
 
+static inline uint64_t cpr3Interpolate(uint64_t x1, uint64_t y1,
+                                       uint64_t x2, uint64_t y2, uint64_t x)
+{
+    if (x1 >= x2 || y1 > y2 || x1 > x || x > x2) return y2;
+    const uint64_t temp = ((x2 - x) * (y2 - y1)) / (x2 - x1);
+    return y2 - temp;
+}
+
+static inline uint32_t cpr3RoundUpVoltage(uint32_t uv, uint32_t step_uv)
+{
+    if (step_uv == 0U) return uv;
+    return ((uv + step_uv - 1U) / step_uv) * step_uv;
+}
+
+static inline uint32_t cpr4FuseCornerForLevel(uint32_t level)
+{
+    for (uint32_t j = 0U; j < kCpr4FuseCornerCount; ++j) {
+        if (level + 1U <= kCpr4CornerFmaxMap[j]) return j;
+    }
+    return kCpr4FuseCornerCount - 1U;
+}
+
+struct Cpr4OfflineLevel {
+    uint32_t frequency_hz;
+    uint32_t fuse_corner;
+    uint32_t floor_uv;
+    uint32_t open_loop_uv;
+    uint32_t ceiling_uv;
+    uint32_t mem_acc_selector;
+    uint32_t mem_acc_encoded_mask;
+};
+
+struct Cpr4OfflineResult {
+    Cpr4CalibrationStatus status;
+    uint32_t fuse_combo;
+    bool interpolation_allowed;
+    uint32_t fuse_corner_uv[kCpr4FuseCornerCount];
+    Cpr4OfflineLevel level[kCpr4CornerCount];
+    uint32_t initial_gfx_corner;
+    uint32_t initial_frequency_hz;
+    uint32_t initial_open_loop_uv;
+    uint32_t initial_mem_acc_mask;
+};
+
+// Offline transcription of cpr3_msm8996_mmss_calculate_open_loop_voltages(),
+// cpr3_limit_open_loop_voltages(), cpr3_open_loop_voltage_as_ceiling(),
+// cpr3_limit_floor_voltages() and the MSM8998 partial-binning override,
+// using the pinned PVT1 DTB tables.  It consumes synthetic or fused inputs
+// only; it never reads fuses and is not a CPR4 programming request.
+static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
+                                                    bool allow_interpolation)
+{
+    Cpr4OfflineResult result = {};
+    result.status = Cpr4CalibrationStatus::FuseWordsMissing;
+    result.fuse_combo = 0xffffffffU;
+    if (!fuses.available) return result;
+    if (fuses.fusing_rev >= kCpr4FuseComboCount) {
+        result.status = Cpr4CalibrationStatus::InvalidFusingRevision;
+        return result;
+    }
+    for (uint32_t i = 0U; i < kCpr4FuseCornerCount; ++i) {
+        if (fuses.init_voltage[i] > kCprFuseMaxValue) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+    }
+
+    result.fuse_combo = fuses.fusing_rev;  // MSM8998 speed-bin fuse is unused.
+    result.interpolation_allowed = allow_interpolation;
+    const uint32_t *refs = fuses.fusing_rev == 0U ? kCprV2Rev0RefUv
+                                                  : kCprV2RefUv;
+    uint32_t original[kCpr4FuseCornerCount] = {};
+    uint32_t fuse_volt[kCpr4FuseCornerCount] = {};
+    for (uint32_t i = 0U; i < kCpr4FuseCornerCount; ++i) {
+        original[i] = fuses.init_voltage[i];
+        uint32_t raw = original[i];
+        if (i <= 1U && (raw == 0x0eU || raw == 0x0fU))
+            raw = kCprFuseMaxValue;
+        int32_t converted = 0;
+        if (!cpr3ConvertOpenLoopVoltageFuse(
+                static_cast<int32_t>(refs[i]),
+                static_cast<int32_t>(kCprFuseStepUv), raw,
+                kCprFuseLength, &converted) ||
+            converted <= 0) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        const int64_t adjusted = static_cast<int64_t>(converted) +
+            static_cast<int64_t>(kCpr4FuseAdjustmentByComboUv[result.fuse_combo][i]);
+        if (adjusted <= 0 || adjusted > 0xffffffffLL) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        fuse_volt[i] = static_cast<uint32_t>(adjusted);
+    }
+    for (uint32_t i = 1U; i < kCpr4FuseCornerCount; ++i) {
+        if (fuse_volt[i] < fuse_volt[i - 1U]) fuse_volt[i] = fuse_volt[i - 1U];
+    }
+    for (uint32_t i = 0U; i < kCpr4FuseCornerCount; ++i)
+        result.fuse_corner_uv[i] = fuse_volt[i];
+
+    uint32_t open_loop[kCpr4CornerCount] = {};
+    if (!allow_interpolation) {
+        for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+            const uint32_t fuse_corner = cpr4FuseCornerForLevel(i);
+            open_loop[i] = fuse_volt[fuse_corner];
+        }
+    } else {
+        for (uint32_t i = 0U; i <= kCpr4FmaxCornerIndex[0]; ++i)
+            open_loop[i] = fuse_volt[0];
+        for (uint32_t f = 1U; f < kCpr4FuseCornerCount; ++f) {
+            const uint32_t low = kCpr4FmaxCornerIndex[f - 1U];
+            const uint32_t high = kCpr4FmaxCornerIndex[f];
+            for (uint32_t i = low + 1U; i <= high; ++i) {
+                open_loop[i] = static_cast<uint32_t>(cpr3Interpolate(
+                    kCpr4CornerFrequenciesHz[low], fuse_volt[f - 1U],
+                    kCpr4CornerFrequenciesHz[high], fuse_volt[f],
+                    kCpr4CornerFrequenciesHz[i]));
+            }
+        }
+    }
+
+    uint32_t floor_uv[kCpr4CornerCount] = {};
+    uint32_t ceiling_uv[kCpr4CornerCount] = {};
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        floor_uv[i] = cpr3RoundUpVoltage(kCpr4VoltageFloorUv[i],
+                                         kCpr4VoltageStepUv);
+        ceiling_uv[i] = cpr3RoundUpVoltage(
+            kCpr4VoltageCeilingByComboUv[result.fuse_combo][i],
+            kCpr4VoltageStepUv);
+        if (floor_uv[i] > ceiling_uv[i]) {
+            result.status = Cpr4CalibrationStatus::InvalidFuseValue;
+            return result;
+        }
+        uint32_t value = cpr3RoundUpVoltage(open_loop[i], kCpr4VoltageStepUv);
+        if (value < floor_uv[i]) value = floor_uv[i];
+        else if (value > ceiling_uv[i]) value = ceiling_uv[i];
+        open_loop[i] = value;
+    }
+    if (kCpr4ScaledOpenLoopAsCeiling) {
+        for (uint32_t i = 0U; i < kCpr4CornerCount; ++i)
+            ceiling_uv[i] = open_loop[i];
+    }
+    if (kCpr4FloorToCeilingMaxRangePresent) {
+        for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+            const uint32_t span = kCpr4FloorToCeilingMaxRangeUv[i];
+            const uint32_t floor_new = ceiling_uv[i] > span
+                ? cpr3RoundUpVoltage(ceiling_uv[i] - span, kCpr4VoltageStepUv)
+                : 0U;
+            if (floor_new > floor_uv[i]) floor_uv[i] = floor_new;
+            if (open_loop[i] < floor_uv[i]) open_loop[i] = floor_uv[i];
+        }
+    }
+    for (uint32_t i = 1U; i < kCpr4CornerCount; ++i) {
+        if (floor_uv[i] < floor_uv[i - 1U]) {
+            floor_uv[i] = floor_uv[i - 1U];
+            if (open_loop[i] < floor_uv[i]) open_loop[i] = floor_uv[i];
+            if (ceiling_uv[i] < floor_uv[i]) ceiling_uv[i] = floor_uv[i];
+        }
+    }
+
+    // cpr3_msm8998_partial_binning_override(): original fuse value 0xe/0xf
+    // selects a higher safe corner's floor/open-loop/ceiling values.
+    for (uint32_t i = 0U; i <= 1U; ++i) {
+        if (original[i] != 0x0eU && original[i] != 0x0fU) continue;
+        uint32_t safe = i + 1U;
+        while (safe <= 1U &&
+               (original[safe] == 0x0eU || original[safe] == 0x0fU))
+            ++safe;
+        const uint32_t low = i > 0U ? kCpr4FmaxCornerIndex[i] : 0U;
+        const uint32_t high = kCpr4FmaxCornerIndex[i + 1U] - 1U;
+        const uint32_t safe_corner = kCpr4FmaxCornerIndex[safe];
+        for (uint32_t k = low; k <= high; ++k) {
+            floor_uv[k] = floor_uv[safe_corner];
+            open_loop[k] = open_loop[safe_corner];
+            ceiling_uv[k] = ceiling_uv[safe_corner];
+        }
+    }
+
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        Cpr4OfflineLevel &level = result.level[i];
+        level.frequency_hz = kCpr4CornerFrequenciesHz[i];
+        level.fuse_corner = cpr4FuseCornerForLevel(i);
+        level.floor_uv = floor_uv[i];
+        level.open_loop_uv = open_loop[i];
+        level.ceiling_uv = ceiling_uv[i];
+        level.mem_acc_selector = kCpr4MemAccVoltage[i];
+        const uint32_t selector = level.mem_acc_selector;
+        uint32_t map_value = 0U;
+        if (selector >= 1U && selector <= 2U)
+            map_value = kMemAccCornerMap[selector - 1U];
+        level.mem_acc_encoded_mask = map_value << kMemAccBitPos;
+    }
+    const uint32_t initial_index = kInitialGfxCorner - 1U;
+    result.initial_gfx_corner = kInitialGfxCorner;
+    result.initial_frequency_hz = result.level[initial_index].frequency_hz;
+    result.initial_open_loop_uv = result.level[initial_index].open_loop_uv;
+    result.initial_mem_acc_mask =
+        result.level[initial_index].mem_acc_encoded_mask;
+    result.status = Cpr4CalibrationStatus::Ok;
+    return result;
+}
 enum class SupplyBlocker {
     None = 0,
     SpmiBusOwnerMissing,
@@ -266,6 +498,7 @@ struct GpuSupplyInputs {
 struct GpuSupplyAssessment {
     SupplyBlocker first_blocker;
     Cpr4Calibration cpr4_raw_open_loop;
+    Cpr4OfflineResult cpr4_offline;
     Pm8005Request initial_pm8005_plan;
     MemAccEncoding initial_mem_acc;
     uint32_t initial_gfx_corner;
@@ -359,6 +592,8 @@ static inline GpuSupplyAssessment assessGpuSupply(const GpuSupplyInputs &inputs)
 {
     GpuSupplyAssessment result = {};
     result.cpr4_raw_open_loop = computeCpr4RawCalibration(inputs.cpr4_fuses);
+    result.cpr4_offline = computeCpr4Offline(inputs.cpr4_fuses,
+                                                   kCpr4AllowVoltageInterpolation);
     // Only a CPR4 programming owner may supply this target.  The raw fuse
     // conversion and DT voltage floor/ceiling are not a calibrated target.
     result.initial_pm8005_plan = planPm8005S1Voltage(

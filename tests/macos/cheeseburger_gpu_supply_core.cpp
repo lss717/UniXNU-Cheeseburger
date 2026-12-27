@@ -140,6 +140,7 @@ int main()
     in.cpr4_controller_owner_ready = true;
     assert(assessGpuSupply(in).first_blocker == SupplyBlocker::Cpr4FuseWordsMissing);
     in.cpr4_fuses = goodFuses();
+    assert(assessGpuSupply(in).cpr4_offline.status == Cpr4CalibrationStatus::Ok);
     assert(assessGpuSupply(in).first_blocker == SupplyBlocker::Cpr4CalibrationOwnerMissing);
     in.cpr4_calibration_owner_ready = true;
     assert(assessGpuSupply(in).first_blocker == SupplyBlocker::Pm8005S1TargetVoltageMissing);
@@ -168,7 +169,144 @@ int main()
     a = assessGpuSupply(in);
     assert(a.first_blocker == SupplyBlocker::Pm8005S1TargetVoltageInvalid);
     in.pm8005_target_uv = 1088001U;
-    assert(assessGpuSupply(in).first_blocker == SupplyBlocker::Pm8005S1TargetVoltageInvalid);
+    a = assessGpuSupply(in);
+    assert(a.first_blocker == SupplyBlocker::Pm8005S1TargetVoltageInvalid);
+
+    // Pinned PVT1 CPR4 v2 DTB properties and helper arithmetic.
+    assert(kCpr4VoltageStepUv == 4000U);
+    assert(kCpr4AllowVoltageInterpolation);
+    assert(kCpr4ScaledOpenLoopAsCeiling);
+    assert(kCpr4FloorToCeilingMaxRangePresent);
+    assert(!kCpr4OpenLoopAdjustmentPresent && !kCpr4OpenLoopMinDiffPresent);
+    assert(kCpr4FmaxCornerIndex[0] == 0U && kCpr4FmaxCornerIndex[1] == 2U &&
+           kCpr4FmaxCornerIndex[2] == 4U && kCpr4FmaxCornerIndex[3] == 7U);
+    assert(kCpr4VoltageCeilingByComboUv[0][0] == 716000U &&
+           kCpr4VoltageCeilingByComboUv[1][0] == 724000U &&
+           kCpr4VoltageCeilingByComboUv[7][7] == 1088000U);
+    assert(kCpr4FuseAdjustmentByComboUv[0][0] == 60000U &&
+           kCpr4FuseAdjustmentByComboUv[7][1] == 0U);
+    assert(kCpr4FloorToCeilingMaxRangeUv[5] == 40000U &&
+           kCpr4FloorToCeilingMaxRangeUv[7] == 50000U);
+    assert(cpr3Interpolate(180U, 576000U, 342U, 658000U, 257U) == 614976U);
+    assert(cpr3RoundUpVoltage(570000U, 4000U) == 572000U);
+    assert(cpr3RoundUpVoltage(616000U, 4000U) == 616000U);
+    assert(cpr4FuseCornerForLevel(0U) == 0U &&
+           cpr4FuseCornerForLevel(1U) == 1U &&
+           cpr4FuseCornerForLevel(2U) == 1U &&
+           cpr4FuseCornerForLevel(3U) == 2U &&
+           cpr4FuseCornerForLevel(7U) == 3U);
+
+    // Synthetic vector: rev1, fuses 0/3/6/8, interpolation allowed.
+    Cpr4FuseWords synthetic = {};
+    synthetic.available = true;
+    synthetic.fusing_rev = 1U;
+    synthetic.init_voltage[0] = 0U;
+    synthetic.init_voltage[1] = 3U;
+    synthetic.init_voltage[2] = 6U;
+    synthetic.init_voltage[3] = 8U;
+    Cpr4OfflineResult r = computeCpr4Offline(synthetic, true);
+    assert(r.status == Cpr4CalibrationStatus::Ok && r.fuse_combo == 1U &&
+           r.interpolation_allowed);
+    const uint32_t expected_fused[4] = {576000U, 658000U, 812000U, 1004000U};
+    const uint32_t expected_open[8] = {
+        576000U, 616000U, 660000U, 724000U,
+        812000U, 892000U, 968000U, 1004000U,
+    };
+    const uint32_t expected_floor[8] = {
+        536000U, 576000U, 620000U, 684000U,
+        772000U, 852000U, 920000U, 956000U,
+    };
+    for (uint32_t i = 0U; i < 4U; ++i)
+        assert(r.fuse_corner_uv[i] == expected_fused[i]);
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        assert(r.level[i].frequency_hz == kCpr4CornerFrequenciesHz[i]);
+        assert(r.level[i].fuse_corner == cpr4FuseCornerForLevel(i));
+        assert(r.level[i].open_loop_uv == expected_open[i]);
+        assert(r.level[i].floor_uv == expected_floor[i]);
+        assert(r.level[i].ceiling_uv == expected_open[i]);
+        const uint32_t selector = kCpr4MemAccVoltage[i];
+        const uint32_t expected_mask = kMemAccCornerMap[selector - 1U];
+        assert(r.level[i].mem_acc_selector == selector);
+        assert(r.level[i].mem_acc_encoded_mask == expected_mask);
+    }
+    assert(r.initial_gfx_corner == 2U &&
+           r.initial_frequency_hz == 257000000U &&
+           r.initial_open_loop_uv == 616000U &&
+           r.initial_mem_acc_mask == 1U);
+    assert(kInitialPwrLevel == 6U && kInitialFrequencyHz == 257000000U &&
+           kInitialGfxCorner == 2U && kInitialMxLevel == 0x80U);
+
+    // Same fuses with rev0 select the rev0 references and combo-0 ceilings.
+    synthetic.fusing_rev = 0U;
+    r = computeCpr4Offline(synthetic, true);
+    const uint32_t expected_rev0_open[8] = {
+        676000U, 716000U, 772000U, 820000U,
+        888000U, 948000U, 1016000U, 1088000U,
+    };
+    const uint32_t expected_rev0_floor[8] = {
+        636000U, 676000U, 732000U, 780000U,
+        848000U, 908000U, 968000U, 1040000U,
+    };
+    assert(r.status == Cpr4CalibrationStatus::Ok && r.fuse_combo == 0U);
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        assert(r.level[i].open_loop_uv == expected_rev0_open[i]);
+        assert(r.level[i].floor_uv == expected_rev0_floor[i]);
+    }
+
+    // Turning interpolation off changes intermediate corners but still
+    // applies 4 mV rounding, ceiling clipping, and floor-to-ceiling range.
+    synthetic.fusing_rev = 1U;
+    r = computeCpr4Offline(synthetic, false);
+    const uint32_t expected_no_interp_open[8] = {
+        576000U, 660000U, 660000U, 812000U,
+        812000U, 968000U, 1004000U, 1004000U,
+    };
+    const uint32_t expected_no_interp_floor[8] = {
+        536000U, 620000U, 620000U, 772000U,
+        772000U, 928000U, 956000U, 956000U,
+    };
+    assert(r.status == Cpr4CalibrationStatus::Ok && !r.interpolation_allowed);
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        assert(r.level[i].open_loop_uv == expected_no_interp_open[i]);
+        assert(r.level[i].floor_uv == expected_no_interp_floor[i]);
+    }
+
+    // MSM8998 partial-binning sentinel: 0x0f substitutes minimum for fuse
+    // conversion, then the override copies the safe higher corner's voltage.
+    synthetic.init_voltage[0] = 0x0fU;
+    synthetic.init_voltage[1] = 0U;
+    synthetic.init_voltage[2] = 0U;
+    synthetic.init_voltage[3] = 0U;
+    r = computeCpr4Offline(synthetic, true);
+    const uint32_t expected_pb_open[8] = {
+        628000U, 628000U, 628000U, 680000U,
+        752000U, 824000U, 892000U, 924000U,
+    };
+    const uint32_t expected_pb_floor[8] = {
+        588000U, 588000U, 588000U, 640000U,
+        712000U, 784000U, 844000U, 876000U,
+    };
+    assert(r.status == Cpr4CalibrationStatus::Ok &&
+           r.fuse_corner_uv[0] == 426000U && r.fuse_corner_uv[1] == 628000U);
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        assert(r.level[i].open_loop_uv == expected_pb_open[i]);
+        assert(r.level[i].floor_uv == expected_pb_floor[i]);
+    }
+
+    // Missing/invalid fuse input stays blocked; no synthetic vector is a
+    // calibration owner or a write permit.
+    synthetic.available = false;
+    assert(computeCpr4Offline(synthetic, true).status ==
+           Cpr4CalibrationStatus::FuseWordsMissing);
+    synthetic = {};
+    synthetic.available = true;
+    synthetic.fusing_rev = 8U;
+    assert(computeCpr4Offline(synthetic, true).status ==
+           Cpr4CalibrationStatus::InvalidFusingRevision);
+    synthetic.fusing_rev = 1U;
+    synthetic.init_voltage[2] = 0x20U;
+    assert(computeCpr4Offline(synthetic, true).status ==
+           Cpr4CalibrationStatus::InvalidFuseValue);
 
     return 0;
 }
