@@ -2131,3 +2131,117 @@ predeclared stop conditions were all clear, and this mode never wrote or
 shared the 112 MiB target, issued SCM, loaded `MODEM.Bxx` or started Q6.
 Any subsequent sharing or full-segment loading requires a separate reviewed
 stage; it is not authorized or implemented by this result.
+
+## A6 — bounded ordinary-buffer load rehearsal and ownership audit (offline; not booted)
+
+### Ownership conclusion: unknown
+
+The current evidence does not establish that HLOS owns the complete
+`[0x8d000000, 0x94000000)` 112 MiB range on this boot. The audit records each
+piece without overstating it:
+
+- the audited PVT1 DTB reserves the range as `modem_region`; reservation is not
+  XPU/SCM ownership;
+- A5 proved `pmap-valid=0/28672`, which only says XNU has no valid pmap mapping
+  in the window;
+- A4 transferred and authenticated the 0x3000-byte MDT staging range at
+  `0x94600000`, not the 112 MiB modem range;
+- no runtime full-range ownership query or SCM result, no bootloader/TZ handoff
+  record, and no executed vendor `pil_boot()` transition were observed;
+- the vendor cold-boot comment in `pil-msa.c` and its
+  `pil_assign_mem_to_subsys_and_linux()`/`pil_reclaim_mem()` sequence describe
+  the expected vendor path, not the state reached by this custom XNU boot.
+
+`ShareReclaimFlow::init()` therefore retains its explicit
+`confirmedOwnership == HlosOnly` gate and rejects the range before emitting a
+request. A6 does not change that gate and performs no SCM call, no target mapping
+or write, and no Q6 start. The detailed report is
+`ownership-audit.json` (SHA-256
+`fb8a961f18326c2f2e03ec763532ceb7d39046e5f2949cef53577e4c1ac61c07`).
+
+### Bounded rehearsal implementation
+
+`drivers/CheeseburgerInput/CheeseburgerMssRehearsalCore.h` is a pure,
+host-tested state machine that reuses the A5 `LoadPlan` and manifest. It uses
+one ordinary buffer sized for the largest segment:
+
+- `kWindowBytes = 31,154,176` (largest manifest `memsz`, not 112 MiB);
+- `kGuardBytes = 64` with `kAllocationBytes = 31,154,240`;
+- `kModemRehearsePeakBufferBytes = 31,236,160` including the A3 FAT/root
+  buffers and MDT/B00+B01 capture buffers.
+
+The core validates the 28 loadable segments, 25 file segments, three zero-only
+segments, target offsets, non-overlap, gap totals, per-segment tail zero-fill,
+the guard bytes, and the totals
+`56,674,141 + 59,809,420 + 956,951 = 117,440,512`. A gap is advanced
+logically and is never passed to a write; a source short/long read, digest
+mismatch, tail/zero corruption, overlap, gap mismatch or window overrun returns
+the first specific error.
+
+The UFS diagnostic is default-off via `cufsmodemrehearse=1` (it also requires
+`cufsroot=1` and `cufsmodem=1`, and is mutually exclusive with the selected
+A3/A3-invent diagnostics). It reuses `readModemVerifyBlocks()` and the A3
+read budgets (4096 reads / 16384 blocks), verifies the exact 200908
+MBA/MDT/B00/B01 bundle and `B00+B01 == MDT`, compiles the A5 plan from the
+on-disk MDT, and runs the rehearsal on the LUN 4 `IMAGE` files. It never maps
+`0x8d000000` or calls SCM/Q6. It logs one `CUFSMODRHY seg=...` line per segment
+with target offset, `filesz/memsz`, tail, gap, source SHA-256 and
+`hash=1 dst=1 zero=1`; failure records `failed-ph`, `name`, `reason` and
+`cleanup=1`, with the same cleanup result published as
+`ufs-modem-rehearse-cleanup-ok`.
+
+Expected success line (exact summary fields):
+
+```text
+CheeseburgerUfs: CUFSMODRHY done ok=1 stage=0 segs=28 files=25 zero=3 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 peak=31236160 window=31154176 ... cleanup=1
+```
+
+`scripts/cheeseburger_mss_rehearsal_audit.py` independently replays the actual
+200908 rescue `NON-HLOS.bin` FAT: it validates the 200908 profile, regenerates
+the fixed header comparison, runs the A5 plan, and replays all 28 segments in a
+single 31,154,176-byte ordinary bytearray. `rehearsal-audit.json` reports
+`ok=true`, 28/25/3 segments, 56,674,141 file bytes, 116,483,561 memory bytes,
+59,809,420 tail-zero bytes, 956,951 gap bytes and 117,440,512 span bytes
+(SHA-256 `911759fd2a9da970128e4dfb9debd389b57f4eb2961b87da976238202af2debf`).
+
+### Build, tests and image read-back
+
+The implementation commit is `0f703fd7`; `unixnu build kernel` passed the
+Mac `-Werror` component object audits, all host core tests (including
+`cheeseburger_mss_rehearsal_core_test`), and the full kernel/prelink. Windows
+and Mac Cheeseburger tests are both **125/125** (Mac skips the same 8
+external-sample tests).
+
+The packed image is
+`E:\WindowsData\Project\ios16\img\ab-runs\a6-mss-rehearsal-0f703fd7-20261227-2233\cheeseburger-0f703fd7-20g81-a6-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6-mss-rehearsal-0f703fd7-20261227-2233/`):
+81,383,424 B, SHA-256
+`200a730a7a9255bcf9319f26b7d4e67add39c8e5d7688b4f67c5d397ffa51765`.
+Payload is `ea288a19bc91885ba825a9a36b406c8dd6b5a8e2fb215d377ed202173a2f9f35`; payload-kernel is `c8d635f1db99ac8c0dde005799c0d9695e715c1f1d4abb1a661046308d456edf`;
+prepack kernel is `0366c1516ac9a2f06733d2d8ecd7c312c7e7bec8494e51da226b2fdba6164fee`;
+ADT is `01a1c8362f2e2720248ac12c28ca80b86024d05a829e95a99d3afe971fc9c7ac`.
+The command line is 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`, with no
+`w1=`, `cufsmodemverify` or `cufsmodeminspect`. The ADT has serial/debug sinks
+enabled, and `verify.json` reports payload/kernel/ADT/trust matches, trust-cache
+validity and ADT trust-cache mapping all true. `plan-audit.json` is `ok=true`
+(SHA-256 `0b9d7464284fad750fdf36be786a78b701c7000e078b6d5a9e3ff782d2f952e9`)
+and the embedded scan finds 200908 MBA/MDT once each and legacy 201203 blobs
+zero times. The reused owner trust cache is `b49eef61...ba87290`, GPU addon is
+`f67fd641...f1a6a`, and the preserved 40G Data seed is `8cd37800...ad06e0`.
+
+### Next hardware acceptance and stop conditions
+
+**Status: A6 is packed and read-back verified, not booted. No fastboot, ADB or
+device state change was performed. Wait for an explicit user instruction before
+one temporary `fastboot boot`; keep OTG off and Data unchanged.**
+
+The single hardware acceptance run should capture COM for at least 300 s and
+require the complete `CUFSMODRHY` start/plan/28-segment/done sequence with
+`ok=1 stage=0 segs=28 files=25 zero=3` and the exact totals above, plus stable
+heartbeat, UI/Data publication and no panic, 900E or UFS timeout/reset. Stop
+without retry on any `done ok=0`, missing/truncated line, name/size/hash/tail/gap
+error, unexpected `cleanup=0`, ownership-related discovery, or subsystem fault.
+A5 remains the rollback image. This result does not authorize the full 112 MiB
+share, actual target segment writes, final modem authentication or Q6 boot; those
+remain a separately reviewed stage.
