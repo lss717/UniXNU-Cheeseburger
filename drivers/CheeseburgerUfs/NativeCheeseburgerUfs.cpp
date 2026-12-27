@@ -2760,7 +2760,7 @@ done:
     setNumberProperty(this, "ufs-modem-rehearse-failed-ph", failedPh);
     setProperty("ufs-modem-rehearse-failed-name", failedName);
     setProperty("ufs-modem-rehearse-reason", reason);
-    IOLog("CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u segs=%u files=%u zero=%u file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu peak=%u window=%u reads=%u blocks=%llu us=%llu failed-ph=%u name=%s reason=%s cleanup=%u\n",
+    IOLog("CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u segs=%u files=%u zero=%u file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu peak=%llu window=%u reads=%u blocks=%llu us=%llu failed-ph=%u name=%s reason=%s cleanup=%u\n",
           ok ? 1U : 0U, stage, completedSegments, completedFiles, completedZero,
           static_cast<unsigned long long>(completedFileBytes),
           static_cast<unsigned long long>(completedMemBytes),
