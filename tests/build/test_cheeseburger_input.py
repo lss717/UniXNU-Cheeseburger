@@ -38,7 +38,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2A2Core.h', 'CheeseburgerGpuA2A2.h',
             'CheeseburgerGpuA2A3Core.h', 'CheeseburgerGpuA2A3.h',
             'CheeseburgerGpuA2BCore.h', 'CheeseburgerGpuA2B.h',
-            'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmOwnerCore.h',
+            'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
             'CheeseburgerSharedRpmOwnerCore.h', 'CheeseburgerGpuProviderResult.h',
             'CheeseburgerGpuSupplyCore.h',
             'CheeseburgerGpuPowerLeaseCore.h',

@@ -444,3 +444,10 @@ XNU USBIN_V-only RRADC path. It also pins the mainline W1 direct-ring call
 sites and the proposed single-owner `RpmTransport` / owner RX dispatch /
 Active-Sleep baseline / `SharedRpmOwner` handoff design. All flags remain
 offline, non-authorizing and image-free.
+
+## A2b.18 strict RPM RX dispatch core
+
+The pure `CheeseburgerRpmRxDispatchCore.h` implementation and its host
+regression are recorded in [A540-GPU-A2B18-RPM-RX-DISPATCH.md](A540-GPU-A2B18-RPM-RX-DISPATCH.md).
+It is an offline classifier only; no new evidence JSON or device image is
+produced and it is not wired into Native, Wi-Fi or main.

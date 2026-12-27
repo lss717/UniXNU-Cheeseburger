@@ -277,3 +277,11 @@ independent mainline W1/RPM single-transport design: one ring/IRQ owner, one
 RpmTransport, owner-only handshake and RX dispatch, authoritative Active/Sleep
 baseline capture, and one SharedRpmOwner/MxVoteManager handoff for Wi-Fi and
 future GPU clients. No Wi-Fi or mainline code is changed here.
+
+The follow-up pure RX dispatcher implementation is in
+[A540-GPU-A2B18-RPM-RX-DISPATCH.md](A540-GPU-A2B18-RPM-RX-DISPATCH.md).
+`CheeseburgerRpmRxDispatchCore.h` classifies one already-owner-supplied raw RPM
+frame: version/open handshake frames are identified strictly, `cmd=9/12` chunks
+remain `DataChunk` unless a final `cmd=9` chunk passes `parseRpmReply`, and all
+malformed/truncated/open-name/id mismatches fail closed. It has no MMIO, TX/RX
+index, IRQ or tail-commit code and is not wired into Native or Wi-Fi.
