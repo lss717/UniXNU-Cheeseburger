@@ -1,7 +1,9 @@
 import json
 import struct
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 import uuid
 import zlib
 from pathlib import Path
@@ -192,6 +194,18 @@ class A0ModemProbeTests(unittest.TestCase):
             "0:0:0:3/block/sdb/sdb1\n")
         with self.assertRaises(ProbeError):
             collect_a0(MockTransport(blocks, wrong_path))
+        parent_conflict = dict(shell_map)
+        parent_conflict[readlink_command("/sys/class/block/sda1")] = (
+            "/sys/devices/platform/soc/1da4000.ufshc/host0/target0:0:0/"
+            "0:0:0:4/block/sda/sda1\n")
+        with self.assertRaises(ProbeError):
+            collect_a0(MockTransport(blocks, parent_conflict))
+        disk_parent_conflict = dict(shell_map)
+        disk_parent_conflict[readlink_command("/sys/class/block/sda")] = (
+            "/sys/devices/platform/soc/1da4000.ufshc/host0/target0:0:0/"
+            "0:0:0:4/block/sda\n")
+        with self.assertRaises(ProbeError):
+            collect_a0(MockTransport(blocks, disk_parent_conflict))
         wrong_number = dict(shell_map)
         wrong_number["cat /sys/class/block/sda1/partition"] = "2\n"
         with self.assertRaises(ProbeError):
@@ -256,9 +270,12 @@ class A0ModemProbeTests(unittest.TestCase):
         self.assertNotIn("modem", [p["name"].casefold()
                                    for p in report["primary"]["partitions"]])
 
-    def test_transport_rejects_bad_serial_and_non_ufs_read(self):
+    def test_transport_rejects_bad_serial_timeout_and_non_ufs_read(self):
         with self.assertRaises(ProbeError):
             AdbTransport("-starts-with-option")
+        for bad_timeout in (0, -1, 301, float("nan"), float("inf"), True, None):
+            with self.assertRaises(ProbeError):
+                AdbTransport("RECOVERY-SERIAL", timeout=bad_timeout)
         transport = AdbTransport("RECOVERY-SERIAL")
         with self.assertRaises(ProbeError):
             transport.read_blocks("/tmp/not-a-disk", 0, 1, 4096)
@@ -267,6 +284,60 @@ class A0ModemProbeTests(unittest.TestCase):
         with self.assertRaises(ProbeError):
             transport.read_blocks("/dev/block/sda", 0,
                                   MAX_GPT_READ_BLOCKS + 1, 4096)
+
+    def test_real_transport_parameters_stderr_suppression_and_timeout(self):
+        payload = b"\xa5" * (2 * 4096)
+        calls = []
+        def fake_run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, payload, b"")
+        with patch("cheeseburger_a0_modem_probe.subprocess.run", side_effect=fake_run):
+            got = AdbTransport("RECOVERY-SERIAL", adb="/opt/adb",
+                               timeout=7.5).read_blocks(
+                "/dev/block/sda", 3, 2, 4096)
+        self.assertEqual(got, payload)
+        self.assertEqual(len(calls), 1)
+        argv, kwargs = calls[0]
+        self.assertEqual(argv, [
+            "/opt/adb", "-s", "RECOVERY-SERIAL", "exec-out",
+            "dd if=/dev/block/sda bs=4096 skip=3 count=2 2>/dev/null",
+        ])
+        self.assertEqual(kwargs["timeout"], 7.5)
+        self.assertIs(kwargs["check"], False)
+        self.assertIs(kwargs["stdout"], subprocess.PIPE)
+        self.assertIs(kwargs["stderr"], subprocess.PIPE)
+
+        timeout_calls = []
+        def fake_timeout(argv, **kwargs):
+            timeout_calls.append((argv, kwargs))
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        with patch("cheeseburger_a0_modem_probe.subprocess.run",
+                   side_effect=fake_timeout):
+            transport = AdbTransport("RECOVERY-SERIAL", timeout=3.25)
+            with self.assertRaisesRegex(ProbeError, "timed out"):
+                transport.read_blocks("/dev/block/sda", 0, 1, 4096)
+            with self.assertRaisesRegex(ProbeError, "timed out"):
+                transport.shell("cat /sys/class/block/sda/size")
+        self.assertEqual(len(timeout_calls), 2)
+        self.assertEqual([call[1]["timeout"] for call in timeout_calls],
+                         [3.25, 3.25])
+
+    def test_transport_rejects_short_extra_and_failed_reads_without_truncation(self):
+        transport = AdbTransport("RECOVERY-SERIAL", timeout=5)
+        expected = 2 * 4096
+        cases = [
+            (subprocess.CompletedProcess([], 0, b"x" * (expected - 1), b""),
+             "short dd read"),
+            (subprocess.CompletedProcess([], 0, b"x" * expected + b"2+0 records in\n", b""),
+             "oversized dd read"),
+            (subprocess.CompletedProcess([], 1, b"x" * expected, b"dd failed"),
+             "dd read failed"),
+        ]
+        for result, message in cases:
+            with patch("cheeseburger_a0_modem_probe.subprocess.run",
+                       return_value=result):
+                with self.assertRaisesRegex(ProbeError, message):
+                    transport.read_blocks("/dev/block/sda", 0, 2, 4096)
 
 
 if __name__ == "__main__":

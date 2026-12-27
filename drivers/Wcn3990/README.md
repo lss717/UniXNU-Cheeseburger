@@ -1437,7 +1437,10 @@ already-authorized same-device recovery ADB session. It never calls
 `fastboot`, `adb root`, mount, reboot, write, or read the modem partition
 body. It uses `adb -s SERIAL exec-out` only for `readlink -f`, small sysfs
 `cat` attributes, and bounded `dd` reads of the parent disk's GPT metadata
-blocks. The required command is:
+blocks. `dd` is run as `dd ... 2>/dev/null` on the device so recovery ADB
+implementations that merge stderr into `exec-out` cannot contaminate stdout;
+every `subprocess.run` has a finite 30 s default timeout and reports a
+timeout/nonzero status explicitly. The required command is:
 
 ```text
 python scripts/cheeseburger_a0_modem_probe.py --serial <RECOVERY_SERIAL> --output <host-report.json>
@@ -1454,13 +1457,18 @@ confirmed by the read-only fastboot query. The tool then reads only LBA 0
 that all metadata is outside `[first_usable_lba,last_usable_lba]`, and
 reuses `audit_gpt` for primary/backup CRC, table, GUID, unique-name,
 non-overlap and boundary consistency. It additionally checks that the
-single GPT `modem` entry's index and start/end match sysfs. Fastboot's
-`partition-type:modem=raw` is treated only as bootloader reporting and is
-not used as filesystem evidence; the report deliberately sets
-`filesystem_verified=false` and `firmware_body_read=false`.
+single GPT `modem` entry's index and start/end match sysfs. Partition and
+parent-disk sysfs realpaths must satisfy `dirname(part_sysfs) == disk_sysfs`
+so a mismatched SCSI parent path cannot be accepted; every `dd` result must
+have the exact expected byte count (short reads and extra bytes both fail,
+with no truncation). Fastboot's `partition-type:modem=raw` is treated only
+as bootloader reporting and is not used as filesystem evidence; the report
+deliberately sets `filesystem_verified=false` and `firmware_body_read=false`.
 
 Mock tests in `tests/build/test_cheeseburger_a0_modem_probe.py` cover the
 valid path, missing/disagreeing aliases, sysfs path/number/size/LBA
-mismatches, bad primary/backup GPT data, entry-table overlap, missing modem
-entry, forbidden-command absence and the existing LUN0 negative sample.
-They make no ADB or device calls.
+mismatches, full sysfs parent-path conflicts, bad primary/backup GPT data,
+entry-table overlap, missing modem entry, forbidden-command absence,
+transport argv/timeout, short and oversized `dd` results, nonzero return,
+timeout failure, and the existing LUN0 negative sample. They make no ADB
+or device calls.

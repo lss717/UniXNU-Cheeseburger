@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import argparse
 import json
+import math
 import posixpath
 import re
 import subprocess
@@ -30,6 +31,8 @@ MAX_GPT_READ_BLOCKS = 4
 MAX_PRIMARY_ENTRIES_LBA = 2
 MAX_BACKUP_TAIL_BLOCKS = 16
 MAX_TOTAL_DISK_READ_BYTES = 256 * 1024
+DEFAULT_ADB_TIMEOUT_SECONDS = 30.0
+MAX_ADB_TIMEOUT_SECONDS = 300.0
 
 
 class ProbeError(RuntimeError):
@@ -46,19 +49,29 @@ class CommandResult:
 class AdbTransport:
     """Read-only transport over an already-authorized adb -s SERIAL session."""
 
-    def __init__(self, serial, adb="adb"):
+    def __init__(self, serial, adb="adb", timeout=DEFAULT_ADB_TIMEOUT_SECONDS):
         if (not isinstance(serial, str) or
                 not re.fullmatch(r"[A-Za-z0-9._:-]+", serial) or
                 serial.startswith("-")):
             raise ProbeError("invalid ADB serial")
+        if (isinstance(timeout, bool) or
+                not isinstance(timeout, (int, float)) or
+                not math.isfinite(float(timeout)) or
+                timeout <= 0 or timeout > MAX_ADB_TIMEOUT_SECONDS):
+            raise ProbeError("invalid ADB command timeout")
         self.serial = serial
         self.adb = adb
+        self.timeout = float(timeout)
 
     def _run(self, command):
         try:
             completed = subprocess.run(
                 [self.adb, "-s", self.serial, "exec-out", command],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                check=False, timeout=self.timeout)
+        except subprocess.TimeoutExpired as error:
+            raise ProbeError(
+                f"adb command timed out after {self.timeout:g}s") from error
         except OSError as error:
             raise ProbeError(f"cannot execute adb: {error}") from error
         return CommandResult(completed.returncode, completed.stdout,
@@ -75,15 +88,25 @@ class AdbTransport:
                 not (1 <= blocks <= MAX_GPT_READ_BLOCKS) or
                 block_size not in (512, 1024, 2048, 4096)):
             raise ProbeError("invalid block read geometry")
+        # Suppress dd's statistics on the device side.  Some adb exec-out
+        # implementations merge stderr into stdout; redirecting only stderr to
+        # /dev/null keeps the binary stream clean without truncating any excess
+        # bytes or changing dd's exit status.
         command = (f"dd if={device} bs={block_size} skip={lba} "
-                   f"count={blocks}")
+                   f"count={blocks} 2>/dev/null")
         result = self._run(command)
         if result.returncode != 0:
-            raise ProbeError(f"dd read failed on {device} lba={lba}")
-        expected = blocks * block_size
-        if len(result.stdout) != expected:
             raise ProbeError(
-                f"short dd read on {device}: {len(result.stdout)} != {expected}")
+                f"dd read failed on {device} lba={lba} "
+                f"(status {result.returncode})")
+        expected = blocks * block_size
+        actual = len(result.stdout)
+        if actual < expected:
+            raise ProbeError(
+                f"short dd read on {device} lba={lba}: {actual} < {expected}")
+        if actual > expected:
+            raise ProbeError(
+                f"oversized dd read on {device} lba={lba}: {actual} > {expected}")
         return result.stdout
 
 
@@ -284,6 +307,9 @@ def collect_a0(transport):
         raise ProbeError("block sysfs node is missing")
     if not part_sysfs.startswith("/sys/") or not disk_sysfs.startswith("/sys/"):
         raise ProbeError("block sysfs node resolves outside /sys")
+    if posixpath.dirname(part_sysfs) != disk_sysfs:
+        raise ProbeError(
+            "partition and disk sysfs realpaths do not share the full parent chain")
     if not disk_sysfs.endswith(f"/block/{disk_name}"):
         raise ProbeError("disk sysfs realpath does not end at the parent disk")
     hctl = re.search(
