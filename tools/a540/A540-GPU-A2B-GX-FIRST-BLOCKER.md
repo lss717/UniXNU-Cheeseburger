@@ -197,17 +197,22 @@ branch still sends no real RPM request and no GX/PLL/CPR/PMIC/SPMI write.
 ## 6. A2b.2 shared MX and supply offline core
 
 `CheeseburgerRpmMxCore.h` implements the reusable shared transport boundary
-and protocol state machine only: one `RpmSingleReaderChannel` claim is
-exclusive, and the sole `MxVoteManager` owns submit/receive through that
-channel.  It fixes the resource to `rwmx` id 0, keeps active/sleep and
-`vlvl`/`swen` cells separate, aggregates effective client demands by max, and
-emits only changes.  A known 384 baseline with GPU 128 emits zero writes;
-lower-baseline apply/withdraw, concurrent changes, wrong IDs, malformed and
-truncated frames, duplicates, rejection, timeout/late ACK, submit failure, and
-CX-hold exclusion are covered by host tests.  Timeout or submit failure leaves
-the resource `unknown` with no retry or automatic zeroing.  The manager is a
-production integration point for an already-created owner, not permission to
-open one.
+and protocol state machine only.  One `RpmSingleReaderChannel` permits one
+claim within that object; that is not proof of global RPM ownership.  A
+production caller must pass the one already-existing owner's channel, and the
+manager does not open a reader.  It fixes the resource to `rwmx` id 0, keeps
+active/sleep and `vlvl`/`swen` cells separate, validates `vlvl=16..384` and
+`swen=0..1`, aggregates effective client demands by max, and emits only
+changes.  Baselines require authoritative `OwnerBoot` or `OwnerReconciled`
+provenance; historical ACKs, `reg->req.param` caches and voltage readbacks are
+rejected.  A known 384 baseline with GPU 128 emits zero writes; lower-baseline
+apply/withdraw, concurrent changes, invalid values, multi-key preflight,
+wrong IDs, malformed and truncated frames, duplicates, rejection, timeout/late
+ACK, submit failure, and CX-hold exclusion are covered by host tests.  An
+unknown key blocks every key in that transaction instead of allowing a
+partial multi-key write.  Timeout or submit failure leaves the resource
+`unknown` with no retry or automatic zeroing.  The manager is a production
+integration point for an already-created owner, not permission to open one.
 
 `CheeseburgerGpuSupplyCore.h` pins the PM8005 S1 SPMI range/address, CPR4-v2
 corner/frequency and fuse-field layout, MSM8998 partial-binning sentinel and

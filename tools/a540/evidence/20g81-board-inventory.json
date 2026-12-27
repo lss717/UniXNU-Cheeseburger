@@ -50,7 +50,7 @@
     },
     "gfx_power": {
       "blockers": [
-        "PM8005 S1 is an SPMI qpnp-regulator; UniXNU has no regulator/SPMI owner for it.",
+        "PM8005 S1 is an SPMI qpnp-regulator at SID 5/PPID 0x514; runtime mapping/ownership is not yet verified under the shared PMIC owner and no calibrated regulator provider exists.",
         "CPR4 gfx_corner requires on-device fuse calibration and a regulator provider; DT corner values do not establish the calibrated voltage.",
         "pm8998_s9_level is a shared RPM-SMD rwmx/id 0 resource; no reusable GPU vote API is present and opening a second RPM transport is forbidden.",
         "gfx3d_clk_src/core_root_clk and the GDSC probe-time GDSCR wait/control-field configuration still lack a single qualified owner."
@@ -143,6 +143,17 @@
           "path": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
           "reg_base": "0x1400",
           "reg_size": 256,
+          "spmi": {
+            "ee": 0,
+            "force_type_present": false,
+            "ppid": "0x514",
+            "ppid_rule": "qcom,spmi@800f000 qcom,ee=0; sid/pm8005 plus reg-base>>8",
+            "reserved_chan": 511,
+            "sid": 5,
+            "subtype_register": "0x05",
+            "type_register": "0x04",
+            "usid": 0
+          },
           "transport": "spmi"
         },
         "regions": [

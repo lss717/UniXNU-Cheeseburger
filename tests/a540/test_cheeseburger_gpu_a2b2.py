@@ -56,12 +56,18 @@ class CheeseburgerGpuA2B2Tests(unittest.TestCase):
                       'cx_hold_active', 'cx-hold-active',
                       'desiredFor(MxSet set, MxKey key)',
                       'd.value > desired', 'takeMessageId()',
-                      '0xffffffffu'):
+                      '0xffffffffu', 'MxBaselineSource', 'OwnerBoot',
+                      'OwnerReconciled', 'HistoricalAck', 'SoftwareCache',
+                      'VoltageReadback', 'mxBaselineSourceAuthoritative',
+                      'MxCellState', 'cellState(', 'baseline-unknown',
+                      'request-value-invalid', 'buildMxRequest'):
             self.assertIn(token, self.rpm)
         for token in ('384U', '128U', 'baseline-unknown', 'WrongMessageIdIgnored',
                       'InvalidReplyIgnored', 'DuplicateAckIgnored', 'LateAckIgnored',
                       'ReplyRejected', 'request-submit-failed', 'cx-hold-active',
-                      '0xffffffffU', 'err'):
+                      '0xffffffffU', 'err', 'OwnerBoot', 'OwnerReconciled',
+                      'HistoricalAck', 'SoftwareCache', 'VoltageReadback',
+                      'multi-key', 'UnknownBaseline', 'NoRequest', 'buildMxRequest'):
             self.assertIn(token, self.rpm_test)
         self.assertNotIn('rwcx =', self.rpm)
         self.assertNotIn('w1RpmRequestAnswered', self.rpm)

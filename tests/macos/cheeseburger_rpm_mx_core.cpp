@@ -102,10 +102,22 @@ int main()
     assert(kMxResourceType != 0x78637772U);
     assert(kMxLevelKey != kMxEnableKey);
     assert(kMxLevelMin == 16U && kMxLevelMax == 384U && kMxEnableMax == 1U);
-    assert(mxDemandValueValid(MxKey::Level, 16U) && mxDemandValueValid(MxKey::Level, 384U));
-    assert(!mxDemandValueValid(MxKey::Level, 15U) && !mxDemandValueValid(MxKey::Level, 385U));
-    assert(mxDemandValueValid(MxKey::Enable, 0U) && mxDemandValueValid(MxKey::Enable, 1U));
-    assert(!mxDemandValueValid(MxKey::Enable, 2U));
+    assert(mxValueValid(MxKey::Level, 16U) && mxValueValid(MxKey::Level, 384U));
+    assert(!mxValueValid(MxKey::Level, 15U) && !mxValueValid(MxKey::Level, 385U));
+    assert(mxValueValid(MxKey::Enable, 0U) && mxValueValid(MxKey::Enable, 1U));
+    assert(!mxValueValid(MxKey::Enable, 2U));
+    uint32_t rejected_request[kRpmRequestWordCount] = {};
+    assert(!buildMxRequest(7U, MxSet::Active, MxKey::Level, 15U, rejected_request));
+    assert(!buildMxRequest(7U, MxSet::Active, MxKey::Level, 385U, rejected_request));
+    assert(!buildMxRequest(7U, MxSet::Active, MxKey::Enable, 2U, rejected_request));
+    assert(!buildMxRequest(0U, MxSet::Active, MxKey::Level, 128U, rejected_request));
+    assert(mxBaselineSourceAuthoritative(MxBaselineSource::OwnerBoot));
+    assert(mxBaselineSourceAuthoritative(MxBaselineSource::OwnerReconciled));
+    assert(!mxBaselineSourceAuthoritative(MxBaselineSource::HistoricalAck));
+    assert(!mxBaselineSourceAuthoritative(MxBaselineSource::SoftwareCache));
+    assert(!mxBaselineSourceAuthoritative(MxBaselineSource::VoltageReadback));
+    assert(std::strcmp(mxCellStateName(MxCellState::NoRequest), "no-request") == 0);
+    assert(std::strcmp(mxCellStateName(MxCellState::UnknownBaseline), "unknown-baseline") == 0);
 
     // Strict reply parser: exact frame, one msg#, exact msg# length, no tail.
     {
@@ -156,12 +168,109 @@ int main()
         assert(!ch.claim(0x12345678U));
     }
 
+    // Baseline state is explicit: no local request, known valid baseline, and
+    // unknown differ.  Historical/cache/voltage observations are never valid
+    // boot-baseline provenance, and invalid values poison the cell.
+    {
+        FakeTransport t;
+        RpmSingleReaderChannel ch(&t);
+        MxVoteManager m(ch);
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::NoRequest);
+        assert(!m.cellKnown(MxSet::Active, MxKey::Level));
+        assert(!m.establishBaseline(MxSet::Active, MxKey::Level, 64U,
+                                    MxBaselineSource::HistoricalAck));
+        assert(!m.cellKnown(MxSet::Active, MxKey::Level) &&
+               m.cellState(MxSet::Active, MxKey::Level) == MxCellState::NoRequest);
+        assert(!m.establishBaseline(MxSet::Active, MxKey::Enable, 2U,
+                                    MxBaselineSource::OwnerBoot));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U,
+                                   MxBaselineSource::OwnerBoot));
+        assert(m.cellKnown(MxSet::Active, MxKey::Level));
+        assert(m.baselineSource(MxSet::Active, MxKey::Level) == MxBaselineSource::OwnerBoot);
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::NoRequest);
+        assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::KnownNeedsWrite);
+        assert(!m.observeBaseline(MxSet::Active, MxKey::Level, 385U,
+                                  MxBaselineSource::OwnerReconciled));
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::UnknownBaseline);
+        assert(!m.observeBaseline(MxSet::Active, MxKey::Level, 64U,
+                                  MxBaselineSource::SoftwareCache));
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::UnknownBaseline);
+        assert(t.submit_attempts == 0U && t.writes.empty());
+    }
+
+    // A multi-key transaction must not partially submit a known key when a
+    // peer key baseline is unknown.  Once both baselines are valid, requests
+    // are emitted one at a time in deterministic order.
+    {
+        FakeTransport t;
+        RpmSingleReaderChannel ch(&t);
+        MxVoteManager m(ch);
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U,
+                                   MxBaselineSource::OwnerBoot));
+        assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 192U));
+        assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable, 1U));
+        assert(m.cellState(MxSet::Active, MxKey::Level) == MxCellState::KnownNeedsWrite);
+        assert(m.cellState(MxSet::Active, MxKey::Enable) == MxCellState::UnknownBaseline);
+        MxStepResult r = m.step(false, 0U);
+        assert(r.status == MxStepStatus::Blocked && r.blocker != nullptr &&
+               std::strcmp(r.blocker, "baseline-unknown") == 0 &&
+               t.submit_attempts == 0U && t.writes.empty());
+        assert(m.establishBaseline(MxSet::Active, MxKey::Enable, 0U,
+                                   MxBaselineSource::OwnerBoot));
+        r = m.step(false, 1U);
+        assert(r.status == MxStepStatus::Submitted && r.key == MxKey::Level &&
+               r.value == 192U && t.writes.size() == 1U);
+        t.queueReply(1U);
+        assert(m.step(false, 2U).status == MxStepStatus::Acked);
+        r = m.step(false, 3U);
+        assert(r.status == MxStepStatus::Submitted && r.key == MxKey::Enable &&
+               r.value == 1U && r.message_id == 2U && t.writes.size() == 2U);
+    }
+
+    // Invalid level/swen observations block withdrawal rather than becoming a
+    // 0/2 target.  The last acknowledged value stays recorded as applied.
+    {
+        FakeTransport t;
+        RpmSingleReaderChannel ch(&t);
+        MxVoteManager m(ch);
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U,
+                                   MxBaselineSource::OwnerBoot));
+        assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
+        assert(m.step(false, 0U).status == MxStepStatus::Submitted);
+        t.queueReply(1U);
+        assert(m.step(false, 1U).status == MxStepStatus::Acked);
+        assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
+        assert(!m.observeBaseline(MxSet::Active, MxKey::Level, 385U,
+                                  MxBaselineSource::OwnerReconciled));
+        MxStepResult r = m.step(false, 2U);
+        assert(r.status == MxStepStatus::Blocked && r.blocker != nullptr &&
+               std::strcmp(r.blocker, "baseline-unknown") == 0 && t.writes.size() == 1U);
+    }
+    {
+        FakeTransport t;
+        RpmSingleReaderChannel ch(&t);
+        MxVoteManager m(ch);
+        assert(m.establishBaseline(MxSet::Active, MxKey::Enable, 0U,
+                                   MxBaselineSource::OwnerBoot));
+        assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable, 1U));
+        assert(m.step(false, 0U).status == MxStepStatus::Submitted);
+        t.queueReply(1U);
+        assert(m.step(false, 1U).status == MxStepStatus::Acked);
+        assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable));
+        assert(!m.observeBaseline(MxSet::Active, MxKey::Enable, 2U,
+                                  MxBaselineSource::OwnerReconciled));
+        MxStepResult r = m.step(false, 2U);
+        assert(r.status == MxStepStatus::Blocked && r.blocker != nullptr &&
+               std::strcmp(r.blocker, "baseline-unknown") == 0 && t.writes.size() == 1U);
+    }
+
     // Existing 384 baseline + GPU 128 in and out: no RPM write in either case.
     {
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 384U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 384U, MxBaselineSource::OwnerBoot));
         assert(!m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 15U));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         MxStepResult r = m.step(false, 0U);
@@ -179,7 +288,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         MxStepResult r = m.step(false, 100U);
         assert(r.status == MxStepStatus::Submitted && r.message_id == 1U &&
@@ -209,12 +318,12 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         MxStepResult r = m.step(false, 100U);
         assert(r.status == MxStepStatus::Submitted && r.message_id == 1U);
         assert(m.setDemand(MxClient::Wifi, MxSet::Active, MxKey::Level, 256U));
-        assert(m.observeBaseline(MxSet::Active, MxKey::Level, 64U));
+        assert(m.observeBaseline(MxSet::Active, MxKey::Level, 96U, MxBaselineSource::OwnerReconciled));
         t.queueReply(1U);
         r = m.step(false, 110U);
         assert(r.status == MxStepStatus::Acked && m.currentValue(MxSet::Active, MxKey::Level) == 128U);
@@ -226,7 +335,7 @@ int main()
         assert(m.clearDemand(MxClient::Wifi, MxSet::Active, MxKey::Level));
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         r = m.step(false, 140U);
-        assert(r.status == MxStepStatus::Submitted && r.value == 64U && r.message_id == 3U);
+        assert(r.status == MxStepStatus::Submitted && r.value == 96U && r.message_id == 3U);
         t.queueReply(3U);
         r = m.step(false, 150U);
         assert(r.status == MxStepStatus::Acked);
@@ -244,7 +353,7 @@ int main()
         assert(r.status == MxStepStatus::Blocked && r.blocker != nullptr &&
                std::strcmp(r.blocker, "baseline-unknown") == 0);
         assert(t.submit_attempts == 0U && m.submittedCount() == 0U);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U, MxBaselineSource::OwnerBoot));
         r = m.step(false, 1U);
         assert(r.status == MxStepStatus::Submitted && r.value == 384U);
     }
@@ -255,8 +364,8 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
-        assert(m.establishBaseline(MxSet::Sleep, MxKey::Enable, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
+        assert(m.establishBaseline(MxSet::Sleep, MxKey::Enable, 0U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 100U));
         MxStepResult r = m.step(false, 0U);
         assert(r.status == MxStepStatus::Submitted && r.set == MxSet::Active &&
@@ -277,13 +386,13 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(99U);
         MxStepResult r = m.step(false, 1U);
         assert(r.status == MxStepStatus::WrongMessageIdIgnored &&
-               m.state() == MxState::WaitingAck && m.currentValue(MxSet::Active, MxKey::Level) == 0U);
+               m.state() == MxState::WaitingAck && m.currentValue(MxSet::Active, MxKey::Level) == 64U);
         t.replies.push_back({kRpmReplyMagic, 16U, kRpmReplyMsgIdType, 4U, 1U});
         r = m.step(false, 2U);
         assert(r.status == MxStepStatus::InvalidReplyIgnored && m.state() == MxState::WaitingAck);
@@ -299,13 +408,13 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(1U, true);
         MxStepResult r = m.step(false, 1U);
         assert(r.status == MxStepStatus::ReplyRejected && m.state() == MxState::Rejected);
-        assert(m.currentValue(MxSet::Active, MxKey::Level) == 0U && m.ackCount() == 0U);
+        assert(m.currentValue(MxSet::Active, MxKey::Level) == 64U && m.ackCount() == 0U);
         const unsigned writes = static_cast<unsigned>(t.writes.size());
         r = m.step(false, 2U);
         assert(r.status == MxStepStatus::Blocked && t.writes.size() == writes &&
@@ -318,7 +427,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch, 1U, 1000U);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 100U).status == MxStepStatus::Submitted);
         t.queueReply(1U);  // arrives after the deadline; not consumed until later
@@ -327,14 +436,14 @@ int main()
         r = m.step(false, 1101U);
         assert(r.status == MxStepStatus::LateAckIgnored && r.message_id == 1U &&
                m.state() == MxState::Unknown && m.ackCount() == 0U);
-        assert(m.currentValue(MxSet::Active, MxKey::Level) == 0U);
+        assert(m.currentValue(MxSet::Active, MxKey::Level) == 64U);
         assert(t.writes.size() == 1U);
     }
     {
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(1U);
@@ -353,7 +462,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         t.fail_next_submit = true;
         MxStepResult r = m.step(false, 0U);
@@ -370,7 +479,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(1U);
@@ -390,7 +499,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         MxStepResult r = m.step(false, 0U);
         assert(r.status == MxStepStatus::Submitted && t.submit_attempts == 1U);
@@ -410,7 +519,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch, 0xffffffffU);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         MxStepResult r = m.step(false, 0U);
         assert(r.status == MxStepStatus::Submitted && r.message_id == 0xffffffffU);
@@ -429,7 +538,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch, 2U);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(2U);
@@ -445,7 +554,7 @@ int main()
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
         MxVoteManager m(ch);
-        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 0U));
+        assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
         t.queueReply(1U);

@@ -258,7 +258,7 @@
     }
   },
   "local_patches": {
-    "tools/a540/patches/a5xx-air-half.patch": "2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa"
+    "tools/a540/patches/a5xx-air-half.patch": "9fcea3afccfdcea7c4ffdb4b2f9269299ab4023dd77de22d0e952049cc991b6b"
   },
   "semantic_modules": {
     "RenderBox#18": {

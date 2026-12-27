@@ -50,7 +50,7 @@ class CommittedEvidenceTests(unittest.TestCase):
         self.assertFalse(q["full_corpus_compile"]["pixels"])
         self.assertEqual("742a20f48c59e8649533c84c4d49dd95b403f5da", report["upstream"]["mesa"])
         self.assertEqual(
-            "2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa",
+            "9fcea3afccfdcea7c4ffdb4b2f9269299ab4023dd77de22d0e952049cc991b6b",
             report["upstream"]["local_mesa_patches"]["tools/a540/patches/a5xx-air-half.patch"])
         self.assertEqual("FD540", report["gen5_control"]["chip_query"]["name"])
         self.assertEqual(540, report["gen5_control"]["chip_query"]["gpu_id"])

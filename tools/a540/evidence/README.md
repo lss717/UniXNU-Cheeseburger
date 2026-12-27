@@ -24,7 +24,12 @@ content is committed.
   `libdrm-2.4.125` commit `76a1e97a9a7c29fa3035bb370d654791bdc23d90`, zlib
   `1.3.1`.
 - Local patch: `tools/a540/patches/a5xx-air-half.patch`, SHA-256
-  `2db3c435333ea9339e96c97c2908944d40c37c6ed251cb1c21bf5152c5e982aa`.
+  `9fcea3afccfdcea7c4ffdb4b2f9269299ab4023dd77de22d0e952049cc991b6b`.
+  Canonical LF audit: the previous `2db3c435...` value was the same 130-line
+  patch materialized with CRLF on Windows; converting all CRLF to LF gives the
+  Git blob bytes, SHA-256 `9fcea3af...`, and passes `git apply --check` against
+  pristine Mesa 25.0.7. The CRLF working copy does not apply cleanly, so the
+  repository pins canonical LF bytes. No patch content was hidden by the hash fix.
   It lowers A5xx flat 16-bit fragment inputs, widens 16-bit A5xx vertex outputs
   before VPC, and factors the A5xx/A6xx `stib` type-position check into a shared
   validator predicate without relaxing unrelated checks.

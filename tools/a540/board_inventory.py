@@ -417,6 +417,32 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
     require(pm8005_reg == [0x1400, 0x100],
             f"{cpr_vdd_path}: unexpected pm8005_s1 reg {pm8005_reg}")
 
+    spmi_path, spmi = _node(fdt, "/soc/qcom,spmi@800f000")
+    require("qcom,spmi-pmic-arb" in
+            _text_list(spmi.get("compatible"), spmi_path + " compatible"),
+            "SPMI PMIC arbiter compatible is missing")
+    spmi_channel = _u32_scalar(spmi, "qcom,channel", "SPMI channel")
+    spmi_ee = _u32_scalar(spmi, "qcom,ee", "SPMI EE")
+    spmi_reserved = _u32_scalar(spmi, "qcom,reserved-chan", "SPMI reserved channel")
+    require(spmi_channel == 0 and spmi_ee == 0 and spmi_reserved == 0x1ff,
+            "SPMI v3 EE/reserved-channel facts differ from PVT1")
+    pm8005_node_path = spmi_path + "/qcom,pm8005@5"
+    pm8005_node = fdt.nodes.get(pm8005_node_path)
+    require(pm8005_node is not None, "PM8005 SID 5 SPMI child is missing")
+    require("qcom,spmi-pmic" in
+            _text_list(pm8005_node.get("compatible"), pm8005_node_path + " compatible"),
+            "PM8005 SID 5 is not a qcom,spmi-pmic")
+    pm8005_reg_cells = u32_values(pm8005_node.get("reg"), pm8005_node_path + " reg")
+    require(pm8005_reg_cells == [5, 0], "PM8005 SPMI reg is not <5 0>")
+    require(cpr_vdd_path == pm8005_node_path + "/regulator@1400",
+            "CPR4 vdd-supply does not resolve to PM8005 SID 5 S1")
+    require("qcom,force-type" not in cpr_vdd_node,
+            "PM8005 S1 carries qcom,force-type; raw TYPE/SUBTYPE cannot be treated as hardware identity")
+    spmi_sid = pm8005_reg_cells[0]
+    spmi_ppid = (spmi_sid << 8) | ((pm8005_reg[0] >> 8) & 0xff)
+    require(spmi_ppid == 0x514,
+            f"PM8005 S1 PPID {spmi_ppid:#x} differs from spmi-pmic-arb v2/v3 rule")
+
     cpr_mem_info, cpr_mem_path, cpr_mem_node = _resolved_supply(fdt, cpr4, "mem-acc", phandles)
     require(cpr_mem_info is not None and cpr_mem_path is not None and cpr_mem_node is not None and
             cpr_mem_info["label"] == "gfx_mem_acc_corner",
@@ -490,6 +516,17 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
             "max_uv": _u32_scalar(cpr_vdd_node, "regulator-max-microvolt",
                                   "pm8005_s1 max"),
             "transport": "spmi",
+            "spmi": {
+                "sid": spmi_sid,
+                "usid": pm8005_reg_cells[1],
+                "ppid": f"0x{spmi_ppid:03x}",
+                "ee": spmi_ee,
+                "reserved_chan": spmi_reserved,
+                "force_type_present": False,
+                "type_register": "0x04",
+                "subtype_register": "0x05",
+                "ppid_rule": "qcom,spmi@800f000 qcom,ee=0; sid/pm8005 plus reg-base>>8",
+            },
         },
         "mem_acc_supply": {
             **cpr_mem_info,
@@ -573,7 +610,7 @@ def _gfx_power(fdt: Fdt, phandles: dict[int, tuple[str, dict[str, bytes]]],
             "gpucc_mx_clk vdd_class -> vdd_gpu_mx (same shared MX handle)",
         ],
         "blockers": [
-            "PM8005 S1 is an SPMI qpnp-regulator; UniXNU has no regulator/SPMI owner for it.",
+            "PM8005 S1 is an SPMI qpnp-regulator at SID 5/PPID 0x514; runtime mapping/ownership is not yet verified under the shared PMIC owner and no calibrated regulator provider exists.",
             "CPR4 gfx_corner requires on-device fuse calibration and a regulator provider; "
             "DT corner values do not establish the calibrated voltage.",
             "pm8998_s9_level is a shared RPM-SMD rwmx/id 0 resource; no reusable GPU vote API "

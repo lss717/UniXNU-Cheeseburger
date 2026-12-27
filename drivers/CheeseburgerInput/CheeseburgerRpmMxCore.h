@@ -3,7 +3,12 @@
 // request manager.  This is a pure protocol/state-machine core.  It is not
 // wired to an MMIO or interrupt path and must never be instantiated with a
 // second RPM reader.  Production integration must give this one manager the
-// sole submit/receive binding to the already-owned RPM transport.
+// submit/receive binding to the already-owned RPM transport.  A local
+// RpmSingleReaderChannel::claim() proves exclusivity only inside this object;
+// it does not prove that another CPU or driver has not opened a separate RPM
+// reader.  Global exclusivity and the boot baseline must come from the single
+// already-existing RPM owner.  Historical Wi-Fi ACKs, reg->req.param software
+// caches and voltage readbacks are rejected as baseline evidence.
 #pragma once
 
 #include <stddef.h>
@@ -44,6 +49,37 @@ enum class MxKey : uint32_t {
     Enable = 1,  // swen, max aggregation
     Count = 2,
 };
+
+enum class MxBaselineSource : uint8_t {
+    Unknown = 0,
+    HistoricalAck = 1,
+    SoftwareCache = 2,
+    VoltageReadback = 3,
+    OwnerBoot = 4,
+    OwnerReconciled = 5,
+};
+
+static inline const char *mxBaselineSourceName(MxBaselineSource source)
+{
+    switch (source) {
+    case MxBaselineSource::Unknown: return "unknown";
+    case MxBaselineSource::HistoricalAck: return "historical-ack";
+    case MxBaselineSource::SoftwareCache: return "software-cache";
+    case MxBaselineSource::VoltageReadback: return "voltage-readback";
+    case MxBaselineSource::OwnerBoot: return "owner-boot";
+    case MxBaselineSource::OwnerReconciled: return "owner-reconciled";
+    default: return "invalid";
+    }
+}
+
+// Only the sole global RPM owner can provide a boot/reconciled aggregate.
+// Historical Wi-Fi ACK values, Linux reg->req.param software caches and a
+// voltage readback are explicitly not baseline evidence.
+static inline bool mxBaselineSourceAuthoritative(MxBaselineSource source)
+{
+    return source == MxBaselineSource::OwnerBoot ||
+           source == MxBaselineSource::OwnerReconciled;
+}
 
 enum class MxClient : uint32_t {
     Wifi = 0,
@@ -94,7 +130,7 @@ static inline bool validMxKey(MxKey key)
     return static_cast<uint32_t>(key) < static_cast<uint32_t>(MxKey::Count);
 }
 
-static inline bool mxDemandValueValid(MxKey key, uint32_t value)
+static inline bool mxValueValid(MxKey key, uint32_t value)
 {
     if (key == MxKey::Enable) return value <= kMxEnableMax;
     if (key == MxKey::Level) return value >= kMxLevelMin && value <= kMxLevelMax;
@@ -104,7 +140,8 @@ static inline bool mxDemandValueValid(MxKey key, uint32_t value)
 static inline bool buildMxRequest(uint32_t message_id, MxSet set, MxKey key,
                                   uint32_t value, uint32_t out[kRpmRequestWordCount])
 {
-    if (out == nullptr || message_id == 0u || !validMxSet(set) || !validMxKey(key))
+    if (out == nullptr || message_id == 0u || !validMxSet(set) || !validMxKey(key) ||
+        !mxValueValid(key, value))
         return false;
     out[0] = kRpmRequestHeader0;
     out[1] = 0u;
@@ -140,8 +177,9 @@ public:
                                      uint32_t *word_count) = 0;
 };
 
-// The shared manager is the sole permitted owner of this channel.  A second
-// claim is rejected even if another component learned the same wire layout.
+// This object permits only one local claimant.  A second claim is rejected even
+// if another component learned the same wire layout, but this is not a global
+// hardware lock and does not authorize creating a separate transport.
 class RpmSingleReaderChannel {
 public:
     explicit RpmSingleReaderChannel(RpmTransport *transport)
@@ -335,6 +373,26 @@ enum class MxState {
     Rejected,
 };
 
+enum class MxCellState : uint8_t {
+    NoRequest = 0,
+    KnownNoChange,
+    KnownNeedsWrite,
+    UnknownBaseline,
+    UnknownCurrent,
+};
+
+static inline const char *mxCellStateName(MxCellState state)
+{
+    switch (state) {
+    case MxCellState::NoRequest: return "no-request";
+    case MxCellState::KnownNoChange: return "known-no-change";
+    case MxCellState::KnownNeedsWrite: return "known-needs-write";
+    case MxCellState::UnknownBaseline: return "unknown-baseline";
+    case MxCellState::UnknownCurrent: return "unknown-current";
+    default: return "invalid";
+    }
+}
+
 static inline const char *mxStateName(MxState state)
 {
     switch (state) {
@@ -431,15 +489,22 @@ public:
     uint32_t submitFailureCount() const { return submit_failure_count_; }
     uint32_t nextMessageId() const { return next_message_id_; }
 
-    bool establishBaseline(MxSet set, MxKey key, uint32_t value)
+    bool establishBaseline(MxSet set, MxKey key, uint32_t value,
+                           MxBaselineSource source)
     {
         if (!validMxSet(set) || !validMxKey(key) || state_ == MxState::Unbound ||
             state_ == MxState::WaitingAck || state_ == MxState::Unknown ||
             state_ == MxState::Rejected)
             return false;
         Cell &cell = cells_[index(set, key)];
+        if (!mxValueValid(key, value) || !mxBaselineSourceAuthoritative(source)) {
+            cell.baseline_known = false;
+            cell.current_known = false;
+            return false;
+        }
         cell.baseline_known = true;
         cell.baseline = value;
+        cell.baseline_source = source;
         if (!cell.managed_applied) {
             cell.current_known = true;
             cell.current = value;
@@ -449,14 +514,23 @@ public:
 
     // Observe a new external aggregate while retaining an acknowledged local
     // contribution.  Re-evaluation happens only in step(); this call is inert.
-    bool observeBaseline(MxSet set, MxKey key, uint32_t value)
+    // An invalid or non-authoritative observation poisons the baseline rather
+    // than allowing an old value to become a withdrawal target.
+    bool observeBaseline(MxSet set, MxKey key, uint32_t value,
+                         MxBaselineSource source)
     {
         if (!validMxSet(set) || !validMxKey(key) || state_ == MxState::Unbound ||
             state_ == MxState::Unknown || state_ == MxState::Rejected)
             return false;
         Cell &cell = cells_[index(set, key)];
+        if (!mxValueValid(key, value) || !mxBaselineSourceAuthoritative(source)) {
+            cell.baseline_known = false;
+            cell.current_known = false;
+            return false;
+        }
         cell.baseline_known = true;
         cell.baseline = value;
+        cell.baseline_source = source;
         // With no acknowledged local contribution we know the resource still
         // equals the newly observed external aggregate, even if a client has
         // queued a demand that has not yet been submitted.
@@ -480,7 +554,7 @@ public:
     bool setDemand(MxClient client, MxSet set, MxKey key, uint32_t value)
     {
         if (!validClient(client) || !validMxSet(set) || !validMxKey(key) ||
-            state_ == MxState::Unbound || !mxDemandValueValid(key, value))
+            state_ == MxState::Unbound || !mxValueValid(key, value))
             return false;
         Demand &d = demands_[index(client, set, key)];
         d.present = true;
@@ -515,6 +589,27 @@ public:
     {
         if (!validMxSet(set) || !validMxKey(key)) return 0u;
         return cells_[index(set, key)].current;
+    }
+
+    MxBaselineSource baselineSource(MxSet set, MxKey key) const
+    {
+        if (!validMxSet(set) || !validMxKey(key)) return MxBaselineSource::Unknown;
+        return cells_[index(set, key)].baseline_source;
+    }
+
+    MxCellState cellState(MxSet set, MxKey key) const
+    {
+        if (!validMxSet(set) || !validMxKey(key)) return MxCellState::UnknownBaseline;
+        const Cell &cell = cells_[index(set, key)];
+        const bool any = anyDemand(set, key);
+        if (!any && !cell.managed_applied) return MxCellState::NoRequest;
+        if (!cell.baseline_known || !mxValueValid(key, cell.baseline))
+            return MxCellState::UnknownBaseline;
+        if (!cell.current_known || !mxValueValid(key, cell.current))
+            return MxCellState::UnknownCurrent;
+        return desiredFor(set, key) == cell.current
+                   ? MxCellState::KnownNoChange
+                   : MxCellState::KnownNeedsWrite;
     }
 
     uint32_t lastRequestValue() const { return last_request_[13]; }
@@ -569,6 +664,7 @@ private:
     struct Cell {
         bool baseline_known;
         uint32_t baseline;
+        MxBaselineSource baseline_source;
         bool current_known;
         uint32_t current;
         bool managed_applied;
@@ -748,7 +844,9 @@ private:
         Cell &cell = cells_[index(pending_.set, pending_.key)];
         cell.current_known = true;
         cell.current = pending_.target;
-        cell.managed_applied = pending_.target != cell.baseline;
+        cell.managed_applied = !cell.baseline_known ||
+                               !mxValueValid(pending_.key, cell.baseline) ||
+                               pending_.target != cell.baseline;
         last_acked_message_id_ = pending_.message_id;
         ++ack_count_;
         const MxSet set = pending_.set;
@@ -770,27 +868,39 @@ private:
 
     MxStepResult submitNext(MxStepResult result)
     {
-        bool saw_unknown_baseline = false;
-        bool saw_unknown_current = false;
+        // Preflight every key/set with local intent before allowing the first
+        // request.  One unknown baseline must not let another key in the same
+        // transaction be submitted partially.
         for (uint32_t s = 0u; s < static_cast<uint32_t>(MxSet::Count); ++s) {
             for (uint32_t k = 0u; k < static_cast<uint32_t>(MxKey::Count); ++k) {
                 const MxSet set = static_cast<MxSet>(s);
                 const MxKey key = static_cast<MxKey>(k);
+                const MxCellState state = cellState(set, key);
+                if (state == MxCellState::UnknownBaseline) {
+                    last_blocker_ = "baseline-unknown";
+                    return makeResult(MxStepStatus::Blocked, last_blocker_);
+                }
+                if (state == MxCellState::UnknownCurrent) {
+                    last_blocker_ = "current-unknown";
+                    return makeResult(MxStepStatus::Blocked, last_blocker_);
+                }
+                if (state == MxCellState::KnownNoChange && !anyDemand(set, key))
+                    cells_[index(set, key)].managed_applied = false;
+            }
+        }
+
+        for (uint32_t s = 0u; s < static_cast<uint32_t>(MxSet::Count); ++s) {
+            for (uint32_t k = 0u; k < static_cast<uint32_t>(MxKey::Count); ++k) {
+                const MxSet set = static_cast<MxSet>(s);
+                const MxKey key = static_cast<MxKey>(k);
+                if (cellState(set, key) != MxCellState::KnownNeedsWrite) continue;
                 Cell &cell = cells_[index(set, key)];
-                const bool any = anyDemand(set, key);
-                if (!any && !cell.managed_applied) continue;
-                if (!cell.baseline_known) {
-                    saw_unknown_baseline = true;
-                    continue;
-                }
-                if (!cell.current_known) {
-                    saw_unknown_current = true;
-                    continue;
-                }
                 const uint32_t desired = desiredFor(set, key);
-                if (desired == cell.current) {
-                    if (!any) cell.managed_applied = false;
-                    continue;
+                if (!mxValueValid(key, desired)) {
+                    cell.baseline_known = false;
+                    cell.current_known = false;
+                    last_blocker_ = "request-value-invalid";
+                    return makeResult(MxStepStatus::Blocked, last_blocker_);
                 }
                 const uint32_t msg = takeMessageId();
                 uint32_t request[kRpmRequestWordCount] = {};
@@ -823,18 +933,9 @@ private:
                                   set, key, true);
             }
         }
-        if (saw_unknown_baseline) {
-            last_blocker_ = "baseline-unknown";
-            return makeResult(MxStepStatus::Blocked, last_blocker_);
-        }
-        if (saw_unknown_current) {
-            last_blocker_ = "current-unknown";
-            return makeResult(MxStepStatus::Blocked, last_blocker_);
-        }
         last_blocker_ = "none";
         return makeResult(MxStepStatus::NoChange, "none");
     }
-
     // Returns true exactly when it consumed a frame.  No reply can commit a
     // request while no request is outstanding.
     bool drainOneUnexpected(MxStepResult &result)

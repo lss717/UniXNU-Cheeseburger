@@ -196,6 +196,16 @@ class GpuPowerInventoryTests(unittest.TestCase):
                 "regulator-min-microvolt": be32(1),
                 "regulator-max-microvolt": be32(8),
             },
+            "/soc/qcom,spmi@800f000": {
+                "compatible": b"qcom,spmi-pmic-arb\0",
+                "qcom,channel": be32(0),
+                "qcom,ee": be32(0),
+                "qcom,reserved-chan": be32(0x1ff),
+            },
+            "/soc/qcom,spmi@800f000/qcom,pm8005@5": {
+                "compatible": b"qcom,spmi-pmic\0",
+                "reg": be32(5, 0),
+            },
             "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400": {
                 "phandle": be32(0xd0),
                 "compatible": b"qcom,qpnp-regulator\0",
@@ -255,6 +265,13 @@ class GpuPowerInventoryTests(unittest.TestCase):
         self.assertEqual(power["initial_target"]["mx_level"], "0x80")
         self.assertEqual(power["cpr4"]["corners"], 8)
         self.assertEqual(power["cpr4"]["pm8005_s1"]["transport"], "spmi")
+        spmi = power["cpr4"]["pm8005_s1"]["spmi"]
+        self.assertEqual(spmi["sid"], 5)
+        self.assertEqual(spmi["usid"], 0)
+        self.assertEqual(spmi["ppid"], "0x514")
+        self.assertEqual(spmi["ee"], 0)
+        self.assertEqual(spmi["reserved_chan"], 0x1ff)
+        self.assertFalse(spmi["force_type_present"])
         self.assertEqual(power["cpr4"]["mem_acc_supply"]["label"], "gfx_mem_acc_corner")
         self.assertEqual(power["shared_mx"]["resource_name"], "rwmx")
         self.assertEqual(power["shared_mx"]["resource_id"], 0)
