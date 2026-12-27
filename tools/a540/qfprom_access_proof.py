@@ -128,6 +128,14 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def canonical_json_sha256(value) -> str:
+    """Hash JSON data independently of checkout line endings and formatting."""
+    canonical = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return sha256_bytes(canonical)
+
+
 def load_json_no_duplicates(text: str, what: str) -> dict:
     def reject_duplicates(pairs):
         result = {}
@@ -295,7 +303,7 @@ def _validate_runtime_observation(
     try:
         raw = runtime_evidence_path.read_bytes()
         evidence = load_json_no_duplicates(raw.decode("utf-8"), "runtime evidence")
-        require(sha256_bytes(raw) == section["probe_evidence_sha256"],
+        require(canonical_json_sha256(evidence) == section["probe_evidence_sha256"],
                 "runtime evidence raw SHA-256 mismatch")
         image = evidence.get("image")
         capture = evidence.get("capture")
@@ -510,7 +518,7 @@ def derive_bundle(xnu_root: Path, runtime_evidence_path: Path) -> dict:
         "mapping_contract": contract,
         "runtime_observation": {
             "status": "observed-once",
-            "probe_evidence_sha256": sha256_bytes(raw),
+            "probe_evidence_sha256": canonical_json_sha256(evidence),
             "image_sha256": image["sha256"],
             "com_sha256": capture["com_txt_sha256"],
             "reads": 5,

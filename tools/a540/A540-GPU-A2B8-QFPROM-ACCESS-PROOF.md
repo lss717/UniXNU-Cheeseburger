@@ -92,7 +92,7 @@ permit.
 
 - image SHA-256 `e817702e9197e5e00baf177925ec4b2499a29c8048bb431e6db50f62da31c57d`;
 - COM `com.txt` SHA-256 `19eb53fa08255487aec75afd57f48e2bb6a4cc3dbb51c85cd910d7e829692806`;
-- compact A2b.7 evidence SHA-256 `892bef105da019140c7b0921eebb4af73a290ef96d966f954f5042e26b83b569`;
+- compact A2b.7 evidence canonical JSON SHA-256 `f8e5c7c126dc6373d7a9b273519cffa30d7833a8eb0916f02ddc3b01b128e909` (line-ending independent);
 - exactly five reads, zero writes, zero captured kernel faults.
 
 The verifier reports:

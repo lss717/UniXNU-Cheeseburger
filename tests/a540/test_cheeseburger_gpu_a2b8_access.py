@@ -181,8 +181,8 @@ class CheeseburgerGpuA2B8AccessTests(unittest.TestCase):
             evidence['system']['panic_count'] = 1
             bad.write_text(json.dumps(evidence), encoding='utf-8')
             bundle = copy.deepcopy(self.proof)
-            bundle['runtime_observation']['probe_evidence_sha256'] = hashlib.sha256(
-                bad.read_bytes()).hexdigest()
+            bundle['runtime_observation']['probe_evidence_sha256'] = (
+                proof_mod.canonical_json_sha256(evidence))
             report = proof_mod.verify_bundle(bundle, runtime_evidence_path=bad)
             self.assertEqual(report['status'], 'blocked')
             self.assertTrue(any('runtime-observation-evidence-mismatch' in item
