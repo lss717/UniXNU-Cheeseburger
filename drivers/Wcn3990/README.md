@@ -2463,7 +2463,54 @@ matches, trust validity and ADT trust-cache mapping true. `plan-audit.json` is
 Windows and Mac Cheeseburger tests are **132/132** (Mac skips the same 8
 external samples); Mac component `-Werror` builds and `unixnu build kernel`
 passed. The Windows and Mac archived directories have identical 30-file hash
-sets. A6c is **packed and read-back verified, not booted**; A6b remains the last
-hardware-functional baseline and A5 remains the fallback. No device action is
-performed in this round. Any future hardware run requires an explicit new user
-instruction; the 112 MiB ownership gate remains closed.
+sets. A6c was subsequently booted once and passed the complete COM audit; A6b
+remains the previous hardware-functional baseline and A5 remains the fallback.
+
+### A6c hardware result (complete COM pass)
+
+One temporary `fastboot -s 16149951 boot` of the A6c image returned `rc=0` in
+12.228 s. No flash, erase, reset, target mapping/write, SCM or Q6 start was
+performed, and no retry was made. The 300-second capture recorded 7,300 UXNL1
+frames / 5,667,589 payload bytes; the capture driver reported two USB frame
+gaps (493 dropped non-heartbeat frames), while the heartbeat sequence remained
+complete.
+
+The new split record completed without clipping:
+
+```text
+CUFSMODRHY done ok=1 stage=0 reason=ok cleanup=1 segs=28 files=25 zero=3 failed-ph=0 name=none
+CUFSMODRHY bytes file=56674141 mem=116483561 tail=59809420 gaps=956951 span=117440512
+CUFSMODRHY res peak=31236160 win=31154176 reads=3496 blocks=13985 us=1866181
+```
+
+`log-audit.json` reports `status=observed_pass`, 28
+complete `seg/ph` pairs, zero truncated lines, zero missing lines, no inferred
+fields, maximum observed line length **172**, and **80 characters** of margin
+under the 252-character cap. All 28 metadata/digest pairs were compared to the
+offline 200908 rehearsal reference and matched (offset, filesize, memsize, tail,
+gap and source SHA-256).
+
+Stability over 300 seconds: 4,680 heartbeats, IDs 2..4681 with no gaps, all
+`stage=18 err=0`; final `HB=4681 t=374334043` with `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`. Both SHNGROOT windows and Data `mode=2 lba=19015354
+blocks=10486081 bytes=42950987776` remained published. Fault counts were zero
+for panic, kernel trap, Data abort, undefined instruction, 900E and UFS
+timeout/reset. A7 ownership remains `unknown`, `share_reclaim_allowed=false`,
+`load_flow_ready=false`; this run did not exercise the 112 MiB share, real
+segment writes, final modem authentication or Q6 startup.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6c-mss-rehearsal-b6757c04-20261227-2346\on-device-20261227-235827\`:
+`com.txt` SHA-256 `87dd19103fbeade1d7efff42ba2a69d457b4a5a70865a485ebbfeca4cf4e631e`;
+`summary.json` `fb4c72dcc4b8887ea21bbf77b80901b0603a7bfbe1d4a406972a85b189002c7e`;
+`log-audit.json` `24124eb2ef7c6227d5d51400afd953a296654bc5617841df056fd5465a037f45`;
+`segment-check.json` `7c6cec23e6665d54d955c4d69d80a5b3b5b766f6acccf89f02168d54289daace`;
+`key-lines.txt` `9c38e8fd2222484e9f00826c9e10b12f08d22d1413f5ccd149b61c9dd3c7585e`;
+`fault-scan.txt` `90c36267daa6b519066873e0a1ed92b68f271b606c145a59a2688163f2c8bd11`;
+and `fastboot-boot.txt` `409892b873c2be98b6cb564f0e5e5892b086ace580e184c6b55425ea8588d346`.
+
+**Status: A6c bounded ordinary-buffer rehearsal passed on hardware with the
+complete COM audit; no device retry was performed.** A6b is the previous
+hardware-functional baseline and A5 remains the fallback. The A7 ownership gate
+remains closed; no full-range share, real segment load, final authentication or
+Q6 start is authorized by this result.
