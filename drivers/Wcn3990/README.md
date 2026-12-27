@@ -2291,9 +2291,57 @@ cache and ADT mapping; `plan-audit.json` is `ok=true` (SHA-256
 the embedded scan has 200908 MBA/MDT once each and 201203 zero times. Both Mac
 and Windows archived directories have identical 29-file hash sets.
 
-**Status: A6b is packed and read-back verified, not booted. The failed A6 run
-is not retried; wait for a new explicit user instruction before one temporary
-`fastboot boot` of A6b. Keep OTG off and Data unchanged.** Acceptance requires
-the complete 28-segment `CUFSMODRHY` sequence and `done ok=1 stage=0 segs=28
-files=25 zero=3 ... cleanup=1`, 300 s stable heartbeat/UI/Data, and no
-panic/900E/UFS timeout/reset. Stop without retry on any failed summary.
+**Status: A6b was booted once on 2026-12-27 and passed the functional
+rehearsal (`done ok=1 stage=0`, 28/25/3, all totals exact). One evidence caveat
+remains: the console truncates long lines at 252 characters, so the terminal
+`reason=ok cleanup=1` suffix and the final `ok=1` suffix on 11 long segment lines
+were not printed. All 28 per-segment records still contained their offset,
+sizes, tail/gap, SHA-256 and hash/dst/zero results, and matched the offline
+reference. The successful path deterministically frees all five allocated
+buffers. This is a logging fix, not a rehearsal failure. No retry was made.**
+
+### A6b hardware result (functional pass; COM log truncation caveat)
+
+A single temporary `fastboot -s 16149951 boot` of the corrected A6b image
+returned `rc=0` in 12.232 s. No flash, erase, reset, SCM, target mapping/write
+or Q6 start was performed, and no retry was made. The 300-second COM capture
+recorded 6,993 UXNL1 frames / 5,613,497 payload bytes. The capture driver
+reported two USB frame gaps (409 dropped frames, non-heartbeat), but the
+heartbeat sequence remained complete.
+
+The rehearsal emitted all 28 segment records and reached:
+
+```text
+CUFSMODRHY done ok=1 stage=0 segs=28 files=25 zero=3 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 peak=31236160 window=31154176 reads=3496 blocks=13985 us=1813203 failed-ph=0 name=no...
+```
+
+The line is clipped by the 252-character serial line cap after `name=no`;
+`cleanup=1` and `reason=ok` are therefore not visible in COM. All 28 segment
+lines were parsed and compared to the offline 200908 reference: every file
+name, target offset, filesize, memsize, tail, gap and SHA-256 matched. The 14
+longest `CUFSMODRHY` lines (including `done`) are exactly 252 characters because
+of the console cap. This does not indicate a rehearsal error: `ok=1`, `stage=0`,
+`failed-ph=0` and all expected totals were emitted, and the code frees all five
+successfully allocated buffers on this path before logging `cleanup`.
+
+Stability over 300 seconds: 4,711 heartbeats, IDs 2..4712 with no gaps, every
+`stage=18 err=0`; both SHNGROOT windows and Data `mode=2 lba=19015354
+blocks=10486081 bytes=42950987776` remained published. The final heartbeat was
+`HB=4712 t=891249989` with `cpu=on=8`, `ui=stg=11`, `live=1/1/1080x1920`, and
+the fault scan found no panic, kernel trap, Data abort, undefined instruction,
+900E or UFS timeout/reset.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6b-mss-rehearsal-ac0919bf-20261227-2301\on-device-20261227-231136\`:
+`com.txt` SHA-256 `dc45e0619a28e8ca560cc1d65d30064b5979085b6dbe73ab08d6cca5ca242b6f`;
+`summary.json` `516b1ec3af841bee6ed543e8271609bb3dc44cc4304cf5b0b63e8503dc4bc578`;
+`segment-check.json` `c933505ddd2d22405ffddb4105c4668ca2e469597dd3904b398ca1fcc9974208`;
+`key-lines.txt` `ad928342590e13bb6f57f608e903f7b221a2dda9dfe0103fe7bdf7563e088c42`;
+`fault-scan.txt` `6ecb80dfa95ff16b8903188f97cf0b1518ef6804c09cf4c61e80372cc66343a7`;
+and `fastboot-boot.txt` `00584ef9ee0679806a41d736527f2f0dac38a2519caa36bc9559e863a8987979`.
+
+The next safe action is an offline logging-only shortening so future COM
+captures include the full suffix, followed by a separately approved test if
+needed. The A6b result remains limited to the ordinary-buffer rehearsal; it
+does not authorize the 112 MiB share, real segment writes, final modem
+authentication or Q6 boot. The ownership conclusion remains `unknown`.
