@@ -372,7 +372,8 @@ def run_host_test():
             ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h'),
             ('cheeseburger_mss_load_core', 'CheeseburgerMssLoadCore.h'),
             ('cheeseburger_mss_auth_core', 'CheeseburgerMssAuthCore.h'),
-            ('cheeseburger_mss_plan_core', 'CheeseburgerMssPlanCore.h')):
+            ('cheeseburger_mss_plan_core', 'CheeseburgerMssPlanCore.h'),
+            ('cheeseburger_mss_rehearsal_core', 'CheeseburgerMssRehearsalCore.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -457,6 +458,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssAuthCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssPlanCore.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssRehearsalCore.h',
                 ROOT / 'drivers/CheeseburgerUfs/CheeseburgerModemManifest.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMmio.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerQup.h',
