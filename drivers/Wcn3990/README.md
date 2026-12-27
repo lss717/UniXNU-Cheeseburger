@@ -1640,5 +1640,19 @@ entries and out-of-range clusters. Windows `tests/build/test_cheeseburger*.py`
 is 96/96; Mac passes the same 96-check set (the two external-sample checks are
 skipped by design) plus `test_cheeseburger_ufs_protocol.py` and
 `test_cheeseburger_usb_policy.py`. The pinned 20G81 driver build passes with
-`-Wall -Wextra -Werror` and a zero-byte compile log. No A3 image has been run
-on the device yet.
+`-Wall -Wextra -Werror` and a zero-byte compile log.
+
+An A3 diagnostic image was packed from commit `9bb1c71d` outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a3-cufsmodemverify-9bb1c71d-20261227-1542\cheeseburger-9bb1c71d-20g81-a3-cufsmodemverify.img`
+(81,383,424 B; SHA-256
+`8f66f45727b6a85333bac81ff041b35ce0c729ae0b55282d22d848d31a84ac28`).
+Its command line is 1018 B + NUL = 1019/1024 and contains `cufsroot=1`,
+`offline-scaler-cpu=1`, `cufsmodem=1`, `cufsmodemverify=1`, with no `w1=`.
+The pack/verify report has payload `58509e50...d493b178`, embedded kernel
+`ca98cde7...eaf720`, ADT `423b5c7a...c0db29`, trust cache `b49eef61...87290`
+and all payload/kernel/ADT/trust mapping checks true. The ADT logging properties
+are `debug=1`, `sinks=2`, `serial=1`; the embedded kernel contains all
+`CUFSMODVFY` format strings, `ufs-modem-verify-*` properties and the manifest
+entries, and the UFS `-Werror` compile log is zero bytes. The image is packed
+but **has not been booted**; an A3 hardware test still requires a separate
+explicit device-test instruction.
