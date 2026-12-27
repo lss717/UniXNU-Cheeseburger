@@ -1487,3 +1487,64 @@ entry-table overlap, zero-type residual unused entries, missing modem entry,
 forbidden-command absence, transport argv/timeout, short and oversized `dd`
 results, nonzero return, timeout failure, and the existing LUN0 negative
 sample. The mock suite makes no ADB or device calls.
+
+### A2 bounded read-only LUN 4 check (implemented and offline-validated)
+
+`drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp` now has a separate,
+default-off `cufsmodem=1` path. The default boot arguments are unchanged and
+`cufsro`/`cufs` retain their existing behaviour. When `cufsroot=1` and
+`cufsmodem=1` are both present, the check runs only after LUN 0 root storage
+and the SHNGROOT manifest are online, reusing the already-installed transport;
+a modem-check failure does not take the root media offline. With
+`cufsmodem=1` alone, the controller queue is restored after the one bounded
+check.
+
+The runtime contract in `CheeseburgerUfsProtocol.h` is tied to the A0/A1
+evidence without storing the partition's unique GUID: LUN 4, 1,048,576 disk
+blocks, GPT entry index 10 named `modem` at LBAs 1802..29961 (28,160 blocks,
+115,343,360 B), and 4096-byte logical blocks. The FAT16 binding is the
+verified 4096-byte sector / 4-sector cluster volume: reserved 1, two FAT
+copies, 512 root entries, FAT size 4 sectors, 28,160 total sectors. The
+expected build identifiers come from the A1 `VERINFO/VER_INFO.TXT` audit.
+
+A successful run performs only these read operations:
+
+1. `READ CAPACITY(10)` on LUN 4 and exact disk/block-size validation.
+2. Primary and backup GPT headers and both 64-entry tables (six blocks):
+   header/table CRCs, primary/backup byte equality, unique GUID/name,
+   usable-range and non-overlap checks, and the single exact `modem` entry.
+3. The partition BPB at LUN 4 LBA 1802 (one block).
+4. The fixed FAT root directory at LBA 1811 (four blocks) and the unique
+   `VERINFO` directory entry.
+5. Cluster 6792's directory (four blocks) and the unique `VER_INFO.TXT`
+   entry.
+6. Cluster 6793's one-cluster version file (four blocks), requiring no NUL
+   bytes and the exact `modem` and `Meta_Build_ID` strings from A1.
+
+The complete success path is 9 SCSI commands (one capacity query and eight
+block reads) and 19 data blocks. The diagnostic enforces hard limits of 12
+commands and 24 blocks, copies at most one 16 KiB cluster to a temporary
+buffer, and takes the existing `lock_` for each bounded batch. It does not
+read the MBR, FAT tables, directory/file cluster chains, the `IMAGE` directory,
+firmware bodies or any other partition. It issues no writes,
+`SYNCHRONIZE CACHE`, SCM request, modem power/reset operation or remote-start
+request, and does not change Data or OTG state. A version file larger than one
+cluster is deliberately rejected in A2; bounded FAT-chain walking belongs to
+A3.
+
+Properties are published at `ufs-modem-check-requested`,
+`ufs-modem-check-stage`, `ufs-modem-gpt-ok`, `ufs-modem-fat-ok`,
+`ufs-modem-version-ok` and `ufs-modem-read-only`. The concise log line is
+`CUFSMODEM ok=<0|1> stage=<n> reads=<n> blocks=<n> gpt=<0|1> fat=<0|1>
+ver=<0|1> build=<expected|unverified>`. Stage meanings are: 0 pass; 1 LUN 4
+capacity/geometry; 2 primary GPT header; 3 primary table; 4 backup
+GPT/table/entry; 5 BPB; 6 root directory; 7 `VERINFO` directory; 8 version
+file/Build IDs; 9 internal buffer/transport state; 10 transport bring-up.
+Failures are non-fatal and never retried in the same boot.
+
+`tests/macos/cheeseburger_ufs_protocol_host.cpp` exercises valid GPT and FAT
+input plus corrupt header CRC, duplicate modem name, shifted partition bounds,
+bad BPB, cluster LBA conversion, duplicate directory entry and altered build
+identifier rejection. The driver compiles with the pinned 20G81 storage ABI
+using `-Wall -Wextra -Werror` and passes the arm64 object audit. This code has
+not been booted on the device and no A2 hardware test has been run.

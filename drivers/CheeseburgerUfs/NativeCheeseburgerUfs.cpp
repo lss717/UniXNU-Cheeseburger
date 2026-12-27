@@ -11,6 +11,8 @@
 // stage. It verifies the response with READ(10). No other page is written.
 // With cufsroot=1 it verifies READ CAPACITY(10) and publishes the whole LUN 0
 // as a read-only IOBlockStorageDevice for IOStorageFamily and APFS discovery.
+// With cufsmodem=1 it also runs a bounded, default-off read-only check of the
+// verified LUN 4 modem GPT, FAT16 BPB, directory entries and build-ID file.
 
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -98,6 +100,13 @@ constexpr uint32_t kPrdtOffset = 0x400;
 constexpr uint32_t kDataOffset = 0x2000;
 constexpr uint32_t kDataBytes = 0x20000;
 constexpr uint32_t kDmaBytes = kDataOffset + kDataBytes;
+constexpr uint32_t kModemDiagnosticScratchBytes = ufs::kModemFatClusterBytes;
+constexpr uint32_t kModemMaxDiagnosticReads = 12U;
+constexpr uint64_t kModemMaxDiagnosticBlocks = 24ULL;
+constexpr uint32_t kModemPrimaryEntryBytes =
+    ufs::kModemGptEntryCount * ufs::kModemGptEntrySize;
+static_assert(kModemPrimaryEntryBytes * 2U == kModemDiagnosticScratchBytes,
+    "modem GPT primary/backup scratch layout changed");
 
 constexpr uint32_t kRegCapability = 0x00;
 constexpr uint32_t kRegInterruptStatus = 0x20;
@@ -415,6 +424,7 @@ private:
     bool challengeEnabled_ = false;
     bool readOnlyDiag_ = false;
     bool rootStorageEnabled_ = false;
+    bool modemCheckEnabled_ = false;
     uint32_t rootDiagnosticSeconds_ = 0;
     bool online_ = false;
     uint64_t capacityBlocks_ = 0;
@@ -428,6 +438,10 @@ private:
     bool storeFault_ = false;
 
     bool readShngrootManifest();
+    bool readModemBlocks(uint64_t lba, uint32_t blocks, uint8_t *destination,
+                         size_t destinationBytes, uint32_t *reads,
+                         uint64_t *blocksRead);
+    bool runModemPartitionCheck(uint32_t *stage, uint32_t *reads, uint64_t *blocksRead);
     void publishRootWindows();
     static void publishRootWindowsThread(void *argument, wait_result_t);
 
@@ -582,20 +596,20 @@ private:
                validateScsiResponse(command + kResponseOffset, lun, 0x35, 0);
     }
 
-    bool issueReadCapacity(uint64_t *lastLba, uint32_t *blockBytes)
+    bool issueReadCapacity(uint32_t lun, uint64_t *lastLba, uint32_t *blockBytes)
     {
         bzero(dmaBytes_ + kUcdOffset, kDmaBytes - kUcdOffset);
         uint8_t *command = dmaBytes_ + kUcdOffset;
         command[0] = 1;
         command[1] = 0x40;
-        command[2] = static_cast<uint8_t>(ufs::kTargetLun);
+        command[2] = static_cast<uint8_t>(lun);
         command[3] = 1;
         putBigEndian32(command + 12, 8);
         fillReadCapacity10(command + 16);
         if (submit(2, 8) == false) {
             return false;
         }
-        if (validateScsiResponse(command + kResponseOffset, 0, 0x25, 8) == false) {
+        if (validateScsiResponse(command + kResponseOffset, lun, 0x25, 8) == false) {
             return false;
         }
         const uint8_t *data = dmaBytes_ + kDataOffset;
@@ -756,7 +770,7 @@ private:
         }
         uint64_t lastLba = 0;
         uint32_t blockBytes = 0;
-        const bool capok = issueReadCapacity(&lastLba, &blockBytes);
+        const bool capok = issueReadCapacity(ufs::kTargetLun, &lastLba, &blockBytes);
         uint8_t block0[kLogicalBlockBytes];
         uint8_t block1[kLogicalBlockBytes];
         const bool read0 = issueRead(0, block0, ufs::kTargetLun);
@@ -780,7 +794,7 @@ private:
         }
         uint64_t lastLba = 0;
         uint32_t blockBytes = 0;
-        if (!issueReadCapacity(&lastLba, &blockBytes) ||
+        if (!issueReadCapacity(ufs::kTargetLun, &lastLba, &blockBytes) ||
             blockBytes != kLogicalBlockBytes || lastLba < 2) {
             __atomic_store_n(&cheeseburger_ufs_transport_failure, 15, __ATOMIC_RELEASE);
             restoreQueue();
@@ -890,6 +904,201 @@ public:
 };
 
 OSDefineMetaClassAndStructors(CheeseburgerUfs, IOBlockStorageDevice)
+
+bool CheeseburgerUfs::readModemBlocks(uint64_t lba, uint32_t blocks,
+                                      uint8_t *destination, size_t destinationBytes,
+                                      uint32_t *reads, uint64_t *blocksRead)
+{
+    if (lock_ == nullptr || dmaBytes_ == nullptr || destination == nullptr ||
+        reads == nullptr || blocksRead == nullptr || blocks == 0U ||
+        blocks > kMaxReadBlocks || lba > 0xffffffffULL ||
+        static_cast<uint64_t>(blocks - 1U) > 0xffffffffULL - lba ||
+        *reads >= kModemMaxDiagnosticReads ||
+        *blocksRead > kModemMaxDiagnosticBlocks ||
+        static_cast<uint64_t>(blocks) > kModemMaxDiagnosticBlocks - *blocksRead) {
+        return false;
+    }
+    const uint64_t bytes = static_cast<uint64_t>(blocks) * kLogicalBlockBytes;
+    if (bytes > destinationBytes) {
+        return false;
+    }
+    ++*reads;
+    *blocksRead += blocks;
+    IOLockLock(lock_);
+    const bool ok = issueReadBlocks(lba, blocks, ufs::kModemLun);
+    if (ok) {
+        memcpy(destination, dmaBytes_ + kDataOffset, static_cast<size_t>(bytes));
+    }
+    IOLockUnlock(lock_);
+    return ok;
+}
+
+bool CheeseburgerUfs::runModemPartitionCheck(uint32_t *outStage, uint32_t *outReads,
+                                             uint64_t *outBlocksRead)
+{
+    uint32_t stage = 9U;
+    uint32_t reads = 0U;
+    uint64_t blocksRead = 0ULL;
+    bool gptOk = false;
+    bool fatOk = false;
+    bool versionOk = false;
+    bool ok = false;
+    uint8_t *scratch = nullptr;
+    ufs::GptHeader primary = {};
+    ufs::GptHeader backup = {};
+    ufs::GptModemEntry modem = {};
+    ufs::Fat16Geometry geometry = {};
+    ufs::Fat16Entry verinfo = {};
+    ufs::Fat16Entry versionFile = {};
+    uint64_t lastLba = 0ULL;
+    uint32_t blockBytes = 0U;
+    uint32_t entryBlocks = 0U;
+    uint64_t lba = 0ULL;
+
+    do {
+        if (lock_ == nullptr || dmaBytes_ == nullptr || dmaPhysical_ == 0ULL) {
+            stage = 9U;
+            break;
+        }
+
+        IOLockLock(lock_);
+        const bool capacityRead =
+            issueReadCapacity(ufs::kModemLun, &lastLba, &blockBytes);
+        IOLockUnlock(lock_);
+        ++reads;
+        if (!capacityRead || blockBytes != kLogicalBlockBytes ||
+            lastLba + 1ULL != ufs::kModemDiskBlocks) {
+            stage = 1U;
+            break;
+        }
+
+        scratch = static_cast<uint8_t *>(IOMalloc(kModemDiagnosticScratchBytes));
+        if (scratch == nullptr) {
+            stage = 9U;
+            break;
+        }
+
+        if (!readModemBlocks(1ULL, 1U, scratch, kModemDiagnosticScratchBytes,
+                             &reads, &blocksRead) ||
+            !ufs::gpt_parse_header(scratch, kLogicalBlockBytes, &primary)) {
+            stage = 2U;
+            break;
+        }
+        entryBlocks = ufs::gpt_entry_blocks(primary, kLogicalBlockBytes);
+        if (entryBlocks == 0U ||
+            static_cast<uint64_t>(entryBlocks) * kLogicalBlockBytes !=
+                kModemPrimaryEntryBytes ||
+            primary.my_lba != 1ULL ||
+            primary.alternate_lba != ufs::kModemDiskBlocks - 1ULL ||
+            primary.entries_lba < 2ULL ||
+            primary.entries_lba >= primary.first_usable_lba ||
+            static_cast<uint64_t>(entryBlocks) >
+                primary.first_usable_lba - primary.entries_lba) {
+            stage = 2U;
+            break;
+        }
+
+        if (!readModemBlocks(primary.entries_lba, entryBlocks, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            ufs::crc32_bytes(scratch, kModemPrimaryEntryBytes) != primary.entries_crc) {
+            stage = 3U;
+            break;
+        }
+        memcpy(scratch + kModemPrimaryEntryBytes, scratch, kModemPrimaryEntryBytes);
+
+        if (!readModemBlocks(ufs::kModemDiskBlocks - 1ULL, 1U, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            !ufs::gpt_parse_header(scratch, kLogicalBlockBytes, &backup) ||
+            !ufs::gpt_headers_form_verified_pair(primary, backup,
+                                                  ufs::kModemDiskBlocks,
+                                                  kLogicalBlockBytes)) {
+            stage = 4U;
+            break;
+        }
+        entryBlocks = ufs::gpt_entry_blocks(backup, kLogicalBlockBytes);
+        if (entryBlocks == 0U ||
+            static_cast<uint64_t>(entryBlocks) * kLogicalBlockBytes !=
+                kModemPrimaryEntryBytes ||
+            !readModemBlocks(backup.entries_lba, entryBlocks, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            memcmp(scratch, scratch + kModemPrimaryEntryBytes,
+                   kModemPrimaryEntryBytes) != 0 ||
+            ufs::crc32_bytes(scratch, kModemPrimaryEntryBytes) != backup.entries_crc ||
+            !ufs::gpt_entries_verify_and_find_modem(
+                scratch + kModemPrimaryEntryBytes, kModemPrimaryEntryBytes,
+                primary, &modem)) {
+            stage = 4U;
+            break;
+        }
+        gptOk = true;
+
+        if (!readModemBlocks(ufs::kModemPartitionFirstLba, 1U, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            !ufs::fat16_parse_modem_bpb(scratch, kLogicalBlockBytes,
+                                        ufs::kModemPartitionBlocks, &geometry)) {
+            stage = 5U;
+            break;
+        }
+        if (geometry.root_dir_sectors != ufs::kModemFatRootDirSectors ||
+            geometry.sectors_per_cluster != ufs::kModemFatSectorsPerCluster ||
+            geometry.bytes_per_sector != kLogicalBlockBytes ||
+            !readModemBlocks(ufs::kModemPartitionFirstLba +
+                                 geometry.root_dir_start_sector,
+                             geometry.root_dir_sectors, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            !ufs::fat16_find_unique_short_entry(
+                scratch,
+                static_cast<size_t>(geometry.root_dir_sectors) * kLogicalBlockBytes,
+                ufs::kModemVerInfoShortName, &verinfo) ||
+            (verinfo.attributes & 0x18U) != 0x10U || verinfo.size != 0U ||
+            !ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                    verinfo.first_cluster, &lba)) {
+            stage = 6U;
+            break;
+        }
+        if (!readModemBlocks(lba, geometry.sectors_per_cluster, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            !ufs::fat16_find_unique_short_entry(
+                scratch,
+                static_cast<size_t>(geometry.sectors_per_cluster) * kLogicalBlockBytes,
+                ufs::kModemVersionFileShortName, &versionFile) ||
+            (versionFile.attributes & 0x18U) != 0U || versionFile.size == 0U ||
+            versionFile.size > geometry.cluster_bytes ||
+            !ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                    versionFile.first_cluster, &lba)) {
+            stage = 7U;
+            break;
+        }
+        fatOk = true;
+        if (!readModemBlocks(lba, geometry.sectors_per_cluster, scratch,
+                             kModemDiagnosticScratchBytes, &reads, &blocksRead) ||
+            !ufs::modem_version_text_valid(scratch, versionFile.size)) {
+            stage = 8U;
+            break;
+        }
+        versionOk = true;
+        stage = 0U;
+        ok = true;
+    } while (false);
+
+    if (scratch != nullptr) {
+        IOFree(scratch, kModemDiagnosticScratchBytes);
+    }
+    setNumberProperty(this, "ufs-modem-check-stage", stage);
+    setProperty("ufs-modem-gpt-ok", gptOk);
+    setProperty("ufs-modem-fat-ok", fatOk);
+    setProperty("ufs-modem-version-ok", versionOk);
+    setProperty("ufs-modem-read-only", true);
+    IOLog("CheeseburgerUfs: CUFSMODEM ok=%u stage=%u reads=%u blocks=%llu gpt=%u fat=%u ver=%u build=%s\n",
+          ok ? 1U : 0U, stage, reads,
+          static_cast<unsigned long long>(blocksRead),
+          gptOk ? 1U : 0U, fatOk ? 1U : 0U, versionOk ? 1U : 0U,
+          versionOk ? ufs::kModemExpectedBuildId : "unverified");
+    if (outStage != nullptr) *outStage = stage;
+    if (outReads != nullptr) *outReads = reads;
+    if (outBlocksRead != nullptr) *outBlocksRead = blocksRead;
+    return ok;
+}
 
 static CheeseburgerUfs *gRootStorage = nullptr;
 
@@ -1390,6 +1599,11 @@ bool CheeseburgerUfs::start(IOService *provider)
         rootDiagnosticSeconds_ = rootStorage >= 2 ? rootStorage : 0;
     }
     setProperty("ufs-root-storage-requested", rootStorageEnabled_);
+    unsigned modemCheck = 0;
+    if (PE_parse_boot_argn("cufsmodem", &modemCheck, sizeof(modemCheck))) {
+        modemCheckEnabled_ = modemCheck != 0U;
+    }
+    setProperty("ufs-modem-check-requested", modemCheckEnabled_);
     unsigned unverifiedRoot = 0;
     gAllowUnverifiedRoot = PE_parse_boot_argn("cb-skip-cs", &unverifiedRoot,
         sizeof(unverifiedRoot)) && unverifiedRoot != 0;
@@ -1406,12 +1620,37 @@ bool CheeseburgerUfs::start(IOService *provider)
             (void)runReadOnlyDiagnostic();
         } else if (challengeEnabled_) {
             (void)startTransport();
-        } else if (rootStorageEnabled_) {
-            if (!configureRootStorage() || !readShngrootManifest()) {
-                ++cheeseburger_ufs_failures;
-                panic("CUFSROOT FAIL code=%x", static_cast<unsigned>(cheeseburger_ufs_transport_failure));
+        } else {
+            bool transportReady = false;
+            if (rootStorageEnabled_) {
+                if (!configureRootStorage() || !readShngrootManifest()) {
+                    ++cheeseburger_ufs_failures;
+                    panic("CUFSROOT FAIL code=%x", static_cast<unsigned>(cheeseburger_ufs_transport_failure));
+                }
+                gRootStorage = this;
+                transportReady = true;
             }
-            gRootStorage = this;
+            if (modemCheckEnabled_) {
+                if (!transportReady) {
+                    transportReady = bringUpTransport();
+                }
+                if (!transportReady) {
+                    setNumberProperty(this, "ufs-modem-check-stage", 10U);
+                    setProperty("ufs-modem-gpt-ok", false);
+                    setProperty("ufs-modem-fat-ok", false);
+                    setProperty("ufs-modem-version-ok", false);
+                    IOLog("CheeseburgerUfs: CUFSMODEM ok=0 stage=10 reads=0 blocks=0 gpt=0 fat=0 ver=0 transport=%x\n",
+                          static_cast<unsigned>(cheeseburger_ufs_transport_failure));
+                } else {
+                    uint32_t modemStage = 0;
+                    uint32_t modemReads = 0;
+                    uint64_t modemBlocks = 0;
+                    (void)runModemPartitionCheck(&modemStage, &modemReads, &modemBlocks);
+                    if (!rootStorageEnabled_) {
+                        restoreQueue();
+                    }
+                }
+            }
         }
         registerService();
         if (rootStorageEnabled_) {

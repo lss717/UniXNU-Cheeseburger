@@ -20,6 +20,98 @@ static bool write_file(const std::string &path, const uint8_t *data, size_t byte
 	return out.good();
 }
 
+static void put_le16_local(uint8_t *bytes, uint16_t value)
+{
+	bytes[0] = static_cast<uint8_t>(value);
+	bytes[1] = static_cast<uint8_t>(value >> 8);
+}
+
+static void put_gpt_name(uint8_t *entry, const char *name)
+{
+	for (size_t i = 0; name[i] != '\0' && i < ufs::kGptEntryNameBytes / 2U; ++i) {
+		put_le16_local(entry + ufs::kGptEntryNameOffset + i * 2U,
+		    static_cast<uint8_t>(name[i]));
+	}
+}
+
+static void make_gpt_header(uint8_t *block, uint64_t my_lba, uint64_t alternate_lba,
+    uint64_t entries_lba, uint32_t entries_crc, uint64_t last_usable)
+{
+	std::memset(block, 0, ufs::kTargetBlockBytes);
+	std::memcpy(block, "EFI PART", 8);
+	ufs::put_le32(block + 8, 0x00010000U);
+	ufs::put_le32(block + 12, 92U);
+	ufs::put_le32(block + 16, 0U);
+	ufs::put_le32(block + 20, 0U);
+	ufs::put_le64(block + 24, my_lba);
+	ufs::put_le64(block + 32, alternate_lba);
+	ufs::put_le64(block + 40, 6ULL);
+	ufs::put_le64(block + 48, last_usable);
+	for (unsigned i = 0; i < 16U; ++i) {
+		block[ufs::kGptDiskGuidOffset + i] = static_cast<uint8_t>(0x10U + i);
+	}
+	ufs::put_le64(block + 72, entries_lba);
+	ufs::put_le32(block + 80, ufs::kModemGptEntryCount);
+	ufs::put_le32(block + 84, ufs::kModemGptEntrySize);
+	ufs::put_le32(block + 88, entries_crc);
+	ufs::put_le32(block + 16, ufs::crc32_bytes(block, 92U));
+}
+
+static void make_modem_gpt_entries(uint8_t *entries, bool duplicate_modem = false)
+{
+	std::memset(entries, 0, ufs::kModemGptEntryCount * ufs::kModemGptEntrySize);
+	uint8_t *modem = entries + (ufs::kModemGptEntryIndex - 1U) * ufs::kModemGptEntrySize;
+	for (unsigned i = 0; i < 16U; ++i) {
+		modem[ufs::kGptEntryTypeGuidOffset + i] = static_cast<uint8_t>(0x20U + i);
+		modem[ufs::kGptEntryUniqueGuidOffset + i] = static_cast<uint8_t>(0x40U + i);
+	}
+	ufs::put_le64(modem + ufs::kGptEntryFirstLbaOffset, 1802ULL);
+	ufs::put_le64(modem + ufs::kGptEntryLastLbaOffset, 29961ULL);
+	put_gpt_name(modem, "modem");
+
+	if (duplicate_modem) {
+		uint8_t *copy = entries + ufs::kModemGptEntryIndex * ufs::kModemGptEntrySize;
+		std::memcpy(copy, modem, ufs::kModemGptEntrySize);
+		for (unsigned i = 0; i < 16U; ++i) {
+			copy[ufs::kGptEntryUniqueGuidOffset + i] ^= 0x5aU;
+		}
+	}
+}
+
+static void make_fat_boot(uint8_t *boot)
+{
+	std::memset(boot, 0, ufs::kTargetBlockBytes);
+	boot[0] = 0xebU;
+	boot[1] = 0x3cU;
+	boot[2] = 0x90U;
+	std::memcpy(boot + 3, "MSDOS5.0", 8);
+	put_le16_local(boot + 11, 4096U);
+	boot[13] = 4U;
+	put_le16_local(boot + 14, 1U);
+	boot[16] = 2U;
+	put_le16_local(boot + 17, 512U);
+	put_le16_local(boot + 19, 0U);
+	boot[21] = 0xf8U;
+	put_le16_local(boot + 22, 4U);
+	put_le16_local(boot + 24, 63U);
+	put_le16_local(boot + 26, 255U);
+	ufs::put_le32(boot + 28, 0U);
+	ufs::put_le32(boot + 32, 28160U);
+	boot[510] = 0x55U;
+	boot[511] = 0xaaU;
+}
+
+static void make_fat_entry(uint8_t *entry, const char *short_name, uint8_t attributes,
+    uint16_t cluster, uint32_t size)
+{
+	std::memset(entry, 0, 32U);
+	std::memcpy(entry, short_name, 11U);
+	entry[11] = attributes;
+	put_le16_local(entry + 20, 0U);
+	put_le16_local(entry + 26, cluster);
+	ufs::put_le32(entry + 28, size);
+}
+
 int main(int argc, char **argv)
 {
 	CHECK(argc == 2);
@@ -125,9 +217,117 @@ int main(int argc, char **argv)
 	CHECK(root_manifest.window_count == 1);
 	CHECK(std::strcmp(root_manifest.windows[0].name, "SystemOS") == 0);
 
+	uint8_t gpt_entries[ufs::kModemGptEntryCount * ufs::kModemGptEntrySize];
+	uint8_t primary_header[ufs::kTargetBlockBytes];
+	uint8_t backup_header[ufs::kTargetBlockBytes];
+	make_modem_gpt_entries(gpt_entries);
+	const uint32_t entries_crc = ufs::crc32_bytes(gpt_entries, sizeof(gpt_entries));
+	make_gpt_header(primary_header, 1ULL, 32767ULL, 2ULL, entries_crc, 32762ULL);
+	make_gpt_header(backup_header, 32767ULL, 1ULL, 32763ULL, entries_crc, 32762ULL);
+	ufs::GptHeader primary_gpt = {};
+	ufs::GptHeader backup_gpt = {};
+	CHECK(ufs::gpt_parse_header(primary_header, sizeof(primary_header), &primary_gpt));
+	CHECK(ufs::gpt_parse_header(backup_header, sizeof(backup_header), &backup_gpt));
+	CHECK(ufs::gpt_headers_form_verified_pair(primary_gpt, backup_gpt, 32768ULL, 4096U));
+	ufs::GptModemEntry modem_entry = {};
+	CHECK(ufs::gpt_entries_verify_and_find_modem(gpt_entries, sizeof(gpt_entries),
+	    primary_gpt, &modem_entry));
+	CHECK(modem_entry.index == ufs::kModemGptEntryIndex);
+	CHECK(modem_entry.first_lba == 1802ULL);
+	CHECK(modem_entry.last_lba == 29961ULL);
+
+	uint8_t damaged_header[ufs::kTargetBlockBytes];
+	std::memcpy(damaged_header, backup_header, sizeof(damaged_header));
+	damaged_header[24] ^= 1U;
+	CHECK(!ufs::gpt_parse_header(damaged_header, sizeof(damaged_header), &backup_gpt));
+
+	uint8_t duplicate_entries[sizeof(gpt_entries)];
+	make_modem_gpt_entries(duplicate_entries, true);
+	ufs::GptHeader duplicate_gpt = primary_gpt;
+	duplicate_gpt.entries_crc = ufs::crc32_bytes(duplicate_entries, sizeof(duplicate_entries));
+	CHECK(!ufs::gpt_entries_verify_and_find_modem(duplicate_entries,
+	    sizeof(duplicate_entries), duplicate_gpt, &modem_entry));
+
+	uint8_t shifted_entries[sizeof(gpt_entries)];
+	std::memcpy(shifted_entries, gpt_entries, sizeof(shifted_entries));
+	uint8_t *shifted_modem = shifted_entries +
+	    (ufs::kModemGptEntryIndex - 1U) * ufs::kModemGptEntrySize;
+	ufs::put_le64(shifted_modem + ufs::kGptEntryFirstLbaOffset, 1803ULL);
+	ufs::GptHeader shifted_gpt = primary_gpt;
+	shifted_gpt.entries_crc = ufs::crc32_bytes(shifted_entries, sizeof(shifted_entries));
+	CHECK(!ufs::gpt_entries_verify_and_find_modem(shifted_entries,
+	    sizeof(shifted_entries), shifted_gpt, &modem_entry));
+
+	uint8_t boot[ufs::kTargetBlockBytes];
+	make_fat_boot(boot);
+	ufs::Fat16Geometry fat = {};
+	CHECK(ufs::fat16_parse_modem_bpb(boot, sizeof(boot), ufs::kModemPartitionBlocks, &fat));
+	CHECK(fat.bytes_per_sector == 4096U);
+	CHECK(fat.sectors_per_cluster == 4U);
+	CHECK(fat.root_dir_sectors == 4U);
+	CHECK(fat.root_dir_start_sector == 9U);
+	CHECK(fat.first_data_sector == 13U);
+	CHECK(fat.data_clusters == 7036U);
+	uint64_t cluster_lba = 0;
+	CHECK(ufs::fat16_cluster_lba(fat, ufs::kModemPartitionFirstLba, 6792U, &cluster_lba));
+	CHECK(cluster_lba == 28975ULL);
+	CHECK(ufs::fat16_cluster_lba(fat, ufs::kModemPartitionFirstLba, 6793U, &cluster_lba));
+	CHECK(cluster_lba == 28979ULL);
+
+	boot[32] ^= 1U;
+	CHECK(!ufs::fat16_parse_modem_bpb(boot, sizeof(boot), ufs::kModemPartitionBlocks, &fat));
+	make_fat_boot(boot);
+
+	uint8_t root_dir[ufs::kModemFatRootDirSectors * ufs::kTargetBlockBytes] = {};
+	make_fat_entry(root_dir, ufs::kModemVerInfoShortName, 0x10U, 6792U, 0U);
+	ufs::Fat16Entry found_entry = {};
+	CHECK(ufs::fat16_find_unique_short_entry(root_dir, sizeof(root_dir),
+	    ufs::kModemVerInfoShortName, &found_entry));
+	CHECK(found_entry.first_cluster == 6792U);
+	CHECK((found_entry.attributes & 0x10U) != 0U);
+
+	uint8_t verinfo_dir[ufs::kModemFatClusterBytes] = {};
+	const char version_text[] =
+	    "{\n"
+	    "  \"Image_Build_IDs\": {\n"
+	    "    \"modem\": \"MPSS.AT.2.0.c4.7-00070-8998_GEN_PACK-2.271073.1.277412.1\"\n"
+	    "  },\n"
+	    "  \"Metabuild_Info\": {\n"
+	    "    \"Meta_Build_ID\": \"MSM8998.LA.1.1.c6-00017-STD.PROD-1.271073.1.277412.1\"\n"
+	    "  },\n"
+	    "  \"Version\": \"1.0\"\n"
+	    "}\n";
+	const uint32_t version_size = static_cast<uint32_t>(sizeof(version_text) - 1U);
+	make_fat_entry(verinfo_dir, ufs::kModemVersionFileShortName, 0x20U, 6793U, version_size);
+	CHECK(ufs::fat16_find_unique_short_entry(verinfo_dir, sizeof(verinfo_dir),
+	    ufs::kModemVersionFileShortName, &found_entry));
+	CHECK(found_entry.first_cluster == 6793U);
+	CHECK(found_entry.size == version_size);
+
+	uint8_t version_bytes[ufs::kModemFatClusterBytes] = {};
+	std::memcpy(version_bytes, version_text, version_size);
+	CHECK(ufs::modem_version_text_valid(version_bytes, version_size));
+	version_bytes[version_size - 2U] = '9';
+	CHECK(ufs::modem_version_text_valid(version_bytes, version_size));
+	std::string altered_version(version_text, version_size);
+	const std::string expected_modem =
+	    "MPSS.AT.2.0.c4.7-00070-8998_GEN_PACK-2.271073.1.277412.1";
+	const size_t modem_at = altered_version.find(expected_modem);
+	CHECK(modem_at != std::string::npos);
+	altered_version[modem_at + 4U] = 'X';
+	CHECK(!ufs::modem_version_text_valid(
+	    reinterpret_cast<const uint8_t *>(altered_version.data()), altered_version.size()));
+	CHECK(!ufs::modem_version_text_valid(version_bytes, 32U));
+
+	uint8_t duplicate_root[sizeof(root_dir)] = {};
+	make_fat_entry(duplicate_root, ufs::kModemVerInfoShortName, 0x10U, 6792U, 0U);
+	make_fat_entry(duplicate_root + 32U, ufs::kModemVerInfoShortName, 0x10U, 6792U, 0U);
+	CHECK(!ufs::fat16_find_unique_short_entry(duplicate_root, sizeof(duplicate_root),
+	    ufs::kModemVerInfoShortName, &found_entry));
+
 	CHECK(write_file(out_dir + "/challenge.bin", challenge, sizeof(challenge)));
 	CHECK(write_file(out_dir + "/response-stage-zero.bin", response_zero, sizeof(response_zero)));
 	CHECK(write_file(out_dir + "/response-topology.bin", response_topology, sizeof(response_topology)));
-	std::printf("PASS: challenge format, nonce/target/bounds/checksum rejection, writer and topology-stage response\n");
+	std::printf("PASS: challenge format, A2 modem GPT/FAT/version validation and SHNGROOT parsing\n");
 	return 0;
 }
