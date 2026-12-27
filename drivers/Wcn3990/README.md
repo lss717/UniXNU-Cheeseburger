@@ -1701,6 +1701,40 @@ commit `edc17afd` at
 `684151da6aa104f377719c94e3e73ba1a74cea77b7063f38f22d4287e9b84dc3`).
 Its command line is again 1019/1024 bytes with `cufsroot=1`,
 `cufsmodem=1`, `cufsmodemverify=1`; payload/kernel/ADT/trust verification
-is all true. This updated image is packed but not booted; one explicit A3
-detail-test instruction is still required. No file-hash run should be
-attempted if metadata validation still fails.
+is all true.
+
+The metadata-detail image was then tested once on 2026-12-27: `fastboot boot`
+returned 0 in 12.217 s; the 300 s CDC capture received 6,115 frames with no
+reported USB gaps and produced:
+
+```text
+CUFSMODVFY start files=25 bytes=56674085 peak=18910000 max-reads=4096 max-blocks=16384
+CUFSMODVFY detail f=13 name=MODEM.B14 attr=0x20 attr-bad=0 size=1188 expected-size=1196 size-bad=1 cluster=2860 cluster-max=7037 cluster-bad=0 mask=2
+CUFSMODVFY done ok=0 stage=6 files=0/25 bytes=0 reads=4 blocks=17 us=25277 peak=18910000 failed=13 reason=target-size
+```
+
+This resolves the ambiguity: the live `MODEM.B14` entry is a regular file
+(`attr=0x20`), its first cluster 2860 is valid and exactly matches the offline
+entry's first cluster, but its **size is 1188 rather than the offline AM
+manifest's 1196 bytes** (`mask=2`, `target-size`). The file body was never
+read and no hash comparison ran. The offline `MODEM.B14`'s final eight bytes
+are `0000000000100000`, not all zero, so the 8-byte difference cannot be
+dismissed as trailing zero padding. This is a live-partition versus offline
+`NON-HLOS.bin` manifest discrepancy that must be reconciled from live metadata
+and hashes before relaxing or changing the fixed manifest.
+
+The system again remained healthy: heartbeat IDs 2..4803 (4,802 unique, no
+gaps), all `stage=18 err=0`, last `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`; zero panic/trap/abort/undefined/900E; `Data store mode=2`
+and persistent RAM-block line present. After capture, `fastboot devices` was
+empty and Apple USB `COM11` remained enumerated. Per stop policy there was no
+retry, no SCM and no modem load. Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a3-metadata-detail-edc17afd-20261227-1610\on-device-20261227-163912\`:
+`com.txt` SHA-256 `e718f71fa4d142125e6fefa7503d63193db2bcaf0ac5c7508c9ce9cce7975a13`,
+`summary.json` `5c8907a5635f8987869805a1769bc4a1478e9d37fabd5aa75eb52377457fb78b`
+and `key-lines.txt` `bf9fe2b0608bb6e13be44aaf4d6b45ed1ed2a74f21ed8d2aa872bbd769d063b7`.
+
+The next minimal action is a read-only live metadata sweep of all 25 targets
+and hashing of the live 1188-byte `MODEM.B14` (or obtaining a matching firmware
+variant), then re-auditing the fixed manifest before any further A3 file-hash
+run or A4 work.
