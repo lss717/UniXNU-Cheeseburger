@@ -1360,3 +1360,72 @@ by a trusted boot-stage component into a validated destination before
 handoff, or use a separately audited bounded kernel decoder. Until that
 device path exists, no truthful AN boot image is built and no segment-load
 experiment is run.
+
+## Scheme A0/A1 — read-only modem partition and NON-HLOS FAT audit (offline)
+
+No UFS access, partition read/write, fastboot action, Data/OTG change or
+image packing change was performed.
+
+### A0 evidence status
+
+The existing LUN0 capture `img/sda-gpt-head.bin` and backup tail
+`img/ab-runs/persistent-channel-20261213/gpt-tail.bin` pass header/entry CRC
+and primary/backup equality checks at 4096-byte LBAs. LUN0 is 29,763,584
+blocks (121,911,640,064 B), has 14 partitions (`ssd`, `persist`, `cache`,
+`misc`, `keystore`, `frp`, `oem_dycnvbk`, `oem_stanvbk`, `param`,
+`reserve1`, `reserve2`, `config`, `userdata`, `userdata_ios`) and contains
+**no `modem` partition**.
+
+`img/android-dmesg-ramoops.txt` shows six direct-access UFS LUNs
+(`sda`..`sdf`) with partition layouts, and
+`img/ab-runs/persistent-channel-20261213/twrp-readonly-audit.log` resolves
+only `/dev/block/by-name/userdata_ios -> /dev/block/sda14`. The TWRP recovery
+ramdisk contains `/firmware vfat /dev/block/bootdevice/by-name/modem` (and a
+`/modem` eMMC alias), proving the `by-name/modem` name exists on this device,
+but the existing evidence does not record its symlink target, UFS LUN,
+partition GUID, first/last LBA or size. A0 therefore remains **unresolved**;
+no target LUN or sector range is guessed.
+
+Minimal future read-only evidence needed: `readlink -f
+/dev/block/bootdevice/by-name/modem` (or `/dev/block/by-name/modem`), the
+corresponding `/dev/block/sdX` plus UFS LUN number, block sizes/size64, and a
+primary + backup GPT capture of that LUN with CRC, name, GUID and partition
+bounds verified.
+
+### A1 offline FAT validation
+
+`scripts/cheeseburger_modem_ufs_audit.py` is a bounded, read-only GPT and
+FAT16/FAT32 parser. It rejects bad BPB geometry, sector misalignment, FAT
+mirror disagreement, out-of-range/looping cluster chains, chain/file-size
+mismatch, data beyond the supplied bytes, ambiguous/duplicate target names,
+bad GPT CRCs, overlapping partitions and primary/backup disagreement.
+`tests/build/test_cheeseburger_modem_ufs.py` covers valid fragmented FAT,
+allocation/translation, truncation at used bytes, out-of-range cluster, loop,
+mirror fault, duplicate names, wrong version, bad boot signature, GPT backup
+fault, overlap and duplicate names.
+
+The stock `NON-HLOS.bin` (111,333,376 B, SHA-256 `75ff67a0...b8cb732d`) is
+FAT16 with 4096-byte sectors, 4 sectors/cluster (16 KiB clusters), two FAT
+copies and 512 root entries. Its BPB declares 28,160 sectors but the supplied
+image contains 27,180 sectors: 979 trailing sectors (4,009,984 B) are not
+present. Every reachable directory/file extent is still inside the source
+(the last live cluster ends exactly at byte 111,333,376), and any truncation
+that cuts a used cluster is rejected.
+
+The read-only walk finds 410 files and 72 directories (409 files under
+`IMAGE`, 105,398,107 B total). The 27 `MODEM.Bxx` files total 56,682,497 B;
+`MODEM.MDT` is 8412 B SHA-256 `f1c05dbc...00aae1`, `MBA.MBN` is 230,056 B
+SHA-256 `1ed9ea23...f0e66e`, and `WLANMDSP.MBN` is 3,388,504 B SHA-256
+`33efa6a7...f4fb0`. All 25 segment payloads match the existing AM manifest,
+and all 410 file hashes were cross-checked against an independent reader.
+
+Stock `IMAGE` has 13 duplicate basename groups (`CPE_9340.B01/B03/B05/B06/
+B07/B09/B11/B13/B15/B16/B18/B20/MDT`). Twelve pairs are byte-identical; the
+two `CPE_9340.MDT` entries (clusters 739 and 6481) differ in SHA-256, so a
+filename-only lookup of that name is ambiguous. The required target names
+are unique; the parser reports duplicates and refuses ambiguous resolution.
+`VERINFO/VER_INFO.TXT` reports modem build
+`MPSS.AT.2.0.c4.7-00070-8998_GEN_PACK-2.271073.1.277412.1`, meta build
+`MSM8998.LA.1.1.c6-00017-STD.PROD-1.271073.1.277412.1`, timestamp
+`2020-12-03 03:28:31` and Version `1.0`. The full report is outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a0-a1-modem-20261227\nonhlos-fat-audit.json`.
