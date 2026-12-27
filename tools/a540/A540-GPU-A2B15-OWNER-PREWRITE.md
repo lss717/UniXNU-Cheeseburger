@@ -153,3 +153,14 @@ No new image is built because this stage adds no new device observation; the
 next real step is to close the external-consumer/quiescence evidence gap for
 PM8005 S1 or to establish the single RPM owner/transport for the later shared
 MX dependency, with explicit authorization.
+
+## 5. Regression result at `d8c1bf0f`
+
+- Windows `tests/a540`: 254/254 passed; `tests/build/test_cheeseburger*.py`:
+  107/107 passed; `compileall` and `git diff --check` passed.
+- Windows MSVC `/std:c++17 /W4 /WX` A2b15 host regression passed.
+- Mac independent worktree at the same commit: `scripts/build-cheeseburger-input.py`
+  passed the `-Werror` arm64 object audit and host-core tests; `tests/a540`
+  was 254 OK (4 external-input skips), `tests/build` was 107 OK (3 external-input
+  skips), and the Mac worktree remained clean.
+- No image was created and no device operation was performed for A2b.15.
