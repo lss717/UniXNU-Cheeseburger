@@ -49,9 +49,9 @@ static ResourceNodeProperties validResource()
         0x27U, 0U, 0U, 0U, 0x29U, 0U, 0U, 0U, 0x41U, 0U,
         0U, 0U, 0x42U, 0U, 0U, 0U, 0x64U, 0U, 0U, 0U,
     };
-    uint32_t schema = kResourceSchema;
-    uint32_t fuse_base = static_cast<uint32_t>(kFuseBase);
-    uint32_t fuse_size = kFuseSize;
+    static uint32_t schema = kResourceSchema;
+    static uint32_t fuse_base = static_cast<uint32_t>(kFuseBase);
+    static uint32_t fuse_size = kFuseSize;
     ResourceNodeProperties resource = {};
     resource.node_name = textView(kResourceNodeName);
     resource.schema = {reinterpret_cast<const uint8_t *>(&schema), sizeof(schema)};
