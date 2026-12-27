@@ -1488,7 +1488,7 @@ forbidden-command absence, transport argv/timeout, short and oversized `dd`
 results, nonzero return, timeout failure, and the existing LUN0 negative
 sample. The mock suite makes no ADB or device calls.
 
-### A2 bounded read-only LUN 4 check (implemented and offline-validated)
+### A2 bounded read-only LUN 4 check (implemented and verified once on device)
 
 `drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp` now has a separate,
 default-off `cufsmodem=1` path. The default boot arguments are unchanged and
@@ -1546,5 +1546,32 @@ Failures are non-fatal and never retried in the same boot.
 input plus corrupt header CRC, duplicate modem name, shifted partition bounds,
 bad BPB, cluster LBA conversion, duplicate directory entry and altered build
 identifier rejection. The driver compiles with the pinned 20G81 storage ABI
-using `-Wall -Wextra -Werror` and passes the arm64 object audit. This code has
-not been booted on the device and no A2 hardware test has been run.
+using `-Wall -Wextra -Werror` and passes the arm64 object audit.
+
+A single explicitly authorized `fastboot boot` on 2026-12-27 used
+`cheeseburger-038976cf-20g81-a2-cufsmodem.img` (81,383,424 B, SHA-256
+`99d8ac02e5a628766b2b193dff52a3caa675e04df983bebe99499f0ad327db17`,
+`cufsroot=1` + `cufsmodem=1`, `debug=true`, `serial=true`, existing 40 GiB
+persistent Data seed and GPU add-on). The command returned 0 in 12.161 s; no
+flash, erase, partition write, Data reset or OTG change was issued. A 300 s
+CDC capture received 7,381 frames and recorded:
+
+- `CheeseburgerUfs: CUFSMODEM ok=1 stage=0 reads=9 blocks=19 gpt=1 fat=1 ver=1`
+  with build `MPSS.AT.2.0.c4.7-00070-8998_GEN_PACK-2.271073.1.277412.1`;
+- `SHNGROOT v1 with 2 block window(s)`, both windows published, followed by
+  `Data store mode=2 lba=19015354 blocks=10486081 bytes=42950987776` and the
+  persistent RAM-block state line;
+- heartbeat IDs 2..4666 (4,665 unique, no gaps), all `stage=18 err=0`; the
+  last sample has `cpu=on=8`, `ui=stg=11` and `live=1/1/1080x1920`;
+- zero `panic(`, `Kernel trap`, `Kernel data abort`, `Undefined kernel`,
+  `CUFSROOT FAIL` and `900E` matches.
+
+After capture, `fastboot devices` was empty and the Apple USB CDC device was
+still enumerated as `COM11`. Evidence is outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a2-cufsmodem-038976cf-20261227-1457\on-device-20261227-150055\`:
+`com.txt` SHA-256 `80934a04e47036bde5176e91bfb877a1fd2b497edb03401f04be34386c005fd1`,
+`com.raw` `2725bae5a4c9d8c8871ac46307c4e93af3fe064a3d67afdc48ae00abd2eb516f`,
+`key-lines.txt` `d991061c02388fcf292e0995fe22e68b7a232b5c27a745e2882e9b84dbfa37aa`
+and `summary.json` `4ed50d84289cd291d9321577a2818c00b01510fd25e9ce65173c3c704ba44b7a`.
+A2 is limited to the GPT/BPB/version-file read check; firmware segment loading
+remains A3/A4 work and no SCM or modem load was performed here.
