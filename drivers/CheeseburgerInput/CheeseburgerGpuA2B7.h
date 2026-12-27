@@ -43,6 +43,47 @@ static inline ProbeArg parseProbeArg(const char *name)
     return probeArg(present, value);
 }
 
+static inline PropertyView propertyView(const PropertyBytes &property)
+{
+    PropertyView view = {property.bytes, property.length};
+    return view;
+}
+
+static inline ResourceGateStatus readResourceNode(void)
+{
+    IORegistryEntry *resource = IORegistryEntry::fromPath(
+        "/chosen/unixnu-gpu-qfprom-a2b7", gIODTPlane);
+    if (resource == nullptr) return ResourceGateStatus::MissingResourceNode;
+    const PropertyBytes node_name = readProperty(resource, "name");
+    const PropertyBytes schema = readProperty(resource, "unixnu,schema");
+    const PropertyBytes board_id = readProperty(resource, "unixnu,board-id");
+    const PropertyBytes source_path = readProperty(resource, "unixnu,source-path");
+    const PropertyBytes source_compatible =
+        readProperty(resource, "unixnu,source-compatible");
+    const PropertyBytes fuse_base = readProperty(resource, "unixnu,fuse-base");
+    const PropertyBytes fuse_size = readProperty(resource, "unixnu,fuse-size");
+    const PropertyBytes fuse_rows = readProperty(resource, "unixnu,fuse-rows");
+    const PropertyBytes dtb_sha256 = readProperty(resource, "unixnu,dtb-sha256");
+    const bool driver_match_present =
+        resource->getProperty("compatible") != nullptr ||
+        resource->getProperty("device_type") != nullptr;
+    resource->release();
+
+    ResourceNodeProperties properties = {
+        propertyView(node_name),
+        propertyView(schema),
+        propertyView(board_id),
+        propertyView(source_path),
+        propertyView(source_compatible),
+        propertyView(fuse_base),
+        propertyView(fuse_size),
+        propertyView(fuse_rows),
+        propertyView(dtb_sha256),
+        driver_match_present,
+    };
+    return validateResourceNode(properties);
+}
+
 static inline IOMemoryMap *mapFusePageReadOnly(uint64_t base, uint32_t bytes)
 {
     IODeviceMemory *memory = IODeviceMemory::withRange(
@@ -119,12 +160,7 @@ static inline void runGpuA2B7Once(void)
         board_id.bytes, board_id.length, compatible.bytes, compatible.length);
     if (root != nullptr) root->release();
 
-    IORegistryEntry *cpr = IORegistryEntry::fromPath(
-        "/soc/cpr4-ctrl@5061000", gIODTPlane);
-    const PropertyBytes cpr_compatible = readProperty(cpr, "compatible");
-    const bool cpr_ok = cpr4CompatibleMatches(
-        cpr_compatible.bytes, cpr_compatible.length);
-    if (cpr != nullptr) cpr->release();
+    const ResourceGateStatus resource_status = readResourceNode();
 
     if (!log_ok) {
         IOLog("CB-GA2B7 stage=gate source=log-policy result=skip reason=%s\n",
@@ -133,9 +169,9 @@ static inline void runGpuA2B7Once(void)
         return;
     }
     IOLog("CB-GA2B7 stage=board ok=%u result=%s\n",
-          board_ok && cpr_ok ? 1U : 0U,
-          precheckReason(gate, log_ok, board_ok, cpr_ok));
-    if (!board_ok || !cpr_ok) {
+          board_ok && resource_status == ResourceGateStatus::Ok ? 1U : 0U,
+          precheckReason(gate, log_ok, board_ok, resource_status));
+    if (!board_ok || resource_status != ResourceGateStatus::Ok) {
         finishA2B7("skip", 0U);
         return;
     }
@@ -146,7 +182,7 @@ static inline void runGpuA2B7Once(void)
         finishA2B7("skip", 0U);
         return;
     }
-    IOLog("CB-GA2B7 stage=resource base=%llx size=%x rows=%u result=ok\n",
+    IOLog("CB-GA2B7 stage=resource source=dtb-digest base=%llx size=%x rows=%u result=ok\n",
           static_cast<unsigned long long>(plan.base), plan.size,
           kFuseRowCount);
 

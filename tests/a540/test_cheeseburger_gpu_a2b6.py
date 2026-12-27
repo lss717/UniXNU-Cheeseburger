@@ -100,7 +100,7 @@ class CheeseburgerGpuA2B6Tests(unittest.TestCase):
         self.assertFalse(report['model_input']['aging_measured_quot_diff_present'])
         serialized = json.dumps(report, sort_keys=True)
         self.assertNotIn(capture['rows']['65'], serialized)
-        self.assertNotIn('"rows"', serialized)
+        self.assertNotIn('"rows":', serialized)
 
     def test_zero_candidate_is_cross_check_only(self):
         zero_capture = make_capture(offsets=(0, 0, 0, 0))

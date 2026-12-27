@@ -1,0 +1,31 @@
+{
+  "board_id": "oneplus,cheeseburger",
+  "chip_id": "0x05040001",
+  "dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+  "fuse_base": 7880704,
+  "fuse_size": 4096,
+  "node_name": "unixnu-gpu-qfprom-a2b7",
+  "row_offsets": [
+    312,
+    328,
+    520,
+    528,
+    800
+  ],
+  "rows": [
+    39,
+    41,
+    65,
+    66,
+    100
+  ],
+  "schema": 1,
+  "source_compatible": "qcom,cpr4-msm8998-v2-mmss-regulator",
+  "source_path": "/soc/cpr4-ctrl@5061000",
+  "vendor_board_id": [
+    8,
+    0,
+    16859,
+    24
+  ]
+}

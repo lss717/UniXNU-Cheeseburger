@@ -27,6 +27,16 @@ constexpr uint32_t kOffsetFuseStepUv = 10000U;
 constexpr uint32_t kAgingInitQuotDiffBits = 8U;
 constexpr const char kCpr4Compatible[] =
     "qcom,cpr4-msm8998-v2-mmss-regulator";
+constexpr const char kResourceNodeName[] = "unixnu-gpu-qfprom-a2b7";
+constexpr const char kSourcePath[] = "/soc/cpr4-ctrl@5061000";
+constexpr const char kExpectedBoardId[] = "oneplus,cheeseburger";
+constexpr uint32_t kResourceSchema = 1U;
+constexpr uint8_t kPinnedVendorDtbSha256[32] = {
+    0x29U, 0xa5U, 0x0cU, 0x3eU, 0xcfU, 0x2eU, 0xdcU, 0x92U,
+    0xe3U, 0x10U, 0x8dU, 0x8fU, 0xbfU, 0x33U, 0xf1U, 0x84U,
+    0x77U, 0x97U, 0x66U, 0xd8U, 0x7bU, 0x07U, 0x96U, 0x76U,
+    0x87U, 0x29U, 0xc3U, 0x9fU, 0x53U, 0x22U, 0x55U, 0xe1U,
+};
 constexpr uint32_t kExpectedFusingRev = 2U;
 constexpr uint32_t kExpectedInitVoltageRaw[kCpr4InitCornerCount] = {7U, 4U, 5U, 4U};
 constexpr uint32_t kExpectedForceHighestCorner = 0U;
@@ -67,6 +77,147 @@ static inline bool cpr4CompatibleMatches(const uint8_t *compatible,
 {
     return cheeseburger_gpu_a1::nulStringListHas(
         compatible, length, kCpr4Compatible);
+}
+
+struct PropertyView {
+    const uint8_t *data;
+    size_t length;
+};
+
+struct ResourceNodeProperties {
+    PropertyView node_name;
+    PropertyView schema;
+    PropertyView board_id;
+    PropertyView source_path;
+    PropertyView source_compatible;
+    PropertyView fuse_base;
+    PropertyView fuse_size;
+    PropertyView fuse_rows;
+    PropertyView dtb_sha256;
+    bool driver_match_property_present;
+};
+
+enum class ResourceGateStatus : uint8_t {
+    Ok = 0,
+    DriverMatchPropertyPresent,
+    MissingResourceNode,
+    MissingNodeName,
+    BadNodeName,
+    MissingSchema,
+    BadSchema,
+    MissingBoardId,
+    BadBoardId,
+    MissingSourcePath,
+    BadSourcePath,
+    MissingSourceCompatible,
+    BadSourceCompatible,
+    MissingFuseBase,
+    BadFuseBase,
+    MissingFuseSize,
+    BadFuseSize,
+    MissingRows,
+    BadRows,
+    MissingDtbSha256,
+    BadDtbSha256,
+};
+
+static inline const char *resourceGateStatusName(ResourceGateStatus status)
+{
+    switch (status) {
+    case ResourceGateStatus::Ok: return "ok";
+    case ResourceGateStatus::DriverMatchPropertyPresent:
+        return "resource-driver-match-property";
+    case ResourceGateStatus::MissingResourceNode: return "resource-node-missing";
+    case ResourceGateStatus::MissingNodeName: return "resource-node-name-missing";
+    case ResourceGateStatus::BadNodeName: return "resource-node-name-mismatch";
+    case ResourceGateStatus::MissingSchema: return "resource-schema-missing";
+    case ResourceGateStatus::BadSchema: return "resource-schema-mismatch";
+    case ResourceGateStatus::MissingBoardId: return "resource-board-id-missing";
+    case ResourceGateStatus::BadBoardId: return "resource-board-id-mismatch";
+    case ResourceGateStatus::MissingSourcePath: return "resource-source-path-missing";
+    case ResourceGateStatus::BadSourcePath: return "resource-source-path-mismatch";
+    case ResourceGateStatus::MissingSourceCompatible:
+        return "resource-source-compatible-missing";
+    case ResourceGateStatus::BadSourceCompatible:
+        return "resource-source-compatible-mismatch";
+    case ResourceGateStatus::MissingFuseBase: return "resource-fuse-base-missing";
+    case ResourceGateStatus::BadFuseBase: return "resource-fuse-base-mismatch";
+    case ResourceGateStatus::MissingFuseSize: return "resource-fuse-size-missing";
+    case ResourceGateStatus::BadFuseSize: return "resource-fuse-size-mismatch";
+    case ResourceGateStatus::MissingRows: return "resource-rows-missing";
+    case ResourceGateStatus::BadRows: return "resource-rows-mismatch";
+    case ResourceGateStatus::MissingDtbSha256: return "resource-dtb-sha-missing";
+    case ResourceGateStatus::BadDtbSha256: return "resource-dtb-sha-mismatch";
+    default: return "resource-invalid";
+    }
+}
+
+static inline bool propertyPresent(const PropertyView &property)
+{
+    return property.data != nullptr && property.length != 0U;
+}
+
+static inline ResourceGateStatus validateResourceNode(
+    const ResourceNodeProperties &resource)
+{
+    if (resource.driver_match_property_present)
+        return ResourceGateStatus::DriverMatchPropertyPresent;
+    if (!propertyPresent(resource.node_name))
+        return ResourceGateStatus::MissingNodeName;
+    if (!cheeseburger_gpu_a1::cStringBytesEqual(
+            resource.node_name.data, resource.node_name.length,
+            kResourceNodeName))
+        return ResourceGateStatus::BadNodeName;
+    if (!propertyPresent(resource.schema))
+        return ResourceGateStatus::MissingSchema;
+    if (resource.schema.length != 4U ||
+        cheeseburger_gpu_a1::readLe32(resource.schema.data) != kResourceSchema)
+        return ResourceGateStatus::BadSchema;
+    if (!propertyPresent(resource.board_id))
+        return ResourceGateStatus::MissingBoardId;
+    if (!cheeseburger_gpu_a1::cStringBytesEqual(
+            resource.board_id.data, resource.board_id.length, kExpectedBoardId))
+        return ResourceGateStatus::BadBoardId;
+    if (!propertyPresent(resource.source_path))
+        return ResourceGateStatus::MissingSourcePath;
+    if (!cheeseburger_gpu_a1::cStringBytesEqual(
+            resource.source_path.data, resource.source_path.length, kSourcePath))
+        return ResourceGateStatus::BadSourcePath;
+    if (!propertyPresent(resource.source_compatible))
+        return ResourceGateStatus::MissingSourceCompatible;
+    if (!cheeseburger_gpu_a1::cStringBytesEqual(
+            resource.source_compatible.data, resource.source_compatible.length,
+            kCpr4Compatible))
+        return ResourceGateStatus::BadSourceCompatible;
+    if (!propertyPresent(resource.fuse_base))
+        return ResourceGateStatus::MissingFuseBase;
+    if (resource.fuse_base.length != 4U ||
+        cheeseburger_gpu_a1::readLe32(resource.fuse_base.data) !=
+            static_cast<uint32_t>(kFuseBase))
+        return ResourceGateStatus::BadFuseBase;
+    if (!propertyPresent(resource.fuse_size))
+        return ResourceGateStatus::MissingFuseSize;
+    if (resource.fuse_size.length != 4U ||
+        cheeseburger_gpu_a1::readLe32(resource.fuse_size.data) != kFuseSize)
+        return ResourceGateStatus::BadFuseSize;
+    if (!propertyPresent(resource.fuse_rows))
+        return ResourceGateStatus::MissingRows;
+    if (resource.fuse_rows.length != kFuseRowCount * 4U)
+        return ResourceGateStatus::BadRows;
+    for (uint32_t i = 0U; i < kFuseRowCount; ++i) {
+        if (cheeseburger_gpu_a1::readLe32(
+                resource.fuse_rows.data + i * 4U) != kFuseRows[i])
+            return ResourceGateStatus::BadRows;
+    }
+    if (!propertyPresent(resource.dtb_sha256))
+        return ResourceGateStatus::MissingDtbSha256;
+    if (resource.dtb_sha256.length != sizeof(kPinnedVendorDtbSha256))
+        return ResourceGateStatus::BadDtbSha256;
+    for (uint32_t i = 0U; i < sizeof(kPinnedVendorDtbSha256); ++i) {
+        if (resource.dtb_sha256.data[i] != kPinnedVendorDtbSha256[i])
+            return ResourceGateStatus::BadDtbSha256;
+    }
+    return ResourceGateStatus::Ok;
 }
 
 struct ProbeArg {
@@ -151,13 +302,15 @@ static inline const char *gateDecisionReason(GateDecision gate)
 }
 
 static inline const char *precheckReason(GateDecision gate, bool log_enabled,
-                                         bool board_ok, bool dt_node_ok)
+                                         bool board_ok,
+                                         ResourceGateStatus resource_status)
 {
     if (gate == GateDecision::Disabled) return "disabled";
     if (gate != GateDecision::Enabled) return gateDecisionReason(gate);
     if (!log_enabled) return "log-policy";
     if (!board_ok) return "wrong-board";
-    if (!dt_node_ok) return "wrong-cpr4-node";
+    if (resource_status != ResourceGateStatus::Ok)
+        return resourceGateStatusName(resource_status);
     return "ok";
 }
 

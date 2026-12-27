@@ -1,90 +1,107 @@
 # GPU-A2b.7: default-off five-row QFPROM/CPR4 fuse read-only probe
 
-Status: default-off kernel adapter and pure host regression are implemented.
-This round performs no hardware execution and adds no write path.  Execution is
-only for an explicitly authorized test image; the probe maps one page and reads
-exactly five 64-bit rows.
+Status: default-off kernel adapter, minimal PVT1-derived ADT resource gate and
+COM-to-validator bridge are implemented.  This round performs no hardware
+execution and adds no write path.  Execution is only for an explicitly
+authorized test image after explicit user authorization.
 
-## 1. Evidence boundary and reason for this probe
+## 1. Correction from the first A2b.7 package
 
-The A2b.6 audit fixed the PVT1 CPR4 `fuse_base` at `0x00784000` with size
-`0x1000`, verified that it does not overlap reserved memory, and pinned the
-LineageOS `9932c9e3` field layout.  FDT #3 lists eight nodes whose `reg` ranges
-overlap this page, including the CPR4 consumer, two CPRH consumers, the CPU OSM
-`perfcl_efuse` consumer, DP/HDMI `qfprom_physical` mappings and a QUSB region.
-Seven of them are explicitly named fuse/QFPROM/CPR consumers.  Hakios commit
-`63fc2b4633bac3af8e57dadab9f5a8d4cb940438` uses `ml_io_map` on the corrected
-`0x784000` copy on a sibling Qualcomm target.
+The first A2b.7 package (`c9820de4`) embedded a payload ADT of 18,312 bytes with
+`oneplus,cheeseburger` and `/chosen/unixnu-log`, but with no
+`cpr4-ctrl@5061000`, no `qcom,cpr4-msm8998-v2-mmss-regulator` and no `soc/cpr`
+strings.  The adapter looked up `/soc/cpr4-ctrl@5061000` on `gIODTPlane`, so it
+would always skip with `reads=0`.  That old package is retained as the negative
+gate-replay case and is not a valid A2b.7 test image.
 
-That is enough to justify a **default-off read-only diagnostic design**; it is
-not proof of this XNU image's runtime XPU/TZ permission or a write permission.
-The probe exists to obtain the first masked 20G81 readback, not to program
-CPR4, supply rails, clocks, resets, SMMU, firmware or KGSL.
+The normal payload ADT intentionally does not copy the hardware `/soc` tree.
+The corrected design adds one small `/chosen/unixnu-gpu-qfprom-a2b7` child for
+the experimental image only, derived from the pinned PVT1 vendor DTB:
 
-## 2. Boot and resource gate
+- `unixnu,schema = 1` (little-endian u32)
+- `unixnu,board-id = "oneplus,cheeseburger"`
+- `unixnu,source-path = "/soc/cpr4-ctrl@5061000"`
+- `unixnu,source-compatible = "qcom,cpr4-msm8998-v2-mmss-regulator"`
+- `unixnu,fuse-base = 0x00784000` (u32)
+- `unixnu,fuse-size = 0x1000` (u32)
+- `unixnu,fuse-rows = [39, 41, 65, 66, 100]` (five little-endian u32 cells)
+- `unixnu,dtb-sha256 = 29a50c3e...f532255e1` (the pinned full vendor DTB hash)
 
-`CheeseburgerGpuA2B7Core.h` and `CheeseburgerGpuA2B7.h` implement:
+The node deliberately has no `compatible` and no `device_type` property, so it
+cannot trigger driver matching.  It is not a write path.  The generator
+`scripts/a2b7-adt-resource.py derive` validates the vendor DTB hash, board ID
+`[8,0,16859,24]`, chip `0x05040001`, CPR4 compatible, CPR4 control name and
+`fuse_base`/size before emitting the description.  `inject` is used only for a
+temporary experimental `board.toml` and must be restored after payload build.
 
-- boot argument `cb-gpu-a2b7=1`, default off; any other value is ignored;
-- static one-shot `OnceGate`, so repeated entry cannot read again;
-- exclusive gate rejecting `w1` (nonzero), `cb-gpu-a1`, `cb-gpu-a2a`,
-  `cb-gpu-a2a1`, `cb-gpu-a2a2`, `cb-gpu-a2a3`, `cb-gpu-a2b`, `cb-gpu-a2b3`
-  and `cb-gpu-a2b4`;
-- exact `/chosen/unixnu-log` debug=1, serial=1, sinks=2 gate;
-- exact `oneplus,cheeseburger` plus `qcom,msm8998` ADT board identity;
-- `/soc/cpr4-ctrl@5061000` compatible string
-  `qcom,cpr4-msm8998-v2-mmss-regulator`;
-- fixed 4 KiB page `0x00784000..0x00784fff`;
-- exactly rows 39, 41, 65, 66 and 100 at offsets `0x138`, `0x148`, `0x208`,
-  `0x210` and `0x320`, each 8-byte aligned and within the page.
+## 2. Runtime gate and final payload replay
 
-The adapter maps only this page using `IODeviceMemory::withRange` with
-`kIOMapReadOnly | kIOMapInhibitCache`, performs exactly five 64-bit reads, and
-releases the mapping before formatting the summary.  There is no loop, retry,
-poll, timeout, write, power vote, clock/reset change, SMMU access, firmware
-load, KGSL access or GPU service publication.  The kernel call is placed after
-the existing PMIC initialization and is suppressed at startup when A2b.3/A2b.4
-or A2b.7 is selected.
+`CheeseburgerGpuA2B7Core.h` and `CheeseburgerGpuA2B7.h` retain the default-off
+`cb-gpu-a2b7=1` gate, static `OnceGate`, exact `/chosen/unixnu-log` policy and
+full mutual exclusion with `w1`, A1, A2a/A2a.1/A2a.2/A2a.3 and A2b/A2b.3/A2b.4.
+Before mapping it now reads `/chosen/unixnu-gpu-qfprom-a2b7` and validates every
+field above plus `unixnu,dtb-sha256`; a missing node or any mismatch is rejected
+before MMIO.  It does not query `/soc/cpr4-ctrl@5061000` from the reduced ADT.
 
-## 3. Masked fields and result
+When mapping is allowed it maps only `0x00784000..0x00784fff` with
+`kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache`, performs exactly five
+64-bit reads at rows 39, 41, 65, 66 and 100, and releases the mapping.  There is
+no loop, retry, poll, timeout, write, power vote, clock/reset change, PMIC/RPM
+access, SMMU/PAS/ZAP access, firmware load, KGSL access or GPU service.  The
+result still records `writes=0` and only decoded fields; no raw fuse rows are
+logged.
 
-Only the named CPR4 fields are extracted from the five reads:
+`scripts/verify-cheeseburger-boot.py --a2b7-resource <resource.json>` now
+replays the real final payload gate against the embedded ADT and command line.
+It requires the resource node, exact root board/compatible, exact log policy,
+clean `cb-gpu-a2b7=1` command line with no conflicting probe or `w1`, and
+reports `a2b7_gate_replay.ok`.  The old `c9820de4` ADT fails with
+`missing-resource-node`; the new image must pass before it is considered
+testable.
 
-- fusing revision: row 39 bits 48..50;
-- limitation: row 41 bits 46..47;
-- four init-voltage fields: row 65 bits 39..43, 34..38, 29..33, 24..28;
-- four offset-voltage fields: row 65 bits 56..59, 52..55, 48..51, 44..47;
-- aging init quotient difference: row 65 bits 60..63 concatenated with row 66
-  bits 0..3;
-- force-highest: row 100 bit 45.
+## 3. COM bridge and validator boundary
 
-The expected Android-derived cross-check is revision 2, limitation 0 or 1
-(`none` is printed for both), init voltage `7/4/5/4`, and force-highest 0.
-Offset raw values are decoded as 4-bit sign/magnitude on a 10,000 uV step, and
-the aging value is decoded as 8-bit sign/magnitude.  The summary reports
-`reads=5 writes=0` plus `zero=1` only when all four offset fields are zero; that
-is a candidate to compare with the log-absence evidence, not an automatic
-calibration decision.
+The kernel adapter logs only decoded named fields, while
+`cpr4_fuse_capture.py` normally takes raw rows plus an access proof.  The offline
+bridge `tools/a540/cpr4_com_bridge.py` parses exactly one complete ordered
+`CB-GA2B7` sequence (gate, board, resource, fuse, init, offset, aging, summary,
+done), converts it to a `decoded_fields` capture and invokes
+`qualify_capture()`.  It rejects truncation, duplicate stages, cross-boot
+sequences, malformed radix (`0x...` in a decimal field, decimal in a hex field),
+out-of-range values, inconsistent signed-magnitude UV/aging values, nonzero
+writes and non-five reads.
 
-No raw fuse rows are logged or placed in the result structure.  The documented
-log stages contain only named fields and fixed constants: `stage=gate`,
-`stage=board`, `stage=resource`, `stage=map`, `stage=fuse`, `stage=init`,
-`stage=offset`, `stage=aging`, `stage=summary`, `stage=done`.
+The bridge never invents access proof.  A complete successful COM sequence
+without a separately supplied external `--access-proof` remains
+`status=blocked`, `accepted_for_model=false`, `model_input=null`, with a
+`access-proof-missing` blocker.  Even an external proof cannot replace the
+requirement that owner and XPU/TZ permission be independently reviewed.  The
+bridge emits no raw 64-bit rows and does not use COM as proof of global
+exclusivity.
 
-## 4. Stop conditions and remaining gates
+## 4. 20G81 access-risk review and stopping boundary
 
-Any wrong boot argument, mixed probe argument, log policy mismatch, board or
-CPR4 compatible mismatch, invalid resource plan, map failure or repeated entry
-ends without a read.  If a mapping or read itself faults on a future authorized
-run, the kernel cannot recover inside the probe; the CPU baseline image must be
-restarted and the result treated as access-denied/unknown, with no retry.  A
-successful read only establishes the five masked values and `writes=0`; it does
-not establish a write owner, CPR4 programming path, PM8005 S1 target, shared MX
-baseline, GX clock/reset authority, SMMU/PAS 13, firmware or GPU execution.
+The source audit records multiple AP consumers of the same fuse page in FDT #3:
+the CPR4 and two CPRH consumers, CPU OSM `perfcl_efuse`, DP/HDMI
+`qfprom_physical` mappings, and a QUSB page-local entry.  Seven are named
+fuse/QFPROM/CPR consumers.  Linux reads the corrected page on the target, and
+Hakios commit `63fc2b4633bac3af8e57dadab9f5a8d4cb940438` provides a sibling
+`ml_io_map` reference for the same `0x784000` corrected window.  These are
+evidence of precedent only, not MSM8998 XNU XPU/TZ or ownership proof.
 
-The probe contains no hardware execution in this commit.  It must not be used
-without explicit user authorization for the test image and the order is:
-first read only these five rows, then feed the masked result to the A2b.6
-capture validator, and only after that decide whether `offset_voltage_fuses_present`
-can become true.  This remains not a write path and does not authorize CPR4 or
-GX writes.
+Runtime limits remain explicit:
+
+- one-shot `OnceGate` means this adapter runs once; it does not prove global
+  hardware exclusivity, because boot firmware, TrustZone or another CPU context
+  may still access the page concurrently;
+- a successful `IOMemoryMap`/`IODeviceMemory` map does not prove that a
+  volatile load will not produce an external abort;
+- the already-authorized Android dmesg/Linux source remains the first-line
+  read-only reference and shows no nonzero gfx offset log; the new probe is for
+  the remaining masked 20G81 verification, not for writing fuses.
+
+If an authorized run maps and reads, success only means the five named fields
+were observed with `writes=0`; if a map/read faults, the CPU baseline image
+must be restored and the probe must not retry.  It does not authorize CPR4
+programming, PM8005 S1 target writes, shared MX voting, GX power/reset, SMMU,
+PAS/ZAP, firmware or GPU execution.

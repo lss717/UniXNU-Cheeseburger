@@ -27,6 +27,14 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
         self.assertNotIn('cb-gpu-a2b7=1', board['payload']['kernel_args'])
         build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
         self.assertIn("('cheeseburger_gpu_a2b7_core', 'CheeseburgerGpuA2B7Core.h')", build)
+        verify = (ROOT / 'scripts/verify-cheeseburger-boot.py').read_text(encoding='utf-8')
+        for token in ('--a2b7-resource', 'verify_adt_gate', 'verify_command_line',
+                      'a2b7_gate_replay'):
+            self.assertIn(token, verify)
+        resource = (ROOT / 'scripts/a2b7-adt-resource.py').read_text(encoding='utf-8')
+        for token in ('derive_from_dtb', 'VENDOR_DTB_SHA256', 'inject_into_board',
+                      'verify_adt_gate', 'driver matching'):
+            self.assertIn(token, resource)
 
     def test_native_wiring_is_default_off_and_mutually_exclusive(self):
         native = (INPUT / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
@@ -52,6 +60,10 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
     def test_adapter_is_one_shot_read_only_five_row_only(self):
         source = (INPUT / 'CheeseburgerGpuA2B7.h').read_text(encoding='utf-8')
         code = without_comments(source)
+        self.assertIn('/chosen/unixnu-gpu-qfprom-a2b7', code)
+        self.assertIn('readResourceNode()', code)
+        self.assertIn('validateResourceNode(properties)', code)
+        self.assertNotIn('/soc/cpr4-ctrl@5061000', code)
         self.assertEqual(code.count('IODeviceMemory::withRange('), 1)
         self.assertIn('kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache', code)
         self.assertIn('static cheeseburger_gpu_a1::OnceGate once = {false};', code)
@@ -91,7 +103,11 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
         for token in ('kFuseBase = 0x00784000ULL', 'kFuseSize = 0x00001000U',
                       'kFuseRowCount = 5U', 'kFuseRows[kFuseRowCount] = {39U, 41U, 65U, 66U, 100U}',
                       'kReadCount = kFuseRowCount', 'kWriteCount = 0U',
-                      'kCpr4Compatible', 'a2b7Gate', 'ConflictA2B4',
+                      'kCpr4Compatible', 'kResourceNodeName',
+                      'unixnu-gpu-qfprom-a2b7', 'kSourcePath',
+                      '"/soc/cpr4-ctrl@5061000"', 'kPinnedVendorDtbSha256',
+                      'validateResourceNode', 'DriverMatchPropertyPresent',
+                      'MissingResourceNode', 'a2b7Gate', 'ConflictA2B4',
                       'fuseReadPlanValid', 'evaluateFuseRows',
                       'offset_zero_candidate'):
             self.assertIn(token, core)
@@ -99,7 +115,9 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
             encoding='utf-8')
         for token in ('kReadCount == 5U', 'kWriteCount == 0U',
                       'a2b7Gate(inputs) == GateDecision::Disabled',
-                      'ConflictA2B4', 'wrong-cpr4-node', 'signedMagnitude',
+                      'ConflictA2B4', 'resource-node-missing', 'signedMagnitude',
+                      'validateResourceNode(resource)',
+                      'ResourceGateStatus::BadSourceCompatible',
                       'FusingRevisionMismatch', 'LimitationMismatch',
                       'InitVoltageMismatch', 'ForceHighestMismatch',
                       'offset_zero_candidate'):
@@ -113,7 +131,12 @@ class CheeseburgerGpuA2B7Tests(unittest.TestCase):
                       'rows 39, 41, 65, 66 and 100', 'five 64-bit reads',
                       'writes=0', 'kIOMapReadOnly', 'kIOMapInhibitCache',
                       'no hardware execution', 'explicit user authorization',
-                      'not a write path', 'raw fuse rows'):
+                      'not a write path', 'raw fuse rows',
+                      '/chosen/unixnu-gpu-qfprom-a2b7', 'driver matching',
+                      'unixnu,dtb-sha256', 'missing-resource-node',
+                      'cpr4_com_bridge.py', 'access-proof-missing',
+                      'cross-boot', 'volatile load', 'global hardware exclusivity',
+                      'old package'):
             self.assertIn(token, flat)
         self.assertIn('A540-GPU-A2B7-QFPROM-READ-PROBE.md',
                       (ROOT / 'tools/a540/README.md').read_text(encoding='utf-8'))

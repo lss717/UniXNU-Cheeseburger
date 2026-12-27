@@ -135,6 +135,57 @@ def extract_fields(rows: dict) -> dict:
     }
 
 
+def normalize_decoded_fields(decoded: dict) -> dict:
+    required = {
+        "fusing_rev", "limitation", "init_voltage_raw", "offset_voltage_raw",
+        "aging_init_quot_diff_raw", "force_highest_corner",
+    }
+    require(isinstance(decoded, dict), "decoded_fields must be an object")
+    require(set(decoded) == required,
+            f"decoded_fields keys are {sorted(decoded)}, expected {sorted(required)}")
+
+    def integer(value, what, maximum):
+        require(isinstance(value, int) and not isinstance(value, bool),
+                f"decoded_fields.{what}: expected integer")
+        require(0 <= value <= maximum,
+                f"decoded_fields.{what}: outside 0..{maximum}")
+        return value
+
+    def integer_list(value, what, maximum, count):
+        require(isinstance(value, list) and len(value) == count,
+                f"decoded_fields.{what}: expected {count} integers")
+        return [integer(item, f"{what}[{index}]", maximum)
+                for index, item in enumerate(value)]
+
+    fusing_rev = integer(decoded["fusing_rev"], "fusing_rev", 7)
+    limitation = integer(decoded["limitation"], "limitation", 3)
+    init_voltage = integer_list(decoded["init_voltage_raw"], "init_voltage_raw", 31, 4)
+    offset_voltage = integer_list(decoded["offset_voltage_raw"], "offset_voltage_raw", 15, 4)
+    aging_raw = integer(decoded["aging_init_quot_diff_raw"],
+                        "aging_init_quot_diff_raw", 0xff)
+    force_highest = integer(decoded["force_highest_corner"],
+                            "force_highest_corner", 1)
+    offset_uv = [signed_magnitude(raw, OFFSET_BITS, OFFSET_STEP_UV)
+                 for raw in offset_voltage]
+    fused_adjustment = [0 if mapped == 0 else offset_uv[mapped - 1]
+                        for mapped in FUSED_MAP]
+    return {
+        "fusing_rev": fusing_rev,
+        "limitation": limitation,
+        "init_voltage_raw": init_voltage,
+        "offset_voltage_raw": offset_voltage,
+        "offset_voltage_uv": offset_uv,
+        "aging_init_quot_diff_raw": aging_raw,
+        "aging_init_quot_diff": signed_magnitude(aging_raw, AGING_INIT_BITS, 1),
+        "force_highest_corner": force_highest,
+        "fused_closed_loop_adjustment_by_corner_uv": fused_adjustment,
+        "fused_monotonic_direction": (
+            "increasing" if any(value > 0 for value in fused_adjustment)
+            else "decreasing"
+        ),
+    }
+
+
 def _proof_int(access: dict, key: str) -> int:
     require(key in access, f"access.{key} is missing")
     return parse_u64(access[key], f"access.{key}")
@@ -196,15 +247,18 @@ def cross_check_blockers(fields: dict, observation: dict | None) -> list[str]:
 
 def qualify_capture(capture: dict, observation: dict | None = None) -> dict:
     require(isinstance(capture, dict), "capture must be an object")
-    require("rows" in capture, "capture.rows is missing")
-    fields = extract_fields(capture["rows"])
+    has_rows = "rows" in capture
+    has_decoded = "decoded_fields" in capture
+    require(has_rows != has_decoded,
+            "capture must contain exactly one of rows or decoded_fields")
+    if has_rows:
+        fields = extract_fields(capture["rows"])
+        source_mode = "rows"
+    else:
+        fields = normalize_decoded_fields(capture["decoded_fields"])
+        source_mode = "decoded-fields"
     blockers = access_blockers(capture)
     blockers.extend(cross_check_blockers(fields, observation))
-    if isinstance(capture.get("access"), dict):
-        rows = capture.get("rows", {})
-        require(isinstance(rows, dict), "rows must be an object")
-        if len(rows) != len(EXPECTED_ROWS):
-            blockers.append("row-count-not-five")
     accepted = not blockers
     model_input = None
     if accepted:
@@ -225,6 +279,7 @@ def qualify_capture(capture: dict, observation: dict | None = None) -> dict:
         }
     return {
         "schema": 1,
+        "source_mode": source_mode,
         "status": "accepted" if accepted else "blocked",
         "accepted_for_model": accepted,
         "blockers": blockers,
