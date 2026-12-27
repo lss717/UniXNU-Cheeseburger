@@ -38,7 +38,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2A2Core.h', 'CheeseburgerGpuA2A2.h',
             'CheeseburgerGpuA2A3Core.h', 'CheeseburgerGpuA2A3.h',
             'CheeseburgerGpuA2BCore.h', 'CheeseburgerGpuA2B.h',
-            'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
+            'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h',
+            'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
             'CheeseburgerSharedRpmOwnerCore.h', 'CheeseburgerGpuProviderResult.h',
             'CheeseburgerGpuSupplyCore.h',
             'CheeseburgerGpuPowerLeaseCore.h',
@@ -1068,6 +1069,47 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1'):
             self.assertIn(token, builder)
 
+
+    def test_gpu_a2b19_owner_dispatch_is_pure_and_wired_for_host_only(self):
+        core = (INPUT_DIR / 'CheeseburgerRpmOwnerDispatchCore.h').read_text(
+            encoding='utf-8')
+        for forbidden in ('writeMmio', 'readMmio', 'IOMemoryMap', 'IODeviceMemory',
+                          'rpmRamBase', '0x778000'):
+            self.assertNotIn(forbidden, core)
+        for token in ('class RpmOwnerDispatchTransport final : public RpmTransport',
+                      'RpmOwnerDispatchAction::SendVersionAck',
+                      'RpmOwnerDispatchAction::SendOpenAck',
+                      'RpmOwnerDispatchAction::ReplyQueued',
+                      'RpmOwnerDispatchAction::DroppedPendingReply',
+                      'RpmOwnerDispatchAction::ReplyBeforeOpen',
+                      'kRpmOwnerReplyCapacityWords = 64u',
+                      'if (result.frame.p1 == 0u',
+                      'classifyRpmRxFrame(words, word_count)',
+                      'isValidOwnerMxRequest(words, word_count)',
+                      '!open_ready_ || quarantined_ || reply_pending_'):
+            self.assertIn(token, core)
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        self.assertNotIn('CheeseburgerRpmOwnerDispatchCore.h', native)
+        self.assertNotIn('RpmOwnerDispatchTransport', native)
+        component = next(item for item in tomllib.loads(
+            (ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+            if item['id'] == 'CheeseburgerInput')
+        self.assertIn('CheeseburgerRpmOwnerDispatchCore.h', component['source_files'])
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_rpm_owner_dispatch_core', "
+                      "'CheeseburgerRpmOwnerDispatchCore.h')", build)
+        host = (ROOT / 'tests/macos/cheeseburger_rpm_owner_dispatch_core.cpp').read_text(
+            encoding='utf-8')
+        for token in ('RawOwner', 'handshake(d, 7u)', 'ReplyBeforeOpen',
+                      'ChunkNotDelivered', 'OtherControlIgnored',
+                      'DroppedPendingReply', 'ReplyQueued', 'Rejected',
+                      'foreign[8] = 0x78637772u',
+                      'big(70u, 0u)', 'SharedRpmOwner owner(&d)',
+                      'MxVoteManager mx(*channel, 1u, 1000u)',
+                      'observeBaseline(MxSet::Active, MxKey::Level, 384u',
+                      'raw.accept = false',
+                      'PASS: GPU-A2b.19 owner RPM dispatch transport regressions'):
+            self.assertIn(token, host)
 
 if __name__ == '__main__':
     unittest.main()

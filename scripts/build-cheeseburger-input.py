@@ -379,7 +379,8 @@ def run_host_test():
             ('cheeseburger_gpu_a2b15_core', 'CheeseburgerGpuA2B15Core.h'),
             ('cheeseburger_gpu_a2b16_core', 'CheeseburgerGpuA2B16Core.h'),
             ('cheeseburger_gpu_a2b17_core', 'CheeseburgerPmic8005ProviderCore.h'),
-            ('cheeseburger_rpm_rx_dispatch_core', 'CheeseburgerRpmRxDispatchCore.h')):
+            ('cheeseburger_rpm_rx_dispatch_core', 'CheeseburgerRpmRxDispatchCore.h'),
+            ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
