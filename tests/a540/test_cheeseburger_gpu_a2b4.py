@@ -171,6 +171,7 @@ class CheeseburgerGpuA2B4Tests(unittest.TestCase):
                 'CB-GA2B4 cfg uls rd=',
                 'CB-GA2B4 cfg step rd=',
                 'CB-GA2B4 cfg summary result=',
+                'sw=%u setb=%u setle=%u ulsb=%u hw=%u compat=%u',
                 'CB-GA2B4 writes obswr=',
                 'CB-GA2B4 stage=done result='):
             self.assertIn(token, joined)
@@ -203,7 +204,16 @@ class CheeseburgerGpuA2B4Tests(unittest.TestCase):
                       'kCpr4FloorToCeilingMaxRangeUv',
                       'cpr3Interpolate', 'cpr3RoundUpVoltage',
                       'computeCpr4Offline', 'Cpr4OfflineResult',
-                      'partial_binning_override', 'mem_acc_encoded_mask'):
+                      'partial_binning_override', 'mem_acc_encoded_mask',
+                      'limitation_present', 'force_highest_corner_present',
+                      'quotient_source_level', 'computeCpr4Offline(const Cpr4FuseWords &fuses)',
+                      'Cpr4CalibrationStatus::FuseFieldsMissing',
+                      'Cpr4CalibrationStatus::UnsupportedChip',
+                      'Cpr4CalibrationStatus::InvalidLimitation',
+                      'Cpr4CalibrationStatus::InvalidForceHighestCorner',
+                      'Cpr4CalibrationCoverage::OpenLoopVoltageOnly',
+                      'target_quotients_covered', 'aging_covered',
+                      'calibration_complete'):
             self.assertIn(token, self.supply)
         host = read('tests/macos/cheeseburger_gpu_supply_core.cpp')
         for token in ('expected_open', 'expected_floor', 'expected_rev0_open',
@@ -238,9 +248,11 @@ class CheeseburgerGpuA2B4Tests(unittest.TestCase):
         for name in ('CheeseburgerGpuA2B4Core.h', 'CheeseburgerGpuA2B4.h'):
             self.assertIn(f"ROOT / 'drivers/CheeseburgerInput/{name}'", build)
         host = read('tests/macos/cheeseburger_gpu_a2b4_core.cpp')
-        for token in ('WrongType', 'WrongSubtype', 'VoltageOutOfPvt1Range',
+        for token in ('WrongType', 'WrongSubtype', 'VoltageOutOfBoardRange',
                       'InvalidVoltageStep', 'LimitsInconsistent',
-                      'UpperLimitOutOfRange', 'byte-swapped', 'pmicPeripheralWrites'):
+                      'UpperLimitBelowBoardMax', 'byte-swapped',
+                      'board_config_compatible', 'set_in_board', 'set_le_uls',
+                      'uls_covers_board', 'pmicPeripheralWrites'):
             self.assertIn(token, host)
         doc = read('tools/a540/A540-GPU-A2B4-PM8005-SNAPSHOT-CPR4.md')
         flat = ' '.join(doc.replace('`', '').split())
@@ -249,7 +261,9 @@ class CheeseburgerGpuA2B4Tests(unittest.TestCase):
                       '0x68', '0x69', '0x61', '4 mV', 'pmicwr=0',
                       'qcom,cpr-scaled-open-loop-voltage-as-ceiling',
                       '516000', '1088000', 'CPR4', 'mem-acc',
-                      '4/8 fuse', 'no real fuse', 'no write'):
+                      '4/8 fuse', 'no write', 'A2b.5 erratum',
+                      'set_in_board', 'set_le_uls', 'uls_covers_board',
+                      'board_config_compatible'):
             self.assertIn(token, flat)
         self.assertIn('A540-GPU-A2B4-PM8005-SNAPSHOT-CPR4.md', read('tools/a540/README.md'))
 

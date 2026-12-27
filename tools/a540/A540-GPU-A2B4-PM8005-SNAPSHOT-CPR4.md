@@ -1,10 +1,11 @@
 # GPU-A2b.4: PM8005 S1 read-only snapshot and CPR4 v2 offline calculation
 
-Status: offline implementation plus a default-off, single-shot diagnostic for
-a later explicitly authorized boot.  This version does not write a PMIC
-register, change a regulator voltage, read a fuse, touch RPM/CPR4/mem-acc,
-access GPUCC/GCC/CX/GX, or program a clock/reset.  `pmicwr=0` is a code-level
-invariant; observer command writes are counted separately as `obswr`.
+Status: offline implementation plus a default-off, single-shot diagnostic.  It
+does not write a PMIC register, change a regulator voltage, read a fuse, touch
+RPM/CPR4/mem-acc, access GPUCC/GCC/CX/GX, or program a clock/reset.
+`pmicwr=0` is a code-level invariant; observer command writes are counted
+separately as `obswr`.  The A2b.5 correction below changes code/tests/docs only;
+it does not justify rebooting for a log-format fix.
 
 ## 1. Identity gate and exact read whitelist
 
@@ -43,27 +44,43 @@ before all observer commands, each of which acquires the shared lock inside
 `PmicButtons`, so there is no recursive locked read.  A failure or timeout
 stops the sequence immediately and is never retried.
 
-## 2. Temperature-free decode and report-only rules
+## 2. Decode, board limits, and the A2b.5 erratum
 
 The FTS426 range from `qpnp-regulator.c` is `320000..1352000` uV with a `4 mV`
 set-point step; the PVT1 PM8005 S1 node narrows the usable range to
 `516000..1088000` uV.  COMMON2 bytes are little-endian millivolts, so the
 decoder preserves the raw 16-bit word and independently reports:
 
-- `step`: whether the decoded set point is aligned to 4 mV;
+- `step`: whether the decoded value is aligned to 4 mV;
 - `hw`: whether it is inside the FTS426 hardware range;
-- `pvt1`: whether it is inside the PVT1 PM8005 S1 range;
-- `sw`: whether `0x46` bit 7 reads as set.
+- `board`: whether a set point is inside the PVT1 `516000..1088000` uV range;
+- `set_in_board`, `set_le_uls`, `uls_covers_board`, `sw_enabled`: separate
+  report fields for the board compatibility decision;
+- `hardware_config_valid` and `board_config_compatible`: hardware-validity and
+  board-compatibility summaries.
 
-The upper limit is decoded with the same endian/MV rule and compared with the
-set point.  The mode byte is accepted only as one of the COMMON2 codes `3..7`
-with reserved bits clear.  The optional step decode reproduces the driver
-formula `4800 kHz * step / (1000 * (2 << delay)) * 10 / 11`, with the pinned
-4 mV step (`delay 0..3 -> 8727, 4363, 2181, 1090` uV/us).
+**A2b.5 erratum.**  The A2b.4 on-device capture reported
+`cfg summary result=upper-limit-range ... pvt1=0`.  That classification was a
+bug: `qpnp-regulator.c:1820-1837` checks whether the board maximum exceeds the
+hardware ULS (`pdata->max_uV > ULS*1000`), not whether ULS is inside the board
+range.  The measured set point was 752 mV, ULS was 1120 mV, and the board
+maximum is 1088 mV.  Because `1120 mV >= 1088 mV`, ULS covers the board; the
+configuration is compatible and the software-enable bit is clear.  The
+historical COM/log files are intentionally left unchanged; they remain raw
+evidence of the old image.  The corrected replay reports
+`set_in_board=1`, `set_le_uls=1`, `uls_covers_board=1`, `hw=1`,
+`compat=1`, `sw=0`, and `result=disabled`.  This does not measure rail voltage
+and does not make 752 mV a 257 MHz target.
 
-A disabled bit, malformed mode, unaligned/out-of-range set point, out-of-range
-upper limit, or set point above the upper limit is **reported only**.  There is
-no compensating write.  A set-point/software-enable observation is distinct
+The upper limit is decoded with the same endian/mV rule.  The mode byte is
+accepted only as one of the COMMON2 codes `3..7` with reserved bits clear.
+The optional step decode reproduces the driver formula
+`4800 kHz * step / (1000 * (2 << delay)) * 10 / 11`, with the pinned 4 mV step
+(`delay 0..3 -> 8727, 4363, 2181, 1090` uV/us).
+
+A disabled bit, malformed mode, unaligned/out-of-range set point, upper limit
+below the board maximum, or set point above ULS is **reported only**.  There
+is no compensating write.  A set-point/software-enable observation is distinct
 from actual rail voltage, load state, PMIC power-good, CPR4 calibration, or a
 shared MX vote; it must never be used as such.
 
@@ -83,42 +100,51 @@ The pinned FDT #3 evidence (`20g81-board-inventory.json`) records:
 - floor-to-ceiling max range `[40000,40000,40000,40000,40000,40000,50000,50000]`;
 - `mem-acc-voltage = [1,1,1,2,2,2,2,2]` and `corner-acc-map = [1,0]`.
 
-`computeCpr4Offline()` follows the LineageOS `9932c9e3` order: five-bit
-sign/magnitude open-loop fuse conversion, MSM8998 partial-binning sentinel
-handling, per-combo fuse adjustment, monotonic fuse-corner enforcement,
-optional frequency interpolation in the exact fmax-corner order, 4 mV ceiling
-rounding, floor/ceiling clipping, scaled-open-loop-as-ceiling, floor-to-
-ceiling range lifting, monotonic floor enforcement, and the MSM8998 partial-
-binning override.  The original raw fuse words are retained only for the
-sentinel override; no real fuse is read by this code.
+`Cpr4FuseWords` now carries explicit presence bits for `limitation` (row 41
+bits 46:47) and `force_highest_corner` (row 100 bit 45).  Missing fields return
+`fuse-fields-missing` and cannot silently become driver value 0.  Limitation 2
+returns `unsupported-chip`; limitation 3 sets `cpr_allowed_hw=false` and
+disables interpolation even though the DTB bool is present.  Invalid
+limitation/force-highest encodings are rejected.  The public
+`computeCpr4Offline()` uses the pinned DTB interpolation policy; a separate
+internal helper exists only for deterministic policy tests.
+
+The model follows the LineageOS `9932c9e3` order: five-bit sign/magnitude
+open-loop fuse conversion, MSM8998 0x0E/0x0F sentinel handling, per-combo fuse
+adjustment, monotonic fuse-corner enforcement, conditional frequency
+interpolation in the exact fmax-corner order, 4 mV ceiling rounding,
+floor/ceiling clipping, scaled-open-loop-as-ceiling, floor-to-ceiling range
+lifting, monotonic floor enforcement, then `force_highest_corner` before
+partial-binning.  `0x0F` (next) copies target-quotient parameters from the next
+fuse corner while `0x0E` (safe) copies them from the first higher safe fuse
+corner; both take floor/open-loop/ceiling from the safe corner.  `mem-acc` is
+applied per physical corner after the override, matching `cpr3_mem_acc_init()`.
 
 A synthetic `fusing_rev=1`, raw `[0,3,6,8]` vector yields final open-loop
 ceilings `576000,616000,660000,724000,812000,892000,968000,1004000` uV and
 initial `pwrlevel 6` / `257 MHz` / GFX corner 2 (`open_loop=616000` uV,
-mem-acc selector 1/mask 1).  With interpolation disabled the same vector
-yields `660000` uV for the two intermediate corners, proving the branch; the
-partial-binning vector `[0x0f,0,0,0]` yields the safe-corner override
-`628000` uV.  These are synthetic vectors, not a calibrated device result.
+mem-acc selector 1/mask 1).  Actual Android dmesg import is documented in
+[A540-GPU-A2B5-CPR4-CALIBRATION.md](A540-GPU-A2B5-CPR4-CALIBRATION.md).
 
-Missing fuse words, an invalid fusing revision, invalid fuse values, missing
-calibration owner, missing PM8005 target, missing mem-acc provider, or a
-missing MX baseline keep the existing supply blocker chain blocked.  Offline
-arithmetic never turns a synthetic result into a write permit.  `mem-acc` is
-represented only as the pinned selector/mask mapping; no mem-acc MMIO is
-accessed.
+Missing fuse words, missing limitation/force fields, invalid values, missing
+calibration owner, missing PM8005 target, missing mem-acc provider, or a missing
+MX baseline keep the supply blocker chain blocked.  The model always reports
+`coverage=open-loop-voltage-only`, `target_quotients_covered=false`,
+`aging_covered=false`, and `calibration_complete=false`; offline arithmetic is
+never a write permit.
 
-## 4. Probe output, acceptance and stop conditions
+## 4. Probe output and stopping conditions
 
 The diagnostic is default off, selects only with `cb-gpu-a2b4=1`, requires the
 exact debug/serial log policy, and is mutually exclusive with w1 and the A1,
 A2a/A2a.1/A2a.2/A2a.3, A2b, and A2b.3 probes.  It runs only after `pmic_.init()`
 and does not alter input, battery, or torch paths.
 
-Expected success shape is short `CB-GA2B4` lines for gate, board, PMIC,
-mapping, exact identity, set point, mode, enable, upper limit, step, summary,
-write accounting, and completion.  Stop immediately on wrong board, arbiter or
-mapping, ownership change, identity mismatch, read failure, or timeout; do not
-retry and do not widen the access set.  The current blocker after this read-only
-snapshot is an actual calibration/consumer owner with real fuse evidence and
-an approved PM8005 target path; no regulator write or GX request is authorized.
-There is no write path to a PMIC peripheral register or GPU resource.
+The corrected future log shape separates `board=`, `covers=`, `setb=`, `setle=`,
+`ulsb=`, `hw=`, `compat=`, and `sw=`; it is not a reason to repeat the already
+completed A2b.4 snapshot.  Stop immediately on wrong board, arbiter or mapping,
+ownership change, identity mismatch, read failure, or timeout; do not retry or
+widen the access set.  The current blocker after this read-only snapshot is an
+actual calibration/consumer owner with real fuse evidence and an approved
+PM8005 target path; no regulator write or GX request is authorized.  There is
+no write path to a PMIC peripheral register or GPU resource.

@@ -102,18 +102,48 @@ constexpr CprFuseField kCprInitVoltageFields[kCpr4FuseCornerCount] = {
     {65U, 39U, 43U}, {65U, 34U, 38U}, {65U, 29U, 33U}, {65U, 24U, 28U},
 };
 constexpr CprFuseField kCprFusingRevField = {39U, 48U, 50U};
+constexpr CprFuseField kCprLimitationField = {41U, 46U, 47U};
+constexpr CprFuseField kCprForceHighestCornerField = {100U, 45U, 45U};
+constexpr CprFuseField kCprOffsetVoltageFields[kCpr4FuseCornerCount] = {
+    {65U, 56U, 59U}, {65U, 52U, 55U}, {65U, 48U, 51U}, {65U, 44U, 47U},
+};
+struct CprFuseParam {
+    CprFuseField segment[2];
+};
+constexpr CprFuseParam kCprAgingInitQuotDiffField = {{
+    {65U, 60U, 63U}, {66U, 0U, 3U},
+}};
+
+// Driver encodings from cpr3-mmss-regulator.c.  A non-MSM8998-compatible
+// limitation value must be handled explicitly; it cannot be defaulted to 0.
+constexpr uint32_t kCpr4LimitationNone = 0U;
+constexpr uint32_t kCpr4LimitationUnsupported = 2U;
+constexpr uint32_t kCpr4LimitationNoCprOrInterpolation = 3U;
+constexpr uint32_t kCpr4LimitationMax = 3U;
+constexpr uint32_t kCpr4ForceHighestCornerMax = 1U;
 
 struct Cpr4FuseWords {
+    // "available" covers the original fusing_rev + four init_voltage words.
+    // limitation and force_highest_corner carry explicit presence bits because
+    // missing fields must not silently become driver value 0.
     bool available;
     uint32_t fusing_rev;
     uint32_t init_voltage[kCpr4FuseCornerCount];
+    bool limitation_present;
+    uint32_t limitation;
+    bool force_highest_corner_present;
+    uint32_t force_highest_corner;
 };
 
 enum class Cpr4CalibrationStatus {
     Ok = 0,
     FuseWordsMissing,
+    FuseFieldsMissing,
     InvalidFusingRevision,
     InvalidFuseValue,
+    InvalidLimitation,
+    InvalidForceHighestCorner,
+    UnsupportedChip,
 };
 
 static inline const char *cpr4CalibrationStatusName(Cpr4CalibrationStatus status)
@@ -121,8 +151,13 @@ static inline const char *cpr4CalibrationStatusName(Cpr4CalibrationStatus status
     switch (status) {
     case Cpr4CalibrationStatus::Ok: return "ok";
     case Cpr4CalibrationStatus::FuseWordsMissing: return "fuse-words-missing";
+    case Cpr4CalibrationStatus::FuseFieldsMissing: return "fuse-fields-missing";
     case Cpr4CalibrationStatus::InvalidFusingRevision: return "invalid-fusing-revision";
     case Cpr4CalibrationStatus::InvalidFuseValue: return "invalid-fuse-value";
+    case Cpr4CalibrationStatus::InvalidLimitation: return "invalid-limitation";
+    case Cpr4CalibrationStatus::InvalidForceHighestCorner:
+        return "invalid-force-highest-corner";
+    case Cpr4CalibrationStatus::UnsupportedChip: return "unsupported-chip";
     default: return "invalid";
     }
 }
@@ -281,9 +316,30 @@ static inline uint32_t cpr4FuseCornerForLevel(uint32_t level)
     return kCpr4FuseCornerCount - 1U;
 }
 
+enum class Cpr4CalibrationCoverage : uint8_t {
+    MissingFields = 0,
+    OpenLoopVoltageOnly,
+    Complete,
+};
+
+static inline const char *cpr4CalibrationCoverageName(
+    Cpr4CalibrationCoverage coverage)
+{
+    switch (coverage) {
+    case Cpr4CalibrationCoverage::MissingFields: return "missing-fields";
+    case Cpr4CalibrationCoverage::OpenLoopVoltageOnly:
+        return "open-loop-voltage-only";
+    case Cpr4CalibrationCoverage::Complete: return "complete";
+    default: return "invalid";
+    }
+}
+
 struct Cpr4OfflineLevel {
     uint32_t frequency_hz;
     uint32_t fuse_corner;
+    uint32_t voltage_source_level;
+    uint32_t quotient_source_level;
+    bool partial_binning_override;
     uint32_t floor_uv;
     uint32_t open_loop_uv;
     uint32_t ceiling_uv;
@@ -293,30 +349,57 @@ struct Cpr4OfflineLevel {
 
 struct Cpr4OfflineResult {
     Cpr4CalibrationStatus status;
+    Cpr4CalibrationCoverage coverage;
     uint32_t fuse_combo;
+    bool dt_allow_voltage_interpolation;
     bool interpolation_allowed;
+    bool cpr_allowed_hw;
+    bool limitation_present;
+    uint32_t limitation;
+    bool force_highest_corner_present;
+    uint32_t force_highest_corner;
+    uint32_t fuse_corner_reported_uv[kCpr4FuseCornerCount];
     uint32_t fuse_corner_uv[kCpr4FuseCornerCount];
     Cpr4OfflineLevel level[kCpr4CornerCount];
     uint32_t initial_gfx_corner;
     uint32_t initial_frequency_hz;
     uint32_t initial_open_loop_uv;
     uint32_t initial_mem_acc_mask;
+    bool target_quotients_covered;
+    bool aging_covered;
+    bool calibration_complete;
 };
 
 // Offline transcription of cpr3_msm8996_mmss_calculate_open_loop_voltages(),
 // cpr3_limit_open_loop_voltages(), cpr3_open_loop_voltage_as_ceiling(),
 // cpr3_limit_floor_voltages() and the MSM8998 partial-binning override,
-// using the pinned PVT1 DTB tables.  It consumes synthetic or fused inputs
+// using the pinned PVT1 DTB tables.  The actual DT interpolation policy is
+// fixed by kCpr4AllowVoltageInterpolation and can only be disabled by the
+// fuse limitation value 3.  It consumes synthetic or already-captured inputs
 // only; it never reads fuses and is not a CPR4 programming request.
-static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
-                                                    bool allow_interpolation)
+static inline Cpr4OfflineResult computeCpr4OfflineWithDtbPolicy(
+    const Cpr4FuseWords &fuses, bool dt_allow_voltage_interpolation)
 {
     Cpr4OfflineResult result = {};
     result.status = Cpr4CalibrationStatus::FuseWordsMissing;
+    result.coverage = Cpr4CalibrationCoverage::MissingFields;
     result.fuse_combo = 0xffffffffU;
+    result.dt_allow_voltage_interpolation = dt_allow_voltage_interpolation;
     if (!fuses.available) return result;
+    if (!fuses.limitation_present || !fuses.force_highest_corner_present) {
+        result.status = Cpr4CalibrationStatus::FuseFieldsMissing;
+        return result;
+    }
     if (fuses.fusing_rev >= kCpr4FuseComboCount) {
         result.status = Cpr4CalibrationStatus::InvalidFusingRevision;
+        return result;
+    }
+    if (fuses.limitation > kCpr4LimitationMax) {
+        result.status = Cpr4CalibrationStatus::InvalidLimitation;
+        return result;
+    }
+    if (fuses.force_highest_corner > kCpr4ForceHighestCornerMax) {
+        result.status = Cpr4CalibrationStatus::InvalidForceHighestCorner;
         return result;
     }
     for (uint32_t i = 0U; i < kCpr4FuseCornerCount; ++i) {
@@ -325,9 +408,22 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
             return result;
         }
     }
+    if (fuses.limitation == kCpr4LimitationUnsupported) {
+        result.status = Cpr4CalibrationStatus::UnsupportedChip;
+        return result;
+    }
 
     result.fuse_combo = fuses.fusing_rev;  // MSM8998 speed-bin fuse is unused.
-    result.interpolation_allowed = allow_interpolation;
+    result.limitation_present = true;
+    result.limitation = fuses.limitation;
+    result.force_highest_corner_present = true;
+    result.force_highest_corner = fuses.force_highest_corner;
+    result.cpr_allowed_hw =
+        fuses.limitation != kCpr4LimitationNoCprOrInterpolation;
+    result.interpolation_allowed =
+        dt_allow_voltage_interpolation &&
+        fuses.limitation != kCpr4LimitationNoCprOrInterpolation;
+
     const uint32_t *refs = fuses.fusing_rev == 0U ? kCprV2Rev0RefUv
                                                   : kCprV2RefUv;
     uint32_t original[kCpr4FuseCornerCount] = {};
@@ -346,6 +442,7 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
             result.status = Cpr4CalibrationStatus::InvalidFuseValue;
             return result;
         }
+        result.fuse_corner_reported_uv[i] = static_cast<uint32_t>(converted);
         const int64_t adjusted = static_cast<int64_t>(converted) +
             static_cast<int64_t>(kCpr4FuseAdjustmentByComboUv[result.fuse_combo][i]);
         if (adjusted <= 0 || adjusted > 0xffffffffLL) {
@@ -361,7 +458,7 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
         result.fuse_corner_uv[i] = fuse_volt[i];
 
     uint32_t open_loop[kCpr4CornerCount] = {};
-    if (!allow_interpolation) {
+    if (!result.interpolation_allowed) {
         for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
             const uint32_t fuse_corner = cpr4FuseCornerForLevel(i);
             open_loop[i] = fuse_volt[fuse_corner];
@@ -420,21 +517,52 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
         }
     }
 
-    // cpr3_msm8998_partial_binning_override(): original fuse value 0xe/0xf
-    // selects a higher safe corner's floor/open-loop/ceiling values.
-    for (uint32_t i = 0U; i <= 1U; ++i) {
-        if (original[i] != 0x0eU && original[i] != 0x0fU) continue;
-        uint32_t safe = i + 1U;
-        while (safe <= 1U &&
-               (original[safe] == 0x0eU || original[safe] == 0x0fU))
-            ++safe;
-        const uint32_t low = i > 0U ? kCpr4FmaxCornerIndex[i] : 0U;
-        const uint32_t high = kCpr4FmaxCornerIndex[i + 1U] - 1U;
-        const uint32_t safe_corner = kCpr4FmaxCornerIndex[safe];
-        for (uint32_t k = low; k <= high; ++k) {
-            floor_uv[k] = floor_uv[safe_corner];
-            open_loop[k] = open_loop[safe_corner];
-            ceiling_uv[k] = ceiling_uv[safe_corner];
+    uint32_t voltage_source[kCpr4CornerCount] = {};
+    uint32_t quotient_source[kCpr4CornerCount] = {};
+    bool partial_override[kCpr4CornerCount] = {};
+    for (uint32_t i = 0U; i < kCpr4CornerCount; ++i) {
+        voltage_source[i] = i;
+        quotient_source[i] = i;
+    }
+
+    if (fuses.force_highest_corner != 0U) {
+        // cpr3_msm8998_partial_binning_override(): force-highest takes
+        // priority over every partial-binning sentinel and keeps each
+        // physical corner's frequency.
+        for (uint32_t k = 0U; k < kCpr4CornerCount - 1U; ++k) {
+            floor_uv[k] = floor_uv[kCpr4CornerCount - 1U];
+            open_loop[k] = open_loop[kCpr4CornerCount - 1U];
+            ceiling_uv[k] = ceiling_uv[kCpr4CornerCount - 1U];
+            voltage_source[k] = kCpr4CornerCount - 1U;
+            quotient_source[k] = kCpr4CornerCount - 1U;
+            partial_override[k] = false;
+        }
+    } else {
+        // cpr3_msm8998_partial_binning_override(): raw 0xF copies parameters
+        // from the next fuse corner and raw 0xE from the first higher safe
+        // fuse corner; in both cases safe-corner voltages are applied, while
+        // mem-acc is parsed afterwards per physical corner by cpr3_mem_acc_init.
+        for (uint32_t i = 0U; i <= 1U; ++i) {
+            if (original[i] != 0x0eU && original[i] != 0x0fU) continue;
+            uint32_t safe = i + 1U;
+            while (safe <= 1U &&
+                   (original[safe] == 0x0eU || original[safe] == 0x0fU))
+                ++safe;
+            const uint32_t target_fuse_corner =
+                original[i] == 0x0fU ? i + 1U : safe;
+            const uint32_t low = i > 0U ? kCpr4FmaxCornerIndex[i] : 0U;
+            const uint32_t high = kCpr4FmaxCornerIndex[i + 1U] - 1U;
+            const uint32_t voltage_level = kCpr4FmaxCornerIndex[safe];
+            const uint32_t quotient_level =
+                kCpr4FmaxCornerIndex[target_fuse_corner];
+            for (uint32_t k = low; k <= high; ++k) {
+                floor_uv[k] = floor_uv[voltage_level];
+                open_loop[k] = open_loop[voltage_level];
+                ceiling_uv[k] = ceiling_uv[voltage_level];
+                voltage_source[k] = voltage_level;
+                quotient_source[k] = quotient_level;
+                partial_override[k] = true;
+            }
         }
     }
 
@@ -442,9 +570,15 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
         Cpr4OfflineLevel &level = result.level[i];
         level.frequency_hz = kCpr4CornerFrequenciesHz[i];
         level.fuse_corner = cpr4FuseCornerForLevel(i);
+        level.voltage_source_level = voltage_source[i];
+        level.quotient_source_level = quotient_source[i];
+        level.partial_binning_override = partial_override[i];
         level.floor_uv = floor_uv[i];
         level.open_loop_uv = open_loop[i];
         level.ceiling_uv = ceiling_uv[i];
+        // cpr3_mem_acc_init() runs after the partial-binning override and
+        // therefore applies the per-physical-corner DTB value, not a copied
+        // sentinel source.
         level.mem_acc_selector = kCpr4MemAccVoltage[i];
         const uint32_t selector = level.mem_acc_selector;
         uint32_t map_value = 0U;
@@ -458,8 +592,22 @@ static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses,
     result.initial_open_loop_uv = result.level[initial_index].open_loop_uv;
     result.initial_mem_acc_mask =
         result.level[initial_index].mem_acc_encoded_mask;
+    // This model covers open-loop voltage/floor/ceiling and mem-acc mapping
+    // only.  Target quotients, RO scaling, offset-voltage fuses, aging fuses
+    // and measured aging are outside this result and must never be inferred
+    // as calibrated.
+    result.target_quotients_covered = false;
+    result.aging_covered = false;
+    result.calibration_complete = false;
+    result.coverage = Cpr4CalibrationCoverage::OpenLoopVoltageOnly;
     result.status = Cpr4CalibrationStatus::Ok;
     return result;
+}
+
+static inline Cpr4OfflineResult computeCpr4Offline(const Cpr4FuseWords &fuses)
+{
+    return computeCpr4OfflineWithDtbPolicy(fuses,
+                                           kCpr4AllowVoltageInterpolation);
 }
 enum class SupplyBlocker {
     None = 0,
@@ -467,6 +615,8 @@ enum class SupplyBlocker {
     Pm8005S1ProviderMissing,
     Cpr4ControllerOwnerMissing,
     Cpr4FuseWordsMissing,
+    Cpr4FuseFieldsMissing,
+    Cpr4UnsupportedChip,
     Cpr4FuseWordsInvalid,
     Cpr4CalibrationOwnerMissing,
     Pm8005S1TargetVoltageMissing,
@@ -513,6 +663,8 @@ static inline const char *supplyBlockerName(SupplyBlocker blocker)
     case SupplyBlocker::Pm8005S1ProviderMissing: return "pm8005-s1-provider-missing";
     case SupplyBlocker::Cpr4ControllerOwnerMissing: return "cpr4-controller-owner-missing";
     case SupplyBlocker::Cpr4FuseWordsMissing: return "cpr4-fuse-words-missing";
+    case SupplyBlocker::Cpr4FuseFieldsMissing: return "cpr4-fuse-fields-missing";
+    case SupplyBlocker::Cpr4UnsupportedChip: return "cpr4-unsupported-chip";
     case SupplyBlocker::Cpr4FuseWordsInvalid: return "cpr4-fuse-words-invalid";
     case SupplyBlocker::Cpr4CalibrationOwnerMissing: return "cpr4-calibration-owner-missing";
     case SupplyBlocker::Pm8005S1TargetVoltageMissing: return "pm8005-s1-target-voltage-missing";
@@ -540,8 +692,12 @@ static inline const char *supplyBlockerAcquisition(SupplyBlocker blocker)
         return "add one CPR4 MMSS controller owner and prove exclusive access to 0x05061000";
     case SupplyBlocker::Cpr4FuseWordsMissing:
         return "read fuse rows 65 bits 39:43/34:38/29:33/24:28 and row 39 bits 48:50 through the SoC fuse reader";
+    case SupplyBlocker::Cpr4FuseFieldsMissing:
+        return "read limitation row 41 bits 46:47 and force-highest row 100 bit 45 explicitly; missing fields are not zero";
+    case SupplyBlocker::Cpr4UnsupportedChip:
+        return "fuse limitation value 2 marks this chip unsupported; do not enable CPR or substitute guessed values";
     case SupplyBlocker::Cpr4FuseWordsInvalid:
-        return "re-read the five-bit init fuses and three-bit fusing revision; do not substitute zeros or guessed words";
+        return "re-read the five-bit init fuses, three-bit fusing revision, limitation and force-highest fields; do not substitute zeros or guessed words";
     case SupplyBlocker::Cpr4CalibrationOwnerMissing:
         return "bind the CPR4 calibration/programming owner; raw open-loop conversion is offline evidence only";
     case SupplyBlocker::Pm8005S1TargetVoltageMissing:
@@ -566,13 +722,18 @@ static inline const char *supplyBlockerAcquisition(SupplyBlocker blocker)
 }
 
 static inline SupplyBlocker firstSupplyBlocker(const GpuSupplyInputs &inputs,
-                                               const Cpr4Calibration &calibration)
+                                               const Cpr4OfflineResult &offline)
 {
     if (!inputs.spmi_bus_owner_ready) return SupplyBlocker::SpmiBusOwnerMissing;
     if (!inputs.pm8005_s1_provider_ready) return SupplyBlocker::Pm8005S1ProviderMissing;
     if (!inputs.cpr4_controller_owner_ready) return SupplyBlocker::Cpr4ControllerOwnerMissing;
     if (!inputs.cpr4_fuses.available) return SupplyBlocker::Cpr4FuseWordsMissing;
-    if (calibration.status != Cpr4CalibrationStatus::Ok)
+    if (!inputs.cpr4_fuses.limitation_present ||
+        !inputs.cpr4_fuses.force_highest_corner_present)
+        return SupplyBlocker::Cpr4FuseFieldsMissing;
+    if (offline.status == Cpr4CalibrationStatus::UnsupportedChip)
+        return SupplyBlocker::Cpr4UnsupportedChip;
+    if (offline.status != Cpr4CalibrationStatus::Ok)
         return SupplyBlocker::Cpr4FuseWordsInvalid;
     if (!inputs.cpr4_calibration_owner_ready) return SupplyBlocker::Cpr4CalibrationOwnerMissing;
     if (!inputs.pm8005_target_known) return SupplyBlocker::Pm8005S1TargetVoltageMissing;
@@ -592,8 +753,7 @@ static inline GpuSupplyAssessment assessGpuSupply(const GpuSupplyInputs &inputs)
 {
     GpuSupplyAssessment result = {};
     result.cpr4_raw_open_loop = computeCpr4RawCalibration(inputs.cpr4_fuses);
-    result.cpr4_offline = computeCpr4Offline(inputs.cpr4_fuses,
-                                                   kCpr4AllowVoltageInterpolation);
+    result.cpr4_offline = computeCpr4Offline(inputs.cpr4_fuses);
     // Only a CPR4 programming owner may supply this target.  The raw fuse
     // conversion and DT voltage floor/ceiling are not a calibrated target.
     result.initial_pm8005_plan = planPm8005S1Voltage(
@@ -604,7 +764,7 @@ static inline GpuSupplyAssessment assessGpuSupply(const GpuSupplyInputs &inputs)
     result.initial_mem_acc = encodeGfxMemAccSelector(
         inputs.gfx_mem_acc_provider_ready,
         kCpr4MemAccVoltage[kInitialGfxCorner - 1U]);
-    result.first_blocker = firstSupplyBlocker(inputs, result.cpr4_raw_open_loop);
+    result.first_blocker = firstSupplyBlocker(inputs, result.cpr4_offline);
     return result;
 }
 

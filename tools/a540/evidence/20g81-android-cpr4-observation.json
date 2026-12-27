@@ -1,0 +1,206 @@
+{
+  "actual_rail_voltage_measured": false,
+  "aging_covered": false,
+  "calibration_complete": false,
+  "missing_for_completion": [
+    "target quotient, RO scaling-factor and offset-voltage calibration input handling",
+    "aging initial quotient difference and measured aging adjustment",
+    "single CPR4 calibration/programming owner",
+    "PM8005 S1 target voltage and write authority",
+    "shared MX baseline and mem-acc/GX clock/GDSC owners"
+  ],
+  "observed": {
+    "ambiguous_partial_binning_sentinel_corners": [],
+    "default_cpr_mode": "closed-loop",
+    "force_highest_corner": 0,
+    "force_highest_corner_present": true,
+    "force_highest_evidence": "opp-180-below-710",
+    "fuse_corner_generator_voltage_uv": [
+      586000,
+      668000,
+      802000,
+      964000
+    ],
+    "fusing_revision": 2,
+    "limitation_label": "none",
+    "limitation_value": 0,
+    "limitation_value_note": "driver prints the same message for raw values 0 and 1; both behave as none",
+    "line_numbers": {
+      "fusing_revision": 296,
+      "limitation": 297
+    },
+    "offline_model_input": {
+      "available": true,
+      "force_highest_corner": 0,
+      "force_highest_corner_present": true,
+      "fusing_rev": 2,
+      "init_voltage": [
+        7,
+        4,
+        5,
+        4
+      ],
+      "limitation": 0,
+      "limitation_present": true
+    },
+    "opp_pairs_uv": {
+      "180000000": 648000,
+      "710000000": 964000
+    },
+    "reconstructed_init_voltage_raw": [
+      7,
+      4,
+      5,
+      4
+    ],
+    "reconstructed_init_voltage_raw_hex": [
+      "0x07",
+      "0x04",
+      "0x05",
+      "0x04"
+    ],
+    "reconstruction_note": "derived by inverting the cpr3 5-bit sign/magnitude conversion; log is pre-DTB-adjustment"
+  },
+  "reference_voltage_plan": {
+    "calibration_complete": false,
+    "coverage": "open-loop-voltage-only",
+    "cpr_allowed_hw": true,
+    "cross_checks": {
+      "opp_180_expected_uv": 648000,
+      "opp_180_observed_uv": 648000,
+      "opp_710_expected_uv": 964000,
+      "opp_710_observed_uv": 964000
+    },
+    "fuse_corner_post_dtb_adjustment_uv": [
+      646000,
+      668000,
+      802000,
+      964000
+    ],
+    "initial_pwrlevel": {
+      "frequency_hz": 257000000,
+      "gfx_corner": 2,
+      "mem_acc_mask": 1,
+      "mem_acc_selector": 1,
+      "open_loop_uv": 660000,
+      "pwrlevel": 6
+    },
+    "interpolation_allowed": true,
+    "levels": [
+      {
+        "ceiling_uv": 648000,
+        "floor_uv": 608000,
+        "frequency_hz": 180000000,
+        "fuse_corner": 0,
+        "gfx_corner": 1,
+        "mem_acc_mask": 1,
+        "mem_acc_selector": 1,
+        "open_loop_uv": 648000,
+        "partial_binning_override": false,
+        "quotient_source_level": 0,
+        "voltage_source_level": 0
+      },
+      {
+        "ceiling_uv": 660000,
+        "floor_uv": 620000,
+        "frequency_hz": 257000000,
+        "fuse_corner": 1,
+        "gfx_corner": 2,
+        "mem_acc_mask": 1,
+        "mem_acc_selector": 1,
+        "open_loop_uv": 660000,
+        "partial_binning_override": false,
+        "quotient_source_level": 1,
+        "voltage_source_level": 1
+      },
+      {
+        "ceiling_uv": 668000,
+        "floor_uv": 628000,
+        "frequency_hz": 342000000,
+        "fuse_corner": 1,
+        "gfx_corner": 3,
+        "mem_acc_mask": 1,
+        "mem_acc_selector": 1,
+        "open_loop_uv": 668000,
+        "partial_binning_override": false,
+        "quotient_source_level": 2,
+        "voltage_source_level": 2
+      },
+      {
+        "ceiling_uv": 724000,
+        "floor_uv": 684000,
+        "frequency_hz": 414000000,
+        "fuse_corner": 2,
+        "gfx_corner": 4,
+        "mem_acc_mask": 0,
+        "mem_acc_selector": 2,
+        "open_loop_uv": 724000,
+        "partial_binning_override": false,
+        "quotient_source_level": 3,
+        "voltage_source_level": 3
+      },
+      {
+        "ceiling_uv": 804000,
+        "floor_uv": 764000,
+        "frequency_hz": 515000000,
+        "fuse_corner": 2,
+        "gfx_corner": 5,
+        "mem_acc_mask": 0,
+        "mem_acc_selector": 2,
+        "open_loop_uv": 804000,
+        "partial_binning_override": false,
+        "quotient_source_level": 4,
+        "voltage_source_level": 4
+      },
+      {
+        "ceiling_uv": 872000,
+        "floor_uv": 832000,
+        "frequency_hz": 596000000,
+        "fuse_corner": 3,
+        "gfx_corner": 6,
+        "mem_acc_mask": 0,
+        "mem_acc_selector": 2,
+        "open_loop_uv": 872000,
+        "partial_binning_override": false,
+        "quotient_source_level": 5,
+        "voltage_source_level": 5
+      },
+      {
+        "ceiling_uv": 932000,
+        "floor_uv": 884000,
+        "frequency_hz": 670000000,
+        "fuse_corner": 3,
+        "gfx_corner": 7,
+        "mem_acc_mask": 0,
+        "mem_acc_selector": 2,
+        "open_loop_uv": 932000,
+        "partial_binning_override": false,
+        "quotient_source_level": 6,
+        "voltage_source_level": 6
+      },
+      {
+        "ceiling_uv": 964000,
+        "floor_uv": 916000,
+        "frequency_hz": 710000000,
+        "fuse_corner": 3,
+        "gfx_corner": 8,
+        "mem_acc_mask": 0,
+        "mem_acc_selector": 2,
+        "open_loop_uv": 964000,
+        "partial_binning_override": false,
+        "quotient_source_level": 7,
+        "voltage_source_level": 7
+      }
+    ],
+    "status": "ok"
+  },
+  "schema": 1,
+  "source": {
+    "bytes": 126253,
+    "file_label": "img/android-dmesg-ramoops.txt",
+    "provenance": "existing device Android dmesg/ramoops report; no new hardware access",
+    "sha256": "e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1"
+  },
+  "target_quotients_covered": false,
+  "write_permit": false
+}

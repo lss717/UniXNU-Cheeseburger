@@ -229,7 +229,7 @@ struct Pm8005VoltageDecode {
     uint32_t uv;
     bool step_aligned;
     bool hardware_range_ok;
-    bool pvt1_range_ok;
+    bool board_range_ok;
 };
 
 static inline uint16_t littleEndian16(uint8_t lsb, uint8_t msb)
@@ -249,7 +249,7 @@ static inline Pm8005VoltageDecode decodePm8005Voltage(uint8_t lsb, uint8_t msb)
     decode.hardware_range_ok =
         decode.uv >= kFtsmps426MinSetPointUv &&
         decode.uv <= kFtsmps426MaxSetPointUv;
-    decode.pvt1_range_ok =
+    decode.board_range_ok =
         decode.uv >= kPm8005Pvt1MinUv && decode.uv <= kPm8005Pvt1MaxUv;
     return decode;
 }
@@ -332,10 +332,11 @@ enum class ConfigStatus : uint8_t {
     ReadFailed,
     InvalidVoltageStep,
     VoltageOutOfHardwareRange,
-    VoltageOutOfPvt1Range,
+    VoltageOutOfBoardRange,
     InvalidMode,
-    UpperLimitOutOfRange,
+    UpperLimitOutOfHardwareRange,
     LimitsInconsistent,
+    UpperLimitBelowBoardMax,
     Disabled,
     Ok,
 };
@@ -348,8 +349,11 @@ struct Pm8005ConfigReport {
     Pm8005VoltageDecode upper_limit;
     Pm8005StepDecode step;
     bool mandatory_reads_ok;
+    bool set_in_board;
+    bool set_le_uls;
+    bool uls_covers_board;
     bool hardware_config_valid;
-    bool pvt1_config_valid;
+    bool board_config_compatible;
     bool software_enabled;
     bool step_read_ok;
 };
@@ -362,10 +366,13 @@ static inline const char *configStatusName(ConfigStatus status)
     case ConfigStatus::ReadFailed: return "read-failed";
     case ConfigStatus::InvalidVoltageStep: return "voltage-step";
     case ConfigStatus::VoltageOutOfHardwareRange: return "voltage-hw-range";
-    case ConfigStatus::VoltageOutOfPvt1Range: return "voltage-pvt1-range";
+    case ConfigStatus::VoltageOutOfBoardRange: return "voltage-board-range";
     case ConfigStatus::InvalidMode: return "invalid-mode";
-    case ConfigStatus::UpperLimitOutOfRange: return "upper-limit-range";
+    case ConfigStatus::UpperLimitOutOfHardwareRange:
+        return "upper-limit-hw-range";
     case ConfigStatus::LimitsInconsistent: return "limits-inconsistent";
+    case ConfigStatus::UpperLimitBelowBoardMax:
+        return "upper-limit-below-board-max";
     case ConfigStatus::Disabled: return "disabled";
     case ConfigStatus::Ok: return "ok";
     default: return "invalid";
@@ -415,27 +422,32 @@ static inline Pm8005ConfigReport evaluatePm8005Config(
         report.step_read_ok = true;
     }
     report.software_enabled = report.enable.software_enabled;
+    report.set_in_board = report.voltage.board_range_ok;
+    report.set_le_uls = report.voltage.uv <= report.upper_limit.uv;
+    report.uls_covers_board =
+        report.upper_limit.uv >= kPm8005Pvt1MaxUv;
     report.hardware_config_valid =
         report.voltage.step_aligned && report.voltage.hardware_range_ok &&
         report.mode.valid && report.upper_limit.hardware_range_ok &&
-        report.voltage.uv <= report.upper_limit.uv;
-    report.pvt1_config_valid =
-        report.hardware_config_valid && report.voltage.pvt1_range_ok &&
-        report.upper_limit.pvt1_range_ok;
+        report.set_le_uls;
+    report.board_config_compatible =
+        report.hardware_config_valid && report.set_in_board &&
+        report.uls_covers_board;
 
     if (!report.voltage.step_aligned) {
         report.status = ConfigStatus::InvalidVoltageStep;
     } else if (!report.voltage.hardware_range_ok) {
         report.status = ConfigStatus::VoltageOutOfHardwareRange;
-    } else if (!report.voltage.pvt1_range_ok) {
-        report.status = ConfigStatus::VoltageOutOfPvt1Range;
+    } else if (!report.set_in_board) {
+        report.status = ConfigStatus::VoltageOutOfBoardRange;
     } else if (!report.mode.valid) {
         report.status = ConfigStatus::InvalidMode;
-    } else if (!report.upper_limit.hardware_range_ok ||
-               !report.upper_limit.pvt1_range_ok) {
-        report.status = ConfigStatus::UpperLimitOutOfRange;
-    } else if (report.voltage.uv > report.upper_limit.uv) {
+    } else if (!report.upper_limit.hardware_range_ok) {
+        report.status = ConfigStatus::UpperLimitOutOfHardwareRange;
+    } else if (!report.set_le_uls) {
         report.status = ConfigStatus::LimitsInconsistent;
+    } else if (!report.uls_covers_board) {
+        report.status = ConfigStatus::UpperLimitBelowBoardMax;
     } else if (!report.software_enabled) {
         report.status = ConfigStatus::Disabled;
     } else {
@@ -443,5 +455,4 @@ static inline Pm8005ConfigReport evaluatePm8005Config(
     }
     return report;
 }
-
 }  // namespace cheeseburger_gpu_a2b4

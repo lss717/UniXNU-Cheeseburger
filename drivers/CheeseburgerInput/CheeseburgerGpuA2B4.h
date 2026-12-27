@@ -296,31 +296,34 @@ static inline void runGpuA2B4Once(Pmic &pmic)
         decodePm8005Voltage(config.upper_limit_lsb, config.upper_limit_msb);
     const Pm8005StepDecode step_decode = decodePm8005Step(config.step_raw);
 
-    IOLog("CB-GA2B4 cfg set rd=%s raw=%04x uv=%u step=%u hw=%u pvt1=%u\n",
+    IOLog("CB-GA2B4 cfg set rd=%s raw=%04x uv=%u step=%u hw=%u board=%u\n",
           readOutcomeName(config.voltage_read), set_decode.raw,
           set_decode.uv, set_decode.step_aligned ? 1U : 0U,
           set_decode.hardware_range_ok ? 1U : 0U,
-          set_decode.pvt1_range_ok ? 1U : 0U);
+          set_decode.board_range_ok ? 1U : 0U);
     IOLog("CB-GA2B4 cfg mode rd=%s raw=%02x val=%s valid=%u\n",
           readOutcomeName(config.mode_read), mode_decode.raw, mode_decode.name,
           mode_decode.valid ? 1U : 0U);
     IOLog("CB-GA2B4 cfg en rd=%s raw=%02x sw=%u\n",
           readOutcomeName(config.enable_read), enable_decode.raw,
           enable_decode.software_enabled ? 1U : 0U);
-    IOLog("CB-GA2B4 cfg uls rd=%s raw=%04x uv=%u step=%u hw=%u pvt1=%u\n",
+    IOLog("CB-GA2B4 cfg uls rd=%s raw=%04x uv=%u step=%u hw=%u covers=%u\n",
           readOutcomeName(config.upper_limit_read), upper_decode.raw,
           upper_decode.uv, upper_decode.step_aligned ? 1U : 0U,
           upper_decode.hardware_range_ok ? 1U : 0U,
-          upper_decode.pvt1_range_ok ? 1U : 0U);
+          report.uls_covers_board ? 1U : 0U);
     IOLog("CB-GA2B4 cfg step rd=%s raw=%02x dly=%u scale=%u slew=%u\n",
           readOutcomeName(config.step_read), step_decode.raw,
           step_decode.delay_code, step_decode.delay_scale,
           step_decode.slew_uv_per_us);
-    IOLog("CB-GA2B4 cfg summary result=%s sw=%u hw=%u pvt1=%u\n",
+    IOLog("CB-GA2B4 cfg summary result=%s sw=%u setb=%u setle=%u ulsb=%u hw=%u compat=%u\n",
           configStatusName(report.status),
           report.software_enabled ? 1U : 0U,
+          report.set_in_board ? 1U : 0U,
+          report.set_le_uls ? 1U : 0U,
+          report.uls_covers_board ? 1U : 0U,
           report.hardware_config_valid ? 1U : 0U,
-          report.pvt1_config_valid ? 1U : 0U);
+          report.board_config_compatible ? 1U : 0U);
 
     const uint32_t observer_writes = totalObserverCommandWrites(identity, config);
     IOLog("CB-GA2B4 writes obswr=%u pmicwr=0 err=%x\n",
@@ -332,8 +335,8 @@ static inline void runGpuA2B4Once(Pmic &pmic)
     } else if (config.step_read == ReadOutcome::Timeout ||
                config.step_read == ReadOutcome::Failed) {
         result = "partial";
-    } else if (report.status == ConfigStatus::Ok) {
-        result = "ok";
+    } else if (report.board_config_compatible) {
+        result = report.software_enabled ? "ok" : "disabled";
     }
     finishA2B4(result, observer_writes, pmic.lastError_);
 }

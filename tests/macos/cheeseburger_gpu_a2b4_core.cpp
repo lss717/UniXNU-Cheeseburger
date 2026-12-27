@@ -27,8 +27,8 @@ static Pm8005ConfigObservation goodConfig()
     c.enable_read = ReadOutcome::Ok;
     c.enable_raw = 0x80U;
     c.upper_limit_read = ReadOutcome::Ok;
-    c.upper_limit_lsb = 0x84U;  // 0x0384 mV = 900000 uV
-    c.upper_limit_msb = 0x03U;
+    c.upper_limit_lsb = 0x60U;  // 0x0460 mV = 1120000 uV
+    c.upper_limit_msb = 0x04U;
     c.step_read = ReadOutcome::Ok;
     c.step_raw = 0x02U;
     return c;
@@ -119,14 +119,14 @@ int main()
     // set-point range, and PVT1 S1 range are separate predicates.
     Pm8005VoltageDecode v = decodePm8005Voltage(0x38U, 0x02U);
     assert(v.raw == 0x0238U && v.uv == 568000U && v.step_aligned &&
-           v.hardware_range_ok && v.pvt1_range_ok);
+           v.hardware_range_ok && v.board_range_ok);
     v = decodePm8005Voltage(0x02U, 0x38U);
     assert(v.raw == 0x3802U && v.uv == 14338000U && !v.hardware_range_ok);
     v = decodePm8005Voltage(0x3aU, 0x02U);  // 570000 uV, not 4 mV aligned
     assert(v.uv == 570000U && !v.step_aligned && v.hardware_range_ok);
     v = decodePm8005Voltage(0xf4U, 0x01U);  // 500000 uV: HW yes, PVT1 no
     assert(v.uv == 500000U && v.step_aligned && v.hardware_range_ok &&
-           !v.pvt1_range_ok);
+           !v.board_range_ok);
 
     assert(decodePm8005Mode(0x03U).valid &&
            std::strcmp(decodePm8005Mode(0x03U).name, "bypass") == 0);
@@ -154,14 +154,17 @@ int main()
     assert(step.delay_code == 3U && step.reserved_bits == 0xfcU &&
            step.slew_uv_per_us == 1090U);
 
-    // Full snapshots: enabled+consistent, disabled, read failures, and each
-    // independent invalidity class.
+    // Full snapshots: the board-constraint direction is board max <= ULS.
+    // PVT1 S1 max is 1088000 uV; a hardware limit at or above it covers the
+    // board even when it exceeds the board's own maximum.
     Pm8005ConfigObservation c = goodConfig();
     Pm8005ConfigReport report = evaluatePm8005Config(c);
     assert(report.status == ConfigStatus::Ok && report.mandatory_reads_ok &&
-           report.hardware_config_valid && report.pvt1_config_valid &&
-           report.software_enabled && report.step_read_ok);
-    assert(report.voltage.uv == 568000U && report.upper_limit.uv == 900000U);
+           report.set_in_board && report.set_le_uls &&
+           report.uls_covers_board && report.hardware_config_valid &&
+           report.board_config_compatible && report.software_enabled &&
+           report.step_read_ok);
+    assert(report.voltage.uv == 568000U && report.upper_limit.uv == 1120000U);
     assert(report.step.slew_uv_per_us == 2181U);
     assert(configObserverCommandWrites(c) == 5U);
     assert(totalObserverCommandWrites(goodIdentity(), c) == 7U);
@@ -171,7 +174,51 @@ int main()
     c.enable_raw = 0x00U;
     report = evaluatePm8005Config(c);
     assert(report.status == ConfigStatus::Disabled && !report.software_enabled &&
-           report.hardware_config_valid && report.pvt1_config_valid);
+           report.hardware_config_valid && report.board_config_compatible);
+
+    // Exact replay of the 2026-12-27 A2b.4 on-device snapshot.  It is a
+    // compatible configuration with the software-enable bit clear; it is not
+    // a measured rail voltage and 752 mV is not the 257 MHz target.
+    c = goodConfig();
+    c.voltage_lsb = 0xf0U; c.voltage_msb = 0x02U;      // 0x02f0 = 752 mV
+    c.mode_raw = 0x06U;
+    c.enable_raw = 0x00U;
+    c.upper_limit_lsb = 0x60U; c.upper_limit_msb = 0x04U;  // 0x0460 = 1120 mV
+    c.step_raw = 0x81U;
+    report = evaluatePm8005Config(c);
+    assert(report.status == ConfigStatus::Disabled &&
+           report.voltage.uv == 752000U &&
+           !report.software_enabled &&
+           report.set_in_board && report.set_le_uls &&
+           report.uls_covers_board && report.hardware_config_valid &&
+           report.board_config_compatible);
+    assert(report.step.delay_code == 1U && report.step.delay_scale == 4U &&
+           report.step.slew_uv_per_us == 4363U);
+
+    // ULS equal to the board maximum, above it, and below it.
+    c = goodConfig();
+    c.upper_limit_lsb = 0x40U; c.upper_limit_msb = 0x04U;  // 1088 mV exactly
+    report = evaluatePm8005Config(c);
+    assert(report.status == ConfigStatus::Ok && report.uls_covers_board &&
+           report.board_config_compatible);
+    c.upper_limit_lsb = 0x60U; c.upper_limit_msb = 0x04U;  // 1120 mV above
+    report = evaluatePm8005Config(c);
+    assert(report.status == ConfigStatus::Ok && report.uls_covers_board &&
+           report.board_config_compatible);
+    c.upper_limit_lsb = 0xe8U; c.upper_limit_msb = 0x03U;  // 1000 mV below
+    report = evaluatePm8005Config(c);
+    assert(report.status == ConfigStatus::UpperLimitBelowBoardMax &&
+           report.hardware_config_valid && report.set_le_uls &&
+           !report.uls_covers_board && !report.board_config_compatible);
+
+    // A set point above the hardware ULS is independently inconsistent.
+    c = goodConfig();
+    c.voltage_lsb = 0x84U; c.voltage_msb = 0x03U;          // 900 mV
+    c.upper_limit_lsb = 0x20U; c.upper_limit_msb = 0x03U;  // 800 mV
+    report = evaluatePm8005Config(c);
+    assert(report.status == ConfigStatus::LimitsInconsistent &&
+           report.set_in_board && !report.set_le_uls &&
+           !report.hardware_config_valid && !report.board_config_compatible);
 
     c = goodConfig();
     c.voltage_read = ReadOutcome::Failed;
@@ -193,10 +240,11 @@ int main()
     assert(evaluatePm8005Config(c).status == ConfigStatus::ReadTimeout);
 
     c = goodConfig();
-    c.voltage_lsb = 0xf4U; c.voltage_msb = 0x01U;  // 500000 uV
+    c.voltage_lsb = 0xf4U; c.voltage_msb = 0x01U;  // 500000 uV: HW yes, board no
     report = evaluatePm8005Config(c);
-    assert(report.status == ConfigStatus::VoltageOutOfPvt1Range &&
-           report.hardware_config_valid && !report.pvt1_config_valid);
+    assert(report.status == ConfigStatus::VoltageOutOfBoardRange &&
+           report.hardware_config_valid && !report.set_in_board &&
+           !report.board_config_compatible);
 
     c = goodConfig();
     c.voltage_lsb = 0x3aU; c.voltage_msb = 0x02U;  // unaligned 570000
@@ -215,20 +263,14 @@ int main()
     assert(evaluatePm8005Config(c).status == ConfigStatus::InvalidMode);
 
     c = goodConfig();
-    c.upper_limit_lsb = 0xb0U; c.upper_limit_msb = 0x04U;  // 1200 mV = 1.2 V
-    // 1200 mV is outside PVT1's 1088 mV upper bound though inside HW range.
+    c.upper_limit_lsb = 0x78U; c.upper_limit_msb = 0x05U;  // 1400 mV > hardware
     report = evaluatePm8005Config(c);
-    assert(report.status == ConfigStatus::UpperLimitOutOfRange &&
-           report.hardware_config_valid && !report.pvt1_config_valid);
-
-    c = goodConfig();
-    c.upper_limit_lsb = 0x30U; c.upper_limit_msb = 0x02U;  // 560 mV
-    assert(evaluatePm8005Config(c).status == ConfigStatus::LimitsInconsistent);
+    assert(report.status == ConfigStatus::UpperLimitOutOfHardwareRange &&
+           !report.hardware_config_valid && !report.board_config_compatible);
 
     c = goodConfig();
     c.step_read = ReadOutcome::Failed;
     report = evaluatePm8005Config(c);
     assert(report.status == ConfigStatus::Ok && !report.step_read_ok);
-
     return 0;
 }
