@@ -93,3 +93,33 @@ The strict path remains default-off (`cufsmodemverify=1`), reads only through
 the bounded LUN 4 path, and performs no write, SCM call, 112 MiB sharing or
 Q6 start. Its full stock-size path is 3,703 reads / 14,813 blocks and logs
 `bytes=56674141` at start.
+
+### Live inventory and strict-A3 image status
+
+The one-shot `923d3616` inventory boot completed without a structural or I/O
+failure: `CUFSMODINV done ok=1 stage=0 read=30/30 unread=0 ... reads=3703
+blocks=14813 ... ph14-filesz=1188 ph14-memsz=1188 mdt-concat-ok=1 failed=0`.
+Against the old `201203` manifest it reported the two known length differences
+(`MODEM.B14`, `MODEM.B17`) and 19 digest differences. Six serial lines split by
+`tx=` heartbeat interleaving were normalized without dropping bytes; after that
+all 30 live target lengths, SHA-256 values and first clusters matched the
+200908 rescue image, and all 30 live MDT program headers matched its MDT.
+The 300-second capture ended at heartbeat 4692 / 380.458 s; 4,687 heartbeats
+were captured (IDs 6, 30, 700 and 710 were lost during serial bursts), all
+observed heartbeats remained `stage=18 err=0`, `ui=stg=11`, `live=1/1`, with
+`Data store mode=2`, and there were no panic, 900E or UFS timeout/reset events.
+
+A strict A3 image was then built from commit
+`02356eca2ea6c793e83f8eea410214e2e8fe6bf0` against the 200908 manifest. It is
+81,383,424 bytes with SHA-256
+`a4e3fcd47c9dae4fab4fc657170b479af342831a6e3938dc944650ea39a19497`; payload
+`506ff63db80f6b1d8875953eb995b61325ee996c2465f7a28601a57fe79eb4eb`,
+embedded kernel `6c80ad34032cb52a7ed82fecb5634c8009673f48acb8c14a107cc9083d9d1164`,
+ADT `71f2f99946c20387a85787c18536ad84c72abec554addd128ce191a1aea60c34`,
+trust cache `b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290`,
+and firmware `0e2a5d3e3a1fd402b37dccb84e6e7bce3d9a15ff426c139b39cfddc3b0220f86`.
+Payload/kernel/ADT/trust verification is all true and the command line is
+1,018 B + NUL = 1,019/1,024 bytes with `cufsroot=1`, `offline-scaler-cpu=1`,
+`cufsmodem=1`, `cufsmodemverify=1`, no `w1=`. The strict image is packed but
+has not been booted; its expected full path is `files=25/25 bytes=56674141`
+with `reads=3478 blocks=13913`.
