@@ -1987,3 +1987,115 @@ Evidence is under
 and `fault-scan.txt` `d3ff95f65484215befbe4729e17c6ce5a1bbf873768ee29898287529221d6821`.
 The summary reports 6,811 frames, 4,727 heartbeats, zero missing, zero faults
 and `a4.ok=true`.
+
+## A5 — read-only 200908 load-plan preflight (w1=36)
+
+`w1=36` is a separate, default-off, read-only diagnostic. It reuses the
+audited 200908 MBA/MDT profile and `CheeseburgerModemManifest.h`, but never
+starts clocks, maps the 112 MiB target, issues SCM, writes DeviceTree
+properties, loads `MODEM.Bxx` or starts Q6. It runs before the old W1 sample
+loop and logs only `CB-MP` lines.
+
+### Runtime evidence and validation
+
+The preflight reads the live boot handoff instead of relying on constants:
+
+- `PE_state.bootArgs` supplies the XNU physical base, window size, actual
+  usable size, `topOfKernelData`, video range and DeviceTree length;
+  `ml_static_vtop()` resolves the live ADT and boot-args physical ranges.
+- `vm_first_phys`/`vm_last_phys` must equal the XNU boot window, and the
+  target `[0x8d000000,0x94000000)` must be outside that window and outside
+  `topOfKernelData`.
+- `/chosen/dram-base` and `/chosen/dram-size` must contain the target.
+- `/chosen/darwinboot-memory-excluded` and the new
+  `/chosen/darwinboot-memory-outside` table are read at runtime. Both are
+  64-slot tables; the latter is enabled by `owned_memory_outside_ranges = 64`
+  in `devices/cheeseburger/board.toml`. The outside table must be present,
+  non-empty and not full, so its absence of the target is a complete free-run
+  result rather than a truncated table. Every nonzero entry is checked for
+  page alignment, ordering, bounds and target overlap.
+- `/chosen/memory-map` supplies the live `PackedRAMDisk`, `TrustCache` and
+  `GpuAddon` ranges; all must be present and must not overlap the target.
+  The ADT, boot-args, video and XNU payload ranges are also checked.
+- `pmap_valid_page()` and `pmap_page_is_excluded()` are evaluated for all
+  28,672 target pages; any `pmap_valid_page` hit is a hard stop.
+- The fixed PVT1 `/reserved-memory` map is audited from the packed appended DTB
+  by `cheeseburger_mss_plan_audit.py` and encoded as `kBoardReserved` in
+  `CheeseburgerMssPlanCore.h`: the 112 MiB target must be exactly
+  `modem_region`, and no other audited fixed reservation may intersect it.
+
+`compileLoadPlan()` checks all 30 program headers (PH0/PH1 ELF metadata plus
+28 loadable PH2..PH29), maps the 25 file-bearing segments to the exact
+`CheeseburgerModemManifest.h` names/sizes/mem sizes, identifies zero-only
+segments 15/19/29, and proves alignment, bounds, overflow, non-overlap, gap
+totals, per-segment tail zero-fill and the 112 MiB identity. The required
+identity is `file_bytes + tail_zero + gaps = 117,440,512`; for 200908 the
+values are 56,674,141 + 59,809,420 + 956,951.
+
+### Built image and offline evidence
+
+The image was built from commit
+`56b62f3b5563a7a0d166b40ee3459714d68d29cd` with the audited 200908 MBA/MDT
+and B00/B01 inputs, the preserved 40G Data seed (`--skip-setup`, post-skip
+SHA-256 `8cd37800e1dd6378918dfe0cfe399af9cb802c96209a6e9e8691a30096ad06e0`),
+owner trust cache `b49eef61…ba87290`, GPU addon `f67fd641…f1a6a` and
+`--unique-chip-id 0123456789abcdef`. `logging` was temporarily set to
+`debug=true/serial=true` for the payload, exactly as in A4, then restored;
+the committed board file still has debug/serial false.
+
+The packed image is
+`E:\WindowsData\Project\ios16\img\ab-runs\a5-mss-plan-56b62f3b-20261227-210831\cheeseburger-56b62f3b-20g81-a5-mss-plan.img`
+(also at `/Users/lss/ios16/ab-runs/a5-mss-plan-56b62f3b-20261227-210831/`):
+81,383,424 B, SHA-256
+`f69402f0ced2f6412857fdd4b1be7ddab6987f4ea52ecd5431fcafb50bd6b30a`.
+Payload is `c4ec56cfbd5e2b57016c128759c435578418b17895c5babc5065c815ddc3482a`;
+payload-kernel is `fc15708aae2f691bb26d12c71d871e2040ca2f57af09cff06350ae6751b56804`;
+pre-pack kernel is `00484ecfff593f7338d19eb4d96bc6350e04f3f4b841b0ea07a9b382af0e633d`;
+ADT is `7898bd2227c8d2f4e604e1ef64152c44d47e64987b305e8a66c9f770b7dfbac8`;
+the archive is `910adaeb1475833f999e62bb7e418cda29aeee4b5f5fab3b37980eaa7459fa5c`.
+The command line is 994 B + NUL = 995/1024 bytes with `cufsroot=1`,
+`offline-scaler-cpu=1`, `w1=36`, and no `cufsmodem=1`,
+`cufsmodemverify=1` or `w1=35`.
+
+The ADT template has `/chosen/unixnu-log` `debug=1/sinks=2/serial=1`, 64-slot
+excluded and outside placeholders, and all three live memory-map
+placeholders; `verify.json` reports payload/kernel/ADT/trust matches, trust
+mapping and DarwinBoot cache validity all true. `plan-audit.json`
+(`ok=true`, SHA-256
+`2ba4cad050efef77174e49add9a746d5a912514610087edfc6d4d2620eec5376`)
+validated the packed image's appended DTB (`modem_region` exactly
+`0x8d000000/0x7000000`, no other reserved overlap), the 30/28/25/3/2
+program-header summary and all 25 manifest file mappings. The embedded scan
+finds the 200908 MBA/MDT once each and both legacy 201203 blobs zero times.
+Windows and Mac archived 26 files have identical SHA-256 values. Windows and
+Mac Cheeseburger Python tests are each 114/114 (Mac's 6 external-sample skip
+is intentional); Mac `unixnu build kernel` passed all five host core tests,
+including `cheeseburger_mss_plan_core_test`, with the component `-Werror`
+object audit passing. The two pre-existing compile warnings remain as
+documented for A4.
+
+### Next hardware acceptance and stop conditions
+
+**Status: A5 is packed and read-back verified, not booted. No fastboot, ADB or
+device state change was performed in this round.** Wait for an explicit user
+hardware-test instruction before a single temporary `fastboot boot` of the
+A5 image with `w1=36`; keep OTG off and Data unchanged.
+
+Expected success summary on COM:
+
+```text
+CB-MP n=1 start profile=200908 target=8d000000/7000000
+CB-MP n=1 source profile=200908 mba-sha256=1 mdt-sha256=1 layout=1
+CB-MP n=1 plan ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512
+CB-MP n=1 boot dram=80000000/1fccc0000 xnu=... vm=... usable=... top=... adt=... video=... bootargs=...
+CB-MP n=1 live excluded=<n>/64 outside=<n>/64 payload=3 pmap-valid=0/28672 pmap-excluded=<n>
+CB-MP n=1 done ok=1 reason=ok ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 payloads=3 outside=<n> excluded=<n> pmap-valid=0/28672
+```
+
+The 30 per-program-header `CB-MP n=1 ph=... ok=1` lines must all be present.
+Stop immediately without retry or automatic reboot on any `CB-MP done ok=0`
+reason (including missing/malformed/full outside table, `outside-overlap`,
+`payload-overlap`, `xnu-overlap`, `excluded-*`, `reserved-*`,
+`pmap-valid-pages` or `totals`), on any missing ADT/boot-args evidence, or on
+panic/900E/UFS timeout/reset or root/Data/desktop regression. This mode never
+writes or shares the target, never issues SCM and never starts Q6.
