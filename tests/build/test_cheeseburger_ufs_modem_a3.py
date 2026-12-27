@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / 'drivers/CheeseburgerUfs/NativeCheeseburgerUfs.cpp'
 PROTOCOL = ROOT / 'drivers/CheeseburgerUfs/CheeseburgerUfsProtocol.h'
 MANIFEST = ROOT / 'drivers/CheeseburgerUfs/CheeseburgerModemManifest.h'
+ARCHIVED_MANIFEST = ROOT / 'drivers/CheeseburgerUfs/CheeseburgerModemManifest201203.h'
 GENERATOR = ROOT / 'scripts/cheeseburger_modem_manifest.py'
 sys.path.insert(0, str(ROOT / 'scripts'))
 import cheeseburger_modem_manifest as manifest_generator
@@ -18,7 +19,7 @@ class CheeseburgerUfsModemA3Tests(unittest.TestCase):
     def test_fixed_manifest_has_25_unique_files_and_expected_totals(self):
         source = MANIFEST.read_text(encoding='ascii')
         self.assertIn('kFileCount == 25', source)
-        self.assertIn('kTotalBytes == 56674085ULL', source)
+        self.assertIn('kTotalBytes == 56674141ULL', source)
         self.assertIn('kMaxFileBytes == 18860848U', source)
         self.assertIn(manifest_generator.CANONICAL_MANIFEST_SHA256, source)
         entries = re.findall(
@@ -30,7 +31,7 @@ class CheeseburgerUfsModemA3Tests(unittest.TestCase):
         sizes = [int(row[2]) for row in entries]
         self.assertEqual(len(set(names)), 25)
         self.assertEqual(len(set(shorts)), 25)
-        self.assertEqual(sum(sizes), 56674085)
+        self.assertEqual(sum(sizes), 56674141)
         self.assertEqual(max(sizes), 18860848)
         for name, short, _size, digest in entries:
             base, extension = name.split('.')
@@ -40,6 +41,9 @@ class CheeseburgerUfsModemA3Tests(unittest.TestCase):
         self.assertEqual(names[0], 'MODEM.B02')
         self.assertEqual(names[10], 'MODEM.B12')
         self.assertEqual(names[-1], 'MODEM.B28')
+        by_name = {row[0]: row for row in entries}
+        self.assertEqual(int(by_name['MODEM.B14'][2]), 1188)
+        self.assertEqual(int(by_name['MODEM.B17'][2]), 15683641)
         clusters = sum((size + 16383) // 16384 for size in sizes)
         self.assertEqual(clusters, 3474)
         self.assertEqual(clusters + 4, 3478)          # BPB, FAT, root, IMAGE, files
@@ -48,14 +52,26 @@ class CheeseburgerUfsModemA3Tests(unittest.TestCase):
         self.assertLessEqual(13913, 16384)
         self.assertNotIn('7f454c46', source.lower())
 
-    def test_generator_matches_canonical_local_am_manifest_when_available(self):
-        canonical = ROOT.parent / 'img/ab-runs/wifi-al-persist/modem-load-manifest.json'
+    def test_generator_matches_audited_200908_manifest_when_available(self):
+        canonical = (ROOT.parent / 'img/ab-runs/a3-inspect-923d3616-20261227-1715'
+                     / 'offline-rescue-200908/modem-load-manifest-200908.json')
         if not canonical.is_file():
-            self.skipTest('external AM manifest is not present on this host')
+            self.skipTest('external 200908 rescue manifest is not present on this host')
         document = json.loads(canonical.read_text(encoding='utf-8'))
         rendered = manifest_generator.render_header(
             manifest_generator.extract_requirements(document))
         self.assertEqual(rendered, MANIFEST.read_text(encoding='ascii'))
+
+    def test_historical_201203_manifest_remains_reproducible(self):
+        self.assertIn('419f45b577a32858241e786d43428580497cc579c866a130648842e70eda8448',
+                      ARCHIVED_MANIFEST.read_text(encoding='ascii'))
+        old = ROOT.parent / 'img/ab-runs/wifi-al-persist/modem-load-manifest.json'
+        if not old.is_file():
+            self.skipTest('external AM manifest is not present on this host')
+        document = json.loads(old.read_text(encoding='utf-8'))
+        rows = manifest_generator.extract_requirements(document, '201203')
+        rendered = manifest_generator.render_header(rows, profile='201203')
+        self.assertEqual(rendered, ARCHIVED_MANIFEST.read_text(encoding='ascii'))
 
     def test_generator_rejects_wrong_manifest_and_bad_short_names(self):
         self.assertEqual(manifest_generator.short_name('MODEM.B02'), 'MODEM   B02')

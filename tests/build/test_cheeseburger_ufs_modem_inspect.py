@@ -21,6 +21,8 @@ class CheeseburgerUfsModemInspectTests(unittest.TestCase):
         self.assertEqual(len(entries), 25)
         self.assertEqual(entries[0], ('8496', '2', '12288'))
         self.assertEqual(entries[10], ('18860848', '12', '18862080'))
+        self.assertEqual(entries[12], ('1188', '14', '1188'))
+        self.assertEqual(entries[14], ('15683641', '17', '31154176'))
         self.assertEqual(entries[24], ('429824', '28', '429824'))
 
     def test_auxiliary_expectations_and_b14_prefix_values_are_fixed(self):
@@ -33,12 +35,13 @@ class CheeseburgerUfsModemInspectTests(unittest.TestCase):
             '"WLANMDSP.MBN", "WLANMDSPMBN", 3388504U',
             'kB14ManifestIndex = 12U',
             'kB14ProgramHeaderIndex = 14U',
-            'kOfflineB14Size = 1196U',
+            'kOfflineB14Size = 1188U',
             'kB14PrefixSize = 1188U',
-            'kOfflineMdtPh14Filesz = 1196U',
-            'kOfflineMdtPh14Memsz = 1196U',
-            '0xc5, 0xa3, 0x04, 0x98',
-            '0xdc, 0xca, 0xf8, 0x6f',
+            'kOfflineMdtPh14Filesz = 1188U',
+            'kOfflineMdtPh14Memsz = 1188U',
+            '0x85, 0x1d, 0x55, 0x48',
+            '0x1a, 0xeb, 0x6a, 0xad',
+            '0x1f, 0x11, 0x61, 0xb5',
         ):
             self.assertIn(text, source)
         self.assertNotIn('7f454c46', source.lower())

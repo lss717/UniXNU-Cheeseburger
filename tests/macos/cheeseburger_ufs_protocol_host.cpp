@@ -222,7 +222,7 @@ int main(int argc, char **argv)
 	CHECK(std::strcmp(root_manifest.windows[0].name, "SystemOS") == 0);
 
 	CHECK(modem::kFileCount == 25U);
-	CHECK(modem::kTotalBytes == 56674085ULL);
+	CHECK(modem::kTotalBytes == 56674141ULL);
 	CHECK(modem::kMaxFileBytes == 18860848U);
 	CHECK(std::strlen(modem::kCanonicalManifestSha256) == 64U);
 	uint64_t manifest_bytes = 0ULL;
@@ -256,13 +256,22 @@ int main(int argc, char **argv)
 	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryB01Index].size == 7400U);
 	CHECK(inspect::kAuxiliaryFiles[inspect::kAuxiliaryWlanIndex].size == 3388504U);
 	CHECK(inspect::kB14ManifestIndex == 12U && inspect::kB14ProgramHeaderIndex == 14U);
-	CHECK(inspect::kOfflineB14Prefix1188Sha256[0] == 0xc5U &&
-	    inspect::kOfflineB14Prefix1188Sha256[31] == 0xe6U);
-	CHECK(inspect::kOfflineB14FullSha256[0] == 0xdcU &&
-	    inspect::kOfflineB14FullSha256[31] == 0x83U);
+	CHECK(inspect::kOfflineB14Size == 1188U && inspect::kB14PrefixSize == 1188U);
+	CHECK(inspect::kOfflineMdtPh14Filesz == 1188U &&
+	    inspect::kOfflineMdtPh14Memsz == 1188U);
+	CHECK(inspect::kOfflineB14Prefix1188Sha256[0] == 0x85U &&
+	    inspect::kOfflineB14Prefix1188Sha256[31] == 0xdaU);
+	CHECK(inspect::kOfflineB14FullSha256[0] == 0x85U &&
+	    inspect::kOfflineB14FullSha256[31] == 0xdaU);
 	CHECK(std::strcmp(modem::kFiles[0].name, "MODEM.B02") == 0);
 	CHECK(modem::kFiles[0].size == 8496U);
 	CHECK(modem::kFiles[0].sha256[0] == 0x37U && modem::kFiles[0].sha256[31] == 0xaaU);
+	CHECK(std::strcmp(modem::kFiles[12].name, "MODEM.B14") == 0);
+	CHECK(modem::kFiles[12].size == 1188U && modem::kFiles[12].mem_size == 1188U);
+	CHECK(modem::kFiles[12].sha256[0] == 0x85U && modem::kFiles[12].sha256[31] == 0xdaU);
+	CHECK(std::strcmp(modem::kFiles[14].name, "MODEM.B17") == 0);
+	CHECK(modem::kFiles[14].size == 15683641U && modem::kFiles[14].mem_size == 31154176U);
+	CHECK(modem::kFiles[14].sha256[0] == 0x43U && modem::kFiles[14].sha256[31] == 0xd9U);
 	CHECK(std::strcmp(modem::kFiles[10].name, "MODEM.B12") == 0);
 	CHECK(modem::kFiles[10].size == 18860848U);
 	CHECK(modem::kFiles[10].sha256[0] == 0xf1U && modem::kFiles[10].sha256[31] == 0xadU);

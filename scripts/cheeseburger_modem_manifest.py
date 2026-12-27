@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Generate the fixed Cheeseburger A3 modem file manifest (names/hashes only).
 
-The input is the audited AM `modem-load-manifest.json` generated from the
-stock NON-HLOS.bin.  Firmware bytes are never copied into the repository.
+Two audited stock profiles are kept explicit so that firmware versions cannot
+be mixed.  The active 200908 profile comes from the OEM
+`cheeseburger_23_O.01_200908_repack.zip` OPS `NON-HLOS.bin`.  The historical
+201203 profile remains available for reproducing the earlier AM manifest.
+Firmware bytes are never copied into the repository.
 """
 from __future__ import annotations
 
@@ -12,14 +15,41 @@ from pathlib import Path
 import re
 import sys
 
-CANONICAL_MANIFEST_SHA256 = "419f45b577a32858241e786d43428580497cc579c866a130648842e70eda8448"
-EXPECTED_FILE_COUNT = 25
-EXPECTED_TOTAL_BYTES = 56674085
-EXPECTED_MAX_FILE_BYTES = 18860848
+ACTIVE_PROFILE = "200908"
+MANIFEST_PROFILES = {
+    "201203": {
+        "canonical_sha256":
+            "419f45b577a32858241e786d43428580497cc579c866a130648842e70eda8448",
+        "file_count": 25,
+        "total_bytes": 56674085,
+        "max_file_bytes": 18860848,
+        "header_source": "audited AM modem-load-manifest.json",
+    },
+    "200908": {
+        "canonical_sha256":
+            "564a5b256090ad427c74125999af718961ae1f7fe7091331f768ebd544823fe0",
+        "file_count": 25,
+        "total_bytes": 56674141,
+        "max_file_bytes": 18860848,
+        "header_source":
+            "audited cheeseburger_23_O.01_200908 rescue OPS modem image manifest",
+    },
+}
+CANONICAL_MANIFEST_SHA256 = MANIFEST_PROFILES[ACTIVE_PROFILE]["canonical_sha256"]
+EXPECTED_FILE_COUNT = MANIFEST_PROFILES[ACTIVE_PROFILE]["file_count"]
+EXPECTED_TOTAL_BYTES = MANIFEST_PROFILES[ACTIVE_PROFILE]["total_bytes"]
+EXPECTED_MAX_FILE_BYTES = MANIFEST_PROFILES[ACTIVE_PROFILE]["max_file_bytes"]
 
 
 class ManifestError(ValueError):
-    """The audited AM manifest does not match the fixed A3 contract."""
+    """The audited manifest does not match the selected fixed A3 contract."""
+
+
+def profile_config(profile: str) -> dict:
+    try:
+        return MANIFEST_PROFILES[profile]
+    except KeyError as error:
+        raise ManifestError(f"unknown firmware profile: {profile!r}") from error
 
 
 def short_name(name: str) -> str:
@@ -32,14 +62,15 @@ def short_name(name: str) -> str:
     return base.ljust(8) + extension.ljust(3)
 
 
-def extract_requirements(document: dict) -> list[dict]:
+def extract_requirements(document: dict, profile: str = ACTIVE_PROFILE) -> list[dict]:
+    config = profile_config(profile)
     try:
         firmware = document["firmware"]["MODEM.MDT"]
         declared_sha = firmware["manifest_sha256"]
         segments = firmware["segments"]
     except (KeyError, TypeError) as error:
         raise ManifestError("missing firmware/MODEM.MDT manifest fields") from error
-    if declared_sha != CANONICAL_MANIFEST_SHA256:
+    if declared_sha != config["canonical_sha256"]:
         raise ManifestError(
             f"unexpected canonical segment manifest SHA-256: {declared_sha!r}")
     if not isinstance(segments, list):
@@ -75,21 +106,37 @@ def extract_requirements(document: dict) -> list[dict]:
                      "program_header_index": program_header_index,
                      "mem_size": mem_size})
 
-    if len(rows) != EXPECTED_FILE_COUNT:
-        raise ManifestError(f"expected {EXPECTED_FILE_COUNT} file segments, got {len(rows)}")
+    if len(rows) != config["file_count"]:
+        raise ManifestError(
+            f"expected {config['file_count']} file segments, got {len(rows)}")
     total = sum(row["size"] for row in rows)
     maximum = max(row["size"] for row in rows)
-    if total != EXPECTED_TOTAL_BYTES:
-        raise ManifestError(f"expected total {EXPECTED_TOTAL_BYTES}, got {total}")
-    if maximum != EXPECTED_MAX_FILE_BYTES:
-        raise ManifestError(f"expected max file {EXPECTED_MAX_FILE_BYTES}, got {maximum}")
+    if total != config["total_bytes"]:
+        raise ManifestError(
+            f"expected total {config['total_bytes']}, got {total}")
+    if maximum != config["max_file_bytes"]:
+        raise ManifestError(
+            f"expected max file {config['max_file_bytes']}, got {maximum}")
     return rows
 
 
-def render_header(rows: list[dict], manifest_sha256: str = CANONICAL_MANIFEST_SHA256) -> str:
+def render_header(rows: list[dict], manifest_sha256: str | None = None,
+                  profile: str = ACTIVE_PROFILE) -> str:
+    config = profile_config(profile)
+    expected_sha = config["canonical_sha256"]
+    if manifest_sha256 is None:
+        manifest_sha256 = expected_sha
+    if manifest_sha256 != expected_sha:
+        raise ManifestError("manifest SHA-256 does not match selected profile")
+    if len(rows) != config["file_count"]:
+        raise ManifestError("row count does not match selected profile")
+    if sum(row["size"] for row in rows) != config["total_bytes"]:
+        raise ManifestError("row total does not match selected profile")
+    if max(row["size"] for row in rows) != config["max_file_bytes"]:
+        raise ManifestError("row maximum does not match selected profile")
     lines = [
         "// SPDX-License-Identifier: BSD-2-Clause-Patent",
-        "// Generated from the audited AM modem-load-manifest.json.",
+        f"// Generated from the {config['header_source']}.",
         "// Contains file names, lengths and SHA-256 values only; no firmware bytes.",
         "#ifndef CHEESEBURGER_MODEM_MANIFEST_H",
         "#define CHEESEBURGER_MODEM_MANIFEST_H",
@@ -130,9 +177,9 @@ def render_header(rows: list[dict], manifest_sha256: str = CANONICAL_MANIFEST_SH
         f"static constexpr uint64_t kTotalBytes = {total}ULL;",
         f"static constexpr uint32_t kMaxFileBytes = {maximum}U;",
         "",
-        f"static_assert(kFileCount == {EXPECTED_FILE_COUNT}, \"modem file count changed\");",
-        f"static_assert(kTotalBytes == {EXPECTED_TOTAL_BYTES}ULL, \"modem total bytes changed\");",
-        f"static_assert(kMaxFileBytes == {EXPECTED_MAX_FILE_BYTES}U, \"modem max file changed\");",
+        f"static_assert(kFileCount == {config['file_count']}, \"modem file count changed\");",
+        f"static_assert(kTotalBytes == {config['total_bytes']}ULL, \"modem total bytes changed\");",
+        f"static_assert(kMaxFileBytes == {config['max_file_bytes']}U, \"modem max file changed\");",
         "",
         "} // namespace cheeseburger_ufs_modem_manifest",
         "",
@@ -145,7 +192,10 @@ def render_header(rows: list[dict], manifest_sha256: str = CANONICAL_MANIFEST_SH
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path,
-                        help="audited modem-load-manifest.json from AM")
+                        help="audited modem-load-manifest.json")
+    parser.add_argument("--profile", choices=sorted(MANIFEST_PROFILES),
+                        default=ACTIVE_PROFILE,
+                        help="fixed firmware profile to validate and generate")
     parser.add_argument("--output", type=Path,
                         default=Path("drivers/CheeseburgerUfs/CheeseburgerModemManifest.h"))
     parser.add_argument("--check", action="store_true",
@@ -153,8 +203,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         document = json.loads(args.input.read_text(encoding="utf-8"))
-        rows = extract_requirements(document)
-        rendered = render_header(rows)
+        rows = extract_requirements(document, args.profile)
+        rendered = render_header(rows, profile=args.profile)
     except (OSError, json.JSONDecodeError, ManifestError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
