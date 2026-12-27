@@ -132,15 +132,15 @@ static inline void runGpuA2B3Once(Pmic &pmic)
         return;
     }
 
-    ApidMapRecord records[kSpmiMaxChannels] = {};
+    ApidMapRecord records[cheeseburger_gpu_a2b3::kSpmiMaxChannels] = {};
     IOLockLock(pmic.lock_);
-    for (uint32_t apid = 0U; apid < kSpmiMaxChannels; ++apid) {
+    for (uint32_t apid = 0U; apid < cheeseburger_gpu_a2b3::kSpmiMaxChannels; ++apid) {
         const uint32_t map_word = readMmio(
-            pmic.core_, kSpmiApidMapOffset + 4U * apid);
+            pmic.core_, cheeseburger_gpu_a2b3::kSpmiApidMapOffset + 4U * apid);
         uint32_t owner_raw = 0U;
         if (map_word != 0U) {
             owner_raw = readMmio(pmic.cnfg_,
-                                 kSpmiOwnershipOffset + 4U * apid);
+                                 cheeseburger_gpu_a2b3::kSpmiOwnershipOffset + 4U * apid);
         }
         records[apid].apid = apid;
         records[apid].map_word = map_word;
@@ -149,7 +149,7 @@ static inline void runGpuA2B3Once(Pmic &pmic)
     IOLockUnlock(pmic.lock_);
 
     const MappingResult mapping = analyzePm8005Mapping(
-        records, kSpmiMaxChannels, pmic.version_);
+        records, cheeseburger_gpu_a2b3::kSpmiMaxChannels, pmic.version_);
     IOLog("CB-GA2B3 map result=%s matches=%u apid=%u own=%u\n",
           mappingStatusName(mapping.status), mapping.match_count,
           mapping.matched_apid, mapping.owner);
