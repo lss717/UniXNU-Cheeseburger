@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from native_prelink import macho, backed_offset, exports, unserialize_xml
 from kernel_target import TRIPLE, check_object
+import cheeseburger_mss_auth_profile as mss_auth_profile
 
 KERNELCACHE_SHA = 'c0235ada3c3e9f721b31a9aa2ca7c62c63cc088e325b79af6cf9c4b8c41831cf'
 HID_TEXT_SHA = '15c986bb04d0abbf87910f24b4260f0b20c8d78249ce7207b39a57caa082cfb7'
@@ -27,8 +28,6 @@ IOHID_SLOTS = 207
 IOHID_PURE_SLOT = 180
 IOSERVICE_SLOTS = 168
 CLASS_NAME = 'NativeCheeseburgerInput'
-MODEM_MDT_SIZE = 8412
-MODEM_MDT_SHA256 = 'f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1'
 
 
 def run(command, **kwargs):
@@ -202,77 +201,95 @@ def object_symbols(data):
     return image, symbols
 
 
-def build_mba_image_object():
-    env = os.environ.get('CHEESEBURGER_MBA_IMAGE')
-    asm = OUT / 'CheeseburgerMbaImage.S'
-    digest = None
-    if env:
-        source = Path(env)
-        require(source.is_file(), f'CHEESEBURGER_MBA_IMAGE not found: {env}')
-        data = source.read_bytes()
-        require(52 <= len(data) <= 2 * 1024 * 1024,
-                f'CHEESEBURGER_MBA_IMAGE size out of range: {len(data)}')
-        require(data[:4] == b'\x7fELF', 'CHEESEBURGER_MBA_IMAGE is not ELF')
-        digest = hashlib.sha256(data).hexdigest()
-        path = str(source.resolve()).replace('\\', '/').replace('"', '\\"')
-        asm.write_text(
-            '.section __TEXT,__const\n'
-            '.balign 8\n'
-            '.globl _cb_mba_image\n'
-            '_cb_mba_image:\n'
-            f'.incbin "{path}"\n'
-            '.globl _cb_mba_image_end\n'
-            '_cb_mba_image_end:\n', encoding='utf-8')
-    else:
-        asm.write_text(
-            '.section __TEXT,__const\n'
-            '.balign 8\n'
-            '.globl _cb_mba_image\n'
-            '_cb_mba_image:\n'
-            '.globl _cb_mba_image_end\n'
-            '_cb_mba_image_end:\n', encoding='utf-8')
-    obj = OUT / 'CheeseburgerMbaImage.o'
+def build_image_object(stem, symbol, source):
+    asm = OUT / f'{stem}.S'
+    obj = OUT / f'{stem}.o'
+    lines = [
+        '.section __TEXT,__const',
+        '.balign 8',
+        f'.globl {symbol}',
+        f'{symbol}:',
+    ]
+    if source is not None:
+        path = str(Path(source).resolve()).replace('\\', '/').replace('"', '\\"')
+        lines.append(f'.incbin "{path}"')
+    lines.extend([
+        f'.globl {symbol}_end',
+        f'{symbol}_end:',
+    ])
+    asm.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     run(['xcrun', 'clang', '-target', TRIPLE, '-c', str(asm), '-o', str(obj)])
-    return obj, digest
+    return obj
 
 
-def build_modem_mdt_image_object():
-    env = os.environ.get('CHEESEBURGER_MODEM_MDT')
-    asm = OUT / 'CheeseburgerModemMdtImage.S'
-    digest = None
-    if env:
-        source = Path(env)
-        require(source.is_file(), f'CHEESEBURGER_MODEM_MDT not found: {env}')
-        data = source.read_bytes()
-        require(len(data) == MODEM_MDT_SIZE,
-                f'MODEM.MDT size mismatch: {len(data)} != {MODEM_MDT_SIZE}')
-        digest = hashlib.sha256(data).hexdigest()
-        require(digest == MODEM_MDT_SHA256,
-                f'MODEM.MDT sha256 mismatch: {digest}')
-        require(data[:4] == b'\x7fELF', 'MODEM.MDT is not ELF')
-        path = str(source.resolve()).replace('\\', '/').replace('"', '\\"')
-        asm.write_text(
-            '.section __TEXT,__const\n'
-            '.balign 8\n'
-            '.globl _cb_modem_mdt_image\n'
-            '_cb_modem_mdt_image:\n'
-            f'.incbin "{path}"\n'
-            '.globl _cb_modem_mdt_image_end\n'
-            '_cb_modem_mdt_image_end:\n', encoding='utf-8')
+def _read_profile_file(path, label):
+    try:
+        return Path(path).read_bytes()
+    except OSError as error:
+        raise SystemExit(f'{label} cannot be read: {path}: {error}') from error
+
+
+def load_auth_profile_inputs():
+    legacy_names = (
+        'CHEESEBURGER_MBA_IMAGE',
+        'CHEESEBURGER_MODEM_MDT',
+        'CHEESEBURGER_MODEM_B00',
+        'CHEESEBURGER_MODEM_B01',
+    )
+    new_names = (
+        'CHEESEBURGER_MBA_200908_IMAGE',
+        'CHEESEBURGER_MODEM_MDT_200908',
+        'CHEESEBURGER_MODEM_B00_200908',
+        'CHEESEBURGER_MODEM_B01_200908',
+    )
+    legacy_present = {name for name in legacy_names if os.environ.get(name)}
+    new_present = {name for name in new_names if os.environ.get(name)}
+    if legacy_present and new_present:
+        raise SystemExit('mixed firmware profiles are mutually exclusive in one image')
+    if not legacy_present and not new_present:
+        return None
+
+    if legacy_present:
+        missing = {'CHEESEBURGER_MBA_IMAGE', 'CHEESEBURGER_MODEM_MDT'} - legacy_present
+        if missing:
+            raise SystemExit('incomplete 201203 auth profile: missing ' + ', '.join(sorted(missing)))
+        split_present = legacy_present & {'CHEESEBURGER_MODEM_B00', 'CHEESEBURGER_MODEM_B01'}
+        if split_present and len(split_present) != 2:
+            raise SystemExit('201203 MODEM.B00 and MODEM.B01 must be supplied together')
+        profile = '201203'
+        mba_path = Path(os.environ['CHEESEBURGER_MBA_IMAGE'])
+        mdt_path = Path(os.environ['CHEESEBURGER_MODEM_MDT'])
+        b00_path = Path(os.environ['CHEESEBURGER_MODEM_B00']) if split_present else None
+        b01_path = Path(os.environ['CHEESEBURGER_MODEM_B01']) if split_present else None
     else:
-        asm.write_text(
-            '.section __TEXT,__const\n'
-            '.balign 8\n'
-            '.globl _cb_modem_mdt_image\n'
-            '_cb_modem_mdt_image:\n'
-            '.globl _cb_modem_mdt_image_end\n'
-            '_cb_modem_mdt_image_end:\n', encoding='utf-8')
-    obj = OUT / 'CheeseburgerModemMdtImage.o'
-    run(['xcrun', 'clang', '-target', TRIPLE, '-c', str(asm), '-o', str(obj)])
-    return obj, digest
+        missing = set(new_names) - new_present
+        if missing:
+            raise SystemExit('incomplete 200908 auth profile: missing ' + ', '.join(sorted(missing)))
+        profile = '200908'
+        mba_path = Path(os.environ['CHEESEBURGER_MBA_200908_IMAGE'])
+        mdt_path = Path(os.environ['CHEESEBURGER_MODEM_MDT_200908'])
+        b00_path = Path(os.environ['CHEESEBURGER_MODEM_B00_200908'])
+        b01_path = Path(os.environ['CHEESEBURGER_MODEM_B01_200908'])
+
+    mba = _read_profile_file(mba_path, 'MBA.MBN')
+    mdt = _read_profile_file(mdt_path, 'MODEM.MDT')
+    b00 = _read_profile_file(b00_path, 'MODEM.B00') if b00_path is not None else None
+    b01 = _read_profile_file(b01_path, 'MODEM.B01') if b01_path is not None else None
+    try:
+        report = mss_auth_profile.validate_bundle(
+            profile, mba, mdt, b00, b01, require_split=profile == '200908')
+    except mss_auth_profile.ProfileError as error:
+        raise SystemExit(f'{profile} auth profile rejected: {error.code}: {error}') from error
+    return {
+        'profile': profile,
+        'mba_path': mba_path, 'mdt_path': mdt_path,
+        'b00_path': b00_path, 'b01_path': b01_path,
+        'mba': mba, 'mdt': mdt, 'b00': b00, 'b01': b01,
+        'report': report,
+    }
 
 
-def audit_and_bind(abi, extra_object=None, mdt_object=None):
+def audit_and_bind(abi, extra_objects=()):
     obj = OUT / f'{CLASS_NAME}.o'
     raw = obj.read_bytes()
     image, symbols = object_symbols(raw)
@@ -343,11 +360,7 @@ def audit_and_bind(abi, extra_object=None, mdt_object=None):
     check_object(late_raw, 'NativeCheeseburgerInput late object')
     archive = OUT / 'libCheeseburgerInput.a'
     archive.unlink(missing_ok=True)
-    members = [str(late), str(binding_obj)]
-    if extra_object is not None:
-        members.append(str(extra_object))
-    if mdt_object is not None:
-        members.append(str(mdt_object))
+    members = [str(late), str(binding_obj)] + [str(obj) for obj in extra_objects]
     run(['xcrun', 'ar', 'rcs', str(archive), *members])
     return bindings, archive, owned, compiled
 
@@ -357,7 +370,8 @@ def run_host_test():
     for stem, include in (
             ('cheeseburger_input_core', 'CheeseburgerInputCore.h'),
             ('cheeseburger_pmic_core', 'CheeseburgerPmicCore.h'),
-            ('cheeseburger_mss_load_core', 'CheeseburgerMssLoadCore.h')):
+            ('cheeseburger_mss_load_core', 'CheeseburgerMssLoadCore.h'),
+            ('cheeseburger_mss_auth_core', 'CheeseburgerMssAuthCore.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -381,10 +395,37 @@ def main():
         key: value for key, value in abi.items() if key not in ('methods', 'base', 'names')
     }, indent=2) + '\n')
     print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeCheeseburgerInput'], text=True), end='')
-    mba_object, mba_sha256 = build_mba_image_object()
-    mdt_object, mdt_sha256 = build_modem_mdt_image_object()
-    bindings, archive, owned, compiled = audit_and_bind(abi, mba_object, mdt_object)
+    inputs = load_auth_profile_inputs()
+    active_profile = inputs['profile'] if inputs else None
+    legacy_input = inputs if active_profile == '201203' else None
+    new_input = inputs if active_profile == '200908' else None
+    extra_objects = [
+        build_image_object('CheeseburgerMbaImage', '_cb_mba_image',
+                           legacy_input['mba_path'] if legacy_input else None),
+        build_image_object('CheeseburgerModemMdtImage', '_cb_modem_mdt_image',
+                           legacy_input['mdt_path'] if legacy_input else None),
+        build_image_object('CheeseburgerMba200908Image', '_cb_mba_200908_image',
+                           new_input['mba_path'] if new_input else None),
+        build_image_object('CheeseburgerModemMdt200908Image', '_cb_modem_mdt_200908_image',
+                           new_input['mdt_path'] if new_input else None),
+    ]
+    bindings, archive, owned, compiled = audit_and_bind(abi, extra_objects)
+    embedded = {}
+    if inputs:
+        archive_bytes = archive.read_bytes()
+        for key in ('mba', 'mdt'):
+            count = archive_bytes.count(inputs[key])
+            require(count == 1, f'{active_profile} {key} appears {count} times in archive')
+            embedded[key] = {
+                'size': len(inputs[key]),
+                'sha256': mss_auth_profile.sha256_hex(inputs[key]),
+                'occurrences': count,
+            }
     host_test = run_host_test()
+    mba_sha256 = legacy_input['report']['mba']['sha256'] if legacy_input else None
+    mdt_sha256 = legacy_input['report']['mdt']['sha256'] if legacy_input else None
+    mba_200908_sha256 = new_input['report']['mba']['sha256'] if new_input else None
+    mdt_200908_sha256 = new_input['report']['mdt']['sha256'] if new_input else None
     report = {
         'kernelcache_sha256': KERNELCACHE_SHA,
         'iohid_text_sha256': HID_TEXT_SHA,
@@ -397,13 +438,23 @@ def main():
         'mba_image_sha256': mba_sha256,
         'modem_mdt_image_embedded': mdt_sha256 is not None,
         'modem_mdt_image_sha256': mdt_sha256,
-        'modem_mdt_image_size': MODEM_MDT_SIZE if mdt_sha256 is not None else 0,
+        'modem_mdt_image_size': legacy_input['report']['mdt']['size'] if legacy_input else 0,
+        'mba_200908_image_embedded': mba_200908_sha256 is not None,
+        'mba_200908_image_sha256': mba_200908_sha256,
+        'modem_mdt_200908_image_embedded': mdt_200908_sha256 is not None,
+        'modem_mdt_200908_image_sha256': mdt_200908_sha256,
+        'modem_mdt_200908_image_size': new_input['report']['mdt']['size'] if new_input else 0,
+        'mss_auth_profile': active_profile,
+        'mss_auth_profile_verified': inputs is not None,
+        'mss_auth_profile_report': inputs['report'] if inputs else None,
+        'mss_auth_embedded_blobs': embedded,
         'source_sha256': {
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssAuthCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMmio.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerQup.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerTouch.h',
@@ -412,6 +463,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerHaptics.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerTorch.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
+                ROOT / 'scripts/cheeseburger_mss_auth_profile.py',
             )
         },
         'host_core_tests': [str(path.relative_to(ROOT)) for path in host_test],
