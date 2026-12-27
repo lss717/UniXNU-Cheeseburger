@@ -2427,15 +2427,60 @@ false)`. The boot-mode comparison is:
   phy_sz` to Linux before metadata assignment; no SSR occurred and no SSR
   ownership trace exists for this boot.
 
-No matching bootloader/TZ image or handoff log is present in the workspace.
 The audit therefore lists the exact missing evidence: a same-boot full-range
 source, accepted source class (`boot_handoff`, `scm_query` or `runtime_scm`),
 boot-session ID, observation time/freshness, full component coverage, conflict
 state and owner values. It marks `static_audit_exhausted=true` and
 `do_not_rerun_until` new same-boot runtime or bootloader/TZ evidence is
-available. The next offline work is to inspect the matching bootloader/TZ or a
-vendor read-only ownership-query interface; do not repeat the static audit or
-send a share request with an unknown owner.
+available. Do not repeat the static audit or send a share request with an
+unknown owner.
+
+### A7 boot-artifact follow-up (offline)
+
+The matching boot-chain artifacts were subsequently extracted from the same
+OEM `cheeseburger_23_O.01_200908_repack.zip` rescue package for offline audit.
+The inner OPS is 4,187,317,760 B, SHA-256
+`5450df4dc1540a627b72f83cdf981aa593eebf7cc45d685d131fde320445d487`;
+its extracted `settings.xml` is SHA-256
+`45813225637db6a86e37933552ea6f6ce3c3c3a4a5443a6bff5d008f5e85b94c`.
+`cheeseburger_boot_handoff_audit.py` reads only the named OPS ranges and
+verifies each expected 4 KiB-padded digest. All selected artifacts matched:
+XBL `xbl.elf` file SHA-256
+`3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630`
+(padded `ab913e29c4b554fa8bd65f379a9a818f776edca5c46603de27ac8cf42305288f`,
+version `BOOT.XF.1.2.2.c1-00034-M8998LZB-2`); TZ `tz.mbn`
+`66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335`
+(`TZ.BF.4.0.6-00157`); HYP `hyp.mbn`
+`2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936`;
+ABL `abl.elf`
+`e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063`.
+
+The XBL `AddMem` configuration names `Kernel` at
+`0x80000000+0x05800000`, `SMEM` at `0x86000000+0x00200000`, and a `DXE Heap`
+starting at `0x94000000`; `TzAppsRegnAddr=0x86d00000` with size
+`0x02200000`. No named XBL entry covers `0x8d000000..0x94000000`; the target
+is in the unnamed hole after `SMEM` and immediately below `DXE Heap`. TZ names
+the `MSS_MPU` and `MSS_Q6_MPU` XPU blocks, but the static image contains no
+full-range owner pair and those block names are not a runtime ownership record.
+
+The same-device prior Android dmesg (serial `16149951`, SHA-256
+`e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1`)
+shows `modem_region@8cc00000` at `0x8d000000` size 112 MiB, as a
+`removed-dma-pool`, assigned to `4080000.qcom,mss`; `pil-q6v5-mss` reports
+`No pas_id found`, and `qcom,mba-mem@0` is assigned the separate MBA region.
+That proves Linux's prior-boot memory-management classification only. It does
+not provide a same-boot XPU owner, boot-session observation or SCM result, and
+the boot artifacts do not flip `confirmedOwnership` to `HlosOnly`.
+
+The reproducible report is `boot-handoff-audit.json` (SHA-256
+`327937b3ce7d7f75ffebc9ee4cd623f2512c9b53d7f2549a890499407c13c31b`), and
+the combined A7 ownership report is `ownership-audit-a7.json` (SHA-256
+`5b6cb1a357d1894e4ddd295e31f93e51bc504cb64185c4a55e41aa7a2a3dd5f0`). Both
+remain outside Git with the other firmware-analysis outputs. The result is
+still `ownership=unknown`, `share_reclaim_allowed=false`,
+`load_flow_ready=false`. The next required evidence is a same-boot read-only
+XPU-owner query or equivalent bootloader/TZ handoff record; boot artifacts and
+prior Android logs must not be treated as that record.
 
 ### A6c build and read-back
 

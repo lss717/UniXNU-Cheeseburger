@@ -121,7 +121,8 @@ def detect_runtime_boot(runtime_run: Path | None) -> dict:
 
 
 def collect(a5_summary: Path | None, a4_capture: Path | None,
-            dtb: Path | None, runtime_run: Path | None = None) -> dict:
+            dtb: Path | None, runtime_run: Path | None = None,
+            boot_audit: Path | None = None) -> dict:
     facts = []
     plan_core = ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssPlanCore.h'
     load_core = ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h'
@@ -171,6 +172,42 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
                       'lines': relevant[-4:],
                       'proves': '0x3000 bytes at 0x94600000 transferred for metadata authentication',
                       'does_not_prove': 'ownership of the 112 MiB modem range'})
+
+    boot_audit_summary = None
+    if boot_audit and boot_audit.is_file():
+        artifact_report = json.loads(boot_audit.read_text(encoding='utf-8'))
+        xbl_map = artifact_report.get('xbl', {}).get('memory_map', {})
+        dmesg = artifact_report.get('prior_android_dmesg') or {}
+        dmesg_facts = dmesg.get('facts') or {}
+        boot_audit_summary = {
+            'path': str(boot_audit),
+            'sha256': sha256_file(boot_audit),
+            'artifact_hashes_ok': artifact_report.get('artifact_hashes_ok'),
+            'xbl_versions': artifact_report.get('xbl', {}).get('versions'),
+            'tz_versions': artifact_report.get('tz', {}).get('versions'),
+            'target_covered_by_named_xbl_memory_map':
+                xbl_map.get('target_covered_by_named_entry'),
+            'nearest_lower_xbl_entry': xbl_map.get('nearest_lower_entry'),
+            'nearest_upper_xbl_entry': xbl_map.get('nearest_upper_entry'),
+            'prior_dmesg_serial_match': dmesg.get('serial_match'),
+            'prior_dmesg_removed_dma_pool':
+                (dmesg_facts.get('removed_dma_pool') or {}).get('present'),
+            'prior_dmesg_mss_assignment':
+                (dmesg_facts.get('mss_device_assignment') or {}).get('present'),
+            'ownership': artifact_report.get('classification', {}).get('ownership'),
+            'runtime_owner_evidence_present':
+                artifact_report.get('classification', {}).get(
+                    'runtime_owner_evidence_present'),
+            'source_boot_is_current_boot': dmesg.get('source_boot_is_current_boot'),
+        }
+        facts.append({
+            'kind': 'offline-boot-handoff-artifact-audit',
+            **boot_audit_summary,
+            'proves': ('matching 200908 XBL/TZ/HYP/ABL were hash-verified; the target '
+                       'range is outside named XBL memory-map entries and prior Android '
+                       'dmesg assigned it as an mss removed-dma-pool'),
+            'does_not_prove': 'same-boot XPU ownership or permission to share',
+        })
 
     msa = ROOT.parent / 'img/wifi-fpd/pil-msa.c'
     loaders = sorted((ROOT.parent / 'img/wifi-fpd/lineage-9932c9e3-src').rglob('peripheral-loader.c'))
@@ -237,6 +274,11 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         'no SCM ownership query or full-range MEM_PROT_ASSIGN result exists for this boot',
         'no accepted source identifies the boot session, observation time, full component coverage or conflict state',
     ]
+    if boot_audit_summary is not None:
+        blockers.append(
+            'matching boot artifacts were inspected, but named XBL memory-map entries '
+            'omit the target and prior Android removed-dma-pool assignment is not XPU ownership')
+
     return {
         'schema': 1,
         'kind': 'cheeseburger-mss-ownership-audit',
@@ -250,6 +292,7 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         'load_flow_ready': load_eval['load_flow_ready'],
         'boot_mode_analysis': boot_mode_analysis,
         'evidence': facts,
+        'offline_boot_handoff_audit': boot_audit_summary,
         'blockers': blockers,
         'evidence_requirements': {
             'required_sources': sorted(ACCEPTED_SOURCE_NAMES),
@@ -260,13 +303,19 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
             'conflict_free': True,
         },
         'acquisition_plan': [
+            'Matching 200908 XBL/TZ/HYP/ABL artifacts were inspected; they contain no same-boot full-range XPU owner record and their named XBL memory-map entries do not cover the target.',
+            'Find a vendor-supported read-only SCM ownership query or add an independently approved same-boot observation that covers all of [0x8d000000,0x94000000) and records bootSessionId, timestamp, conflict state and owners.',
+            'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions or prior-boot dmesg as substitutes.',
+        ] if boot_audit_summary is not None else [
             'Obtain the actual boot-mode handoff evidence for this fastboot temporary boot (ABL/TZ log or matching bootloader image analysis). No matching bootloader/TZ artifact is present in this workspace.',
             'Find a vendor-supported read-only SCM ownership query or add an independently approved same-boot observation that covers all of [0x8d000000,0x94000000) and records bootSessionId, timestamp, conflict state and owners.',
             'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions as substitutes.',
         ],
         'static_audit_exhausted': True,
         'do_not_rerun_until': 'new same-boot runtime or bootloader/TZ handoff evidence is supplied',
-        'next_offline_work': 'inspect matching bootloader/TZ or a read-only ownership-query interface; no such artifact/interface is available in the current tree',
+        'next_offline_work': ('matching boot artifacts were inspected; design or locate a read-only same-boot ownership query without issuing share/reclaim'
+                              if boot_audit_summary is not None else
+                              'inspect matching bootloader/TZ or a read-only ownership-query interface; no such artifact/interface is available in the current tree'),
     }
 
 
@@ -278,9 +327,12 @@ def main(argv: list[str] | None = None) -> int:
                         help='A5/A6b run directory used to detect the observed boot mode')
     parser.add_argument('--dtb', type=Path,
                         default=ROOT.parent / 'img/wifi-fpd/pvt1-al-appended.dtb')
+    parser.add_argument('--boot-audit', type=Path,
+                        help='offline boot-artifact audit JSON to include as supporting evidence')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args(argv)
-    report = collect(args.a5_summary, args.a4_capture, args.dtb, args.runtime_run)
+    report = collect(args.a5_summary, args.a4_capture, args.dtb,
+                     args.runtime_run, args.boot_audit)
     text = json.dumps(report, indent=2) + '\n'
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
