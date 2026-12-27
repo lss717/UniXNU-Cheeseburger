@@ -250,7 +250,7 @@ public:
             !bytesEqual(sourceDigest, expectedDigest, 32U) ||
             !bytesEqual(destinationDigest, expectedDigest, 32U))
             return RehearsalError::DigestMismatch;
-        return completeSegment(0U, 1U, 0U);
+        return completeSegment(0U, 1U);
     }
 
     RehearsalError finishZero()
@@ -260,7 +260,7 @@ public:
         if (activeAction_ != PlanAction::Zero) return RehearsalError::SegmentKind;
         if (!tailFilled_ || !allZero(window_, activeMemsz_))
             return RehearsalError::ZeroBytes;
-        return completeSegment(1U, 0U, activeMemsz_);
+        return completeSegment(1U, 0U);
     }
 
     RehearsalError finish()
@@ -363,7 +363,7 @@ private:
         return RehearsalError::Ok;
     }
 
-    RehearsalError completeSegment(uint32_t isZero, uint32_t isFile, uint64_t zeroBytes)
+    RehearsalError completeSegment(uint32_t isZero, uint32_t isFile)
     {
         const RehearsalError guard = checkGuard();
         if (guard != RehearsalError::Ok) return guard;
@@ -371,7 +371,7 @@ private:
         if (activeGap_ > UINT64_MAX - gapBytes_) return RehearsalError::PlanSummary;
         gapBytes_ += activeGap_;
         memBytes_ += activeMemsz_;
-        tailZeroBytes_ += zeroBytes;
+        tailZeroBytes_ += activeMemsz_ - activeFilesz_;
         if (isFile) {
             if (fileBytes_ > UINT64_MAX - activeFilesz_)
                 return RehearsalError::PlanSummary;
