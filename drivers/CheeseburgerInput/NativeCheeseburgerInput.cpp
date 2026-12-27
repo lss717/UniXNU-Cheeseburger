@@ -44,6 +44,7 @@
 #include "CheeseburgerPmicCore.h"
 #include "CheeseburgerMssLoadCore.h"
 #include "CheeseburgerMssAuthCore.h"
+#include "CheeseburgerMssPlanCore.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -2436,6 +2437,7 @@ static const char *mssLayoutErrorName(mssauth::LayoutError error)
     case mssauth::LayoutError::FileShape: return "layout-file-shape";
     case mssauth::LayoutError::Alignment: return "layout-alignment";
     case mssauth::LayoutError::Summary: return "layout-summary";
+    case mssauth::LayoutError::Metadata: return "layout-metadata";
     default: return "layout-unknown";
     }
 }
@@ -2510,6 +2512,298 @@ static bool w1MssAuthImagesValid(
     return true;
 }
 
+static bool w1AdtU64(IORegistryEntry *node, const char *name, uint64_t *value)
+{
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data || data->getLength() != 8U || !data->getBytesNoCopy() || !value)
+        return false;
+    memcpy(value, data->getBytesNoCopy(), 8U);
+    return true;
+}
+
+static bool w1AdtRangeProperty(IORegistryEntry *node, const char *name,
+                               cheeseburger_mss_plan::Range *range,
+                               bool *present, bool *malformed)
+{
+    if (present) *present = false;
+    if (malformed) *malformed = false;
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data) return false;
+    if (present) *present = true;
+    if (!range || data->getLength() != 16U || !data->getBytesNoCopy()) {
+        if (malformed) *malformed = true;
+        return false;
+    }
+    const uint8_t *bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+    memcpy(&range->base, bytes, 8U);
+    memcpy(&range->size, bytes + 8U, 8U);
+    return true;
+}
+
+static bool w1AdtRangeTable(IORegistryEntry *node, const char *name,
+                            cheeseburger_mss_plan::Range *ranges, uint32_t *slots,
+                            bool *present, bool *malformed)
+{
+    if (present) *present = false;
+    if (malformed) *malformed = false;
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data) return false;
+    if (present) *present = true;
+    const uint32_t length = data->getLength();
+    if (!ranges || !slots || length < 16U ||
+        length > cheeseburger_mss_plan::kMaxTableSlots * 16U ||
+        (length & 15U) || !data->getBytesNoCopy()) {
+        if (malformed) *malformed = true;
+        return false;
+    }
+    const uint8_t *bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+    const uint32_t count = length / 16U;
+    for (uint32_t i = 0; i < count; ++i) {
+        memcpy(&ranges[i].base, bytes + i * 16U, 8U);
+        memcpy(&ranges[i].size, bytes + i * 16U + 8U, 8U);
+    }
+    *slots = count;
+    return true;
+}
+
+static void w1MssPlanPreflight()
+{
+    using namespace cheeseburger_mss_plan;
+    static const char *const kActionNames[] = {"invalid", "meta", "copy", "zero"};
+
+    IOLog("CB-MP n=1 start profile=200908 target=%llx/%llx\n",
+          static_cast<unsigned long long>(kTargetBase),
+          static_cast<unsigned long long>(kTargetBytes));
+
+    const char *profileReason = nullptr;
+    mssauth::LayoutSummary authLayout = {};
+    if (!w1MssAuthImagesValid(true, cb_mba_200908_image,
+                              cb_mba_200908_image_end,
+                              cb_modem_mdt_200908_image,
+                              cb_modem_mdt_200908_image_end,
+                              &profileReason, &authLayout)) {
+        IOLog("CB-MP n=1 done ok=0 reason=profile-%s\n",
+              profileReason ? profileReason : "unknown");
+        return;
+    }
+    IOLog("CB-MP n=1 source profile=200908 mba-sha256=1 mdt-sha256=1 layout=1\n");
+
+    const uintptr_t mdtStart = reinterpret_cast<uintptr_t>(cb_modem_mdt_200908_image);
+    const uintptr_t mdtEnd = reinterpret_cast<uintptr_t>(cb_modem_mdt_200908_image_end);
+    if (mdtEnd <= mdtStart) {
+        IOLog("CB-MP n=1 done ok=0 reason=mdt-unavailable\n");
+        return;
+    }
+    LoadPlan plan = {};
+    const PlanError planError = compileLoadPlan(
+        cb_modem_mdt_200908_image, static_cast<size_t>(mdtEnd - mdtStart),
+        mssauth::kFirmware200908Profile, &plan);
+    if (planError != PlanError::Ok) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", planErrorName(planError));
+        return;
+    }
+    IOLog("CB-MP n=1 plan ph=%u load=%u files=%u zero=%u meta=%u "
+          "file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu\n",
+          plan.summary.programHeaders, plan.summary.loadableSegments,
+          plan.summary.fileSegments, plan.summary.zeroSegments,
+          plan.summary.metadataHeaders,
+          static_cast<unsigned long long>(plan.summary.fileBytes),
+          static_cast<unsigned long long>(plan.summary.memBytes),
+          static_cast<unsigned long long>(plan.summary.tailZeroBytes),
+          static_cast<unsigned long long>(plan.summary.gapBytes),
+          static_cast<unsigned long long>(plan.summary.spanBytes));
+
+    MemoryEvidence evidence = {};
+    const char *reason = nullptr;
+
+    if (!PE_state.initialized || !PE_state.bootArgs ||
+        !PE_state.deviceTreeHead || PE_state.deviceTreeSize == 0U) {
+        reason = "bootargs-missing";
+    } else {
+        const boot_args *boot = static_cast<const boot_args *>(PE_state.bootArgs);
+        evidence.dramBase = 0ULL;
+        evidence.dramSize = 0ULL;
+        evidence.xnuBase = boot->physBase;
+        evidence.xnuSize = boot->memSize;
+        evidence.xnuUsable = boot->memSizeActual;
+        evidence.topOfKernelData = boot->topOfKernelData;
+        evidence.vmFirst = vm_first_phys;
+        evidence.vmLast = vm_last_phys;
+        evidence.videoBase = boot->Video.v_baseAddr;
+        if (evidence.videoBase != 0ULL && boot->Video.v_rowBytes != 0ULL &&
+            boot->Video.v_height != 0ULL) {
+            if (boot->Video.v_rowBytes > (~uint64_t{0}) / boot->Video.v_height)
+                reason = "video-range";
+            else
+                evidence.videoSize = boot->Video.v_rowBytes * boot->Video.v_height;
+        }
+        if (reason == nullptr) {
+            evidence.adtBase = ml_static_vtop(
+                reinterpret_cast<uintptr_t>(PE_state.deviceTreeHead));
+            evidence.adtSize = PE_state.deviceTreeSize;
+            evidence.bootArgsBase = ml_static_vtop(
+                reinterpret_cast<uintptr_t>(PE_state.bootArgs));
+            evidence.bootArgsSize = sizeof(boot_args);
+            if (evidence.adtBase == 0ULL || evidence.bootArgsBase == 0ULL)
+                reason = "bootargs-range";
+        }
+    }
+
+    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+    if (chosen == nullptr) {
+        if (reason == nullptr) reason = "xnu-evidence-missing";
+    } else {
+        uint64_t value = 0ULL;
+        if (reason == nullptr && w1AdtU64(chosen, "dram-base", &value))
+            evidence.dramBase = value;
+        else if (reason == nullptr)
+            reason = "dram-bounds";
+        if (reason == nullptr && w1AdtU64(chosen, "dram-size", &value))
+            evidence.dramSize = value;
+        else if (reason == nullptr)
+            reason = "dram-bounds";
+
+        bool present = false;
+        bool malformed = false;
+        if (w1AdtRangeTable(chosen, "darwinboot-memory-excluded",
+                            evidence.excluded, &evidence.excludedSlots,
+                            &present, &malformed)) {
+            /* parsed */
+        } else if (malformed && reason == nullptr) {
+            reason = "excluded-malformed";
+        }
+        present = false;
+        malformed = false;
+        if (w1AdtRangeTable(chosen, "darwinboot-memory-outside",
+                            evidence.outside, &evidence.outsideSlots,
+                            &present, &malformed)) {
+            /* parsed */
+        } else if (malformed && reason == nullptr) {
+            reason = "outside-malformed";
+        }
+        chosen->release();
+    }
+
+    IORegistryEntry *map = IORegistryEntry::fromPath(
+        "/chosen/memory-map", gIODTPlane);
+    if (map == nullptr) {
+        if (reason == nullptr) reason = "payload-missing";
+    } else {
+        static const char *const kPayloadNames[] = {
+            "PackedRAMDisk", "RAMDisk", "TrustCache", "GpuAddon", "RootPolicies",
+        };
+        bool haveRam = false;
+        bool haveTrust = false;
+        bool haveAddon = false;
+        for (const char *name : kPayloadNames) {
+            Range range = {};
+            bool present = false;
+            bool malformed = false;
+            if (w1AdtRangeProperty(map, name, &range, &present, &malformed)) {
+                if (range.size != 0ULL &&
+                    evidence.payloadCount < kMaxPayloads) {
+                    evidence.payloads[evidence.payloadCount++] = range;
+                    if (!strcmp(name, "PackedRAMDisk") || !strcmp(name, "RAMDisk"))
+                        haveRam = true;
+                    else if (!strcmp(name, "TrustCache"))
+                        haveTrust = true;
+                    else if (!strcmp(name, "GpuAddon"))
+                        haveAddon = true;
+                }
+            } else if (malformed && reason == nullptr) {
+                reason = "payload-malformed";
+            }
+        }
+        if (!haveRam || !haveTrust || !haveAddon) {
+            if (reason == nullptr) reason = "payload-missing";
+        }
+        map->release();
+    }
+
+    if (reason == nullptr) {
+        uint32_t valid = 0U;
+        uint32_t excluded = 0U;
+        const uint32_t pages = static_cast<uint32_t>(kTargetBytes / kPageBytes);
+        for (uint32_t i = 0; i < pages; ++i) {
+            const uint64_t pa = kTargetBase + static_cast<uint64_t>(i) * kPageBytes;
+            const ppnum_t pn = static_cast<ppnum_t>(pa >> 12);
+            if (pmap_valid_page(pn)) ++valid;
+            else if (pmap_page_is_excluded(pn)) ++excluded;
+        }
+        evidence.pmapPageCount = pages;
+        evidence.pmapValidPages = valid;
+        evidence.pmapExcludedPages = excluded;
+    }
+
+    IOLog("CB-MP n=1 boot dram=%llx/%llx xnu=%llx/%llx vm=%llx/%llx "
+          "usable=%llx top=%llx adt=%llx/%llx video=%llx/%llx bootargs=%llx/%llx\n",
+          static_cast<unsigned long long>(evidence.dramBase),
+          static_cast<unsigned long long>(evidence.dramSize),
+          static_cast<unsigned long long>(evidence.xnuBase),
+          static_cast<unsigned long long>(evidence.xnuSize),
+          static_cast<unsigned long long>(evidence.vmFirst),
+          static_cast<unsigned long long>(evidence.vmLast),
+          static_cast<unsigned long long>(evidence.xnuUsable),
+          static_cast<unsigned long long>(evidence.topOfKernelData),
+          static_cast<unsigned long long>(evidence.adtBase),
+          static_cast<unsigned long long>(evidence.adtSize),
+          static_cast<unsigned long long>(evidence.videoBase),
+          static_cast<unsigned long long>(evidence.videoSize),
+          static_cast<unsigned long long>(evidence.bootArgsBase),
+          static_cast<unsigned long long>(evidence.bootArgsSize));
+    uint32_t excludedCount = 0U;
+    for (uint32_t i = 0; i < evidence.excludedSlots; ++i) {
+        if (evidence.excluded[i].size != 0ULL) ++excludedCount;
+    }
+    uint32_t outsideCount = 0U;
+    for (uint32_t i = 0; i < evidence.outsideSlots; ++i) {
+        if (evidence.outside[i].size != 0ULL) ++outsideCount;
+    }
+    IOLog("CB-MP n=1 live excluded=%u/%u outside=%u/%u payload=%u "
+          "pmap-valid=%u/%u pmap-excluded=%u\n",
+          excludedCount, evidence.excludedSlots,
+          outsideCount, evidence.outsideSlots,
+          evidence.payloadCount, evidence.pmapValidPages,
+          evidence.pmapPageCount, evidence.pmapExcludedPages);
+
+    if (reason != nullptr) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", reason);
+        return;
+    }
+
+    MemorySummary memory = {};
+    const PlanError memoryError = validateMemoryEvidence(evidence, &memory);
+    if (memoryError != PlanError::Ok) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", planErrorName(memoryError));
+        return;
+    }
+
+    for (uint32_t i = 0; i < kProgramHeaders; ++i) {
+        const PlanEntry &entry = plan.entries[i];
+        const unsigned action = static_cast<unsigned>(entry.action);
+        const char *actionName = action < (sizeof(kActionNames) / sizeof(kActionNames[0]))
+            ? kActionNames[action] : "invalid";
+        IOLog("CB-MP n=1 ph=%02u type=%u load=%u action=%s paddr=%08x "
+              "filesz=%u memsz=%u tail=%u gap=%u align=%x file=%s ok=1\n",
+              i, entry.header.type, unsigned(entry.loadable), actionName,
+              entry.header.paddr, entry.header.filesz, entry.header.memsz,
+              entry.tailZero, entry.gapBefore, entry.header.align,
+              entry.file ? entry.file : "-");
+    }
+    IOLog("CB-MP n=1 done ok=1 reason=ok ph=%u load=%u files=%u zero=%u "
+          "meta=%u file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu "
+          "payloads=%u outside=%u excluded=%u pmap-valid=%u/%u\n",
+          plan.summary.programHeaders, plan.summary.loadableSegments,
+          plan.summary.fileSegments, plan.summary.zeroSegments,
+          plan.summary.metadataHeaders,
+          static_cast<unsigned long long>(plan.summary.fileBytes),
+          static_cast<unsigned long long>(plan.summary.memBytes),
+          static_cast<unsigned long long>(plan.summary.tailZeroBytes),
+          static_cast<unsigned long long>(plan.summary.gapBytes),
+          static_cast<unsigned long long>(plan.summary.spanBytes),
+          memory.payloads, memory.outsideNonzero, memory.excludedNonzero,
+          memory.pmapValidPages, memory.pmapPageCount);
+}
 // w1=34 (AL): run only the stock MODEM.MDT metadata authentication after
 // MBA is ready.  This path uses RMB only; it must never read Q6 registers.
 // The metadata buffer is the upper half of the 2 MiB pil_mba_mem region:
@@ -3380,7 +3674,12 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 35)) {
+    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
+        if (probe == 36) {
+            w1MssPlanPreflight();
+            thread_terminate(current_thread());
+            return;
+        }
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};

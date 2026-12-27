@@ -232,11 +232,26 @@ inline LayoutError validateMdtLayout(const uint8_t *mdt, size_t length,
     for (uint32_t index = 0u; index < profile.phdrCount; ++index) {
         const uint32_t at = phoff + index * 32u;
         const uint32_t type = readLe32(mdt, at);
+        const uint32_t offset = readLe32(mdt, at + 4u);
+        const uint32_t vaddr = readLe32(mdt, at + 8u);
         const uint32_t paddr = readLe32(mdt, at + 12u);
         const uint32_t filesz = readLe32(mdt, at + 16u);
         const uint32_t memsz = readLe32(mdt, at + 20u);
         const uint32_t flags = readLe32(mdt, at + 24u);
         const uint32_t align = readLe32(mdt, at + 28u);
+        if (index == 0u) {
+            if (type != 0u || offset != 0u || vaddr != 0u || paddr != 0u ||
+                filesz != 1012u || memsz != 0u || flags != 0x07000000u ||
+                align != 0u) return LayoutError::Metadata;
+            continue;
+        }
+        if (index == 1u) {
+            if (type != 0u || offset != 0x1000u || vaddr != 0x94000000u ||
+                paddr != 0x94000000u || filesz != 7400u || memsz != 8192u ||
+                flags != 0x02200000u || align != 0x1000u)
+                return LayoutError::Metadata;
+            continue;
+        }
         const bool isLoadable = type == 1u &&
             (flags & 0x07000000u) != 0x02000000u && memsz != 0u;
         if (!isLoadable) continue;
@@ -285,6 +300,9 @@ inline LayoutError validateMdtLayout(const uint8_t *mdt, size_t length,
         return LayoutError::SegmentBounds;
     if (sumFilesz != profile.sumFilesz || sumMemsz != profile.sumMemsz ||
         sumZeroFill != profile.sumZeroFill || gapTotal != profile.gapTotal)
+        return LayoutError::Summary;
+    if (static_cast<uint64_t>(sumFilesz) + sumZeroFill + gapTotal !=
+        static_cast<uint64_t>(profile.spanEnd) - profile.spanStart)
         return LayoutError::Summary;
     if (summary != nullptr) {
         summary->programHeaders = profile.phdrCount;

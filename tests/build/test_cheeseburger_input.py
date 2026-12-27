@@ -28,7 +28,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         expected_sources = {
             'NativeCheeseburgerInput.cpp', 'CheeseburgerInputCore.h',
             'CheeseburgerPmicCore.h', 'CheeseburgerMssLoadCore.h',
-            'CheeseburgerMssAuthCore.h',
+            'CheeseburgerMssAuthCore.h', 'CheeseburgerMssPlanCore.h',
+            '../CheeseburgerUfs/CheeseburgerModemManifest.h',
             'CheeseburgerMmio.h', 'CheeseburgerQup.h',
             'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
             'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
@@ -636,7 +637,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 35', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -650,7 +651,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 35', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -671,7 +672,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 35', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -736,11 +737,20 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('#include <libkern/crypto/sha2.h>', source)
         self.assertIn('#include "CheeseburgerMssAuthCore.h"', source)
         self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 35;', source)
+        self.assertIn('#include "CheeseburgerMssPlanCore.h"', source)
+        plan_core = (INPUT_DIR / 'CheeseburgerMssPlanCore.h').read_text(encoding='utf-8')
+        for token in ('compileLoadPlan', 'validateMemoryEvidence', 'kTargetBase',
+                      'OutsideFull', 'OutsideOverlap', 'PayloadOverlap', 'XnuOverlap',
+                      'kBoardReserved', 'CheeseburgerModemManifest.h'):
+            self.assertIn(token, plan_core)
         self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
-        self.assertIn('if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 35))', source)
+        self.assertIn('if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36))', source)
+        self.assertIn('if (probe == 36) {', source)
+        self.assertIn('w1MssPlanPreflight();', source)
+        self.assertIn('CB-MP n=1 done ok=1 reason=ok', source)
         for token in ('const unsigned mdtAuthProfile = probe == 34 ? 1u :',
                       '(probe == 35 ? 2u : 0u);',
                       'probe == 28 || (probe >= 31 && probe <= 35),',

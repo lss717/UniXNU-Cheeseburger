@@ -158,6 +158,16 @@ def validate_mdt_layout(mdt: bytes, profile: dict) -> dict:
     for index in range(phnum):
         p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align = \
             struct.unpack_from("<8I", mdt, phoff + index * phentsize)
+        if index == 0:
+            if (p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align) != (
+                    0, 0, 0, 0, 1012, 0, 0x07000000, 0):
+                raise ProfileError("mdt-metadata", "PH0 metadata header differs from the audited profile")
+            continue
+        if index == 1:
+            if (p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align) != (
+                    0, 0x1000, 0x94000000, 0x94000000, 7400, 8192, 0x02200000, 0x1000):
+                raise ProfileError("mdt-metadata", "PH1 metadata header differs from the audited profile")
+            continue
         is_loadable = (p_type == 1 and (p_flags & 0x07000000) != 0x02000000 and
                        p_memsz != 0)
         if not is_loadable:
@@ -212,6 +222,8 @@ def validate_mdt_layout(mdt: bytes, profile: dict) -> dict:
         raise ProfileError("mdt-summary", "MODEM.MDT filesz/memsz totals differ from the selected profile")
     if sum_memsz - sum_filesz != profile["sum_zero_fill"] or gap_total != profile["gap_total"]:
         raise ProfileError("mdt-summary", "MODEM.MDT zero-fill/gap totals differ from the selected profile")
+    if sum_filesz + (sum_memsz - sum_filesz) + gap_total != profile["span_end"] - profile["span_start"]:
+        raise ProfileError("mdt-summary", "MODEM.MDT span total does not match the audited 112 MiB region")
     return {
         "elf_type": e_type,
         "machine": machine,

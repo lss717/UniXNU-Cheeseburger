@@ -64,6 +64,21 @@ void syntheticMdt(uint8_t *mdt, const ProfileSpec &profile)
     sizes[2] += profile.sumFilesz - baseFiles;
     mems[2] += profile.sumMemsz - baseMems;
 
+    // The two non-loadable ELF metadata headers describe B00 and B01.
+    const uint32_t ph0 = 52U;
+    put32(mdt, ph0 + 0U, 0U);
+    put32(mdt, ph0 + 16U, 1012U);
+    put32(mdt, ph0 + 24U, 0x07000000U);
+    const uint32_t ph1 = 52U + 32U;
+    put32(mdt, ph1 + 0U, 0U);
+    put32(mdt, ph1 + 4U, 0x1000U);
+    put32(mdt, ph1 + 8U, 0x94000000U);
+    put32(mdt, ph1 + 12U, 0x94000000U);
+    put32(mdt, ph1 + 16U, 7400U);
+    put32(mdt, ph1 + 20U, 8192U);
+    put32(mdt, ph1 + 24U, 0x02200000U);
+    put32(mdt, ph1 + 28U, 0x1000U);
+
     uint32_t cursor = profile.spanStart;
     for (uint32_t index = 2; index < 30; ++index) {
         if (index == 29U) cursor += profile.gapTotal;
@@ -140,6 +155,16 @@ void testMdtLayoutContract()
            LayoutError::ElfHeader);
 
     syntheticMdt(mdt, kFirmware200908Profile);
+    put32(mdt, 52U + 16U, 1011U);
+    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
+           LayoutError::Metadata);
+
+    syntheticMdt(mdt, kFirmware200908Profile);
+    put32(mdt, 52U + 32U + 12U, 0x94001000U);
+    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
+           LayoutError::Metadata);
+
+    syntheticMdt(mdt, kFirmware200908Profile);
     const uint32_t pos2 = 52U + 2U * 32U;
     put32(mdt, pos2 + 24U, 0x00000004U);
     assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
@@ -155,6 +180,16 @@ void testMdtLayoutContract()
     put32(mdt, pos3 + 12U, kFirmware200908Profile.spanStart);
     assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
            LayoutError::Overlap);
+
+    syntheticMdt(mdt, kFirmware200908Profile);
+    put32(mdt, pos3 + 28U, 0U);
+    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
+           LayoutError::Alignment);
+
+    syntheticMdt(mdt, kFirmware200908Profile);
+    put32(mdt, pos3 + 12U, readLe32(mdt, pos3 + 12U) + 0x800U);
+    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
+           LayoutError::Alignment);
 
     syntheticMdt(mdt, kFirmware200908Profile);
     const uint32_t pos14 = 52U + 14U * 32U;
