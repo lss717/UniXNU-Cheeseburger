@@ -248,14 +248,17 @@ void testFailures()
 
     // Legacy profile cannot be compiled as the 200908 load plan.
     LoadPlan rejected = {};
-    uint8_t legacyMdt[8412];
-    syntheticMdt(legacyMdt, kLegacy201203Profile);
-    assert(compileLoadPlan(legacyMdt, sizeof(legacyMdt), kFirmware200908Profile,
-                           &rejected) == PlanError::MdtLayout);
     uint8_t currentMdt[8412];
     syntheticMdt(currentMdt, kFirmware200908Profile);
     assert(compileLoadPlan(currentMdt, sizeof(currentMdt), kLegacy201203Profile,
                            &rejected) == PlanError::Profile);
+    uint8_t wrongLayout[8412];
+    std::memcpy(wrongLayout, currentMdt, sizeof(wrongLayout));
+    const uint32_t ph14 = 52U + 14U * 32U;
+    put32(wrongLayout, ph14 + 16U, 1196U);
+    put32(wrongLayout, ph14 + 20U, 1196U);
+    assert(compileLoadPlan(wrongLayout, sizeof(wrongLayout), kFirmware200908Profile,
+                           &rejected) == PlanError::MdtLayout);
     delete[] window;
 }
 
