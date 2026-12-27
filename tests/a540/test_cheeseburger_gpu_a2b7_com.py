@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'a540'))
 import cpr4_com_bridge as bridge  # noqa: E402
+import qfprom_access_proof as proof_mod  # noqa: E402
 
 
 def com_lines(*, rev='2', lim='0', force='0', base='784000', size='1000',
@@ -27,21 +28,49 @@ def com_lines(*, rev='2', lim='0', force='0', base='784000', size='1000',
     ]
 
 
+def evidence_item(kind):
+    return {
+        'kind': kind,
+        'artifact': 'tests/a540/a2b8-fixture.txt',
+        'sha256': 'a' * 64,
+        'scope': 'unit-test fixture only; not hardware evidence',
+        'reviewed': True,
+    }
+
+
 def access_proof():
     return {
+        'schema': proof_mod.PROOF_SCHEMA,
         'board': 'oneplus,cheeseburger',
         'chip_id': '0x05040001',
         'dtb_fuse_base': '0x00784000',
         'dtb_fuse_size': 4096,
-        'mapping_owner': 'external-reviewed-owner',
+        'mapping_owner': 'synthetic-reviewed-test-owner',
         'access_mode': 'read-only',
-        'xpu_tz_read_permission_proven': True,
-        'single_owner_no_race': True,
+        'writes': 0,
         'region_scan': False,
         'rows_requested': [39, 41, 65, 66, 100],
-        'writes': 0,
+        'mapping_contract': proof_mod.expected_mapping_contract(),
+        'runtime_observation': {
+            'status': 'observed-once',
+            'probe_evidence_sha256': 'b' * 64,
+            'image_sha256': 'c' * 64,
+            'com_sha256': 'd' * 64,
+            'reads': 5,
+            'writes': 0,
+            'faults': 0,
+        },
+        'permission_evidence': {
+            'runtime_read_observed': True,
+            'policy_basis': [evidence_item('xpu-tz-read-policy')],
+            'side_effect_basis': [evidence_item('read-side-effect-free')],
+        },
+        'ownership_evidence': {
+            'other_xnu_consumers_found': 0,
+            'scan_scope': 'synthetic unit-test fixture only',
+            'quiescence_basis': [evidence_item('exclusive-owner')],
+        },
     }
-
 
 class CheeseburgerGpuA2B7ComTests(unittest.TestCase):
     def setUp(self):

@@ -298,3 +298,21 @@ authorized A2b.7 run: five reads, `writes=0`, revision 2, limitation 0, init
 The COM bridge still reports `blocked` with `access-proof-missing`; no XPU/TZ or
 global owner proof was fabricated and `model_input` remains null. Raw COM logs
 and the full capture remain outside Git under `img/ab-runs/`.
+
+## A2b.8 QFPROM access-proof boundary
+
+`20g81-a2b8-access-proof.json` is the evidence-backed access bundle derived
+from the pinned XNU `8796.141.3` commit
+`1b191cb58250d0705d8a51287127505aa4bc0789`, the A2b.7 compact on-device result
+and its masked five-row fields. `qfprom_access_proof.py` verifies the seven
+source-file hashes, 24 exact source-line assertions and the runtime evidence
+hash/counters. It records `mapping_contract=verified-source-contract`,
+`runtime_observation=observed-once`, `permission=runtime-observed-only` and
+`ownership=unproven`; the bundle stays `blocked` with
+`xpu-tz-read-policy-proof-missing`, `read-side-effect-proof-missing` and
+`single-owner-quiescence-proof-missing`. It does not store raw fuse rows or
+promote the A2b.7 zero offsets into `model_input`.
+`20g81-a2b8-access-verification.json` is the CLI recheck of that bundle against
+the pinned XNU source and the compact A2b.7 evidence. It records
+`source_recheck=verified`, `mapping_contract=verified-source-contract` and the
+same three missing-proof blockers; it is not an accepted write or power permit.

@@ -3,13 +3,14 @@
 
 The hardware read is intentionally not implemented here.  A capture is
 accepted only when it carries target identity, exact fuse-window metadata and
-an explicit access proof.  The report contains only named fields, never the
+an evidence bundle validated by ``qfprom_access_proof.py``.  Bare booleans are not accepted.  The report contains only named fields, never the
 raw 64-bit fuse rows.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import qfprom_access_proof as qfprom_proof
 import re
 from pathlib import Path
 
@@ -186,44 +187,11 @@ def normalize_decoded_fields(decoded: dict) -> dict:
     }
 
 
-def _proof_int(access: dict, key: str) -> int:
-    require(key in access, f"access.{key} is missing")
-    return parse_u64(access[key], f"access.{key}")
-
-
 def access_blockers(capture: dict) -> list[str]:
     access = capture.get("access")
     if not isinstance(access, dict):
         return ["access-proof-missing"]
-    blockers = []
-    if access.get("board") != EXPECTED_BOARD:
-        blockers.append("wrong-board")
-    try:
-        if _proof_int(access, "chip_id") != EXPECTED_CHIP_ID:
-            blockers.append("wrong-chip-id")
-        if _proof_int(access, "dtb_fuse_base") != EXPECTED_FUSE_BASE:
-            blockers.append("wrong-fuse-base")
-        if _proof_int(access, "dtb_fuse_size") != EXPECTED_FUSE_SIZE:
-            blockers.append("wrong-fuse-size")
-        if _proof_int(access, "writes") != 0:
-            blockers.append("writes-not-zero")
-    except CaptureError:
-        blockers.append("access-integer-invalid")
-    if not isinstance(access.get("mapping_owner"), str) or not access["mapping_owner"].strip():
-        blockers.append("mapping-owner-missing")
-    if access.get("access_mode") != "read-only":
-        blockers.append("access-mode-not-read-only")
-    if access.get("xpu_tz_read_permission_proven") is not True:
-        blockers.append("xpu-tz-permission-unproven")
-    if access.get("single_owner_no_race") is not True:
-        blockers.append("single-owner-unproven")
-    if access.get("region_scan") is not False:
-        blockers.append("region-scan-prohibited")
-    rows_requested = access.get("rows_requested")
-    if not isinstance(rows_requested, list) or sorted(rows_requested) != list(EXPECTED_ROWS):
-        blockers.append("rows-requested-not-exact-five")
-    return blockers
-
+    return list(qfprom_proof.verify_bundle(access)["blockers"])
 
 def cross_check_blockers(fields: dict, observation: dict | None) -> list[str]:
     if observation is None:

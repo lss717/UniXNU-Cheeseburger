@@ -157,6 +157,14 @@ fence never fills pixels. These are reviewed host fragments, not a claim of a
 complete GPU execution context or hardware pixels; none of the modules access a
 device.
 
+The A2b.8 evidence-backed QFPROM access qualification is in
+[A540-GPU-A2B8-QFPROM-ACCESS-PROOF.md](A540-GPU-A2B8-QFPROM-ACCESS-PROOF.md).
+`qfprom_access_proof.py` pins the XNU 8796.141.3 read-only/inhibit-cache mapping
+contract and binds the A2b.7 runtime observation, but still requires separate
+reviewed evidence for XPU/TZ read policy, read side-effect freedom and
+owner/quiescence. Bare permission/owner booleans are rejected. The A2b.7 values
+remain blocked and are not CPR4 or power-write authority.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the

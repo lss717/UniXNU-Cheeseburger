@@ -4,7 +4,7 @@
 The kernel adapter intentionally logs only decoded fields, not raw 64-bit fuse
 rows.  This bridge parses one complete, ordered probe sequence and passes a
 ``decoded_fields`` capture to ``cpr4_fuse_capture.qualify_capture()``.  It never
-invents an access proof: without an independently supplied ``--access-proof``
+invents an access proof: without an independently supplied evidence-backed ``--access-proof``
 the validator returns blocked/access-proof-missing and ``model_input`` stays
 null.
 """

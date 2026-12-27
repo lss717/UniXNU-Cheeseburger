@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'a540'))
 import cpr4_fuse_capture as capture_mod  # noqa: E402
 import qfprom_read_path_audit as audit_mod  # noqa: E402
+import qfprom_access_proof as proof_mod  # noqa: E402
 
 
 def put_bits(row: int, low: int, high: int, value: int) -> int:
@@ -45,22 +46,55 @@ def make_rows(*, rev=2, limitation=0, init=(7, 4, 5, 4),
     }
 
 
+def make_basis(kind):
+    return {
+        'kind': kind,
+        'artifact': 'tests/a540/a2b8-fixture.txt',
+        'sha256': 'a' * 64,
+        'scope': 'unit-test fixture only; not hardware evidence',
+        'reviewed': True,
+    }
+
+
+def make_access_proof():
+    return {
+        'schema': proof_mod.PROOF_SCHEMA,
+        'board': 'oneplus,cheeseburger',
+        'chip_id': '0x05040001',
+        'dtb_fuse_base': '0x00784000',
+        'dtb_fuse_size': 4096,
+        'mapping_owner': 'synthetic-reviewed-test-owner',
+        'access_mode': 'read-only',
+        'writes': 0,
+        'region_scan': False,
+        'rows_requested': [39, 41, 65, 66, 100],
+        'mapping_contract': proof_mod.expected_mapping_contract(),
+        'runtime_observation': {
+            'status': 'observed-once',
+            'probe_evidence_sha256': 'b' * 64,
+            'image_sha256': 'c' * 64,
+            'com_sha256': 'd' * 64,
+            'reads': 5,
+            'writes': 0,
+            'faults': 0,
+        },
+        'permission_evidence': {
+            'runtime_read_observed': True,
+            'policy_basis': [make_basis('xpu-tz-read-policy')],
+            'side_effect_basis': [make_basis('read-side-effect-free')],
+        },
+        'ownership_evidence': {
+            'other_xnu_consumers_found': 0,
+            'scan_scope': 'synthetic unit-test fixture only',
+            'quiescence_basis': [make_basis('exclusive-owner')],
+        },
+    }
+
+
 def make_capture(**row_kwargs):
     return {
         'schema': 1,
-        'access': {
-            'board': 'oneplus,cheeseburger',
-            'chip_id': '0x05040001',
-            'dtb_fuse_base': '0x00784000',
-            'dtb_fuse_size': 4096,
-            'mapping_owner': 'xnu-gpu-a2b6-readonly-preflight',
-            'access_mode': 'read-only',
-            'xpu_tz_read_permission_proven': True,
-            'single_owner_no_race': True,
-            'region_scan': False,
-            'rows_requested': [39, 41, 65, 66, 100],
-            'writes': 0,
-        },
+        'access': make_access_proof(),
         'rows': make_rows(**row_kwargs),
     }
 
@@ -142,8 +176,6 @@ class CheeseburgerGpuA2B6Tests(unittest.TestCase):
             ('dtb_fuse_base', '0x00780000', 'wrong-fuse-base'),
             ('dtb_fuse_size', 8192, 'wrong-fuse-size'),
             ('access_mode', 'read-write', 'access-mode-not-read-only'),
-            ('xpu_tz_read_permission_proven', False, 'xpu-tz-permission-unproven'),
-            ('single_owner_no_race', False, 'single-owner-unproven'),
             ('region_scan', True, 'region-scan-prohibited'),
             ('rows_requested', [39, 41, 65, 66], 'rows-requested-not-exact-five'),
             ('writes', 1, 'writes-not-zero'),
@@ -155,12 +187,47 @@ class CheeseburgerGpuA2B6Tests(unittest.TestCase):
             self.assertEqual(report['status'], 'blocked', key)
             self.assertIn(blocker, report['blockers'], key)
             self.assertIsNone(report['model_input'], key)
+
+        mutations = [
+            (lambda p: p['mapping_contract'].__setitem__('source_digest', '0' * 64),
+             'mapping-contract-digest-mismatch'),
+            (lambda p: p['permission_evidence'].__setitem__('policy_basis', []),
+             'xpu-tz-read-policy-proof-missing'),
+            (lambda p: p['permission_evidence'].__setitem__('side_effect_basis', []),
+             'read-side-effect-proof-missing'),
+            (lambda p: p['ownership_evidence'].__setitem__('quiescence_basis', []),
+             'single-owner-quiescence-proof-missing'),
+            (lambda p: p['permission_evidence'].__setitem__('runtime_read_observed', False),
+             'runtime-read-not-observed'),
+            (lambda p: p['ownership_evidence'].__setitem__('other_xnu_consumers_found', 1),
+             'other-xnu-consumers-unknown-or-present'),
+        ]
+        for mutate, blocker in mutations:
+            capture = make_capture()
+            mutate(capture['access'])
+            report = capture_mod.qualify_capture(capture, self.observation)
+            self.assertEqual(report['status'], 'blocked', blocker)
+            self.assertIn(blocker, report['blockers'], blocker)
+            self.assertIsNone(report['model_input'], blocker)
+
+        capture = make_capture()
+        capture['access'] = {
+            'board': 'oneplus,cheeseburger',
+            'xpu_tz_read_permission_proven': True,
+            'single_owner_no_race': True,
+        }
+        report = capture_mod.qualify_capture(capture, self.observation)
+        self.assertEqual(report['status'], 'blocked')
+        self.assertIn('access-proof-not-evidence-backed', report['blockers'])
+        self.assertIsNone(report['model_input'])
+
         capture = make_capture()
         del capture['access']
         report = capture_mod.qualify_capture(capture, self.observation)
         self.assertEqual(report['status'], 'blocked')
         self.assertIn('access-proof-missing', report['blockers'])
         self.assertIsNone(report['model_input'])
+
 
     def test_android_observation_cross_checks_are_required(self):
         for kwargs, blocker in (
