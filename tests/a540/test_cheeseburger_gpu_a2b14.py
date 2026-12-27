@@ -71,11 +71,11 @@ class CheeseburgerGpuA2B14ReadOnlyPreflightTests(unittest.TestCase):
     def test_adapter_binds_exactly_five_read_callbacks_and_no_write_capability(self):
         adapter = (ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h').read_text(
             encoding='utf-8')
-        for token in ('io.read_voltage_pair = readPairCallback<Pmic>;',
-                      'io.read_mode = readByteCallback<Pmic>;',
-                      'io.read_enable = readByteCallback<Pmic>;',
-                      'io.read_upper_limit_pair = readPairCallback<Pmic>;',
-                      'io.read_step = readByteCallback<Pmic>;',
+        for token in ('io.read_voltage_pair = readPairCallback<Pmic, kPm8005VoltageLsb>;',
+                      'io.read_mode = readByteCallback<Pmic, kPm8005Mode>;',
+                      'io.read_enable = readByteCallback<Pmic, kPm8005Enable>;',
+                      'io.read_upper_limit_pair = readPairCallback<Pmic, kPm8005UpperLimitLsb>;',
+                      'io.read_step = readByteCallback<Pmic, kPm8005StepCtrl>;',
                       'io.write_voltage_pair = nullptr;',
                       'io.write_enable = nullptr;',
                       'io.wait_us = nullptr;',

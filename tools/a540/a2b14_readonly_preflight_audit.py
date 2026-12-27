@@ -24,7 +24,7 @@ REPO_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B14Core.h":
         "e4b1a74f90290c240b7b267246ef0fa5fe78a655498894e4571afa2d316f30f0",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h":
-        "c49291d158c0f67e34b95568a00f160b5af449e6e38b7afe57add7a90f410b8f",
+        "21ba090feb3e3ca301fe79486a5557a92084ee7e76e82d16959b1992552916c9",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
         "af6bf0b38728faea67fd6a3e2837937d13c93f253be537a9cc47e20432892f4b",
     "tests/macos/cheeseburger_gpu_a2b14_core.cpp":
@@ -69,11 +69,11 @@ PROVIDER_TOKENS = (
 )
 ADAPTER_TOKENS = (
     "static Pm8005ProviderIo makeReadOnlyIo(ReadOnlyContext<Pmic> *context)",
-    "io.read_voltage_pair = readPairCallback<Pmic>;",
-    "io.read_mode = readByteCallback<Pmic>;",
-    "io.read_enable = readByteCallback<Pmic>;",
-    "io.read_upper_limit_pair = readPairCallback<Pmic>;",
-    "io.read_step = readByteCallback<Pmic>;",
+    "io.read_voltage_pair = readPairCallback<Pmic, kPm8005VoltageLsb>;",
+    "io.read_mode = readByteCallback<Pmic, kPm8005Mode>;",
+    "io.read_enable = readByteCallback<Pmic, kPm8005Enable>;",
+    "io.read_upper_limit_pair = readPairCallback<Pmic, kPm8005UpperLimitLsb>;",
+    "io.read_step = readByteCallback<Pmic, kPm8005StepCtrl>;",
     "io.write_voltage_pair = nullptr;",
     "io.write_enable = nullptr;",
     "io.wait_us = nullptr;",

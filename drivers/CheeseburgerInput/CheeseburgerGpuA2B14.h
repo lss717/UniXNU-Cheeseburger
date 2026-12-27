@@ -36,6 +36,11 @@ using cheeseburger_gpu_a2b3::readOutcomeName;
 using cheeseburger_gpu_a2b3::analyzePm8005Mapping;
 using cheeseburger_gpu_a2b3::spmiDecodePpid;
 using cheeseburger_gpu_a2b4::ConfigStatus;
+using cheeseburger_gpu_a2b4::kPm8005Enable;
+using cheeseburger_gpu_a2b4::kPm8005Mode;
+using cheeseburger_gpu_a2b4::kPm8005StepCtrl;
+using cheeseburger_gpu_a2b4::kPm8005UpperLimitLsb;
+using cheeseburger_gpu_a2b4::kPm8005VoltageLsb;
 using cheeseburger_gpu_a2b4::IdentityMatchStatus;
 using cheeseburger_gpu_a2b4::Pm8005ConfigObservation;
 using cheeseburger_gpu_a2b4::Pm8005ConfigReport;
@@ -80,25 +85,24 @@ struct ReadOnlyContext {
     cheeseburger_pmic::SpmiLane *lane;
 };
 
-template <typename Pmic>
-static ReadOutcome readPairCallback(void *context, uint8_t offset,
-                                    uint8_t *lsb, uint8_t *msb)
+template <typename Pmic, uint8_t Offset>
+static ReadOutcome readPairCallback(void *context, uint8_t *lsb, uint8_t *msb)
 {
     auto *c = static_cast<ReadOnlyContext<Pmic> *>(context);
     if (c == nullptr || c->pmic == nullptr || c->lane == nullptr ||
         lsb == nullptr || msb == nullptr) return ReadOutcome::Failed;
-    if (c->pmic->spmiReadPairAt(c->observer_base, offset, c->lane, lsb, msb))
+    if (c->pmic->spmiReadPairAt(c->observer_base, Offset, c->lane, lsb, msb))
         return ReadOutcome::Ok;
     return c->lane->poisoned ? ReadOutcome::Timeout : ReadOutcome::Failed;
 }
 
-template <typename Pmic>
-static ReadOutcome readByteCallback(void *context, uint8_t offset, uint8_t *value)
+template <typename Pmic, uint8_t Offset>
+static ReadOutcome readByteCallback(void *context, uint8_t *value)
 {
     auto *c = static_cast<ReadOnlyContext<Pmic> *>(context);
     if (c == nullptr || c->pmic == nullptr || c->lane == nullptr || value == nullptr)
         return ReadOutcome::Failed;
-    if (c->pmic->spmiReadAt(c->observer_base, offset, c->lane, value))
+    if (c->pmic->spmiReadAt(c->observer_base, Offset, c->lane, value))
         return ReadOutcome::Ok;
     return c->lane->poisoned ? ReadOutcome::Timeout : ReadOutcome::Failed;
 }
@@ -108,11 +112,11 @@ static Pm8005ProviderIo makeReadOnlyIo(ReadOnlyContext<Pmic> *context)
 {
     Pm8005ProviderIo io = {};
     io.context = context;
-    io.read_voltage_pair = readPairCallback<Pmic>;
-    io.read_mode = readByteCallback<Pmic>;
-    io.read_enable = readByteCallback<Pmic>;
-    io.read_upper_limit_pair = readPairCallback<Pmic>;
-    io.read_step = readByteCallback<Pmic>;
+    io.read_voltage_pair = readPairCallback<Pmic, kPm8005VoltageLsb>;
+    io.read_mode = readByteCallback<Pmic, kPm8005Mode>;
+    io.read_enable = readByteCallback<Pmic, kPm8005Enable>;
+    io.read_upper_limit_pair = readPairCallback<Pmic, kPm8005UpperLimitLsb>;
+    io.read_step = readByteCallback<Pmic, kPm8005StepCtrl>;
     // Deliberately null: this probe can capture but cannot arm or write.
     io.write_voltage_pair = nullptr;
     io.write_enable = nullptr;
