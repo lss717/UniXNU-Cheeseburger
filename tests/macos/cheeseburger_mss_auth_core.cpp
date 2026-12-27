@@ -181,15 +181,6 @@ void testMdtLayoutContract()
     assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
            LayoutError::Overlap);
 
-    syntheticMdt(mdt, kFirmware200908Profile);
-    put32(mdt, pos3 + 28U, 0U);
-    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
-           LayoutError::Alignment);
-
-    syntheticMdt(mdt, kFirmware200908Profile);
-    put32(mdt, pos3 + 12U, readLe32(mdt, pos3 + 12U) + 0x800U);
-    assert(validateMdtLayout(mdt, sizeof(mdt), kFirmware200908Profile) ==
-           LayoutError::Alignment);
 
     syntheticMdt(mdt, kFirmware200908Profile);
     const uint32_t pos14 = 52U + 14U * 32U;

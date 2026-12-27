@@ -177,6 +177,11 @@ void testLoadPlan()
     syntheticMdt(mdt, kFirmware200908Profile);
     const uint32_t ph2 = 52U + 2U * 32U;
     const uint32_t ph3 = 52U + 3U * 32U;
+    put32(mdt, ph3 + 28U, 0U);
+    assert(compileLoadPlan(mdt, sizeof(mdt), kFirmware200908Profile, &plan) ==
+           PlanError::SegmentAlign);
+
+    syntheticMdt(mdt, kFirmware200908Profile);
     const uint32_t size2 = readLe32(mdt, ph2 + 16U);
     const uint32_t size3 = readLe32(mdt, ph3 + 16U);
     put32(mdt, ph2 + 16U, size3);
