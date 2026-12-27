@@ -42,8 +42,13 @@ class CheeseburgerUfsModemA6Tests(unittest.TestCase):
             'compileLoadPlan(', 'machine.init(', 'machine.beginSegment()',
             'machine.zeroTail()', 'machine.finishCopy(',
             'machine.finishZero()', 'machine.finish()', 'CUFSMODRHY',
-            'file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu',
-            'failed-ph=%u name=%s reason=%s cleanup=%u',
+            r'CUFSMODRHY seg=%02u ph=%02u copy file=%s off=%llx fs=%u ms=%u tz=%u gp=%u ok=1\n',
+            r'CUFSMODRHY seg=%02u ph=%02u sha256=%s hash=1 dst=1 zero=1 clusters=%u us=%llu ok=1\n',
+            r'CUFSMODRHY seg=%02u ph=%02u zero file=- off=%llx fs=0 ms=%u tz=%u gp=%u ok=1\n',
+            r'CUFSMODRHY seg=%02u ph=%02u sha256=zero hash=1 dst=1 zero=1 clusters=0 us=0 ok=1\n',
+            r'CUFSMODRHY done ok=%u stage=%u reason=%s cleanup=%u segs=%u files=%u zero=%u failed-ph=%u name=%s\n',
+            r'CUFSMODRHY bytes file=%llu mem=%llu tail=%llu gaps=%llu span=%llu\n',
+            r'CUFSMODRHY res peak=%u win=%u reads=%u blocks=%llu us=%llu\n',
             'ufs-modem-rehearse-cleanup-ok',
         ):
             self.assertIn(token, body)
@@ -55,6 +60,27 @@ class CheeseburgerUfsModemA6Tests(unittest.TestCase):
         self.assertNotIn('modem_region', body)
         self.assertIn('memcmp(b00b01Buffer, mdtBuffer, mdtSize) != 0', body)
         self.assertNotIn('memcmp(b00b01Buffer, b00b01Buffer + b00Size, mdtSize)', body)
+
+    def test_a6c_log_formats_fit_252_character_line_cap_with_margin(self):
+        prefix = 'CheeseburgerUfs: '
+        timestamp = 't=18446744073709551615 '
+        lines = (
+            'CUFSMODRHY seg=99 ph=99 copy file=MODEM.B99 off=ffffffffffffffff '
+            'fs=4294967295 ms=4294967295 tz=4294967295 gp=4294967295 ok=1',
+            'CUFSMODRHY seg=99 ph=99 sha256=' + 'f' * 64 +
+            ' hash=1 dst=1 zero=1 clusters=4294967295 us=18446744073709551615 ok=1',
+            'CUFSMODRHY seg=99 ph=99 zero file=- off=ffffffffffffffff '
+            'fs=0 ms=4294967295 tz=4294967295 gp=4294967295 ok=1',
+            'CUFSMODRHY seg=99 ph=99 sha256=zero hash=1 dst=1 zero=1 clusters=0 us=0 ok=1',
+            'CUFSMODRHY done ok=0 stage=99 reason=ownership-mismatch cleanup=1 '
+            'segs=28 files=25 zero=3 failed-ph=29 name=MODEM.B00+MODEM.B01',
+            'CUFSMODRHY bytes file=18446744073709551615 mem=18446744073709551615 '
+            'tail=18446744073709551615 gaps=18446744073709551615 span=18446744073709551615',
+            'CUFSMODRHY res peak=4294967295 win=4294967295 reads=4294967295 '
+            'blocks=18446744073709551615 us=18446744073709551615',
+        )
+        worst = max(len(timestamp + prefix + line) for line in lines)
+        self.assertLessEqual(worst, 220, 'worst log line must retain >=32 bytes under 252')
 
     def test_bounded_window_and_guard_are_largest_segment_not_112mib(self):
         core = CORE.read_text(encoding='utf-8')

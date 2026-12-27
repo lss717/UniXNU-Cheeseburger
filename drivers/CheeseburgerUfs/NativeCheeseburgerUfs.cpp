@@ -2687,11 +2687,13 @@ bool CheeseburgerUfs::runModemRehearsal()
             completedMemBytes += entry.header.memsz;
             completedTailZero += entry.tailZero;
             completedGapBytes += entry.gapBefore;
-            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u action=copy file=%s off=%llx filesz=%u memsz=%u tail=%u gap=%u sha256=%s hash=1 dst=1 zero=1 clusters=%u us=%llu ok=1\n",
+            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u copy file=%s off=%llx fs=%u ms=%u tz=%u gp=%u ok=1\n",
                   index - 1U, index, target.name,
                   static_cast<unsigned long long>(targetOffset),
                   entry.header.filesz, entry.header.memsz, entry.tailZero,
-                  entry.gapBefore, digestHex, clusters,
+                  entry.gapBefore);
+            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u sha256=%s hash=1 dst=1 zero=1 clusters=%u us=%llu ok=1\n",
+                  index - 1U, index, digestHex, clusters,
                   static_cast<unsigned long long>(elapsedUs));
         } else if (entry.action == mssplan::PlanAction::Zero) {
             machineError = machine.zeroTail();
@@ -2711,10 +2713,12 @@ bool CheeseburgerUfs::runModemRehearsal()
             completedMemBytes += entry.header.memsz;
             completedTailZero += entry.tailZero;
             completedGapBytes += entry.gapBefore;
-            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u action=zero file=- off=%llx filesz=0 memsz=%u tail=%u gap=%u sha256=zero hash=1 dst=1 zero=1 clusters=0 us=0 ok=1\n",
+            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u zero file=- off=%llx fs=0 ms=%u tz=%u gp=%u ok=1\n",
                   index - 1U, index,
                   static_cast<unsigned long long>(targetOffset),
                   entry.header.memsz, entry.tailZero, entry.gapBefore);
+            IOLog("CheeseburgerUfs: CUFSMODRHY seg=%02u ph=%02u sha256=zero hash=1 dst=1 zero=1 clusters=0 us=0 ok=1\n",
+                  index - 1U, index);
         } else {
             failedName = entry.file != nullptr ? entry.file : "invalid";
             reason = "segment-kind";
@@ -2760,18 +2764,21 @@ done:
     setNumberProperty(this, "ufs-modem-rehearse-failed-ph", failedPh);
     setProperty("ufs-modem-rehearse-failed-name", failedName);
     setProperty("ufs-modem-rehearse-reason", reason);
-    IOLog("CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u segs=%u files=%u zero=%u file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu peak=%llu window=%u reads=%u blocks=%llu us=%llu failed-ph=%u name=%s reason=%s cleanup=%u\n",
-          ok ? 1U : 0U, stage, completedSegments, completedFiles, completedZero,
+    IOLog("CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u reason=%s cleanup=%u segs=%u files=%u zero=%u failed-ph=%u name=%s\n",
+          ok ? 1U : 0U, stage, reason, cleanupOk ? 1U : 0U,
+          completedSegments, completedFiles, completedZero,
+          failedPh, failedName);
+    IOLog("CheeseburgerUfs: CUFSMODRHY bytes file=%llu mem=%llu tail=%llu gaps=%llu span=%llu\n",
           static_cast<unsigned long long>(completedFileBytes),
           static_cast<unsigned long long>(completedMemBytes),
           static_cast<unsigned long long>(completedTailZero),
           static_cast<unsigned long long>(completedGapBytes),
-          static_cast<unsigned long long>(plan.summary.spanBytes),
-          static_cast<unsigned long long>(kModemRehearsePeakBufferBytes),
+          static_cast<unsigned long long>(plan.summary.spanBytes));
+    IOLog("CheeseburgerUfs: CUFSMODRHY res peak=%u win=%u reads=%u blocks=%llu us=%llu\n",
+          static_cast<unsigned>(kModemRehearsePeakBufferBytes),
           kModemRehearseWindowBytes, reads,
           static_cast<unsigned long long>(blocksRead),
-          static_cast<unsigned long long>(totalUs), failedPh, failedName,
-          reason, cleanupOk ? 1U : 0U);
+          static_cast<unsigned long long>(totalUs));
     return ok;
 }
 

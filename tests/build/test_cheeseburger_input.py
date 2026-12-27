@@ -617,13 +617,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         test = (ROOT / 'tests/macos/cheeseburger_mss_load_core.cpp').read_text(encoding='utf-8')
         for token in ('ShareHlosAndMss', 'ReturnSharedToHlos', 'ReturnMssToHlos',
                       'HandoffSharedToMss', 'MbaReturnPending', 'ModemReturnPending',
-                      'ScmOwnership::Unknown', 'confirmedOwnership',
-                      'ScmOwnership::HlosOnly', 'onAuthTimeout'):
+                      'ScmOwnership::Unknown', 'OwnershipEvidence',
+                      'validateOwnershipEvidence', 'MissingSource',
+                      'PartialCoverage', 'DifferentBoot', 'Stale',
+                      'OwnershipMismatch', 'ScmOwnership::HlosOnly',
+                      'onAuthTimeout'):
             self.assertIn(token, header)
         for token in ('ShareReclaimFlow', 'MssLoadFlow', 'SharedRollbackPending',
                       'CompleteAuthFailedReturned', 'CompleteMssOwned',
-                      'MbaReturnResult', 'onAuthAmbiguous', 'unprovenOwnership',
-                      'ScmOwnership::Unknown'):
+                      'MbaReturnResult', 'onAuthAmbiguous', 'validEvidence',
+                      'missingSource', 'partial', 'conflict', 'stale',
+                      'differentBoot', 'wrongOwner'):
             self.assertIn(token, test)
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('#include "CheeseburgerMssLoadCore.h"', source)
