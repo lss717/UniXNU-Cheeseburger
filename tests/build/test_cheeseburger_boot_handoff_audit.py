@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import struct
 import tempfile
 import unittest
 
@@ -27,6 +28,9 @@ class CheeseburgerBootHandoffAuditTests(unittest.TestCase):
                b'TzAppsRegnAddr = 0x86D00000\nTzAppsRegnSize = 0x02200000\n')
         tz = (b'prefix\0QC_IMAGE_VERSION_STRING=TZ.TEST\0'
               b'MSS_MPU\0MSS_Q6_MPU\0')
+        tz += b'\0' * ((-len(tz)) % 4)
+        tz += struct.pack('<IIIIII', 0x02000C03, 1, 1, 0x1C000100, 0, 0)
+        tz += struct.pack('<IIIIII', 0x02000C16, 0x1117, 0x101, 0x1C000200, 0, 0)
         hyp = b'prefix\0QC_IMAGE_VERSION_STRING=HYP.TEST\0hyp_pil_init_image\0'
         rows = [
             ('xbl', 'xbl.elf', 1, xbl),
@@ -60,6 +64,13 @@ class CheeseburgerBootHandoffAuditTests(unittest.TestCase):
             self.assertEqual(mmap['nearest_upper_entry']['label'], 'DXE Heap')
             self.assertEqual(mmap['tz_apps_region']['base'], '0x86d00000')
             self.assertTrue(report['tz']['mss_xpu_blocks_named']['MSS_MPU'])
+            dispatch = report['tz']['scm_memory_protection_dispatch']
+            self.assertEqual(dispatch['mp_command_count'], 2)
+            names = [item['name'] for item in dispatch['mp_commands']]
+            self.assertIn('TZ_MEM_PROTECT_GET_PTBL_MEM_SIZE', names)
+            self.assertIn('HYP_MEM_PROTECT_ASSIGN', names)
+            self.assertFalse(dispatch['ownership_query_command_present'])
+            self.assertEqual(dispatch['unknown_mp_commands'], [])
             d = report['prior_android_dmesg']
             self.assertTrue(d['serial_match'])
             self.assertEqual(d['androidboot_mode'], 'fastboot')
@@ -78,6 +89,7 @@ class CheeseburgerBootHandoffAuditTests(unittest.TestCase):
             self.assertFalse(integrated['load_flow_ready'])
             self.assertIsNotNone(integrated['offline_boot_handoff_audit'])
             self.assertFalse(integrated['offline_boot_handoff_audit']['target_covered_by_named_xbl_memory_map'])
+            self.assertFalse(integrated['offline_boot_handoff_audit']['mp_ownership_query_command_present'])
 
     def test_tampered_artifact_is_reported_not_accepted(self):
         blob = b'QC_IMAGE_VERSION_STRING=BOOT.BAD\0'

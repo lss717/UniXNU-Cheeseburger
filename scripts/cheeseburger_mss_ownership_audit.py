@@ -179,6 +179,8 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         xbl_map = artifact_report.get('xbl', {}).get('memory_map', {})
         dmesg = artifact_report.get('prior_android_dmesg') or {}
         dmesg_facts = dmesg.get('facts') or {}
+        mp_dispatch = (artifact_report.get('tz', {}).get(
+            'scm_memory_protection_dispatch') or {})
         boot_audit_summary = {
             'path': str(boot_audit),
             'sha256': sha256_file(boot_audit),
@@ -194,6 +196,9 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
                 (dmesg_facts.get('removed_dma_pool') or {}).get('present'),
             'prior_dmesg_mss_assignment':
                 (dmesg_facts.get('mss_device_assignment') or {}).get('present'),
+            'mp_ownership_query_command_present':
+                mp_dispatch.get('ownership_query_command_present'),
+            'mp_command_count': mp_dispatch.get('mp_command_count'),
             'ownership': artifact_report.get('classification', {}).get('ownership'),
             'runtime_owner_evidence_present':
                 artifact_report.get('classification', {}).get(
@@ -277,7 +282,8 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
     if boot_audit_summary is not None:
         blockers.append(
             'matching boot artifacts were inspected, but named XBL memory-map entries '
-            'omit the target and prior Android removed-dma-pool assignment is not XPU ownership')
+            'omit the target, prior Android removed-dma-pool assignment is not XPU '
+            'ownership, and the TZ dispatch table has no per-range owner-query syscall')
 
     return {
         'schema': 1,
@@ -304,7 +310,7 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         },
         'acquisition_plan': [
             'Matching 200908 XBL/TZ/HYP/ABL artifacts were inspected; they contain no same-boot full-range XPU owner record and their named XBL memory-map entries do not cover the target.',
-            'Find a vendor-supported read-only SCM ownership query or add an independently approved same-boot observation that covers all of [0x8d000000,0x94000000) and records bootSessionId, timestamp, conflict state and owners.',
+            'The matching TZ dispatch table exposes no per-range ownership-query command; do not treat assign/toggle commands as queries. Obtain an actual same-boot bootloader/TZ handoff owner record or independently review a read-only hardware observation.',
             'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions or prior-boot dmesg as substitutes.',
         ] if boot_audit_summary is not None else [
             'Obtain the actual boot-mode handoff evidence for this fastboot temporary boot (ABL/TZ log or matching bootloader image analysis). No matching bootloader/TZ artifact is present in this workspace.',
@@ -313,7 +319,7 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         ],
         'static_audit_exhausted': True,
         'do_not_rerun_until': 'new same-boot runtime or bootloader/TZ handoff evidence is supplied',
-        'next_offline_work': ('matching boot artifacts were inspected; design or locate a read-only same-boot ownership query without issuing share/reclaim'
+        'next_offline_work': ('matching boot artifacts were inspected and no supported per-range SCM ownership query exists; audit a safe boot-handoff record or independently reviewed read-only hardware observation path without issuing share/reclaim'
                               if boot_audit_summary is not None else
                               'inspect matching bootloader/TZ or a read-only ownership-query interface; no such artifact/interface is available in the current tree'),
     }

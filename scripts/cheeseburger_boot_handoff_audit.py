@@ -39,6 +39,24 @@ SELECTED_BOOT_FILES = {
 }
 ROOT = Path(__file__).resolve().parents[1]
 
+SCM_MP_SERVICE = 0x0C
+SCM_MP_COMMAND_NAMES = {
+    0x02: 'TZ_RESTORE_SEC_CFG',
+    0x03: 'TZ_MEM_PROTECT_GET_PTBL_MEM_SIZE',
+    0x04: 'TZ_MEM_PROTECT_PTBL_MEM_INIT',
+    0x05: 'TZ_MEM_PROTECT_SET_CP_POOL_SIZE',
+    0x0E: 'TZ_CONFIG_XPU_VIOLATION_ERR_FATAL',
+    0x0F: 'TZ_MEM_PROTECT_SD_CTRL_DEPRECATED',
+    0x16: 'HYP_MEM_PROTECT_ASSIGN',
+    0x17: 'TZ_MEM_PROTECT_TAGVM',
+    0x18: 'HYP_SID_PROTECT_ASSIGN',
+    0x19: 'TZ_ASSIGN_IO_RANGE',
+    0x23: 'TZ_ENABLE_TOGGLE_XPU',
+}
+SCM_MP_MUTATING_COMMANDS = {
+    0x02, 0x04, 0x05, 0x0F, 0x16, 0x17, 0x18, 0x19, 0x23,
+}
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -76,6 +94,79 @@ def _literal_range_pair_present(data: bytes) -> bool:
                     if data[offset:offset + other_width] in other_pat:
                         return True
     return False
+
+
+def _elf64_exec_ranges(data: bytes) -> list[tuple[int, int]]:
+    if len(data) < 64 or data[:4] != b'\x7fELF' or data[4] != 2:
+        return [(0x1c000000, 0x1c200000)]
+    endian = '<' if data[5] == 1 else '>'
+    phoff = struct.unpack_from(endian + 'Q', data, 32)[0]
+    phentsize = struct.unpack_from(endian + 'H', data, 54)[0]
+    phnum = struct.unpack_from(endian + 'H', data, 56)[0]
+    ranges = []
+    for index in range(phnum):
+        offset = phoff + index * phentsize
+        p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz = struct.unpack_from(
+            endian + 'IIQQQQ', data, offset)
+        if p_type == 1 and (p_flags & 4) and p_filesz:
+            ranges.append((p_vaddr, p_vaddr + p_filesz))
+    return ranges
+
+
+def _scm_mp_dispatch_audit(data: bytes) -> dict:
+    exec_ranges = _elf64_exec_ranges(data)
+    records = []
+    for offset in range(0, len(data) - 23, 4):
+        ident, param_id, flags, handler, zero1, zero2 = struct.unpack_from(
+            '<IIIIII', data, offset)
+        if (ident & 0xFEFF0000) != 0x02000000:
+            continue
+        if zero1 != 0 or zero2 != 0:
+            continue
+        if not any(start <= handler < end for start, end in exec_ranges):
+            continue
+        records.append({
+            'file_offset': offset,
+            'id': ident,
+            'service': (ident >> 8) & 0xFF,
+            'command': ident & 0xFF,
+            'param_id': param_id,
+            'flags': flags,
+            'handler': handler,
+        })
+    unique = {}
+    for record in records:
+        key = (record['id'], record['flags'], record['handler'])
+        unique.setdefault(key, record)
+    all_records = sorted(unique.values(), key=lambda item: item['id'])
+    mp = [item for item in all_records if item['service'] == SCM_MP_SERVICE]
+    for item in mp:
+        item['name'] = SCM_MP_COMMAND_NAMES.get(item['command'], 'unknown')
+        item['classified'] = item['command'] in SCM_MP_COMMAND_NAMES
+        item['mutating'] = item['command'] in SCM_MP_MUTATING_COMMANDS
+    unknown = [item for item in mp if not item['classified']]
+    query_candidates = [
+        item for item in mp if item['command'] in (0x03, 0x0E)
+    ]
+    return {
+        'dispatch_record_count': len(all_records),
+        'memory_protection_service': f'0x{SCM_MP_SERVICE:x}',
+        'mp_command_count': len(mp),
+        'mp_commands': mp,
+        'unknown_mp_commands': unknown,
+        'all_mp_commands_classified': not unknown,
+        'ownership_query_command_present': False if not unknown else None,
+        'query_like_commands': query_candidates,
+        'mutating_mp_commands': [
+            {'command': item['command'], 'name': item['name']}
+            for item in mp if item['mutating']
+        ],
+        'conclusion': (
+            'the matching TZ dispatch table registers no per-range VMID/owner query; '
+            '0x03 returns multimedia page-table memory size and 0x0e is the XPU '
+            'violation-fatal policy interface'
+            if not unknown else 'unknown memory-protection commands prevent a complete conclusion'),
+    }
 
 
 def _version_strings(data: bytes) -> list[str]:
@@ -204,6 +295,7 @@ def audit_boot_artifacts(ops_path: Path, settings_path: Path,
             'MSS_Q6_MPU': b'MSS_Q6_MPU' in tz,
         },
         'full_range_literal_pair_in_static_image': _literal_range_pair_present(tz),
+        'scm_memory_protection_dispatch': _scm_mp_dispatch_audit(tz),
         'note': ('MSS_MPU/MSS_Q6_MPU names identify XPU register blocks; '
                  'they are not a same-boot ownership record'),
     }
@@ -256,7 +348,7 @@ def audit_boot_artifacts(ops_path: Path, settings_path: Path,
         'load_flow_ready': False,
         'runtime_owner_evidence_present': False,
         'accepted_source_class': None,
-        'reason': 'boot artifacts and prior-boot dmesg do not record current XPU owner',
+        'reason': 'boot artifacts, prior-boot dmesg and the static TZ dispatcher do not provide current XPU owner',
     }
     return {
         'schema': 1,
@@ -283,10 +375,11 @@ def audit_boot_artifacts(ops_path: Path, settings_path: Path,
             'XBL named memory-map entries do not cover the target range; the range lies before the 0x94000000 DXE heap entry',
             'prior Android dmesg shows the same range as a 112 MiB removed-dma-pool assigned to qcom,mss and a separate MBA pool',
             'Linux removed-dma-pool assignment is memory-management state, not an XPU ownership query',
-            'no same-boot bootloader/TZ handoff owner record or SCM query result is present',
+            'no same-boot bootloader/TZ handoff owner record is present',
+            'the matching TZ dispatch table has no per-range ownership-query command; the available memory-protection syscalls assign/lock/map or configure XPU state',
         ],
         'next_required_evidence': [
-            'same-boot full-range XPU owner result from bootloader/TZ handoff or a read-only SCM query',
+            'same-boot full-range XPU owner result from an actual bootloader/TZ handoff record or an independently reviewed read-only hardware observation',
             'boot session id, observation timestamp/age, conflict state, and owner for every required component',
         ],
         'static_artifacts_do_not_open_gate': True,

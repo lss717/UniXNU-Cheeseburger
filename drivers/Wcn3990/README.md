@@ -2463,6 +2463,18 @@ is in the unnamed hole after `SMEM` and immediately below `DXE Heap`. TZ names
 the `MSS_MPU` and `MSS_Q6_MPU` XPU blocks, but the static image contains no
 full-range owner pair and those block names are not a runtime ownership record.
 
+The matching TZ image's SCM dispatch table contains 90 records, including 11
+registered commands for the memory-protection service (`0x0c`): `0x02`
+RESTORE_SEC_CFG, `0x03` GET_PTBL_MEM_SIZE, `0x04` PTBL_MEM_INIT, `0x05`
+SET_CP_POOL_SIZE, `0x0e` XPU violation-fatal policy, `0x0f` deprecated secure
+display control, `0x16` `HYP_MEM_PROTECT_ASSIGN`, `0x17` TAGVM, `0x18`
+HYP_SID_PROTECT_ASSIGN, `0x19` ASSIGN_IO_RANGE, and `0x23`
+ENABLE_TOGGLE_XPU. None returns the current per-range VMID/owner: `0x03`
+only sizes multimedia page-table memory, `0x0e` only configures/reports the
+violation-fatal policy, `0x16`/`0x18`/`0x19` mutate ownership or assignment,
+and `0x23` toggles XPU state. This matching firmware therefore exposes **no
+supported read-only SCM ownership query**.
+
 The same-device prior Android dmesg (serial `16149951`, SHA-256
 `e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1`)
 shows `modem_region@8cc00000` at `0x8d000000` size 112 MiB, as a
@@ -2473,14 +2485,16 @@ not provide a same-boot XPU owner, boot-session observation or SCM result, and
 the boot artifacts do not flip `confirmedOwnership` to `HlosOnly`.
 
 The reproducible report is `boot-handoff-audit.json` (SHA-256
-`327937b3ce7d7f75ffebc9ee4cd623f2512c9b53d7f2549a890499407c13c31b`), and
+`8cb87dcf01f25fc7d94d92a06b8c2f65555404d372ceb5ef8e6e8e5f9badd876`), and
 the combined A7 ownership report is `ownership-audit-a7.json` (SHA-256
-`5b6cb1a357d1894e4ddd295e31f93e51bc504cb64185c4a55e41aa7a2a3dd5f0`). Both
+`d27731d07e8866cf62cea655ec8bd956dd35225bf579921baed1bd8bc2132d23`). Both
 remain outside Git with the other firmware-analysis outputs. The result is
 still `ownership=unknown`, `share_reclaim_allowed=false`,
-`load_flow_ready=false`. The next required evidence is a same-boot read-only
-XPU-owner query or equivalent bootloader/TZ handoff record; boot artifacts and
-prior Android logs must not be treated as that record.
+`load_flow_ready=false`. Because this TZ exposes no per-range owner-query
+syscall, the next required evidence is an actual same-boot bootloader/TZ
+handoff owner record or an independently reviewed read-only hardware
+observation; boot artifacts and prior Android logs must not be treated as that
+record.
 
 ### A6c build and read-back
 
