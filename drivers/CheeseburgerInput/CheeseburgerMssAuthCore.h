@@ -146,6 +146,7 @@ enum class LayoutError : uint8_t {
     FileShape,
     Alignment,
     Summary,
+    Metadata,
 };
 
 struct LayoutSummary {
