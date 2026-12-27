@@ -342,3 +342,15 @@ withdrawal path, and do not use `MxVoteManager`. The A2b.10 owner gate makes
 W1 selection/ring touch, a second reader/writer, and missing global ownership
 proof explicit blockers; the report remains `hardware_access=false` and
 `runtime_write_permit=false`.
+
+
+## A2b.11 shared RPM owner hand-off replay
+
+`20g81-a2b11-shared-rpm-owner.json` pins the A2b.11 owner core and its host
+replay regression. It records one private `RpmSingleReaderChannel`, one-shot
+production arming, one-shot MX channel hand-off, persistent W1/raw
+quarantine, and four fixed expected request frames with values
+`128/1/64/0`. It also records the important limitation that two separately
+constructed channels can still claim one raw transport, so global
+single-reader/writer evidence remains mandatory. The file is offline evidence
+only, with `hardware_access=false` and `runtime_write_permit=false`.

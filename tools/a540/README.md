@@ -185,6 +185,14 @@ unbound transport, missing RX dispatch, or non-quiescent rings block the power
 lease before any provider or MX step. It is not a production RPM owner and
 does not authorize a second channel.
 
+The A2b.11 hand-off core is in
+[A540-GPU-A2B11-SHARED-RPM-OWNER-CORE.md](A540-GPU-A2B11-SHARED-RPM-OWNER-CORE.md).
+`CheeseburgerSharedRpmOwnerCore.h` owns one private `RpmSingleReaderChannel`,
+installs production ownership at most once after all A2b.10 evidence passes,
+and hands the channel to `MxVoteManager` only once. W1 raw selection or ring
+touch latches quarantine; the raw transport is never exposed. The host replay
+uses four fixed wire vectors (`128/1/64/0`) and is not a production transport.
+
 ## Committed evidence
 
 [evidence](evidence/README.md) stores the compact AIR module index and the
