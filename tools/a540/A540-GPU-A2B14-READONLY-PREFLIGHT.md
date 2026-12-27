@@ -133,3 +133,37 @@ Remaining blockers before any write work:
 
 Do not turn a successful A2b.14 read into a voltage/clock permit, do not send
 an RPM/PMIC write, and do not touch Wi-Fi/Data.
+
+## Mac image verification (not yet run on hardware)
+
+The test image was built from GPU commit `a673ac19e0861509f6af2caf30c296a3d0ba4ec7`
+in the independent Mac worktree `/Users/lss/ios16/UniXNU-gpu`. The temporary
+board change enabled `debug=true`, `serial=true`, `cufsroot=1`,
+`offline-scaler-cpu=1` and `cb-gpu-a2b14=1`; `sheng-data-persist=2`,
+`gpu-addon=1` and the default 40g seed were retained. The original board file
+was restored byte-for-byte (`a1ad52fe0c866e74e1e1204fa0d61c10e692ac10847742409bf36051bdd22825`)
+and the Mac worktree was clean after the build.
+
+- Windows image copy: `img/ab-runs/gpu-a2b14-readonly-a673ac19-20261227-2120/cheeseburger-a673ac19-20g81-gpu-a2b14-readonly.img`
+  (81,383,424 bytes; SHA-256
+  `529fb9a0dbddb5ed8401bd69dd432c2ea4bc6062f882c60c5c49152bae7b65a4`).
+- kernel `a0a2b06010eee339dc3878e9cbae9fb100383df3c80ee0bb0e67f51b689b3b92`;
+  payload kernel `3ce81e718607320047557ee88190f25a968eb15c3a68aee29be4acf33476e8ce`;
+  payload `61fd92cc177dc563f4dc3d35aa5f75b9d962013f813367ac51ee8ff0c753cad4`;
+  ADT `7967d9a2a113d7dddd2c0936d1616709301ad92cf03785a719b592e8ba682d3c`;
+  trust cache `b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290`;
+  existing GPU addon `f67fd641297673e27831303b113a989d848732f59d52ddee6cc37be2dd0f1a6a`.
+- Command line: `cufsroot=1 offline-scaler-cpu=1 cb-gpu-a2b14=1 ... gpu-addon=1 ... sheng-data-persist=2`;
+  1,003 bytes with NUL 1,004/1,024. No `w1`, no other `cb-gpu-*` probe.
+- Final ADT: board id `oneplus,cheeseburger`, `compatible` includes
+  `qcom,msm8998`, `/chosen/unixnu-log` `debug=1 serial=1 sinks=2`, trust-cache
+  mapping present. `verify-cheeseburger-boot.py` reports payload/kernel/ADT/
+  trust matches, trust valid, and 25 extracted `CB-GA2B14`/bootarg strings
+  with every required format template and no missing templates.
+- Windows copy: 24 files, every file SHA-256 matched the Mac run directory.
+  `build-info.json`, `image-check.json`, `verify.json`, `probe-evidence.txt`
+  and the raw build/verify logs are stored in that run directory.
+
+This image is ready for a **single explicitly authorized read-only boot**; it
+has not been started on the phone. Stop on any non-`ok` result, fault, timeout,
+unexpected mapping/owner/consumer/lane state, or any nonzero write counter.
