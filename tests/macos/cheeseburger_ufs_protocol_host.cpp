@@ -3,8 +3,10 @@
 #include <fstream>
 #include <string>
 #include "CheeseburgerUfsProtocol.h"
+#include "CheeseburgerModemManifest.h"
 
 namespace ufs = cheeseburger_ufs_protocol;
+namespace modem = cheeseburger_ufs_modem_manifest;
 
 #define CHECK(condition) do { \
 	if (!(condition)) { \
@@ -216,6 +218,72 @@ int main(int argc, char **argv)
 	CHECK(ufs::parse_shngroot_manifest(altered, 0x400000, &root_manifest));
 	CHECK(root_manifest.window_count == 1);
 	CHECK(std::strcmp(root_manifest.windows[0].name, "SystemOS") == 0);
+
+	CHECK(modem::kFileCount == 25U);
+	CHECK(modem::kTotalBytes == 56674085ULL);
+	CHECK(modem::kMaxFileBytes == 18860848U);
+	CHECK(std::strlen(modem::kCanonicalManifestSha256) == 64U);
+	uint64_t manifest_bytes = 0ULL;
+	uint32_t manifest_max = 0U;
+	for (uint32_t i = 0; i < modem::kFileCount; ++i) {
+		CHECK(std::strncmp(modem::kFiles[i].name, "MODEM.B", 7) == 0);
+		CHECK(std::strlen(modem::kFiles[i].short_name) == 11U);
+		CHECK(modem::kFiles[i].size != 0U);
+		manifest_bytes += modem::kFiles[i].size;
+		if (modem::kFiles[i].size > manifest_max) {
+			manifest_max = modem::kFiles[i].size;
+		}
+		for (uint32_t j = 0; j < i; ++j) {
+			CHECK(std::strcmp(modem::kFiles[i].name, modem::kFiles[j].name) != 0);
+			CHECK(std::strcmp(modem::kFiles[i].short_name, modem::kFiles[j].short_name) != 0);
+		}
+	}
+	CHECK(manifest_bytes == modem::kTotalBytes);
+	CHECK(manifest_max == modem::kMaxFileBytes);
+	CHECK(std::strcmp(modem::kFiles[0].name, "MODEM.B02") == 0);
+	CHECK(modem::kFiles[0].size == 8496U);
+	CHECK(modem::kFiles[0].sha256[0] == 0x37U && modem::kFiles[0].sha256[31] == 0xaaU);
+	CHECK(std::strcmp(modem::kFiles[10].name, "MODEM.B12") == 0);
+	CHECK(modem::kFiles[10].size == 18860848U);
+	CHECK(modem::kFiles[10].sha256[0] == 0xf1U && modem::kFiles[10].sha256[31] == 0xadU);
+	CHECK(std::strcmp(modem::kFiles[24].name, "MODEM.B28") == 0);
+	CHECK(modem::kFiles[24].size == 429824U);
+	CHECK(modem::kFiles[24].sha256[0] == 0xf8U && modem::kFiles[24].sha256[31] == 0xfeU);
+
+	uint32_t cluster_count = 0U;
+	CHECK(ufs::fat16_cluster_count_for_size(1U, 16384U, &cluster_count));
+	CHECK(cluster_count == 1U);
+	CHECK(ufs::fat16_cluster_count_for_size(16384U, 16384U, &cluster_count));
+	CHECK(cluster_count == 1U);
+	CHECK(ufs::fat16_cluster_count_for_size(16385U, 16384U, &cluster_count));
+	CHECK(cluster_count == 2U);
+	CHECK(!ufs::fat16_cluster_count_for_size(0U, 16384U, &cluster_count));
+	CHECK(!ufs::fat16_cluster_count_for_size(1U, 0U, &cluster_count));
+
+	uint8_t fat_table[16384] = {};
+	put_le16_local(fat_table + 2U * 2U, 3U);
+	put_le16_local(fat_table + 3U * 2U, 0xffffU);
+	put_le16_local(fat_table + 4U * 2U, 0U);
+	put_le16_local(fat_table + 5U * 2U, 0xfff7U);
+	put_le16_local(fat_table + 6U * 2U, 0xfff0U);
+	uint32_t next_cluster = 0U;
+	bool eoc = false;
+	CHECK(ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 2U,
+	    &next_cluster, &eoc));
+	CHECK(next_cluster == 3U && !eoc);
+	CHECK(ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 3U,
+	    &next_cluster, &eoc));
+	CHECK(eoc);
+	CHECK(!ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 4U,
+	    &next_cluster, &eoc));
+	CHECK(!ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 5U,
+	    &next_cluster, &eoc));
+	CHECK(!ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 6U,
+	    &next_cluster, &eoc));
+	CHECK(!ufs::fat16_table_next_cluster(fat_table, sizeof(fat_table), 1U,
+	    &next_cluster, &eoc));
+	CHECK(!ufs::fat16_table_next_cluster(fat_table, 2U, 2U,
+	    &next_cluster, &eoc));
 
 	uint8_t gpt_entries[ufs::kModemGptEntryCount * ufs::kModemGptEntrySize];
 	uint8_t primary_header[ufs::kTargetBlockBytes];

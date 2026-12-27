@@ -13,6 +13,9 @@
 // as a read-only IOBlockStorageDevice for IOStorageFamily and APFS discovery.
 // With cufsmodem=1 it also runs a bounded, default-off read-only check of the
 // verified LUN 4 modem GPT, FAT16 BPB, directory entries and build-ID file.
+// With cufsmodemverify=1 (and cufsroot/cufsmodem already enabled), a detached
+// diagnostic thread reads all 25 AM segment files through the same LUN 4
+// transport and verifies each length and SHA-256 in bounded ordinary memory.
 
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -21,6 +24,7 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOService.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
+#include <kern/clock.h>
 #include <kern/task.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
@@ -35,6 +39,7 @@
 #include <sys/types.h>
 #include "CheeseburgerUfs.h"
 #include "CheeseburgerUfsProtocol.h"
+#include "CheeseburgerModemManifest.h"
 
 #ifndef CHEESEBURGER_UFS_BUILD_ID
 #define CHEESEBURGER_UFS_BUILD_ID "unqualified"
@@ -90,6 +95,7 @@ enum class UfsNodeRole {
 };
 
 namespace ufs = cheeseburger_ufs_protocol;
+namespace modem = cheeseburger_ufs_modem_manifest;
 
 constexpr char kBuildId[] = CHEESEBURGER_UFS_BUILD_ID;
 bool gAllowUnverifiedRoot = false;
@@ -107,6 +113,23 @@ constexpr uint32_t kModemPrimaryEntryBytes =
     ufs::kModemGptEntryCount * ufs::kModemGptEntrySize;
 static_assert(kModemPrimaryEntryBytes * 2U == kModemDiagnosticScratchBytes,
     "modem GPT primary/backup scratch layout changed");
+constexpr uint32_t kModemVerifyFatBytes =
+    ufs::kModemFatSizeSectors * ufs::kModemFatSectorBytes;
+constexpr uint32_t kModemVerifyFatTablesBytes =
+    ufs::kModemFatCount * kModemVerifyFatBytes;
+constexpr uint32_t kModemVerifyDirectoryBytes = ufs::kModemFatClusterBytes;
+constexpr uint64_t kModemVerifyPeakBufferBytes =
+    static_cast<uint64_t>(kModemVerifyFatTablesBytes) +
+    kModemVerifyDirectoryBytes + modem::kMaxFileBytes;
+constexpr uint32_t kModemVerifyMaxReads = 4096U;
+constexpr uint64_t kModemVerifyMaxBlocks = 16384ULL;
+constexpr uint32_t kModemVerifyMaxImageDirClusters = 64U;
+static_assert(kModemVerifyFatTablesBytes == 32768U,
+    "modem FAT mirror buffer changed");
+static_assert(kModemVerifyDirectoryBytes == 16384U,
+    "modem directory buffer changed");
+static_assert(kModemVerifyPeakBufferBytes == 18910000ULL,
+    "modem verification peak buffer changed");
 
 constexpr uint32_t kRegCapability = 0x00;
 constexpr uint32_t kRegInterruptStatus = 0x20;
@@ -425,6 +448,9 @@ private:
     bool readOnlyDiag_ = false;
     bool rootStorageEnabled_ = false;
     bool modemCheckEnabled_ = false;
+    bool modemCheckPassed_ = false;
+    bool modemVerifyEnabled_ = false;
+    uint32_t modemVerifyStarted_ = 0;
     uint32_t rootDiagnosticSeconds_ = 0;
     bool online_ = false;
     uint64_t capacityBlocks_ = 0;
@@ -442,6 +468,12 @@ private:
                          size_t destinationBytes, uint32_t *reads,
                          uint64_t *blocksRead);
     bool runModemPartitionCheck(uint32_t *stage, uint32_t *reads, uint64_t *blocksRead);
+    bool readModemVerifyBlocks(uint64_t lba, uint32_t blocks, uint8_t *destination,
+                               size_t destinationBytes, uint32_t *reads,
+                               uint64_t *blocksRead);
+    bool runModemVerify();
+    void startModemVerifyIfRequested();
+    static void modemVerifyThread(void *argument, wait_result_t);
     void publishRootWindows();
     static void publishRootWindowsThread(void *argument, wait_result_t);
 
@@ -1100,6 +1132,354 @@ bool CheeseburgerUfs::runModemPartitionCheck(uint32_t *outStage, uint32_t *outRe
     return ok;
 }
 
+bool CheeseburgerUfs::readModemVerifyBlocks(uint64_t lba, uint32_t blocks,
+                                             uint8_t *destination,
+                                             size_t destinationBytes,
+                                             uint32_t *reads,
+                                             uint64_t *blocksRead)
+{
+    if (lock_ == nullptr || dmaBytes_ == nullptr || destination == nullptr ||
+        reads == nullptr || blocksRead == nullptr || blocks == 0U ||
+        blocks > kMaxReadBlocks || lba < ufs::kModemPartitionFirstLba ||
+        lba > ufs::kModemPartitionLastLba ||
+        static_cast<uint64_t>(blocks - 1U) >
+            ufs::kModemPartitionLastLba - lba ||
+        *reads >= kModemVerifyMaxReads ||
+        *blocksRead > kModemVerifyMaxBlocks ||
+        static_cast<uint64_t>(blocks) > kModemVerifyMaxBlocks - *blocksRead) {
+        return false;
+    }
+    const uint64_t bytes = static_cast<uint64_t>(blocks) * kLogicalBlockBytes;
+    if (bytes > destinationBytes) {
+        return false;
+    }
+    ++*reads;
+    *blocksRead += blocks;
+    IOLockLock(lock_);
+    const bool ok = issueReadBlocks(lba, blocks, ufs::kModemLun);
+    if (ok) {
+        memcpy(destination, dmaBytes_ + kDataOffset, static_cast<size_t>(bytes));
+    }
+    IOLockUnlock(lock_);
+    return ok;
+}
+
+bool CheeseburgerUfs::runModemVerify()
+{
+    const uint64_t started = mach_absolute_time();
+    uint32_t stage = 1U;
+    uint32_t reads = 0U;
+    uint64_t blocksRead = 0ULL;
+    uint32_t completedFiles = 0U;
+    uint32_t failedFile = 0U;
+    uint64_t verifiedBytes = 0ULL;
+    bool ok = false;
+    const char *reason = "prerequisite";
+    uint8_t *fatTables = nullptr;
+    uint8_t *directory = nullptr;
+    uint8_t *staging = nullptr;
+    ufs::Fat16Geometry geometry = {};
+    ufs::Fat16Entry imageDirectory = {};
+    ufs::Fat16Entry targets[modem::kFileCount] = {};
+    bool seen[modem::kFileCount] = {};
+    uint32_t fatBytes = 0U;
+    uint32_t rootBytes = 0U;
+    uint32_t imageCluster = 0U;
+    uint64_t imageLba = 0ULL;
+    bool imageDone = false;
+
+    IOLog("CheeseburgerUfs: CUFSMODVFY start files=%u bytes=%llu peak=%llu max-reads=%u max-blocks=%llu\n",
+          modem::kFileCount, static_cast<unsigned long long>(modem::kTotalBytes),
+          static_cast<unsigned long long>(kModemVerifyPeakBufferBytes),
+          kModemVerifyMaxReads,
+          static_cast<unsigned long long>(kModemVerifyMaxBlocks));
+
+    if (!online_ || lock_ == nullptr || dmaBytes_ == nullptr ||
+        !rootStorageEnabled_ || !modemCheckEnabled_ || !modemCheckPassed_) {
+        stage = 1U;
+        reason = "prerequisite";
+        goto done;
+    }
+
+    stage = 2U;
+    fatTables = static_cast<uint8_t *>(IOMalloc(kModemVerifyFatTablesBytes));
+    directory = static_cast<uint8_t *>(IOMalloc(kModemVerifyDirectoryBytes));
+    staging = static_cast<uint8_t *>(IOMalloc(modem::kMaxFileBytes));
+    if (fatTables == nullptr || directory == nullptr || staging == nullptr) {
+        reason = "alloc";
+        goto done;
+    }
+
+    stage = 3U;
+    if (!readModemVerifyBlocks(ufs::kModemPartitionFirstLba, 1U, directory,
+                               kModemVerifyDirectoryBytes, &reads, &blocksRead) ||
+        !ufs::fat16_parse_modem_bpb(directory, kLogicalBlockBytes,
+                                    ufs::kModemPartitionBlocks, &geometry)) {
+        reason = "bpb";
+        goto done;
+    }
+    fatBytes = geometry.fat_size_sectors * geometry.bytes_per_sector;
+    if (fatBytes != kModemVerifyFatBytes ||
+        geometry.bytes_per_sector != kLogicalBlockBytes ||
+        geometry.sectors_per_cluster != ufs::kModemFatSectorsPerCluster) {
+        reason = "fat-geometry";
+        goto done;
+    }
+    if (!readModemVerifyBlocks(
+            ufs::kModemPartitionFirstLba + geometry.reserved_sectors,
+            geometry.fat_count * geometry.fat_size_sectors,
+            fatTables, kModemVerifyFatTablesBytes, &reads, &blocksRead)) {
+        reason = "fat-read";
+        goto done;
+    }
+    if (memcmp(fatTables, fatTables + fatBytes, fatBytes) != 0) {
+        reason = "fat-mirror";
+        goto done;
+    }
+
+    stage = 4U;
+    rootBytes = geometry.root_dir_sectors * kLogicalBlockBytes;
+    if (rootBytes > kModemVerifyDirectoryBytes ||
+        !readModemVerifyBlocks(
+            ufs::kModemPartitionFirstLba + geometry.root_dir_start_sector,
+            geometry.root_dir_sectors, directory, kModemVerifyDirectoryBytes,
+            &reads, &blocksRead) ||
+        !ufs::fat16_find_unique_short_entry(
+            directory, rootBytes, ufs::kModemImageDirectoryShortName,
+            &imageDirectory) ||
+        (imageDirectory.attributes & 0x18U) != 0x10U ||
+        imageDirectory.size != 0U || imageDirectory.first_cluster < 2U ||
+        imageDirectory.first_cluster >= geometry.data_clusters + 2U) {
+        reason = "root-image";
+        goto done;
+    }
+
+    stage = 5U;
+    imageCluster = imageDirectory.first_cluster;
+    for (uint32_t step = 0; step < kModemVerifyMaxImageDirClusters; ++step) {
+        if (!ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                    imageCluster, &imageLba) ||
+            !readModemVerifyBlocks(imageLba, geometry.sectors_per_cluster,
+                                   directory, kModemVerifyDirectoryBytes,
+                                   &reads, &blocksRead)) {
+            reason = "image-read";
+            goto done;
+        }
+        const uint32_t directoryBytes =
+            geometry.sectors_per_cluster * kLogicalBlockBytes;
+        for (uint32_t index = 0; index < modem::kFileCount; ++index) {
+            ufs::Fat16Entry entry = {};
+            if (!ufs::fat16_find_unique_short_entry(
+                    directory, directoryBytes, modem::kFiles[index].short_name,
+                    &entry)) {
+                continue;
+            }
+            if (seen[index]) {
+                failedFile = index + 1U;
+                stage = 6U;
+                reason = "duplicate-target";
+                goto done;
+            }
+            if ((entry.attributes & 0x18U) != 0U ||
+                entry.size != modem::kFiles[index].size ||
+                entry.first_cluster < 2U ||
+                entry.first_cluster >= geometry.data_clusters + 2U) {
+                failedFile = index + 1U;
+                stage = 6U;
+                reason = "target-metadata";
+                goto done;
+            }
+            targets[index] = entry;
+            seen[index] = true;
+        }
+        uint32_t next = 0U;
+        bool eoc = false;
+        if (!ufs::fat16_table_next_cluster(fatTables, fatBytes, imageCluster,
+                                           &next, &eoc)) {
+            reason = "image-fat";
+            goto done;
+        }
+        if (eoc) {
+            imageDone = true;
+            break;
+        }
+        imageCluster = next;
+    }
+    if (!imageDone) {
+        reason = "image-loop";
+        goto done;
+    }
+    for (uint32_t index = 0; index < modem::kFileCount; ++index) {
+        if (!seen[index]) {
+            failedFile = index + 1U;
+            stage = 6U;
+            reason = "missing-target";
+            goto done;
+        }
+    }
+
+    stage = 7U;
+    for (uint32_t index = 0; index < modem::kFileCount; ++index) {
+        const modem::FileRequirement &requirement = modem::kFiles[index];
+        const uint64_t fileStarted = mach_absolute_time();
+        const uint32_t fileReadsStarted = reads;
+        const uint64_t fileBlocksStarted = blocksRead;
+        uint32_t clustersNeeded = 0U;
+        if (!ufs::fat16_cluster_count_for_size(requirement.size,
+                                               geometry.cluster_bytes,
+                                               &clustersNeeded)) {
+            failedFile = index + 1U;
+            reason = "cluster-count";
+            goto done;
+        }
+        uint32_t cluster = targets[index].first_cluster;
+        uint32_t remaining = requirement.size;
+        uint32_t staged = 0U;
+        SHA256_CTX context;
+        uint8_t digest[32] = {};
+        SHA256_Init(&context);
+        for (uint32_t step = 0; step < clustersNeeded; ++step) {
+            uint64_t block = 0ULL;
+            if (!ufs::fat16_cluster_lba(geometry, ufs::kModemPartitionFirstLba,
+                                        cluster, &block) ||
+                !readModemVerifyBlocks(block, geometry.sectors_per_cluster,
+                                       directory, kModemVerifyDirectoryBytes,
+                                       &reads, &blocksRead)) {
+                failedFile = index + 1U;
+                stage = 7U;
+                reason = "file-read";
+                goto done;
+            }
+            const uint32_t take = remaining > geometry.cluster_bytes ?
+                geometry.cluster_bytes : remaining;
+            memcpy(staging + staged, directory, take);
+            SHA256_Update(&context, directory, take);
+            staged += take;
+            remaining -= take;
+
+            uint32_t next = 0U;
+            bool eoc = false;
+            if (!ufs::fat16_table_next_cluster(fatTables, fatBytes, cluster,
+                                               &next, &eoc)) {
+                failedFile = index + 1U;
+                stage = 7U;
+                reason = "file-fat";
+                goto done;
+            }
+            if (step + 1U < clustersNeeded) {
+                if (eoc) {
+                    failedFile = index + 1U;
+                    stage = 7U;
+                    reason = "chain-short";
+                    goto done;
+                }
+                cluster = next;
+            } else if (!eoc) {
+                failedFile = index + 1U;
+                stage = 7U;
+                reason = "chain-long";
+                goto done;
+            }
+            if ((reads & 0x3fU) == 0U) {
+                IOSleep(1);
+            }
+        }
+        if (remaining != 0U || staged != requirement.size) {
+            failedFile = index + 1U;
+            stage = 7U;
+            reason = "file-shape";
+            goto done;
+        }
+        SHA256_Final(digest, &context);
+        uint64_t fileNs = 0ULL;
+        absolutetime_to_nanoseconds(mach_absolute_time() - fileStarted, &fileNs);
+        const uint64_t fileUs = (fileNs + 500ULL) / 1000ULL;
+        if (memcmp(digest, requirement.sha256, sizeof(digest)) != 0) {
+            failedFile = index + 1U;
+            stage = 8U;
+            reason = "sha256";
+            goto done;
+        }
+        ++completedFiles;
+        verifiedBytes += requirement.size;
+        IOLog("CheeseburgerUfs: CUFSMODVFY f=%02u name=%s size=%u clusters=%u bytes=%u reads=%u blocks=%llu us=%llu hash=1\n",
+              index + 1U, requirement.name, requirement.size, clustersNeeded,
+              staged, reads - fileReadsStarted,
+              static_cast<unsigned long long>(blocksRead - fileBlocksStarted),
+              static_cast<unsigned long long>(fileUs));
+    }
+
+    stage = 0U;
+    reason = "ok";
+    ok = true;
+
+done:
+    if (fatTables != nullptr) IOFree(fatTables, kModemVerifyFatTablesBytes);
+    if (directory != nullptr) IOFree(directory, kModemVerifyDirectoryBytes);
+    if (staging != nullptr) IOFree(staging, modem::kMaxFileBytes);
+    uint64_t totalNs = 0ULL;
+    absolutetime_to_nanoseconds(mach_absolute_time() - started, &totalNs);
+    const uint64_t totalUs = (totalNs + 500ULL) / 1000ULL;
+    setNumberProperty(this, "ufs-modem-verify-stage", stage);
+    setProperty("ufs-modem-verify-ok", ok);
+    setNumberProperty(this, "ufs-modem-verify-files", completedFiles);
+    setNumberProperty(this, "ufs-modem-verify-bytes", verifiedBytes);
+    setNumberProperty(this, "ufs-modem-verify-reads", reads);
+    setNumberProperty(this, "ufs-modem-verify-blocks", blocksRead);
+    setNumberProperty(this, "ufs-modem-verify-elapsed-us", totalUs);
+    setNumberProperty(this, "ufs-modem-verify-peak-bytes", kModemVerifyPeakBufferBytes);
+    setNumberProperty(this, "ufs-modem-verify-failed-file", failedFile);
+    IOLog("CheeseburgerUfs: CUFSMODVFY done ok=%u stage=%u files=%u/%u bytes=%llu reads=%u blocks=%llu us=%llu peak=%llu failed=%u reason=%s\n",
+          ok ? 1U : 0U, stage, completedFiles, modem::kFileCount,
+          static_cast<unsigned long long>(verifiedBytes), reads,
+          static_cast<unsigned long long>(blocksRead),
+          static_cast<unsigned long long>(totalUs),
+          static_cast<unsigned long long>(kModemVerifyPeakBufferBytes),
+          failedFile, reason);
+    return ok;
+}
+
+void CheeseburgerUfs::startModemVerifyIfRequested()
+{
+    if (!modemVerifyEnabled_) {
+        return;
+    }
+    if (!rootStorageEnabled_ || !modemCheckEnabled_ || !modemCheckPassed_ ||
+        !online_ || lock_ == nullptr || dmaBytes_ == nullptr) {
+        setProperty("ufs-modem-verify-skipped", true);
+        setNumberProperty(this, "ufs-modem-verify-stage", 1U);
+        setProperty("ufs-modem-verify-ok", false);
+        IOLog("CheeseburgerUfs: CUFSMODVFY skip reason=prerequisite\n");
+        return;
+    }
+    if (__atomic_exchange_n(&modemVerifyStarted_, 1U, __ATOMIC_ACQ_REL) != 0U) {
+        return;
+    }
+    retain();
+    thread_t thread = nullptr;
+    if (kernel_thread_start(&CheeseburgerUfs::modemVerifyThread, this,
+                            &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    } else {
+        __atomic_store_n(&modemVerifyStarted_, 0U, __ATOMIC_RELEASE);
+        setProperty("ufs-modem-verify-skipped", true);
+        setNumberProperty(this, "ufs-modem-verify-stage", 9U);
+        setProperty("ufs-modem-verify-ok", false);
+        IOLog("CheeseburgerUfs: CUFSMODVFY skip reason=thread-start\n");
+        release();
+    }
+}
+
+void CheeseburgerUfs::modemVerifyThread(void *argument, wait_result_t)
+{
+    auto *owner = static_cast<CheeseburgerUfs *>(argument);
+    // Let the root/Data services settle after the published windows before
+    // issuing the full read-only sweep from a normal yielding context.
+    IOSleep(5000);
+    owner->runModemVerify();
+    owner->release();
+}
+
 static CheeseburgerUfs *gRootStorage = nullptr;
 
 class CheeseburgerShngrootWindow : public IOBlockStorageDevice {
@@ -1518,6 +1898,7 @@ void CheeseburgerUfs::publishRootWindowsThread(void *argument, wait_result_t)
 {
     auto *owner = static_cast<CheeseburgerUfs *>(argument);
     owner->publishRootWindows();
+    owner->startModemVerifyIfRequested();
     owner->release();
 }
 
@@ -1604,6 +1985,11 @@ bool CheeseburgerUfs::start(IOService *provider)
         modemCheckEnabled_ = modemCheck != 0U;
     }
     setProperty("ufs-modem-check-requested", modemCheckEnabled_);
+    unsigned modemVerify = 0;
+    if (PE_parse_boot_argn("cufsmodemverify", &modemVerify, sizeof(modemVerify))) {
+        modemVerifyEnabled_ = modemVerify != 0U;
+    }
+    setProperty("ufs-modem-verify-requested", modemVerifyEnabled_);
     unsigned unverifiedRoot = 0;
     gAllowUnverifiedRoot = PE_parse_boot_argn("cb-skip-cs", &unverifiedRoot,
         sizeof(unverifiedRoot)) && unverifiedRoot != 0;
@@ -1615,6 +2001,10 @@ bool CheeseburgerUfs::start(IOService *provider)
         controller_ = mapping_->getVirtualAddress();
         __atomic_store_n(&cheeseburger_ufs_controller_ready, 1, __ATOMIC_RELEASE);
         setProperty("ufs-node-role", "controller");
+        if (modemVerifyEnabled_ && !rootStorageEnabled_) {
+            setProperty("ufs-modem-verify-skipped", true);
+            IOLog("CheeseburgerUfs: CUFSMODVFY skip reason=requires-cufsroot-cufsmodem\n");
+        }
 
         if (readOnlyDiag_) {
             (void)runReadOnlyDiagnostic();
@@ -1645,7 +2035,7 @@ bool CheeseburgerUfs::start(IOService *provider)
                     uint32_t modemStage = 0;
                     uint32_t modemReads = 0;
                     uint64_t modemBlocks = 0;
-                    (void)runModemPartitionCheck(&modemStage, &modemReads, &modemBlocks);
+                    modemCheckPassed_ = runModemPartitionCheck(&modemStage, &modemReads, &modemBlocks);
                     if (!rootStorageEnabled_) {
                         restoreQueue();
                     }

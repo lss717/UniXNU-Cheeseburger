@@ -436,6 +436,7 @@ constexpr uint32_t kModemFatFirstDataSector =
 constexpr uint32_t kModemFatClusterBytes = kModemFatSectorBytes * kModemFatSectorsPerCluster;
 constexpr char kModemVerInfoShortName[] = "VERINFO    ";
 constexpr char kModemVersionFileShortName[] = "VER_INFOTXT";
+constexpr char kModemImageDirectoryShortName[] = "IMAGE      ";
 constexpr char kModemExpectedBuildId[] =
     "MPSS.AT.2.0.c4.7-00070-8998_GEN_PACK-2.271073.1.277412.1";
 constexpr char kModemExpectedMetaBuildId[] =
@@ -793,6 +794,42 @@ static inline bool fat16_cluster_lba(const Fat16Geometry &geometry,
         return false;
     }
     *lba = partition_first_lba + sector;
+    return true;
+}
+
+static inline bool fat16_cluster_count_for_size(uint32_t size, uint32_t cluster_bytes,
+    uint32_t *count)
+{
+    if (size == 0U || cluster_bytes == 0U || count == nullptr) {
+        return false;
+    }
+    const uint64_t clusters = (static_cast<uint64_t>(size) + cluster_bytes - 1U) /
+        cluster_bytes;
+    if (clusters == 0ULL || clusters > UINT32_MAX) {
+        return false;
+    }
+    *count = static_cast<uint32_t>(clusters);
+    return true;
+}
+
+static inline bool fat16_table_next_cluster(const uint8_t *table, size_t table_bytes,
+    uint32_t cluster, uint32_t *next, bool *eoc)
+{
+    if (table == nullptr || next == nullptr || eoc == nullptr || cluster < 2U ||
+        table_bytes < 4U || (table_bytes / 2U) <= cluster) {
+        return false;
+    }
+    const uint16_t value = get_le16(table + static_cast<size_t>(cluster) * 2U);
+    if (value >= 0xfff8U) {
+        *next = 0U;
+        *eoc = true;
+        return true;
+    }
+    if (value == 0U || value == 0xfff7U || (value >= 0xfff0U && value < 0xfff8U)) {
+        return false;
+    }
+    *next = value;
+    *eoc = false;
     return true;
 }
 
