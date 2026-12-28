@@ -133,6 +133,15 @@ backend before invoking `build.sh`.  It:
 - does not edit or skip the patch; the upstream `build.sh` still performs its
   own reverse-check / `git apply` before compiling.
 
+The firmware backend also prepends the selected `CLANG_BIN` directory to the
+child `PATH`.  The EDK2 tool definition runs `clang -fuse-ld=lld`; putting the
+selected prefix first makes a companion AArch64-LTO-capable `ld.lld` resolve
+from that prefix instead of an unrelated host linker.  On the build Mac the
+pre-existing toolchain had a host-only LLD, so a matching LLD 20.1.8 was built
+from the official release source against the installed MacPorts LLVM 20.1.8
+and linked at `~/.local/opt/unixnu-edk2/bin/ld.lld`.  This is a local toolchain
+dependency, not a committed binary.
+
 The older `--uefi out/feeds/edk2-msm8998-563bfa6d` path remains valid; when its
 target file is already LF, the helper is a no-op.
 
@@ -147,5 +156,29 @@ target file is already LF, the helper is a no-op.
   - `tests/build/test_firmware_toolchain.py` (6 new tests)
 - Windows: `tests/a540` 337 OK (1 skipped clang), `tests/build/test_cheeseburger*.py`
   110 OK, and the new firmware compatibility tests 6 OK.
-- Mac/default firmware/package verification is recorded after the code commit
-  and isolated GPU-worktree build.
+- Mac verification at code commit `b2d51f19`:
+  - `tests/a540` 337 OK (8 skipped); `tests/build/test_cheeseburger*.py`
+    110 OK (3 skipped); `tests/build/test_firmware_toolchain.py` 13 OK.
+  - `drivers/DarwinBoot/Test/test-adt-window.py` PASS (28 refusal cases).
+  - `scripts/build-cheeseburger-input.py` PASS; archive SHA-256
+    `8b5ffebd1d09b693b8cd6ee7bfb2b0a3c3ffba1c2eed0d5171b96c1614e917b5`.
+  - Default `./unixnu build firmware` PASS:
+    - `MSM8998PKG_UEFI.fd` SHA-256
+      `51aeb298d7eb7b95f5f1dbbb2524a2f73ac86be9e80979fec3023f178d5de23b`;
+    - `DarwinBoot.efi` SHA-256
+      `deabece05f6cc617b0e1ec9d9bb57c20357272eb4ec9e6f6b5ed8c3236e65350`;
+    - final FD contains `FVMAIN_COMPACT.Fv` at `0x8000`; its guided LZMA
+      section decompresses exactly to the saved guided dummy, which contains
+      `FVMAIN.Fv` at offset `8`; that `FVMAIN.Fv` embeds the exact DarwinBoot
+      PE bytes at offset `6604060`, containing both the ADT placeholder name
+      and `cb-gpu-a2b26=1`.
+  - Old-feed regression
+    `./unixnu build firmware --uefi out/feeds/edk2-msm8998-563bfa6d` PASS:
+    FD SHA-256 `87f90866b536e126fe838a65854febfb25859af519a0337b3e2370ff8838deb6`,
+    DarwinBoot SHA-256
+    `fa155a478f4e924229b911b1ff69c8e4a27b3c652ae4eb035882dd32f4a7cf93`
+    (identical to A2b27).
+  - `./unixnu build package` PASS; `UniXNU.efi` SHA-256
+    `697b9c9c082730852240275f305bd66ecbf9c9f08a18073e12c2c5bce90e50e6`.
+- Structured build evidence:
+  `tools/a540/evidence/20g81-a2b28-edk2-build-verification.json`.

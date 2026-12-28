@@ -1,0 +1,96 @@
+{
+  "darwinboot_adt_harness": {
+    "command": "python3 drivers/DarwinBoot/Test/test-adt-window.py",
+    "experiment": "exact 184-byte all-zero placeholder accepted; wrong/length/duplicate/nonzero placeholders refused",
+    "handoff": "WriteRpmObservation call remains gated by RpmObservation and located before ExitBootServices in the A2b27 host/static checks",
+    "ordinary_boot": "no observation write; RpmObservationGate false",
+    "refusal_cases": 28,
+    "result": "PASS"
+  },
+  "darwinboot_embedding_chain": {
+    "compact_contains_guided_fvmain_section_at": 73752,
+    "conclusion": "final FD embeds the expected DarwinBoot binary, which contains unixnu,rpm-boot-observation-v1 and cb-gpu-a2b26=1",
+    "darwinboot_pe_bytes": 77824,
+    "darwinboot_pe_in_fvmain_at": 6604060,
+    "darwinboot_pe_sha256": "deabece05f6cc617b0e1ec9d9bb57c20357272eb4ec9e6f6b5ed8c3236e65350",
+    "fd_contains_fvmain_compact_at": 32768,
+    "guided_lzma_decompresses_to_exact_dummy": true,
+    "marker_present_in_decompressed_fvmain": true,
+    "recovered_fvmain_in_decompressed_output_at": 8
+  },
+  "default_firmware_build": {
+    "command": "./unixnu build firmware",
+    "darwinboot_efi_sha256": "deabece05f6cc617b0e1ec9d9bb57c20357272eb4ec9e6f6b5ed8c3236e65350",
+    "fd": "out/feeds/edk2-msm8998-186b2512/workspace/Build/cheeseburger/DEBUG_CLANG38/FV/MSM8998PKG_UEFI.fd",
+    "fd_sha256": "51aeb298d7eb7b95f5f1dbbb2524a2f73ac86be9e80979fec3023f178d5de23b",
+    "feed": "out/feeds/edk2-msm8998-186b2512",
+    "fvmain_compact_sha256": "2ae5acd6ef73db819a76961416043647d70c42f2dbfba8e549a1774de82fa089",
+    "fvmain_sha256": "b5e2b1a6287b382d7af3f7d4fa900f06141b0d1e3ec435c81848a2b38837dac1",
+    "result": "PASS"
+  },
+  "hardware_access": false,
+  "host_core_and_regressions": {
+    "cheeseburger_input_archive_sha256": "8b5ffebd1d09b693b8cd6ee7bfb2b0a3c3ffba1c2eed0d5171b96c1614e917b5",
+    "cheeseburger_input_build": "PASS (-Werror arm64-apple-ios17.0 object audit)",
+    "firmware_toolchain_tests": {
+      "ran": 13,
+      "result": "OK"
+    },
+    "mac_a540_tests": {
+      "ran": 337,
+      "result": "OK",
+      "skipped": 8
+    },
+    "mac_build_cheeseburger_tests": {
+      "ran": 110,
+      "result": "OK",
+      "skipped": 3
+    },
+    "windows_a540_tests": {
+      "ran": 337,
+      "result": "OK",
+      "skipped": 1
+    },
+    "windows_build_cheeseburger_tests": {
+      "ran": 110,
+      "result": "OK"
+    }
+  },
+  "initial_clean_feed_failure": {
+    "edk2_submodule_commit": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
+    "failure": "git apply rejects clean CRLF-stored DefaultExceptionHandler.c at line 188",
+    "feed_commit": "c4cf20d68584d58553a45776f9273d59e026387b",
+    "patch": "Patches/h237-exception-context.patch",
+    "patch_sha256": "1967c81241c8b5f6a70668483423f6fdd1981d9567006987c6800948e6b87109"
+  },
+  "kind": "cheeseburger-gpu-a2b28-edk2-build-verification",
+  "local_toolchain_qualification": {
+    "built_lld": "/Users/lss/.local/opt/unixnu-lld20/bin/ld.lld",
+    "clang_bin": "/Users/lss/.local/opt/unixnu-edk2/bin",
+    "clang_version": "20.1.8",
+    "problem": "the pre-existing companion ld.lld path had no AArch64 LTO backend",
+    "repo_change_only": "firmware backend now puts CLANG_BIN first on PATH for clang -fuse-ld=lld",
+    "resolution": "built lld 20.1.8 from the matching release source against MacPorts LLVM 20.1.8 and linked it at the CLANG_BIN prefix"
+  },
+  "mac_worktree": {
+    "head": "b2d51f192eaaf7acf0435e5be125703bf3aed4c3",
+    "os": "macOS 15.8.2 x86_64",
+    "path": "/Users/lss/ios16/UniXNU-gpu"
+  },
+  "new_boot_image": false,
+  "old_feed_regression": {
+    "command": "./unixnu build firmware --uefi out/feeds/edk2-msm8998-563bfa6d",
+    "darwinboot_efi_sha256": "fa155a478f4e924229b911b1ff69c8e4a27b3c652ae4eb035882dd32f4a7cf93",
+    "fd_sha256": "87f90866b536e126fe838a65854febfb25859af519a0337b3e2370ff8838deb6",
+    "matches_prior_a2b27_regression": true,
+    "result": "PASS"
+  },
+  "package_build": {
+    "command": "./unixnu build package",
+    "contains_removed_capture_string": false,
+    "result": "PASS",
+    "unixnu_efi_sha256": "697b9c9c082730852240275f305bd66ecbf9c9f08a18073e12c2c5bce90e50e6"
+  },
+  "schema": 1,
+  "source_commit": "b2d51f192eaaf7acf0435e5be125703bf3aed4c3"
+}
