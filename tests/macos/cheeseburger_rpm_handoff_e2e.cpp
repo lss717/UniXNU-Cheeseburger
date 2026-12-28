@@ -73,7 +73,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (argc != 5) {
+    if (argc != 4) {
         std::fprintf(stderr,
                      "usage: %s <adt-in> <command-line> <adt-out>\n"
                      "       %s --parse-record <record>\n", argv[0], argv[0]);
