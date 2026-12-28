@@ -29,6 +29,20 @@
 #define QCA_TLV_PATCH_HEADER_BYTES 24u
 #define QCA_TLV_PATCH_BYTES (QCA_TLV_HEADER_BYTES + QCA_TLV_PATCH_HEADER_BYTES)
 
+/* PVT1 / WCN3990 policy values observed in the same-boot Android evidence.
+ * These are metadata and expected digests only; no firmware image is embedded. */
+#define QCA_PVT1_PRODUCT_ID 0x0000000Au
+#define QCA_PVT1_SOC_ID 0x40010214u
+#define QCA_PVT1_ROM_BUILD 0x0201u
+#define QCA_PVT1_CURRENT_PATCH 0x0001u
+#define QCA_PVT1_TARGET_PATCH 0x0002u
+#define QCA_PVT1_PATCH_SIZE 123572u
+#define QCA_PVT1_NVM_SIZE 4497u
+#define QCA_PVT1_PATCH_SHA256 \
+    "85c7ca857dfd3d06c67a85899475065941d73512f6bd117369c588aa6b42d1f3"
+#define QCA_PVT1_NVM_SHA256 \
+    "ac67ef214ef4e7b85296be760341b8a865609acfc2126efe1e8d641cdd8f970d"
+
 struct qca_soc_version {
     uint32_t product_id;
     uint16_t patch_ver;
@@ -67,6 +81,21 @@ enum qca_version_result {
     QCA_VERSION_COMPLETE = 1,
     QCA_VERSION_ASYNC_EVENT = 2,
     QCA_VERSION_WRONG_RESPONSE = 3
+};
+
+enum qca_nvm_fallback_result {
+    QCA_NVM_FALLBACK_NONE = 0,
+    QCA_NVM_FALLBACK_ENOENT = 1,
+    QCA_NVM_FALLBACK_PRESENT = 2,
+    QCA_NVM_FALLBACK_ERROR = 3
+};
+
+enum qca_post_download_state {
+    QCA_POST_DOWNLOAD_UNREAD = 0,
+    QCA_POST_DOWNLOAD_UPDATED = 1,
+    QCA_POST_DOWNLOAD_NOT_UPDATED = 2,
+    QCA_POST_DOWNLOAD_UNKNOWN_PATCH = 3,
+    QCA_POST_DOWNLOAD_IDENTITY_MISMATCH = 4
 };
 
 struct qca_version_request {
@@ -188,24 +217,53 @@ static inline int qca_parse_tlv_patch(const uint8_t *data, size_t size,
 }
 
 /* Board-reviewed mapping of a measured controller version to exactly one
- * offline-verified firmware pair.  Unknown/ambiguous versions are rejected;
- * suffix "largest wins" selection is intentionally not implemented. */
+ * offline-verified firmware pair.  Identity includes product, SoC and ROM;
+ * download selection also requires the pre-download patch version.  The TLV
+ * target patch is separate and must be checked against the parsed TLV header.
+ * Unknown/ambiguous/updated versions are rejected; there is no suffix guess. */
 struct qca_bt_firmware_binding {
     uint32_t product_id;
+    uint32_t soc_id;
     uint16_t rom_build;
+    uint16_t current_patch_ver;
     uint16_t patch_version;
     const char *patch_name;
     const char *nvm_name;
+    uint32_t patch_size;
+    uint32_t nvm_size;
+    const char *patch_sha256;
+    const char *nvm_sha256;
+    const char *nvm_fallback_name;
 };
 
-static inline int qca_binding_matches_version(
-    const struct qca_soc_version *ver, const struct qca_bt_firmware_binding *binding)
+static const struct qca_bt_firmware_binding qca_pvt1_wcn3990_binding = {
+    QCA_PVT1_PRODUCT_ID,
+    QCA_PVT1_SOC_ID,
+    QCA_PVT1_ROM_BUILD,
+    QCA_PVT1_CURRENT_PATCH,
+    QCA_PVT1_TARGET_PATCH,
+    "crbtfw21.tlv",
+    "crnv21.bin",
+    QCA_PVT1_PATCH_SIZE,
+    QCA_PVT1_NVM_SIZE,
+    QCA_PVT1_PATCH_SHA256,
+    QCA_PVT1_NVM_SHA256,
+    "crnv21.b00"
+};
+
+static inline int qca_binding_identity_matches(
+    const struct qca_soc_version *ver,
+    const struct qca_bt_firmware_binding *binding)
 {
     if (!ver || !binding || !binding->patch_name || !binding->nvm_name)
         return 0;
-    if (ver->soc_id == 0u || ver->rom_ver == 0u)
+    if (ver->product_id == 0u || ver->soc_id == 0u || ver->rom_ver == 0u ||
+        binding->product_id == 0u || binding->soc_id == 0u ||
+        binding->rom_build == 0u)
         return 0;
     if (binding->product_id != ver->product_id)
+        return 0;
+    if (binding->soc_id != ver->soc_id)
         return 0;
     if (binding->rom_build != ver->rom_ver)
         return 0;
@@ -217,6 +275,57 @@ static inline int qca_binding_matches_version(
         return 0;
     if (strcmp(binding->nvm_name, nvm) != 0)
         return 0;
+    return 1;
+}
+
+static inline int qca_binding_matches_version(
+    const struct qca_soc_version *ver,
+    const struct qca_bt_firmware_binding *binding)
+{
+    if (!qca_binding_identity_matches(ver, binding))
+        return 0;
+    if (binding->current_patch_ver == 0u ||
+        ver->patch_ver != binding->current_patch_ver)
+        return 0;
+    return 1;
+}
+
+static inline int qca_binding_matches_updated_version(
+    const struct qca_soc_version *ver,
+    const struct qca_bt_firmware_binding *binding)
+{
+    if (!qca_binding_identity_matches(ver, binding))
+        return 0;
+    if (binding->patch_version == 0u ||
+        ver->patch_ver != binding->patch_version)
+        return 0;
+    return 1;
+}
+
+static inline int qca_sha256_hex_text(const char *text)
+{
+    if (!text || strlen(text) != 64u)
+        return 0;
+    for (size_t i = 0; i < 64u; i++) {
+        char c = text[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+              (c >= 'A' && c <= 'F')))
+            return 0;
+    }
+    return 1;
+}
+
+static inline int qca_sha256_hex_equal(const char *a, const char *b)
+{
+    if (!qca_sha256_hex_text(a) || !qca_sha256_hex_text(b))
+        return 0;
+    for (size_t i = 0; i < 64u; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'F') ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'F') cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb)
+            return 0;
+    }
     return 1;
 }
 
@@ -261,6 +370,72 @@ static inline int qca_binding_matches_tlv(
     if (tlv->patch_version != binding->patch_version)
         return 0;
     return 1;
+}
+
+static inline int qca_binding_matches_file_manifest(
+    const struct qca_bt_firmware_binding *binding,
+    size_t patch_size, size_t nvm_size,
+    const char *patch_sha256, const char *nvm_sha256)
+{
+    if (!binding || !patch_sha256 || !nvm_sha256 ||
+        !binding->patch_sha256 || !binding->nvm_sha256 ||
+        binding->patch_size == 0u || binding->nvm_size == 0u)
+        return 0;
+    if (patch_size != (size_t)binding->patch_size ||
+        nvm_size != (size_t)binding->nvm_size)
+        return 0;
+    if (!qca_sha256_hex_equal(patch_sha256, binding->patch_sha256))
+        return 0;
+    if (!qca_sha256_hex_equal(nvm_sha256, binding->nvm_sha256))
+        return 0;
+    return 1;
+}
+
+/* B4 must perform a fresh H4 version read before B5 may download.  A download
+ * is authorized only when identity/pre-patch match, TLV target matches, file
+ * sizes/digests match, and the configured fallback has the expected ENOENT
+ * result (or no fallback was used).  A successful open is never enough. */
+static inline int qca_authorize_patch_download(
+    const struct qca_soc_version *ver,
+    const struct qca_bt_firmware_binding *binding,
+    const struct qca_tlv_patch_info *tlv,
+    int fresh_version_read,
+    size_t patch_size, size_t nvm_size,
+    const char *patch_sha256, const char *nvm_sha256,
+    enum qca_nvm_fallback_result fallback)
+{
+    if (!fresh_version_read)
+        return 0;
+    if (!qca_binding_matches_tlv(ver, binding, tlv))
+        return 0;
+    if (!qca_binding_matches_file_manifest(binding, patch_size, nvm_size,
+                                            patch_sha256, nvm_sha256))
+        return 0;
+    if (binding->nvm_fallback_name) {
+        if (fallback != QCA_NVM_FALLBACK_ENOENT)
+            return 0;
+    } else if (fallback != QCA_NVM_FALLBACK_NONE) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Download completion itself does not prove the target patch became active.
+ * With no fresh H4 readback the state is explicitly UNREAD; only a fresh
+ * controller response may classify updated/not-updated/unknown/mismatch. */
+static inline enum qca_post_download_state qca_classify_post_download(
+    const struct qca_soc_version *fresh_ver,
+    const struct qca_bt_firmware_binding *binding)
+{
+    if (!fresh_ver)
+        return QCA_POST_DOWNLOAD_UNREAD;
+    if (!qca_binding_identity_matches(fresh_ver, binding))
+        return QCA_POST_DOWNLOAD_IDENTITY_MISMATCH;
+    if (fresh_ver->patch_ver == binding->patch_version)
+        return QCA_POST_DOWNLOAD_UPDATED;
+    if (fresh_ver->patch_ver == binding->current_patch_ver)
+        return QCA_POST_DOWNLOAD_NOT_UPDATED;
+    return QCA_POST_DOWNLOAD_UNKNOWN_PATCH;
 }
 
 static inline int qca_version_request_start(

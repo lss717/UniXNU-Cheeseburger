@@ -610,8 +610,8 @@ enum wcn_bt_b3e_sleep_state {
 
 enum wcn_bt_b3e_cell_state {
     WCN_BT_B3E_CELL_UNKNOWN = 0,
-    WCN_BT_B3E_CELL_CACHED_LOCAL = 1,   /* owner baseline / vendor cache only */
-    WCN_BT_B3E_CELL_BUFFERED_SLEEP = 2, /* rpm-smd sleep buffer, not yet flushed */
+    WCN_BT_B3E_CELL_CACHED_LOCAL = 1,   /* owner baseline/vendor cache, never a staged transmit intent */
+    WCN_BT_B3E_CELL_BUFFERED_SLEEP = 2, /* handed to rpm-smd sleep tree; not cancelable here */
     WCN_BT_B3E_CELL_QUEUED_NO_ACK = 3,  /* immediate request queued without waitable ACK */
     WCN_BT_B3E_CELL_REMOTE_CONFIRMED = 4
 };
@@ -633,6 +633,9 @@ enum wcn_bt_b3e_txn_kind {
 enum wcn_bt_b3e_delivery_status {
     WCN_BT_B3E_DELIVERY_ACKED = 1,
     WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK = 2,
+    /* The callback has accepted the sleep KVP in the rpm-smd coalescing tree.
+     * No owner-local cancel state exists in this interface: the vendor tree
+     * has no per-client removal operation and flush is not owner-gated. */
     WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP = 3,
     WCN_BT_B3E_DELIVERY_FAILED = -1,
     WCN_BT_B3E_DELIVERY_UNKNOWN = -2,

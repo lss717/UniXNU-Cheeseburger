@@ -378,6 +378,10 @@ static int test_cold_vendor_sequence_and_release(void)
     CHECK(model.counters.ack_required == 7u);
     CHECK(model.counters.buffered_sleep == 1u);
     CHECK(model.counters.queued_no_ack == 0u);
+    CHECK(wcn_bt_b3e_cell_state(&model, WCN_BT_B3D_RES_RF_CLK2_PIN,
+                                WCN_BT_B3D_SET_SLEEP,
+                                WCN_BT_B3D_FIELD_ENABLE) ==
+          WCN_BT_B3E_CELL_BUFFERED_SLEEP);
     CHECK(model.bt_held && model.bt_demand_installed);
 
     fake_clear_trace(&fake);

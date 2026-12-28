@@ -35,7 +35,13 @@ The files are intentionally split:
   `((rom_ver & 0x0f00) >> 4) | (rom_ver & 0x0f)` (`0x0201 -> 21`) and
   selects from an explicit `qca_bt_firmware_binding` table. Unknown, zeroed,
   ambiguous or misnamed entries are rejected; there is no "largest suffix"
-  fallback. It can also parse a patch TLV header and cross-check product_id,
+  fallback. PVT1 policy now requires exact product `0x0000000a`, SoC
+  `0x40010214`, ROM `0x0201`, a fresh pre-download patch `0x0001`, TLV target
+  patch `0x0002`, exact `crbtfw21.tlv`/`crnv21.bin` sizes and SHA-256 values,
+  and the observed `crnv21.b00` ENOENT fallback result before B5 download is
+  authorized. A post-download result without a fresh H4 readback is explicitly
+  `UNREAD`; an already-updated patch or unknown patch never authorizes another
+  download. It can also parse a patch TLV header and cross-check product_id,
   rom_build and patch_version against the selected binding.
 - `hci_ibs.h` models QCA in-band-sleep `WAKE_IND(0xfd)`, `WAKE_ACK(0xfc)` and
   `SLEEP_IND(0xfe)` as raw bytes outside H4. Missing wake ACK retransmits at a
@@ -79,7 +85,15 @@ The files are intentionally split:
   message. The sleep vote enters rpm-smd's `(resource_type,resource_id)` sleep
   buffer, is coalesced and flushed only at power-collapse entry; `wait_for_ack(1)`
   returns success without a per-transaction ACK. No model transaction may claim
-  an ACK for that buffered sleep path.
+  an ACK for that buffered sleep path. `msm_rpm_smd_buffer_request()` can also
+  fall back to a direct send on allocation/oversize failure, and has no API to
+  remove one owner's KVP from the merged sleep buffer; `msm_rpm_flush_requests()`
+  does not retain a per-request completion result and does not take the buffer
+  update lock. Therefore this model has no "cancelable local staged" state:
+  `BUFFERED_SLEEP` remains submitted-but-unconfirmed, and the board's
+  `sleep-disabled=1` setting is only an `IOPMrootDomain` system-sleep veto, not
+  proof that a future RPM owner did not flush. Cancellation is deferred until a
+  single real owner exposes an atomic pre-transport staging epoch/cancel API.
   Baseline installation requires matching nonzero owner session/generation and
   `OwnerBoot` or `OwnerReconciled`; Android snapshots are rejected. Sleep state
   is explicit: `INHERITS_ACTIVE` (no independent sleep request yet),

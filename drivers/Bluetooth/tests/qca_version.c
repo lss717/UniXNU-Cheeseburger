@@ -88,10 +88,39 @@ static const uint8_t reference_event[] = {
     0x00, 0xc0, 0x02, 0x00
 };
 
+/* Independent PVT1 policy vector reconstructed from the sanitized B3g
+ * evidence (not a raw H4 capture): product 0xA, current patch 1, ROM 0x0201,
+ * SoC 0x40010214.  The companion TLV fragment is the observed CRBTFW21.TLV
+ * header plus zero filler of the recorded 123572-byte file length; no
+ * proprietary firmware payload is embedded. */
+static const uint8_t pvt1_version_event[] = {
+    0x04, 0xff, 0x0e,
+    0x00, 0x02,
+    0x0a, 0x00, 0x00, 0x00,
+    0x01, 0x00,
+    0x01, 0x02,
+    0x14, 0x02, 0x01, 0x40
+};
+
+static const uint8_t pvt1_patch_probe[QCA_PVT1_PATCH_SIZE] = {
+    0x01, 0xb0, 0xe2, 0x01,
+    0xb0, 0xe1, 0x01, 0x00,
+    0x98, 0xe1, 0x01, 0x00,
+    0x01, 0x02, 0x03, 0x00,
+    0x0a, 0x00,
+    0x01, 0x02,
+    0x02, 0x00,
+    0x00, 0x80,
+    0xe4, 0x09, 0x02, 0x00
+};
+
 static const struct qca_bt_firmware_binding kBindings[] = {
-    {0x0000000au, 0x0101u, 0x0002u, "crbtfw11.tlv", "crnv11.bin"},
-    {0x0000000au, 0x0200u, 0x0002u, "crbtfw20.tlv", "crnv20.bin"},
-    {0x0000000au, 0x0201u, 0x0002u, "crbtfw21.tlv", "crnv21.bin"},
+    {0x0000000au, 0x0002c000u, 0x0101u, 0x0001u, 0x0002u,
+     "crbtfw11.tlv", "crnv11.bin", 0u, 0u, NULL, NULL, NULL},
+    {0x0000000au, 0x0002c000u, 0x0200u, 0x0001u, 0x0002u,
+     "crbtfw20.tlv", "crnv20.bin", 0u, 0u, NULL, NULL, NULL},
+    {0x0000000au, 0x0002c000u, 0x0201u, 0x0001u, 0x0002u,
+     "crbtfw21.tlv", "crnv21.bin", 0u, 0u, NULL, NULL, NULL},
 };
 
 static int test_command_and_reference_event(void)
@@ -299,7 +328,7 @@ static int test_tlv_patch_header_and_binding_cross_check(void)
     CHECK(tlv.format_version == 1u && tlv.signature == 2u &&
           tlv.download_mode == 3u && tlv.entry == 0x000209e4u);
 
-    struct qca_soc_version ver = {0x0000000au, 0x0000u, 0x0201u, 0x0002c000u};
+    struct qca_soc_version ver = {0x0000000au, 0x0001u, 0x0201u, 0x0002c000u};
     CHECK(qca_binding_matches_tlv(&ver, &kBindings[2], &tlv) == 1);
     CHECK(qca_binding_matches_tlv(&ver, &kBindings[1], &tlv) == 0);
 
@@ -334,7 +363,7 @@ static int test_tlv_patch_header_and_binding_cross_check(void)
 static int test_binding_selection_is_exact_not_largest(void)
 {
     size_t index = 99u;
-    struct qca_soc_version ver = {0x0000000au, 0x0000u, 0x0201u, 0x0002c000u};
+    struct qca_soc_version ver = {0x0000000au, 0x0001u, 0x0201u, 0x0002c000u};
     CHECK(qca_select_binding(&ver, kBindings, 3u, &index) == 1);
     CHECK(index == 2u);   /* 21 */
 
@@ -354,7 +383,7 @@ static int test_binding_selection_is_exact_not_largest(void)
     CHECK(qca_select_binding(&ver, kBindings, 3u, &index) == 0);
 
     /* A zeroed soc_id or rom_ver is rejected outright. */
-    struct qca_soc_version zero = {0x0000000au, 0x0000u, 0x0201u, 0u};
+    struct qca_soc_version zero = {0x0000000au, 0x0001u, 0x0201u, 0u};
     CHECK(qca_select_binding(&zero, kBindings, 3u, &index) == 0);
     zero.soc_id = 0x0002c000u;
     zero.rom_ver = 0u;
@@ -370,16 +399,140 @@ static int test_binding_selection_is_exact_not_largest(void)
 
     /* A table whose name does not match the derived suffix is rejected. */
     struct qca_bt_firmware_binding misnamed[1] = {
-        {0x0000000au, 0x0201u, 0x0002u, "crbtfw20.tlv", "crnv20.bin"}
+        {0x0000000au, 0x0002c000u, 0x0201u, 0x0001u, 0x0002u,
+         "crbtfw20.tlv", "crnv20.bin", 0u, 0u, NULL, NULL, NULL}
     };
     CHECK(qca_select_binding(&ver, misnamed, 1u, &index) == 0);
 
     /* AP-series names share rom_build 0x0200 but are not WCN3990 bindings. */
     struct qca_bt_firmware_binding ap_family[1] = {
-        {0x0000000au, 0x0200u, 0x0002u, "apbtfw10.tlv", "apnv10.bin"}
+        {0x0000000au, 0x0002c000u, 0x0200u, 0x0001u, 0x0002u,
+         "apbtfw10.tlv", "apnv10.bin", 0u, 0u, NULL, NULL, NULL}
     };
     ver.rom_ver = 0x0200u;
     CHECK(qca_select_binding(&ver, ap_family, 1u, &index) == 0);
+    return 0;
+}
+
+static int test_pvt1_measured_identity_and_download_gate(void)
+{
+    struct fake_uart uart;
+    struct qca_version_request request;
+    fake_init(&uart, 1);
+    struct uartdm_transport transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 21u, 100u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 100u) == QCA_VERSION_NEED_MORE);
+    int last = QCA_VERSION_NEED_MORE;
+    for (size_t i = 0; i < sizeof(pvt1_version_event); i++)
+        last = qca_version_request_rx(&request, 21u, &pvt1_version_event[i],
+                                      1u, 110u);
+    CHECK(last == QCA_VERSION_COMPLETE);
+    struct qca_soc_version ver = request.version;
+    CHECK(ver.product_id == QCA_PVT1_PRODUCT_ID);
+    CHECK(ver.soc_id == QCA_PVT1_SOC_ID);
+    CHECK(ver.rom_ver == QCA_PVT1_ROM_BUILD);
+    CHECK(ver.patch_ver == QCA_PVT1_CURRENT_PATCH);
+
+    size_t index = 99u;
+    CHECK(qca_select_binding(&ver, &qca_pvt1_wcn3990_binding, 1u, &index) == 1);
+    CHECK(index == 0u);
+    struct qca_tlv_patch_info tlv;
+    CHECK(qca_parse_tlv_patch(pvt1_patch_probe, sizeof(pvt1_patch_probe), &tlv) ==
+          QCA_VERSION_COMPLETE);
+    CHECK(tlv.type_len == ((123568u << 8) | 1u));
+    CHECK(tlv.total_size == 123312u && tlv.data_length == 123288u);
+    CHECK(tlv.product_id == 0x000au && tlv.rom_build == 0x0201u &&
+          tlv.patch_version == 0x0002u && tlv.entry == 0x000209e4u);
+    CHECK(qca_binding_matches_tlv(&ver, &qca_pvt1_wcn3990_binding, &tlv) == 1);
+    CHECK(qca_pvt1_wcn3990_binding.patch_size == 123572u);
+    CHECK(qca_pvt1_wcn3990_binding.nvm_size == 4497u);
+    CHECK(strcmp(qca_pvt1_wcn3990_binding.patch_name, "crbtfw21.tlv") == 0);
+    CHECK(strcmp(qca_pvt1_wcn3990_binding.nvm_name, "crnv21.bin") == 0);
+    CHECK(strcmp(qca_pvt1_wcn3990_binding.nvm_fallback_name, "crnv21.b00") == 0);
+    CHECK(qca_binding_matches_file_manifest(
+              &qca_pvt1_wcn3990_binding, QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256) == 1);
+
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 1);
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 0,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_PRESENT) == 0);
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ERROR) == 0);
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE - 1u, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    static const char wrong_digest[] =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              wrong_digest, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_authorize_patch_download(
+              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, wrong_digest,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+
+    struct qca_soc_version wrong_soc = ver;
+    wrong_soc.soc_id = 0x40010215u;
+    CHECK(qca_select_binding(&wrong_soc, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
+    CHECK(qca_binding_matches_tlv(&wrong_soc, &qca_pvt1_wcn3990_binding, &tlv) == 0);
+    CHECK(qca_authorize_patch_download(
+              &wrong_soc, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+
+    struct qca_soc_version updated = ver;
+    updated.patch_ver = QCA_PVT1_TARGET_PATCH;
+    CHECK(qca_select_binding(&updated, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
+    CHECK(qca_binding_matches_updated_version(
+              &updated, &qca_pvt1_wcn3990_binding) == 1);
+    CHECK(qca_classify_post_download(
+              &updated, &qca_pvt1_wcn3990_binding) == QCA_POST_DOWNLOAD_UPDATED);
+
+    struct qca_soc_version unknown_patch = ver;
+    unknown_patch.patch_ver = 0x0000u;
+    CHECK(qca_select_binding(&unknown_patch, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
+    CHECK(qca_classify_post_download(
+              &unknown_patch, &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNKNOWN_PATCH);
+    unknown_patch.patch_ver = 0x0003u;
+    CHECK(qca_select_binding(&unknown_patch, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
+    CHECK(qca_classify_post_download(
+              &unknown_patch, &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNKNOWN_PATCH);
+
+    CHECK(qca_classify_post_download(NULL, &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+    CHECK(qca_classify_post_download(&ver, &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_NOT_UPDATED);
+    CHECK(qca_classify_post_download(&wrong_soc, &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_IDENTITY_MISMATCH);
+
+    struct qca_bt_firmware_binding duplicate[2] = {
+        qca_pvt1_wcn3990_binding, qca_pvt1_wcn3990_binding
+    };
+    CHECK(qca_select_binding(&ver, duplicate, 2u, &index) == 0);
     return 0;
 }
 
@@ -392,5 +545,6 @@ int main(void)
     if ((ret = test_cts_response_timeout_and_stale_generation()) != 0) return ret;
     if ((ret = test_tlv_patch_header_and_binding_cross_check()) != 0) return ret;
     if ((ret = test_binding_selection_is_exact_not_largest()) != 0) return ret;
+    if ((ret = test_pvt1_measured_identity_and_download_gate()) != 0) return ret;
     return 0;
 }
