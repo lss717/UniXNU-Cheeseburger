@@ -133,3 +133,28 @@ on-device run is justified by this round.
 - `drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h`
 - `tests/macos/cheeseburger_rpm_observation_core.cpp`
 - `tests/a540/test_cheeseburger_gpu_a2b27.py`
+
+## 6. Build and artifact checks
+
+Mac independent GPU worktree at `bcf9c0aa` (the runtime code matches
+`5d8156a3`):
+
+- `scripts/build-cheeseburger-input.py` passed the arm64 iOS `-Werror` build
+  and all host core tests; archive SHA-256
+  `156036eb34cba76b443b58318696a08bb31f838d978d71f7500678dab8666d63`.
+- `./unixnu build package` passed; `UniXNU.efi` SHA-256
+  `697b9c9c082730852240275f305bd66ecbf9c9f08a18073e12c2c5bce90e50e6`, and it
+  no longer contains the removed `CaptureRpmBootObservation` path.
+- The default `./unixnu build firmware` attempt hit a pre-existing patch
+  mismatch in feed `edk2-msm8998-186b2512` at
+  `DefaultExceptionHandler.c:188` (not a source change in this round).  The
+  verified fallback `./unixnu build firmware --uefi
+  out/feeds/edk2-msm8998-563bfa6d` passed; produced `MSM8998PKG_UEFI.fd`
+  SHA-256 `87f90866b536e126fe838a65854febfb25859af519a0337b3e2370ff8838deb6`
+  and `DarwinBoot.efi` SHA-256
+  `fa155a478f4e924229b911b1ff69c8e4a27b3c652ae4eb035882dd32f4a7cf93`.
+  `DarwinBoot.efi` contains `unixnu,rpm-boot-observation-v1` and
+  `cb-gpu-a2b26=1`.
+- No boot image was packed and no device was contacted.  The A2b23 image
+  remains the last actual image; it predates this capture and still has an ADT
+  without the placeholder/property.
