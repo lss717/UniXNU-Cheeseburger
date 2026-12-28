@@ -103,6 +103,26 @@ validates:
 
 Evidence: `tools/a540/evidence/20g81-a2b30-same-boot-correlation.json`.
 
+
+## 4.1 Build verification before packing
+
+`scripts/verify-a2b30-build.py` verifies a built diagnostic set without
+packing a boot image:
+
+- base kernel and payload-patched kernel both contain `CB-GA2B30`;
+- `DarwinBoot.efi` contains `cb-gpu-a2b30=1` and the observation property;
+- the final firmware FD contains the exact built `DarwinBoot.efi` bytes inside
+  its guided LZMA firmware volume;
+- the payload ADT contains one 184-byte zero observation placeholder and
+  `/chosen/unixnu-log` reports `debug=1 serial=1 sinks=2`;
+- the payload config contains `cb-gpu-a2b30=1 w1=0` plus CPU desktop and
+  40G/Data-mode-2/GPU-addon settings within the 1024-byte command-line limit;
+- the payload image, ADT, base kernel and patched kernel hashes match
+  `payload.json`.
+
+The script records `pending_pack_items`; it does not claim a boot image was
+packed, flashed or started.
+
 ## 5. Next minimal read-only on-device experiment
 
 Proposed switch and display settings:
