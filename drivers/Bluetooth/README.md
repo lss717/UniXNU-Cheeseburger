@@ -44,13 +44,28 @@ The files are intentionally split:
 - `wcn_bt_power.h` models a shared WCN power vote and a reverse-order resource
   release stack. It makes no regulator or RPM calls. The gate distinguishes
   definite failure from an unknown (timeout/lost-ACK) outcome; the last holder
-  is cleared only after `set_power(0)` succeeds, and `contains-unknown` states
-  refuse new holders until `wcn_power_recover_off()` proves the baseline. The
-  resource stack keeps a failed/unknown item and its still-held dependency
-  component (it never clears `acquired` on a failed release), keeps releasing
-  independent components in reverse order, refuses new acquisitions until a
-  retry drains everything, and reports released/failed/unknown/held/skipped
-  masks.
+  is cleared only after `set_power(0)` succeeds, and UNKNOWN states refuse new
+  holders. An UNKNOWN state is not permission to send another off request:
+  `wcn_power_recover_off()` and UNKNOWN-state release retries return
+  `WCN_POWER_ERR_UNKNOWN_RECOVERY` unless the board has proven exclusive
+  ownership and called `wcn_power_gate_allow_off_recovery(gate, 1)`. Shared
+  rails (PM8998 S3/S5/L7/L17/L25/BOB) keep the default 0 and need an
+  independent state readback instead. The resource stack keeps a
+  failed/unknown item and its still-held dependency component (it never clears
+  `acquired` on a failed release), keeps releasing independent components in
+  reverse order, refuses new acquisitions until a retry drains everything, and
+  reports released/failed/unknown/held/skipped masks.
+- `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
+  AHB vote/branch and the UART3 apps branch/RCG. Provenance:
+  `msm-clocks-hwio-8998.h` gives `GCC_APCS_CLOCK_BRANCH_ENA_VOTE=0x52004`,
+  `GCC_BLSP1_BCR=0x17000`, `GCC_BLSP1_AHB_CBCR=0x17004`,
+  `GCC_BLSP1_UART3_APPS_CBCR=0x1E004` and
+  `GCC_BLSP1_UART3_APPS_CMD_RCGR=0x1E00C`; `clock-gcc-8998.c` shows the BLSP1
+  AHB local vote is `BIT(17)` of 0x52004 and the UART3 app clock is a separate
+  branch; `clock-local2.c` gives the RCG offsets (+4 CFG, +8 M, +0xC N,
+  +0x10 D) and bit fields. The touch QUP5 on BLSP1 already reads 0x52004 and
+  0x17004 at runtime. Only the nine whitelisted words are read; nothing is
+  written and a set vote/branch is explicitly not ownership.
 - `bt_b2_tlmm.h` is the B2 read-only TLMM snapshot model for GPIO45-48
   (BLSP1 UART3). `pinctrl-msm8998.c` puts GPIO45-48 on the EAST tile
   (`0x900000`), `0x1000` stride, ctl at +0 and io at +4, so the window is
@@ -77,13 +92,18 @@ misnamed entries.
 whitelist with neighbouring/touch/WEST windows refused, register field decode
 and the PVT1 `blsp1_uart3_on` / sleep words.
 
+`tests/bt_b3a_gcc.c` covers the nine-word GCC whitelist, the BLSP1 vote bit,
+branch status nibble decode (0x0/0x2 on, 0x8 off), BCR reset bit, RCG root
+enable/status and CFG src/div/MND decode.
+
 Compile and run locally with C11 warnings as errors:
 
 ```sh
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/hci_version.c -o /tmp/hci_version
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/qca_version.c -o /tmp/qca_version
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b2_tlmm.c -o /tmp/bt_b2_tlmm
-/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm
+zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /tmp/bt_b3a_gcc
+/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc
 ```
 
 The host tests do not establish WCN3990 UART pins, power, firmware, IBS on a

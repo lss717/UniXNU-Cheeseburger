@@ -73,6 +73,9 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b2_tlmm_whitelist_host_replay(self) -> None:
         self._run_host_c_test("bt_b2_tlmm")
 
+    def test_b3a_gcc_whitelist_host_replay(self) -> None:
+        self._run_host_c_test("bt_b3a_gcc")
+
     def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
         synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
         self.assertTrue(bt_audit.audit_adt(synthetic)["has_bluetooth_or_uart_resources"])

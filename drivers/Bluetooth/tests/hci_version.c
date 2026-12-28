@@ -444,13 +444,24 @@ static int test_lost_ack_release_and_recovery(void)
     CHECK(gate.holders == 1u && gate.state == WCN_POWER_STATE_UNKNOWN &&
           gate.powered == 0);
     CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_ERR_STATE_UNKNOWN);
-    CHECK(gate.holders == 1u && power.on_calls == 1u);
+    CHECK(gate.holders == 1u && power.on_calls == 1u && power.off_calls == 1u);
 
-    /* A retry that also loses its acknowledgement stays UNKNOWN. */
+    /* Shared rail (default): UNKNOWN is not permission to send another off
+       request.  The ticket stays held and no hardware call is made. */
+    CHECK(gate.allow_off_recovery == 0u);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) ==
+          WCN_POWER_ERR_UNKNOWN_RECOVERY);
+    CHECK(power.off_calls == 1u && gate.holders == 1u &&
+          gate.state == WCN_POWER_STATE_UNKNOWN);
+
+    /* Only after board review proves exclusive ownership may a retry drive
+       the rail off again to resolve the unknown state. */
+    wcn_power_gate_allow_off_recovery(&gate, 1);
     CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_OFF_UNKNOWN);
-    CHECK(gate.state == WCN_POWER_STATE_UNKNOWN && gate.holders == 1u);
+    CHECK(power.off_calls == 2u && gate.state == WCN_POWER_STATE_UNKNOWN &&
+          gate.holders == 1u);
 
-    /* Only an acknowledged off clears the ticket and restores a known state. */
+    /* An acknowledged off clears the ticket and restores a known state. */
     power.off_rc = WCN_POWER_CALL_OK;
     CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
     CHECK(gate.holders == 0u && gate.state == WCN_POWER_STATE_OFF &&
@@ -470,11 +481,18 @@ static int test_unknown_on_and_recover_off(void)
     CHECK(gate.holders == 0u && gate.state == WCN_POWER_STATE_UNKNOWN &&
           gate.powered == 0);
     CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_STATE_UNKNOWN);
-    CHECK(power.on_calls == 1u);
+    CHECK(power.on_calls == 1u && power.off_calls == 0u);
 
-    /* No holder is recorded, so the only recovery is an acknowledged off. */
+    /* A shared rail must not turn UNKNOWN into a blind off retry. */
+    CHECK(wcn_power_recover_off(&gate) == WCN_POWER_ERR_UNKNOWN_RECOVERY);
+    CHECK(power.off_calls == 0u && gate.state == WCN_POWER_STATE_UNKNOWN);
+
+    /* Exclusive-owned path (board reviewed): an acknowledged off restores a
+       known OFF baseline. */
+    wcn_power_gate_allow_off_recovery(&gate, 1);
     CHECK(wcn_power_recover_off(&gate) == WCN_POWER_OK);
-    CHECK(gate.state == WCN_POWER_STATE_OFF && gate.holders == 0u);
+    CHECK(gate.state == WCN_POWER_STATE_OFF && gate.holders == 0u &&
+          power.off_calls == 1u);
     power.on_rc = WCN_POWER_CALL_OK;
     CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
     CHECK(gate.state == WCN_POWER_STATE_ON && gate.holders == 1u);

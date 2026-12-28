@@ -39,13 +39,15 @@ enum wcn_power_result {
     WCN_POWER_ERR_STATE_UNKNOWN = -6,
     WCN_POWER_ERR_OFF_FAILED = -7,
     WCN_POWER_ERR_OFF_UNKNOWN = -8,
-    WCN_POWER_ERR_BUSY = -9
+    WCN_POWER_ERR_BUSY = -9,
+    WCN_POWER_ERR_UNKNOWN_RECOVERY = -10
 };
 
 struct wcn_power_gate {
     uint32_t holders;
     int state;      /* enum wcn_power_state */
     int powered;    /* compatibility mirror: 1 only when state == ON */
+    uint8_t allow_off_recovery; /* 0 = shared rail: never force off to clear UNKNOWN */
     uint32_t on_calls;
     uint32_t off_calls;
     int (*set_power)(void *ctx, int on);
@@ -60,8 +62,20 @@ static inline void wcn_power_gate_init(struct wcn_power_gate *gate,
         return;
     *gate = (struct wcn_power_gate){0};
     gate->state = WCN_POWER_STATE_OFF;
+    gate->allow_off_recovery = 0u;   /* shared rail by default */
     gate->set_power = set_power;
     gate->ctx = ctx;
+}
+
+/* Shared rails (PM8998 S3/S5/L7/L17/L25/BOB have other consumers) must keep
+ * this 0. An UNKNOWN result then requires an independent state readback;
+ * it must never be converted into a real "drive the rail off" retry.
+ * Only a board-reviewed, exclusively owned rail may set allowed = 1. */
+static inline void wcn_power_gate_allow_off_recovery(struct wcn_power_gate *gate,
+                                                     int allowed)
+{
+    if (gate)
+        gate->allow_off_recovery = allowed ? 1u : 0u;
 }
 
 /* Acquire a holder bit.  The rail is only switched on when it is known OFF.
@@ -98,8 +112,11 @@ static inline int wcn_power_acquire(struct wcn_power_gate *gate,
 /* Release one holder.  The last holder is cleared only after set_power(0)
  * succeeds.  A definite failure keeps the holder and ON state so the caller
  * can retry; an unknown outcome keeps the holder and latches UNKNOWN so the
- * caller cannot report the rail off or grant new holders until a retry is
- * acknowledged.  Releasing a non-final holder never touches the rail. */
+ * caller cannot report the rail off or grant new holders.  For a shared rail
+ * (allow_off_recovery == 0) a retry while UNKNOWN is refused with
+ * WCN_POWER_ERR_UNKNOWN_RECOVERY: an unclear outcome is not permission to
+ * send another off request.  Releasing a non-final holder never touches the
+ * rail. */
 static inline int wcn_power_release(struct wcn_power_gate *gate,
                                     enum wcn_bt_owner owner)
 {
@@ -119,6 +136,8 @@ static inline int wcn_power_release(struct wcn_power_gate *gate,
         return WCN_POWER_OK;
     }
     int prior_state = gate->state;
+    if (prior_state == WCN_POWER_STATE_UNKNOWN && !gate->allow_off_recovery)
+        return WCN_POWER_ERR_UNKNOWN_RECOVERY;
     int rc = gate->set_power(gate->ctx, 0);
     gate->off_calls++;
     if (rc == WCN_POWER_CALL_OK) {
@@ -143,9 +162,12 @@ static inline int wcn_power_release(struct wcn_power_gate *gate,
     return WCN_POWER_ERR_OFF_FAILED;
 }
 
-/* Recovery path for an UNKNOWN rail with no recorded holder: drive it off
- * and require an acknowledged result before returning to a known OFF state.
- * This never grants power or guesses that the rail is already off. */
+/* Recovery path for an UNKNOWN rail with no recorded holder.  It is only
+ * permitted for an exclusively owned rail (allow_off_recovery == 1); for a
+ * shared rail it returns WCN_POWER_ERR_UNKNOWN_RECOVERY without touching the
+ * hardware, because an UNKNOWN outcome must not become a blind off retry.
+ * When permitted it drives the rail off and requires an acknowledged result
+ * before returning to a known OFF state. */
 static inline int wcn_power_recover_off(struct wcn_power_gate *gate)
 {
     if (!gate || !gate->set_power)
@@ -154,6 +176,8 @@ static inline int wcn_power_recover_off(struct wcn_power_gate *gate)
         return WCN_POWER_ERR_BUSY;
     if (gate->state == WCN_POWER_STATE_OFF)
         return WCN_POWER_OK;
+    if (!gate->allow_off_recovery)
+        return WCN_POWER_ERR_UNKNOWN_RECOVERY;
     int rc = gate->set_power(gate->ctx, 0);
     gate->off_calls++;
     gate->powered = 0;

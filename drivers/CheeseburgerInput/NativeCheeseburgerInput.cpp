@@ -13,6 +13,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include "CheeseburgerSmemProbe.h"
 #include "../Bluetooth/bt_b2_tlmm.h"
+#include "../Bluetooth/bt_b3a_gcc.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -3700,6 +3701,79 @@ static void btB2PinSnapshot()
           reads, uart3, gpio, other);
 }
 
+// B3a default-off, whitelisted, read-only GCC snapshot of the shared BLSP1
+// AHB vote/branch and the UART3 apps branch/RCG.  See bt_b3a_gcc.h for the
+// clock-gcc-8998.c / clock-local2.c register provenance.  Only the nine listed
+// words are read; nothing is written, no clock is enabled/disabled, and the
+// first unexpected address, map failure or 0xffffffff sentinel stops the run.
+static void btB3aGccSnapshot()
+{
+    if (!bt_b3a_window_valid()) {
+        IOLog("CB-BT3A done ok=0 reason=geometry\n");
+        return;
+    }
+    IOLog("CB-BT3A start base=100000 bytes=720896 ro=1 regs=9\n");
+    IOMemoryMap *map = btB2MapReadOnly(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
+    if (map == nullptr) {
+        IOLog("CB-BT3A done ok=0 reason=map\n");
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("CB-BT3A done ok=0 reason=map\n");
+        return;
+    }
+
+    uint32_t value[BT_B3A_REGISTER_COUNT] = {};
+    for (unsigned i = 0; i < BT_B3A_REGISTER_COUNT; i++) {
+        const uint64_t address = bt_b3a_register_address(i);
+        if (!bt_b3a_address_whitelisted(address)) {
+            IOLog("CB-BT3A done ok=0 reason=whitelist idx=%u\n", i);
+            map->release();
+            return;
+        }
+        value[i] = readMmio(base, bt_b3a_offset(i));
+        if (bt_b3a_sentinel(value[i])) {
+            IOLog("CB-BT3A done ok=0 reason=sentinel idx=%u reads=%u\n",
+                  i, i + 1u);
+            map->release();
+            return;
+        }
+    }
+    map->release();
+
+    const uint32_t vote = value[0];
+    const uint32_t bcr = value[1];
+    const uint32_t ahb = value[2];
+    const uint32_t uart3 = value[3];
+    const uint32_t cmd = value[4];
+    const uint32_t cfg = value[5];
+    const uint32_t m = value[6];
+    const uint32_t n = value[7];
+    const uint32_t d = value[8];
+
+    IOLog("CB-BT3A vote off=52004 val=%08x blsp1_ahb_vote=%u\n",
+          vote, bt_b3a_blsp1_ahb_vote(vote));
+    IOLog("CB-BT3A bcr off=17000 val=%08x ares=%u\n",
+          bcr, bt_b3a_bcr_ares(bcr));
+    IOLog("CB-BT3A ahb off=17004 val=%08x state=%s ena=%u hwctl=%u cdiv=%u\n",
+          ahb, bt_b3a_branch_state_name(bt_b3a_branch_state(ahb)),
+          bt_b3a_cbcr_enable(ahb), bt_b3a_cbcr_hw_ctl(ahb),
+          bt_b3a_cbcr_cdiv(ahb));
+    IOLog("CB-BT3A uart3 off=1e004 val=%08x state=%s ena=%u hwctl=%u cdiv=%u\n",
+          uart3, bt_b3a_branch_state_name(bt_b3a_branch_state(uart3)),
+          bt_b3a_cbcr_enable(uart3), bt_b3a_cbcr_hw_ctl(uart3),
+          bt_b3a_cbcr_cdiv(uart3));
+    IOLog("CB-BT3A rcg off=1e00c val=%08x root_en=%u status=%u cfg=%08x src=%u "
+          "div=%u mnd=%u\n",
+          cmd, bt_b3a_rcg_root_enable(cmd), bt_b3a_rcg_root_status(cmd),
+          cfg, bt_b3a_cfg_src_sel(cfg), bt_b3a_cfg_div(cfg),
+          bt_b3a_cfg_mnd_mode(cfg));
+    IOLog("CB-BT3A mnd m=%08x n=%08x d=%08x\n", m, n, d);
+    IOLog("CB-BT3A done ok=1 reads=9\n");
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -3753,10 +3827,23 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
-    // Diagnostic only. Default-off B2 read-only TLMM pin snapshot.
+    // Diagnostic only. Default-off Bluetooth read-only snapshots: B2 is the
+    // TLMM pin snapshot; B3a adds the BLSP1/UART3 GCC clock snapshot after a
+    // fresh TLMM recheck.  The two experiment selections are mutually
+    // exclusive and both are ignored if both are present.
     uint32_t btB2 = 0;
-    if (PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
-        btB2 == 1u) {
+    uint32_t btB3a = 0;
+    const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
+                        btB2 == 1u;
+    const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
+                         btB3a == 1u;
+    if (btB2On && btB3aOn) {
+        IOLog("CB-BT diag conflict b2=1 b3a=1 action=skip
+");
+    } else if (btB3aOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+    } else if (btB2On) {
         btB2PinSnapshot();
     }
     // Diagnostic only. HID timers run independently after device startup.
