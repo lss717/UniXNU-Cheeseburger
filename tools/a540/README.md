@@ -159,6 +159,15 @@ no-device C++ cores, checked differentially against the Python vectors by
 `check-adreno-a5xx-host.py`. The V2 Mesa audit and the deliberate host-golden
 differences are recorded in
 [A540-GPU-A5XX-V2-CLEAR-HOST-CORE.md](A540-GPU-A5XX-V2-CLEAR-HOST-CORE.md).
+`v3_shader_probe.py` compiles the project-authored `shaders/v31_attr_vs.ll` and
+`shaders/v31_interp_fs.ll` through the pinned AIR full chain and records the
+real A540 variant/link/binary evidence in
+[evidence/20g81-v3-program.json](evidence/20g81-v3-program.json).
+`a5xx_v31.py`/`a5xx_v31_probe.py` add the fixed 63x37 BGRA8 V3.1 host model,
+with exact IR3 loads, VFD/VPC/SP state, independent CPU reference, fence
+isolation and negative tests; the detailed audit is
+[A540-GPU-V31-COMPILED-SHADER-HOST.md](A540-GPU-V31-COMPILED-SHADER-HOST.md).
+The legacy V3 solid-color model remains unchanged.
 These are reviewed host models, not a claim of a complete GPU execution context
 or hardware pixels; none of the modules access a device. The A2b.29
 board-to-DarwinBoot-to-XNU ADT handoff replay and the C++ V0/V1 verification

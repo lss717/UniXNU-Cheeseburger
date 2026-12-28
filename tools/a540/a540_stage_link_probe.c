@@ -17,6 +17,9 @@
 #include "ir3/ir3_gallium.h"
 #include "ir3/ir3_nir.h"
 #include "nir.h"
+#include "nir/tgsi_to_nir.h"
+#include "tgsi/tgsi_parse.h"
+#include "tgsi/tgsi_text.h"
 #include "util/bitset.h"
 #include "util/ralloc.h"
 
@@ -553,7 +556,8 @@ static bool check_stage_link(const struct compiled_air *vs,
    return valid;
 }
 
-static void print_compiled_object(const struct compiled_air *compiled)
+static void print_compiled_object(const struct compiled_air *compiled,
+                                  bool include_binary)
 {
    const struct ir3_shader_variant *variant = compiled->variant;
    printf("{\"entry\":");
@@ -569,6 +573,42 @@ static void print_compiled_object(const struct compiled_air *compiled)
           compiled->info.num_vertex_attributes, compiled->info.vertex_attributes_read,
           compiled->info.num_render_targets, compiled->info.fbfetch_targets,
           compiled->info.raster_order_groups);
+   printf("\"variant_flags\":{\"clip_mask\":%u,\"cull_mask\":%u,"
+          "\"writes_pos\":%s,\"writes_psize\":%s,\"writes_smask\":%s,"
+          "\"writes_viewport\":%s,\"writes_stencilref\":%s,"
+          "\"writes_shading_rate\":%s,\"frag_face\":%s,\"color0_mrt\":%s,"
+          "\"fragcoord_compmask\":%u,\"has_ssbo\":%s,\"need_pixlod\":%s,"
+          "\"need_full_quad\":%s,\"need_driver_params\":%s,\"per_samp\":%s,"
+          "\"mergedregs\":%s,\"branchstack\":%u,\"input_size\":%u,"
+          "\"output_size\":%u,\"pvtmem_size\":%u,\"num_samp\":%u},",
+          variant->clip_mask, variant->cull_mask,
+          variant->writes_pos ? "true" : "false",
+          variant->writes_psize ? "true" : "false",
+          variant->writes_smask ? "true" : "false",
+          variant->writes_viewport ? "true" : "false",
+          variant->writes_stencilref ? "true" : "false",
+          variant->writes_shading_rate ? "true" : "false",
+          variant->frag_face ? "true" : "false",
+          variant->color0_mrt ? "true" : "false",
+          variant->fragcoord_compmask,
+          variant->has_ssbo ? "true" : "false",
+          variant->need_pixlod ? "true" : "false",
+          variant->need_full_quad ? "true" : "false",
+          variant->need_driver_params ? "true" : "false",
+          variant->per_samp ? "true" : "false",
+          variant->mergedregs ? "true" : "false",
+          variant->branchstack, variant->input_size, variant->output_size,
+          variant->pvtmem_size, variant->num_samp);
+   if (include_binary) {
+      printf("\"binary_words\":[");
+      for (unsigned i = 0; i < variant->info.sizedwords; i++) {
+         if (i)
+            putchar(',');
+         printf("%u", variant->bin[i]);
+      }
+      putchar(']');
+      putchar(',');
+   }
 
    printf("\"function_constants\":[");
    for (unsigned i = 0; i < compiled->num_constants; i++) {
@@ -738,7 +778,8 @@ static int query(const char *chip_text)
 
 static int compile_command(const char *chip_text, const char *path,
                            const char *entry, const char *stage_text,
-                           const char *override_text)
+                           const char *override_text, bool include_binary,
+                           bool disasm_only)
 {
    char *end = NULL;
    uint64_t chip = strtoull(chip_text, &end, 0);
@@ -775,8 +816,118 @@ static int compile_command(const char *chip_text, const char *path,
       fprintf(stderr, "%s\n", error);
       return 5;
    }
-   print_compiled_object(compiled);
-   putchar('\n');
+   if (disasm_only) {
+      ir3_shader_disasm(compiled->variant, compiled->variant->bin, stdout);
+   } else {
+      print_compiled_object(compiled, include_binary);
+      putchar('\n');
+   }
+   glsl_type_singleton_decref();
+   return 0;
+}
+
+
+static int
+nir_reference_command(const char *chip_text, const char *path,
+                      const char *entry, const char *stage_text)
+{
+   char *end = NULL;
+   uint64_t chip = strtoull(chip_text, &end, 0);
+   if (!end || *end || chip == 0) {
+      fprintf(stderr, "invalid chip id %s\n", chip_text);
+      return 2;
+   }
+   gl_shader_stage stage;
+   if (!parse_stage(stage_text, &stage)) {
+      fprintf(stderr, "invalid stage %s\n", stage_text);
+      return 2;
+   }
+   const struct fd_dev_id id = {.gpu_id = 0, .chip_id = chip};
+   const struct fd_dev_info *info = fd_dev_info_raw(&id);
+   if (!info || fd_dev_gen(&id) != 5) {
+      fprintf(stderr, "A540 target did not resolve to gen5: 0x%llx\n",
+              (unsigned long long)chip);
+      return 3;
+   }
+   struct ir3_compiler_options options = { .disable_cache = true };
+   struct ir3_compiler *compiler = ir3_compiler_create(NULL, &id, info, &options);
+   if (!compiler)
+      return 4;
+   glsl_type_singleton_init_or_ref();
+
+   size_t size = 0;
+   char *text = read_file(path, &size);
+   if (!text) {
+      fprintf(stderr, "cannot read %s: %s\n", path, strerror(errno));
+      return 2;
+   }
+   struct tgsi_token *tokens = calloc(65536, sizeof(*tokens));
+   if (!tokens) {
+      free(text);
+      return 4;
+   }
+   if (!tgsi_text_translate(text, tokens, 65536)) {
+      fprintf(stderr, "TGSI reference parse refused %s\n", path);
+      free(tokens);
+      free(text);
+      return 5;
+   }
+   nir_shader *nir = tgsi_to_nir_noscreen(tokens, ir3_get_compiler_options(compiler));
+   free(tokens);
+   free(text);
+   if (!nir) {
+      fprintf(stderr, "TGSI reference translation refused %s\n", path);
+      return 5;
+   }
+   nir->info.stage = stage;
+   nir->info.name = ralloc_strdup(nir, entry);
+   bool progress = false;
+   NIR_PASS(progress, nir, nir_lower_system_values);
+   NIR_PASS(progress, nir, nir_lower_compute_system_values, NULL);
+   NIR_PASS(progress, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
+            ir3_glsl_type_size, nir_lower_io_use_interpolated_input_intrinsics);
+   (void)progress;
+   const struct ir3_shader_nir_options lower_options = {0};
+   ir3_nir_lower_io_to_temporaries(nir);
+   ir3_finalize_nir(compiler, &lower_options, nir);
+
+   struct ir3_shader *shader = rzalloc_size(NULL, sizeof(*shader));
+   shader->compiler = compiler;
+   shader->type = stage;
+   shader->nir = nir;
+   ir3_nir_post_finalize(shader);
+   struct ir3_shader_variant *variant = rzalloc_size(shader, sizeof(*variant));
+   variant->type = stage;
+   variant->compiler = compiler;
+   variant->key = (struct ir3_shader_key){0};
+   variant->const_state = rzalloc_size(variant, sizeof(*variant->const_state));
+   shader->variants = variant;
+   shader->variant_count = 1;
+   if (ir3_compile_shader_nir(compiler, shader, variant)) {
+      fprintf(stderr, "IR3 compiler refused NIR reference %s\n", entry);
+      glsl_type_singleton_decref();
+      return 5;
+   }
+   variant->bin = ir3_shader_assemble(variant);
+   if (!variant->bin) {
+      fprintf(stderr, "IR3 assembler refused NIR reference %s\n", entry);
+      glsl_type_singleton_decref();
+      return 6;
+   }
+   printf("{\"entry\":"); json_string(entry);
+   printf(",\"stage\":\"%s\",\"binary_bytes\":%u,\"code_dwords\":%u,"
+          "\"max_reg\":%d,\"max_half_reg\":%d,\"constlen\":%u,\"instrlen\":%u,"
+          "\"total_in\":%u,\"varying_in\":%u,\"binary_words\":[",
+          stage_name(stage), variant->info.size, variant->info.sizedwords,
+          (int)variant->info.max_reg, (int)variant->info.max_half_reg,
+          variant->constlen, variant->instrlen, variant->total_in,
+          variant->varying_in);
+   for (unsigned i = 0; i < variant->info.sizedwords; i++) {
+      if (i)
+         putchar(',');
+      printf("%u", variant->bin[i]);
+   }
+   printf("]}\n");
    glsl_type_singleton_decref();
    return 0;
 }
@@ -825,22 +976,25 @@ static int link_air(const char *chip_text, const char *vs_path, const char *fs_p
 
    printf("{\"chip_id\":\"0x%08llx\",\"fd_dev_gen\":%u,\"gpu_id\":%u,\"name\":\"%s\",\"vs\":",
           (unsigned long long)chip, fd_dev_gen(&id), fd_dev_gpu_id(&id), fd_dev_name(&id));
-   print_compiled_object(vs);
+   print_compiled_object(vs, false);
    printf(",\"fs\":");
-   print_compiled_object(fs);
+   print_compiled_object(fs, false);
    printf(",\"strict_inputs_have_vs_output\":%s,\"missing_vs_outputs\":%d,\"first_error\":",
           linked ? "true" : "false", missing);
    if (linked)
       printf("null");
    else
       json_string(link_error[0] ? link_error : "stage-link precheck refused the pair");
-   printf(",\"link\":{\"called\":%s,\"max_loc\":%u,\"cnt\":%u,\"primid_loc\":%u,"
-          "\"viewid_loc\":%u,\"varmask\":[%u,%u,%u,%u],\"vars\":[",
+   printf(",\"link\":{\"called\":%s,\"max_loc\":%u,\"cnt\":%u,"
+          "\"primid_loc\":%u,\"viewid_loc\":%u,"
+          "\"clip0_loc\":%u,\"clip1_loc\":%u,"
+          "\"varmask\":[%u,%u,%u,%u],\"vars\":[",
           linked ? "true" : "false", linked ? linkage.max_loc : 0,
           linked ? linkage.cnt : 0, linked ? linkage.primid_loc : 255,
-          linked ? linkage.viewid_loc : 255, linked ? linkage.varmask[0] : 0,
-          linked ? linkage.varmask[1] : 0, linked ? linkage.varmask[2] : 0,
-          linked ? linkage.varmask[3] : 0);
+          linked ? linkage.viewid_loc : 255,
+          linked ? linkage.clip0_loc : 255, linked ? linkage.clip1_loc : 255,
+          linked ? linkage.varmask[0] : 0, linked ? linkage.varmask[1] : 0,
+          linked ? linkage.varmask[2] : 0, linked ? linkage.varmask[3] : 0);
    if (linked) {
       for (unsigned i = 0; i < linkage.cnt; i++) {
          if (i)
@@ -1118,8 +1272,11 @@ static void usage(const char *program)
            "usage:\n"
            "  %s --query CHIP_ID\n"
            "  %s --compile CHIP_ID FILE.bc ENTRY STAGE [CONSTANT_INDEX=missing|zero|one|value:N]\n"
+           "  %s --compile-binary CHIP_ID FILE.bc ENTRY STAGE [CONSTANT_INDEX=missing|zero|one|value:N]\n"
+           "  %s --disasm CHIP_ID FILE.bc ENTRY STAGE [CONSTANT_INDEX=missing|zero|one|value:N]\n"
+           "  %s --nir-reference CHIP_ID FILE.tgsi ENTRY STAGE\n"
            "  %s --link CHIP_ID VS.bc FS.bc VS_ENTRY FS_ENTRY\n",
-           program, program, program);
+           program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv)
@@ -1128,7 +1285,15 @@ int main(int argc, char **argv)
       return query(argv[2]);
    if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--compile"))
       return compile_command(argv[2], argv[3], argv[4], argv[5],
-                             argc == 7 ? argv[6] : NULL);
+                             argc == 7 ? argv[6] : NULL, false, false);
+   if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--compile-binary"))
+      return compile_command(argv[2], argv[3], argv[4], argv[5],
+                             argc == 7 ? argv[6] : NULL, true, false);
+   if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--disasm"))
+      return compile_command(argv[2], argv[3], argv[4], argv[5],
+                             argc == 7 ? argv[6] : NULL, false, true);
+   if (argc == 6 && !strcmp(argv[1], "--nir-reference"))
+      return nir_reference_command(argv[2], argv[3], argv[4], argv[5]);
    if (argc == 7 && !strcmp(argv[1], "--link"))
       return link_air(argv[2], argv[3], argv[4], argv[5], argv[6]);
    if (argc == 3 && !strcmp(argv[1], "--link-synthetic"))

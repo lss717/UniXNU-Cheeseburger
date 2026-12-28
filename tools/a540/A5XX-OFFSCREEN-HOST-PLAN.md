@@ -4,11 +4,16 @@ Status: V0/V1 and the fixed V2 clear are implemented both as independent
 Python references in `a5xx_host.py`/`a5xx_offscreen.py` and as reusable
 fixed-buffer C++ cores in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}` and
 `AdrenoA5xxV2.{h,cpp}`, differentially checked by
-`scripts/check-adreno-a5xx-host.py`. V3 remains a Python host fragment only:
-its synthetic shader contract is not a real executable IR3 program. These
-tests run on the host without opening `/dev`, mapping MMIO, issuing DRM
-ioctls, loading firmware, voting RPM, creating a Metal device, or submitting
-work to a phone.
+`scripts/check-adreno-a5xx-host.py`. The original V3 solid-color host model is
+retained unchanged as the synthetic legacy baseline. V3.1 now adds a separate,
+compiled-shader host model in `a5xx_v31.py`: project-authored AIR VS/FS are
+compiled through pinned Hakios/Mesa 25.0.7, assembled, linked by
+`ir3_link_shaders()`, and consumed as exact binary/state evidence before the
+host draw is decoded and executed. It is still a Python host model: there is no
+hardware pixel claim, no complete device submit stream, and no C++ V3.1 core
+yet. These tests run on the host without opening `/dev`, mapping MMIO, issuing
+DRM ioctls, loading firmware, voting RPM, creating a Metal device, or
+submitting work to a phone.
 
 ## 1. Purpose and boundary
 
@@ -116,8 +121,35 @@ ranges.  Its builder accepts only the `ClearCase` enum, never caller-supplied
 addresses.  It validates target/blit/marker range containment, 64-byte
 alignment, writability, guard separation and pairwise non-overlap, decodes the
 result with `AdrenoPM4Plan`, applies the decoded clear to a sentinel frame and
-compares byte-for-byte with an independent CPU reference.  V3 remains
-unpromoted because there is no executable IR3 shader/state pair yet.
+compares byte-for-byte with an independent CPU reference.  The original V3
+solid-color baseline is retained for regression only.  V3.1 supplies the
+missing executable IR3 shader/state pair and is described below; promotion of
+V3.1 into a reusable C++ core and a complete device-facing submission remains
+future work.
+
+### V3.1 compiled-shader host status
+
+`tools/a540/shaders/v31_attr_vs.ll` and `v31_interp_fs.ll` are project-authored
+minimal A540 AIR shaders.  They take a `float2` position at vertex location 0
+and a normalized `float4` color at location 1, output `clip(x,y,0,1)` and the
+smooth color varying, and return MRT0 from the fragment stage.  The pinned AIR
+full chain reports:
+
+- VS: regid 0 position + regid 4 color, `max_reg=1`, `constlen=0`,
+  `instrlen=1`, 128-byte/32-dword binary.
+- FS: regid 2 MRT0 output, full-width barycentric input at `inloc=0`,
+  `max_reg=1`, `constlen=0`, `instrlen=1`, 128-byte/32-dword binary.
+- Mesa link: `max_loc=4`, `cnt=1`, `varmask=[15,0,0,0]`, color at loc 0.
+- The actual binaries and state are checked by `v3_shader_probe.py` and
+  `a5xx_v31.py`; `a5xx_v31.py` emits the VFD/VPC/SP/RB state, decodes the
+  stream independently, rejects wrong stride/mask/slot/format and a real
+  compiler-eliminated input, and compares its decoded result byte-for-byte
+  against a constants-only CPU reference.
+
+V3.1's `a5xx_v31_probe.py` evidence is explicitly host-only: hardware pixels,
+a full A5xx submit context, C++ promotion and route through the XNU/KGSL
+driver remain unimplemented.  The old V3 `gpu_executable=false` flag is
+untouched and is not silently promoted.
 
 ### V2 clear host-core status
 

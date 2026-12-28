@@ -222,6 +222,55 @@ execution context.
   Pixel changes occur only through an explicit `apply_decoded_clear` or
   `execute_decoded_triangle` call, so a fence cannot fabricate correct pixels.
 
+## V3.1 compiled AIR shader and host triangle evidence
+
+`20g81-v3-program.json` is emitted by `v3_shader_probe.py` against the pinned
+Mesa 25.0.7 + Hakios main tool build. It is split into:
+
+- `air_full_chain`: the real `AIR bitcode -> air2nir -> NIR -> IR3 -> assemble`
+  path plus Mesa `ir3_link_shaders()` for the project-authored
+  `v31_attr_vs.ll` and `v31_interp_fs.ll`.
+- `independent_nir_backend`: a separate `TGSI -> tgsi_to_nir_noscreen -> IR3`
+  reference built in the same pinned tree. It intentionally does not use the
+  AIR reader and does not claim identical IR3 bytes.
+
+Key AIR results:
+
+- VS `6cd39280...eeec9ece`, 32 dwords/128 B, `max_reg=1`, `constlen=0`,
+  `instrlen=1`; FS `026c60df...c73b040`, 32 dwords/128 B, same footprint.
+- The FS full-width smooth varying is at slot 32, `inloc=0`, regid 252; its
+  sole MRT0 output is slot 4/regid 2. The VS position/color outputs are
+  regid 0/regid 4.
+- Real Mesa link result: `called=true`, `max_loc=4`, `cnt=1`,
+  `varmask=[15,0,0,0]`, color at loc 0, clip locs 255.
+- The real negative `v31_dead_fs.ll` compiles to `total_in=0`,
+  `varying_in=0`, zero IR3 compmask; Mesa `ir3_link_shaders()` reports
+  `slot 32: fragment IR3 input is missing`.
+
+`a5xx-v31-host.json` is emitted by `a5xx_v31_probe.py` and is a host-only
+V3.1 draw model over that compiled evidence:
+
+- 63x37 BGRA8, pitch 320, stride 12, four guard-validated fixed IOVAs;
+- 344-dword stream digest
+  `bbd70a22...34fdb344`, with exact VS/FS binaries loaded through direct
+  `CP_LOAD_STATE4` packets and checked by binary SHA-256;
+- derived VFD (`float2` + `UChar4Normalized`, stride 12), VPC (`SP_VS_OUT`,
+  `SP_VS_VPC_DST`, smooth interpolation), SP/FS output, MRT format and blend
+  state;
+- two independently written execution paths (decoded packet/VFD path and
+  constants-only CPU reference) produce the same frame SHA-256
+  `7fd8fa7f...159c04a`;
+- non-edge sample `(30,17)` is RGBA `(93,100,117,255)` and BGRA storage dword
+  `0xff5d6475`; row-tail sentinels remain intact;
+- negative cases cover channel swap, wrong stride, partial mask, wrong slot,
+  compiler-eliminated varying, wrong format, and truncated index resource;
+- `hardware=false`, `pixels=false`, `gpu_execution_ready=false`,
+  `device_access=false`. The evidence is not a GPU draw claim and is not a
+  complete device submit context.
+
+The detailed state and source audit is in
+`A540-GPU-V31-COMPILED-SHADER-HOST.md`.
+
 ## Hardware and firmware static inventory
 
 - `vendor-kernel.dtb`: `8345201` bytes, SHA-256 `29a50c3e...f532255e1`, 20
