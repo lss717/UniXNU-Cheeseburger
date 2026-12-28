@@ -497,23 +497,6 @@ GetMap (EFI_MEMORY_DESCRIPTOR **Map, UINTN *Capacity, UINTN *Size, UINTN *Key, U
   UINT32     Version;
   UINTN      Attempt;
 
-  ZeroMem (&RpmTime, sizeof (RpmTime));
-  ZeroMem (&RpmObsTime, sizeof (RpmObsTime));
-  ZeroMem (RpmObservationRecord, sizeof (RpmObservationRecord));
-  RpmTagFlags = 1u;
-  RpmObservationReady = FALSE;
-  if (RpmCorrelation && (gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RpmTime, NULL))) {
-    RpmObsTime.Year       = RpmTime.Year;
-    RpmObsTime.Month      = RpmTime.Month;
-    RpmObsTime.Day        = RpmTime.Day;
-    RpmObsTime.Hour       = RpmTime.Hour;
-    RpmObsTime.Minute     = RpmTime.Minute;
-    RpmObsTime.Second     = RpmTime.Second;
-    RpmObsTime.Nanosecond = RpmTime.Nanosecond;
-    RpmObsTime.TimeZone   = (UINT32)(INT32)RpmTime.TimeZone;
-    RpmObsTime.Daylight   = RpmTime.Daylight;
-    RpmTagFlags = 0u;
-  }
   for (Attempt = 0; Attempt < 3; Attempt++) {
     *Size = *Capacity;
     Status = gBS->GetMemoryMap (Size, *Map, Key, Stride, &Version);
@@ -1711,6 +1694,23 @@ Boot (
             READ_SYSREG (id_aa64mmfr0_el1) & 0xF, (((READ_SYSREG (id_aa64mmfr0_el1) >> 28) & 0xF) == 0xF) ? "NOT supported" : "supported"));
     DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
     DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
+  }
+  ZeroMem (&RpmTime, sizeof (RpmTime));
+  ZeroMem (&RpmObsTime, sizeof (RpmObsTime));
+  ZeroMem (RpmObservationRecord, sizeof (RpmObservationRecord));
+  RpmTagFlags = 1u;
+  RpmObservationReady = FALSE;
+  if (RpmCorrelation && (gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RpmTime, NULL))) {
+    RpmObsTime.Year       = RpmTime.Year;
+    RpmObsTime.Month      = RpmTime.Month;
+    RpmObsTime.Day        = RpmTime.Day;
+    RpmObsTime.Hour       = RpmTime.Hour;
+    RpmObsTime.Minute     = RpmTime.Minute;
+    RpmObsTime.Second     = RpmTime.Second;
+    RpmObsTime.Nanosecond = RpmTime.Nanosecond;
+    RpmObsTime.TimeZone   = (UINT32)(INT32)RpmTime.TimeZone;
+    RpmObsTime.Daylight   = RpmTime.Daylight;
+    RpmTagFlags = 0u;
   }
   for (Attempt = 0; Attempt < 3; Attempt++) {
     MapSize = Capacity;
