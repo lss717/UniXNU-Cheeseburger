@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Offline judge for RPM-SMD trace/serial evidence around BT power votes.
+"""Offline judge for one RPM-SMD trace/serial evidence candidate.
 
-This tool never touches a device.  It consumes a JSON event list whose records
-are explicitly marked "source": "captured" or "synthetic" and classifies one
-candidate RPM transaction into:
+This tool never touches a device.  Every input record must carry
+``source="captured"|"synthetic"`` and the same non-empty ``boot_id``.  Positive
+proof also requires an explicit capture ``window=(start, end)`` in the trace
+clock; there is no implicit tolerance.
 
-  proven_ack_success  waiter definitely hit + matched ACK success proven
-  api_success_only    wait API returned 0 without proof of a waiter/ACK
-  failed              matched waiter returned negative errno / NACK
-  unknown             anything not uniquely proven (no waiter, noack, sleep,
-                      duplicate/late/mismatched events, lost trace, ...)
+A wait kretprobe return has only a call_id and retval.  Its msg_id/path come
+only from a unique ``wait_enter`` record sharing that call_id and the same task
+pid (common_pid/thread id).  CPU may differ.  A return record's own msg_id is
+never used to infer the request.
 
-Only the two explicit success classes distinguish "proven" from "API-only".
-Synthetic records are never treated as captured evidence unless the caller
-explicitly passes allow_synthetic=True (for host regression only), and the
-result always records evidence_kind.
+Results:
+
+  proven_ack_success  same-boot waiter call + matched ACK success proven
+  api_success_only    matched wait API returned 0 but ACK success is unproven
+  failed              matched negative return or active failure log
+  unknown             everything else (missing context, no waiter, noack,
+                      sleep, invalid/duplicate/late/out-of-window evidence)
+
+Synthetic records are rejected unless allow_synthetic=True (host regression
+only), and the result always records evidence_kind plus the boot/window/call
+context used.
 """
 from __future__ import annotations
 
@@ -80,33 +87,70 @@ def _source_kind(records: list[dict[str, Any]]) -> tuple[str, str | None]:
     return "mixed", "mixed-captured-and-synthetic"
 
 
+def _valid_uint32(value: Any) -> int | None:
+    number = _as_int(value)
+    if number is None or number < 0 or number > 0xFFFFFFFF:
+        return None
+    return number
+
+
+def _valid_positive_int(value: Any) -> int | None:
+    number = _as_int(value)
+    if number is None or number <= 0:
+        return None
+    return number
+
+
+def _valid_call_id(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _valid_boot_id(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _parse_window(window: Any) -> tuple[float | int, float | int] | None:
+    if not isinstance(window, (list, tuple)) or len(window) != 2:
+        return None
+    start = _as_number(window[0])
+    end = _as_number(window[1])
+    if start is None or end is None or start >= end:
+        return None
+    return (start, end)
+
+
+def _in_window(value: Any, window: tuple[float | int, float | int]) -> bool:
+    timestamp = _as_number(value)
+    return (timestamp is not None and
+            window[0] <= timestamp <= window[1])
+
+
 def classify(events: list[dict[str, Any]], *,
              allow_synthetic: bool = False,
              lost_events: int = 0,
-             standalone: bool = False) -> dict[str, Any]:
-    """Classify one candidate transaction (events may contain many msg_ids)."""
-    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
-        return {
-            "outcome": UNKNOWN,
-            "evidence_kind": "invalid",
-            "msg_id": None,
-            "resource": None,
-            "set": None,
-            "consumer": "unattributed",
-            "ack_matched": False,
-            "waiter_hit": False,
-            "actual_errno": None,
-            "sleep_buffered": False,
-            "reasons": ["events-must-be-list-of-objects"],
-        }
-    records = [dict(e) for e in events]
-    # Consider only RPM/regulator relevant records for source marking; consumer
-    # attribution events are included too because they are evidence.
-    kind, source_problem = _source_kind(records)
+             standalone: bool = False,
+             window: tuple[float | int, float | int] | None = None) -> dict[str, Any]:
+    """Classify one candidate RPM transaction from boot-bound trace records.
+
+    Proof requires an explicit capture window and a single boot_id shared by
+    every record.  A kretprobe return event is matched to its msg_id only via
+    an explicit wait_enter call_id; the return event's own msg_id is never used
+    as evidence.  The wait entry and return must have the same task pid; CPU
+    equality is not required because a waiting task may migrate CPUs.
+    """
     result: dict[str, Any] = {
         "outcome": UNKNOWN,
-        "evidence_kind": kind,
+        "evidence_kind": "invalid",
+        "boot_id": None,
+        "capture_window": None,
         "msg_id": None,
+        "waiter_call_id": None,
         "resource": None,
         "set": None,
         "consumer": "unattributed",
@@ -120,6 +164,13 @@ def classify(events: list[dict[str, Any]], *,
     def finish() -> dict[str, Any]:
         return result
 
+    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
+        result["reasons"].append("events-must-be-list-of-objects")
+        return finish()
+    records = [dict(e) for e in events]
+
+    kind, source_problem = _source_kind(records)
+    result["evidence_kind"] = kind
     if source_problem is not None:
         result["reasons"].append(source_problem)
         return finish()
@@ -129,6 +180,7 @@ def classify(events: list[dict[str, Any]], *,
     if kind == "mixed":
         result["reasons"].append("mixed-captured-and-synthetic-not-allowed")
         return finish()
+
     known_lost = _as_int(lost_events)
     if known_lost is None or known_lost < 0:
         result["reasons"].append("invalid-lost-events-count")
@@ -137,83 +189,189 @@ def classify(events: list[dict[str, Any]], *,
         result["reasons"].append("lost-or-overrun-events")
         return finish()
 
-    # Group by msg_id; ignore events without a usable msg_id for the core
-    # proof (they cannot be uniquely paired).
+    boot_ids: set[str] = set()
+    for record in records:
+        boot_id = _valid_boot_id(record.get("boot_id"))
+        if boot_id is None:
+            result["reasons"].append("missing-or-invalid-boot-id")
+            return finish()
+        boot_ids.add(boot_id)
+    if len(boot_ids) != 1:
+        result["reasons"].append("mixed-boot-id")
+        return finish()
+    result["boot_id"] = next(iter(boot_ids))
+
+    capture_window = _parse_window(window)
+    if capture_window is None:
+        result["reasons"].append("missing-or-invalid-capture-window")
+        return finish()
+    result["capture_window"] = [capture_window[0], capture_window[1]]
+    win_start, win_end = capture_window
+
     sends = [e for e in records if e.get("kind") == "send_active_set"]
-    sends_sleep = [e for e in records if e.get("kind") in
-                   ("send_sleep_set", "sleep_set")]
+    sends_sleep = [e for e in records
+                   if e.get("kind") in ("send_sleep_set", "sleep_set")]
     rpm_reqs = [e for e in records if e.get("kind") == "rpm_req"]
-    waits = [e for e in records if e.get("kind") == "wait_ret"]
+    wait_enters = [e for e in records if e.get("kind") == "wait_enter"]
+    wait_rets = [e for e in records if e.get("kind") == "wait_ret"]
     acks = [e for e in records if e.get("kind") == "ack_recvd"]
     process_acks = [e for e in records if e.get("kind") == "process_ack"]
     failures = [e for e in records if e.get("kind") == "send_failed"]
     power_events = [e for e in records
                     if e.get("kind") in ("regulator", "clock")]
 
-    # Pick the transaction msg_id: require a unique active send.  If there is
-    # no active send, look at wait events to report early-only cases.
-    active_msg_ids = {_as_int(e.get("msg_id")) for e in sends}
-    active_msg_ids.discard(None)
-    if len(active_msg_ids) == 1:
-        msg_id = next(iter(active_msg_ids))
-    elif len(active_msg_ids) == 0:
-        wait_ids = {_as_int(e.get("msg_id")) for e in waits}
-        wait_ids.discard(None)
-        msg_id = next(iter(wait_ids)) if len(wait_ids) == 1 else None
-    else:
+    # Candidate transaction id: active sends take precedence; wait_enter is
+    # used only for early-return/sleep-style API-only classification.
+    raw_send_ids = [_valid_uint32(e.get("msg_id")) for e in sends]
+    if any(value is None for value in raw_send_ids):
+        result["reasons"].append("invalid-active-msg-id")
+        return finish()
+    send_ids = set(raw_send_ids)
+    if len(send_ids) > 1:
         result["reasons"].append("multiple-active-msg-ids-ambiguous")
         return finish()
+    if len(send_ids) == 1:
+        msg_id = next(iter(send_ids))
+    else:
+        raw_wait_ids = [_valid_uint32(e.get("msg_id")) for e in wait_enters
+                        if "msg_id" in e]
+        if any(value is None for value in raw_wait_ids):
+            result["reasons"].append("invalid-wait-msg-id")
+            return finish()
+        wait_ids = set(raw_wait_ids)
+        if len(wait_ids) > 1:
+            result["reasons"].append("multiple-wait-msg-ids-ambiguous")
+            return finish()
+        msg_id = next(iter(wait_ids)) if wait_ids else None
     result["msg_id"] = msg_id
-
-    # Sleep-only paths can never prove an active RPM success.
-    if sends_sleep:
-        result["sleep_buffered"] = True
-        result["reasons"].append("sleep-buffer-or-flush-not-active-success")
-        # Sleep events can never establish active success.  Continue only so an
-        # early-return or api-only classification can be reported precisely.
-
     if msg_id is None:
         result["reasons"].append("missing-unique-active-msg-id")
         return finish()
-    if msg_id == 1:
-        result["reasons"].append("msg-id-1-early-return-no-waiter")
-        if any(_as_int(w.get("ret")) == 0 for w in waits):
-            result["outcome"] = API_ONLY
-        return finish()
-    if standalone:
-        result["reasons"].append("standalone-early-return-no-waiter")
-        if any(_as_int(w.get("ret")) == 0 for w in waits):
-            result["outcome"] = API_ONLY
+    if msg_id == 0:
+        result["reasons"].append("msg-id-0-is-invalid")
         return finish()
 
-    this_sends = [e for e in sends if _as_int(e.get("msg_id")) == msg_id]
-    this_reqs = [e for e in rpm_reqs if _as_int(e.get("msg_id")) == msg_id]
-    this_waits = [e for e in waits if _as_int(e.get("msg_id")) == msg_id]
-    this_acks = [e for e in acks if _as_int(e.get("msg_id")) == msg_id]
-    this_proc = [e for e in process_acks if _as_int(e.get("msg_id")) == msg_id]
-    this_fail = [e for e in failures if _as_int(e.get("msg_id")) in (None, msg_id)]
+    if sends_sleep:
+        result["sleep_buffered"] = True
+        result["reasons"].append("sleep-buffer-or-flush-not-active-success")
 
-    # A matching regulator failure is positive failure evidence even when no
-    # send_active_set marker exists (for example the buffer write failed).
-    if this_fail:
-        if any(e.get("set") in (None, "act") for e in this_fail):
+    # A matching active failure log is positive failure evidence even if no
+    # wait_enter/return pair was captured, provided it is in the same boot and
+    # capture window.
+    early_failures = [e for e in failures
+                      if e.get("msg_id") is None or
+                      _valid_uint32(e.get("msg_id")) == msg_id]
+    for failure in early_failures:
+        if (failure.get("set") in (None, "act") and
+                _in_window(failure.get("ts"), capture_window)):
             result["outcome"] = FAILED
             result["reasons"].append("msm-rpm-send-failed-log")
             return finish()
 
+    # The return event carries no msg_id.  Pair it strictly through a unique
+    # wait_enter call_id and the same task pid.  CPU may differ.
+    this_enters = [e for e in wait_enters
+                   if _valid_uint32(e.get("msg_id")) == msg_id]
+    if len(this_enters) != 1:
+        result["reasons"].append(
+            "missing-wait-entry-pair" if not this_enters
+            else "duplicate-wait-entry-ambiguous")
+        return finish()
+    wait_enter = this_enters[0]
+    call_id = _valid_call_id(wait_enter.get("call_id"))
+    if call_id is None:
+        result["reasons"].append("missing-wait-call-id")
+        return finish()
+    result["waiter_call_id"] = call_id
+
+    same_call_enters = [e for e in wait_enters
+                        if _valid_call_id(e.get("call_id")) == call_id]
+    same_call_rets = [e for e in wait_rets
+                      if _valid_call_id(e.get("call_id")) == call_id]
+    if len(same_call_enters) != 1 or len(same_call_rets) != 1:
+        result["reasons"].append(
+            "duplicate-wait-call-ambiguous" if same_call_enters and same_call_rets
+            else "missing-wait-return-pair")
+        return finish()
+    wait_ret = same_call_rets[0]
+
+    ret_msg_marker = wait_ret.get("msg_id")
+    if ret_msg_marker is not None and _valid_uint32(ret_msg_marker) != msg_id:
+        result["reasons"].append("wait-return-msg-id-marker-mismatch")
+        return finish()
+
+    enter_ts = _as_number(wait_enter.get("ts"))
+    ret_ts = _as_number(wait_ret.get("ts"))
+    if enter_ts is None or ret_ts is None:
+        result["reasons"].append("missing-wait-enter-or-return-timestamp")
+        return finish()
+    if not (win_start <= enter_ts <= win_end and
+            win_start <= ret_ts <= win_end):
+        result["reasons"].append("wait-call-outside-capture-window")
+        return finish()
+    if ret_ts < enter_ts:
+        result["reasons"].append("wait-return-before-wait-entry")
+        return finish()
+
+    enter_pid = _valid_positive_int(wait_enter.get("pid"))
+    ret_pid = _valid_positive_int(wait_ret.get("pid"))
+    if enter_pid is None or ret_pid is None:
+        result["reasons"].append("missing-waiter-task-pid")
+        return finish()
+    if enter_pid != ret_pid:
+        result["reasons"].append("wait-entry-return-pid-mismatch")
+        return finish()
+
+    ret = _as_int(wait_ret.get("ret"))
+    if ret is None:
+        result["reasons"].append("wait-ret-missing")
+        return finish()
+
+    # Early-return branches can only yield API-only (or an inconsistent input
+    # for a nonzero return); they can never prove a waiter/ACK.
+    if msg_id == 1:
+        result["reasons"].append("msg-id-1-early-return-no-waiter")
+        if ret == 0:
+            result["outcome"] = API_ONLY
+        elif ret < 0:
+            result["outcome"] = FAILED
+            result["actual_errno"] = ret
+        return finish()
+    if standalone:
+        result["reasons"].append("standalone-early-return-no-waiter")
+        if ret == 0:
+            result["outcome"] = API_ONLY
+        elif ret < 0:
+            result["outcome"] = FAILED
+            result["actual_errno"] = ret
+        return finish()
+
+    this_sends = [e for e in sends if _valid_uint32(e.get("msg_id")) == msg_id]
+    this_reqs = [e for e in rpm_reqs if _valid_uint32(e.get("msg_id")) == msg_id]
+    this_acks = [e for e in acks if _valid_uint32(e.get("msg_id")) == msg_id]
+    this_proc = [e for e in process_acks
+                 if _valid_uint32(e.get("msg_id")) == msg_id]
     if len(this_sends) != 1:
         result["reasons"].append("send-active-not-unique")
         return finish()
     send = this_sends[0]
+    send_ts = _as_number(send.get("ts"))
+    if send_ts is None or not (win_start <= send_ts <= win_end):
+        result["reasons"].append("active-send-outside-capture-window")
+        return finish()
+    if send_ts > enter_ts:
+        result["reasons"].append("wait-entry-before-send")
+        return finish()
     if send.get("set") not in (None, "act") or send.get("active") is False:
         result["reasons"].append("send-not-active")
+        return finish()
+    if send.get("noack") is True or send.get("wait_for_ack") is False:
+        result["reasons"].append("noack-request-has-no-waiter")
         return finish()
     if send.get("rsc_type") is not None and send.get("rsc_id") is not None:
         result["resource"] = f"{send.get('rsc_type')}:{send.get('rsc_id')}"
     result["set"] = "active"
 
-    # RPM req pairing: must exist uniquely with same active resource/id when
-    # available; when both exist they must agree.
     if len(this_reqs) > 1:
         result["reasons"].append("duplicate-rpm-req")
         return finish()
@@ -226,86 +384,37 @@ def classify(events: list[dict[str, Any]], *,
             if key in req and key in send and req[key] != send[key]:
                 result["reasons"].append(f"rpm-req-send-{key}-mismatch")
                 return finish()
-        if _as_number(req.get("ts")) is not None and _as_number(send.get("ts")) is not None:
-            if _as_number(req.get("ts")) > _as_number(send.get("ts")):
-                result["reasons"].append("rpm-req-after-send")
-                return finish()
-    # If no rpm_req record exists, active send metadata can still be used, but
-    # KVP proof is missing; keep going only for API/unknown classification.
-    if not this_reqs:
+        req_ts = _as_number(req.get("ts"))
+        if req_ts is None or not (win_start <= req_ts <= win_end):
+            result["reasons"].append("rpm-req-outside-capture-window")
+            return finish()
+        if req_ts > send_ts:
+            result["reasons"].append("rpm-req-after-send")
+            return finish()
+    else:
         result["reasons"].append("missing-rpm-req-kvp-record")
 
-    if send.get("noack") is True or send.get("wait_for_ack") is False:
-        result["reasons"].append("noack-request-has-no-waiter")
-        return finish()
-
-    # 0xDEADBEEF means an ACK without a waiter (or late/duplicate).  If seen for
-    # this msg_id, it can never be promoted to proven success.
-    deadbeef = [a for a in this_acks
-                if _as_int(a.get("errno")) == DEADBEEF or a.get("no_waiter") is True]
-
-    if not this_waits:
-        # A wait return with no msg_id cannot be associated with this send.
-        unbound_zero = [w for w in waits
-                        if _as_int(w.get("msg_id")) is None and
-                        _as_int(w.get("ret")) == 0]
-        if unbound_zero:
-            result["outcome"] = API_ONLY
-            result["reasons"].append("wait-ret-without-msg-id")
-            return finish()
-        # noack or no waiter-return record: a send plus any ACK marker is not
-        # proof of an active waitable success.
-        result["reasons"].append("no-waiter-return-record")
-        if deadbeef:
-            result["reasons"].append("deadbeef-no-waiter-not-success")
-        return finish()
-    if len(this_waits) > 1:
-        result["reasons"].append("duplicate-waiter-return-ambiguous")
-        return finish()
-    wait = this_waits[0]
-    ret = _as_int(wait.get("ret"))
-    if ret is None:
-        result["reasons"].append("wait-ret-missing")
-        return finish()
-    if wait.get("msg_id") is None:
-        if ret == 0:
-            result["outcome"] = API_ONLY
-            result["reasons"].append("wait-ret-without-msg-id")
-        return finish()
-    if deadbeef:
-        result["reasons"].append("deadbeef-ack-with-waiter-ambiguous")
-        return finish()
-
-    # ret < 0 on a non-early msg_id is a matched negative ACK/failure (the
-    # early returns are only 0 or -ENOMEM for msg_id 0, already excluded).
     if ret < 0:
         result["outcome"] = FAILED
         result["actual_errno"] = ret
         result["reasons"].append("wait-return-negative-errno")
         return finish()
+    if ret != 0:
+        result["reasons"].append("wait-return-not-zero")
+        return finish()
 
-    # From here ret == 0.  Distinguish normal vs noirq evidence.
-    path = str(wait.get("path") or "").lower()
-    normal = path in ("normal", "wait_for_ack", "msm_rpm_wait_for_ack")
-    noirq = path in ("noirq", "wait_for_ack_noirq",
-                     "msm_rpm_wait_for_ack_noirq")
+    path_text = str(wait_enter.get("path") or "").lower()
+    normal = path_text in ("normal", "wait_for_ack", "msm_rpm_wait_for_ack")
+    noirq = path_text in ("noirq", "wait_for_ack_noirq",
+                          "msm_rpm_wait_for_ack_noirq")
     if not normal and not noirq:
         result["outcome"] = API_ONLY
         result["reasons"].append("wait-path-unknown-or-unspecified")
         return finish()
-    if normal and noirq:
-        result["reasons"].append("ambiguous-wait-path")
-        return finish()
 
-    send_ts = _as_number(send.get("ts"))
-    wait_ts = _as_number(wait.get("ts"))
-    if send_ts is None or wait_ts is None:
-        result["outcome"] = API_ONLY
-        result["reasons"].append("missing-timestamp-order")
-        return finish()
-    if wait_ts < send_ts:
-        result["reasons"].append("wait-before-send-ambiguous")
-        return finish()
+    deadbeef = [a for a in this_acks
+                if _as_int(a.get("errno")) == DEADBEEF or
+                a.get("no_waiter") is True]
 
     if normal:
         deadfeed = [a for a in this_acks
@@ -314,49 +423,59 @@ def classify(events: list[dict[str, Any]], *,
         if len(deadfeed) > 1:
             result["reasons"].append("duplicate-deadfeed-ambiguous")
             return finish()
+        if deadbeef:
+            result["reasons"].append("deadbeef-ack-with-waiter-ambiguous")
+            return finish()
         if not deadfeed:
             result["outcome"] = API_ONLY
             result["reasons"].append("no-deadfeed-waiter-hit-unproven")
             return finish()
-        ack_ts = _as_number(deadfeed[0].get("ts"))
-        if ack_ts is None or ack_ts < send_ts or ack_ts > wait_ts:
-            result["reasons"].append("deadfeed-outside-send-wait-window")
+        ack = deadfeed[0]
+        ack_ts = _as_number(ack.get("ts"))
+        ack_pid = _valid_positive_int(ack.get("pid"))
+        if ack_ts is None or ack_pid is None:
+            result["reasons"].append("deadfeed-missing-timestamp-or-pid")
             return finish()
-        if deadfeed[0].get("pid") is not None and wait.get("pid") is not None:
-            if deadfeed[0].get("pid") != wait.get("pid"):
-                result["reasons"].append("deadfeed-waiter-pid-mismatch")
-                return finish()
-        if deadfeed[0].get("cpu") is not None and wait.get("cpu") is not None:
-            if deadfeed[0].get("cpu") != wait.get("cpu"):
-                result["reasons"].append("deadfeed-waiter-cpu-mismatch")
-                return finish()
-        # Additional process_ack kprobe (if present) must match success and
-        # not contradict the waiter return.
+        if ack_pid != enter_pid:
+            result["reasons"].append("deadfeed-waiter-pid-mismatch")
+            return finish()
+        if not (enter_ts <= ack_ts <= ret_ts):
+            result["reasons"].append("deadfeed-outside-wait-call-window")
+            return finish()
+        if len(this_proc) > 1:
+            result["reasons"].append("duplicate-process-ack-ambiguous")
+            return finish()
         if this_proc:
-            if len(this_proc) > 1:
-                result["reasons"].append("duplicate-process-ack-ambiguous")
-                return finish()
             proc_errno = _as_int(this_proc[0].get("errno"))
             proc_ts = _as_number(this_proc[0].get("ts"))
-            if proc_errno is None or proc_errno != 0:
+            if proc_errno is None or proc_ts is None:
+                result["reasons"].append("process-ack-missing-fields")
+                return finish()
+            if proc_errno != 0:
                 result["reasons"].append("process-ack-nonzero")
                 return finish()
-            if proc_ts is not None and (proc_ts < send_ts or proc_ts > wait_ts):
-                result["reasons"].append("process-ack-outside-window")
+            if not (win_start <= proc_ts <= win_end and
+                    send_ts <= proc_ts <= ret_ts):
+                result["reasons"].append("process-ack-outside-waiter-window")
                 return finish()
         result["outcome"] = PROVEN
         result["waiter_hit"] = True
         result["ack_matched"] = True
         result["actual_errno"] = 0
         result["reasons"].append("normal-waiter-deadfeed-and-ret0")
-        # Consumer attribution (optional, never assumed).
-        result["consumer"] = _attribute_bluetooth(power_events,
-                                                   result["resource"])
+        result["consumer"] = _attribute_bluetooth(
+            power_events, result["resource"], capture_window)
         return finish()
 
-    # noirq path: no DEADFEED trace exists.  A matched ACK requires the
-    # process_ack probe to show a matching msg_id with errno 0 (or another
-    # captured equivalent explicitly marked process_ack).
+    # noirq path: no DEADFEED is emitted by GLINK.  Match a process_ack probe
+    # with errno=0 to the same msg_id and a paired noirq wait return.
+    if deadbeef:
+        result["reasons"].append("deadbeef-ack-with-waiter-ambiguous")
+        return finish()
+    for ack in this_acks:
+        if _as_int(ack.get("errno")) in (DEADBEEF, DEADFEED):
+            result["reasons"].append("noirq-unexpected-ack-sentinel")
+            return finish()
     if not this_proc:
         result["outcome"] = API_ONLY
         result["reasons"].append("noirq-ret0-without-process-ack-proof")
@@ -369,32 +488,31 @@ def classify(events: list[dict[str, Any]], *,
     if proc_errno is None or proc_ts is None:
         result["reasons"].append("process-ack-missing-fields")
         return finish()
-    if proc_errno != 0:
+    if not (win_start <= proc_ts <= win_end and
+            send_ts <= proc_ts <= ret_ts):
+        result["reasons"].append("noirq-process-ack-outside-waiter-window")
+        return finish()
+    if proc_errno < 0:
         result["outcome"] = FAILED
         result["actual_errno"] = proc_errno
         result["reasons"].append("noirq-process-ack-negative-errno")
         return finish()
-    if proc_ts < send_ts or proc_ts > wait_ts:
-        result["reasons"].append("noirq-process-ack-outside-window")
+    if proc_errno != 0:
+        result["reasons"].append("process-ack-nonzero")
         return finish()
-    if this_acks:
-        # Any DEADBEEF/DEADFEED for this msg_id contradicts the noirq model.
-        for a in this_acks:
-            if _as_int(a.get("errno")) in (DEADBEEF, DEADFEED):
-                result["reasons"].append("noirq-unexpected-ack-sentinel")
-                return finish()
     result["outcome"] = PROVEN
     result["waiter_hit"] = True
     result["ack_matched"] = True
     result["actual_errno"] = 0
     result["reasons"].append("noirq-waiter-process-ack-and-ret0")
-    result["consumer"] = _attribute_bluetooth(power_events,
-                                               result["resource"])
+    result["consumer"] = _attribute_bluetooth(
+        power_events, result["resource"], capture_window)
     return finish()
 
 
 def _attribute_bluetooth(events: list[dict[str, Any]],
-                         resource: str | None) -> str:
+                         resource: str | None,
+                         capture_window: tuple[float | int, float | int]) -> str:
     """Return bluetooth only with dedicated, non-shared target evidence.
 
     A tracepoint for an unrelated resource can never be recycled as BT
@@ -414,6 +532,8 @@ def _attribute_bluetooth(events: list[dict[str, Any]],
     expected_kind, expected_name = target
     matched: list[dict[str, Any]] = []
     for event in events:
+        if not _in_window(event.get("ts"), capture_window):
+            continue
         if str(event.get("kind") or "").lower() != expected_kind:
             continue
         name = str(event.get("name") or "").lower()
@@ -463,10 +583,12 @@ def main(argv: list[str] | None = None) -> int:
     events = data.get("events", data if isinstance(data, list) else [])
     result = classify(events,
                       allow_synthetic=args.allow_synthetic,
-                      lost_events=int(data.get("lost_events", 0))
-                      if isinstance(data, dict) else 0,
-                      standalone=bool(data.get("standalone", False))
-                      if isinstance(data, dict) else False)
+                      lost_events=(data.get("lost_events", 0)
+                                   if isinstance(data, dict) else 0),
+                      standalone=(bool(data.get("standalone", False))
+                                  if isinstance(data, dict) else False),
+                      window=(data.get("window")
+                              if isinstance(data, dict) else None))
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 
