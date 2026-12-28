@@ -1,10 +1,12 @@
 # Host-side A5xx offscreen command-stream and resource-boundary test plan
 
-Status: V0 in `a5xx_host.py` and V2/V3 host fragments in `a5xx_offscreen.py`
-are implemented; V1 marker submission is in `a5xx_host_probe.py`. These tests
-run on the host without
-opening `/dev`, mapping MMIO, issuing DRM ioctls, loading firmware, voting RPM,
-creating a Metal device, or submitting work to a phone.
+Status: V0/V1 are implemented both as the independent Python reference in
+`a5xx_host.py`/`a5xx_host_probe.py` and as the reusable fixed-buffer C++ core
+in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}`, differentially checked by
+`scripts/check-adreno-a5xx-host.py`. V2/V3 host fragments remain in
+`a5xx_offscreen.py`/`a5xx_offscreen_probe.py`. These tests run on the host
+without opening `/dev`, mapping MMIO, issuing DRM ioctls, loading firmware,
+voting RPM, creating a Metal device, or submitting work to a phone.
 
 ## 1. Purpose and boundary
 
@@ -87,6 +89,24 @@ binary inputs.
 - Assert deterministic packet dwords, fence order, resource lifetime, and
   generated CPU reference pixels. Pixel comparison is a host model check only,
   not an A540 hardware pixel claim.
+
+### C++ reusable core status
+
+`AdrenoA5xxHost.{h,cpp}` reuses `AdrenoPM4Type4`/`AdrenoPM4Type7`/`AdrenoPM4Plan`
+from the kit and adds only the host-model pieces required by V0/V1:
+
+- fixed 16-dword ring (`0xA5A5A5A5` fill, never-writable index 15);
+- fixed 64-bit model apertures (low `0x1_0000_0000+0x22000`, top window ending
+  at `2^64`) with guard-aware allocation and generations;
+- fixed marker IOVA `0x0000000200001000` and fence `0x12345678`;
+- fixed-array completion state with writeback authority, IRQ/RPTR
+  observability, timeout quarantine, sequence wrap, and reopened generations.
+
+There is no heap allocation, arbitrary physical-address submission API, user
+submission API, or device dependency in this core.  The differential checker
+runs it under ASan/UBSan and compares exact words, ring boundaries, IOVA
+boundaries and completion results against the existing Python vectors.  V2/V3
+remain Python host fragments until their command sets are promoted separately.
 
 ## 4. Resource-boundary cases
 

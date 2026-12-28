@@ -1,0 +1,34 @@
+{
+  "comparison": {
+    "cuda_or_device_access": false,
+    "hardware_model_only": true,
+    "python_vs_cpp_completion_equal": true,
+    "python_vs_cpp_iova_equal": true,
+    "python_vs_cpp_ring_equal": true,
+    "python_vs_cpp_v0_equal": true,
+    "python_vs_cpp_v1_equal": true
+  },
+  "cpp_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
+  "kind": "a5xx-host-cpp-core-differential",
+  "model_boundary": {
+    "device_access": false,
+    "fixed_fence_sequence": "0x12345678",
+    "fixed_marker_iova": "0x0000000200001000",
+    "fixed_ring_dwords": 16,
+    "hardware": false,
+    "no_allocations": true,
+    "no_arbitrary_physical_address_api": true,
+    "no_user_submission_api": true,
+    "pixels": false
+  },
+  "python_vector_sha256": "aff462700b090202b9a2fe96bed1e56074c0fefe000a26c770680c1983096af7",
+  "schema": 1,
+  "source_sha256": {
+    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "44774606f6fd10b52b3199a8d29fd0b3ccb4f43e296ddb7ff2fcaa69ef852ee2",
+    "kits/AdrenoPM4/AdrenoA5xxHost.h": "ca839923928db7c0a5e5790a19d2ca717d275c421c175313da4b8f160dd4ce04",
+    "kits/AdrenoPM4/AdrenoPM4.c": "c4b0227859a1e771c5f349524b718b08444f518ef960bfa4b50f6fd4ab30ad2f",
+    "kits/AdrenoPM4/AdrenoPM4.h": "86f4e84eece0f2e67f786d03cea8b82c696377fc5af9f890dd164bbfe24abd29",
+    "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5"
+  },
+  "status": "host-only-pass"
+}

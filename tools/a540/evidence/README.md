@@ -180,6 +180,11 @@ MMIO, DRM ioctl, firmware, or RPM access.
   sequence wrap, and stale-generation writeback after reopen are covered.
 - The report explicitly sets `hardware=false`, `pixels=false`, and
   `device_access=false`.
+- `a5xx-host-cpp-core.json` records the ASan/UBSan differential check of the
+  fixed-buffer C++ core in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}` against the
+  same Python V0/V1 vectors.  It covers the 16-dword ring, fixed marker IOVA
+  and fence, low/top IOVA boundaries, timeout quarantine, late events,
+  duplicate signals and stale-generation reopen; it remains host-only.
 
 ## Host-side V2/V3 clear and triangle fragments
 

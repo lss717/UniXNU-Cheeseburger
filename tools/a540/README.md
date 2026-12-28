@@ -153,9 +153,14 @@ contract. `a5xx_offscreen.py` implements the host V2 fast-clear fragments and
 V3 indexed-triangle model from the pinned A5xx register layout, including a
 63x37 non-compact BGRA8 target with row-tail sentinels. `a5xx_offscreen_probe.py`
 emits separate CPU-reference and decoder-driven images and proves a simulated
-fence never fills pixels. These are reviewed host fragments, not a claim of a
-complete GPU execution context or hardware pixels; none of the modules access a
-device.
+fence never fills pixels. `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}` now carries
+the fixed-buffer V0/V1 model into a reusable no-device C++ core, checked
+differentially against the Python vectors by `check-adreno-a5xx-host.py`.
+These are reviewed host models, not a claim of a complete GPU execution context
+or hardware pixels; none of the modules access a device. The A2b.29
+board-to-DarwinBoot-to-XNU ADT handoff replay and the C++ V0/V1 verification
+are recorded in
+[A540-GPU-A2B29-ADT-HANDOFF-E2E-AND-A5XX-HOST-CORE.md](A540-GPU-A2B29-ADT-HANDOFF-E2E-AND-A5XX-HOST-CORE.md).
 
 The A2b.8 evidence-backed QFPROM access qualification is in
 [A540-GPU-A2B8-QFPROM-ACCESS-PROOF.md](A540-GPU-A2B8-QFPROM-ACCESS-PROOF.md).
