@@ -284,6 +284,41 @@ V3.1 draw model over that compiled evidence:
 The detailed state and source audit is in
 `A540-GPU-V31-COMPILED-SHADER-HOST.md`.
 
+## V3.3 controlled buffers and typed relocation evidence
+
+`a5xx-v33-relocations.json` is emitted by `a5xx_v33_probe.py` and records the
+host-only V3.3 layer built over the unchanged V3.2 template:
+
+- fixed V3.2 template digest remains
+  `7634d6a3...523b978c` with sequence `0x22220001`;
+- six controlled buffers per layout are keyed by handle/generation/offset,
+  with page-aligned mapping lengths distinct from exact valid lengths and
+  explicit page guards;
+- seven typed relocation sites are pinned to actual packet fields:
+  target MRT base (dword 100), VS/FS object starts (152/159), VFD fetches
+  (302/312 with vertex addend 8 for the second), indexed draw buffer (336) and
+  completion fence (341); direct inline VS/FS code payloads `[169,201)` and
+  `[205,237)` are never relocation targets;
+- layout A changes 14 permitted dwords; layout B changes 13 because its VS
+  object low dword is zero, while its VS IOVA exercises a 32-bit carry from
+  `0x000000A0_FFFFF000 + 0x1000` to `0x000000A1_00000000`;
+- both layouts decode to the same independent BGRA frame SHA-256
+  `7fd8fa7f...159c04a`, with row-tail sentinels and `(30,17)` RGBA
+  `(93,100,117,255)` preserved;
+- missing/duplicate buffer kinds, duplicate handles, page misalignment, guard
+  alias, wrong owner, read-only target, truncated valid length, 64-bit
+  overflow, missing/duplicate/misplaced/stale relocation, inline-shader
+  relocation and truncated templates are rejected; apply is atomic;
+- ring wrap at WPTR/RPTR 400 remains a 111-dword pad at index 400, WPTR 344,
+  index 511 untouched, and fence completion (IRQ/RPTR vs writeback) remains
+  isolated from pixels.
+
+The C++/Python differential remains in `a5xx-host-cpp-core.json`; its
+`v33_differential` section pins both layout stream hashes, resolved IOVAs, 14
+and 13 changed-dword lists, frame hashes and all negative-case outcomes. The
+detailed fd5 packet/state audit and the missing next-stage state checklist are
+in `A540-GPU-V33-CONTROLLED-RELOCATIONS.md`.
+
 ## Hardware and firmware static inventory
 
 - `vendor-kernel.dtb`: `8345201` bytes, SHA-256 `29a50c3e...f532255e1`, 20

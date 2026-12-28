@@ -5,7 +5,9 @@ Wi-Fi, RPM, SMMU, firmware, or Data changes were made. The committed evidence
 is `tools/a540/evidence/20g81-v3-program.json` (compiler/link) and
 `tools/a540/evidence/a5xx-v31-host.json` (host draw/reference/negative cases),
 and `tools/a540/evidence/a5xx-host-cpp-core.json` (V3.2 fixed-buffer C++
-differential under ASan/UBSan).
+differential under ASan/UBSan). V3.3 extends the same template with controlled
+BO layouts and typed relocations; see
+`A540-GPU-V33-CONTROLLED-RELOCATIONS.md`.
 
 ## 0. V3.2 closure: object addresses and fixed-buffer C++ core
 
@@ -293,10 +295,12 @@ vendor bitstreams or host cache paths.
 1. Completed in V3.2: the fixed V3.1 state/decoder/CPU-reference contract is
    now a reusable, no-allocation C++ core and is checked differentially against
    Python under ASan/UBSan (`kits/AdrenoPM4/AdrenoA5xxV31.{h,cpp}`).
-2. Build the remaining device-facing submit context: shader BO placement and
-   relocations, all `fd5_emit_state` restore/power/render-mode state, exact
-   command-buffer/ring ownership, SMMU/IOVA policy, and a reviewed fixed
-   completion/IRQ path.
+2. V3.3 now covers controlled BO handle/generation/offset resolution and the
+   audited target/VFD/index/VS/FS-object/fence relocations. The remaining
+   device-facing gap is the complete `fd5_emit_state`/
+   `fd5_emit_restore` state, actual code-BO placement policy, SMMU/IOVA policy
+   and reviewed completion/IRQ ownership; the concrete list is in
+   `A540-GPU-V33-CONTROLLED-RELOCATIONS.md`.
 3. Run the shaders through a real A540 execution path (or an independently
    qualified emulator) and compare hardware pixels against the host reference,
    including edge ties and norm-to-unorm rounding.

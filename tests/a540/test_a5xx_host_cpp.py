@@ -21,7 +21,7 @@ class A5xxHostCppCoreTests(unittest.TestCase):
             "python_vs_cpp_v0_equal", "python_vs_cpp_ring_equal",
             "python_vs_cpp_iova_equal", "python_vs_cpp_v1_equal",
             "python_vs_cpp_completion_equal", "python_vs_cpp_v2_equal",
-            "python_vs_cpp_v31_equal")))
+            "python_vs_cpp_v31_equal", "python_vs_cpp_v33_equal")))
         self.assertTrue(report["comparison"]["hardware_model_only"])
         self.assertFalse(report["comparison"]["cuda_or_device_access"])
         self.assertFalse(report["model_boundary"]["hardware"])
@@ -36,6 +36,16 @@ class A5xxHostCppCoreTests(unittest.TestCase):
                          [151, 158])
         self.assertTrue(report["model_boundary"][
             "fixed_v31_compiled_program_not_ir3_execution"])
+        self.assertEqual(report["model_boundary"]["v33_controlled_buffer_kinds"],
+                         ["target", "vertex", "index", "marker",
+                          "vs_code", "fs_code"])
+        self.assertEqual(report["model_boundary"]["v33_typed_relocation_sites"],
+                         ["target", "vs_object", "fs_object", "vertex_fetch0",
+                          "vertex_fetch1", "index", "fence"])
+        self.assertTrue(report["model_boundary"][
+            "v33_direct_shader_bytes_not_relocated"])
+        self.assertTrue(report["model_boundary"][
+            "v33_no_arbitrary_address_patch"])
         self.assertEqual(len(report["mesa_semantics"]["differences"]), 3)
         text = EVIDENCE.read_text(encoding="utf-8")
         for marker in ("/Users/", "/Volumes/", "/home/", "/tmp/"):
@@ -82,6 +92,22 @@ class A5xxHostCppCoreTests(unittest.TestCase):
                       v31_program)
         self.assertIn("026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
                       v31_program)
+        v33_header = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV33.h").read_text(encoding="utf-8")
+        v33_source = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV33.cpp").read_text(encoding="utf-8")
+        v33_test = (ROOT / "kits/AdrenoPM4/test_a5xx_v33_host.cpp").read_text(encoding="utf-8")
+        self.assertIn("enum class BufferKind", v33_header)
+        self.assertIn("enum class RelocSite", v33_header)
+        self.assertIn("struct BufferTable", v33_header)
+        self.assertIn("struct RelocationPlan", v33_header)
+        self.assertIn("relocation_sites()", v33_header + v33_source)
+        self.assertIn("layout_a()", v33_header + v33_source)
+        self.assertIn("layout_b()", v33_header + v33_source)
+        self.assertIn("build_relocation_plan", v33_header + v33_source)
+        self.assertIn("validate_relocation_plan", v33_header + v33_source)
+        self.assertIn("enqueue_triangle", v33_header + v33_source)
+        self.assertIn("layout_b", v33_test)
+        for forbidden in ("new ", "malloc", "mmap", "ioctl"):
+            self.assertNotIn(forbidden, v33_source)
 
     def test_v31_differential_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():
@@ -103,6 +129,24 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertEqual(v31["shader_object_packet_indices"], {"vs": 151, "fs": 158})
         self.assertTrue(v31["shader_object_high_word_negatives"])
         self.assertTrue(v31["resource_alias_and_ownership_negatives"])
+
+    def test_v33_differential_layout_hashes_and_negatives_are_pinned(self):
+        if not EVIDENCE.is_file():
+            self.skipTest("C++ host core evidence not generated in this checkout")
+        report = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        v33 = report["v33_differential"]
+        self.assertTrue(v33["python_vs_cpp_v33_equal"])
+        self.assertEqual(v33["fixed_v32_stream_sha256"],
+                         "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c")
+        for name in ("layout_a", "layout_b"):
+            self.assertEqual(v33["layouts"][name]["decoded_frame_sha256"],
+                             "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a")
+            self.assertEqual(v33["layouts"][name]["reference_frame_sha256"],
+                             v33["layouts"][name]["decoded_frame_sha256"])
+            self.assertEqual(v33["layouts"][name]["ring_wrap_pad_index"], 400)
+            self.assertEqual(v33["layouts"][name]["ring_wrap_pad_skip"], 111)
+        self.assertTrue(v33["layouts"]["layout_b"]["carry_observed"])
+        self.assertTrue(all(v33["negative_tests"].values()))
 
     def test_v2_golden_digests_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():

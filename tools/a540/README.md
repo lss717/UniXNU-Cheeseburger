@@ -167,8 +167,13 @@ real A540 variant/link/binary evidence in
 with exact IR3 loads, VFD/VPC/SP state, object-address and resource-ownership
 checks, independent CPU reference, fence isolation and negative tests; V3.2
 adds the fixed-buffer C++ core `kits/AdrenoPM4/AdrenoA5xxV31.{h,cpp}` and
-Python-vs-C++ differential under ASan/UBSan. The detailed audit is
-[A540-GPU-V31-COMPILED-SHADER-HOST.md](A540-GPU-V31-COMPILED-SHADER-HOST.md).
+Python-vs-C++ differential under ASan/UBSan. V3.3 adds the controlled BO
+table and typed PM4 relocation model in `a5xx_v33.py` / `AdrenoA5xxV33.{h,cpp}`
+with two deterministic layouts, page/guard/alias checks, atomic preflight and
+64-bit carry/overflow coverage. The detailed audits are
+[A540-GPU-V31-COMPILED-SHADER-HOST.md](A540-GPU-V31-COMPILED-SHADER-HOST.md)
+and
+[A540-GPU-V33-CONTROLLED-RELOCATIONS.md](A540-GPU-V33-CONTROLLED-RELOCATIONS.md).
 The legacy V3 solid-color model remains unchanged.
 These are reviewed host models, not a claim of a complete GPU execution context
 or hardware pixels; none of the modules access a device. The A2b.29

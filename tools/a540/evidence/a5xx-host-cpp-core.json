@@ -8,11 +8,13 @@
     "python_vs_cpp_v0_equal": true,
     "python_vs_cpp_v1_equal": true,
     "python_vs_cpp_v2_equal": true,
-    "python_vs_cpp_v31_equal": true
+    "python_vs_cpp_v31_equal": true,
+    "python_vs_cpp_v33_equal": true
   },
   "cpp_host_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
   "cpp_v2_output_sha256": "c75eaafb3dda4e3dfc5716610f046f6c76d9083b700b64bf7f1afdb1836c042c",
   "cpp_v31_output_sha256": "ac99bf699c79930ac2020228a95f6f8c46f49cd32a765dfc314324b92c0c20ca",
+  "cpp_v33_output_sha256": "4ef4c022737fb9d47955aad540287a8646d682eadeac6c47b1858ee1aca45313",
   "kind": "a5xx-host-cpp-core-differential",
   "mesa_semantics": {
     "blit_event": 30,
@@ -72,23 +74,45 @@
     "no_allocations": true,
     "no_arbitrary_physical_address_api": true,
     "no_user_submission_api": true,
-    "pixels": false
+    "pixels": false,
+    "v33_controlled_buffer_kinds": [
+      "target",
+      "vertex",
+      "index",
+      "marker",
+      "vs_code",
+      "fs_code"
+    ],
+    "v33_direct_shader_bytes_not_relocated": true,
+    "v33_no_arbitrary_address_patch": true,
+    "v33_typed_relocation_sites": [
+      "target",
+      "vs_object",
+      "fs_object",
+      "vertex_fetch0",
+      "vertex_fetch1",
+      "index",
+      "fence"
+    ]
   },
-  "python_vector_sha256": "7565874b0458fa3c58c8a43540c19f01139a8cba5b805b30a5bad9def57b13ec",
+  "python_vector_sha256": "ebf12df4e22da7d91edd41238254c4461c30b6d9fcb91b066ffbdd3a6bb7a660",
   "schema": 1,
   "source_sha256": {
     "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "346d66588c50742f2e684140423555cd09cfaf5918da2097b97037ec041f1159",
     "kits/AdrenoPM4/AdrenoA5xxHost.h": "2efaa9e0947aae9b502a7cf5c7a0445d60bf42569a9064f84b90f3f2ba94f250",
     "kits/AdrenoPM4/AdrenoA5xxV2.cpp": "d8f1cc43039cba0900f0a0fde9399cee3d471950e7860c44e83fb1bbbb798114",
     "kits/AdrenoPM4/AdrenoA5xxV2.h": "ae6bea1ba627cd37ba057ec0ac7a975bd95099eb24f1ddfb826aad5d4ba63bdf",
-    "kits/AdrenoPM4/AdrenoA5xxV31.cpp": "79ec298037ccc359aea1dbb216e38f9d2b914bd9c80e751368847017ff7a2626",
-    "kits/AdrenoPM4/AdrenoA5xxV31.h": "75cecc17d2a7d70809c51da81de0ccf58c0963184c4b1116c9b0c4d268e7a029",
+    "kits/AdrenoPM4/AdrenoA5xxV31.cpp": "4a3ebfdf1f4fc711c8e0bf18457cca3069b1a8ae8103ed7acca18b5da7307a09",
+    "kits/AdrenoPM4/AdrenoA5xxV31.h": "5f4014358f52284d9d338457b88d9a2e7286d71ae8112de0e224a0cc5acf809e",
     "kits/AdrenoPM4/AdrenoA5xxV31Program.h": "281bf58cfb5dfecc0183012d3f2646033bab5847da3132f2ec4643f938171ad2",
+    "kits/AdrenoPM4/AdrenoA5xxV33.cpp": "d8646f9760e5e7d24d4be01e366854bb6cd9b8bd788c70ce6eb8eaec13a7b323",
+    "kits/AdrenoPM4/AdrenoA5xxV33.h": "d8ac9afaaa7f9e22ef5a30a04c7a1c989e6195cd28f479e60b889c2549d00249",
     "kits/AdrenoPM4/AdrenoPM4.c": "c4b0227859a1e771c5f349524b718b08444f518ef960bfa4b50f6fd4ab30ad2f",
     "kits/AdrenoPM4/AdrenoPM4.h": "86f4e84eece0f2e67f786d03cea8b82c696377fc5af9f890dd164bbfe24abd29",
     "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5",
     "kits/AdrenoPM4/test_a5xx_v2_host.cpp": "392e2251508aa40acfd3176f08f8b5aa08a25ff19a73128943cfa36d97a43dae",
-    "kits/AdrenoPM4/test_a5xx_v31_host.cpp": "174c37d6d7e832f6f470e4f0ae190c470e0e3e5d2d2c81e755f45833ccadf9c7"
+    "kits/AdrenoPM4/test_a5xx_v31_host.cpp": "174c37d6d7e832f6f470e4f0ae190c470e0e3e5d2d2c81e755f45833ccadf9c7",
+    "kits/AdrenoPM4/test_a5xx_v33_host.cpp": "569d4bc48b90d493c08f15b5ed3ff0e280c489b1b7c326d5fe1c6861beb6af1c"
   },
   "status": "host-only-pass",
   "v2_differential": {
@@ -128,5 +152,93 @@
     },
     "stream_dwords": 344,
     "stream_sha256": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c"
+  },
+  "v33_differential": {
+    "fixed_v32_stream_sha256": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
+    "layouts": {
+      "layout_a": {
+        "carry_observed": false,
+        "changed_dword_indices": [
+          100,
+          101,
+          152,
+          153,
+          159,
+          160,
+          302,
+          303,
+          312,
+          313,
+          336,
+          337,
+          341,
+          342
+        ],
+        "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "resolved_iova": {
+          "fs_code": 4769437102336,
+          "index": 371390590976,
+          "marker": 517992087616,
+          "target": 78187487360,
+          "vertex": 224789041216,
+          "vs_code": 1250999894144
+        },
+        "ring_wrap_pad_index": 400,
+        "ring_wrap_pad_skip": 111,
+        "stream_sha256": "11025a07b385ac333b68714e3b77a4e9268a2db12a639ded736b1be2c4d49b6a"
+      },
+      "layout_b": {
+        "carry_observed": true,
+        "changed_dword_indices": [
+          100,
+          101,
+          153,
+          159,
+          160,
+          302,
+          303,
+          312,
+          313,
+          336,
+          337,
+          341,
+          342
+        ],
+        "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "resolved_iova": {
+          "fs_code": 777694498944,
+          "index": 217630703616,
+          "marker": 291498688640,
+          "target": 70866960576,
+          "vertex": 142325646272,
+          "vs_code": 691489734656
+        },
+        "ring_wrap_pad_index": 400,
+        "ring_wrap_pad_skip": 111,
+        "stream_sha256": "3656aa657efb43e157edb9998c4c3b4181228f5173fe3fbb04ada3407730795a"
+      }
+    },
+    "negative_tests": {
+      "atomic_output_unchanged": true,
+      "duplicate_buffer_kind_rejected": true,
+      "duplicate_handle_rejected": true,
+      "duplicate_relocation_rejected": true,
+      "guard_alias_rejected": true,
+      "inline_shader_relocation_rejected": true,
+      "misaligned_mapping_rejected": true,
+      "misplaced_relocation_rejected": true,
+      "missing_buffer_rejected": true,
+      "missing_relocation_rejected": true,
+      "read_only_target_rejected": true,
+      "ring_atomic_unchanged": true,
+      "sixty_four_bit_overflow_rejected": true,
+      "stale_generation_rejected": true,
+      "truncated_template_rejected": true,
+      "truncated_valid_length_rejected": true,
+      "wrong_owner_rejected": true
+    },
+    "python_vs_cpp_v33_equal": true
   }
 }

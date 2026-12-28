@@ -11,11 +11,15 @@ compiled through pinned Hakios/Mesa 25.0.7, assembled, linked by
 `ir3_link_shaders()`, and consumed as exact binary/state evidence before the
 host draw is decoded and executed. V3.2 adds the fixed-buffer, no-allocation
 C++ V3.1 triangle core in `AdrenoA5xxV31.{h,cpp}` and differentially checks all
-344 dwords plus the BGRA frame against the Python vector. It remains a host
-model: there is no hardware pixel claim, no IR3 CPU execution claim, and no
-complete device submit stream. These tests run on the host without opening
-`/dev`, mapping MMIO, issuing DRM ioctls, loading firmware, voting RPM,
-creating a Metal device, or submitting work to a phone.
+344 dwords plus the BGRA frame against the Python vector. V3.3 adds controlled
+six-buffer handle/generation/offset layouts and seven typed PM4 relocations in
+`a5xx_v33.py` and `AdrenoA5xxV33.{h,cpp}`, with two deterministic layouts,
+page/guard checks, atomic preflight, 64-bit carry/overflow cases and the V3.2
+inline shader bytes kept immutable. It remains a host model: there is no
+hardware pixel claim, no IR3 CPU execution claim, and no complete device submit
+stream. These tests run on the host without opening `/dev`, mapping MMIO,
+issuing DRM ioctls, loading firmware, voting RPM, creating a Metal device, or
+submitting work to a phone.
 
 ## 1. Purpose and boundary
 
@@ -127,8 +131,12 @@ compares byte-for-byte with an independent CPU reference.  The original V3
 solid-color baseline is retained for regression only. V3.1 supplies the
 compiled AIR/IR3 shader and state pair, and V3.2 promotes that fixed contract
 into `AdrenoA5xxV31.{h,cpp}` with independent decoding, resource-ledger checks,
-ring wrap/timeout isolation and Python differential comparison. A complete
-device-facing submission remains future work.
+ring wrap/timeout isolation and Python differential comparison. V3.3 adds
+`AdrenoA5xxV33.{h,cpp}` for controlled BO layout and typed relocation over the
+same 344-dword template; it does not promote the hardware gate. A complete
+device-facing submission remains future work; the concrete missing
+`fd5_emit_state`/`fd5_emit_restore` groups are listed in
+[A540-GPU-V33-CONTROLLED-RELOCATIONS.md](A540-GPU-V33-CONTROLLED-RELOCATIONS.md).
 
 ### V3.1 compiled-shader host status
 
@@ -155,8 +163,10 @@ core in `AdrenoA5xxV31.{h,cpp}` / `test_a5xx_v31_host.cpp`. The C++ core uses a
 exact 344-dword stream, and the real compiled shader words. It matches Python
 dword-for-dword and byte-for-byte for the BGRA frame under ASan/UBSan. The
 evidence remains host-only: hardware pixels, a full A5xx device submit
-context, and the XNU/KGSL route remain unimplemented. The old V3
-`gpu_executable=false` flag is untouched and is not silently promoted.
+context, and the XNU/KGSL route remain unimplemented. V3.3 extends the fixed
+core with controlled BO/relocation tests and preserves the 344-dword V3.2
+stream as its immutable template. The old V3 `gpu_executable=false` flag is
+untouched and is not silently promoted.
 
 ### V2 clear host-core status
 

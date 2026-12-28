@@ -606,7 +606,7 @@ struct RegisterMap {
 };
 
 Status decode_vfd_attribute(const DecodedStream &decoded, uint32_t attribute,
-                            uint32_t vertex_index,
+                            uint32_t vertex_index, uint64_t vertex_base_iova,
                             std::array<uint32_t, 4> &components)
 {
     if (attribute >= 2u) return Status::InvalidArgument;
@@ -619,8 +619,8 @@ Status decode_vfd_attribute(const DecodedStream &decoded, uint32_t attribute,
     const uint64_t offset = static_cast<uint64_t>(vertex_index) * stride;
     const uint32_t read_size = fmt == kVfmt5_32_32Float ? 8u : 4u;
     if (offset + read_size > size) return Status::IovaRange;
-    if (base < kVertexIova) return Status::IovaRange;
-    const uint64_t base_relative = base - kVertexIova;
+    if (base < vertex_base_iova) return Status::IovaRange;
+    const uint64_t base_relative = base - vertex_base_iova;
     if (base_relative > kVertexBytes) return Status::IovaRange;
     const uint64_t relative = base_relative + offset;
     if (relative > kVertexBytes || read_size > kVertexBytes - relative)
@@ -651,7 +651,15 @@ Status decode_vfd_attribute(const DecodedStream &decoded, uint32_t attribute,
 
 Status decode_triangle(const V31CommandBuffer &buffer, DecodedStream &out)
 {
+    return decode_triangle_with_bindings(buffer, TriangleBindings{}, out);
+}
+
+Status decode_triangle_with_bindings(const V31CommandBuffer &buffer,
+                                     const TriangleBindings &bindings,
+                                     DecodedStream &out)
+{
     out = DecodedStream{};
+    if (bindings.vertex_iova > UINT64_MAX - 8u) return Status::IovaOverflow;
     if (buffer.count != kStreamDwords) return Status::InvalidArgument;
     const Status layout_status = validate_resource_layout(case_layout());
     if (layout_status != Status::Ok) return layout_status;
@@ -861,14 +869,15 @@ Status decode_triangle(const V31CommandBuffer &buffer, DecodedStream &out)
         return (static_cast<uint64_t>(lo) | (static_cast<uint64_t>(hi) << 32)) == expected &&
                pvt_param == 0u && pvt_lo == 0u && pvt_hi == 0u && pvt_size == 0u;
     };
-    if (!check_object(kRegSpVsObjStartLo, kVsCodeIova) ||
-        !check_object(kRegSpFsObjStartLo, kFsCodeIova))
+    if (!check_object(kRegSpVsObjStartLo, bindings.vs_code_iova) ||
+        !check_object(kRegSpFsObjStartLo, bindings.fs_code_iova))
         return Status::InvalidArgument;
-    out.vs_object_iova = kVsCodeIova;
-    out.fs_object_iova = kFsCodeIova;
+    out.vs_object_iova = bindings.vs_code_iova;
+    out.fs_object_iova = bindings.fs_code_iova;
 
     // VFD state and target geometry.
-    const uint64_t fetch_base[2] = {kVertexIova, kVertexIova + 8u};
+    const uint64_t fetch_base[2] = {bindings.vertex_iova,
+                                    bindings.vertex_iova + 8u};
     const uint32_t fetch_size[2] = {kVertexBytes, kVertexBytes - 8u};
     const uint32_t fetch_stride[2] = {kVertexStride, kVertexStride};
     const uint32_t decode_instr[2] = {
@@ -931,9 +940,10 @@ Status decode_triangle(const V31CommandBuffer &buffer, DecodedStream &out)
                       (static_cast<uint64_t>(base_hi) << 32);
     out.bgra8 = true;
     if (out.width != kWidth || out.height != kHeight || out.pitch != kPitch ||
-        out.target_size != kFrameBytes || out.target_iova != kTargetIova)
+        out.target_size != kFrameBytes || out.target_iova != bindings.target_iova)
         return Status::InvalidArgument;
-    if (draw_index_iova != kIndexIova || out.fence_address != kMarkerIova)
+    if (draw_index_iova != bindings.index_iova ||
+        out.fence_address != bindings.marker_iova)
         return Status::InvalidArgument;
 
     const uint32_t vport_regs[6] = {
@@ -1077,6 +1087,17 @@ Status execute_decoded_triangle(const DecodedStream &decoded,
     s = resources.validate(ResourceKind::FsCode, kFsCodeIova,
                            kFsBinaryWords.size() * 4u, false, nullptr);
     if (s != Status::Ok) return s;
+    return execute_decoded_triangle_with_vertex_base(decoded, kVertexIova, frame);
+}
+
+Status execute_decoded_triangle_with_vertex_base(const DecodedStream &decoded,
+                                                 uint64_t vertex_base_iova,
+                                                 Framebuffer &frame)
+{
+    if (!decoded.bgra8 || decoded.width != kWidth || decoded.height != kHeight ||
+        decoded.pitch != kPitch || decoded.target_size != kFrameBytes ||
+        decoded.draw_count != 3u)
+        return Status::InvalidArgument;
 
     const uint32_t indices[3] = {
         static_cast<uint32_t>(kIndexData[0]) | (static_cast<uint32_t>(kIndexData[1]) << 8),
@@ -1085,12 +1106,15 @@ Status execute_decoded_triangle(const DecodedStream &decoded,
     };
     double clip[3][4] = {};
     double color[3][4] = {};
+    Status s = Status::Ok;
     for (uint32_t i = 0u; i < 3u; ++i) {
         std::array<uint32_t, 4> pos_bits{};
         std::array<uint32_t, 4> color_bits{};
-        s = decode_vfd_attribute(decoded, 0u, indices[i], pos_bits);
+        s = decode_vfd_attribute(decoded, 0u, indices[i], vertex_base_iova,
+                                 pos_bits);
         if (s != Status::Ok) return s;
-        s = decode_vfd_attribute(decoded, 1u, indices[i], color_bits);
+        s = decode_vfd_attribute(decoded, 1u, indices[i], vertex_base_iova,
+                                 color_bits);
         if (s != Status::Ok) return s;
         // Audited semantic mirror of v31_attr_vs: clip(x,y,0,1), color attr.
         clip[i][0] = float_from_bits(pos_bits[0]);

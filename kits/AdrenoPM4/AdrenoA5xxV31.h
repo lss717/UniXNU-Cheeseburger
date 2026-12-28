@@ -67,6 +67,15 @@ struct Framebuffer {
     size_t size = 0u;
 };
 
+struct TriangleBindings {
+    uint64_t target_iova = kTargetIova;
+    uint64_t vertex_iova = kVertexIova;
+    uint64_t index_iova = kIndexIova;
+    uint64_t marker_iova = kMarkerIova;
+    uint64_t vs_code_iova = kVsCodeIova;
+    uint64_t fs_code_iova = kFsCodeIova;
+};
+
 struct DecodedStream {
     uint64_t target_iova = 0u;
     uint64_t target_size = 0u;
@@ -119,12 +128,18 @@ Status encode_triangle(uint32_t fence_sequence, V31CommandBuffer &out);
 Status encode_triangle_bounded(uint32_t fence_sequence, uint32_t *out,
                                size_t capacity);
 Status decode_triangle(const V31CommandBuffer &buffer, DecodedStream &out);
+Status decode_triangle_with_bindings(const V31CommandBuffer &buffer,
+                                     const TriangleBindings &bindings,
+                                     DecodedStream &out);
 
 Status init_sentinel(Framebuffer &frame);
 Status cpu_reference_triangle(Framebuffer &frame);
 Status execute_decoded_triangle(const DecodedStream &decoded,
                                 const ResourceLedger &resources,
                                 Framebuffer &frame);
+Status execute_decoded_triangle_with_vertex_base(const DecodedStream &decoded,
+                                                 uint64_t vertex_base_iova,
+                                                 Framebuffer &frame);
 bool tail_sentinels_intact(const Framebuffer &frame);
 
 }  // namespace adreno_a5xx_host::v31
