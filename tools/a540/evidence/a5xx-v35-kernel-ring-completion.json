@@ -365,6 +365,23 @@
     "v1_completion_model_connected": true,
     "v34_fixed_vector_preserved": true
   },
+  "reference_sequence": {
+    "preceding_packet_is_restore_rb_clear": true,
+    "prep_critical_equal": true,
+    "prep_critical_word_count": 10,
+    "prep_critical_words": [
+      1222705153,
+      1,
+      1883635713,
+      38,
+      1222705153,
+      0,
+      1889337345,
+      0,
+      1883635713,
+      25
+    ]
+  },
   "schema": 1,
   "template": {
     "code_spans": [

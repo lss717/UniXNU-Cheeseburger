@@ -210,6 +210,9 @@ class V35SubmissionTests(unittest.TestCase):
         self.assertTrue(actual["qualification"]["v34_fixed_vector_preserved"])
         self.assertTrue(actual["qualification"]["prep_lrz_flush_present"])
         self.assertTrue(actual["kernel_wrapper"]["independent_reference_equal"])
+        self.assertTrue(actual["reference_sequence"]["prep_critical_equal"])
+        self.assertTrue(actual["reference_sequence"][
+            "preceding_packet_is_restore_rb_clear"])
         self.assertFalse(actual["qualification"]["hardware"])
         self.assertFalse(actual["qualification"]["pixels"])
         self.assertTrue(all(v for k, v in actual["negative_tests"].items()

@@ -76,6 +76,11 @@ def _event_sequence(words):
     return events
 
 
+def _raw_packet4(reg: int, payload: list[int]) -> list[int]:
+    """Independent raw type-4 PM4 header/field builder for reference checks."""
+    return [host.pkt4_header(reg, len(payload)), *[host.u32(v) for v in payload]]
+
+
 def _raw_packet7(opcode: int, payload: list[int]) -> list[int]:
     """Independent raw PM4 encoder used only by the reference checks."""
     return [host.pkt7_header(opcode, len(payload)), *[host.u32(v) for v in payload]]
@@ -472,6 +477,40 @@ def build_report() -> dict:
         pr.decoded.registers.get(reg) == value
         for reg, value in critical.items())
     events = _event_sequence(template.words)
+    # Independent minimal restore/sysmem-prep packet sequence, constructed from
+    # raw PM4 headers rather than from expected_v35_ops().
+    raw_prep_reference = (
+        _raw_packet4(v35.REG_GRAS_LRZ_CNTL, [1]) +
+        _raw_packet7(v35.CP_EVENT_WRITE, [v35.EVENT_LRZ_FLUSH]) +
+        _raw_packet4(v35.REG_GRAS_LRZ_CNTL, [0]) +
+        _raw_packet7(v35.CP_SKIP_IB2_ENABLE_GLOBAL, [0]) +
+        _raw_packet7(v35.CP_EVENT_WRITE, [v35.EVENT_PC_CCU_INVALIDATE_COLOR])
+    )
+    prep_start = None
+    prep_end = None
+    preceding_rb_clear = False
+    decoded_packets = host.decode_stream(template.words)
+    for index, packet in enumerate(decoded_packets):
+        if (packet.packet_type == 4 and
+                packet.identifier == v35.REG_GRAS_LRZ_CNTL and
+                packet.payload == (1,)):
+            prep_start = packet.offset
+            if index > 0:
+                prev = decoded_packets[index - 1]
+                preceding_rb_clear = (
+                    prev.packet_type == 4 and
+                    prev.identifier == v35.REG_RB_CLEAR_CNTL and
+                    prev.payload == (0,))
+            break
+    for packet in decoded_packets:
+        if (packet.packet_type == 7 and
+                packet.identifier == v35.CP_EVENT_WRITE and
+                packet.payload == (v35.EVENT_PC_CCU_INVALIDATE_COLOR,)):
+            prep_end = packet.offset + packet.total_dwords
+            break
+    prep_equal = (prep_start is not None and prep_end is not None and
+                  tuple(template.words[prep_start:prep_end]) ==
+                  tuple(raw_prep_reference))
     restore_minmax_packets = [
         p for p in host.decode_stream(template.words)
         if p.packet_type == 4 and p.identifier == v35.REG_GRAS_SU_POINT_MINMAX
@@ -532,6 +571,12 @@ def build_report() -> dict:
                 "values": list(restore_minmax_packets[0].payload),
                 "expected": [0xFFC00010, 8],
             },
+        },
+        "reference_sequence": {
+            "prep_critical_words": raw_prep_reference,
+            "prep_critical_word_count": len(raw_prep_reference),
+            "prep_critical_equal": prep_equal,
+            "preceding_packet_is_restore_rb_clear": preceding_rb_clear,
         },
         "layouts": {"layout_a": report_a, "layout_b": report_b},
         "prefix_tests": prefixes,
