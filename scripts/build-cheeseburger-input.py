@@ -403,6 +403,7 @@ def run_host_test():
             ('cheeseburger_rpm_owner_session_core', 'CheeseburgerRpmOwnerSessionCore.h'),
             ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
             ('cheeseburger_rpm_shared_entry_core', 'CheeseburgerRpmSharedEntryCore.h'),
+            ('cheeseburger_rpm_production_port_core', 'CheeseburgerRpmProductionPortCore.h'),
             ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h'),
             ('cheeseburger_rpm_observation_core', 'RpmObservation.h')):
         output = OUT / f'{stem}_test'

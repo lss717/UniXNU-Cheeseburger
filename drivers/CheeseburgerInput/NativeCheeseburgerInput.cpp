@@ -106,6 +106,8 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
+#include "CheeseburgerRpmSharedEntryCore.h"
+#include "CheeseburgerRpmProductionPortCore.h"
 #include "CheeseburgerGpuA2B26.h"
 
 using namespace cheeseburger_input;
@@ -1222,6 +1224,10 @@ struct W1RpmRingIo {
     uintptr_t irq;
     uintptr_t toc;
     rpmarbiter::RpmSessionRole role = rpmarbiter::RpmSessionRole::W1Diagnostic;
+    // Latched when the role/touch gate refuses a write or IRQ.  Subsequent
+    // writes/IRQ from the same context are stopped instead of being retried;
+    // the ring core's readback then propagates the failure to the caller.
+    bool write_refused = false;
 };
 
 
@@ -1239,8 +1245,9 @@ static uint32_t w1RpmRead32(void *context, uint32_t offset)
 static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
-    if (io == nullptr || io->reg == 0u) return;
-    (void)w1RpmLeaseWrite(io->reg, offset, value, io->role);
+    if (io == nullptr || io->reg == 0u || io->write_refused) return;
+    if (!w1RpmLeaseWrite(io->reg, offset, value, io->role))
+        io->write_refused = true;
 }
 
 static void w1RpmBarrier(void *)
@@ -1251,8 +1258,11 @@ static void w1RpmBarrier(void *)
 static bool w1RpmNotifyIrq(void *context)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
-    if (io == nullptr || io->irq == 0u) return false;
-    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)) return false;
+    if (io == nullptr || io->irq == 0u || io->write_refused) return false;
+    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)) {
+        io->write_refused = true;
+        return false;
+    }
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
 }
@@ -1350,6 +1360,8 @@ static void w1RpmDirectory(unsigned sample = 0)
 }
 
 namespace rpmarbiter = cheeseburger_rpm_session;
+namespace rpmshared = cheeseburger_rpm_shared_entry;
+namespace rpmsharedport = cheeseburger_rpm_production_port;
 
 // B3i: one main-tree admission point for the raw W1 diagnostic and the future
 // production RPM owner.  Production is disabled by default and every owner
@@ -1361,6 +1373,12 @@ static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;
 // exercise the Production role; neither can borrow or release the other's
 // lease.  The arbiter inside the slot remains the only admission point.
 static rpmarbiter::RpmSessionSlot gRpmSessionSlot(&gRpmSessionArbiter);
+
+// R2.3: the single shared-entry facade over that same slot and the one owner
+// session.  The A2b24 production handshake below is its only Native caller
+// and remains behind the default-off production gate.
+static rpmshared::RpmSharedEntry gRpmSharedEntry(&gRpmSessionSlot,
+                                                 &w1RpmOwnerSession);
 static bool w1RpmSessionBlockedLogged = false;
 
 static bool w1RpmSessionEnsure()
@@ -4175,12 +4193,49 @@ static void btB3bUart3ClockTest(bool probeUartdm)
 }
 
 struct W1RpmA2b24PortState {
+    struct BackendContext {
+        uintptr_t reg = 0u;
+        uintptr_t irq = 0u;
+    };
     IOMemoryMap *ringMap = nullptr;
     IOMemoryMap *irqMap = nullptr;
-    W1RpmRingIo io = {};
+    BackendContext backend = {};
+    rpmsharedport::RpmProductionPort port;
     cb_smem::RpmLayout layout = {};
     rpmring::RpmRingOps ops = {};
 };
+
+static uint32_t w1RpmA2b24BackendRead(void *context, uint32_t offset)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->reg == 0u) return 0u;
+    return readMmio(ctx->reg, offset);
+}
+
+static void w1RpmA2b24BackendWrite(void *context, uint32_t offset,
+                                   uint32_t value)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->reg == 0u) return;
+    writeMmio(ctx->reg, offset, value);
+}
+
+static void w1RpmA2b24BackendBarrier(void *)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool w1RpmA2b24BackendIrq(void *context)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->irq == 0u) return false;
+    writeMmio(ctx->irq, 0, cb_smem::rpmIrqMask);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
 
 static void w1RpmA2b24PortClose(void *context)
 {
@@ -4190,11 +4245,15 @@ static void w1RpmA2b24PortClose(void *context)
     if (state->ringMap) state->ringMap->release();
     state->irqMap = nullptr;
     state->ringMap = nullptr;
-    state->io = {};
+    state->backend = {};
+    state->port.clear();
     state->layout = {};
     state->ops = {};
 }
 
+// Called only after gRpmSharedEntry.authorizeProduction() succeeded.  The
+// production ring/IRQ ops carry the exclusive grant through
+// RpmProductionPort; a refused credential latches the port closed.
 static bool w1RpmA2b24PortOpen(void *context)
 {
     W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
@@ -4219,24 +4278,22 @@ static bool w1RpmA2b24PortOpen(void *context)
         w1RpmA2b24PortClose(state);
         return false;
     }
-    state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
-                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u,
-                 rpmarbiter::RpmSessionRole::Production};
+    state->backend.reg =
+        static_cast<uintptr_t>(state->ringMap->getVirtualAddress());
+    state->backend.irq =
+        static_cast<uintptr_t>(state->irqMap->getVirtualAddress());
+    const rpmsharedport::RpmProductionBackend backend = {
+        &state->backend,
+        &w1RpmA2b24BackendRead,
+        &w1RpmA2b24BackendWrite,
+        &w1RpmA2b24BackendBarrier,
+        &w1RpmA2b24BackendIrq,
+    };
     state->layout = r;
-    state->ops = w1RpmMakeOps(&state->io);
+    state->port.reset(&gRpmSharedEntry, backend, state->backend.reg,
+                      state->backend.irq);
+    state->ops = state->port.ops();
     return true;
-}
-
-static rpmring::RpmRingOps w1RpmA2b24PortOps(void *context)
-{
-    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
-    return state ? state->ops : rpmring::RpmRingOps{};
-}
-
-static cb_smem::RpmLayout w1RpmA2b24PortLayout(void *context)
-{
-    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
-    return state ? state->layout : cb_smem::RpmLayout{};
 }
 
 static uint64_t w1RpmA2b24NowUs()
@@ -4246,96 +4303,110 @@ static uint64_t w1RpmA2b24NowUs()
     return ns / 1000u;
 }
 
-// The A2b24 handshake caller owns only the Production lease.  If W1 or any
-// other role holds the shared slot, this refuses without borrowing it.
+// Acquire the exclusive Production grant before opening or mapping any RPM
+// page.  A refused authorization leaves reads=0 writes=0 and never touches
+// the port, TOC or queue indices.
 static bool w1RpmA2b24SessionEnsure()
 {
-    constexpr rpmarbiter::RpmSessionRole role =
+    constexpr rpmarbiter::RpmSessionRole productionRole =
         rpmarbiter::RpmSessionRole::Production;
-    if (gRpmSessionSlot.validFor(role))
-        return true;
     rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
-    if (!gRpmSessionSlot.ensure(role, &blocker)) {
+    if (!gRpmSharedEntry.authorizeProduction(&blocker)) {
         IOLog("CB-GA2B24 stage=done result=skip reason=%s held=%s reads=0 writes=0 vote=0\n",
               rpmarbiter::rpmSessionBlockerName(blocker),
               rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
         return false;
     }
-    IOLog("CB-RPMG role=production acquire=1 gen=%u bind=%u flush=%u\n",
+    IOLog("CB-RPMG role=%s acquire=1 gen=%u bind=%u flush=%u\n",
+          rpmarbiter::rpmSessionRoleName(productionRole),
           gRpmSessionSlot.ownerGeneration(),
           gRpmSessionSlot.bindingEpoch(),
           gRpmSessionSlot.flushEpoch());
     return true;
 }
 
-// Releases only the Production lease owned by this path; a W1Diagnostic
-// lease held by the shared slot is left untouched.
+// Drop an authorization that was never bound (e.g. port open failed).  The
+// normal handshake path releases or abandons through the runner while the
+// mapping is still live.
 static void w1RpmA2b24SessionEnd()
 {
-    constexpr rpmarbiter::RpmSessionRole role =
-        rpmarbiter::RpmSessionRole::Production;
-    if (!gRpmSessionSlot.valid())
-        return;
-    if (!gRpmSessionSlot.validFor(role)) {
-        IOLog("CB-RPMG role=production release=0 reason=not-owner held=%s\n",
-              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
-        return;
-    }
-    const uint32_t generation = gRpmSessionSlot.ownerGeneration();
-    const uint32_t binding = gRpmSessionSlot.bindingEpoch();
-    const bool released = gRpmSessionSlot.releaseOwned(role);
-    IOLog("CB-RPMG role=production release=%u gen=%u bind=%u\n",
-          unsigned(released), generation, binding);
+    if (gRpmSharedEntry.authorized())
+        (void)gRpmSharedEntry.abandon();
 }
 
-// Native Run path.  This is only called when the isolated A2b24 gate has
-// global-access proof; the constant is still false in this round.  The
-// stepped runner and the fake-MMIO host replay are the same implementation.
+// Native Run path.  Only reached when the isolated A2b24 gate has global
+// access proof (the constants remain false in this round).  It uses the same
+// RpmSharedEntry / RpmProductionPort / RpmProductionHandshakeRunner as the
+// host replay and never submits an MX request or power vote.
 static void w1RpmA2b24HandshakeOnce()
 {
     if (!w1RpmA2b24SessionEnsure())
         return;
     W1RpmA2b24PortState state = {};
-    const cheeseburger_gpu_a2b24::HandshakePort port = {
-        &state, &w1RpmA2b24PortOpen, &w1RpmA2b24PortOps, &w1RpmA2b24PortLayout,
-        &w1RpmA2b24PortClose,
-    };
-    cheeseburger_gpu_a2b24::RpmHandshakeOnlyRunner runner(
-        w1RpmOwnerSession, port, 5000000ull);
+    if (!w1RpmA2b24PortOpen(&state)) {
+        w1RpmA2b24SessionEnd();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=port-open-failed reads=0 writes=0 vote=0\n");
+        return;
+    }
+    if (!gRpmSharedEntry.bindAuthorizedProduction(state.ops, state.layout)) {
+        const char *reason =
+            rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+        w1RpmA2b24SessionEnd();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
+              reason);
+        return;
+    }
+    rpmsharedport::RpmProductionHandshakeRunner runner(
+        gRpmSharedEntry, state.port, 5000000ull);
     const uint64_t startUs = w1RpmA2b24NowUs();
     if (!runner.start(startUs)) {
-        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
-              cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()));
         (void)runner.finish();
-        w1RpmA2b24SessionEnd();
+        const char *reason =
+            rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+        const uint32_t writes = state.port.writes();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s stage=%s reads=0 writes=%u vote=0\n",
+              reason, rpmsharedport::rpmProductionHandshakeStageName(runner.stage()),
+              writes);
         return;
     }
     while (runner.stage() ==
-               cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+               rpmsharedport::RpmProductionHandshakeStage::VersionSent ||
            runner.stage() ==
-               cheeseburger_gpu_a2b24::HandshakeStage::OpenSent) {
-        runner.poll(w1RpmA2b24NowUs());
+               rpmsharedport::RpmProductionHandshakeStage::OpenSent) {
+        (void)runner.poll(w1RpmA2b24NowUs());
         if (runner.stage() ==
-                cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+                rpmsharedport::RpmProductionHandshakeStage::VersionSent ||
             runner.stage() ==
-                cheeseburger_gpu_a2b24::HandshakeStage::OpenSent)
+                rpmsharedport::RpmProductionHandshakeStage::OpenSent)
             IOSleep(10);
     }
-    const bool finished = runner.finish();
-    const bool ok = runner.stage() ==
-                        cheeseburger_gpu_a2b24::HandshakeStage::Ready &&
-                    runner.readyObserved() && finished;
-    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s vote=0\n",
+    const bool ok =
+        runner.stage() == rpmsharedport::RpmProductionHandshakeStage::Ready &&
+        runner.readyObserved() && !state.port.failed();
+    const bool clean = runner.finish();
+    const bool port_failed = state.port.failed();
+    const bool write_refused = state.port.writeRefused();
+    const bool irq_refused = state.port.irqRefused();
+    const bool uncertain = state.port.uncertain();
+    const uint32_t writes = state.port.writes();
+    const uint32_t irqs = state.port.irqs();
+    const char *blocker =
+        rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+    w1RpmA2b24PortClose(&state);
+    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s reads=0 writes=%u irqs=%u portfail=%u wr=%u ir=%u unc=%u vote=0\n",
           ok ? "ok" : "fail",
-          cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()),
+          rpmsharedport::rpmProductionHandshakeStageName(runner.stage()),
           unsigned(runner.peerVersionRequestSeen()),
           unsigned(runner.peerVersionAckSeen()),
           unsigned(runner.peerOpenRequestSeen()),
           unsigned(runner.peerOpenAckSeen()),
           unsigned(runner.localOpenSent()), unsigned(runner.readyObserved()),
-          unsigned(finished),
-          rpmsession::rpmGenerationBlockerName(runner.finishBlocker()));
-    w1RpmA2b24SessionEnd();
+          unsigned(clean), blocker, writes, irqs, unsigned(port_failed),
+          unsigned(write_refused), unsigned(irq_refused),
+          unsigned(uncertain));
 }
 
 void inputThread(void *context, wait_result_t)

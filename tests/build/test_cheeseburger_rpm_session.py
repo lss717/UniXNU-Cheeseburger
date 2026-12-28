@@ -63,6 +63,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
             "rpm_session_slot", "rpm_shared_entry_core",
+            "rpm_production_port_core",
         ):
             with self.subTest(core=name):
                 self.run_host_core(name)
@@ -151,11 +152,63 @@ class RpmSessionArbiterTests(unittest.TestCase):
                           "IODeviceMemory", "IOMemoryMap", "fastboot",
                           "subprocess"):
             self.assertNotIn(forbidden, entry)
-        # Status: host-verified only; Native does not include it yet.
-        self.assertIn("Native\n// (NativeCheeseburgerInput.cpp)", entry)
         native = (ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
             encoding="utf-8")
-        self.assertNotIn("CheeseburgerRpmSharedEntryCore.h", native)
+        for token in (
+            '#include "CheeseburgerRpmSharedEntryCore.h"',
+            '#include "CheeseburgerRpmProductionPortCore.h"',
+            "static rpmshared::RpmSharedEntry gRpmSharedEntry(&gRpmSessionSlot",
+            "gRpmSharedEntry.authorizeProduction(", "w1RpmA2b24SessionEnsure()",
+            "gRpmSharedEntry.bindAuthorizedProduction(",
+            "rpmsharedport::RpmProductionHandshakeRunner runner(",
+            "rpmsharedport::RpmProductionPort",
+            "gRpmSharedEntry.abandon()", "gRpmSharedEntry.lastBlocker()",
+            "state.port.writeRefused()", "state.port.irqRefused()",
+            "state.port.uncertain()", "w1RpmA2b24BackendWrite",
+            "w1RpmA2b24BackendRead", "state->port.ops()",
+            "bindAuthorizedProduction(state.ops, state.layout)",
+        ):
+            self.assertIn(token, native)
+
+        # Native ordering: authorize before opening/mapping the port; bind
+        # only after the port exists; release/abandon before unmapping.
+        start = native.index("static void w1RpmA2b24HandshakeOnce()")
+        end = native.index("void inputThread(", start)
+        fn = native[start:end]
+        self.assertLess(fn.index("w1RpmA2b24SessionEnsure()"),
+                        fn.index("w1RpmA2b24PortOpen(&state)"))
+        self.assertLess(fn.index("w1RpmA2b24PortOpen(&state)"),
+                        fn.index("gRpmSharedEntry.bindAuthorizedProduction("))
+        self.assertLess(fn.index("const bool clean = runner.finish();"),
+                        fn.rindex("w1RpmA2b24PortClose(&state);"))
+        self.assertLess(fn.index("(void)runner.finish();"),
+                        fn.index("w1RpmA2b24PortClose(&state);",
+                                 fn.index("(void)runner.finish();")))
+        # W1 keeps its legacy path; no second owner/heartbeat is introduced.
+        self.assertEqual(native.count("static rpmshared::RpmSharedEntry gRpmSharedEntry"),
+                         1)
+        self.assertIn("w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)",
+                      native)
+        self.assertIn("io->write_refused = true;", native)
+
+    def test_production_port_core_contract(self):
+        port = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h").read_text(
+            encoding="utf-8")
+        for token in (
+            "class RpmProductionPort", "RpmProductionBackend",
+            "class RpmProductionHandshakeRunner", "writeGranted",
+            "write_refused_", "irq_refused_", "uncertain_", "wrote_",
+            "sendVersionRequest", "release()", "abandon()",
+            "rpmProductionHandshakeStageName",
+            "RpmProductionHandshakeStage::PortRefused",
+        ):
+            self.assertIn(token, port)
+        for forbidden in (
+            "IODeviceMemory", "IOMemoryMap", "readMmio", "writeMmio",
+            "rpmRamBase", "fastboot", "subprocess", "buildMxRequest",
+            "submit(", "resetForNewOwner", "commitRxTail",
+        ):
+            self.assertNotIn(forbidden, port)
         slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
             encoding="utf-8")
         for token in ("ensureExclusive", "validForGrant", "releaseGrant",

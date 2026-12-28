@@ -5,10 +5,11 @@
 // mainline arbitration slot (RpmSessionSlot) and the single ring owner
 // session (RpmOwnerSessionCore) instead of adding a second reader/writer.
 //
-// Wiring status: this header is currently host-verified only.  Native
-// (NativeCheeseburgerInput.cpp) still drives W1/A2b24 directly through the
-// same slot and session and does not include this file yet; the shipped
-// arbiter keeps the Production backend disabled and all evidence false.
+// Wiring status: NativeCheeseburgerInput.cpp includes this header and drives
+// only the gated A2b24 production handshake through it (W1 diagnostics still
+// use the same slot/session directly).  The shipped arbiter keeps the
+// Production backend disabled and all evidence false, so this path is
+// default-off.
 //
 // Concurrency: not internally locked, the same contract as RpmSessionSlot
 // and RpmOwnerSessionCore.  All existing Native RPM entry points (w1RpmScan,
@@ -86,6 +87,7 @@ static inline const char *rpmConsumerName(RpmConsumer consumer)
 
 enum class RpmSharedStage : uint8_t {
     Closed = 0,      // nothing acquired; default for the shipped policy
+    Authorized,      // exclusive slot grant held; no port/session/queue access
     Acquired,        // queue gate passed, single mapping bound, no TX yet
     VersionSent,     // VERSION request published
     LocalOpenSent,   // local rpm_requests OPEN published
@@ -98,6 +100,7 @@ static inline const char *rpmSharedStageName(RpmSharedStage stage)
 {
     switch (stage) {
     case RpmSharedStage::Closed: return "closed";
+    case RpmSharedStage::Authorized: return "authorized";
     case RpmSharedStage::Acquired: return "acquired";
     case RpmSharedStage::VersionSent: return "version-sent";
     case RpmSharedStage::LocalOpenSent: return "local-open-sent";
@@ -213,6 +216,7 @@ struct RpmSharedPollResult {
     RpmSharedEvent event;
     RpmSessionPollStatus session_status;
     RpmSharedBlocker blocker;
+    RpmRxFrameKind frame_kind;
     RpmConsumer reply_consumer;
     uint32_t reply_message_id;
     uint32_t other_rcid;
@@ -236,21 +240,24 @@ public:
     RpmSharedEntry(const RpmSharedEntry &) = delete;
     RpmSharedEntry &operator=(const RpmSharedEntry &) = delete;
 
-    // Admission.  The shipped arbiter refuses Production until the caller
-    // presents verified owner evidence; a default-constructed arbiter always
-    // refuses.  On any refusal no ring write occurs.
-    bool acquireProduction(const RpmRingOps &ops,
-                           const cb_smem::RpmLayout &layout)
+    // Split admission.  authorizeProduction() obtains only the exclusive
+    // slot grant and performs no port open, mapping, queue read or session
+    // claim.  A caller that needs a mapped port (Native A2b24) must call this
+    // first so a refused authorization never opens the port.  Only after the
+    // port is ready does bindAuthorizedProduction() claim the session, run
+    // the read-only queue gate and bind the ops.
+    bool authorizeProduction(RpmSessionBlocker *slot_blocker = nullptr)
     {
         last_blocker_ = RpmSharedBlocker::None;
         last_slot_blocker_ = RpmSessionBlocker::None;
+        if (slot_blocker != nullptr) *slot_blocker = RpmSessionBlocker::None;
         if (stage_ != RpmSharedStage::Closed) {
             last_blocker_ = RpmSharedBlocker::AlreadyAttempted;
+            if (slot_blocker != nullptr)
+                *slot_blocker = RpmSessionBlocker::StaleLease;
             return false;
         }
-        if (slot_ == nullptr || session_ == nullptr ||
-            !cheeseburger_rpm_ring::validOps(ops) ||
-            !cb_smem::rpmPvt1(layout)) {
+        if (slot_ == nullptr || session_ == nullptr) {
             last_blocker_ = RpmSharedBlocker::InvalidArgument;
             stage_ = RpmSharedStage::Stopped;
             return false;
@@ -261,6 +268,8 @@ public:
         if (slot_->valid()) {
             last_blocker_ = RpmSharedBlocker::SlotRefused;
             last_slot_blocker_ = RpmSessionBlocker::Contended;
+            if (slot_blocker != nullptr)
+                *slot_blocker = RpmSessionBlocker::Contended;
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
@@ -269,18 +278,38 @@ public:
                                     &last_slot_blocker_) ||
             token == 0u) {
             last_blocker_ = RpmSharedBlocker::SlotRefused;
+            if (slot_blocker != nullptr)
+                *slot_blocker = last_slot_blocker_;
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
+        if (slot_blocker != nullptr) *slot_blocker = last_slot_blocker_;
         slot_token_ = token;
+        stage_ = RpmSharedStage::Authorized;
+        return true;
+    }
+
+    bool bindAuthorizedProduction(const RpmRingOps &ops,
+                                  const cb_smem::RpmLayout &layout)
+    {
+        last_blocker_ = RpmSharedBlocker::None;
+        if (stage_ != RpmSharedStage::Authorized) {
+            last_blocker_ = RpmSharedBlocker::InvalidStage;
+            return false;
+        }
+        if (!cheeseburger_rpm_ring::validOps(ops) ||
+            !cb_smem::rpmPvt1(layout)) {
+            last_blocker_ = RpmSharedBlocker::InvalidArgument;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
         // The claim below is the session's only admission point.  If it
         // fails, another owner holds the session: undo only our own slot
         // grant and never touch that session.
         if (!session_->claimExclusiveAccess()) {
-            (void)slot_->releaseGrant(RpmSessionRole::Production,
-                                      slot_token_);
-            slot_token_ = 0u;
             last_blocker_ = RpmSharedBlocker::ExclusiveAccessBusy;
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
@@ -330,6 +359,15 @@ public:
         return true;
     }
 
+    // Convenience for callers that already have ops/layout (host tests).
+    bool acquireProduction(const RpmRingOps &ops,
+                           const cb_smem::RpmLayout &layout)
+    {
+        if (!authorizeProduction())
+            return false;
+        return bindAuthorizedProduction(ops, layout);
+    }
+
     // Publish the single VERSION request.  Only the offline replay and a
     // separately authorised future diagnostic call this.
     bool sendVersionRequest()
@@ -377,9 +415,11 @@ public:
             out.stopped = true;
             return out;
         }
-        if (stage_ == RpmSharedStage::Acquired) {
+        if (stage_ == RpmSharedStage::Acquired ||
+            stage_ == RpmSharedStage::Authorized) {
             out.event = RpmSharedEvent::Idle;
             out.session_status = RpmSessionPollStatus::NoFrame;
+            out.stage = stage_;
             return out;
         }
         if (!owned_ || !have_layout_) {
@@ -440,6 +480,7 @@ public:
                     ++unknown_channel_data_;
                     last_other_rcid_ = peek.p1;
                     fail();
+                    last_blocker_ = RpmSharedBlocker::UnroutableChannel;
                     out.event = RpmSharedEvent::UnknownChannelData;
                     out.session_status = RpmSessionPollStatus::Stopped;
                     out.blocker = RpmSharedBlocker::UnroutableChannel;
@@ -455,6 +496,8 @@ public:
         const bool was_open = stage_ == RpmSharedStage::Open;
         const RpmSessionPollResult r = session_->pollOne();
         out.session_status = r.status;
+        if (r.status == RpmSessionPollStatus::Committed)
+            out.frame_kind = session_->lastClassified().kind;
         out.frame_committed = r.frame_committed;
         out.ack_sent = r.ack_marked_sent;
         out.reply_queued = r.reply_queued;
@@ -677,6 +720,19 @@ public:
     // calls from the same or a stale object are no-ops.
     bool abandon()
     {
+        if (stage_ == RpmSharedStage::Authorized) {
+            // Authorized but never bound: drop only our own slot grant.  No
+            // session state exists to touch and no ring index was read.
+            const bool released =
+                slot_ != nullptr &&
+                slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
+            slot_token_ = 0u;
+            session_claimed_ = false;
+            session_enabled_ = false;
+            stage_ = RpmSharedStage::Released;
+            ++releases_;
+            return released;
+        }
         if (!ownsSession())
             return false;
         if (session_ != nullptr) {
@@ -716,6 +772,7 @@ public:
     uint32_t exclusiveGrant() const { return slot_token_; }
 
     RpmSharedStage stage() const { return stage_; }
+    bool authorized() const { return stage_ == RpmSharedStage::Authorized; }
     bool open() const { return stage_ == RpmSharedStage::Open; }
     bool stopped() const { return stage_ == RpmSharedStage::Stopped; }
     bool hasPending() const { return has_pending_; }

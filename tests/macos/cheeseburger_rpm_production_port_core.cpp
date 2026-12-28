@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// Host regression for the R2.3 Native production adapter.  It drives the
+// same RpmSharedEntry / RpmProductionPort / RpmProductionHandshakeRunner code
+// NativeCheeseburgerInput.cpp uses, with a fake ring backend instead of MMIO.
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "CheeseburgerRpmFakeMmio.h"
+#include "CheeseburgerRpmOwnerSessionCore.h"
+#include "CheeseburgerRpmProductionPortCore.h"
+#include "CheeseburgerRpmSessionArbiter.h"
+#include "CheeseburgerRpmSessionSlot.h"
+#include "CheeseburgerRpmSharedEntryCore.h"
+
+namespace rpmshared = cheeseburger_rpm_shared_entry;
+namespace rpmsharedport = cheeseburger_rpm_production_port;
+namespace rpmslot = cheeseburger_rpm_session;
+namespace rpmsession = cheeseburger_rpm_owner_session;
+using namespace cheeseburger_rpm_ring;
+using namespace cheeseburger_rpm_owner_transport;
+using namespace cheeseburger_rpm_mx;
+using namespace cheeseburger_rpm_test;
+
+static rpmslot::RpmOwnerEvidence completeEvidence()
+{
+    rpmslot::RpmOwnerEvidence evidence = {};
+    evidence.production_owner_ready = true;
+    evidence.owner_identity_verified = true;
+    evidence.global_single_reader_proven = true;
+    evidence.global_single_writer_proven = true;
+    evidence.transport_bound_to_owner = true;
+    evidence.rx_dispatch_owner_ready = true;
+    evidence.queues_quiescent = true;
+    evidence.owner_baseline_verified = true;
+    evidence.other_reader_or_writer_present = false;
+    return evidence;
+}
+
+// Host-only policy: the shipped Native arbiter keeps the default constructor
+// (production disabled, all evidence false).
+static rpmslot::RpmSessionPolicy openPolicy()
+{
+    rpmslot::RpmSessionPolicy policy = {};
+    policy.production_backend_enabled = true;
+    policy.evidence = completeEvidence();
+    return policy;
+}
+
+static std::vector<uint32_t> openFrame(uint32_t rcid, const char *name,
+                                       uint32_t name_length)
+{
+    const uint32_t bytes = 8u + ((name_length + 7u) & ~7u);
+    std::vector<uint32_t> words(bytes / 4u, 0u);
+    words[0] = (rcid << 16u) | 2u;
+    words[1] = name_length;
+    for (uint32_t i = 0u; i < name_length; ++i) {
+        words[2u + i / 4u] |= static_cast<uint32_t>(
+            static_cast<uint8_t>(name[i])) << ((i & 3u) * 8u);
+    }
+    return words;
+}
+
+static std::vector<uint8_t> innerReply(uint32_t message_id)
+{
+    std::vector<uint8_t> out;
+    const uint32_t words[5] = {kRpmReplyMagic, 12u, kRpmReplyMsgIdType, 4u,
+                               message_id};
+    for (uint32_t w = 0u; w < 5u; ++w) {
+        for (uint32_t i = 0u; i < 4u; ++i)
+            out.push_back(static_cast<uint8_t>(
+                (words[w] >> (8u * i)) & 0xffu));
+    }
+    return out;
+}
+
+static std::vector<uint32_t> dataFrame(uint32_t rcid, uint32_t intent,
+                                       uint32_t cmd, const uint8_t *payload,
+                                       uint32_t chunk, uint32_t left)
+{
+    const uint32_t padded = (chunk + 7u) & ~7u;
+    std::vector<uint32_t> words(4u + padded / 4u, 0u);
+    words[0] = (rcid << 16u) | cmd;
+    words[1] = intent;
+    words[2] = chunk;
+    words[3] = left;
+    for (uint32_t i = 0u; i < chunk; ++i) {
+        words[4u + i / 4u] |= static_cast<uint32_t>(payload[i])
+                              << ((i & 3u) * 8u);
+    }
+    return words;
+}
+
+static void push(FakeRpmRing &fake, const std::vector<uint32_t> &words)
+{
+    fake.pushRx(words.data(), static_cast<uint32_t>(words.size()));
+}
+
+static void consumeTx(FakeRpmRing &fake)
+{
+    fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
+}
+
+struct FakeBackend {
+    FakeRpmRing *ring = nullptr;
+    rpmslot::RpmSessionSlot *slot = nullptr;
+    rpmshared::RpmSharedEntry *entry = nullptr;
+    bool revoke_after_first_write = false;
+    bool fail_irq = false;
+    uint32_t backend_reads = 0u;
+    uint32_t backend_writes = 0u;
+    uint32_t backend_irqs = 0u;
+
+    static uint32_t read32(void *context, uint32_t offset)
+    {
+        FakeBackend *b = static_cast<FakeBackend *>(context);
+        ++b->backend_reads;
+        return FakeRpmRing::read32(b->ring, offset);
+    }
+
+    static void write32(void *context, uint32_t offset, uint32_t value)
+    {
+        FakeBackend *b = static_cast<FakeBackend *>(context);
+        ++b->backend_writes;
+        FakeRpmRing::write32(b->ring, offset, value);
+        if (b->revoke_after_first_write) {
+            b->revoke_after_first_write = false;
+            (void)b->slot->releaseGrant(
+                rpmslot::RpmSessionRole::Production,
+                b->entry->exclusiveGrant());
+        }
+    }
+
+    static void barrier(void *context) { (void)context; }
+
+    static bool notifyIrq(void *context)
+    {
+        FakeBackend *b = static_cast<FakeBackend *>(context);
+        ++b->backend_irqs;
+        if (b->fail_irq) return false;
+        return FakeRpmRing::notifyIrq(b->ring);
+    }
+
+    rpmsharedport::RpmProductionBackend backend()
+    {
+        return {this, &read32, &write32, &barrier, &notifyIrq};
+    }
+};
+
+struct Fixture {
+    rpmslot::RpmSessionArbiter arbiter;
+    rpmslot::RpmSessionSlot slot;
+    rpmsession::RpmOwnerSessionCore session;
+    rpmshared::RpmSharedEntry entry;
+    FakeRpmRing fake;
+    FakeBackend backend;
+    rpmsharedport::RpmProductionPort port;
+
+    explicit Fixture(bool open)
+        : arbiter(open ? openPolicy() : rpmslot::RpmSessionPolicy{}),
+          slot(&arbiter),
+          entry(&slot, &session)
+    {
+        backend.ring = &fake;
+        backend.slot = &slot;
+        backend.entry = &entry;
+    }
+};
+
+// Mirrors Native's order: authorize before any port open/map, then bind the
+// credential-carrying port.
+static void connectProduction(Fixture &f)
+{
+    rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+    assert(f.entry.authorizeProduction(&blocker));
+    assert(blocker == rpmslot::RpmSessionBlocker::None);
+    assert(f.fake.write_calls == 0u);
+    f.port.reset(&f.entry, f.backend.backend(), 0x778000u, 0x17911008u);
+    assert(f.entry.bindAuthorizedProduction(f.port.ops(), f.fake.layout));
+    assert(f.fake.write_calls == 0u);
+}
+
+static void driveToReady(Fixture &f,
+                         rpmsharedport::RpmProductionHandshakeRunner &runner)
+{
+    assert(runner.start(0u));
+    assert(f.fake.raw(f.fake.layout.tx) == 0u &&
+           f.fake.raw(f.fake.layout.tx + 4u) == 8u);
+    consumeTx(f.fake);
+
+    uint32_t version_request[2] = {};
+    buildRpmVersionRequest(version_request);
+    uint32_t version_ack[2] = {};
+    buildRpmVersionAck(version_ack);
+    f.fake.pushRx(version_request, 2u);
+    f.fake.pushRx(version_ack, 2u);
+    assert(runner.poll(10u) ==
+           rpmsharedport::RpmProductionHandshakeStage::VersionSent);
+    consumeTx(f.fake);
+
+    push(f.fake, openFrame(3u, "rpm_requests", 13u));
+    push(f.fake, openFrame(4u, "glink_ssr", 10u));
+    assert(runner.poll(20u) ==
+           rpmsharedport::RpmProductionHandshakeStage::OpenSent);
+    consumeTx(f.fake);
+
+    uint32_t own_ack[2] = {};
+    buildRpmOpenAck(1u, own_ack);
+    f.fake.pushRx(own_ack, 2u);
+    assert(runner.poll(30u) ==
+           rpmsharedport::RpmProductionHandshakeStage::Ready);
+    consumeTx(f.fake);
+}
+
+static void test_default_gate_zero_port_and_zero_io()
+{
+    Fixture f(false);
+    // Native calls authorizeProduction before opening/mapping the port.  A
+    // default policy must refuse here with no port open, no map, no queue
+    // read and no write.
+    const uint32_t reads = f.fake.read_calls;
+    const uint32_t writes = f.fake.write_calls;
+    rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+    bool port_opened = false;
+    if (f.entry.authorizeProduction(&blocker)) {
+        port_opened = true;
+    }
+    assert(!port_opened);
+    assert(blocker == rpmslot::RpmSessionBlocker::ProductionBackendDisabled);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Stopped);
+    assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::SlotRefused);
+    assert(f.fake.read_calls == reads && f.fake.write_calls == writes);
+    assert(f.fake.irq_calls == 0u);
+    assert(f.backend.backend_reads == 0u &&
+           f.backend.backend_writes == 0u);
+}
+
+static void test_w1_compatibility_and_production_refusal()
+{
+    Fixture f(true);
+    rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+    assert(f.slot.ensure(rpmslot::RpmSessionRole::W1Diagnostic, &blocker));
+    assert(f.slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+    uint32_t callbacks = 0u;
+    assert(rpmslot::rpmSessionWrite(
+        f.slot, rpmslot::RpmSessionRole::W1Diagnostic, 0x1000u, 0x40u, 1u,
+        [&callbacks](uintptr_t, uint32_t, uint32_t) { ++callbacks; }));
+    assert(callbacks == 1u);
+
+    const uint32_t reads = f.fake.read_calls;
+    const uint32_t writes = f.fake.write_calls;
+    bool port_opened = false;
+    if (f.entry.authorizeProduction(&blocker)) port_opened = true;
+    assert(!port_opened);
+    assert(blocker == rpmslot::RpmSessionBlocker::Contended);
+    assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::SlotRefused);
+    assert(f.fake.read_calls == reads && f.fake.write_calls == writes);
+    assert(f.slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(f.slot.releaseOwned(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+}
+
+static void test_normal_handshake_no_power_vote_and_release_order()
+{
+    Fixture f(true);
+    connectProduction(f);
+    assert(f.backend.backend_reads > 0u);   // queue gate is read-only
+    assert(f.backend.backend_writes == 0u);
+
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    driveToReady(f, runner);
+    assert(runner.stage() ==
+           rpmsharedport::RpmProductionHandshakeStage::Ready);
+    assert(runner.readyObserved() && runner.peerVersionRequestSeen() &&
+           runner.peerVersionAckSeen() && runner.peerOpenRequestSeen() &&
+           runner.peerOpenAckSeen() && runner.localOpenSent());
+    // Handshake only: no consumer request / MX power vote was submitted.
+    assert(f.entry.submits(rpmshared::RpmConsumer::Bluetooth) == 0u &&
+           f.entry.submits(rpmshared::RpmConsumer::Wifi) == 0u &&
+           f.entry.submits(rpmshared::RpmConsumer::Gpu) == 0u);
+    assert(f.port.writes() == f.fake.write_calls);
+    assert(f.port.irqs() == 4u && f.fake.irq_calls == 4u);
+
+    const uint32_t tx_tail = f.fake.raw(f.fake.layout.tx);
+    const uint32_t tx_head = f.fake.raw(f.fake.layout.tx + 4u);
+    const uint32_t rx_tail = f.fake.raw(f.fake.layout.rx);
+    const uint32_t rx_head = f.fake.raw(f.fake.layout.rx + 4u);
+    const uint32_t reads_before_finish = f.port.reads();
+    // finish() must release/abandon while the port is still mapped so unbind
+    // can take its read-only queue snapshot, then the caller closes the port.
+    assert(runner.finish());
+    assert(runner.cleanRelease());
+    assert(f.port.reads() > reads_before_finish);
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Released);
+    assert(f.fake.raw(f.fake.layout.tx) == tx_tail);
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head);
+    assert(f.fake.raw(f.fake.layout.rx) == rx_tail);
+    assert(f.fake.raw(f.fake.layout.rx + 4u) == rx_head);
+
+    // After release the adapter credential is gone: no further ring write or
+    // IRQ is possible through the port.
+    const uint32_t writes_before = f.fake.write_calls;
+    f.port.write32(&f.port, 0x40u, 1u);
+    assert(f.port.writeRefused());
+    assert(!f.port.notifyIrq(&f.port));
+    assert(f.fake.write_calls == writes_before);
+    assert(f.port.writes() == f.fake.write_calls);
+}
+
+static void test_write_refusal_midframe_marks_uncertain_and_stops()
+{
+    Fixture f(true);
+    connectProduction(f);
+    f.backend.revoke_after_first_write = true;
+
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    const uint32_t tx_head_before = f.fake.raw(f.fake.layout.tx + 4u);
+    const uint32_t tx_tail_before = f.fake.raw(f.fake.layout.tx);
+    assert(!runner.start(0u));
+    assert(f.port.wrote());
+    assert(f.port.writeRefused());
+    assert(f.port.uncertain());
+    assert(f.port.writes() == 1u);
+    assert(f.fake.irq_calls == 0u);
+    assert(f.fake.raw(f.fake.layout.tx) == tx_tail_before);
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
+    // The first FIFO word was written before the refusal and is not cleared.
+    assert(f.fake.raw(f.fake.layout.tx + 8u) == 0x00010000u);
+
+    // No automatic retry: the latched port refuses all further writes/IRQ.
+    const uint32_t writes_before = f.fake.write_calls;
+    f.port.write32(&f.port, 0x40u, 2u);
+    assert(f.port.writes() == 1u);
+    assert(f.fake.write_calls == writes_before);
+    assert(!f.port.notifyIrq(&f.port));
+    assert(f.fake.irq_calls == 0u);
+
+    (void)runner.finish();
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
+    // The externally revoked grant means abandon cannot release the session;
+    // unwind only the synthetic test session without touching any index.
+    if (f.session.bound()) f.session.unbind();
+    if (f.session.productionEnabled())
+        (void)f.session.enableProduction(false);
+    if (f.session.exclusiveAccessClaimed())
+        (void)f.session.releaseExclusiveAccess();
+}
+
+static void test_irq_failure_stops_without_retry()
+{
+    Fixture f(true);
+    connectProduction(f);
+    f.backend.fail_irq = true;
+
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    assert(!runner.start(0u));
+    assert(f.port.irqRefused());
+    assert(f.port.uncertain());
+    assert(!f.port.writeRefused());
+    assert(f.fake.irq_calls == 0u);
+    // The head was already published before the IRQ failed; it must not be
+    // cleared or retried.
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == 8u);
+    assert(f.port.writes() == 3u);  // two FIFO words + published head
+    const uint32_t writes_before = f.fake.write_calls;
+    assert(!f.port.notifyIrq(&f.port));
+    assert(f.fake.write_calls == writes_before);
+    assert(!runner.finish());
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == 8u);
+}
+
+static void test_timeout_abandons_without_retry()
+{
+    Fixture f(true);
+    connectProduction(f);
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    assert(runner.start(0u));
+    consumeTx(f.fake);
+    assert(runner.poll(1000u) ==
+           rpmsharedport::RpmProductionHandshakeStage::VersionSent);
+    assert(runner.poll(5000000u) ==
+           rpmsharedport::RpmProductionHandshakeStage::TimedOut);
+    assert(!runner.finish());
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    assert(f.port.writes() == 3u);  // only the VERSION request, no retry
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == 8u);
+    assert(f.fake.raw(f.fake.layout.rx) == 0u);
+}
+
+static void test_unknown_channel_data_stops_handshake()
+{
+    Fixture f(true);
+    connectProduction(f);
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    assert(runner.start(0u));
+    consumeTx(f.fake);
+
+    // Peer opens rpm_requests so the remote rcid becomes known; the unknown
+    // glink_ssr OPEN must be ignored without ACK and not stop the runner.
+    push(f.fake, openFrame(3u, "rpm_requests", 13u));
+    push(f.fake, openFrame(4u, "glink_ssr", 10u));
+    assert(runner.poll(10u) ==
+           rpmsharedport::RpmProductionHandshakeStage::VersionSent);
+    consumeTx(f.fake);
+    assert(f.entry.unknownControlCount() == 1u);
+
+    const uint32_t rx_tail = f.fake.raw(f.fake.layout.rx);
+    const std::vector<uint8_t> stray = innerReply(1u);
+    push(f.fake, dataFrame(4u, 0u, 9u, stray.data(), 20u, 0u));
+    assert(runner.poll(20u) ==
+           rpmsharedport::RpmProductionHandshakeStage::Rejected);
+    assert(f.entry.lastBlocker() ==
+           rpmshared::RpmSharedBlocker::UnroutableChannel);
+    assert(f.entry.unknownChannelDataCount() == 1u);
+    assert(f.fake.raw(f.fake.layout.rx) == rx_tail);  // not consumed
+    assert(!runner.finish());
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+}
+
+int main()
+{
+    test_default_gate_zero_port_and_zero_io();
+    test_w1_compatibility_and_production_refusal();
+    test_normal_handshake_no_power_vote_and_release_order();
+    test_write_refusal_midframe_marks_uncertain_and_stops();
+    test_irq_failure_stops_without_retry();
+    test_timeout_abandons_without_retry();
+    test_unknown_channel_data_stops_handshake();
+    std::printf("PASS: cheeseburger RPM production port/handshake regressions\n");
+    return 0;
+}
