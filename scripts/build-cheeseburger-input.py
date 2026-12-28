@@ -383,7 +383,8 @@ def run_host_test():
             ('cheeseburger_rpm_reply_reassembly_core', 'CheeseburgerRpmReplyReassemblyCore.h'),
             ('cheeseburger_rpm_ring_core', 'CheeseburgerRpmRingCore.h'),
             ('cheeseburger_rpm_owner_session_core', 'CheeseburgerRpmOwnerSessionCore.h'),
-            ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h')):
+            ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
+            ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -460,6 +461,8 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B15Core.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B16Core.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
             )
         },

@@ -93,6 +93,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
+#include "CheeseburgerGpuA2B26.h"
 
 using namespace cheeseburger_input;
 using cheeseburger_rpm_mx::RpmReceiveStatus;
@@ -108,6 +109,7 @@ constexpr uint8_t kKeyReportId = 2;
 constexpr uint8_t kTouchFingers = 10;
 
 static bool gA2b24ProbePresent = false;
+static bool gA2b26ProbePresent = false;
 static bool gA2b24GateEvaluated = false;
 static cheeseburger_gpu_a2b24::GateResult gA2b24GateResult = {
     cheeseburger_gpu_a2b24::GateDecision::Disabled, false};
@@ -134,7 +136,7 @@ static cheeseburger_gpu_a2b24::GateResult evaluateA2b24Gate()
     const char *const other_names[] = {
         "cb-gpu-a1", "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2",
         "cb-gpu-a2a3", "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4",
-        "cb-gpu-a2b7", "cb-gpu-a2b14",
+        "cb-gpu-a2b7", "cb-gpu-a2b14", "cb-gpu-a2b26",
     };
     bool other = false;
     for (const char *name : other_names)
@@ -907,7 +909,7 @@ public:
                 // after the shared PMIC manager is live.  A2b.24 is an
                 // isolated w1=0 handshake gate; its presence suppresses this
                 // entire PMIC-adjacent probe family as well.
-                if (!gA2b24ProbePresent) {
+                if (!gA2b24ProbePresent && !gA2b26ProbePresent) {
                 uint32_t a2b14_requested = 0U;
                 const bool a2b14_selected = PE_parse_boot_argn(
                     "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
@@ -3536,7 +3538,7 @@ void inputThread(void *context, wait_result_t)
     // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
     // even when both boot arguments are present; A2b.14's own gate then skips.
     uint32_t a2b14_guard = 0;
-    const bool a2b14_guard_selected = gA2b24ProbePresent ||
+    const bool a2b14_guard_selected = gA2b24ProbePresent || gA2b26ProbePresent ||
         (PE_parse_boot_argn("cb-gpu-a2b14", &a2b14_guard,
                             sizeof(a2b14_guard)) && a2b14_guard == 1U);
     uint32_t probe = 0;
@@ -3638,7 +3640,12 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
+    uint32_t a2b26_probe = 0U;
+    gA2b26ProbePresent = PE_parse_boot_argn(
+        "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     evaluateA2b24Gate();
+    if (gA2b26ProbePresent)
+        cheeseburger_gpu_a2b26_io::runGpuA2B26Once();
     // A2b.3/A2b.4/A2b.7/A2b.14 need the shared PMIC manager initialized by
     // the key instance, which happens later in inputThread.  When any is
     // selected, suppress all earlier GPU probes here; their gates still reject
@@ -3659,7 +3666,7 @@ extern "C" void native_cheeseburger_input_start(void)
     const bool a2b14_selected = PE_parse_boot_argn(
         "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
         a2b14_requested == 1U;
-    if (!gA2b24ProbePresent) {
+    if (!gA2b24ProbePresent && !gA2b26ProbePresent) {
         if (!a2b3_selected) {
             if (!a2b4_selected) {
                 if (!a2b7_selected) {

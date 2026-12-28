@@ -78,7 +78,7 @@ class CheeseburgerGpuA2B24Tests(unittest.TestCase):
                       'constexpr bool kFirmwareGlobalExclusionProven = false;',
                       'constexpr bool kXnuSingleOwnerClaimReady = true;',
                       'CB-GA2B24 gate=%s', 'CB-GA2B24 stage=done result=skip',
-                      'if (!gA2b24ProbePresent)',
+                      'if (!gA2b24ProbePresent && !gA2b26ProbePresent)',
                       'const bool a2b14_guard_selected = gA2b24ProbePresent ||',
                       'w1=%u'):
             self.assertIn(token, native)
@@ -91,7 +91,7 @@ class CheeseburgerGpuA2B24Tests(unittest.TestCase):
         # Known sibling probes are all rejected by presence.
         for name in ('cb-gpu-a1', 'cb-gpu-a2a', 'cb-gpu-a2a1', 'cb-gpu-a2a2',
                      'cb-gpu-a2a3', 'cb-gpu-a2b', 'cb-gpu-a2b3',
-                     'cb-gpu-a2b4', 'cb-gpu-a2b7', 'cb-gpu-a2b14'):
+                     'cb-gpu-a2b4', 'cb-gpu-a2b7', 'cb-gpu-a2b14', 'cb-gpu-a2b26'):
             self.assertIn('"' + name + '"', gate)
 
     def test_host_regression_covers_handoff_faults_and_handshake_only(self):

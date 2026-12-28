@@ -1,0 +1,195 @@
+{
+  "boot_artifacts": {
+    "abl": {
+      "bytes": 536576,
+      "classification": "no RPM/GLINK ownership or channel string found",
+      "does_not_prove": "absence of binary code using another encoding or indirect path",
+      "file": "img\\a7-boot-handoff-20261228\\extracted-boot\\abl.elf",
+      "match_counts": {
+        "RPM Image Loaded": 0,
+        "rpm_buffer_addr": 0,
+        "rpm_requests": 0
+      },
+      "matches": {
+        "RPM Image Loaded": [],
+        "rpm_buffer_addr": [],
+        "rpm_requests": []
+      },
+      "sha256": "e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063"
+    },
+    "tz": {
+      "bytes": 1912832,
+      "classification": "secure-world code contains rpm + rpm_requests references",
+      "does_not_prove": "runtime execution or that the path is quiescent on this boot",
+      "file": "img\\a7-boot-handoff-20261228\\extracted-boot\\tz.mbn",
+      "possible_secure_world_rpm_client": true,
+      "rpm_edge": {
+        "bytes": 1912832,
+        "code_refs": [
+          {
+            "add_pc": 470005996,
+            "adrp_pc": 470005976,
+            "string": "rpm",
+            "string_va": 470631928
+          },
+          {
+            "add_pc": 470006296,
+            "adrp_pc": 470006280,
+            "string": "rpm",
+            "string_va": 470631928
+          }
+        ],
+        "file": "tz.mbn",
+        "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+        "string_file_offsets": [
+          959992
+        ],
+        "string_vas": [
+          470631928
+        ]
+      },
+      "rpm_requests": {
+        "bytes": 1912832,
+        "code_refs": [
+          {
+            "add_pc": 470005992,
+            "adrp_pc": 470005972,
+            "string": "rpm_requests",
+            "string_va": 470634751
+          }
+        ],
+        "file": "tz.mbn",
+        "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+        "string_file_offsets": [
+          962815
+        ],
+        "string_vas": [
+          470634751
+        ]
+      },
+      "same_code_region": true,
+      "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335"
+    },
+    "vendor_uefi": {
+      "bytes": 6291456,
+      "classification": "ASCII screen only; compressed/opaque content is not ownership proof",
+      "does_not_prove": "absence of RPM access in vendor DXE drivers",
+      "file": "img\\wifi-fpd\\MSM8998PKG_UEFI-al.fd",
+      "match_counts": {
+        "RPM Image Loaded": 0,
+        "RPM MSG RAM": 1,
+        "rpm_requests": 0
+      },
+      "matches": {
+        "RPM Image Loaded": [],
+        "RPM MSG RAM": [
+          106320
+        ],
+        "rpm_requests": []
+      },
+      "sha256": "0e2a5d3e3a1fd402b37dccb84e6e7bce3d9a15ff426c139b39cfddc3b0220f86"
+    },
+    "xbl": {
+      "bytes": 2535665,
+      "classification": "boot-time RPM firmware load and fixed message-RAM resource plan",
+      "does_not_prove": [
+        "which AP-side software previously owned the queue",
+        "an explicit predecessor release or quiescent barrier",
+        "runtime execution of every static string on the current boot"
+      ],
+      "file": "img\\a7-boot-handoff-20261228\\extracted-boot\\xbl.elf",
+      "rpm_buffer_addr_strings": [
+        48153,
+        56900
+      ],
+      "rpm_image_loaded_string": [
+        21964
+      ],
+      "rpm_msg_ram_map_strings": [
+        661722
+      ],
+      "sha256": "3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630"
+    }
+  },
+  "capture_sources": {
+    "native_gate_present": true,
+    "runtime_never_promotes_gates": true,
+    "uefi_capture_has_no_rpm_mmio_map": true,
+    "uefi_capture_present": true,
+    "uefi_wire_layout_matches": true,
+    "xnu_parser_has_no_hardware_access": true,
+    "xnu_parser_present": true
+  },
+  "earliest_observable": [
+    "XBL early boot: RPM Image Loaded and RPM MSG RAM resource-map strings are static firmware evidence, not owner records",
+    "UniXNU UEFI before ExitBootServices: GetMemoryMap can record same-boot descriptors covering 0x778000+0x8000 (implemented as a 184-byte /chosen property)",
+    "XNU after handoff: the ADT property can be replayed offline, but it remains descriptive and never opens either gate",
+    "First live RPM ring touch is too late and cannot prove that no predecessor or secure-world client used the queue"
+  ],
+  "gates": {
+    "firmware_global_exclusion_proven": false,
+    "predecessor_handoff_proven": false,
+    "reasons": [
+      "XBL statically names RPM Image Loaded, rpm_buffer_addr and RPM MSG RAM 0x778000+0x8000, but no predecessor release/quiescence record exists",
+      "UEFI source contains no RPM queue access, but vendor DXE absence is not proven by ASCII strings",
+      "TZ contains code references to both rpm and rpm_requests, so a secure-world client cannot be excluded",
+      "A2b.23 peer ACKs and historical Android GLINK probe are real but not same-boot ownership or handoff evidence",
+      "the XNU W1 access scope is local to this branch and does not establish firmware-global exclusion"
+    ],
+    "xnu_single_owner_claim_ready": true
+  },
+  "hardware_access": false,
+  "historical_logs": {
+    "a2b23_handshake": {
+      "cb_rg_lines": 4,
+      "cb_rp_lines": 6,
+      "cb_wu_lines": 0,
+      "cb_wv_lines": 19,
+      "classification": "real prior A2b.23 handshake; VERSION/OPEN peer activity only",
+      "does_not_prove": "predecessor release or global exclusion",
+      "file": "img\\ab-runs\\gpu-a2b23-handshake-511901b2-20261228-1137\\on-device-20261228-115843\\com.txt",
+      "peer_ack_observed": true,
+      "same_boot": false,
+      "sha256": "8d12e065eba54678cfb39f57d2c2f1583751f7988ff821226ac1443c551aaef6"
+    },
+    "android_dmesg": {
+      "apss_rpm_glink_lines": [
+        "[    0.219386]@4 msm_rpm_dev_probe: APSS-RPM communication over GLINK"
+      ],
+      "classification": "historical Android boot only",
+      "file": "img\\android-dmesg-ramoops.txt",
+      "rpm_requests_lines": [
+        "[    0.233990]@1 msm_rpm_trans_notify_state: glink config params: transport=(null), edge=rpm, name=rpm_requests"
+      ],
+      "same_boot": false,
+      "sha256": "e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1"
+    }
+  },
+  "kind": "cheeseburger-gpu-a2b26-rpm-handoff-audit",
+  "minimal_validation_plan": [
+    "run one default-off cb-gpu-a2b26=1 w1=0 debug/serial image and capture the UEFI rpm-obs line plus CB-GA2B26 replay",
+    "require UEFI descriptor coverage, no overflow, and exact target base/size; otherwise stop",
+    "separately obtain an explicit predecessor release/quiescence record for predecessor_handoff_proven",
+    "separately enumerate TZ and other firmware clients and obtain a protocol-level single-owner grant for firmware_global_exclusion_proven",
+    "do not convert memory-map coverage, an empty queue, historical ACKs or w1=0 into either proof"
+  ],
+  "repo_files": {
+    "components.toml": "21c7837534939b69fcb0be89efd09ef63ada0bee706f88f661826900e61cd47e",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "95bef5678ee22681eff363422be0529cad60ee8953cc1a363cb812e837d75cee",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "11e453c34c81c8c41bdc9adcb2ef00b974113618a351983f0a6ab5256998bd04",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "abd2a75fed2722847807652ad08d7bc34f4adb257ea3d84f1211492600e15955",
+    "package/UniXNUPkg/Library/UniXNULib/Inject.c": "a350f0c0f7b968e6937858abc631e399eb6d83f55c6dcde540bf3c3623e74674",
+    "scripts/build-cheeseburger-input.py": "70a752abda306bfd562d798b97ec92436958e033a5ab8785b4ba4e0ac51dead6",
+    "tests/macos/cheeseburger_gpu_a2b26_core.cpp": "82750b9d96cdc526dd6c6696870219b394e3e3dc6e6565896c8a7d31d4ef1a5c"
+  },
+  "review_base_commit": "2d5bf146a0b56d1a5f6fe72c08b12066f5a66f6d",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "status": "offline-audit-and-capture-core; runtime gates remain closed",
+  "xnu": {
+    "firmware_global_gate_constant_false": true,
+    "local_owner_claim_present": true,
+    "predecessor_gate_constant_false": true,
+    "scope": "XNU-local W1/RPM entry exclusion only; not firmware or global proof"
+  }
+}

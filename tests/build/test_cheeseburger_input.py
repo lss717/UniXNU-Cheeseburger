@@ -55,6 +55,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2B14Core.h', 'CheeseburgerGpuA2B14.h',
             'CheeseburgerGpuA2B15Core.h',
             'CheeseburgerGpuA2B16Core.h',
+            'CheeseburgerGpuA2B26Core.h', 'CheeseburgerGpuA2B26.h',
         }
         self.assertEqual(set(component['source_files']), expected_sources)
 
