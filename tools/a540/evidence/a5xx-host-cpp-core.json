@@ -6,29 +6,93 @@
     "python_vs_cpp_iova_equal": true,
     "python_vs_cpp_ring_equal": true,
     "python_vs_cpp_v0_equal": true,
-    "python_vs_cpp_v1_equal": true
+    "python_vs_cpp_v1_equal": true,
+    "python_vs_cpp_v2_equal": true
   },
-  "cpp_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
+  "cpp_host_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
+  "cpp_v2_output_sha256": "c75eaafb3dda4e3dfc5716610f046f6c76d9083b700b64bf7f1afdb1836c042c",
   "kind": "a5xx-host-cpp-core-differential",
+  "mesa_semantics": {
+    "blit_event": 30,
+    "cache_flush_ts_event": 4,
+    "cp_event_write_opcode": 70,
+    "differences": [
+      "Mesa fd5_event_write(CACHE_FLUSH_TS,true) emits event flags 4 and payload value 0; the host golden vector sets IRQ (0x80000004) and stores the fence sequence to exercise the host completion model.",
+      "Mesa fd5_emit_blit wraps the BLIT event in emit_marker5 packets; the host golden fragment omits marker5 and keeps the BLIT event plus CACHE_FLUSH_TS event.",
+      "Mesa fd5_clear emits broader render/state prologue and marker packets; the host model is a reduced fixed target/clear fragment, not a complete submit stream."
+    ],
+    "host_golden_adds_irq_bit": true,
+    "host_golden_cache_flush_flags": 2147483652,
+    "host_golden_omits_marker5_wrapping": true,
+    "host_golden_uses_fence_sequence_as_value": true,
+    "host_model_only": true,
+    "launch_four_dword_payload": true,
+    "mesa_fd5_blit_uses_marker5_wrapping": true,
+    "mesa_fd5_cache_flush_flags": 4,
+    "mesa_fd5_cache_flush_value": 0,
+    "source_pins": {
+      "a5xx_xml_sha256": "5d77e21ffdb5a82e8f26b37f00f26404b67be2a70c7f333fd7748c15416f0466",
+      "adreno_pm4_xml_sha256": "38910be0ba35799374c66b16a5538b407bd0032406934609c8d8a5fe48af7218",
+      "commit": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+      "fd5_draw_c_sha256": "0ac09aa5fac5431972bded3f7cb6077e0429f7c2661456a8a7672bb8f63c7e5c",
+      "fd5_emit_c_sha256": "784b61bc4a2a1f1243319570af6ac6eb573e822538256e8d894b862cfab4e062",
+      "fd5_format_c_sha256": "65f06be8895f7674cbbcb319ee36e0fec02aa09f9df40a0e0cae840ade8073a9",
+      "fd5_gmem_c_sha256": "580dbe66d1ddccdcedf1ad5e20af97b752ff9ca203aaf03426e0dc8bb7cbc81f",
+      "freedreno_pm4_h_sha256": "74f9a3fda2ea27a21535ae310d911df3d30fb06f336eda70a9408be5309d996c"
+    }
+  },
   "model_boundary": {
     "device_access": false,
     "fixed_fence_sequence": "0x12345678",
     "fixed_marker_iova": "0x0000000200001000",
     "fixed_ring_dwords": 16,
+    "fixed_v2_blit_iova_format": "<case-base>+0x700000",
+    "fixed_v2_cases": [
+      "clear_256x256_rgba8_linear",
+      "clear_63x37_noncompact_bgra8"
+    ],
+    "fixed_v2_marker_iova_format": "<case-base>+0x800000",
+    "fixed_v2_max_target_bytes": 262144,
+    "fixed_v2_ring_dwords": 64,
     "hardware": false,
     "no_allocations": true,
     "no_arbitrary_physical_address_api": true,
     "no_user_submission_api": true,
     "pixels": false
   },
-  "python_vector_sha256": "aff462700b090202b9a2fe96bed1e56074c0fefe000a26c770680c1983096af7",
+  "python_vector_sha256": "0f90105675b67c0383d06bb08c3f75eb1c830e13e26346cd3e0ed4b300b0ec3e",
   "schema": 1,
   "source_sha256": {
-    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "44774606f6fd10b52b3199a8d29fd0b3ccb4f43e296ddb7ff2fcaa69ef852ee2",
-    "kits/AdrenoPM4/AdrenoA5xxHost.h": "ca839923928db7c0a5e5790a19d2ca717d275c421c175313da4b8f160dd4ce04",
+    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "81b4098e2accb6ded201d12f823da860e5cb76920c220478dfddb2cfcd53a1af",
+    "kits/AdrenoPM4/AdrenoA5xxHost.h": "3c8d189de6e204332ffb40c1b6e9d5f5d280872c9b34dba7e7d9a65089abc04f",
+    "kits/AdrenoPM4/AdrenoA5xxV2.cpp": "d8f1cc43039cba0900f0a0fde9399cee3d471950e7860c44e83fb1bbbb798114",
+    "kits/AdrenoPM4/AdrenoA5xxV2.h": "ae6bea1ba627cd37ba057ec0ac7a975bd95099eb24f1ddfb826aad5d4ba63bdf",
     "kits/AdrenoPM4/AdrenoPM4.c": "c4b0227859a1e771c5f349524b718b08444f518ef960bfa4b50f6fd4ab30ad2f",
     "kits/AdrenoPM4/AdrenoPM4.h": "86f4e84eece0f2e67f786d03cea8b82c696377fc5af9f890dd164bbfe24abd29",
-    "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5"
+    "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5",
+    "kits/AdrenoPM4/test_a5xx_v2_host.cpp": "392e2251508aa40acfd3176f08f8b5aa08a25ff19a73128943cfa36d97a43dae"
   },
-  "status": "host-only-pass"
+  "status": "host-only-pass",
+  "v2_differential": {
+    "clear_256x256_rgba8_linear": {
+      "cpu_reference_sha256": "2ad7a8b543330f22287a208e1810812b3356c929cbb49aecd45198afee570846",
+      "decoded_result_sha256": "2ad7a8b543330f22287a208e1810812b3356c929cbb49aecd45198afee570846",
+      "fence_did_not_fill_pixels": true,
+      "ring_wrap_pad_index": 58,
+      "ring_wrap_pad_skip": 5,
+      "row_tail_sentinels_intact": true,
+      "stream_dwords": 54,
+      "stream_sha256": "3643faafd26850391ef5a684170d963e4c8ea0aee415c72d82405349a4f4e8fd"
+    },
+    "clear_63x37_noncompact_bgra8": {
+      "cpu_reference_sha256": "ea518bf9394b3f3cddb34c06695b9255a4c3d315d35ded209cd28a2b4b99deed",
+      "decoded_result_sha256": "ea518bf9394b3f3cddb34c06695b9255a4c3d315d35ded209cd28a2b4b99deed",
+      "fence_did_not_fill_pixels": true,
+      "ring_wrap_pad_index": 58,
+      "ring_wrap_pad_skip": 5,
+      "row_tail_sentinels_intact": true,
+      "stream_dwords": 54,
+      "stream_sha256": "2932ddad7452eb42f8780745db5d091125b10d7a77ec83660ac8b3a033d61f8b"
+    }
+  }
 }

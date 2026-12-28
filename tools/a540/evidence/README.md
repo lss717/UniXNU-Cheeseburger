@@ -181,10 +181,13 @@ MMIO, DRM ioctl, firmware, or RPM access.
 - The report explicitly sets `hardware=false`, `pixels=false`, and
   `device_access=false`.
 - `a5xx-host-cpp-core.json` records the ASan/UBSan differential check of the
-  fixed-buffer C++ core in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}` against the
-  same Python V0/V1 vectors.  It covers the 16-dword ring, fixed marker IOVA
-  and fence, low/top IOVA boundaries, timeout quarantine, late events,
-  duplicate signals and stale-generation reopen; it remains host-only.
+  fixed-buffer C++ cores `AdrenoA5xxHost.{h,cpp}` and `AdrenoA5xxV2.{h,cpp}`
+  against the Python V0/V1 and V2 vectors. It covers the 16-dword V0/V1 ring,
+  fixed marker/fence, low/top IOVA boundaries, timeout/dirty events, the
+  separate 64-dword V2 ring, fixed target/blit/marker range validation,
+  both V2 stream digests, byte-identical CPU-reference/decoded frames, guard
+  and capacity refusal, timeout isolation, and the pinned Mesa 25.0.7 source
+  checks with explicit host-golden-vs-Mesa differences. It remains host-only.
 
 ## Host-side V2/V3 clear and triangle fragments
 

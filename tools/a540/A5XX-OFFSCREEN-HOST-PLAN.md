@@ -1,12 +1,14 @@
 # Host-side A5xx offscreen command-stream and resource-boundary test plan
 
-Status: V0/V1 are implemented both as the independent Python reference in
-`a5xx_host.py`/`a5xx_host_probe.py` and as the reusable fixed-buffer C++ core
-in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}`, differentially checked by
-`scripts/check-adreno-a5xx-host.py`. V2/V3 host fragments remain in
-`a5xx_offscreen.py`/`a5xx_offscreen_probe.py`. These tests run on the host
-without opening `/dev`, mapping MMIO, issuing DRM ioctls, loading firmware,
-voting RPM, creating a Metal device, or submitting work to a phone.
+Status: V0/V1 and the fixed V2 clear are implemented both as independent
+Python references in `a5xx_host.py`/`a5xx_offscreen.py` and as reusable
+fixed-buffer C++ cores in `kits/AdrenoPM4/AdrenoA5xxHost.{h,cpp}` and
+`AdrenoA5xxV2.{h,cpp}`, differentially checked by
+`scripts/check-adreno-a5xx-host.py`. V3 remains a Python host fragment only:
+its synthetic shader contract is not a real executable IR3 program. These
+tests run on the host without opening `/dev`, mapping MMIO, issuing DRM
+ioctls, loading firmware, voting RPM, creating a Metal device, or submitting
+work to a phone.
 
 ## 1. Purpose and boundary
 
@@ -105,8 +107,40 @@ from the kit and adds only the host-model pieces required by V0/V1:
 There is no heap allocation, arbitrary physical-address submission API, user
 submission API, or device dependency in this core.  The differential checker
 runs it under ASan/UBSan and compares exact words, ring boundaries, IOVA
-boundaries and completion results against the existing Python vectors.  V2/V3
-remain Python host fragments until their command sets are promoted separately.
+boundaries and completion results against the existing Python vectors.
+
+`AdrenoA5xxV2.{h,cpp}` extends the same fixed shape for the two reviewed V2
+clear cases only.  It uses an independent 64-dword command buffer/ring, a
+262144-byte maximum target frame, fixed case bases and fixed target/blit/marker
+ranges.  Its builder accepts only the `ClearCase` enum, never caller-supplied
+addresses.  It validates target/blit/marker range containment, 64-byte
+alignment, writability, guard separation and pairwise non-overlap, decodes the
+result with `AdrenoPM4Plan`, applies the decoded clear to a sentinel frame and
+compares byte-for-byte with an independent CPU reference.  V3 remains
+unpromoted because there is no executable IR3 shader/state pair yet.
+
+### V2 clear host-core status
+
+`AdrenoA5xxV2.{h,cpp}` carries the two reviewed V2 clear cases:
+
+- `clear_256x256_rgba8_linear`: 54 dwords, digest
+  `3643faafd26850391ef5a684170d963e4c8ea0aee415c72d82405349a4f4e8fd`;
+- `clear_63x37_noncompact_bgra8`: 54 dwords, digest
+  `2932ddad7452eb42f8780745db5d091125b10d7a77ec83660ac8b3a033d61f8b`.
+
+The target, blit and marker are three separately validated fixed ranges.  The
+ring is independently bounded at 64 dwords, so the 54-dword stream fits only
+at an allowed position; wrap, exact capacity and insufficient-space refusal
+remain atomic and index 63 is never written.  A V2 fence is pending before its
+matching writeback; timeout quarantines the range and isolates the next fence.
+
+The Mesa 25.0.7 audit pins `fd5_emit.c`, `fd5_draw.c`, `fd5_gmem.c`,
+`fd5_format.c`, `a5xx.xml` and `adreno_pm4.xml`.  The host golden deliberately
+differs from Mesa in three ways: it adds IRQ and stores the fence value in the
+`CACHE_FLUSH_TS` packet (Mesa `fd5_event_write` uses flags 4 and value 0), it
+omits Mesa's `emit_marker5` wrappers around the BLIT event, and it uses a
+reduced target/clear prologue rather than the full `fd5_clear` state stream.
+These are host-model conventions, not an A5xx hardware command claim.
 
 ## 4. Resource-boundary cases
 
