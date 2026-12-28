@@ -208,6 +208,7 @@ typedef struct {
 #define STATIC static
 #define CONST const
 #define VOID void
+#define IN
 #define OUT
 #define TRUE 1
 #define FALSE 0
