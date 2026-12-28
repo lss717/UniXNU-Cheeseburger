@@ -17,6 +17,18 @@ static inline uint32_t wlfw_le32(const uint8_t *p)
            ((uint32_t)p[3] << 24);
 }
 
+/* Reset only on observed transport loss or a confirmed remote restart.
+ * This helper does not infer death from timeouts or stale packets. */
+static inline enum wlfw_event
+wlfw_transport_reset(struct wlfw_peer *peer)
+{
+    if (!peer)
+        return WLFW_INVALID;
+    int announced = peer->announced;
+    *peer = (struct wlfw_peer){0};
+    return announced ? WLFW_LOST : WLFW_SKIP;
+}
+
 /* One reassembled QRTR control payload from the bound MPSS channel.
  * Linux include/uapi/linux/qrtr.h and include/linux/soc/qcom/qmi.h.
  * Track one caller-selected instance. Never consume raw GLINK fragments. */

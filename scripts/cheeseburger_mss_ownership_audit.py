@@ -24,6 +24,12 @@ TARGET_SIZE = 0x07000000
 TARGET_END = TARGET_BASE + TARGET_SIZE
 COMPONENTS = ('modem', 'mba', 'mdt')
 BASELINE_OWNERS = {'modem': 'hlos_only', 'mba': 'mss_only', 'mdt': 'hlos_only'}
+OWNERSHIP_RANGES = {
+    'modem': {'address': TARGET_BASE, 'size': TARGET_SIZE},
+    'mba': {'address': 0x94500000, 'size': 0x00100000},
+    'mdt': {'address': 0x94600000, 'size': 0x00003000},
+}
+SCM_ARGUMENT_PAGE_ALIGNMENT = 0x1000
 ACCEPTED_SOURCE_NAMES = {'boot_handoff', 'scm_query', 'runtime_scm'}
 
 
@@ -47,49 +53,95 @@ def line_of(path: Path, needle: str) -> dict | None:
     return None
 
 
-def classify_evidence(evidence: dict | None, *, required_components: tuple[str, ...],
-                      expected_owners: dict[str, str], expected_boot_session_id: int | None,
-                      now_tick: int | None) -> dict:
+def _evidence_failure(error: str, reason: str) -> dict:
+    return {
+        'ownership': 'unknown',
+        'confirmed_hlos_only': False,
+        'share_reclaim_allowed': False,
+        'load_flow_ready': False,
+        'evidence_error': error,
+        'reason': reason,
+    }
+
+
+def _valid_scm_range(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    address = value.get('address')
+    size = value.get('size')
+    if (not isinstance(address, int) or isinstance(address, bool) or
+            not isinstance(size, int) or isinstance(size, bool) or size == 0):
+        return False
+    if (address & (SCM_ARGUMENT_PAGE_ALIGNMENT - 1)) != 0 or \
+            (size & (SCM_ARGUMENT_PAGE_ALIGNMENT - 1)) != 0:
+        return False
+    return address <= (0xFFFFFFFFFFFFFFFF - size)
+
+
+def _scm_range_is(value: object, expected: object) -> bool:
+    return (isinstance(value, dict) and isinstance(expected, dict) and
+            value.get('address') == expected.get('address') and
+            value.get('size') == expected.get('size'))
+
+
+def _scm_ranges_overlap(first: dict, second: dict) -> bool:
+    a = first['address']
+    b = second['address']
+    return a < b + second['size'] and b < a + first['size']
+
+
+def classify_evidence(
+        evidence: dict | None, *, required_components: tuple[str, ...],
+        expected_owners: dict[str, str],
+        expected_boot_session_id: int | None, now_tick: int | None,
+        expected_ranges: dict[str, dict] | None = None) -> dict:
     """Apply the same explicit gate semantics as CheeseburgerMssLoadCore.h."""
     if evidence is None:
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'missing-source', 'reason': 'runtime evidence absent'}
+        return _evidence_failure('missing-source', 'runtime evidence absent')
+    if (not required_components or
+            any(component not in COMPONENTS for component in required_components)):
+        return _evidence_failure('invalid-range', 'invalid required component mask')
+
+    ranges = expected_ranges if expected_ranges is not None else OWNERSHIP_RANGES
+    for component in required_components:
+        expected_range = ranges.get(component)
+        if not _valid_scm_range(expected_range):
+            return _evidence_failure('invalid-range', 'expected range is invalid')
+        if not _scm_range_is(evidence.get(component), expected_range):
+            return _evidence_failure('range-mismatch', 'evidence range differs from expected range')
+    for index, component in enumerate(required_components):
+        for other in required_components[index + 1:]:
+            if _scm_ranges_overlap(ranges[component], ranges[other]):
+                return _evidence_failure('invalid-range', 'expected ranges overlap')
+
     sources = set(evidence.get('sources') or [])
     if not (sources & ACCEPTED_SOURCE_NAMES):
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'missing-source', 'reason': 'no accepted runtime source'}
+        return _evidence_failure('missing-source', 'no accepted runtime source')
     covered = set(evidence.get('covered_components') or [])
     if not set(required_components).issubset(covered):
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'partial-coverage', 'reason': 'required components not fully covered'}
+        return _evidence_failure('partial-coverage', 'required components not fully covered')
     if evidence.get('conflicts'):
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'ownership-conflict', 'reason': 'conflicting ownership evidence'}
+        return _evidence_failure('ownership-conflict', 'conflicting ownership evidence')
     boot_session = evidence.get('boot_session_id')
-    if expected_boot_session_id is None or boot_session is None or boot_session != expected_boot_session_id:
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'different-boot', 'reason': 'evidence is not from the current boot'}
+    if (boot_session is None or boot_session == 0 or expected_boot_session_id is None or
+            boot_session != expected_boot_session_id):
+        return _evidence_failure('different-boot', 'evidence is not from the current boot')
     observed = evidence.get('observed_tick')
     max_age = evidence.get('max_age_ticks')
-    if (not isinstance(observed, int) or not isinstance(max_age, int) or max_age <= 0 or
+    if (not isinstance(observed, int) or isinstance(observed, bool) or
+            not isinstance(max_age, int) or isinstance(max_age, bool) or max_age <= 0 or
             now_tick is None or now_tick < observed or now_tick - observed > max_age):
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'stale-evidence', 'reason': 'evidence age is outside the allowed window'}
+        return _evidence_failure('stale-evidence', 'evidence age is outside the allowed window')
     owners = evidence.get('owners') or {}
-    if any(owners.get(component) != expected_owners[component]
+    if any(owners.get(component) != expected_owners.get(component)
            for component in required_components):
-        return {'ownership': 'unknown', 'confirmed_hlos_only': False,
-                'share_reclaim_allowed': False, 'load_flow_ready': False,
-                'evidence_error': 'ownership-mismatch', 'reason': 'owner differs from expected baseline'}
-    modem_hlos = owners.get('modem') == 'hlos_only'
-    full = set(required_components) == set(COMPONENTS) and all(
-        owners.get(component) == BASELINE_OWNERS[component] for component in COMPONENTS)
+        return _evidence_failure('ownership-mismatch', 'owner differs from expected baseline')
+
+    modem_hlos = ('modem' in required_components and
+                  owners.get('modem') == 'hlos_only')
+    full = (set(required_components) == set(COMPONENTS) and
+            all(owners.get(component) == BASELINE_OWNERS[component]
+                for component in COMPONENTS))
     return {
         'ownership': 'hlos_only' if modem_hlos else 'unknown',
         'confirmed_hlos_only': modem_hlos,
@@ -179,12 +231,21 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         xbl_map = artifact_report.get('xbl', {}).get('memory_map', {})
         dmesg = artifact_report.get('prior_android_dmesg') or {}
         dmesg_facts = dmesg.get('facts') or {}
-        mp_dispatch = (artifact_report.get('tz', {}).get(
+        scm_query = artifact_report.get('scm_ownership_query_audit') or {}
+        raw_dispatch = (artifact_report.get('tz', {}).get(
             'scm_memory_protection_dispatch') or {})
+        query_classification = scm_query.get('ownership_query_classification')
+        if query_classification is None:
+            query_classification = ('none' if raw_dispatch.get(
+                'ownership_query_command_present') is False and
+                artifact_report.get('static_audit_status') == 'complete' else 'unknown')
         boot_audit_summary = {
             'path': str(boot_audit),
             'sha256': sha256_file(boot_audit),
+            'static_audit_status': artifact_report.get('static_audit_status', 'unknown'),
+            'artifact_set_complete': artifact_report.get('artifact_set_complete'),
             'artifact_hashes_ok': artifact_report.get('artifact_hashes_ok'),
+            'version_checks_ok': artifact_report.get('version_checks_ok'),
             'xbl_versions': artifact_report.get('xbl', {}).get('versions'),
             'tz_versions': artifact_report.get('tz', {}).get('versions'),
             'target_covered_by_named_xbl_memory_map':
@@ -197,8 +258,11 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
             'prior_dmesg_mss_assignment':
                 (dmesg_facts.get('mss_device_assignment') or {}).get('present'),
             'mp_ownership_query_command_present':
-                mp_dispatch.get('ownership_query_command_present'),
-            'mp_command_count': mp_dispatch.get('mp_command_count'),
+                scm_query.get('ownership_query_command_present'),
+            'mp_command_count': scm_query.get('mp_command_count',
+                                               raw_dispatch.get('mp_command_count')),
+            'ownership_query_classification': query_classification,
+            'query_conclusion_valid': scm_query.get('conclusion_valid') is True,
             'ownership': artifact_report.get('classification', {}).get('ownership'),
             'runtime_owner_evidence_present':
                 artifact_report.get('classification', {}).get(
@@ -208,9 +272,13 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         facts.append({
             'kind': 'offline-boot-handoff-artifact-audit',
             **boot_audit_summary,
-            'proves': ('matching 200908 XBL/TZ/HYP/ABL were hash-verified; the target '
-                       'range is outside named XBL memory-map entries and prior Android '
-                       'dmesg assigned it as an mss removed-dma-pool'),
+            'proves': (
+                'matching 200908 XBL/TZ/HYP/ABL were hash-verified; the target '
+                'range is outside named XBL memory-map entries and prior Android '
+                'dmesg assigned it as an mss removed-dma-pool'
+                if boot_audit_summary['static_audit_status'] == 'complete' and
+                boot_audit_summary['artifact_hashes_ok']
+                else 'boot-artifact audit supplied only partial or profile-mismatched supporting facts'),
             'does_not_prove': 'same-boot XPU ownership or permission to share',
         })
 
@@ -264,10 +332,12 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
     share_eval = classify_evidence(
         runtime_evidence, required_components=('modem',),
         expected_owners={'modem': 'hlos_only'},
+        expected_ranges={'modem': OWNERSHIP_RANGES['modem']},
         expected_boot_session_id=expected_boot_session_id, now_tick=now_tick)
     load_eval = classify_evidence(
         runtime_evidence, required_components=COMPONENTS,
         expected_owners=BASELINE_OWNERS,
+        expected_ranges=OWNERSHIP_RANGES,
         expected_boot_session_id=expected_boot_session_id, now_tick=now_tick)
 
     blockers = [
@@ -276,14 +346,41 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
         'pmap-valid=0 is not ownership',
         'A4 covers only 0x3000 bytes at 0x94600000',
         'no bootloader/TZ handoff record or executed pil_boot transition is present for this fastboot boot',
-        'no SCM ownership query or full-range MEM_PROT_ASSIGN result exists for this boot',
+        'no same-boot SCM ownership-query result or full-range MEM_PROT_ASSIGN result is present for this boot',
         'no accepted source identifies the boot session, observation time, full component coverage or conflict state',
     ]
     if boot_audit_summary is not None:
-        blockers.append(
-            'matching boot artifacts were inspected, but named XBL memory-map entries '
-            'omit the target, prior Android removed-dma-pool assignment is not XPU '
-            'ownership, and the TZ dispatch table has no per-range owner-query syscall')
+        if boot_audit_summary['ownership_query_classification'] == 'none':
+            blockers.append(
+                'matching boot artifacts were inspected, but named XBL memory-map entries '
+                'omit the target, prior Android removed-dma-pool assignment is not XPU '
+                'ownership, and the TZ dispatch table has no per-range owner-query syscall')
+        else:
+            blockers.append(
+                'boot-artifact audit is incomplete or profile-mismatched; '
+                'SCM ownership-query support remains unknown')
+
+    if boot_audit_summary is None:
+        acquisition_plan = [
+            'Obtain the actual boot-mode handoff evidence for this fastboot temporary boot (ABL/TZ log or matching bootloader image analysis). No matching bootloader/TZ artifact is present in this workspace.',
+            'Find a vendor-supported read-only SCM ownership query or add an independently approved same-boot observation that covers all of [0x8d000000,0x94000000) and records bootSessionId, timestamp, conflict state and owners.',
+            'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions as substitutes.',
+        ]
+        next_offline_work = 'inspect matching bootloader/TZ or a read-only ownership-query interface; no such artifact/interface is available in the current tree'
+    elif boot_audit_summary['ownership_query_classification'] == 'none':
+        acquisition_plan = [
+            'Matching 200908 XBL/TZ/HYP/ABL artifacts were inspected and the fixed-version static audit was complete; they contain no same-boot full-range XPU owner record and the target range is outside named XBL memory-map entries.',
+            'The matching TZ dispatch table exposes no per-range ownership-query command; do not treat assign/toggle commands as queries. Obtain an actual same-boot bootloader/TZ handoff owner record or independently review a read-only hardware observation.',
+            'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions or prior-boot dmesg as substitutes.',
+        ]
+        next_offline_work = 'matching boot artifacts were inspected and no supported per-range SCM ownership query exists; audit a safe boot-handoff record or independently reviewed read-only hardware observation path without issuing share/reclaim'
+    else:
+        acquisition_plan = [
+            'Boot-artifact audit is incomplete, profile-mismatched or not hash-verified; resolve the missing or mismatched static evidence before making any SCM-query claim.',
+            'SCM ownership-query support is unknown; do not infer its absence or presence until the fixed-version dispatch parse is complete.',
+            'Only after same-boot ownership evidence exists, revisit a separately reviewed share/reclaim-only experiment; simulated evidence cannot authorize it.',
+        ]
+        next_offline_work = 'resolve fixed-version boot-artifact and SCM dispatch uncertainty before asserting whether an ownership-query interface exists'
 
     return {
         'schema': 1,
@@ -308,20 +405,10 @@ def collect(a5_summary: Path | None, a4_capture: Path | None,
             'freshness': 'observed_tick must be from the same boot and inside maxAgeTicks',
             'conflict_free': True,
         },
-        'acquisition_plan': [
-            'Matching 200908 XBL/TZ/HYP/ABL artifacts were inspected; they contain no same-boot full-range XPU owner record and their named XBL memory-map entries do not cover the target.',
-            'The matching TZ dispatch table exposes no per-range ownership-query command; do not treat assign/toggle commands as queries. Obtain an actual same-boot bootloader/TZ handoff owner record or independently review a read-only hardware observation.',
-            'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions or prior-boot dmesg as substitutes.',
-        ] if boot_audit_summary is not None else [
-            'Obtain the actual boot-mode handoff evidence for this fastboot temporary boot (ABL/TZ log or matching bootloader image analysis). No matching bootloader/TZ artifact is present in this workspace.',
-            'Find a vendor-supported read-only SCM ownership query or add an independently approved same-boot observation that covers all of [0x8d000000,0x94000000) and records bootSessionId, timestamp, conflict state and owners.',
-            'Only after that evidence exists, revisit a separately reviewed share/reclaim-only experiment; do not use DT/pmap/A4/Linux assumptions as substitutes.',
-        ],
+        'acquisition_plan': acquisition_plan,
         'static_audit_exhausted': True,
         'do_not_rerun_until': 'new same-boot runtime or bootloader/TZ handoff evidence is supplied',
-        'next_offline_work': ('matching boot artifacts were inspected and no supported per-range SCM ownership query exists; audit a safe boot-handoff record or independently reviewed read-only hardware observation path without issuing share/reclaim'
-                              if boot_audit_summary is not None else
-                              'inspect matching bootloader/TZ or a read-only ownership-query interface; no such artifact/interface is available in the current tree'),
+        'next_offline_work': next_offline_work,
     }
 
 

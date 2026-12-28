@@ -19,11 +19,15 @@ Only the known PVT1 reference tree and XML prelink format are supported.
 
 ## W1 offline
 
-Compile tests/discovery.c as C11 and run it. Supply only reassembled QRTR control
-messages to wlfw_observe after verifying the transport format. Initialize one zeroed
-peer per remote and instance. Clear it on remote restart or channel loss.
-No hardware transport, firmware readiness or network interface is provided here.
-Next check the MPSS SMEM layout and actual IPCRTR wire format before attaching a reader.
+Compile tests/discovery.c and tests/ipcrtr_replay.c as C11 with
+-Wall -Wextra -Werror and run both. Supply only reassembled QRTR control messages
+to wlfw_observe after verifying the transport format. Initialize one zeroed peer per
+remote and instance. Clear it on remote restart or channel loss with
+wlfw_transport_reset(); do not infer loss from timeouts or stale packets.
+tests/ipcrtr_replay.c exercises complete 32-byte IPCRTR v1 headers plus 20-byte
+NEW_SERVER/REMOVE_SERVER control payloads only; it does not implement GLINK
+reassembly, QMI, firmware readiness or a network interface.
+Next check the MPSS SMEM layout and actual GLINK/IPCRTR transport before attaching a reader.
 
 ## Post-frame probe and network A/B test (618ee114)
 
@@ -2484,17 +2488,56 @@ That proves Linux's prior-boot memory-management classification only. It does
 not provide a same-boot XPU owner, boot-session observation or SCM result, and
 the boot artifacts do not flip `confirmedOwnership` to `HlosOnly`.
 
+The boot-chain static audit is fail-closed. It reports `complete` only when the
+required XBL/TZ/HYP/ABL artifacts are present, every padded digest matches, the
+XBL and TZ versions match the selected `200908` profile, the XBL `AddMem` map is
+parsed, and the TZ dispatch table is complete, non-empty and has the exact
+expected 11 memory-protection commands (plus the remaining classified
+records). Empty, missing, truncated, tampered or version-mismatched input now
+produces `static_audit_status=unknown` and does not claim that a per-range
+ownership query is absent. On the verified 200908 image, no supported per-range
+SCM owner query exists.
+
+The handoff trace also found no producer for the runtime ownership record.
+`drivers/DarwinBoot/DarwinBootPkg/Driver/BootArgs.h` carries memory, kernel,
+video, DT and command-line fields only; `DarwinBoot.c` builds those boot args
+and memory-window metadata; and `NativeCheeseburgerInput.cpp:2617-2746` builds
+`MemoryEvidence` from `PE_state.bootArgs`, `/chosen`, `/chosen/memory-map` and
+pmap. None produces `OwnershipEvidence`, `bootSessionId`, `observedTick` or
+`maxAgeTicks`; those exist only in the host load model and tests. Cold boot,
+fastboot temporary boot and SSR are distinct paths, and the current fastboot
+boot has not supplied a same-boot bootloader/TZ owner record. Android dmesg,
+DT reservations and package artifacts cannot fill that gap.
+
+The Python ownership audit now mirrors the C++ gate for exact modem/MBA/MDT
+ranges, alignment, required coverage, overlapping conflicts, boot-session
+matching, observation freshness (including future timestamps) and owner
+baseline mismatch. `collect()` remains `None` because no real runtime source
+is wired; simulated evidence cannot authorize share or reclaim.
+
+For the parallel WLFW protocol stage, `wlfw_ipcrtr_replay.h` decodes one
+complete already-reassembled IPCRTR v1 frame: a 32-byte `rr_header_v1` plus one
+20-byte `union rr_control_msg`. The 8998 reference (LineageOS 18.1
+`9932c9e3`, `ipc_router_xprt.h`, `ipc_router.h` and
+`net/ipc_router/ipc_router_core.c`) supplies `WLFW_SERVICE_ID_V01=0x45`,
+version 1, instance 0. Header node/port fields are transport addresses; server
+ownership comes only from the NEW_SERVER/REMOVE_SERVER payload. The host tests
+cover first appearance, duplicate announcement, port change, server removal,
+wrong node/instance/version/service, header/payload mismatch, truncated and
+oversized frames, V2 skip, reset and reannouncement. This is offline semantic
+replay only: it does not parse raw GLINK fragments, exchange QMI, prove WLFW
+readiness or create a network interface.
+
 The reproducible report is `boot-handoff-audit.json` (SHA-256
-`8cb87dcf01f25fc7d94d92a06b8c2f65555404d372ceb5ef8e6e8e5f9badd876`), and
+`14c56f653107c571341db612800fa82d11b326ee6ce110811477a4c8c820ee72`), and
 the combined A7 ownership report is `ownership-audit-a7.json` (SHA-256
-`d27731d07e8866cf62cea655ec8bd956dd35225bf579921baed1bd8bc2132d23`). Both
+`c8780ee0986baa4e50a9b640f44e81524a1725f08e6b832f6f8b70da04efabba`). Both
 remain outside Git with the other firmware-analysis outputs. The result is
 still `ownership=unknown`, `share_reclaim_allowed=false`,
-`load_flow_ready=false`. Because this TZ exposes no per-range owner-query
-syscall, the next required evidence is an actual same-boot bootloader/TZ
-handoff owner record or an independently reviewed read-only hardware
-observation; boot artifacts and prior Android logs must not be treated as that
-record.
+`load_flow_ready=false`. The next required evidence remains an actual same-boot
+bootloader/TZ handoff owner record or an independently reviewed safe read-only
+hardware observation; boot artifacts, static packages and prior Android logs
+must not be treated as that record.
 
 ### A6c build and read-back
 
