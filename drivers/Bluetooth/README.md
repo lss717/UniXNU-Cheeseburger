@@ -43,6 +43,16 @@ The files are intentionally split:
   `UNREAD`; an already-updated patch or unknown patch never authorizes another
   download. It can also parse a patch TLV header and cross-check product_id,
   rom_build and patch_version against the selected binding.
+  `fresh_version_read` in `qca_authorize_patch_download()` remains a caller
+  boolean in B3i.  A future B4/B5 integration must bind it to a fresh HCI
+  version event from the same controller/owner session; passing a cached or
+  out-of-session true value is not a hardware readback.
+- `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
+  request carrying request_id/session/generation/flush_epoch and never maps or
+  writes an RPM ring.  Only a still-private STAGED request may be canceled;
+  commit moves through COMMITTING first so re-entrant cancel/commit loses, and
+  PUBLISHED, BUFFERED_SLEEP, FAILED, UNCERTAIN and STALE are not cancelable.
+  The host test backend verifies these transitions without any real RPM I/O.
 - `hci_ibs.h` models QCA in-band-sleep `WAKE_IND(0xfd)`, `WAKE_ACK(0xfc)` and
   `SLEEP_IND(0xfe)` as raw bytes outside H4. Missing wake ACK retransmits at a
   fixed interval and fails after a bounded retry count (a host safety limit, not

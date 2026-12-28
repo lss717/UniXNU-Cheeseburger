@@ -49,6 +49,7 @@
 #include "CheeseburgerMssLoadCore.h"
 #include "CheeseburgerMssAuthCore.h"
 #include "CheeseburgerMssPlanCore.h"
+#include "CheeseburgerRpmSessionArbiter.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -1121,6 +1122,69 @@ static void w1RpmDirectory(unsigned sample = 0)
     if (sample && !rc) w1RpmIndices(sample, r);
 }
 
+namespace rpmsession = cheeseburger_rpm_session;
+
+// B3i: one main-tree admission point for the raw W1 diagnostic and the future
+// production RPM owner.  Production is disabled by default and every owner
+// evidence claim is false; local exclusion is not firmware handoff proof.
+static rpmsession::RpmSessionArbiter gRpmSessionArbiter;
+static rpmsession::RpmTransportLease w1RpmSessionLease;
+static bool w1RpmSessionAttempted = false;
+static bool w1RpmSessionBlockedLogged = false;
+
+static bool w1RpmSessionEnsure()
+{
+    if (w1RpmSessionLease.valid())
+        return true;
+    if (w1RpmSessionAttempted)
+        return false;
+    w1RpmSessionAttempted = true;
+    rpmsession::RpmSessionBlocker blocker = rpmsession::RpmSessionBlocker::None;
+    w1RpmSessionLease = gRpmSessionArbiter.acquireDiagnostic(&blocker);
+    if (!w1RpmSessionLease.valid()) {
+        if (!w1RpmSessionBlockedLogged) {
+            IOLog("CB-RPMG role=w1 acquire=0 reason=%s prod=0\n",
+                  rpmsession::rpmSessionBlockerName(blocker));
+            w1RpmSessionBlockedLogged = true;
+        }
+        return false;
+    }
+    IOLog("CB-RPMG role=w1 acquire=1 gen=%u bind=%u flush=%u prod=0\n",
+          w1RpmSessionLease.ownerGeneration(),
+          w1RpmSessionLease.bindingEpoch(),
+          w1RpmSessionLease.flushEpoch());
+    return true;
+}
+
+static void w1RpmSessionEnd()
+{
+    if (!w1RpmSessionLease.valid())
+        return;
+    const uint32_t generation = w1RpmSessionLease.ownerGeneration();
+    const uint32_t binding = w1RpmSessionLease.bindingEpoch();
+    const bool released = w1RpmSessionLease.release();
+    IOLog("CB-RPMG role=w1 release=%u gen=%u bind=%u touched=%u\n",
+          unsigned(released), generation, binding,
+          unsigned(gRpmSessionArbiter.w1RingTouched()));
+}
+
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value)
+{
+    if (!w1RpmSessionLease.valid()) {
+        if (!w1RpmSessionBlockedLogged) {
+            IOLog("CB-RPMG role=w1 write=0 reason=no-lease offset=%x\n", offset);
+            w1RpmSessionBlockedLogged = true;
+        }
+        return false;
+    }
+    if (!w1RpmSessionLease.markDiagnosticRingTouched()) {
+        IOLog("CB-RPMG role=w1 write=0 reason=touch-rejected offset=%x\n", offset);
+        return false;
+    }
+    writeMmio(base, offset, value);
+    return true;
+}
+
 static unsigned w1RpmState = 0;  // 0 none, 1 VERSION sent, 2 VERSION_ACK sent
 
 static IOMemoryMap *w1RpmIrqMap()
@@ -1138,16 +1202,16 @@ static unsigned w1RpmSendFrame(uintptr_t reg, uintptr_t irq,
     if (!cb_smem::rpmPvt1(r) || ((at | r.txBytes) & 7) || at > r.txBytes - 8 ||
         readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
     const uint32_t fifo = r.tx + 8 + at;
-    writeMmio(reg, fifo, header);
-    writeMmio(reg, fifo + 4, features);
+    if (!w1RpmLeaseWrite(reg, fifo, header) ||
+        !w1RpmLeaseWrite(reg, fifo + 4, features)) return 0;
     __asm__ volatile("dsb sy" ::: "memory");
     if (readMmio(reg, fifo) != header || readMmio(reg, fifo + 4) != features) return 1;
     if (readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
-    writeMmio(reg, r.tx + 4, at + 8);
+    if (!w1RpmLeaseWrite(reg, r.tx + 4, at + 8)) return 0;
     __asm__ volatile("dsb sy" ::: "memory");
     if (readMmio(reg, r.tx + 4) != at + 8) return 2;
     __asm__ volatile("dsb sy" ::: "memory");
-    writeMmio(irq, 0, cb_smem::rpmIrqMask);
+    if (!w1RpmLeaseWrite(irq, 0, cb_smem::rpmIrqMask)) return 2;
     __asm__ volatile("dsb sy" ::: "memory");
     return 3;
 }
@@ -1376,7 +1440,7 @@ static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
     if (freeBytes < bytes + 8) return 0;
     uint32_t at = head;
     for (uint32_t i = 0; i < bytes / 4; ++i) {
-        writeMmio(reg, r.tx + 8 + at, words[i]);
+        if (!w1RpmLeaseWrite(reg, r.tx + 8 + at, words[i])) return 0;
         at += 4;
         if (at >= r.txBytes) at -= r.txBytes;
     }
@@ -1390,11 +1454,11 @@ static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
     if (readMmio(reg, r.tx + 4) != head) return 0;
     uint32_t newHead = head + bytes;
     while (newHead >= r.txBytes) newHead -= r.txBytes;
-    writeMmio(reg, r.tx + 4, newHead);
+    if (!w1RpmLeaseWrite(reg, r.tx + 4, newHead)) return 0;
     __asm__ volatile("dsb sy" ::: "memory");
     if (readMmio(reg, r.tx + 4) != newHead) return 2;
     __asm__ volatile("dsb sy" ::: "memory");
-    writeMmio(irq, 0, cb_smem::rpmIrqMask);
+    if (!w1RpmLeaseWrite(irq, 0, cb_smem::rpmIrqMask)) return 2;
     __asm__ volatile("dsb sy" ::: "memory");
     return 3;
 }
@@ -1467,7 +1531,7 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
         }
         uint32_t newTail = tail + off + len;
         while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-        writeMmio(reg, r.rx, newTail);
+        if (!w1RpmLeaseWrite(reg, r.rx, newTail)) { bad = 1; return; }
         __asm__ volatile("dsb sy" ::: "memory");
         if ((cmd == 0 || cmd == 1) && p1 != 1) bad = 1;
         if (cmd == 0 && p1 == 1) {
@@ -1726,7 +1790,7 @@ static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
                   sample, cmd, p1, chunk, left);
             uint32_t newTail = tail + off + len;
             while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            writeMmio(reg, r.rx, newTail);
+            if (!w1RpmLeaseWrite(reg, r.rx, newTail)) return 0;
             __asm__ volatile("dsb sy" ::: "memory");
             if (cmd == 9 && left == 0 && chunk >= 8)
                 w1RpmParseAnswer(sample, payload, chunk, expectId);
@@ -1735,7 +1799,7 @@ static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
             IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u p2=%x\n", sample, cmd, p1, p2);
             uint32_t newTail = tail + off + len;
             while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            writeMmio(reg, r.rx, newTail);
+            if (!w1RpmLeaseWrite(reg, r.rx, newTail)) return 0;
             __asm__ volatile("dsb sy" ::: "memory");
         }
         off += len;
@@ -4032,41 +4096,45 @@ void inputThread(void *context, wait_result_t)
             }
             if (probe == 13) observeMss(sample);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
-                if (probe == 15 && sample == 2) w1RpmDirectory();
-                if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
-                if (probe == 17 && sample >= 2) w1RpmVersion(sample);
-                if (probe == 18 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 19 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 19 && sample == 4) w1RpmRequest(sample);
-                if (probe == 20 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 20 && sample == 4) w1RpmVote(sample);
-                if (probe == 21 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 21 && sample == 4) w1RpmVote(sample);
-                if (probe == 21 && sample == 4) w1MssClockEnable(sample);
-                if (probe == 22 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 22 && sample == 4) w1RpmVote(sample);
-                if (probe == 22 && sample == 4) w1MssClockEnable(sample);
-                if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 35;
-                if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
-                if (mbaStartMode && sample == 4) w1RpmVote(sample);
-                if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
-                if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
-                if (mbaStartMode && sample == 4) {
-                    const unsigned mdtAuthProfile = probe == 34 ? 1u :
-                                                    (probe == 35 ? 2u : 0u);
-                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
-                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,
-                                  probe == 28 || (probe >= 31 && probe <= 35),
-                                  probe == 29 || probe == 30, probe == 30,
-                                  probe >= 31 && probe <= 35,
-                                  probe >= 32 && probe <= 35,
-                                  probe == 33 || probe == 34 || probe == 35,
-                                  mdtAuthProfile);
+                const bool rpmDiagProbe = probe >= 17 && probe <= 35;
+                const bool rpmDiagAllowed = !rpmDiagProbe || w1RpmSessionEnsure();
+                if (rpmDiagAllowed) {
+                    if (probe == 15 && sample == 2) w1RpmDirectory();
+                    if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
+                    if (probe == 17 && sample >= 2) w1RpmVersion(sample);
+                    if (probe == 18 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 19 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 19 && sample == 4) w1RpmRequest(sample);
+                    if (probe == 20 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 20 && sample == 4) w1RpmVote(sample);
+                    if (probe == 21 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 21 && sample == 4) w1RpmVote(sample);
+                    if (probe == 21 && sample == 4) w1MssClockEnable(sample);
+                    if (probe == 22 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 22 && sample == 4) w1RpmVote(sample);
+                    if (probe == 22 && sample == 4) w1MssClockEnable(sample);
+                    if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
+                    const bool mbaStartMode = probe >= 23 && probe <= 35;
+                    if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
+                    if (mbaStartMode && sample == 4) w1RpmVote(sample);
+                    if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
+                    if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
+                    if (mbaStartMode && sample == 4) {
+                        const unsigned mdtAuthProfile = probe == 34 ? 1u :
+                                                        (probe == 35 ? 2u : 0u);
+                        w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
+                                      probe >= 25 && probe <= 27, probe == 26, probe == 27,
+                                      probe == 28 || (probe >= 31 && probe <= 35),
+                                      probe == 29 || probe == 30, probe == 30,
+                                      probe >= 31 && probe <= 35,
+                                      probe >= 32 && probe <= 35,
+                                      probe == 33 || probe == 34 || probe == 35,
+                                      mdtAuthProfile);
+                    }
+                    w1Load(sample);
+                    if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                    if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
                 }
-                w1Load(sample);
-                if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
-                if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
             }
             for (const char *name : classes) {
                 const OSSymbol *sym = OSSymbol::withCString(name);
@@ -4083,6 +4151,7 @@ void inputThread(void *context, wait_result_t)
             }
         }
     }
+    w1RpmSessionEnd();
     thread_terminate(current_thread());
 }
 

@@ -373,7 +373,8 @@ def run_host_test():
             ('cheeseburger_mss_load_core', 'CheeseburgerMssLoadCore.h'),
             ('cheeseburger_mss_auth_core', 'CheeseburgerMssAuthCore.h'),
             ('cheeseburger_mss_plan_core', 'CheeseburgerMssPlanCore.h'),
-            ('cheeseburger_mss_rehearsal_core', 'CheeseburgerMssRehearsalCore.h')):
+            ('cheeseburger_mss_rehearsal_core', 'CheeseburgerMssRehearsalCore.h'),
+            ('cheeseburger_rpm_session_arbiter', 'CheeseburgerRpmSessionArbiter.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)

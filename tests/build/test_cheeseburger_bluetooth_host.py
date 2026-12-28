@@ -83,6 +83,15 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b3e_transaction_model_and_ack_boundaries(self) -> None:
         self._run_host_c_test("bt_b3e_power")
 
+    def test_bt_rpm_submit_gate_staging_and_cancel_boundary(self) -> None:
+        self._run_host_c_test("bt_rpm_submit_gate")
+        for name in ("bt_rpm_submit_gate.h", "bt_rpm_submit_gate.c"):
+            source = (ROOT / "drivers/Bluetooth" / (
+                "tests/" if name.endswith(".c") else ""
+            ) / name).read_text(encoding="utf-8")
+            for forbidden in ("writeMmio", "readMmio", "rpmRamBase", "mmap"):
+                self.assertNotIn(forbidden, source)
+
     def test_b3f_rpm_first_request_init_audit(self) -> None:
         dtb = ROOT.parent / "img" / "vendor-kernel.dtb"
         if not dtb.is_file():

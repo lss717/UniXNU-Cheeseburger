@@ -30,6 +30,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerPmicCore.h', 'CheeseburgerMssLoadCore.h',
             'CheeseburgerMssAuthCore.h', 'CheeseburgerMssPlanCore.h',
             'CheeseburgerMssRehearsalCore.h',
+            'CheeseburgerRpmSessionArbiter.h',
             '../CheeseburgerUfs/CheeseburgerModemManifest.h',
             'CheeseburgerMmio.h', 'CheeseburgerQup.h',
             'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
