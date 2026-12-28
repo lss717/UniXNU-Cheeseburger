@@ -306,9 +306,10 @@ reassembly and unknown publishes before any true generation reset, while
 preserving same-generation temporary remap.  The new
 `RpmSessionRole::ProductionHandshake` keeps VERSION/OPEN/ACK available but
 gives no resource-submit lease and rejects non-handshake frames below the
-caller.  The Native `cb-gpu-a2b24`/`w1=0` gate is default-off, exclusive with
-all sibling probes, and remains at `global-access-unproven` with zero MMIO in
-the absence of a single RPM owner proof; no image is admitted by this work.
+caller.  The Native `cb-gpu-a2b24`/`w1=0` gate is default-off and exclusive with
+all sibling probes.  A2b.25 below splits handshake admission into local-owner,
+predecessor, mapping and firmware-global evidence; the real path now stops at
+`predecessor-unproven` with zero MMIO, and no image is admitted by this work.
 
 
 The A2b.25 injected handshake scheduler and ring-owner audit is in

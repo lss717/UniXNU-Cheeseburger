@@ -95,9 +95,12 @@ Main `21163646`:
   `w1RpmOpen`, `w1RpmRequest`, `w1RpmVote`, and the same TOC/IRQ aliases),
   with no `W1RpmAccessScope` and no new session claim.  Those paths were read
   as comparison evidence only and were not modified.
-- No other compiled main component source contains the RPM ring addresses;
-  documentation under `drivers/Wcn3990/README.md` describes the old probe
-  behavior but that README is not a compiled transport component.
+- A compiled-source scan of all 74 main source entries at `21163646` found the
+  RPM ring only in `NativeCheeseburgerInput.cpp`; documentation under
+  `drivers/Wcn3990/README.md` describes the old probe behavior but is not a
+  compiled transport component.  The main worktree later advanced to
+  `8655e5b8`; its diff from `21163646` only adds the Bluetooth TLMM snapshot and
+  does not change RPM ring access.
 
 This audit distinguishes the XNU-internal exclusion now implemented on the
 GPU branch from a firmware/predecessor handoff.  It does not claim the latter
@@ -124,6 +127,26 @@ The host replay is the same logic the Native port uses; only the injected
 port differs.  The final real-device admission remains zero MMIO until
 `kPredecessorHandoffProven` and `kFirmwareGlobalExclusionProven` are supplied
 by independent evidence.
+
+## Validation record
+
+The validated implementation commit is `2f68949a` (the documentation-only
+follow-up does not change code):
+
+- Windows: `tests/a540` 314/314 PASS; `tests/build/test_cheeseburger*.py`
+  110/110 PASS; the Zig C++17 `-Wall -Wextra -Werror` host replay passed all
+  A2b.21-A2b.25 suites.
+- Mac independent worktree `/Users/lss/ios16/UniXNU-gpu` at `2f68949a`:
+  `tests/a540` 314 OK (6 skipped); build tests 110 OK (3 skipped); the Xcode
+  C++17 host replay passed all A2b.21-A2b.25 suites.
+- The first Mac arm64 build exposed a missing `toc` field in the new
+  `W1RpmRingIo` initializer under `-Wmissing-field-initializers`; `2f68949a`
+  fixes it.  The repeated `scripts/build-cheeseburger-input.py` passed the
+  arm64 iOS `-Werror` object audit and produced
+  `build/cheeseburger-input/libCheeseburgerInput.a`, SHA-256
+  `f24651907dd4077ef9d7d2a536897854b6b9bf75aee2263e6ec1cd658bb4dced`.
+- No image was created, no device was accessed, and no RPM/PMIC/voltage/clock/
+  reset/Wi-Fi/Data operation was performed.
 
 ## Earliest handoff evidence and new value
 
