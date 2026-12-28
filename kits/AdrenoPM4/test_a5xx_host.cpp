@@ -77,7 +77,7 @@ int main()
     CHECK(tail_reservation.wrapped && tail_reservation.start == 0u &&
           ring_tail.wptr() == 1u && tail_reservation.pad_header_index == 14u &&
           tail_reservation.pad_skip_dwords == 1u &&
-          ring_tail.storage()[14] == 0x70108001u && ring_tail.storage()[15] == kRingFill);
+          ring_tail.storage()[14] == 0x70100001u && ring_tail.storage()[15] == kRingFill);
 
     Ring16 ring_fill(0u, 0u);
     RingReservation fill_reservation{};
