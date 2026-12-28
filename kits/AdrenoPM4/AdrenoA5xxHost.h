@@ -32,13 +32,17 @@ enum class Status : uint8_t {
     IovaStaleGeneration,
     IovaReadOnly,
     IovaInaccessible,
+    IovaAlignment,
+    IovaOverlap,
     FenceDuplicate,
     FenceTableFull,
 };
 
-struct FixedPm4Buffer {
-    static constexpr size_t kCapacity = 32u;
-    std::array<uint32_t, kCapacity> words{};
+template <size_t Capacity>
+struct FixedPm4BufferT {
+    static_assert(Capacity >= 8u && Capacity % 4u == 0u, "fixed PM4 capacity must be multiple-of-four sized");
+    static constexpr size_t kCapacity = Capacity;
+    std::array<uint32_t, Capacity> words{};
     size_t count = 0u;
 
     void clear();
@@ -47,6 +51,9 @@ struct FixedPm4Buffer {
     Status appendWaitForIdle();
     Status appendFixedMarkerCacheFlush(uint32_t value, bool irq);
 };
+
+using FixedPm4Buffer = FixedPm4BufferT<32>;
+using V2CommandBuffer = FixedPm4BufferT<64>;
 
 struct RingReservation {
     static constexpr uint32_t kNoPad = 0xFFFFFFFFu;
@@ -58,9 +65,13 @@ struct RingReservation {
     bool wrapped = false;
 };
 
-class Ring16 {
+template <uint32_t Capacity>
+class FixedRing {
+    static_assert(Capacity >= 8u && (Capacity & (Capacity - 1u)) == 0u,
+                  "fixed ring capacity must be a power of two");
+
 public:
-    explicit Ring16(uint32_t wptr = 0u, uint32_t rptr = 0u);
+    explicit FixedRing(uint32_t wptr = 0u, uint32_t rptr = 0u);
     Status reset(uint32_t wptr, uint32_t rptr);
 
     Status allocate(const uint32_t *words, size_t count, RingReservation *reservation = nullptr);
@@ -69,7 +80,8 @@ public:
     uint32_t rptr() const { return rptr_; }
     uint32_t write_count() const { return write_count_; }
     uint32_t wrap_count() const { return wrap_count_; }
-    const std::array<uint32_t, kRingDwords> &storage() const { return storage_; }
+    const std::array<uint32_t, Capacity> &storage() const { return storage_; }
+    static constexpr uint32_t capacity() { return Capacity; }
 
 private:
     struct Plan {
@@ -82,12 +94,15 @@ private:
     Status plan(uint32_t dwords, Plan &out) const;
     Status write_word(uint32_t index, uint32_t value);
 
-    std::array<uint32_t, kRingDwords> storage_{};
+    std::array<uint32_t, Capacity> storage_{};
     uint32_t wptr_ = 0u;
     uint32_t rptr_ = 0u;
     uint32_t write_count_ = 0u;
     uint32_t wrap_count_ = 0u;
 };
+
+using Ring16 = FixedRing<16>;
+using RingV2 = FixedRing<64>;
 
 enum class IovaWindowKind : uint8_t {
     Low = 0,

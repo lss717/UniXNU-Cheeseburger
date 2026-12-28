@@ -43,13 +43,14 @@ bool align_up_checked(uint64_t value, uint64_t alignment, uint64_t *out)
     return add_checked(value, delta, out);
 }
 
-Status append_type7(FixedPm4Buffer &buffer, uint32_t opcode,
+template <size_t Capacity>
+Status append_type7(FixedPm4BufferT<Capacity> &buffer, uint32_t opcode,
                     const uint32_t *payload, size_t count)
 {
     if (count > 0x3FFFu || (count != 0u && payload == nullptr) ||
-        buffer.count > FixedPm4Buffer::kCapacity)
+        buffer.count > FixedPm4BufferT<Capacity>::kCapacity)
         return Status::InvalidArgument;
-    if (count + 1u > FixedPm4Buffer::kCapacity - buffer.count)
+    if (count + 1u > FixedPm4BufferT<Capacity>::kCapacity - buffer.count)
         return Status::Capacity;
     uint32_t header = 0u;
     if (AdrenoPM4Type7(opcode, static_cast<uint32_t>(count), &header) != AdrenoPM4Success)
@@ -62,13 +63,15 @@ Status append_type7(FixedPm4Buffer &buffer, uint32_t opcode,
 
 }  // namespace
 
-void FixedPm4Buffer::clear()
+template <size_t Capacity>
+void FixedPm4BufferT<Capacity>::clear()
 {
     words.fill(0u);
     count = 0u;
 }
 
-Status FixedPm4Buffer::appendRegisterWrite(uint32_t reg,
+template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendRegisterWrite(uint32_t reg,
                                            const uint32_t *values,
                                            size_t value_count)
 {
@@ -86,17 +89,20 @@ Status FixedPm4Buffer::appendRegisterWrite(uint32_t reg,
     return Status::Ok;
 }
 
-Status FixedPm4Buffer::appendNop()
+template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendNop()
 {
     return append_type7(*this, kCpNop, nullptr, 0u);
 }
 
-Status FixedPm4Buffer::appendWaitForIdle()
+template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendWaitForIdle()
 {
     return append_type7(*this, kCpWaitForIdle, nullptr, 0u);
 }
 
-Status FixedPm4Buffer::appendFixedMarkerCacheFlush(uint32_t value, bool irq)
+template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendFixedMarkerCacheFlush(uint32_t value, bool irq)
 {
     const uint32_t payload[4] = {
         kCacheFlushTs | (irq ? kEventWriteIrq : 0u),
@@ -107,15 +113,17 @@ Status FixedPm4Buffer::appendFixedMarkerCacheFlush(uint32_t value, bool irq)
     return append_type7(*this, kCpEventWrite, payload, 4u);
 }
 
-Ring16::Ring16(uint32_t wptr, uint32_t rptr)
+template <uint32_t Capacity>
+FixedRing<Capacity>::FixedRing(uint32_t wptr, uint32_t rptr)
 {
     storage_.fill(kRingFill);
     (void)reset(wptr, rptr);
 }
 
-Status Ring16::reset(uint32_t wptr, uint32_t rptr)
+template <uint32_t Capacity>
+Status FixedRing<Capacity>::reset(uint32_t wptr, uint32_t rptr)
 {
-    if (wptr >= kRingDwords - 1u || rptr >= kRingDwords)
+    if (wptr >= Capacity - 1u || rptr >= Capacity)
         return Status::InvalidArgument;
     storage_.fill(kRingFill);
     wptr_ = wptr;
@@ -125,18 +133,19 @@ Status Ring16::reset(uint32_t wptr, uint32_t rptr)
     return Status::Ok;
 }
 
-Status Ring16::plan(uint32_t dwords, Plan &out) const
+template <uint32_t Capacity>
+Status FixedRing<Capacity>::plan(uint32_t dwords, Plan &out) const
 {
-    if (dwords == 0u || dwords > kRingDwords - 2u)
+    if (dwords == 0u || dwords > Capacity - 2u)
         return Status::RingFull;
     if (rptr_ <= wptr_) {
-        if (wptr_ + dwords <= kRingDwords - 2u) {
+        if (wptr_ + dwords <= Capacity - 2u) {
             out = {wptr_, false, RingReservation::kNoPad, RingReservation::kNoPad};
             return Status::Ok;
         }
         if (dwords < rptr_) {
-            if (wptr_ >= kRingDwords - 1u) return Status::RingFull;
-            out = {0u, true, wptr_, kRingDwords - wptr_ - 1u};
+            if (wptr_ >= Capacity - 1u) return Status::RingFull;
+            out = {0u, true, wptr_, Capacity - wptr_ - 1u};
             return Status::Ok;
         }
         return Status::RingFull;
@@ -148,18 +157,20 @@ Status Ring16::plan(uint32_t dwords, Plan &out) const
     return Status::RingFull;
 }
 
-Status Ring16::write_word(uint32_t index, uint32_t value)
+template <uint32_t Capacity>
+Status FixedRing<Capacity>::write_word(uint32_t index, uint32_t value)
 {
-    if (index >= kRingDwords - 1u) return Status::InvalidArgument;
+    if (index >= Capacity - 1u) return Status::InvalidArgument;
     storage_[index] = value;
     ++write_count_;
     return Status::Ok;
 }
 
-Status Ring16::allocate(const uint32_t *words, size_t count,
+template <uint32_t Capacity>
+Status FixedRing<Capacity>::allocate(const uint32_t *words, size_t count,
                         RingReservation *reservation)
 {
-    if (count == 0u || words == nullptr || count > kRingDwords - 2u)
+    if (count == 0u || words == nullptr || count > Capacity - 2u)
         return Status::RingFull;
     Plan selected{};
     const Status plan_status = plan(static_cast<uint32_t>(count), selected);
@@ -177,7 +188,7 @@ Status Ring16::allocate(const uint32_t *words, size_t count,
                                                words[index]);
         if (write_status != Status::Ok) return write_status;
     }
-    wptr_ = (selected.start + static_cast<uint32_t>(count)) % kRingDwords;
+    wptr_ = (selected.start + static_cast<uint32_t>(count)) % Capacity;
     if (reservation != nullptr) {
         reservation->start = selected.start;
         reservation->dwords = static_cast<uint32_t>(count);
@@ -512,5 +523,10 @@ Status encode_fixed_v1(Ring16 &ring, FixedPm4Buffer &out,
     if (status != Status::Ok) return status;
     return ring.allocate(out.words.data(), out.count, reservation);
 }
+
+template struct FixedPm4BufferT<32>;
+template struct FixedPm4BufferT<64>;
+template class FixedRing<16>;
+template class FixedRing<64>;
 
 }  // namespace adreno_a5xx_host
