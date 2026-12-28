@@ -120,6 +120,7 @@ enum class RpmSharedBlocker : uint8_t {
     QueueUnstable,
     QueueInvalid,
     QueueNotEmpty,
+    SessionFaulted,
     ProductionEnableRefused,
     BindRefused,
     InvalidStage,
@@ -150,6 +151,7 @@ static inline const char *rpmSharedBlockerName(RpmSharedBlocker blocker)
     case RpmSharedBlocker::QueueUnstable: return "queue-unstable";
     case RpmSharedBlocker::QueueInvalid: return "queue-invalid";
     case RpmSharedBlocker::QueueNotEmpty: return "queue-not-empty";
+    case RpmSharedBlocker::SessionFaulted: return "session-faulted";
     case RpmSharedBlocker::ProductionEnableRefused: return "production-enable-refused";
     case RpmSharedBlocker::BindRefused: return "bind-refused";
     case RpmSharedBlocker::InvalidStage: return "invalid-stage";
@@ -314,6 +316,14 @@ public:
             return false;
         }
         session_claimed_ = true;
+        // A faulted/uncertain session from a previous dirty invalidation must
+        // not be read again: stop before any queue access.
+        if (session_->faulted() || session_->quarantined()) {
+            last_blocker_ = RpmSharedBlocker::SessionFaulted;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
         // Read-only queue gate before enabling/binding anything.  A dirty or
         // unstable pair means a previous or concurrent session may still own
         // this FIFO.  Stop with zero writes and never clear an index.
@@ -351,6 +361,9 @@ public:
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
+        bound_generation_ = session_->ownerGeneration();
+        bound_binding_ = session_->bindingEpoch();
+        bound_claim_serial_ = session_->accessClaimSerial();
         ops_ = ops;
         layout_ = layout;
         have_layout_ = true;
@@ -675,49 +688,39 @@ public:
     }
 
     // Clean release: only the current owner, only with nothing outstanding
-    // and an empty queue snapshot.  Never resets indices; a stale or failed
-    // entry returns false without touching the session or slot.
+    // and an empty queue snapshot.  If the slot credential was revoked after
+    // binding, the cleanup falls back to the no-I/O invalidation path and
+    // returns false (not clean).  A stale or foreign entry touches nothing.
     bool release()
     {
         last_blocker_ = RpmSharedBlocker::None;
-        if (!ownsSession()) {
-            last_blocker_ = RpmSharedBlocker::StaleLease;
-            return false;
-        }
-        if (stage_ != RpmSharedStage::VersionSent &&
-            stage_ != RpmSharedStage::LocalOpenSent &&
-            stage_ != RpmSharedStage::Open &&
-            stage_ != RpmSharedStage::Acquired) {
+        if (!owned_ ||
+            (stage_ != RpmSharedStage::VersionSent &&
+             stage_ != RpmSharedStage::LocalOpenSent &&
+             stage_ != RpmSharedStage::Open &&
+             stage_ != RpmSharedStage::Acquired)) {
             last_blocker_ = RpmSharedBlocker::InvalidStage;
             return false;
         }
-        bool clean = !has_pending_ && !reply_ready_ &&
-                     !session_->replyPending() &&
-                     !session_->reassemblyActive() && !session_->faulted();
-        if (session_->bound()) session_->unbind();
-        if (session_->productionEnabled() &&
-            !session_->enableProduction(false)) {
-            clean = false;
+        if (!sessionIdentityMatches()) {
+            last_blocker_ = RpmSharedBlocker::StaleLease;
+            return false;
         }
-        session_enabled_ = false;
-        if (session_->exclusiveAccessClaimed())
-            (void)session_->releaseExclusiveAccess();
-        session_claimed_ = false;
-        const bool released =
-            slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
-        slot_token_ = 0u;
-        owned_ = false;
-        stage_ = RpmSharedStage::Released;
-        if (!released) clean = false;
+        bool clean = false;
+        if (!cleanupOwned(true, &clean)) {
+            last_blocker_ = RpmSharedBlocker::StaleLease;
+            return false;
+        }
         if (!clean) last_blocker_ = RpmSharedBlocker::ReleaseBlocked;
-        ++releases_;
         return clean;
     }
 
-    // Abandon after timeout or an unresolved transaction.  Only the current
-    // owner may do this; the lease and mapping go away, the session stays
-    // faulted/stopped and the slot records the attempt.  Repeated abandon()
-    // calls from the same or a stale object are no-ops.
+    // Abandon after timeout, revocation or an unresolved transaction.  The
+    // current owner's binding/claim and exclusive grant are always cleaned:
+    // with a live credential the normal read-only unbind snapshot is used;
+    // after credential loss the exact generation/claim serial is invalidated
+    // without any MMIO read/write so the session never keeps a stale port.
+    // Repeated calls and stale objects touch nothing.
     bool abandon()
     {
         if (stage_ == RpmSharedStage::Authorized) {
@@ -733,25 +736,10 @@ public:
             ++releases_;
             return released;
         }
-        if (!ownsSession())
+        if (!owned_ || !sessionIdentityMatches())
             return false;
-        if (session_ != nullptr) {
-            if (session_->bound()) session_->unbind();
-            if (session_->productionEnabled())
-                (void)session_->enableProduction(false);
-            if (session_->exclusiveAccessClaimed())
-                (void)session_->releaseExclusiveAccess();
-        }
-        session_claimed_ = false;
-        session_enabled_ = false;
-        const bool released =
-            slot_ != nullptr &&
-            slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
-        slot_token_ = 0u;
-        owned_ = false;
-        stage_ = RpmSharedStage::Released;
-        ++releases_;
-        return released;
+        bool clean = false;
+        return cleanupOwned(true, &clean);
     }
 
     // Credential-carrying write gate for a future Native adapter that binds
@@ -828,13 +816,62 @@ private:
         stage_ = RpmSharedStage::Stopped;
     }
 
+    bool sessionIdentityMatches() const
+    {
+        return owned_ && session_ != nullptr &&
+               session_->exclusiveAccessClaimed() &&
+               session_->ownerGeneration() == bound_generation_ &&
+               session_->bindingEpoch() == bound_binding_ &&
+               session_->accessClaimSerial() == bound_claim_serial_;
+    }
+
     bool ownsSession() const
     {
-        return owned_ && slot_token_ != 0u && slot_ != nullptr &&
-               session_ != nullptr &&
+        return sessionIdentityMatches() && slot_token_ != 0u &&
+               slot_ != nullptr &&
                slot_->validForGrant(RpmSessionRole::Production,
-                                    slot_token_) &&
-               session_->exclusiveAccessClaimed();
+                                    slot_token_);
+    }
+
+    // Shared cleanup for release()/abandon().  When the credential is still
+    // valid it performs the normal unbind snapshot; when it was revoked it
+    // uses invalidateBindingWithoutIo() with the exact owner generation,
+    // binding epoch and access-claim serial captured at bind time.  It never
+    // reads or writes MMIO on the invalidated path and never touches a
+    // session whose identity changed (e.g. a new owner).
+    bool cleanupOwned(bool allow_normal_unbind, bool *clean_out)
+    {
+        *clean_out = false;
+        if (!owned_ || !sessionIdentityMatches()) return false;
+        const bool normal = allow_normal_unbind && ownsSession();
+        bool clean = false;
+        if (normal) {
+            clean = !has_pending_ && !reply_ready_ &&
+                    !session_->replyPending() &&
+                    !session_->reassemblyActive() && !session_->faulted();
+            if (session_->bound()) session_->unbind();
+            if (session_->productionEnabled() &&
+                !session_->enableProduction(false))
+                clean = false;
+        } else {
+            if (!session_->invalidateBindingWithoutIo(
+                    bound_generation_, bound_binding_, bound_claim_serial_))
+                return false;
+            clean = false;
+        }
+        if (session_->exclusiveAccessClaimed())
+            (void)session_->releaseExclusiveAccess();
+        const bool released = slot_ != nullptr && slot_token_ != 0u &&
+            slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
+        slot_token_ = 0u;
+        owned_ = false;
+        session_claimed_ = false;
+        session_enabled_ = false;
+        stage_ = RpmSharedStage::Released;
+        ++releases_;
+        if (normal && !released) clean = false;
+        *clean_out = clean;
+        return true;
     }
 
     void releaseOwnedGrant()
@@ -898,6 +935,9 @@ private:
     cb_smem::RpmLayout layout_ = {};
     bool have_layout_ = false;
     uint32_t slot_token_ = 0u;
+    uint32_t bound_generation_ = 0u;
+    uint32_t bound_binding_ = 0u;
+    uint32_t bound_claim_serial_ = 0u;
     bool owned_ = false;
     bool session_claimed_ = false;
     bool session_enabled_ = false;

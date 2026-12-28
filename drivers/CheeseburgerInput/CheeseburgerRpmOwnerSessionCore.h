@@ -200,6 +200,7 @@ public:
             return false;
         }
         local_access_claimed_ = true;
+        ++access_claim_serial_;
         return true;
     }
 
@@ -210,9 +211,39 @@ public:
         return true;
     }
 
+    // No-I/O invalidation for an owner whose credential was revoked while a
+    // binding was still live.  It succeeds only for the exact owner/binding
+    // identity and drops the ops/layout pointers without reading or writing
+    // any queue or register.  The session is left faulted so a later owner
+    // cannot treat the dirty binding as a clean generation.
+    bool invalidateBindingWithoutIo(uint32_t expected_owner_generation,
+                                    uint32_t expected_binding_epoch,
+                                    uint32_t expected_claim_serial)
+    {
+        if (!has_io_ || !local_access_claimed_ ||
+            owner_generation_ != expected_owner_generation ||
+            binding_epoch_ != expected_binding_epoch ||
+            access_claim_serial_ != expected_claim_serial)
+            return false;
+        clearGenerationProtocol();
+        ops_ = {};
+        layout_ = {};
+        has_io_ = false;
+        generation_clean_ = false;
+        faulted_ = true;
+        production_enabled_ = false;
+        resource_submit_enabled_ = false;
+        role_ = RpmSessionRole::None;
+        local_access_claimed_ = false;
+        ++binding_epoch_;
+        ++owner_generation_;
+        return true;
+    }
+
     bool exclusiveAccessClaimed() const { return local_access_claimed_; }
     uint32_t accessClaimAttempts() const { return access_claim_attempts_; }
     uint32_t accessClaimConflicts() const { return access_claim_conflicts_; }
+    uint32_t accessClaimSerial() const { return access_claim_serial_; }
 
     // Explicit production ownership is mutually exclusive with the W1
     // diagnostic role and is disabled by default.  The handshake-only role
@@ -740,6 +771,7 @@ private:
     bool local_access_claimed_ = false;
     uint32_t access_claim_attempts_ = 0u;
     uint32_t access_claim_conflicts_ = 0u;
+    uint32_t access_claim_serial_ = 0u;
     bool queue_snapshot_present_ = false;
     bool queue_snapshot_valid_ = false;
     bool queue_snapshot_empty_ = false;

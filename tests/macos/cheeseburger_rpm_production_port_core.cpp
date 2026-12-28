@@ -322,6 +322,7 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
                                                        5000000ull);
     const uint32_t tx_head_before = f.fake.raw(f.fake.layout.tx + 4u);
     const uint32_t tx_tail_before = f.fake.raw(f.fake.layout.tx);
+    const uint32_t rx_tail_before = f.fake.raw(f.fake.layout.rx);
     assert(!runner.start(0u));
     assert(f.port.wrote());
     assert(f.port.writeRefused());
@@ -341,15 +342,51 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
     assert(!f.port.notifyIrq(&f.port));
     assert(f.fake.irq_calls == 0u);
 
-    (void)runner.finish();
+    // finish() must clean this entry's own binding and claim even though the
+    // write credential was revoked, and must do so with zero MMIO reads or
+    // writes (no unbind snapshot read through the stale port).
+    const uint32_t reads_before_finish = f.fake.read_calls;
+    const uint32_t writes_before_finish = f.fake.write_calls;
+    assert(!runner.finish());
+    assert(f.fake.read_calls == reads_before_finish);
+    assert(f.fake.write_calls == writes_before_finish);
+    assert(!f.session.bound());
+    assert(!f.session.exclusiveAccessClaimed());
+    assert(!f.session.productionEnabled());
+    assert(f.session.faulted());
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Released);
     assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
-    // The externally revoked grant means abandon cannot release the session;
-    // unwind only the synthetic test session without touching any index.
-    if (f.session.bound()) f.session.unbind();
-    if (f.session.productionEnabled())
-        (void)f.session.enableProduction(false);
-    if (f.session.exclusiveAccessClaimed())
-        (void)f.session.releaseExclusiveAccess();
+    assert(f.fake.raw(f.fake.layout.rx) == rx_tail_before);
+    assert(f.port.uncertain() && f.port.writeRefused());
+
+    // Second finish, delayed entry cleanup and delayed port callbacks must be
+    // no-ops with zero further I/O; the old binding identity cannot touch a
+    // new owner either.
+    const uint32_t reads_after_finish = f.fake.read_calls;
+    const uint32_t writes_after_finish = f.fake.write_calls;
+    assert(!runner.finish());
+    assert(!f.entry.abandon());
+    assert(!f.entry.release());
+    assert(!f.entry.sendVersionRequest());
+    assert(!f.port.notifyIrq(&f.port));
+    f.port.write32(&f.port, 0x40u, 3u);
+    assert(f.fake.read_calls == reads_after_finish);
+    assert(f.fake.write_calls == writes_after_finish);
+    assert(f.fake.irq_calls == 0u);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Released);
+
+    // A new owner on the same session (fresh slot) must be able to claim it
+    // after the dirty invalidation only if the session is not reusable; in
+    // this design the faulted session refuses a new production bind with zero
+    // I/O, while an old object still cannot clean/reset anything.
+    rpmslot::RpmSessionSlot fresh_slot(&f.arbiter);
+    rpmshared::RpmSharedEntry fresh(&fresh_slot, &f.session);
+    assert(!fresh.acquireProduction(f.fake.ops(), f.fake.layout));
+    assert(f.fake.read_calls == reads_after_finish);
+    assert(f.fake.write_calls == writes_after_finish);
+    assert(!f.session.bound() && !f.session.exclusiveAccessClaimed());
 }
 
 static void test_irq_failure_stops_without_retry()
