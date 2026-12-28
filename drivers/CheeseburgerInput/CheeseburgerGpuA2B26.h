@@ -41,7 +41,7 @@ static inline bool otherProbeSelected()
     const char *const names[] = {
         "cb-gpu-a1", "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2",
         "cb-gpu-a2a3", "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4",
-        "cb-gpu-a2b7", "cb-gpu-a2b14", "cb-gpu-a2b24",
+        "cb-gpu-a2b7", "cb-gpu-a2b14", "cb-gpu-a2b24", "cb-gpu-a2b30",
     };
     uint32_t ignored = 0U;
     for (const char *name : names) {

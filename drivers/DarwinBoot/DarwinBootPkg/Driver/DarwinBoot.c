@@ -6,6 +6,7 @@
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiLib.h>
 #include <Guid/HobList.h>
@@ -544,6 +545,47 @@ WriteRpmObservation (
   (VOID)RpmObservationEncode (&Builder, 0u, RPM_OBSERVATION_STAGE_FDT_PREP,
                               (RPM_OBS_U32)Version, (RPM_OBS_U32)Stride,
                               Count, (RPM_OBS_U8 *)Destination);
+}
+
+STATIC
+BOOLEAN
+WriteRpmObservationCorrelated (
+  OUT UINT8                 *Destination,
+  IN EFI_MEMORY_DESCRIPTOR  *Map,
+  IN UINTN                   MapSize,
+  IN UINTN                   Stride,
+  IN UINT32                  Version,
+  IN UINT64                  BootTag,
+  IN UINT32                  TagFlags
+  )
+{
+  RPM_OBSERVATION_BUILDER  Builder;
+  EFI_MEMORY_DESCRIPTOR   *Descriptor;
+  UINTN                    Offset;
+  UINT32                   Count;
+  UINT64                   Size;
+
+  if ((Destination == NULL) || (Map == NULL) || (Stride < sizeof (EFI_MEMORY_DESCRIPTOR))) {
+    return FALSE;
+  }
+  RpmObservationInit (&Builder);
+  Count = 0;
+  for (Offset = 0; Offset + Stride <= MapSize; Offset += Stride) {
+    Descriptor = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Offset);
+    Count++;
+    if ((Descriptor->NumberOfPages == 0) ||
+        (Descriptor->NumberOfPages > (MAX_UINT64 - Descriptor->PhysicalStart) / EFI_PAGE_SIZE)) {
+      continue;
+    }
+    Size = Descriptor->NumberOfPages * EFI_PAGE_SIZE;
+    RpmObservationAdd (&Builder, (RPM_OBS_U64)Descriptor->PhysicalStart,
+                       (RPM_OBS_U64)Size, (RPM_OBS_U64)Descriptor->Attribute,
+                       (RPM_OBS_U32)Descriptor->Type);
+  }
+  return RpmObservationEncodeCorrelated (&Builder, 0u, RPM_OBSERVATION_STAGE_FDT_PREP,
+                                         (RPM_OBS_U32)Version, (RPM_OBS_U32)Stride,
+                                         Count, BootTag, TagFlags,
+                                         (RPM_OBS_U8 *)Destination) == RPM_OBSERVATION_SIZE;
 }
 
 // End of the run of EfiConventionalMemory that begins at Start: the UEFI map often lists physically
@@ -1091,6 +1133,7 @@ Boot (
   UINTN                           UsbDmaOffset;
   UINTN                           RpmObservationOffset;
   BOOLEAN                         RpmObservation;
+  BOOLEAN                         RpmCorrelation;
   EFI_PHYSICAL_ADDRESS            UsbDmaAddress;
   UINT64                          UsbDmaBytes;
   UINTN                           OutsideOffset;
@@ -1131,6 +1174,7 @@ Boot (
     }
   }
   RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);
+  RpmCorrelation = (BOOLEAN)RpmCorrelationGate (CommandLine);
   Root = NULL;
   Image = NULL;
   Tree = NULL;
@@ -1694,6 +1738,50 @@ Boot (
         if (DebugEnabled) Print (L"DARWINBOOT: rpm map observation written\n");
       } else if (DebugEnabled) {
         Print (L"DARWINBOOT: rpm map observation placeholder missing\n");
+      }
+    }
+    if (RpmCorrelation) {
+      if (RpmObservationOffset != MAX_UINTN) {
+        EFI_TIME              Time;
+        RPM_OBSERVATION_TIME  ObsTime;
+        UINT64                BootTag;
+        UINT32                TagFlags;
+        UINT8                 *Dest;
+        UINTN                 DescriptorCount;
+        BOOLEAN               Written;
+
+        ZeroMem (&Time, sizeof (Time));
+        ZeroMem (&ObsTime, sizeof (ObsTime));
+        TagFlags = 1u;
+        DescriptorCount = (Stride == 0u) ? 0u : (MapSize / Stride);
+        if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&Time, NULL))) {
+          ObsTime.Year       = Time.Year;
+          ObsTime.Month      = Time.Month;
+          ObsTime.Day        = Time.Day;
+          ObsTime.Hour       = Time.Hour;
+          ObsTime.Minute     = Time.Minute;
+          ObsTime.Second     = Time.Second;
+          ObsTime.Nanosecond = Time.Nanosecond;
+          ObsTime.TimeZone   = (UINT32)(INT32)Time.TimeZone;
+          ObsTime.Daylight   = Time.Daylight;
+          TagFlags = 0u;
+        }
+        BootTag = RpmObservationBootTag (&ObsTime, Key, Version, (UINT32)Stride,
+                                         (UINT32)DescriptorCount, Address);
+        Dest = (UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset);
+        Written = WriteRpmObservationCorrelated (Dest, Map, MapSize, Stride,
+                                                 Version, BootTag, TagFlags);
+        if (DebugEnabled) {
+          if (Written) {
+            Print (L"DARWINBOOT: rpm correlation taglo=%08x taghi=%08x crc=%08x matches=%u flags=%u\n",
+                   (UINT32)BootTag, (UINT32)(BootTag >> 32),
+                   RpmObsLoad32 (Dest + 180), RpmObsLoad32 (Dest + 28), TagFlags);
+          } else {
+            Print (L"DARWINBOOT: rpm correlation capture rejected\n");
+          }
+        }
+      } else if (DebugEnabled) {
+        Print (L"DARWINBOOT: rpm correlation placeholder missing\n");
       }
     }
     Status = gBS->ExitBootServices (mImage, Key);
