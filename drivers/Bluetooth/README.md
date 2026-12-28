@@ -55,6 +55,23 @@ The files are intentionally split:
   `acquired` on a failed release), keeps releasing independent components in
   reverse order, refuses new acquisitions until a retry drains everything, and
   reports released/failed/unknown/held/skipped masks.
+  B3d adds a separate host-only model for the seven resources actually named by
+  the PVT1 `/vendor/bt_wcn3990` node: PM8998 S3/S5 (`smpa` 3/5, SMPS),
+  L7/L17/L25 (`ldoa` 7/17/25, LDO), BOB pin 1 (`bobb` 1, type 4) and
+  `RF_CLK2_PIN` (`clka` 5, clock-buffer pin control, **not** a regulator or
+  TLMM pinmux). The model uses the vendor RPM keys (`swen`, `uv`, `ma`,
+  `ssmd`/`lsmd`/`bobm`, `pcv1`, `pccb`), microvolt/milliamp units, both
+  active and sleep sets, max aggregation for enable/voltage/mode and summed
+  converter load. It reproduces the vendor sleep-dedup rule: an equal active
+  sleep set is not sent until a sleep request was already sent or a difference
+  exists; the independent RPM clock path always updates active and sleep.
+  Baseline installation requires a bound owner session plus `OwnerBoot` or
+  `OwnerReconciled`; Android snapshots are explicitly rejected. Acquisition
+  installs only BT's consumer contribution, release clears only that
+  contribution (preserving other consumers), definite failures may be rolled
+  back and retried, and timeout/lost-ACK marks the affected cell unknown and
+  blocks all further applies. S5 `pcmd=8` and BOB `bobm=2` stay descriptor
+  metadata and are not overwritten; no S4 resource exists in the model.
 - `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
   AHB vote/branch and the UART3 apps branch/RCG. Provenance:
   `msm-clocks-hwio-8998.h` gives `GCC_APCS_CLOCK_BRANCH_ENA_VOTE=0x52004`,
@@ -144,6 +161,13 @@ allow-list, FDT/regulator/rfkill/pinctrl parsing, serial/boot-id/MAC
 redaction, permission-denied unknown states, same-boot/board rejection, and
 shared S3 versus distinct S4 use-count/state deltas.
 
+`tests/bt_b3d_power.c` covers the exact resource/ID/key/unit table, the B3c
+off/on/off reference values (including disabled S3 still reading 1352 mV),
+rejection of Android/tampered baselines, consumer max/sum aggregation,
+microamp-to-milliamp rounding and saturation, active/sleep dedup, other
+consumer preservation across acquire/release, reverse-order cleanup, definite
+partial rollback and retry, duplicate release, and sticky unknown handling for
+timeout/lost-ACK cases. It also proves that no emitted action can target S4.
 `tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
@@ -162,7 +186,8 @@ zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/qca_version.c -o /
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b2_tlmm.c -o /tmp/bt_b2_tlmm
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /tmp/bt_b3a_gcc
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3b_uart3_clock.c -o /tmp/bt_b3b_uart3_clock
-/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock
+zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3d_power.c -o /tmp/bt_b3d_power
+/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock && /tmp/bt_b3d_power
 ```
 
 B3c Android capture is intentionally manual around the Bluetooth toggle (the

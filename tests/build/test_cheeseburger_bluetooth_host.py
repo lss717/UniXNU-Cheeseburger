@@ -79,6 +79,9 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b3b_uart3_clock_host_simulation(self) -> None:
         self._run_host_c_test("bt_b3b_uart3_clock")
 
+    def test_b3d_power_reference_and_rollback(self) -> None:
+        self._run_host_c_test("bt_b3d_power")
+
     def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
         synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
         self.assertTrue(bt_audit.audit_adt(synthetic)["has_bluetooth_or_uart_resources"])
