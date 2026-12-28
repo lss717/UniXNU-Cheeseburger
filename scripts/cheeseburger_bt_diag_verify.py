@@ -7,7 +7,7 @@ enforces the B2b/B3a delivery contract:
 
   - cufsroot=1 and offline-scaler-cpu=1 are present (UFS root + scaler);
   - exactly one cb-bt diagnostic selection is present (one of
-    cb-bt-b2=1, cb-bt-b3a=1, cb-bt-b3b=1);
+    cb-bt-b2=1, cb-bt-b3a=1, cb-bt-b3b=1, cb-bt-b3b2=1);
   - /chosen/unixnu-log debug=1 and serial=1 (captured COM logs are required);
   - the command line fits the DarwinBoot limit including its NUL;
   - experiment mutual exclusion: no w1=, no cufsmodem* and no cb-gpu-*.
@@ -89,19 +89,23 @@ def evaluate(args_string: str, adt: bytes, *, capacity: int = DEFAULT_CAPACITY,
     b2 = "cb-bt-b2=1" in token_set
     b3a = "cb-bt-b3a=1" in token_set
     b3b = "cb-bt-b3b=1" in token_set
-    selected = [name for name, on in (("b2", b2), ("b3a", b3a), ("b3b", b3b)) if on]
+    b3b2 = "cb-bt-b3b2=1" in token_set
+    selected = [name for name, on in (("b2", b2), ("b3a", b3a),
+                                      ("b3b", b3b), ("b3b2", b3b2)) if on]
     if len(selected) > 1:
         errors.append("conflicting Bluetooth diagnostics: " + " + ".join(selected))
     elif not selected:
         errors.append("missing Bluetooth diagnostic selection "
-                      "(exactly one of cb-bt-b2=1 / cb-bt-b3a=1 / cb-bt-b3b=1)")
+                      "(exactly one of cb-bt-b2=1 / cb-bt-b3a=1 / "
+                      "cb-bt-b3b=1 / cb-bt-b3b2=1)")
     bt_mode = selected[0] if len(selected) == 1 else None
     if required_mode and bt_mode != required_mode:
         errors.append(f"Bluetooth diagnostic mode is {bt_mode!r}, required {required_mode!r}")
 
     for token in tokens:
         if token.startswith("cb-bt-") and token not in (
-                "cb-bt-b2=1", "cb-bt-b3a=1", "cb-bt-b3b=1"):
+                "cb-bt-b2=1", "cb-bt-b3a=1", "cb-bt-b3b=1",
+                "cb-bt-b3b2=1"):
             errors.append(f"unexpected Bluetooth diagnostic token: {token}")
         if token.startswith("w1="):
             errors.append(f"conflicting experiment token: {token}")
@@ -206,7 +210,7 @@ def main() -> int:
     parser.add_argument("--args-string", help="alternative to --boot: raw kernel args")
     parser.add_argument("--adt", type=Path, help="ADT blob for --args-string mode")
     parser.add_argument("--capacity", type=int, default=DEFAULT_CAPACITY)
-    parser.add_argument("--require-mode", choices=("b2", "b3a", "b3b"))
+    parser.add_argument("--require-mode", choices=("b2", "b3a", "b3b", "b3b2"))
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 

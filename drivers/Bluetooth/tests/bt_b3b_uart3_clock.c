@@ -24,9 +24,16 @@ static int slot_of(uint32_t offset)
     }
 }
 
+struct fake_trace_entry {
+    const char *stage;
+    uint32_t a, b;
+};
+
 struct fake {
     uint32_t reg[SLOT_COUNT];
     struct { uint32_t offset, value; } writes[128];
+    struct fake_trace_entry traces[32];
+    int trace_stored;
     int write_count;
     int write_attempts;
     int read_count;
@@ -51,6 +58,14 @@ struct fake {
     int external_done;
     int trace_calls;
     int m_read_mismatch;
+
+    int uartdm_reads;
+    int uartdm_fail_at;
+    int uartdm_sentinel_at;
+    int uartdm_saw_on;
+    int uartdm_saw_off_window;
+    uint32_t uartdm_mr1;
+    uint32_t uartdm_mr2;
 };
 
 static void fake_init(struct fake *f)
@@ -185,13 +200,59 @@ static void fake_delay(void *ctx, uint32_t us)
 static void fake_trace(void *ctx, const char *stage, uint32_t a, uint32_t b)
 {
     struct fake *f = ctx;
-    (void)stage; (void)a; (void)b;
+    if (f->trace_stored < (int)(sizeof(f->traces) / sizeof(f->traces[0]))) {
+        f->traces[f->trace_stored].stage = stage;
+        f->traces[f->trace_stored].a = a;
+        f->traces[f->trace_stored].b = b;
+        f->trace_stored++;
+    }
     f->trace_calls++;
 }
 
+static int fake_uartdm_read(void *ctx, unsigned index, uint32_t *value)
+{
+    struct fake *f = ctx;
+    if (!value || index > 1u)
+        return -1;
+    f->uartdm_reads++;
+    if ((f->reg[SLOT_CBCR] & 1u) != 0u &&
+        (f->reg[SLOT_CMD] & 2u) != 0u)
+        f->uartdm_saw_on = 1;
+    else
+        f->uartdm_saw_off_window = 1;
+    if (f->uartdm_fail_at > 0 && f->uartdm_reads == f->uartdm_fail_at)
+        return -1;
+    if (f->uartdm_sentinel_at > 0 && f->uartdm_reads == f->uartdm_sentinel_at) {
+        *value = 0xFFFFFFFFu;
+        return 0;
+    }
+    *value = index == 0u ? f->uartdm_mr1 : f->uartdm_mr2;
+    return 0;
+}
+
 static const struct bt_b3b_ops kOps = {
-    fake_read, fake_write, fake_delay, fake_trace
+    .read32 = fake_read,
+    .write32 = fake_write,
+    .delay_us = fake_delay,
+    .trace = fake_trace,
+    .uartdm_read = 0,
 };
+
+static const struct bt_b3b_ops kProbeOps = {
+    .read32 = fake_read,
+    .write32 = fake_write,
+    .delay_us = fake_delay,
+    .trace = fake_trace,
+    .uartdm_read = fake_uartdm_read,
+};
+
+static int trace_index(const struct fake *f, const char *stage)
+{
+    for (int i = 0; i < f->trace_stored; i++)
+        if (f->traces[i].stage && strcmp(f->traces[i].stage, stage) == 0)
+            return i;
+    return -1;
+}
 
 static int check_write_set(const struct fake *f)
 {
@@ -233,6 +294,8 @@ static int test_happy_path(void)
     CHECK(bt_b3b_uart3_clock_test(&kOps, &f, &r) == BT_B3B_OK);
     CHECK(r.precheck_ok == 1 && r.observed_on == 1 && r.restored == 1);
     CHECK(r.unknown == 0 && r.external_change == 0);
+    CHECK(r.uart_probe_attempted == 0 && r.uart_probe_ok == 0);
+    CHECK(f.uartdm_reads == 0);
     CHECK(check_write_set(&f) == 0);
     CHECK(baseline_equal(&f));
     CHECK(r.final_cbcr == 0x80000000u && r.final_cmd == 0x80000000u &&
@@ -257,6 +320,12 @@ static int test_happy_path(void)
     }
     CHECK(saw_cfg && saw_update && saw_root_on && saw_branch_on &&
           saw_branch_off && saw_root_off);
+    int ci = trace_index(&f, "cfg-updated");
+    int bi = trace_index(&f, "branch-off");
+    CHECK(ci >= 0 && bi >= 0);
+    /* These traces are post-state reads, not the pre-update/pre-off values. */
+    CHECK((f.traces[ci].b & 0x3u) == 0u);
+    CHECK((f.traces[bi].a >> 28) == 8u && (f.traces[bi].a & 1u) == 0u);
     return 0;
 }
 
@@ -406,6 +475,87 @@ static int test_verify_mismatch_stops_without_restore(void)
     return 0;
 }
 
+static int test_uartdm_probe_window_and_trace(void)
+{
+    struct fake f;
+    struct bt_b3b_report r;
+    fake_init(&f);
+    f.uartdm_mr1 = 0x00000103u;
+    f.uartdm_mr2 = 0x00002005u;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_OK);
+    CHECK(r.uart_probe_attempted == 1 && r.uart_probe_ok == 1);
+    CHECK(r.uart_mr1 == f.uartdm_mr1 && r.uart_mr2 == f.uartdm_mr2);
+    CHECK(r.uart_probe_reason && strcmp(r.uart_probe_reason, "ok") == 0);
+    CHECK(f.uartdm_reads == 2 && f.uartdm_saw_on == 1 &&
+          f.uartdm_saw_off_window == 0);
+    CHECK(r.restored == 1 && r.unknown == 0 && baseline_equal(&f));
+    CHECK(check_write_set(&f) == 0);
+
+    int oi = trace_index(&f, "observe");
+    int ui = trace_index(&f, "uartdm");
+    int bi = trace_index(&f, "branch-off");
+    int ci = trace_index(&f, "cfg-updated");
+    CHECK(oi >= 0 && ui > oi && bi > ui && ci >= 0);
+    CHECK(f.traces[ui].a == f.uartdm_mr1 && f.traces[ui].b == f.uartdm_mr2);
+    CHECK((f.traces[ci].b & 0x3u) == 0u);
+    CHECK((f.traces[bi].a >> 28) == 8u && (f.traces[bi].a & 1u) == 0u);
+    return 0;
+}
+
+static int test_uartdm_not_called_before_window(void)
+{
+    struct fake f;
+    struct bt_b3b_report r;
+    fake_init(&f);
+    f.reg[SLOT_VOTE] = 0x80889d80u;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_ERR_PRECHECK);
+    CHECK(r.uart_probe_attempted == 0 && f.uartdm_reads == 0);
+
+    fake_init(&f);
+    f.branch_on_never = 1;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_ERR_TIMEOUT);
+    CHECK(r.uart_probe_attempted == 0 && f.uartdm_reads == 0);
+    CHECK(r.restored == 1 && baseline_equal(&f));
+    return 0;
+}
+
+static int test_uartdm_read_failures_are_recoverable(void)
+{
+    struct fake f;
+    struct bt_b3b_report r;
+    fake_init(&f);
+    f.uartdm_fail_at = 1;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_ERR_READ);
+    CHECK(r.uart_probe_attempted == 1 && r.uart_probe_ok == 0);
+    CHECK(r.uart_probe_reason &&
+          strcmp(r.uart_probe_reason, "mr1-read-failed") == 0);
+    CHECK(r.stage && strcmp(r.stage, "uartdm") == 0);
+    CHECK(r.restored == 1 && r.unknown == 0 && baseline_equal(&f));
+
+    fake_init(&f);
+    f.uartdm_sentinel_at = 2;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_ERR_READ);
+    CHECK(r.uart_probe_attempted == 1 && r.uart_probe_ok == 0);
+    CHECK(r.uart_probe_reason &&
+          strcmp(r.uart_probe_reason, "mr2-sentinel") == 0);
+    CHECK(r.restored == 1 && r.unknown == 0 && baseline_equal(&f));
+    return 0;
+}
+
+static int test_uartdm_not_called_after_external_change(void)
+{
+    struct fake f;
+    struct bt_b3b_report r;
+    fake_init(&f);
+    f.external_after_write = 3;
+    f.external_xor = 1u << 17;
+    CHECK(bt_b3b_uart3_clock_test(&kProbeOps, &f, &r) == BT_B3B_ERR_EXTERNAL);
+    CHECK(r.external_change == 1 && r.uart_probe_attempted == 0);
+    CHECK(f.uartdm_reads == 0);
+    CHECK(r.restored == 1);
+    return 0;
+}
+
 static int test_constants(void)
 {
     CHECK(bt_b3b_sext16(0xC476u) == 0xFFFFC476u);
@@ -432,5 +582,9 @@ int main(void)
     if ((ret = test_read_failure_mid_sequence_stops_writes()) != 0) return ret;
     if ((ret = test_write_error_stops_without_further_writes()) != 0) return ret;
     if ((ret = test_verify_mismatch_stops_without_restore()) != 0) return ret;
+    if ((ret = test_uartdm_probe_window_and_trace()) != 0) return ret;
+    if ((ret = test_uartdm_not_called_before_window()) != 0) return ret;
+    if ((ret = test_uartdm_read_failures_are_recoverable()) != 0) return ret;
+    if ((ret = test_uartdm_not_called_after_external_change()) != 0) return ret;
     return 0;
 }

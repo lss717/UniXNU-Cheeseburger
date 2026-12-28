@@ -79,7 +79,15 @@ The files are intentionally split:
   31..28) are never written, and vote/BCR/AHB CBCR are read-only. Shared
   vote/branch on is explicitly not ownership; branch status is not a
   frequency measurement. Timeout/external change/read failure stop rules are
-  covered by the fake-MMIO host tests.
+  covered by the fake-MMIO host tests. `cfg-updated` and `branch-off` traces
+  carry the polling loop's final real read, not the pre-update/pre-disable
+  value. An optional `uartdm_read` callback adds B3b2: only after the branch is
+  verified on and before it is disabled, the adapter reads UARTDM MR1 (0x0)
+  and MR2 (0x4) from the v1.4 core window `0x0c171000+0x200` mapped read-only.
+  That is a register-reachability probe only (MR1/MR2 are side-effect-free
+  mode fields, not the v1.3 alias pairs); it does not prove baud rate, pad
+  mux, power, BAM, CTS or WCN3990. A read failure or all-ones sentinel is a
+  recoverable stop and still restores the clock baseline.
 - `bt_b2_tlmm.h` is the B2 read-only TLMM snapshot model for GPIO45-48
   (BLSP1 UART3). `pinctrl-msm8998.c` puts GPIO45-48 on the EAST tile
   (`0x900000`), `0x1000` stride, ctl at +0 and io at +4, so the window is
@@ -114,7 +122,11 @@ enable/status and CFG src/div/MND decode.
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
 update/root/branch timeouts, external shared-state change, sentinel reads and
-write errors stop as designed (recoverable restore vs unknown stop).
+write errors stop as designed (recoverable restore vs unknown stop). The B3b2
+cases prove the optional MR1/MR2 callback is called only inside the
+branch-on/root-on window, is skipped on pre-window failures, and a probe read
+failure or sentinel triggers restore and baseline equality. Trace-order
+assertions cover the post-state `cfg-updated`/`branch-off` values.
 
 Compile and run locally with C11 warnings as errors:
 

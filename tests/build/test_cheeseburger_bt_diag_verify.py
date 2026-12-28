@@ -72,6 +72,11 @@ class BluetoothDiagReadbackTests(unittest.TestCase):
         self.assertTrue(report["ok"], report["errors"])
         self.assertEqual(report["bt_mode"], "b3b")
 
+    def test_valid_b3b2_image_passes(self) -> None:
+        report = verifier.evaluate(_args("b3b2"), _adt(), required_mode="b3b2")
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["bt_mode"], "b3b2")
+
     def test_required_mode_is_enforced(self) -> None:
         report = verifier.evaluate(_args("b2"), _adt(), required_mode="b3a")
         self.assertFalse(report["ok"])
@@ -96,7 +101,8 @@ class BluetoothDiagReadbackTests(unittest.TestCase):
     def test_both_bluetooth_diags_are_rejected(self) -> None:
         for pair in (("cb-bt-b2=1", "cb-bt-b3a=1"),
                      ("cb-bt-b2=1", "cb-bt-b3b=1"),
-                     ("cb-bt-b3a=1", "cb-bt-b3b=1")):
+                     ("cb-bt-b3a=1", "cb-bt-b3b=1"),
+                     ("cb-bt-b3b=1", "cb-bt-b3b2=1")):
             args = " ".join(["cufsroot=1", "offline-scaler-cpu=1", *pair, *_board_args()])
             report = verifier.evaluate(args, _adt())
             self.assertFalse(report["ok"], pair)

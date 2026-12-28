@@ -3776,13 +3776,20 @@ static void btB3aGccSnapshot()
 }
 
 // B3b default-off, single-shot reversible UART3 clock test.  Only the six
-// UART3-exclusive words (M, N, D, CFG, CMD, CBCR) may be written; the shared
-// BLSP1 AHB vote/branch and BCR are read-only preconditions.  Every write is
-// validated by the state machine against its writable mask and this adapter
-// refuses any non-UART3 offset as a second guard.  No PLL, gate, pinmux, UART
-// core, BAM, IRQ, PMIC or RPM register is touched.
+// UART3-exclusive clock words (M, N, D, CFG, CMD, CBCR) may be written; the
+// shared BLSP1 AHB vote/branch and BCR are read-only preconditions.  Every
+// write is validated by the state machine against its writable mask and this
+// adapter refuses any non-UART3 offset as a second guard.  B3b2 additionally
+// maps the v1.4 UARTDM core read-only and reads only MR1/MR2 after the branch
+// is verified on and before it is disabled.  No PLL, pinmux, BAM, IRQ, PMIC
+// or RPM register is touched.
+static const uint64_t kBtUartDmBase = 0x0c171000ULL;
+static const uint32_t kBtUartDmBytes = 0x200U;
+
 struct btB3bMmioContext {
     uintptr_t base;
+    uintptr_t uartdm_base;
+    const char *tag;
 };
 
 static int btB3bRead32(void *context, uint32_t offset, uint32_t *value)
@@ -3805,6 +3812,20 @@ static int btB3bWrite32(void *context, uint32_t offset, uint32_t value)
     return 0;
 }
 
+static int btB3bUartdmRead(void *context, unsigned index, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->uartdm_base == 0) return -1;
+    uint32_t offset;
+    if (index == BT_B3B_UARTDM_MR1) offset = 0x0U;
+    else if (index == BT_B3B_UARTDM_MR2) offset = 0x4U;
+    else return -1;
+    if (offset + sizeof(uint32_t) > kBtUartDmBytes) return -1;
+    *value = readMmio(mmio->uartdm_base, offset);
+    return 0;
+}
+
 static void btB3bDelayUs(void *context, uint32_t microseconds)
 {
     (void)context;
@@ -3813,40 +3834,72 @@ static void btB3bDelayUs(void *context, uint32_t microseconds)
 
 static void btB3bTrace(void *context, const char *stage, uint32_t a, uint32_t b)
 {
-    (void)context;
-    IOLog("CB-BT3B step=%s a=%08x b=%08x\n", stage ? stage : "?", a, b);
+    const char *tag = context
+        ? static_cast<struct btB3bMmioContext *>(context)->tag
+        : "CB-BT3B";
+    IOLog("%s step=%s a=%08x b=%08x\n", tag ? tag : "CB-BT3B",
+          stage ? stage : "?", a, b);
 }
 
-static void btB3bUart3ClockTest()
+static void btB3bUart3ClockTest(bool probeUartdm)
 {
-    IOLog("CB-BT3B start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601\n");
+    const char *tag = probeUartdm ? "CB-BT3B2" : "CB-BT3B";
+    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d\n",
+          tag, probeUartdm ? 1 : 0);
     IOMemoryMap *map = mapPhysical(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
     if (map == nullptr) {
-        IOLog("CB-BT3B done ok=0 reason=map\n");
+        IOLog("%s done ok=0 reason=map\n", tag);
         return;
     }
     const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
     if (base == 0) {
         map->release();
-        IOLog("CB-BT3B done ok=0 reason=map\n");
+        IOLog("%s done ok=0 reason=map\n", tag);
         return;
     }
-    struct btB3bMmioContext context = { base };
-    const struct bt_b3b_ops ops = { btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace };
+    IOMemoryMap *uartdmMap = nullptr;
+    uintptr_t uartdmBase = 0;
+    if (probeUartdm) {
+        uartdmMap = btB2MapReadOnly(kBtUartDmBase, kBtUartDmBytes);
+        if (uartdmMap == nullptr) {
+            map->release();
+            IOLog("%s done ok=0 reason=uartdm-map\n", tag);
+            return;
+        }
+        uartdmBase = static_cast<uintptr_t>(uartdmMap->getVirtualAddress());
+        if (uartdmBase == 0) {
+            uartdmMap->release();
+            map->release();
+            IOLog("%s done ok=0 reason=uartdm-map\n", tag);
+            return;
+        }
+    }
+    struct btB3bMmioContext context = {
+        base, uartdmBase, tag
+    };
+    const struct bt_b3b_ops ops = {
+        btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace,
+        probeUartdm ? btB3bUartdmRead : nullptr
+    };
     struct bt_b3b_report report;
     const int rc = bt_b3b_uart3_clock_test(&ops, &context, &report);
+    if (uartdmMap != nullptr) uartdmMap->release();
     map->release();
-    IOLog("CB-BT3B base cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
-          report.baseline_cbcr, report.baseline_cmd, report.baseline_cfg,
+    IOLog("%s base cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          tag, report.baseline_cbcr, report.baseline_cmd, report.baseline_cfg,
           report.baseline_m, report.baseline_n, report.baseline_d);
-    IOLog("CB-BT3B final cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
-          report.final_cbcr, report.final_cmd, report.final_cfg,
+    IOLog("%s final cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          tag, report.final_cbcr, report.final_cmd, report.final_cfg,
           report.final_m, report.final_n, report.final_d);
-    IOLog("CB-BT3B data pre=%d writes=%d observed=%d restored=%d unknown=%d ext=%d\n",
-          report.precheck_ok, report.writes, report.observed_on,
+    IOLog("%s data pre=%d writes=%d observed=%d restored=%d unknown=%d ext=%d\n",
+          tag, report.precheck_ok, report.writes, report.observed_on,
           report.restored, report.unknown, report.external_change);
-    IOLog("CB-BT3B done ok=%d stage=%s reason=%s\n",
-          rc == BT_B3B_OK ? 1 : 0,
+    IOLog("%s uartdm attempted=%d ok=%d mr1=%08x mr2=%08x reason=%s\n",
+          tag, report.uart_probe_attempted, report.uart_probe_ok,
+          report.uart_mr1, report.uart_mr2,
+          report.uart_probe_reason ? report.uart_probe_reason : "not-run");
+    IOLog("%s done ok=%d stage=%s reason=%s\n",
+          tag, rc == BT_B3B_OK ? 1 : 0,
           report.stage ? report.stage : "?",
           report.reason ? report.reason : "?");
 }
@@ -3906,26 +3959,35 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
-    // UART3-only clock test (with B2+B3a pre/post).  Exactly one selection
+    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read in the
+    // verified-on window (all with B2+B3a pre/post).  Exactly one selection
     // may be present; conflicting selections are ignored.
     uint32_t btB2 = 0;
     uint32_t btB3a = 0;
     uint32_t btB3b = 0;
+    uint32_t btB3b2 = 0;
     const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
                         btB2 == 1u;
     const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
                          btB3a == 1u;
     const bool btB3bOn = PE_parse_boot_argn("cb-bt-b3b", &btB3b, sizeof(btB3b)) &&
                          btB3b == 1u;
+    const bool btB3b2On = PE_parse_boot_argn("cb-bt-b3b2", &btB3b2,
+                                             sizeof(btB3b2)) && btB3b2 == 1u;
     const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
-                                 (btB3bOn ? 1u : 0u);
+                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u);
     if (btDiagCount > 1u) {
-        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u action=skip\n",
-              btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u);
+        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u action=skip\n",
+              btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u,
+              btB3b2On ? 1u : 0u);
+    } else if (btB3b2On) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest(true);
     } else if (btB3bOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
-        btB3bUart3ClockTest();
+        btB3bUart3ClockTest(false);
     } else if (btB3aOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();

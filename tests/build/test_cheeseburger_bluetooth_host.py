@@ -135,7 +135,14 @@ class BluetoothHostTests(unittest.TestCase):
         supplies = {row["regulator_name"]: row for row in report["vendor_dtb"]["bluetooth_node"]["supplies"]}
         self.assertEqual(supplies["pm8998_s3"]["min_microvolt"], 1352000)
         self.assertEqual(report["vendor_dtb"]["rpm_dependency"]["supplies_under_rpm_smd"], 6)
-        self.assertFalse(report["current_tree"]["checked_in_resource_references"])
+        refs = {(Path(row["path"]).as_posix(), row["token"])
+                for row in report["current_tree"]["checked_in_resource_references"]}
+        # The only in-tree UART3 core address reference is the default-off,
+        # read-only MR1/MR2 diagnostic; it is not a UART/BAM owner.
+        self.assertEqual(refs, {(
+            "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
+            "0x0c171000")})
+        self.assertFalse(report["current_tree"]["resource_owner_known"])
 
         # B2: every supply is RPM-managed (active+sleep) and shared consumers
         # are recorded separately from the Bluetooth binding itself.

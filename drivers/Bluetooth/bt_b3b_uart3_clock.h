@@ -59,6 +59,20 @@
 #define BT_B3B_ROOT_OFF_DELAY_US 100u
 #define BT_B3B_OBSERVE_DELAY_US 50u
 
+/*
+ * Optional UARTDM core probe, performed only after the UART3 branch is
+ * verified on and before that branch is disabled.  Only the two side-effect
+ * free mode registers are named here; the runtime adapter maps the v1.4
+ * core window read-only and rejects every other index.  MR1 is at offset
+ * 0x0 and MR2 at 0x4 (msm_serial_hs_hwreg.h; neither is in the v1.3
+ * read/write alias table).  The callbacks return nonzero on a failed read;
+ * an all-ones result is also rejected as a bus sentinel.
+ */
+enum bt_b3b_uartdm_reg {
+    BT_B3B_UARTDM_MR1 = 0,
+    BT_B3B_UARTDM_MR2 = 1
+};
+
 enum bt_b3b_result {
     BT_B3B_OK = 0,
     BT_B3B_ERR_ARG = -1,
@@ -76,6 +90,7 @@ struct bt_b3b_ops {
     int (*write32)(void *ctx, uint32_t offset, uint32_t value);
     void (*delay_us)(void *ctx, uint32_t microseconds);
     void (*trace)(void *ctx, const char *stage, uint32_t a, uint32_t b);
+    int (*uartdm_read)(void *ctx, unsigned reg, uint32_t *value);
 };
 
 struct bt_b3b_report {
@@ -86,6 +101,10 @@ struct bt_b3b_report {
     int restored;
     int unknown;
     int external_change;
+    int uart_probe_attempted;
+    int uart_probe_ok;
+    uint32_t uart_mr1, uart_mr2;
+    const char *uart_probe_reason;
     const char *stage;
     const char *reason;
     uint32_t baseline_vote, baseline_bcr, baseline_ahb;
@@ -155,49 +174,72 @@ static inline int bt_b3b_shared_unchanged(const struct bt_b3b_ops *ops, void *ct
 /* Returns 1 = condition met, 0 = timeout, -1 = read failure, -2 = external change. */
 static inline int bt_b3b_poll_cmd(const struct bt_b3b_ops *ops, void *ctx,
                                   struct bt_b3b_report *report,
-                                  uint32_t mask, uint32_t want, int check_shared)
+                                  uint32_t mask, uint32_t want, int check_shared,
+                                  uint32_t *last_value)
 {
+    uint32_t last = 0;
     for (unsigned i = 0; i < BT_B3B_POLL_LIMIT; i++) {
         uint32_t cmd = 0;
-        if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CMD, &cmd))
+        if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CMD, &cmd)) {
+            if (last_value) *last_value = last;
             return -1;
+        }
+        last = cmd;
         if (check_shared) {
             int shared = bt_b3b_shared_unchanged(ops, ctx, report);
-            if (shared == 0)
+            if (shared == 0) {
+                if (last_value) *last_value = last;
                 return -2;   /* external change */
-            if (shared < 0)
+            }
+            if (shared < 0) {
+                if (last_value) *last_value = last;
                 return -1;
+            }
         }
-        if ((cmd & mask) == want)
+        if ((cmd & mask) == want) {
+            if (last_value) *last_value = last;
             return 1;
+        }
         if (ops->delay_us)
             ops->delay_us(ctx, 1u);
     }
+    if (last_value) *last_value = last;
     return 0;
 }
 
 static inline int bt_b3b_poll_branch(const struct bt_b3b_ops *ops, void *ctx,
                                      struct bt_b3b_report *report, int want_on,
-                                     int check_shared)
+                                     int check_shared, uint32_t *last_value)
 {
+    uint32_t last = 0;
     for (unsigned i = 0; i < BT_B3B_POLL_LIMIT; i++) {
         uint32_t cbcr = 0;
-        if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CBCR, &cbcr))
+        if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CBCR, &cbcr)) {
+            if (last_value) *last_value = last;
             return -1;
+        }
+        last = cbcr;
         if (check_shared) {
             int shared = bt_b3b_shared_unchanged(ops, ctx, report);
-            if (shared == 0)
+            if (shared == 0) {
+                if (last_value) *last_value = last;
                 return -2;   /* external change */
-            if (shared < 0)
+            }
+            if (shared < 0) {
+                if (last_value) *last_value = last;
                 return -1;
+            }
         }
         enum bt_b3a_branch_state state = bt_b3a_branch_state(cbcr);
         if ((want_on && state == BT_B3A_BRANCH_ON) ||
-            (!want_on && state == BT_B3A_BRANCH_OFF))
+            (!want_on && state == BT_B3A_BRANCH_OFF)) {
+            if (last_value) *last_value = last;
             return 1;
+        }
         if (ops->delay_us)
             ops->delay_us(ctx, 1u);
     }
+    if (last_value) *last_value = last;
     return 0;
 }
 
@@ -212,7 +254,7 @@ static inline int bt_b3b_restore(const struct bt_b3b_ops *ops, void *ctx,
                       cbcr & (BT_B3B_CBCR_WRITABLE_MASK & ~1u),
                       BT_B3B_CBCR_WRITABLE_MASK))
         return 0;
-    if (bt_b3b_poll_branch(ops, ctx, report, 0, 0) != 1)
+    if (bt_b3b_poll_branch(ops, ctx, report, 0, 0, 0) != 1)
         return 0;
 
     if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CMD, &cmd))
@@ -241,7 +283,7 @@ static inline int bt_b3b_restore(const struct bt_b3b_ops *ops, void *ctx,
     if (!bt_b3b_write(ops, ctx, report, BT_B3B_OFF_CMD,
                       (cmd & 0x2u) | 0x1u, BT_B3B_CMD_WRITABLE_MASK))
         return 0;
-    if (bt_b3b_poll_cmd(ops, ctx, report, 0x1u, 0u, 0) != 1)
+    if (bt_b3b_poll_cmd(ops, ctx, report, 0x1u, 0u, 0, 0) != 1)
         return 0;
 
     if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CMD, &cmd))
@@ -292,6 +334,37 @@ static inline int bt_b3b_restore(const struct bt_b3b_ops *ops, void *ctx,
         return 0;
     if (((cmd >> 31) & 1u) != ((report->baseline_cmd >> 31) & 1u))
         return 0;
+    return 1;
+}
+
+static inline int bt_b3b_probe_uartdm(const struct bt_b3b_ops *ops, void *ctx,
+                                      struct bt_b3b_report *report)
+{
+    uint32_t value = 0;
+
+    if (!ops || !ops->uartdm_read || !report)
+        return 0;
+    report->uart_probe_attempted = 1;
+    report->uart_probe_reason = "mr1-read-failed";
+    if (ops->uartdm_read(ctx, BT_B3B_UARTDM_MR1, &value))
+        return 0;
+    if (bt_b3a_sentinel(value)) {
+        report->uart_probe_reason = "mr1-sentinel";
+        return 0;
+    }
+    report->uart_mr1 = value;
+
+    value = 0;
+    report->uart_probe_reason = "mr2-read-failed";
+    if (ops->uartdm_read(ctx, BT_B3B_UARTDM_MR2, &value))
+        return 0;
+    if (bt_b3a_sentinel(value)) {
+        report->uart_probe_reason = "mr2-sentinel";
+        return 0;
+    }
+    report->uart_mr2 = value;
+    report->uart_probe_ok = 1;
+    report->uart_probe_reason = "ok";
     return 1;
 }
 
@@ -437,7 +510,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_WRITE, "cfg-update",
                            "write-failed", 0);
     {
-        int p = bt_b3b_poll_cmd(ops, ctx, report, 0x1u, 0u, 1);
+        int p = bt_b3b_poll_cmd(ops, ctx, report, 0x1u, 0u, 1, &cmd);
         if (p == 1) { }
         else if (p == -2)
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_EXTERNAL,
@@ -455,6 +528,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
     if ((cfg & BT_B3B_CFG_WRITABLE_MASK) != BT_B3B_CFG_7P3728M)
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_VERIFY, "verify-cfg",
                            "cfg-mismatch", 0);
+    /* cmd now holds poll's final real CMD read (CONFIG_UPDATE clear). */
     bt_b3b_trace(ops, ctx, "cfg-updated", cfg, cmd);
 
     /* Enable RCG root and wait for status bit to clear. */
@@ -466,7 +540,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_WRITE, "root-on",
                            "write-failed", 0);
     {
-        int p = bt_b3b_poll_cmd(ops, ctx, report, 0x80000000u, 0u, 1);
+        int p = bt_b3b_poll_cmd(ops, ctx, report, 0x80000000u, 0u, 1, 0);
         if (p == 1) { }
         else if (p == -2)
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_EXTERNAL,
@@ -496,7 +570,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_WRITE, "branch-on",
                            "write-failed", 0);
     {
-        int p = bt_b3b_poll_branch(ops, ctx, report, 1, 1);
+        int p = bt_b3b_poll_branch(ops, ctx, report, 1, 1, 0);
         if (p == 1) { }
         else if (p == -2)
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_EXTERNAL,
@@ -542,6 +616,18 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
         bt_b3b_trace(ops, ctx, "observe", obs_cbcr, obs_cfg);
     }
 
+    /* Optional UARTDM MR1/MR2 read probe inside the verified-on window. */
+    if (ops->uartdm_read) {
+        if (!bt_b3b_probe_uartdm(ops, ctx, report)) {
+            return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_READ, "uartdm",
+                               report->uart_probe_reason
+                                   ? report->uart_probe_reason
+                                   : "read-failed",
+                               1);
+        }
+        bt_b3b_trace(ops, ctx, "uartdm", report->uart_mr1, report->uart_mr2);
+    }
+
     /* Disable branch, then root; a timeout here is unknown -> stop writing. */
     if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CBCR, &cbcr))
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_READ, "branch-off",
@@ -552,7 +638,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
         return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_WRITE, "branch-off",
                            "write-failed", 0);
     {
-        int p = bt_b3b_poll_branch(ops, ctx, report, 0, 1);
+        int p = bt_b3b_poll_branch(ops, ctx, report, 0, 1, &cbcr);
         if (p == 1) { }
         else if (p == -2)
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_EXTERNAL,
@@ -564,6 +650,7 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_TIMEOUT,
                                "branch-off", "branch-off-timeout", 0);
     }
+    /* cbcr is poll's final real read, so this trace is a post-off state. */
     bt_b3b_trace(ops, ctx, "branch-off", cbcr, 0u);
 
     if (!bt_b3b_read(ops, ctx, BT_B3B_OFF_CMD, &cmd))
