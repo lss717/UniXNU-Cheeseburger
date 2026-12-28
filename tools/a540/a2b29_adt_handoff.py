@@ -183,10 +183,12 @@ def bridge_source() -> str:
 #include <stddef.h>
 #include <string.h>
 #include "RpmObservation.h"
+#include "WindowSize.h"
 
 #define DARWIN_INPUT_COUNT 2
 #define DARWIN_INPUT_RECORD_SIZE 32
 typedef uint8_t UINT8;
+typedef char CHAR8;
 typedef uint32_t UINT32;
 typedef uint64_t UINT64;
 typedef size_t UINTN;
@@ -206,9 +208,9 @@ typedef struct {
 #define STATIC static
 #define CONST const
 #define VOID void
+#define OUT
 #define TRUE 1
 #define FALSE 0
-#define NULL ((void *)0)
 #define MAX_UINTN ((UINTN)~(UINTN)0)
 #define MAX_UINT64 ((UINT64)~(UINT64)0)
 #define EFI_PAGE_SIZE 4096u
