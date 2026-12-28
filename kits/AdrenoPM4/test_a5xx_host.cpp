@@ -195,6 +195,15 @@ int main()
     CHECK(mismatch_record->status == FenceState::Pending &&
           mismatch_model.inject_writeback(9u, 0xAAu) == CompletionEvent::WritebackCompleted);
 
+    CompletionModel late_irq_model;
+    FenceRecord *late_record = nullptr;
+    CHECK(late_irq_model.register_fence(7u, 7u, false, 0u, 0u, &late_record) == Status::Ok);
+    CHECK(late_irq_model.inject_writeback(7u, 7u) == CompletionEvent::WritebackCompleted);
+    CHECK(late_irq_model.inject_irq(7u) == CompletionEvent::IrqLateAfterCompletion &&
+          late_irq_model.inject_irq(7u) == CompletionEvent::IrqDuplicate);
+    CHECK(late_irq_model.inject_writeback(7u, 7u) == CompletionEvent::WritebackDuplicate &&
+          late_irq_model.completed_count() == 1u && late_record->duplicate_irq_count == 1u);
+
     std::printf("{");
     std::printf("\"v0\":{\"command_words\":"); print_words(v0);
     std::printf(",\"decoded_packets\":"); print_packets(v0.words.data(), v0.count, 8u);
@@ -250,7 +259,8 @@ int main()
                 old_generation, new_generation, completion_event_name(stale),
                 completion_event_name(fresh), fence_state_name(new_record->status),
                 reopen_model.stale_generation_events());
-    std::printf("\"sequence_wrap_completed\":%u,\"mismatch_then_complete\":true}",
+    std::printf("\"sequence_wrap_completed\":%u,\"mismatch_then_complete\":true,"
+                "\"late_irq_and_duplicate_writeback\":true}",
                 wrap_model.completed_count());
     std::printf("}\n");
     std::puts("PASS: reusable A5xx PM4/ring/IOVA/fence host core");

@@ -113,8 +113,9 @@ def compare(python_report: dict, cpp: dict) -> dict:
     for key in ("old_generation", "new_generation", "stale_writeback", "new_writeback", "new_status"):
         require(cpp_reopen[key] == py_reopen[key], f"reopen mismatch: {key}")
     require(cpp["completion_contract"]["sequence_wrap_completed"] == 2 and
-            cpp["completion_contract"]["mismatch_then_complete"] is True,
-            "C++ wrap/mismatch completion regression failed")
+            cpp["completion_contract"]["mismatch_then_complete"] is True and
+            cpp["completion_contract"]["late_irq_and_duplicate_writeback"] is True,
+            "C++ wrap/mismatch/late-IRQ completion regression failed")
     return {
         "python_vs_cpp_v0_equal": True,
         "python_vs_cpp_ring_equal": True,
