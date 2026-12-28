@@ -129,6 +129,7 @@ class LegacyExceptionPatchCompatibilityTests(unittest.TestCase):
             work=self.uefi / 'work',
             tree=self.uefi / 'tree',
             logs=self.uefi / 'logs',
+            firmware_clang_bin=str(self.uefi / 'clang-bin') + '/',
             board={'firmware': {
                 'backend': 'edk2-msm8998',
                 'name': 'edk2-msm8998',
@@ -143,14 +144,21 @@ class LegacyExceptionPatchCompatibilityTests(unittest.TestCase):
         fd.parent.mkdir(parents=True)
         fd.write_bytes(b'F')
         order = []
+        run_environments = []
+        def fake_run(*args, **kwargs):
+            order.append('run')
+            run_environments.append(kwargs['env'])
+
         with patch.object(firmware, 'tool'), \
              patch.object(firmware, 'git', return_value='1700000000'), \
              patch.object(firmware, '_normalize_legacy_exception_patch_source',
                           side_effect=lambda _uefi: order.append('normalize')), \
-             patch.object(firmware, 'run',
-                          side_effect=lambda *args, **kwargs: order.append('run')):
+             patch.object(firmware, 'run', side_effect=fake_run):
             firmware.build_edk2_msm8998(ctx, self.uefi)
         self.assertEqual(order, ['normalize', 'run'])
+        prefix = str(self.uefi / 'clang-bin')
+        self.assertTrue(run_environments[0]['PATH'].startswith(prefix + os.pathsep))
+        self.assertEqual(run_environments[0]['CLANG38_BIN'], prefix + '/')
 
 
 if __name__ == '__main__':

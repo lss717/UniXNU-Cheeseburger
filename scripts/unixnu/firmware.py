@@ -256,7 +256,13 @@ def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
     if getattr(ctx, 'firmware_clang_bin', None):
         env['CLANG_BIN'] = ctx.firmware_clang_bin
         # Legacy edk2-msm8998 tools_def files use CLANG38_BIN, including a trailing slash.
-        env['CLANG38_BIN'] = ctx.firmware_clang_bin.rstrip('/') + '/'
+        prefix = ctx.firmware_clang_bin.rstrip('/') + '/'
+        env['CLANG38_BIN'] = prefix
+        # tools_def passes -fuse-ld=lld to clang.  Put the selected compiler
+        # prefix first so a companion AArch64-capable ld.lld in that directory
+        # wins over an unrelated host linker on PATH.
+        env['PATH'] = os.pathsep.join(
+            [ctx.firmware_clang_bin.rstrip('/'), env.get('PATH', '')])
     env.setdefault('SOURCE_DATE_EPOCH', git(uefi, 'log', '-1', '--format=%ct').strip())
     run(command, cwd=uefi, env=env, log_file=ctx.logs / 'firmware.log')
     fd = fd_path(ctx, uefi, target)
