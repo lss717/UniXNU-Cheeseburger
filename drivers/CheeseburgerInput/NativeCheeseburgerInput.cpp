@@ -3643,9 +3643,9 @@ static void btB2PinSnapshot()
         IOLog("CB-BT2 done ok=0 reason=geometry\n");
         return;
     }
-    IOLog("CB-BT2 start base=%llx bytes=%u ro=1 pins=45-48\n",
+    IOLog("CB-BT2 start base=%llx bytes=%llu ro=1 pins=45-48\n",
           static_cast<unsigned long long>(BT_B2_TLMM_WINDOW_BASE),
-          BT_B2_TLMM_WINDOW_BYTES);
+          static_cast<unsigned long long>(BT_B2_TLMM_WINDOW_BYTES));
 
     IOMemoryMap *map = btB2MapReadOnly(BT_B2_TLMM_WINDOW_BASE,
                                        BT_B2_TLMM_WINDOW_BYTES);
