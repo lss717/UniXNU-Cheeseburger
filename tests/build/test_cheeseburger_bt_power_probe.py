@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -362,6 +363,7 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         # The transient -s selector is intentionally present on live adb
         # argv; the important guarantee is that it never appears in the file.
         self.assertTrue(any("SECRET-SERIAL-42" in " ".join(argv) for argv in recorded))
+        self.assertFalse(any("su -c " in " ".join(argv) for argv in recorded))
 
     def test_existing_but_unreadable_sysfs_fields_are_denied(self) -> None:
         outputs = _fake_outputs()
@@ -443,6 +445,32 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         self.assertEqual(report["device_tree_binding"]["binding_resolution"],
                          "mainline_dt_s4_runtime_delta_observed_s3_not_observed")
         self.assertTrue(report["device_tree_binding"]["s3_s4_same_physical_input"] == "not_proven")
+
+    def test_privileged_mode_uses_existing_su_only_for_fixed_readonly_commands(self) -> None:
+        outputs = _fake_outputs()
+        recorded: list[list[str]] = []
+
+        def fake_run(argv, *, timeout, max_bytes):
+            recorded.append(list(argv))
+            key = "get_state" if "get-state" in argv else argv[-1]
+            # In privileged mode the last argv is "su -c '<fixed command>'".
+            parts = shlex.split(key)
+            if len(parts) >= 3 and parts[0] == "su" and parts[1] == "-c":
+                key = parts[2]
+            return outputs[key]
+
+        with mock.patch.object(probe, "_run_process", side_effect=fake_run):
+            snap = probe.capture_snapshot(adb=["adb"], serial="S", privileged=True,
+                                          include_logs=False)
+        self.assertEqual(snap["board"]["match"]["match"], "expected")
+        for argv in recorded:
+            if "get-state" in argv:
+                self.assertNotIn("su -c ", " ".join(argv))
+            else:
+                self.assertTrue(argv[-1].startswith("su -c "), argv)
+                self.assertNotIn("settings put", argv[-1])
+                self.assertNotIn("setprop", argv[-1])
+                self.assertNotIn(">", argv[-1].replace("2>/dev/null", ""))
 
     def test_denied_regulator_access_is_insufficient_not_no_delta(self) -> None:
         boot = "2" * 64

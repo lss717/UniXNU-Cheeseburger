@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Read-only Android Bluetooth power/pin capture and offline three-phase diff.
 
-The capture side only runs a fixed allow-list of read-only adb commands.  It
-never invokes su, mounts debugfs, changes rfkill/settings, toggles Wi-Fi or
-Bluetooth, or writes any device file.  Raw FDT, boot_id and device serial are
+The capture side only runs a fixed allow-list of read-only adb commands.  By
+default it never invokes su.  With the explicit --privileged flag it uses an
+already-authorized on-device su only to run the same fixed read-only commands;
+it never roots the device, mounts debugfs, changes rfkill/settings, toggles
+Wi-Fi or Bluetooth, or writes any device file.  Raw FDT, boot_id and device serial are
 not persisted; only a sanitized hardware summary and a per-boot hash are kept.
 
 Typical authorized workflow (performed manually by the user/operator):
@@ -284,7 +286,8 @@ def _run_process(argv: Sequence[str], *, timeout: float, max_bytes: int) -> RunR
                      truncated=len(out) > max_bytes)
 
 
-def _adb_argv(adb: Sequence[str], serial: str | None, label: str) -> list[str]:
+def _adb_argv(adb: Sequence[str], serial: str | None, label: str, *,
+              privileged: bool = False) -> list[str]:
     if label not in COMMAND_SPECS:
         raise ProbeError(f"command label is not allow-listed: {label}")
     mode, command, _ = COMMAND_SPECS[label]
@@ -294,14 +297,16 @@ def _adb_argv(adb: Sequence[str], serial: str | None, label: str) -> list[str]:
     if mode is not None:
         argv.append(mode)
         if command is not None:
+            if privileged:
+                command = "su -c " + shlex.quote(command)
             argv.append(command)
     return argv
 
 
 def _run_adb(adb: Sequence[str], serial: str | None, label: str, *,
-             timeout: float, max_bytes: int) -> RunResult:
-    return _run_process(_adb_argv(adb, serial, label), timeout=timeout,
-                        max_bytes=max_bytes)
+             timeout: float, max_bytes: int, privileged: bool = False) -> RunResult:
+    return _run_process(_adb_argv(adb, serial, label, privileged=privileged),
+                        timeout=timeout, max_bytes=max_bytes)
 
 
 def _permission_text(stderr: bytes) -> bool:
@@ -673,12 +678,14 @@ def _board_match(board: dict[str, Any]) -> dict[str, Any]:
 def capture_snapshot(*, adb: Sequence[str] = ("adb",), serial: str | None = None,
                      phase: str = "unspecified", timeout: float = 30.0,
                      max_bytes: int = 2_000_000,
-                     include_logs: bool = True) -> dict[str, Any]:
+                     include_logs: bool = True,
+                     privileged: bool = False) -> dict[str, Any]:
     """Capture one read-only Android snapshot.  No device-side command writes."""
     sources: dict[str, Any] = {}
 
     def run(label: str, *, max_out: int = max_bytes) -> RunResult:
-        return _run_adb(adb, serial, label, timeout=timeout, max_bytes=max_out)
+        return _run_adb(adb, serial, label, timeout=timeout, max_bytes=max_out,
+                        privileged=privileged and label != "get_state")
 
     state_result = run("get_state", max_out=4096)
     sources["get_state"] = _source_meta(state_result, serial)
@@ -1354,6 +1361,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cap.add_argument("--max-bytes", type=int, default=2_000_000)
     cap.add_argument("--no-logs", action="store_true",
                      help="skip dmesg/logcat read-only excerpts")
+    cap.add_argument("--privileged", action="store_true",
+                     help="use an already-authorized su for the fixed read-only commands")
 
     dif = sub.add_parser("diff", help="diff off-before/on/off-after snapshots")
     dif.add_argument("--off-before", type=Path, required=True)
@@ -1367,7 +1376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             snapshot = capture_snapshot(
                 adb=_adb_from_arg(args.adb), serial=args.serial, phase=args.phase,
                 timeout=args.timeout, max_bytes=args.max_bytes,
-                include_logs=not args.no_logs)
+                include_logs=not args.no_logs, privileged=args.privileged)
             _write_json(args.output, snapshot)
             return 0
         report = diff_snapshots(

@@ -90,8 +90,10 @@ The files are intentionally split:
   recoverable stop and still restores the clock baseline.
 - `scripts/cheeseburger_bt_power_probe.py` is the B3c Android-side, read-only
   power/pin evidence tool.  `capture` uses only a fixed allow-list of `adb`
-  read commands (no `su`, `setprop`, settings/rfkill writes, debugfs mounts or
-  device writes) to summarize the live FDT Bluetooth supplies, regulator
+  read commands.  Default mode never invokes `su`; the explicit `--privileged`
+  option uses an already-authorized on-device `su` only for those same fixed
+  read commands and never roots, remounts, writes, or changes radios.  It
+  summarizes the live FDT Bluetooth supplies, regulator
   state/use-count and downstream `regulator_summary`, separate Bluetooth/Wi-Fi
   rfkill/net state, read-only Android `settings`/`dumpsys bluetooth_manager`
   switch state, clock and GPIO45-48 pinmux debugfs excerpts, and sanitized
@@ -172,6 +174,7 @@ python scripts/cheeseburger_bt_power_probe.py capture --phase off-before --outpu
 python scripts/cheeseburger_bt_power_probe.py capture --phase on --output on.json
 # user disables Bluetooth manually
 python scripts/cheeseburger_bt_power_probe.py capture --phase off-after --output off-after.json
+# already-authorized rooted/debug device may add --privileged to each capture
 python scripts/cheeseburger_bt_power_probe.py diff --off-before off-before.json --on on.json --off-after off-after.json --output diff.json
 ```
 
