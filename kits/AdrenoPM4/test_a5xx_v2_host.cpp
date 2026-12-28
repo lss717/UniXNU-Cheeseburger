@@ -206,7 +206,7 @@ int main(int argc, char **argv)
                     "\"wrap_pad_header\":%u,\"wrap_last_word\":%u,"
                     "\"atomic_rejected\":true,"
                     "\"atomic_wptr_after\":54,\"atomic_storage_unchanged\":true}",
-                    item.wrap_pad_header, kRingFill, kRingFill);
+                    kRingFill, item.wrap_pad_header, kRingFill);
         std::printf(",\"resources\":{\"valid\":true,\"misaligned_rejected\":true,"
                     "\"readonly_rejected\":true,\"outside_rejected\":true,"
                     "\"overlap_rejected\":true}");
@@ -226,7 +226,7 @@ int main(int argc, char **argv)
                 "\"host_golden_omits_marker5_wrapping\":true}",
                 kCpEventWriteOpcode, kMesaBlitEvent, kMesaCacheFlushTsEvent,
                 kHostGoldenCacheFlushFlags, kMesaFd5CacheFlushFlags);
-    std::printf("}}\n");
+    std::printf("}\n");
     std::puts("PASS: fixed-buffer A5xx V2 clear host core");
     return 0;
 }
