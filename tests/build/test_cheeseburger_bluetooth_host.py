@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys_path = str(ROOT / "scripts")
+import sys
+if sys_path not in sys.path:
+    sys.path.insert(0, sys_path)
+
+import cheeseburger_bluetooth_audit as bt_audit  # noqa: E402
+from unixnu.devicetree import node as adt_node  # noqa: E402
+
+
+def _compiler_command() -> list[str] | None:
+    env_cc = os.environ.get("CC")
+    if env_cc:
+        command = shlex.split(env_cc, posix=(os.name != "nt"))
+        if command and Path(command[0]).name.lower() in {"zig", "zig.exe"} and len(command) == 1:
+            command.append("cc")
+        return command or None
+    for name in ("zig", "clang", "gcc", "cc"):
+        found = shutil.which(name)
+        if found:
+            command = [found]
+            if Path(found).name.lower() in {"zig", "zig.exe"}:
+                command.append("cc")
+            return command
+    zig_name = "zig.exe" if os.name == "nt" else "zig"
+    local_zig = ROOT.parent / "img" / "wifi-w0-deps" / "ziglang" / zig_name
+    if local_zig.is_file():
+        return [str(local_zig), "cc"]
+    return None
+
+
+class BluetoothHostTests(unittest.TestCase):
+    def test_hci_version_host_replay(self) -> None:
+        compiler = _compiler_command()
+        if not compiler:
+            self.skipTest("no C compiler or Zig host compiler available")
+        suffix = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory(prefix="bt-hci-") as directory:
+            executable = Path(directory) / ("hci_version" + suffix)
+            compile_result = subprocess.run(
+                compiler + [
+                    "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    str(ROOT / "drivers/Bluetooth/tests/hci_version.c"),
+                    "-o", str(executable),
+                ],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(compile_result.returncode, 0,
+                             msg=compile_result.stdout + compile_result.stderr)
+            run_result = subprocess.run([str(executable)], capture_output=True,
+                                        text=True, timeout=10)
+            self.assertEqual(run_result.returncode, 0,
+                             msg=f"line {run_result.returncode}: {run_result.stdout}{run_result.stderr}")
+
+    def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
+        synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
+        self.assertTrue(bt_audit.audit_adt(synthetic)["has_bluetooth_or_uart_resources"])
+        clean = adt_node("chosen", [], [])
+        self.assertFalse(bt_audit.audit_adt(clean)["has_bluetooth_or_uart_resources"])
+
+    def test_b0_reference_audit(self) -> None:
+        parent = ROOT.parent
+        img = parent / "img"
+        evidence = parent / "CHEESEBURGER-BLUETOOTH-20G81.evidence.json"
+        peripheral = parent / "CHEESEBURGER-PERIPHERALS-20G81.evidence.json"
+        gpt = img / "ab-runs/a0-modem-evidence-20261227/a0-modem-gpt.json"
+        ops = img / "a7-boot-handoff-20261228/cheeseburger_23_O.01_200908.ops"
+        settings = img / "ab-runs/a3-inspect-923d3616-20261227-1715/offline-rescue-200908/settings.xml"
+        ota = parent / "镜像文件/OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip"
+        dtb = img / "vendor-kernel.dtb"
+        adt = img / "ab-runs/a6c-mss-rehearsal-b6757c04-20261227-2346/payload-adt.bin"
+        required = [evidence, peripheral, gpt, ops, settings, ota, dtb, adt]
+        if not all(path.is_file() for path in required):
+            self.skipTest("reference Bluetooth B0 inputs are not present")
+
+        class Args:
+            pass
+        args = Args()
+        args.evidence = str(evidence)
+        args.peripheral_evidence = str(peripheral)
+        args.gpt = str(gpt)
+        args.ops = str(ops)
+        args.settings = str(settings)
+        args.ota_zip = str(ota)
+        args.dtb = str(dtb)
+        args.adt = str(adt)
+        args.repo_root = str(ROOT)
+        dsc = parent / "dscache-20G81"
+        tools = parent / "tools/pymobiledevice3"
+        args.dscache = str(dsc) if dsc.is_dir() else None
+        args.python_tools = str(tools) if tools.is_dir() else None
+        args.mainline_dts = None
+
+        report = bt_audit.build_report(args)
+        self.assertTrue(report["conclusion"]["btfm_verified"])
+        self.assertTrue(report["conclusion"]["vendor_dtb_uart3_verified"])
+        self.assertTrue(report["conclusion"]["bluetoothd_disabled"])
+        self.assertFalse(report["conclusion"]["packaged_adt_has_uart_bluetooth"])
+        self.assertFalse(report["conclusion"]["independent_power_proven"])
+        self.assertEqual(report["conclusion"]["s3_vs_s4"], "unresolved")
+        self.assertEqual([c["file_count"] for c in report["containers"]], [8, 8])
+        uart = report["vendor_dtb"]["uart"]
+        self.assertEqual(uart["bam_tx_ep"], 4)
+        self.assertEqual(uart["bam_rx_ep"], 5)
+        self.assertEqual(uart["master_id"], 86)
+        self.assertEqual(uart["gic_spis"], [109, 238])
+        self.assertEqual(uart["wakeup_gpio"], 46)
+        supplies = {row["regulator_name"]: row for row in report["vendor_dtb"]["bluetooth_node"]["supplies"]}
+        self.assertEqual(supplies["pm8998_s3"]["min_microvolt"], 1352000)
+        self.assertEqual(report["vendor_dtb"]["rpm_dependency"]["supplies_under_rpm_smd"], 6)
+        self.assertFalse(report["current_tree"]["checked_in_resource_references"])
+        if report["dscache"].get("available"):
+            present = {row["path"] for row in report["dscache"]["images"] if row.get("present")}
+            self.assertIn("/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth", present)
+            self.assertIn("/System/Library/PrivateFrameworks/MobileBluetooth.framework/MobileBluetooth", present)
+
+        bad = json.loads(evidence.read_text(encoding="utf-8"))
+        modified = copy.deepcopy(bad)
+        modified["partition"]["first_lba"] += 1
+        with self.assertRaises(bt_audit.B0Error):
+            bt_audit.verify_gpt(modified, json.loads(gpt.read_text(encoding="utf-8")), gpt)
+
+
+if __name__ == "__main__":
+    unittest.main()
