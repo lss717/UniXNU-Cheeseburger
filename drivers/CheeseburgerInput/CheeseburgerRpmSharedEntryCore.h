@@ -742,6 +742,26 @@ public:
         return cleanupOwned(true, &clean);
     }
 
+    // Read authorization for the production port.  Reads are allowed only in
+    // two states:
+    //   * Authorized (before bind): the exclusive slot grant is still valid,
+    //     so the one read-only queue gate may run; or
+    //   * a live bound session with the same exact owner/binding identity and
+    //     a valid exclusive slot grant (normal polling and the unbind
+    //     snapshot during a clean release).
+    // Once the grant is revoked, even an owned session may no longer read.
+    bool readGranted(uintptr_t base, uint32_t offset) const
+    {
+        (void)base;
+        (void)offset;
+        if (slot_ == nullptr || slot_token_ == 0u ||
+            !slot_->validForGrant(RpmSessionRole::Production, slot_token_))
+            return false;
+        if (stage_ == RpmSharedStage::Authorized)
+            return true;
+        return ownsSession() && session_->bound();
+    }
+
     // Credential-carrying write gate for a future Native adapter that binds
     // RpmRingOps to this entry.  Only the live owner can use its grant; the
     // legacy role-only gate rejects the same lease.

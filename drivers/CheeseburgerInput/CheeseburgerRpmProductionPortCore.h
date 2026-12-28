@@ -56,6 +56,7 @@ public:
         reg_ = reg;
         irq_ = irq;
         wrote_ = false;
+        read_refused_ = false;
         write_refused_ = false;
         irq_refused_ = false;
         uncertain_ = false;
@@ -71,7 +72,22 @@ public:
         RpmProductionPort *port =
             static_cast<RpmProductionPort *>(context);
         if (port == nullptr || port->backend_.read32 == nullptr)
-            return 0u;
+            return 0xffffffffu;
+        if (port->read_refused_ || port->write_refused_ ||
+            port->irq_refused_ || port->uncertain_) {
+            port->read_refused_ = true;
+            return 0xffffffffu;
+        }
+        const bool allowed = port->entry_ != nullptr &&
+            port->entry_->readGranted(port->reg_, offset);
+        if (!allowed) {
+            // Never return 0 here: 0 is a valid empty-queue index and would
+            // be misinterpreted as a successful empty read.  0xffffffff is an
+            // invalid index so the ring gate fails and the latch propagates
+            // the fault to the adapter/runner.
+            port->read_refused_ = true;
+            return 0xffffffffu;
+        }
         ++port->reads_;
         return port->backend_.read32(port->backend_.context, offset);
     }
@@ -82,8 +98,8 @@ public:
             static_cast<RpmProductionPort *>(context);
         if (port == nullptr || port->backend_.write32 == nullptr)
             return;
-        if (port->write_refused_ || port->irq_refused_ ||
-            port->uncertain_)
+        if (port->read_refused_ || port->write_refused_ ||
+            port->irq_refused_ || port->uncertain_)
             return;
         const bool allowed = port->entry_ != nullptr &&
             port->entry_->writeGranted(
@@ -113,8 +129,8 @@ public:
             static_cast<RpmProductionPort *>(context);
         if (port == nullptr || port->backend_.notifyIrq == nullptr)
             return false;
-        if (port->write_refused_ || port->irq_refused_ ||
-            port->uncertain_)
+        if (port->read_refused_ || port->write_refused_ ||
+            port->irq_refused_ || port->uncertain_)
             return false;
         const bool allowed = port->entry_ != nullptr &&
             port->entry_->writeGranted(
@@ -142,8 +158,9 @@ public:
 
     bool failed() const
     {
-        return write_refused_ || irq_refused_ || uncertain_;
+        return read_refused_ || write_refused_ || irq_refused_ || uncertain_;
     }
+    bool readRefused() const { return read_refused_; }
     bool writeRefused() const { return write_refused_; }
     bool irqRefused() const { return irq_refused_; }
     bool uncertain() const { return uncertain_; }
@@ -158,6 +175,7 @@ private:
     uintptr_t reg_ = 0u;
     uintptr_t irq_ = 0u;
     bool wrote_ = false;
+    bool read_refused_ = false;
     bool write_refused_ = false;
     bool irq_refused_ = false;
     bool uncertain_ = false;

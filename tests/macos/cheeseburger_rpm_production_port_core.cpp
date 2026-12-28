@@ -112,6 +112,8 @@ struct FakeBackend {
     uint32_t backend_reads = 0u;
     uint32_t backend_writes = 0u;
     uint32_t backend_irqs = 0u;
+    uint32_t reads_at_revoke = 0u;
+    uint32_t writes_at_revoke = 0u;
 
     static uint32_t read32(void *context, uint32_t offset)
     {
@@ -127,6 +129,8 @@ struct FakeBackend {
         FakeRpmRing::write32(b->ring, offset, value);
         if (b->revoke_after_first_write) {
             b->revoke_after_first_write = false;
+            b->reads_at_revoke = b->backend_reads;
+            b->writes_at_revoke = b->backend_writes;
             (void)b->slot->releaseGrant(
                 rpmslot::RpmSessionRole::Production,
                 b->entry->exclusiveGrant());
@@ -289,9 +293,11 @@ static void test_normal_handshake_no_power_vote_and_release_order()
     const uint32_t rx_tail = f.fake.raw(f.fake.layout.rx);
     const uint32_t rx_head = f.fake.raw(f.fake.layout.rx + 4u);
     const uint32_t reads_before_finish = f.port.reads();
+    const uint32_t backend_reads_before_finish = f.backend.backend_reads;
     // finish() must release/abandon while the port is still mapped so unbind
     // can take its read-only queue snapshot, then the caller closes the port.
     assert(runner.finish());
+    assert(f.backend.backend_reads > backend_reads_before_finish);
     assert(runner.cleanRelease());
     assert(f.port.reads() > reads_before_finish);
     assert(!f.slot.valid());
@@ -305,11 +311,61 @@ static void test_normal_handshake_no_power_vote_and_release_order()
     // After release the adapter credential is gone: no further ring write or
     // IRQ is possible through the port.
     const uint32_t writes_before = f.fake.write_calls;
+    const uint32_t backend_reads_after_release = f.backend.backend_reads;
+    const uint32_t backend_writes_after_release = f.backend.backend_writes;
+    const uint32_t sentinel = f.port.read32(&f.port, 0x40u);
+    assert(sentinel == 0xffffffffu);
+    assert(f.port.readRefused());
+    assert(f.backend.backend_reads == backend_reads_after_release);
     f.port.write32(&f.port, 0x40u, 1u);
-    assert(f.port.writeRefused());
+    assert(f.port.failed());
     assert(!f.port.notifyIrq(&f.port));
     assert(f.fake.write_calls == writes_before);
+    assert(f.backend.backend_writes == backend_writes_after_release);
     assert(f.port.writes() == f.fake.write_calls);
+}
+
+static void test_prebind_read_authorization_and_revoke_sentinel()
+{
+    // Authorized but not yet bound: the read-only queue gate may read through
+    // the port (and only through a live exclusive grant).
+    {
+        Fixture f(true);
+        rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+        assert(f.entry.authorizeProduction(&blocker));
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Authorized);
+        f.port.reset(&f.entry, f.backend.backend(), 0x778000u, 0x17911008u);
+        f.fake.put(0x40u, 0x1234u);
+        const uint32_t reads = f.backend.backend_reads;
+        assert(f.port.read32(&f.port, 0x40u) == 0x1234u);
+        assert(f.backend.backend_reads == reads + 1u);
+        assert(!f.port.readRefused());
+        assert(f.entry.bindAuthorizedProduction(f.port.ops(), f.fake.layout));
+    }
+
+    // Revoked before bind: the pre-bind gate must not touch the backend and
+    // must return the invalid sentinel, which makes the queue gate fail
+    // (QueueInvalid) instead of looking like a zeroed empty queue.
+    {
+        Fixture f(true);
+        rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+        assert(f.entry.authorizeProduction(&blocker));
+        f.port.reset(&f.entry, f.backend.backend(), 0x778000u, 0x17911008u);
+        assert(f.slot.releaseGrant(rpmslot::RpmSessionRole::Production,
+                                   f.entry.exclusiveGrant()));
+        const uint32_t reads = f.backend.backend_reads;
+        const uint32_t writes = f.backend.backend_writes;
+        assert(!f.entry.bindAuthorizedProduction(f.port.ops(),
+                                                 f.fake.layout));
+        assert(f.entry.lastBlocker() ==
+               rpmshared::RpmSharedBlocker::QueueInvalid);
+        assert(f.port.readRefused());
+        assert(f.backend.backend_reads == reads &&
+               f.backend.backend_writes == writes);
+        assert(f.fake.irq_calls == 0u);
+        assert(f.port.read32(&f.port, 0x40u) == 0xffffffffu);
+        assert(f.backend.backend_reads == reads);
+    }
 }
 
 static void test_write_refusal_midframe_marks_uncertain_and_stops()
@@ -325,9 +381,14 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
     const uint32_t rx_tail_before = f.fake.raw(f.fake.layout.rx);
     assert(!runner.start(0u));
     assert(f.port.wrote());
+    assert(f.port.readRefused());
     assert(f.port.writeRefused());
     assert(f.port.uncertain());
     assert(f.port.writes() == 1u);
+    // From the moment of revocation the backend must see no further reads or
+    // writes: the ring readback and all later accesses are denied in the port.
+    assert(f.backend.backend_reads == f.backend.reads_at_revoke);
+    assert(f.backend.backend_writes == f.backend.writes_at_revoke);
     assert(f.fake.irq_calls == 0u);
     assert(f.fake.raw(f.fake.layout.tx) == tx_tail_before);
     assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
@@ -350,6 +411,8 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
     assert(!runner.finish());
     assert(f.fake.read_calls == reads_before_finish);
     assert(f.fake.write_calls == writes_before_finish);
+    assert(f.backend.backend_reads == f.backend.reads_at_revoke);
+    assert(f.backend.backend_writes == f.backend.writes_at_revoke);
     assert(!f.session.bound());
     assert(!f.session.exclusiveAccessClaimed());
     assert(!f.session.productionEnabled());
@@ -372,6 +435,9 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
     assert(!f.entry.sendVersionRequest());
     assert(!f.port.notifyIrq(&f.port));
     f.port.write32(&f.port, 0x40u, 3u);
+    assert(f.port.read32(&f.port, 0x40u) == 0xffffffffu);
+    assert(f.backend.backend_reads == f.backend.reads_at_revoke);
+    assert(f.backend.backend_writes == f.backend.writes_at_revoke);
     assert(f.fake.read_calls == reads_after_finish);
     assert(f.fake.write_calls == writes_after_finish);
     assert(f.fake.irq_calls == 0u);
@@ -473,6 +539,7 @@ int main()
     test_w1_compatibility_and_production_refusal();
     test_normal_handshake_no_power_vote_and_release_order();
     test_write_refusal_midframe_marks_uncertain_and_stops();
+    test_prebind_read_authorization_and_revoke_sentinel();
     test_irq_failure_stops_without_retry();
     test_timeout_abandons_without_retry();
     test_unknown_channel_data_stops_handshake();

@@ -145,7 +145,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "ownsSession()", "writeGranted", "exclusiveGrant",
             "sessionIdentityMatches()", "cleanupOwned(",
             "bound_generation_", "bound_binding_", "bound_claim_serial_",
-            "invalidateBindingWithoutIo", "SessionFaulted", "NoFrame",
+            "invalidateBindingWithoutIo", "SessionFaulted", "readGranted",
+            "NoFrame",
         ):
             self.assertIn(token, entry)
         # The facade never clears/resets an index, never silently swallows
@@ -200,7 +201,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
         for token in (
             "class RpmProductionPort", "RpmProductionBackend",
             "class RpmProductionHandshakeRunner", "writeGranted",
-            "write_refused_", "irq_refused_", "uncertain_", "wrote_",
+            "write_refused_", "irq_refused_", "read_refused_", "uncertain_",
+            "wrote_", "readGranted", "readRefused", "0xffffffffu",
             "sendVersionRequest", "release()", "abandon()",
             "rpmProductionHandshakeStageName",
             "RpmProductionHandshakeStage::PortRefused",
