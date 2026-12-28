@@ -97,7 +97,7 @@ int main()
     CHECK(low.allocate(0x10000u, 1u, 0x1000u, 0x1000u, 0x1000u,
                        true, true, &low_mapping) == Status::Ok);
     CHECK(low_mapping.address == 0x0000000100001000ULL &&
-          low_mapping.last == 0x000000010000FFFFULL);
+          low_mapping.last == 0x0000000100010FFFULL);
     const uint64_t rejected_boundaries[] = {
         low_mapping.address - 1u,
         low_mapping.address + low_mapping.size,
