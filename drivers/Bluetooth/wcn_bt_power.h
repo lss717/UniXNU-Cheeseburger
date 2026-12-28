@@ -549,108 +549,229 @@ wcn_bt_b3d_resource_desc(unsigned resource)
     return &table[resource];
 }
 
-/* Return values from a host apply callback.  Any value other than OK or
- * UNKNOWN is treated as a definite failure (the request did not take effect). */
-enum wcn_bt_b3d_apply_result {
-    WCN_BT_B3D_APPLY_OK = 0,
-    WCN_BT_B3D_APPLY_FAILED = -1,
-    WCN_BT_B3D_APPLY_UNKNOWN = -2
+/* -------------------------------------------------------------------------
+ * B3e: transaction-level PVT1 RPM power model.
+ *
+ * Stage 1 (above) maps the seven resources named by the PVT1 WCN3990 node.
+ * This section models request *transactions*, not independent field writes:
+ * an rpm-smd-regulator call may defer voltage/load in the child request,
+ * merge those dirty fields into a later enable/disable aggregate, send active
+ * before sleep, and choose acked versus no-ACK delivery per request.  The
+ * RF_CLK2_PIN path is separate: rpm_clk_prepare/unprepare sends active and
+ * sleep as two one-KVP ACK-waiting messages.
+ *
+ * This remains host-only.  submit() is a transport boundary; nothing here
+ * maps RPM memory, touches ranges, or calls SCM/RPM.
+ */
+
+#define WCN_BT_B3E_MAX_KVP 4u
+#define WCN_BT_B3E_CLIENT_BT 1u
+#define WCN_BT_B3E_CLIENT_OTHER 2u
+
+enum wcn_bt_b3e_status {
+    WCN_BT_B3E_OK = 0,
+    WCN_BT_B3E_ERR_ARG = -1,
+    WCN_BT_B3E_ERR_SESSION = -2,
+    WCN_BT_B3E_ERR_GENERATION = -3,
+    WCN_BT_B3E_ERR_BASELINE_SOURCE = -4,
+    WCN_BT_B3E_ERR_BASELINE_UNKNOWN = -5,
+    WCN_BT_B3E_ERR_SLEEP_UNKNOWN = -6,
+    WCN_BT_B3E_ERR_INVALID = -7,
+    WCN_BT_B3E_ERR_BUSY = -8,
+    WCN_BT_B3E_ERR_DUPLICATE = -9,
+    WCN_BT_B3E_ERR_NOT_HELD = -10,
+    WCN_BT_B3E_ERR_DELIVERY_FAILED = -11,
+    WCN_BT_B3E_ERR_DELIVERY_UNKNOWN = -12,
+    WCN_BT_B3E_ERR_ACK_CORRELATION = -13,
+    WCN_BT_B3E_ERR_ACK_STALE = -14,
+    WCN_BT_B3E_ERR_ACK_DUPLICATE = -15,
+    WCN_BT_B3E_ERR_ROLLBACK_FAILED = -16,
+    WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN = -17,
+    WCN_BT_B3E_ERR_UNKNOWN_STATE = -18
 };
 
-/* Android observations are intentionally representable so tests can prove
- * that they are rejected.  Only an explicitly established owner-boot or
- * owner-reconciled value is allowed to become an executable baseline. */
-enum wcn_bt_b3d_baseline_source {
-    WCN_BT_B3D_BASELINE_UNKNOWN = 0,
-    WCN_BT_B3D_BASELINE_ANDROID_SNAPSHOT,
-    WCN_BT_B3D_BASELINE_OWNER_BOOT,
-    WCN_BT_B3D_BASELINE_OWNER_RECONCILED
+enum wcn_bt_b3e_baseline_source {
+    WCN_BT_B3E_BASELINE_UNKNOWN = 0,
+    WCN_BT_B3E_BASELINE_ANDROID_SNAPSHOT,
+    WCN_BT_B3E_BASELINE_OWNER_BOOT,
+    WCN_BT_B3E_BASELINE_OWNER_RECONCILED
 };
 
-enum wcn_bt_b3d_status {
-    WCN_BT_B3D_OK = 0,
-    WCN_BT_B3D_ERR_ARG = -1,
-    WCN_BT_B3D_ERR_BASELINE_SOURCE = -2,
-    WCN_BT_B3D_ERR_BASELINE_UNKNOWN = -3,
-    WCN_BT_B3D_ERR_INVALID = -4,
-    WCN_BT_B3D_ERR_BUSY = -5,
-    WCN_BT_B3D_ERR_DUPLICATE = -6,
-    WCN_BT_B3D_ERR_NOT_HELD = -7,
-    WCN_BT_B3D_ERR_APPLY_FAILED = -8,
-    WCN_BT_B3D_ERR_APPLY_UNKNOWN = -9,
-    WCN_BT_B3D_ERR_ROLLBACK_FAILED = -10,
-    WCN_BT_B3D_ERR_ROLLBACK_UNKNOWN = -11,
-    WCN_BT_B3D_ERR_UNKNOWN_STATE = -12
+enum wcn_bt_b3e_sleep_state {
+    WCN_BT_B3E_SLEEP_UNKNOWN = 0,
+    WCN_BT_B3E_SLEEP_INHERITS_ACTIVE = 1, /* no independent sleep request sent */
+    WCN_BT_B3E_SLEEP_EXPLICIT = 2        /* independent sleep request was acked/accepted */
 };
 
-struct wcn_bt_b3d_setpoint {
-    uint8_t valid_mask;     /* field bits present in this request */
-    uint8_t enable;
-    uint32_t voltage_uv;
-    uint32_t load_ua;       /* regulator core/driver input in microamps */
-    uint8_t mode;
+enum wcn_bt_b3e_txn_kind {
+    WCN_BT_B3E_TXN_REGULATOR = 0,
+    WCN_BT_B3E_TXN_CLOCK = 1
 };
 
-struct wcn_bt_b3d_action {
+/* Delivery values are returned by submit() in delivery.status.  A successful
+ * no-ACK submit means the local sender accepted/queued the message and the
+ * vendor driver marks it valid; it is not evidence that RPM executed it. */
+enum wcn_bt_b3e_delivery_status {
+    WCN_BT_B3E_DELIVERY_ACKED = 1,
+    WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK = 2,
+    WCN_BT_B3E_DELIVERY_FAILED = -1,
+    WCN_BT_B3E_DELIVERY_UNKNOWN = -2,
+    WCN_BT_B3E_DELIVERY_STALE_ACK = -3,
+    WCN_BT_B3E_DELIVERY_DUPLICATE_ACK = -4
+};
+
+struct wcn_bt_b3e_kvp {
+    uint8_t field;
+    uint32_t key;
+    uint32_t value;
+};
+
+struct wcn_bt_b3e_txn {
+    uint64_t request_id;
+    uint32_t owner_session;
+    uint32_t owner_generation;
+    uint8_t client;
     uint8_t resource;
     uint8_t set;
-    uint8_t field;
-    uint8_t reserved;
-    uint32_t resource_type;  /* packed RPM resource-name string */
-    uint32_t resource_id;
-    uint32_t regulator_type; /* 0 LDO, 1 SMPS, 4 BOB, 0xff clock */
-    uint32_t key;            /* packed RPM KVP key */
-    uint32_t value;          /* enable or mode, uV, or mA as named by field */
+    uint8_t kind;
+    uint8_t ack_required;  /* regulator: rpm_vreg_ack_required(); clock: always 1 */
+    uint8_t kvp_count;
+    struct wcn_bt_b3e_kvp kvp[WCN_BT_B3E_MAX_KVP];
 };
 
-struct wcn_bt_b3d_cell {
+struct wcn_bt_b3e_delivery {
+    int status;
+    uint32_t owner_session;
+    uint32_t owner_generation;
+    uint64_t request_id;
+};
+
+typedef int (*wcn_bt_b3e_submit_fn)(void *ctx,
+                                    const struct wcn_bt_b3e_txn *txn,
+                                    struct wcn_bt_b3e_delivery *delivery);
+
+struct wcn_bt_b3d_setpoint {
+    uint8_t valid_mask;
+    uint8_t enable;
+    uint32_t voltage_uv;
+    uint32_t load_ua;
+    uint8_t mode;
+};
+struct wcn_bt_b3e_baseline {
+    struct wcn_bt_b3d_setpoint active;
+    struct wcn_bt_b3d_setpoint sleep;
+    uint8_t active_valid_mask;   /* fields previously valid/sent in active */
+    uint8_t sleep_valid_mask;    /* meaningful only for EXPLICIT */
+    uint8_t startup_pending_mask;/* e.g. BOB bobm=2 before first aggregate */
+    uint8_t sleep_pending_mask;  /* vendor aggr_req_sleep.modified cache */
+    uint8_t sleep_state;         /* enum wcn_bt_b3e_sleep_state */
+    uint8_t wait_for_ack_active;
+    uint8_t wait_for_ack_sleep;
+};
+
+struct wcn_bt_b3e_cell {
     uint8_t known;
     uint32_t wire;
 };
 
-typedef int (*wcn_bt_b3d_apply_fn)(void *ctx,
-                                    const struct wcn_bt_b3d_action *action);
-
-/* All state is host-only.  owner_session is an opaque, already-verified
- * identity supplied by the caller; binding it does not prove that an owner
- * exists on hardware.  A new boot must reinitialise the model. */
-struct wcn_bt_b3d_model {
-    wcn_bt_b3d_apply_fn apply;
-    void *ctx;
-    uint32_t owner_session;
-    uint8_t baseline_known[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
-    uint8_t baseline_source[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
-    uint8_t sleep_sent[WCN_BT_B3D_RESOURCE_COUNT];
-    struct wcn_bt_b3d_setpoint baseline[
-        WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
-    struct wcn_bt_b3d_setpoint consumer[
-        WCN_BT_B3D_CONSUMER_COUNT][WCN_BT_B3D_RESOURCE_COUNT]
-        [WCN_BT_B3D_SET_COUNT];
-    struct wcn_bt_b3d_cell current[
-        WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT]
-        [WCN_BT_B3D_FIELD_COUNT];
-    uint8_t bt_held;
-    uint8_t bt_demand_installed;
-    uint64_t unknown_mask;
-    uint64_t apply_calls;
+struct wcn_bt_b3e_counters {
+    uint64_t transactions;
+    uint64_t ack_required;
+    uint64_t queued_no_ack;
+    uint64_t definite_failed;
+    uint64_t unknown;
+    uint64_t stale_ack;
+    uint64_t duplicate_ack;
 };
 
-static inline int wcn_bt_b3d_source_is_owner(unsigned source)
-{
-    return source == WCN_BT_B3D_BASELINE_OWNER_BOOT ||
-           source == WCN_BT_B3D_BASELINE_OWNER_RECONCILED;
-}
+struct wcn_bt_b3e_model {
+    wcn_bt_b3e_submit_fn submit;
+    void *ctx;
+    uint8_t in_operation;
+    uint32_t owner_session;
+    uint32_t owner_generation;
+    uint64_t next_request_id;
 
-static inline uint64_t wcn_bt_b3d_unknown_bit(unsigned resource,
-                                                unsigned set,
-                                                unsigned field)
+    struct wcn_bt_b3e_baseline baseline[WCN_BT_B3D_RESOURCE_COUNT];
+    uint8_t baseline_known[WCN_BT_B3D_RESOURCE_COUNT];
+    uint8_t baseline_source[WCN_BT_B3D_RESOURCE_COUNT];
+    uint32_t baseline_session[WCN_BT_B3D_RESOURCE_COUNT];
+    uint32_t baseline_generation[WCN_BT_B3D_RESOURCE_COUNT];
+
+    struct wcn_bt_b3d_setpoint consumer[WCN_BT_B3D_CONSUMER_COUNT]
+                                               [WCN_BT_B3D_RESOURCE_COUNT]
+                                               [WCN_BT_B3D_SET_COUNT];
+    struct wcn_bt_b3e_cell current[WCN_BT_B3D_RESOURCE_COUNT]
+                                         [WCN_BT_B3D_SET_COUNT]
+                                         [WCN_BT_B3D_FIELD_COUNT];
+    uint8_t valid_mask[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
+    uint8_t modified_mask[WCN_BT_B3D_RESOURCE_COUNT];
+    uint8_t sleep_pending_mask[WCN_BT_B3D_RESOURCE_COUNT];
+    uint8_t sleep_sent[WCN_BT_B3D_RESOURCE_COUNT];
+    uint8_t wait_for_ack[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
+
+    uint8_t bt_held;
+    uint8_t bt_demand_installed;
+    uint8_t bt_on_mask;
+    uint8_t bt_touch_mask;
+    uint8_t clock_on;
+    uint64_t unknown_mask;
+    struct wcn_bt_b3e_counters counters;
+};
+
+static inline uint64_t wcn_bt_b3e_cell_bit(unsigned resource, unsigned set,
+                                            unsigned field)
 {
     unsigned index = ((resource * WCN_BT_B3D_SET_COUNT) + set) *
                      WCN_BT_B3D_FIELD_COUNT + field;
     return 1ULL << index;
 }
 
-static inline int wcn_bt_b3d_validate_setpoint(
+static inline int wcn_bt_b3e_source_is_owner(unsigned source)
+{
+    return source == WCN_BT_B3E_BASELINE_OWNER_BOOT ||
+           source == WCN_BT_B3E_BASELINE_OWNER_RECONCILED;
+}
+
+static inline int wcn_bt_b3d_setpoint_equal(
+    const struct wcn_bt_b3d_resource_desc *desc,
+    const struct wcn_bt_b3d_setpoint *a,
+    const struct wcn_bt_b3d_setpoint *b)
+{
+    if ((desc->supported_mask & WCN_BT_B3D_MASK_ENABLE) &&
+        a->enable != b->enable)
+        return 0;
+    if ((desc->supported_mask & WCN_BT_B3D_MASK_VOLTAGE) &&
+        a->voltage_uv != b->voltage_uv)
+        return 0;
+    if ((desc->supported_mask & WCN_BT_B3D_MASK_CURRENT) &&
+        a->load_ua != b->load_ua)
+        return 0;
+    if ((desc->supported_mask & WCN_BT_B3D_MASK_MODE) &&
+        a->mode != b->mode)
+        return 0;
+    return 1;
+}
+
+static inline uint32_t wcn_bt_b3e_wire_value(
+    const struct wcn_bt_b3d_resource_desc *desc, unsigned field,
+    const struct wcn_bt_b3d_setpoint *point)
+{
+    switch (field) {
+    case WCN_BT_B3D_FIELD_ENABLE: return point->enable;
+    case WCN_BT_B3D_FIELD_VOLTAGE: return point->voltage_uv;
+    case WCN_BT_B3D_FIELD_CURRENT: {
+        uint32_t value = point->load_ua / 1000u;
+        uint32_t max = desc->supported_mask & WCN_BT_B3D_MASK_CURRENT ?
+            0x1FFFu : 0u;
+        return value > max ? max : value;
+    }
+    case WCN_BT_B3D_FIELD_MODE: return point->mode;
+    default: return 0u;
+    }
+}
+
+static inline int wcn_bt_b3d_validate_point(
     const struct wcn_bt_b3d_resource_desc *desc,
     const struct wcn_bt_b3d_setpoint *point, int exact)
 {
@@ -660,8 +781,7 @@ static inline int wcn_bt_b3d_validate_setpoint(
         return 0;
     if (exact && point->valid_mask != desc->supported_mask)
         return 0;
-    if ((point->valid_mask & WCN_BT_B3D_MASK_ENABLE) &&
-        point->enable > 1u)
+    if ((point->valid_mask & WCN_BT_B3D_MASK_ENABLE) && point->enable > 1u)
         return 0;
     if ((point->valid_mask & WCN_BT_B3D_MASK_VOLTAGE) &&
         (point->voltage_uv < desc->min_microvolt ||
@@ -676,172 +796,175 @@ static inline int wcn_bt_b3d_validate_setpoint(
     return 1;
 }
 
-static inline struct wcn_bt_b3d_setpoint wcn_bt_b3d_clean_point(
-    const struct wcn_bt_b3d_resource_desc *desc,
-    const struct wcn_bt_b3d_setpoint *point)
-{
-    struct wcn_bt_b3d_setpoint clean;
-    memset(&clean, 0, sizeof(clean));
-    if (!desc || !point)
-        return clean;
-    clean.valid_mask = (uint8_t)(point->valid_mask & desc->supported_mask);
-    if (clean.valid_mask & WCN_BT_B3D_MASK_ENABLE)
-        clean.enable = point->enable;
-    if (clean.valid_mask & WCN_BT_B3D_MASK_VOLTAGE)
-        clean.voltage_uv = point->voltage_uv;
-    if (clean.valid_mask & WCN_BT_B3D_MASK_CURRENT)
-        clean.load_ua = point->load_ua;
-    if (clean.valid_mask & WCN_BT_B3D_MASK_MODE)
-        clean.mode = point->mode;
-    return clean;
-}
-
-static inline void wcn_bt_power_b3d_init(
-    struct wcn_bt_b3d_model *model, wcn_bt_b3d_apply_fn apply, void *ctx)
+static inline void wcn_bt_power_b3e_init(
+    struct wcn_bt_b3e_model *model, wcn_bt_b3e_submit_fn submit, void *ctx)
 {
     if (!model)
         return;
     memset(model, 0, sizeof(*model));
-    model->apply = apply;
+    model->submit = submit;
     model->ctx = ctx;
+    model->next_request_id = 1u;
 }
 
-/* Bind the verified owner/session before installing any baseline.  Binding is
- * deliberately one-shot in this offline model.  It is a host precondition,
- * not evidence that the production system actually satisfies global RPM
- * single-owner requirements. */
-static inline int wcn_bt_power_b3d_bind_owner_session(
-    struct wcn_bt_b3d_model *model, uint32_t session)
+static inline int wcn_bt_power_b3e_bind_owner(
+    struct wcn_bt_b3e_model *model, uint32_t session, uint32_t generation)
 {
-    if (!model || session == 0u)
-        return WCN_BT_B3D_ERR_ARG;
-    if (model->owner_session != 0u)
-        return WCN_BT_B3D_ERR_BUSY;
+    if (!model || !session || !generation)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->owner_session || model->owner_generation)
+        return WCN_BT_B3E_ERR_BUSY;
     model->owner_session = session;
-    return WCN_BT_B3D_OK;
+    model->owner_generation = generation;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_b3d_any_consumer_for_set(
-    const struct wcn_bt_b3d_model *model, unsigned resource, unsigned set)
+static inline int wcn_bt_power_b3e_set_baseline(
+    struct wcn_bt_b3e_model *model, unsigned resource,
+    const struct wcn_bt_b3e_baseline *baseline, unsigned source,
+    uint32_t session, uint32_t generation)
 {
-    for (unsigned consumer = 0; consumer < WCN_BT_B3D_CONSUMER_COUNT;
-         consumer++) {
-        if (model->consumer[consumer][resource][set].valid_mask)
-            return 1;
-    }
-    return 0;
-}
+    if (!model || !baseline || resource >= WCN_BT_B3D_RESOURCE_COUNT)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    if (!model->owner_session || !model->owner_generation)
+        return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
+    if (session != model->owner_session)
+        return WCN_BT_B3E_ERR_SESSION;
+    if (generation != model->owner_generation)
+        return WCN_BT_B3E_ERR_GENERATION;
+    if (!wcn_bt_b3e_source_is_owner(source))
+        return WCN_BT_B3E_ERR_BASELINE_SOURCE;
+    if (model->baseline_known[resource])
+        return WCN_BT_B3E_ERR_DUPLICATE;
 
-static inline int wcn_bt_power_b3d_set_baseline(
-    struct wcn_bt_b3d_model *model, unsigned resource, unsigned set,
-    const struct wcn_bt_b3d_setpoint *point, unsigned source)
-{
-    if (!model || !point || resource >= WCN_BT_B3D_RESOURCE_COUNT ||
-        set >= WCN_BT_B3D_SET_COUNT)
-        return WCN_BT_B3D_ERR_ARG;
-    if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
-    if (!wcn_bt_b3d_source_is_owner(source))
-        return WCN_BT_B3D_ERR_BASELINE_SOURCE;
-    if (!model->owner_session)
-        return WCN_BT_B3D_ERR_BASELINE_UNKNOWN;
     const struct wcn_bt_b3d_resource_desc *desc =
         wcn_bt_b3d_resource_desc(resource);
-    if (!desc || !(desc->qcom_set & (1u << set)))
-        return WCN_BT_B3D_ERR_ARG;
-    if (!wcn_bt_b3d_validate_setpoint(desc, point, 1))
-        return WCN_BT_B3D_ERR_INVALID;
-    if (model->baseline_known[resource][set])
-        return WCN_BT_B3D_ERR_DUPLICATE;
-    if (wcn_bt_b3d_any_consumer_for_set(model, resource, set))
-        return WCN_BT_B3D_ERR_BUSY;
+    if (!desc)
+        return WCN_BT_B3E_ERR_ARG;
+    if (!wcn_bt_b3d_validate_point(desc, &baseline->active, 1) ||
+        !wcn_bt_b3d_validate_point(desc, &baseline->sleep, 1))
+        return WCN_BT_B3E_ERR_INVALID;
+    if (baseline->active_valid_mask & (uint8_t)~desc->supported_mask)
+        return WCN_BT_B3E_ERR_INVALID;
+    if (baseline->sleep_valid_mask & (uint8_t)~desc->supported_mask)
+        return WCN_BT_B3E_ERR_INVALID;
+    if (baseline->startup_pending_mask & (uint8_t)~desc->supported_mask)
+        return WCN_BT_B3E_ERR_INVALID;
+    if (baseline->sleep_pending_mask & (uint8_t)~desc->supported_mask)
+        return WCN_BT_B3E_ERR_INVALID;
+    if (baseline->wait_for_ack_active > 1u ||
+        baseline->wait_for_ack_sleep > 1u)
+        return WCN_BT_B3E_ERR_INVALID;
 
-    model->baseline[resource][set] =
-        wcn_bt_b3d_clean_point(desc, point);
-    model->baseline_known[resource][set] = 1u;
-    model->baseline_source[resource][set] = (uint8_t)source;
+    if (baseline->sleep_state == WCN_BT_B3E_SLEEP_UNKNOWN)
+        return WCN_BT_B3E_ERR_SLEEP_UNKNOWN;
+    if (baseline->sleep_state == WCN_BT_B3E_SLEEP_INHERITS_ACTIVE) {
+        if (baseline->sleep_valid_mask != 0u)
+            return WCN_BT_B3E_ERR_INVALID;
+        if (!wcn_bt_b3d_setpoint_equal(desc, &baseline->active,
+                                       &baseline->sleep))
+            return WCN_BT_B3E_ERR_INVALID;
+    } else if (baseline->sleep_state != WCN_BT_B3E_SLEEP_EXPLICIT) {
+        return WCN_BT_B3E_ERR_INVALID;
+    }
 
-    const struct wcn_bt_b3d_setpoint *base =
-        &model->baseline[resource][set];
-    if (desc->supported_mask & WCN_BT_B3D_MASK_ENABLE) {
-        model->current[resource][set][WCN_BT_B3D_FIELD_ENABLE].known = 1u;
-        model->current[resource][set][WCN_BT_B3D_FIELD_ENABLE].wire =
-            base->enable;
+    if (desc->is_clock) {
+        /* rpm_clk_prepare's last-active/last-sleep votes are only safe to
+         * override when both cache values are known. */
+        if (baseline->sleep_state != WCN_BT_B3E_SLEEP_EXPLICIT ||
+            !(baseline->active_valid_mask & WCN_BT_B3D_MASK_ENABLE) ||
+            !(baseline->sleep_valid_mask & WCN_BT_B3D_MASK_ENABLE))
+            return WCN_BT_B3E_ERR_SLEEP_UNKNOWN;
     }
-    if (desc->supported_mask & WCN_BT_B3D_MASK_VOLTAGE) {
-        model->current[resource][set][WCN_BT_B3D_FIELD_VOLTAGE].known = 1u;
-        model->current[resource][set][WCN_BT_B3D_FIELD_VOLTAGE].wire =
-            base->voltage_uv;
+
+    model->baseline[resource] = *baseline;
+    model->baseline_known[resource] = 1u;
+    model->baseline_source[resource] = (uint8_t)source;
+    model->baseline_session[resource] = session;
+    model->baseline_generation[resource] = generation;
+    model->valid_mask[resource][WCN_BT_B3D_SET_ACTIVE] =
+        baseline->active_valid_mask;
+    model->valid_mask[resource][WCN_BT_B3D_SET_SLEEP] =
+        baseline->sleep_state == WCN_BT_B3E_SLEEP_EXPLICIT ?
+            baseline->sleep_valid_mask : 0u;
+    model->modified_mask[resource] = baseline->startup_pending_mask;
+    model->sleep_pending_mask[resource] = baseline->sleep_pending_mask;
+    model->sleep_sent[resource] =
+        baseline->sleep_state == WCN_BT_B3E_SLEEP_EXPLICIT ? 1u : 0u;
+    model->wait_for_ack[resource][WCN_BT_B3D_SET_ACTIVE] =
+        baseline->wait_for_ack_active;
+    model->wait_for_ack[resource][WCN_BT_B3D_SET_SLEEP] =
+        baseline->wait_for_ack_sleep;
+
+    for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
+        const struct wcn_bt_b3d_setpoint *point = set ==
+            WCN_BT_B3D_SET_ACTIVE ? &baseline->active : &baseline->sleep;
+        for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT; field++) {
+            if (!(desc->supported_mask & WCN_BT_B3D_BIT(field)))
+                continue;
+            model->current[resource][set][field].known = 1u;
+            model->current[resource][set][field].wire =
+                wcn_bt_b3e_wire_value(desc, field, point);
+        }
     }
-    if (desc->supported_mask & WCN_BT_B3D_MASK_CURRENT) {
-        uint32_t milliamp = base->load_ua / 1000u;
-        if (milliamp > 0x1FFFu)
-            milliamp = 0x1FFFu;
-        model->current[resource][set][WCN_BT_B3D_FIELD_CURRENT].known = 1u;
-        model->current[resource][set][WCN_BT_B3D_FIELD_CURRENT].wire =
-            milliamp;
-    }
-    if (desc->supported_mask & WCN_BT_B3D_MASK_MODE) {
-        model->current[resource][set][WCN_BT_B3D_FIELD_MODE].known = 1u;
-        model->current[resource][set][WCN_BT_B3D_FIELD_MODE].wire =
-            base->mode;
-    }
-    return WCN_BT_B3D_OK;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_power_b3d_set_consumer(
-    struct wcn_bt_b3d_model *model, unsigned consumer, unsigned resource,
+static inline int wcn_bt_power_b3e_set_consumer(
+    struct wcn_bt_b3e_model *model, unsigned consumer, unsigned resource,
     unsigned set, const struct wcn_bt_b3d_setpoint *point)
 {
     if (!model || !point || consumer == WCN_BT_B3D_BT_CONSUMER ||
         consumer >= WCN_BT_B3D_CONSUMER_COUNT ||
         resource >= WCN_BT_B3D_RESOURCE_COUNT ||
         set >= WCN_BT_B3D_SET_COUNT)
-        return WCN_BT_B3D_ERR_ARG;
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
     if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
     const struct wcn_bt_b3d_resource_desc *desc =
         wcn_bt_b3d_resource_desc(resource);
     if (!desc || !(desc->qcom_set & (1u << set)))
-        return WCN_BT_B3D_ERR_ARG;
-    if (!model->baseline_known[resource][set] ||
-        !wcn_bt_b3d_source_is_owner(
-            model->baseline_source[resource][set]))
-        return WCN_BT_B3D_ERR_BASELINE_UNKNOWN;
-    if (!wcn_bt_b3d_validate_setpoint(desc, point, 0))
-        return WCN_BT_B3D_ERR_INVALID;
-
-    model->consumer[consumer][resource][set] =
-        wcn_bt_b3d_clean_point(desc, point);
-    return WCN_BT_B3D_OK;
+        return WCN_BT_B3E_ERR_ARG;
+    if (!model->baseline_known[resource])
+        return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
+    if (!wcn_bt_b3d_validate_point(desc, point, 0))
+        return WCN_BT_B3E_ERR_INVALID;
+    model->consumer[consumer][resource][set] = *point;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_power_b3d_clear_consumer(
-    struct wcn_bt_b3d_model *model, unsigned consumer, unsigned resource,
+static inline int wcn_bt_power_b3e_clear_consumer(
+    struct wcn_bt_b3e_model *model, unsigned consumer, unsigned resource,
     unsigned set)
 {
     if (!model || consumer == WCN_BT_B3D_BT_CONSUMER ||
         consumer >= WCN_BT_B3D_CONSUMER_COUNT ||
         resource >= WCN_BT_B3D_RESOURCE_COUNT ||
         set >= WCN_BT_B3D_SET_COUNT)
-        return WCN_BT_B3D_ERR_ARG;
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
     if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
     memset(&model->consumer[consumer][resource][set], 0,
            sizeof(model->consumer[consumer][resource][set]));
-    return WCN_BT_B3D_OK;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_b3d_compute_desired(
-    const struct wcn_bt_b3d_model *model, unsigned resource, unsigned set,
+static inline int wcn_bt_b3e_desired(
+    const struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
     uint32_t desired[WCN_BT_B3D_FIELD_COUNT])
 {
     const struct wcn_bt_b3d_resource_desc *desc =
         wcn_bt_b3d_resource_desc(resource);
-    if (!desc)
-        return WCN_BT_B3D_ERR_ARG;
-    const struct wcn_bt_b3d_setpoint *base =
-        &model->baseline[resource][set];
+    if (!desc || !model->baseline_known[resource])
+        return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
+    const struct wcn_bt_b3d_setpoint *base = set == WCN_BT_B3D_SET_ACTIVE ?
+        &model->baseline[resource].active : &model->baseline[resource].sleep;
     uint32_t enable = base->enable;
     uint32_t voltage = base->voltage_uv;
     uint32_t mode = base->mode;
@@ -851,10 +974,8 @@ static inline int wcn_bt_b3d_compute_desired(
          consumer++) {
         const struct wcn_bt_b3d_setpoint *point =
             &model->consumer[consumer][resource][set];
-        if (!wcn_bt_b3d_validate_setpoint(desc, point, 0))
-            return WCN_BT_B3D_ERR_INVALID;
-        if (!point->valid_mask)
-            continue;
+        if (!wcn_bt_b3d_validate_point(desc, point, 0))
+            return WCN_BT_B3E_ERR_INVALID;
         if ((point->valid_mask & WCN_BT_B3D_MASK_ENABLE) &&
             point->enable > enable)
             enable = point->enable;
@@ -868,17 +989,33 @@ static inline int wcn_bt_b3d_compute_desired(
             mode = point->mode;
     }
 
-    uint32_t current_ma = (uint32_t)(total_load_ua / 1000u);
-    if (total_load_ua / 1000u > 0x1FFFu)
-        current_ma = 0x1FFFu;
+    uint64_t current_ma64 = total_load_ua / 1000u;
+    uint32_t current_ma = current_ma64 > 0x1FFFu ?
+        0x1FFFu : (uint32_t)current_ma64;
     desired[WCN_BT_B3D_FIELD_ENABLE] = enable;
     desired[WCN_BT_B3D_FIELD_VOLTAGE] = voltage;
     desired[WCN_BT_B3D_FIELD_CURRENT] = current_ma;
     desired[WCN_BT_B3D_FIELD_MODE] = mode;
-    return WCN_BT_B3D_OK;
+    return WCN_BT_B3E_OK;
 }
 
-static inline uint32_t wcn_bt_b3d_field_key(
+static inline int wcn_bt_b3e_all_baselines_ready(
+    const struct wcn_bt_b3e_model *model)
+{
+    if (!model || !model->owner_session || !model->owner_generation)
+        return 0;
+    for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
+         resource++) {
+        if (!model->baseline_known[resource] ||
+            !wcn_bt_b3e_source_is_owner(model->baseline_source[resource]) ||
+            model->baseline_session[resource] != model->owner_session ||
+            model->baseline_generation[resource] != model->owner_generation)
+            return 0;
+    }
+    return 1;
+}
+
+static inline uint32_t wcn_bt_b3e_key_for_field(
     const struct wcn_bt_b3d_resource_desc *desc, unsigned field)
 {
     switch (field) {
@@ -890,186 +1027,500 @@ static inline uint32_t wcn_bt_b3d_field_key(
     }
 }
 
-/* Reconcile all model consumers to the RPM wire representation.
- *
- * Active is always considered first.  A regulator sleep set is sent only when
- * the vendor rpm-smd-regulator logic would send it: its target differs from
- * active, or a sleep request was already sent for that resource.  The direct
- * rpm clock-buffer path always votes both active and sleep.  This mirrors
- * LineageOS 9932c9e3 rather than inventing a fixed "both sets every time"
- * request sequence. */
-static inline int wcn_bt_power_b3d_reconcile(
-    struct wcn_bt_b3d_model *model, int reverse_resources)
+static inline int wcn_bt_b3e_is_power_level_field(unsigned field)
 {
-    if (!model)
-        return WCN_BT_B3D_ERR_ARG;
-    if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
-    if (!model->owner_session)
-        return WCN_BT_B3D_ERR_BASELINE_UNKNOWN;
+    return field == WCN_BT_B3D_FIELD_ENABLE ||
+           field == WCN_BT_B3D_FIELD_VOLTAGE ||
+           field == WCN_BT_B3D_FIELD_CURRENT;
+}
 
-    uint32_t desired[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT]
-                     [WCN_BT_B3D_FIELD_COUNT];
-    uint8_t send_sleep[WCN_BT_B3D_RESOURCE_COUNT];
-    memset(desired, 0, sizeof(desired));
-    memset(send_sleep, 0, sizeof(send_sleep));
+/* rpm_vreg_check_modified_requests(): only changed values or previously
+ * invalid fields survive into the wire request. */
+static inline unsigned wcn_bt_b3e_filter_modified(
+    const struct wcn_bt_b3e_model *model,
+    const struct wcn_bt_b3d_resource_desc *desc, unsigned resource,
+    unsigned set, const uint32_t desired[WCN_BT_B3D_FIELD_COUNT],
+    unsigned modified)
+{
+    unsigned out = 0u;
+    for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT; field++) {
+        unsigned bit = WCN_BT_B3D_BIT(field);
+        if (!(desc->supported_mask & bit) || !(modified & bit))
+            continue;
+        if (!(model->valid_mask[resource][set] & bit) ||
+            model->current[resource][set][field].wire != desired[field])
+            out |= bit;
+    }
+    return out;
+}
 
-    /* Preflight every resource/set/field before invoking the callback. */
-    for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
-         resource++) {
-        const struct wcn_bt_b3d_resource_desc *desc =
-            wcn_bt_b3d_resource_desc(resource);
-        if (!desc)
-            return WCN_BT_B3D_ERR_INVALID;
-        unsigned participating = 0;
-        for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
-            if (!(desc->qcom_set & (1u << set)))
-                continue;
-            participating++;
-            if (!model->baseline_known[resource][set] ||
-                !wcn_bt_b3d_source_is_owner(
-                    model->baseline_source[resource][set]))
-                return WCN_BT_B3D_ERR_BASELINE_UNKNOWN;
-            if (!wcn_bt_b3d_validate_setpoint(
-                    desc, &model->baseline[resource][set], 1))
-                return WCN_BT_B3D_ERR_INVALID;
-            int rc = wcn_bt_b3d_compute_desired(
-                model, resource, set, desired[resource][set]);
-            if (rc != WCN_BT_B3D_OK)
-                return rc;
-            for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT;
-                 field++) {
-                if (!(desc->supported_mask & WCN_BT_B3D_BIT(field)))
-                    continue;
-                if (!model->current[resource][set][field].known)
-                    return WCN_BT_B3D_ERR_UNKNOWN_STATE;
-            }
-        }
-        if (!participating)
-            return WCN_BT_B3D_ERR_INVALID;
+static inline int wcn_bt_b3e_ack_required(
+    const struct wcn_bt_b3e_model *model,
+    const struct wcn_bt_b3d_resource_desc *desc, unsigned resource,
+    unsigned set, unsigned changed,
+    const uint32_t desired[WCN_BT_B3D_FIELD_COUNT])
+{
+    (void)desc;
+    if (model->wait_for_ack[resource][set])
+        return 1;
+    for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT; field++) {
+        unsigned bit = WCN_BT_B3D_BIT(field);
+        if (!(changed & bit))
+            continue;
+        if ((model->valid_mask[resource][set] & bit) &&
+            wcn_bt_b3e_is_power_level_field(field) &&
+            desired[field] <=
+                model->current[resource][set][field].wire)
+            continue;
+        return 1;
+    }
+    return 0;
+}
 
-        if (desc->is_clock) {
-            send_sleep[resource] = 1u;
-        } else if (desc->qcom_set & (1u << WCN_BT_B3D_SET_SLEEP)) {
-            send_sleep[resource] = model->sleep_sent[resource];
-            for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT;
-                 field++) {
-                if ((desc->supported_mask &
-                     WCN_BT_B3D_BIT(field)) &&
-                    desired[resource][WCN_BT_B3D_SET_ACTIVE][field] !=
-                    desired[resource][WCN_BT_B3D_SET_SLEEP][field]) {
-                    send_sleep[resource] = 1u;
-                    break;
-                }
-            }
-        }
+static inline int wcn_bt_b3e_build_regulator_txn(
+    const struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
+    unsigned changed, const uint32_t desired[WCN_BT_B3D_FIELD_COUNT],
+    uint8_t client, struct wcn_bt_b3e_txn *txn)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    static const uint8_t smps_order[] = {
+        WCN_BT_B3D_FIELD_ENABLE, WCN_BT_B3D_FIELD_VOLTAGE,
+        WCN_BT_B3D_FIELD_CURRENT, WCN_BT_B3D_FIELD_MODE
+    };
+    static const uint8_t bob_order[] = {
+        WCN_BT_B3D_FIELD_ENABLE, WCN_BT_B3D_FIELD_MODE,
+        WCN_BT_B3D_FIELD_VOLTAGE
+    };
+    if (!desc || !txn)
+        return WCN_BT_B3E_ERR_ARG;
+    memset(txn, 0, sizeof(*txn));
+    txn->owner_session = model->owner_session;
+    txn->owner_generation = model->owner_generation;
+    txn->client = client;
+    txn->resource = (uint8_t)resource;
+    txn->set = (uint8_t)set;
+    txn->kind = WCN_BT_B3E_TXN_REGULATOR;
+    txn->ack_required = (uint8_t)wcn_bt_b3e_ack_required(
+        model, desc, resource, set, changed, desired);
+
+    const uint8_t *order = desc->regulator_type == 4u ? bob_order : smps_order;
+    unsigned order_count = desc->regulator_type == 4u ? 3u : 4u;
+    for (unsigned i = 0; i < order_count; i++) {
+        unsigned field = order[i];
+        unsigned bit = WCN_BT_B3D_BIT(field);
+        if (!(desc->supported_mask & bit) || !(changed & bit))
+            continue;
+        if (txn->kvp_count >= WCN_BT_B3E_MAX_KVP)
+            return WCN_BT_B3E_ERR_INVALID;
+        struct wcn_bt_b3e_kvp *kvp = &txn->kvp[txn->kvp_count++];
+        kvp->field = (uint8_t)field;
+        kvp->key = wcn_bt_b3e_key_for_field(desc, field);
+        kvp->value = desired[field];
+    }
+    return txn->kvp_count ? WCN_BT_B3E_OK : WCN_BT_B3E_ERR_ARG;
+}
+
+static inline void wcn_bt_b3e_mark_unknown(
+    struct wcn_bt_b3e_model *model, const struct wcn_bt_b3e_txn *txn)
+{
+    for (unsigned i = 0; i < txn->kvp_count; i++) {
+        model->unknown_mask |= wcn_bt_b3e_cell_bit(
+            txn->resource, txn->set, txn->kvp[i].field);
+        model->valid_mask[txn->resource][txn->set] &=
+            (uint8_t)~WCN_BT_B3D_BIT(txn->kvp[i].field);
+        model->current[txn->resource][txn->set][txn->kvp[i].field].known = 0u;
+    }
+}
+
+/* Submit one already-formed RPM transaction.  It validates the ACK tuple, so
+ * a response from another session/generation or a reused request id cannot
+ * mutate this model.  A definite negative delivery leaves committed state
+ * unchanged; timeout/stale/duplicate delivery poisons the affected cells and
+ * prevents every subsequent write. */
+static inline int wcn_bt_b3e_submit_txn(
+    struct wcn_bt_b3e_model *model, struct wcn_bt_b3e_txn *txn)
+{
+    if (!model || !txn || !model->submit)
+        return WCN_BT_B3E_ERR_ARG;
+    txn->request_id = model->next_request_id++;
+    model->counters.transactions++;
+    if (txn->ack_required)
+        model->counters.ack_required++;
+
+    struct wcn_bt_b3e_delivery delivery;
+    memset(&delivery, 0, sizeof(delivery));
+    delivery.status = WCN_BT_B3E_DELIVERY_UNKNOWN;
+    int rc = model->submit(model->ctx, txn, &delivery);
+    if (rc != 0) {
+        model->counters.unknown++;
+        wcn_bt_b3e_mark_unknown(model, txn);
+        return WCN_BT_B3E_ERR_DELIVERY_UNKNOWN;
     }
 
-    int have_change = 0;
-    for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
-         resource++) {
-        const struct wcn_bt_b3d_resource_desc *desc =
-            wcn_bt_b3d_resource_desc(resource);
-        for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
-            if (!(desc->qcom_set & (1u << set)) ||
-                (set == WCN_BT_B3D_SET_SLEEP && !send_sleep[resource]))
-                continue;
-            for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT;
-                 field++) {
-                if (!(desc->supported_mask & WCN_BT_B3D_BIT(field)))
-                    continue;
-                if (model->current[resource][set][field].wire !=
-                    desired[resource][set][field]) {
-                    have_change = 1;
-                    break;
-                }
-            }
-            if (have_change)
-                break;
-        }
-        if (have_change)
-            break;
+    if (delivery.status == WCN_BT_B3E_DELIVERY_STALE_ACK) {
+        model->counters.stale_ack++;
+        wcn_bt_b3e_mark_unknown(model, txn);
+        return WCN_BT_B3E_ERR_ACK_STALE;
     }
-    if (!have_change)
-        return WCN_BT_B3D_OK;
-    if (!model->apply)
-        return WCN_BT_B3D_ERR_ARG;
+    if (delivery.status == WCN_BT_B3E_DELIVERY_DUPLICATE_ACK) {
+        model->counters.duplicate_ack++;
+        wcn_bt_b3e_mark_unknown(model, txn);
+        return WCN_BT_B3E_ERR_ACK_DUPLICATE;
+    }
+    if (delivery.status == WCN_BT_B3E_DELIVERY_FAILED) {
+        model->counters.definite_failed++;
+        return WCN_BT_B3E_ERR_DELIVERY_FAILED;
+    }
 
+    if (txn->ack_required) {
+        if (delivery.status != WCN_BT_B3E_DELIVERY_ACKED) {
+            model->counters.unknown++;
+            wcn_bt_b3e_mark_unknown(model, txn);
+            return WCN_BT_B3E_ERR_DELIVERY_UNKNOWN;
+        }
+        if (delivery.owner_session != txn->owner_session ||
+            delivery.owner_generation != txn->owner_generation ||
+            delivery.request_id != txn->request_id) {
+            model->counters.unknown++;
+            wcn_bt_b3e_mark_unknown(model, txn);
+            return WCN_BT_B3E_ERR_ACK_CORRELATION;
+        }
+    } else {
+        if (delivery.status != WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK) {
+            model->counters.unknown++;
+            wcn_bt_b3e_mark_unknown(model, txn);
+            return WCN_BT_B3E_ERR_DELIVERY_UNKNOWN;
+        }
+        model->counters.queued_no_ack++;
+    }
+
+    for (unsigned i = 0; i < txn->kvp_count; i++) {
+        const struct wcn_bt_b3e_kvp *kvp = &txn->kvp[i];
+        model->current[txn->resource][txn->set][kvp->field].known = 1u;
+        model->current[txn->resource][txn->set][kvp->field].wire = kvp->value;
+        model->valid_mask[txn->resource][txn->set] |=
+            (uint8_t)WCN_BT_B3D_BIT(kvp->field);
+    }
+    model->wait_for_ack[txn->resource][txn->set] = 0u;
+    if (txn->client == WCN_BT_B3E_CLIENT_BT)
+        model->bt_touch_mask |= (uint8_t)(1u << txn->resource);
+    return WCN_BT_B3E_OK;
+}
+
+static inline int wcn_bt_b3e_enabled(const struct wcn_bt_b3e_model *model,
+                                     unsigned resource)
+{
+    for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
+        if ((model->valid_mask[resource][set] & WCN_BT_B3D_MASK_ENABLE) &&
+            model->current[resource][set][WCN_BT_B3D_FIELD_ENABLE].wire == 1u)
+            return 1;
+    }
+    return 0;
+}
+
+static inline int wcn_bt_b3e_shared_valid(
+    const struct wcn_bt_b3e_model *model, unsigned resource)
+{
+    return (model->valid_mask[resource][WCN_BT_B3D_SET_ACTIVE] &
+            WCN_BT_B3D_MASK_ENABLE) ||
+           (model->valid_mask[resource][WCN_BT_B3D_SET_SLEEP] &
+            WCN_BT_B3D_MASK_ENABLE);
+}
+
+static inline int wcn_bt_b3e_sleep_differs(
+    const struct wcn_bt_b3d_resource_desc *desc,
+    const uint32_t active[WCN_BT_B3D_FIELD_COUNT],
+    const uint32_t sleep[WCN_BT_B3D_FIELD_COUNT], unsigned modified)
+{
+    for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT; field++) {
+        unsigned bit = WCN_BT_B3D_BIT(field);
+        if ((desc->supported_mask & bit) && (modified & bit) &&
+            active[field] != sleep[field])
+            return 1;
+    }
+    return 0;
+}
+
+/* Mirrors rpm_vreg_aggregate_requests() at the transaction boundary. */
+static inline int wcn_bt_b3e_aggregate(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc)
+        return WCN_BT_B3E_ERR_ARG;
+    uint32_t active[WCN_BT_B3D_FIELD_COUNT] = {0};
+    uint32_t sleep[WCN_BT_B3D_FIELD_COUNT] = {0};
+    int rc = wcn_bt_b3e_desired(model, resource,
+                                WCN_BT_B3D_SET_ACTIVE, active);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    rc = wcn_bt_b3e_desired(model, resource,
+                            WCN_BT_B3D_SET_SLEEP, sleep);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+
+    unsigned child_modified = model->modified_mask[resource];
+    unsigned sleep_input = model->sleep_pending_mask[resource] |
+                           child_modified;
+    unsigned active_changed = wcn_bt_b3e_filter_modified(
+        model, desc, resource, WCN_BT_B3D_SET_ACTIVE, active,
+        child_modified);
+    int sleep_context = model->sleep_sent[resource] ||
+        wcn_bt_b3e_sleep_differs(desc, active, sleep, sleep_input);
+    unsigned sleep_changed = sleep_context ?
+        wcn_bt_b3e_filter_modified(model, desc, resource,
+                                   WCN_BT_B3D_SET_SLEEP, sleep,
+                                   sleep_input) : 0u;
+
+    if (active_changed) {
+        struct wcn_bt_b3e_txn txn;
+        rc = wcn_bt_b3e_build_regulator_txn(
+            model, resource, WCN_BT_B3D_SET_ACTIVE, active_changed,
+            active, client, &txn);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
+        rc = wcn_bt_b3e_submit_txn(model, &txn);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
+    }
+
+    if (sleep_changed) {
+        struct wcn_bt_b3e_txn txn;
+        rc = wcn_bt_b3e_build_regulator_txn(
+            model, resource, WCN_BT_B3D_SET_SLEEP, sleep_changed,
+            sleep, client, &txn);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
+        rc = wcn_bt_b3e_submit_txn(model, &txn);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
+        model->sleep_sent[resource] = 1u;
+    }
+
+    /* Vendor behavior: when sleep is suppressed, aggr_req_sleep.modified
+     * retains the dirty bits even though no request was sent.  Once sleep is
+     * actually considered, a filtered result replaces that cache. */
+    model->sleep_pending_mask[resource] = sleep_context ? 0u :
+        (uint8_t)sleep_input;
+    model->modified_mask[resource] = 0u;
+    return WCN_BT_B3E_OK;
+}
+
+/* Simulate one rpm-smd-regulator setter call.  Voltage/load are deliberately
+ * mark-then-maybe-aggregate: while disabled and without a valid enable cache
+ * they stay merged in the child request until enable/disable aggregates. */
+static inline int wcn_bt_b3e_set_voltage(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc || !(desc->supported_mask & WCN_BT_B3D_MASK_VOLTAGE))
+        return WCN_BT_B3E_OK;
+    model->modified_mask[resource] |= WCN_BT_B3D_MASK_VOLTAGE;
+    if (wcn_bt_b3e_enabled(model, resource) ||
+        wcn_bt_b3e_shared_valid(model, resource))
+        return wcn_bt_b3e_aggregate(model, resource, client);
+    return WCN_BT_B3E_OK;
+}
+
+static inline int wcn_bt_b3e_set_load(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc || !(desc->supported_mask & WCN_BT_B3D_MASK_CURRENT))
+        return WCN_BT_B3E_OK;
+    model->modified_mask[resource] |= WCN_BT_B3D_MASK_CURRENT;
+    if (wcn_bt_b3e_enabled(model, resource) ||
+        wcn_bt_b3e_shared_valid(model, resource))
+        return wcn_bt_b3e_aggregate(model, resource, client);
+    return WCN_BT_B3E_OK;
+}
+
+static inline int wcn_bt_b3e_set_mode(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc || !(desc->supported_mask & WCN_BT_B3D_MASK_MODE))
+        return WCN_BT_B3E_OK;
+    model->modified_mask[resource] |= WCN_BT_B3D_MASK_MODE;
+    return wcn_bt_b3e_aggregate(model, resource, client);
+}
+
+static inline int wcn_bt_b3e_enable(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    model->modified_mask[resource] |= WCN_BT_B3D_MASK_ENABLE;
+    return wcn_bt_b3e_aggregate(model, resource, client);
+}
+
+static inline int wcn_bt_b3e_disable(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    model->modified_mask[resource] |= WCN_BT_B3D_MASK_ENABLE;
+    return wcn_bt_b3e_aggregate(model, resource, client);
+}
+
+/* Direct rpm_clk_prepare/unprepare model: active then sleep, each a separate
+ * one-KVP message with mandatory ACK.  The last vote is only advanced after a
+ * correlated ACK. */
+static inline int wcn_bt_b3e_clock_vote(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint32_t value,
+    uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc || !desc->is_clock)
+        return WCN_BT_B3E_ERR_ARG;
+    for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
+        if (!(desc->qcom_set & (1u << set)))
+            continue;
+        if ((model->valid_mask[resource][set] & WCN_BT_B3D_MASK_ENABLE) &&
+            model->current[resource][set][WCN_BT_B3D_FIELD_ENABLE].wire == value)
+            continue;
+        struct wcn_bt_b3e_txn txn;
+        memset(&txn, 0, sizeof(txn));
+        txn.owner_session = model->owner_session;
+        txn.owner_generation = model->owner_generation;
+        txn.client = client;
+        txn.resource = (uint8_t)resource;
+        txn.set = (uint8_t)set;
+        txn.kind = WCN_BT_B3E_TXN_CLOCK;
+        txn.ack_required = 1u;
+        txn.kvp_count = 1u;
+        txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+        txn.kvp[0].key = desc->enable_key;
+        txn.kvp[0].value = value;
+        int rc = wcn_bt_b3e_submit_txn(model, &txn);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
+    }
+    return WCN_BT_B3E_OK;
+}
+
+static inline unsigned wcn_bt_b3e_needed_mask(
+    const struct wcn_bt_b3e_model *model, unsigned resource,
+    const uint32_t active[WCN_BT_B3D_FIELD_COUNT],
+    const uint32_t sleep[WCN_BT_B3D_FIELD_COUNT])
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    unsigned mask = model->modified_mask[resource];
+    for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT; field++) {
+        unsigned bit = WCN_BT_B3D_BIT(field);
+        if (!(desc->supported_mask & bit))
+            continue;
+        if (model->current[resource][WCN_BT_B3D_SET_ACTIVE][field].wire !=
+                active[field] ||
+            model->current[resource][WCN_BT_B3D_SET_SLEEP][field].wire !=
+                sleep[field])
+            mask |= bit;
+    }
+    return mask;
+}
+
+/* Generic consumer delta path.  It preserves the same safe operation order:
+ * voltage/load/mode first on enable, disable first on disable.  Bluetooth's
+ * own acquire/release below uses the stricter vendor call sequence. */
+static inline int wcn_bt_b3e_transition_resource(
+    struct wcn_bt_b3e_model *model, unsigned resource, uint8_t client)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    uint32_t active[WCN_BT_B3D_FIELD_COUNT] = {0};
+    uint32_t sleep[WCN_BT_B3D_FIELD_COUNT] = {0};
+    int rc = wcn_bt_b3e_desired(model, resource,
+                                WCN_BT_B3D_SET_ACTIVE, active);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    rc = wcn_bt_b3e_desired(model, resource,
+                            WCN_BT_B3D_SET_SLEEP, sleep);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    unsigned need = wcn_bt_b3e_needed_mask(model, resource, active, sleep);
+    if (!need)
+        return WCN_BT_B3E_OK;
+
+    int want_enable = active[WCN_BT_B3D_FIELD_ENABLE] != 0u;
+    int current_enabled = wcn_bt_b3e_enabled(model, resource);
+    if (want_enable && !current_enabled) {
+        need |= WCN_BT_B3D_MASK_VOLTAGE | WCN_BT_B3D_MASK_CURRENT;
+        need &= desc->supported_mask;
+        if (need & WCN_BT_B3D_MASK_VOLTAGE) {
+            rc = wcn_bt_b3e_set_voltage(model, resource, client);
+            if (rc != WCN_BT_B3E_OK) return rc;
+        }
+        if (need & WCN_BT_B3D_MASK_CURRENT) {
+            rc = wcn_bt_b3e_set_load(model, resource, client);
+            if (rc != WCN_BT_B3E_OK) return rc;
+        }
+        if (need & WCN_BT_B3D_MASK_MODE) {
+            rc = wcn_bt_b3e_set_mode(model, resource, client);
+            if (rc != WCN_BT_B3E_OK) return rc;
+        }
+        return wcn_bt_b3e_enable(model, resource, client);
+    }
+
+    if (!want_enable && current_enabled) {
+        rc = wcn_bt_b3e_disable(model, resource, client);
+        if (rc != WCN_BT_B3E_OK) return rc;
+    }
+    if (need & WCN_BT_B3D_MASK_VOLTAGE) {
+        rc = wcn_bt_b3e_set_voltage(model, resource, client);
+        if (rc != WCN_BT_B3E_OK) return rc;
+    }
+    if (need & WCN_BT_B3D_MASK_CURRENT) {
+        rc = wcn_bt_b3e_set_load(model, resource, client);
+        if (rc != WCN_BT_B3E_OK) return rc;
+    }
+    if (need & WCN_BT_B3D_MASK_MODE) {
+        rc = wcn_bt_b3e_set_mode(model, resource, client);
+        if (rc != WCN_BT_B3E_OK) return rc;
+    }
+    return WCN_BT_B3E_OK;
+}
+
+static inline int wcn_bt_b3e_reconcile_impl(
+    struct wcn_bt_b3e_model *model, int reverse_resources)
+{
+    if (!wcn_bt_b3e_all_baselines_ready(model))
+        return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
     for (unsigned ordinal = 0; ordinal < WCN_BT_B3D_RESOURCE_COUNT;
          ordinal++) {
         unsigned resource = reverse_resources ?
             (WCN_BT_B3D_RESOURCE_COUNT - 1u - ordinal) : ordinal;
         const struct wcn_bt_b3d_resource_desc *desc =
             wcn_bt_b3d_resource_desc(resource);
-        for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
-            if (!(desc->qcom_set & (1u << set)) ||
-                (set == WCN_BT_B3D_SET_SLEEP && !send_sleep[resource]))
-                continue;
-            for (unsigned field = 0; field < WCN_BT_B3D_FIELD_COUNT;
-                 field++) {
-                if (!(desc->supported_mask & WCN_BT_B3D_BIT(field)))
-                    continue;
-                uint32_t wire = desired[resource][set][field];
-                if (model->current[resource][set][field].wire == wire)
-                    continue;
-                struct wcn_bt_b3d_action action;
-                memset(&action, 0, sizeof(action));
-                action.resource = (uint8_t)resource;
-                action.set = (uint8_t)set;
-                action.field = (uint8_t)field;
-                action.resource_type = desc->resource_type;
-                action.resource_id = desc->resource_id;
-                action.regulator_type = desc->regulator_type;
-                action.key = wcn_bt_b3d_field_key(desc, field);
-                action.value = wire;
-
-                model->apply_calls++;
-                int rc = model->apply(model->ctx, &action);
-                if (rc == WCN_BT_B3D_APPLY_OK) {
-                    model->current[resource][set][field].known = 1u;
-                    model->current[resource][set][field].wire = wire;
-                    if (set == WCN_BT_B3D_SET_SLEEP)
-                        model->sleep_sent[resource] = 1u;
-                    continue;
-                }
-                if (rc == WCN_BT_B3D_APPLY_UNKNOWN) {
-                    model->current[resource][set][field].known = 0u;
-                    model->unknown_mask |=
-                        wcn_bt_b3d_unknown_bit(resource, set, field);
-                    return WCN_BT_B3D_ERR_APPLY_UNKNOWN;
-                }
-                return WCN_BT_B3D_ERR_APPLY_FAILED;
-            }
-        }
+        if (!desc || desc->is_clock)
+            continue;
+        int rc = wcn_bt_b3e_transition_resource(
+            model, resource, WCN_BT_B3E_CLIENT_OTHER);
+        if (rc != WCN_BT_B3E_OK)
+            return rc;
     }
-    return WCN_BT_B3D_OK;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_b3d_all_baselines_ready(
-    const struct wcn_bt_b3d_model *model)
+static inline int wcn_bt_power_b3e_reconcile(
+    struct wcn_bt_b3e_model *model, int reverse_resources)
 {
-    if (!model || !model->owner_session)
-        return 0;
-    for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
-         resource++) {
-        const struct wcn_bt_b3d_resource_desc *desc =
-            wcn_bt_b3d_resource_desc(resource);
-        if (!desc)
-            return 0;
-        for (unsigned set = 0; set < WCN_BT_B3D_SET_COUNT; set++) {
-            if (!(desc->qcom_set & (1u << set)))
-                continue;
-            if (!model->baseline_known[resource][set] ||
-                !wcn_bt_b3d_source_is_owner(
-                    model->baseline_source[resource][set]))
-                return 0;
-        }
-    }
-    return 1;
+    if (!model)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    if (model->unknown_mask)
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    model->in_operation = 1u;
+    int rc = wcn_bt_b3e_reconcile_impl(model, reverse_resources);
+    model->in_operation = 0u;
+    return rc;
 }
 
-static inline void wcn_bt_b3d_clear_bt_demand(
-    struct wcn_bt_b3d_model *model)
+static inline void wcn_bt_b3e_clear_bt_demand(
+    struct wcn_bt_b3e_model *model)
 {
     for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
          resource++) {
@@ -1082,19 +1533,94 @@ static inline void wcn_bt_b3d_clear_bt_demand(
     }
 }
 
-static inline int wcn_bt_power_b3d_bt_acquire(
-    struct wcn_bt_b3d_model *model)
+static inline int wcn_bt_b3e_is_unknown_rc(int rc)
 {
-    if (!model)
-        return WCN_BT_B3D_ERR_ARG;
-    if (model->bt_held)
-        return WCN_BT_B3D_ERR_DUPLICATE;
-    if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
-    if (!wcn_bt_b3d_all_baselines_ready(model))
-        return WCN_BT_B3D_ERR_BASELINE_UNKNOWN;
+    return rc == WCN_BT_B3E_ERR_DELIVERY_UNKNOWN ||
+           rc == WCN_BT_B3E_ERR_ACK_CORRELATION ||
+           rc == WCN_BT_B3E_ERR_ACK_STALE ||
+           rc == WCN_BT_B3E_ERR_ACK_DUPLICATE;
+}
 
-    wcn_bt_b3d_clear_bt_demand(model);
+static inline int wcn_bt_b3e_run_bt_on(struct wcn_bt_b3e_model *model)
+{
+    for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
+         resource++) {
+        const struct wcn_bt_b3d_resource_desc *desc =
+            wcn_bt_b3d_resource_desc(resource);
+        if (desc->is_clock)
+            continue;
+        int rc = WCN_BT_B3E_OK;
+        rc = wcn_bt_b3e_set_voltage(model, resource,
+                                    WCN_BT_B3E_CLIENT_BT);
+        if (rc != WCN_BT_B3E_OK) return rc;
+        if ((desc->supported_mask & WCN_BT_B3D_MASK_CURRENT) &&
+            desc->bt_has_load) {
+            rc = wcn_bt_b3e_set_load(model, resource,
+                                     WCN_BT_B3E_CLIENT_BT);
+            if (rc != WCN_BT_B3E_OK) return rc;
+        }
+        rc = wcn_bt_b3e_enable(model, resource, WCN_BT_B3E_CLIENT_BT);
+        if (rc != WCN_BT_B3E_OK) return rc;
+        model->bt_on_mask |= (uint8_t)(1u << resource);
+    }
+    const unsigned clock_resource = WCN_BT_B3D_RES_RF_CLK2_PIN;
+    int rc = wcn_bt_b3e_clock_vote(model, clock_resource, 1u,
+                                   WCN_BT_B3E_CLIENT_BT);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    model->clock_on = 1u;
+    return WCN_BT_B3E_OK;
+}
+
+/* Reverse of bluetooth_power(on): clock first, then BOB..IO; for each rail,
+ * disable then lower voltage and clear load.  A rail bit remains set until all
+ * its cleanup operations complete, so a definite retry has no hidden state. */
+static inline int wcn_bt_b3e_run_bt_off(struct wcn_bt_b3e_model *model)
+{
+    const unsigned clock_resource = WCN_BT_B3D_RES_RF_CLK2_PIN;
+    int rc = wcn_bt_b3e_clock_vote(model, clock_resource, 0u,
+                                   WCN_BT_B3E_CLIENT_BT);
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    model->clock_on = 0u;
+    model->bt_touch_mask &= (uint8_t)~(1u << clock_resource);
+
+    for (unsigned ordinal = 0; ordinal < WCN_BT_B3D_RESOURCE_COUNT;
+         ordinal++) {
+        unsigned resource = WCN_BT_B3D_RESOURCE_COUNT - 1u - ordinal;
+        const struct wcn_bt_b3d_resource_desc *desc =
+            wcn_bt_b3d_resource_desc(resource);
+        if (!desc || desc->is_clock)
+            continue;
+        uint8_t bit = (uint8_t)(1u << resource);
+        if (model->bt_on_mask & bit) {
+            rc = wcn_bt_b3e_disable(model, resource,
+                                    WCN_BT_B3E_CLIENT_BT);
+            if (rc != WCN_BT_B3E_OK)
+                return rc;
+        }
+        if ((model->bt_on_mask | model->bt_touch_mask) & bit) {
+            rc = wcn_bt_b3e_set_voltage(model, resource,
+                                        WCN_BT_B3E_CLIENT_BT);
+            if (rc != WCN_BT_B3E_OK)
+                return rc;
+            if (desc->supported_mask & WCN_BT_B3D_MASK_CURRENT) {
+                rc = wcn_bt_b3e_set_load(model, resource,
+                                         WCN_BT_B3E_CLIENT_BT);
+                if (rc != WCN_BT_B3E_OK)
+                    return rc;
+            }
+        }
+        model->bt_on_mask &= (uint8_t)~bit;
+        model->bt_touch_mask &= (uint8_t)~bit;
+    }
+    return WCN_BT_B3E_OK;
+}
+
+static inline int wcn_bt_b3e_install_bt_demand(
+    struct wcn_bt_b3e_model *model)
+{
+    wcn_bt_b3e_clear_bt_demand(model);
     for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
          resource++) {
         const struct wcn_bt_b3d_resource_desc *desc =
@@ -1117,52 +1643,82 @@ static inline int wcn_bt_power_b3d_bt_acquire(
             }
         }
     }
-    model->bt_held = 1u;
-    model->bt_demand_installed = 1u;
-
-    int rc = wcn_bt_power_b3d_reconcile(model, 0);
-    if (rc == WCN_BT_B3D_OK || rc == WCN_BT_B3D_ERR_APPLY_UNKNOWN)
-        return rc;
-
-    /* Preflight failures emitted no request.  A definite apply failure may
-     * have changed a prefix, so remove only BT's demand and reconcile the
-     * complete baseline-plus-other-consumers state in reverse resource order. */
-    wcn_bt_b3d_clear_bt_demand(model);
-    model->bt_demand_installed = 0u;
-    if (rc != WCN_BT_B3D_ERR_APPLY_FAILED) {
-        model->bt_held = 0u;
-        return rc;
-    }
-    int rollback = wcn_bt_power_b3d_reconcile(model, 1);
-    if (rollback == WCN_BT_B3D_OK) {
-        model->bt_held = 0u;
-        return WCN_BT_B3D_ERR_APPLY_FAILED;
-    }
-    if (rollback == WCN_BT_B3D_ERR_APPLY_UNKNOWN)
-        return WCN_BT_B3D_ERR_ROLLBACK_UNKNOWN;
-    return WCN_BT_B3D_ERR_ROLLBACK_FAILED;
+    return WCN_BT_B3E_OK;
 }
 
-static inline int wcn_bt_power_b3d_bt_release(
-    struct wcn_bt_b3d_model *model)
+static inline int wcn_bt_b3e_bt_acquire_impl(struct wcn_bt_b3e_model *model)
+{
+    wcn_bt_b3e_install_bt_demand(model);
+    model->bt_held = 1u;
+    model->bt_demand_installed = 1u;
+    model->bt_on_mask = 0u;
+    model->bt_touch_mask = 0u;
+    model->clock_on = 0u;
+
+    int rc = wcn_bt_b3e_run_bt_on(model);
+    if (rc == WCN_BT_B3E_OK || wcn_bt_b3e_is_unknown_rc(rc))
+        return rc;
+
+    wcn_bt_b3e_clear_bt_demand(model);
+    model->bt_demand_installed = 0u;
+    if (rc != WCN_BT_B3E_ERR_DELIVERY_FAILED) {
+        model->bt_held = 0u;
+        return rc;
+    }
+    int rollback = wcn_bt_b3e_run_bt_off(model);
+    if (rollback == WCN_BT_B3E_OK) {
+        model->bt_held = 0u;
+        return WCN_BT_B3E_ERR_DELIVERY_FAILED;
+    }
+    return wcn_bt_b3e_is_unknown_rc(rollback) ?
+        WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN :
+        WCN_BT_B3E_ERR_ROLLBACK_FAILED;
+}
+
+static inline int wcn_bt_power_b3e_bt_acquire(
+    struct wcn_bt_b3e_model *model)
 {
     if (!model)
-        return WCN_BT_B3D_ERR_ARG;
-    if (!model->bt_held)
-        return WCN_BT_B3D_ERR_NOT_HELD;
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    if (model->bt_held)
+        return WCN_BT_B3E_ERR_DUPLICATE;
     if (model->unknown_mask)
-        return WCN_BT_B3D_ERR_UNKNOWN_STATE;
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (!wcn_bt_b3e_all_baselines_ready(model))
+        return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
+    model->in_operation = 1u;
+    int rc = wcn_bt_b3e_bt_acquire_impl(model);
+    model->in_operation = 0u;
+    return rc;
+}
 
+static inline int wcn_bt_b3e_bt_release_impl(struct wcn_bt_b3e_model *model)
+{
     if (model->bt_demand_installed) {
-        wcn_bt_b3d_clear_bt_demand(model);
+        wcn_bt_b3e_clear_bt_demand(model);
         model->bt_demand_installed = 0u;
     }
-    int rc = wcn_bt_power_b3d_reconcile(model, 1);
-    if (rc == WCN_BT_B3D_OK) {
+    int rc = wcn_bt_b3e_run_bt_off(model);
+    if (rc == WCN_BT_B3E_OK)
         model->bt_held = 0u;
-        return WCN_BT_B3D_OK;
-    }
-    /* A definite failure keeps the ticket so a later call can finish the
-     * withdrawal.  Unknown remains pinned and blocks every further write. */
+    return rc;
+}
+
+static inline int wcn_bt_power_b3e_bt_release(
+    struct wcn_bt_b3e_model *model)
+{
+    if (!model)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    if (!model->bt_held)
+        return WCN_BT_B3E_ERR_NOT_HELD;
+    if (model->unknown_mask)
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    model->in_operation = 1u;
+    int rc = wcn_bt_b3e_bt_release_impl(model);
+    model->in_operation = 0u;
     return rc;
 }
