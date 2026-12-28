@@ -20,7 +20,7 @@ class CheeseburgerGpuA2B22Tests(unittest.TestCase):
                       'bool leaseValid(', 'bool leaseSubmit(', 'leaseReceive(',
                       'dispatch_.reset()', 'sameLayout(', 'w1_selected_',
                       'if (has_io_) return false;',
-                      'if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic) return false;',
+                      'if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic)',
                       'productionTransport()'):
             self.assertIn(token, core)
 

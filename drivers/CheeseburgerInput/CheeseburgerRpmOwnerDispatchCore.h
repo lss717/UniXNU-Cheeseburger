@@ -213,6 +213,11 @@ public:
             return result;
 
         case RpmRxFrameKind::VersionAck:
+            if (!version_request_sent_) {
+                quarantine();
+                result.action = RpmOwnerDispatchAction::Rejected;
+                return result;
+            }
             versioned_ = true;
             updateReady();
             return result;
@@ -233,6 +238,13 @@ public:
             return result;
 
         case RpmRxFrameKind::OpenAck:
+            if (!local_open_sent_) {
+                // An ACK for a previous owner generation cannot complete the
+                // new generation before its own local OPEN was sent.
+                quarantine();
+                result.action = RpmOwnerDispatchAction::Rejected;
+                return result;
+            }
             own_open_acknowledged_ = true;
             updateReady();
             return result;

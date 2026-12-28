@@ -75,6 +75,7 @@ struct RpmSessionPollResult {
 enum class RpmSessionRole : uint8_t {
     None = 0,
     W1Diagnostic,
+    ProductionHandshake,
     Production,
 };
 
@@ -83,7 +84,42 @@ static inline const char *rpmSessionRoleName(RpmSessionRole role)
     switch (role) {
     case RpmSessionRole::None: return "none";
     case RpmSessionRole::W1Diagnostic: return "w1-diagnostic";
+    case RpmSessionRole::ProductionHandshake: return "production-handshake";
     case RpmSessionRole::Production: return "production";
+    default: return "invalid";
+    }
+}
+
+enum class RpmGenerationBlocker : uint8_t {
+    None = 0,
+    W1Selected,
+    Quarantined,
+    ReplyPending,
+    ReassemblyActive,
+    UnresolvedRequest,
+    PublishUnknown,
+    IrqFailed,
+    Faulted,
+    QueueUnchecked,
+    QueueInvalid,
+    QueueNonEmpty,
+};
+
+static inline const char *rpmGenerationBlockerName(RpmGenerationBlocker blocker)
+{
+    switch (blocker) {
+    case RpmGenerationBlocker::None: return "none";
+    case RpmGenerationBlocker::W1Selected: return "w1-selected";
+    case RpmGenerationBlocker::Quarantined: return "quarantined";
+    case RpmGenerationBlocker::ReplyPending: return "reply-pending";
+    case RpmGenerationBlocker::ReassemblyActive: return "reassembly-active";
+    case RpmGenerationBlocker::UnresolvedRequest: return "unresolved-request";
+    case RpmGenerationBlocker::PublishUnknown: return "publish-unknown";
+    case RpmGenerationBlocker::IrqFailed: return "irq-failed";
+    case RpmGenerationBlocker::Faulted: return "faulted";
+    case RpmGenerationBlocker::QueueUnchecked: return "queue-unchecked";
+    case RpmGenerationBlocker::QueueInvalid: return "queue-invalid";
+    case RpmGenerationBlocker::QueueNonEmpty: return "queue-nonempty";
     default: return "invalid";
     }
 }
@@ -134,7 +170,7 @@ public:
     bool bind(const RpmRingOps &ops, const cb_smem::RpmLayout &layout)
     {
         if (!cheeseburger_rpm_ring::validOps(ops) || !cb_smem::rpmPvt1(layout) ||
-            has_io_ || production_enabled_ || role_ == RpmSessionRole::Production)
+            has_io_ || production_enabled_ || isProductionRole(role_))
             return false;
         if (has_last_layout_ && !sameLayout(layout, last_layout_)) return false;
         if (role_ == RpmSessionRole::None) role_ = RpmSessionRole::W1Diagnostic;
@@ -145,35 +181,29 @@ public:
         ops_ = ops;
         layout_ = layout;
         has_io_ = true;
+        generation_clean_ = false;
+        queue_snapshot_present_ = false;
         ++binding_epoch_;
         return true;
     }
 
     // Explicit production ownership is mutually exclusive with the W1
-    // diagnostic role and is disabled by default.
+    // diagnostic role and is disabled by default.  The handshake-only role
+    // uses the same bound RX/TX engine but has no resource-submit lease and
+    // accepts only VERSION/OPEN control frames in either direction.
     bool enableProduction(bool enabled)
     {
-        if (has_io_) return false;
-        if (!enabled) {
-            if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic) return false;
-            if (production_enabled_ || role_ == RpmSessionRole::Production) {
-                production_enabled_ = false;
-                role_ = RpmSessionRole::None;
-                ++owner_generation_;
-            }
-            return true;
-        }
-        if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic) return false;
-        if (production_enabled_ && role_ == RpmSessionRole::Production) return true;
-        production_enabled_ = true;
-        role_ = RpmSessionRole::Production;
-        ++owner_generation_;
-        return true;
+        return setProductionMode(enabled, false);
+    }
+
+    bool enableProductionHandshakeOnly(bool enabled)
+    {
+        return setProductionMode(enabled, true);
     }
 
     bool bindProduction(const RpmRingOps &ops, const cb_smem::RpmLayout &layout)
     {
-        if (!production_enabled_ || role_ != RpmSessionRole::Production ||
+        if (!production_enabled_ || !isProductionRole(role_) ||
             w1_selected_ || has_io_ ||
             !cheeseburger_rpm_ring::validOps(ops) || !cb_smem::rpmPvt1(layout))
             return false;
@@ -183,6 +213,8 @@ public:
         ops_ = ops;
         layout_ = layout;
         has_io_ = true;
+        generation_clean_ = false;
+        queue_snapshot_present_ = false;
         ++binding_epoch_;
         return true;
     }
@@ -193,6 +225,17 @@ public:
     void unbind()
     {
         if (!has_io_) return;
+        // Capture the ring state while the mapping is still live.  A
+        // temporary same-role remap preserves protocol state; a future true
+        // generation handoff must see this snapshot and reject a non-empty
+        // or unstable queue instead of guessing after the mapping is gone.
+        const RpmQueueState q =
+            cheeseburger_rpm_ring::readQueues(ops_, layout_);
+        queue_snapshot_present_ = true;
+        queue_snapshot_valid_ = q.stable && q.tx_valid && q.rx_valid;
+        queue_snapshot_empty_ =
+            queue_snapshot_valid_ && q.tx_pending == 0u && q.rx_pending == 0u;
+        generation_clean_ = false;
         ops_ = {};
         layout_ = {};
         has_io_ = false;
@@ -204,39 +247,49 @@ public:
     bool resetForNewOwner()
     {
         if (has_io_) return false;
+        const RpmGenerationBlocker blocker = generationBlocker(false);
+        if (blocker != RpmGenerationBlocker::None) {
+            last_transition_blocker_ = blocker;
+            faulted_ = true;
+            return false;
+        }
         ++owner_generation_;
         role_ = RpmSessionRole::None;
         w1_selected_ = false;
         production_enabled_ = false;
-        has_last_layout_ = false;
-        last_layout_ = {};
-        dispatch_.reset();
-        faulted_ = false;
-        last_frame_ = {};
-        last_classified_ = {};
-        last_dispatch_ = {};
-        last_tx_ = {};
+        resource_submit_enabled_ = false;
+        clearGenerationProtocol();
         return true;
     }
 
     bool productionEnabled() const
     {
+        return production_enabled_ && isProductionRole(role_);
+    }
+
+    bool productionHandshakeOnly() const
+    {
         return production_enabled_ &&
-               role_ == RpmSessionRole::Production;
+               role_ == RpmSessionRole::ProductionHandshake;
+    }
+
+    bool resourceSubmitEnabled() const
+    {
+        return production_enabled_ &&
+               role_ == RpmSessionRole::Production &&
+               resource_submit_enabled_;
     }
 
     RpmTransportLease productionTransport()
     {
-        if (!production_enabled_ || role_ != RpmSessionRole::Production ||
-            !has_io_ || faulted_)
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
             return {};
         return RpmTransportLease(this, owner_generation_, binding_epoch_);
     }
 
     bool leaseValid(uint32_t owner_generation, uint32_t binding_epoch) const
     {
-        return has_io_ && production_enabled_ &&
-               role_ == RpmSessionRole::Production && !faulted_ &&
+        return has_io_ && resourceSubmitEnabled() && !faulted_ &&
                owner_generation == owner_generation_ &&
                binding_epoch == binding_epoch_;
     }
@@ -279,6 +332,14 @@ public:
         RpmTxResult result = {};
         if (!has_io_ || role_ == RpmSessionRole::None || faulted_) {
             result.reason = RpmTxReason::Stopped;
+            return result;
+        }
+        if (role_ == RpmSessionRole::ProductionHandshake &&
+            !handshakeControlFrameAllowed(words, bytes)) {
+            // The handshake-only production role is enforced here, below the
+            // caller.  A resource/MX frame or any non-control frame cannot
+            // reach the injected ring write callback.
+            result.reason = RpmTxReason::InvalidArgument;
             return result;
         }
         result = cheeseburger_rpm_ring::appendTxFrame(
@@ -339,6 +400,29 @@ public:
             raw.words, raw.word_count);
         last_dispatch_ = {};
 
+        const bool otherOpen =
+            last_classified_.kind ==
+                cheeseburger_rpm_rx::RpmRxFrameKind::Invalid &&
+            last_classified_.reject ==
+                cheeseburger_rpm_rx::RpmRxReject::OpenNameMismatch &&
+            last_classified_.cmd == 2u;
+        if (role_ == RpmSessionRole::ProductionHandshake && !otherOpen) {
+            const bool allowed =
+                last_classified_.kind ==
+                    cheeseburger_rpm_rx::RpmRxFrameKind::VersionRequest ||
+                last_classified_.kind ==
+                    cheeseburger_rpm_rx::RpmRxFrameKind::VersionAck ||
+                last_classified_.kind ==
+                    cheeseburger_rpm_rx::RpmRxFrameKind::OpenRequest ||
+                last_classified_.kind ==
+                    cheeseburger_rpm_rx::RpmRxFrameKind::OpenAck;
+            if (!allowed) {
+                faulted_ = true;
+                out.status = RpmSessionPollStatus::Rejected;
+                return out;
+            }
+        }
+
         if ((last_classified_.kind ==
                  cheeseburger_rpm_rx::RpmRxFrameKind::DataChunk ||
              last_classified_.kind ==
@@ -349,12 +433,6 @@ public:
             return out;
         }
 
-        const bool otherOpen =
-            last_classified_.kind ==
-                cheeseburger_rpm_rx::RpmRxFrameKind::Invalid &&
-            last_classified_.reject ==
-                cheeseburger_rpm_rx::RpmRxReject::OpenNameMismatch &&
-            last_classified_.cmd == 2u;
         if (otherOpen) {
             // The single GLINK edge carries open requests for other channels
             // (the observed W1 log includes glink_ssr).  They are unrelated
@@ -461,6 +539,18 @@ public:
     bool sessionBound() const { return has_io_; }
     RpmSessionRole role() const { return role_; }
     bool w1Selected() const { return w1_selected_; }
+    RpmGenerationBlocker handoffBlocker() const
+    {
+        return generationBlocker(true);
+    }
+    RpmGenerationBlocker resetBlocker() const
+    {
+        return generationBlocker(false);
+    }
+    RpmGenerationBlocker lastTransitionBlocker() const
+    {
+        return last_transition_blocker_;
+    }
     uint32_t ownerGeneration() const { return owner_generation_; }
     uint32_t bindingEpoch() const { return binding_epoch_; }
     const RpmRingFrame &lastFrame() const { return last_frame_; }
@@ -468,12 +558,123 @@ public:
     const RpmOwnerDispatchResult &lastDispatch() const { return last_dispatch_; }
 
 private:
+    static bool isProductionRole(RpmSessionRole role)
+    {
+        return role == RpmSessionRole::ProductionHandshake ||
+               role == RpmSessionRole::Production;
+    }
+
+    static bool handshakeControlFrameAllowed(const uint32_t *words,
+                                             uint32_t bytes)
+    {
+        if (words == nullptr || bytes < 8u || (bytes & 7u) != 0u)
+            return false;
+        const uint32_t cmd = words[0] & 0xffffu;
+        const uint32_t version = words[0] >> 16;
+        if (bytes == 8u) {
+            if (words[1] != 0u) return false;
+            if ((cmd == 0u || cmd == 1u) && version == 1u) return true;
+            if (cmd == 4u && version != 0u) return true;  // peer rcid
+            return false;
+        }
+        if (bytes == 24u && cmd == 2u && version == 1u &&
+            words[1] == 13u && words[2] == 0x5f6d7072u &&
+            words[3] == 0x75716572u && words[4] == 0x73747365u &&
+            words[5] == 0u)
+            return true;
+        return false;
+    }
+
+    bool setProductionMode(bool enabled, bool handshake_only)
+    {
+        if (has_io_) return false;
+        if (!enabled) {
+            if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic)
+                return false;
+            if (!production_enabled_) return true;
+            const RpmGenerationBlocker blocker = generationBlocker(false);
+            if (blocker != RpmGenerationBlocker::None) {
+                last_transition_blocker_ = blocker;
+                faulted_ = true;
+                return false;
+            }
+            production_enabled_ = false;
+            role_ = RpmSessionRole::None;
+            resource_submit_enabled_ = false;
+            ++owner_generation_;
+            clearGenerationProtocol();
+            return true;
+        }
+        if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic)
+            return false;
+        const RpmSessionRole target = handshake_only
+            ? RpmSessionRole::ProductionHandshake
+            : RpmSessionRole::Production;
+        if (production_enabled_) return role_ == target;
+        const RpmGenerationBlocker blocker = generationBlocker(false);
+        if (blocker != RpmGenerationBlocker::None) {
+            last_transition_blocker_ = blocker;
+            faulted_ = true;
+            return false;
+        }
+        production_enabled_ = true;
+        role_ = target;
+        resource_submit_enabled_ = !handshake_only;
+        ++owner_generation_;
+        clearGenerationProtocol();
+        return true;
+    }
+
+    RpmGenerationBlocker generationBlocker(bool include_w1_role) const
+    {
+        if (include_w1_role &&
+            (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic))
+            return RpmGenerationBlocker::W1Selected;
+        if (dispatch_.quarantined()) return RpmGenerationBlocker::Quarantined;
+        if (dispatch_.replyPending()) return RpmGenerationBlocker::ReplyPending;
+        if (dispatch_.reassemblyActive())
+            return RpmGenerationBlocker::ReassemblyActive;
+        if (dispatch_.submittedRequests() != dispatch_.repliesConsumed())
+            return RpmGenerationBlocker::UnresolvedRequest;
+        if (last_tx_.publish_unknown)
+            return RpmGenerationBlocker::PublishUnknown;
+        if (last_tx_.reason == RpmTxReason::PublishedIrqFailed)
+            return RpmGenerationBlocker::IrqFailed;
+        if (faulted_) return RpmGenerationBlocker::Faulted;
+        if (!generation_clean_) {
+            if (!queue_snapshot_present_)
+                return RpmGenerationBlocker::QueueUnchecked;
+            if (!queue_snapshot_valid_)
+                return RpmGenerationBlocker::QueueInvalid;
+            if (!queue_snapshot_empty_)
+                return RpmGenerationBlocker::QueueNonEmpty;
+        }
+        return RpmGenerationBlocker::None;
+    }
+
+    void clearGenerationProtocol()
+    {
+        dispatch_.reset();
+        faulted_ = false;
+        has_last_layout_ = false;
+        last_layout_ = {};
+        last_frame_ = {};
+        last_classified_ = {};
+        last_dispatch_ = {};
+        last_tx_ = {};
+        queue_snapshot_present_ = false;
+        queue_snapshot_valid_ = false;
+        queue_snapshot_empty_ = false;
+        generation_clean_ = true;
+        last_transition_blocker_ = RpmGenerationBlocker::None;
+    }
+
     static bool rawSubmit(void *context, const uint32_t *words,
                           uint32_t word_count)
     {
         RpmOwnerSessionCore *self =
             static_cast<RpmOwnerSessionCore *>(context);
-        if (self == nullptr || !self->production_enabled_ ||
+        if (self == nullptr || !self->resourceSubmitEnabled() ||
             self->role_ != RpmSessionRole::Production ||
             !self->has_io_ || self->faulted_)
             return false;
@@ -499,8 +700,15 @@ private:
     bool has_last_layout_ = false;
     bool w1_selected_ = false;
     bool production_enabled_ = false;
+    bool resource_submit_enabled_ = false;
     bool faulted_ = false;
+    bool generation_clean_ = true;
+    bool queue_snapshot_present_ = false;
+    bool queue_snapshot_valid_ = false;
+    bool queue_snapshot_empty_ = false;
     RpmSessionRole role_ = RpmSessionRole::None;
+    RpmGenerationBlocker last_transition_blocker_ =
+        RpmGenerationBlocker::None;
     uint32_t owner_generation_ = 1u;
     uint32_t binding_epoch_ = 0u;
     RpmRingFrame last_frame_ = {};

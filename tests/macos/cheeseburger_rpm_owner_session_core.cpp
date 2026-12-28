@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "CheeseburgerRpmOwnerSessionCore.h"
+#include "CheeseburgerGpuA2B24Core.h"
 #include "CheeseburgerRpmFakeMmio.h"
 
 #include <cassert>
@@ -82,6 +83,11 @@ static std::vector<uint32_t> dataFrame(uint32_t rcid, uint32_t intent,
 static void push(FakeRpmRing &fake, const std::vector<uint32_t> &words)
 {
     fake.pushRx(words.data(), static_cast<uint32_t>(words.size()));
+}
+
+static void consumeTx(FakeRpmRing &fake)
+{
+    fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
 }
 
 static RpmSessionPollResult poll(FakeRpmRing &fake,
@@ -497,10 +503,10 @@ int main()
                RpmReceiveStatus::NoFrame);
     }
 
-    // Mapping lifetime: unbind invalidates the old transport lease and leaves
-    // no callable MMIO context.  Re-binding the same logical ring preserves
-    // protocol state but advances the binding epoch; a new owner generation
-    // resets protocol state and rejects both old leases.
+    // Mapping lifetime: a same-generation temporary remap preserves the
+    // protocol state and invalidates only the old binding lease.  A pending
+    // resource transaction, however, must block both reset and a real
+    // generation change until an explicit new object is created.
     {
         FakeRpmRing fake;
         RpmOwnerSessionCore session;
@@ -510,44 +516,268 @@ int main()
         assert(before.valid());
         const uint32_t generation = session.ownerGeneration();
         const uint32_t binding = session.bindingEpoch();
-        uint32_t request[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
-        uint32_t words[64] = {};
-        uint32_t count = 0u;
+        consumeTx(fake);
 
         session.unbind();
         assert(!session.bound());
         assert(!before.valid());
         const uint32_t writes_after_unbind = fake.write_calls;
-        assert(!before.submit(request, kRpmRequestWordCount));
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(!before.submit(reinterpret_cast<const uint32_t *>(words), 1u));
         assert(before.receive(words, 64u, &count) ==
                RpmReceiveStatus::TransportError);
         assert(count == 0u && fake.write_calls == writes_after_unbind);
+        assert(session.handoffBlocker() == RpmGenerationBlocker::None);
+        assert(session.openReady());
 
+        // Temporary remap of the same owner generation keeps old ready state.
         assert(session.bindProduction(fake.ops(), fake.layout));
         assert(session.ownerGeneration() == generation);
         assert(session.bindingEpoch() > binding);
         assert(session.openReady());
-        assert(!before.valid());
         RpmTransportLease after = session.productionTransport();
         assert(after.valid());
-        assert(!session.bindProduction(fake.ops(), fake.layout));
-        assert(!session.bind(fake.ops(), fake.layout));
+        uint32_t request[kRpmRequestWordCount] = {};
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
         assert(after.submit(request, kRpmRequestWordCount));
+        // Peer consumed the request, but no reply was observed.  The queue is
+        // empty while the transaction is still unresolved.
+        consumeTx(fake);
         session.unbind();
-        assert(session.resetForNewOwner());
+        assert(session.handoffBlocker() ==
+               RpmGenerationBlocker::UnresolvedRequest);
+        assert(!session.enableProduction(false));
+        assert(session.productionEnabled());
+        assert(session.faulted());
+        assert(session.lastTransitionBlocker() ==
+               RpmGenerationBlocker::UnresolvedRequest);
+        assert(!session.resetForNewOwner());
+        assert(session.ownerGeneration() == generation);
+        assert(!after.valid());
+    }
+
+    // A clean unbind followed by a true generation transition must clear old
+    // open state.  The new generation cannot reuse an old OPEN_ACK before its
+    // own local OPEN was sent.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session, 3u, true);
+        consumeTx(fake);
+        RpmTransportLease old_lease = session.productionTransport();
+        assert(old_lease.valid());
+        const uint32_t generation = session.ownerGeneration();
+        session.unbind();
+        assert(session.openReady());
+        assert(session.handoffBlocker() == RpmGenerationBlocker::None);
+        assert(session.enableProduction(false));
         assert(session.ownerGeneration() > generation);
         assert(!session.productionEnabled());
         assert(!session.openReady());
-        assert(!before.valid() && !after.valid());
-        assert(!session.bindProduction(fake.ops(), fake.layout));
+        assert(!session.faulted());
+        const uint32_t disabled_generation = session.ownerGeneration();
         assert(session.enableProduction(true));
+        assert(session.ownerGeneration() > disabled_generation);
         assert(session.bindProduction(fake.ops(), fake.layout));
         RpmTransportLease fresh = session.productionTransport();
         assert(fresh.valid());
-        assert(!before.valid() && !after.valid());
+        assert(!old_lease.valid());
+        assert(!session.openReady());
+        assert(!session.quarantined());
+
+        uint32_t stale_ack[2] = {};
+        buildRpmOpenAck(1u, stale_ack);
+        fake.pushRx(stale_ack, 2u);
+        const RpmSessionPollResult stale = session.pollOne();
+        assert(stale.status == RpmSessionPollStatus::Rejected);
+        assert(session.quarantined());
+        assert(session.faulted());
         assert(!session.openReady());
         session.unbind();
+        assert(!session.resetForNewOwner());
+    }
+
+    // Stale VERSION_ACK before the new generation's own VERSION request is
+    // likewise rejected, not retained as old handshake state.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        assert(session.enableProduction(true));
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        uint32_t stale[2] = {};
+        buildRpmVersionAck(stale);
+        fake.pushRx(stale, 2u);
+        const RpmSessionPollResult r = session.pollOne();
+        assert(r.status == RpmSessionPollStatus::Rejected);
+        assert(session.quarantined());
+        assert(session.faulted());
+        session.unbind();
+    }
+
+    // Queue non-empty at the last live observation prevents a true generation
+    // handoff; no blind reset clears it.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session, 3u, true);
+        assert(fake.raw(fake.layout.tx) != fake.raw(fake.layout.tx + 4u));
+        session.unbind();
+        assert(session.handoffBlocker() ==
+               RpmGenerationBlocker::QueueNonEmpty);
+        assert(!session.enableProduction(false));
+        assert(session.faulted());
+        assert(session.lastTransitionBlocker() ==
+               RpmGenerationBlocker::QueueNonEmpty);
+        assert(!session.resetForNewOwner());
+        assert(session.faulted());
+    }
+
+    // A queued mailbox reply and an active half-reassembled reply are both
+    // unresolved transactions and block a real generation handoff.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session, 3u, true);
+        consumeTx(fake);
+        const std::vector<uint8_t> reply = innerReply(77u);
+        push(fake, dataFrame(3u, 0u, 9u, reply.data(), 20u, 0u));
+        const RpmSessionPollResult r = session.pollOne();
+        assert(r.status == RpmSessionPollStatus::Committed && r.reply_queued);
+        assert(session.replyPending());
+        session.unbind();
+        assert(session.handoffBlocker() ==
+               RpmGenerationBlocker::ReplyPending);
+        assert(!session.enableProduction(false));
+        assert(session.replyPending());
+        assert(session.faulted());
+    }
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session, 3u, true);
+        consumeTx(fake);
+        const std::vector<uint8_t> reply = innerReply(78u);
+        push(fake, dataFrame(3u, 7u, 9u, reply.data(), 7u, 13u));
+        const RpmSessionPollResult r = session.pollOne();
+        assert(r.status == RpmSessionPollStatus::Committed &&
+               session.reassemblyActive());
+        session.unbind();
+        assert(session.handoffBlocker() ==
+               RpmGenerationBlocker::ReassemblyActive);
+        assert(!session.enableProduction(false));
+        assert(session.reassemblyActive());
+        assert(session.faulted());
+    }
+
+    // An unknown TX publish result is a preserved fault, not something a
+    // generation transition may reset away.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        assert(session.enableProduction(true));
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        uint32_t version[2] = {};
+        buildRpmVersionRequest(version);
+        fake.fail_tx_head_readback = true;
+        const RpmTxResult tx = session.sendFrame(version, sizeof(version));
+        assert(tx.publish_unknown);
+        assert(tx.reason == RpmTxReason::PublishReadbackFailed);
+        assert(session.faulted());
+        session.unbind();
+        assert(session.handoffBlocker() ==
+               RpmGenerationBlocker::PublishUnknown);
+        assert(!session.enableProduction(false));
+        assert(session.faulted());
+        assert(!session.resetForNewOwner());
+    }
+
+    // a2b24 handshake-only production role: the same session/RX/TX completion
+    // path is available, but no production transport lease exists and all
+    // non-VERSION/OPEN frames are rejected below the caller.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        assert(session.enableProductionHandshakeOnly(true));
+        assert(session.role() == RpmSessionRole::ProductionHandshake);
+        assert(session.productionHandshakeOnly());
+        assert(!session.resourceSubmitEnabled());
+        assert(!session.enableProduction(true));
+        assert(session.productionHandshakeOnly());
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        assert(!session.productionTransport().valid());
+
+        uint32_t version[2] = {};
+        buildRpmVersionRequest(version);
+        const RpmTxResult version_tx = session.sendFrame(version, sizeof(version));
+        assert(version_tx.reason == RpmTxReason::Published);
+        session.markVersionRequestSent();
+        consumeTx(fake);
+
+        uint32_t peer_version[2] = {};
+        buildRpmVersionRequest(peer_version);
+        fake.pushRx(peer_version, 2u);
+        const RpmSessionPollResult v = session.pollOne();
+        assert(v.status == RpmSessionPollStatus::Committed && v.has_ack);
+
+        const std::vector<uint32_t> peer_open = openFrame(4u, "rpm_requests", 13u);
+        push(fake, peer_open);
+        const RpmSessionPollResult o = session.pollOne();
+        assert(o.status == RpmSessionPollStatus::Committed && o.has_ack);
+        consumeTx(fake);
+
+        uint32_t local_open[6] = {};
+        buildRpmLocalOpenRequest(local_open);
+        const RpmTxResult open_tx = session.sendFrame(local_open, sizeof(local_open));
+        assert(open_tx.reason == RpmTxReason::Published);
+        assert(session.markLocalOpenSent());
+        consumeTx(fake);
+
+        uint32_t open_ack[2] = {};
+        buildRpmOpenAck(1u, open_ack);
+        fake.pushRx(open_ack, 2u);
+        const RpmSessionPollResult ack = session.pollOne();
+        assert(ack.status == RpmSessionPollStatus::Committed);
+        assert(session.openReady());
+
+        // A resource/MX frame is rejected before appendTxFrame; no ring write
+        // occurs even though the session is fully open.
+        uint32_t request[kRpmRequestWordCount] = {};
+        assert(buildMxRequest(3u, MxSet::Active, MxKey::Level, 128u, request));
+        const uint32_t writes = fake.write_calls;
+        const RpmTxResult blocked =
+            session.sendFrame(request, sizeof(request));
+        assert(blocked.reason == RpmTxReason::InvalidArgument);
+        assert(blocked.legacy_code == 0u);
+        assert(fake.write_calls == writes);
+        assert(!session.productionTransport().valid());
+
+        // A data/reply frame cannot enter the handshake-only receive path.
+        const std::vector<uint8_t> reply = innerReply(80u);
+        push(fake, dataFrame(4u, 0u, 9u, reply.data(), 20u, 0u));
+        const RpmSessionPollResult data = session.pollOne();
+        assert(data.status == RpmSessionPollStatus::Rejected);
+        assert(session.faulted());
+        session.unbind();
+    }
+
+    // The A2b.24 isolation gate is default-off, requires w1=0, rejects any
+    // sibling probe, and never reaches the real ring without owner proof.
+    {
+        using namespace cheeseburger_gpu_a2b24;
+        const GateInputs off = {false, 0u, true, 0u, false, true};
+        assert(evaluateGate(off).decision == GateDecision::Disabled);
+        const GateInputs missing_w1 = {true, 1u, false, 0u, false, true};
+        assert(evaluateGate(missing_w1).decision == GateDecision::W1Missing);
+        const GateInputs nonzero_w1 = {true, 1u, true, 1u, false, true};
+        assert(evaluateGate(nonzero_w1).decision == GateDecision::W1NonZero);
+        const GateInputs conflict = {true, 1u, true, 0u, true, true};
+        assert(evaluateGate(conflict).decision == GateDecision::ProbeConflict);
+        const GateInputs no_proof = {true, 1u, true, 0u, false, false};
+        assert(evaluateGate(no_proof).decision ==
+               GateDecision::GlobalAccessUnproven);
+        const GateInputs eligible = {true, 1u, true, 0u, false, true};
+        assert(evaluateGate(eligible).decision == GateDecision::Run);
     }
 
     // Re-entry and W1/production mutual exclusion are both explicit.  A W1
@@ -729,5 +959,6 @@ int main()
     std::puts("PASS: GPU-A2b.21 RPM owner session regressions");
     std::puts("PASS: GPU-A2b.22 RPM session lifetime and generation regressions");
     std::puts("PASS: GPU-A2b.23 diagnostic scope ownership and handshake regressions");
+    std::puts("PASS: GPU-A2b.24 generation handoff and handshake-only regressions");
     return 0;
 }

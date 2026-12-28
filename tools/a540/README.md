@@ -296,3 +296,16 @@ the old `w1=18` common side paths (Wi-Fi kext loading, SMEM/GCC reads and
 service enumeration) so the selected experiment is limited to the RPM TOC/ring,
 IRQ doorbell and VERSION/OPEN frames. This is a queue-mutating diagnostic, not
 a read-only or production write path; no on-device result is claimed here.
+
+
+The A2b.24 generation handoff and handshake-only gate is in
+[A540-GPU-A2B24-GENERATION-AND-HANDSHAKE-GATE.md](A540-GPU-A2B24-GENERATION-AND-HANDSHAKE-GATE.md).
+It closes the `enableProduction(false/true)` generation hazard by rejecting
+unresolved requests, non-empty queue snapshots, pending replies, active
+reassembly and unknown publishes before any true generation reset, while
+preserving same-generation temporary remap.  The new
+`RpmSessionRole::ProductionHandshake` keeps VERSION/OPEN/ACK available but
+gives no resource-submit lease and rejects non-handshake frames below the
+caller.  The Native `cb-gpu-a2b24`/`w1=0` gate is default-off, exclusive with
+all sibling probes, and remains at `global-access-unproven` with zero MMIO in
+the absence of a single RPM owner proof; no image is admitted by this work.
