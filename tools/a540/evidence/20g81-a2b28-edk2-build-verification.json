@@ -65,8 +65,8 @@
   },
   "kind": "cheeseburger-gpu-a2b28-edk2-build-verification",
   "local_toolchain_qualification": {
-    "built_lld": "/Users/lss/.local/opt/unixnu-lld20/bin/ld.lld",
-    "clang_bin": "/Users/lss/.local/opt/unixnu-edk2/bin",
+    "built_lld": "$HOME/.local/opt/unixnu-lld20/bin/ld.lld",
+    "clang_bin": "$HOME/.local/opt/unixnu-edk2/bin",
     "clang_version": "20.1.8",
     "problem": "the pre-existing companion ld.lld path had no AArch64 LTO backend",
     "repo_change_only": "firmware backend now puts CLANG_BIN first on PATH for clang -fuse-ld=lld",
@@ -75,7 +75,7 @@
   "mac_worktree": {
     "head": "b2d51f192eaaf7acf0435e5be125703bf3aed4c3",
     "os": "macOS 15.8.2 x86_64",
-    "path": "/Users/lss/ios16/UniXNU-gpu"
+    "path": "macOS GPU worktree"
   },
   "new_boot_image": false,
   "old_feed_regression": {
