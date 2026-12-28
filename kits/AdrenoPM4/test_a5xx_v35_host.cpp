@@ -14,9 +14,7 @@ namespace v33 = adreno_a5xx_host::v33;
 
 using namespace adreno_a5xx_host::v35;
 using adreno_a5xx_host::RingReservation;
-using adreno_a5xx_host::RingV35;
 using adreno_a5xx_host::Status;
-using adreno_a5xx_host::V35CommandBuffer;
 using adreno_a5xx_host::kRingFill;
 
 #define CHECK(condition) do { \
@@ -41,7 +39,8 @@ void write_file(const std::string &dir, const std::string &name,
     CHECK(static_cast<bool>(file));
 }
 
-void print_words(const V35CommandBuffer &words)
+template <size_t Capacity>
+void print_words(const adreno_a5xx_host::FixedPm4BufferT<Capacity> &words)
 {
     std::printf("[");
     for (size_t i = 0u; i < words.count; ++i)
