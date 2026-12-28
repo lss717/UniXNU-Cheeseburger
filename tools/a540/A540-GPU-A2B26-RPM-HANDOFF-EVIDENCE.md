@@ -4,6 +4,8 @@ Status: offline source/firmware audit, capture-core implementation and host
 regression only.  No image was built or entered, no device was accessed, and no
 RPM/PMIC/voltage/clock/reset/Wi-Fi/Data operation was performed.
 
+> **A2b.27 correction:** the `UniXNULib/Inject.c` application-side capture described below was not on the cheeseburger handoff path.  `loader = "firmware"` leaves `Entry->Dtb == NULL` before `UniXNUPrepareDeviceTree`, and DarwinBoot rejects a non-null `Request->DeviceTree` and reads the payload `.adt` file.  A2b27 removes that dead capture, adds the 184-byte ADT placeholder to `board.toml`, and records the same-boot UEFI map in DarwinBoot immediately before `ExitBootServices`.  The target was also corrected from XBL's `0x8000` reservation to the active PVT1 `0x7000` msgram (`TOC 0x6f00`).  See `A540-GPU-A2B27-RPM-BOOT-CHAIN-AND-RING.md`.
+
 ## Question and result
 
 The two remaining gates in `CheeseburgerGpuA2B24Core.h` are independent:

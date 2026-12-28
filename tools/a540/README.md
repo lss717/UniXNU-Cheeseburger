@@ -334,3 +334,15 @@ publishes a 184-byte same-boot memory-map observation under
 `/chosen/unixnu,rpm-boot-observation-v1`; the default-off `cb-gpu-a2b26=1`
 XNU replay parses it with CRC/shape checks and logs `fdt=1 mmio=0 writes=0`.
 The memory map is descriptive and cannot open either global gate.
+
+The A2b.27 RPM boot-chain correction and ring ownership audit is in
+[A540-GPU-A2B27-RPM-BOOT-CHAIN-AND-RING.md](A540-GPU-A2B27-RPM-BOOT-CHAIN-AND-RING.md).
+It shows that `loader = "firmware"` leaves `Entry->Dtb` NULL and DarwinBoot
+reads the payload `.adt`, so the A2b26 application-side capture was removed.
+The same-boot UEFI map observation now lives in DarwinBoot immediately before
+`ExitBootServices`, writes only the 184-byte `/chosen` placeholder when
+`cb-gpu-a2b26=1 w1=0` is explicitly selected, and targets the active
+`0x778000+0x7000` PVT1 msram with TOC at `0x6f00`.  The AP-side writer pair is
+`tx.write_index` at `0x778204` and `rx.read_index` at `0x778900`; XBL's
+`0x8000` reservation, TZ's same-name references and memory-map coverage still
+do not prove handoff or same-ring exclusion.
