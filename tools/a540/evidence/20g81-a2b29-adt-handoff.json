@@ -162,8 +162,8 @@
       "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
       "devices/cheeseburger/dts/cheeseburger.dts": "828b86e392b1e24838991daacbde544ea22ab1fc497e26a0220fb645ac497a1e",
       "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "38426113c897fe711562f9c5552234be753ecd5beaa0c77eab5e4858d4683798",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "cc8d16f6d67a843b4025743041b75c65fc5f9ea3d5eb610bde4393c20bd316b2",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8",
       "tests/a540/fixtures/cheeseburger-hardware.json": "b5513d4db20e4327a7a3a9473e92d41d1b3dd1b0427c969422063f10deb9e57e",
       "tests/macos/cheeseburger_rpm_handoff_e2e.cpp": "5a34a16428693734b31554aab0be94389aa38e5bb0e0e0ddbaf7a65dd5f38ec2"
     }

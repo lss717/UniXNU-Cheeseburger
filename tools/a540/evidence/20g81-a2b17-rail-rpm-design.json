@@ -306,7 +306,7 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
     "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "abd2a75fed2722847807652ad08d7bc34f4adb257ea3d84f1211492600e15955",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "e8d66ced9db87eba8830ca4cafcf3db2bdc8705c19e5bb5a9cfbb4d9ac5c7fac",
     "package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c": "af84431a99852ca0f6a334d8c141c3d723df1beb0a9858d03e4747b46ed3687a",
     "tests/macos/cheeseburger_gpu_a2b13_lease_provider.cpp": "5baf94fcbe8a269de2887d74b7b6fff0b5774c257166adfb0efaeaeb495fa876",
     "tests/macos/cheeseburger_gpu_a2b17_core.cpp": "57377f5bf8e8d36974093b143603569200eb7aea9271e818bb81bedfa707d757",

@@ -1,0 +1,158 @@
+{
+  "boundary": {
+    "boot_image": false,
+    "gpu_mmio": false,
+    "hardware": false,
+    "ownership_proven": false,
+    "rpm_mmio": false,
+    "uses_actual_darwinboot_adtnode": true,
+    "uses_actual_darwinboot_correlation_writer": true,
+    "uses_actual_rpm_observation_wire_header": true,
+    "uses_actual_xnu_a2b30_parser": true,
+    "uses_real_board_toml": true
+  },
+  "conclusion": {
+    "firmware_global_exclusion_proven": false,
+    "gpu_ring_ownership_proven": false,
+    "meaning": "A version-2 DarwinBoot capture and XNU CB-GA2B30 replay can be matched by the same per-capture tag and record CRC; mismatched, missing, duplicate, placeholder, corrupt and conflicting records stop the chain. Even a matching pair is still only memory-map coverage plus same-boot correlation, not RPM or GPU ownership.",
+    "rpm_handoff_proven": false,
+    "same_boot_capture_replay_correlated": true
+  },
+  "inputs": {
+    "deterministic_scene": {
+      "scene0": {
+        "day": 28,
+        "descriptor_count": 97,
+        "hour": 20,
+        "map_key": "0x1122334455667788",
+        "minute": 0,
+        "month": 12,
+        "nanosecond": 123456789,
+        "second": 10,
+        "year": 2026
+      },
+      "scene1": {
+        "descriptor_count": 98,
+        "map_key": "0x1122334455667789",
+        "nanosecond": 123456790,
+        "second": 11
+      }
+    },
+    "map_shape": "3 synthetic descriptors with one exact 0x778000+0x7000 cover",
+    "source_sha256": {
+      "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "c48e61bc48033b10d644e81f18594454c6f4e52e521ce6e02bbb53b50fbca54f",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h": "86021818d655b8168086da32d06f16d2ef30b48b4c672fad54e2df2952d43aff",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "cc8d16f6d67a843b4025743041b75c65fc5f9ea3d5eb610bde4393c20bd316b2",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8"
+    }
+  },
+  "kind": "cheeseburger-gpu-a2b30-same-boot-correlation",
+  "log_correlation": {
+    "cross_boot": {
+      "blockers": [
+        "cross-boot-tag-mismatch",
+        "record-crc-mismatch"
+      ],
+      "capture_line_count": 1,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "same_boot_log_matched": false
+    },
+    "duplicate_capture_lines": {
+      "blockers": [
+        "multiple-boot-lines"
+      ],
+      "capture_line_count": 2,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "same_boot_log_matched": false
+    },
+    "missing_replay": {
+      "blockers": [
+        "replay-log-absent"
+      ],
+      "capture_line_count": 1,
+      "ownership_proven": false,
+      "replay_line_count": 0,
+      "same_boot_log_matched": false
+    },
+    "same_boot": {
+      "blockers": [
+        "ownership-not-proven"
+      ],
+      "capture_line_count": 1,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "same_boot_log_matched": true
+    },
+    "state_conflict": {
+      "blockers": [
+        "replay-not-ok"
+      ],
+      "capture_line_count": 1,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "same_boot_log_matched": false
+    }
+  },
+  "record_checks": {
+    "capture_tag_nonzero": true,
+    "corrupt_crc": {
+      "blocker": "record-invalid",
+      "capture": 0,
+      "cover": 0,
+      "crc": 0,
+      "desc": 0,
+      "exact": 0,
+      "flags": 0,
+      "matches": 0,
+      "overflow": 0,
+      "result": "bad-crc",
+      "tag": 0
+    },
+    "exact_only_three_matches": true,
+    "scene0": {
+      "blocker": "none",
+      "capture": 1,
+      "cover": 1,
+      "crc": 2286501862,
+      "desc": 3,
+      "exact": 1,
+      "flags": 0,
+      "matches": 1,
+      "overflow": 0,
+      "result": "ok",
+      "tag": 11268365871411959107
+    },
+    "scene1": {
+      "blocker": "none",
+      "capture": 1,
+      "cover": 1,
+      "crc": 134668728,
+      "desc": 3,
+      "exact": 1,
+      "flags": 0,
+      "matches": 1,
+      "overflow": 0,
+      "result": "ok",
+      "tag": 2114945570848389822
+    },
+    "scene_tags_differ": true,
+    "zero_placeholder": {
+      "blocker": "record-invalid",
+      "capture": 0,
+      "cover": 0,
+      "crc": 0,
+      "desc": 0,
+      "exact": 0,
+      "flags": 0,
+      "matches": 0,
+      "overflow": 0,
+      "result": "bad-magic",
+      "tag": 0
+    }
+  },
+  "schema": 1,
+  "status": "offline-replay-pass-no-ownership-proof"
+}
