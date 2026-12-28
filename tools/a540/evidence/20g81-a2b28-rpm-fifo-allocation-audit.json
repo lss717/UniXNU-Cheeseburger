@@ -959,7 +959,7 @@
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
     "scripts/unixnu/devicetree.py": "bf615da08bae24db72c09e08f9ac00b1062172e98ad13eb89b57ddaeace1ed65",
     "tools/a540/a2b26_rpm_handoff_audit.py": "37c5e2f3f83640e4615a2336eab84b32431e992be825f0d41aa360ea70e6f2e2",
-    "tools/a540/a2b27_rpm_boot_chain_audit.py": "1cc842ed6944d3064fe34f6c62b70473ecb19a7cf51f625f0bebda7e813fcd24",
+    "tools/a540/a2b27_rpm_boot_chain_audit.py": "ba1cb0d3b0d91edd450c2c312393cbb716c7f8dff4dea328e45cf11532810b06",
     "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "cbf056681fd81663d1f1daed849d14924b44dfc9bc1a7a6363fc1ec7916beb45"
   },
   "required_new_evidence": [

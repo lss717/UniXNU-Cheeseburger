@@ -46,7 +46,7 @@
       "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
       "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "fab0f5e0906fde62c28c6af8d59940a8f7b5497c520145d12c9b342accd104eb",
       "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h": "1798644390c117edc77aeef63a65f18241058e5fe95a8491304170a4863d079d",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "5fe542e2572d3afcefb3d334b4ff6b6f486ed62bbcea2c1a442d9472090b9712",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "938210200091b12a4cec34f536782b5e6151d657fbf23600a625b35ab8a63878",
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8"
     }
   },

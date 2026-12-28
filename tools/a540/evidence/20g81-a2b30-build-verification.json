@@ -1,0 +1,49 @@
+{
+  "adt_observation_bytes": 184,
+  "adt_observation_zero_placeholder": true,
+  "boot_image_packed": false,
+  "command_line_bytes_with_nul": 1009,
+  "command_line_bytes_without_nul": 1008,
+  "command_line_limit_bytes": 1024,
+  "darwinboot_efi_sha256": "58bc1b2a1b9b0a3e966b84faddb66d36096c247a285a70701dfb5ff16e0416ba",
+  "darwinboot_has_cb_gpu_a2b30_arg": true,
+  "darwinboot_has_observation_property": true,
+  "data_seed_sha256": "8cd37800e1dd6378918dfe0cfe399af9cb802c96209a6e9e8691a30096ad06e0",
+  "firmware_embedding": {
+    "darwinboot_efi_exact_bytes_embedded": true,
+    "expanded_size": 6686024,
+    "lzma_guid_offset": 106524,
+    "section_offset": 106520,
+    "section_size": 1219437
+  },
+  "firmware_fd_sha256": "95fcebb24999bdbeb6cf7f1df9bd87c9f5deabe0f7c0afaa0684048bccc35704",
+  "gpu_addon_sha256": "f67fd641297673e27831303b113a989d848732f59d52ddee6cc37be2dd0f1a6a",
+  "hardware": false,
+  "kernel_has_cb_ga2b30": true,
+  "kernel_sha256": "e4dc5b75d6a6d535f1667a80bcd80a68f7573a1eeab26e81a38268d5cd0ffd24",
+  "kind": "cheeseburger-gpu-a2b30-build-verification",
+  "logging": {
+    "debug": 1,
+    "serial": 1,
+    "sinks": 2
+  },
+  "ok": true,
+  "payload_adt_sha256": "a2e42b754ab1d345593540daf80dbdc800af25cc54f6a902d88eb31a5b2f1e98",
+  "payload_image_sha256": "32f0d14a8f384c0c793c28bf62edec252319d13c784d0c700cccf70dffbee66b",
+  "payload_kernel_has_cb_ga2b30": true,
+  "payload_kernel_sha256": "85d8bcdfab95d8db94a2856e3c5121a578b1cbae35de1e1d2436359745a0b0a6",
+  "pending_pack_items": [
+    "pack payload.img, payload-kernel.macho, payload-adt.bin and new firmware FD into a boot image",
+    "re-run boot-image verification after packing; no flash/boot in this round"
+  ],
+  "required_args": [
+    "cufsroot=1",
+    "offline-scaler-cpu=1",
+    "cb-gpu-a2b30=1",
+    "w1=0",
+    "sheng-data-persist=2",
+    "gpu-addon=1"
+  ],
+  "schema": 1,
+  "trust_cache_sha256": "b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290"
+}

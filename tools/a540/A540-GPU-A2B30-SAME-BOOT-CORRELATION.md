@@ -123,6 +123,22 @@ packing a boot image:
 The script records `pending_pack_items`; it does not claim a boot image was
 packed, flashed or started.
 
+Verified diagnostic component build on 2026-12-28 (`923ebd0e`, Mac independent
+GPU worktree):
+
+- base `kernel.macho`: `e4dc5b75d6a6d535f1667a80bcd80a68f7573a1eeab26e81a38268d5cd0ffd24`;
+- extracted payload `kernel.macho`: `85d8bcdfab95d8db94a2856e3c5121a578b1cbae35de1e1d2436359745a0b0a6`;
+- extracted payload ADT: `a2e42b754ab1d345593540daf80dbdc800af25cc54f6a902d88eb31a5b2f1e98`;
+- `payload.img`: `32f0d14a8f384c0c793c28bf62edec252319d13c784d0c700cccf70dffbee66b`;
+- `DarwinBoot.efi`: `58bc1b2a1b9b0a3e966b84faddb66d36096c247a285a70701dfb5ff16e0416ba`;
+- firmware `MSM8998PKG_UEFI.fd`: `95fcebb24999bdbeb6cf7f1df9bd87c9f5deabe0f7c0afaa0684048bccc35704`.
+
+The FD check expanded guided LZMA section `106520..+1219437` and found the
+exact built DarwinBoot bytes; the payload command line is **1008 bytes + NUL /
+1024**, and the extracted ADT contains the zero 184-byte observation slot with
+`debug=1 serial=1 sinks=2`.  Evidence:
+`tools/a540/evidence/20g81-a2b30-build-verification.json`.
+
 ## 5. Next minimal read-only on-device experiment
 
 Proposed switch and display settings:
@@ -152,5 +168,7 @@ GPU power.
 
 Stop on missing/invalid record, bad tag/CRC/flags, missing or duplicate XNU
 receipt lines, `w1!=0`/sibling conflict, wrong board, gate skip, or any line
-showing MMIO/write/vote activity.  No image was built or run in this round;
-a separately authorized read-only test build is the next step.
+showing MMIO/write/vote activity.  No boot image has been packed, flashed or
+run; only the diagnostic kernel, payload and firmware components were built and
+verified.  A separately authorized single read-only boot test remains the next
+step after packing and re-verifying the boot image.
