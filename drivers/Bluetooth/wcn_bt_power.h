@@ -587,7 +587,9 @@ enum wcn_bt_b3e_status {
     WCN_BT_B3E_ERR_ACK_DUPLICATE = -15,
     WCN_BT_B3E_ERR_ROLLBACK_FAILED = -16,
     WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN = -17,
-    WCN_BT_B3E_ERR_UNKNOWN_STATE = -18
+    WCN_BT_B3E_ERR_UNKNOWN_STATE = -18,
+    WCN_BT_B3E_ERR_UNCONFIRMED = -19,
+    WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH = -20
 };
 
 enum wcn_bt_b3e_baseline_source {
@@ -603,6 +605,12 @@ enum wcn_bt_b3e_sleep_state {
     WCN_BT_B3E_SLEEP_EXPLICIT = 2        /* independent sleep request was acked/accepted */
 };
 
+enum wcn_bt_b3e_cell_state {
+    WCN_BT_B3E_CELL_UNKNOWN = 0,
+    WCN_BT_B3E_CELL_CACHED_LOCAL = 1,   /* owner baseline / vendor cache only */
+    WCN_BT_B3E_CELL_QUEUED_NO_ACK = 2,  /* locally queued, remote completion unknown */
+    WCN_BT_B3E_CELL_REMOTE_CONFIRMED = 3
+};
 enum wcn_bt_b3e_txn_kind {
     WCN_BT_B3E_TXN_REGULATOR = 0,
     WCN_BT_B3E_TXN_CLOCK = 1
@@ -610,7 +618,9 @@ enum wcn_bt_b3e_txn_kind {
 
 /* Delivery values are returned by submit() in delivery.status.  A successful
  * no-ACK submit means the local sender accepted/queued the message and the
- * vendor driver marks it valid; it is not evidence that RPM executed it. */
+ * vendor driver marks its local request cache valid.  It is not evidence that
+ * RPM executed it.  rpm-smd.c allocates a delete_on_ack wait-list node even
+ * for noack=true, but no completion/query handle remains for the caller. */
 enum wcn_bt_b3e_delivery_status {
     WCN_BT_B3E_DELIVERY_ACKED = 1,
     WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK = 2,
@@ -705,6 +715,10 @@ struct wcn_bt_b3e_model {
                                          [WCN_BT_B3D_SET_COUNT]
                                          [WCN_BT_B3D_FIELD_COUNT];
     uint8_t valid_mask[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
+    uint8_t confirmed_mask[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
+    uint64_t unconfirmed_mask;
+    uint8_t local_release_complete;
+    uint8_t release_unconfirmed;
     uint8_t modified_mask[WCN_BT_B3D_RESOURCE_COUNT];
     uint8_t sleep_pending_mask[WCN_BT_B3D_RESOURCE_COUNT];
     uint8_t sleep_sent[WCN_BT_B3D_RESOURCE_COUNT];
@@ -1129,6 +1143,11 @@ static inline void wcn_bt_b3e_mark_unknown(
             txn->resource, txn->set, txn->kvp[i].field);
         model->valid_mask[txn->resource][txn->set] &=
             (uint8_t)~WCN_BT_B3D_BIT(txn->kvp[i].field);
+        model->confirmed_mask[txn->resource][txn->set] &=
+            (uint8_t)~WCN_BT_B3D_BIT(txn->kvp[i].field);
+        model->unconfirmed_mask &=
+            ~wcn_bt_b3e_cell_bit(txn->resource, txn->set,
+                                 txn->kvp[i].field);
         model->current[txn->resource][txn->set][txn->kvp[i].field].known = 0u;
     }
 }
@@ -1201,6 +1220,17 @@ static inline int wcn_bt_b3e_submit_txn(
         model->current[txn->resource][txn->set][kvp->field].wire = kvp->value;
         model->valid_mask[txn->resource][txn->set] |=
             (uint8_t)WCN_BT_B3D_BIT(kvp->field);
+        uint64_t cell_bit = wcn_bt_b3e_cell_bit(
+            txn->resource, txn->set, kvp->field);
+        if (txn->ack_required) {
+            model->confirmed_mask[txn->resource][txn->set] |=
+                (uint8_t)WCN_BT_B3D_BIT(kvp->field);
+            model->unconfirmed_mask &= ~cell_bit;
+        } else {
+            model->confirmed_mask[txn->resource][txn->set] &=
+                (uint8_t)~WCN_BT_B3D_BIT(kvp->field);
+            model->unconfirmed_mask |= cell_bit;
+        }
     }
     model->wait_for_ack[txn->resource][txn->set] = 0u;
     if (txn->client == WCN_BT_B3E_CLIENT_BT)
@@ -1208,6 +1238,72 @@ static inline int wcn_bt_b3e_submit_txn(
     return WCN_BT_B3E_OK;
 }
 
+static inline enum wcn_bt_b3e_cell_state wcn_bt_b3e_cell_state(
+    const struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
+    unsigned field)
+{
+    if (!model || resource >= WCN_BT_B3D_RESOURCE_COUNT ||
+        set >= WCN_BT_B3D_SET_COUNT || field >= WCN_BT_B3D_FIELD_COUNT)
+        return WCN_BT_B3E_CELL_UNKNOWN;
+    uint64_t bit64 = wcn_bt_b3e_cell_bit(resource, set, field);
+    uint8_t bit = (uint8_t)WCN_BT_B3D_BIT(field);
+    if (model->unknown_mask & bit64)
+        return WCN_BT_B3E_CELL_UNKNOWN;
+    if (model->confirmed_mask[resource][set] & bit)
+        return WCN_BT_B3E_CELL_REMOTE_CONFIRMED;
+    if (model->unconfirmed_mask & bit64)
+        return WCN_BT_B3E_CELL_QUEUED_NO_ACK;
+    if (model->valid_mask[resource][set] & bit)
+        return WCN_BT_B3E_CELL_CACHED_LOCAL;
+    return WCN_BT_B3E_CELL_UNKNOWN;
+}
+
+/* Confirm one cell only from an explicit, same-boot owner observation.  This
+ * is deliberately not fed by another resource's ACK or by a fresh handshake.
+ * The observed wire value must match the current local target. */
+static inline int wcn_bt_power_b3e_confirm_cell(
+    struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
+    unsigned field, uint32_t observed_wire, uint32_t session,
+    uint32_t generation)
+{
+    if (!model || resource >= WCN_BT_B3D_RESOURCE_COUNT ||
+        set >= WCN_BT_B3D_SET_COUNT || field >= WCN_BT_B3D_FIELD_COUNT)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    if (session != model->owner_session)
+        return WCN_BT_B3E_ERR_SESSION;
+    if (generation != model->owner_generation)
+        return WCN_BT_B3E_ERR_GENERATION;
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(resource);
+    if (!desc || !(desc->supported_mask & WCN_BT_B3D_BIT(field)))
+        return WCN_BT_B3E_ERR_INVALID;
+    uint64_t bit64 = wcn_bt_b3e_cell_bit(resource, set, field);
+    if ((model->unknown_mask & bit64) ||
+        !model->current[resource][set][field].known)
+        return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (model->current[resource][set][field].wire != observed_wire)
+        return WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH;
+    model->confirmed_mask[resource][set] |=
+        (uint8_t)WCN_BT_B3D_BIT(field);
+    model->unconfirmed_mask &= ~bit64;
+    if (model->local_release_complete && !model->unconfirmed_mask &&
+        !model->unknown_mask)
+        model->release_unconfirmed = 0u;
+    return WCN_BT_B3E_OK;
+}
+
+/* A local no-ACK release is not recovery proof.  True only after a locally
+ * completed release whose every queued-no-ACK cell was independently
+ * confirmed for this session and whose session has no unknown cell. */
+static inline int wcn_bt_power_b3e_recovery_confirmed(
+    const struct wcn_bt_b3e_model *model)
+{
+    return model && model->local_release_complete &&
+           !model->bt_held && !model->release_unconfirmed &&
+           model->unconfirmed_mask == 0u && model->unknown_mask == 0u;
+}
 static inline int wcn_bt_b3e_enabled(const struct wcn_bt_b3e_model *model,
                                      unsigned resource)
 {
@@ -1513,6 +1609,8 @@ static inline int wcn_bt_power_b3e_reconcile(
         return WCN_BT_B3E_ERR_BUSY;
     if (model->unknown_mask)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (model->unconfirmed_mask || model->release_unconfirmed)
+        return WCN_BT_B3E_ERR_UNCONFIRMED;
     model->in_operation = 1u;
     int rc = wcn_bt_b3e_reconcile_impl(model, reverse_resources);
     model->in_operation = 0u;
@@ -1646,8 +1744,23 @@ static inline int wcn_bt_b3e_install_bt_demand(
     return WCN_BT_B3E_OK;
 }
 
+static inline int wcn_bt_b3e_finish_local_release(
+    struct wcn_bt_b3e_model *model)
+{
+    model->local_release_complete = 1u;
+    model->bt_held = 0u;
+    if (model->unconfirmed_mask) {
+        model->release_unconfirmed = 1u;
+        return WCN_BT_B3E_ERR_UNCONFIRMED;
+    }
+    model->release_unconfirmed = 0u;
+    return WCN_BT_B3E_OK;
+}
+
 static inline int wcn_bt_b3e_bt_acquire_impl(struct wcn_bt_b3e_model *model)
 {
+    model->local_release_complete = 0u;
+    model->release_unconfirmed = 0u;
     wcn_bt_b3e_install_bt_demand(model);
     model->bt_held = 1u;
     model->bt_demand_installed = 1u;
@@ -1667,8 +1780,10 @@ static inline int wcn_bt_b3e_bt_acquire_impl(struct wcn_bt_b3e_model *model)
     }
     int rollback = wcn_bt_b3e_run_bt_off(model);
     if (rollback == WCN_BT_B3E_OK) {
-        model->bt_held = 0u;
-        return WCN_BT_B3E_ERR_DELIVERY_FAILED;
+        int released = wcn_bt_b3e_finish_local_release(model);
+        return released == WCN_BT_B3E_OK ?
+            WCN_BT_B3E_ERR_DELIVERY_FAILED :
+            WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN;
     }
     return wcn_bt_b3e_is_unknown_rc(rollback) ?
         WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN :
@@ -1682,10 +1797,12 @@ static inline int wcn_bt_power_b3e_bt_acquire(
         return WCN_BT_B3E_ERR_ARG;
     if (model->in_operation)
         return WCN_BT_B3E_ERR_BUSY;
-    if (model->bt_held)
-        return WCN_BT_B3E_ERR_DUPLICATE;
     if (model->unknown_mask)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (model->unconfirmed_mask || model->release_unconfirmed)
+        return WCN_BT_B3E_ERR_UNCONFIRMED;
+    if (model->bt_held)
+        return WCN_BT_B3E_ERR_DUPLICATE;
     if (!wcn_bt_b3e_all_baselines_ready(model))
         return WCN_BT_B3E_ERR_BASELINE_UNKNOWN;
     model->in_operation = 1u;
@@ -1701,9 +1818,9 @@ static inline int wcn_bt_b3e_bt_release_impl(struct wcn_bt_b3e_model *model)
         model->bt_demand_installed = 0u;
     }
     int rc = wcn_bt_b3e_run_bt_off(model);
-    if (rc == WCN_BT_B3E_OK)
-        model->bt_held = 0u;
-    return rc;
+    if (rc != WCN_BT_B3E_OK)
+        return rc;
+    return wcn_bt_b3e_finish_local_release(model);
 }
 
 static inline int wcn_bt_power_b3e_bt_release(
@@ -1713,10 +1830,14 @@ static inline int wcn_bt_power_b3e_bt_release(
         return WCN_BT_B3E_ERR_ARG;
     if (model->in_operation)
         return WCN_BT_B3E_ERR_BUSY;
-    if (!model->bt_held)
-        return WCN_BT_B3E_ERR_NOT_HELD;
     if (model->unknown_mask)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (!model->bt_held) {
+        if (model->local_release_complete &&
+            (model->unconfirmed_mask || model->release_unconfirmed))
+            return WCN_BT_B3E_ERR_UNCONFIRMED;
+        return WCN_BT_B3E_ERR_NOT_HELD;
+    }
     model->in_operation = 1u;
     int rc = wcn_bt_b3e_bt_release_impl(model);
     model->in_operation = 0u;

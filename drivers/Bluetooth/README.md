@@ -88,7 +88,25 @@ The files are intentionally split:
   retries only definite partial cleanup, and pins unknown/timeout/stale/duplicate
   ACK state against further writes. Reentrant calls during submit return busy.
   No S4 resource exists in the model.
-- `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
+  B3f tightens the no-ACK completion boundary: `valid_mask/current` remain the
+  vendor local request cache for de-duplication, while `confirmed_mask` only
+  records ACKed or explicitly observed cells and `unconfirmed_mask` records
+  locally queued no-ACK cells. A release that still has no-ACK cells returns
+  `WCN_BT_B3E_ERR_UNCONFIRMED`; acquire/reconcile stay blocked until each such
+  cell is independently confirmed for the same owner session/generation with
+  `wcn_bt_power_b3e_confirm_cell()`. An ACK from another resource or a later
+  clock ACK cannot clear regulator cells. Baseline valid values are cache-only
+  until confirmed.
+- `scripts/cheeseburger_bt_b3f_init_audit.py` is the offline B3f first-request
+  audit. It parses the compiled PVT1 DTB and reports each BT supply's RPM
+  resource type/id, parent, qcom init properties, `qcom,set`, send-defaults,
+  always-send flags, boot-on/always-on state, deferred BOB `bobm=2`, S5
+  `pcmd=8` probe default, the RPM-GLINK node and `clk_rf_clk2_pin` specifier.
+  It also records the source-backed clock-handoff candidate, absence of a
+  delayed rpm-smd send queue, and why exact first-request ordering cannot be
+  resolved from DTB alone. The generated local report is
+  `img/b3f-bt-init/vendor-rpm-init-audit.json`; the script writes only an
+  offline JSON report.- `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
   AHB vote/branch and the UART3 apps branch/RCG. Provenance:
   `msm-clocks-hwio-8998.h` gives `GCC_APCS_CLOCK_BRANCH_ENA_VOTE=0x52004`,
   `GCC_BLSP1_BCR=0x17000`, `GCC_BLSP1_AHB_CBCR=0x17004`,
@@ -184,7 +202,10 @@ ACK/no-ACK boundaries, BOB `bobm=2`, and clock active/sleep ACKs. It covers
 first sleep divergence with an unchanged numeric cache, re-equal behavior,
 sleep loss of ACK, baseline session/generation rejection, stale/duplicate/bad
 ACK correlation, reentrancy, partial rollback and retry, timeout isolation,
-consumer preservation, and proves no transaction targets S4.
+consumer preservation, and proves no transaction targets S4. B3f cases also
+cover queued-no-ACK vs remote-confirmed cell state, partial release, recovery
+blocked across disconnect/reboot until same-session per-cell readback, stale
+ACK on a no-ACK release, and no transfer of clock ACK proof to regulators.
 `tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
@@ -205,6 +226,7 @@ zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /t
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3b_uart3_clock.c -o /tmp/bt_b3b_uart3_clock
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3e_power.c -o /tmp/bt_b3e_power
 /tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock && /tmp/bt_b3e_power
+python scripts/cheeseburger_bt_b3f_init_audit.py --dtb ../img/vendor-kernel.dtb --output ../img/b3f-bt-init/vendor-rpm-init-audit.json
 ```
 
 B3c Android capture is intentionally manual around the Bluetooth toggle (the

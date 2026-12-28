@@ -17,6 +17,7 @@ if sys_path not in sys.path:
     sys.path.insert(0, sys_path)
 
 import cheeseburger_bluetooth_audit as bt_audit  # noqa: E402
+import cheeseburger_bt_b3f_init_audit as bt_b3f  # noqa: E402
 from unixnu.devicetree import node as adt_node  # noqa: E402
 
 
@@ -82,6 +83,35 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b3e_transaction_model_and_ack_boundaries(self) -> None:
         self._run_host_c_test("bt_b3e_power")
 
+    def test_b3f_rpm_first_request_init_audit(self) -> None:
+        dtb = ROOT.parent / "img" / "vendor-kernel.dtb"
+        if not dtb.is_file():
+            self.skipTest("vendor DTB is not present")
+        report = bt_b3f.analyze(dtb)
+        self.assertEqual(report["rpm_transport_node"]["compatible"], ["qcom,rpm-glink"])
+        self.assertEqual(report["rpm_transport_node"]["rpm_channel_name"], ["rpm_requests"])
+        supplies = {row["regulator_name"]: row for row in report["supplies"]}
+        self.assertEqual(set(supplies), {
+            "pm8998_s3", "pm8998_s5", "pm8998_l7", "pm8998_l17",
+            "pm8998_l25", "pm8998_bob_pin1"})
+        self.assertFalse(report["conclusions"]["bt_supply_boot_on_or_always_on"])
+        self.assertTrue(supplies["pm8998_s5"]["qcom_send_defaults"])
+        self.assertEqual(supplies["pm8998_s5"]["first_request_model"]["kind"],
+                         "probe-send-defaults")
+        self.assertEqual(supplies["pm8998_s5"]["init_parameters"], [{
+            "property": "qcom,init-pin-ctrl-mode", "value": 8,
+            "rpm_param_index": 6, "rpm_key": "pcmd"}])
+        self.assertEqual(supplies["pm8998_bob_pin1"]["first_request_model"]["kind"],
+                         "deferred-dirty-init")
+        self.assertEqual(supplies["pm8998_bob_pin1"]["init_parameters"][0]["rpm_key"],
+                         "bobm")
+        self.assertEqual(supplies["pm8998_bob_pin1"]["init_parameters"][0]["value"], 2)
+        self.assertFalse(report["glink_and_deferred_send"]["delayed_send_queue_exists"])
+        self.assertFalse(report["order_conclusion"]["determinable_from_dtb_alone"])
+        self.assertEqual(report["order_conclusion"]["immediate_candidates"],
+                         ["pm8998_s5"])
+        self.assertEqual(report["bt_node"]["clocks"][0]["resolved_alias_from_b0"],
+                         "clk_rf_clk2_pin")
     def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
         synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
         self.assertTrue(bt_audit.audit_adt(synthetic)["has_bluetooth_or_uart_resources"])
