@@ -107,12 +107,33 @@ no new messages and unchanged tail.
 
 ## Image and stop conditions
 
-A test image is built separately from the GPU worktree only after Windows and
-Mac regressions pass.  The expected command line keeps the existing CPU desktop,
-debug/serial, persistent Data mode 2, default 40G seed and addon, and adds
-`w1=18` with no A2b14 or other GPU probe.  The exact image path, SHA-256,
-bootargs, ADT and COM checks are recorded in the build handoff.  This document
-does not claim an on-device result until a separately authorized boot.
+The GPU-branch commit is `511901b236cb58280018c018643ee0a7248bf41c`.  Windows
+validation passed `303/303` `tests/a540`, `110/110`
+`tests/build/test_cheeseburger*.py`, the Zig `-Wall -Wextra -Werror` session
+host test (including the A2b.23 scope/handshake PASS), and `git diff --check`.
+Mac validation passed `303 OK` (6 external-input skips) and `110 OK` (3
+platform skips), and `scripts/build-cheeseburger-input.py` passed the native
+arm64 `-Werror` object audit and all 29 host cores (archive SHA-256
+`b7a1237b4eb36797acd29087944d8b2d7bef789019a704903e5786976b17422c`).
+
+The independent temporary boot image is recorded at
+`img/ab-runs/gpu-a2b23-handshake-511901b2-20261228-1137/cheeseburger-511901b2-20g81-gpu-a2b23-handshake.img`
+(81,383,424 bytes, SHA-256
+`ca898a02f077b3d9346e604aa42b262799238e495000d583fc7df4231bfc17f6`).  Its
+embedded payload/kernel/ADT/trust-cache and source matches are true in
+`verify.json`; `image-check.json` records ADT board id `oneplus,cheeseburger`,
+`debug=1`, `serial=1`, `sinks=2`, and `w1=18` as the only `w1` argument with
+no `cb-gpu-*` argument.  The final command line is 995 bytes including NUL
+(limit 1024), with `cufsroot=1`, `offline-scaler-cpu=1`,
+`sheng-data-persist=2`, `gpu-addon=1`, and the default
+`cheeseburger-20G81-firstinstall-40g.dbr` seed.  `probe-evidence.txt` contains
+the embedded `CB-RG`/`CB-RP`/`CB-WV` templates; `build-info.json` records all
+build commands and hashes, and `sha256.txt` was checked byte-for-byte after
+copying to Windows.  The Mac worktree was restored to a clean board.toml and
+the build is RAM-only.
+
+This document does not claim an on-device result until a separately authorized
+boot.
 
 Stop immediately on any `bind=0`, unexpected `unbind=0`, `tx != 3`, `pub=0`,
 `irqOk=0`, `mark=0`, `bad=1`, `ready=0` after the fourth sample, a bound
