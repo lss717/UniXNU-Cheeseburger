@@ -1,0 +1,406 @@
+{
+  "a2b14_compact_crosscheck": {
+    "apid": 1,
+    "baseline": {
+      "enable_raw": "0x00",
+      "mode_raw": "0x06",
+      "slew_uv_per_us": 4363,
+      "step_raw": "0x81",
+      "summary": "disabled",
+      "upper_limit_raw": "0x0460",
+      "upper_limit_uv": 1120000,
+      "voltage_raw": "0x02f0",
+      "voltage_uv": 752000
+    },
+    "capture_reads": 5,
+    "capture_write_callbacks": 0,
+    "capture_write_transactions": 0,
+    "derived_irq_owner": 0,
+    "derived_write_owner": 0,
+    "identity_subtype": "0x0a",
+    "identity_type": "0x1c",
+    "map_matches": 1,
+    "map_result": "ok",
+    "observer_commands": 7,
+    "owner_raw": "0x00000000",
+    "peripheral": "0x14",
+    "pmic_peripheral_writes": 0,
+    "ppid": "0x514",
+    "sid": 5,
+    "software_enable_bit": "0x00"
+  },
+  "board_fdt": {
+    "channel": 0,
+    "dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+    "ee": 0,
+    "enable_time_us": 500,
+    "fdt_bytes": 421383,
+    "fdt_index": 3,
+    "fdt_offset": 1264149,
+    "force_type_present": false,
+    "pm8005_path": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+    "ppid": "0x514",
+    "reg_base": "0x1400",
+    "reg_size": "0x100",
+    "reserved_chan": 511,
+    "sid": 5,
+    "spmi_compatible": "qcom,spmi-pmic-arb",
+    "spmi_path": "/soc/qcom,spmi@800f000"
+  },
+  "first_missing_evidence": {
+    "acquisition": [
+      "enumerate every PM8005 S1 consumer/channel in the running XNU and obtain the single shared owner's live ownership/quiescence evidence",
+      "obtain an approved bootloader/TrustZone handoff statement for PM8005 S1 state; do not infer it from w1=0, enable=0, or one APID mapping",
+      "at the future write site, perform a fresh owner/config/lane reread immediately before arming; old A2b.14 records are not a write-time snapshot",
+      "measure actual rail state with an approved and independently verified method, separate from COMMON2 setpoint and enable bit",
+      "before any production write, bind exactly one PmicButtons-owned write callback/lane and prove bounded rollback; none is wired in this branch"
+    ],
+    "not_accepted_as_proof": [
+      "w1=0",
+      "software enable raw=0",
+      "one APID mapping alone",
+      "A2b.4 baseline equality alone",
+      "local object ownership"
+    ],
+    "s1_independent_experiment": "external-consumer-state-unknown",
+    "why": "A2b.14 observes one APID mapping, EE0 ownership field, known PmicButtons consumers and a clean local lane, but cannot see other XNU, secure-world or bootloader consumers of PM8005 S1. w1=0 only says this probe did not run W1; enable=0 only reads the COMMON2 software bit, not the rail."
+  },
+  "hardware_access": false,
+  "notes": [
+    "A2b.14 historical evidence files were not modified.",
+    "A2b.15 is pure offline source/evidence replay; no image, device run, RPM, PMIC write, voltage change or production write path is introduced."
+  ],
+  "on_device_source": {
+    "arb_version": "0x30000000",
+    "com_sha256": "3bf72f4d0a1429856de6ae4a4a9d3365bdeda27c1bc9530e6e1979ae9034e600",
+    "features": 3,
+    "record_count": 18,
+    "records": [
+      {
+        "kind": "gate-open",
+        "v": [
+          1
+        ]
+      },
+      {
+        "kind": "board-pass",
+        "v": [
+          1,
+          1
+        ]
+      },
+      {
+        "kind": "isolation",
+        "v": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "map",
+        "v": [
+          0,
+          1,
+          1,
+          0,
+          332800
+        ]
+      },
+      {
+        "kind": "ownership",
+        "v": [
+          1,
+          1300,
+          5,
+          20,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "consumer-apids",
+        "v": [
+          4,
+          218,
+          219,
+          -1,
+          -1,
+          5,
+          11
+        ]
+      },
+      {
+        "kind": "consumer-owners",
+        "v": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "consumer-lanes",
+        "v": [
+          6,
+          0,
+          0,
+          16,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "probe-lane-before",
+        "v": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "identity",
+        "v": [
+          1,
+          28,
+          10,
+          2
+        ]
+      },
+      {
+        "kind": "capture",
+        "v": [
+          1,
+          5,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "probe-lane-after",
+        "v": [
+          7,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "cfg-set",
+        "v": [
+          752,
+          752000,
+          1,
+          6,
+          1,
+          1,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "cfg-uls",
+        "v": [
+          1120,
+          1120000,
+          1,
+          129,
+          4363,
+          1,
+          0
+        ]
+      },
+      {
+        "kind": "baseline",
+        "v": [
+          1,
+          1,
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "evidence",
+        "v": [
+          0
+        ]
+      },
+      {
+        "kind": "writes",
+        "v": [
+          7,
+          7,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "done",
+        "v": [
+          1,
+          7,
+          7,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "version_line": "t=156928351 CB-IN keys init arb=30000000 feat=3 ppid=8/c4/c5 apid=4/218/219 own=0/0/0 raw=0/81/81"
+  },
+  "owner_semantics": {
+    "branch": "v3",
+    "derivation_basis": "spmi-pmic-arb.c:912-916: pmic_arb_find_apid reads ownership table and assigns write_owner = irq_owner = low3; reached through pmic_arb_ppid_to_apid_v2 selected by pmic_arb_v3",
+    "derived_irq_owner": 0,
+    "derived_write_owner": 0,
+    "global_exclusive_owner_known": false,
+    "raw_owner_low3": 0,
+    "raw_owner_observed": true,
+    "raw_owner_reserved_zero": true,
+    "raw_owner_value": "0x00000000",
+    "read_owner_known": false,
+    "unproven": [
+      "hardware enforcement beyond the selected Linux source dispatch",
+      "an independent read owner (v3 exposes no separate field)",
+      "global ownership/quiescence across every possible XNU/secure-world consumer"
+    ],
+    "v3_ops": {
+      "channel_map_offset": "pmic_arb_channel_map_offset_v2",
+      "mode": "pmic_arb_mode_v1_v3",
+      "offset": "pmic_arb_offset_v2",
+      "ppid_to_apid": "pmic_arb_ppid_to_apid_v2"
+    },
+    "v5_contrast": {
+      "applies_to_board": false,
+      "behavior": "pmic_arb_read_apid_map_v5 uses map word bit24 as is_irq_owner, reads ownership table separately as write_owner, and applies duplicate-PPID irq-owner override rules",
+      "lines": "983-1004"
+    },
+    "version_dispatch": "hw_ver=0x30000000 satisfies V3_MIN(0x30000000) <= hw_ver < V5_MIN(0x50000000); pmic_arb_v3 selected"
+  },
+  "prewrite_decision": {
+    "actual_rail_state_known": false,
+    "authorizes_write": false,
+    "baseline_drift": false,
+    "baseline_internal_ok": true,
+    "baseline_reference_match": true,
+    "gx_blocker_mask": "0xf1100",
+    "gx_first_blocker": "external-consumer-state-unknown",
+    "gx_preconditions_met": false,
+    "gx_supply_first_blocker": "pm8005-s1-provider-missing",
+    "local_owner_scope": "PmicButtons shared SPMI manager + unique APID/PPID mapping + EE0 ownership field + FTS426 identity; not a global RPM/SPMI exclusion proof",
+    "local_owner_verified": true,
+    "provider_binding": {
+      "external_consumer_state_known": false,
+      "fts426_identity_verified": true,
+      "shared_lock_and_lane_ready": true,
+      "shared_spmi_owner_ready": true,
+      "unique_ppid_514_ee0_mapping": true
+    },
+    "rail_inferred_from_enable": false,
+    "rpm_global_owner_proven": false,
+    "rpm_inferred_from_w1": false,
+    "rpm_owner_first_blocker": "rpm-production-owner-missing",
+    "runtime_write_permit": false,
+    "s1_blocker_mask": "0x31100",
+    "s1_blockers": [
+      "external-consumer-state-unknown",
+      "fresh-reread-missing",
+      "actual-rail-state-unknown",
+      "pm8005-write-path-missing"
+    ],
+    "s1_first_blocker": "external-consumer-state-unknown",
+    "s1_preconditions_met": false,
+    "shared_lock_lane_ready": true,
+    "software_enable_bit_observed": true,
+    "software_enable_bit_set": false,
+    "w1_conflict": false,
+    "w1_zero_observed": true
+  },
+  "production_write_path": false,
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B14Core.h": "e4b1a74f90290c240b7b267246ef0fa5fe78a655498894e4571afa2d316f30f0",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B15Core.h": "90489fd90ed87b5a50431cbe8b79164055d195928c4ee1f6cbf605cb9a001e59",
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
+    "tests/macos/cheeseburger_gpu_a2b15_core.cpp": "5ec32892dc2685b19a3fd06bb6ce6e3254295460d6ec03e92576b673f22738bf",
+    "tools/a540/evidence/20g81-a2b14-on-device.json": "87f262f297c023aec0d65a00821d946454ef01437226bc596005af36c4daa688"
+  },
+  "review_base_commit": "d1f970361bd8cae7242071c0a9c988c5ec4ef79a",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "source_audit": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 31,
+    "file": "drivers/spmi/spmi-pmic-arb.c",
+    "sha256": "f815416387a74b3311af6af9bdbc06d2fb63df03ba95668ddbecdb6791a2c9b5",
+    "status": "verified"
+  },
+  "status": "offline-owner-semantics-and-readonly-prewrite",
+  "supply_chain": {
+    "GX_powerup": {
+      "current_rpm_first_blocker": "rpm-production-owner-missing",
+      "current_supply_first_blocker": "pm8005-s1-provider-missing",
+      "dependency_order": [
+        "PM8005 S1 (SPMI qpnp-regulator)",
+        "CPR4 gfx_corner (MMSS)",
+        "gfx_mem_acc",
+        "shared MX rwmx/id0 through one RPM owner",
+        "gfx3d_clk_src/root clock",
+        "GX GDSC/reset/clamp with verified GDSCR wait state"
+      ],
+      "experiment_ready": false,
+      "first_missing_evidence": "external-consumer-state-unknown (then RPM owner and MX baseline after S1)",
+      "remaining_missing": [
+        "RPM global owner/identity/single reader/writer/transport/RX/quiescence and authoritative MX baseline",
+        "CPR4 controller owner and access-proofed fuse/calibration input",
+        "calibrated PM8005 S1 target (660mV remains a model prediction)",
+        "gfx_mem_acc provider",
+        "gfx3d root-clock owner",
+        "GX GDSC owner, reset/clamp sequencing, GDSCR wait configuration"
+      ]
+    },
+    "S1_standalone": {
+      "does_not_require_yet": [
+        "CPR4 programming",
+        "mem-acc selector",
+        "shared MX/RPM vote",
+        "gfx3d root clock",
+        "GX GDSC/clamp/reset"
+      ],
+      "experiment_ready": false,
+      "first_missing_evidence": "external-consumer-state-unknown",
+      "missing": [
+        "external consumer/quiescence proof (first missing evidence)",
+        "fresh pre-write owner/config/lane reread",
+        "actual rail state (software enable=0 is not rail off)",
+        "production PmicButtons write callback/bounded rollback path"
+      ],
+      "observed": [
+        "unique APID 1 mapping and EE0 ownership field",
+        "FTS426 identity 0x1c/0x0a",
+        "five COMMON2/step captures, baseline 752mV mode auto software-disabled, drift 0",
+        "local lane clean before/after, observer commands 7, PMIC writes 0"
+      ],
+      "resource": "PM8005 S1 qcom,qpnp-regulator, SPMI SID 5 / PPID 0x514, enable-time 500 us"
+    }
+  },
+  "tests_required_before_any_write": [
+    "owner mismatch/change and fresh-reread mismatch",
+    "baseline drift/invalid",
+    "external consumer unknown/conflict",
+    "W1 raw diagnostic selected/touched",
+    "read timeout or poisoned lane",
+    "provider binding blocked and invalid baseline with zero write callbacks",
+    "lease preflight blocked with zero provider/MX/transport calls"
+  ]
+}

@@ -1,0 +1,196 @@
+{
+  "access_mode": "read-only",
+  "board": "oneplus,cheeseburger",
+  "chip_id": "0x05040001",
+  "dtb_fuse_base": "0x00784000",
+  "dtb_fuse_size": 4096,
+  "mapping_contract": {
+    "assertions": [
+      {
+        "line": 39,
+        "path": "iokit/IOKit/IOMapTypes.h",
+        "token": "kIOInhibitCache"
+      },
+      {
+        "line": 57,
+        "path": "iokit/IOKit/IOMapTypes.h",
+        "token": "kIOMapInhibitCache"
+      },
+      {
+        "line": 69,
+        "path": "iokit/IOKit/IOMapTypes.h",
+        "token": "kIOMapReadOnly"
+      },
+      {
+        "line": 749,
+        "path": "iokit/IOKit/IOMemoryDescriptor.h",
+        "token": "kIOMapReadOnly to allow only read only accesses to the memory"
+      },
+      {
+        "line": 35,
+        "path": "iokit/Kernel/IODeviceMemory.cpp",
+        "token": "IODeviceMemory::withRange("
+      },
+      {
+        "line": 39,
+        "path": "iokit/Kernel/IODeviceMemory.cpp",
+        "token": "IOMemoryDescriptor::withAddressRange("
+      },
+      {
+        "line": 40,
+        "path": "iokit/Kernel/IODeviceMemory.cpp",
+        "token": "kIODirectionNone | kIOMemoryMapperNone"
+      },
+      {
+        "line": 362,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "[kIOInhibitCache] = {VM_WIMG_IO, MAP_MEM_IO},"
+      },
+      {
+        "line": 958,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "prot = VM_PROT_READ;"
+      },
+      {
+        "line": 959,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "if (!(kIOMapReadOnly & options)) {"
+      },
+      {
+        "line": 960,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "prot |= VM_PROT_WRITE;"
+      },
+      {
+        "line": 962,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "prot &= ref->prot;"
+      },
+      {
+        "line": 967,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "memEntryCacheMode = (MAP_MEM_ONLY | VM_PROT_WRITE | prot | vmProtForCacheMode(cacheMode));"
+      },
+      {
+        "line": 1141,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "memEntryCacheMode"
+      },
+      {
+        "line": 1182,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "vm_map_enter_mem_object(map,"
+      },
+      {
+        "line": 1189,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "prot,               // cur"
+      },
+      {
+        "line": 1190,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "prot,               // max"
+      },
+      {
+        "line": 5678,
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "token": "return createMappingInTask( kernel_task, 0,"
+      },
+      {
+        "line": 1636,
+        "path": "osfmk/vm/vm_map.h",
+        "token": "case MAP_MEM_IO:"
+      },
+      {
+        "line": 5651,
+        "path": "osfmk/arm/pmap/pmap.c",
+        "token": "case VM_WIMG_IO:"
+      },
+      {
+        "line": 5660,
+        "path": "osfmk/arm/pmap/pmap.c",
+        "token": "pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_DISABLE);"
+      },
+      {
+        "line": 5762,
+        "path": "osfmk/arm/pmap/pmap.c",
+        "token": "if (pmap == kernel_pmap) {"
+      },
+      {
+        "line": 5766,
+        "path": "osfmk/arm/pmap/pmap.c",
+        "token": "if (prot & VM_PROT_WRITE) {"
+      },
+      {
+        "line": 5770,
+        "path": "osfmk/arm/pmap/pmap.c",
+        "token": "pte |= ARM_PTE_AP(AP_RONA);"
+      }
+    ],
+    "files": [
+      {
+        "path": "iokit/IOKit/IOMapTypes.h",
+        "sha256": "b1f69f417aba9a7bb08b39299b907da369a0d224f23a25a167809227393770c7"
+      },
+      {
+        "path": "iokit/IOKit/IOMemoryDescriptor.h",
+        "sha256": "56988da525cc7fff243a910f98752d2b76949c5f2d07a3bde2f8f407f6c79cf2"
+      },
+      {
+        "path": "iokit/Kernel/IODeviceMemory.cpp",
+        "sha256": "56024e4d728732a9d8b43b93a1715a8915099e1aa3573200e4aa85b944eff02e"
+      },
+      {
+        "path": "iokit/Kernel/IOMemoryDescriptor.cpp",
+        "sha256": "9963ef1a82cfe5e1bfca797c17c686c54eeea6e631ed349babfc80ac8c824379"
+      },
+      {
+        "path": "osfmk/arm/pmap/pmap.c",
+        "sha256": "78cdd8a97fae341dd2b757c8def4799e824f56e79ccb8d1b654f92cd6c78e375"
+      },
+      {
+        "path": "osfmk/mach/memory_object_types.h",
+        "sha256": "3e9fb05c03b21dad311c952b1ca4e0d5ff6931bc9602b97bec31948a1030206f"
+      },
+      {
+        "path": "osfmk/vm/vm_map.h",
+        "sha256": "5d168bdc917dec6bd729fae6801046f3655e08280fca67b3f4f267469e72973e"
+      }
+    ],
+    "runtime_pte_inspected": false,
+    "source_digest": "0c1ba7643a789e34dd50e2459640a5ee3948a4e568c2092a735c544f46571c29",
+    "status": "verified",
+    "xnu_commit": "1b191cb58250d0705d8a51287127505aa4bc0789",
+    "xnu_version": "xnu-8796.141.3"
+  },
+  "mapping_owner": "xnu-gpu-a2b7-oncegate",
+  "ownership_evidence": {
+    "other_xnu_consumers_found": 0,
+    "quiescence_basis": [],
+    "scan_scope": "xnu-8796.141.3 source tree regex qfprom|qcom,cpr4|0x0*784000|0x0*5061000|cpr4-msm8998 -> 0 hits; consumer; boot firmware and TrustZone quiescence not observed"
+  },
+  "permission_evidence": {
+    "policy_basis": [],
+    "runtime_read_observed": true,
+    "side_effect_basis": []
+  },
+  "region_scan": false,
+  "rows_requested": [
+    39,
+    41,
+    65,
+    66,
+    100
+  ],
+  "runtime_observation": {
+    "com_sha256": "19eb53fa08255487aec75afd57f48e2bb6a4cc3dbb51c85cd910d7e829692806",
+    "faults": 0,
+    "image_sha256": "e817702e9197e5e00baf177925ec4b2499a29c8048bb431e6db50f62da31c57d",
+    "probe_evidence_sha256": "f8e5c7c126dc6373d7a9b273519cffa30d7833a8eb0916f02ddc3b01b128e909",
+    "reads": 5,
+    "status": "observed-once",
+    "writes": 0
+  },
+  "schema": "a2b8-qfprom-access-v1",
+  "writes": 0
+}

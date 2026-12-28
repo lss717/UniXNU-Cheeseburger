@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 from unixnu.command_line import DARWINBOOT_COMMAND_LINE_BYTES, validate_entries
+from unixnu.a2b7_adt import verify_adt_gate, verify_command_line
 
 PAGE = 2048
 KERNEL_ADDR = 0x10000000
@@ -87,6 +88,7 @@ def main():
     parser.add_argument('--trust-cache-source', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--command-line-capacity', type=int, default=DARWINBOOT_COMMAND_LINE_BYTES)
+    parser.add_argument('--a2b7-resource', type=Path)
     args = parser.parse_args()
 
     mcopy = shutil.which('mcopy')
@@ -162,6 +164,23 @@ def main():
             command_lines = validate_entries(config, args.command_line_capacity)
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise SystemExit(f'cannot parse embedded unixnu.toml: {error}') from error
+        a2b7_replay = None
+        if args.a2b7_resource:
+            try:
+                resource = json.loads(args.a2b7_resource.read_text(encoding='utf-8'))
+            except (OSError, json.JSONDecodeError) as error:
+                raise SystemExit(f'cannot read A2b.7 resource specification: {error}') from error
+            adt_replay = verify_adt_gate(embedded_adt, resource)
+            command_replay = verify_command_line(config)
+            a2b7_replay = {
+                'ok': adt_replay['ok'] and command_replay['ok'],
+                'adt': adt_replay,
+                'command_line': command_replay,
+            }
+            if not a2b7_replay['ok']:
+                blockers = (adt_replay.get('blockers', []) +
+                            command_replay.get('blockers', []))
+                raise SystemExit('A2b.7 gate replay failed: ' + ', '.join(blockers))
 
     report = {
         'schema_version': 1,
@@ -187,6 +206,7 @@ def main():
         'trust_cache_valid_for_darwinboot': bool(trust_cache is not None and valid_trust_caches(trust_cache)),
         'command_line_capacity_bytes': args.command_line_capacity,
         'command_lines': command_lines,
+        'a2b7_gate_replay': a2b7_replay,
     }
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

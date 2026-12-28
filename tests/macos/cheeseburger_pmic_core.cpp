@@ -9,6 +9,11 @@ int main()
 {
     // v3 EXT_READL/EXT_WRITEL command encoding at an 8-bit peripheral offset.
     assert(spmiExtReadLCommand(0x46U) == 0x08000460U);
+    assert(spmiExtReadLCommandBytes(0x46U, 1U) == 0x08000460U);
+    assert(spmiExtReadLCommandBytes(0x40U, 2U) == 0x08000401U);
+    assert(spmiExtReadLCommandBytes(0x68U, 2U) == 0x08000681U);
+    assert(spmiExtReadLCommandBytes(0x40U, 0U) == 0U);
+    assert(spmiExtReadLCommandBytes(0x40U, 5U) == 0U);
     assert(spmiExtWriteLCommand(0x46U, 1U) == 0x00000460U);
     assert(spmiApidAllowed(0U) && spmiApidAllowed(4U) && spmiApidAllowed(218U));
     assert(!spmiApidAllowed(kSpmiReservedApid) && !spmiApidAllowed(kSpmiMaxChannels));

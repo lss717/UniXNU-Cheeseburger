@@ -1,0 +1,95 @@
+{
+  "capture": {
+    "capture_stderr_sha256": "431bde88bb86e97307ea999d60168d6c2cb1496ce1b14d5342666b5cdf462121",
+    "com_jsonl_sha256": "9a45938963501858ee341731a7277d187b5808e83487a4d1b4168a080c5ac843",
+    "com_raw_bytes": 5156342,
+    "com_raw_sha256": "d9aa8f916a549cf5851d621910d594a4749906be84aa70d3149eb8acf2bc2251",
+    "com_txt_bytes": 4961103,
+    "com_txt_sha256": "19eb53fa08255487aec75afd57f48e2bb6a4cc3dbb51c85cd910d7e829692806",
+    "frames": 6101,
+    "payload_bytes": 4961103
+  },
+  "evidence_kind": "on-device masked CPR4 fuse readback; raw COM logs stay outside git",
+  "hashes": {
+    "com_bridge_json": "8f50e9832623efde2cab368a41524cbf69512d3e32627affdd61d0edd8158488",
+    "fastboot_boot_txt": "6689b3ebc97ae0583f82752cb59c26ff7075615411ad0b3af6d7f9da5325a0c2"
+  },
+  "image": {
+    "commit": "6d1cfa8588545d6ec74f5d8e039d475c012c86a7",
+    "file": "gpu-a2b7-qfprom-adt-6d1cfa85-20261227-1719/cheeseburger-6d1cfa85-20g81-gpu-a2b7-qfprom-probe-adt.img",
+    "sha256": "e817702e9197e5e00baf177925ec4b2499a29c8048bb431e6db50f62da31c57d"
+  },
+  "note": "The probe completed five reads with writes=0 and all four offset fields decoded as zero. The offline bridge still leaves model_input=null because external XPU/TZ read-permission and global single-owner proof were not supplied or fabricated.",
+  "probe": {
+    "access_proof_known": false,
+    "bridge_blockers": [
+      "access-proof-missing"
+    ],
+    "bridge_status": "blocked",
+    "fields": {
+      "aging_init_quot_diff": 0,
+      "aging_init_quot_diff_raw": 0,
+      "force_highest_corner": 0,
+      "fused_closed_loop_adjustment_by_corner_uv": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "fused_monotonic_direction": "decreasing",
+      "fusing_rev": 2,
+      "init_voltage_raw": [
+        7,
+        4,
+        5,
+        4
+      ],
+      "limitation": 0,
+      "offset_voltage_raw": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "offset_voltage_uv": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "lines": [
+      "t=1901458630 CB-GA2B7 stage=gate source=bootarg arg=1 result=open",
+      "t=1901458742 CB-GA2B7 stage=board ok=1 result=ok",
+      "t=1901458761 CB-GA2B7 stage=resource source=dtb-digest base=784000 size=1000 rows=5 result=ok",
+      "t=1901459108 CB-GA2B7 stage=fuse rev=2 lim=0 force=0 result=ok",
+      "t=1901459123 CB-GA2B7 stage=init raw=7/4/5/4",
+      "t=1901459134 CB-GA2B7 stage=offset raw=0/0/0/0 uv=0/0/0/0",
+      "t=1901459143 CB-GA2B7 stage=aging raw=00 diff=0",
+      "t=1901459154 CB-GA2B7 stage=summary result=ok reads=5 writes=0 zero=1",
+      "t=1901459165 CB-GA2B7 stage=done result=ok reads=5 writes=0"
+    ],
+    "model_input": null,
+    "owner_proof_known": false,
+    "reads": 5,
+    "writes": 0
+  },
+  "schema": 1,
+  "system": {
+    "900e_count": 0,
+    "data_store_mode2_present": true,
+    "heartbeat_contiguous": true,
+    "heartbeat_count": 4230,
+    "heartbeat_first": 2,
+    "heartbeat_last": 4231,
+    "kernel_data_abort_count": 0,
+    "kernel_trap_count": 0,
+    "native_ramblock_persistent_present": true,
+    "panic_count": 0,
+    "undefined_kernel_count": 0
+  }
+}

@@ -1,0 +1,687 @@
+{
+  "layouts": {
+    "layout_a": {
+      "buffers": [
+        {
+          "active": true,
+          "data_offset": 128,
+          "generation": 11,
+          "guard_after": 8192,
+          "guard_before": 4096,
+          "handle": 4353,
+          "kind": "target",
+          "mapping_iova": 78187487232,
+          "mapping_size": 16384,
+          "owner": "target",
+          "readable": true,
+          "valid_length": 11840,
+          "writable": true
+        },
+        {
+          "active": true,
+          "data_offset": 64,
+          "generation": 21,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 8705,
+          "kind": "vertex",
+          "mapping_iova": 224789041152,
+          "mapping_size": 4096,
+          "owner": "vertices",
+          "readable": true,
+          "valid_length": 36,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 0,
+          "generation": 31,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 13057,
+          "kind": "index",
+          "mapping_iova": 371390590976,
+          "mapping_size": 4096,
+          "owner": "indices",
+          "readable": true,
+          "valid_length": 6,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 64,
+          "generation": 41,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 17409,
+          "kind": "marker",
+          "mapping_iova": 517992087552,
+          "mapping_size": 4096,
+          "owner": "fence",
+          "readable": true,
+          "valid_length": 16,
+          "writable": true
+        },
+        {
+          "active": true,
+          "data_offset": 128,
+          "generation": 51,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 21761,
+          "kind": "vs_code",
+          "mapping_iova": 1250999894016,
+          "mapping_size": 4096,
+          "owner": "vs-shader",
+          "readable": true,
+          "valid_length": 128,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 256,
+          "generation": 61,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 26113,
+          "kind": "fs_code",
+          "mapping_iova": 4769437102080,
+          "mapping_size": 4096,
+          "owner": "fs-shader",
+          "readable": true,
+          "valid_length": 128,
+          "writable": false
+        }
+      ],
+      "carry_observed": false,
+      "changed_dword_indices": [
+        100,
+        101,
+        152,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "decoded_addresses_match_layout": true,
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "decoded_stream_sha256": "11025a07b385ac333b68714e3b77a4e9268a2db12a639ded736b1be2c4d49b6a",
+      "expected_changed_dword_indices": [
+        100,
+        101,
+        152,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "fence": {
+        "fence_did_not_fill_pixels": true,
+        "irq_rptr_alone_pending": true,
+        "writeback_completed": true
+      },
+      "inline_shader_code_spans": [
+        [
+          169,
+          201
+        ],
+        [
+          205,
+          237
+        ]
+      ],
+      "inline_shader_code_unchanged": true,
+      "only_permitted_dwords_changed": true,
+      "permitted_dword_indices": [
+        100,
+        101,
+        152,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "pixel_30_17_bgra_bytes": [
+        117,
+        100,
+        93,
+        255
+      ],
+      "pixel_30_17_rgba8": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "plan": [
+        {
+          "access_size": 11840,
+          "addend": 0,
+          "generation": 11,
+          "handle": 4353,
+          "kind": "target",
+          "site": "target",
+          "word_index": 100,
+          "write": true
+        },
+        {
+          "access_size": 128,
+          "addend": 0,
+          "generation": 51,
+          "handle": 21761,
+          "kind": "vs_code",
+          "site": "vs_object",
+          "word_index": 152,
+          "write": false
+        },
+        {
+          "access_size": 128,
+          "addend": 0,
+          "generation": 61,
+          "handle": 26113,
+          "kind": "fs_code",
+          "site": "fs_object",
+          "word_index": 159,
+          "write": false
+        },
+        {
+          "access_size": 36,
+          "addend": 0,
+          "generation": 21,
+          "handle": 8705,
+          "kind": "vertex",
+          "site": "vertex_fetch0",
+          "word_index": 302,
+          "write": false
+        },
+        {
+          "access_size": 28,
+          "addend": 8,
+          "generation": 21,
+          "handle": 8705,
+          "kind": "vertex",
+          "site": "vertex_fetch1",
+          "word_index": 312,
+          "write": false
+        },
+        {
+          "access_size": 6,
+          "addend": 0,
+          "generation": 31,
+          "handle": 13057,
+          "kind": "index",
+          "site": "index",
+          "word_index": 336,
+          "write": false
+        },
+        {
+          "access_size": 4,
+          "addend": 0,
+          "generation": 41,
+          "handle": 17409,
+          "kind": "marker",
+          "site": "fence",
+          "word_index": 341,
+          "write": true
+        }
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 4769437102336,
+        "index": 371390590976,
+        "marker": 517992087616,
+        "target": 78187487360,
+        "vertex": 224789041216,
+        "vs_code": 1250999894144
+      },
+      "ring": {
+        "last_word_untouched": true,
+        "next_wptr": 344,
+        "pad_header": 1880129647,
+        "pad_index": 400,
+        "pad_skip": 111,
+        "start": 0,
+        "stream_index0_matches": true,
+        "wrapped": true
+      },
+      "row_tail_bytes": 68,
+      "row_tail_sentinels_intact": true
+    },
+    "layout_b": {
+      "buffers": [
+        {
+          "active": true,
+          "data_offset": 192,
+          "generation": 12,
+          "guard_after": 4096,
+          "guard_before": 8192,
+          "handle": 4354,
+          "kind": "target",
+          "mapping_iova": 70866960384,
+          "mapping_size": 12288,
+          "owner": "target",
+          "readable": true,
+          "valid_length": 11840,
+          "writable": true
+        },
+        {
+          "active": true,
+          "data_offset": 960,
+          "generation": 22,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 8706,
+          "kind": "vertex",
+          "mapping_iova": 142325645312,
+          "mapping_size": 8192,
+          "owner": "vertices",
+          "readable": true,
+          "valid_length": 36,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 0,
+          "generation": 32,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 13058,
+          "kind": "index",
+          "mapping_iova": 217630703616,
+          "mapping_size": 4096,
+          "owner": "indices",
+          "readable": true,
+          "valid_length": 6,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 128,
+          "generation": 42,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 17410,
+          "kind": "marker",
+          "mapping_iova": 291498688512,
+          "mapping_size": 4096,
+          "owner": "fence",
+          "readable": true,
+          "valid_length": 16,
+          "writable": true
+        },
+        {
+          "active": true,
+          "data_offset": 4096,
+          "generation": 52,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 21762,
+          "kind": "vs_code",
+          "mapping_iova": 691489730560,
+          "mapping_size": 8192,
+          "owner": "vs-shader",
+          "readable": true,
+          "valid_length": 128,
+          "writable": false
+        },
+        {
+          "active": true,
+          "data_offset": 128,
+          "generation": 62,
+          "guard_after": 4096,
+          "guard_before": 4096,
+          "handle": 26114,
+          "kind": "fs_code",
+          "mapping_iova": 777694498816,
+          "mapping_size": 4096,
+          "owner": "fs-shader",
+          "readable": true,
+          "valid_length": 128,
+          "writable": false
+        }
+      ],
+      "carry_observed": true,
+      "changed_dword_indices": [
+        100,
+        101,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "decoded_addresses_match_layout": true,
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "decoded_stream_sha256": "3656aa657efb43e157edb9998c4c3b4181228f5173fe3fbb04ada3407730795a",
+      "expected_changed_dword_indices": [
+        100,
+        101,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "fence": {
+        "fence_did_not_fill_pixels": true,
+        "irq_rptr_alone_pending": true,
+        "writeback_completed": true
+      },
+      "inline_shader_code_spans": [
+        [
+          169,
+          201
+        ],
+        [
+          205,
+          237
+        ]
+      ],
+      "inline_shader_code_unchanged": true,
+      "only_permitted_dwords_changed": true,
+      "permitted_dword_indices": [
+        100,
+        101,
+        152,
+        153,
+        159,
+        160,
+        302,
+        303,
+        312,
+        313,
+        336,
+        337,
+        341,
+        342
+      ],
+      "pixel_30_17_bgra_bytes": [
+        117,
+        100,
+        93,
+        255
+      ],
+      "pixel_30_17_rgba8": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "plan": [
+        {
+          "access_size": 11840,
+          "addend": 0,
+          "generation": 12,
+          "handle": 4354,
+          "kind": "target",
+          "site": "target",
+          "word_index": 100,
+          "write": true
+        },
+        {
+          "access_size": 128,
+          "addend": 0,
+          "generation": 52,
+          "handle": 21762,
+          "kind": "vs_code",
+          "site": "vs_object",
+          "word_index": 152,
+          "write": false
+        },
+        {
+          "access_size": 128,
+          "addend": 0,
+          "generation": 62,
+          "handle": 26114,
+          "kind": "fs_code",
+          "site": "fs_object",
+          "word_index": 159,
+          "write": false
+        },
+        {
+          "access_size": 36,
+          "addend": 0,
+          "generation": 22,
+          "handle": 8706,
+          "kind": "vertex",
+          "site": "vertex_fetch0",
+          "word_index": 302,
+          "write": false
+        },
+        {
+          "access_size": 28,
+          "addend": 8,
+          "generation": 22,
+          "handle": 8706,
+          "kind": "vertex",
+          "site": "vertex_fetch1",
+          "word_index": 312,
+          "write": false
+        },
+        {
+          "access_size": 6,
+          "addend": 0,
+          "generation": 32,
+          "handle": 13058,
+          "kind": "index",
+          "site": "index",
+          "word_index": 336,
+          "write": false
+        },
+        {
+          "access_size": 4,
+          "addend": 0,
+          "generation": 42,
+          "handle": 17410,
+          "kind": "marker",
+          "site": "fence",
+          "word_index": 341,
+          "write": true
+        }
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 777694498944,
+        "index": 217630703616,
+        "marker": 291498688640,
+        "target": 70866960576,
+        "vertex": 142325646272,
+        "vs_code": 691489734656
+      },
+      "ring": {
+        "last_word_untouched": true,
+        "next_wptr": 344,
+        "pad_header": 1880129647,
+        "pad_index": 400,
+        "pad_skip": 111,
+        "start": 0,
+        "stream_index0_matches": true,
+        "wrapped": true
+      },
+      "row_tail_bytes": 68,
+      "row_tail_sentinels_intact": true
+    }
+  },
+  "limitations": [
+    "host-only model; no IR3 execution and no hardware pixels",
+    "no arbitrary address patch API; addresses resolve only through a validated handle/generation/offset table",
+    "fixed V3.3 A/B layouts are reproducible model inputs, not a claim about the phone's runtime BO placement",
+    "complete device state, SMMU/IOVA policy and submission ownership remain outside V3.3"
+  ],
+  "negative_tests": {
+    "duplicate_buffer_kind_rejected": true,
+    "duplicate_handle_rejected": true,
+    "duplicate_relocation_rejected": true,
+    "guard_alias_rejected": true,
+    "inline_shader_relocation_rejected": true,
+    "misaligned_mapping_rejected": true,
+    "misplaced_relocation_rejected": true,
+    "missing_buffer_rejected": true,
+    "missing_relocation_rejected": true,
+    "read_only_target_rejected": true,
+    "sixty_four_bit_overflow_rejected": true,
+    "stale_generation_rejected": true,
+    "truncated_template_rejected": true,
+    "truncated_valid_length_rejected": true,
+    "wrong_owner_rejected": true
+  },
+  "provenance": {
+    "fixed_v31_fence_sequence": "0x22220001",
+    "fixed_v31_stream_dwords": 344,
+    "fixed_v31_stream_sha256": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
+    "note": "V3.3 is a host-only controlled buffer/relocation model. It preserves the V3.2 fixed vector and does not execute IR3, open a device, or claim hardware pixels.",
+    "program_evidence_path": "tools/a540/evidence/20g81-v3-program.json",
+    "program_evidence_sha256": "6fa68b4634285e87cbf1cc3fb7c7edb73427b3ea17892813261bcdf41b369408"
+  },
+  "qualification": {
+    "compiled_program_input": true,
+    "controlled_buffer_contract": true,
+    "decoded_addresses_match_layout": true,
+    "device_access": false,
+    "fence_isolation": true,
+    "fixed_v32_vector_preserved": true,
+    "gpu_execution_ready": false,
+    "hardware": false,
+    "host_command_model": true,
+    "independent_cpu_reference_equal": true,
+    "pixels": false,
+    "preflight_before_atomic_apply": true,
+    "ring_wrap": true,
+    "typed_relocation_contract": true
+  },
+  "resource_contract": {
+    "buffer_kinds": [
+      "target",
+      "vertex",
+      "index",
+      "marker",
+      "vs_code",
+      "fs_code"
+    ],
+    "direct_shader_code_not_relocated": true,
+    "fixed_v32_digest": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
+    "page_bytes": 4096,
+    "relocation_sites": [
+      {
+        "access_size": 11840,
+        "addend": 0,
+        "dword_index": 100,
+        "kind": "target",
+        "packet_index": 38,
+        "packet_offset": 96,
+        "payload_offset": 3,
+        "required_valid_length": 11840,
+        "site": "target",
+        "write": true
+      },
+      {
+        "access_size": 128,
+        "addend": 0,
+        "dword_index": 152,
+        "kind": "vs_code",
+        "packet_index": 54,
+        "packet_offset": 151,
+        "payload_offset": 0,
+        "required_valid_length": 128,
+        "site": "vs_object",
+        "write": false
+      },
+      {
+        "access_size": 128,
+        "addend": 0,
+        "dword_index": 159,
+        "kind": "fs_code",
+        "packet_index": 55,
+        "packet_offset": 158,
+        "payload_offset": 0,
+        "required_valid_length": 128,
+        "site": "fs_object",
+        "write": false
+      },
+      {
+        "access_size": 36,
+        "addend": 0,
+        "dword_index": 302,
+        "kind": "vertex",
+        "packet_index": 75,
+        "packet_offset": 301,
+        "payload_offset": 0,
+        "required_valid_length": 36,
+        "site": "vertex_fetch0",
+        "write": false
+      },
+      {
+        "access_size": 28,
+        "addend": 8,
+        "dword_index": 312,
+        "kind": "vertex",
+        "packet_index": 78,
+        "packet_offset": 311,
+        "payload_offset": 0,
+        "required_valid_length": 36,
+        "site": "vertex_fetch1",
+        "write": false
+      },
+      {
+        "access_size": 6,
+        "addend": 0,
+        "dword_index": 336,
+        "kind": "index",
+        "packet_index": 86,
+        "packet_offset": 331,
+        "payload_offset": 4,
+        "required_valid_length": 6,
+        "site": "index",
+        "write": false
+      },
+      {
+        "access_size": 4,
+        "addend": 0,
+        "dword_index": 341,
+        "kind": "marker",
+        "packet_index": 87,
+        "packet_offset": 339,
+        "payload_offset": 1,
+        "required_valid_length": 16,
+        "site": "fence",
+        "write": true
+      }
+    ]
+  },
+  "schema": 1
+}

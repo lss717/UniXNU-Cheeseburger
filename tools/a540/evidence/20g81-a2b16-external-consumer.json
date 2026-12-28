@@ -1,0 +1,411 @@
+{
+  "board_chain": {
+    "chain_edges": [
+      {
+        "from": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+        "meaning": "pm8005_s1 -> CPR4 controller vdd",
+        "property": "vdd-supply",
+        "to": "/soc/cpr4-ctrl@5061000"
+      },
+      {
+        "from": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+        "meaning": "gfx_corner -> gdsc_gpu_gx",
+        "property": "parent-supply",
+        "to": "/soc/qcom,gdsc@5066094"
+      },
+      {
+        "from": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+        "meaning": "gfx_corner -> gfxcc",
+        "property": "vdd_gpucc-supply",
+        "to": "/soc/qcom,gfxcc@5065000"
+      },
+      {
+        "from": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+        "meaning": "gfx_corner -> msm-thermal vdd-gfx",
+        "property": "vdd-gfx-supply",
+        "to": "/soc/qcom,msm-thermal"
+      },
+      {
+        "from": "/soc/qcom,gdsc@5066094",
+        "meaning": "gdsc_gpu_gx -> kgsl",
+        "property": "vdd-supply",
+        "to": "/soc/qcom,kgsl-3d0@5000000"
+      }
+    ],
+    "classification": {
+      "firmware_handoff": "unknown",
+      "static_possible": [
+        "CPR4 vdd-supply",
+        "gdsc_gpu_gx parent-supply",
+        "gfxcc vdd_gpucc-supply",
+        "msm-thermal vdd-gfx-supply",
+        "kgsl vdd-supply (through gdsc_gpu_gx)"
+      ],
+      "xnu_current_tree_known": "No runtime CPR4/GFXCC/GDSC/msm-thermal/GPU supply consumer is present in drivers/ or package/ outside offline *Core.h models; PmicButtons plus the default-off A2b.14 observer are the only XNU SPMI path found."
+    },
+    "cpr4_gfx_corner": {
+      "controller_output_bridge": {
+        "basis": "PM8005 S1 feeds CPR4 controller; its thread/regulator is gfx_corner",
+        "from": "/soc/cpr4-ctrl@5061000",
+        "not_a_star_supply_lookup": true,
+        "to": "/soc/cpr4-ctrl@5061000/thread@0/regulator"
+      },
+      "direct_supply_consumers": [
+        {
+          "compatible": [
+            "qcom,gdsc"
+          ],
+          "path": "/soc/qcom,gdsc@5066094",
+          "property": "parent-supply",
+          "regulator_name": "gdsc_gpu_gx"
+        },
+        {
+          "compatible": [
+            "qcom,gfxcc-8998-v2"
+          ],
+          "path": "/soc/qcom,gfxcc@5065000",
+          "property": "vdd_gpucc-supply",
+          "regulator_name": ""
+        },
+        {
+          "compatible": [
+            "qcom,msm-thermal"
+          ],
+          "path": "/soc/qcom,msm-thermal",
+          "property": "vdd-gfx-supply",
+          "regulator_name": ""
+        }
+      ],
+      "parent_controller": "/soc/cpr4-ctrl@5061000",
+      "path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+      "phandle": "0x2c"
+    },
+    "dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+    "gdsc_gpu_gx": {
+      "direct_supply_consumers": [
+        {
+          "compatible": [
+            "qcom,kgsl-3d0",
+            "qcom,kgsl-3d"
+          ],
+          "path": "/soc/qcom,kgsl-3d0@5000000",
+          "property": "vdd-supply",
+          "regulator_name": ""
+        }
+      ],
+      "path": "/soc/qcom,gdsc@5066094",
+      "phandle": "0x1b3"
+    },
+    "mem_acc": {
+      "direct_supply_consumers": [
+        {
+          "compatible": [
+            "qcom,cpr4-msm8998-v2-mmss-regulator"
+          ],
+          "path": "/soc/cpr4-ctrl@5061000",
+          "property": "mem-acc-supply",
+          "regulator_name": ""
+        }
+      ],
+      "note": "mem-acc-supply is a separate CPR4 input, not a PM8005 S1 consumer",
+      "path": "/soc/regulator@1fcf004",
+      "phandle": "0xd1"
+    },
+    "pm8005_s1": {
+      "direct_supply_consumers": [
+        {
+          "compatible": [
+            "qcom,cpr4-msm8998-v2-mmss-regulator"
+          ],
+          "path": "/soc/cpr4-ctrl@5061000",
+          "property": "vdd-supply",
+          "regulator_name": ""
+        }
+      ],
+      "path": "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+      "phandle": "0xd0",
+      "regulator_name": "pm8005_s1"
+    },
+    "pvt1_index": 3
+  },
+  "first_missing_evidence": {
+    "actual_rail_state": "unknown",
+    "external_consumer_state": "unknown",
+    "firmware_handoff": "unknown",
+    "next_step": "Do not build another PMIC snapshot image or write S1. Obtain an independent actual-rail observation and an authorized handoff/ownership statement first.",
+    "rpm_global_owner": "unknown (and strict interlock in current A2b.13 gate)"
+  },
+  "hardware_access": false,
+  "interface_correction": {
+    "a2b13_s1_emit_gate_includes_rpm_owner": true,
+    "a2b15_gx_preconditions_include_rpm_owner": true,
+    "a2b15_s1_preconditions_include_rpm_owner": false,
+    "actual_a2b14_reaches_a2b13_emitter": false,
+    "conclusion": "PM8005 S1 is an SPMI resource and the pinned qpnp-regulator path has no RPM vote dependency. The current A2b.13 write contract still requires complete RPM single-transport/W1 ownership, so an S1 emit is not executable under the current interfaces without proving that owner and satisfying the separate pre-write gates.",
+    "s1_current_impl_additional_interlock": "rpm-owner-or-w1-conflict",
+    "s1_hardware_rpm_dependency_proven": false,
+    "synthetic_all_gates_complete": {
+      "a2b13_emits_one_two_byte_transaction": true,
+      "host_injected_callback_only": true,
+      "production_write_permit": false
+    },
+    "synthetic_local_s1_ready_rpm_missing": {
+      "a2b13_bottom_gate": "Blocked/RpmOwnerBlocked",
+      "a2b15_non_rpm_gate_ready": true,
+      "authorizes_write": false,
+      "emit_calls": 0
+    }
+  },
+  "lineage_sources": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 25,
+    "files": [
+      {
+        "path": "drivers/clk/msm/clock-gpu-8998.c",
+        "sha256": "290c17618f9543fd7140ce0ff993595bd38ef0bdbf4ec7a74a5c8f7fe43fd3c2"
+      },
+      {
+        "path": "drivers/clk/msm/gdsc.c",
+        "sha256": "50f845f2df5ba5854b7082c30062bcccf458b57895158c3dd91b3ff681629241"
+      },
+      {
+        "path": "drivers/regulator/cpr3-regulator.c",
+        "sha256": "400d076b21ed2e273b0cc5875a54b299b54724d18236b115c7d786c2acd551d2"
+      },
+      {
+        "path": "drivers/regulator/qpnp-regulator.c",
+        "sha256": "a046f9bda937c5ff71171e107a5fb22601de7e2da7727d2b3a9d4e60cecdf3e7"
+      },
+      {
+        "path": "drivers/thermal/msm_thermal.c",
+        "sha256": "02551ec9ec8e132bb8f8503c947aeb51727a24955c05abe8d422e0fe1847d525"
+      }
+    ],
+    "status": "verified"
+  },
+  "production_write_path": false,
+  "rail_observability": {
+    "a2b14_compact": {
+      "enable_raw": "00",
+      "mode_raw": "06",
+      "pmic_writes": 0,
+      "provider_writes": 0,
+      "set_uv": 752000,
+      "software_enabled": 0,
+      "step_raw": "81",
+      "still_unknown": [
+        "global exclusive RPM/SPMI owner/quiescence",
+        "separate read owner (not exposed by v3)",
+        "actual PM8005 rail voltage",
+        "hardware write acceptance and reversible write behavior"
+      ],
+      "uls_uv": 1120000,
+      "write_callbacks": 0
+    },
+    "acquisition_options": [
+      "Approved calibrated bench measurement at the PM8005 S1 / CPR4 gfx_corner rail under a separately authorized controlled boot.",
+      "Vendor-supported PMIC/secure-firmware telemetry or handoff report that exposes actual rail/power-good state without a second SPMI reader.",
+      "An explicit bootloader/TrustZone handoff statement for S1, CPR4 and GPU supply state."
+    ],
+    "actual_rail_voltage_measured": false,
+    "new_diagnostic_image_justified": false,
+    "new_observable_information_found": false,
+    "not_evidence": [
+      "enable bit 0",
+      "A2b.4/A2b.14 setpoint equality",
+      "w1=0",
+      "Linux cached regulator_get_voltage",
+      "model-predicted 660 mV"
+    ],
+    "rail_power_good_feedback_available": false,
+    "software_enable_bit_observed": true,
+    "software_setpoint_observed": true,
+    "why": [
+      "A2b.14 read COMMON2 setpoint/enable/ULS/step through SPMI observer reads; it did not measure a rail.",
+      "Lineage qpnp_regulator_common2_get_voltage returns cached COMMON2 setpoint * 1000, not an ADC or power-good read.",
+      "Lineage cpr3_regulator_get_voltage returns a corner selector; cpr3 init_ctrl_data's regulator_get_voltage call therefore resolves to a setpoint/cache on this PMIC path.",
+      "The current XNU tree maps only SPMI and existing RRADC/USBIN-related helpers; no PM8005 S1 rail-measurement channel is implemented.",
+      "Historical Android dmesg contains configuration/model values, not an independent S1 rail measurement."
+    ]
+  },
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h": "21ba090feb3e3ca301fe79486a5557a92084ee7e76e82d16959b1992552916c9",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B15Core.h": "90489fd90ed87b5a50431cbe8b79164055d195928c4ee1f6cbf605cb9a001e59",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B16Core.h": "4a5feae57bc1ac59933b0bd8c7070764150454e90093276be895570a25ce31e9",
+    "drivers/CheeseburgerInput/CheeseburgerPmic.h": "3695be2415520d903825e9912ef53cb0340ea5f2db99cc21d7646bf61e21e5e6",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005SpmiWriteCore.h": "3e7b4d5f901c3e307e9940745d03a648ee3d0a16c58dff6e78d9625511febb3a",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b1d11895386bf45f9b52e71cf144d6f038cebc62aa76b18925a343d8b4faa73",
+    "package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c": "af84431a99852ca0f6a334d8c141c3d723df1beb0a9858d03e4747b46ed3687a",
+    "tests/macos/cheeseburger_gpu_a2b16_core.cpp": "b39ededda3d11aaca4d16156e8f676be22c21e355e6f572e388b89d216f24020",
+    "tools/a540/evidence/20g81-a2b14-on-device.json": "87f262f297c023aec0d65a00821d946454ef01437226bc596005af36c4daa688"
+  },
+  "review_base_commit": "f6e3e8dd8009f3e4f006fc3730e713834bc0ff4e",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "status": "offline-interface-correction-and-external-consumer-audit",
+  "system_audit": {
+    "linux_android": {
+      "historical_dmesg": {
+        "interpretation": {
+          "does_not_prove": [
+            "current XNU boot state",
+            "present rail voltage or load",
+            "global ownership or quiescence",
+            "that msm_thermal eventually bound after defer"
+          ],
+          "proves": [
+            "Linux/Android reference stack instantiated CPR4 gfx_corner, GFXCC and gdsc_gpu_gx consumers",
+            "msm_thermal attempted to obtain vdd-gfx regulator and deferred at the observed line",
+            "CPR4 logs report fusing rev 2, limitation none and modeled open-loop/closed-loop mode"
+          ]
+        },
+        "matches": {
+          "gdsc_gpu_gx_supplied": {
+            "count": 1,
+            "lines": [
+              440
+            ]
+          },
+          "gfx_corner_closed_loop": {
+            "count": 1,
+            "lines": [
+              302
+            ]
+          },
+          "gfx_corner_fusing_rev": {
+            "count": 1,
+            "lines": [
+              296
+            ]
+          },
+          "gfx_corner_limitation": {
+            "count": 1,
+            "lines": [
+              297
+            ]
+          },
+          "gfx_corner_open_loop_586": {
+            "count": 1,
+            "lines": [
+              298
+            ]
+          },
+          "gfx_corner_open_loop_668": {
+            "count": 1,
+            "lines": [
+              299
+            ]
+          },
+          "gfx_corner_open_loop_802": {
+            "count": 1,
+            "lines": [
+              300
+            ]
+          },
+          "gfx_corner_open_loop_964": {
+            "count": 1,
+            "lines": [
+              301
+            ]
+          },
+          "gfxcc_registered": {
+            "count": 1,
+            "lines": [
+              305
+            ]
+          },
+          "msm_thermal_vdd_gfx_defer": {
+            "count": 2,
+            "lines": [
+              261,
+              270
+            ]
+          },
+          "pm8005_identified": {
+            "count": 1,
+            "lines": [
+              425
+            ]
+          },
+          "pmic_arbiter_v3": {
+            "count": 1,
+            "lines": [
+              174
+            ]
+          }
+        },
+        "sha256": "e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1",
+        "source": "Android ramoops dmesg (historical reference boot, not current XNU)"
+      },
+      "runtime_classification": {
+        "cpr4_gfx_corner": "observed-in-historical-Android-dmesg",
+        "gdsc_gpu_gx": "observed-in-historical-Android-dmesg",
+        "gfxcc": "observed-in-historical-Android-dmesg",
+        "kgsl": "static-DT-consumer-of-gdsc_gpu_gx",
+        "msm_thermal_vdd_gfx": "attempted-and-deferred-in-historical-dmesg; final-bind-unknown"
+      },
+      "static_sources": {
+        "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+        "facts_verified": 25,
+        "files": [
+          {
+            "path": "drivers/clk/msm/clock-gpu-8998.c",
+            "sha256": "290c17618f9543fd7140ce0ff993595bd38ef0bdbf4ec7a74a5c8f7fe43fd3c2"
+          },
+          {
+            "path": "drivers/clk/msm/gdsc.c",
+            "sha256": "50f845f2df5ba5854b7082c30062bcccf458b57895158c3dd91b3ff681629241"
+          },
+          {
+            "path": "drivers/regulator/cpr3-regulator.c",
+            "sha256": "400d076b21ed2e273b0cc5875a54b299b54724d18236b115c7d786c2acd551d2"
+          },
+          {
+            "path": "drivers/regulator/qpnp-regulator.c",
+            "sha256": "a046f9bda937c5ff71171e107a5fb22601de7e2da7727d2b3a9d4e60cecdf3e7"
+          },
+          {
+            "path": "drivers/thermal/msm_thermal.c",
+            "sha256": "02551ec9ec8e132bb8f8503c947aeb51727a24955c05abe8d422e0fe1847d525"
+          }
+        ],
+        "status": "verified"
+      }
+    },
+    "uefi_handoff": {
+      "firmware_handoff_state": "unknown",
+      "unixnu_dxe": {
+        "gpu_or_pm8005_consumer_found": false,
+        "pmic_access": "NPA \"/pmic/client/touch_screen\" ScalarRequest only"
+      },
+      "vendor_uefi": {
+        "ascii_marker_counts": {
+          "cpr4": 0,
+          "gfx_corner": 0,
+          "pm8005": 0,
+          "qpnp-regulator": 0,
+          "spmi": 0,
+          "vdd-gfx": 0,
+          "vdd_gpucc": 0
+        },
+        "ascii_scan_is_not_proof": true,
+        "bytes": 6291456,
+        "handoff_state": "unknown",
+        "sha256": "0e2a5d3e3a1fd402b37dccb84e6e7bce3d9a15ff426c139b39cfddc3b0220f86",
+        "source_available": false
+      }
+    },
+    "xnu_current": {
+      "mapping": [
+        "CheeseburgerPmic::mapCore maps SPMI core and cnfg windows",
+        "A2b.14 default-off observer maps the matched APID channel window and issues read commands only"
+      ],
+      "pm8005_write_path": "absent; CheeseburgerPmic8005SpmiWriteCore.h is pure and not included by NativeCheeseburgerInput.cpp",
+      "production_pm8005_write_callback": false,
+      "runtime_gpu_supply_consumers_found": [],
+      "shared_lock_scope": "PmicButtons::lock_ IOLock serializes its own SPMI helper calls; single-instance discipline is not a global SPMI/RPM exclusion proof",
+      "spmi_owner": "CheeseburgerInput single PmicButtons instance in NativeCheeseburgerInput.cpp",
+      "this_is_static": true
+    }
+  }
+}

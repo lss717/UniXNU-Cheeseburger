@@ -1,0 +1,1193 @@
+{
+  "air_full_chain": {
+    "commands": [
+      "llvm-as tools/a540/shaders/v31_attr_vs.ll -o <workdir>/v31-bitcode/v31_attr_vs.bc",
+      "llvm-as tools/a540/shaders/v31_interp_fs.ll -o <workdir>/v31-bitcode/v31_interp_fs.bc",
+      "<air2nir> --report <workdir>/v31-bitcode/v31_attr_vs.bc",
+      "<air2nir> --report <workdir>/v31-bitcode/v31_interp_fs.bc",
+      "<stage_link_probe> --compile-binary 0x05040001 <workdir>/v31-bitcode/v31_attr_vs.bc v31_attr_vs vertex",
+      "<stage_link_probe> --compile-binary 0x05040001 <workdir>/v31-bitcode/v31_interp_fs.bc v31_interp_fs fragment",
+      "<stage_link_probe> --link 0x05040001 <workdir>/v31-bitcode/v31_attr_vs.bc <workdir>/v31-bitcode/v31_interp_fs.bc v31_attr_vs v31_interp_fs",
+      "<stage_link_probe> --nir-reference 0x05040001 tools/a540/shaders/v31_nir_ref.vert.tgsi v31_nir_ref_vs vertex",
+      "<stage_link_probe> --nir-reference 0x05040001 tools/a540/shaders/v31_nir_ref.frag.tgsi v31_nir_ref_fs fragment"
+    ],
+    "derived_contract": {
+      "constant_state": {
+        "constant_bytes": 0,
+        "constlen_vec4": 0,
+        "driver_param_effective_dwords": 0,
+        "function_constant_count": 0,
+        "note": "AIR/IR3 reports constlen=0 and no function constants; effective driver-parameter payload is zero words.",
+        "user_constant_count": 0
+      },
+      "fs_binary_sha256": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+      "program_alignment_bytes": 128,
+      "program_bytes": {
+        "fs": 128,
+        "vs": 128
+      },
+      "program_instruction_groups": {
+        "fs": 1,
+        "vs": 1
+      },
+      "vs_binary_sha256": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
+      "vs_linked_outputs": [
+        {
+          "compmask": 15,
+          "loc": 0,
+          "regid": 4,
+          "slot": 32
+        }
+      ]
+    },
+    "fs": {
+      "assemble": {
+        "returncode": 0
+      },
+      "bitcode_sha256": "e8271052fdeec8b46cc4e9ee3cd4c46496289da3c609df4d2a5a20fbe53480ff",
+      "compile_binary": {
+        "binary_bytes": 128,
+        "binary_sha256": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+        "binary_words": [
+          8192,
+          1194328066,
+          8193,
+          1194328067,
+          8194,
+          1194328068,
+          8195,
+          1194360837,
+          0,
+          50331648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "code_dwords": 32,
+        "constlen": 0,
+        "entry": "v31_interp_fs",
+        "fbfetch_targets": 0,
+        "function_constants": [],
+        "inputs": [
+          {
+            "bary": true,
+            "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 4,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "packed_end": 4,
+            "regid": 252,
+            "slot": 32,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
+            "flat": false,
+            "half": false,
+            "inloc": 4,
+            "packed_end": 6,
+            "regid": 0,
+            "slot": 56,
+            "sysval": true
+          }
+        ],
+        "instrlen": 1,
+        "max_half_reg": -1,
+        "max_reg": 1,
+        "notes": [],
+        "outputs": [
+          {
+            "half": false,
+            "regid": 2,
+            "slot": 4
+          }
+        ],
+        "override": null,
+        "raster_order_groups": 0,
+        "render_targets": 1,
+        "resources": [],
+        "shared_size": 0,
+        "stage": "fragment",
+        "total_in": 4,
+        "variant_flags": {
+          "branchstack": 0,
+          "clip_mask": 0,
+          "color0_mrt": false,
+          "cull_mask": 0,
+          "frag_face": false,
+          "fragcoord_compmask": 0,
+          "has_ssbo": false,
+          "input_size": 0,
+          "mergedregs": false,
+          "need_driver_params": true,
+          "need_full_quad": false,
+          "need_pixlod": false,
+          "num_samp": 0,
+          "output_size": 0,
+          "per_samp": false,
+          "pvtmem_size": 0,
+          "writes_pos": false,
+          "writes_psize": false,
+          "writes_shading_rate": false,
+          "writes_smask": false,
+          "writes_stencilref": false,
+          "writes_viewport": false
+        },
+        "varying_in": 1,
+        "varyings": [
+          {
+            "base_type": 2,
+            "canonical_name": "color",
+            "centroid": false,
+            "components": 4,
+            "flat": false,
+            "name": "color",
+            "no_perspective": false,
+            "sample": false,
+            "slot": 32
+          }
+        ],
+        "vertex_attributes": {
+          "count": 0,
+          "read_mask": 0
+        }
+      },
+      "disasm": "; num_ubos:           0\n; num_driver_params:  0\n; offsets:\n; ubo_state:\n;   num_enabled:      0\n@in(r0.x)\tin0 (wrmask=0x3)\nbary.f r0.z, 0, r0.x\nbary.f r0.w, 1, r0.x\nbary.f r1.x, 2, r0.x\nbary.f (ei)r1.y, 3, r0.x\nend\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n; FRAG: outputs: r0.z (FRAG_RESULT_DATA0)\n; FRAG: inputs: r0.z (VARYING_SLOT_VAR0 slot=32 cm=f,il=0,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=56 cm=3,il=4,b=0)\n; FRAG prog 0/0: 5 instr, 0 nops, 5 non-nops, 0 mov, 0 cov, 32 dwords\n; FRAG prog 0/0: 3 last-baryf, 0 last-helper, 0 half, 2 full, 0 constlen\n; FRAG prog 0/0: 1 cat0, 0 cat1, 4 cat2, 0 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7\n; FRAG prog 0/0: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops\n; pos (ij_pixel): r0.x\n; data0: r0.z\n\n",
+      "interface": {
+        "entries": [
+          {
+            "components": 4,
+            "kind": "varying",
+            "name": "color",
+            "slot": 32
+          }
+        ],
+        "fields": {
+          "entry": "v31_interp_fs",
+          "inputs_read": "0x0",
+          "stage": "MESA_SHADER_FRAGMENT",
+          "vertex_attributes": "0",
+          "vertex_attributes_read": "0x0"
+        },
+        "notes": []
+      },
+      "nir_text": "shader: MESA_SHADER_FRAGMENT\nname: v31_interp_fs\nnext_stage: MESA_SHADER_VERTEX\nsubgroup_size: 0\ninputs: 1\noutputs: 1\ndecl_var shader_in INTERP_MODE_SMOOTH none vec4 color (VARYING_SLOT_VAR0.xyzw, 0, 0)\ndecl_var shader_out INTERP_MODE_NONE none vec4 io (FRAG_RESULT_DATA0.xyzw, 0, 0)\ndecl_function main () (entrypoint)\n\nimpl main {\n    block b0:  // preds:\n    32    %0 = deref_var &color (shader_in vec4)\n    32x4  %1 = @load_deref (%0) (access=none)\n               @nop\n    32    %2 = deref_var &io (shader_out vec4)\n               @store_deref (%2, %1) (wrmask=xyzw, access=none)\n               // succs: b1\n    block b1:\n}\n\n",
+      "report": {
+        "calls": "",
+        "container": "-",
+        "module": "<workdir>/v31-bitcode/v31_interp_fs.bc",
+        "nir_instrs": 5,
+        "reader": "ok",
+        "stage": "fragment",
+        "translate": "ok"
+      },
+      "source": "tools/a540/shaders/v31_interp_fs.ll",
+      "source_sha256": "991a539ffa3f9dc951b03efb6ea647cd901e1e2f334e561831fc198b5c428de6"
+    },
+    "link": {
+      "json": {
+        "chip_id": "0x05040001",
+        "fd_dev_gen": 5,
+        "first_error": null,
+        "fs": {
+          "binary_bytes": 128,
+          "code_dwords": 32,
+          "constlen": 0,
+          "entry": "v31_interp_fs",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": true,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 4,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 4,
+              "regid": 252,
+              "slot": 32,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 4,
+              "packed_end": 6,
+              "regid": 0,
+              "slot": 56,
+              "sysval": true
+            }
+          ],
+          "instrlen": 1,
+          "max_half_reg": -1,
+          "max_reg": 1,
+          "notes": [],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 2,
+              "slot": 4
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 1,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 4,
+          "variant_flags": {
+            "branchstack": 0,
+            "clip_mask": 0,
+            "color0_mrt": false,
+            "cull_mask": 0,
+            "frag_face": false,
+            "fragcoord_compmask": 0,
+            "has_ssbo": false,
+            "input_size": 0,
+            "mergedregs": false,
+            "need_driver_params": true,
+            "need_full_quad": false,
+            "need_pixlod": false,
+            "num_samp": 0,
+            "output_size": 0,
+            "per_samp": false,
+            "pvtmem_size": 0,
+            "writes_pos": false,
+            "writes_psize": false,
+            "writes_shading_rate": false,
+            "writes_smask": false,
+            "writes_stencilref": false,
+            "writes_viewport": false
+          },
+          "varying_in": 1,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "color",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "gpu_id": 540,
+        "link": {
+          "called": true,
+          "clip0_loc": 255,
+          "clip1_loc": 255,
+          "cnt": 1,
+          "max_loc": 4,
+          "primid_loc": 255,
+          "varmask": [
+            15,
+            0,
+            0,
+            0
+          ],
+          "vars": [
+            {
+              "compmask": 15,
+              "loc": 0,
+              "regid": 4,
+              "slot": 32
+            }
+          ],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "FD540",
+        "strict_inputs_have_vs_output": true,
+        "vs": {
+          "binary_bytes": 128,
+          "code_dwords": 32,
+          "constlen": 0,
+          "entry": "v31_attr_vs",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 2,
+              "regid": 0,
+              "slot": 15,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 4,
+              "regid": 4,
+              "slot": 16,
+              "sysval": false
+            }
+          ],
+          "instrlen": 1,
+          "max_half_reg": -1,
+          "max_reg": 1,
+          "notes": [],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 0,
+              "slot": 0
+            },
+            {
+              "half": false,
+              "regid": 4,
+              "slot": 32
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 0,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "vertex",
+          "total_in": 6,
+          "variant_flags": {
+            "branchstack": 0,
+            "clip_mask": 0,
+            "color0_mrt": false,
+            "cull_mask": 0,
+            "frag_face": false,
+            "fragcoord_compmask": 0,
+            "has_ssbo": false,
+            "input_size": 0,
+            "mergedregs": false,
+            "need_driver_params": true,
+            "need_full_quad": false,
+            "need_pixlod": false,
+            "num_samp": 0,
+            "output_size": 0,
+            "per_samp": false,
+            "pvtmem_size": 0,
+            "writes_pos": true,
+            "writes_psize": false,
+            "writes_shading_rate": false,
+            "writes_smask": false,
+            "writes_stencilref": false,
+            "writes_viewport": false
+          },
+          "varying_in": 0,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "generated(5colorDv4_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            }
+          ],
+          "vertex_attributes": {
+            "count": 2,
+            "read_mask": 3
+          }
+        }
+      },
+      "returncode": 0
+    },
+    "negative_compiler_eliminated_fs": {
+      "compile_binary": {
+        "binary_bytes": 128,
+        "binary_sha256": "474f0275523d2f9983b18ca7c2e5002a3c660455ee73fd7126c1eb7e56d15c6b",
+        "binary_words": [
+          1048576000,
+          541900800,
+          1056964608,
+          541900801,
+          1061158912,
+          541900802,
+          1065353216,
+          541900803,
+          0,
+          50331648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "code_dwords": 32,
+        "constlen": 0,
+        "entry": "v31_dead_fs",
+        "fbfetch_targets": 0,
+        "function_constants": [],
+        "inputs": [
+          {
+            "bary": false,
+            "compmask": 0,
+            "consumed_components": 0,
+            "declared_components": 0,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "packed_end": 0,
+            "regid": 252,
+            "slot": 0,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
+            "flat": false,
+            "half": false,
+            "inloc": 0,
+            "packed_end": 2,
+            "regid": 252,
+            "slot": 56,
+            "sysval": true
+          }
+        ],
+        "instrlen": 1,
+        "max_half_reg": -1,
+        "max_reg": 0,
+        "notes": [],
+        "outputs": [
+          {
+            "half": false,
+            "regid": 0,
+            "slot": 4
+          }
+        ],
+        "override": null,
+        "raster_order_groups": 0,
+        "render_targets": 1,
+        "resources": [],
+        "shared_size": 0,
+        "stage": "fragment",
+        "total_in": 0,
+        "variant_flags": {
+          "branchstack": 0,
+          "clip_mask": 0,
+          "color0_mrt": false,
+          "cull_mask": 0,
+          "frag_face": false,
+          "fragcoord_compmask": 0,
+          "has_ssbo": false,
+          "input_size": 0,
+          "mergedregs": false,
+          "need_driver_params": true,
+          "need_full_quad": false,
+          "need_pixlod": false,
+          "num_samp": 0,
+          "output_size": 0,
+          "per_samp": false,
+          "pvtmem_size": 0,
+          "writes_pos": false,
+          "writes_psize": false,
+          "writes_shading_rate": false,
+          "writes_smask": false,
+          "writes_stencilref": false,
+          "writes_viewport": false
+        },
+        "varying_in": 0,
+        "varyings": [
+          {
+            "base_type": 2,
+            "canonical_name": "color",
+            "centroid": false,
+            "components": 4,
+            "flat": false,
+            "name": "color",
+            "no_perspective": false,
+            "sample": false,
+            "slot": 32
+          }
+        ],
+        "vertex_attributes": {
+          "count": 0,
+          "read_mask": 0
+        }
+      },
+      "link_json": {
+        "chip_id": "0x05040001",
+        "fd_dev_gen": 5,
+        "first_error": "slot 32: fragment IR3 input is missing",
+        "fs": {
+          "binary_bytes": 128,
+          "code_dwords": 32,
+          "constlen": 0,
+          "entry": "v31_dead_fs",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 0,
+              "consumed_components": 0,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 0,
+              "regid": 252,
+              "slot": 0,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": false,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 2,
+              "regid": 252,
+              "slot": 56,
+              "sysval": true
+            }
+          ],
+          "instrlen": 1,
+          "max_half_reg": -1,
+          "max_reg": 0,
+          "notes": [],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 0,
+              "slot": 4
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 1,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "fragment",
+          "total_in": 0,
+          "variant_flags": {
+            "branchstack": 0,
+            "clip_mask": 0,
+            "color0_mrt": false,
+            "cull_mask": 0,
+            "frag_face": false,
+            "fragcoord_compmask": 0,
+            "has_ssbo": false,
+            "input_size": 0,
+            "mergedregs": false,
+            "need_driver_params": true,
+            "need_full_quad": false,
+            "need_pixlod": false,
+            "num_samp": 0,
+            "output_size": 0,
+            "per_samp": false,
+            "pvtmem_size": 0,
+            "writes_pos": false,
+            "writes_psize": false,
+            "writes_shading_rate": false,
+            "writes_smask": false,
+            "writes_stencilref": false,
+            "writes_viewport": false
+          },
+          "varying_in": 0,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "color",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            }
+          ],
+          "vertex_attributes": {
+            "count": 0,
+            "read_mask": 0
+          }
+        },
+        "gpu_id": 540,
+        "link": {
+          "called": false,
+          "clip0_loc": 255,
+          "clip1_loc": 255,
+          "cnt": 0,
+          "max_loc": 0,
+          "primid_loc": 255,
+          "varmask": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "vars": [],
+          "viewid_loc": 255
+        },
+        "missing_vs_outputs": 0,
+        "name": "FD540",
+        "strict_inputs_have_vs_output": false,
+        "vs": {
+          "binary_bytes": 128,
+          "code_dwords": 32,
+          "constlen": 0,
+          "entry": "v31_attr_vs",
+          "fbfetch_targets": 0,
+          "function_constants": [],
+          "inputs": [
+            {
+              "bary": false,
+              "compmask": 3,
+              "consumed_components": 2,
+              "declared_components": 0,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 2,
+              "regid": 0,
+              "slot": 15,
+              "sysval": false
+            },
+            {
+              "bary": false,
+              "compmask": 15,
+              "consumed_components": 4,
+              "declared_components": 0,
+              "flat": true,
+              "half": false,
+              "inloc": 0,
+              "packed_end": 4,
+              "regid": 4,
+              "slot": 16,
+              "sysval": false
+            }
+          ],
+          "instrlen": 1,
+          "max_half_reg": -1,
+          "max_reg": 1,
+          "notes": [],
+          "outputs": [
+            {
+              "half": false,
+              "regid": 0,
+              "slot": 0
+            },
+            {
+              "half": false,
+              "regid": 4,
+              "slot": 32
+            }
+          ],
+          "override": null,
+          "raster_order_groups": 0,
+          "render_targets": 0,
+          "resources": [],
+          "shared_size": 0,
+          "stage": "vertex",
+          "total_in": 6,
+          "variant_flags": {
+            "branchstack": 0,
+            "clip_mask": 0,
+            "color0_mrt": false,
+            "cull_mask": 0,
+            "frag_face": false,
+            "fragcoord_compmask": 0,
+            "has_ssbo": false,
+            "input_size": 0,
+            "mergedregs": false,
+            "need_driver_params": true,
+            "need_full_quad": false,
+            "need_pixlod": false,
+            "num_samp": 0,
+            "output_size": 0,
+            "per_samp": false,
+            "pvtmem_size": 0,
+            "writes_pos": true,
+            "writes_psize": false,
+            "writes_shading_rate": false,
+            "writes_smask": false,
+            "writes_stencilref": false,
+            "writes_viewport": false
+          },
+          "varying_in": 0,
+          "varyings": [
+            {
+              "base_type": 2,
+              "canonical_name": "color",
+              "centroid": false,
+              "components": 4,
+              "flat": false,
+              "name": "generated(5colorDv4_f)",
+              "no_perspective": false,
+              "sample": false,
+              "slot": 32
+            }
+          ],
+          "vertex_attributes": {
+            "count": 2,
+            "read_mask": 3
+          }
+        }
+      },
+      "link_returncode": 6,
+      "link_stderr": ""
+    },
+    "vs": {
+      "assemble": {
+        "returncode": 0
+      },
+      "bitcode_sha256": "09310ea4958515d0a2bcb2f5beb3b81d800de4a06995dcd7a506b14e1bb1d874",
+      "compile_binary": {
+        "binary_bytes": 128,
+        "binary_sha256": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
+        "binary_words": [
+          0,
+          541900802,
+          1065353216,
+          541900803,
+          0,
+          50331648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "code_dwords": 32,
+        "constlen": 0,
+        "entry": "v31_attr_vs",
+        "fbfetch_targets": 0,
+        "function_constants": [],
+        "inputs": [
+          {
+            "bary": false,
+            "compmask": 3,
+            "consumed_components": 2,
+            "declared_components": 0,
+            "flat": true,
+            "half": false,
+            "inloc": 0,
+            "packed_end": 2,
+            "regid": 0,
+            "slot": 15,
+            "sysval": false
+          },
+          {
+            "bary": false,
+            "compmask": 15,
+            "consumed_components": 4,
+            "declared_components": 0,
+            "flat": true,
+            "half": false,
+            "inloc": 0,
+            "packed_end": 4,
+            "regid": 4,
+            "slot": 16,
+            "sysval": false
+          }
+        ],
+        "instrlen": 1,
+        "max_half_reg": -1,
+        "max_reg": 1,
+        "notes": [],
+        "outputs": [
+          {
+            "half": false,
+            "regid": 0,
+            "slot": 0
+          },
+          {
+            "half": false,
+            "regid": 4,
+            "slot": 32
+          }
+        ],
+        "override": null,
+        "raster_order_groups": 0,
+        "render_targets": 0,
+        "resources": [],
+        "shared_size": 0,
+        "stage": "vertex",
+        "total_in": 6,
+        "variant_flags": {
+          "branchstack": 0,
+          "clip_mask": 0,
+          "color0_mrt": false,
+          "cull_mask": 0,
+          "frag_face": false,
+          "fragcoord_compmask": 0,
+          "has_ssbo": false,
+          "input_size": 0,
+          "mergedregs": false,
+          "need_driver_params": true,
+          "need_full_quad": false,
+          "need_pixlod": false,
+          "num_samp": 0,
+          "output_size": 0,
+          "per_samp": false,
+          "pvtmem_size": 0,
+          "writes_pos": true,
+          "writes_psize": false,
+          "writes_shading_rate": false,
+          "writes_smask": false,
+          "writes_stencilref": false,
+          "writes_viewport": false
+        },
+        "varying_in": 0,
+        "varyings": [
+          {
+            "base_type": 2,
+            "canonical_name": "color",
+            "centroid": false,
+            "components": 4,
+            "flat": false,
+            "name": "generated(5colorDv4_f)",
+            "no_perspective": false,
+            "sample": false,
+            "slot": 32
+          }
+        ],
+        "vertex_attributes": {
+          "count": 2,
+          "read_mask": 3
+        }
+      },
+      "disasm": "; num_ubos:           0\n; num_driver_params:  0\n; offsets:\n;   primitive_param            c0.x (1 vec4)\n; ubo_state:\n;   num_enabled:      0\n@in(r0.x)\tin0 (wrmask=0x3)\n@in(r1.x)\tin1 (wrmask=0xf)\nmov.u32u32 r0.z, 0\nmov.u32u32 r0.w, 0x3f800000\nend\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n; VERT: outputs: r0.x (VARYING_SLOT_POS) r1.x (VARYING_SLOT_VAR0)\n; VERT: inputs: r0.x (VERT_ATTRIB_GENERIC0 slot=15 cm=3,il=0,b=0) r1.x (VERT_ATTRIB_GENERIC1 slot=16 cm=f,il=0,b=0)\n; VERT prog 0/0: 3 instr, 0 nops, 3 non-nops, 2 mov, 0 cov, 32 dwords\n; VERT prog 0/0: 0 last-baryf, 0 last-helper, 0 half, 2 full, 0 constlen\n; VERT prog 0/0: 1 cat0, 2 cat1, 0 cat2, 0 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7\n; VERT prog 0/0: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops\n; pos: r0.x\n\n",
+      "interface": {
+        "entries": [
+          {
+            "bits": 32,
+            "components": 2,
+            "decl": "float2",
+            "driver_location": 0,
+            "fc": "-",
+            "index": 0,
+            "kind": "attribute",
+            "location": "VERT_ATTRIB_GENERIC0",
+            "name": "xy",
+            "type": "float",
+            "used": "yes"
+          },
+          {
+            "bits": 32,
+            "components": 4,
+            "decl": "float4",
+            "driver_location": 1,
+            "fc": "-",
+            "index": 1,
+            "kind": "attribute",
+            "location": "VERT_ATTRIB_GENERIC1",
+            "name": "color",
+            "type": "float",
+            "used": "yes"
+          },
+          {
+            "components": 4,
+            "kind": "varying",
+            "name": "generated(5colorDv4_f)",
+            "slot": 32
+          }
+        ],
+        "fields": {
+          "entry": "v31_attr_vs",
+          "inputs_read": "0x18000",
+          "stage": "MESA_SHADER_VERTEX",
+          "vertex_attributes": "2",
+          "vertex_attributes_read": "0x3"
+        },
+        "notes": []
+      },
+      "nir_text": "shader: MESA_SHADER_VERTEX\nname: v31_attr_vs\nnext_stage: MESA_SHADER_VERTEX\ninputs_read: 15-16\nsubgroup_size: 0\ninputs: 2\noutputs: 2\ndecl_var shader_in INTERP_MODE_NONE none vec2 xy (VERT_ATTRIB_GENERIC0.xy, 0, 0)\ndecl_var shader_in INTERP_MODE_NONE none vec4 color (VERT_ATTRIB_GENERIC1.xyzw, 1, 0)\ndecl_var shader_out INTERP_MODE_SMOOTH none vec4 position (VARYING_SLOT_POS.xyzw, 0, 0)\ndecl_var shader_out INTERP_MODE_SMOOTH none vec4 color#0 (VARYING_SLOT_VAR0.xyzw, 1, 0)\ndecl_function main () (entrypoint)\n\nimpl main {\n    block b0:   // preds:\n    32     %0 = load_const (0x00000000 = 0.000000)\n    32     %1 = load_const (0x00000001 = 0.000000)\n    32     %2 = load_const (0x00000000 = 0.000000)\n    32     %3 = mov %2 (0x0)\n    32     %4 = load_const (0x00000000 = 0.000000)\n    32     %5 = mov %4 (0x0)\n    32     %6 = load_const (0x00000000 = 0.000000)\n    32     %7 = mov %6 (0x0)\n    32     %8 = load_const (0x3f800000 = 1.000000)\n    32     %9 = mov %8 (0x3f800000)\n    32x4  %10 = vec4 %3, %5, %7, %9\n    32    %11 = deref_var &xy (shader_in vec2)\n    32x2  %12 = @load_deref (%11) (access=none)\n    32    %13 = deref_var &color (shader_in vec4)\n    32x4  %14 = @load_deref (%13) (access=none)\n    32    %15 = mov %12.x\n    32    %16 = mov %12.y\n    32x4  %17 = vec4 %15, %10.y, %10.z, %10.w\n    32x4  %18 = vec4 %17.x, %16, %17.z, %17.w\n                @nop\n    32    %19 = deref_var &position (shader_out vec4)\n                @store_deref (%19, %18) (wrmask=xyzw, access=none)\n    32    %20 = deref_var &color#0 (shader_out vec4)\n                @store_deref (%20, %14) (wrmask=xyzw, access=none)\n                // succs: b1\n    block b1:\n}\n\n",
+      "report": {
+        "calls": "",
+        "container": "-",
+        "module": "<workdir>/v31-bitcode/v31_attr_vs.bc",
+        "nir_instrs": 24,
+        "reader": "ok",
+        "stage": "vertex",
+        "translate": "ok"
+      },
+      "source": "tools/a540/shaders/v31_attr_vs.ll",
+      "source_sha256": "ec9ce5522aebc6422c9256b4717f9fd0fe4afb7191a18fa3726880a8b16aca00"
+    }
+  },
+  "independent_nir_backend": {
+    "binary_matches_air": {
+      "fs": false,
+      "vs": false
+    },
+    "fs": {
+      "compile_binary": {
+        "binary_bytes": 256,
+        "binary_sha256": "791c6de9c38ed8ebdc6791b95601d1344e41cdd75f81c106f9a03ff514c0a0d7",
+        "binary_words": [
+          8192,
+          1194328066,
+          8193,
+          1194328067,
+          8194,
+          1194328068,
+          8195,
+          1194360832,
+          2,
+          537706501,
+          3,
+          537706502,
+          4,
+          537706503,
+          0,
+          537706504,
+          5,
+          537706505,
+          6,
+          537706506,
+          7,
+          537706507,
+          8,
+          537706508,
+          0,
+          50331648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "code_dwords": 34,
+        "constlen": 0,
+        "entry": "v31_nir_ref_fs",
+        "instrlen": 1,
+        "max_half_reg": -1,
+        "max_reg": 3,
+        "stage": "fragment",
+        "total_in": 4,
+        "varying_in": 1
+      },
+      "source": "tools/a540/shaders/v31_nir_ref.frag.tgsi",
+      "source_sha256": "cb6281540f44a17a56a5e23d0a1de0add3e05b1814d0f204f89b28f45ff16d07"
+    },
+    "path": "TGSI text -> tgsi_to_nir_noscreen -> IR3 compile/assemble",
+    "purpose": "Independent front-end/back-end sanity path; it does not use the AIR reader and is not claimed to produce identical IR3",
+    "vs": {
+      "compile_binary": {
+        "binary_bytes": 256,
+        "binary_sha256": "47d82ea1bd25ebe01000990ad3accb75dce8ae8765b70bf23daedd0a8864fbd8",
+        "binary_words": [
+          0,
+          537706504,
+          1,
+          537706505,
+          0,
+          541900810,
+          1065353216,
+          541900811,
+          8,
+          537706508,
+          9,
+          537706509,
+          10,
+          537706510,
+          11,
+          537706504,
+          12,
+          537706511,
+          13,
+          537706512,
+          14,
+          537706513,
+          8,
+          537706514,
+          4,
+          537706515,
+          5,
+          537706516,
+          6,
+          537706517,
+          7,
+          537706518,
+          15,
+          537706498,
+          16,
+          537706499,
+          17,
+          537706500,
+          18,
+          537706501,
+          19,
+          537706502,
+          20,
+          537706503,
+          21,
+          537706504,
+          22,
+          537706505,
+          0,
+          50331648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "code_dwords": 64,
+        "constlen": 0,
+        "entry": "v31_nir_ref_vs",
+        "instrlen": 2,
+        "max_half_reg": -1,
+        "max_reg": 5,
+        "stage": "vertex",
+        "total_in": 8,
+        "varying_in": 0
+      },
+      "source": "tools/a540/shaders/v31_nir_ref.vert.tgsi",
+      "source_sha256": "a24cf555c43f40318101b507d1083d5ecdcf4bf406002589eae3e5e98d8135a8"
+    }
+  },
+  "qualification": {
+    "air_full_chain_assembler": true,
+    "air_full_chain_ir3": true,
+    "air_full_chain_nir": true,
+    "air_full_chain_reader": true,
+    "device_access": false,
+    "gpu_executable": false,
+    "hardware": false,
+    "independent_nir_backend": true,
+    "pixels": false,
+    "stage_link": true
+  },
+  "schema": 1,
+  "sources": {
+    "dead_fs_air": {
+      "path": "tools/a540/shaders/v31_dead_fs.ll",
+      "sha256": "ddaad2a446f5a90cef1bf59f7de874f19445da8e4c3f743609dca2882d22f28e"
+    },
+    "fs_air": {
+      "path": "tools/a540/shaders/v31_interp_fs.ll",
+      "sha256": "991a539ffa3f9dc951b03efb6ea647cd901e1e2f334e561831fc198b5c428de6"
+    },
+    "nir_reference_fs": {
+      "path": "tools/a540/shaders/v31_nir_ref.frag.tgsi",
+      "sha256": "cb6281540f44a17a56a5e23d0a1de0add3e05b1814d0f204f89b28f45ff16d07"
+    },
+    "nir_reference_vs": {
+      "path": "tools/a540/shaders/v31_nir_ref.vert.tgsi",
+      "sha256": "a24cf555c43f40318101b507d1083d5ecdcf4bf406002589eae3e5e98d8135a8"
+    },
+    "vs_air": {
+      "path": "tools/a540/shaders/v31_attr_vs.ll",
+      "sha256": "ec9ce5522aebc6422c9256b4717f9fd0fe4afb7191a18fa3726880a8b16aca00"
+    }
+  },
+  "target": {
+    "air_triple": "air64-apple-ios16.6.0",
+    "fd_dev_gen": 5,
+    "fd_name": "FD540",
+    "gpu_id": 540,
+    "physical_chip_id": "0x05040001"
+  },
+  "upstream": {
+    "hakios_commit": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",
+    "local_patch": {
+      "tools/a540/patches/a5xx-air-half.patch": "9fcea3afccfdcea7c4ffdb4b2f9269299ab4023dd77de22d0e952049cc991b6b"
+    },
+    "mesa_commit": "742a20f48c59e8649533c84c4d49dd95b403f5da"
+  }
+}

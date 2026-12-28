@@ -1,0 +1,18 @@
+{
+  "accepted_for_model": false,
+  "blockers": [
+    "xpu-tz-read-policy-proof-missing",
+    "read-side-effect-proof-missing",
+    "single-owner-quiescence-proof-missing"
+  ],
+  "mapping_contract": "verified-source-contract",
+  "ownership": "unproven",
+  "permission": "runtime-observed-only",
+  "runtime_observation": "observed-once",
+  "runtime_permission_proof": false,
+  "runtime_pte_inspected": false,
+  "schema": "a2b8-qfprom-access-v1",
+  "source_digest": "0c1ba7643a789e34dd50e2459640a5ee3948a4e568c2092a735c544f46571c29",
+  "source_recheck": "verified",
+  "status": "blocked"
+}

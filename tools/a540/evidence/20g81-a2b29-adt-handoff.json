@@ -1,0 +1,231 @@
+{
+  "boundary": {
+    "boot_image": false,
+    "hardware": false,
+    "ownership_gate_opened": false,
+    "rpm_mmio": false,
+    "uses_actual_darwinboot_adtnode": true,
+    "uses_actual_darwinboot_write_rpm_observation": true,
+    "uses_actual_xnu_parser": true,
+    "uses_real_board_toml": true,
+    "uses_real_cheeseburger_dts": true
+  },
+  "command_line_cases": {
+    "duplicate_flag": {
+      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "blockers": 3044,
+      "byte_diff": {
+        "changed_byte_count": 0,
+        "changed_max": null,
+        "changed_min": null,
+        "changes_only_within_observation": true,
+        "outside_change_count": 0
+      },
+      "command_line": "cb-gpu-a2b26=1 cb-gpu-a2b26=1 w1=0",
+      "exact_descriptor_observed": false,
+      "firmware_global_exclusion_proven": false,
+      "gate": false,
+      "match_count": 0,
+      "overflow": 0,
+      "parsed": true,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": false,
+      "status": 0,
+      "target_base": 0,
+      "target_size": 0,
+      "xnu_result": "missing"
+    },
+    "duplicate_w1": {
+      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "blockers": 3044,
+      "byte_diff": {
+        "changed_byte_count": 0,
+        "changed_max": null,
+        "changed_min": null,
+        "changes_only_within_observation": true,
+        "outside_change_count": 0
+      },
+      "command_line": "cb-gpu-a2b26=1 w1=0 w1=0",
+      "exact_descriptor_observed": false,
+      "firmware_global_exclusion_proven": false,
+      "gate": false,
+      "match_count": 0,
+      "overflow": 0,
+      "parsed": true,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": false,
+      "status": 0,
+      "target_base": 0,
+      "target_size": 0,
+      "xnu_result": "missing"
+    },
+    "exact": {
+      "after_sha256": "ba5026f7ce68a6d38a9da84ab06988f778870d05db7d21b47d78c61c099aa2cc",
+      "blockers": 3040,
+      "byte_diff": {
+        "changed_byte_count": 24,
+        "changed_max": 11099,
+        "changed_min": 10916,
+        "changes_only_within_observation": true,
+        "outside_change_count": 0
+      },
+      "command_line": "cb-gpu-a2b26=1 w1=0",
+      "exact_descriptor_observed": true,
+      "firmware_global_exclusion_proven": false,
+      "gate": true,
+      "match_count": 1,
+      "overflow": 0,
+      "parsed": true,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": true,
+      "status": 0,
+      "target_base": 7831552,
+      "target_size": 28672,
+      "xnu_result": "ok"
+    },
+    "forbidden_sibling": {
+      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "blockers": 3044,
+      "byte_diff": {
+        "changed_byte_count": 0,
+        "changed_max": null,
+        "changed_min": null,
+        "changes_only_within_observation": true,
+        "outside_change_count": 0
+      },
+      "command_line": "cb-gpu-a2b26=1 w1=0 cb-gpu-a2b24=1",
+      "exact_descriptor_observed": false,
+      "firmware_global_exclusion_proven": false,
+      "gate": false,
+      "match_count": 0,
+      "overflow": 0,
+      "parsed": true,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": false,
+      "status": 0,
+      "target_base": 0,
+      "target_size": 0,
+      "xnu_result": "missing"
+    },
+    "missing_w1": {
+      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "blockers": 3044,
+      "byte_diff": {
+        "changed_byte_count": 0,
+        "changed_max": null,
+        "changed_min": null,
+        "changes_only_within_observation": true,
+        "outside_change_count": 0
+      },
+      "command_line": "cb-gpu-a2b26=1",
+      "exact_descriptor_observed": false,
+      "firmware_global_exclusion_proven": false,
+      "gate": false,
+      "match_count": 0,
+      "overflow": 0,
+      "parsed": true,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": false,
+      "status": 0,
+      "target_base": 0,
+      "target_size": 0,
+      "xnu_result": "missing"
+    }
+  },
+  "final_handoff": {
+    "blockers": 3040,
+    "firmware_global_exclusion_proven": false,
+    "interpretation": "The real DarwinBoot writer and XNU parser agree on the 184-byte record, but the observation is still memory-map coverage only. Missing predecessor release, FIFO-layout observation, firmware enumeration and single-owner grant remain blockers, so neither gate opens.",
+    "observation_only": true,
+    "predecessor_handoff_proven": false
+  },
+  "generated_adt": {
+    "observation_length": 184,
+    "observation_offset": 10916,
+    "placeholder_zero": true,
+    "sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+    "size": 17472
+  },
+  "inputs": {
+    "board_sha256": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+    "board_toml": "devices/cheeseburger/board.toml",
+    "deterministic_chip_id": "0x1122334455667788",
+    "deterministic_random_seed": "byte(i*13+7) for i in 0..255",
+    "hardware_dtb": {
+      "mode": "recompiled",
+      "sha256": "199fd26a85a8e29fe5a88891d5d069f9ab753311bf44948a5881126e5cf6ce4a",
+      "soc_dtsi_sha256": "d4d4a8e5972bbca9888d6ce154a83a3a89afbf460cf42566689e8562e6ef6893",
+      "source_dts_sha256": "828b86e392b1e24838991daacbde544ea22ab1fc497e26a0220fb645ac497a1e"
+    },
+    "hardware_dtb_fixture_sha256": "b5513d4db20e4327a7a3a9473e92d41d1b3dd1b0427c969422063f10deb9e57e",
+    "source_sha256": {
+      "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+      "devices/cheeseburger/dts/cheeseburger.dts": "828b86e392b1e24838991daacbde544ea22ab1fc497e26a0220fb645ac497a1e",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "38426113c897fe711562f9c5552234be753ecd5beaa0c77eab5e4858d4683798",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
+      "tests/a540/fixtures/cheeseburger-hardware.json": "b5513d4db20e4327a7a3a9473e92d41d1b3dd1b0427c969422063f10deb9e57e",
+      "tests/macos/cheeseburger_rpm_handoff_e2e.cpp": "5a34a16428693734b31554aab0be94389aa38e5bb0e0e0ddbaf7a65dd5f38ec2"
+    }
+  },
+  "kind": "cheeseburger-gpu-a2b29-adt-handoff-e2e",
+  "ordinary_boot": {
+    "byte_diff": {
+      "changed_byte_count": 0,
+      "changed_max": null,
+      "changed_min": null,
+      "changes_only_within_observation": true,
+      "outside_change_count": 0
+    },
+    "command_line": "serial=3 cpus=8 gpu-addon=1",
+    "gate": false,
+    "parsed": true,
+    "sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+    "unchanged": true,
+    "xnu_result": "missing"
+  },
+  "record_checks": {
+    "bad_crc_xnu_parse": {
+      "blockers": 3044,
+      "exact_descriptor_observed": false,
+      "firmware_global_exclusion_proven": false,
+      "match_count": 0,
+      "overflow": 0,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": false,
+      "status": 0,
+      "target_base": 0,
+      "target_size": 0,
+      "xnu_result": "bad-crc"
+    },
+    "bad_nonzero_output_unchanged": true,
+    "bad_nonzero_placeholder": {
+      "gate": false,
+      "offset": null,
+      "parsed": false
+    },
+    "bad_placeholder_unchanged": true,
+    "bad_short_output_unchanged": true,
+    "bad_short_placeholder": {
+      "gate": false,
+      "offset": null,
+      "parsed": false
+    },
+    "experiment_record_sha256": "4f664888522c8df0949ba2c5fae6e1543a9e909c4f4ee767787494f14ec35eba",
+    "good_xnu_parse": {
+      "blockers": 3040,
+      "exact_descriptor_observed": true,
+      "firmware_global_exclusion_proven": false,
+      "match_count": 1,
+      "overflow": 0,
+      "predecessor_handoff_proven": false,
+      "rpm_region_observed": true,
+      "status": 0,
+      "target_base": 7831552,
+      "target_size": 28672,
+      "xnu_result": "ok"
+    }
+  },
+  "schema": 1,
+  "status": "offline-e2e-pass-no-hardware-proof"
+}

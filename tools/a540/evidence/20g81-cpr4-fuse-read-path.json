@@ -1,0 +1,254 @@
+{
+  "android_log_cross_check": {
+    "accepted_as_hardware_value": false,
+    "classification": "candidate-zero-from-log-absence",
+    "gfx_cpr_sequence_present": true,
+    "nonzero_gfx_offset_lines": 0,
+    "note": "The driver logs offset lines only for nonzero values; absence is a candidate-zero cross-check, not a fuse read or permission proof.",
+    "present": true
+  },
+  "board": {
+    "chip_id": "0x05040001",
+    "fuse_base": "0x00784000",
+    "fuse_end_exclusive": "0x00785000",
+    "fuse_size": 4096,
+    "holder_path": "/soc/cpr4-ctrl@5061000/thread@0/regulator",
+    "reserved_memory_overlap": []
+  },
+  "dtb_region_users": {
+    "fuse_page": "0x00784000..0x00784fff",
+    "named_fuse_or_qfprom_consumers": 7,
+    "note": "Multiple Linux DT consumers map the QFPROM fuse page.  Named fuse/qfprom consumers read fuse fields on the target; this is not a write owner or XNU runtime authorization.",
+    "overlapping_nodes": [
+      {
+        "base": "0x00784000",
+        "compatible": [
+          "qcom,cpr4-msm8998-v2-mmss-regulator"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/cpr4-ctrl@5061000",
+        "region": "fuse_base",
+        "size": 4096,
+        "within_fuse_page": true
+      },
+      {
+        "base": "0x00784000",
+        "compatible": [
+          "qcom,cprh-msm8998-v2-kbss-regulator"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/cprh-ctrl@179c4000",
+        "region": "fuse_base",
+        "size": 4096,
+        "within_fuse_page": true
+      },
+      {
+        "base": "0x00784000",
+        "compatible": [
+          "qcom,cprh-msm8998-v2-kbss-regulator"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/cprh-ctrl@179c8000",
+        "region": "fuse_base",
+        "size": 4096,
+        "within_fuse_page": true
+      },
+      {
+        "base": "0x00784130",
+        "compatible": [
+          "qcom,cpu-clock-osm-msm8998-v2"
+        ],
+        "covers_entire_fuse_page": false,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/qcom,cpu-clock-8998@179c0000",
+        "region": "perfcl_efuse",
+        "size": 8,
+        "within_fuse_page": true
+      },
+      {
+        "base": "0x00780000",
+        "compatible": [
+          "qcom,mdss-dp"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/qcom,dp_ctrl@c990000",
+        "region": "qfprom_physical",
+        "size": 25116,
+        "within_fuse_page": false
+      },
+      {
+        "base": "0x00780000",
+        "compatible": [
+          "qcom,hdmi-tx"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/qcom,hdmi_tx@c9a0000",
+        "region": "qfprom_physical",
+        "size": 25116,
+        "within_fuse_page": false
+      },
+      {
+        "base": "0x00780000",
+        "compatible": [
+          "qcom,hdmi-tx-8998"
+        ],
+        "covers_entire_fuse_page": true,
+        "named_as_fuse_or_qfprom": true,
+        "path": "/soc/qcom,hdmi_tx_8998@c9a0000",
+        "region": "qfprom_physical",
+        "size": 25116,
+        "within_fuse_page": false
+      },
+      {
+        "base": "0x00784238",
+        "compatible": [
+          "qcom,qusb2phy-v2"
+        ],
+        "covers_entire_fuse_page": false,
+        "named_as_fuse_or_qfprom": false,
+        "path": "/soc/qusb@c012000",
+        "region": "reg2",
+        "size": 4,
+        "within_fuse_page": true
+      }
+    ],
+    "selected_fdt_index": 3,
+    "shared_by_multiple_linux_subsystems": true
+  },
+  "hakios_reference": {
+    "commit": "63fc2b4633bac3af8e57dadab9f5a8d4cb940438",
+    "corrected_fuse_base": "0x00784000",
+    "expected_sha256": "bc7a4c255364dbf0efa23ecdf933c6a2ddbd973c9339b2646afd9e2dbc730645",
+    "file": "drivers/gpu/hakios.adreno.c",
+    "hash_matches_pin": true,
+    "msm8998_permission_proof": false,
+    "note": "This is a useful mapping/read pattern, not 20G81 XPU/TZ or ownership proof.",
+    "scope": "sibling sc7280/Adreno-642L working implementation under its hypervisor",
+    "sha256": "bc7a4c255364dbf0efa23ecdf933c6a2ddbd973c9339b2646afd9e2dbc730645",
+    "tokens": {
+      "corrected_offset": {
+        "line": 414,
+        "present": true
+      },
+      "corrected_read": {
+        "line": 439,
+        "present": true
+      },
+      "ml_io_map": {
+        "line": 104,
+        "present": true
+      },
+      "qfprom_block": {
+        "line": 413,
+        "present": true
+      },
+      "raw_read": {
+        "line": 415,
+        "present": true
+      }
+    },
+    "tokens_verified": true
+  },
+  "lineage_reference": {
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "cpr3_mmss_sha256": "c799cd7cf4cc8c6af50a16e775a1d2ccd5bd85f004a43689fb566f3b99095294",
+    "cpr3_util_sha256": "8c2be0494cb5e23af8744b9b113d45b6302345f0ebf3973c671e792a95ef5c69",
+    "expected_cpr3_mmss_sha256": "c799cd7cf4cc8c6af50a16e775a1d2ccd5bd85f004a43689fb566f3b99095294",
+    "expected_cpr3_util_sha256": "8c2be0494cb5e23af8744b9b113d45b6302345f0ebf3973c671e792a95ef5c69",
+    "fields": {
+      "aging_init_quot_diff": {
+        "line": 152,
+        "present": true
+      },
+      "aging_segment_65_60_63": {
+        "line": 153,
+        "present": true
+      },
+      "aging_segment_66_0_3": {
+        "line": 154,
+        "present": true
+      },
+      "force_highest": {
+        "line": 167,
+        "present": true
+      },
+      "fusing_revision": {
+        "line": 141,
+        "present": true
+      },
+      "init_voltage": {
+        "line": 134,
+        "present": true
+      },
+      "limitation": {
+        "line": 146,
+        "present": true
+      },
+      "offset_row65_44_47": {
+        "line": 163,
+        "present": true
+      },
+      "offset_row65_48_51": {
+        "line": 162,
+        "present": true
+      },
+      "offset_row65_52_55": {
+        "line": 161,
+        "present": true
+      },
+      "offset_row65_56_59": {
+        "line": 160,
+        "present": true
+      },
+      "offset_voltage": {
+        "line": 159,
+        "present": true
+      }
+    },
+    "fields_verified": true,
+    "mmss_hash_matches_pin": true,
+    "reader": {
+      "devm_ioremap": {
+        "line": 183,
+        "present": true
+      },
+      "map_fuse_base": {
+        "line": 166,
+        "present": true
+      },
+      "read_fuse_param": {
+        "line": 190,
+        "present": true
+      },
+      "readq_relaxed": {
+        "line": 227,
+        "present": true
+      }
+    },
+    "reader_verified": true,
+    "util_hash_matches_pin": true
+  },
+  "qualification": {
+    "blockers": [
+      "msm8998-xnu-qfprom-mapping-attributes-unverified",
+      "msm8998-el1-xpu-tz-read-permission-unverified",
+      "msm8998-single-owner-and-race-freedom-unverified",
+      "no-masked-five-row-capture-from-20g81-hardware"
+    ],
+    "default_off_probe_implemented": true,
+    "hardware_read_allowed": false,
+    "probe_execution_authorized": false,
+    "required_before_a_probe": [
+      "prove exact 0x00784000..0x00784fff mapping attributes for XNU",
+      "prove EL1/XPU/TZ read permission and no read side effect",
+      "prove one exclusive owner and no concurrent reader for the named rows",
+      "capture only rows 39, 41, 65, 66 and 100 through cpr4_fuse_capture.py; never dump raw rows into git"
+    ]
+  },
+  "schema": 1
+}

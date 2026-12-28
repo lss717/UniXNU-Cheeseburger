@@ -1,0 +1,165 @@
+{
+  "a2b23": {
+    "bad_nonzero": false,
+    "bound_zero_at_done": true,
+    "peer_open_ack_observed": true,
+    "peer_version_ack_observed": true,
+    "ready_sample4": true,
+    "rx_tail_progression": [
+      "sample2-after=0/40",
+      "sample3-before=0/40",
+      "sample3-after=40/48",
+      "sample4-before=40/48",
+      "sample4-after=48/48"
+    ],
+    "scope_bind_pairs": [
+      {
+        "bind": 1,
+        "ep": 2,
+        "gen": 1,
+        "op": "version",
+        "unbind": 1
+      },
+      {
+        "bind": 1,
+        "ep": 4,
+        "gen": 1,
+        "op": "poll",
+        "unbind": 1
+      },
+      {
+        "bind": 1,
+        "ep": 6,
+        "gen": 1,
+        "op": "open",
+        "unbind": 1
+      },
+      {
+        "bind": 1,
+        "ep": 8,
+        "gen": 1,
+        "op": "poll",
+        "unbind": 1
+      }
+    ],
+    "tx_results": [
+      {
+        "irq_attempted": 1,
+        "irq_ok": 1,
+        "mark": 1,
+        "op": "version",
+        "pub": 1,
+        "sample": 2,
+        "tx": 3
+      },
+      {
+        "irq_attempted": 1,
+        "irq_ok": 1,
+        "mark": 1,
+        "op": "open",
+        "pub": 1,
+        "sample": 3,
+        "tx": 3
+      }
+    ],
+    "unexpected_side_paths_absent": {
+      "CB-WD ": true,
+      "CB-WE ": true,
+      "CB-WH ": true,
+      "CB-WI ": true,
+      "CB-WJ ": true,
+      "CB-WK ": true,
+      "CB-WN ": true,
+      "CB-WO ": true,
+      "CB-WS ": true,
+      "CB-WT ": true,
+      "CB-WU ": true,
+      "CB-WX ": true
+    }
+  },
+  "capture": {
+    "frames": 5493,
+    "lines": 7038,
+    "payload_bytes": 5290449,
+    "probe_frames": {
+      "CB-RG": [
+        2803,
+        3141,
+        3476
+      ],
+      "CB-RP": [
+        2803,
+        3141,
+        3476
+      ],
+      "CB-W1 sample=": [
+        52,
+        2427,
+        2803,
+        3141,
+        3476
+      ],
+      "CB-WV": [
+        2803,
+        3141,
+        3476
+      ]
+    },
+    "probe_frames_present": true,
+    "sequence_max": 5497,
+    "sequence_min": 5,
+    "sequence_missing": [],
+    "usb_gap": {
+      "all_uxnl_sequences_present": true,
+      "dropped_bytes": 180,
+      "sequence": 2773
+    }
+  },
+  "device_serial": "16149951",
+  "evidence_dir": "img/ab-runs/gpu-a2b23-handshake-511901b2-20261228-1137/on-device-20261228-115843/",
+  "fastboot_boot": {
+    "elapsed_ms": 12208,
+    "exit_code": 0,
+    "output": [
+      "output=Sending 'boot.img' (79476 KB)                      OKAY [  2.044s]",
+      "output=Booting                                            OKAY [ 10.093s]",
+      "output=Finished. Total time: 12.177s"
+    ]
+  },
+  "fault_counts": {
+    "900E": 0,
+    "CUFSROOT FAIL": 0,
+    "Kernel data abort": 0,
+    "Kernel trap": 0,
+    "Undefined kernel": 0,
+    "panic(": 0
+  },
+  "hardware_tested": true,
+  "image": {
+    "bytes": 81383424,
+    "file": "cheeseburger-511901b2-20g81-gpu-a2b23-handshake.img",
+    "sha256": "ca898a02f077b3d9346e604aa42b262799238e495000d583fc7df4231bfc17f6"
+  },
+  "kind": "gpu-a2b23-rpm-handshake-on-device",
+  "limits": [
+    "This was a queue-mutating VERSION/VERSION_ACK/OPEN/OPEN_ACK handshake, not a read-only probe.",
+    "No resource request, rwcx/rwmx vote, production RPM owner, PMIC/CX/GX/PLL/MSS/SMMU/firmware access, or Data change was performed.",
+    "IRQ acceptance and peer ACK were recorded separately; the log is not evidence of a later resource request or GPU power-up."
+  ],
+  "result": "pass",
+  "schema": 1,
+  "source_commit": "511901b236cb58280018c018643ee0a7248bf41c",
+  "stability": {
+    "data_store_line": "t=106427380 CheeseburgerUfs: Data store mode=2 lba=19015354 blocks=10486081 bytes=42950987776",
+    "err_nonzero": 0,
+    "heartbeat_count": 4827,
+    "heartbeat_first": 2,
+    "heartbeat_last": 4831,
+    "heartbeat_missing": [
+      6,
+      687,
+      1383
+    ],
+    "stage_non18": 0
+  }
+}

@@ -1,0 +1,263 @@
+{
+  "completion_contract": {
+    "reopen_stale_generation": {
+      "new_generation": 1,
+      "new_status": "completed",
+      "new_writeback": "completed",
+      "old_generation": 0,
+      "stale_writeback": "writeback_ignored"
+    },
+    "timeout_quarantine": {
+      "completed_count": 0,
+      "late_writeback": "writeback_quarantined",
+      "quarantined_ranges": [
+        [
+          8,
+          16
+        ]
+      ],
+      "status": "quarantined",
+      "timeout": "quarantined"
+    }
+  },
+  "iova": {
+    "mapping": {
+      "address": 4294971392,
+      "generation": 1,
+      "guard_after": 4096,
+      "guard_before": 4096,
+      "high32": 1,
+      "low32": 4096,
+      "size": 65536
+    },
+    "rejected_boundaries": [
+      4294971391,
+      4295036928,
+      4295036929,
+      4295106560
+    ],
+    "top_window": {
+      "address": 18446744073709490176,
+      "base": 18446744073709486080,
+      "end": 18446744073709547520,
+      "overflow_request_rejected": true,
+      "size": 65536
+    },
+    "window_base": 4294967296,
+    "window_size": 139264
+  },
+  "provenance": {
+    "lineage_adreno_pm4types_h_blob": "ec2c29b929c16838e2ce2af021dd9b2f798cbb8c",
+    "lineage_adreno_ringbuffer_c_blob": "f478a34d1129425835e16dbd0391c31d214f085d",
+    "lineage_commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "mesa_adreno_pm4_xml_sha256": "38910be0ba35799374c66b16a5538b407bd0032406934609c8d8a5fe48af7218",
+    "mesa_commit": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+    "mesa_freedreno_pm4_h_sha256": "74f9a3fda2ea27a21535ae310d911df3d30fb06f336eda70a9408be5309d996c"
+  },
+  "qualification": {
+    "device_access": false,
+    "hardware": false,
+    "host_encoder_contract": true,
+    "independent_decoder": true,
+    "pixels": false
+  },
+  "schema": 1,
+  "v0": {
+    "command_sha256_le32": "e3257f90670dc9ca7c5f54e26373a3aac19c1bb879385c51e28c12b2fb05fcda",
+    "command_words": [
+      1074934785,
+      16909060,
+      1880129536,
+      1883635716,
+      2147483652,
+      4096,
+      2,
+      287454020
+    ],
+    "decoded_packets": [
+      {
+        "identifier": 4660,
+        "packet_type": 4,
+        "payload": [
+          16909060
+        ],
+        "total_dwords": 2
+      },
+      {
+        "identifier": 16,
+        "packet_type": 7,
+        "payload": [],
+        "total_dwords": 1
+      },
+      {
+        "identifier": 70,
+        "packet_type": 7,
+        "payload": [
+          2147483652,
+          4096,
+          2,
+          287454020
+        ],
+        "total_dwords": 5
+      }
+    ],
+    "header_vectors": [
+      {
+        "actual": 1074934785,
+        "count": 1,
+        "expected": 1074934785,
+        "kind": "pkt4",
+        "reg": 4660
+      },
+      {
+        "actual": 1082130434,
+        "count": 2,
+        "expected": 1082130434,
+        "kind": "pkt4",
+        "reg": 32768
+      },
+      {
+        "actual": 1275068414,
+        "count": 126,
+        "expected": 1275068414,
+        "kind": "pkt4",
+        "reg": 262143
+      },
+      {
+        "actual": 1883635716,
+        "count": 4,
+        "expected": 1883635716,
+        "kind": "pkt7",
+        "opcode": 70
+      },
+      {
+        "actual": 1880129536,
+        "count": 0,
+        "expected": 1880129536,
+        "kind": "pkt7",
+        "opcode": 16
+      },
+      {
+        "actual": 1880129541,
+        "count": 5,
+        "expected": 1880129541,
+        "kind": "pkt7",
+        "opcode": 16
+      },
+      {
+        "actual": 1881571328,
+        "count": 0,
+        "expected": 1881571328,
+        "kind": "pkt7",
+        "opcode": 38
+      },
+      {
+        "actual": 1883078659,
+        "count": 3,
+        "expected": 1883078659,
+        "kind": "pkt7",
+        "opcode": 61
+      }
+    ],
+    "ring_contract": {
+      "atomic_insufficient_space": {
+        "rejected": true,
+        "request": 5,
+        "ring_dwords": 16,
+        "rptr": 5,
+        "storage_unchanged": true,
+        "wptr": 12,
+        "wptr_after": 12
+      },
+      "exact_fill_and_atomic_refusal": {
+        "accepted_dwords": 14,
+        "fixed_last_word": 2779096485,
+        "next_request_rejected": true,
+        "ring_dwords": 16,
+        "wptr": 14
+      },
+      "one_slot_empty_full": {
+        "accepted_request": 7,
+        "accepted_wptr": 9,
+        "equal_rptr_rejected": true,
+        "equal_rptr_request": 8,
+        "one_slot_request_rejected": true,
+        "ring_dwords": 16,
+        "rptr": 10,
+        "wptr": 2
+      },
+      "tail_one_dword_wrap": {
+        "fixed_last_word": 2779096485,
+        "initial_wptr": 14,
+        "new_wptr": 1,
+        "packet_start": 0,
+        "pad_header": 1880096769,
+        "pad_header_index": 14,
+        "pad_skip_dwords": 1,
+        "ring_dwords": 16,
+        "rptr": 6,
+        "wrapped": true
+      }
+    }
+  },
+  "v1": {
+    "command_sha256_le32": "bf2991689e4bcc6c8a7e92b830fd060cd82f671b13df00f5d5320d7ad39ce5d2",
+    "command_words": [
+      1880129536,
+      1883635716,
+      2147483652,
+      4096,
+      2,
+      305419896
+    ],
+    "completion": {
+      "completed_count": 1,
+      "final_status": "completed",
+      "steps": [
+        {
+          "event": "irq",
+          "result": "irq_observed",
+          "status": "pending"
+        },
+        {
+          "event": "rptr",
+          "result": "rptr_observed",
+          "status": "pending"
+        },
+        {
+          "event": "writeback",
+          "result": "completed",
+          "status": "completed"
+        },
+        {
+          "event": "duplicate_irq",
+          "result": "irq_duplicate",
+          "status": "completed"
+        }
+      ]
+    },
+    "decoded_packets": [
+      {
+        "identifier": 16,
+        "packet_type": 7,
+        "payload": [],
+        "skipped_dwords": 0
+      },
+      {
+        "identifier": 70,
+        "packet_type": 7,
+        "payload": [
+          2147483652,
+          4096,
+          2,
+          305419896
+        ],
+        "skipped_dwords": 0
+      }
+    ],
+    "fence_sequence": 305419896,
+    "marker_iova": 8589938688,
+    "ring_dwords": 16,
+    "wptr_after": 6
+  }
+}

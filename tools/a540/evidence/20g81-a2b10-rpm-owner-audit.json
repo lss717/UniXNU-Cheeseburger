@@ -1,0 +1,69 @@
+{
+  "a2b9_boundary": {
+    "local_object_claim_is_insufficient": true,
+    "owner_gate_header": "CheeseburgerRpmOwnerCore.h",
+    "owner_gate_integrated": true,
+    "requires_authoritative_mx_baseline": true,
+    "requires_reverse_mx_and_supply_rollback": true,
+    "uses_mx_vote_manager": true,
+    "w1_raw_diagnostic_blocks_lease": true,
+    "zero_initialized_owner_evidence_blocks": true
+  },
+  "compatibility": {
+    "safe_to_reuse_w1_vote": false,
+    "safe_to_run_w1_and_mx_together": false,
+    "same_baseline_semantics": false,
+    "same_clock_target": false,
+    "same_rollback_semantics": false,
+    "same_transport_owner": false,
+    "wire_packet_layout_matches": true
+  },
+  "hardware_access": false,
+  "main_w1_diagnostic": {
+    "direct_ring_mapping": true,
+    "has_authoritative_baseline": false,
+    "has_withdrawal_or_restore": false,
+    "manual_rx_tail_write": true,
+    "manual_tx_head_write": true,
+    "mss_clock_scope": "GCC MSS branch/gate requests, not GPU gfx3d_clk_src",
+    "reply_parser_lenient_for_shared_owner": true,
+    "reply_parser_requires_exact_frame_length": false,
+    "reply_parser_sets_answered_before_message_match": true,
+    "ring_irq_write": true,
+    "role": "boot-arg diagnostic only; not a production shared RPM owner",
+    "sends_rwcx_ma_100": true,
+    "sends_rwcx_swen_1": true,
+    "sends_rwcx_vlvl_384": true,
+    "sends_rwmx_swen_1": true,
+    "sends_rwmx_vlvl_384": true,
+    "uses_mx_vote_manager": false,
+    "uses_single_reader_channel": false,
+    "vote_requires_matched_and_no_error": true
+  },
+  "next_gate": "bind exactly one production RPM owner to one transport and MxVoteManager; run W1 raw diagnostics only under an explicit mutually-exclusive mode; do not start a GPU supply lease until owner evidence is complete",
+  "numeric_boundaries": {
+    "model_257mhz_660mv_is_measurement_or_permit": false,
+    "w1_384_is_current_baseline": false,
+    "w1_384_is_gpu_target": false
+  },
+  "pinned_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
+    "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "202d481cc4cc170d7b282803e3d00e4b288941182dd388082bfd6ae9c1ff494e",
+    "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
+    "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b1d11895386bf45f9b52e71cf144d6f038cebc62aa76b18925a343d8b4faa73"
+  },
+  "review_base_commit": "448032d1b9d30ca9f726df9bfc3c19dc50931ff2",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "source_facts_verified": 25,
+  "status": "offline-review-complete-runtime-blocked",
+  "unknowns": [
+    "no production XNU RPM owner with global single-reader/single-writer proof",
+    "no authoritative boot/reconciled rwmx active/sleep baseline",
+    "no production PM8005 S1 provider bound to the existing PmicButtons SPMI owner",
+    "no production CPR4 calibration, mem-acc, gfx3d root-clock or GX GDSC owner"
+  ]
+}

@@ -14,6 +14,7 @@ preamble = '''
 #include <stddef.h>
 #include <string.h>
 #include "WindowSize.h"
+#include "RpmObservation.h"
 #define DARWIN_INPUT_COUNT 2
 #define DARWIN_INPUT_RECORD_SIZE 32
 typedef uint8_t UINT8; typedef uint32_t UINT32; typedef uint64_t UINT64;
@@ -32,11 +33,12 @@ static UINT32 U32(const void *p) { UINT32 v; memcpy(&v, p, 4); return v; }
 static UINT64 U64(const void *p) { UINT64 v; memcpy(&v, p, 8); return v; }
 '''
 entry = '''
-int parse(const UINT8 *tree, UINTN size, UINT64 *window, UINTN *excluded, UINTN *capacity, UINTN *inputs) {
+int parse(const UINT8 *tree, UINTN size, UINT64 *window, UINTN *excluded, UINTN *capacity, UINTN *inputs, UINTN *rpm) {
   UINTN at = 0, ramdisk = MAX_UINTN, trust = MAX_UINTN, addon = MAX_UINTN, policy = MAX_UINTN;
-  BOOLEAN packed = FALSE;
-  *window = 0; *excluded = MAX_UINTN; *capacity = 0; *inputs = MAX_UINTN;
-  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs) && at == size;
+  BOOLEAN packed = FALSE, debug = FALSE;
+  UINTN usbdma = MAX_UINTN;
+  *window = 0; *excluded = MAX_UINTN; *capacity = 0; *inputs = MAX_UINTN; *rpm = MAX_UINTN;
+  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &debug) && at == size;
 }
 '''
 
@@ -56,12 +58,15 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
                     '-I', str(driver), str(work / 'parser.c'), '-o', str(work / 'parser.dylib')], check=True)
     lib = ctypes.CDLL(str(work / 'parser.dylib'))
     lib.parse.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64),
-                          ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+                          ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t),
+                          ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
 
     def parse_all(tree):
-        window, excluded, capacity, inputs = ctypes.c_uint64(), ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
-        ok = lib.parse(tree, len(tree), ctypes.byref(window), ctypes.byref(excluded), ctypes.byref(capacity), ctypes.byref(inputs))
-        return bool(ok), window.value, excluded.value, capacity.value, inputs.value
+        window, excluded, capacity, inputs, rpm = (ctypes.c_uint64(), ctypes.c_size_t(),
+                                                   ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t())
+        ok = lib.parse(tree, len(tree), ctypes.byref(window), ctypes.byref(excluded),
+                       ctypes.byref(capacity), ctypes.byref(inputs), ctypes.byref(rpm))
+        return bool(ok), window.value, excluded.value, capacity.value, inputs.value, rpm.value
 
     def parse(tree):
         return parse_all(tree)[:4]
@@ -102,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
     record = ('darwinboot-loader-inputs', bytes(64))
     assert parse_all(chosen(size))[4] == none
     for tree in (chosen(record), chosen(size, table, record), chosen(record, size, table)):
-        ok, _, _, _, offset = parse_all(tree)
+        ok, _, _, _, offset, _ = parse_all(tree)
         assert ok and tree[offset - 36:offset - 36 + 25] == b'darwinboot-loader-inputs\0'
         assert struct.unpack_from('<I', tree, offset - 4)[0] == 64 and offset + 64 <= len(tree)
     assert parse_all(chosen(size, table, record))[:4] == parse(chosen(size, table)), 'the record changes no other result'
@@ -115,5 +120,24 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
     assert not parse_all(chosen(size, record, record))[0], 'duplicate record'
     assert not parse_all(node('device-tree', [record], [node('chosen', [size])]))[0], 'record in the root node'
     assert not parse_all(node('device-tree', children=[node('chosen', [size], [node('memory-map', [record])])]))[0], 'record in memory-map'
-    print(f'PASS: window size, excluded-range table and loader input record of /chosen, '
-          f'{len(refused) + 4 + len(refused_records) + 3} refusal cases')
+
+    # The RPM observation placeholder: one empty 184-byte value in /chosen.
+    rpm_record = ('unixnu,rpm-boot-observation-v1', bytes(184))
+    assert parse_all(chosen(size))[5] == none
+    for tree in (chosen(rpm_record), chosen(size, table, record, rpm_record)):
+        ok, _, _, _, _, offset = parse_all(tree)
+        assert ok and tree[offset - 36:offset - 36 + 31] == b'unixnu,rpm-boot-observation-v1\0'
+        assert struct.unpack_from('<I', tree, offset - 4)[0] == 184 and offset + 184 <= len(tree)
+    assert parse_all(chosen(size, table, record, rpm_record))[:5] == parse_all(chosen(size, table, record))[:5]
+    refused_rpm = {
+        'empty': bytes(0), 'short': bytes(183), 'long': bytes(185),
+        'stale first byte': b'\x01' + bytes(183), 'stale last byte': bytes(183) + b'\x01',
+    }
+    for name, value in refused_rpm.items():
+        assert not parse_all(chosen(size, ('unixnu,rpm-boot-observation-v1', value)))[0], name
+    assert not parse_all(chosen(size, rpm_record, rpm_record))[0], 'duplicate rpm record'
+    assert not parse_all(node('device-tree', [rpm_record], [node('chosen', [size])]))[0], 'rpm record in root'
+    assert not parse_all(node('device-tree', children=[node('chosen', [size], [node('memory-map', [rpm_record])])]))[0], 'rpm record in memory-map'
+
+    print(f'PASS: window size, excluded-range table, loader input and RPM observation placeholders of /chosen, '
+          f'{len(refused) + 4 + len(refused_records) + 3 + len(refused_rpm) + 4} refusal cases')

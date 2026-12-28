@@ -92,15 +92,98 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerBattery.h"
 #include "CheeseburgerHaptics.h"
 #include "CheeseburgerTorch.h"
+#include "CheeseburgerGpuA1.h"
+#include "CheeseburgerGpuA2.h"
+#include "CheeseburgerGpuA2A1.h"
+#include "CheeseburgerGpuA2A2.h"
+#include "CheeseburgerGpuA2A3.h"
+#include "CheeseburgerGpuA2B.h"
+#include "CheeseburgerGpuA2B3.h"
+#include "CheeseburgerGpuA2B4.h"
+#include "CheeseburgerGpuA2B7.h"
+#include "CheeseburgerGpuA2B14.h"
+#include "CheeseburgerRpmRingCore.h"
+#include "CheeseburgerRpmOwnerSessionCore.h"
+#include "CheeseburgerGpuA2B24Core.h"
+#include "CheeseburgerGpuA2B26.h"
 
 using namespace cheeseburger_input;
 namespace mssauth = cheeseburger_mss_auth;
+namespace rpmarbiter = cheeseburger_rpm_session;
+using cheeseburger_rpm_mx::RpmReceiveStatus;
+using cheeseburger_rpm_owner_transport::RpmOwnerDispatchAction;
+using cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult;
+namespace rpmring = cheeseburger_rpm_ring;
+namespace rpmsession = cheeseburger_rpm_owner_session;
 
 namespace {
 
 constexpr uint8_t kTouchReportId = 3;
 constexpr uint8_t kKeyReportId = 2;
 constexpr uint8_t kTouchFingers = 10;
+
+static bool gA2b24ProbePresent = false;
+static bool gA2b26ProbePresent = false;
+static bool gA2b24GateEvaluated = false;
+static cheeseburger_gpu_a2b24::GateResult gA2b24GateResult = {
+    cheeseburger_gpu_a2b24::GateDecision::Disabled, false};
+
+static bool probeArgPresent(const char *name)
+{
+    uint32_t value = 0;
+    return PE_parse_boot_argn(name, &value, sizeof(value)) != 0;
+}
+
+static cheeseburger_gpu_a2b24::GateResult evaluateA2b24Gate()
+{
+    if (gA2b24GateEvaluated) return gA2b24GateResult;
+    gA2b24GateEvaluated = true;
+    uint32_t requested = 0;
+    const bool requested_present = PE_parse_boot_argn(
+        "cb-gpu-a2b24", &requested, sizeof(requested)) != 0;
+    if (!requested_present) return gA2b24GateResult;
+    // Presence of the new diagnostic suppresses every older probe even when
+    // this run is rejected for a missing/mismatched isolation argument.
+    gA2b24ProbePresent = true;
+    uint32_t w1 = 0;
+    const bool w1_present = PE_parse_boot_argn("w1", &w1, sizeof(w1)) != 0;
+    const char *const other_names[] = {
+        "cb-gpu-a1", "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2",
+        "cb-gpu-a2a3", "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4",
+        "cb-gpu-a2b7", "cb-gpu-a2b14", "cb-gpu-a2b26",
+    };
+    bool other = false;
+    for (const char *name : other_names)
+        if (probeArgPresent(name)) { other = true; break; }
+    // XNU-local exclusion can be supplied by this branch's owner claim and
+    // RAII mapping lifetime.  Predecessor/firmware handoff and global AP
+    // exclusion remain independently unproven; none of these bits is inferred
+    // from w1=0 or an empty queue.
+    constexpr bool kXnuSingleOwnerClaimReady = true;
+    constexpr bool kPredecessorHandoffProven = false;
+    constexpr bool kMappingIrqLifetimeProven = true;
+    constexpr bool kFirmwareGlobalExclusionProven = false;
+    const cheeseburger_gpu_a2b24::GateInputs inputs = {
+        requested_present, requested, w1_present, w1, other,
+        kXnuSingleOwnerClaimReady, kPredecessorHandoffProven,
+        kMappingIrqLifetimeProven, kFirmwareGlobalExclusionProven,
+    };
+    const cheeseburger_gpu_a2b24::GateResult result =
+        cheeseburger_gpu_a2b24::evaluateGate(inputs);
+    gA2b24GateResult = result;
+    IOLog("CB-GA2B24 gate=%s requested=%u w1p=%u w1=%u other=%u xnu=%u pred=%u map=%u global=%u\n",
+          cheeseburger_gpu_a2b24::gateDecisionName(result.decision),
+          requested, unsigned(w1_present), w1, unsigned(other),
+          unsigned(kXnuSingleOwnerClaimReady),
+          unsigned(kPredecessorHandoffProven),
+          unsigned(kMappingIrqLifetimeProven),
+          unsigned(kFirmwareGlobalExclusionProven));
+    if (result.decision != cheeseburger_gpu_a2b24::GateDecision::Run) {
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0\n",
+              cheeseburger_gpu_a2b24::gateDecisionName(result.decision));
+    }
+    return result;
+}
 
 const uint8_t kTouchDescriptor[] = {
     0x05, 0x0d, 0x09, 0x04, 0xa1, 0x01, 0x85, kTouchReportId,
@@ -836,6 +919,33 @@ public:
                        pmic_.apid_[0], pmic_.apid_[1], pmic_.apid_[2],
                        pmic_.owner_[0], pmic_.owner_[1], pmic_.owner_[2],
                        pmic_.rawPon_, pmic_.rawGpio5_, pmic_.rawGpio6_);
+                // A2b.3/A2b.4/A2b.7/A2b.14 are deliberately invoked only
+                // after the shared PMIC manager is live.  A2b.24 is an
+                // isolated w1=0 handshake gate; its presence suppresses this
+                // entire PMIC-adjacent probe family as well.
+                if (!gA2b24ProbePresent && !gA2b26ProbePresent) {
+                uint32_t a2b14_requested = 0U;
+                const bool a2b14_selected = PE_parse_boot_argn(
+                    "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
+                    a2b14_requested == 1U;
+                uint32_t a2b7_requested = 0U;
+                const bool a2b7_selected = PE_parse_boot_argn(
+                    "cb-gpu-a2b7", &a2b7_requested, sizeof(a2b7_requested)) != 0 &&
+                    a2b7_requested == 1U;
+                uint32_t a2b4_requested = 0U;
+                const bool a2b4_selected = PE_parse_boot_argn(
+                    "cb-gpu-a2b4", &a2b4_requested, sizeof(a2b4_requested)) != 0 &&
+                    a2b4_requested == 1U;
+                if (a2b14_selected) {
+                    cheeseburger_gpu_a2b14_io::runGpuA2B14Once(pmic_);
+                } else if (a2b7_selected) {
+                    cheeseburger_gpu_a2b7_io::runGpuA2B7Once();
+                } else if (a2b4_selected) {
+                    cheeseburger_gpu_a2b4_io::runGpuA2B4Once(pmic_);
+                } else {
+                    cheeseburger_gpu_a2b3_io::runGpuA2B3Once(pmic_);
+                }
+                }
             } else {
                 cb_input_keys_stage = 0xffU;
                 IOLog("CB-IN keys unavailable\n");
@@ -979,6 +1089,39 @@ extern "C" boolean_t pmap_valid_page(ppnum_t);
 extern "C" bool pmap_page_is_excluded(ppnum_t);
 extern "C" uint64_t vm_first_phys, vm_last_phys;
 
+static bool w1RpmSessionEnsure();
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value);
+
+static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
+
+class W1RpmAccessScope {
+public:
+    explicit W1RpmAccessScope(const char *op)
+        : op_(op), active_(false)
+    {
+        if (!w1RpmSessionEnsure()) {
+            IOLog("CB-RA op=%s arbiter=busy\n", op_);
+            return;
+        }
+        active_ = w1RpmOwnerSession.claimExclusiveAccess();
+        if (!active_)
+            IOLog("CB-RA op=%s access=busy\n", op_);
+    }
+
+    ~W1RpmAccessScope()
+    {
+        if (active_) (void)w1RpmOwnerSession.releaseExclusiveAccess();
+    }
+
+    W1RpmAccessScope(const W1RpmAccessScope &) = delete;
+    W1RpmAccessScope &operator=(const W1RpmAccessScope &) = delete;
+    bool ok() const { return active_; }
+
+private:
+    const char *op_;
+    bool active_;
+};
+
 static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
 {
     IODeviceMemory *mem = IODeviceMemory::withRange(0x17911008, 4);
@@ -1000,6 +1143,8 @@ static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
 
 static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool smp = false)
 {
+    W1RpmAccessScope access("smem-mutex");
+    if (!access.ok()) return;
     // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
     constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
     IODeviceMemory *mem = IODeviceMemory::withRange(address, 4);
@@ -1070,6 +1215,87 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool s
 
 }
 
+struct W1RpmRingIo {
+    uintptr_t reg;
+    uintptr_t irq;
+    uintptr_t toc;
+};
+
+
+static uint32_t w1RpmRead32(void *context, uint32_t offset)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (offset >= cb_smem::rpmTocOffset && offset < cb_smem::rpmRamBytes) {
+        if (io == nullptr || io->toc == 0u) return 0u;
+        return readMmio(io->toc, offset - cb_smem::rpmTocOffset);
+    }
+    if (io == nullptr || io->reg == 0u) return 0u;
+    return readMmio(io->reg, offset);
+}
+
+static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (io == nullptr || io->reg == 0u) return;
+    (void)w1RpmLeaseWrite(io->reg, offset, value);
+}
+
+static void w1RpmBarrier(void *)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool w1RpmNotifyIrq(void *context)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (io == nullptr || io->irq == 0u) return false;
+    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask)) return false;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+
+static rpmring::RpmRingOps w1RpmMakeOps(W1RpmRingIo *io)
+{
+    return {io, &w1RpmRead32, &w1RpmWrite32, &w1RpmBarrier,
+            &w1RpmNotifyIrq};
+}
+
+// The diagnostic binding owns its MMIO context by value.  This is the same
+// lifetime rule as RpmDiagnosticSessionScope, but keeps the Native call sites
+// compact and logs the completed bind/unbind pair after the mapping is still
+// live.  A rejected re-entrant bind therefore cannot replace the context used
+// by the outer scope.
+class W1RpmSessionScope {
+public:
+    W1RpmSessionScope(const char *op, uintptr_t reg, uintptr_t irq,
+                      uintptr_t toc, const cb_smem::RpmLayout &layout)
+        : op_(op), io_{reg, irq, toc},
+          scope_(w1RpmOwnerSession, io_, layout, &w1RpmMakeOps),
+          bind_ok_(scope_.ok())
+    {
+    }
+
+    ~W1RpmSessionScope()
+    {
+        const bool unbound = scope_.close();
+        IOLog("CB-RG op=%s bind=%u unbind=%u gen=%u ep=%u\n",
+              op_, unsigned(bind_ok_), unsigned(unbound),
+              w1RpmOwnerSession.ownerGeneration(),
+              w1RpmOwnerSession.bindingEpoch());
+    }
+
+    W1RpmSessionScope(const W1RpmSessionScope &) = delete;
+    W1RpmSessionScope &operator=(const W1RpmSessionScope &) = delete;
+
+    bool ok() const { return bind_ok_; }
+
+private:
+    const char *op_;
+    W1RpmRingIo io_;
+    rpmsession::RpmDiagnosticSessionScope<W1RpmRingIo> scope_;
+    bool bind_ok_;
+};
+
 static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 {
     if (!cb_smem::rpmPvt1(r)) {
@@ -1084,51 +1310,49 @@ static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
         IOLog("CB-WT n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     IOLog("CB-WT n=%u before-indices\n", sample);
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
-    uint32_t sent, received;
-    unsigned tc = cb_smem::rpmPending(tx, pair(r.tx), r.txBytes, sent);
-    unsigned rc = cb_smem::rpmPending(rx, pair(r.rx), r.rxBytes, received);
+    const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
     map->release();
-    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample, tx.tail, tx.head, tc, sent);
-    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample, rx.tail, rx.head, rc, received);
+    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample,
+          q.tx.tail, q.tx.head, q.tx_code, q.tx_pending);
+    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample,
+          q.rx.tail, q.rx.head, q.rx_code, q.rx_pending);
 }
 
 static void w1RpmDirectory(unsigned sample = 0)
 {
+    W1RpmAccessScope access("directory");
+    if (!access.ok()) return;
     constexpr uint32_t address = 0x778000 + 0x7000 - 256;
-    uint32_t words[64] = {};
-    IODeviceMemory *mem = IODeviceMemory::withRange(address, sizeof(words));
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, 256);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
-    if (!map || !map->getVirtualAddress() || map->getLength() < sizeof(words)) {
+    if (!map || !map->getVirtualAddress() || map->getLength() < 256) {
         if (map) map->release();
         IOLog("CB-WS map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    IOLog("CB-WS before-toc=%x\n", address);
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
-    map->release();
+    W1RpmRingIo io = {0u, 0u, static_cast<uintptr_t>(map->getVirtualAddress())};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
-    unsigned rc = cb_smem::rpmDirectory(words, r);
+    IOLog("CB-WS before-toc=%x\n", address);
+    const unsigned rc = rpmring::readDirectory(ops, words, r);
+    map->release();
     IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
     if (sample && !rc) w1RpmIndices(sample, r);
 }
 
-namespace rpmsession = cheeseburger_rpm_session;
+namespace rpmarbiter = cheeseburger_rpm_session;
 
 // B3i: one main-tree admission point for the raw W1 diagnostic and the future
 // production RPM owner.  Production is disabled by default and every owner
 // evidence claim is false; local exclusion is not firmware handoff proof.
-static rpmsession::RpmSessionArbiter gRpmSessionArbiter;
-static rpmsession::RpmTransportLease w1RpmSessionLease;
+static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;
+static rpmarbiter::RpmTransportLease w1RpmSessionLease;
 static bool w1RpmSessionAttempted = false;
 static bool w1RpmSessionBlockedLogged = false;
 
@@ -1139,12 +1363,12 @@ static bool w1RpmSessionEnsure()
     if (w1RpmSessionAttempted)
         return false;
     w1RpmSessionAttempted = true;
-    rpmsession::RpmSessionBlocker blocker = rpmsession::RpmSessionBlocker::None;
+    rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
     w1RpmSessionLease = gRpmSessionArbiter.acquireDiagnostic(&blocker);
     if (!w1RpmSessionLease.valid()) {
         if (!w1RpmSessionBlockedLogged) {
             IOLog("CB-RPMG role=w1 acquire=0 reason=%s prod=0\n",
-                  rpmsession::rpmSessionBlockerName(blocker));
+                  rpmarbiter::rpmSessionBlockerName(blocker));
             w1RpmSessionBlockedLogged = true;
         }
         return false;
@@ -1162,9 +1386,10 @@ static void w1RpmSessionEnd()
         return;
     const uint32_t generation = w1RpmSessionLease.ownerGeneration();
     const uint32_t binding = w1RpmSessionLease.bindingEpoch();
+    const rpmarbiter::RpmSessionRole role = w1RpmSessionLease.role();
     const bool released = w1RpmSessionLease.release();
-    IOLog("CB-RPMG role=w1 release=%u gen=%u bind=%u touched=%u\n",
-          unsigned(released), generation, binding,
+    IOLog("CB-RPMG role=%s release=%u gen=%u bind=%u touched=%u\n",
+          rpmarbiter::rpmSessionRoleName(role), unsigned(released), generation, binding,
           unsigned(gRpmSessionArbiter.w1RingTouched()));
 }
 
@@ -1177,8 +1402,12 @@ static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value)
         }
         return false;
     }
-    if (!w1RpmSessionLease.markDiagnosticRingTouched()) {
-        IOLog("CB-RPMG role=w1 write=0 reason=touch-rejected offset=%x\n", offset);
+    if (w1RpmSessionLease.role() == rpmarbiter::RpmSessionRole::W1Diagnostic) {
+        if (!w1RpmSessionLease.markDiagnosticRingTouched()) {
+            IOLog("CB-RPMG role=w1 write=0 reason=touch-rejected offset=%x\n", offset);
+            return false;
+        }
+    } else if (w1RpmSessionLease.role() != rpmarbiter::RpmSessionRole::Production) {
         return false;
     }
     writeMmio(base, offset, value);
@@ -1199,21 +1428,10 @@ static unsigned w1RpmSendFrame(uintptr_t reg, uintptr_t irq,
                                const cb_smem::RpmLayout &r, uint32_t at,
                                uint32_t header, uint32_t features)
 {
-    if (!cb_smem::rpmPvt1(r) || ((at | r.txBytes) & 7) || at > r.txBytes - 8 ||
-        readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
-    const uint32_t fifo = r.tx + 8 + at;
-    if (!w1RpmLeaseWrite(reg, fifo, header) ||
-        !w1RpmLeaseWrite(reg, fifo + 4, features)) return 0;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, fifo) != header || readMmio(reg, fifo + 4) != features) return 1;
-    if (readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
-    if (!w1RpmLeaseWrite(reg, r.tx + 4, at + 8)) return 0;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, r.tx + 4) != at + 8) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (!w1RpmLeaseWrite(irq, 0, cb_smem::rpmIrqMask)) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    return 3;
+    W1RpmRingIo io = {reg, irq, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const uint32_t words[2] = {header, features};
+    return rpmring::appendTxFrame(ops, r, words, sizeof(words), at).legacy_code;
 }
 
 static void w1RpmScan(unsigned sample, uintptr_t reg,
@@ -1223,42 +1441,33 @@ static void w1RpmScan(unsigned sample, uintptr_t reg,
                       unsigned &ackSeen, unsigned &openSeen,
                       unsigned &openRequests, unsigned &bad)
 {
+    W1RpmRingIo io = {reg, 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     uint32_t off = 0;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
     while (off + 8 <= available && messages < 16) {
-        uint32_t start = rx.tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) { bad = 1; break; }
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) {
+        const uint32_t start = rpmring::wrapOffset(rx.tail, off, r.rxBytes);
+        rpmring::RpmRingFrame frame = {};
+        const rpmring::RpmFrameReadStatus status = rpmring::readFrameAt(
+            ops, r, start, available - off, frame);
+        if (status != rpmring::RpmFrameReadStatus::Ok) {
             IOLog("CB-WU n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
-                  sample, messages, frc, len, cmd, p1, p2, available - off);
+                  sample, messages, unsigned(status), frame.bytes, frame.cmd,
+                  frame.p1, frame.p2, available - off);
             bad = 1;
             break;
         }
+        const uint32_t cmd = frame.cmd;
+        const uint32_t p1 = frame.p1;
+        const uint32_t p2 = frame.p2;
         IOLog("CB-WU n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
-              sample, messages, len, cmd, p1, p2);
+              sample, messages, frame.bytes, cmd, p1, p2);
         if (cmd == 2) {
-            uint32_t nameBytes = p2 & 0xffffu;
+            const uint32_t nameBytes = p2 & 0xffffu;
             char text[33] = {};
             uint32_t words[4] = {};
-            uint32_t copy = nameBytes < 32 ? nameBytes : 32;
+            const uint32_t copy = nameBytes < 32 ? nameBytes : 32;
             for (uint32_t i = 0; i < copy; i += 4) {
-                uint32_t w = wordAt(start, 8 + i);
+                const uint32_t w = frame.words[2u + i / 4u];
                 if (i / 4 < 4) words[i / 4] = w;
                 for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
                     text[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
@@ -1266,54 +1475,47 @@ static void w1RpmScan(unsigned sample, uintptr_t reg,
             for (uint32_t i = 0; i < copy; ++i)
                 if (text[i] && (text[i] < 0x20 || text[i] > 0x7e)) text[i] = '?';
             text[copy] = 0;
-            bool match = (nameBytes == 12 || nameBytes == 13) &&
-                         !strncmp(text, "rpm_requests", 12);
+            const bool match = (nameBytes == 12 || nameBytes == 13) &&
+                               !strncmp(text, "rpm_requests", 12);
             if (match) openRequests = 1;
             openSeen = 1;
             IOLog("CB-WU n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
-                  sample, messages, unsigned(match), nameBytes, text[0] ? text : "?",
-                  words[0], words[1], words[2], words[3]);
+                  sample, messages, unsigned(match), nameBytes,
+                  text[0] ? text : "?", words[0], words[1], words[2], words[3]);
         } else if (cmd == 9 || cmd == 12) {
-            uint32_t left = wordAt(start, 12);
-            IOLog("CB-WU n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+            IOLog("CB-WU n=%u m=%u data=1 chunk=%u left=%u\n",
+                  sample, messages, frame.chunk, frame.left);
         } else if (cmd == 0 || cmd == 1) {
             if (p1 == 1) {
                 if (cmd == 0) versionSeen = 1;
                 else ackSeen = 1;
             } else bad = 1;
         }
-        off += len;
+        off += frame.bytes;
         ++messages;
     }
     if (off != available) bad = 1;
 }
 
+static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r);
+
 static void w1RpmVersion(unsigned sample)
 {
+    W1RpmAccessScope access("version");
+    if (!access.ok()) return;
     uint32_t words[64] = {};
-    IODeviceMemory *toc = IODeviceMemory::withRange(
-        cb_smem::rpmRamBase + cb_smem::rpmTocOffset, sizeof(words));
-    IOMemoryMap *tocMap = toc
-        ? toc->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
-    if (toc) toc->release();
-    if (!tocMap || !tocMap->getVirtualAddress() || tocMap->getLength() < sizeof(words)) {
-        if (tocMap) tocMap->release();
+    cb_smem::RpmLayout r = {};
+    const unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu) {
         IOLog("CB-WU n=%u toc-map-failed\n", sample);
         return;
     }
-    uintptr_t treg = static_cast<uintptr_t>(tocMap->getVirtualAddress());
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(treg, i * 4);
-    tocMap->release();
-
-    cb_smem::RpmLayout r = {};
-    unsigned drc = cb_smem::rpmDirectory(words, r);
     IOLog("CB-WU n=%u rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           sample, drc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
     if (drc || !cb_smem::rpmPvt1(r)) {
         IOLog("CB-WU n=%u gate=3 send=0\n", sample);
         return;
     }
-
     IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
@@ -1322,25 +1524,19 @@ static void w1RpmVersion(unsigned sample)
         IOLog("CB-WU n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
-    auto tx2 = pair(r.tx);
-    auto rx2 = pair(r.rx);
-
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     if (sample == 2) {
         if (w1RpmState) {
             IOLog("CB-WU n=2 gate=4 send=0 state=%u\n", w1RpmState);
             map->release();
             return;
         }
-        unsigned gate = cb_smem::rpmGate(r, tx, tx2, rx, rx2);
+        const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+        const unsigned gate = cb_smem::rpmGate(r, q.tx, q.tx2, q.rx, q.rx2);
         if (gate) {
             IOLog("CB-WU n=2 gate=%u send=0 tx=%x/%x rx=%x/%x\n",
-                  gate, tx.tail, tx.head, rx.tail, rx.head);
+                  gate, q.tx.tail, q.tx.head, q.rx.tail, q.rx.head);
             map->release();
             return;
         }
@@ -1351,12 +1547,12 @@ static void w1RpmVersion(unsigned sample)
             map->release();
             return;
         }
-        unsigned send = w1RpmSendFrame(reg,
+        const unsigned send = w1RpmSendFrame(io.reg,
             static_cast<uintptr_t>(irqMap->getVirtualAddress()),
             r, 0, cb_smem::rpmHeader(0, 1), 0);
         if (send == 3) w1RpmState = 1;
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WU n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
               send, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
               unsigned(send == 3));
@@ -1364,27 +1560,29 @@ static void w1RpmVersion(unsigned sample)
         map->release();
         return;
     }
-
-    uint32_t sent = 0, received = 0;
-    unsigned tc = cb_smem::rpmPending(tx, tx2, r.txBytes, sent);
-    unsigned rc = cb_smem::rpmPending(rx, rx2, r.rxBytes, received);
+    const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+    const cb_smem::RpmPair tx = q.tx;
+    const cb_smem::RpmPair rx = q.rx;
+    const uint32_t sent = q.tx_pending;
+    const uint32_t received = q.rx_pending;
+    const unsigned tc = q.tx_code;
+    const unsigned rc = q.rx_code;
     unsigned frames = 0, bad = 0, versionSeen = 0, ack = 0, openSeen = 0, openReq = 0;
     if (!rc) {
         if ((received & 7) || received > 128) bad = 1;
         else if (received)
-            w1RpmScan(sample, reg, r, rx, received, frames, versionSeen, ack,
+            w1RpmScan(sample, io.reg, r, rx, received, frames, versionSeen, ack,
                       openSeen, openReq, bad);
     }
     IOLog("CB-WU n=%u tx=%x/%x tc=%u pending=%u rx=%x/%x rc=%u pending=%u frames=%u bad=%u open=%u openReq=%u\n",
           sample, tx.tail, tx.head, tc, sent, rx.tail, rx.head, rc, received, frames, bad,
           openSeen, openReq);
-
     unsigned ackSend = 0;
     if (sample == 3 && w1RpmState == 1 && !tc && !rc && !bad &&
         versionSeen && tx.tail == 8 && tx.head == 8) {
         IOMemoryMap *irqMap = w1RpmIrqMap();
         if (irqMap && irqMap->getVirtualAddress() && irqMap->getLength() >= 4) {
-            ackSend = w1RpmSendFrame(reg,
+            ackSend = w1RpmSendFrame(io.reg,
                 static_cast<uintptr_t>(irqMap->getVirtualAddress()),
                 r, 8, cb_smem::rpmHeader(1, 1), 0);
             if (ackSend == 3) w1RpmState = 2;
@@ -1393,17 +1591,17 @@ static void w1RpmVersion(unsigned sample)
         }
         if (irqMap) irqMap->release();
     }
-
     const uint32_t expected = w1RpmState == 2 ? 16 : 8;
-    bool consumed = w1RpmState != 0 && !tc && tx.tail == expected && tx.head == expected;
-    bool ready = consumed && !rc && !bad && ack;
+    const bool consumed = w1RpmState != 0 && !tc && tx.tail == expected && tx.head == expected;
+    const bool ready = consumed && !rc && !bad && ack;
     IOLog("CB-WU n=%u ackSend=%u state=%u version=%u ack=%u ready=%u\n",
           sample, ackSend, w1RpmState, versionSeen, ack, unsigned(ready));
     map->release();
 }
 
 static unsigned w1RpmOpenPhase = 0;
-static unsigned w1RpmPeerVersion = 0, w1RpmVersionAckSent = 0, w1RpmVersioned = 0;
+static unsigned w1RpmPeerVersion = 0, w1RpmPeerVersionAck = 0;
+static unsigned w1RpmVersionAckSent = 0, w1RpmVersioned = 0;
 static unsigned w1RpmRemoteOpen = 0, w1RpmOpenAckSent = 0;
 static unsigned w1RpmLocalOpenSent = 0, w1RpmOwnOpened = 0;
 static unsigned w1RpmOpenReady = 0;
@@ -1420,160 +1618,160 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
         if (map) map->release();
         return 0xffffffffu;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
+    W1RpmRingIo io = {0u, 0u, static_cast<uintptr_t>(map->getVirtualAddress())};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const unsigned rc = rpmring::readDirectory(ops, words, r);
     map->release();
-    return cb_smem::rpmDirectory(words, r);
+    return rc;
 }
 
-static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
+static unsigned w1RpmTxAppend(unsigned sample, const char *op,
+                              uintptr_t reg, uintptr_t irq,
                               const cb_smem::RpmLayout &r,
-                              const uint32_t *words, uint32_t bytes)
+                              const uint32_t *words, uint32_t bytes,
+                              bool mark_version = false,
+                              bool mark_local_open = false,
+                              bool *mark_ok = nullptr)
 {
-    if (!cb_smem::rpmPvt1(r) || !words || (bytes & 7u) || bytes < 8 || bytes > r.txBytes - 8)
-        return 0;
-    uint32_t head = readMmio(reg, r.tx + 4);
-    uint32_t tail = readMmio(reg, r.tx);
-    if (head >= r.txBytes || tail >= r.txBytes || ((head | tail | r.txBytes) & 7))
-        return 0;
-    uint32_t freeBytes = tail <= head ? r.txBytes - head + tail : tail - head;
-    if (freeBytes < bytes + 8) return 0;
-    uint32_t at = head;
-    for (uint32_t i = 0; i < bytes / 4; ++i) {
-        if (!w1RpmLeaseWrite(reg, r.tx + 8 + at, words[i])) return 0;
-        at += 4;
-        if (at >= r.txBytes) at -= r.txBytes;
+    if (mark_ok != nullptr) *mark_ok = false;
+    W1RpmSessionScope sessionScope(op, reg, irq, 0u, r);
+    if (!sessionScope.ok()) {
+        IOLog("CB-RP n=%u op=%s bind=0\n", sample, op);
+        return 0u;
     }
-    __asm__ volatile("dsb sy" ::: "memory");
-    at = head;
-    for (uint32_t i = 0; i < bytes / 4; ++i) {
-        if (readMmio(reg, r.tx + 8 + at) != words[i]) return 1;
-        at += 4;
-        if (at >= r.txBytes) at -= r.txBytes;
+    const rpmring::RpmTxResult tx = w1RpmOwnerSession.sendFrame(words, bytes);
+    bool marked = !(mark_version || mark_local_open);
+    if (tx.reason == rpmring::RpmTxReason::Published) {
+        if (mark_version) {
+            w1RpmOwnerSession.markVersionRequestSent();
+            marked = true;
+        }
+        if (mark_local_open)
+            marked = w1RpmOwnerSession.markLocalOpenSent();
     }
-    if (readMmio(reg, r.tx + 4) != head) return 0;
-    uint32_t newHead = head + bytes;
-    while (newHead >= r.txBytes) newHead -= r.txBytes;
-    if (!w1RpmLeaseWrite(reg, r.tx + 4, newHead)) return 0;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, r.tx + 4) != newHead) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (!w1RpmLeaseWrite(irq, 0, cb_smem::rpmIrqMask)) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    return 3;
+    if (mark_ok != nullptr) *mark_ok = marked;
+    IOLog("CB-RP n=%u op=%s tx=%u pub=%u irqA=%u irqOk=%u mark=%u\n",
+          sample, op, tx.legacy_code, unsigned(tx.head_published),
+          unsigned(tx.irq_attempted), unsigned(tx.irq_ok), unsigned(marked));
+    return tx.legacy_code;
 }
 
 static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
                           const cb_smem::RpmLayout &r, unsigned &messages,
                           unsigned &bad)
 {
-    uint32_t tail = readMmio(reg, r.rx);
-    uint32_t head = readMmio(reg, r.rx + 4);
-    if (tail >= r.rxBytes || head >= r.rxBytes || ((tail | head | r.rxBytes) & 7)) {
-        IOLog("CB-WV n=%u rx-bad tail=%x head=%x\n", sample, tail, head);
+    W1RpmSessionScope sessionScope("poll", reg, irq, 0u, r);
+    if (!sessionScope.ok()) {
+        IOLog("CB-WV n=%u owner-bind-failed\n", sample);
         bad = 1;
         return;
     }
-    uint32_t available = head >= tail ? head - tail : r.rxBytes - tail + head;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
-    uint32_t off = 0;
-    while (off + 8 <= available && messages < 16) {
-        uint32_t start = tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) { bad = 1; break; }
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) {
-            IOLog("CB-WV n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
-                  sample, messages, frc, len, cmd, p1, p2, available - off);
+    while (messages < 16u) {
+        const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
+        if (result.status == rpmsession::RpmSessionPollStatus::NoFrame ||
+            result.status == rpmsession::RpmSessionPollStatus::RingChanged)
+            break;
+        const rpmring::RpmRingFrame &frame = w1RpmOwnerSession.lastFrame();
+        const cheeseburger_rpm_rx::RpmRxFrame &classified =
+            w1RpmOwnerSession.lastClassified();
+        const RpmOwnerDispatchResult &dispatch = w1RpmOwnerSession.lastDispatch();
+        if (result.read_status != rpmring::RpmFrameReadStatus::Ok) {
+            IOLog("CB-WV n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x\n",
+                  sample, messages, unsigned(result.read_status), frame.bytes,
+                  frame.cmd, frame.p1, frame.p2);
             bad = 1;
             break;
         }
         IOLog("CB-WV n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
-              sample, messages, len, cmd, p1, p2);
-        char openName[33] = {};
-        uint32_t openWords[4] = {};
-        uint32_t openNameBytes = 0;
-        bool openIsRpm = false;
-        if (cmd == 2) {
-            openNameBytes = p2 & 0xffffu;
-            uint32_t copy = openNameBytes < 32 ? openNameBytes : 32;
-            for (uint32_t i = 0; i < copy; i += 4) {
-                uint32_t w = wordAt(start, 8 + i);
-                if (i / 4 < 4) openWords[i / 4] = w;
-                for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
-                    openName[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
+              sample, messages, frame.bytes, frame.cmd, frame.p1, frame.p2);
+        if (frame.cmd == 2u) {
+            char openName[33] = {};
+            uint32_t openWords[4] = {};
+            const uint32_t openNameBytes = frame.p2 & 0xffffu;
+            const uint32_t copy = openNameBytes < 32u ? openNameBytes : 32u;
+            for (uint32_t i = 0; i < copy; i += 4u) {
+                const uint32_t w = frame.words[2u + i / 4u];
+                if (i / 4u < 4u) openWords[i / 4u] = w;
+                for (uint32_t j = 0; j < 4u && i + j < copy; ++j)
+                    openName[i + j] = static_cast<char>((w >> (8u * j)) & 0xffu);
             }
             for (uint32_t i = 0; i < copy; ++i)
-                if (openName[i] && (openName[i] < 0x20 || openName[i] > 0x7e)) openName[i] = '?';
+                if (openName[i] && (openName[i] < 0x20 || openName[i] > 0x7e))
+                    openName[i] = '?';
             openName[copy] = 0;
-            openIsRpm = (openNameBytes == 12 || openNameBytes == 13) &&
-                        !strncmp(openName, "rpm_requests", 12);
+            const bool openIsRpm =
+                classified.kind == cheeseburger_rpm_rx::RpmRxFrameKind::OpenRequest;
             IOLog("CB-WV n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
                   sample, messages, unsigned(openIsRpm), openNameBytes,
-                  openName[0] ? openName : "?", openWords[0], openWords[1], openWords[2], openWords[3]);
-        } else if (cmd == 9 || cmd == 12) {
-            uint32_t left = wordAt(start, 12);
-            IOLog("CB-WV n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+                  openName[0] ? openName : "?", openWords[0], openWords[1],
+                  openWords[2], openWords[3]);
+        } else if (frame.cmd == 9u || frame.cmd == 12u) {
+            IOLog("CB-WV n=%u m=%u data=1 chunk=%u left=%u\n",
+                  sample, messages, frame.chunk, frame.left);
         }
-        uint32_t newTail = tail + off + len;
-        while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-        if (!w1RpmLeaseWrite(reg, r.rx, newTail)) { bad = 1; return; }
-        __asm__ volatile("dsb sy" ::: "memory");
-        if ((cmd == 0 || cmd == 1) && p1 != 1) bad = 1;
-        if (cmd == 0 && p1 == 1) {
+        if (dispatch.action == RpmOwnerDispatchAction::SendVersionAck) {
             w1RpmPeerVersion = 1;
             w1RpmVersioned = 1;
-            if (!w1RpmVersionAckSent) {
-                uint32_t ack[2] = {cb_smem::rpmHeader(1, 1), 0};
-                unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
-                IOLog("CB-WV n=%u m=%u verAck=%u\n", sample, messages, st);
-                if (st == 3) w1RpmVersionAckSent = 1; else bad = 1;
-            }
-        } else if (cmd == 1 && p1 == 1) {
+            IOLog("CB-WV n=%u m=%u verAck=%u pub=%u irqA=%u irqOk=%u mark=%u\n",
+                  sample, messages, result.ack_tx.legacy_code,
+                  unsigned(result.ack_tx.head_published),
+                  unsigned(result.ack_tx.irq_attempted),
+                  unsigned(result.ack_tx.irq_ok),
+                  unsigned(result.ack_marked_sent));
+            if (result.ack_marked_sent) w1RpmVersionAckSent = 1;
+            else bad = 1;
+        } else if (dispatch.action == RpmOwnerDispatchAction::SendOpenAck) {
+            w1RpmRemoteOpen = 1;
+            w1RpmRcid = dispatch.ack_rcid;
+            IOLog("CB-WV n=%u m=%u openAck=%u pub=%u irqA=%u irqOk=%u mark=%u rcid=%u\n",
+                  sample, messages, result.ack_tx.legacy_code,
+                  unsigned(result.ack_tx.head_published),
+                  unsigned(result.ack_tx.irq_attempted),
+                  unsigned(result.ack_tx.irq_ok),
+                  unsigned(result.ack_marked_sent), dispatch.ack_rcid);
+            if (result.ack_marked_sent) w1RpmOpenAckSent = 1;
+            else bad = 1;
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::VersionRequest) {
+            w1RpmPeerVersion = 1;
             w1RpmVersioned = 1;
-        } else if (cmd == 2) {
-            if (openIsRpm) {
-                w1RpmRemoteOpen = 1;
-                w1RpmRcid = p1;
-                if (!w1RpmOpenAckSent) {
-                    uint32_t ack[2] = {cb_smem::rpmHeader(4, p1), 0};
-                    unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
-                    IOLog("CB-WV n=%u m=%u openAck=%u rcid=%u\n", sample, messages, st, p1);
-                    if (st == 3) w1RpmOpenAckSent = 1; else bad = 1;
-                }
-            }
-        } else if (cmd == 4) {
-            if (p1 == 1) {
-                w1RpmOwnOpened = 1;
-                IOLog("CB-WV n=%u m=%u localOpenAck=1\n", sample, messages);
-            }
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::VersionAck) {
+            w1RpmVersioned = 1;
+            w1RpmPeerVersionAck = 1;
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::OpenAck) {
+            w1RpmOwnOpened = 1;
+            IOLog("CB-WV n=%u m=%u localOpenAck=1\n", sample, messages);
         }
-        off += len;
+        if (result.status != rpmsession::RpmSessionPollStatus::Committed) {
+            IOLog("CB-WV n=%u m=%u owner=%s committed=%u ack=%u\n",
+                  sample, messages,
+                  rpmsession::rpmSessionPollStatusName(result.status),
+                  unsigned(result.frame_committed), result.ack_tx.legacy_code);
+            if (result.frame_committed) ++messages;
+            bad = 1;
+            break;
+        }
         ++messages;
         if (bad) break;
     }
-    if (off != available) {
-        IOLog("CB-WV n=%u partial=%u left=%u\n", sample, messages, available - off);
+    if (messages >= 16u && w1RpmOwnerSession.rxAvailable() >= 8u) {
+        IOLog("CB-WV n=%u partial=1 left=%u\n", sample,
+              w1RpmOwnerSession.rxAvailable());
         bad = 1;
     }
+    IOLog("CB-RP n=%u op=poll frames=%u bad=%u peerVerReq=%u peerVerAck=%u localVerAck=%u peerOpenReq=%u localOpenAck=%u peerOpenAck=%u gen=%u ep=%u\n",
+          sample, messages, bad, w1RpmPeerVersion, w1RpmPeerVersionAck,
+          w1RpmVersionAckSent, w1RpmRemoteOpen, w1RpmOpenAckSent,
+          w1RpmOwnOpened, w1RpmOwnerSession.ownerGeneration(),
+          w1RpmOwnerSession.bindingEpoch());
 }
 
 static void w1RpmOpen(unsigned sample)
 {
+    W1RpmAccessScope access("open");
+    if (!access.ok()) return;
     uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
     unsigned drc = w1RpmReadToc(words, r);
@@ -1587,7 +1785,6 @@ static void w1RpmOpen(unsigned sample)
         IOLog("CB-WV n=%u gate=3\n", sample);
         return;
     }
-
     IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
@@ -1596,25 +1793,19 @@ static void w1RpmOpen(unsigned sample)
         IOLog("CB-WV n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     if (sample == 2) {
         if (w1RpmOpenPhase) {
             IOLog("CB-WV n=2 gate=4 state=%u\n", w1RpmOpenPhase);
             map->release();
             return;
         }
-        auto tx = pair(r.tx);
-        auto rx = pair(r.rx);
-        auto tx2 = pair(r.tx);
-        auto rx2 = pair(r.rx);
-        unsigned gate = cb_smem::rpmGate(r, tx, tx2, rx, rx2);
+        const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+        const unsigned gate = cb_smem::rpmGate(r, q.tx, q.tx2, q.rx, q.rx2);
         if (gate) {
             IOLog("CB-WV n=2 gate=%u tx=%x/%x rx=%x/%x\n",
-                  gate, tx.tail, tx.head, rx.tail, rx.head);
+                  gate, q.tx.tail, q.tx.head, q.rx.tail, q.rx.head);
             map->release();
             return;
         }
@@ -1625,12 +1816,13 @@ static void w1RpmOpen(unsigned sample)
             map->release();
             return;
         }
-        unsigned send = w1RpmSendFrame(reg,
-            static_cast<uintptr_t>(irqMap->getVirtualAddress()),
-            r, 0, cb_smem::rpmHeader(0, 1), 0);
+        const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+        const uint32_t version[2] = {cb_smem::rpmHeader(0, 1), 0u};
+        const unsigned send = w1RpmTxAppend(sample, "version", io.reg, irq,
+                                             r, version, sizeof(version), true);
         if (send == 3) w1RpmOpenPhase = 1;
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WV n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
               send, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
               unsigned(send == 3));
@@ -1638,9 +1830,8 @@ static void w1RpmOpen(unsigned sample)
         map->release();
         return;
     }
-
-    auto beforeTx = pair(r.tx);
-    auto beforeRx = pair(r.rx);
+    const cb_smem::RpmPair beforeTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair beforeRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WV n=%u before tx=%x/%x rx=%x/%x\n",
           sample, beforeTx.tail, beforeTx.head, beforeRx.tail, beforeRx.head);
     if (!w1RpmOpenPhase) {
@@ -1655,27 +1846,29 @@ static void w1RpmOpen(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     unsigned messages = 0, bad = 0;
-    w1RpmOpenPoll(sample, reg, irq, r, messages, bad);
-
+    w1RpmOpenPoll(sample, io.reg, irq, r, messages, bad);
     if (!bad && !w1RpmLocalOpenSent && w1RpmRemoteOpen && w1RpmVersioned) {
         uint32_t open[6] = {
             cb_smem::rpmHeader(2, 1), 13u,
             0x5f6d7072u, 0x75716572u, 0x73747365u, 0u
         };
-        unsigned st = w1RpmTxAppend(reg, irq, r, open, sizeof(open));
-        IOLog("CB-WV n=%u openSend=%u lcid=1 rcid=%u\n", sample, st, w1RpmRcid);
-        if (st == 3) {
+        bool mark_ok = false;
+        const unsigned st = w1RpmTxAppend(sample, "open", io.reg, irq, r,
+                                          open, sizeof(open), false, true,
+                                          &mark_ok);
+        IOLog("CB-WV n=%u openSend=%u openMark=%u lcid=1 rcid=%u\n",
+              sample, st, unsigned(mark_ok), w1RpmRcid);
+        if (st == 3 && mark_ok) {
             w1RpmLocalOpenSent = 1;
             w1RpmOpenPhase = 2;
         } else {
             bad = 1;
         }
     }
-
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     bool ready = !bad && w1RpmOwnOpened && w1RpmRemoteOpen && w1RpmVersioned &&
                  w1RpmOpenAckSent && w1RpmLocalOpenSent &&
                  (!w1RpmPeerVersion || w1RpmVersionAckSent) &&
@@ -1686,6 +1879,12 @@ static void w1RpmOpen(unsigned sample)
           messages, bad, w1RpmVersioned, w1RpmPeerVersion, w1RpmVersionAckSent,
           w1RpmRemoteOpen, w1RpmRcid, w1RpmOpenAckSent, w1RpmLocalOpenSent,
           w1RpmOwnOpened, unsigned(ready));
+    IOLog("CB-RP n=%u op=done ready=%u peerVerAck=%u peerOpenAck=%u localVerAck=%u localOpenAck=%u rxTail=%x/%x bound=%u gen=%u ep=%u\n",
+          sample, unsigned(ready), w1RpmPeerVersionAck, w1RpmOwnOpened,
+          w1RpmVersionAckSent, w1RpmOpenAckSent, afterRx.tail, afterRx.head,
+          unsigned(w1RpmOwnerSession.bound()),
+          w1RpmOwnerSession.ownerGeneration(),
+          w1RpmOwnerSession.bindingEpoch());
     irqMap->release();
     map->release();
 }
@@ -1749,66 +1948,61 @@ static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,
 }
 
 static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
+                                 uintptr_t irq,
                                  const cb_smem::RpmLayout &r, uint32_t expectId)
 {
-    uint32_t tail = readMmio(reg, r.rx);
-    uint32_t head = readMmio(reg, r.rx + 4);
-    if (tail >= r.rxBytes || head >= r.rxBytes || ((tail | head | r.rxBytes) & 7))
-        return 0;
-    uint32_t available = head >= tail ? head - tail : r.rxBytes - tail + head;
-    if (available < 8) return 0;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
-    uint32_t off = 0;
-    for (unsigned guard = 0; guard < 8 && off + 8 <= available; ++guard) {
-        uint32_t start = tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) return 0;
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) return 0;
+    W1RpmSessionScope sessionScope("request-poll", reg, irq, 0u, r);
+    if (!sessionScope.ok()) return 2u;
+    for (unsigned guard = 0; guard < 8; ++guard) {
+        const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
+        if (result.status == rpmsession::RpmSessionPollStatus::NoFrame ||
+            result.status == rpmsession::RpmSessionPollStatus::RingChanged)
+            return 0u;
         uint32_t payload[64] = {};
-        uint32_t left = 0;
-        if (cmd == 9 || cmd == 12) {
-            left = wordAt(start, 12);
-            uint32_t copy = chunk < 256u ? chunk : 256u;
-            for (uint32_t i = 0; i + 4 <= copy; i += 4)
-                payload[i / 4] = wordAt(start, 16 + i);
-            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u chunk=%u left=%u\n",
-                  sample, cmd, p1, chunk, left);
-            uint32_t newTail = tail + off + len;
-            while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            if (!w1RpmLeaseWrite(reg, r.rx, newTail)) return 0;
-            __asm__ volatile("dsb sy" ::: "memory");
-            if (cmd == 9 && left == 0 && chunk >= 8)
-                w1RpmParseAnswer(sample, payload, chunk, expectId);
-            if (w1RpmRequestAnswered) return 1;
-        } else {
-            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u p2=%x\n", sample, cmd, p1, p2);
-            uint32_t newTail = tail + off + len;
-            while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            if (!w1RpmLeaseWrite(reg, r.rx, newTail)) return 0;
-            __asm__ volatile("dsb sy" ::: "memory");
+        uint32_t count = 0;
+        auto drainReply = [&]() -> bool {
+            if (w1RpmOwnerSession.receiveReply(payload, 64u, &count) !=
+                RpmReceiveStatus::Frame)
+                return false;
+            w1RpmParseAnswer(sample, payload, count * 4u, expectId);
+            if (w1RpmRequestMatched == 0) {
+                w1RpmRequestAnswered = 0;
+                w1RpmRequestError = 0;
+                w1RpmRequestErrorText[0] = 0;
+                return false;
+            }
+            return true;
+        };
+        if (result.status == rpmsession::RpmSessionPollStatus::MailboxBusy) {
+            if (drainReply()) return 1u;
+            continue;
         }
-        off += len;
+        if (result.read_status != rpmring::RpmFrameReadStatus::Ok) {
+            IOLog("CB-WX n=%u rx-bad=%u\n", sample, unsigned(result.read_status));
+            return 2u;
+        }
+        const rpmring::RpmRingFrame &frame = w1RpmOwnerSession.lastFrame();
+        if (frame.cmd == 9u || frame.cmd == 12u) {
+            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u chunk=%u left=%u\n",
+                  sample, frame.cmd, frame.p1, frame.chunk, frame.left);
+        } else {
+            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u p2=%x\n",
+                  sample, frame.cmd, frame.p1, frame.p2);
+        }
+        if (result.reply_queued && drainReply()) return 1u;
+        if (result.status == rpmsession::RpmSessionPollStatus::CommitUnknown)
+            return 2u;
+        if (result.status != rpmsession::RpmSessionPollStatus::Committed)
+            return 2u;
+        if (w1RpmRequestAnswered) return 1u;
     }
-    return w1RpmRequestAnswered;
+    return w1RpmRequestAnswered ? 1u : 0u;
 }
 
 static void w1RpmRequest(unsigned sample)
 {
+    W1RpmAccessScope access("request");
+    if (!access.ok()) return;
     if (sample != 4 || w1RpmRequestSent) return;
     if (!w1RpmOpenReady) {
         IOLog("CB-WX n=4 blocked openReady=0\n");
@@ -1829,12 +2023,10 @@ static void w1RpmRequest(unsigned sample)
         IOLog("CB-WX n=4 map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WX n=4 blocked queues tx=%x/%x rx=%x/%x\n",
@@ -1849,7 +2041,7 @@ static void w1RpmRequest(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     const uint32_t msgId = 1;
     uint32_t request[14] = {
         0x00010009u, 0u, 40u, 0u,
@@ -1857,20 +2049,21 @@ static void w1RpmRequest(unsigned sample)
         0x7a7a7a7au, 0u, 12u,
         0x6c766c76u, 4u, 0u
     };
-    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    w1RpmRequestSent = 1;
+    const unsigned send = w1RpmTxAppend(sample, "request", io.reg, irq, r,
+                                         request, sizeof(request));
     IOLog("CB-WX n=4 send=%u msg=%u type=zzzz chunk=40\n", send, msgId);
     if (send != 3) {
         irqMap->release();
         map->release();
         return;
     }
-    w1RpmRequestSent = 1;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        if (w1RpmRequestPoll(sample, io.reg, irq, r, msgId)) break;
         IOSleep(10);
     }
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 done answered=%u matched=%u error=%u tx=%x/%x rx=%x/%x\n",
           w1RpmRequestAnswered, w1RpmRequestMatched, w1RpmRequestError,
           afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
@@ -1899,7 +2092,8 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         type, id, 12u,
         key, 4u, value
     };
-    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    unsigned send = w1RpmTxAppend(sample, "vote", reg, irq, r,
+                                   request, sizeof(request));
     IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
           sample, send, msgId, type, value);
     if (send != 3) {
@@ -1907,7 +2101,7 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         return 0;
     }
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        if (w1RpmRequestPoll(sample, reg, irq, r, msgId)) break;
         IOSleep(10);
     }
     answered = w1RpmRequestAnswered;
@@ -1936,6 +2130,8 @@ static unsigned w1RpmVoteRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
 
 static void w1RpmVote(unsigned sample)
 {
+    W1RpmAccessScope access("vote");
+    if (!access.ok()) return;
     if (sample != 4 || w1RpmVoteSent) return;
     if (!w1RpmOpenReady) {
         IOLog("CB-WX n=4 vote blocked openReady=0\n");
@@ -1956,12 +2152,10 @@ static void w1RpmVote(unsigned sample)
         IOLog("CB-WX n=4 vote map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 vote before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WX n=4 vote blocked queues tx=%x/%x rx=%x/%x\n",
@@ -1976,30 +2170,28 @@ static void w1RpmVote(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     w1RpmVoteSent = 1;
     w1RpmVoteCxOk = 0;
     w1RpmVoteMxOk = 0;
-
     unsigned answered = 0, matched = 0, error = 0;
-    w1RpmVoteRequest(sample, reg, irq, r, 1, 0x78637772u, 384u,
+    w1RpmVoteRequest(sample, io.reg, irq, r, 1, 0x78637772u, 384u,
                      answered, matched, error);
     bool cxOk = answered && matched && !error;
     w1RpmVoteCxOk = cxOk ? 1U : 0U;
     IOLog("CB-WX n=4 cx answered=%u matched=%u error=%u ok=%u\n",
           answered, matched, error, unsigned(cxOk));
     if (!cxOk) {
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WX n=4 vote done cx=0 mx=0 tx=%x/%x rx=%x/%x\n",
               afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
         irqMap->release();
         map->release();
         return;
     }
-
-    auto midTx = pair(r.tx);
-    auto midRx = pair(r.rx);
+    const cb_smem::RpmPair midTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair midRx = rpmring::readPair(ops, r.rx);
     if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
         IOLog("CB-WX n=4 mx blocked queues tx=%x/%x rx=%x/%x\n",
               midTx.tail, midTx.head, midRx.tail, midRx.head);
@@ -2010,14 +2202,14 @@ static void w1RpmVote(unsigned sample)
         return;
     }
     answered = matched = error = 0;
-    w1RpmVoteRequest(sample, reg, irq, r, 2, 0x786d7772u, 384u,
+    w1RpmVoteRequest(sample, io.reg, irq, r, 2, 0x786d7772u, 384u,
                      answered, matched, error);
     bool mxOk = answered && matched && !error;
     w1RpmVoteMxOk = mxOk ? 1U : 0U;
     IOLog("CB-WX n=4 mx answered=%u matched=%u error=%u ok=%u\n",
           answered, matched, error, unsigned(mxOk));
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 vote done cx=1 mx=%u tx=%x/%x rx=%x/%x\n",
           unsigned(mxOk), afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
     irqMap->release();
@@ -2084,6 +2276,8 @@ static bool w1MssGateEnable(uintptr_t gcc, uint32_t offset, uint32_t mask,
 
 static void w1MssClockEnable(unsigned sample)
 {
+    W1RpmAccessScope access("mss-clock");
+    if (!access.ok()) return;
     if (sample != 4) return;
     w1MssClocksOk = 0;
     if (!w1RpmVoteCxOk || !w1RpmVoteMxOk) {
@@ -2109,11 +2303,10 @@ static void w1MssClockEnable(unsigned sample)
         return;
     }
     uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {reg, 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    auto tx = rpmring::readPair(ops, r.tx);
+    auto rx = rpmring::readPair(ops, r.rx);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WY n=4 swen blocked queues tx=%x/%x rx=%x/%x\n",
               tx.tail, tx.head, rx.tail, rx.head);
@@ -2142,8 +2335,8 @@ static void w1MssClockEnable(unsigned sample)
         rpmMap->release();
         return;
     }
-    auto loadTx = pair(r.tx);
-    auto loadRx = pair(r.rx);
+    auto loadTx = rpmring::readPair(ops, r.tx);
+    auto loadRx = rpmring::readPair(ops, r.rx);
     if (loadTx.tail != loadTx.head || loadRx.tail != loadRx.head) {
         IOLog("CB-WY n=4 cxload blocked queues tx=%x/%x rx=%x/%x\n",
               loadTx.tail, loadTx.head, loadRx.tail, loadRx.head);
@@ -2164,8 +2357,8 @@ static void w1MssClockEnable(unsigned sample)
         return;
     }
 
-    auto midTx = pair(r.tx);
-    auto midRx = pair(r.rx);
+    auto midTx = rpmring::readPair(ops, r.tx);
+    auto midRx = rpmring::readPair(ops, r.rx);
     if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
         IOLog("CB-WY n=4 swen mx blocked queues tx=%x/%x rx=%x/%x\n",
               midTx.tail, midTx.head, midRx.tail, midRx.head);
@@ -2268,6 +2461,8 @@ static void w1MssClockEnable(unsigned sample)
 
 static void w1MssProxyClockVotes(unsigned sample)
 {
+    W1RpmAccessScope access("mss-proxy");
+    if (!access.ok()) return;
     if (sample != 4) return;
     w1MssProxyOk = 0;
     if (!w1RpmVoteCxOk || !w1RpmVoteMxOk || !w1MssClocksOk) {
@@ -2275,7 +2470,6 @@ static void w1MssProxyClockVotes(unsigned sample)
               w1RpmVoteCxOk, w1RpmVoteMxOk, w1MssClocksOk);
         return;
     }
-
     uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
     unsigned drc = w1RpmReadToc(words, r);
@@ -2292,10 +2486,8 @@ static void w1MssProxyClockVotes(unsigned sample)
         IOLog("CB-WZ n=4 proxy map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
+    W1RpmRingIo io = {static_cast<uintptr_t>(rpmMap->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     IOMemoryMap *irqMap = w1RpmIrqMap();
     if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
         if (irqMap) irqMap->release();
@@ -2303,19 +2495,18 @@ static void w1MssProxyClockVotes(unsigned sample)
         rpmMap->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
-
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     auto sendOne = [&](uint32_t msgId, uint32_t state, uint32_t id,
                        uint32_t key, uint32_t value) -> bool {
-        auto tx = pair(r.tx);
-        auto rx = pair(r.rx);
+        const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
         if (tx.tail != tx.head || rx.tail != rx.head) {
             IOLog("CB-WZ n=4 proxy msg=%u blocked queues tx=%x/%x rx=%x/%x\n",
                   msgId, tx.tail, tx.head, rx.tail, rx.head);
             return false;
         }
         unsigned answered = 0, matched = 0, error = 0;
-        w1RpmKvpRequest(sample, reg, irq, r, msgId, state, 0x306b6c63u,
+        w1RpmKvpRequest(sample, io.reg, irq, r, msgId, state, 0x306b6c63u,
                         id, key, value, answered, matched, error);
         const bool ok = answered && matched && !error;
         IOLog("CB-WZ n=4 proxy msg=%u state=%u id=%u key=%x value=%u "
@@ -2324,15 +2515,14 @@ static void w1MssProxyClockVotes(unsigned sample)
               answered, matched, error, unsigned(ok));
         return ok;
     };
-
     const bool xoActive = sendOne(6, 0u, 0u, 0x62616e45u, 1u);
     const bool xoSleep = xoActive ? sendOne(7, 1u, 0u, 0x62616e45u, 1u) : false;
     const bool qdssActive = xoSleep
         ? sendOne(8, 0u, 1u, 0x54415453u, 2147484u) : false;
     const bool qdssSleep = qdssActive
         ? sendOne(9, 1u, 1u, 0x54415453u, 2147484u) : false;
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     const bool proxyOk = xoActive && xoSleep && qdssActive && qdssSleep;
     if (proxyOk) w1MssProxyOk = 1U;
     IOLog("CB-WZ n=4 proxy done xo=%u qdss=%u tx=%x/%x rx=%x/%x\n",
@@ -3968,6 +4158,138 @@ static void btB3bUart3ClockTest(bool probeUartdm)
           report.reason ? report.reason : "?");
 }
 
+struct W1RpmA2b24PortState {
+    IOMemoryMap *ringMap = nullptr;
+    IOMemoryMap *irqMap = nullptr;
+    W1RpmRingIo io = {};
+    cb_smem::RpmLayout layout = {};
+    rpmring::RpmRingOps ops = {};
+};
+
+static void w1RpmA2b24PortClose(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    if (state == nullptr) return;
+    if (state->irqMap) state->irqMap->release();
+    if (state->ringMap) state->ringMap->release();
+    state->irqMap = nullptr;
+    state->ringMap = nullptr;
+    state->io = {};
+    state->layout = {};
+    state->ops = {};
+}
+
+static bool w1RpmA2b24PortOpen(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    if (state == nullptr) return false;
+    w1RpmA2b24PortClose(state);
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    const unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) return false;
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    state->ringMap = mem
+        ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!state->ringMap || !state->ringMap->getVirtualAddress() ||
+        state->ringMap->getLength() < 0x1000) {
+        w1RpmA2b24PortClose(state);
+        return false;
+    }
+    state->irqMap = w1RpmIrqMap();
+    if (!state->irqMap || !state->irqMap->getVirtualAddress() ||
+        state->irqMap->getLength() < 4) {
+        w1RpmA2b24PortClose(state);
+        return false;
+    }
+    state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
+                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u};
+    state->layout = r;
+    state->ops = w1RpmMakeOps(&state->io);
+    return true;
+}
+
+static rpmring::RpmRingOps w1RpmA2b24PortOps(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    return state ? state->ops : rpmring::RpmRingOps{};
+}
+
+static cb_smem::RpmLayout w1RpmA2b24PortLayout(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    return state ? state->layout : cb_smem::RpmLayout{};
+}
+
+static uint64_t w1RpmA2b24NowUs()
+{
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000u;
+}
+
+// Native Run path.  This is only called when the isolated A2b24 gate has
+// global-access proof; the constant is still false in this round.  The
+// stepped runner and the fake-MMIO host replay are the same implementation.
+static void w1RpmA2b24HandshakeOnce()
+{
+    if (!w1RpmSessionLease.valid()) {
+        rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
+        w1RpmSessionLease = gRpmSessionArbiter.acquireProduction(&blocker);
+        if (!w1RpmSessionLease.valid()) {
+            IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
+                  rpmarbiter::rpmSessionBlockerName(blocker));
+            return;
+        }
+        IOLog("CB-RPMG role=production acquire=1 gen=%u bind=%u flush=%u\n",
+              w1RpmSessionLease.ownerGeneration(),
+              w1RpmSessionLease.bindingEpoch(),
+              w1RpmSessionLease.flushEpoch());
+    }
+    W1RpmA2b24PortState state = {};
+    const cheeseburger_gpu_a2b24::HandshakePort port = {
+        &state, &w1RpmA2b24PortOpen, &w1RpmA2b24PortOps, &w1RpmA2b24PortLayout,
+        &w1RpmA2b24PortClose,
+    };
+    cheeseburger_gpu_a2b24::RpmHandshakeOnlyRunner runner(
+        w1RpmOwnerSession, port, 5000000ull);
+    const uint64_t startUs = w1RpmA2b24NowUs();
+    if (!runner.start(startUs)) {
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
+              cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()));
+        (void)runner.finish();
+        w1RpmSessionEnd();
+        return;
+    }
+    while (runner.stage() ==
+               cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+           runner.stage() ==
+               cheeseburger_gpu_a2b24::HandshakeStage::OpenSent) {
+        runner.poll(w1RpmA2b24NowUs());
+        if (runner.stage() ==
+                cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+            runner.stage() ==
+                cheeseburger_gpu_a2b24::HandshakeStage::OpenSent)
+            IOSleep(10);
+    }
+    const bool finished = runner.finish();
+    const bool ok = runner.stage() ==
+                        cheeseburger_gpu_a2b24::HandshakeStage::Ready &&
+                    runner.readyObserved() && finished;
+    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s vote=0\n",
+          ok ? "ok" : "fail",
+          cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()),
+          unsigned(runner.peerVersionRequestSeen()),
+          unsigned(runner.peerVersionAckSeen()),
+          unsigned(runner.peerOpenRequestSeen()),
+          unsigned(runner.peerOpenAckSeen()),
+          unsigned(runner.localOpenSent()), unsigned(runner.readyObserved()),
+          unsigned(finished),
+          rpmsession::rpmGenerationBlockerName(runner.finishBlocker()));
+    w1RpmSessionEnd();
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -4059,13 +4381,23 @@ void inputThread(void *context, wait_result_t)
         btB2PinSnapshot();
     }
     // Diagnostic only. HID timers run independently after device startup.
+    // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
+    // even when both boot arguments are present; A2b.14's own gate then skips.
+    uint32_t a2b14_guard = 0;
+    const bool a2b14_guard_selected = gA2b24ProbePresent || gA2b26ProbePresent ||
+        (PE_parse_boot_argn("cb-gpu-a2b14", &a2b14_guard,
+                            sizeof(a2b14_guard)) && a2b14_guard == 1U);
     uint32_t probe = 0;
-    if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
+    if (!a2b14_guard_selected &&
+        PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
         if (probe == 36) {
             w1MssPlanPreflight();
             thread_terminate(current_thread());
             return;
         }
+        // w1=18 is the isolated VERSION/OPEN handshake experiment.  Keep
+        // shared Wi-Fi-kext, SMEM/GCC and service discovery out of it.
+        const bool rpmHandshakeOnly = probe == 18;
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -4091,7 +4423,7 @@ void inputThread(void *context, wait_result_t)
             IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
                   sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
                   seen.springboard, seen.wifid, seen.configd);
-            if (probe >= 5) {
+            if (probe >= 5 && !rpmHandshakeOnly) {
                 IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
             }
             if (probe == 13) observeMss(sample);
@@ -4131,27 +4463,34 @@ void inputThread(void *context, wait_result_t)
                                       probe == 33 || probe == 34 || probe == 35,
                                       mdtAuthProfile);
                     }
-                    w1Load(sample);
-                    if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
-                    if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                    if (!rpmHandshakeOnly) {
+                        w1Load(sample);
+                        if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                        if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                    }
                 }
             }
-            for (const char *name : classes) {
-                const OSSymbol *sym = OSSymbol::withCString(name);
-                if (!sym) continue;
-                bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
-                sym->release();
-                OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
-                IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
-                IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
-                      sample, name, unsigned(registered), unsigned(query != nullptr),
-                      unsigned(service != nullptr));
-                if (service) service->release();
-                if (query) query->release();
+            if (!rpmHandshakeOnly) {
+                for (const char *name : classes) {
+                    const OSSymbol *sym = OSSymbol::withCString(name);
+                    if (!sym) continue;
+                    bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
+                    sym->release();
+                    OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
+                    IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
+                    IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
+                          sample, name, unsigned(registered), unsigned(query != nullptr),
+                          unsigned(service != nullptr));
+                    if (service) service->release();
+                    if (query) query->release();
+                }
             }
         }
     }
     w1RpmSessionEnd();
+    if (gA2b24GateResult.decision ==
+        cheeseburger_gpu_a2b24::GateDecision::Run)
+        w1RpmA2b24HandshakeOnce();
     thread_terminate(current_thread());
 }
 
@@ -4159,6 +4498,48 @@ void inputThread(void *context, wait_result_t)
 
 extern "C" void native_cheeseburger_input_start(void)
 {
+    uint32_t a2b26_probe = 0U;
+    gA2b26ProbePresent = PE_parse_boot_argn(
+        "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
+    evaluateA2b24Gate();
+    if (gA2b26ProbePresent)
+        cheeseburger_gpu_a2b26_io::runGpuA2B26Once();
+    // A2b.3/A2b.4/A2b.7/A2b.14 need the shared PMIC manager initialized by
+    // the key instance, which happens later in inputThread.  When any is
+    // selected, suppress all earlier GPU probes here; their gates still reject
+    // mixed old arguments.
+    uint32_t a2b3_requested = 0U;
+    const bool a2b3_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b3", &a2b3_requested, sizeof(a2b3_requested)) != 0 &&
+        a2b3_requested == 1U;
+    uint32_t a2b4_requested = 0U;
+    const bool a2b4_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b4", &a2b4_requested, sizeof(a2b4_requested)) != 0 &&
+        a2b4_requested == 1U;
+    uint32_t a2b7_requested = 0U;
+    const bool a2b7_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b7", &a2b7_requested, sizeof(a2b7_requested)) != 0 &&
+        a2b7_requested == 1U;
+    uint32_t a2b14_requested = 0U;
+    const bool a2b14_selected = PE_parse_boot_argn(
+        "cb-gpu-a2b14", &a2b14_requested, sizeof(a2b14_requested)) != 0 &&
+        a2b14_requested == 1U;
+    if (!gA2b24ProbePresent && !gA2b26ProbePresent) {
+        if (!a2b3_selected) {
+            if (!a2b4_selected) {
+                if (!a2b7_selected) {
+                    if (!a2b14_selected) {
+                        cheeseburger_gpu_a2b_io::runGpuA2BOnce();
+                        cheeseburger_gpu_a2a3_io::runGpuA2A3Once();
+                        cheeseburger_gpu_a2a2_io::runGpuA2A2Once();
+                        cheeseburger_gpu_a2a1_io::runGpuA2A1Once();
+                        cheeseburger_gpu_a2_io::runGpuA2AOnce();
+                        cheeseburger_gpu_a1_io::runGpuA1Once();
+                    }
+                }
+            }
+        }
+    }
     if (gInputStarted) return;
     uint32_t touchPower = 0;
     uint32_t touchStatus = 0;

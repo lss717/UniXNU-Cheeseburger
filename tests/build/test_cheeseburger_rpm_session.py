@@ -73,19 +73,22 @@ class RpmSessionArbiterTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             '#include "CheeseburgerRpmSessionArbiter.h"',
-            "static rpmsession::RpmSessionArbiter gRpmSessionArbiter;",
+            "static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;",
             "w1RpmSessionEnsure()", "w1RpmLeaseWrite",
             "rpmDiagProbe = probe >= 17 && probe <= 35",
+            "w1RpmSessionEnsure()",
             "w1RpmSessionEnd();", "CB-RPMG role=w1 acquire=1",
         ):
             self.assertIn(token, native)
 
-        start = native.index("static IOMemoryMap *w1RpmIrqMap()")
+        start = native.index("struct W1RpmRingIo")
         end = native.index("static bool w1MssClockOn", start)
         rpm_section = native[start:end]
         self.assertIsNone(re.search(r"writeMmio\((?:reg|irq),", rpm_section))
+        self.assertIn("w1RpmLeaseWrite", rpm_section)
         self.assertIn("writeMmio(base, offset, value)", native)
         self.assertIn("markDiagnosticRingTouched", native)
+        self.assertIn("w1RpmSessionEnsure()", native)
 
         header = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h").read_text(
             encoding="utf-8")

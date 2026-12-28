@@ -1,0 +1,58 @@
+{
+  "boundary": {
+    "hardware_access_proven": false,
+    "hardware_execution": false,
+    "note": "The new package passes only the offline ADT/command-line gate replay; runtime map/read permission and global exclusivity remain unverified.",
+    "raw_fuse_rows_committed": false,
+    "writes": 0
+  },
+  "new_package": {
+    "boot_sha256": "e817702e9197e5e00baf177925ec4b2499a29c8048bb431e6db50f62da31c57d",
+    "command_line": {
+      "a2b7_arg_count": 1,
+      "arg_count": 47,
+      "blockers": [],
+      "has_cpu_scaler": true,
+      "has_cufsroot": true,
+      "has_persistent_data": true,
+      "ok": true
+    },
+    "commit": "6d1cfa8588545d6ec74f5d8e039d475c012c86a7",
+    "expected_result": "must-pass-adt-and-command-line-gate",
+    "gate_replay": {
+      "blockers": [],
+      "driver_match_properties_present": [],
+      "log_policy_ok": true,
+      "node_path": "/chosen/unixnu-gpu-qfprom-a2b7",
+      "node_present": true,
+      "ok": true
+    },
+    "payload_adt_sha256": "13989e7a3b77298aae42915d60a55e9493cf01d38056f36651868b0ea0e59b82",
+    "payload_sha256": "8ef0314ad2b7ff2466a25a7f94cb6862bb66d67a76c11fa32fed8f888dbc126c",
+    "verify_matches": {
+      "adt_matches_source": true,
+      "adt_trust_cache_mapping": true,
+      "kernel_matches_source": true,
+      "payload_matches_source": true,
+      "trust_cache_matches_source": true,
+      "trust_cache_valid_for_darwinboot": true
+    }
+  },
+  "old_package": {
+    "boot_gate_replay_error": "missing-resource-node",
+    "commit": "c9820de4dfef05bde11f87cdcb151991a3175e8e",
+    "expected_result": "must-reject-before-any-mmio",
+    "gate_replay": {
+      "blockers": [
+        "missing-resource-node"
+      ],
+      "node_path": "/chosen/unixnu-gpu-qfprom-a2b7",
+      "node_present": false,
+      "ok": false
+    },
+    "payload_adt_sha256": "a9ce760d7e901f3b6f942826ea3b1898074e5467116c875301a9914aac0fb99d"
+  },
+  "resource_spec": "tools/a540/evidence/20g81-a2b7-adt-resource.json",
+  "resource_spec_sha256": "0c126a81b01dcf90f9168b5561a0130867e9eb5fd8f52f4860914ea3a7742aa7",
+  "schema": 1
+}

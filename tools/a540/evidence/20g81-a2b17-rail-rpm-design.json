@@ -1,0 +1,531 @@
+{
+  "board": {
+    "dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+    "pm8005": {
+      "children": [
+        "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1400",
+        "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1700",
+        "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1a00",
+        "/soc/qcom,spmi@800f000/qcom,pm8005@5/regulator@1d00"
+      ],
+      "has_vadc_or_rradc": false,
+      "node": "/soc/qcom,spmi@800f000/qcom,pm8005@5",
+      "s1": {
+        "compatible": "qcom,qpnp-regulator",
+        "name": "pm8005_s1",
+        "reg": [
+          5120,
+          256
+        ],
+        "status": "okay"
+      },
+      "s1_has_interrupt_or_pgood_binding": false,
+      "s4": {
+        "compatible": "qcom,qpnp-regulator",
+        "name": "pm8005_s4",
+        "reg": [
+          7424,
+          256
+        ],
+        "status": "disabled"
+      }
+    },
+    "pm8998_vadc": {
+      "channels": [
+        {
+          "calibration_type": "absolute",
+          "label": "ref_gnd",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@0",
+          "pre_div_scaling": 0,
+          "reg": 0
+        },
+        {
+          "calibration_type": "absolute",
+          "label": "ref_1250v",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@1",
+          "pre_div_scaling": 0,
+          "reg": 1
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "xo_therm",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@4c",
+          "pre_div_scaling": 0,
+          "reg": 76
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "msm_therm",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@4d",
+          "pre_div_scaling": 0,
+          "reg": 77
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "ufs_therm",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@4e",
+          "pre_div_scaling": 0,
+          "reg": 78
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "pa_therm0",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@4f",
+          "pre_div_scaling": 0,
+          "reg": 79
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "pa_therm1",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@50",
+          "pre_div_scaling": 0,
+          "reg": 80
+        },
+        {
+          "calibration_type": "ratiometric",
+          "label": "quiet_therm",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@51",
+          "pre_div_scaling": 0,
+          "reg": 81
+        },
+        {
+          "calibration_type": "absolute",
+          "label": "die_temp",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@6",
+          "pre_div_scaling": 0,
+          "reg": 6
+        },
+        {
+          "calibration_type": "absolute",
+          "label": "vph_pwr",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@83",
+          "pre_div_scaling": 1,
+          "reg": 131
+        },
+        {
+          "calibration_type": "absolute",
+          "label": "vcoin",
+          "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@85",
+          "pre_div_scaling": 1,
+          "reg": 133
+        }
+      ],
+      "gpu_rail_channel_found": false,
+      "node": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100",
+      "notes": [
+        "VPH_PWR is a PM8998 VADC system-supply channel, not a PM8005 S1 voltage measurement.",
+        "PVT1 uses qcom,calibration-type/qcom,pre-div-channel-scaling property names; the pinned Lineage driver reads qcom,ratiometric/qcom,pre-scaling."
+      ],
+      "s1_channel_found": false,
+      "vph_pwr": {
+        "calibration_type": "absolute",
+        "label": "vph_pwr",
+        "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@83",
+        "pre_div_scaling": 1,
+        "reg": 131
+      }
+    },
+    "pmi8998_rradc": {
+      "children": [],
+      "gpu_rail_channel_found": false,
+      "node": "/soc/qcom,spmi@800f000/qcom,pmi8998@2/rradc@4500",
+      "s1_channel_found": false,
+      "static_driver_channels": [
+        "batt_id",
+        "batt_therm",
+        "skin_temp",
+        "usbin_i",
+        "usbin_v",
+        "dcin_i",
+        "dcin_v",
+        "die_temp",
+        "chg_temp",
+        "gpio",
+        "chg_temp_hot",
+        "chg_temp_too_hot",
+        "skin_temp_hot",
+        "skin_temp_too_hot"
+      ]
+    },
+    "pvt1_index": 3
+  },
+  "hardware_access": false,
+  "lineage_sources": {
+    "absence_checks": {
+      "pm8005_dts_vadc_or_rradc": false,
+      "qpnp_ftsmps426_ops_vreg_ok_or_pgood": false,
+      "vadc_or_rradc_pm8005_channel": false
+    },
+    "commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "facts_verified": 37,
+    "files": [
+      {
+        "path": "arch/arm/boot/dts/qcom/msm-pm8005.dtsi",
+        "sha256": "986fe78c5260098ff2483cd83c8b518cc4b831f5786a506efe77996667c404ac"
+      },
+      {
+        "path": "arch/arm/boot/dts/qcom/msm-pm8998.dtsi",
+        "sha256": "5eb52c452dd5f0da082348d269ff2efe70057814b7ee8dca6b154475c915c71a"
+      },
+      {
+        "path": "arch/arm/boot/dts/qcom/msm-pmi8998.dtsi",
+        "sha256": "a13db6dd6a8126c0a84a4f9eefafd54bdd9717f23a7611ab7f63c86d5c453f8c"
+      },
+      {
+        "path": "arch/arm/boot/dts/qcom/msm8998-regulator.dtsi",
+        "sha256": "d8145ca113292e4e815ac3b1e308c0dd6390d0ad8c89bfac5c3932b370fcca2d"
+      },
+      {
+        "path": "drivers/iio/adc/qcom-rradc.c",
+        "sha256": "3a7203c9b71c83c7e21b0df1259d288932633f009601b0a92917febad775dbb2"
+      },
+      {
+        "path": "drivers/iio/adc/qcom-spmi-vadc.c",
+        "sha256": "ec506a23d21e90f993ac1c6992f0138c768a30913d976bd5f6a2911b3d120ca4"
+      },
+      {
+        "path": "drivers/regulator/qpnp-regulator.c",
+        "sha256": "a046f9bda937c5ff71171e107a5fb22601de7e2da7727d2b3a9d4e60cecdf3e7"
+      },
+      {
+        "path": "include/dt-bindings/iio/qcom,spmi-vadc.h",
+        "sha256": "d7f4b2d90f8eef198e4ca459a9fd45601eed8a849b6a80cf3b855ee2e0941c91"
+      }
+    ],
+    "status": "verified"
+  },
+  "new_diagnostic_image": false,
+  "next_minimal_experiment": {
+    "do_not_repeat": "PM8005 snapshot/zero-write image or 752mV same-value write",
+    "next_independent_work": "mainline W1/RPM unique transport adapter and RX dispatcher design implementation, with host replay; no GPU hardware action",
+    "pm8005_write_ready": false,
+    "why": "No safe actual-rail/PGOOD source and external/firmware/RPM owner evidence remains incomplete."
+  },
+  "rail_read_paths": {
+    "conclusion": "No platform-proven, side-effect-free mV or PGOOD source exists for PM8005 S1 on PVT1.",
+    "pgood_semantics": {
+      "available_for_s1": false,
+      "cannot_prove": "millivolt value, load, or that PM8005 S1 output is the measured rail",
+      "could_prove_if_available": "rail-valid/within-window state for its associated rail"
+    },
+    "pm8005_s1_fts426": {
+      "driver": "qpnp-regulator.c qpnp_ftsmps426_ops",
+      "driver_ops": [
+        "enable",
+        "disable",
+        "is_enabled",
+        "set_voltage",
+        "get_voltage",
+        "list_voltage",
+        "set_mode",
+        "get_mode",
+        "get_optimum_mode",
+        "enable_time"
+      ],
+      "silicon_hidden_status_bit_absence_proven": false,
+      "type_subtype": "0x1c/0x0a",
+      "usable_read_only_source": false,
+      "vreg_ok_or_pgood_in_driver": false,
+      "vreg_ok_or_pgood_in_pvt1_dtb": false
+    },
+    "rradc": {
+      "controller": "/soc/qcom,spmi@800f000/qcom,pmi8998@2/rradc@4500",
+      "gpu_rail_channel_found": false,
+      "notes": [
+        "Most channels read STATUS and data after continuous conversion is configured.",
+        "USBIN_V explicitly writes FG_ADC_RR_USB_IN_V_TRIGGER and continuous mode before reading.",
+        "No PM8005 S1 or GPU rail RRADC channel exists in the driver or PVT1 DTB."
+      ],
+      "read_requires_config_or_conversion": "channel-dependent",
+      "s1_channel_found": false,
+      "scaling": "rradc_post_process_volt uses 8x attenuation / 2.5V ADC full scale; no S1 calibration exists",
+      "static_channels": [
+        "batt_id",
+        "batt_therm",
+        "skin_temp",
+        "usbin_i",
+        "usbin_v",
+        "dcin_i",
+        "dcin_v",
+        "die_temp",
+        "chg_temp",
+        "gpio",
+        "chg_temp_hot",
+        "chg_temp_too_hot",
+        "skin_temp_hot",
+        "skin_temp_too_hot"
+      ],
+      "usable_read_only_source": false
+    },
+    "vadc": {
+      "calibration": "absolute uses 1.25V/0.625V reference conversions; ratiometric uses VDD_VADC/GND reference conversions; vadc_measure_ref_points builds runtime dx/dy/gnd graph",
+      "controller": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100",
+      "gpu_rail_channel_found": false,
+      "pm8005_has_vadc": false,
+      "read_requires_config_or_conversion": true,
+      "s1_channel_found": false,
+      "usable_read_only_source": false,
+      "vph_pwr_system_channel": {
+        "calibration_type": "absolute",
+        "label": "vph_pwr",
+        "path": "/soc/qcom,spmi@800f000/qcom,pm8998@0/vadc@3100/chan@83",
+        "pre_div_scaling": 1,
+        "reg": 131
+      },
+      "writes_during_read": [
+        "VADC_MODE_CTL",
+        "VADC_ADC_CH_SEL_CTL",
+        "VADC_ADC_DIG_PARAM",
+        "VADC_HW_SETTLE_DELAY",
+        "VADC_FAST_AVG_CTL",
+        "VADC_EN_CTL1",
+        "VADC_CONV_REQ",
+        "VADC_EN_CTL1 clear"
+      ]
+    },
+    "xnu_existing_adc_path": {
+      "runtime": "PmicButtons::readUsbInVoltage()",
+      "s1_or_gpu_channel": false,
+      "scope": "PMI8998 RRADC USBIN_V only, gated by cheeseburger-battery-usbin-adc and battery mode",
+      "shares": "PmicButtons chargerLane_ and shared SPMI lock",
+      "writes": [
+        "rradcUpdate(kRradcUsbInVTrigger,...)",
+        "rradcUpdate(kRradcRrAdcCtl,...continuous...)",
+        "restore trigger/continuous to 0"
+      ]
+    }
+  },
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerBattery.h": "52a97cfe7b791ee0f883373e866e441253ed255b48ce346cbf2507e717a938bf",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h": "21ba090feb3e3ca301fe79486a5557a92084ee7e76e82d16959b1992552916c9",
+    "drivers/CheeseburgerInput/CheeseburgerGpuPmic8005LeaseAdapter.h": "7f5813fc01df86d764e5dfa8ee2c6d2291de9b86e4904e516c9ad0c024858b3f",
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
+    "drivers/CheeseburgerInput/CheeseburgerPmic.h": "3695be2415520d903825e9912ef53cb0340ea5f2db99cc21d7646bf61e21e5e6",
+    "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
+    "drivers/CheeseburgerInput/CheeseburgerPmicCore.h": "7e367496c7bfe8d2e349f8f2eb1dcc0042a842819a90f7c1cfa4e68a5a3dee8e",
+    "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+    "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b1d11895386bf45f9b52e71cf144d6f038cebc62aa76b18925a343d8b4faa73",
+    "package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c": "af84431a99852ca0f6a334d8c141c3d723df1beb0a9858d03e4747b46ed3687a",
+    "tests/macos/cheeseburger_gpu_a2b13_lease_provider.cpp": "5baf94fcbe8a269de2887d74b7b6fff0b5774c257166adfb0efaeaeb495fa876",
+    "tests/macos/cheeseburger_gpu_a2b17_core.cpp": "57377f5bf8e8d36974093b143603569200eb7aea9271e818bb81bedfa707d757",
+    "tests/macos/cheeseburger_pmic8005_provider_core.cpp": "435523ead0b1c41f5376b1db4df263b9c4d9d7e8814bd125ef407094e379d921"
+  },
+  "review_base_commit": "5f6488af5c19e5b412260d67727c3b948bb946c7",
+  "runtime_write_permit": false,
+  "same_value_noop": {
+    "cancelled_as_write_acceptance_test": true,
+    "interpretation": {
+      "actual_rail_state": "not measured and cannot be inferred from this no-op",
+      "bus_completion": "no bus transaction occurs in the same-value provider/lease path",
+      "register_state_change": "not observable because the same-value path is suppressed before write"
+    },
+    "lease_ready_bus_writes": 1,
+    "lease_ready_write_kind": "enable-only",
+    "lease_release_total_bus_writes": 2,
+    "lease_release_write_kinds": [
+      "enable",
+      "disable"
+    ],
+    "provider_branch": "setVoltage(baseline) returns NoChange before acquireVoltage",
+    "provider_bus_writes": 0,
+    "provider_own_voltage": false,
+    "provider_write_bytes_attempted": 0,
+    "voltage_pair_writes": 0
+  },
+  "schema": 1,
+  "status": "offline-no-safe-rail-read-and-rpm-transport-design",
+  "w1_rpm_transport_design": {
+    "applied_in_gpu_branch": false,
+    "baseline_plan": [
+      "Owner captures both Active and Sleep rwmx/id0 vlvl and swen before any GPU demand.",
+      "Baseline source must be OwnerBoot or OwnerReconciled; historical 384 ACK, reg cache and voltage readback are rejected.",
+      "Wi-Fi and GPU remain separate MxClient entries; manager aggregates by max and submits only changed values.",
+      "Any baseline unknown or concurrent change blocks before submit; no assumed 384 baseline."
+    ],
+    "design_only": true,
+    "existing_call_site_migration": [
+      "w1RpmIrqMap/SendFrame/TxAppend become private to the one RpmTransport implementation.",
+      "w1RpmReadToc is owner initialization only; clients receive no MMIO pointers.",
+      "w1RpmScan/OpenPoll/RequestPoll move into owner RX dispatcher; their direct tail writes are removed from probe/client code.",
+      "w1RpmParseAnswer is replaced by strict parseRpmReply and never sets answered before msg# match.",
+      "w1RpmRequest/w1RpmVote/w1RpmKvpRequest become owner-only diagnostic clients or are disabled when production owner is active.",
+      "w1MssClockEnable/w1MssProxyClockVotes are separate MSS clock operations and must not be repurposed as MX transport."
+    ],
+    "handoff_sequence": [
+      "boot owner opens one transport and completes version/open handshake",
+      "owner proves identity, single reader/writer, transport binding, RX dispatch ownership, quiescent queues and clean W1 state",
+      "owner supplies authoritative MX Active/Sleep baselines",
+      "SharedRpmOwner.installProduction passes and acquireMxChannel is called exactly once by MxVoteManager",
+      "GPU registers only MxClient::Gpu demands; Wi-Fi remains MxClient::Wifi on the same manager",
+      "release clears only GPU demand; baseline/Wi-Fi remain; ambiguity goes to Unknown and stops"
+    ],
+    "hardware_access": false,
+    "main_review": {
+      "authoritative_mx_baseline_present": false,
+      "commit": "c8a3e460d1e597248ed979ad2a245fc8bd37c021",
+      "direct_irq_writes": [
+        1147,
+        1394
+      ],
+      "direct_ring_maps": [
+        1250,
+        1524,
+        1757,
+        1884,
+        2035,
+        2219
+      ],
+      "direct_rx_tail_writes": [
+        1467,
+        1726,
+        1735
+      ],
+      "direct_tx_head_writes": [
+        1143,
+        1390
+      ],
+      "entry_calls": [
+        {
+          "line": 3717,
+          "text": "if (probe == 18 && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3718,
+          "text": "if (probe == 19 && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3719,
+          "text": "if (probe == 19 && sample == 4) w1RpmRequest(sample);"
+        },
+        {
+          "line": 3720,
+          "text": "if (probe == 20 && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3721,
+          "text": "if (probe == 20 && sample == 4) w1RpmVote(sample);"
+        },
+        {
+          "line": 3722,
+          "text": "if (probe == 21 && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3723,
+          "text": "if (probe == 21 && sample == 4) w1RpmVote(sample);"
+        },
+        {
+          "line": 3725,
+          "text": "if (probe == 22 && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3726,
+          "text": "if (probe == 22 && sample == 4) w1RpmVote(sample);"
+        },
+        {
+          "line": 3730,
+          "text": "if (mbaStartMode && sample >= 2) w1RpmOpen(sample);"
+        },
+        {
+          "line": 3731,
+          "text": "if (mbaStartMode && sample == 4) w1RpmVote(sample);"
+        }
+      ],
+      "function_lines": {
+        "w1MssClockEnable": 2018,
+        "w1MssMbaStart": 2968,
+        "w1MssProxyClockVotes": 2202,
+        "w1RpmIrqMap": 1123,
+        "w1RpmKvpRequest": 1819,
+        "w1RpmOpen": 1508,
+        "w1RpmOpenPoll": 1399,
+        "w1RpmParseAnswer": 1630,
+        "w1RpmReadToc": 1345,
+        "w1RpmRequest": 1743,
+        "w1RpmRequestPoll": 1684,
+        "w1RpmScan": 1152,
+        "w1RpmSendFrame": 1131,
+        "w1RpmTxAppend": 1362,
+        "w1RpmVersion": 1224,
+        "w1RpmVote": 1870,
+        "w1RpmVoteRequest": 1861,
+        "w1RpmVoteRequestKey": 1852
+      },
+      "path": "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
+      "sha256": "88f9581b167653bf2f0f0df841c446a115d4927a1a9ce3df6ab00c93d1fd8686",
+      "shared_owner_wired": false
+    },
+    "mainline_file_changes_needed_later": [
+      "mainline RPM owner: introduce one RpmTransport adapter around existing ring/IRQ and owner handshake",
+      "mainline W1 diagnostics: route through that owner or quarantine the boot; no direct map/write",
+      "mainline boot policy: collect and export authoritative Active/Sleep baselines before GPU handoff",
+      "GPU branch: only consume SharedRpmOwner/MxVoteManager after mainline supplies the handoff evidence"
+    ],
+    "not_done_here": [
+      "did not modify Wi-Fi/mainline",
+      "did not wire SharedRpmOwner into NativeCheeseburgerInput.cpp",
+      "did not send RPM requests"
+    ],
+    "rx_dispatch": [
+      {
+        "effect": "validate p1/version then enqueue cmd=1 ACK; never deliver to GPU",
+        "frame": "cmd=0 VERSION",
+        "handler": "owner handshake"
+      },
+      {
+        "effect": "record peer versioned state",
+        "frame": "cmd=1 VERSION_ACK",
+        "handler": "owner handshake"
+      },
+      {
+        "effect": "validate exact name length/name, record rcid, enqueue cmd=4 ACK",
+        "frame": "cmd=2 OPEN rpm_requests",
+        "handler": "owner handshake"
+      },
+      {
+        "effect": "mark local open; only with all handshake state becomes ready",
+        "frame": "cmd=4 OPEN_ACK",
+        "handler": "owner handshake"
+      },
+      {
+        "effect": "accumulate bounded per-request chunks; cmd=12 or left>0 is never success",
+        "frame": "cmd=9/12 data chunk",
+        "handler": "owner reassembly"
+      },
+      {
+        "effect": "strict parseRpmReply, match one pending msg#; err/item/malformed/stale/duplicate never mutates MX state",
+        "frame": "cmd=9 final chunk",
+        "handler": "owner reply demux"
+      },
+      {
+        "effect": "quarantine transport; do not expose partial bytes or auto-ACK",
+        "frame": "unknown/truncated/unaligned/partial",
+        "handler": "owner fail-closed"
+      }
+    ],
+    "single_owner_rules": [
+      "Only the mainline RPM owner may map RPM RAM 0x778000, write TX/RX indices, or acknowledge the RPM IRQ.",
+      "GPU and Wi-Fi are clients of the same RpmTransport/MxVoteManager; neither creates a second reader.",
+      "RpmSingleReaderChannel::claim is local serialization only and is not global exclusivity proof.",
+      "W1 raw diagnostic selection or any raw ring touch permanently quarantines this boot; no production handoff on that boot."
+    ],
+    "tail_commit_rule": "The owner commits the RX tail only after one validated frame is consumed; malformed or ambiguous state stops without client completion or blind rewind."
+  },
+  "xnu_and_firmware": {
+    "external_consumer_state": "unknown",
+    "uefi_handoff": {
+      "handoff_state": "unknown",
+      "unixnu_dxe": "NPA /pmic/client/touch_screen only",
+      "vendor_uefi_source_available": false
+    },
+    "xnu_runtime": {
+      "gpu_supply_runtime_consumers": [],
+      "pgood_vreg_ok": "no XNU PGOOD/VREG_OK implementation found",
+      "pm8005_s1": "A2b.14 default-off observer read only; no production write callback",
+      "pm8005_s1_write_core": "offline only, not included in Native",
+      "rradc": "existing USBIN_V-only path in PmicButtons; not S1",
+      "vadc": "no XNU VADC implementation found"
+    }
+  }
+}

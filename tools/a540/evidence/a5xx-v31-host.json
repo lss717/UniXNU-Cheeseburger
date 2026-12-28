@@ -1,0 +1,899 @@
+{
+  "decoded": {
+    "buffers": {
+      "fs_code_iova": 30064775168,
+      "index_bytes": 6,
+      "index_count": 3,
+      "index_iova": 21474836480,
+      "marker_bytes": 16,
+      "marker_iova": 25769803776,
+      "stride": 12,
+      "vertex_bytes": 36,
+      "vertex_iova": 17179869184,
+      "vs_code_iova": 30064771072
+    },
+    "fs_outputs": {
+      "mrt0_color_swap": "WXYZ (BGRA8 memory order)",
+      "mrt0_compmask": 15,
+      "mrt0_format": "RB5_R8G8B8A8_UNORM",
+      "rb_fs_output_cntl": 1,
+      "rb_render_components": 15,
+      "sp_fs_output": [
+        2,
+        252,
+        252,
+        252,
+        252,
+        252,
+        252,
+        252
+      ],
+      "sp_fs_output_cntl": 2072449
+    },
+    "program_state": {
+      "constant_state": {
+        "constant_bytes": 0,
+        "constlen_vec4": 0,
+        "driver_param_effective_dwords": 0,
+        "function_constant_count": 0,
+        "note": "AIR/IR3 reports constlen=0 and no function constants; effective driver-parameter payload is zero words.",
+        "user_constant_count": 0
+      },
+      "fs_cntl": 2,
+      "fs_config": 16129,
+      "fs_constlen": 0,
+      "fs_ctrl_reg0": 329734,
+      "fs_instroff": 63,
+      "vs_cntl": 2,
+      "vs_config": 1,
+      "vs_constlen": 0,
+      "vs_ctrl_reg0": 2054,
+      "vs_instroff": 0
+    },
+    "rasterization": {
+      "edge_rule": "inclusive edge functions after orientation",
+      "interpolation": "perspective-correct barycentric; VS w=1",
+      "pixel_center": "x+0.5,y+0.5",
+      "quantization": "clamp[0,1], floor(v*255+0.5), host model convention",
+      "selected_pixels": [
+        {
+          "barycentric": [
+            0.3637957081649792,
+            0.3215532483880916,
+            0.3146510434469293
+          ],
+          "interpolated_float": [
+            0.40205747185924,
+            0.384260100981081,
+            0.42249851366815777,
+            1.0
+          ],
+          "rgba8": [
+            103,
+            98,
+            108,
+            255
+          ],
+          "x": 29,
+          "y": 16
+        },
+        {
+          "barycentric": [
+            0.3186166002134991,
+            0.32171412334203114,
+            0.3596692764444698
+          ],
+          "interpolated_float": [
+            0.3651953994938639,
+            0.39286534480187074,
+            0.45923945665644983,
+            1.0
+          ],
+          "rgba8": [
+            93,
+            100,
+            117,
+            255
+          ],
+          "x": 30,
+          "y": 17
+        },
+        {
+          "barycentric": [
+            0.27343749226201897,
+            0.32187499829597066,
+            0.4046875094420103
+          ],
+          "interpolated_float": [
+            0.32833332712848795,
+            0.40147058862266033,
+            0.49598039964474194,
+            1.0
+          ],
+          "rgba8": [
+            84,
+            102,
+            126,
+            255
+          ],
+          "x": 31,
+          "y": 18
+        }
+      ],
+      "vertex_colors_rgba8": [
+        [
+          240,
+          16,
+          32,
+          255
+        ],
+        [
+          16,
+          224,
+          64,
+          255
+        ],
+        [
+          32,
+          64,
+          240,
+          255
+        ]
+      ],
+      "viewport": {
+        "xoffset": 31.5,
+        "xscale": 31.5,
+        "yoffset": 18.5,
+        "yscale": 18.5,
+        "zoffset": 0.5,
+        "zscale": 0.5
+      }
+    },
+    "resource_regions": [
+      {
+        "alignment": 64,
+        "block_first": 12884897792,
+        "block_last": 12884917823,
+        "data_address": 12884901888,
+        "data_last": 12884913727,
+        "name": "target",
+        "owner": "target",
+        "readable": true,
+        "size": 11840,
+        "writable": true
+      },
+      {
+        "alignment": 64,
+        "block_first": 17179865088,
+        "block_last": 17179873315,
+        "data_address": 17179869184,
+        "data_last": 17179869219,
+        "name": "vertex",
+        "owner": "vertices",
+        "readable": true,
+        "size": 36,
+        "writable": false
+      },
+      {
+        "alignment": 64,
+        "block_first": 21474832384,
+        "block_last": 21474840581,
+        "data_address": 21474836480,
+        "data_last": 21474836485,
+        "name": "index",
+        "owner": "indices",
+        "readable": true,
+        "size": 6,
+        "writable": false
+      },
+      {
+        "alignment": 64,
+        "block_first": 25769799680,
+        "block_last": 25769807887,
+        "data_address": 25769803776,
+        "data_last": 25769803791,
+        "name": "marker",
+        "owner": "fence",
+        "readable": true,
+        "size": 16,
+        "writable": true
+      },
+      {
+        "alignment": 128,
+        "block_first": 30064771072,
+        "block_last": 30064775167,
+        "data_address": 30064771072,
+        "data_last": 30064771199,
+        "name": "vs_code",
+        "owner": "vs-shader",
+        "readable": true,
+        "size": 128,
+        "writable": false
+      },
+      {
+        "alignment": 128,
+        "block_first": 30064775168,
+        "block_last": 30064779263,
+        "data_address": 30064775168,
+        "data_last": 30064775295,
+        "name": "fs_code",
+        "owner": "fs-shader",
+        "readable": true,
+        "size": 128,
+        "writable": false
+      }
+    ],
+    "shader_objects": {
+      "fs": {
+        "address": 30064775168,
+        "alignment_bytes": 128,
+        "inline_code_dwords": 32,
+        "size_bytes": 128,
+        "start_hi_register": 58820,
+        "start_lo_register": 58819
+      },
+      "vs": {
+        "address": 30064771072,
+        "alignment_bytes": 128,
+        "inline_code_dwords": 32,
+        "size_bytes": 128,
+        "start_hi_register": 58797,
+        "start_lo_register": 58796
+      }
+    },
+    "target": {
+      "format": "BGRA8",
+      "height": 37,
+      "iova": 12884901888,
+      "pitch": 320,
+      "row_tail_bytes": 68,
+      "sentinel": 165,
+      "size_bytes": 11840,
+      "width": 63
+    },
+    "vfd": {
+      "control_0": 2,
+      "decode": [
+        {
+          "float": true,
+          "format": 103,
+          "idx": 0,
+          "instr": 3329228800,
+          "step_rate": 1,
+          "swap": 0,
+          "unk30": true
+        },
+        {
+          "float": true,
+          "format": 48,
+          "idx": 1,
+          "instr": 3271557121,
+          "step_rate": 1,
+          "swap": 0,
+          "unk30": true
+        }
+      ],
+      "dest": [
+        {
+          "regid": 0,
+          "value": 3,
+          "writemask": 3
+        },
+        {
+          "regid": 4,
+          "value": 79,
+          "writemask": 15
+        }
+      ],
+      "fetch": [
+        {
+          "base": 17179869184,
+          "index": 0,
+          "size": 36,
+          "stride": 12
+        },
+        {
+          "base": 17179869192,
+          "index": 1,
+          "size": 28,
+          "stride": 12
+        }
+      ],
+      "stride": 12
+    },
+    "vpc": {
+      "gras_vs_cl_cntl": 0,
+      "interpolation": "smooth perspective-correct, center sampled, full vec4",
+      "link_final": {
+        "clip0_loc": 255,
+        "clip1_loc": 255,
+        "max_loc": 8,
+        "pre_link_max_loc": 4,
+        "varmask": [
+          15,
+          0,
+          0,
+          0
+        ],
+        "vars": [
+          {
+            "compmask": 15,
+            "loc": 0,
+            "regid": 4,
+            "slot": 32
+          },
+          {
+            "compmask": 15,
+            "loc": 4,
+            "regid": 0,
+            "slot": 0
+          }
+        ]
+      },
+      "pc_primitive_cntl": 1032,
+      "sp_primitive_cntl": 2,
+      "sp_vs_out": 251662084,
+      "sp_vs_vpc_dst": 1024,
+      "vpc_clip_cntl": 16776960,
+      "vpc_cntl_0": 67592,
+      "vpc_pack": 65284,
+      "vpc_var_disable": [
+        4294967280,
+        4294967295,
+        4294967295,
+        4294967295
+      ],
+      "vpc_varying_interp": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "fence_isolation": {
+    "fence_did_not_mutate_pixels": true,
+    "irq_and_rptr_alone_pending": true,
+    "writeback_required": true
+  },
+  "limitations": [
+    "The host executor is a semantic mirror of the two compiled shaders, not an IR3 instruction interpreter.",
+    "The inclusive edge convention and UNORM rounding are host model rules, not a hardware pixel claim.",
+    "Resource/fence behavior is modeled; no XNU, DRM, firmware, SMMU, RPM, GPUCC or GPU hardware path is opened.",
+    "Mixed-color vertex evidence is offline only; the existing V3 solid-color baseline is retained unchanged."
+  ],
+  "negative_tests": {
+    "channel_swap": {
+      "bgra_storage_dword": 4284310645,
+      "dwords_differ": true,
+      "rgba8_selected": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "rgba_storage_dword": 4285883485,
+      "rgba_stream_rejected": "V3.1 decoded target is not the fixed 63x37 BGRA8 case"
+    },
+    "compiler_eliminated_unused_input": {
+      "declared_vs_varying_retained": 1,
+      "host_validation_error": "FS IR3 varying input is missing/empty (compiler may have eliminated it)",
+      "ir3_input_compmask": 0,
+      "mesa_link_error": "slot 32: fragment IR3 input is missing",
+      "total_in": 0,
+      "varying_in": 0
+    },
+    "resource_space": {
+      "alias": "V3.1 resource spaces alias: vs_code/fs_code",
+      "alignment": "V3.1 fs_code alignment mismatch",
+      "containment": "V3.1 vertex ownership block does not contain data",
+      "mapping_alias": "V3.1 fs_code mapping address mismatch",
+      "ownership": "V3.1 target owner mismatch",
+      "size": "V3.1 vs_code size mismatch"
+    },
+    "shader_object_start_and_private_state": {
+      "fs": {
+        "fields": {
+          "pvt_addr_hi": "V3.1 FS shader private-memory state is not zero",
+          "pvt_addr_lo": "V3.1 FS shader private-memory state is not zero",
+          "pvt_param": "V3.1 FS shader private-memory state is not zero",
+          "pvt_size": "V3.1 FS shader private-memory state is not zero",
+          "start_hi": "V3.1 FS shader object address mismatch",
+          "start_lo": "V3.1 FS shader object address mismatch"
+        },
+        "header_index": 158,
+        "high_word_negative": "V3.1 FS shader object address mismatch"
+      },
+      "vs": {
+        "fields": {
+          "pvt_addr_hi": "V3.1 VS shader private-memory state is not zero",
+          "pvt_addr_lo": "V3.1 VS shader private-memory state is not zero",
+          "pvt_param": "V3.1 VS shader private-memory state is not zero",
+          "pvt_size": "V3.1 VS shader private-memory state is not zero",
+          "start_hi": "V3.1 VS shader object address mismatch",
+          "start_lo": "V3.1 VS shader object address mismatch"
+        },
+        "header_index": 151,
+        "high_word_negative": "V3.1 VS shader object address mismatch"
+      }
+    },
+    "truncated_index_resource": {
+      "error": "V3.1 bound resources differ from fixed bytes"
+    },
+    "wrong_mask": {
+      "error": "V3.1 decoded sp_vs_out mismatch: 0xf000704 != 0xf000f04"
+    },
+    "wrong_slot": {
+      "error": "linked varying does not match VS regid 4 / FS loc 0"
+    },
+    "wrong_stride": {
+      "error": "V3.1 VFD fetch 0 mismatch"
+    }
+  },
+  "programs": {
+    "fs": {
+      "binary_bytes": 128,
+      "binary_dwords": 32,
+      "binary_sha256_le32": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+      "constlen_vec4": 0,
+      "entry": "v31_interp_fs",
+      "flags": {
+        "branchstack": 0,
+        "clip_mask": 0,
+        "color0_mrt": false,
+        "cull_mask": 0,
+        "frag_face": false,
+        "fragcoord_compmask": 0,
+        "has_ssbo": false,
+        "input_size": 0,
+        "mergedregs": false,
+        "need_driver_params": true,
+        "need_full_quad": false,
+        "need_pixlod": false,
+        "num_samp": 0,
+        "output_size": 0,
+        "per_samp": false,
+        "pvtmem_size": 0,
+        "writes_pos": false,
+        "writes_psize": false,
+        "writes_shading_rate": false,
+        "writes_smask": false,
+        "writes_stencilref": false,
+        "writes_viewport": false
+      },
+      "function_constants": [],
+      "inputs": [
+        {
+          "bary": true,
+          "compmask": 15,
+          "consumed_components": 4,
+          "declared_components": 4,
+          "flat": false,
+          "half": false,
+          "inloc": 0,
+          "packed_end": 4,
+          "regid": 252,
+          "slot": 32,
+          "sysval": false
+        },
+        {
+          "bary": false,
+          "compmask": 3,
+          "consumed_components": 2,
+          "declared_components": 0,
+          "flat": false,
+          "half": false,
+          "inloc": 4,
+          "packed_end": 6,
+          "regid": 0,
+          "slot": 56,
+          "sysval": true
+        }
+      ],
+      "instrlen_groups_16instr": 1,
+      "max_half_reg": -1,
+      "max_reg": 1,
+      "outputs": [
+        {
+          "half": false,
+          "regid": 2,
+          "slot": 4
+        }
+      ],
+      "program_alignment_bytes": 128,
+      "resources": [],
+      "stage": "fragment",
+      "total_in": 4,
+      "varying_in": 1,
+      "varyings": [
+        {
+          "base_type": 2,
+          "canonical_name": "color",
+          "centroid": false,
+          "components": 4,
+          "flat": false,
+          "name": "color",
+          "no_perspective": false,
+          "sample": false,
+          "slot": 32
+        }
+      ]
+    },
+    "mesa_link": {
+      "called": true,
+      "clip0_loc": 255,
+      "clip1_loc": 255,
+      "cnt": 1,
+      "first_error": null,
+      "max_loc": 4,
+      "primid_loc": 255,
+      "strict_inputs_have_vs_output": true,
+      "varmask": [
+        15,
+        0,
+        0,
+        0
+      ],
+      "vars": [
+        {
+          "compmask": 15,
+          "loc": 0,
+          "regid": 4,
+          "slot": 32
+        }
+      ],
+      "viewid_loc": 255
+    },
+    "vs": {
+      "binary_bytes": 128,
+      "binary_dwords": 32,
+      "binary_sha256_le32": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
+      "constlen_vec4": 0,
+      "entry": "v31_attr_vs",
+      "flags": {
+        "branchstack": 0,
+        "clip_mask": 0,
+        "color0_mrt": false,
+        "cull_mask": 0,
+        "frag_face": false,
+        "fragcoord_compmask": 0,
+        "has_ssbo": false,
+        "input_size": 0,
+        "mergedregs": false,
+        "need_driver_params": true,
+        "need_full_quad": false,
+        "need_pixlod": false,
+        "num_samp": 0,
+        "output_size": 0,
+        "per_samp": false,
+        "pvtmem_size": 0,
+        "writes_pos": true,
+        "writes_psize": false,
+        "writes_shading_rate": false,
+        "writes_smask": false,
+        "writes_stencilref": false,
+        "writes_viewport": false
+      },
+      "function_constants": [],
+      "inputs": [
+        {
+          "bary": false,
+          "compmask": 3,
+          "consumed_components": 2,
+          "declared_components": 0,
+          "flat": true,
+          "half": false,
+          "inloc": 0,
+          "packed_end": 2,
+          "regid": 0,
+          "slot": 15,
+          "sysval": false
+        },
+        {
+          "bary": false,
+          "compmask": 15,
+          "consumed_components": 4,
+          "declared_components": 0,
+          "flat": true,
+          "half": false,
+          "inloc": 0,
+          "packed_end": 4,
+          "regid": 4,
+          "slot": 16,
+          "sysval": false
+        }
+      ],
+      "instrlen_groups_16instr": 1,
+      "max_half_reg": -1,
+      "max_reg": 1,
+      "outputs": [
+        {
+          "half": false,
+          "regid": 0,
+          "slot": 0
+        },
+        {
+          "half": false,
+          "regid": 4,
+          "slot": 32
+        }
+      ],
+      "program_alignment_bytes": 128,
+      "resources": [],
+      "stage": "vertex",
+      "total_in": 6,
+      "varying_in": 0,
+      "varyings": [
+        {
+          "base_type": 2,
+          "canonical_name": "color",
+          "centroid": false,
+          "components": 4,
+          "flat": false,
+          "name": "generated(5colorDv4_f)",
+          "no_perspective": false,
+          "sample": false,
+          "slot": 32
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "a5xx_xml_sha256": "5d77e21ffdb5a82e8f26b37f00f26404b67be2a70c7f333fd7748c15416f0466",
+    "fd5_draw_c_sha256": "0ac09aa5fac5431972bded3f7cb6077e0429f7c2661456a8a7672bb8f63c7e5c",
+    "fd5_emit_c_sha256": "784b61bc4a2a1f1243319570af6ac6eb573e822538256e8d894b862cfab4e062",
+    "fd5_format_c_sha256": "65f06be8895f7674cbbcb319ee36e0fec02aa09f9df40a0e0cae840ade8073a9",
+    "fd5_gmem_c_sha256": "580dbe66d1ddccdcedf1ad5e20af97b752ff9ca203aaf03426e0dc8bb7cbc81f",
+    "fd5_program_c_sha256": "9c607dcfe6f3d00c3b59c30d5892da480bbaffca1bf329b2ae3baff1f8a5ae25",
+    "lineage_adreno_pm4types_h_blob": "ec2c29b929c16838e2ce2af021dd9b2f798cbb8c",
+    "lineage_adreno_ringbuffer_c_blob": "f478a34d1129425835e16dbd0391c31d214f085d",
+    "lineage_commit": "9932c9e387c8e9a82f3ce57b2104216c3ae958bb",
+    "mesa_adreno_pm4_xml_sha256": "38910be0ba35799374c66b16a5538b407bd0032406934609c8d8a5fe48af7218",
+    "mesa_commit": "742a20f48c59e8649533c84c4d49dd95b403f5da",
+    "mesa_freedreno_pm4_h_sha256": "74f9a3fda2ea27a21535ae310d911df3d30fb06f336eda70a9408be5309d996c",
+    "note": "V3.1 is a host-only model driven by the real compiled IR3 binary/state contract. It does not execute shader instructions on the GPU or establish hardware pixels.",
+    "program_evidence_path": "tools/a540/evidence/20g81-v3-program.json",
+    "program_evidence_sha256": "6fa68b4634285e87cbf1cc3fb7c7edb73427b3ea17892813261bcdf41b369408"
+  },
+  "qualification": {
+    "air_full_chain_input": true,
+    "compiled_program_input": true,
+    "decoded_matches_independent_cpu_reference": true,
+    "device_access": false,
+    "gpu_execution_ready": false,
+    "hardware": false,
+    "host_command_model": true,
+    "mesa_stage_link_input": true,
+    "pixels": false,
+    "resource_space_contract": true,
+    "shader_object_contract": true
+  },
+  "reference": {
+    "byte_for_byte_equal": true,
+    "decoded_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+    "independent_constants_only": true,
+    "max_selected_float_delta": 9.442010340254825e-09,
+    "not_based_on_decoded_packets": true,
+    "pixels_changed_from_sentinel": 1852,
+    "row_tail_sentinels_intact": true,
+    "samples_decoded": [
+      {
+        "barycentric": [
+          0.3637957081649792,
+          0.3215532483880916,
+          0.3146510434469293
+        ],
+        "interpolated_float": [
+          0.40205747185924,
+          0.384260100981081,
+          0.42249851366815777,
+          1.0
+        ],
+        "perspective_weights": [
+          0.3637957081649792,
+          0.3215532483880916,
+          0.3146510434469293
+        ],
+        "rgba8": [
+          103,
+          98,
+          108,
+          255
+        ],
+        "x": 29,
+        "y": 16
+      },
+      {
+        "barycentric": [
+          0.3186166002134991,
+          0.32171412334203114,
+          0.3596692764444698
+        ],
+        "interpolated_float": [
+          0.3651953994938639,
+          0.39286534480187074,
+          0.45923945665644983,
+          1.0
+        ],
+        "perspective_weights": [
+          0.3186166002134991,
+          0.32171412334203114,
+          0.3596692764444698
+        ],
+        "rgba8": [
+          93,
+          100,
+          117,
+          255
+        ],
+        "x": 30,
+        "y": 17
+      },
+      {
+        "barycentric": [
+          0.27343749226201897,
+          0.32187499829597066,
+          0.4046875094420103
+        ],
+        "interpolated_float": [
+          0.32833332712848795,
+          0.40147058862266033,
+          0.49598039964474194,
+          1.0
+        ],
+        "perspective_weights": [
+          0.27343749226201897,
+          0.32187499829597066,
+          0.4046875094420103
+        ],
+        "rgba8": [
+          84,
+          102,
+          126,
+          255
+        ],
+        "x": 31,
+        "y": 18
+      }
+    ],
+    "samples_reference": [
+      {
+        "barycentric": [
+          0.36379571535821537,
+          0.32155324967824966,
+          0.3146510349635349
+        ],
+        "interpolated_float": [
+          0.4020574776457129,
+          0.384260100436571,
+          0.4224985069102715,
+          1.0
+        ],
+        "perspective_weights": [
+          0.36379571535821537,
+          0.32155324967824966,
+          0.3146510349635349
+        ],
+        "rgba8": [
+          103,
+          98,
+          108,
+          255
+        ],
+        "x": 29,
+        "y": 16
+      },
+      {
+        "barycentric": [
+          0.31861660767910766,
+          0.3217141248391248,
+          0.3596692674817675
+        ],
+        "interpolated_float": [
+          0.3651954054895231,
+          0.3928653443359325,
+          0.45923944953356716,
+          1.0
+        ],
+        "perspective_weights": [
+          0.31861660767910766,
+          0.3217141248391248,
+          0.3596692674817675
+        ],
+        "rgba8": [
+          93,
+          100,
+          117,
+          255
+        ],
+        "x": 30,
+        "y": 17
+      },
+      {
+        "barycentric": [
+          0.2734375,
+          0.321875,
+          0.4046875
+        ],
+        "interpolated_float": [
+          0.3283333333333333,
+          0.40147058823529413,
+          0.49598039215686274,
+          1.0
+        ],
+        "perspective_weights": [
+          0.2734375,
+          0.321875,
+          0.4046875
+        ],
+        "rgba8": [
+          84,
+          102,
+          126,
+          255
+        ],
+        "x": 31,
+        "y": 18
+      }
+    ],
+    "selected_pixel_30_17_bgra_dword": 4284310645,
+    "selected_pixel_30_17_rgba8": [
+      93,
+      100,
+      117,
+      255
+    ],
+    "sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a"
+  },
+  "schema": 1,
+  "stream": {
+    "draw": {
+      "count": 3,
+      "first_index": 0,
+      "index_iova": 21474836480,
+      "index_size": 1,
+      "instances": 1,
+      "max_indices": 3,
+      "packet_index": 86,
+      "prim_type": 4,
+      "source_select": 0,
+      "vis_cull": 0
+    },
+    "dwords": 344,
+    "fence": {
+      "address": 25769803776,
+      "event": 4,
+      "irq": true,
+      "packet_index": 87,
+      "timestamp": false,
+      "value": 572653569
+    },
+    "sha256_le32": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
+    "shader_loads": [
+      {
+        "code_dwords": 32,
+        "code_sha256_le32": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
+        "dst_off": 0,
+        "num_unit": 1,
+        "packet_index": 56,
+        "state_block": 8,
+        "state_src": 0,
+        "state_type": 0
+      },
+      {
+        "code_dwords": 32,
+        "code_sha256_le32": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+        "dst_off": 0,
+        "num_unit": 1,
+        "packet_index": 57,
+        "state_block": 12,
+        "state_src": 0,
+        "state_type": 0
+      }
+    ]
+  }
+}

@@ -1,0 +1,335 @@
+{
+  "disabled_features": {
+    "blend_disabled": true,
+    "depth_disabled": true,
+    "direct_shader_loads": 2,
+    "event_ids": [
+      25,
+      38,
+      29,
+      28,
+      4
+    ],
+    "gpu_execution_claimed": false,
+    "inactive_mrt_descriptors_zero": true,
+    "indirect_shader_loads": 0,
+    "ir3_execution_claimed": false,
+    "render_mode_bypass": true,
+    "single_sample": true,
+    "single_target": true,
+    "texture_counts_zero": true
+  },
+  "kind": "a5xx-v34-fixed-sysmem-triangle-host",
+  "layouts": {
+    "layout_a": {
+      "changed_dword_indices": [
+        130,
+        131,
+        338,
+        339,
+        345,
+        346,
+        488,
+        489,
+        498,
+        499,
+        523,
+        524,
+        536,
+        537,
+        541,
+        542,
+        546,
+        547
+      ],
+      "command_words_sha256": "a8d42d2aa15fbdf54e981c0db34af07750ee1fe4aee2fa8d1d88b3766996401b",
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "pixel_30_17_rgba": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 4769437102336,
+        "index": 371390590976,
+        "marker": 517992087616,
+        "target": 78187487360,
+        "vertex": 224789041216,
+        "vs_code": 1250999894144
+      },
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        130,
+        338,
+        345,
+        488,
+        498,
+        523,
+        536,
+        541,
+        546
+      ],
+      "word_count": 549
+    },
+    "layout_b": {
+      "changed_dword_indices": [
+        130,
+        131,
+        339,
+        345,
+        346,
+        488,
+        489,
+        498,
+        499,
+        523,
+        524,
+        536,
+        537,
+        541,
+        542,
+        546,
+        547
+      ],
+      "command_words_sha256": "09ac1de24b6ee14016ee035c50acda9d657a0cb96b841d96065f4385fd31d62f",
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "pixel_30_17_rgba": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 777694498944,
+        "index": 217630703616,
+        "marker": 291498688640,
+        "target": 70866960576,
+        "vertex": 142325646272,
+        "vs_code": 691489734656
+      },
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        130,
+        338,
+        345,
+        488,
+        498,
+        523,
+        536,
+        541,
+        546
+      ],
+      "word_count": 549
+    }
+  },
+  "limitations": [
+    "host-only model; no IR3 CPU or GPU pixel execution",
+    "qualified fixed scenario subset, not full fd5_emit_state/restore",
+    "no GMEM tiling, no indirect draw, no textures/depth/blend/MSAA",
+    "no real SMMU/IOVA, power, clock, firmware or submission ownership"
+  ],
+  "negative_tests": {
+    "inline_shader_slot_rejected": true,
+    "missing_state_rejected": true,
+    "read_only_target_rejected": true,
+    "reordered_state_rejected": true,
+    "ring_full_rejected": true,
+    "ring_wrap_ok": true,
+    "stale_generation_rejected": true,
+    "stale_plan_atomic": true,
+    "stale_plan_rejected": true,
+    "stale_start_offset_rejected": true
+  },
+  "pollution_recovery": {
+    "critical_registers_recovered": true,
+    "decoded_matches_reference": true,
+    "row_tail_sentinels_intact": true,
+    "slot_word_indices": [
+      164,
+      372,
+      379,
+      522,
+      532,
+      557,
+      570,
+      575,
+      580
+    ],
+    "stream_sha256": "40c77fcac89e152370db365cd287de5d81743bd1da7cb4600d5285199e557971",
+    "word_count": 583
+  },
+  "prefix_tests": {
+    "1": {
+      "changed_dword_indices": [
+        132,
+        133,
+        341,
+        347,
+        348,
+        490,
+        491,
+        500,
+        501,
+        525,
+        526,
+        538,
+        539,
+        543,
+        544,
+        548,
+        549
+      ],
+      "decoded_matches_reference": true,
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        132,
+        340,
+        347,
+        490,
+        500,
+        525,
+        538,
+        543,
+        548
+      ],
+      "stream_sha256": "7b277e823c746f0c08a8aec6f78a4fa335e7fa20de7e56d4893320d9977fce90",
+      "word_count": 551
+    },
+    "5": {
+      "changed_dword_indices": [
+        136,
+        137,
+        345,
+        351,
+        352,
+        494,
+        495,
+        504,
+        505,
+        529,
+        530,
+        542,
+        543,
+        547,
+        548,
+        552,
+        553
+      ],
+      "decoded_matches_reference": true,
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        136,
+        344,
+        351,
+        494,
+        504,
+        529,
+        542,
+        547,
+        552
+      ],
+      "stream_sha256": "c8a9b4f9208eaf2ccd2b5efeb52a5be6e306f1949276fcd8f026d437ebc97d38",
+      "word_count": 555
+    }
+  },
+  "provenance": {
+    "fixed_sequence": "0x22220001",
+    "fixed_v32_stream_sha256": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
+    "note": "V3.4 is a host-only fixed-state sysmem-style model. It uses pinned Mesa 25.0.7 ordering/values for a qualified subset, not a full fd5_emit_state implementation or IR3 execution.",
+    "program_evidence_path": "tools/a540/evidence/20g81-v3-program.json",
+    "program_evidence_sha256": "6fa68b4634285e87cbf1cc3fb7c7edb73427b3ea17892813261bcdf41b369408"
+  },
+  "qualification": {
+    "compiled_program_input": true,
+    "device_access": false,
+    "encoder_generated_relocation_table": true,
+    "fixed_v33_vector_preserved": true,
+    "gpu_execution_ready": false,
+    "hardware": false,
+    "host_command_model": true,
+    "independent_packet_decode": true,
+    "ir3_execution_claimed": false,
+    "ordered_state_template": true,
+    "pixels": false,
+    "single_target_single_sample_no_depth_no_texture_no_blend": true
+  },
+  "schema": 1,
+  "template": {
+    "code_spans": [
+      [
+        355,
+        387
+      ],
+      [
+        391,
+        423
+      ]
+    ],
+    "slot_sites": [
+      "target",
+      "vs_object",
+      "fs_object",
+      "vertex_fetch0",
+      "vertex_fetch1",
+      "index",
+      "sysmem_flush_color",
+      "sysmem_flush_depth",
+      "completion_fence"
+    ],
+    "slot_word_indices": [
+      130,
+      338,
+      345,
+      488,
+      498,
+      523,
+      536,
+      541,
+      546
+    ],
+    "state_spans": [
+      {
+        "end_word": 87,
+        "first_word": 0,
+        "name": "restore"
+      },
+      {
+        "end_word": 239,
+        "first_word": 87,
+        "name": "sysmem_prep"
+      },
+      {
+        "end_word": 293,
+        "first_word": 239,
+        "name": "draw_state"
+      },
+      {
+        "end_word": 509,
+        "first_word": 293,
+        "name": "program_vfd"
+      },
+      {
+        "end_word": 526,
+        "first_word": 509,
+        "name": "draw"
+      },
+      {
+        "end_word": 544,
+        "first_word": 526,
+        "name": "sysmem_fini"
+      },
+      {
+        "end_word": 549,
+        "first_word": 544,
+        "name": "fence"
+      }
+    ],
+    "stream_sha256": "862865a515e7c41eff00e84cf7d37dd2858f6b97b8f390739976c2be700f3fa3",
+    "word_count": 549
+  }
+}

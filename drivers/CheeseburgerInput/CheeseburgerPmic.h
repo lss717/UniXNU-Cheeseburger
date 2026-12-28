@@ -302,6 +302,43 @@ public:
         return ok;
     }
 
+    // Strict two-byte observer read used only by the PM8005 snapshot probe.
+    // It issues one EXT_READL command with byte-count=2 and reads both little
+    // endian result bytes from RDATA0.  The existing one-byte spmiReadAt()
+    // path is left unchanged.
+    bool spmiReadPairAt(uintptr_t base, uint8_t offset, SpmiLane *lane,
+                        uint8_t *low, uint8_t *high)
+    {
+        if (base == 0U || low == nullptr || high == nullptr) return false;
+        uint32_t generation = 0U;
+        if (!startLane(lane, &generation)) return false;
+        IOLockLock(lock_);
+        writeMmio(base, kSpmiCmdOffset,
+                  spmiExtReadLCommandBytes(offset, 2U));
+        SpmiResult result = SpmiResult::Pending;
+        for (uint32_t i = 0; i < kSpmiStatusPollLoops; ++i) {
+            result = spmiClassifyStatus(readMmio(base, kSpmiStatusOffset));
+            if (result != SpmiResult::Pending) break;
+            IODelay(1);
+        }
+        bool ok = false;
+        if (result == SpmiResult::Done) {
+            const uint32_t raw = readMmio(base, kSpmiRdata0Offset);
+            *low = static_cast<uint8_t>(raw & 0xffU);
+            *high = static_cast<uint8_t>((raw >> 8U) & 0xffU);
+            ok = true;
+        } else if (result == SpmiResult::Pending) {
+            lastError_ = 0x102U;
+            IOLockUnlock(lock_);
+            finishLane(lane, generation, false, true);
+            return false;
+        } else {
+            lastError_ = 0x100U | static_cast<uint32_t>(result);
+        }
+        IOLockUnlock(lock_);
+        finishLane(lane, generation, ok);
+        return ok;
+    }
     // One SPMI extended write.  The caller must hold lock_ and must not enter
     // any other spmi helper until this returns.  This is the shared primitive
     // for both the plain and the secure-access write paths.

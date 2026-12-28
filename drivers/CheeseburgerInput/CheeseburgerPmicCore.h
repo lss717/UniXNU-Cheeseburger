@@ -171,9 +171,16 @@ static inline SpmiResult spmiClassifyStatus(uint32_t status)
     return SpmiResult::Done;
 }
 
+static inline uint32_t spmiExtReadLCommandBytes(uint8_t offset, uint8_t length)
+{
+    if (length == 0U || length > 4U) return 0U;
+    return kSpmiOpExtReadL | (static_cast<uint32_t>(offset) << 4) |
+           static_cast<uint32_t>(length - 1U);
+}
+
 static inline uint32_t spmiExtReadLCommand(uint8_t offset)
 {
-    return kSpmiOpExtReadL | (static_cast<uint32_t>(offset) << 4);
+    return spmiExtReadLCommandBytes(offset, 1U);
 }
 
 static inline uint32_t spmiExtWriteLCommand(uint8_t offset, uint8_t length)

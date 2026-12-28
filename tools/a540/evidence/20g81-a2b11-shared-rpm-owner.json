@@ -1,0 +1,54 @@
+{
+  "hardware_access": false,
+  "limitations": [
+    "RpmSingleReaderChannel::claim() is object-local; a second separately constructed channel can still claim the same raw transport",
+    "the host test explicitly records that limitation; global exclusivity remains an explicit RpmOwnerEvidence proof",
+    "the production XNU RPM owner and transport implementation are still absent",
+    "the core is not instantiated in NativeCheeseburgerInput.cpp and opens no hardware path"
+  ],
+  "next_gate": "replace the replay transport with the sole production owner's transport adapter, without exposing the raw transport or adding a second reader; then provide PM8005 S1, CPR4 calibration, mem-acc and GPU clock/GDSC owners before any hardware write",
+  "offline_replay": {
+    "baseline_active_enable": 0,
+    "baseline_active_level": 64,
+    "does_not_prove_real_rpm_or_voltage": true,
+    "fixed_expected_request_frames": 4,
+    "order": [
+      "active/vlvl 128 apply",
+      "active/swen 1 apply",
+      "active/vlvl 64 withdraw",
+      "active/swen 0 withdraw"
+    ],
+    "request_values": [
+      128,
+      1,
+      64,
+      0
+    ],
+    "transport_implementation": "host-test ReplayTransport only",
+    "uses_independent_fixed_vectors": true
+  },
+  "owner_core": {
+    "hardware_paths_absent": true,
+    "missing_global_evidence_blocks": true,
+    "mx_channel_acquire_is_one_shot": true,
+    "null_transport_blocks": true,
+    "owns_one_rpm_single_reader_channel": true,
+    "production_install_is_one_shot": true,
+    "raw_transport_not_exposed": true,
+    "second_reader_or_writer_quarantines": true,
+    "w1_ring_touch_is_retained": true,
+    "w1_selection_blocks_and_quarantines": true
+  },
+  "pinned_files": {
+    "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
+    "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+    "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
+    "tests/macos/cheeseburger_shared_rpm_owner_core.cpp": "c4cfa406b25e863758aa2604b399269f93d333fe3a063c9b41aee6ee4e06f1b1"
+  },
+  "production_owner_ready": false,
+  "review_base_commit": "debd167d7dd6b84116ec14c2e909ae684621894b",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "status": "offline-owner-handoff-and-replay-only"
+}

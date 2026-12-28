@@ -1,0 +1,200 @@
+{
+  "a2b14": {
+    "baseline": {
+      "compatible": 1,
+      "drift": 0,
+      "internal_ok": 1,
+      "reference_match": 1
+    },
+    "board_pass": true,
+    "capture": {
+      "reads": 5,
+      "result": "success",
+      "write_callbacks": 0,
+      "write_transactions": 0
+    },
+    "com_parser": {
+      "records": 18,
+      "result": "ok",
+      "zero_pmic_write": true
+    },
+    "config": {
+      "enable_raw": "00",
+      "mode": "auto",
+      "mode_raw": "06",
+      "set_raw": "02f0",
+      "set_uv": 752000,
+      "slew_uv_per_us": 4363,
+      "software_enabled": 0,
+      "step_raw": "81",
+      "summary": "disabled",
+      "uls_raw": "0460",
+      "uls_uv": 1120000
+    },
+    "consumer_apids": {
+      "a0": 4,
+      "a1": 218,
+      "a2": 219,
+      "active": 5,
+      "o": -1,
+      "r": -1,
+      "scan": 11
+    },
+    "consumer_lanes": {
+      "charger": "0/0/0",
+      "haptic": "6/0/0",
+      "torch": "16/0/0"
+    },
+    "consumer_owners": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "done": {
+      "err": "0",
+      "obs_cmd": 7,
+      "obsreads": 7,
+      "pmicwr": 0,
+      "provider_wr": 0,
+      "result": "ok",
+      "wr_cb": 0
+    },
+    "gate_open": true,
+    "identity": {
+      "reads": 2,
+      "result": "ok",
+      "subtype": "0a",
+      "type": "1c"
+    },
+    "isolation": {
+      "new_rpm_reader": 0,
+      "prior_gpu": 0,
+      "rpm_global": "unknown",
+      "w1": 0
+    },
+    "mapping": {
+      "apid": 1,
+      "matches": 1,
+      "owner": 0,
+      "raw": "00051400",
+      "result": "ok"
+    },
+    "ownership": {
+      "apid": 1,
+      "irq_owner": 0,
+      "owner": 0,
+      "peripheral": "14",
+      "ppid": "514",
+      "raw": "00000000",
+      "read_owner": "unknown",
+      "sid": 5,
+      "write_owner": 0
+    },
+    "probe_lane_after": [
+      7,
+      0,
+      0
+    ],
+    "probe_lane_after_prefix_interleaved": true,
+    "probe_lane_before": [
+      0,
+      0,
+      0
+    ],
+    "writes": {
+      "err": "0",
+      "obs_cmd": 7,
+      "obsreads": 7,
+      "pmicwr": 0,
+      "provider_wr": 0,
+      "wr_cb": 0
+    }
+  },
+  "capture": {
+    "capture_stderr": {
+      "bytes": 403,
+      "sha256": "b8ebaed47429a50ffca54084041b8b67071fbbea6c1d68fdeb1ed8006b4e06e2"
+    },
+    "com_raw": {
+      "bytes": 5769995,
+      "sha256": "f125425f581f20c3306782ba2ab51aa10dfe476d4aa0815542da82dbe9b5af6a"
+    },
+    "com_txt": {
+      "bytes": 5554652,
+      "sha256": "3bf72f4d0a1429856de6ae4a4a9d3365bdeda27c1bc9530e6e1979ae9034e600"
+    },
+    "com_txt_jsonl": {
+      "bytes": 8584154,
+      "sha256": "3a783d2d964561de27e009aa744e525df0aa046b151be78336b6e3544e1d0d0a"
+    },
+    "frames": 6710,
+    "gaps": [
+      {
+        "boot": "0201b642",
+        "dropped": 167,
+        "expected": 5784,
+        "seq": 5784
+      }
+    ],
+    "probe_before_gap": true,
+    "probe_frames": [
+      52,
+      53
+    ],
+    "sequence_max": 6713,
+    "sequence_min": 4
+  },
+  "evidence_kind": "on-device masked A2b14 read-only PM8005 preflight; raw COM logs stay outside git",
+  "fastboot_boot": {
+    "elapsed_ms": 12175,
+    "exit_code": 0,
+    "output": [
+      "Sending 'boot.img' (79476 KB)                      OKAY [  2.021s]",
+      "Booting                                            OKAY [ 10.093s]",
+      "Finished. Total time: 12.150s"
+    ]
+  },
+  "image": {
+    "commit": "a673ac19e0861509f6af2caf30c296a3d0ba4ec7",
+    "file": "gpu-a2b14-readonly-a673ac19-20261227-2120/cheeseburger-a673ac19-20g81-gpu-a2b14-readonly.img",
+    "sha256": "529fb9a0dbddb5ed8401bd69dd432c2ea4bc6062f882c60c5c49152bae7b65a4"
+  },
+  "interpretation": {
+    "preflight_result": "pass",
+    "still_unknown": [
+      "global exclusive RPM/SPMI owner/quiescence",
+      "separate read owner (not exposed by v3)",
+      "actual PM8005 rail voltage",
+      "hardware write acceptance and reversible write behavior"
+    ],
+    "voltage_or_power_write_permit": false,
+    "what_is_now_observed": [
+      "unique PM8005 S1 PPID 0x514 mapping at APID 1 under EE0 ownership field",
+      "FTS426 type 0x1c/subtype 0x0a identity",
+      "five read-only COMMON2/step captures inside provider.capture",
+      "A2b.4-compatible disabled configuration with baseline drift 0",
+      "seven observer commands and zero PMIC/provider/write-callback writes"
+    ]
+  },
+  "note": "The A2b14 read-only preflight succeeded once on hardware and the image remained stable for the 300 s capture. This is not a voltage/clock/GX permit; 660 mV remains a model prediction. Raw logs remain outside Git in the Windows run directory.",
+  "schema": 1,
+  "system": {
+    "data_store_mode2_present": true,
+    "err_nonzero": 0,
+    "fault_counts": {
+      "900E": 0,
+      "CUFSROOT FAIL": 0,
+      "Kernel data abort": 0,
+      "Kernel trap": 0,
+      "Undefined kernel": 0,
+      "panic(": 0
+    },
+    "heartbeat_count": 4739,
+    "heartbeat_first": 2,
+    "heartbeat_last": 4740,
+    "heartbeat_missing_count": 0,
+    "stage_non18": 0
+  }
+}

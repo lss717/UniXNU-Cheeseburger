@@ -1,0 +1,974 @@
+{
+  "candidate_boot_images": {
+    "artifact_hashes_ok": true,
+    "artifact_set_complete": true,
+    "artifacts": [
+      {
+        "bytes": 2535665,
+        "extraction_expected_sha256": "3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/xbl.elf",
+        "hash_matches_ops_extraction": true,
+        "label": "xbl",
+        "sha256": "3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630",
+        "version_markers": [
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 41384,
+            "value": "Msm8998LA"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 41415,
+            "value": "rd-build-106"
+          },
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 41453,
+            "value": "BOOT.XF.1.2.2.c1-00034-M8998LZB-2"
+          },
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 636257,
+            "value": "BOOT.XF.1.2.2.c1-00034-M8998LZB-2"
+          },
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 2365728,
+            "value": "TZ.BF.4.0.6-00100"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 2365772,
+            "value": "RAGAANAAA"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 2365803,
+            "value": "HARV-SKARE"
+          }
+        ]
+      },
+      {
+        "bytes": 1912832,
+        "extraction_expected_sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/tz.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "tz",
+        "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+        "version_markers": [
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 1130832,
+            "value": "TZ.BF.4.0.6-00157"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 1130876,
+            "value": "RAGAANAAA"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 1130907,
+            "value": "CRM"
+          }
+        ]
+      },
+      {
+        "bytes": 270336,
+        "extraction_expected_sha256": "2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/hyp.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "hyp",
+        "sha256": "2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936",
+        "version_markers": [
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 220336,
+            "value": "TZ.BF.4.0.6-00161"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 220380,
+            "value": "RAGAANAAA"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 220411,
+            "value": "CRM"
+          }
+        ]
+      },
+      {
+        "bytes": 536576,
+        "extraction_expected_sha256": "e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/abl.elf",
+        "hash_matches_ops_extraction": true,
+        "label": "abl",
+        "sha256": "e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063",
+        "version_markers": []
+      },
+      {
+        "bytes": 233668,
+        "extraction_expected_sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/rpm.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "rpm",
+        "sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044",
+        "version_markers": [
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 176250,
+            "value": "RPM.BF.1.7-00128"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 176291,
+            "value": "AAAAANAZR"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 176322,
+            "value": "rd-build-106"
+          }
+        ]
+      },
+      {
+        "bytes": 51136,
+        "extraction_expected_sha256": "8718f017622589e4ecf172786b630fcf05dc43347a463997dabc5f65cd4a739d",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/pmic.elf",
+        "hash_matches_ops_extraction": true,
+        "label": "pmic",
+        "sha256": "8718f017622589e4ecf172786b630fcf05dc43347a463997dabc5f65cd4a739d",
+        "version_markers": []
+      },
+      {
+        "bytes": 58204,
+        "extraction_expected_sha256": "f8295070d23d0c2c4ea89f9f1b88b71c5c1d20ddcde10057bde6e3c97d0cf1a2",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/devcfg.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "devcfg",
+        "sha256": "f8295070d23d0c2c4ea89f9f1b88b71c5c1d20ddcde10057bde6e3c97d0cf1a2",
+        "version_markers": []
+      },
+      {
+        "bytes": 382016,
+        "extraction_expected_sha256": "b1c8194568f3f23129009d86ff21697639ac53fe50a1c6e0be0e1c6fe2a1a449",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/keymaster.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "keymaster",
+        "sha256": "b1c8194568f3f23129009d86ff21697639ac53fe50a1c6e0be0e1c6fe2a1a449",
+        "version_markers": []
+      },
+      {
+        "bytes": 222536,
+        "extraction_expected_sha256": "798117e1ed78478d3daed9660048dbf00f299a439bba58e49521285418bbd5c2",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/cmnlib.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "cmnlib",
+        "sha256": "798117e1ed78478d3daed9660048dbf00f299a439bba58e49521285418bbd5c2",
+        "version_markers": []
+      },
+      {
+        "bytes": 291544,
+        "extraction_expected_sha256": "05e8f8e489dcd01d084910fb5a5d4561d369b54f2487040cffb37cbc84defc74",
+        "file": "img/a7-boot-handoff-20261228/extracted-boot/cmnlib64.mbn",
+        "hash_matches_ops_extraction": true,
+        "label": "cmnlib64",
+        "sha256": "05e8f8e489dcd01d084910fb5a5d4561d369b54f2487040cffb37cbc84defc74",
+        "version_markers": []
+      }
+    ],
+    "extraction_json": {
+      "path": "img/a7-boot-handoff-20261228/boot-artifact-extraction.json",
+      "sha256": "e65600ed065ac5170584b196c8e417a13f174f7639a8f79a8f1b7f7b34f69530"
+    },
+    "handoff_audit_json": {
+      "path": "img/a7-boot-handoff-20261228/boot-handoff-audit.json",
+      "sha256": "14c56f653107c571341db612800fa82d11b326ee6ce110811477a4c8c820ee72"
+    },
+    "notes": [
+      "Hashes above verify the extracted candidate files against the 200908 OPS extraction metadata.",
+      "XBL carries its own BOOT version and an embedded TZ version marker; TZ/HYP/RPM markers are listed separately.",
+      "ABL, PMIC and the other security images have no QC_IMAGE_VERSION_STRING/OEM_IMAGE_VERSION_STRING marker in these extracted bytes; their candidate identity is hash-only."
+    ],
+    "source_ops": {
+      "bytes": 4187317760,
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\a7-boot-handoff-20261228\\cheeseburger_23_O.01_200908.ops",
+      "sha256": "5450df4dc1540a627b72f83cdf981aa593eebf7cc45d685d131fde320445d487"
+    },
+    "version_checks": [
+      {
+        "component": "xbl",
+        "expected": [
+          "BOOT.XF.1.2.2.c1-00034-M8998LZB-2"
+        ],
+        "match": true,
+        "observed": [
+          "Msm8998LA",
+          "rd-build-106",
+          "BOOT.XF.1.2.2.c1-00034-M8998LZB-2",
+          "BOOT.XF.1.2.2.c1-00034-M8998LZB-2",
+          "TZ.BF.4.0.6-00100",
+          "RAGAANAAA",
+          "HARV-SKARE"
+        ]
+      },
+      {
+        "component": "tz",
+        "expected": [
+          "TZ.BF.4.0.6-00157"
+        ],
+        "match": true,
+        "observed": [
+          "TZ.BF.4.0.6-00157",
+          "RAGAANAAA",
+          "CRM"
+        ]
+      }
+    ],
+    "version_checks_ok": true
+  },
+  "channel_allocation_conclusion": {
+    "conclusion": "The physical HLOS<->RPM FIFO pair and AP/peer index roles are established offline. Current-device image identity and runtime single-writer ownership are not. Do not re-run memory-map/index snapshots; acquire one of the external evidence items below first.",
+    "firmware_global_exclusion_proven": false,
+    "predecessor_handoff_proven": false,
+    "same_service_vs_same_ring": "Other-client transport allocation can separate unrelated endpoints (for example modem/adsp/dsps native SMEM or SPSS mailbox), but it cannot distinguish a TZ rpm_requests reference that is dormant/different-transport from one that uses the same RPM native FIFO. A same-service reference is not proof of a same-ring writer.",
+    "what_is_established": [
+      "PVT1 has exactly one qcom,glink-rpm-native-xprt node at msgram 0x778000+0x7000 with TOC 0x77ef00.",
+      "A2b23 live TOC observation matches TOC ID 0x67727430 and physical pair tx=0x200/0x6f8, rx=0x900/0x6f8.",
+      "Lineage and XNU agree that the AP-side index writes are 0x778204 (TX write) and 0x778900 (RX read).",
+      "The RPM candidate image contains the same RPM/TX/RX FIFO identifiers; the other extracted firmware candidates do not contain those identifier words as little-endian immediates.",
+      "PVT1's modem/adsp/dsps GLINK native endpoints are separate transports over the 0x86000000 SMEM region; they are not the 0x778000 RPM msgram transport."
+    ],
+    "what_is_not_decidable_from_existing_material": [
+      "Whether the current device actually boots the 200908 XBL/TZ/RPM/ABL candidate bodies; live GPT metadata and a prior MODEM match do not establish body identity.",
+      "Whether TZ executes an rpm_requests client on the same RPM ring in the same boot.",
+      "Who wrote 0x778204 or 0x778900 before XNU, and whether the predecessor released the AP-side indices.",
+      "The physical FIFO pair allocated to all 12 logical TOC channels; A2b23 records the count and matching RPM pair but not the full TOC dump."
+    ]
+  },
+  "glink_and_fifo_topology": {
+    "active_window": {
+      "active_end": 7860224,
+      "active_size": 28672,
+      "base": 7831552,
+      "rx_fifo_id": "0x72326170",
+      "toc_id": "0x67727430",
+      "toc_offset": 28416,
+      "toc_range": [
+        7859968,
+        7860224
+      ],
+      "tx_fifo_id": "0x61703272",
+      "xbl_extra_not_in_pvt1_msgram": 4096,
+      "xbl_extra_range": [
+        7860224,
+        7864320
+      ],
+      "xbl_uefi_reservation_size": 32768
+    },
+    "endpoints": {
+      "ap_side": {
+        "rx_read_index_writer": {
+          "address": 7833856,
+          "evidence": [
+            "Lineage glink_smem_native_xprt.c:473 writes rx_ch_desc->read_index",
+            "CheeseburgerRpmRingCore.h:369 writes r.rx + 0"
+          ],
+          "runtime_writer_identity_observed": false
+        },
+        "tx_data_writer": {
+          "evidence": [
+            "CheeseburgerRpmRingCore.h writes TX words at r.tx + 8 + offset",
+            "Lineage glink_smem_native_xprt.c fills the TX FIFO"
+          ],
+          "range": [
+            7832072,
+            7833856
+          ],
+          "runtime_writer_identity_observed": false
+        },
+        "tx_write_index_writer": {
+          "address": 7832068,
+          "evidence": [
+            "Lineage glink_smem_native_xprt.c:552/593 writes tx_ch_desc->write_index",
+            "CheeseburgerRpmRingCore.h:299 writes r.tx + 4"
+          ],
+          "runtime_writer_identity_observed": false
+        }
+      },
+      "rpm_peer": {
+        "rx_data_writer": {
+          "basis": "G-Link FIFO protocol complement; not directly observed in this capture",
+          "range": [
+            7833864,
+            7835648
+          ]
+        },
+        "rx_write_index_writer": {
+          "address": 7833860,
+          "basis": "peer produces RX and advances RX write index; protocol-derived, not directly observed"
+        },
+        "tx_read_index_writer": {
+          "address": 7832064,
+          "basis": "peer consumes TX and advances TX read index; protocol-derived, not directly observed"
+        }
+      }
+    },
+    "fifo_layout": {
+      "ap_writes_rx_read_index": 7833856,
+      "ap_writes_tx_write_index": 7832068,
+      "fits_active_window": true,
+      "peer_rx_write_index": 7833860,
+      "peer_tx_read_index": 7832064,
+      "rx_bytes": 1784,
+      "rx_data_range": [
+        7833864,
+        7835648
+      ],
+      "rx_descriptor_format": [
+        "read_index@0x900",
+        "write_index@0x904"
+      ],
+      "rx_descriptor_range": [
+        7833856,
+        7833864
+      ],
+      "toc_entries": 12,
+      "tx_bytes": 1784,
+      "tx_data_range": [
+        7832072,
+        7833856
+      ],
+      "tx_descriptor_format": [
+        "read_index@0x200",
+        "write_index@0x204"
+      ],
+      "tx_descriptor_range": [
+        7832064,
+        7832072
+      ]
+    },
+    "lineage_facts": [
+      {
+        "line": 48,
+        "token": "#define RPM_TOC_ID 0x67727430"
+      },
+      {
+        "line": 49,
+        "token": "#define RPM_TX_FIFO_ID 0x61703272"
+      },
+      {
+        "line": 50,
+        "token": "#define RPM_RX_FIFO_ID 0x72326170"
+      },
+      {
+        "line": 51,
+        "token": "#define RPM_TOC_SIZE 256"
+      },
+      {
+        "line": 52,
+        "token": "#define RPM_MAX_TOC_ENTRIES 20"
+      },
+      {
+        "line": 473,
+        "token": "einfo->rx_ch_desc->read_index = read_index;"
+      },
+      {
+        "line": 552,
+        "token": "einfo->tx_ch_desc->write_index = write_index;"
+      },
+      {
+        "line": 593,
+        "token": "einfo->tx_ch_desc->write_index = write_index;"
+      },
+      {
+        "line": 2644,
+        "token": "memcpy32_fromio(toc, msgram + resource_size(msgram_r) - RPM_TOC_SIZE,"
+      },
+      {
+        "line": 2668,
+        "token": "einfo->tx_ch_desc = msgram + *tocp;"
+      },
+      {
+        "line": 2669,
+        "token": "einfo->tx_fifo = einfo->tx_ch_desc + 1;"
+      },
+      {
+        "line": 2677,
+        "token": "einfo->tx_fifo_size = *tocp;"
+      },
+      {
+        "line": 2701,
+        "token": "einfo->rx_ch_desc = msgram + *tocp;"
+      },
+      {
+        "line": 2702,
+        "token": "einfo->rx_fifo = einfo->rx_ch_desc + 1;"
+      },
+      {
+        "line": 2710,
+        "token": "einfo->rx_fifo_size = *tocp;"
+      },
+      {
+        "line": 2726,
+        "token": "einfo->tx_ch_desc->write_index = 0;"
+      },
+      {
+        "line": 2727,
+        "token": "einfo->rx_ch_desc->read_index = 0;"
+      }
+    ],
+    "lineage_glink_sha256": "2b979ca9db4e61a4d126fecb7f2c2b2cffc5773b960f5facadc72c0e3782d70c",
+    "live_com": {
+      "path": "img/ab-runs/gpu-a2b23-handshake-511901b2-20261228-1137/on-device-20261228-115843/com.txt",
+      "sha256": "8d12e065eba54678cfb39f57d2c2f1583751f7988ff821226ac1443c551aaef6"
+    },
+    "live_logical_channel_names": [
+      "glink_ssr",
+      "rpm_requests"
+    ],
+    "live_toc_observations": [
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 2,
+        "tx": 512,
+        "tx_bytes": 1784
+      },
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 3,
+        "tx": 512,
+        "tx_bytes": 1784
+      },
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 4,
+        "tx": 512,
+        "tx_bytes": 1784
+      }
+    ],
+    "logical_vs_physical": {
+      "interpretation": "The 12-entry TOC enumerates GLINK logical channels (the COM confirms rpm_requests and glink_ssr by name); a logical channel does not by itself prove a separate physical FIFO or a writer identity. The A2b23 log does not dump all 12 TOC pairs, so it cannot allocate every logical client's physical pair.",
+      "matched_physical_pair": {
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "tx": 512,
+        "tx_bytes": 1784
+      },
+      "toc_count": 12
+    },
+    "non_rpm_smem_native_transport_count": 3,
+    "non_rpm_smem_native_transports": [
+      {
+        "name": "qcom,glink-smem-native-xprt-modem@86000000",
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "name": "qcom,glink-smem-native-xprt-adsp@86000000",
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "name": "qcom,glink-smem-native-xprt-dsps@86000000",
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      }
+    ],
+    "pvt1_dtb": {
+      "compatible": [
+        "qcom,glink-rpm-native-xprt"
+      ],
+      "interrupts": [
+        0,
+        168,
+        1
+      ],
+      "irq_mask": 1,
+      "node": "qcom,glink-smem-native-xprt-rpm@778000",
+      "reg_names": [
+        "msgram",
+        "irq-reg-base"
+      ],
+      "reg_ranges": [
+        [
+          7831552,
+          28672
+        ],
+        [
+          395382792,
+          4
+        ]
+      ],
+      "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "smem_aux_mem1": [
+        7831552,
+        28672
+      ]
+    },
+    "rpm_native_node_count": 1,
+    "transport_nodes": [
+      {
+        "compatible": [
+          "qcom,glink-smem-native-xprt"
+        ],
+        "name": "qcom,glink-smem-native-xprt-modem@86000000",
+        "reg_names": [
+          "smem",
+          "irq-reg-base"
+        ],
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "compatible": [
+          "qcom,glink-smem-native-xprt"
+        ],
+        "name": "qcom,glink-smem-native-xprt-adsp@86000000",
+        "reg_names": [
+          "smem",
+          "irq-reg-base"
+        ],
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "compatible": [
+          "qcom,glink-smem-native-xprt"
+        ],
+        "name": "qcom,glink-smem-native-xprt-dsps@86000000",
+        "reg_names": [
+          "smem",
+          "irq-reg-base"
+        ],
+        "reg_ranges": [
+          [
+            2248146944,
+            2097152
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "compatible": [
+          "qcom,glink-rpm-native-xprt"
+        ],
+        "name": "qcom,glink-smem-native-xprt-rpm@778000",
+        "reg_names": [
+          "msgram",
+          "irq-reg-base"
+        ],
+        "reg_ranges": [
+          [
+            7831552,
+            28672
+          ],
+          [
+            395382792,
+            4
+          ]
+        ]
+      },
+      {
+        "compatible": [
+          "qcom,glink-mailbox-xprt"
+        ],
+        "name": "qcom,glink-mailbox-xprt-spss@1d05008",
+        "reg_names": [
+          "mbox-loc-addr",
+          "mbox-loc-size",
+          "irq-reg-base",
+          "irq-rx-reset"
+        ],
+        "reg_ranges": [
+          [
+            30429192,
+            8
+          ],
+          [
+            30429200,
+            4
+          ],
+          [
+            30429212,
+            4
+          ],
+          [
+            30433288,
+            4
+          ]
+        ]
+      },
+      {
+        "compatible": [
+          "qcom,glink-spi-xprt"
+        ],
+        "name": "qcom,glink-spi-xprt-wdsp",
+        "reg_names": [],
+        "reg_ranges": []
+      }
+    ]
+  },
+  "hardware_access": false,
+  "kind": "cheeseburger-gpu-a2b28-rpm-fifo-allocation-audit",
+  "live_device_identity": {
+    "conclusion": "Live GPT metadata in LUN4 has the same rpm/tz/hyp/pmic/abl/devcfg names, start sectors and block counts as the 200908 settings, but no live XBL/TZ/RPM/ABL body hash or version string was read. The XBL partition is on physical partition 1, which is absent from this capture. Hash-verified 200908 OPS artifacts therefore remain candidates, not a proven match to the currently booted device images; the previous MODEM/200908 segment match does not cover these partitions.",
+    "gpt_audit": {
+      "checks": {
+        "all_metadata_reads_outside_usable_partitions": true,
+        "filesystem_verified": false,
+        "firmware_body_read": false,
+        "partition_size_is_0x6e00000": true,
+        "primary_backup_crc_and_entries_match": true,
+        "sysfs_partition_number_matches_gpt": true,
+        "sysfs_start_size_match_gpt": true,
+        "two_by_name_aliases_present_and_equal": true
+      },
+      "path": "img/ab-runs/a0-modem-evidence-20261227/a0-modem-gpt.json",
+      "read_bytes": 28672,
+      "sha256": "303e3be6b61478dd0902fed2568283d1a4208d803ab746750295121de007273e"
+    },
+    "live_body_hash_matches_ops": null,
+    "partition_comparison": [
+      {
+        "blocks": 2048,
+        "blocks_match": true,
+        "filename": "abl.elf",
+        "label": "abl",
+        "live_blocks": 2048,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 44554,
+        "live_partition_present": true,
+        "ops_padded_sha256": "e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063",
+        "physical_partition_number": 4,
+        "size_in_KB": "8192.0",
+        "start_sector": 44554,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 32,
+        "blocks_match": true,
+        "filename": "devcfg.mbn",
+        "label": "devcfg",
+        "live_blocks": 32,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 900657,
+        "live_partition_present": true,
+        "ops_padded_sha256": "fc39f9a6f99c77514c24d5501eddce3fcc0f769dcf5720cb462a579229bfc4fd",
+        "physical_partition_number": 4,
+        "size_in_KB": "128.0",
+        "start_sector": 900657,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 128,
+        "blocks_match": true,
+        "filename": "hyp.mbn",
+        "label": "hyp",
+        "live_blocks": 128,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 1286,
+        "live_partition_present": true,
+        "ops_padded_sha256": "2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936",
+        "physical_partition_number": 4,
+        "size_in_KB": "512.0",
+        "start_sector": 1286,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 128,
+        "blocks_match": true,
+        "filename": "pmic.elf",
+        "label": "pmic",
+        "live_blocks": 128,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 1546,
+        "live_partition_present": true,
+        "ops_padded_sha256": "70869a26468f0f52860b3df171d807ce97fd84ceab46762aa39e58a89d4c94d4",
+        "physical_partition_number": 4,
+        "size_in_KB": "512.0",
+        "start_sector": 1546,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 128,
+        "blocks_match": true,
+        "filename": "rpm.mbn",
+        "label": "rpm",
+        "live_blocks": 128,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 6,
+        "live_partition_present": true,
+        "ops_padded_sha256": "09c60b27cd91d91e4fc1b55c394b4cc7dcd7e43367bc3cbabe842cee89229553",
+        "physical_partition_number": 4,
+        "size_in_KB": "512.0",
+        "start_sector": 6,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 512,
+        "blocks_match": true,
+        "filename": "tz.mbn",
+        "label": "tz",
+        "live_blocks": 512,
+        "live_body_sha256": null,
+        "live_evidence_available": true,
+        "live_first_lba": 262,
+        "live_partition_present": true,
+        "ops_padded_sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+        "physical_partition_number": 4,
+        "size_in_KB": "2048.0",
+        "start_sector": 262,
+        "start_sector_match": true
+      },
+      {
+        "blocks": 0,
+        "blocks_match": null,
+        "filename": "xbl.elf",
+        "label": "xbl",
+        "live_body_sha256": null,
+        "live_evidence_available": false,
+        "live_partition_present": null,
+        "ops_padded_sha256": "ab913e29c4b554fa8bd65f379a9a818f776edca5c46603de27ac8cf42305288f",
+        "physical_partition_number": 1,
+        "reason": "A0 GPT capture covers physical partition 4 (/dev/block/sde) only",
+        "size_in_KB": "0",
+        "start_sector": 6,
+        "start_sector_match": null
+      }
+    ],
+    "settings_xml": {
+      "path": "img/ab-runs/a3-inspect-923d3616-20261227-1715/offline-rescue-200908/settings.xml",
+      "sha256": "45813225637db6a86e37933552ea6f6ce3c3c3a4a5443a6bff5d008f5e85b94c"
+    }
+  },
+  "new_image": false,
+  "next_experiment": {
+    "acceptable_new_runtime_value": "Only a trace/owner handoff that identifies the writer or establishes secure-world quiescence/release can change either global gate. Until then keep the current image off hardware and pursue independent GPU host-side or build compatibility work.",
+    "do_not_repeat": [
+      "UEFI memory-map coverage snapshots",
+      "FIFO index baseline snapshots without writer identity",
+      "A2b14 PMIC S1 configuration rereads",
+      "A2b23 VERSION/OPEN handshake only to re-prove the same pair"
+    ]
+  },
+  "peer_and_tz_static_scope": {
+    "fifo_identifier_presence_by_candidate_image": {
+      "abl": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "cmnlib": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "cmnlib64": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "devcfg": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "hyp": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "keymaster": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "pmic": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "rpm": {
+        "rx_fifo_id": 2,
+        "rx_read_index": 0,
+        "toc_id": 2,
+        "tx_fifo_id": 2,
+        "tx_write_index": 0
+      },
+      "tz": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      },
+      "xbl": {
+        "rx_fifo_id": 0,
+        "rx_read_index": 0,
+        "toc_id": 0,
+        "tx_fifo_id": 0,
+        "tx_write_index": 0
+      }
+    },
+    "rpm_peer_image": {
+      "fifo_id_offsets": {
+        "rx_fifo_id": [
+          142612,
+          142788
+        ],
+        "toc_id": [
+          29380,
+          161528
+        ],
+        "tx_fifo_id": [
+          142616,
+          142776
+        ]
+      },
+      "interpretation": "The RPM candidate image contains the exact RPM TOC, TX FIFO and RX FIFO IDs, supporting that this ID pair belongs to the RPM peer protocol. Raw identifier presence is not a runtime writer trace.",
+      "path": "img/a7-boot-handoff-20261228/extracted-boot/rpm.mbn",
+      "sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044"
+    },
+    "tz_static_image": {
+      "direct_fifo_id_words_present": false,
+      "fifo_id_word_offsets": {
+        "rx_fifo_id": [],
+        "rx_read_index": [],
+        "rx_write_index": [],
+        "toc_id": [],
+        "tx_fifo_id": [],
+        "tx_read_index": [],
+        "tx_write_index": []
+      },
+      "fifo_index_word_offsets_present": false,
+      "interpretation": "TZ contains RPM service-name code references and a static 0x778000/0x77ef00 pair, but no direct little-endian TOC/TX/RX FIFO ID or FIFO index address words were found. This cannot prove it never computes or accesses the same ring, and it does not prove that it writes 0x778204/0x778900 in this boot.",
+      "msgram_toc_qword_pair": {
+        "file_offsets": [
+          1164736
+        ],
+        "meaning": "static data pair; it is consistent with RPM msgram/TOC addresses but its runtime use is unproven",
+        "values": [
+          7831552,
+          7859968
+        ],
+        "virtual_addresses": [
+          470836672
+        ]
+      },
+      "path": "img/a7-boot-handoff-20261228/extracted-boot/tz.mbn",
+      "rpm_edge_code_refs": [
+        {
+          "add_pc": 470005996,
+          "adrp_pc": 470005976,
+          "string": "rpm",
+          "string_va": 470631928
+        },
+        {
+          "add_pc": 470006296,
+          "adrp_pc": 470006280,
+          "string": "rpm",
+          "string_va": 470631928
+        }
+      ],
+      "rpm_requests_code_refs": [
+        {
+          "add_pc": 470005992,
+          "adrp_pc": 470005972,
+          "string": "rpm_requests",
+          "string_va": 470634751
+        }
+      ],
+      "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335"
+    }
+  },
+  "repo_files": {
+    "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
+    "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
+    "scripts/unixnu/devicetree.py": "bf615da08bae24db72c09e08f9ac00b1062172e98ad13eb89b57ddaeace1ed65",
+    "tools/a540/a2b26_rpm_handoff_audit.py": "37c5e2f3f83640e4615a2336eab84b32431e992be825f0d41aa360ea70e6f2e2",
+    "tools/a540/a2b27_rpm_boot_chain_audit.py": "1cc842ed6944d3064fe34f6c62b70473ecb19a7cf51f625f0bebda7e813fcd24",
+    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "cbf056681fd81663d1f1daed849d14924b44dfc9bc1a7a6363fc1ec7916beb45"
+  },
+  "required_new_evidence": [
+    "A same-boot writer-identity trace for 0x778204 and 0x778900 (hardware/XPU trace or equivalent), or an explicit predecessor release/quiescence record for the RPM AP endpoint.",
+    "Secure-world/TZ build-time or runtime channel binding that proves whether TZ's rpm_requests path is inactive, uses a different transport, or shares the 0x778000 RPM pair, plus an explicit release handshake if shared.",
+    "A read-only current-device XBL/TZ/RPM/ABL partition body/version identity source (or explicit signed version readout) if candidate-image identity is needed for safety decisions."
+  ],
+  "review_base_commit": "deb7c93faf18d1cc0b1f35ee6fc77bba01841ed5",
+  "runtime_write_permit": false,
+  "schema": 1,
+  "status": "offline-physical-pair-established-live-image-and-runtime-writer-unproven"
+}
