@@ -122,6 +122,16 @@ rejection; handshake-only complete VERSION/OPEN/ACK flow; low-level resource
 frame rejection with zero ring writes; and the default-off/mutually-exclusive
 A2b.24 gate table.
 
+Validation on GPU commit `f2df3e96`: Windows `tests/a540` passed **309/309**,
+`tests/build/test_cheeseburger*.py` passed **110/110**, and the Zig
+`-Wall -Wextra -Werror` host binaries for the session, dispatch, reassembly,
+ring and RX classifier all ran PASS.  Mac GPU worktree
+`/Users/lss/ios16/UniXNU-gpu` passed `tests/a540` **309 OK** (6 external-input
+skips), build tests **110 OK** (3 platform skips), and
+`scripts/build-cheeseburger-input.py` completed the arm64 Native `-Werror`
+object audit plus all 29 host cores (archive SHA-256
+`f0221f671af293d27dd12dc24da8e752384473bd54944089c339191390e22f81`).
+
 No new on-device admission is granted by this document.  The next real-device
 experiment still requires an independently audited single RPM owner/transport
 and baseline handoff; without it the only safe action remains offline fake
