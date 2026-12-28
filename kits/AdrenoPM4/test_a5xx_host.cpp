@@ -62,7 +62,7 @@ int main()
 
     Ring16 ring_one(2u, 10u);
     const auto one_before = ring_one.storage();
-    CHECK(ring_one.allocate(&nop, 1u) == Status::RingFull);
+    CHECK(ring_one.allocate(nops, 8u) == Status::RingFull);
     CHECK(ring_one.wptr() == 2u && ring_one.storage() == one_before);
     const uint32_t seven_nops[7] = {nop, nop, nop, nop, nop, nop, nop};
     RingReservation one_reservation{};
