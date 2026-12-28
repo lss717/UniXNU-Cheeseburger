@@ -135,19 +135,32 @@ class RpmSessionArbiterTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             "class RpmSharedEntry", "acquireProduction",
-            "RpmSessionRole::Production", "sendVersionRequest",
-            "QueueNotEmpty", "QueueInvalid", "QueueUnstable",
+            "RpmSessionRole::Production", "ensureExclusive",
+            "validForGrant", "releaseGrant", "sendVersionRequest",
+            "SlotRefused", "QueueNotEmpty", "QueueInvalid", "QueueUnstable",
             "UnknownChannelData", "UnknownControl", "UnmatchedReply",
-            "ConsumerMismatch", "ConsumerPending", "ReplyPending",
-            "abandon()", "release()", "releaseOwned(RpmSessionRole::Production)",
-            "commitRxTail", "NoFrame",
+            "UnroutableChannel", "StaleLease", "ConsumerMismatch",
+            "ConsumerPending", "ReplyPending", "abandon()", "release()",
+            "ownsSession()", "NoFrame",
         ):
             self.assertIn(token, entry)
-        # The facade never clears/reset an index and never maps real MMIO.
-        for forbidden in ("0x778204", "0x778900", "resetForNewOwner",
-                          "readMmio", "writeMmio", "IODeviceMemory",
-                          "IOMemoryMap", "fastboot", "subprocess"):
+        # The facade never clears/resets an index, never silently swallows
+        # another channel's data, and never maps real MMIO.
+        for forbidden in ("commitRxTail", "0x778204", "0x778900",
+                          "resetForNewOwner", "readMmio", "writeMmio",
+                          "IODeviceMemory", "IOMemoryMap", "fastboot",
+                          "subprocess"):
             self.assertNotIn(forbidden, entry)
+        # Status: host-verified only; Native does not include it yet.
+        self.assertIn("Native\n// (NativeCheeseburgerInput.cpp)", entry)
+        native = (ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
+            encoding="utf-8")
+        self.assertNotIn("CheeseburgerRpmSharedEntryCore.h", native)
+        slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
+            encoding="utf-8")
+        for token in ("ensureExclusive", "validForGrant", "releaseGrant",
+                      "grant_token_", "grant_counter_"):
+            self.assertIn(token, slot)
 
 
 if __name__ == "__main__":

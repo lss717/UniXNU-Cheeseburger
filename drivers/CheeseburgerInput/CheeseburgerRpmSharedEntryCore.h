@@ -5,6 +5,18 @@
 // mainline arbitration slot (RpmSessionSlot) and the single ring owner
 // session (RpmOwnerSessionCore) instead of adding a second reader/writer.
 //
+// Wiring status: this header is currently host-verified only.  Native
+// (NativeCheeseburgerInput.cpp) still drives W1/A2b24 directly through the
+// same slot and session and does not include this file yet; the shipped
+// arbiter keeps the Production backend disabled and all evidence false.
+//
+// Concurrency: not internally locked, the same contract as RpmSessionSlot
+// and RpmOwnerSessionCore.  All existing Native RPM entry points (w1RpmScan,
+// w1RpmOpen, w1RpmVote and w1RpmA2b24HandshakeOnce) run on the single
+// inputThread kernel thread.  A future multi-threaded consumer must add one
+// external lock around the shared entry and must not call the session/slot
+// directly; the registration gate cannot make a non-serialized owner safe.
+//
 // Rules enforced here:
 //   * admission is the Production role only (the shipped arbiter keeps the
 //     production backend disabled and every owner-evidence claim false);
@@ -12,10 +24,11 @@
 //     pairs.  A non-empty, unaligned or changing queue is treated as a
 //     previous/active session and stops immediately with zero writes.  This
 //     facade never resets a queue index;
-//   * once the peer has opened rpm_requests (remote rcid known), a data
-//     frame on another rcid of the same GLINK edge is consumed as unrelated
-//     channel traffic: its RX tail is committed, no reply is queued and it is
-//     never reported as an rpm_requests reply or ACK;
+//   * glink_ssr OPEN and other non-rpm_requests control frames are handled by
+//     the existing session classification (ignored, no ACK, tail committed),
+//     exactly as observed in A2b23.  Data frames on another rcid are NOT
+//     silently consumed: this phase has no legitimate route for them, so
+//     they stop the shared entry with the RX tail untouched;
 //   * only one resource request can be in flight.  The reply is delivered
 //     only to the consumer that submitted the matching message id;
 //   * release/abandon drops the lease without touching TX/RX indices.
@@ -43,8 +56,6 @@ using cheeseburger_rpm_ring::RpmFrameReadStatus;
 using cheeseburger_rpm_ring::RpmQueueState;
 using cheeseburger_rpm_ring::RpmRingFrame;
 using cheeseburger_rpm_ring::RpmRingOps;
-using cheeseburger_rpm_ring::RpmRxCommitResult;
-using cheeseburger_rpm_ring::RpmRxCommitStatus;
 using cheeseburger_rpm_ring::RpmTxReason;
 using cheeseburger_rpm_ring::RpmTxResult;
 using cheeseburger_rpm_rx::RpmRxFrame;
@@ -118,6 +129,8 @@ enum class RpmSharedBlocker : uint8_t {
     ReplyPending,
     ConsumerMismatch,
     UnmatchedReply,
+    UnroutableChannel,
+    StaleLease,
     ReleaseBlocked,
     Stopped,
     Count,
@@ -146,6 +159,8 @@ static inline const char *rpmSharedBlockerName(RpmSharedBlocker blocker)
     case RpmSharedBlocker::ReplyPending: return "reply-pending";
     case RpmSharedBlocker::ConsumerMismatch: return "consumer-mismatch";
     case RpmSharedBlocker::UnmatchedReply: return "unmatched-reply";
+    case RpmSharedBlocker::UnroutableChannel: return "unroutable-channel";
+    case RpmSharedBlocker::StaleLease: return "stale-lease";
     case RpmSharedBlocker::ReleaseBlocked: return "release-blocked";
     case RpmSharedBlocker::Stopped: return "stopped";
     default: return "invalid";
@@ -240,55 +255,77 @@ public:
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
-        if (!slot_->ensure(RpmSessionRole::Production, &last_slot_blocker_)) {
+        // Another live entry (or a diagnostic role) already holds this slot.
+        // Never reuse its lease: a same-role ensure() would otherwise let a
+        // second facade appear to acquire and then clean up the first one.
+        if (slot_->valid()) {
+            last_blocker_ = RpmSharedBlocker::SlotRefused;
+            last_slot_blocker_ = RpmSessionBlocker::Contended;
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        uint32_t token = 0u;
+        if (!slot_->ensureExclusive(RpmSessionRole::Production, &token,
+                                    &last_slot_blocker_) ||
+            token == 0u) {
             last_blocker_ = RpmSharedBlocker::SlotRefused;
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
+        slot_token_ = token;
+        // The claim below is the session's only admission point.  If it
+        // fails, another owner holds the session: undo only our own slot
+        // grant and never touch that session.
         if (!session_->claimExclusiveAccess()) {
+            (void)slot_->releaseGrant(RpmSessionRole::Production,
+                                      slot_token_);
+            slot_token_ = 0u;
             last_blocker_ = RpmSharedBlocker::ExclusiveAccessBusy;
-            (void)slot_->releaseOwned(RpmSessionRole::Production);
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
+        session_claimed_ = true;
         // Read-only queue gate before enabling/binding anything.  A dirty or
         // unstable pair means a previous or concurrent session may still own
         // this FIFO.  Stop with zero writes and never clear an index.
         const RpmQueueState q = cheeseburger_rpm_ring::readQueues(ops, layout);
         if (!q.stable) {
             last_blocker_ = RpmSharedBlocker::QueueUnstable;
-            releaseAcquisition();
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
         if (!q.tx_valid || !q.rx_valid) {
             last_blocker_ = RpmSharedBlocker::QueueInvalid;
-            releaseAcquisition();
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
         if (q.tx_pending != 0u || q.rx_pending != 0u) {
             last_blocker_ = RpmSharedBlocker::QueueNotEmpty;
-            releaseAcquisition();
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
         if (!session_->enableProduction(true)) {
             last_blocker_ = RpmSharedBlocker::ProductionEnableRefused;
-            releaseAcquisition();
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
+        session_enabled_ = true;
         if (!session_->bindProduction(ops, layout)) {
             last_blocker_ = RpmSharedBlocker::BindRefused;
             (void)session_->enableProduction(false);
-            releaseAcquisition();
+            session_enabled_ = false;
+            releaseOwnedGrant();
             stage_ = RpmSharedStage::Stopped;
             return false;
         }
         ops_ = ops;
         layout_ = layout;
         have_layout_ = true;
+        owned_ = true;
         stage_ = RpmSharedStage::Acquired;
         return true;
     }
@@ -298,8 +335,7 @@ public:
     bool sendVersionRequest()
     {
         last_blocker_ = RpmSharedBlocker::None;
-        if (stage_ != RpmSharedStage::Acquired ||
-            !slot_->validFor(RpmSessionRole::Production) ||
+        if (stage_ != RpmSharedStage::Acquired || !ownsSession() ||
             !session_->productionEnabled()) {
             last_blocker_ = RpmSharedBlocker::InvalidStage;
             return false;
@@ -346,11 +382,17 @@ public:
             out.session_status = RpmSessionPollStatus::NoFrame;
             return out;
         }
-        if (!have_layout_ ||
-            !slot_->validFor(RpmSessionRole::Production)) {
-            fail();
+        if (!owned_ || !have_layout_) {
             out.event = RpmSharedEvent::Stopped;
             out.blocker = RpmSharedBlocker::NotOpen;
+            out.stopped = true;
+            out.stage = stage_;
+            return out;
+        }
+        if (!ownsSession()) {
+            last_blocker_ = RpmSharedBlocker::StaleLease;
+            out.event = RpmSharedEvent::Stopped;
+            out.blocker = RpmSharedBlocker::StaleLease;
             out.stopped = true;
             out.stage = stage_;
             return out;
@@ -392,24 +434,18 @@ public:
                      peek.kind == RpmRxFrameKind::CompleteReply) &&
                     remote != 0u && peek.p1 != remote;
                 if (other_channel_data) {
-                    const RpmRxCommitResult commit =
-                        cheeseburger_rpm_ring::commitRxTail(
-                            ops_, layout_, q.rx.tail, raw.bytes);
-                    if (commit.status != RpmRxCommitStatus::Committed) {
-                        fail();
-                        out.event = RpmSharedEvent::CommitUnknown;
-                        out.session_status = RpmSessionPollStatus::CommitUnknown;
-                        out.blocker = RpmSharedBlocker::ReleaseBlocked;
-                        out.stopped = true;
-                        out.stage = stage_;
-                        return out;
-                    }
+                    // No legitimate route exists yet for another GLINK
+                    // channel's data.  Do not swallow it: leave the frame in
+                    // the ring (RX tail untouched), report it and stop.
                     ++unknown_channel_data_;
                     last_other_rcid_ = peek.p1;
+                    fail();
                     out.event = RpmSharedEvent::UnknownChannelData;
-                    out.session_status = RpmSessionPollStatus::Committed;
+                    out.session_status = RpmSessionPollStatus::Stopped;
+                    out.blocker = RpmSharedBlocker::UnroutableChannel;
                     out.other_rcid = peek.p1;
-                    out.frame_committed = true;
+                    out.frame_committed = false;
+                    out.stopped = true;
                     out.stage = stage_;
                     return out;
                 }
@@ -539,8 +575,8 @@ public:
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
-        if (!slot_->validFor(RpmSessionRole::Production) ||
-            !session_->resourceSubmitEnabled() || session_->faulted() ||
+        if (!ownsSession() || !session_->resourceSubmitEnabled() ||
+            session_->faulted() ||
             session_->quarantined() || session_->replyPending() ||
             session_->reassemblyActive()) {
             last_blocker_ = RpmSharedBlocker::TransportRefused;
@@ -595,11 +631,16 @@ public:
         return true;
     }
 
-    // Clean release: only when no request/reply/reassembly is outstanding and
-    // the queue snapshot taken during unbind is empty.  Never resets indices.
+    // Clean release: only the current owner, only with nothing outstanding
+    // and an empty queue snapshot.  Never resets indices; a stale or failed
+    // entry returns false without touching the session or slot.
     bool release()
     {
         last_blocker_ = RpmSharedBlocker::None;
+        if (!ownsSession()) {
+            last_blocker_ = RpmSharedBlocker::StaleLease;
+            return false;
+        }
         if (stage_ != RpmSharedStage::VersionSent &&
             stage_ != RpmSharedStage::LocalOpenSent &&
             stage_ != RpmSharedStage::Open &&
@@ -615,10 +656,14 @@ public:
             !session_->enableProduction(false)) {
             clean = false;
         }
+        session_enabled_ = false;
         if (session_->exclusiveAccessClaimed())
             (void)session_->releaseExclusiveAccess();
+        session_claimed_ = false;
         const bool released =
-            slot_->releaseOwned(RpmSessionRole::Production);
+            slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
+        slot_token_ = 0u;
+        owned_ = false;
         stage_ = RpmSharedStage::Released;
         if (!released) clean = false;
         if (!clean) last_blocker_ = RpmSharedBlocker::ReleaseBlocked;
@@ -626,13 +671,13 @@ public:
         return clean;
     }
 
-    // Abandon after timeout or an unresolved transaction.  The lease and
-    // mapping go away; the session stays faulted/stopped and cannot be
-    // re-acquired this boot because the slot records the attempt.
+    // Abandon after timeout or an unresolved transaction.  Only the current
+    // owner may do this; the lease and mapping go away, the session stays
+    // faulted/stopped and the slot records the attempt.  Repeated abandon()
+    // calls from the same or a stale object are no-ops.
     bool abandon()
     {
-        if (stage_ == RpmSharedStage::Closed ||
-            stage_ == RpmSharedStage::Released)
+        if (!ownsSession())
             return false;
         if (session_ != nullptr) {
             if (session_->bound()) session_->unbind();
@@ -641,10 +686,13 @@ public:
             if (session_->exclusiveAccessClaimed())
                 (void)session_->releaseExclusiveAccess();
         }
-        bool released = false;
-        if (slot_ != nullptr)
-            released =
-                slot_->releaseOwned(RpmSessionRole::Production);
+        session_claimed_ = false;
+        session_enabled_ = false;
+        const bool released =
+            slot_ != nullptr &&
+            slot_->releaseGrant(RpmSessionRole::Production, slot_token_);
+        slot_token_ = 0u;
+        owned_ = false;
         stage_ = RpmSharedStage::Released;
         ++releases_;
         return released;
@@ -706,13 +754,26 @@ private:
         stage_ = RpmSharedStage::Stopped;
     }
 
-    void releaseAcquisition()
+    bool ownsSession() const
     {
-        if (session_ != nullptr &&
+        return owned_ && slot_token_ != 0u && slot_ != nullptr &&
+               session_ != nullptr &&
+               slot_->validForGrant(RpmSessionRole::Production,
+                                    slot_token_) &&
+               session_->exclusiveAccessClaimed();
+    }
+
+    void releaseOwnedGrant()
+    {
+        if (session_ != nullptr && session_claimed_ &&
             session_->exclusiveAccessClaimed())
             (void)session_->releaseExclusiveAccess();
-        if (slot_ != nullptr)
-            (void)slot_->releaseOwned(RpmSessionRole::Production);
+        session_claimed_ = false;
+        if (slot_ != nullptr && slot_token_ != 0u)
+            (void)slot_->releaseGrant(RpmSessionRole::Production,
+                                      slot_token_);
+        slot_token_ = 0u;
+        owned_ = false;
     }
 
     RpmSharedEvent classifyCommitted(RpmSharedPollResult &out)
@@ -762,6 +823,10 @@ private:
     RpmRingOps ops_ = {};
     cb_smem::RpmLayout layout_ = {};
     bool have_layout_ = false;
+    uint32_t slot_token_ = 0u;
+    bool owned_ = false;
+    bool session_claimed_ = false;
+    bool session_enabled_ = false;
     RpmSharedStage stage_ = RpmSharedStage::Closed;
     RpmSharedBlocker last_blocker_ = RpmSharedBlocker::None;
     RpmSessionBlocker last_slot_blocker_ = RpmSessionBlocker::None;

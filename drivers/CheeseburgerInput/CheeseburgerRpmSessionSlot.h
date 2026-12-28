@@ -64,6 +64,7 @@ public:
                      : arbiter_->acquireProduction(blocker);
         if (!lease_.valid())
             return false;
+        grant_token_ = 0u;
         if (lease_.role() != requested) {
             // Defensive: an arbiter must never hand back a different role.
             (void)lease_.release();
@@ -72,6 +73,73 @@ public:
             return false;
         }
         return true;
+    }
+
+    // Exclusive grant used by multi-entry owners (e.g. the shared RPM
+    // facade).  Unlike ensure(), this never reuses an existing same-role
+    // lease: the caller gets a token that is required for every later check
+    // and release.  A second entry on the same slot is refused without
+    // touching the first owner's lease.
+    bool ensureExclusive(RpmSessionRole requested, uint32_t *token,
+                         RpmSessionBlocker *blocker = nullptr)
+    {
+        if (token != nullptr) *token = 0u;
+        if (blocker != nullptr) *blocker = RpmSessionBlocker::None;
+        if (token == nullptr || !isRole(requested)) {
+            if (blocker != nullptr) *blocker = RpmSessionBlocker::InvalidArgument;
+            return false;
+        }
+        if (lease_.valid()) {
+            if (blocker != nullptr) *blocker = RpmSessionBlocker::Contended;
+            return false;
+        }
+        if (arbiter_ == nullptr) {
+            if (blocker != nullptr) *blocker = RpmSessionBlocker::InvalidArgument;
+            return false;
+        }
+        const uint32_t bit = roleBit(requested);
+        if ((attempted_mask_ & bit) != 0u) {
+            if (blocker != nullptr) *blocker = RpmSessionBlocker::Contended;
+            return false;
+        }
+        attempted_mask_ |= bit;
+        RpmTransportLease acquired =
+            (requested == RpmSessionRole::W1Diagnostic)
+                ? arbiter_->acquireDiagnostic(blocker)
+                : arbiter_->acquireProduction(blocker);
+        if (!acquired.valid())
+            return false;
+        if (acquired.role() != requested) {
+            (void)acquired.release();
+            if (blocker != nullptr) *blocker = RpmSessionBlocker::StaleLease;
+            return false;
+        }
+        lease_ = acquired;
+        uint32_t value = 0u;
+        do {
+            value = ++grant_counter_;
+        } while (value == 0u);
+        grant_token_ = value;
+        *token = value;
+        return true;
+    }
+
+    bool validForGrant(RpmSessionRole requested, uint32_t token) const
+    {
+        return token != 0u && grant_token_ == token &&
+               lease_.valid() && lease_.role() == requested;
+    }
+
+    bool releaseGrant(RpmSessionRole requested, uint32_t token)
+    {
+        if (!validForGrant(requested, token))
+            return false;
+        const bool released = lease_.release();
+        if (released) {
+            lease_ = RpmTransportLease();
+            grant_token_ = 0u;
+        }
+        return released;
     }
 
     bool valid() const { return lease_.valid(); }
@@ -94,8 +162,10 @@ public:
         if (!validFor(requested))
             return false;
         const bool released = lease_.release();
-        if (released)
+        if (released) {
             lease_ = RpmTransportLease();
+            grant_token_ = 0u;
+        }
         return released;
     }
 
@@ -133,6 +203,8 @@ private:
 
     RpmSessionArbiter *arbiter_ = nullptr;
     RpmTransportLease lease_;
+    uint32_t grant_counter_ = 0u;
+    uint32_t grant_token_ = 0u;
     uint32_t attempted_mask_ = 0u;
 };
 

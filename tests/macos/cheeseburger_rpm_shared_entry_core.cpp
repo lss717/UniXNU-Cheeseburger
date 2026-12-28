@@ -120,11 +120,9 @@ struct Fixture {
     }
 };
 
-// Drive the sanitized A2b.23 handshake through the shared entry.
-static void openLink(Fixture &f)
+// Drive the sanitized A2b.23 handshake from an already acquired entry.
+static void openLinkFromAcquired(Fixture &f)
 {
-    assert(f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
-    assert(f.fake.write_calls == 0u);
     assert(f.entry.sendVersionRequest());
     assert(f.fake.raw(f.fake.layout.tx) == 0u &&
            f.fake.raw(f.fake.layout.tx + 4u) == 8u);
@@ -169,6 +167,13 @@ static void openLink(Fixture &f)
     assert(f.session.openReady());
 }
 
+static void openLink(Fixture &f)
+{
+    assert(f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
+    assert(f.fake.write_calls == 0u);
+    openLinkFromAcquired(f);
+}
+
 static bool submitMx(Fixture &f, rpmshared::RpmConsumer consumer,
                      uint32_t message_id)
 {
@@ -196,27 +201,11 @@ static void test_replay_capture_and_reply_routing()
     Fixture f(true);
     openLink(f);
 
-    // Sanitized CB-WV metadata: after the handshake the TX head was 0x30 and
-    // RX consumed through 0x48 in the on-device log.  The exact byte totals
-    // here differ (synthetic payloads), but all frames are consumed once.
+    // Sanitized CB-WV metadata: the peer's glink_ssr OPEN (rcid 4) was
+    // ignored without ACK during openLink; rpm_requests uses rcid 3.
     assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
     assert(f.session.remoteRcid() == 3u);
     assert(f.entry.unknownControlCount() == 1u);
-
-    // Unrelated channel data (rcid 4, not rpm_requests) is consumed by the
-    // shared entry, never queued as a reply and never ACKed.
-    const uint32_t writes_before = f.fake.write_calls;
-    const uint32_t tx_head_before = f.fake.raw(f.fake.layout.tx + 4u);
-    const std::vector<uint8_t> stray = innerReply(1u);
-    push(f.fake, dataFrame(4u, 0u, 9u, stray.data(), 20u, 0u));
-    rpmshared::RpmSharedPollResult r = f.entry.poll();
-    assert(r.event == rpmshared::RpmSharedEvent::UnknownChannelData &&
-           r.other_rcid == 4u && r.frame_committed);
-    assert(f.entry.unknownChannelDataCount() == 1u);
-    assert(!f.session.replyPending() && !f.session.reassemblyActive());
-    assert(f.session.openReady());
-    assert(f.fake.write_calls == writes_before + 1u);  // RX tail only
-    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
 
     // Wifi submits; Bluetooth cannot submit concurrently or steal the reply.
     assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 7u));
@@ -227,10 +216,9 @@ static void test_replay_capture_and_reply_routing()
     assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::ConsumerPending);
     consumeTx(f.fake);
 
-    // A reply carrying a different message id is stale: stop, never deliver.
     const std::vector<uint8_t> expected = innerReply(7u);
     push(f.fake, dataFrame(3u, 0u, 9u, expected.data(), 20u, 0u));
-    r = f.entry.poll();
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
     assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
            r.reply_consumer == rpmshared::RpmConsumer::Wifi &&
            r.reply_message_id == 7u);
@@ -261,6 +249,157 @@ static void test_replay_capture_and_reply_routing()
     assert(f.entry.stopped());
     assert(!f.entry.receive(rpmshared::RpmConsumer::Gpu, words, 64u, &count));
     assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 11u));
+}
+
+static void test_other_channel_data_is_not_consumed()
+{
+    Fixture f(true);
+    openLink(f);
+
+    // glink_ssr OPEN was handled as OtherControlIgnored (committed, no ACK);
+    // it must be distinguished from data on that channel.
+    assert(f.entry.unknownControlCount() == 1u);
+    assert(!f.entry.stopped());
+
+    const uint32_t writes = f.fake.write_calls;
+    const uint32_t tx_head = f.fake.raw(f.fake.layout.tx + 4u);
+    const uint32_t rx_tail = f.fake.raw(f.fake.layout.rx);
+    const std::vector<uint8_t> stray = innerReply(1u);
+    push(f.fake, dataFrame(4u, 0u, 9u, stray.data(), 20u, 0u));
+    const uint32_t rx_head = f.fake.raw(f.fake.layout.rx + 4u);
+
+    // There is no legitimate route for rcid 4 data.  The entry must report
+    // it and stop without committing RX tail (the frame is preserved).
+    const rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::UnknownChannelData);
+    assert(r.other_rcid == 4u);
+    assert(!r.frame_committed);
+    assert(r.blocker == rpmshared::RpmSharedBlocker::UnroutableChannel);
+    assert(f.entry.stopped());
+    assert(f.entry.unknownChannelDataCount() == 1u);
+    assert(f.fake.write_calls == writes);
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head);
+    assert(f.fake.raw(f.fake.layout.rx) == rx_tail);
+    assert(f.fake.raw(f.fake.layout.rx + 4u) == rx_head);
+    assert(!f.session.replyPending() && !f.session.reassemblyActive());
+    assert(!submitMx(f, rpmshared::RpmConsumer::Wifi, 1u));
+    assert(f.entry.abandon());
+}
+
+static void test_session_isolation_between_entries()
+{
+    // (1) Same slot and session while A is Acquired: B must not reuse A's
+    // slot lease, must not release it, and must not clean up A's session.
+    // A then completes the handshake, one request/reply, and releases.
+    {
+        Fixture f(true);
+        assert(f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        rpmshared::RpmSharedEntry b(&f.slot, &f.session);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t reads = f.fake.read_calls;
+        assert(!b.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(b.lastBlocker() == rpmshared::RpmSharedBlocker::SlotRefused);
+        assert(b.lastSlotBlocker() == rpmslot::RpmSessionBlocker::Contended);
+        assert(!b.abandon());
+        assert(!b.release());
+        assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Acquired);
+        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.session.exclusiveAccessClaimed());
+
+        openLinkFromAcquired(f);
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+        assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 1u));
+        consumeTx(f.fake);
+        const std::vector<uint8_t> reply = innerReply(1u);
+        push(f.fake, dataFrame(3u, 0u, 9u, reply.data(), 20u, 0u));
+        rpmshared::RpmSharedPollResult r = f.entry.poll();
+        assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
+               r.reply_consumer == rpmshared::RpmConsumer::Wifi);
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
+                               &count));
+        assert(count == 5u && words[4] == 1u);
+        consumeTx(f.fake);
+        assert(f.entry.release());
+        assert(!f.slot.valid());
+        assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+
+        // Stale A object after release: all operations/cleanup are refused.
+        const uint32_t after = f.fake.write_calls;
+        assert(!f.entry.abandon());
+        assert(!f.entry.release());
+        assert(!submitMx(f, rpmshared::RpmConsumer::Wifi, 2u));
+        assert(f.entry.poll().event == rpmshared::RpmSharedEvent::Stopped);
+        assert(f.fake.write_calls == after);
+    }
+
+    // (2) Same slot, different session: B must be refused and must leave both
+    // A's lease and A's session untouched.
+    {
+        Fixture f(true);
+        openLink(f);
+        rpmsession::RpmOwnerSessionCore other;
+        rpmshared::RpmSharedEntry b(&f.slot, &other);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t reads = f.fake.read_calls;
+        assert(!b.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(!b.abandon());
+        assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
+        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.session.bound() && f.session.exclusiveAccessClaimed());
+        assert(!other.bound() && !other.exclusiveAccessClaimed());
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+        assert(f.entry.abandon());
+    }
+
+    // (3) Different slot/arbiter, same session: B acquires its own slot lease
+    // but cannot claim A's session.  Its cleanup may release only its own slot
+    // lease; B.abandon must not unbind or release A's session.
+    {
+        Fixture f(true);
+        openLink(f);
+        rpmslot::RpmSessionArbiter arbiter2(openPolicy());
+        rpmslot::RpmSessionSlot slot2(&arbiter2);
+        rpmshared::RpmSharedEntry b(&slot2, &f.session);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t reads = f.fake.read_calls;
+        assert(!b.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(b.lastBlocker() ==
+               rpmshared::RpmSharedBlocker::ExclusiveAccessBusy);
+        assert(!b.abandon());
+        assert(!slot2.valid());
+        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.session.bound() && f.session.exclusiveAccessClaimed());
+        assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+        assert(f.entry.abandon());
+    }
+
+    // (4) Old entry after a new owner acquires the same session through a
+    // fresh slot: the old object cannot poll, submit, release or abandon.
+    {
+        Fixture f(true);
+        openLink(f);
+        assert(f.entry.release());
+        rpmslot::RpmSessionSlot slot2(&f.arbiter);
+        rpmshared::RpmSharedEntry c(&slot2, &f.session);
+        assert(c.acquireProduction(f.fake.ops(), f.fake.layout));
+        const uint32_t writes = f.fake.write_calls;
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(!f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
+                                &count));
+        assert(!f.entry.abandon());
+        assert(!f.entry.release());
+        assert(f.entry.poll().event == rpmshared::RpmSharedEvent::Stopped);
+        assert(f.fake.write_calls == writes);
+        assert(slot2.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.session.exclusiveAccessClaimed());
+        assert(c.abandon());
+    }
 }
 
 static void test_old_session_and_index_anomalies()
@@ -442,6 +581,8 @@ int main()
 {
     test_default_policy_is_closed();
     test_replay_capture_and_reply_routing();
+    test_other_channel_data_is_not_consumed();
+    test_session_isolation_between_entries();
     test_old_session_and_index_anomalies();
     test_cross_generation_and_duplicate_open();
     test_role_conflict_and_timeout_release();
