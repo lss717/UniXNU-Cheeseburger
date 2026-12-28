@@ -3838,8 +3838,7 @@ void inputThread(void *context, wait_result_t)
     const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
                          btB3a == 1u;
     if (btB2On && btB3aOn) {
-        IOLog("CB-BT diag conflict b2=1 b3a=1 action=skip
-");
+        IOLog("CB-BT diag conflict b2=1 b3a=1 action=skip\n");
     } else if (btB3aOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
