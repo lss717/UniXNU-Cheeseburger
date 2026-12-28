@@ -77,6 +77,7 @@ class FixedRing {
 public:
     explicit FixedRing(uint32_t wptr = 0u, uint32_t rptr = 0u);
     Status reset(uint32_t wptr, uint32_t rptr);
+    Status set_rptr(uint32_t rptr);
 
     Status allocate(const uint32_t *words, size_t count, RingReservation *reservation = nullptr);
 
@@ -199,6 +200,7 @@ enum class CompletionEvent : uint8_t {
     RptrStaleGeneration,
     WritebackCompleted,
     WritebackIgnored,
+    WritebackAddressMismatch,
     WritebackQuarantined,
     WritebackDuplicate,
     WritebackMismatch,

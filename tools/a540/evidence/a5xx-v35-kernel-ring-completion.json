@@ -1,0 +1,496 @@
+{
+  "completion_model": {
+    "events": {
+      "completed_after_frame1_write": 1,
+      "completed_after_frame2_write": 2,
+      "completed_after_irq": 0,
+      "completed_after_rptr": 0,
+      "duplicate_frame1_write": "writeback_duplicate",
+      "frame1_irq": "irq_observed",
+      "frame1_rptr": "rptr_observed",
+      "frame1_write": "completed",
+      "frame2_write": "completed",
+      "late_frame1_irq": "irq_duplicate",
+      "late_frame2_irq_without_prior_irq": "irq_late_after_completion",
+      "released_range_count": 2,
+      "released_ranges": [
+        [
+          0,
+          21
+        ],
+        [
+          21,
+          42
+        ]
+      ],
+      "wrong_address": "writeback_address_mismatch",
+      "wrong_address_still_pending": true
+    },
+    "frame1": {
+      "kernel_wrapper": {
+        "context_eop": {
+          "address": 623361982468,
+          "flags": 2147483652,
+          "irq": true,
+          "value": 1879048193
+        },
+        "ib_dwords": 631,
+        "rb_eop": {
+          "address": 623361982472,
+          "value": 2415919105
+        },
+        "ref_wait_ts": {
+          "address": 623361982464,
+          "value": 257
+        },
+        "words": 21
+      },
+      "reference_wrapper_match": true,
+      "user_pipe_fence": {
+        "address": 517992087624,
+        "event": 4,
+        "flags": 4,
+        "value": 572653569
+      }
+    },
+    "frame2": {
+      "kernel_wrapper": {
+        "context_eop": {
+          "address": 623361982468,
+          "flags": 2147483652,
+          "irq": true,
+          "value": 1879048194
+        },
+        "ib_dwords": 631,
+        "rb_eop": {
+          "address": 623361982472,
+          "value": 2415919106
+        },
+        "ref_wait_ts": {
+          "address": 623361982464,
+          "value": 258
+        },
+        "words": 21
+      },
+      "user_pipe_fence": {
+        "address": 517992087624,
+        "event": 4,
+        "flags": 4,
+        "value": 572653570
+      }
+    },
+    "reopen": {
+      "new_completed_count": 1,
+      "new_generation": 1,
+      "new_task_pending_after_stale_write": true,
+      "new_write_after_reopen": "completed",
+      "old_generation": 0,
+      "old_irq_after_reopen": "irq_ignored",
+      "old_write_after_reopen": "writeback_ignored",
+      "stale_generation_events": 2
+    },
+    "rings": {
+      "capacity_dwords": 64,
+      "frame1": {
+        "dwords": 21,
+        "next_wptr": 21,
+        "start": 0
+      },
+      "frame2": {
+        "dwords": 21,
+        "next_wptr": 42,
+        "start": 21
+      },
+      "third_after_both": {
+        "next_wptr": 21,
+        "pad_index": 42,
+        "pad_skip": 21,
+        "start": 0,
+        "wrapped": true
+      },
+      "third_rejected_after_only_frame1_completion": true,
+      "third_rejected_before_completion": true
+    },
+    "timeout_isolation": {
+      "completed_count": 0,
+      "irq": "irq_observed",
+      "late_write": "writeback_quarantined",
+      "quarantined_ranges": [
+        [
+          0,
+          21
+        ]
+      ],
+      "timeout": "quarantined"
+    }
+  },
+  "completion_negative": {
+    "duplicate_kernel_event_rejected": true,
+    "extra_packet_rejected": true,
+    "missing_irq_rejected": true,
+    "truncated_wrapper_rejected": true,
+    "user_ib_length_mismatch_rejected": true,
+    "wrong_context_address_rejected": true
+  },
+  "kernel_wrapper": {
+    "completion_authority": "CPU-visible context/eoptimestamp writeback",
+    "context_timestamp_writer": "drawobj->timestamp",
+    "independent_reference_equal": true,
+    "irq_bit_set_in_packet": true,
+    "irq_role": "dispatcher notification only; never completes",
+    "kernel_seq_writer": "adreno_ringbuffer_addcmds:++_seq_cnt",
+    "packet_order": [
+      "nop+kgsl_start",
+      "indirect_buffer_pfe",
+      "nop+kgsl_end",
+      "cp_mem_write_ref_wait_ts",
+      "cp_event_write_context_eop_irq",
+      "cp_mem_write_rb_eop"
+    ],
+    "rb_timestamp_writer": "rb->timestamp",
+    "words": 21
+  },
+  "kind": "a5xx-v35-kernel-ring-completion-host",
+  "layouts": {
+    "layout_a": {
+      "changed_dword_indices": [
+        212,
+        213,
+        420,
+        421,
+        427,
+        428,
+        570,
+        571,
+        580,
+        581,
+        605,
+        606,
+        618,
+        619,
+        623,
+        624,
+        628,
+        629
+      ],
+      "command_words_sha256": "04305759ee12119652e4f53fca9f80c1676a4a095d187e34bb5555034f3c24b1",
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "pixel_30_17_rgba": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 4769437102336,
+        "index": 371390590976,
+        "marker": 517992087616,
+        "target": 78187487360,
+        "vertex": 224789041216,
+        "vs_code": 1250999894144
+      },
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        212,
+        420,
+        427,
+        570,
+        580,
+        605,
+        618,
+        623,
+        628
+      ],
+      "word_count": 631
+    },
+    "layout_b": {
+      "changed_dword_indices": [
+        212,
+        213,
+        421,
+        427,
+        428,
+        570,
+        571,
+        580,
+        581,
+        605,
+        606,
+        618,
+        619,
+        623,
+        624,
+        628,
+        629
+      ],
+      "command_words_sha256": "1968b240737ae205bfef6fec10d5c56e3ad21112867b9beafa356d6f8feafaf6",
+      "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "decoded_matches_reference": true,
+      "pixel_30_17_rgba": [
+        93,
+        100,
+        117,
+        255
+      ],
+      "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+      "resolved_iova": {
+        "fs_code": 777694498944,
+        "index": 217630703616,
+        "marker": 291498688640,
+        "target": 70866960576,
+        "vertex": 142325646272,
+        "vs_code": 691489734656
+      },
+      "row_tail_sentinels_intact": true,
+      "slot_word_indices": [
+        212,
+        420,
+        427,
+        570,
+        580,
+        605,
+        618,
+        623,
+        628
+      ],
+      "word_count": 631
+    }
+  },
+  "limitations": [
+    "host-only model; no IR3 CPU or GPU pixel execution",
+    "kernel wrapper is the fixed regular-context path; conditional WFI/profiling/secure/preemption packets are not emitted",
+    "user IB is the fixed V3.5 Mesa-style triangle; no texture/blend/depth/tiling",
+    "IRQ delivery, timeout and ring drain are injected host events; no real SMMU, hardware or firmware ownership",
+    "kernel memstore offsets are fixed host-model slots, not a claimed device IOVA"
+  ],
+  "negative_tests": {
+    "inline_shader_slot_rejected": true,
+    "missing_prep_lrz_rejected": true,
+    "read_only_atomic": true,
+    "read_only_rejected": true,
+    "source_slot_count": 9,
+    "source_slot_sites": [
+      "target",
+      "vs_object",
+      "fs_object",
+      "vertex_fetch0",
+      "vertex_fetch1",
+      "index",
+      "sysmem_flush_color",
+      "sysmem_flush_depth",
+      "completion_fence"
+    ],
+    "stale_generation_rejected": true,
+    "stale_plan_atomic": true,
+    "stale_plan_rejected": true,
+    "stale_slot_rejected": true,
+    "wrong_user_pipe_irq_rejected": true
+  },
+  "pollution_recovery": {
+    "critical_recovered": true,
+    "decoded_matches_reference": true,
+    "slot_word_indices": [
+      246,
+      454,
+      461,
+      604,
+      614,
+      639,
+      652,
+      657,
+      662
+    ],
+    "stream_sha256": "37006d5ca4eea10534f3a98a4029f13b25fda88d992f95e414e109dcadf7c4b0",
+    "word_count": 665
+  },
+  "prefix_tests": {
+    "1": {
+      "decoded_matches_reference": true,
+      "slot_word_indices": [
+        214,
+        422,
+        429,
+        572,
+        582,
+        607,
+        620,
+        625,
+        630
+      ],
+      "stream_sha256": "bec94379275addb4669bdc0372ea627dcc9ab2d5d8fe698c713c0e2470a52da6",
+      "word_count": 633
+    },
+    "5": {
+      "decoded_matches_reference": true,
+      "slot_word_indices": [
+        218,
+        426,
+        433,
+        576,
+        586,
+        611,
+        624,
+        629,
+        634
+      ],
+      "stream_sha256": "c7f702ece26b7b60ab5b825f7d4cafb2d9243781ecbfb561a9b0467c0e8412b7",
+      "word_count": 637
+    }
+  },
+  "provenance": {
+    "fixed_context_timestamp": "0x70000001",
+    "fixed_kernel_sequence": "0x101",
+    "fixed_rb_timestamp": "0x90000001",
+    "fixed_user_sequence": "0x22220001",
+    "note": "V3.5 adds the full fixed Mesa 25.0.7 A540 restore and the unconditional sysmem-prep LRZ flush, then models the LineageOS kernel ring wrapper and V1 completion boundary. All pixel/IRQ results are host-model evidence only.",
+    "program_evidence_path": "tools/a540/evidence/20g81-v3-program.json",
+    "program_evidence_sha256": "6fa68b4634285e87cbf1cc3fb7c7edb73427b3ea17892813261bcdf41b369408",
+    "v34_template_sha256": "862865a515e7c41eff00e84cf7d37dd2858f6b97b8f390739976c2be700f3fa3",
+    "v34_template_word_count": 549,
+    "v35_template_sha256": "1ae0794c65ca951a0b8c49f51286ec68da6461cebf58cec10d0e70ee86baf684",
+    "v35_template_word_count": 631
+  },
+  "qualification": {
+    "device_access": false,
+    "full_fixed_mesa_restore": true,
+    "gpu_execution_ready": false,
+    "hardware": false,
+    "ir3_execution_claimed": false,
+    "kernel_wrapper_independently_decoded": true,
+    "pixels": false,
+    "prep_lrz_flush_present": true,
+    "user_ib_separate_from_kernel_ring": true,
+    "v1_completion_model_connected": true,
+    "v34_fixed_vector_preserved": true
+  },
+  "schema": 1,
+  "template": {
+    "code_spans": [
+      [
+        437,
+        469
+      ],
+      [
+        473,
+        505
+      ]
+    ],
+    "event_sequence": [
+      {
+        "event": 38,
+        "flags": 38,
+        "offset": 165,
+        "payload_words": 1
+      },
+      {
+        "event": 25,
+        "flags": 25,
+        "offset": 171,
+        "payload_words": 1
+      },
+      {
+        "event": 38,
+        "flags": 38,
+        "offset": 612,
+        "payload_words": 1
+      },
+      {
+        "event": 29,
+        "flags": 29,
+        "offset": 616,
+        "payload_words": 4
+      },
+      {
+        "event": 28,
+        "flags": 28,
+        "offset": 621,
+        "payload_words": 4
+      },
+      {
+        "event": 4,
+        "flags": 4,
+        "offset": 626,
+        "payload_words": 4
+      }
+    ],
+    "restore_point_minmax": {
+      "expected": [
+        4290773008,
+        8
+      ],
+      "values": [
+        4290773008,
+        8
+      ]
+    },
+    "slot_sites": [
+      "target",
+      "vs_object",
+      "fs_object",
+      "vertex_fetch0",
+      "vertex_fetch1",
+      "index",
+      "sysmem_flush_color",
+      "sysmem_flush_depth",
+      "completion_fence"
+    ],
+    "slot_word_indices": [
+      212,
+      420,
+      427,
+      570,
+      580,
+      605,
+      618,
+      623,
+      628
+    ],
+    "state_spans": [
+      {
+        "end_word": 163,
+        "first_word": 0,
+        "name": "restore"
+      },
+      {
+        "end_word": 321,
+        "first_word": 163,
+        "name": "sysmem_prep"
+      },
+      {
+        "end_word": 375,
+        "first_word": 321,
+        "name": "draw_state"
+      },
+      {
+        "end_word": 591,
+        "first_word": 375,
+        "name": "program_vfd"
+      },
+      {
+        "end_word": 608,
+        "first_word": 591,
+        "name": "draw"
+      },
+      {
+        "end_word": 626,
+        "first_word": 608,
+        "name": "sysmem_fini"
+      },
+      {
+        "end_word": 631,
+        "first_word": 626,
+        "name": "fence"
+      }
+    ],
+    "stream_sha256": "1ae0794c65ca951a0b8c49f51286ec68da6461cebf58cec10d0e70ee86baf684",
+    "user_pipe_fence": {
+      "event": 4,
+      "flags": 4,
+      "irq_bit": false,
+      "packet_offset": 626
+    },
+    "word_count": 631
+  }
+}

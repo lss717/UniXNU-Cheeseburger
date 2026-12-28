@@ -143,6 +143,14 @@ Status FixedRing<Capacity>::reset(uint32_t wptr, uint32_t rptr)
 }
 
 template <uint32_t Capacity>
+Status FixedRing<Capacity>::set_rptr(uint32_t rptr)
+{
+    if (rptr >= Capacity) return Status::InvalidArgument;
+    rptr_ = rptr;
+    return Status::Ok;
+}
+
+template <uint32_t Capacity>
 Status FixedRing<Capacity>::plan(uint32_t dwords, Plan &out) const
 {
     if (dwords == 0u || dwords > Capacity - 2u)
@@ -489,6 +497,7 @@ const char *completion_event_name(CompletionEvent event)
     case CompletionEvent::RptrStaleGeneration: return "rptr_stale_generation";
     case CompletionEvent::WritebackCompleted: return "completed";
     case CompletionEvent::WritebackIgnored: return "writeback_ignored";
+    case CompletionEvent::WritebackAddressMismatch: return "writeback_address_mismatch";
     case CompletionEvent::WritebackQuarantined: return "writeback_quarantined";
     case CompletionEvent::WritebackDuplicate: return "writeback_duplicate";
     case CompletionEvent::WritebackMismatch: return "writeback_mismatch";
