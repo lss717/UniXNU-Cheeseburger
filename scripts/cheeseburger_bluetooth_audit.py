@@ -416,6 +416,24 @@ def _fdt_pinctrl(node, phandles, by_phandle):
     return out
 
 
+
+def _fdt_supply_consumers(root, phandle, exclude_node):
+    """Every node property ending in -supply that references this phandle."""
+    consumers = []
+    for node in _fdt_nodes(root):
+        if node is exclude_node:
+            continue
+        for key, raw in node.properties.items():
+            if not key.endswith("-supply") or len(raw) % 4:
+                continue
+            for offset in range(0, len(raw), 4):
+                if struct.unpack(">I", raw[offset:offset + 4])[0] == phandle:
+                    consumers.append({"path": _fdt_path(node), "property": key})
+                    break
+    consumers.sort(key=lambda row: (row["path"], row["property"]))
+    return consumers
+
+
 def analyze_vendor_dtb(dtb_path: Path):
     sys.path.insert(0, str(ROOT / "scripts"))
     from unixnu.devicetree import read_fdt
@@ -476,6 +494,9 @@ def analyze_vendor_dtb(dtb_path: Path):
             "min_microvolt": _fdt_scalar(regulator, "regulator-min-microvolt", 0),
             "max_microvolt": _fdt_scalar(regulator, "regulator-max-microvolt", 0),
             "requested_voltage_level": level,
+            "voltage_level_property": level_key if level else None,
+            "qcom_set": _fdt_scalar(regulator, "qcom,set", 0),
+            "shared_consumers": _fdt_supply_consumers(root, phandle, bt),
         })
 
     s4 = regulator_by_name.get("pm8998_s4")
@@ -538,8 +559,76 @@ def analyze_vendor_dtb(dtb_path: Path):
                 if io_supply and io_supply.get("regulator_name") == "pm8998_s3"
                 else "PVT1 supply binding differs from expected S3/S4 reference"
             ),
+            "binding_is_static_only": True,
+            "measured_rail_voltage": None,
+            "rpm_transport_evidence": {
+                "source": ("gpu/cheeseburger-a540-metal-20g81 A2b.23 "
+                           "(83d9705b, separate branch, not merged)"),
+                "peer_version_ack_observed": True,
+                "peer_open_ack_observed": True,
+                "proves": "XNU can complete an RPM GLINK VERSION/OPEN handshake",
+                "does_not_prove": [
+                    "a Bluetooth regulator vote",
+                    "PM8998 S3/S4 set or measured voltage",
+                    "which consumers hold a rail on the current boot",
+                ],
+            },
         },
         "rpm_dependency": rpm_info,
+        "vendor_bluetooth_power": {
+            "reference": ("LineageOS 9932c9e3 drivers/bluetooth/bluetooth-power.c "
+                          "bluetooth_power()/bt_dt_parse_vreg_info()"),
+            "supply_property_prefix": "qca,bt-",
+            "enable_order": ["vdd_io", "vdd_xtal", "vdd_core", "vdd_pa",
+                             "vdd_ldo", "chip_pwd", "chip_clk", "reset_gpio"],
+            "disable_order": ["reset_gpio", "chip_clk", "chip_pwd",
+                              "vdd_ldo", "vdd_pa", "vdd_core", "vdd_xtal",
+                              "vdd_io"],
+            "has_reset_gpio": "qca,bt-reset-gpio" in bt.properties,
+            "has_chip_clock": "clocks" in bt.properties,
+            "note": ("Vendor driver calls regulator_set_voltage(level), "
+                     "regulator_set_load(level) and regulator_enable per rail; "
+                     "enable/disable are runtime actions, not DT state."),
+        },
+        "tlm_readonly_audit": {
+            "tile_base": "0x03400000",
+            "tile_reg_bytes": "0x00c00000",
+            "tile": "EAST",
+            "tile_offset": "0x900000",
+            "pin_stride": "0x1000",
+            "pins": [45, 46, 47, 48],
+            "window_base": "0x03d2d000",
+            "window_bytes": "0x3008",
+            "register_offsets": {"ctl": 0, "io": 4,
+                                 "intr_cfg": 8, "intr_status": 12},
+            "ctl_fields": {"mux_bits": [2, 4], "bias_bits": [0, 1],
+                           "drive_bits": [6, 8], "oe_bit": 9},
+            "io_fields": {"in_bit": 0, "out_bit": 1},
+            "mux_values": {"0": "gpio", "1": "blsp_spi3",
+                           "2": "blsp_uart3_a",
+                           "3": {"45": "blsp_uim3_a", "46": "blsp_uim3_a",
+                                 "47": "blsp_i2c3", "48": "blsp_i2c3"}},
+            "bias_values": {"0": "no-pull", "1": "pull-down",
+                            "2": "keeper", "3": "pull-up"},
+            "drive_formula": "mA = (raw + 1) * 2",
+            "source": ("LineageOS 9932c9e3 drivers/pinctrl/qcom/pinctrl-msm8998.c "
+                       "PINGROUP/EAST/REG_SIZE and pinctrl-msm.c "
+                       "msm_pinmux_set_mux/msm_config_group_set/msm_gpio_get"),
+            "clock_gate": "none in pinctrl-msm.c (devm_ioremap_resource only)",
+            "read_side_effects": ("ctl/io are plain readl with no side effect; "
+                                  "intr_status is acknowledged by write "
+                                  "(write-to-clear), never by read"),
+            "whitelisted_addresses": [
+                "0x%08x" % (0x03d2d000 + pin * 0x1000 + word * 4)
+                for pin in range(4) for word in range(2)
+            ],
+            "owner_visible": False,
+            "owner_note": ("TLMM has no software-owner tag; the snapshot shows "
+                           "the last mux/bias/OE configuration and sampled pin "
+                           "levels, not which driver set it"),
+            "avoided": ["intr_cfg", "intr_status", "UART3/BAM", "GCC clocks",
+                        "PM8998", "RPM/GLINK"],
+        },
     }
 
 
@@ -735,6 +824,8 @@ def build_report(args):
             "independent_power_proven": False,
             "s3_vs_s4": "unresolved",
             "hardware_execution_observed": False,
+            "tlm_gpio45_48_readonly_safe": True,
+            "tlm_gpio45_48_owner_visible": False,
         },
     }
 

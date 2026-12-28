@@ -12,6 +12,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include "CheeseburgerSmemProbe.h"
+#include "../Bluetooth/bt_b2_tlmm.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -3620,6 +3621,85 @@ static void w1Load(unsigned sample)
     }
 }
 
+// B2 default-off, whitelisted, read-only TLMM snapshot of BLSP1 UART3 pins
+// (GPIO45-48, EAST tile).  The pinctrl table provenance, register fields and
+// the reason plain ctl/io reads have no side effects are documented in
+// drivers/Bluetooth/bt_b2_tlmm.h.  This path never writes a register, never
+// opens a clock or pinmux, never touches UART3/BAM, and stops on the first
+// unexpected address, mapping failure or all-ones sentinel read.
+static IOMemoryMap *btB2MapReadOnly(uint64_t base, uint32_t bytes)
+{
+    IODeviceMemory *memory = IODeviceMemory::withRange(base, bytes);
+    if (memory == nullptr) return nullptr;
+    IOMemoryMap *map = memory->map(kIOMapAnywhere | kIOMapReadOnly |
+                                   kIOMapInhibitCache);
+    memory->release();
+    return map;
+}
+
+static void btB2PinSnapshot()
+{
+    if (!bt_b2_window_valid()) {
+        IOLog("CB-BT2 done ok=0 reason=geometry\n");
+        return;
+    }
+    IOLog("CB-BT2 start base=%llx bytes=%u ro=1 pins=45-48\n",
+          static_cast<unsigned long long>(BT_B2_TLMM_WINDOW_BASE),
+          BT_B2_TLMM_WINDOW_BYTES);
+
+    IOMemoryMap *map = btB2MapReadOnly(BT_B2_TLMM_WINDOW_BASE,
+                                       BT_B2_TLMM_WINDOW_BYTES);
+    if (map == nullptr) {
+        IOLog("CB-BT2 done ok=0 reason=map\n");
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("CB-BT2 done ok=0 reason=map\n");
+        return;
+    }
+
+    unsigned uart3 = 0;
+    unsigned gpio = 0;
+    unsigned other = 0;
+    unsigned reads = 0;
+    for (unsigned pin = 0; pin < BT_B2_TLMM_PIN_COUNT; pin++) {
+        const uint32_t gpioNumber = BT_B2_TLMM_FIRST_GPIO + pin;
+        const uint64_t ctlAddr = bt_b2_register_address(pin * 2u);
+        const uint64_t ioAddr = bt_b2_register_address(pin * 2u + 1u);
+        if (!bt_b2_address_whitelisted(ctlAddr) ||
+            !bt_b2_address_whitelisted(ioAddr)) {
+            IOLog("CB-BT2 done ok=0 reason=whitelist pin=%u\n", gpioNumber);
+            map->release();
+            return;
+        }
+        const uint32_t ctl = readMmio(
+            base, static_cast<uint32_t>(ctlAddr - BT_B2_TLMM_WINDOW_BASE));
+        const uint32_t io = readMmio(
+            base, static_cast<uint32_t>(ioAddr - BT_B2_TLMM_WINDOW_BASE));
+        reads += 2u;
+        if (bt_b2_sentinel(ctl) || bt_b2_sentinel(io)) {
+            IOLog("CB-BT2 done ok=0 reason=sentinel pin=%u ctl=%08x io=%08x "
+                  "reads=%u\n", gpioNumber, ctl, io, reads);
+            map->release();
+            return;
+        }
+        const uint32_t mux = bt_b2_mux(ctl);
+        const char *fn = bt_b2_function_name(gpioNumber, mux);
+        if (mux == 2u) uart3++;
+        else if (mux == 0u) gpio++;
+        else other++;
+        IOLog("CB-BT2 p=%u ctl=%08x io=%08x mux=%u fn=%s bias=%s drv=%u "
+              "oe=%u in=%u out=%u\n",
+              gpioNumber, ctl, io, mux, fn, bt_b2_bias_name(bt_b2_bias(ctl)),
+              bt_b2_drive_ma(ctl), bt_b2_oe(ctl), bt_b2_in(io), bt_b2_out(io));
+    }
+    map->release();
+    IOLog("CB-BT2 done ok=1 reads=%u uart3=%u gpio=%u other=%u\n",
+          reads, uart3, gpio, other);
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -3673,6 +3753,12 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    // Diagnostic only. Default-off B2 read-only TLMM pin snapshot.
+    uint32_t btB2 = 0;
+    if (PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
+        btB2 == 1u) {
+        btB2PinSnapshot();
+    }
     // Diagnostic only. HID timers run independently after device startup.
     uint32_t probe = 0;
     if (PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {

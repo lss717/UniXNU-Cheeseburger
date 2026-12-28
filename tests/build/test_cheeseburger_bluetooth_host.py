@@ -42,17 +42,17 @@ def _compiler_command() -> list[str] | None:
 
 
 class BluetoothHostTests(unittest.TestCase):
-    def test_hci_version_host_replay(self) -> None:
+    def _run_host_c_test(self, name: str) -> None:
         compiler = _compiler_command()
         if not compiler:
             self.skipTest("no C compiler or Zig host compiler available")
         suffix = ".exe" if os.name == "nt" else ""
-        with tempfile.TemporaryDirectory(prefix="bt-hci-") as directory:
-            executable = Path(directory) / ("hci_version" + suffix)
+        with tempfile.TemporaryDirectory(prefix="bt-" + name + "-") as directory:
+            executable = Path(directory) / (name + suffix)
             compile_result = subprocess.run(
                 compiler + [
                     "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    str(ROOT / "drivers/Bluetooth/tests/hci_version.c"),
+                    str(ROOT / "drivers/Bluetooth/tests" / (name + ".c")),
                     "-o", str(executable),
                 ],
                 capture_output=True, text=True, timeout=30,
@@ -63,6 +63,15 @@ class BluetoothHostTests(unittest.TestCase):
                                         text=True, timeout=10)
             self.assertEqual(run_result.returncode, 0,
                              msg=f"line {run_result.returncode}: {run_result.stdout}{run_result.stderr}")
+
+    def test_hci_version_host_replay(self) -> None:
+        self._run_host_c_test("hci_version")
+
+    def test_qca_vendor_version_host_replay(self) -> None:
+        self._run_host_c_test("qca_version")
+
+    def test_b2_tlmm_whitelist_host_replay(self) -> None:
+        self._run_host_c_test("bt_b2_tlmm")
 
     def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
         synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
@@ -121,6 +130,43 @@ class BluetoothHostTests(unittest.TestCase):
         self.assertEqual(supplies["pm8998_s3"]["min_microvolt"], 1352000)
         self.assertEqual(report["vendor_dtb"]["rpm_dependency"]["supplies_under_rpm_smd"], 6)
         self.assertFalse(report["current_tree"]["checked_in_resource_references"])
+
+        # B2: every supply is RPM-managed (active+sleep) and shared consumers
+        # are recorded separately from the Bluetooth binding itself.
+        for name in ("pm8998_s3", "pm8998_s5", "pm8998_l7", "pm8998_l17",
+                     "pm8998_l25", "pm8998_bob_pin1"):
+            self.assertEqual(supplies[name]["qcom_set"], 3)
+            self.assertTrue(supplies[name]["voltage_level_property"])
+        s3_users = {(row["path"], row["property"])
+                    for row in supplies["pm8998_s3"]["shared_consumers"]}
+        self.assertIn(("/soc/qcom,cci@ca0c000/qcom,camera@0", "cam_v_custom1-supply"), s3_users)
+        self.assertIn(("/soc/qcom,cci@ca0c000/qcom,camera@2", "cam_vdig-supply"), s3_users)
+        s5_users = {(row["path"], row["property"])
+                    for row in supplies["pm8998_s5"]["shared_consumers"]}
+        self.assertIn(("/soc/qcom,wil6210", "vddio-supply"), s5_users)
+        # No shared consumer is attributed to the BT-only rails in this DTB.
+        for name in ("pm8998_l7", "pm8998_l17", "pm8998_l25", "pm8998_bob_pin1"):
+            self.assertEqual(supplies[name]["shared_consumers"], [])
+        self.assertTrue(report["vendor_dtb"]["vendor_bluetooth_power"]["has_chip_clock"])
+        self.assertFalse(report["vendor_dtb"]["vendor_bluetooth_power"]["has_reset_gpio"])
+        self.assertTrue(report["vendor_dtb"]["voltage_binding"]["binding_is_static_only"])
+        self.assertIsNone(report["vendor_dtb"]["voltage_binding"]["measured_rail_voltage"])
+        rpm_evidence = report["vendor_dtb"]["voltage_binding"]["rpm_transport_evidence"]
+        self.assertTrue(rpm_evidence["peer_version_ack_observed"])
+        self.assertTrue(rpm_evidence["peer_open_ack_observed"])
+        self.assertIn("not merged", rpm_evidence["source"])
+
+        # B2: TLMM GPIO45-48 EAST window and the eight whitelisted words.
+        tlmm = report["vendor_dtb"]["tlm_readonly_audit"]
+        self.assertEqual(tlmm["window_base"], "0x03d2d000")
+        self.assertEqual(tlmm["window_bytes"], "0x3008")
+        self.assertEqual(len(tlmm["whitelisted_addresses"]), 8)
+        self.assertEqual(tlmm["whitelisted_addresses"],
+                         ["0x03d2d000", "0x03d2d004", "0x03d2e000", "0x03d2e004",
+                          "0x03d2f000", "0x03d2f004", "0x03d30000", "0x03d30004"])
+        self.assertFalse(tlmm["owner_visible"])
+        self.assertTrue(report["conclusion"]["tlm_gpio45_48_readonly_safe"])
+        self.assertFalse(report["conclusion"]["tlm_gpio45_48_owner_visible"])
         if report["dscache"].get("available"):
             present = {row["path"] for row in report["dscache"]["images"] if row.get("present")}
             self.assertIn("/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth", present)

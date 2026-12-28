@@ -339,53 +339,165 @@ struct fake_power {
     int on;
     unsigned on_calls;
     unsigned off_calls;
+    int on_rc;
+    int off_rc;
 };
 
 static int fake_set_power(void *ctx, int on)
 {
     struct fake_power *power = (struct fake_power *)ctx;
-    power->on = on;
-    if (on)
+    if (on) {
         power->on_calls++;
-    else
-        power->off_calls++;
-    return 0;
+        if (power->on_rc == WCN_POWER_CALL_OK)
+            power->on = 1;
+        return power->on_rc;
+    }
+    power->off_calls++;
+    if (power->off_rc == WCN_POWER_CALL_OK)
+        power->on = 0;
+    return power->off_rc;
+}
+
+static void fake_power_init(struct fake_power *power)
+{
+    memset(power, 0, sizeof(*power));
+    power->on_rc = WCN_POWER_CALL_OK;
+    power->off_rc = WCN_POWER_CALL_OK;
 }
 
 static int test_shared_power_votes(void)
 {
-    struct fake_power power = {0};
+    struct fake_power power;
     struct wcn_power_gate gate;
+    fake_power_init(&power);
     wcn_power_gate_init(&gate, fake_set_power, &power);
 
-    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == 0);
-    CHECK(gate.powered == 1 && power.on_calls == 1u);
-    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == 0);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(gate.state == WCN_POWER_STATE_ON && gate.powered == 1);
     CHECK(power.on_calls == 1u);
-    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == 0);
+    /* Duplicate acquisition of the same owner is refused. */
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_DUPLICATE);
+    CHECK(power.on_calls == 1u && gate.holders == 1u);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    CHECK(power.on_calls == 1u);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
     CHECK(gate.powered == 1 && power.off_calls == 0u);
-    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == 0);
-    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == 0);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
     CHECK(gate.powered == 1 && power.off_calls == 0u);
-    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == 0);
-    CHECK(gate.powered == 0 && power.off_calls == 1u);
-    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) != 0);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    CHECK(gate.state == WCN_POWER_STATE_OFF && gate.powered == 0);
     CHECK(power.off_calls == 1u);
+    /* Releasing an already released owner changes nothing. */
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == WCN_POWER_ERR_NOT_HELD);
+    CHECK(power.off_calls == 1u && gate.holders == 0u);
+    return 0;
+}
+
+static int test_last_vote_release_failure_keeps_ticket(void)
+{
+    struct fake_power power;
+    struct wcn_power_gate gate;
+    fake_power_init(&power);
+    wcn_power_gate_init(&gate, fake_set_power, &power);
+
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(power.on == 1 && gate.holders == 1u);
+
+    /* Definite failure of the last set_power(0): the ticket must stay held so
+       the caller can retry instead of leaking an unowned enabled rail. */
+    power.off_rc = WCN_POWER_CALL_FAILED;
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_OFF_FAILED);
+    CHECK(gate.holders == 1u);
+    CHECK(gate.state == WCN_POWER_STATE_ON && gate.powered == 1);
+    CHECK(power.off_calls == 1u && power.on == 1);
+    /* Still held, so a duplicate acquire is refused and nothing new is
+       switched on. */
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_DUPLICATE);
+    CHECK(power.on_calls == 1u);
+
+    power.off_rc = WCN_POWER_CALL_OK;
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(gate.holders == 0u && gate.state == WCN_POWER_STATE_OFF &&
+          gate.powered == 0 && power.off_calls == 2u && power.on == 0);
+
+    /* A new lifecycle can acquire again after the ticket is cleared. */
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    CHECK(power.on_calls == 2u && gate.state == WCN_POWER_STATE_ON);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    CHECK(power.off_calls == 3u && gate.state == WCN_POWER_STATE_OFF);
+    return 0;
+}
+
+static int test_lost_ack_release_and_recovery(void)
+{
+    struct fake_power power;
+    struct wcn_power_gate gate;
+    fake_power_init(&power);
+    wcn_power_gate_init(&gate, fake_set_power, &power);
+
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    power.off_rc = WCN_POWER_CALL_UNKNOWN;
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_OFF_UNKNOWN);
+    /* The ticket and the unknown state are both kept: no silent drop, no new
+       holder on an unresolved rail, and no claim that the rail is off. */
+    CHECK(gate.holders == 1u && gate.state == WCN_POWER_STATE_UNKNOWN &&
+          gate.powered == 0);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_ERR_STATE_UNKNOWN);
+    CHECK(gate.holders == 1u && power.on_calls == 1u);
+
+    /* A retry that also loses its acknowledgement stays UNKNOWN. */
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_OFF_UNKNOWN);
+    CHECK(gate.state == WCN_POWER_STATE_UNKNOWN && gate.holders == 1u);
+
+    /* Only an acknowledged off clears the ticket and restores a known state. */
+    power.off_rc = WCN_POWER_CALL_OK;
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(gate.holders == 0u && gate.state == WCN_POWER_STATE_OFF &&
+          gate.powered == 0 && power.off_calls == 3u);
+    return 0;
+}
+
+static int test_unknown_on_and_recover_off(void)
+{
+    struct fake_power power;
+    struct wcn_power_gate gate;
+    fake_power_init(&power);
+    wcn_power_gate_init(&gate, fake_set_power, &power);
+
+    power.on_rc = WCN_POWER_CALL_UNKNOWN;
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_ON_UNKNOWN);
+    CHECK(gate.holders == 0u && gate.state == WCN_POWER_STATE_UNKNOWN &&
+          gate.powered == 0);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_ERR_STATE_UNKNOWN);
+    CHECK(power.on_calls == 1u);
+
+    /* No holder is recorded, so the only recovery is an acknowledged off. */
+    CHECK(wcn_power_recover_off(&gate) == WCN_POWER_OK);
+    CHECK(gate.state == WCN_POWER_STATE_OFF && gate.holders == 0u);
+    power.on_rc = WCN_POWER_CALL_OK;
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(gate.state == WCN_POWER_STATE_ON && gate.holders == 1u);
+    /* Recovery refuses while a holder is still recorded. */
+    CHECK(wcn_power_recover_off(&gate) == WCN_POWER_ERR_BUSY);
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
     return 0;
 }
 
 struct fake_resources {
     int active[WCN_BT_RESOURCE_COUNT];
-    unsigned release_order[WCN_BT_RESOURCE_COUNT];
+    unsigned release_order[32];
     size_t release_count;
-    int fail_step;
+    int fail_acquire;
     int fail_release;
+    int unknown_release;
+    int fail_once;
 };
 
 static int ledger_acquire(void *ctx, unsigned step)
 {
     struct fake_resources *ledger = (struct fake_resources *)ctx;
-    if ((int)step == ledger->fail_step)
+    if ((int)step == ledger->fail_acquire)
         return -7;
     if (ledger->active[step])
         return -8;
@@ -398,9 +510,176 @@ static int ledger_release(void *ctx, unsigned step)
     struct fake_resources *ledger = (struct fake_resources *)ctx;
     if (!ledger->active[step])
         return -8;
-    ledger->active[step] = 0;
     ledger->release_order[ledger->release_count++] = step;
-    return (int)step == ledger->fail_release ? -9 : 0;
+    if ((int)step == ledger->unknown_release) {
+        if (ledger->fail_once)
+            ledger->unknown_release = -1;
+        return WCN_BT_RELEASE_UNKNOWN;
+    }
+    if ((int)step == ledger->fail_release) {
+        if (ledger->fail_once)
+            ledger->fail_release = -1;
+        return -9;
+    }
+    ledger->active[step] = 0;
+    return 0;
+}
+
+static int acquire_chain(struct wcn_bt_resources *resources,
+                         struct fake_resources *ledger, unsigned count)
+{
+    for (unsigned step = 0; step < count; step++) {
+        CHECK(ledger_acquire(ledger, step) == 0);
+        unsigned deps = step ? (1u << (step - 1u)) : 0u;
+        CHECK(wcn_bt_resource_acquire_dep(resources, step, deps) == 0);
+    }
+    return 0;
+}
+
+static int test_release_success_reverse_order(void)
+{
+    struct fake_resources ledger = {0};
+    struct wcn_bt_resources resources;
+    struct wcn_bt_release_report report;
+    ledger.fail_acquire = -1;
+    ledger.fail_release = -1;
+    ledger.unknown_release = -1;
+    wcn_bt_resources_init(&resources);
+    CHECK(acquire_chain(&resources, &ledger, WCN_BT_RESOURCE_COUNT) == 0);
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == 0);
+    CHECK(report.first_error == 0);
+    CHECK(report.released_mask == ((1u << WCN_BT_RESOURCE_COUNT) - 1u));
+    CHECK(report.failed_mask == 0u && report.unknown_mask == 0u &&
+          report.held_mask == 0u && report.skipped_mask == 0u);
+    CHECK(resources.count == 0u && resources.needs_recovery == 0u);
+    CHECK(ledger.release_count == WCN_BT_RESOURCE_COUNT);
+    for (unsigned i = 0; i < WCN_BT_RESOURCE_COUNT; i++) {
+        CHECK(ledger.release_order[i] == WCN_BT_RESOURCE_COUNT - 1u - i);
+        CHECK(ledger.active[i] == 0);
+    }
+    return 0;
+}
+
+static int test_release_failure_keeps_item_and_dependencies(void)
+{
+    struct fake_resources ledger = {0};
+    struct wcn_bt_resources resources;
+    struct wcn_bt_release_report report;
+    ledger.fail_acquire = -1;
+    ledger.fail_release = 2;   /* definite failure on resource 2 */
+    ledger.unknown_release = -1;
+    ledger.fail_once = 1;
+    wcn_bt_resources_init(&resources);
+    CHECK(acquire_chain(&resources, &ledger, WCN_BT_RESOURCE_COUNT) == 0);
+
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == -9);
+    /* 5,4,3 released; 2 failed; prerequisites 1,0 must stay held. */
+    CHECK(report.first_error == -9);
+    CHECK(report.released_mask == ((1u << 3) | (1u << 4) | (1u << 5)));
+    CHECK(report.failed_mask == (1u << 2));
+    CHECK(report.unknown_mask == 0u);
+    CHECK(report.skipped_mask == ((1u << 0) | (1u << 1)));
+    CHECK(report.held_mask == 0x7u);
+    CHECK(resources.count == 3u);
+    CHECK(resources.order[0] == 0u && resources.order[1] == 1u &&
+          resources.order[2] == 2u);
+    CHECK(resources.acquired[0] == 1u && resources.acquired[1] == 1u &&
+          resources.acquired[2] == 1u);
+    CHECK(resources.acquired[3] == 0u && resources.acquired[4] == 0u &&
+          resources.acquired[5] == 0u);
+    CHECK(ledger.active[0] == 1 && ledger.active[1] == 1 &&
+          ledger.active[2] == 1);
+    CHECK(ledger.active[3] == 0 && ledger.active[4] == 0 &&
+          ledger.active[5] == 0);
+    CHECK(resources.needs_recovery == 1u);
+
+    /* A failed release is never hidden by a fresh acquisition. */
+    CHECK(wcn_bt_resource_acquire_dep(&resources, 3u, 1u << 2) == -2);
+    CHECK(wcn_bt_resource_acquire(&resources, 0u) == -1);
+
+    /* Retry drains exactly the retained entries. */
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == 0);
+    CHECK(report.released_mask == 0x7u && report.held_mask == 0u);
+    CHECK(resources.count == 0u && resources.needs_recovery == 0u);
+    CHECK(ledger.active[0] == 0 && ledger.active[1] == 0 &&
+          ledger.active[2] == 0);
+    /* After a clean drain the stack can acquire again. */
+    CHECK(ledger_acquire(&ledger, 0u) == 0);
+    CHECK(wcn_bt_resource_acquire(&resources, 0u) == 0);
+    CHECK(wcn_bt_resources_release_all(&resources, ledger_release, &ledger) == 0);
+    return 0;
+}
+
+static int test_release_failure_keeps_independent_cleanup(void)
+{
+    struct fake_resources ledger = {0};
+    struct wcn_bt_resources resources;
+    struct wcn_bt_release_report report;
+    ledger.fail_acquire = -1;
+    ledger.fail_release = 1;
+    ledger.unknown_release = -1;
+    wcn_bt_resources_init(&resources);
+
+    /* Two independent chains: 0 <- 1 and 2 <- 3. */
+    CHECK(ledger_acquire(&ledger, 0u) == 0);
+    CHECK(wcn_bt_resource_acquire(&resources, 0u) == 0);
+    CHECK(ledger_acquire(&ledger, 1u) == 0);
+    CHECK(wcn_bt_resource_acquire_dep(&resources, 1u, 1u << 0) == 0);
+    CHECK(ledger_acquire(&ledger, 2u) == 0);
+    CHECK(wcn_bt_resource_acquire(&resources, 2u) == 0);
+    CHECK(ledger_acquire(&ledger, 3u) == 0);
+    CHECK(wcn_bt_resource_acquire_dep(&resources, 3u, 1u << 2) == 0);
+
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == -9);
+    /* Independent chain 2<-3 still drains; chain 0<-1 is retained. */
+    CHECK(ledger.active[0] == 1 && ledger.active[1] == 1);
+    CHECK(ledger.active[2] == 0 && ledger.active[3] == 0);
+    CHECK(report.released_mask == ((1u << 2) | (1u << 3)));
+    CHECK(report.failed_mask == (1u << 1));
+    CHECK(report.skipped_mask == (1u << 0));
+    CHECK(report.held_mask == ((1u << 0) | (1u << 1)));
+    CHECK(resources.count == 2u && resources.order[0] == 0u &&
+          resources.order[1] == 1u);
+
+    ledger.fail_release = -1;
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == 0);
+    CHECK(report.released_mask == ((1u << 0) | (1u << 1)));
+    CHECK(resources.count == 0u && ledger.active[0] == 0 &&
+          ledger.active[1] == 0);
+    return 0;
+}
+
+static int test_release_unknown_outcome_keeps_item(void)
+{
+    struct fake_resources ledger = {0};
+    struct wcn_bt_resources resources;
+    struct wcn_bt_release_report report;
+    ledger.fail_acquire = -1;
+    ledger.fail_release = -1;
+    ledger.unknown_release = 1;
+    ledger.fail_once = 1;
+    wcn_bt_resources_init(&resources);
+    CHECK(acquire_chain(&resources, &ledger, 2u) == 0);
+
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == WCN_BT_RELEASE_UNKNOWN);
+    CHECK(report.unknown_mask == (1u << 1));
+    CHECK(report.failed_mask == 0u);
+    CHECK(report.skipped_mask == (1u << 0));
+    CHECK(report.held_mask == 0x3u);
+    CHECK(resources.count == 2u && ledger.active[0] == 1 &&
+          ledger.active[1] == 1);
+    /* Retry after the unknown outcome succeeds and clears the stack. */
+    CHECK(wcn_bt_resources_release_all_ex(&resources, ledger_release, &ledger,
+                                          &report) == 0);
+    CHECK(resources.count == 0u && ledger.active[0] == 0 &&
+          ledger.active[1] == 0);
+    return 0;
 }
 
 struct combined_release {
@@ -415,74 +694,94 @@ static int combined_bt_release(void *ctx, unsigned resource)
         return wcn_power_release(release->gate, WCN_BT_OWNER_BT);
     return ledger_release(release->ledger, resource);
 }
-static int test_resource_reverse_rollback(void)
+
+static int test_wifi_holding_ticket_and_partial_failure(void)
 {
-    for (int fail_step = 0; fail_step <= (int)WCN_BT_RESOURCE_COUNT; fail_step++) {
-        struct fake_resources ledger = {0};
-        struct wcn_bt_resources resources;
-        ledger.fail_step = fail_step;
-        ledger.fail_release = -1;
-        wcn_bt_resources_init(&resources);
-
-        int failed = 0;
-        for (unsigned step = 0; step < WCN_BT_RESOURCE_COUNT; step++) {
-            if (ledger_acquire(&ledger, step) != 0) {
-                failed = 1;
-                break;
-            }
-            CHECK(wcn_bt_resource_acquire(&resources, step) == 0);
-        }
-        int rollback = wcn_bt_resources_release_all(
-            &resources, ledger_release, &ledger);
-        CHECK(resources.count == 0u);
-        (void)failed;
-        CHECK(rollback == 0);
-        size_t expected = (fail_step == (int)WCN_BT_RESOURCE_COUNT) ?
-                          WCN_BT_RESOURCE_COUNT : (size_t)fail_step;
-        CHECK(ledger.release_count == expected);
-        for (size_t i = 0; i < expected; i++) {
-            CHECK(ledger.release_order[i] == (unsigned)(expected - i - 1u));
-            CHECK(ledger.active[ledger.release_order[i]] == 0);
-        }
-    }
-
-    /* Release errors are reported but do not leave newer resources behind. */
+    struct fake_power power;
+    struct wcn_power_gate gate;
     struct fake_resources ledger = {0};
     struct wcn_bt_resources resources;
-    ledger.fail_step = -1;
-    ledger.fail_release = 3;
-    wcn_bt_resources_init(&resources);
-    for (unsigned step = 0; step < WCN_BT_RESOURCE_COUNT; step++) {
-        CHECK(ledger_acquire(&ledger, step) == 0);
-        CHECK(wcn_bt_resource_acquire(&resources, step) == 0);
-    }
-    CHECK(wcn_bt_resources_release_all(&resources, ledger_release, &ledger) == -9);
-    CHECK(ledger.release_count == WCN_BT_RESOURCE_COUNT);
-    CHECK(ledger.release_order[0] == 5u && ledger.release_order[5] == 0u);
-    for (unsigned step = 0; step < WCN_BT_RESOURCE_COUNT; step++)
-        CHECK(ledger.active[step] == 0);
-
-    /* A failed BT bring-up releases its power vote last; Wi-Fi's vote keeps
-       the shared WCN power rail on. */
-    struct fake_power power = {0};
-    struct wcn_power_gate gate;
+    struct wcn_bt_release_report report;
+    fake_power_init(&power);
     wcn_power_gate_init(&gate, fake_set_power, &power);
-    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == 0);
-    ledger = (struct fake_resources){0};
-    ledger.fail_step = -1;
-    ledger.fail_release = -1;
+    ledger.fail_acquire = -1;
+    ledger.fail_release = 1;   /* clock release fails first */
+    ledger.unknown_release = -1;
+    ledger.fail_once = 1;
+
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
     wcn_bt_resources_init(&resources);
-    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == 0);
+    /* 0 = BT power vote, 1 = clock depending on it, 2 = independent buffer. */
     CHECK(wcn_bt_resource_acquire(&resources, 0u) == 0);
     CHECK(ledger_acquire(&ledger, 1u) == 0);
-    CHECK(wcn_bt_resource_acquire(&resources, 1u) == 0);
+    CHECK(wcn_bt_resource_acquire_dep(&resources, 1u, 1u << 0) == 0);
+    CHECK(ledger_acquire(&ledger, 2u) == 0);
+    CHECK(wcn_bt_resource_acquire(&resources, 2u) == 0);
+
     struct combined_release combined = {&gate, &ledger};
-    CHECK(wcn_bt_resources_release_all(&resources, combined_bt_release,
-                                       &combined) == 0);
-    CHECK(ledger.release_order[0] == 1u);
+    CHECK(wcn_bt_resources_release_all_ex(&resources, combined_bt_release,
+                                          &combined, &report) == -9);
+    /* Independent buffer released; clock failed; the power vote it depends
+       on must stay held and must not be released. */
+    CHECK(ledger.active[2] == 0 && ledger.active[1] == 1);
+    CHECK(report.held_mask == ((1u << 0) | (1u << 1)));
+    CHECK((gate.holders & (1u << WCN_BT_OWNER_BT)) != 0u);
+    CHECK(gate.state == WCN_POWER_STATE_ON && gate.powered == 1);
+    CHECK(power.off_calls == 0u);
+
+    /* Retry succeeds; BT then drops its vote but Wi-Fi keeps the rail on. */
+    CHECK(wcn_bt_resources_release_all_ex(&resources, combined_bt_release,
+                                          &combined, &report) == 0);
+    CHECK(ledger.active[1] == 0);
+    CHECK(resources.count == 0u && resources.needs_recovery == 0u);
+    CHECK(gate.holders == (1u << WCN_BT_OWNER_WIFI));
     CHECK(gate.powered == 1 && power.off_calls == 0u);
-    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == 0);
+
+    CHECK(wcn_power_release(&gate, WCN_BT_OWNER_WIFI) == WCN_POWER_OK);
     CHECK(gate.powered == 0 && power.off_calls == 1u);
+    return 0;
+}
+
+static int test_last_ticket_failure_through_resource_stack(void)
+{
+    struct fake_power power;
+    struct wcn_power_gate gate;
+    struct fake_resources ledger = {0};
+    struct wcn_bt_resources resources;
+    struct wcn_bt_release_report report;
+    fake_power_init(&power);
+    wcn_power_gate_init(&gate, fake_set_power, &power);
+    ledger.fail_acquire = -1;
+    ledger.fail_release = -1;
+    ledger.unknown_release = -1;
+
+    CHECK(wcn_power_acquire(&gate, WCN_BT_OWNER_BT) == WCN_POWER_OK);
+    wcn_bt_resources_init(&resources);
+    CHECK(wcn_bt_resource_acquire(&resources, 0u) == 0);
+    CHECK(ledger_acquire(&ledger, 1u) == 0);
+    CHECK(wcn_bt_resource_acquire_dep(&resources, 1u, 1u << 0) == 0);
+
+    /* Clock releases; the final power vote fails definitely. */
+    power.off_rc = WCN_POWER_CALL_FAILED;
+    struct combined_release combined = {&gate, &ledger};
+    CHECK(wcn_bt_resources_release_all_ex(&resources, combined_bt_release,
+                                          &combined, &report) ==
+          WCN_POWER_ERR_OFF_FAILED);
+    CHECK(ledger.active[1] == 0);
+    CHECK(report.failed_mask == 1u);
+    CHECK(report.held_mask == 1u);
+    CHECK(resources.count == 1u && resources.order[0] == 0u);
+    CHECK(resources.acquired[0] == 1u);
+    CHECK((gate.holders & (1u << WCN_BT_OWNER_BT)) != 0u);
+    CHECK(gate.state == WCN_POWER_STATE_ON && gate.powered == 1);
+
+    /* Retry needs the acknowledged off before the ticket is cleared. */
+    power.off_rc = WCN_POWER_CALL_OK;
+    CHECK(wcn_bt_resources_release_all_ex(&resources, combined_bt_release,
+                                          &combined, &report) == 0);
+    CHECK(resources.count == 0u && gate.holders == 0u &&
+          gate.state == WCN_POWER_STATE_OFF);
     return 0;
 }
 
@@ -495,6 +794,14 @@ int main(void)
     if ((ret = test_disconnect_stale_callback()) != 0) return ret;
     if ((ret = test_ibs_lost_ack()) != 0) return ret;
     if ((ret = test_shared_power_votes()) != 0) return ret;
-    if ((ret = test_resource_reverse_rollback()) != 0) return ret;
+    if ((ret = test_last_vote_release_failure_keeps_ticket()) != 0) return ret;
+    if ((ret = test_lost_ack_release_and_recovery()) != 0) return ret;
+    if ((ret = test_unknown_on_and_recover_off()) != 0) return ret;
+    if ((ret = test_release_success_reverse_order()) != 0) return ret;
+    if ((ret = test_release_failure_keeps_item_and_dependencies()) != 0) return ret;
+    if ((ret = test_release_failure_keeps_independent_cleanup()) != 0) return ret;
+    if ((ret = test_release_unknown_outcome_keeps_item()) != 0) return ret;
+    if ((ret = test_wifi_holding_ticket_and_partial_failure()) != 0) return ret;
+    if ((ret = test_last_ticket_failure_through_resource_stack()) != 0) return ret;
     return 0;
 }
