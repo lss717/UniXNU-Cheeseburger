@@ -1,0 +1,283 @@
+{
+  "actual_a2b23": {
+    "classification": "A2b23 image predates A2b27 and has no observation property. Even if A2b26's UniXNU app were packed, loader=firmware leaves Entry->Dtb NULL and DarwinBoot consumes the payload .adt file.",
+    "firmware_bytes": 6291456,
+    "firmware_sha256": "3098327e0e1970c4e1c7efa9e5a9fd07b92630be609975ff10c5df921d0d97c1",
+    "image_sha256": "ca898a02f077b3d9346e604aa42b262799238e495000d583fc7df4231bfc17f6",
+    "payload_adt_has_observation_property": false,
+    "payload_adt_sha256": "53f2ad84f35a5e5611ac76498d189c9a9d211c8a6b61d12e0029ec730a3b87dd",
+    "payload_image_has_cb_ga2b26": false,
+    "payload_image_has_observation_property": false,
+    "payload_sha256": "bba683db83fe99cff5359bf5e6161fa4992bb9fd4ae64257c39b639dabc6a7f5",
+    "unixnu_toml_has_cb_gpu_a2b26": false,
+    "unixnu_toml_has_driver": false,
+    "verify_adt_matches_source": true,
+    "verify_payload_matches_source": true
+  },
+  "boot_chain": {
+    "board_placeholder_bytes": 184,
+    "capture_guarded_by": "cb-gpu-a2b26=1 && w1=0 && no sibling probe",
+    "capture_point": "DarwinBoot final GetMemoryMap immediately before ExitBootServices",
+    "darwinboot_reads_payload_adt": true,
+    "darwinboot_rejects_request_device_tree": true,
+    "guest_loader": "firmware",
+    "loader_request_device_tree": "Fdt",
+    "payload_generator_emits_darwinboot_driver_only_when_not_firmware": true,
+    "payload_has_entry_dtb": false,
+    "unixnu_app_capture_absent": true,
+    "unixnu_prepare_device_tree_early_return": true
+  },
+  "capture": {
+    "failure_closed": "missing/wrong/nonzero placeholder is rejected by AdtNode; missing placeholder logs only when experiment enabled; XNU rejects missing/invalid/CRC-bad record",
+    "non_experiment": "gate false: no GetMemoryMap for capture, no ADT write, no RPM-observation log",
+    "property": "unixnu,rpm-boot-observation-v1",
+    "target_base": 7831552,
+    "target_size": 28672,
+    "wire_size": 184,
+    "written_at": "DarwinBoot, after the final GetMemoryMap and before ExitBootServices"
+  },
+  "hardware_access": false,
+  "kind": "cheeseburger-gpu-a2b27-rpm-boot-chain-audit",
+  "lineage": {
+    "a2b23_toc_observations": [
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 2,
+        "tx": 512,
+        "tx_bytes": 1784
+      },
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 3,
+        "tx": 512,
+        "tx_bytes": 1784
+      },
+      {
+        "count": 12,
+        "magic": "67727430",
+        "rx": 2304,
+        "rx_bytes": 1784,
+        "sample": 4,
+        "tx": 512,
+        "tx_bytes": 1784
+      }
+    ],
+    "historical_only": true,
+    "lineage_file": "img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\soc\\qcom\\glink_smem_native_xprt.c",
+    "lineage_sha256": "2b979ca9db4e61a4d126fecb7f2c2b2cffc5773b960f5facadc72c0e3782d70c",
+    "same_boot_owner_proof": false,
+    "verified_facts": [
+      {
+        "line": 48,
+        "token": "#define RPM_TOC_ID 0x67727430"
+      },
+      {
+        "line": 49,
+        "token": "#define RPM_TX_FIFO_ID 0x61703272"
+      },
+      {
+        "line": 50,
+        "token": "#define RPM_RX_FIFO_ID 0x72326170"
+      },
+      {
+        "line": 51,
+        "token": "#define RPM_TOC_SIZE 256"
+      },
+      {
+        "line": 52,
+        "token": "#define RPM_MAX_TOC_ENTRIES 20"
+      },
+      {
+        "line": 473,
+        "token": "einfo->rx_ch_desc->read_index = read_index;"
+      },
+      {
+        "line": 552,
+        "token": "einfo->tx_ch_desc->write_index = write_index;"
+      },
+      {
+        "line": 593,
+        "token": "einfo->tx_ch_desc->write_index = write_index;"
+      },
+      {
+        "line": 2644,
+        "token": "memcpy32_fromio(toc, msgram + resource_size(msgram_r) - RPM_TOC_SIZE,"
+      },
+      {
+        "line": 2668,
+        "token": "einfo->tx_ch_desc = msgram + *tocp;"
+      },
+      {
+        "line": 2669,
+        "token": "einfo->tx_fifo = einfo->tx_ch_desc + 1;"
+      },
+      {
+        "line": 2677,
+        "token": "einfo->tx_fifo_size = *tocp;"
+      },
+      {
+        "line": 2701,
+        "token": "einfo->rx_ch_desc = msgram + *tocp;"
+      },
+      {
+        "line": 2702,
+        "token": "einfo->rx_fifo = einfo->rx_ch_desc + 1;"
+      },
+      {
+        "line": 2710,
+        "token": "einfo->rx_fifo_size = *tocp;"
+      },
+      {
+        "line": 2726,
+        "token": "einfo->tx_ch_desc->write_index = 0;"
+      },
+      {
+        "line": 2727,
+        "token": "einfo->rx_ch_desc->read_index = 0;"
+      }
+    ]
+  },
+  "new_image": false,
+  "next_experiment": {
+    "distinguishes": [
+      "same-ring competitor: another AP-side agent is observed writing 0x778204 or 0x778900 (or the TOC/tx/rx FIFO range) in the same boot",
+      "no same-ring competitor: only XNU writes those two indices, while TZ's rpm_requests reference resolves to a different FIFO/transport or is dormant"
+    ],
+    "does_not_repeat": "UEFI memory-map coverage snapshot alone",
+    "required_evidence": "writer-identity evidence for the same AP-side index pair: hardware/XPU access trace, secure-world owner query, or an explicit predecessor/TZ release grant; an index snapshot alone cannot distinguish who changed an index."
+  },
+  "ownership_scope": {
+    "firmware_global_exclusion_proven": false,
+    "predecessor_handoff_proven": false,
+    "same_ap_side_ring_offsets": {
+      "rx_fifo": [
+        7833864,
+        7835648
+      ],
+      "rx_read_index": 7833856,
+      "toc": 7859968,
+      "tx_fifo": [
+        7832072,
+        7833856
+      ],
+      "tx_write_index": 7832068
+    },
+    "why": "No explicit predecessor release/quiescence for the same AP-side index pair and no complete enumeration/single-owner grant for writers of 0x778204/0x778900. A service-name reference or memory-map coverage is not that proof."
+  },
+  "repo_files": {
+    "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "db0c539a4fea6d8ee81db206c00d866c0c6bb9f7c27831fcff51952c4517d8d4",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
+    "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
+    "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "abd2a75fed2722847807652ad08d7bc34f4adb257ea3d84f1211492600e15955",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "38426113c897fe711562f9c5552234be753ecd5beaa0c77eab5e4858d4683798",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
+    "package/UniXNUPkg/Library/UniXNULib/Boot.c": "1d3fff28eb7517df9aefb231b8cb862db8e23e8ab487b9453e8cd08c539dc4d8",
+    "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",
+    "scripts/unixnu/payload.py": "53da557d4f23ae9ad074240a33488c87f24320fb1170d0604da857ffb0156234"
+  },
+  "review_base_commit": "ee8d71d5baa12b5301a2b69b34817bb1511051a2",
+  "ring": {
+    "active_window": {
+      "active_end": 7860224,
+      "active_size": 28672,
+      "base": 7831552,
+      "rx_fifo_id": "0x72326170",
+      "toc_id": "0x67727430",
+      "toc_offset": 28416,
+      "toc_range": [
+        7859968,
+        7860224
+      ],
+      "tx_fifo_id": "0x61703272",
+      "xbl_extra_not_in_pvt1_msgram": 4096,
+      "xbl_extra_range": [
+        7860224,
+        7864320
+      ],
+      "xbl_uefi_reservation_size": 32768
+    },
+    "fifo_layout": {
+      "ap_writes_rx_read_index": 7833856,
+      "ap_writes_tx_write_index": 7832068,
+      "fits_active_window": true,
+      "peer_rx_write_index": 7833860,
+      "peer_tx_read_index": 7832064,
+      "rx_bytes": 1784,
+      "rx_data_range": [
+        7833864,
+        7835648
+      ],
+      "rx_descriptor_format": [
+        "read_index@0x900",
+        "write_index@0x904"
+      ],
+      "rx_descriptor_range": [
+        7833856,
+        7833864
+      ],
+      "toc_entries": 12,
+      "tx_bytes": 1784,
+      "tx_data_range": [
+        7832072,
+        7833856
+      ],
+      "tx_descriptor_format": [
+        "read_index@0x200",
+        "write_index@0x204"
+      ],
+      "tx_descriptor_range": [
+        7832064,
+        7832072
+      ]
+    },
+    "note": "XBL statically reserves 0x778000+0x8000, while PVT1 msgram and CheeseburgerSmemProbe use 0x7000 with TOC at 0x6f00. The extra 0x1000 (0x77f000..0x780000) is outside the active DTB msgram.",
+    "pvt1_dtb": {
+      "compatible": [
+        "qcom,glink-rpm-native-xprt"
+      ],
+      "interrupts": [
+        0,
+        168,
+        1
+      ],
+      "irq_mask": 1,
+      "node": "qcom,glink-smem-native-xprt-rpm@778000",
+      "reg_names": [
+        "msgram",
+        "irq-reg-base"
+      ],
+      "reg_ranges": [
+        [
+          7831552,
+          28672
+        ],
+        [
+          395382792,
+          4
+        ]
+      ],
+      "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "smem_aux_mem1": [
+        7831552,
+        28672
+      ]
+    }
+  },
+  "runtime_write_permit": false,
+  "schema": 1,
+  "status": "offline-chain-fixed-owner-evidence-still-blocked",
+  "tz": {
+    "can_prove_same_index_writer": false,
+    "interpretation": "TZ references the rpm/rpm_requests service names, but that does not prove it writes tx.write_index 0x778204 or rx.read_index 0x778900, nor that it uses tx=0x200/rx=0x900. It is neither proof of a competing same-ring client nor proof of absence.",
+    "name_reference_present": true,
+    "same_ap_side_fifo_pair_proven": false
+  }
+}

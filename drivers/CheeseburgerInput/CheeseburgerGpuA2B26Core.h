@@ -13,7 +13,7 @@
 namespace cheeseburger_gpu_a2b26 {
 
 constexpr uint64_t kRpmMessageRamBase = 0x00778000ull;
-constexpr uint64_t kRpmMessageRamSize = 0x00008000ull;
+constexpr uint64_t kRpmMessageRamSize = 0x00007000ull;
 constexpr uint32_t kObservationVersion = 1u;
 constexpr uint32_t kObservationSize = 184u;
 constexpr uint32_t kMaxMatches = 4u;
@@ -22,6 +22,35 @@ constexpr uint32_t kMatchCovers = 1u << 1;
 constexpr uint32_t kMatchExact = 1u << 2;
 constexpr uint32_t kMatchFlagMask =
     kMatchOverlap | kMatchCovers | kMatchExact;
+
+// PVT1 and Lineage glink_smem_native_xprt agree on the active AP-side RPM
+// message-RAM window.  XBL reserves 0x8000 in its static UEFI map, but the
+// actual msgram resource ends at 0x7000 and its 256-byte TOC sits at 0x6f00.
+constexpr uint32_t kRpmTocOffset = 0x6f00u;
+constexpr uint32_t kRpmTocId = 0x67727430u;
+constexpr uint32_t kRpmTxFifoId = 0x61703272u;
+constexpr uint32_t kRpmRxFifoId = 0x72326170u;
+constexpr uint32_t kRpmTxDescOffset = 0x200u;
+constexpr uint32_t kRpmTxDataOffset = 0x208u;
+constexpr uint32_t kRpmTxBytes = 0x6f8u;
+constexpr uint32_t kRpmRxDescOffset = 0x900u;
+constexpr uint32_t kRpmRxDataOffset = 0x908u;
+constexpr uint32_t kRpmRxBytes = 0x6f8u;
+
+struct RpmRingLayout {
+    uint32_t tx;
+    uint32_t txBytes;
+    uint32_t rx;
+    uint32_t rxBytes;
+};
+
+static inline bool matchesPvt1RpmRingLayout(const RpmRingLayout &layout)
+{
+    return layout.tx == kRpmTxDescOffset &&
+           layout.txBytes == kRpmTxBytes &&
+           layout.rx == kRpmRxDescOffset &&
+           layout.rxBytes == kRpmRxBytes;
+}
 
 enum class ObservationStatus : uint32_t {
     Captured = 0,
@@ -85,12 +114,14 @@ enum Blocker : uint32_t {
     kBlockerSingleOwnerGrantAbsent = 1u << 8,
     kBlockerFirmwareClientUnresolved = 1u << 9,
     kBlockerCompetingFirmwareClient = 1u << 10,
+    kBlockerSameFifoLayoutAbsent = 1u << 11,
 };
 
 struct HandoffInputs {
     bool same_boot;
     ParseResult parse_result;
     const Observation *observation;
+    bool same_fifo_layout_observed;
     bool predecessor_release_observed;
     bool predecessor_quiescent_observed;
     bool firmware_enumeration_complete;
@@ -294,6 +325,8 @@ static inline HandoffAssessment assessHandoff(const HandoffInputs &in)
         out.blockers |= kBlockerUefiObservationInvalid;
     }
 
+    if (!in.same_fifo_layout_observed)
+        out.blockers |= kBlockerSameFifoLayoutAbsent;
     if (!in.predecessor_release_observed)
         out.blockers |= kBlockerPredecessorReleaseAbsent;
     if (!in.predecessor_quiescent_observed)
@@ -310,6 +343,7 @@ static inline HandoffAssessment assessHandoff(const HandoffInputs &in)
 
     out.predecessor_handoff_proven =
         in.same_boot && out.rpm_region_observed &&
+        in.same_fifo_layout_observed &&
         in.predecessor_release_observed &&
         in.predecessor_quiescent_observed &&
         (out.blockers & kBlockerCompetingFirmwareClient) == 0u;
@@ -318,6 +352,7 @@ static inline HandoffAssessment assessHandoff(const HandoffInputs &in)
         in.firmware_client_state == FirmwareClientState::ExcludedByProtocol;
     out.firmware_global_exclusion_proven =
         in.same_boot && out.rpm_region_observed &&
+        in.same_fifo_layout_observed &&
         in.firmware_enumeration_complete &&
         in.single_owner_grant_observed && client_settled &&
         (out.blockers & kBlockerCompetingFirmwareClient) == 0u;
@@ -412,6 +447,7 @@ static inline const char *firstBlockerName(uint32_t blockers)
     if (blockers & kBlockerUefiObservationInvalid) return "uefi-observation-invalid";
     if (blockers & kBlockerUefiObservationOverflow) return "uefi-observation-overflow";
     if (blockers & kBlockerRpmRegionNotCovered) return "rpm-region-not-covered";
+    if (blockers & kBlockerSameFifoLayoutAbsent) return "same-fifo-layout-absent";
     if (blockers & kBlockerPredecessorReleaseAbsent) return "predecessor-release-absent";
     if (blockers & kBlockerPredecessorQuiescenceAbsent) return "predecessor-quiescence-absent";
     if (blockers & kBlockerFirmwareEnumerationAbsent) return "firmware-enumeration-absent";

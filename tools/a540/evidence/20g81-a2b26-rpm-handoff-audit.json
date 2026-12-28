@@ -112,17 +112,18 @@
     }
   },
   "capture_sources": {
+    "board_placeholder_present": true,
+    "darwinboot_capture_present": true,
+    "darwinboot_gate_tokens": true,
+    "inject_capture_removed": true,
     "native_gate_present": true,
     "runtime_never_promotes_gates": true,
-    "uefi_capture_has_no_rpm_mmio_map": true,
-    "uefi_capture_present": true,
-    "uefi_wire_layout_matches": true,
     "xnu_parser_has_no_hardware_access": true,
     "xnu_parser_present": true
   },
   "earliest_observable": [
     "XBL early boot: RPM Image Loaded and RPM MSG RAM resource-map strings are static firmware evidence, not owner records",
-    "UniXNU UEFI before ExitBootServices: GetMemoryMap can record same-boot descriptors covering 0x778000+0x8000 (implemented as a 184-byte /chosen property)",
+    "DarwinBoot immediately before ExitBootServices: WriteRpmObservation records same-boot descriptors covering active msgram 0x778000+0x7000 in the final .adt (184-byte property)",
     "XNU after handoff: the ADT property can be replayed offline, but it remains descriptive and never opens either gate",
     "First live RPM ring touch is too late and cannot prove that no predecessor or secure-world client used the queue"
   ],
@@ -130,9 +131,9 @@
     "firmware_global_exclusion_proven": false,
     "predecessor_handoff_proven": false,
     "reasons": [
-      "XBL statically names RPM Image Loaded, rpm_buffer_addr and RPM MSG RAM 0x778000+0x8000, but no predecessor release/quiescence record exists",
+      "XBL statically reserves RPM MSG RAM 0x778000+0x8000; PVT1 active msgram is 0x778000+0x7000 (TOC 0x6f00), but no predecessor release/quiescence record exists",
       "UEFI source contains no RPM queue access, but vendor DXE absence is not proven by ASCII strings",
-      "TZ contains code references to both rpm and rpm_requests, so a secure-world client cannot be excluded",
+      "TZ contains references to rpm and rpm_requests, but that does not prove the same AP-side FIFO (tx 0x200/rx 0x900, sizes 0x6f8) is shared; the index-writer state remains unresolved",
       "A2b.23 peer ACKs and historical Android GLINK probe are real but not same-boot ownership or handoff evidence",
       "the XNU W1 access scope is local to this branch and does not establish firmware-global exclusion"
     ],
@@ -167,20 +168,23 @@
   },
   "kind": "cheeseburger-gpu-a2b26-rpm-handoff-audit",
   "minimal_validation_plan": [
-    "run one default-off cb-gpu-a2b26=1 w1=0 debug/serial image and capture the UEFI rpm-obs line plus CB-GA2B26 replay",
-    "require UEFI descriptor coverage, no overflow, and exact target base/size; otherwise stop",
+    "only if a later index-owner experiment is authorized, build with the ADT placeholder and run cb-gpu-a2b26=1 w1=0; expect DarwinBoot to fill the final ADT and XNU CB-GA2B26 replay",
+    "require descriptor coverage of 0x778000+0x7000, no overflow, exact target base/size, and no same-pair index-writer proof; otherwise stop",
     "separately obtain an explicit predecessor release/quiescence record for predecessor_handoff_proven",
     "separately enumerate TZ and other firmware clients and obtain a protocol-level single-owner grant for firmware_global_exclusion_proven",
     "do not convert memory-map coverage, an empty queue, historical ACKs or w1=0 into either proof"
   ],
   "repo_files": {
     "components.toml": "21c7837534939b69fcb0be89efd09ef63ada0bee706f88f661826900e61cd47e",
-    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "95bef5678ee22681eff363422be0529cad60ee8953cc1a363cb812e837d75cee",
-    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "11e453c34c81c8c41bdc9adcb2ef00b974113618a351983f0a6ab5256998bd04",
+    "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "db0c539a4fea6d8ee81db206c00d866c0c6bb9f7c27831fcff51952c4517d8d4",
+    "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "abd2a75fed2722847807652ad08d7bc34f4adb257ea3d84f1211492600e15955",
-    "package/UniXNUPkg/Library/UniXNULib/Inject.c": "a350f0c0f7b968e6937858abc631e399eb6d83f55c6dcde540bf3c3623e74674",
-    "scripts/build-cheeseburger-input.py": "70a752abda306bfd562d798b97ec92436958e033a5ab8785b4ba4e0ac51dead6",
-    "tests/macos/cheeseburger_gpu_a2b26_core.cpp": "82750b9d96cdc526dd6c6696870219b394e3e3dc6e6565896c8a7d31d4ef1a5c"
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "38426113c897fe711562f9c5552234be753ecd5beaa0c77eab5e4858d4683798",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
+    "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",
+    "scripts/build-cheeseburger-input.py": "1cb4d32f4ceb53c51959b7ba9c9c66b00e6ca7afd9de7d96a49cb4285d41af3d",
+    "tests/macos/cheeseburger_gpu_a2b26_core.cpp": "ccc3e618e4e843681ad56b87d16ea99e9389c766112f5ba3f568cb9e163596a7"
   },
   "review_base_commit": "2d5bf146a0b56d1a5f6fe72c08b12066f5a66f6d",
   "runtime_write_permit": false,

@@ -17,7 +17,8 @@ from typing import Any
 REVIEW_BASE_COMMIT = "2d5bf146a0b56d1a5f6fe72c08b12066f5a66f6d"
 
 RPM_MSG_BASE = 0x00778000
-RPM_MSG_SIZE = 0x00008000
+RPM_MSG_SIZE = 0x00007000
+XBL_RPM_MAP_SIZE = 0x00008000
 RPM_REQUESTS = b"rpm_requests\0"
 RPM_EDGE = b"rpm\0"
 
@@ -26,6 +27,9 @@ REPO_FILES = (
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
     "package/UniXNUPkg/Library/UniXNULib/Inject.c",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h",
+    "devices/cheeseburger/board.toml",
     "components.toml",
     "scripts/build-cheeseburger-input.py",
     "tests/macos/cheeseburger_gpu_a2b26_core.cpp",
@@ -251,33 +255,40 @@ def inspect_boot_artifacts(project: Path) -> dict[str, Any]:
 def inspect_uefi_capture_sources(root: Path) -> dict[str, Any]:
     inject = (root / "package/UniXNUPkg/Library/UniXNULib/Inject.c").read_text(
         encoding="utf-8")
+    darwin = (root / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c").read_text(
+        encoding="utf-8")
+    rpmo = (root / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h").read_text(
+        encoding="utf-8")
+    board = (root / "devices/cheeseburger/board.toml").read_text(encoding="utf-8")
     core = (root / "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h").read_text(
         encoding="utf-8")
     native = (root / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
         encoding="utf-8")
     runtime = (root / "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h").read_text(
         encoding="utf-8")
+    placeholder = '"unixnu,rpm-boot-observation-v1" = "' + ('0' * 368) + '"'
     return {
-        "uefi_capture_present": all(token in inject for token in (
-            "CaptureRpmBootObservation",
-            "gBS->GetMemoryMap",
+        # The A2b.26 app-side capture was on the wrong path: loader=firmware
+        # leaves Entry->Dtb NULL, and DarwinBoot rejects Request->DeviceTree != NULL.
+        "inject_capture_removed": all(token not in inject for token in (
+            "CaptureRpmBootObservation", "unixnu,rpm-boot-observation-v1",
             "UNIXNU_RPM_OBS_PROP",
-            "unixnu,rpm-boot-observation-v1",
-            "FdtSetProp",
         )),
-        "uefi_capture_has_no_rpm_mmio_map": all(token not in inject for token in (
-            "IODeviceMemory", "0x17911008", "RPM_IRQ", "mmio_read", "writeMmio",
+        "darwinboot_capture_present": all(token in darwin for token in (
+            "WriteRpmObservation", "RPM_OBSERVATION_PROPERTY",
+            "RpmObservationGate (CommandLine)", "ExitBootServices",
+            "RpmObservationOffset", "ReadFile", ".adt",
         )),
-        "uefi_wire_layout_matches": all(token in inject for token in (
-            "#define UNIXNU_RPM_OBS_SIZE            184u",
-            "PutRpmObsLe32 (Record + 8, StatusCode);",
-            "PutRpmObsLe64 (Record + 36, UNIXNU_RPM_OBS_TARGET_BASE);",
-            "PutRpmObsLe64 (Record + 44, UNIXNU_RPM_OBS_TARGET_SIZE);",
-            "PutRpmObsLe32 (Record + 180, RpmObsCrc32 (Record, 180));",
+        "darwinboot_gate_tokens": all(token in rpmo for token in (
+            "cb-gpu-a2b26=1", "w1=0", "Forbidden", "cb-gpu-a2b24",
+            "RPM_OBSERVATION_TARGET_SIZE      0x00007000ULL",
+            "RPM_OBSERVATION_SIZE             184u",
         )),
+        "board_placeholder_present": placeholder in board,
         "xnu_parser_present": all(token in core for token in (
             "parseObservation", "assessHandoff", "kRpmMessageRamBase",
-            "firmware_global_exclusion_proven",
+            "kRpmMessageRamSize", "kRpmTocOffset", "kRpmTxDescOffset",
+            "kRpmRxDescOffset", "firmware_global_exclusion_proven",
         )),
         "xnu_parser_has_no_hardware_access": all(token not in core for token in (
             "IODeviceMemory", "readMmio", "writeMmio", "RpmTransport",
@@ -293,10 +304,10 @@ def inspect_uefi_capture_sources(root: Path) -> dict[str, Any]:
             "predecessor_quiescent_observed = false",
             "firmware_enumeration_complete = false",
             "single_owner_grant_observed = false",
+            "same_fifo_layout_observed = false",
             "FirmwareClientState::Unknown",
         )),
     }
-
 
 def inspect_xnu_sources(root: Path) -> dict[str, Any]:
     native = (root / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
@@ -367,8 +378,10 @@ def build_report(root: Path, project: Path | None = None) -> dict[str, Any]:
             "TZ rpm_requests code reference missing")
     require(artifacts["tz"]["rpm_edge"]["code_refs"],
             "TZ rpm edge code reference missing")
-    require(capture_sources["uefi_capture_present"],
-            "UEFI memory-map capture implementation missing")
+    require(capture_sources["darwinboot_capture_present"],
+            "DarwinBoot handoff memory-map capture missing")
+    require(capture_sources["inject_capture_removed"],
+            "dead UniXNU DTB capture path is still present")
     require(capture_sources["xnu_parser_present"],
             "XNU observation parser missing")
 
@@ -389,22 +402,22 @@ def build_report(root: Path, project: Path | None = None) -> dict[str, Any]:
             "firmware_global_exclusion_proven": False,
             "xnu_single_owner_claim_ready": True,
             "reasons": [
-                "XBL statically names RPM Image Loaded, rpm_buffer_addr and RPM MSG RAM 0x778000+0x8000, but no predecessor release/quiescence record exists",
+                "XBL statically reserves RPM MSG RAM 0x778000+0x8000; PVT1 active msgram is 0x778000+0x7000 (TOC 0x6f00), but no predecessor release/quiescence record exists",
                 "UEFI source contains no RPM queue access, but vendor DXE absence is not proven by ASCII strings",
-                "TZ contains code references to both rpm and rpm_requests, so a secure-world client cannot be excluded",
+                "TZ contains references to rpm and rpm_requests, but that does not prove the same AP-side FIFO (tx 0x200/rx 0x900, sizes 0x6f8) is shared; the index-writer state remains unresolved",
                 "A2b.23 peer ACKs and historical Android GLINK probe are real but not same-boot ownership or handoff evidence",
                 "the XNU W1 access scope is local to this branch and does not establish firmware-global exclusion",
             ],
         },
         "earliest_observable": [
             "XBL early boot: RPM Image Loaded and RPM MSG RAM resource-map strings are static firmware evidence, not owner records",
-            "UniXNU UEFI before ExitBootServices: GetMemoryMap can record same-boot descriptors covering 0x778000+0x8000 (implemented as a 184-byte /chosen property)",
+            "DarwinBoot immediately before ExitBootServices: WriteRpmObservation records same-boot descriptors covering active msgram 0x778000+0x7000 in the final .adt (184-byte property)",
             "XNU after handoff: the ADT property can be replayed offline, but it remains descriptive and never opens either gate",
             "First live RPM ring touch is too late and cannot prove that no predecessor or secure-world client used the queue",
         ],
         "minimal_validation_plan": [
-            "run one default-off cb-gpu-a2b26=1 w1=0 debug/serial image and capture the UEFI rpm-obs line plus CB-GA2B26 replay",
-            "require UEFI descriptor coverage, no overflow, and exact target base/size; otherwise stop",
+            "only if a later index-owner experiment is authorized, build with the ADT placeholder and run cb-gpu-a2b26=1 w1=0; expect DarwinBoot to fill the final ADT and XNU CB-GA2B26 replay",
+            "require descriptor coverage of 0x778000+0x7000, no overflow, exact target base/size, and no same-pair index-writer proof; otherwise stop",
             "separately obtain an explicit predecessor release/quiescence record for predecessor_handoff_proven",
             "separately enumerate TZ and other firmware clients and obtain a protocol-level single-owner grant for firmware_global_exclusion_proven",
             "do not convert memory-map coverage, an empty queue, historical ACKs or w1=0 into either proof",

@@ -116,6 +116,7 @@ static HandoffInputs completeInputs(const Observation *obs)
     in.same_boot = true;
     in.parse_result = ParseResult::Ok;
     in.observation = obs;
+    in.same_fifo_layout_observed = true;
     in.predecessor_release_observed = true;
     in.predecessor_quiescent_observed = true;
     in.firmware_enumeration_complete = true;
@@ -134,6 +135,19 @@ static void testAssessment()
     assert(a.predecessor_handoff_proven);
     assert(a.firmware_global_exclusion_proven);
     assert(a.blockers == kBlockerNone);
+
+    RpmRingLayout ring = {kRpmTxDescOffset, kRpmTxBytes,
+                          kRpmRxDescOffset, kRpmRxBytes};
+    assert(matchesPvt1RpmRingLayout(ring));
+    ring.rxBytes = 0x700u;
+    assert(!matchesPvt1RpmRingLayout(ring));
+
+    HandoffInputs no_fifo = complete;
+    no_fifo.same_fifo_layout_observed = false;
+    a = assessHandoff(no_fifo);
+    assert(!a.predecessor_handoff_proven);
+    assert(!a.firmware_global_exclusion_proven);
+    assert((a.blockers & kBlockerSameFifoLayoutAbsent) != 0u);
 
     HandoffInputs no_release = complete;
     no_release.predecessor_release_observed = false;

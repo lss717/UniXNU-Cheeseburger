@@ -24,6 +24,7 @@
 #define USB_DMA_POOL_BYTES 0x400000ULL
 #include "MemoryWindow.h"
 #include "LoaderInputs.h"
+#include "RpmObservation.h"
 
 #define WINDOW_SIZE  SIZE_256MB
 #define BLOCK_SIZE   SIZE_2MB
@@ -290,7 +291,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, BOOLEAN *DebugEnabled)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, BOOLEAN *DebugEnabled)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -306,6 +307,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  ExcludedLength;
   UINTN  InputsCandidate;
   UINTN  UsbDmaCandidate;
+  UINTN  RpmObservationCandidate;
   CONST UINT8 *DebugCandidate;
   UINT32 DebugCandidateLength;
   CONST UINT8 *Name;
@@ -322,6 +324,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   ExcludedLength = 0;
   InputsCandidate = MAX_UINTN;
   UsbDmaCandidate = MAX_UINTN;
+  RpmObservationCandidate = MAX_UINTN;
   DebugCandidate = NULL;
   DebugCandidateLength = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
@@ -389,6 +392,14 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
       UsbDmaCandidate = *Offset;
     }
+    // Placeholder written by DarwinBoot at the final ADT handoff only when
+    // cb-gpu-a2b26=1 and w1=0 are both present.  Non-experiment boots leave it
+    // untouched and emit no RPM-observation log.
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), RPM_OBSERVATION_PROPERTY) == 0) {
+      if ((RpmObservationCandidate != MAX_UINTN) || (Length != RPM_OBSERVATION_SIZE) ||
+          !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+      RpmObservationCandidate = *Offset;
+    }
     *Offset += Length;
     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
     *Offset = ALIGN_VALUE (*Offset, 4);
@@ -432,13 +443,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*UsbDmaOffset != MAX_UINTN)) { return FALSE; }
     *UsbDmaOffset = UsbDmaCandidate;
   }
+  if (RpmObservationCandidate != MAX_UINTN) {
+    if ((Path != 1) || (*RpmObservationOffset != MAX_UINTN)) { return FALSE; }
+    *RpmObservationOffset = RpmObservationCandidate;
+  }
   if ((Path == 4) && (DebugCandidate != NULL)) {
     if ((DebugCandidateLength != 4) || (*DebugEnabled != FALSE)) { return FALSE; }
     *DebugEnabled = (U32 (DebugCandidate) == 1);
   }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, DebugEnabled)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, DebugEnabled)) { return FALSE; }
   }
   return TRUE;
 }
@@ -491,6 +506,44 @@ GetMap (EFI_MEMORY_DESCRIPTOR **Map, UINTN *Capacity, UINTN *Size, UINTN *Key, U
     if (*Map == NULL) { return EFI_OUT_OF_RESOURCES; }
   }
   return EFI_OUT_OF_RESOURCES;
+}
+
+STATIC
+VOID
+WriteRpmObservation (
+  OUT UINT8                 *Destination,
+  IN EFI_MEMORY_DESCRIPTOR  *Map,
+  IN UINTN                   MapSize,
+  IN UINTN                   Stride,
+  IN UINT32                  Version
+  )
+{
+  RPM_OBSERVATION_BUILDER  Builder;
+  EFI_MEMORY_DESCRIPTOR   *Descriptor;
+  UINTN                    Offset;
+  UINT32                   Count;
+  UINT64                   Size;
+
+  if ((Destination == NULL) || (Map == NULL) || (Stride < sizeof (EFI_MEMORY_DESCRIPTOR))) {
+    return;
+  }
+  RpmObservationInit (&Builder);
+  Count = 0;
+  for (Offset = 0; Offset + Stride <= MapSize; Offset += Stride) {
+    Descriptor = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Offset);
+    Count++;
+    if ((Descriptor->NumberOfPages == 0) ||
+        (Descriptor->NumberOfPages > (MAX_UINT64 - Descriptor->PhysicalStart) / EFI_PAGE_SIZE)) {
+      continue;
+    }
+    Size = Descriptor->NumberOfPages * EFI_PAGE_SIZE;
+    RpmObservationAdd (&Builder, (RPM_OBS_U64)Descriptor->PhysicalStart,
+                       (RPM_OBS_U64)Size, (RPM_OBS_U64)Descriptor->Attribute,
+                       (RPM_OBS_U32)Descriptor->Type);
+  }
+  (VOID)RpmObservationEncode (&Builder, 0u, RPM_OBSERVATION_STAGE_FDT_PREP,
+                              (RPM_OBS_U32)Version, (RPM_OBS_U32)Stride,
+                              Count, (RPM_OBS_U8 *)Destination);
 }
 
 // End of the run of EfiConventionalMemory that begins at Start: the UEFI map often lists physically
@@ -1036,6 +1089,8 @@ Boot (
   UINT64                          Cursor;
   UINTN                           InputsOffset;
   UINTN                           UsbDmaOffset;
+  UINTN                           RpmObservationOffset;
+  BOOLEAN                         RpmObservation;
   EFI_PHYSICAL_ADDRESS            UsbDmaAddress;
   UINT64                          UsbDmaBytes;
   UINTN                           OutsideOffset;
@@ -1075,6 +1130,7 @@ Boot (
       CommandLine[Index] = (CHAR8)Request->BootArgs[Index];
     }
   }
+  RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);
   Root = NULL;
   Image = NULL;
   Tree = NULL;
@@ -1118,12 +1174,13 @@ Boot (
   ExcludedCapacity = 0;
   InputsOffset = MAX_UINTN;
   UsbDmaOffset = MAX_UINTN;
+  RpmObservationOffset = MAX_UINTN;
   UsbDmaAddress = 0;
   UsbDmaBytes = 0;
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -1629,6 +1686,15 @@ Boot (
         !DescribeWindow (Map, MapSize, Stride, Address, WindowSize, HeadSize, Excluded, ExcludedCapacity, Args, &ExcludedCount)) {
       if (Attempt == 0) { Status = EFI_LOAD_ERROR; goto Fail; }
       CpuDeadLoop ();
+    }
+    if (RpmObservation) {
+      if (RpmObservationOffset != MAX_UINTN) {
+        WriteRpmObservation ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),
+                             Map, MapSize, Stride, Version);
+        if (DebugEnabled) Print (L"DARWINBOOT: rpm map observation written\n");
+      } else if (DebugEnabled) {
+        Print (L"DARWINBOOT: rpm map observation placeholder missing\n");
+      }
     }
     Status = gBS->ExitBootServices (mImage, Key);
     if (!EFI_ERROR (Status)) {

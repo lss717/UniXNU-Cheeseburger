@@ -384,7 +384,8 @@ def run_host_test():
             ('cheeseburger_rpm_ring_core', 'CheeseburgerRpmRingCore.h'),
             ('cheeseburger_rpm_owner_session_core', 'CheeseburgerRpmOwnerSessionCore.h'),
             ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
-            ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h')):
+            ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h'),
+            ('cheeseburger_rpm_observation_core', 'RpmObservation.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -394,6 +395,7 @@ def run_host_test():
         (OUT / f'{stem}_include.cpp').write_text(f'#include "{include}"\n', encoding='utf-8')
         run(['xcrun', 'clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
              '-I', ROOT / 'drivers/CheeseburgerInput',
+             '-I', ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver',
              OUT / f'{stem}_include.cpp', host_source, '-o', str(output)])
         run([str(output)])
         outputs.append(output)
@@ -463,6 +465,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B16Core.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h',
+                ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
             )
         },

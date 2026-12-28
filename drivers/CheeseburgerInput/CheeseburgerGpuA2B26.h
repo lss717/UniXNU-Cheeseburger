@@ -130,6 +130,7 @@ static inline void runGpuA2B26Once()
     handoff.same_boot = true;
     handoff.parse_result = parsed;
     handoff.observation = &observation;
+    handoff.same_fifo_layout_observed = false;
     handoff.predecessor_release_observed = false;
     handoff.predecessor_quiescent_observed = false;
     handoff.firmware_enumeration_complete = false;

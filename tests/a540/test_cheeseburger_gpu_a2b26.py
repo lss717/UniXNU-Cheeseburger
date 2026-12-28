@@ -50,9 +50,10 @@ class CheeseburgerGpuA2B26Tests(unittest.TestCase):
 
     def test_uefi_capture_and_xnu_replay_are_passive(self):
         c = self.report['capture_sources']
-        self.assertTrue(c['uefi_capture_present'])
-        self.assertTrue(c['uefi_capture_has_no_rpm_mmio_map'])
-        self.assertTrue(c['uefi_wire_layout_matches'])
+        self.assertTrue(c['inject_capture_removed'])
+        self.assertTrue(c['darwinboot_capture_present'])
+        self.assertTrue(c['darwinboot_gate_tokens'])
+        self.assertTrue(c['board_placeholder_present'])
         self.assertTrue(c['xnu_parser_present'])
         self.assertTrue(c['xnu_parser_has_no_hardware_access'])
         self.assertTrue(c['native_gate_present'])
