@@ -3,14 +3,23 @@
 // Host compatibility probe: Bluetooth B3e transactions versus the shared RPM
 // entry's MX-only submit allowlist.  No hardware, RPM, PMIC or UART access.
 //
-// Observed GPU/W1 wire fact: the only on-device accepted request layout is the
-// 14-word wrapper (0x00010009, 0, 40, 0, "req\0", 32, msg_id, set, type, id,
-// 12, key, 4, value) with type rwcx/rwmx and key vlvl=384.  The vendor kernel
-// rpm-smd.c builds a different rpm_message_header_v1 + KVP-list layout for
-// regulators/clocks, and no on-device capture exists for smpa/ldoa/bobb/clka
-// or multi-KVP frames.  This test therefore stops at the format boundary: it
-// proves the current MX allowlist rejects BT resource frames without touching
-// the ring, and checks the semantic B3e/gate negative cases.
+// RPM version selection (Lineage 9932c9e3 rpm-smd.c):
+//   * rpm_msg_fmt_ver statically defaults to RPM_MSG_V0_FMT;
+//   * msm_rpm_dev_probe() reads 8 bytes only if the qcom,rpm-glink DT node has
+//     a reg[0], and switches to v1 only for 0x31726576 ("rev1");
+//   * PVT1 /soc/qcom,rpm-smd has no reg property, so the kernel stays on v0.
+// The accepted W1/X 14-word request is exactly:
+//   4-word GLINK TX_DATA header (lcid=1, cmd=9, riid=0, size, size_left)
+// + 7-word rpm_message_header_v0 (service_type 0x716572, request_len,
+//   msg_id, set, resource_type, resource_id, data_len)
+// + KVPs (key, nbytes, 4-byte-aligned value).
+// Its 20-byte success reply is exactly msm_rpm_ack_msg_v0:
+//   {0x716572, 12, 0x2367736d "msg#", 4, id_ack}.
+// BT regulator/clock transactions (smpa/ldoa/bobb/clka) have vendor-defined
+// v0 encodings with the same shape; this test builds them host-only and marks
+// what is captured-compatible versus synthetic.  The current owner policy
+// isValidOwnerMxRequest() still allows only rwmx/id0/single-KVP vlvl|swen, so
+// these frames are refused by policy (not by a wire-format contradiction).
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -232,8 +241,121 @@ static void openOwner(rpmslot::RpmSessionArbiter &arbiter,
     (void)slot;
 }
 
+// --------------------------------------------------------- RPM v0 encode
+static uint32_t align4_u32(uint32_t value)
+{
+    return (value + 3u) & ~3u;
+}
+
+// Generic RPM v0 request embedded in one GLINK TX_DATA command packet.
+// All PVT1 BT KVP values are 4-byte words, matching vendor rpm-smd.c
+// msm_rpm_add_kvp_data() (data_size = ALIGN(size, 4), msg_size = data+8).
+static uint32_t build_v0_glink_message(uint32_t resource_type,
+                                       uint32_t resource_id, uint32_t set,
+                                       uint32_t msg_id,
+                                       const uint32_t *keys,
+                                       const uint32_t *values,
+                                       const uint32_t *value_bytes,
+                                       uint32_t kvp_count,
+                                       std::vector<uint32_t> &out)
+{
+    if (keys == nullptr || values == nullptr || value_bytes == nullptr ||
+        kvp_count == 0u || kvp_count > WCN_BT_B3E_MAX_KVP)
+        return 0u;
+    uint32_t data_len = 0u;
+    for (uint32_t i = 0u; i < kvp_count; ++i)
+        data_len += 8u + align4_u32(value_bytes[i]);
+    const uint32_t request_len = data_len + 20u;  // data_len + 28 - 8
+    const uint32_t msg_size = data_len + 28u;     // rpm_message_header_v0
+    const uint32_t payload_bytes = 16u + msg_size;  // GLINK command + RPM msg
+    const uint32_t frame_bytes = (payload_bytes + 7u) & ~7u;  // FIFO_ALIGNMENT 8
+    const uint32_t frame_words = frame_bytes / 4u;
+    out.assign(frame_words, 0u);
+    // glink_smem_native_xprt.c tx_data(): command { id/lcid, riid, size, left }.
+    out[0] = (1u << 16) | 9u;  // lcid=1, TX_DATA_CMD=9
+    out[1] = 0u;               // riid
+    out[2] = msg_size;         // cmd.size = RPM message bytes in this packet
+    out[3] = 0u;               // cmd.size_left = 0 (fits in one packet)
+    // rpm_message_header_v0 (7 words).
+    out[4] = 0x00716572u;      // service_type = "req\0"
+    out[5] = request_len;
+    out[6] = msg_id;
+    out[7] = set;
+    out[8] = resource_type;
+    out[9] = resource_id;
+    out[10] = data_len;
+    uint32_t at = 11u;
+    for (uint32_t i = 0u; i < kvp_count; ++i) {
+        out[at++] = keys[i];
+        out[at++] = align4_u32(value_bytes[i]);
+        // 4-byte value words; keep the signature general for future 8-byte KVPs.
+        const uint32_t words = align4_u32(value_bytes[i]) / 4u;
+        for (uint32_t w = 0u; w < words && w < 2u; ++w)
+            out[at++] = (w == 0u) ? values[i] : 0u;
+    }
+    return frame_bytes;
+}
+
+static uint32_t build_v0_bt_request(const struct wcn_bt_b3e_txn &txn,
+                                    uint32_t msg_id,
+                                    std::vector<uint32_t> &out)
+{
+    const struct wcn_bt_b3d_resource_desc *desc =
+        wcn_bt_b3d_resource_desc(txn.resource);
+    if (desc == nullptr || txn.kvp_count == 0u ||
+        txn.kvp_count > WCN_BT_B3E_MAX_KVP)
+        return 0u;
+    uint32_t keys[WCN_BT_B3E_MAX_KVP] = {};
+    uint32_t values[WCN_BT_B3E_MAX_KVP] = {};
+    uint32_t bytes[WCN_BT_B3E_MAX_KVP] = {};
+    for (uint32_t i = 0u; i < txn.kvp_count; ++i) {
+        keys[i] = txn.kvp[i].key;
+        values[i] = txn.kvp[i].value;
+        bytes[i] = 4u;
+    }
+    return build_v0_glink_message(desc->resource_type, desc->resource_id,
+                                  txn.set, msg_id, keys, values, bytes,
+                                  txn.kvp_count, out);
+}
+
+// Mirrors rpm-smd.c msm_rpm_get_error_from_ack() for v0:
+// ack_msg_size = 20 bytes; residual = req_len - 20 + 8; 0 means success.
+// On error, the text starts after the 20-byte ack header and an 8-byte TLV
+// { "err\0", len } (tmp += 8 in vendor code).
+struct V0AckResult {
+    bool valid;
+    bool success;
+    uint32_t id_ack;
+    uint32_t residual;
+    uint32_t error_len;
+    const char *error_text;
+};
+
+static struct V0AckResult parse_v0_ack(const uint32_t *words,
+                                       uint32_t word_count)
+{
+    struct V0AckResult out = {};
+    if (words == nullptr || word_count < 5u || words[0] != 0x00716572u)
+        return out;
+    out.valid = true;
+    const uint32_t req_len = words[1];
+    out.id_ack = words[4];
+    out.residual = req_len - 20u + 8u;  // vendor unsigned arithmetic
+    if (out.residual == 0u) {
+        out.success = true;
+        return out;
+    }
+    if (word_count < 7u || words[5] != 0x00727265u) {
+        out.valid = false;
+        return out;
+    }
+    out.error_len = words[6];
+    out.error_text = reinterpret_cast<const char *>(&words[7]);
+    return out;
+}
+
 // --------------------------------------------------------- format probe
-static void test_bt_transaction_shape_vs_mx_allowlist()
+static void test_v0_encode_and_mx_policy_boundary()
 {
     struct wcn_bt_b3e_model model;
     BtTrace trace;
@@ -242,25 +364,55 @@ static void test_bt_transaction_shape_vs_mx_allowlist()
     assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
     assert(trace.count >= 8);
 
-    // First active regulator transaction is S3: smpa id 3, three KVPs
-    // (swen, uv, ma).  Three 4-byte KVPs cannot be represented by the fixed
-    // 14-word single-KVP MX frame.
+    // 1) Captured-compatible vector: W1/X accepted rwmx/vlvl=384 request.
+    // Builder output must equal the exact 14-word shape observed on device.
+    std::vector<uint32_t> mx_frame;
+    const uint32_t mx_key = 0x6c766c76u;    // "vlvl"
+    const uint32_t mx_value = 384u;
+    const uint32_t mx_bytes = 4u;
+    assert(build_v0_glink_message(0x786d7772u, 0u, 0u, 1u, &mx_key,
+                                  &mx_value, &mx_bytes, 1u, mx_frame) == 56u);
+    const uint32_t expected_mx[14] = {
+        0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u,
+        0u, 0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 384u,
+    };
+    assert(mx_frame.size() == 14u);
+    for (uint32_t i = 0u; i < 14u; ++i)
+        assert(mx_frame[i] == expected_mx[i]);
+
+    // 2) Real B3e S3 active transaction: smpa id 3, three KVPs
+    // (swen=1, uv=1352000, ma=0).  Synthetic v0 frame from the captured txn.
     const struct wcn_bt_b3e_txn *s3 = &trace.txns[0];
     const struct wcn_bt_b3d_resource_desc *s3_desc =
         wcn_bt_b3d_resource_desc(s3->resource);
     assert(s3->kind == WCN_BT_B3E_TXN_REGULATOR);
     assert(s3->set == WCN_BT_B3D_SET_ACTIVE);
     assert(s3->resource == WCN_BT_B3D_RES_S3);
-    assert(s3_desc != nullptr && s3_desc->resource_type == WCN_BT_B3D_RTYPE_SMPA &&
+    assert(s3_desc != nullptr &&
+           s3_desc->resource_type == WCN_BT_B3D_RTYPE_SMPA &&
            s3_desc->resource_id == 3u);
     assert(s3->kvp_count == 3u);
     assert(s3->kvp[0].key == WCN_BT_B3D_KEY_SWEN &&
            s3->kvp[1].key == WCN_BT_B3D_KEY_UV &&
            s3->kvp[2].key == WCN_BT_B3D_KEY_MA);
-    assert(kRpmRequestWordCount == 14u);
+    std::vector<uint32_t> s3_frame;
+    assert(build_v0_bt_request(*s3, 7u, s3_frame) == 80u);
+    assert(s3_frame.size() == 20u);
+    assert(s3_frame[0] == 0x00010009u && s3_frame[1] == 0u &&
+           s3_frame[2] == 64u && s3_frame[3] == 0u);
+    assert(s3_frame[4] == 0x00716572u && s3_frame[5] == 56u &&
+           s3_frame[6] == 7u && s3_frame[7] == 0u);
+    assert(s3_frame[8] == WCN_BT_B3D_RTYPE_SMPA && s3_frame[9] == 3u &&
+           s3_frame[10] == 36u);
+    assert(s3_frame[11] == WCN_BT_B3D_KEY_SWEN && s3_frame[12] == 4u &&
+           s3_frame[13] == 1u);
+    assert(s3_frame[14] == WCN_BT_B3D_KEY_UV && s3_frame[15] == 4u &&
+           s3_frame[16] == 1352000u);
+    assert(s3_frame[17] == WCN_BT_B3D_KEY_MA && s3_frame[18] == 4u &&
+           s3_frame[19] == 0u);
 
-    // Active and buffered-sleep RF_CLK2_PIN transactions are clka id 5,
-    // key pccb (single 4-byte KVP).
+    // 3) Real RF_CLK2_PIN active/sleep transactions: clka id 5, single pccb
+    // KVP.  These are synthetic v0 frames; no on-device clka ACK exists yet.
     const struct wcn_bt_b3e_txn *clk_active = nullptr;
     const struct wcn_bt_b3e_txn *clk_sleep = nullptr;
     for (int i = 0; i < trace.count && i < BT_TRACE_MAX; ++i) {
@@ -272,37 +424,84 @@ static void test_bt_transaction_shape_vs_mx_allowlist()
     assert(clk_active != nullptr && clk_sleep != nullptr);
     const struct wcn_bt_b3d_resource_desc *clk_desc =
         wcn_bt_b3d_resource_desc(clk_active->resource);
-    assert(clk_desc != nullptr && clk_desc->resource_type == WCN_BT_B3D_RTYPE_CLKA &&
+    assert(clk_desc != nullptr &&
+           clk_desc->resource_type == WCN_BT_B3D_RTYPE_CLKA &&
            clk_desc->resource_id == 5u);
     assert(clk_active->kvp_count == 1u &&
            clk_active->kvp[0].key == WCN_BT_B3D_KEY_PCCB);
     assert(clk_sleep->buffered_sleep == 1u &&
            clk_sleep->ack_required == 0u && clk_sleep->kvp_count == 1u);
+    std::vector<uint32_t> clk_frame;
+    assert(build_v0_bt_request(*clk_active, 8u, clk_frame) == 56u);
+    assert(clk_frame.size() == 14u);
+    assert(clk_frame[0] == 0x00010009u && clk_frame[2] == 40u &&
+           clk_frame[3] == 0u && clk_frame[4] == 0x00716572u &&
+           clk_frame[5] == 32u && clk_frame[6] == 8u && clk_frame[7] == 0u);
+    assert(clk_frame[8] == WCN_BT_B3D_RTYPE_CLKA && clk_frame[9] == 5u &&
+           clk_frame[10] == 12u);
+    assert(clk_frame[11] == WCN_BT_B3D_KEY_PCCB && clk_frame[12] == 4u &&
+           clk_frame[13] == 1u);
 
-    // Probe vector: copy the exact on-device 14-word wrapper shape (single
-    // 4-byte KVP) but use the vendor clka/id5/pccb resource identifiers.  It
-    // is not claimed to be a validated BT wire frame; the MX allowlist must
-    // reject it because rwmx/id0/vlvl|swen is not satisfied.
-    uint32_t clock_candidate[14] = {
-        0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u, 0u,
-        clk_desc->resource_type, clk_desc->resource_id, 12u,
-        WCN_BT_B3D_KEY_PCCB, 4u, 1u,
-    };
-    assert(!isValidOwnerMxRequest(clock_candidate, 14u));
+    // 4) Length/alignment matrix: 1..4 KVPs, 4-byte values.  Synthetic.
+    //    data_len 12/24/36/48; msg_size 40/52/64/76 bytes; GLINK FIFO frame
+    //    56/72/80/96 bytes after 8-byte alignment (padding words are zero).
+    for (uint32_t count = 1u; count <= 4u; ++count) {
+        uint32_t keys[4] = {0x6e657773u, 0x00007675u, 0x0000616du,
+                            0x646d7373u};
+        uint32_t values[4] = {1u, 2040000u, 0u, 2u};
+        uint32_t bytes[4] = {4u, 4u, 4u, 4u};
+        std::vector<uint32_t> frame;
+        const uint32_t got = build_v0_glink_message(
+            WCN_BT_B3D_RTYPE_SMPA, 5u, 0u, 9u, keys, values, bytes,
+            count, frame);
+        const uint32_t data_len = 12u * count;
+        const uint32_t msg_size = 28u + data_len;
+        const uint32_t payload = 16u + msg_size;
+        const uint32_t aligned = (payload + 7u) & ~7u;
+        assert(got == aligned);
+        assert(frame.size() == aligned / 4u);
+        assert(frame[2] == msg_size && frame[3] == 0u);
+        assert(frame[5] == data_len + 20u && frame[10] == data_len);
+        assert(frame[11] == keys[0] && frame[13] == values[0]);
+        if (payload != aligned) {
+            assert(frame.back() == 0u);  // zero FIFO alignment padding
+        }
+    }
 
-    // The S3 multi-KVP transaction has no 14-word single-KVP representation.
-    // Any frame using its smpa/id3 resource type must also be rejected by the
-    // MX-only allowlist; do not fabricate a multi-KVP outer header.
-    uint32_t smpa_candidate[14] = {
-        0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u, 0u,
-        s3_desc->resource_type, s3_desc->resource_id, 12u,
-        s3->kvp[0].key, 4u, s3->kvp[0].value,
-    };
-    assert(!isValidOwnerMxRequest(smpa_candidate, 14u));
+    // 5) v0 ACK parse: captured-derived success vector and a synthetic error
+    // vector in the vendor's post-ack TLV form.
+    const uint32_t success_ack[5] = {
+        0x00716572u, 12u, 0x2367736du, 4u, 21u};
+    struct V0AckResult ack = parse_v0_ack(success_ack, 5u);
+    assert(ack.valid && ack.success && ack.id_ack == 21u &&
+           ack.residual == 0u);
+    const char error_text[] = "resource does not exist";
+    std::vector<uint32_t> error_ack = {
+        0x00716572u, 44u, 0x2367736du, 4u, 22u, 0x00727265u, 24u};
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        uint32_t word = 0u;
+        for (uint32_t b = 0u; b < 4u; ++b) {
+            const uint32_t at = i * 4u + b;
+            const uint8_t ch = at < sizeof(error_text)
+                                   ? static_cast<uint8_t>(error_text[at]) : 0u;
+            word |= static_cast<uint32_t>(ch) << (8u * b);
+        }
+        error_ack.push_back(word);
+    }
+    ack = parse_v0_ack(error_ack.data(),
+                       static_cast<uint32_t>(error_ack.size()));
+    assert(ack.valid && !ack.success && ack.id_ack == 22u &&
+           ack.residual == 32u && ack.error_len == 24u &&
+           std::strcmp(ack.error_text, error_text) == 0);
 
-    // End-to-end owner boundary: an open SharedEntry must refuse the BT clock
-    // probe before any ring write or pending-consumer state; a real MX frame
-    // on the same open owner is still accepted.
+    // 6) Owner policy boundary: the v0 frames are structurally valid for the
+    // RPM wire protocol, but isValidOwnerMxRequest() intentionally allows
+    // only rwmx/id0/single-KVP vlvl/swen.  Both BT frames must be refused by
+    // policy before any ring write; a real MX frame still passes.
+    assert(!isValidOwnerMxRequest(clk_frame.data(),
+                                  static_cast<uint32_t>(clk_frame.size())));
+    assert(!isValidOwnerMxRequest(s3_frame.data(),
+                                  static_cast<uint32_t>(s3_frame.size())));
     rpmslot::RpmSessionArbiter arbiter(openPolicy());
     rpmslot::RpmSessionSlot slot(&arbiter);
     rpmsession::RpmOwnerSessionCore session;
@@ -312,7 +511,13 @@ static void test_bt_transaction_shape_vs_mx_allowlist()
 
     const uint32_t writes_before = fake.write_calls;
     assert(!entry.submit(rpmshared::RpmConsumer::Bluetooth,
-                         clock_candidate, 14u));
+                         clk_frame.data(),
+                         static_cast<uint32_t>(clk_frame.size())));
+    assert(entry.lastBlocker() == rpmshared::RpmSharedBlocker::RequestInvalid);
+    assert(fake.write_calls == writes_before && !entry.hasPending());
+    assert(!entry.submit(rpmshared::RpmConsumer::Bluetooth,
+                         s3_frame.data(),
+                         static_cast<uint32_t>(s3_frame.size())));
     assert(entry.lastBlocker() == rpmshared::RpmSharedBlocker::RequestInvalid);
     assert(fake.write_calls == writes_before && !entry.hasPending());
 
@@ -572,7 +777,7 @@ static void test_b3e_negative_delivery_semantics()
 
 int main()
 {
-    test_bt_transaction_shape_vs_mx_allowlist();
+    test_v0_encode_and_mx_policy_boundary();
     test_bt_submit_gate_no_false_success();
     test_b3e_negative_delivery_semantics();
     std::printf("PASS: BT B3e vs MX-only shared RPM boundary regressions\n");

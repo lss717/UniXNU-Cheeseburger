@@ -199,9 +199,10 @@ class RpmSessionArbiterTests(unittest.TestCase):
         source = (ROOT / "tests/macos/cheeseburger_bt_rpm_boundary.cpp").read_text(
             encoding="utf-8")
         for token in (
-            "test_bt_transaction_shape_vs_mx_allowlist",
+            "test_v0_encode_and_mx_policy_boundary",
             "test_bt_submit_gate_no_false_success",
             "test_b3e_negative_delivery_semantics",
+            "build_v0_glink_message", "build_v0_bt_request", "parse_v0_ack",
             "WCN_BT_B3D_RTYPE_SMPA", "WCN_BT_B3D_RTYPE_CLKA",
             "WCN_BT_B3D_KEY_PCCB", "isValidOwnerMxRequest",
             "RpmSharedBlocker::RequestInvalid",
@@ -210,8 +211,15 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "WCN_BT_B3E_ERR_ACK_CORRELATION",
             "WCN_BT_B3E_ERR_DELIVERY_FAILED",
             "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
-            "not claimed to be a validated BT wire frame",
+            "expected_mx[14]", "0x00716572u", "request_len = data_len + 20u",
+            "frame_bytes = (payload_bytes + 7u) & ~7u",
+            "msm_rpm_get_error_from_ack", "Captured-compatible vector",
+            "Synthetic v0 frame",
         ):
+            self.assertIn(token, source)
+        # The device v0 selection evidence must stay documented in the test.
+        for token in ("no reg property", "RPM_MSG_V0_FMT",
+                      "0x31726576", "rpm_message_header_v0"):
             self.assertIn(token, source)
         # The MX allowlist must stay rwmx/id0/single-KVP; no BT resource type
         # may be widened into it without a validated wire format.
