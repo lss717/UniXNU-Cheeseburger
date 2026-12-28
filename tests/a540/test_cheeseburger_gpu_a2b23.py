@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,6 +104,34 @@ class CheeseburgerGpuA2B23Tests(unittest.TestCase):
                       'assert(fake.raw(fake.layout.rx) == rx_tail_after);',
                       'PASS: GPU-A2b.23 diagnostic scope ownership and handshake regressions'):
             self.assertIn(token, test)
+
+    def test_on_device_evidence_is_a_passed_handshake_without_side_paths(self):
+        evidence = json.loads((ROOT / 'tools/a540/evidence/20g81-a2b23-on-device.json').read_text(
+            encoding='utf-8'))
+        self.assertEqual(evidence['result'], 'pass')
+        self.assertTrue(evidence['hardware_tested'])
+        self.assertEqual(evidence['image']['sha256'],
+                         'ca898a02f077b3d9346e604aa42b262799238e495000d583fc7df4231bfc17f6')
+        a = evidence['a2b23']
+        self.assertEqual([(x['op'], x['bind'], x['unbind'], x['gen'], x['ep'])
+                          for x in a['scope_bind_pairs']],
+                         [('version', 1, 1, 1, 2), ('poll', 1, 1, 1, 4),
+                          ('open', 1, 1, 1, 6), ('poll', 1, 1, 1, 8)])
+        self.assertEqual([(x['sample'], x['op'], x['tx'], x['pub'],
+                           x['irq_attempted'], x['irq_ok'], x['mark'])
+                          for x in a['tx_results']],
+                         [(2, 'version', 3, 1, 1, 1, 1),
+                          (3, 'open', 3, 1, 1, 1, 1)])
+        for key in ('peer_version_ack_observed', 'peer_open_ack_observed',
+                    'ready_sample4', 'bound_zero_at_done'):
+            self.assertTrue(a[key], key)
+        self.assertFalse(a['bad_nonzero'])
+        self.assertTrue(all(a['unexpected_side_paths_absent'].values()))
+        self.assertEqual(set(evidence['fault_counts'].values()), {0})
+        self.assertEqual(evidence['stability']['heartbeat_missing'], [6, 687, 1383])
+        self.assertEqual(evidence['capture']['usb_gap']['sequence'], 2773)
+        self.assertEqual(evidence['capture']['usb_gap']['dropped_bytes'], 180)
+        self.assertTrue(evidence['capture']['probe_frames_present'])
 
     def test_design_records_scope_side_effects_and_stop_conditions(self):
         doc = ' '.join((ROOT / 'tools/a540/A540-GPU-A2B23-RPM-HANDSHAKE-PREP.md').read_text(

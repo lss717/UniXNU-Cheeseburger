@@ -1,9 +1,9 @@
 # GPU-A2b.23: scoped RPM diagnostic binding and isolated VERSION/OPEN handshake
 
-Status: offline implementation and regression; no device was touched.  This
-round changes only the `w1=18` diagnostic path and the shared RPM session
-scope.  It does not add a production owner, an RPM vote, a power/clock write,
-or a second reader.
+Status: offline implementation plus one separately authorized on-device
+VERSION/OPEN handshake pass.  This round changes only the `w1=18` diagnostic
+path and the shared RPM session scope.  It does not add a production owner,
+an RPM vote, a power/clock write, or a second reader.
 
 ## Boundary fix
 
@@ -132,8 +132,49 @@ build commands and hashes, and `sha256.txt` was checked byte-for-byte after
 copying to Windows.  The Mac worktree was restored to a clean board.toml and
 the build is RAM-only.
 
-This document does not claim an on-device result until a separately authorized
-boot.
+## On-device result (2026-12-28, separately authorized once)
+
+One RAM-only `fastboot -s 16149951 boot` used the image above (rc 0, 12,208
+ms).  COM11 (Apple USB serial `140493B4-A55B-593F-A96A-77EFFEDD7BA4`) captured
+5,493 UXNL1 frames / 5,290,449 payload bytes / 7,038 lines.  UXNL sequence
+numbers 5..5497 are contiguous.  One USB byte gap was reported at sequence
+2773 (180 bytes), but all three A2b23 probe frames (2803, 3141 and 3476) and
+all five `CB-W1 sample=` frames were captured; heartbeat capture has three
+missing IDs (`6`, `687`, `1383`) and 4,827 captured heartbeats, all stage=18
+with err=0.
+
+The actual handshake lines were:
+
+```text
+CB-RP n=2 op=version tx=3 pub=1 irqA=1 irqOk=1 mark=1
+CB-RG op=version bind=1 unbind=1 gen=1 ep=2
+CB-RP n=3 op=poll ... bad=0 peerVerAck=1 localVerAck=1 peerOpenAck=0 gen=1 ep=3
+CB-RG op=poll bind=1 unbind=1 gen=1 ep=4
+CB-RP n=3 op=open tx=3 pub=1 irqA=1 irqOk=1 mark=1
+CB-RG op=open bind=1 unbind=1 gen=1 ep=6
+CB-RP n=3 op=done ready=0 peerVerAck=1 peerOpenAck=0 ... rxTail=40/48 bound=0 gen=1 ep=6
+CB-RP n=4 op=poll ... bad=0 peerVerAck=1 peerOpenAck=1 gen=1 ep=7
+CB-RG op=poll bind=1 unbind=1 gen=1 ep=8
+CB-RP n=4 op=done ready=1 peerVerAck=1 peerOpenAck=1 ... rxTail=48/48 bound=0 gen=1 ep=8
+```
+
+The RX tail progressed `0/40 -> 40/48 -> 48/48` across actual polls; sample 3
+observed the peer version/open requests plus `glink_ssr` (correctly treated as
+`match=0`, not an RPM open), and sample 4 observed the peer OPEN_ACK.  All four
+`CB-RG` pairs were `bind=1 unbind=1` with owner generation 1 and epochs
+`2,4,6,8`; every VERSION/OPEN TX was `tx=3/pub=1/irqA=1/irqOk=1/mark=1`.
+The `w1=18` isolation held: no `CB-WD`, `CB-WE`, `CB-WH`, `CB-WI`, `CB-WJ`,
+`CB-WK`, `CB-WN`, `CB-WO`, `CB-WS`, `CB-WT`, `CB-WU` or `CB-WX` records were
+present.  Fault scan was zero for panic, kernel trap, data abort, undefined
+instruction, 900E and CUFSROOT failure; the UFS line reported Data store mode=2
+(lba 19015354, blocks 10486081).  Post-run `fastboot devices` was empty and the
+Apple USB COM device remained enumerated; no reset or further device command
+was issued.
+
+Compact evidence is tracked at
+`tools/a540/evidence/20g81-a2b23-on-device.json`; the complete capture and
+summary remain under
+`img/ab-runs/gpu-a2b23-handshake-511901b2-20261228-1137/on-device-20261228-115843/`.
 
 Stop immediately on any `bind=0`, unexpected `unbind=0`, `tx != 3`, `pub=0`,
 `irqOk=0`, `mark=0`, `bad=1`, `ready=0` after the fourth sample, a bound
