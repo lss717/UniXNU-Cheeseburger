@@ -545,7 +545,7 @@ int main(int argc, char **argv)
                 ring_full_atomic ? "true" : "false",
                 ring_invalid_atomic ? "true" : "false");
     std::printf("\"kernel\":{\"wrapper_words\":");
-    print_words(kw1.words);
+    print_words(kw1);
     std::printf(",\"wrapper_dwords\":%zu,\"independent_reference_equal\":%s,"
                 "\"irq_requested\":%s,\"ref_wait_value\":%u,"
                 "\"context_value\":%u,\"rb_value\":%u,"
@@ -598,4 +598,5 @@ int main(int argc, char **argv)
     std::puts("PASS: fixed-buffer A5xx V3.5 sysmem-style triangle core");
     return 0;
 }
+
 
