@@ -24,14 +24,6 @@ static void print_words(const FixedPm4Buffer &buffer)
     std::printf("]");
 }
 
-static void print_wire_words(const uint32_t *words, size_t count)
-{
-    std::printf("[");
-    for (size_t index = 0u; index < count; ++index)
-        std::printf("%s%u", index ? "," : "", words[index]);
-    std::printf("]");
-}
-
 static void print_packets(const uint32_t *words, size_t count, size_t capacity = 8u)
 {
     AdrenoPM4Packet packets[8] = {};
