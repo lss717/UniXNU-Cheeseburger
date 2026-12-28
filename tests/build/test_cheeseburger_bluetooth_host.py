@@ -71,6 +71,35 @@ class BluetoothHostTests(unittest.TestCase):
     def test_qca_vendor_version_host_replay(self) -> None:
         self._run_host_c_test("qca_version")
 
+    def test_qca_download_preflight_requires_fresh_evidence(self) -> None:
+        header = (ROOT / "drivers/Bluetooth/hci_qca_version.h").read_text(
+            encoding="utf-8")
+        self.assertNotIn("fresh_version_read", header)
+        for token in ("struct qca_version_session",
+                      "struct qca_version_evidence",
+                      "qca_version_session_init",
+                      "qca_version_session_reset",
+                      "qca_version_session_rebind",
+                      "qca_version_session_release",
+                      "qca_version_request_start_session",
+                      "qca_version_evidence_capture",
+                      "qca_version_evidence_valid",
+                      "QCA_VERSION_EVIDENCE_CONSUMED",
+                      "evidence_issued", "evidence_consumed"):
+            self.assertIn(token, header)
+        start = header.index("static inline int qca_authorize_patch_download(")
+        end = header.index("{", start)
+        signature = header[start:end]
+        self.assertIn("struct qca_version_evidence *evidence", signature)
+        self.assertIn("const struct qca_version_session *session", signature)
+        self.assertNotIn("fresh_version_read", signature)
+        start = header.index(
+            "static inline enum qca_post_download_state qca_classify_post_download(")
+        end = header.index("{", start)
+        signature = header[start:end]
+        self.assertIn("const struct qca_version_evidence *fresh", signature)
+        self.assertIn("const struct qca_version_session *session", signature)
+
     def test_b2_tlmm_whitelist_host_replay(self) -> None:
         self._run_host_c_test("bt_b2_tlmm")
 

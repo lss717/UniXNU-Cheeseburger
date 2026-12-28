@@ -69,6 +69,16 @@ static struct uartdm_transport fake_transport(struct fake_uart *uart)
     return transport;
 }
 
+static int feed_bytes(struct qca_version_request *request, uint32_t generation,
+                      const uint8_t *bytes, size_t size, uint32_t now_ms)
+{
+    int last = QCA_VERSION_NEED_MORE;
+    for (size_t i = 0; i < size; i++)
+        last = qca_version_request_rx(request, generation, &bytes[i], 1u,
+                                      now_ms);
+    return last;
+}
+
 /* Independent fixed bytes.  The command is H4 type 0x01, opcode 0xFC00
  * (EDL patch command), parameter length 1, parameter 0x19 (version request):
  *   01 00 fc 01 19
@@ -420,14 +430,13 @@ static int test_pvt1_measured_identity_and_download_gate(void)
     struct qca_version_request request;
     fake_init(&uart, 1);
     struct uartdm_transport transport = fake_transport(&uart);
-    CHECK(qca_version_request_start(&request, &transport, 21u, 100u, 50u, 500u) ==
+    struct qca_version_session session;
+    CHECK(qca_version_session_init(&session, &transport, 0x31u, 21u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session, 100u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&request, 100u) == QCA_VERSION_NEED_MORE);
-    int last = QCA_VERSION_NEED_MORE;
-    for (size_t i = 0; i < sizeof(pvt1_version_event); i++)
-        last = qca_version_request_rx(&request, 21u, &pvt1_version_event[i],
-                                      1u, 110u);
-    CHECK(last == QCA_VERSION_COMPLETE);
+    CHECK(feed_bytes(&request, 21u, pvt1_version_event,
+                     sizeof(pvt1_version_event), 110u) == QCA_VERSION_COMPLETE);
     struct qca_soc_version ver = request.version;
     CHECK(ver.product_id == QCA_PVT1_PRODUCT_ID);
     CHECK(ver.soc_id == QCA_PVT1_SOC_ID);
@@ -454,85 +463,312 @@ static int test_pvt1_measured_identity_and_download_gate(void)
               &qca_pvt1_wcn3990_binding, QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256) == 1);
 
+    /* The token can be created only from a completed H4 response. */
+    struct qca_version_evidence pre;
+    CHECK(qca_version_evidence_capture(&pre, &request, &session) == 1);
+    CHECK(qca_version_evidence_valid(&pre, &session) == 1);
+    struct qca_version_evidence duplicate;
+    CHECK(qca_version_evidence_capture(&duplicate, &request, &session) == 0);
+
+    /* Rejected requirements do not consume the token. */
     CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
-              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
-              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
-              QCA_NVM_FALLBACK_ENOENT) == 1);
-    CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 0,
-              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
-              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
-              QCA_NVM_FALLBACK_ENOENT) == 0);
-    CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_PRESENT) == 0);
     CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_ERROR) == 0);
     CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE - 1u, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_ENOENT) == 0);
     static const char wrong_digest[] =
         "0000000000000000000000000000000000000000000000000000000000000000";
     CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               wrong_digest, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_ENOENT) == 0);
     CHECK(qca_authorize_patch_download(
-              &ver, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, wrong_digest,
               QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_evidence_valid(&pre, &session) == 1);
 
-    struct qca_soc_version wrong_soc = ver;
-    wrong_soc.soc_id = 0x40010215u;
-    CHECK(qca_select_binding(&wrong_soc, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
-    CHECK(qca_binding_matches_tlv(&wrong_soc, &qca_pvt1_wcn3990_binding, &tlv) == 0);
+    /* A successful authorization consumes the token and its request. */
     CHECK(qca_authorize_patch_download(
-              &wrong_soc, &qca_pvt1_wcn3990_binding, &tlv, 1,
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 1);
+    CHECK(qca_version_evidence_valid(&pre, &session) == 0);
+    CHECK(qca_authorize_patch_download(
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    struct qca_version_evidence copy = pre;
+    CHECK(qca_authorize_patch_download(
+              &copy, &session, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_evidence_capture(&duplicate, &request, &session) == 0);
+
+    /* After download a new request/read is required for classification. */
+    CHECK(qca_classify_post_download(&pre, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+    struct qca_version_request post_request;
+    CHECK(qca_version_request_start_session(&post_request, &session,
+                                            200u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&post_request, 200u) == QCA_VERSION_NEED_MORE);
+    uint8_t updated_event[sizeof(pvt1_version_event)];
+    memcpy(updated_event, pvt1_version_event, sizeof(updated_event));
+    updated_event[9] = QCA_PVT1_TARGET_PATCH;
+    updated_event[10] = 0u;
+    CHECK(feed_bytes(&post_request, session.generation, updated_event,
+                     sizeof(updated_event), 210u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence post;
+    CHECK(qca_version_evidence_capture(&post, &post_request, &session) == 1);
+    CHECK(qca_classify_post_download(&post, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UPDATED);
+    CHECK(qca_binding_matches_updated_version(&post.version,
+                                              &qca_pvt1_wcn3990_binding) == 1);
+    CHECK(qca_authorize_patch_download(
+              &post, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_ENOENT) == 0);
 
-    struct qca_soc_version updated = ver;
-    updated.patch_ver = QCA_PVT1_TARGET_PATCH;
-    CHECK(qca_select_binding(&updated, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
-    CHECK(qca_binding_matches_updated_version(
-              &updated, &qca_pvt1_wcn3990_binding) == 1);
-    CHECK(qca_classify_post_download(
-              &updated, &qca_pvt1_wcn3990_binding) == QCA_POST_DOWNLOAD_UPDATED);
-
-    struct qca_soc_version unknown_patch = ver;
-    unknown_patch.patch_ver = 0x0000u;
-    CHECK(qca_select_binding(&unknown_patch, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
-    CHECK(qca_classify_post_download(
-              &unknown_patch, &qca_pvt1_wcn3990_binding) ==
-          QCA_POST_DOWNLOAD_UNKNOWN_PATCH);
-    unknown_patch.patch_ver = 0x0003u;
-    CHECK(qca_select_binding(&unknown_patch, &qca_pvt1_wcn3990_binding, 1u, &index) == 0);
-    CHECK(qca_classify_post_download(
-              &unknown_patch, &qca_pvt1_wcn3990_binding) ==
-          QCA_POST_DOWNLOAD_UNKNOWN_PATCH);
-
-    CHECK(qca_classify_post_download(NULL, &qca_pvt1_wcn3990_binding) ==
+    struct {
+        uint8_t patch_lo;
+        uint8_t patch_hi;
+        uint8_t soc_tail;
+        enum qca_post_download_state expected;
+    } cases[] = {
+        {0x01, 0x00, 0x14, QCA_POST_DOWNLOAD_NOT_UPDATED},
+        {0x03, 0x00, 0x14, QCA_POST_DOWNLOAD_UNKNOWN_PATCH},
+        {0x00, 0x00, 0x14, QCA_POST_DOWNLOAD_UNKNOWN_PATCH},
+        {0x01, 0x00, 0x15, QCA_POST_DOWNLOAD_IDENTITY_MISMATCH},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t event[sizeof(pvt1_version_event)];
+        memcpy(event, pvt1_version_event, sizeof(event));
+        event[9] = cases[i].patch_lo;
+        event[10] = cases[i].patch_hi;
+        event[13] = cases[i].soc_tail;
+        struct qca_version_request r;
+        CHECK(qca_version_request_start_session(&r, &session,
+                                                300u + (uint32_t)i, 50u, 500u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&r, 300u + (uint32_t)i) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(feed_bytes(&r, session.generation, event, sizeof(event),
+                         310u + (uint32_t)i) == QCA_VERSION_COMPLETE);
+        struct qca_version_evidence e;
+        CHECK(qca_version_evidence_capture(&e, &r, &session) == 1);
+        CHECK(qca_classify_post_download(&e, &session,
+                                         &qca_pvt1_wcn3990_binding) ==
+              cases[i].expected);
+    }
+    CHECK(qca_classify_post_download(NULL, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UNREAD);
-    CHECK(qca_classify_post_download(&ver, &qca_pvt1_wcn3990_binding) ==
-          QCA_POST_DOWNLOAD_NOT_UPDATED);
-    CHECK(qca_classify_post_download(&wrong_soc, &qca_pvt1_wcn3990_binding) ==
-          QCA_POST_DOWNLOAD_IDENTITY_MISMATCH);
 
-    struct qca_bt_firmware_binding duplicate[2] = {
+    struct qca_bt_firmware_binding duplicate_binding[2] = {
         qca_pvt1_wcn3990_binding, qca_pvt1_wcn3990_binding
     };
-    CHECK(qca_select_binding(&ver, duplicate, 2u, &index) == 0);
+    CHECK(qca_select_binding(&ver, duplicate_binding, 2u, &index) == 0);
+    return 0;
+}
+
+static int test_version_evidence_binding_and_invalidation(void)
+{
+    struct fake_uart uart_a, uart_b;
+    fake_init(&uart_a, 1);
+    fake_init(&uart_b, 1);
+    struct uartdm_transport transport_a = fake_transport(&uart_a);
+    struct uartdm_transport transport_b = fake_transport(&uart_b);
+    struct qca_version_session session_a, session_b;
+    CHECK(qca_version_session_init(&session_a, &transport_a, 0x11u, 3u) == 1);
+    CHECK(qca_version_session_init(&session_b, &transport_b, 0x12u, 3u) == 1);
+
+    struct qca_tlv_patch_info tlv;
+    CHECK(qca_parse_tlv_patch(pvt1_patch_probe, sizeof(pvt1_patch_probe), &tlv) ==
+          QCA_VERSION_COMPLETE);
+
+    struct qca_version_request request;
+    CHECK(qca_version_request_start_session(&request, &session_a, 100u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 100u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request, session_a.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 110u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence evidence;
+    CHECK(qca_version_evidence_capture(&evidence, &request, &session_a) == 1);
+    CHECK(qca_version_evidence_valid(&evidence, &session_a) == 1);
+
+    /* Cross-session: same UART, different owner session id. */
+    struct qca_version_session same_uart_other;
+    CHECK(qca_version_session_init(&same_uart_other, &transport_a, 0x21u, 3u) == 1);
+    CHECK(qca_version_evidence_valid(&evidence, &same_uart_other) == 0);
+    CHECK(qca_authorize_patch_download(
+              &evidence, &same_uart_other, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_evidence_valid(&evidence, &session_a) == 1);
+
+    /* Cross-controller: different UART and session. */
+    CHECK(qca_version_evidence_valid(&evidence, &session_b) == 0);
+    CHECK(qca_authorize_patch_download(
+              &evidence, &session_b, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_evidence_valid(&evidence, &session_a) == 1);
+
+    /* A cached field copy is invalidated through the shared request when the
+     * first copy is consumed. */
+    struct qca_version_evidence copy = evidence;
+    CHECK(qca_authorize_patch_download(
+              &copy, &session_a, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 1);
+    CHECK(qca_version_evidence_valid(&evidence, &session_a) == 0);
+    CHECK(qca_authorize_patch_download(
+              &evidence, &session_a, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_evidence_capture(&evidence, &request, &session_a) == 0);
+
+    /* Session reset invalidates an existing token and an in-flight request. */
+    struct qca_version_request request2;
+    struct qca_version_evidence e2;
+    CHECK(qca_version_request_start_session(&request2, &session_a, 200u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request2, 200u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request2, session_a.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 210u) == QCA_VERSION_COMPLETE);
+    CHECK(qca_version_evidence_capture(&e2, &request2, &session_a) == 1);
+    qca_version_session_reset(&session_a);
+    CHECK(qca_version_evidence_valid(&e2, &session_a) == 0);
+    CHECK(qca_authorize_patch_download(
+              &e2, &session_a, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+
+    struct qca_version_request stale_request;
+    CHECK(qca_version_request_start_session(&stale_request, &session_a,
+                                            250u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&stale_request, 250u) == QCA_VERSION_NEED_MORE);
+    qca_version_session_reset(&session_a);
+    CHECK(feed_bytes(&stale_request, session_a.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 260u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence stale_evidence;
+    CHECK(qca_version_evidence_capture(&stale_evidence, &stale_request,
+                                       &session_a) == 0);
+
+    /* Generation change (rebind) invalidates evidence from the old session. */
+    struct qca_version_request request3;
+    struct qca_version_evidence e3;
+    CHECK(qca_version_request_start_session(&request3, &session_a, 300u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request3, 300u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request3, session_a.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 310u) == QCA_VERSION_COMPLETE);
+    CHECK(qca_version_evidence_capture(&e3, &request3, &session_a) == 1);
+    CHECK(qca_version_session_rebind(&session_a, 0x11u, 4u) == 1);
+    CHECK(qca_version_evidence_valid(&e3, &session_a) == 0);
+
+    /* Release kills both existing evidence and further session starts. */
+    struct qca_version_request request4;
+    struct qca_version_evidence e4;
+    CHECK(qca_version_request_start_session(&request4, &session_a, 400u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request4, 400u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request4, session_a.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 410u) == QCA_VERSION_COMPLETE);
+    CHECK(qca_version_evidence_capture(&e4, &request4, &session_a) == 1);
+    qca_version_session_release(&session_a);
+    CHECK(qca_version_evidence_valid(&e4, &session_a) == 0);
+    CHECK(qca_authorize_patch_download(
+              &e4, &session_a, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 0);
+    CHECK(qca_version_request_start_session(&request4, &session_a,
+                                            500u, 50u, 500u) ==
+          QCA_VERSION_ERR_INVALID);
+
+    /* Request timeout / failure / disconnect invalidates captured evidence. */
+    struct qca_version_session session_c;
+    CHECK(qca_version_session_init(&session_c, &transport_a, 0x31u, 5u) == 1);
+    struct qca_version_request timeout_request;
+    CHECK(qca_version_request_start_session(&timeout_request, &session_c,
+                                            0u, 20u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&timeout_request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&timeout_request, 100u) ==
+          QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+    struct qca_version_evidence timeout_evidence;
+    CHECK(qca_version_evidence_capture(&timeout_evidence, &timeout_request,
+                                       &session_c) == 0);
+
+    CHECK(qca_version_request_start_session(&timeout_request, &session_c,
+                                            200u, 20u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&timeout_request, 200u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&timeout_request, session_c.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 210u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence e5;
+    CHECK(qca_version_evidence_capture(&e5, &timeout_request, &session_c) == 1);
+    CHECK(qca_version_request_fail(&timeout_request, QCA_VERSION_ERR_RESPONSE_TIMEOUT) ==
+          QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(qca_version_evidence_valid(&e5, &session_c) == 0);
+
+    CHECK(qca_version_request_start_session(&timeout_request, &session_c,
+                                            300u, 20u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&timeout_request, 300u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&timeout_request, session_c.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 310u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence e6;
+    CHECK(qca_version_evidence_capture(&e6, &timeout_request, &session_c) == 1);
+    CHECK(qca_version_request_disconnect(&timeout_request) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(qca_version_evidence_valid(&e6, &session_c) == 0);
+
+    /* Early and truncated responses cannot produce evidence. */
+    struct qca_version_session session_d;
+    CHECK(qca_version_session_init(&session_d, &transport_a, 0x41u, 6u) == 1);
+    struct qca_version_request early;
+    CHECK(qca_version_request_start_session(&early, &session_d, 0u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&early, session_d.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event), 10u) == QCA_VERSION_ERR_STATE);
+    struct qca_version_evidence early_evidence;
+    CHECK(qca_version_evidence_capture(&early_evidence, &early, &session_d) == 0);
+    CHECK(qca_version_request_poll(&early, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&early, session_d.generation, pvt1_version_event,
+                     sizeof(pvt1_version_event) - 1u, 20u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_evidence_capture(&early_evidence, &early, &session_d) == 0);
+    CHECK(feed_bytes(&early, session_d.generation,
+                     pvt1_version_event + sizeof(pvt1_version_event) - 1u, 1u,
+                     21u) == QCA_VERSION_COMPLETE);
+    CHECK(qca_version_evidence_capture(&early_evidence, &early, &session_d) == 1);
     return 0;
 }
 
@@ -546,5 +782,6 @@ int main(void)
     if ((ret = test_tlv_patch_header_and_binding_cross_check()) != 0) return ret;
     if ((ret = test_binding_selection_is_exact_not_largest()) != 0) return ret;
     if ((ret = test_pvt1_measured_identity_and_download_gate()) != 0) return ret;
+    if ((ret = test_version_evidence_binding_and_invalidation()) != 0) return ret;
     return 0;
 }

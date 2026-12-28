@@ -98,8 +98,78 @@ enum qca_post_download_state {
     QCA_POST_DOWNLOAD_IDENTITY_MISMATCH = 4
 };
 
+/* Controller/UART owner identity for one version-read lifetime.  A parsed H4
+ * response and the evidence token it produces are bound to this live session.
+ * Reset, rebind (new owner generation) or release advances the epoch and
+ * permanently invalidates evidence captured under the previous identity. */
+struct qca_version_session {
+    const struct uartdm_transport *uart;
+    uint32_t session;
+    uint32_t generation;
+    uint32_t epoch;
+    int active;
+};
+
+static inline int qca_version_session_live(
+    const struct qca_version_session *session)
+{
+    return session && session->active && session->uart &&
+           uartdm_valid(session->uart) && session->session != 0u &&
+           session->generation != 0u && session->epoch != 0u;
+}
+
+static inline int qca_version_session_init(
+    struct qca_version_session *session,
+    const struct uartdm_transport *uart, uint32_t id, uint32_t generation)
+{
+    if (!session || !uartdm_valid(uart) || !id || !generation)
+        return 0;
+    session->uart = uart;
+    session->session = id;
+    session->generation = generation;
+    session->epoch = 1u;
+    session->active = 1;
+    return 1;
+}
+
+static inline void qca_version_session_reset(
+    struct qca_version_session *session)
+{
+    if (!session)
+        return;
+    session->epoch++;
+    if (session->epoch == 0u)
+        session->epoch = 1u;
+}
+
+static inline int qca_version_session_rebind(
+    struct qca_version_session *session, uint32_t id, uint32_t generation)
+{
+    if (!session || !id || !generation)
+        return 0;
+    session->session = id;
+    session->generation = generation;
+    session->epoch++;
+    if (session->epoch == 0u)
+        session->epoch = 1u;
+    return 1;
+}
+
+static inline void qca_version_session_release(
+    struct qca_version_session *session)
+{
+    if (!session)
+        return;
+    session->active = 0;
+    session->epoch++;
+    if (session->epoch == 0u)
+        session->epoch = 1u;
+}
+
 struct qca_version_request {
     const struct uartdm_transport *uart;
+    const struct qca_version_session *session;  /* NULL for raw parser use */
+    uint32_t session_epoch;                     /* session epoch at start */
     enum hci_version_phase phase;   /* same IDLE/WAIT_CTS/.../FAILED shape */
     uint32_t generation;
     uint32_t phase_started_ms;
@@ -112,7 +182,32 @@ struct qca_version_request {
     struct qca_soc_version version;
     unsigned async_events;
     unsigned wrong_response_events;
+    unsigned evidence_issued;       /* one token per parsed completion */
+    unsigned evidence_consumed;     /* consumed by a successful authorization */
     int error;
+};
+
+enum qca_version_evidence_state {
+    QCA_VERSION_EVIDENCE_EMPTY = 0,
+    QCA_VERSION_EVIDENCE_VALID = 1,
+    QCA_VERSION_EVIDENCE_CONSUMED = 2
+};
+
+/* One-shot evidence token for a version response that actually completed
+ * through the H4 parser in the same controller/UART/owner session.  It binds
+ * the parsed snapshot to the request object and its COMPLETE phase; reset,
+ * generation change, release, request failure/timeout or consumption makes it
+ * invalid.  There is deliberately no caller-supplied "fresh" boolean. */
+struct qca_version_evidence {
+    enum qca_version_evidence_state state;
+    const struct qca_version_session *session;
+    struct qca_version_request *request;
+    const struct uartdm_transport *uart;
+    uint32_t session_id;
+    uint32_t generation;
+    uint32_t epoch;
+    uint32_t request_generation;
+    struct qca_soc_version version;
 };
 
 static inline uint16_t qca_version_le16(const uint8_t *p)
@@ -391,53 +486,6 @@ static inline int qca_binding_matches_file_manifest(
     return 1;
 }
 
-/* B4 must perform a fresh H4 version read before B5 may download.  A download
- * is authorized only when identity/pre-patch match, TLV target matches, file
- * sizes/digests match, and the configured fallback has the expected ENOENT
- * result (or no fallback was used).  A successful open is never enough. */
-static inline int qca_authorize_patch_download(
-    const struct qca_soc_version *ver,
-    const struct qca_bt_firmware_binding *binding,
-    const struct qca_tlv_patch_info *tlv,
-    int fresh_version_read,
-    size_t patch_size, size_t nvm_size,
-    const char *patch_sha256, const char *nvm_sha256,
-    enum qca_nvm_fallback_result fallback)
-{
-    if (!fresh_version_read)
-        return 0;
-    if (!qca_binding_matches_tlv(ver, binding, tlv))
-        return 0;
-    if (!qca_binding_matches_file_manifest(binding, patch_size, nvm_size,
-                                            patch_sha256, nvm_sha256))
-        return 0;
-    if (binding->nvm_fallback_name) {
-        if (fallback != QCA_NVM_FALLBACK_ENOENT)
-            return 0;
-    } else if (fallback != QCA_NVM_FALLBACK_NONE) {
-        return 0;
-    }
-    return 1;
-}
-
-/* Download completion itself does not prove the target patch became active.
- * With no fresh H4 readback the state is explicitly UNREAD; only a fresh
- * controller response may classify updated/not-updated/unknown/mismatch. */
-static inline enum qca_post_download_state qca_classify_post_download(
-    const struct qca_soc_version *fresh_ver,
-    const struct qca_bt_firmware_binding *binding)
-{
-    if (!fresh_ver)
-        return QCA_POST_DOWNLOAD_UNREAD;
-    if (!qca_binding_identity_matches(fresh_ver, binding))
-        return QCA_POST_DOWNLOAD_IDENTITY_MISMATCH;
-    if (fresh_ver->patch_ver == binding->patch_version)
-        return QCA_POST_DOWNLOAD_UPDATED;
-    if (fresh_ver->patch_ver == binding->current_patch_ver)
-        return QCA_POST_DOWNLOAD_NOT_UPDATED;
-    return QCA_POST_DOWNLOAD_UNKNOWN_PATCH;
-}
-
 static inline int qca_version_request_start(
     struct qca_version_request *request,
     const struct uartdm_transport *uart, uint32_t generation,
@@ -460,6 +508,23 @@ static inline int qca_version_request_start(
     request->phase = HCI_VERSION_PHASE_WAIT_CTS;
     request->phase_started_ms = now_ms;
     return QCA_VERSION_NEED_MORE;
+}
+
+static inline int qca_version_request_start_session(
+    struct qca_version_request *request,
+    const struct qca_version_session *session,
+    uint32_t now_ms, uint32_t cts_timeout_ms, uint32_t response_timeout_ms)
+{
+    if (!qca_version_session_live(session))
+        return QCA_VERSION_ERR_INVALID;
+    const int result = qca_version_request_start(
+        request, session->uart, session->generation,
+        now_ms, cts_timeout_ms, response_timeout_ms);
+    if (result != QCA_VERSION_NEED_MORE)
+        return result;
+    request->session = session;
+    request->session_epoch = session->epoch;
+    return result;
 }
 
 static inline int qca_version_request_fail(struct qca_version_request *request,
@@ -581,4 +646,129 @@ static inline int qca_version_request_disconnect(
         request->generation = 1u;
     hci_h4_reset(&request->h4);
     return qca_version_request_fail(request, QCA_VERSION_ERR_DISCONNECTED);
+}
+
+static inline int qca_version_evidence_capture(
+    struct qca_version_evidence *evidence,
+    struct qca_version_request *request,
+    const struct qca_version_session *session)
+{
+    if (!evidence)
+        return 0;
+    memset(evidence, 0, sizeof(*evidence));
+    evidence->state = QCA_VERSION_EVIDENCE_EMPTY;
+    if (!request || !qca_version_session_live(session))
+        return 0;
+    if (request->session != session || request->session_epoch != session->epoch)
+        return 0;
+    if (request->phase != HCI_VERSION_PHASE_COMPLETE || request->error != 0)
+        return 0;
+    if (request->uart != session->uart ||
+        request->generation != session->generation)
+        return 0;
+    if (request->evidence_issued || request->evidence_consumed)
+        return 0;
+    if (request->version.product_id == 0u || request->version.soc_id == 0u ||
+        request->version.rom_ver == 0u)
+        return 0;
+
+    request->evidence_issued = 1u;
+    evidence->state = QCA_VERSION_EVIDENCE_VALID;
+    evidence->session = session;
+    evidence->request = request;
+    evidence->uart = request->uart;
+    evidence->session_id = session->session;
+    evidence->generation = session->generation;
+    evidence->epoch = session->epoch;
+    evidence->request_generation = request->generation;
+    evidence->version = request->version;
+    return 1;
+}
+
+static inline int qca_version_evidence_valid(
+    const struct qca_version_evidence *evidence,
+    const struct qca_version_session *session)
+{
+    if (!evidence || !session)
+        return 0;
+    if (evidence->state != QCA_VERSION_EVIDENCE_VALID)
+        return 0;
+    if (!qca_version_session_live(session))
+        return 0;
+    if (evidence->session != session || evidence->uart != session->uart)
+        return 0;
+    if (evidence->session_id != session->session ||
+        evidence->generation != session->generation ||
+        evidence->epoch != session->epoch)
+        return 0;
+    const struct qca_version_request *request = evidence->request;
+    if (!request || request->evidence_consumed)
+        return 0;
+    if (request->session != session || request->session_epoch != session->epoch)
+        return 0;
+    if (request->phase != HCI_VERSION_PHASE_COMPLETE || request->error != 0)
+        return 0;
+    if (request->uart != evidence->uart ||
+        request->generation != evidence->request_generation)
+        return 0;
+    if (memcmp(&evidence->version, &request->version,
+               sizeof(evidence->version)) != 0)
+        return 0;
+    return 1;
+}
+
+/* B4 preflight: a download is authorized only from a live, unconsumed
+ * evidence token captured from a COMPLETE H4 version response in the same
+ * controller/UART/owner session.  Identity/pre-patch, TLV target, file
+ * sizes/digests and the fallback result must still match.  A successful
+ * authorization consumes the token; post-download classification therefore
+ * needs a new version request and a new token. */
+static inline int qca_authorize_patch_download(
+    struct qca_version_evidence *evidence,
+    const struct qca_version_session *session,
+    const struct qca_bt_firmware_binding *binding,
+    const struct qca_tlv_patch_info *tlv,
+    size_t patch_size, size_t nvm_size,
+    const char *patch_sha256, const char *nvm_sha256,
+    enum qca_nvm_fallback_result fallback)
+{
+    if (!qca_version_evidence_valid(evidence, session))
+        return 0;
+    const struct qca_soc_version *ver = &evidence->version;
+    if (!qca_binding_matches_tlv(ver, binding, tlv))
+        return 0;
+    if (!qca_binding_matches_file_manifest(binding, patch_size, nvm_size,
+                                            patch_sha256, nvm_sha256))
+        return 0;
+    if (binding->nvm_fallback_name) {
+        if (fallback != QCA_NVM_FALLBACK_ENOENT)
+            return 0;
+    } else if (fallback != QCA_NVM_FALLBACK_NONE) {
+        return 0;
+    }
+    evidence->state = QCA_VERSION_EVIDENCE_CONSUMED;
+    evidence->request->evidence_consumed = 1u;
+    return 1;
+}
+
+/* Download completion itself does not prove the target patch became active.
+ * Only a fresh, valid evidence token from a new read may classify
+ * updated/not-updated/unknown/mismatch; anything else is UNREAD. */
+static inline enum qca_post_download_state qca_classify_post_download(
+    const struct qca_version_evidence *fresh,
+    const struct qca_version_session *session,
+    const struct qca_bt_firmware_binding *binding)
+{
+    if (!fresh || !binding)
+        return QCA_POST_DOWNLOAD_UNREAD;
+    if (!qca_version_evidence_valid(fresh, session))
+        return QCA_POST_DOWNLOAD_UNREAD;
+    const struct qca_soc_version *fresh_ver = &fresh->version;
+    if (!qca_binding_identity_matches(fresh_ver, binding))
+        return QCA_POST_DOWNLOAD_IDENTITY_MISMATCH;
+    if (fresh_ver->patch_ver == binding->patch_version)
+        return QCA_POST_DOWNLOAD_UPDATED;
+    if (fresh_ver->patch_ver == binding->current_patch_ver)
+        return QCA_POST_DOWNLOAD_NOT_UPDATED;
+    return QCA_POST_DOWNLOAD_UNKNOWN_PATCH;
 }

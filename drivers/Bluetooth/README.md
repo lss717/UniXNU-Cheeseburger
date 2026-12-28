@@ -43,10 +43,16 @@ The files are intentionally split:
   `UNREAD`; an already-updated patch or unknown patch never authorizes another
   download. It can also parse a patch TLV header and cross-check product_id,
   rom_build and patch_version against the selected binding.
-  `fresh_version_read` in `qca_authorize_patch_download()` remains a caller
-  boolean in B3i.  A future B4/B5 integration must bind it to a fresh HCI
-  version event from the same controller/owner session; passing a cached or
-  out-of-session true value is not a hardware readback.
+  `qca_authorize_patch_download()` no longer accepts a caller-supplied fresh
+  boolean.  It requires a `qca_version_evidence` token captured from a COMPLETE
+  H4 vendor response inside the same live `qca_version_session` (controller
+  UART, owner session id, generation and epoch).  The token is bound to the
+  request object and phase; reset, generation change/rebind, release, request
+  failure/timeout and successful authorization each invalidate it, one request
+  can issue only one token, and a copy of a consumed token is dead too.  After
+  a download, `qca_classify_post_download()` likewise requires a new valid
+  token from a new read, so neither a cached version snapshot nor the consumed
+  pre-download token can be reused.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;
@@ -230,7 +236,11 @@ event reassembly, async/wrong-response filtering and fail-closed on bad
 length/status/zero ids, CTS/response timeout and stale generation, TLV patch
 header parsing and binding cross-check, and exact version selection from the
 three offline CR pairs (11/20/21) with rejection of unknown, ambiguous and
-misnamed entries.
+misnamed entries.  It also covers the evidence/session binding: one-shot
+capture, cross-session and cross-transport rejection, duplicate/consumed token
+rejection, reset/generation/rebind/release/timeout/disconnect invalidation,
+early/truncated H4 responses, and a normal pre-download authorize followed by a
+separate post-download read and classify.
 
 `tests/bt_b2_tlmm.c` covers the GPIO45-48 EAST geometry, the 8-address
 whitelist with neighbouring/touch/WEST windows refused, register field decode
