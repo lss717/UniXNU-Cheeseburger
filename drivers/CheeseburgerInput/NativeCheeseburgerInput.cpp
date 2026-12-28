@@ -50,6 +50,7 @@
 #include "CheeseburgerMssAuthCore.h"
 #include "CheeseburgerMssPlanCore.h"
 #include "CheeseburgerRpmSessionArbiter.h"
+#include "CheeseburgerRpmSessionSlot.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -1090,7 +1091,8 @@ extern "C" bool pmap_page_is_excluded(ppnum_t);
 extern "C" uint64_t vm_first_phys, vm_last_phys;
 
 static bool w1RpmSessionEnsure();
-static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value);
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
+                            rpmarbiter::RpmSessionRole requested);
 
 static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
@@ -1219,6 +1221,7 @@ struct W1RpmRingIo {
     uintptr_t reg;
     uintptr_t irq;
     uintptr_t toc;
+    rpmarbiter::RpmSessionRole role = rpmarbiter::RpmSessionRole::W1Diagnostic;
 };
 
 
@@ -1237,7 +1240,7 @@ static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
     if (io == nullptr || io->reg == 0u) return;
-    (void)w1RpmLeaseWrite(io->reg, offset, value);
+    (void)w1RpmLeaseWrite(io->reg, offset, value, io->role);
 }
 
 static void w1RpmBarrier(void *)
@@ -1249,7 +1252,7 @@ static bool w1RpmNotifyIrq(void *context)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
     if (io == nullptr || io->irq == 0u) return false;
-    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask)) return false;
+    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)) return false;
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
 }
@@ -1352,65 +1355,78 @@ namespace rpmarbiter = cheeseburger_rpm_session;
 // production RPM owner.  Production is disabled by default and every owner
 // evidence claim is false; local exclusion is not firmware handoff proof.
 static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;
-static rpmarbiter::RpmTransportLease w1RpmSessionLease;
-static bool w1RpmSessionAttempted = false;
+
+// B3i follow-up: one role-aware slot owns the shared lease.  W1 may only
+// exercise the W1Diagnostic role and the isolated A2b24 handshake may only
+// exercise the Production role; neither can borrow or release the other's
+// lease.  The arbiter inside the slot remains the only admission point.
+static rpmarbiter::RpmSessionSlot gRpmSessionSlot(&gRpmSessionArbiter);
 static bool w1RpmSessionBlockedLogged = false;
 
 static bool w1RpmSessionEnsure()
 {
-    if (w1RpmSessionLease.valid())
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    if (gRpmSessionSlot.validFor(role))
         return true;
-    if (w1RpmSessionAttempted)
-        return false;
-    w1RpmSessionAttempted = true;
     rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
-    w1RpmSessionLease = gRpmSessionArbiter.acquireDiagnostic(&blocker);
-    if (!w1RpmSessionLease.valid()) {
+    if (!gRpmSessionSlot.ensure(role, &blocker)) {
         if (!w1RpmSessionBlockedLogged) {
-            IOLog("CB-RPMG role=w1 acquire=0 reason=%s prod=0\n",
-                  rpmarbiter::rpmSessionBlockerName(blocker));
+            IOLog("CB-RPMG role=w1 acquire=0 reason=%s held=%s prod=0\n",
+                  rpmarbiter::rpmSessionBlockerName(blocker),
+                  rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
             w1RpmSessionBlockedLogged = true;
         }
         return false;
     }
     IOLog("CB-RPMG role=w1 acquire=1 gen=%u bind=%u flush=%u prod=0\n",
-          w1RpmSessionLease.ownerGeneration(),
-          w1RpmSessionLease.bindingEpoch(),
-          w1RpmSessionLease.flushEpoch());
+          gRpmSessionSlot.ownerGeneration(),
+          gRpmSessionSlot.bindingEpoch(),
+          gRpmSessionSlot.flushEpoch());
     return true;
 }
 
+// The W1 caller owns only its diagnostic lease.  If another role holds the
+// slot, this returns without releasing it.
 static void w1RpmSessionEnd()
 {
-    if (!w1RpmSessionLease.valid())
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    if (!gRpmSessionSlot.valid())
         return;
-    const uint32_t generation = w1RpmSessionLease.ownerGeneration();
-    const uint32_t binding = w1RpmSessionLease.bindingEpoch();
-    const rpmarbiter::RpmSessionRole role = w1RpmSessionLease.role();
-    const bool released = w1RpmSessionLease.release();
-    IOLog("CB-RPMG role=%s release=%u gen=%u bind=%u touched=%u\n",
-          rpmarbiter::rpmSessionRoleName(role), unsigned(released), generation, binding,
+    if (!gRpmSessionSlot.validFor(role)) {
+        IOLog("CB-RPMG role=w1 release=0 reason=not-owner held=%s\n",
+              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+        return;
+    }
+    const uint32_t generation = gRpmSessionSlot.ownerGeneration();
+    const uint32_t binding = gRpmSessionSlot.bindingEpoch();
+    const bool released = gRpmSessionSlot.releaseOwned(role);
+    IOLog("CB-RPMG role=w1 release=%u gen=%u bind=%u touched=%u\n",
+          unsigned(released), generation, binding,
           unsigned(gRpmSessionArbiter.w1RingTouched()));
 }
 
-static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value)
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
+                            rpmarbiter::RpmSessionRole requested)
 {
-    if (!w1RpmSessionLease.valid()) {
+    if (!gRpmSessionSlot.validFor(requested)) {
         if (!w1RpmSessionBlockedLogged) {
-            IOLog("CB-RPMG role=w1 write=0 reason=no-lease offset=%x\n", offset);
+            IOLog("CB-RPMG role=%s write=0 reason=no-lease held=%s offset=%x\n",
+                  rpmarbiter::rpmSessionRoleName(requested),
+                  rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()),
+                  offset);
             w1RpmSessionBlockedLogged = true;
         }
         return false;
     }
-    if (w1RpmSessionLease.role() == rpmarbiter::RpmSessionRole::W1Diagnostic) {
-        if (!w1RpmSessionLease.markDiagnosticRingTouched()) {
-            IOLog("CB-RPMG role=w1 write=0 reason=touch-rejected offset=%x\n", offset);
-            return false;
-        }
-    } else if (w1RpmSessionLease.role() != rpmarbiter::RpmSessionRole::Production) {
+    if (!rpmarbiter::rpmSessionWrite(
+            gRpmSessionSlot, requested, base, offset, value,
+            [](uintptr_t b, uint32_t o, uint32_t v) { writeMmio(b, o, v); })) {
+        IOLog("CB-RPMG role=%s write=0 reason=touch-rejected offset=%x\n",
+              rpmarbiter::rpmSessionRoleName(requested), offset);
         return false;
     }
-    writeMmio(base, offset, value);
     return true;
 }
 
@@ -4204,7 +4220,8 @@ static bool w1RpmA2b24PortOpen(void *context)
         return false;
     }
     state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
-                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u};
+                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u,
+                 rpmarbiter::RpmSessionRole::Production};
     state->layout = r;
     state->ops = w1RpmMakeOps(&state->io);
     return true;
@@ -4229,24 +4246,55 @@ static uint64_t w1RpmA2b24NowUs()
     return ns / 1000u;
 }
 
+// The A2b24 handshake caller owns only the Production lease.  If W1 or any
+// other role holds the shared slot, this refuses without borrowing it.
+static bool w1RpmA2b24SessionEnsure()
+{
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::Production;
+    if (gRpmSessionSlot.validFor(role))
+        return true;
+    rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
+    if (!gRpmSessionSlot.ensure(role, &blocker)) {
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s held=%s reads=0 writes=0 vote=0\n",
+              rpmarbiter::rpmSessionBlockerName(blocker),
+              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+        return false;
+    }
+    IOLog("CB-RPMG role=production acquire=1 gen=%u bind=%u flush=%u\n",
+          gRpmSessionSlot.ownerGeneration(),
+          gRpmSessionSlot.bindingEpoch(),
+          gRpmSessionSlot.flushEpoch());
+    return true;
+}
+
+// Releases only the Production lease owned by this path; a W1Diagnostic
+// lease held by the shared slot is left untouched.
+static void w1RpmA2b24SessionEnd()
+{
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::Production;
+    if (!gRpmSessionSlot.valid())
+        return;
+    if (!gRpmSessionSlot.validFor(role)) {
+        IOLog("CB-RPMG role=production release=0 reason=not-owner held=%s\n",
+              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+        return;
+    }
+    const uint32_t generation = gRpmSessionSlot.ownerGeneration();
+    const uint32_t binding = gRpmSessionSlot.bindingEpoch();
+    const bool released = gRpmSessionSlot.releaseOwned(role);
+    IOLog("CB-RPMG role=production release=%u gen=%u bind=%u\n",
+          unsigned(released), generation, binding);
+}
+
 // Native Run path.  This is only called when the isolated A2b24 gate has
 // global-access proof; the constant is still false in this round.  The
 // stepped runner and the fake-MMIO host replay are the same implementation.
 static void w1RpmA2b24HandshakeOnce()
 {
-    if (!w1RpmSessionLease.valid()) {
-        rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
-        w1RpmSessionLease = gRpmSessionArbiter.acquireProduction(&blocker);
-        if (!w1RpmSessionLease.valid()) {
-            IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
-                  rpmarbiter::rpmSessionBlockerName(blocker));
-            return;
-        }
-        IOLog("CB-RPMG role=production acquire=1 gen=%u bind=%u flush=%u\n",
-              w1RpmSessionLease.ownerGeneration(),
-              w1RpmSessionLease.bindingEpoch(),
-              w1RpmSessionLease.flushEpoch());
-    }
+    if (!w1RpmA2b24SessionEnsure())
+        return;
     W1RpmA2b24PortState state = {};
     const cheeseburger_gpu_a2b24::HandshakePort port = {
         &state, &w1RpmA2b24PortOpen, &w1RpmA2b24PortOps, &w1RpmA2b24PortLayout,
@@ -4259,7 +4307,7 @@ static void w1RpmA2b24HandshakeOnce()
         IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
               cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()));
         (void)runner.finish();
-        w1RpmSessionEnd();
+        w1RpmA2b24SessionEnd();
         return;
     }
     while (runner.stage() ==
@@ -4287,7 +4335,7 @@ static void w1RpmA2b24HandshakeOnce()
           unsigned(runner.localOpenSent()), unsigned(runner.readyObserved()),
           unsigned(finished),
           rpmsession::rpmGenerationBlockerName(runner.finishBlocker()));
-    w1RpmSessionEnd();
+    w1RpmA2b24SessionEnd();
 }
 
 void inputThread(void *context, wait_result_t)

@@ -375,6 +375,7 @@ def run_host_test():
             ('cheeseburger_mss_plan_core', 'CheeseburgerMssPlanCore.h'),
             ('cheeseburger_mss_rehearsal_core', 'CheeseburgerMssRehearsalCore.h'),
             ('cheeseburger_rpm_session_arbiter', 'CheeseburgerRpmSessionArbiter.h'),
+            ('cheeseburger_rpm_session_slot', 'CheeseburgerRpmSessionSlot.h'),
             ('cheeseburger_gpu_a1_core', 'CheeseburgerGpuA1Core.h'),
             ('cheeseburger_gpu_a2_core', 'CheeseburgerGpuA2Core.h'),
             ('cheeseburger_gpu_a2a1_core', 'CheeseburgerGpuA2A1Core.h'),

@@ -62,6 +62,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "rpm_mx_core", "gpu_rpm_owner_core", "shared_rpm_owner_core",
             "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
+            "rpm_session_slot",
         ):
             with self.subTest(core=name):
                 self.run_host_core(name)
@@ -73,21 +74,36 @@ class RpmSessionArbiterTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             '#include "CheeseburgerRpmSessionArbiter.h"',
+            '#include "CheeseburgerRpmSessionSlot.h"',
             "static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;",
+            "static rpmarbiter::RpmSessionSlot gRpmSessionSlot(&gRpmSessionArbiter);",
+            "gRpmSessionSlot.validFor(role)", "gRpmSessionSlot.ensure(role, &blocker)",
+            "gRpmSessionSlot.releaseOwned(role)",
+            "rpmarbiter::rpmSessionWrite(",
             "w1RpmSessionEnsure()", "w1RpmLeaseWrite",
             "rpmDiagProbe = probe >= 17 && probe <= 35",
             "w1RpmSessionEnsure()",
             "w1RpmSessionEnd();", "CB-RPMG role=w1 acquire=1",
+            "w1RpmA2b24SessionEnsure()", "w1RpmA2b24SessionEnd()",
+            "rpmarbiter::RpmSessionRole::Production",
+            "w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)",
         ):
             self.assertIn(token, native)
+        # Exactly one arbiter and one slot; role calls go through the slot, not
+        # through direct arbiter acquisition from Native.
+        self.assertEqual(native.count("RpmSessionArbiter gRpmSessionArbiter"), 1)
+        self.assertNotIn("w1RpmSessionLease", native)
+        self.assertNotIn("acquireDiagnostic", native)
+        self.assertNotIn("acquireProduction", native)
+        self.assertEqual(native.count("w1RpmSessionEnd();"), 1)
 
         start = native.index("struct W1RpmRingIo")
         end = native.index("static bool w1MssClockOn", start)
         rpm_section = native[start:end]
         self.assertIsNone(re.search(r"writeMmio\((?:reg|irq),", rpm_section))
         self.assertIn("w1RpmLeaseWrite", rpm_section)
-        self.assertIn("writeMmio(base, offset, value)", native)
-        self.assertIn("markDiagnosticRingTouched", native)
+        self.assertIn("writeMmio(b, o, v)", native)
+        self.assertNotIn("markDiagnosticRingTouched", native)
         self.assertIn("w1RpmSessionEnsure()", native)
 
         header = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h").read_text(
@@ -99,6 +115,19 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "markDiagnosticRingTouched", "advanceFlushEpoch",
         ):
             self.assertIn(token, header)
+
+        slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
+            encoding="utf-8")
+        for token in (
+            "class RpmSessionSlot", "ensure(RpmSessionRole requested",
+            "validFor(RpmSessionRole requested)", "releaseOwned(RpmSessionRole requested)",
+            "attemptedRoles", "rpmSessionWrite(", "markDiagnosticRingTouched",
+            "RpmSessionArbiter *arbiter_", "RpmTransportLease lease_",
+        ):
+            self.assertIn(token, slot)
+        for forbidden in ("IODeviceMemory", "IOMemoryMap", "readMmio", "writeMmio",
+                          "fastboot", "subprocess"):
+            self.assertNotIn(forbidden, slot)
 
 
 if __name__ == "__main__":
