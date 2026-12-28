@@ -19,15 +19,20 @@ Only the known PVT1 reference tree and XML prelink format are supported.
 
 ## W1 offline
 
-Compile tests/discovery.c and tests/ipcrtr_replay.c as C11 with
--Wall -Wextra -Werror and run both. Supply only reassembled QRTR control messages
-to wlfw_observe after verifying the transport format. Initialize one zeroed peer per
-remote and instance. Clear it on remote restart or channel loss with
-wlfw_transport_reset(); do not infer loss from timeouts or stale packets.
+Compile tests/discovery.c, tests/ipcrtr_replay.c and tests/glink_replay.c as
+C11 with -Wall -Wextra -Werror and run all three. Supply only reassembled QRTR
+control messages to wlfw_observe after verifying the transport format. Initialize
+one zeroed peer per remote and instance. Clear it on remote restart or channel
+loss with wlfw_transport_reset(); do not infer loss from timeouts or stale packets.
 tests/ipcrtr_replay.c exercises complete 32-byte IPCRTR v1 headers plus 20-byte
-NEW_SERVER/REMOVE_SERVER control payloads only; it does not implement GLINK
-reassembly, QMI, firmware readiness or a network interface.
-Next check the MPSS SMEM layout and actual GLINK/IPCRTR transport before attaching a reader.
+NEW_SERVER/REMOVE_SERVER control payloads only. tests/glink_replay.c places the
+MPSS SMEM-native 16-byte data-fragment header, payload and 8-byte FIFO padding
+below that decoder and feeds only complete packets into wlfw_observe_ipcrtr_v1;
+it is host replay only, with no GLINK MMIO/FIFO, QMI, firmware readiness or
+network interface. tests/build/test_cheeseburger_wlfw_host_replay.py compiles and
+runs all three C tests when a host compiler (CC, PATH or the local Zig tree) is
+available. Next check the MPSS SMEM layout and actual GLINK/IPCRTR transport
+before attaching a reader.
 
 ## Post-frame probe and network A/B test (618ee114)
 
@@ -2515,18 +2520,126 @@ matching, observation freshness (including future timestamps) and owner
 baseline mismatch. `collect()` remains `None` because no real runtime source
 is wired; simulated evidence cannot authorize share or reclaim.
 
-For the parallel WLFW protocol stage, `wlfw_ipcrtr_replay.h` decodes one
-complete already-reassembled IPCRTR v1 frame: a 32-byte `rr_header_v1` plus one
-20-byte `union rr_control_msg`. The 8998 reference (LineageOS 18.1
-`9932c9e3`, `ipc_router_xprt.h`, `ipc_router.h` and
+### A7 cold-boot/SSR handoff contract comparison (offline)
+
+The local LineageOS 18.1 `9932c9e3` PIL implementation has a real cold-boot
+assumption, but no evidence is available that the current fastboot temporary
+boot satisfies it. The exact paths are:
+
+- `pil-q6v5-mss.c:218` sets `desc.modem_ssr=false` when the descriptor is
+  created. `peripheral-loader.c:1105` sets it true only in `pil_shutdown()`;
+  `peripheral-loader.c:1042` clears it back to false only after a complete
+  `auth_and_reset` succeeds. The flag is Linux-local state, not a TZ/XPU owner
+  record.
+- `peripheral-loader.c:970-1039` is the full `pil_boot()` image path:
+  `pil_init_mmap` and proxy vote, `init_image`, `mem_setup`, then for
+  `subsys_vmid > 0` `pil_assign_mem_to_subsys_and_linux(region)` (HLOS+MSS),
+  load every segment, `pil_reclaim_mem(region, subsys_vmid)` (MSS), and finally
+  `auth_and_reset`. Only then does it clear `modem_ssr`.
+- `pil-msa.c:717-740` is earlier, metadata-only authentication. If
+  `subsys_vmid > 0` and `modem_ssr` is true, it first returns the full
+  `phy_addr/phy_sz` region to Linux before assigning only the MDT metadata
+  buffer to MSS. `pil-msa.c:760-763` always returns that metadata buffer to
+  Linux after the authentication wait. On cold boot (`modem_ssr=false`) the
+  full-region return is deliberately skipped because the vendor comment
+  assumes Linux already owns the region.
+- Failure handling is asymmetric. After a full-region handoff, an
+  `auth_and_reset` failure enters `peripheral-loader.c:1044-1047` and assigns
+  the region back to Linux; later error exits can reclaim shared memory to
+  HLOS at `:1062-1067`, and `pil_free_memory()` does the same at `:1117-1124`.
+  However `pil_assign_mem_to_linux()` and `pil_reclaim_mem()` themselves panic
+  on a failed `hyp_assign_phys()` (`:340-352`, `:374-388`). The vendor error
+  path therefore cannot be treated as a guaranteed rollback if the XPU/SCM
+  call itself fails.
+
+Comparison with the actual Apple-side experiments:
+
+- A4/AL (`w1MssMbaStart` + `w1MssMdtAuth` in
+  `NativeCheeseburgerInput.cpp`) writes MBA at `0x94500000`, assigns the 1 MiB
+  MBA/DP window to MSS, starts MBA, copies the 8412 B MDT to `0x94600000`,
+  assigns only the `0x3000` metadata transfer window to MSS, waits for
+  `MBA_STATUS=3`, and returns that metadata window to HLOS. This matches the
+  intermediate state after `pil_msa_auth_modem_mdt` (`pil-msa.c:717-763`):
+  MDT metadata is back in HLOS, while MBA/DP remains in MSS. The final vendor
+  `pil_msa_mba_auth()` return of MBA/DP to HLOS is at `pil-msa.c:844-853` and
+  occurs only after the full segment load and `auth_and_reset`; A4 did not
+  perform that final step. Thus the MBA/MDT intermediate state is consistent
+  with the vendor sequence, but it is not the full boot state.
+- A4 does not execute `pil_assign_mem_to_subsys_and_linux` on the full
+  `[0x8d000000,0x94000000)` region, does not load the 28 MODEM segments, does
+  not call `pil_reclaim_mem` to hand the region to MSS, and does not run
+  `auth_and_reset`. MBA/MDT metadata return success therefore does not prove
+  full-region ownership or the later full modem loader state.
+- A5 and A6c were separate boots/steps. A6c's ordinary-buffer rehearsal and
+  300 s stability prove that bounded offline loading path, not that a prior
+  cold-boot contract was present in the A4 boot. Combining A4, A5 and A6c into
+  one successful PIL boot would be invalid.
+
+Conclusion: there is **no provable cold-boot or SSR handoff contract for the
+current fastboot temporary boot** in the available evidence. The vendor code
+documents what a normal Android cold boot and an SSR reload assume, but the
+current boot did not execute that full transition and its entry owner is
+unknown. Pause this path; do not substitute the Linux flag or assumption for a
+same-boot owner record.
+
+The minimum missing external evidence is one same-boot bootloader/TZ (or
+validated handoff) record carrying the boot session, boot mode
+(cold/fastboot/SSR), and current XPU/VMID ownership of the full 112 MiB modem
+range plus the separate MBA/MDT windows, or an independently approved safe
+read-only hardware observation. Obtain it from a trusted bootloader/TZ handoff
+artifact/log or an approved read-only owner readout; do not infer it from
+static packages, Linux `modem_ssr`, DT reservations, or blind XPU probing.
+
+### WLFW IPCRTR/GLINK host replay
+
+`wlfw_ipcrtr_replay.h` decodes one complete IPCRTR v1 frame: a 32-byte
+`rr_header_v1` plus one 20-byte `union rr_control_msg`. The 8998 reference
+(LineageOS 18.1 `9932c9e3`, `ipc_router_xprt.h`, `ipc_router.h` and
 `net/ipc_router/ipc_router_core.c`) supplies `WLFW_SERVICE_ID_V01=0x45`,
 version 1, instance 0. Header node/port fields are transport addresses; server
-ownership comes only from the NEW_SERVER/REMOVE_SERVER payload. The host tests
+ownership comes only from the NEW_SERVER/REMOVE_SERVER payload. Its tests
 cover first appearance, duplicate announcement, port change, server removal,
 wrong node/instance/version/service, header/payload mismatch, truncated and
-oversized frames, V2 skip, reset and reannouncement. This is offline semantic
-replay only: it does not parse raw GLINK fragments, exchange QMI, prove WLFW
-readiness or create a network interface.
+oversized frames, V2 skip, reset and reannouncement.
+
+`wlfw_glink_replay.h` adds the MPSS GLINK SMEM transport layer immediately
+below it. The wire command reference is `glink_smem_native_xprt.c:1931-2024`:
+`u16 id, u16 lcid, u32 riid, u32 size, u32 size_left`, then `size` payload
+bytes and `ALIGN(size, 8)-size` FIFO padding bytes. Receive behavior is at
+`:679-770`; `glink.c:5295-5365` notifies the IPC Router only when the RX intent
+is complete. The host replayer uses five concurrent intents and a 2048-byte
+per-packet bound, matching the five `LO_RX_INTENT_SIZE` intents in
+`ipc_router_glink_xprt.c:49-54, 388-407`; this is deliberately not the RPM
+256-byte layout. It rejects oversized or malformed fragments, copies only the
+payload (never padding) into the selected channel/intent slot, checks
+`size_left` sequences, and calls `wlfw_observe_ipcrtr_v1` only after
+`size_left` reaches zero. A discarded partial packet never updates peer state.
+
+`ipc_router_glink_xprt.c:312-350` shows why the layers must not be conflated:
+after GLINK completes one packet, `glink_xprt_copy_data()` walks one packet's
+iovec/scatter buffers into an `rr_packet`. Those iovec slices are parts of one
+complete GLINK packet, not transport fragments and not separate messages. The
+host replayer therefore flattens transport fragments first and passes one
+contiguous complete packet to the IPCRTR decoder; it never concatenates across
+messages and does not treat a raw IPCRTR buffer as a GLINK fragment.
+
+`wlfw_glink_replayer_reset()` increments a host-only ingress generation,
+discards all partial intents and resets the discovered peer; it must be called
+only on observed disconnect/confirmed restart, never on a timeout. The wire
+has no generation, sequence number or checksum: a callback tagged with an old
+generation is rejected, a continuation after reset is rejected as no-active,
+but a complete old frame that arrives without a trustworthy generation tag is
+byte-identical to a fresh frame and can be accepted. The tests cover this
+limit explicitly. They also cover split points across the 32-byte IPCRTR
+header, nonzero padding, wrong channel, wrong intent, duplicate start, stale
+`size_left`, truncated/trailing fragments, max-length overflow, five-slot
+exhaustion, interleaved intents, half-packet disconnect, stale-generation
+rejection, reset/reannouncement, and invalid IPCRTR frames leaving the peer
+unchanged.
+
+This remains host-side semantic replay only: it does not access the real MPSS
+SMEM FIFO, prove WLFW service availability, exchange QMI, or create a network
+interface.
 
 The reproducible report is `boot-handoff-audit.json` (SHA-256
 `14c56f653107c571341db612800fa82d11b326ee6ce110811477a4c8c820ee72`), and
