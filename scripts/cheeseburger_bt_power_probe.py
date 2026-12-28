@@ -153,10 +153,10 @@ _REGULATOR_SCRIPT = r'''for d in /sys/class/regulator/regulator.*; do
   [ -d "$d" ] || continue
   printf '@@REGULATOR %s\n' "$d"
   for f in name type state status microvolts min_microvolts max_microvolts requested_microamps opmode num_users use_count; do
-    if [ -r "$d/$f" ]; then
-      printf '@@FIELD %s=' "$f"
-      cat "$d/$f"
-      printf '\n'
+    if read -r v 2>/dev/null < "$d/$f"; then
+      printf '@@FIELD %s=%s\n' "$f" "$v"
+    else
+      printf '@@UNREADABLE_FIELD %s/%s\n' "$d" "$f"
     fi
   done
 done'''
@@ -165,10 +165,10 @@ _RFKILL_SCRIPT = r'''for d in /sys/class/rfkill/rfkill*; do
   [ -d "$d" ] || continue
   printf '@@RFKILL %s\n' "$d"
   for f in name type soft hard; do
-    if [ -r "$d/$f" ]; then
-      printf '@@FIELD %s=' "$f"
-      cat "$d/$f"
-      printf '\n'
+    if read -r v 2>/dev/null < "$d/$f"; then
+      printf '@@FIELD %s=%s\n' "$f" "$v"
+    else
+      printf '@@UNREADABLE_FIELD %s/%s\n' "$d" "$f"
     fi
   done
 done'''
@@ -235,6 +235,9 @@ COMMAND_SPECS: dict[str, tuple[str | None, str | None, bool]] = {
     "dt_board_id": ("shell", "cat /proc/device-tree/qcom,board-id", False),
     "regulators": ("shell", _REGULATOR_SCRIPT, False),
     "rfkill": ("shell", _RFKILL_SCRIPT, False),
+    "settings_bluetooth": ("shell", "settings get global bluetooth_on", False),
+    "settings_wifi": ("shell", "settings get global wifi_on", False),
+    "bluetooth_dumpsys": ("shell", "dumpsys bluetooth_manager", False),
     "regulator_debug": ("shell", _REGULATOR_DEBUG_SCRIPT, False),
     "clock_debug": ("shell", _CLOCK_DEBUG_SCRIPT, False),
     "pinctrl_debug": ("shell", _PINCTRL_DEBUG_SCRIPT, False),
@@ -362,6 +365,18 @@ def _parse_tagged_fields(text: str, item_tag: str) -> list[dict[str, Any]]:
         if m and current is not None:
             current[m.group(1)] = _coerce_value(m.group(2))
     return items
+
+
+def _tagged_status(result: RunResult, items: list[dict[str, Any]],
+                   text: str) -> str:
+    derived = {"sysfs_path", "rail", "class"}
+    field_count = sum(1 for item in items for key in item if key not in derived)
+    unreadable = text.count("@@UNREADABLE_FIELD ")
+    if result.returncode == 0 and items and field_count == 0:
+        return "denied" if unreadable else "missing"
+    if result.returncode == 0 and items and unreadable:
+        return "partial"
+    return _source_status(result, has_content=field_count > 0)
 
 
 def _parse_debug_sections(text: str) -> tuple[dict[str, str], list[str]]:
@@ -656,7 +671,7 @@ def _board_match(board: dict[str, Any]) -> dict[str, Any]:
 
 
 def capture_snapshot(*, adb: Sequence[str] = ("adb",), serial: str | None = None,
-                     phase: str = "unspecified", timeout: float = 20.0,
+                     phase: str = "unspecified", timeout: float = 30.0,
                      max_bytes: int = 2_000_000,
                      include_logs: bool = True) -> dict[str, Any]:
     """Capture one read-only Android snapshot.  No device-side command writes."""
@@ -739,8 +754,10 @@ def capture_snapshot(*, adb: Sequence[str] = ("adb",), serial: str | None = None
     reg_entries = _parse_tagged_fields(reg_text, "@@REGULATOR")
     for row in reg_entries:
         row["rail"] = _rail_key(str(row.get("name")) if row.get("name") is not None else None)
+    reg_unreadable_fields = reg_text.count("@@UNREADABLE_FIELD ")
     sources["regulators"] = {
-        "status": _source_status(reg_result, has_content=bool(reg_entries)),
+        "status": _tagged_status(reg_result, reg_entries, reg_text),
+        "unreadable_fields": reg_unreadable_fields,
         **_source_meta(reg_result, serial),
     }
 
@@ -749,9 +766,35 @@ def capture_snapshot(*, adb: Sequence[str] = ("adb",), serial: str | None = None
     rfkill_entries = _parse_tagged_fields(rfkill_text, "@@RFKILL")
     for row in rfkill_entries:
         row["class"] = _classify_rfkill(row)
+    rfkill_unreadable_fields = rfkill_text.count("@@UNREADABLE_FIELD ")
     sources["rfkill"] = {
-        "status": _source_status(rfkill_result, has_content=bool(rfkill_entries)),
+        "status": _tagged_status(rfkill_result, rfkill_entries, rfkill_text),
+        "unreadable_fields": rfkill_unreadable_fields,
         **_source_meta(rfkill_result, serial),
+    }
+
+    settings: dict[str, Any] = {}
+    for key, label in (("bluetooth_on", "settings_bluetooth"),
+                       ("wifi_on", "settings_wifi")):
+        result = run(label, max_out=4096)
+        raw = _decode(result, serial).strip() if result.returncode == 0 else ""
+        value = int(raw) if re.fullmatch(r"[01]", raw) else None
+        settings[key] = value
+        sources[label] = {"status": _source_status(result, has_content=value is not None),
+                          "value": value, **_source_meta(result, serial)}
+
+    dumpsys_result = run("bluetooth_dumpsys")
+    dumpsys_text = _decode(dumpsys_result, serial) if dumpsys_result.returncode == 0 else ""
+    bluetooth_state_lines: list[str] = []
+    for line in dumpsys_text.splitlines():
+        if re.match(r"(?i)^\s*(Bluetooth Status|enabled:|state:|Bluetooth crashed|"
+                    r"Bluetooth Service|Adapter state)", line):
+            bluetooth_state_lines.append(_redact(line.strip(), serial)[:240])
+            if len(bluetooth_state_lines) >= 24:
+                break
+    sources["bluetooth_dumpsys"] = {
+        "status": _source_status(dumpsys_result, has_content=bool(bluetooth_state_lines)),
+        **_source_meta(dumpsys_result, serial),
     }
 
     reg_debug_result = run("regulator_debug")
@@ -888,6 +931,11 @@ def capture_snapshot(*, adb: Sequence[str] = ("adb",), serial: str | None = None
             "status": sources["rfkill"]["status"],
             "entries": rfkill_entries,
         },
+        "android_settings": settings,
+        "bluetooth_service": {
+            "status": sources["bluetooth_dumpsys"]["status"],
+            "state_lines": bluetooth_state_lines,
+        },
         "bluetooth": {
             "rfkill": [row for row in rfkill_entries if row.get("class") == "bluetooth"],
         },
@@ -978,6 +1026,7 @@ def _rfkill_signature(snapshot: dict[str, Any], wifi: bool = False) -> tuple[tup
 
 def _wifi_signature(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {
+        "android_wifi_on": (snapshot.get("android_settings") or {}).get("wifi_on"),
         "rfkill": [list(row) for row in _rfkill_signature(snapshot, wifi=True)],
         "net": (snapshot.get("wifi") or {}).get("net") or [],
     }
@@ -1061,6 +1110,18 @@ def _dt_supply_binding(snapshot: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _ibs_evidence(snapshot: dict[str, Any]) -> list[str]:
+    lines = (((snapshot.get("logs") or {}).get("logcat") or {}).get("matching_lines") or [])
+    out = []
+    for line in lines:
+        if re.search(r"(?i)(serialclockvote|ibs_wake|ibs_sleep|"
+                     r"vendor\.qti\.bluetooth.*ibs_handler)", line):
+            out.append(line)
+            if len(out) >= 40:
+                break
+    return out
+
+
 def _status_series(snapshots: list[dict[str, Any]], *names: str) -> dict[str, Any]:
     return {name: [((s.get("sources") or {}).get(name) or {}).get("status")
                    for s in snapshots] for name in names}
@@ -1082,8 +1143,17 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
 
     bindings = [_dt_supply_binding(s) for s in snapshots]
     dt_stable = all(binding == bindings[0] for binding in bindings[1:])
-    if not dt_stable:
+    dt_known = all(((s.get("device_tree") or {}).get("status") in {"ok", "partial"})
+                   and bool(bound) for s, bound in zip(snapshots, bindings))
+    dt_consistent = dt_stable if dt_known else None
+    if dt_known and not dt_stable:
         warnings.append("actual device-tree Bluetooth supply bindings differ between snapshots")
+    elif not dt_known:
+        warnings.append("actual device-tree Bluetooth supply binding is unavailable in at least one snapshot")
+
+    reg_status = [((s.get("sources") or {}).get("regulators") or {}).get("status")
+                  for s in snapshots]
+    regulator_readable = any(status in {"ok", "partial"} for status in reg_status)
 
     rail_books = {rail: [_book(s, rail) for s in snapshots] for rail in TARGET_RAILS}
     rails = {rail: _compare_rail(rail_books[rail]) for rail in TARGET_RAILS}
@@ -1101,18 +1171,33 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
     s3_observed = rails["s3"]["software_observed_runtime_delta"]
     s4_observed = rails["s4"]["software_observed_runtime_delta"]
     binding_resolution = "unknown"
-    if dt_stable and valid_board and boot_relation == "same":
-        if s3_observed and not s4_observed and s3_io:
-            binding_resolution = "vendor_dt_s3_runtime_delta_observed_s4_not_observed"
-        elif s4_observed and not s3_observed and s4_binding:
-            binding_resolution = "mainline_dt_s4_runtime_delta_observed_s3_not_observed"
+    if not (valid_board and boot_relation == "same"):
+        binding_resolution = "invalid_session"
+    elif not regulator_readable:
+        binding_resolution = "unavailable_runtime_access"
+    elif not dt_known:
+        if s3_observed and not s4_observed:
+            binding_resolution = "runtime_s3_delta_dt_binding_unavailable"
+        elif s4_observed and not s3_observed:
+            binding_resolution = "runtime_s4_delta_dt_binding_unavailable"
         elif not s3_observed and not s4_observed:
-            binding_resolution = "no_runtime_delta_observed"
+            binding_resolution = "no_runtime_delta_dt_binding_unavailable"
         else:
             binding_resolution = "conflicting_or_insufficient_deltas"
+    elif s3_observed and not s4_observed and s3_io:
+        binding_resolution = "vendor_dt_s3_runtime_delta_observed_s4_not_observed"
+    elif s4_observed and not s3_observed and s4_binding:
+        binding_resolution = "mainline_dt_s4_runtime_delta_observed_s3_not_observed"
+    elif not s3_observed and not s4_observed:
+        binding_resolution = "no_runtime_delta_observed"
+    else:
+        binding_resolution = "conflicting_or_insufficient_deltas"
 
     wifi_sigs = [_wifi_signature(s) for s in snapshots]
-    wifi_known = all((s.get("rfkill") or {}).get("status") in {"ok", "partial"} for s in snapshots)
+    wifi_known = all(
+        (s.get("android_settings") or {}).get("wifi_on") is not None or
+        (s.get("rfkill") or {}).get("status") in {"ok", "partial"}
+        for s in snapshots)
     wifi_unchanged = all(sig == wifi_sigs[0] for sig in wifi_sigs)
     if wifi_known and not wifi_unchanged:
         warnings.append("Wi-Fi rfkill/net state changed during Bluetooth snapshots")
@@ -1127,12 +1212,17 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
     stable = valid_board and boot_relation == "same" and dt_stable
     if not stable:
         overall = "invalid_or_unproven"
+    elif not regulator_readable:
+        overall = "insufficient_runtime_access"
     elif binding_resolution.startswith("vendor_dt_s3_") or binding_resolution.startswith("mainline_dt_s4_"):
         overall = "runtime_binding_observed_physical_voltage_unproven"
     elif binding_resolution == "no_runtime_delta_observed":
         overall = "no_runtime_delta"
     else:
         overall = "inconclusive"
+
+    bt_settings = [(s.get("android_settings") or {}).get("bluetooth_on") for s in snapshots]
+    bt_service = [((s.get("bluetooth_service") or {}).get("state_lines") or []) for s in snapshots]
 
     return {
         "schema": SCHEMA,
@@ -1145,7 +1235,10 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
         "validity": {
             "board_matches": board_matches,
             "same_boot": boot_relation,
-            "device_tree_consistent": dt_stable,
+            "device_tree_known": dt_known,
+            "device_tree_consistent": dt_consistent,
+            "regulator_access": reg_status,
+            "regulator_readable": regulator_readable,
             "wifi_state_known": wifi_known,
             "wifi_unchanged": wifi_unchanged if wifi_known else None,
             "pinctrl_known": pinctrl_known,
@@ -1172,6 +1265,16 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
         "bluetooth_rfkill": {
             "phases": [list(_rfkill_signature(s)) for s in snapshots],
         },
+        "android_state": {
+            "bluetooth_on_settings": bt_settings,
+            "observed_bluetooth_toggle_off_on_off": bt_settings == [0, 1, 0],
+            "wifi_on_settings": [(s.get("android_settings") or {}).get("wifi_on")
+                                 for s in snapshots],
+            "bluetooth_service_state_lines": bt_service,
+            "ibs_uart_activity_lines": [_ibs_evidence(s) for s in snapshots],
+            "note": "Global settings are software switch state, not regulator or RF validation. "
+                    "IBS lines show the stock Android Bluetooth stack/UART handshake; they do not identify a PMIC rail.",
+        },
         "pinctrl": {
             "status_by_phase": [(s.get("pinctrl") or {}).get("status") for s in snapshots],
             "known_all": all(pinctrl_known),
@@ -1186,7 +1289,9 @@ def diff_snapshots(off_before: dict[str, Any], on: dict[str, Any],
             "uart3_related_lines_by_phase": clock_lines,
         },
         "source_status": _status_series(snapshots, "regulators", "regulator_debug",
-                                        "rfkill", "clock_debug", "pinctrl_debug", "fdt"),
+                                        "rfkill", "clock_debug", "pinctrl_debug", "fdt",
+                                        "settings_bluetooth", "settings_wifi",
+                                        "bluetooth_dumpsys"),
         "static_reference": STATIC_REFERENCE,
         "pin_preconditions": PIN_PRECONDITIONS,
         "warnings": warnings,
@@ -1245,7 +1350,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     cap.add_argument("--phase", default="unspecified")
     cap.add_argument("--serial", help="adb -s serial (never written to the snapshot)")
     cap.add_argument("--adb", default="adb", help="host adb executable (optionally with args)")
-    cap.add_argument("--timeout", type=float, default=20.0)
+    cap.add_argument("--timeout", type=float, default=30.0)
     cap.add_argument("--max-bytes", type=int, default=2_000_000)
     cap.add_argument("--no-logs", action="store_true",
                      help="skip dmesg/logcat read-only excerpts")

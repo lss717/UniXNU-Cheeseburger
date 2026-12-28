@@ -184,6 +184,10 @@ def _fake_outputs(*, regulators_rc: int = 0, debug_rc: int = 0,
         probe._CLOCK_DEBUG_SCRIPT: probe.RunResult(0, clock.encode(), b""),
         probe._PINCTRL_DEBUG_SCRIPT: probe.RunResult(0, pin.encode(), b""),
         probe._NET_WIFI_SCRIPT: probe.RunResult(0, net.encode(), b""),
+        "settings get global bluetooth_on": probe.RunResult(0, b"0\n", b""),
+        "settings get global wifi_on": probe.RunResult(0, b"1\n", b""),
+        "dumpsys bluetooth_manager": probe.RunResult(
+            0, b"Bluetooth Status\n  enabled: false\n  state: OFF\n", b""),
         "dmesg": probe.RunResult(0, dmesg.encode(), b""),
         "logcat -d -b main -b system -b kernel -t 400": probe.RunResult(
             0, logcat.encode(), b""),
@@ -243,12 +247,15 @@ def _minimal_snapshot(*, phase: str, boot: str, board_match: str = "expected",
                             "serial_persisted": False,
                             "boot_id_persisted": False},
         "board": {"match": {"match": board_match, "reasons": ["test"]}},
-        "device_tree": {"summary": {"bluetooth_nodes": [{"supplies": supplies}]}},
+        "device_tree": {"status": "ok",
+                        "summary": {"bluetooth_nodes": [{"supplies": supplies}]}},
         "regulators": {"status": "ok", "entries": regions, "summary": summary},
         "rfkill": {"status": "ok", "entries": [
             {"name": "phy0", "type": "wlan", "soft": wifi_soft, "hard": 0},
             {"name": "hci0", "type": "bluetooth", "soft": 0, "hard": 0},
         ]},
+        "android_settings": {"bluetooth_on": 0, "wifi_on": 1},
+        "bluetooth_service": {"status": "ok", "state_lines": []},
         "wifi": {"rfkill": [
             {"name": "phy0", "type": "wlan", "soft": wifi_soft, "hard": 0},
         ], "net": [{"interface": "wlan0", "operstate": "up", "flags": 4099}]},
@@ -272,6 +279,9 @@ def _minimal_snapshot(*, phase: str, boot: str, board_match: str = "expected",
             "clock_debug": {"status": "ok"},
             "pinctrl_debug": {"status": "ok"},
             "fdt": {"status": "ok"},
+            "settings_bluetooth": {"status": "ok"},
+            "settings_wifi": {"status": "ok"},
+            "bluetooth_dumpsys": {"status": "ok"},
         },
     }
 
@@ -296,12 +306,14 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         self.assertIn("back-feed", pins[48]["risk"])
 
     def test_fixed_commands_are_read_only(self) -> None:
-        forbidden = re.compile(r"\b(su|sudo|settings|setprop|svc|mount|umount|rm|dd|reboot)\b")
+        forbidden = re.compile(r"\b(su|sudo|setprop|svc|mount|umount|rm|dd|reboot)\b")
         for label, (mode, command, _binary) in probe.COMMAND_SPECS.items():
             if command is None:
                 continue
             self.assertIsNone(forbidden.search(command), (label, command))
-            self.assertNotIn(">", command, label)
+            self.assertNotIn("settings put", command, label)
+            self.assertNotIn("settings delete", command, label)
+            self.assertNotIn(">", command.replace("2>/dev/null", ""), label)
             self.assertNotIn("tee ", command, label)
             self.assertNotIn("chmod", command, label)
         self.assertEqual(probe.COMMAND_SPECS["fdt"][0], "exec-out")
@@ -336,6 +348,9 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         self.assertTrue(any("uart3" in line for line in snap["clocks"]["uart3_related_lines"]))
         self.assertEqual(len(snap["pinctrl"]["gpio45_48_lines"]), 4)
         self.assertEqual(snap["wifi"]["net"][0]["operstate"], "up")
+        self.assertEqual(snap["android_settings"]["bluetooth_on"], 0)
+        self.assertEqual(snap["android_settings"]["wifi_on"], 1)
+        self.assertIn("enabled: false", " ".join(snap["bluetooth_service"]["state_lines"]))
         self.assertEqual(snap["logs"]["dmesg"]["status"], "ok")
         dumped = json.dumps(snap)
         self.assertNotIn("SECRET-SERIAL-42", dumped)
@@ -347,6 +362,26 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         # The transient -s selector is intentionally present on live adb
         # argv; the important guarantee is that it never appears in the file.
         self.assertTrue(any("SECRET-SERIAL-42" in " ".join(argv) for argv in recorded))
+
+    def test_existing_but_unreadable_sysfs_fields_are_denied(self) -> None:
+        outputs = _fake_outputs()
+        outputs[probe._REGULATOR_SCRIPT] = probe.RunResult(
+            0, b"@@REGULATOR /sys/class/regulator/regulator.1\n"
+               b"@@UNREADABLE_FIELD /sys/class/regulator/regulator.1/name\n", b"")
+        outputs[probe._RFKILL_SCRIPT] = probe.RunResult(
+            0, b"@@RFKILL /sys/class/rfkill/rfkill0\n"
+               b"@@UNREADABLE_FIELD /sys/class/rfkill/rfkill0/name\n", b"")
+
+        def fake_run(argv, *, timeout, max_bytes):
+            key = "get_state" if "get-state" in argv else argv[-1]
+            return outputs[key]
+
+        with mock.patch.object(probe, "_run_process", side_effect=fake_run):
+            snap = probe.capture_snapshot(adb=["adb"], include_logs=False)
+        self.assertEqual(snap["regulators"]["status"], "denied")
+        self.assertEqual(snap["rfkill"]["status"], "denied")
+        self.assertEqual(snap["sources"]["regulators"]["unreadable_fields"], 1)
+        self.assertFalse(snap["regulators"]["entries"][0].get("name"))
 
     def test_permission_denied_is_explicit_unknown_not_inference(self) -> None:
         outputs = _fake_outputs(regulators_rc=1, debug_rc=1, fdt_ok=False)
@@ -408,6 +443,25 @@ class BluetoothPowerProbeTests(unittest.TestCase):
         self.assertEqual(report["device_tree_binding"]["binding_resolution"],
                          "mainline_dt_s4_runtime_delta_observed_s3_not_observed")
         self.assertTrue(report["device_tree_binding"]["s3_s4_same_physical_input"] == "not_proven")
+
+    def test_denied_regulator_access_is_insufficient_not_no_delta(self) -> None:
+        boot = "2" * 64
+        snaps = []
+        for phase in ("off-before", "on", "off-after"):
+            snap = _minimal_snapshot(phase=phase, boot=boot)
+            snap["regulators"] = {"status": "denied", "entries": [], "summary": []}
+            snap["sources"]["regulators"] = {"status": "denied"}
+            snap["android_settings"] = {"bluetooth_on": {"off-before": 0, "on": 1, "off-after": 0}[phase],
+                                        "wifi_on": 1}
+            snaps.append(snap)
+        report = probe.diff_snapshots(*snaps)
+        self.assertTrue(report["validity"]["stable"])
+        self.assertFalse(report["validity"]["regulator_readable"])
+        self.assertEqual(report["conclusion"]["overall"], "insufficient_runtime_access")
+        self.assertEqual(report["device_tree_binding"]["binding_resolution"],
+                         "unavailable_runtime_access")
+        self.assertEqual(report["android_state"]["bluetooth_on_settings"], [0, 1, 0])
+        self.assertTrue(report["android_state"]["observed_bluetooth_toggle_off_on_off"])
 
     def test_different_boot_and_board_mismatch_invalidate_inference(self) -> None:
         boot = "d" * 64

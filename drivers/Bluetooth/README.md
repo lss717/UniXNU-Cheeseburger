@@ -93,9 +93,12 @@ The files are intentionally split:
   read commands (no `su`, `setprop`, settings/rfkill writes, debugfs mounts or
   device writes) to summarize the live FDT Bluetooth supplies, regulator
   state/use-count and downstream `regulator_summary`, separate Bluetooth/Wi-Fi
-  rfkill/net state, clock and GPIO45-48 pinmux debugfs excerpts, and sanitized
-  dmesg/logcat excerpts.  Raw FDT, boot_id, device serial and MACs are never
-  persisted.  `diff` requires the same boot hash and expected cheeseburger
+  rfkill/net state, read-only Android `settings`/`dumpsys bluetooth_manager`
+  switch state, clock and GPIO45-48 pinmux debugfs excerpts, and sanitized
+  dmesg/logcat excerpts (including IBS/UART handshake lines when available).
+  Existing-but-unreadable sysfs attributes and denied debugfs paths are reported
+  as `denied`, not as an observed rail delta.  Raw FDT, boot_id, device serial
+  and MACs are never persisted.  `diff` requires the same boot hash and expected cheeseburger
   board across an off-before / on / off-after triplet and reports whether S3
   or S4 gained and released a software use-count delta.  It explicitly marks
   shared rails, missing/denied nodes and physical voltage identity as unknown;
