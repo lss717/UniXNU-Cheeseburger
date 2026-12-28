@@ -104,8 +104,7 @@ int main(int argc, char **argv)
     if (gate && write_offset == offset && offset + kObservationSize <= result.size()) {
         parse_result = parseObservation(result.data() + offset, kObservationSize, obs);
     } else {
-        uint8_t placeholder[kObservationSize] = {};
-        parse_result = parseObservation(placeholder, kObservationSize, obs);
+        parse_result = parseObservation(nullptr, 0u, obs);
     }
     HandoffInputs in{};
     in.same_boot = true;
