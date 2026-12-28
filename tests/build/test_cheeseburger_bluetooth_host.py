@@ -85,13 +85,20 @@ class BluetoothHostTests(unittest.TestCase):
                       "qca_version_evidence_capture",
                       "qca_version_evidence_valid",
                       "QCA_VERSION_EVIDENCE_CONSUMED",
-                      "evidence_issued", "evidence_consumed"):
+                      "request_serial_counter", "active_request_serial",
+                      "issued_request_serial", "consumed_request_serial",
+                      "download_epoch", "request_serial",
+                      "download_epoch_at_start"):
             self.assertIn(token, header)
+        ev_start = header.index("struct qca_version_evidence {")
+        ev_end = header.index("};", ev_start)
+        self.assertNotIn("struct qca_version_request *request",
+                         header[ev_start:ev_end])
         start = header.index("static inline int qca_authorize_patch_download(")
         end = header.index("{", start)
         signature = header[start:end]
         self.assertIn("struct qca_version_evidence *evidence", signature)
-        self.assertIn("const struct qca_version_session *session", signature)
+        self.assertIn("struct qca_version_session *session", signature)
         self.assertNotIn("fresh_version_read", signature)
         start = header.index(
             "static inline enum qca_post_download_state qca_classify_post_download(")

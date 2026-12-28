@@ -772,6 +772,116 @@ static int test_version_evidence_binding_and_invalidation(void)
     return 0;
 }
 
+static int test_post_download_readback_boundary_and_request_serial(void)
+{
+    struct fake_uart uart;
+    fake_init(&uart, 1);
+    struct uartdm_transport transport = fake_transport(&uart);
+    struct qca_version_session session;
+    CHECK(qca_version_session_init(&session, &transport, 0x51u, 21u) == 1);
+
+    struct qca_tlv_patch_info tlv;
+    CHECK(qca_parse_tlv_patch(pvt1_patch_probe, sizeof(pvt1_patch_probe), &tlv) ==
+          QCA_VERSION_COMPLETE);
+
+    /* First completed pre-download read. */
+    struct qca_version_request request;
+    CHECK(qca_version_request_start_session(&request, &session, 100u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 100u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request, 21u, pvt1_version_event,
+                     sizeof(pvt1_version_event), 110u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence pre;
+    CHECK(qca_version_evidence_capture(&pre, &request, &session) == 1);
+
+    /* (1) Before any successful download authorization, a valid pre-download
+     * response cannot be classified as a post-download readback. */
+    CHECK(qca_classify_post_download(&pre, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+
+    /* A caller may cache the token before authorization. */
+    struct qca_version_evidence saved = pre;
+
+    CHECK(qca_authorize_patch_download(
+              &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
+              QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
+              QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
+              QCA_NVM_FALLBACK_ENOENT) == 1);
+
+    /* (2) Reusing the same request object (memset/start) and feeding the same
+     * version bytes must not resurrect the saved pre-authorization token. */
+    CHECK(qca_version_request_start_session(&request, &session, 200u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 200u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&request, 21u, pvt1_version_event,
+                     sizeof(pvt1_version_event), 210u) == QCA_VERSION_COMPLETE);
+    CHECK(qca_version_evidence_valid(&saved, &session) == 0);
+    CHECK(qca_classify_post_download(&saved, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+
+    /* Not-yet-captured new response is also not a readback token. */
+    struct qca_version_evidence stale_before_capture;
+    memset(&stale_before_capture, 0, sizeof(stale_before_capture));
+    CHECK(qca_classify_post_download(&stale_before_capture, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+
+    /* A new capture from the post-boundary request is a fresh token. */
+    struct qca_version_evidence post_same;
+    CHECK(qca_version_evidence_capture(&post_same, &request, &session) == 1);
+    CHECK(qca_classify_post_download(&post_same, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_NOT_UPDATED);
+    /* It is still the old patch 1 response, so it cannot authorize again as
+     * "updated", but it is a valid post-boundary pre-2 read. */
+
+    /* Failure after the boundary: start a new request, let it fail/time out,
+     * and verify no evidence can be captured and the previous token is dead. */
+    struct qca_version_request failed_request;
+    CHECK(qca_version_request_start_session(&failed_request, &session,
+                                            300u, 20u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&failed_request, 300u) == QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&failed_request, 400u) ==
+          QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+    struct qca_version_evidence failed_evidence;
+    CHECK(qca_version_evidence_capture(&failed_evidence, &failed_request,
+                                       &session) == 0);
+    CHECK(qca_version_evidence_valid(&post_same, &session) == 0);
+    CHECK(qca_classify_post_download(&post_same, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UNREAD);
+
+    /* Stale callback generation cannot complete a fresh request. */
+    struct qca_version_request callback_request;
+    CHECK(qca_version_request_start_session(&callback_request, &session,
+                                            500u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&callback_request, 500u) == QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&callback_request, session.generation - 1u,
+                     pvt1_version_event, sizeof(pvt1_version_event), 510u) ==
+          QCA_VERSION_ERR_STALE_CALLBACK);
+    struct qca_version_evidence stale_callback_evidence;
+    CHECK(qca_version_evidence_capture(&stale_callback_evidence,
+                                       &callback_request, &session) == 0);
+
+    /* Normal post-download readback: fresh request, updated patch 2. */
+    uint8_t updated_event[sizeof(pvt1_version_event)];
+    memcpy(updated_event, pvt1_version_event, sizeof(updated_event));
+    updated_event[9] = QCA_PVT1_TARGET_PATCH;
+    updated_event[10] = 0u;
+    CHECK(feed_bytes(&callback_request, session.generation, updated_event,
+                     sizeof(updated_event), 520u) == QCA_VERSION_COMPLETE);
+    struct qca_version_evidence post;
+    CHECK(qca_version_evidence_capture(&post, &callback_request, &session) == 1);
+    CHECK(qca_classify_post_download(&post, &session,
+                                     &qca_pvt1_wcn3990_binding) ==
+          QCA_POST_DOWNLOAD_UPDATED);
+    return 0;
+}
+
 int main(void)
 {
     int ret;
@@ -783,5 +893,6 @@ int main(void)
     if ((ret = test_binding_selection_is_exact_not_largest()) != 0) return ret;
     if ((ret = test_pvt1_measured_identity_and_download_gate()) != 0) return ret;
     if ((ret = test_version_evidence_binding_and_invalidation()) != 0) return ret;
+    if ((ret = test_post_download_readback_boundary_and_request_serial()) != 0) return ret;
     return 0;
 }

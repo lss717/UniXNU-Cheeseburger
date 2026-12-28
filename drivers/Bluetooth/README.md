@@ -44,15 +44,17 @@ The files are intentionally split:
   download. It can also parse a patch TLV header and cross-check product_id,
   rom_build and patch_version against the selected binding.
   `qca_authorize_patch_download()` no longer accepts a caller-supplied fresh
-  boolean.  It requires a `qca_version_evidence` token captured from a COMPLETE
-  H4 vendor response inside the same live `qca_version_session` (controller
-  UART, owner session id, generation and epoch).  The token is bound to the
-  request object and phase; reset, generation change/rebind, release, request
-  failure/timeout and successful authorization each invalidate it, one request
-  can issue only one token, and a copy of a consumed token is dead too.  After
-  a download, `qca_classify_post_download()` likewise requires a new valid
-  token from a new read, so neither a cached version snapshot nor the consumed
-  pre-download token can be reused.
+  boolean.  The session owns a unique request serial per started request plus
+  the evidence issue/consume and download-boundary state; `qca_version_evidence`
+  stores that serial/epoch (no request pointer), so reusing or memsetting a
+  request object cannot revive an old token.  Only a COMPLETE H4 response from
+  the active request can issue a token; reset, rebind/generation change,
+  release, request failure/timeout/disconnect and successful authorization
+  each invalidate it.  A successful authorization advances the download
+  boundary; `qca_classify_post_download()` returns UNREAD before any download
+  boundary and requires a fresh token from a request started after that
+  boundary, so a pre-download response, cached snapshot or consumed token can
+  never be used as post-download readback.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;
@@ -239,8 +241,10 @@ three offline CR pairs (11/20/21) with rejection of unknown, ambiguous and
 misnamed entries.  It also covers the evidence/session binding: one-shot
 capture, cross-session and cross-transport rejection, duplicate/consumed token
 rejection, reset/generation/rebind/release/timeout/disconnect invalidation,
-early/truncated H4 responses, and a normal pre-download authorize followed by a
-separate post-download read and classify.
+early/truncated H4 responses, download-boundary gating (pre-download token is
+UNREAD before authorization), same-address request reuse without token
+resurrection, stale callback generation, and a normal pre-download authorize
+followed by a separate post-download request/read and classify.
 
 `tests/bt_b2_tlmm.c` covers the GPIO45-48 EAST geometry, the 8-address
 whitelist with neighbouring/touch/WEST windows refused, register field decode
