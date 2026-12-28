@@ -104,6 +104,9 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
                       self.report['next_experiment']['do_not_repeat'])
 
     def test_evidence_is_reproducible_from_reviewed_sources(self):
+        external = ROOT.parent / 'img/a7-boot-handoff-20261228/boot-artifact-extraction.json'
+        if not external.is_file():
+            self.skipTest('external Windows evidence corpus is not present in this checkout')
         rebuilt = audit.build_report(ROOT, ROOT.parent)
         self.assertEqual(rebuilt, self.report)
         self.assertEqual(audit.verify_repo_sources(ROOT), self.report['repo_files'])
