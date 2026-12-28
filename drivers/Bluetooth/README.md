@@ -66,6 +66,20 @@ The files are intentionally split:
   +0x10 D) and bit fields. The touch QUP5 on BLSP1 already reads 0x52004 and
   0x17004 at runtime. Only the nine whitelisted words are read; nothing is
   written and a set vote/branch is explicitly not ownership.
+- `bt_b3b_uart3_clock.h` is the host-modeled, reversible UART3-only clock test.
+  It prechecks that the shared BLSP1 AHB vote (bit17), branch state (nibble
+  0/2) and BCR ARES=0 are all ready and re-checks them before/after each
+  step, then (only if UART3 branch is off and its RCG root is off/idle)
+  programs the fixed 7.3728 MHz configuration `M=384`, `N=~15241`,
+  `D=~15625`, `CFG=(src 6 | div 1 | MND mode 2)` = 0x2601, triggers
+  CONFIG_UPDATE, enables the RCG root and the UART3 apps branch, observes
+  briefly, then disables the branch/root and restores the saved baseline
+  (verified). Writes are masked to writable fields only (CFG 0x371F, CMD
+  0x3, CBCR 0xF7003); status bits (CMD bit31, dirty bits, CBCR nibble
+  31..28) are never written, and vote/BCR/AHB CBCR are read-only. Shared
+  vote/branch on is explicitly not ownership; branch status is not a
+  frequency measurement. Timeout/external change/read failure stop rules are
+  covered by the fake-MMIO host tests.
 - `bt_b2_tlmm.h` is the B2 read-only TLMM snapshot model for GPIO45-48
   (BLSP1 UART3). `pinctrl-msm8998.c` puts GPIO45-48 on the EAST tile
   (`0x900000`), `0x1000` stride, ctl at +0 and io at +4, so the window is
@@ -96,6 +110,12 @@ and the PVT1 `blsp1_uart3_on` / sleep words.
 branch status nibble decode (0x0/0x2 on, 0x8 off), BCR reset bit, RCG root
 enable/status and CFG src/div/MND decode.
 
+`tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
+suite: precheck failures cause zero writes; the happy path writes only the six
+UART3-exclusive words with writable-mask compliance and restores the baseline;
+update/root/branch timeouts, external shared-state change, sentinel reads and
+write errors stop as designed (recoverable restore vs unknown stop).
+
 Compile and run locally with C11 warnings as errors:
 
 ```sh
@@ -103,7 +123,8 @@ zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/hci_version.c -o /
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/qca_version.c -o /tmp/qca_version
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b2_tlmm.c -o /tmp/bt_b2_tlmm
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /tmp/bt_b3a_gcc
-/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc
+zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3b_uart3_clock.c -o /tmp/bt_b3b_uart3_clock
+/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock
 ```
 
 The host tests do not establish WCN3990 UART pins, power, firmware, IBS on a

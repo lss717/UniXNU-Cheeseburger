@@ -14,6 +14,7 @@
 #include "CheeseburgerSmemProbe.h"
 #include "../Bluetooth/bt_b2_tlmm.h"
 #include "../Bluetooth/bt_b3a_gcc.h"
+#include "../Bluetooth/bt_b3b_uart3_clock.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -3774,6 +3775,82 @@ static void btB3aGccSnapshot()
     IOLog("CB-BT3A done ok=1 reads=9\n");
 }
 
+// B3b default-off, single-shot reversible UART3 clock test.  Only the six
+// UART3-exclusive words (M, N, D, CFG, CMD, CBCR) may be written; the shared
+// BLSP1 AHB vote/branch and BCR are read-only preconditions.  Every write is
+// validated by the state machine against its writable mask and this adapter
+// refuses any non-UART3 offset as a second guard.  No PLL, gate, pinmux, UART
+// core, BAM, IRQ, PMIC or RPM register is touched.
+struct btB3bMmioContext {
+    uintptr_t base;
+};
+
+static int btB3bRead32(void *context, uint32_t offset, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    const uint64_t address = BT_B3A_GCC_BASE + offset;
+    if (!bt_b3a_address_whitelisted(address)) return -1;
+    *value = readMmio(static_cast<struct btB3bMmioContext *>(context)->base, offset);
+    return 0;
+}
+
+static int btB3bWrite32(void *context, uint32_t offset, uint32_t value)
+{
+    if (context == nullptr) return -1;
+    if (offset != BT_B3B_OFF_M && offset != BT_B3B_OFF_N &&
+        offset != BT_B3B_OFF_D && offset != BT_B3B_OFF_CFG &&
+        offset != BT_B3B_OFF_CMD && offset != BT_B3B_OFF_CBCR)
+        return -1;
+    writeMmio(static_cast<struct btB3bMmioContext *>(context)->base, offset, value);
+    return 0;
+}
+
+static void btB3bDelayUs(void *context, uint32_t microseconds)
+{
+    (void)context;
+    IODelay(microseconds);
+}
+
+static void btB3bTrace(void *context, const char *stage, uint32_t a, uint32_t b)
+{
+    (void)context;
+    IOLog("CB-BT3B step=%s a=%08x b=%08x\n", stage ? stage : "?", a, b);
+}
+
+static void btB3bUart3ClockTest()
+{
+    IOLog("CB-BT3B start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601\n");
+    IOMemoryMap *map = mapPhysical(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
+    if (map == nullptr) {
+        IOLog("CB-BT3B done ok=0 reason=map\n");
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("CB-BT3B done ok=0 reason=map\n");
+        return;
+    }
+    struct btB3bMmioContext context = { base };
+    const struct bt_b3b_ops ops = { btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace };
+    struct bt_b3b_report report;
+    const int rc = bt_b3b_uart3_clock_test(&ops, &context, &report);
+    map->release();
+    IOLog("CB-BT3B base cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          report.baseline_cbcr, report.baseline_cmd, report.baseline_cfg,
+          report.baseline_m, report.baseline_n, report.baseline_d);
+    IOLog("CB-BT3B final cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          report.final_cbcr, report.final_cmd, report.final_cfg,
+          report.final_m, report.final_n, report.final_d);
+    IOLog("CB-BT3B data pre=%d writes=%d observed=%d restored=%d unknown=%d ext=%d\n",
+          report.precheck_ok, report.writes, report.observed_on,
+          report.restored, report.unknown, report.external_change);
+    IOLog("CB-BT3B done ok=%d stage=%s reason=%s\n",
+          rc == BT_B3B_OK ? 1 : 0,
+          report.stage ? report.stage : "?",
+          report.reason ? report.reason : "?");
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -3827,18 +3904,28 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
-    // Diagnostic only. Default-off Bluetooth read-only snapshots: B2 is the
-    // TLMM pin snapshot; B3a adds the BLSP1/UART3 GCC clock snapshot after a
-    // fresh TLMM recheck.  The two experiment selections are mutually
-    // exclusive and both are ignored if both are present.
+    // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
+    // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
+    // UART3-only clock test (with B2+B3a pre/post).  Exactly one selection
+    // may be present; conflicting selections are ignored.
     uint32_t btB2 = 0;
     uint32_t btB3a = 0;
+    uint32_t btB3b = 0;
     const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
                         btB2 == 1u;
     const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
                          btB3a == 1u;
-    if (btB2On && btB3aOn) {
-        IOLog("CB-BT diag conflict b2=1 b3a=1 action=skip\n");
+    const bool btB3bOn = PE_parse_boot_argn("cb-bt-b3b", &btB3b, sizeof(btB3b)) &&
+                         btB3b == 1u;
+    const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
+                                 (btB3bOn ? 1u : 0u);
+    if (btDiagCount > 1u) {
+        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u action=skip\n",
+              btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u);
+    } else if (btB3bOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest();
     } else if (btB3aOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
