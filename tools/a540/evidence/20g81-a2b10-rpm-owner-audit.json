@@ -50,10 +50,10 @@
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
-    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "a2e6e4406650b34cf32ce0e93d6547fa848eca575bf98f90ccfcefc7f99daa34",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "64639080dd1c5ba18a6c84d28278221bebb6bef3c74c790c55caf9ada809812d",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "bf0332b556debb9d11a4d55718baec8f49436297f5d01ec2c04d4bd004a7f992"
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "8b1da87adb55bcc45ae01c999f420f4296158dfcdb537a057ab17a2c1599df64"
   },
   "review_base_commit": "448032d1b9d30ca9f726df9bfc3c19dc50931ff2",
   "runtime_write_permit": false,

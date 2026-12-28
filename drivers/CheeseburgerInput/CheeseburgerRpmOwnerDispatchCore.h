@@ -117,6 +117,32 @@ public:
     {
     }
 
+    void reset()
+    {
+        version_request_sent_ = false;
+        peer_version_requested_ = false;
+        versioned_ = false;
+        version_ack_sent_ = false;
+        local_open_sent_ = false;
+        remote_open_ = false;
+        remote_rcid_ = 0u;
+        open_ack_sent_ = false;
+        own_open_acknowledged_ = false;
+        open_ready_ = false;
+        quarantined_ = false;
+        submit_calls_ = 0u;
+        submitted_requests_ = 0u;
+        receive_calls_ = 0u;
+        replies_consumed_ = 0u;
+        chunks_seen_ = 0u;
+        other_control_seen_ = 0u;
+        replies_before_open_ = 0u;
+        dropped_pending_replies_ = 0u;
+        reply_pending_ = false;
+        reply_word_count_ = 0u;
+        memset(reply_words_, 0, sizeof(reply_words_));
+        reassembler_.reset();
+    }
     RpmOwnerDispatchTransport(const RpmOwnerDispatchTransport &) = delete;
     RpmOwnerDispatchTransport &operator=(const RpmOwnerDispatchTransport &) = delete;
 

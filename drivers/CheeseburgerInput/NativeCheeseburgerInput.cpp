@@ -1153,6 +1153,19 @@ static rpmring::RpmRingOps w1RpmBindSession(uintptr_t reg, uintptr_t irq,
     return w1RpmMakeOps(&w1RpmSessionIo);
 }
 
+struct W1RpmSessionScope {
+    bool active;
+    W1RpmSessionScope(const rpmring::RpmRingOps &ops,
+                      const cb_smem::RpmLayout &layout)
+        : active(w1RpmOwnerSession.bind(ops, layout)) {}
+    ~W1RpmSessionScope()
+    {
+        if (active) w1RpmOwnerSession.unbind();
+    }
+    W1RpmSessionScope(const W1RpmSessionScope &) = delete;
+    W1RpmSessionScope &operator=(const W1RpmSessionScope &) = delete;
+    bool ok() const { return active; }
+};
 static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 {
     if (!cb_smem::rpmPvt1(r)) {
@@ -1414,7 +1427,8 @@ static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
                               const uint32_t *words, uint32_t bytes)
 {
     const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    if (!w1RpmOwnerSession.bind(ops, r)) return 0u;
+    W1RpmSessionScope sessionScope(ops, r);
+    if (!sessionScope.ok()) return 0u;
     return w1RpmOwnerSession.sendFrame(words, bytes).legacy_code;
 }
 
@@ -1423,7 +1437,8 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
                           unsigned &bad)
 {
     const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    if (!w1RpmOwnerSession.bind(ops, r)) {
+    W1RpmSessionScope sessionScope(ops, r);
+    if (!sessionScope.ok()) {
         IOLog("CB-WV n=%u owner-bind-failed\n", sample);
         bad = 1;
         return;
@@ -1568,7 +1583,8 @@ static void w1RpmOpen(unsigned sample)
         if (send == 3) {
             w1RpmOpenPhase = 1;
             const rpmring::RpmRingOps sessionOps = w1RpmBindSession(io.reg, irq, 0u);
-            if (w1RpmOwnerSession.bind(sessionOps, r))
+            W1RpmSessionScope sessionScope(sessionOps, r);
+            if (sessionScope.ok())
                 w1RpmOwnerSession.markVersionRequestSent();
         }
         const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
@@ -1693,7 +1709,8 @@ static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
                                  const cb_smem::RpmLayout &r, uint32_t expectId)
 {
     const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    if (!w1RpmOwnerSession.bind(ops, r)) return 2u;
+    W1RpmSessionScope sessionScope(ops, r);
+    if (!sessionScope.ok()) return 2u;
     for (unsigned guard = 0; guard < 8; ++guard) {
         const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
         if (result.status == rpmsession::RpmSessionPollStatus::NoFrame ||

@@ -92,9 +92,14 @@ static RpmSessionPollResult poll(FakeRpmRing &fake,
 }
 
 static void establishOpen(FakeRpmRing &fake, RpmOwnerSessionCore &session,
-                          uint32_t rcid = 3u)
+                          uint32_t rcid = 3u, bool production = false)
 {
-    assert(session.bind(fake.ops(), fake.layout));
+    if (production) {
+        assert(session.enableProduction(true));
+        assert(session.bindProduction(fake.ops(), fake.layout));
+    } else {
+        assert(session.bind(fake.ops(), fake.layout));
+    }
     session.markVersionRequestSent();
 
     uint32_t version[2] = {};
@@ -131,7 +136,7 @@ int main()
         FakeRpmRing fake;
         RpmOwnerSessionCore session;
         assert(session.bind(fake.ops(), fake.layout));
-        assert(session.productionTransport() == nullptr);
+        assert(!session.productionTransport().valid());
 
         uint32_t version_request[2] = {};
         buildRpmVersionRequest(version_request);
@@ -433,11 +438,9 @@ int main()
     {
         FakeRpmRing fake;
         RpmOwnerSessionCore session;
-        establishOpen(fake, session);
-        assert(session.productionTransport() == nullptr);
-        session.enableProduction(true);
-        RpmTransport *transport = session.productionTransport();
-        assert(transport != nullptr);
+        establishOpen(fake, session, 3u, true);
+        RpmTransportLease lease = session.productionTransport();
+        assert(lease.valid());
 
         // Model the remote consuming the diagnostic ACK frames before the
         // production request so the TX tail contains only this request.
@@ -445,7 +448,7 @@ int main()
         uint32_t request[kRpmRequestWordCount] = {};
         assert(buildMxRequest(1u, MxSet::Active, MxKey::Enable, 1u, request));
         const uint32_t old_head = fake.raw(fake.layout.tx + 4u);
-        assert(transport->submit(request, kRpmRequestWordCount));
+        assert(lease.submit(request, kRpmRequestWordCount));
         assert(fake.raw(fake.layout.tx + 4u) ==
                wrapOffset(old_head, sizeof(request), fake.layout.txBytes));
         uint32_t copied[kRpmRequestWordCount] = {};
@@ -459,6 +462,83 @@ int main()
                RpmReceiveStatus::NoFrame);
     }
 
+    // Mapping lifetime: unbind invalidates the old transport lease and leaves
+    // no callable MMIO context.  Re-binding the same logical ring preserves
+    // protocol state but advances the binding epoch; a new owner generation
+    // resets protocol state and rejects both old leases.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session, 3u, true);
+        assert(session.bound() && session.role() == RpmSessionRole::Production);
+        RpmTransportLease before = session.productionTransport();
+        assert(before.valid());
+        const uint32_t generation = session.ownerGeneration();
+        const uint32_t binding = session.bindingEpoch();
+        uint32_t request[kRpmRequestWordCount] = {};
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+
+        session.unbind();
+        assert(!session.bound());
+        assert(!before.valid());
+        const uint32_t writes_after_unbind = fake.write_calls;
+        assert(!before.submit(request, kRpmRequestWordCount));
+        assert(before.receive(words, 64u, &count) ==
+               RpmReceiveStatus::TransportError);
+        assert(count == 0u && fake.write_calls == writes_after_unbind);
+
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        assert(session.ownerGeneration() == generation);
+        assert(session.bindingEpoch() > binding);
+        assert(session.openReady());
+        assert(!before.valid());
+        RpmTransportLease after = session.productionTransport();
+        assert(after.valid());
+        assert(!session.bindProduction(fake.ops(), fake.layout));
+        assert(!session.bind(fake.ops(), fake.layout));
+        assert(after.submit(request, kRpmRequestWordCount));
+        session.unbind();
+        assert(session.resetForNewOwner());
+        assert(session.ownerGeneration() > generation);
+        assert(!session.productionEnabled());
+        assert(!session.openReady());
+        assert(!before.valid() && !after.valid());
+        assert(!session.bindProduction(fake.ops(), fake.layout));
+        assert(session.enableProduction(true));
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        RpmTransportLease fresh = session.productionTransport();
+        assert(fresh.valid());
+        assert(!before.valid() && !after.valid());
+        assert(!session.openReady());
+        session.unbind();
+    }
+
+    // Re-entry and W1/production mutual exclusion are both explicit.  A W1
+    // session can never later enable production until resetForNewOwner().
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        assert(session.bind(fake.ops(), fake.layout));
+        assert(session.role() == RpmSessionRole::W1Diagnostic);
+        assert(session.w1Selected());
+        assert(!session.bind(fake.ops(), fake.layout));
+        assert(!session.enableProduction(true));
+        assert(!session.bindProduction(fake.ops(), fake.layout));
+        session.unbind();
+        assert(session.bind(fake.ops(), fake.layout));
+        assert(!session.enableProduction(true));
+        session.unbind();
+        assert(session.resetForNewOwner());
+        assert(session.enableProduction(true));
+        assert(!session.bind(fake.ops(), fake.layout));
+        assert(session.bindProduction(fake.ops(), fake.layout));
+        assert(!session.bind(fake.ops(), fake.layout));
+        session.unbind();
+    }
+
     std::puts("PASS: GPU-A2b.21 RPM owner session regressions");
+    std::puts("PASS: GPU-A2b.22 RPM session lifetime and generation regressions");
     return 0;
 }

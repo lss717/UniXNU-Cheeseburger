@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// GPU-A2b.21: single-owner RPM ring session.  It binds the pure ring boundary
+// GPU-A2b.21/A2b.22: single-owner RPM ring session.  It binds the pure ring boundary
 // to the A2b.18 RX classifier, A2b.19 owner transport and A2b.20 reply
 // reassembler.  Software/hardware callers inject one RpmRingOps; no second
 // reader or direct MMIO path exists in this core.
@@ -72,6 +72,50 @@ struct RpmSessionPollResult {
     bool needs_drain;
 };
 
+enum class RpmSessionRole : uint8_t {
+    None = 0,
+    W1Diagnostic,
+    Production,
+};
+
+static inline const char *rpmSessionRoleName(RpmSessionRole role)
+{
+    switch (role) {
+    case RpmSessionRole::None: return "none";
+    case RpmSessionRole::W1Diagnostic: return "w1-diagnostic";
+    case RpmSessionRole::Production: return "production";
+    default: return "invalid";
+    }
+}
+
+class RpmOwnerSessionCore;
+
+// A generation/binding-scoped view of the one session transport.  It is
+// deliberately copyable as a small value, but every submit/receive rechecks
+// the session owner generation and the current mapping binding epoch.
+class RpmTransportLease final : public RpmTransport {
+public:
+    RpmTransportLease() = default;
+
+    bool valid() const;
+    explicit operator bool() const { return valid(); }
+    bool submit(const uint32_t *words, uint32_t word_count) override;
+    RpmReceiveStatus receive(uint32_t *words, uint32_t capacity_words,
+                             uint32_t *word_count) override;
+
+private:
+    friend class RpmOwnerSessionCore;
+    RpmTransportLease(RpmOwnerSessionCore *session, uint32_t owner_generation,
+                      uint32_t binding_epoch)
+        : session_(session), owner_generation_(owner_generation),
+          binding_epoch_(binding_epoch)
+    {
+    }
+
+    RpmOwnerSessionCore *session_ = nullptr;
+    uint32_t owner_generation_ = 0u;
+    uint32_t binding_epoch_ = 0u;
+};
 class RpmOwnerSessionCore {
 public:
     RpmOwnerSessionCore()
@@ -82,36 +126,149 @@ public:
     RpmOwnerSessionCore(const RpmOwnerSessionCore &) = delete;
     RpmOwnerSessionCore &operator=(const RpmOwnerSessionCore &) = delete;
 
-    // Bind the currently mapped ring.  Re-binding the same logical layout to a
-    // new virtual mapping does not reset protocol ownership state.
+    // Bind a temporary mapping for the W1 diagnostic role.  A second bind
+    // while bound is rejected as re-entry; an early return must call unbind()
+    // before releasing the mapping.  Unbind/rebind of the same logical layout
+    // preserves protocol state but advances binding_epoch_, invalidating old
+    // transport leases.
     bool bind(const RpmRingOps &ops, const cb_smem::RpmLayout &layout)
     {
+        if (!cheeseburger_rpm_ring::validOps(ops) || !cb_smem::rpmPvt1(layout) ||
+            has_io_ || production_enabled_ || role_ == RpmSessionRole::Production)
+            return false;
+        if (has_last_layout_ && !sameLayout(layout, last_layout_)) return false;
+        if (role_ == RpmSessionRole::None) role_ = RpmSessionRole::W1Diagnostic;
+        if (role_ != RpmSessionRole::W1Diagnostic) return false;
+        w1_selected_ = true;
+        has_last_layout_ = true;
+        last_layout_ = layout;
         ops_ = ops;
         layout_ = layout;
-        has_io_ = cheeseburger_rpm_ring::validOps(ops) &&
-                  cb_smem::rpmPvt1(layout);
-        return has_io_;
+        has_io_ = true;
+        ++binding_epoch_;
+        return true;
     }
 
-    // Production handoff is explicitly opt-in.  W1 diagnostics use sendFrame()
-    // and pollOne() directly but still get the same ring and RX state machine.
-    void enableProduction(bool enabled) { production_enabled_ = enabled; }
-    bool productionEnabled() const { return production_enabled_; }
-
-    RpmTransport *productionTransport()
+    // Explicit production ownership is mutually exclusive with the W1
+    // diagnostic role and is disabled by default.
+    bool enableProduction(bool enabled)
     {
-        if (!production_enabled_ || !has_io_ || faulted_) return nullptr;
-        return &dispatch_;
+        if (has_io_) return false;
+        if (!enabled) {
+            if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic) return false;
+            if (production_enabled_ || role_ == RpmSessionRole::Production) {
+                production_enabled_ = false;
+                role_ = RpmSessionRole::None;
+                ++owner_generation_;
+            }
+            return true;
+        }
+        if (w1_selected_ || role_ == RpmSessionRole::W1Diagnostic) return false;
+        if (production_enabled_ && role_ == RpmSessionRole::Production) return true;
+        production_enabled_ = true;
+        role_ = RpmSessionRole::Production;
+        ++owner_generation_;
+        return true;
+    }
+
+    bool bindProduction(const RpmRingOps &ops, const cb_smem::RpmLayout &layout)
+    {
+        if (!production_enabled_ || role_ != RpmSessionRole::Production ||
+            w1_selected_ || has_io_ ||
+            !cheeseburger_rpm_ring::validOps(ops) || !cb_smem::rpmPvt1(layout))
+            return false;
+        if (has_last_layout_ && !sameLayout(layout, last_layout_)) return false;
+        has_last_layout_ = true;
+        last_layout_ = layout;
+        ops_ = ops;
+        layout_ = layout;
+        has_io_ = true;
+        ++binding_epoch_;
+        return true;
+    }
+
+    // Unbind before the owner releases the mapped memory.  Protocol state is
+    // retained for a same-ring temporary remap, but every old lease becomes
+    // invalid because binding_epoch_ advances immediately.
+    void unbind()
+    {
+        if (!has_io_) return;
+        ops_ = {};
+        layout_ = {};
+        has_io_ = false;
+        ++binding_epoch_;
+    }
+
+    // A new owner/session starts a new owner generation and resets the
+    // protocol state.  It is valid only while unbound.
+    bool resetForNewOwner()
+    {
+        if (has_io_) return false;
+        ++owner_generation_;
+        role_ = RpmSessionRole::None;
+        w1_selected_ = false;
+        production_enabled_ = false;
+        has_last_layout_ = false;
+        last_layout_ = {};
+        dispatch_.reset();
+        faulted_ = false;
+        last_frame_ = {};
+        last_classified_ = {};
+        last_dispatch_ = {};
+        last_tx_ = {};
+        return true;
+    }
+
+    bool productionEnabled() const
+    {
+        return production_enabled_ &&
+               role_ == RpmSessionRole::Production;
+    }
+
+    RpmTransportLease productionTransport()
+    {
+        if (!production_enabled_ || role_ != RpmSessionRole::Production ||
+            !has_io_ || faulted_)
+            return {};
+        return RpmTransportLease(this, owner_generation_, binding_epoch_);
+    }
+
+    bool leaseValid(uint32_t owner_generation, uint32_t binding_epoch) const
+    {
+        return has_io_ && production_enabled_ &&
+               role_ == RpmSessionRole::Production && !faulted_ &&
+               owner_generation == owner_generation_ &&
+               binding_epoch == binding_epoch_;
+    }
+
+    bool leaseSubmit(uint32_t owner_generation, uint32_t binding_epoch,
+                     const uint32_t *words, uint32_t word_count)
+    {
+        if (!leaseValid(owner_generation, binding_epoch)) return false;
+        return dispatch_.submit(words, word_count);
+    }
+
+    RpmReceiveStatus leaseReceive(uint32_t owner_generation,
+                                  uint32_t binding_epoch, uint32_t *words,
+                                  uint32_t capacity_words,
+                                  uint32_t *word_count)
+    {
+        if (!leaseValid(owner_generation, binding_epoch)) {
+            if (word_count != nullptr) *word_count = 0u;
+            return RpmReceiveStatus::TransportError;
+        }
+        return dispatch_.receive(words, capacity_words, word_count);
     }
 
     void markVersionRequestSent()
     {
-        if (has_io_) dispatch_.markVersionRequestSent();
+        if (has_io_ && role_ != RpmSessionRole::None)
+            dispatch_.markVersionRequestSent();
     }
 
     bool markLocalOpenSent()
     {
-        if (!has_io_ || faulted_) return false;
+        if (!has_io_ || role_ == RpmSessionRole::None || faulted_) return false;
         return dispatch_.markLocalOpenSent();
     }
 
@@ -120,7 +277,7 @@ public:
                               cheeseburger_rpm_ring::kRpmAnyEmptyOffset)
     {
         RpmTxResult result = {};
-        if (!has_io_ || faulted_) {
+        if (!has_io_ || role_ == RpmSessionRole::None || faulted_) {
             result.reason = RpmTxReason::Stopped;
             return result;
         }
@@ -142,7 +299,7 @@ public:
         RpmSessionPollResult out = {};
         out.status = RpmSessionPollStatus::Stopped;
         out.read_status = RpmFrameReadStatus::NoFrame;
-        if (!has_io_ || faulted_) return out;
+        if (!has_io_ || role_ == RpmSessionRole::None || faulted_) return out;
         if (dispatch_.quarantined()) {
             faulted_ = true;
             out.status = RpmSessionPollStatus::Stopped;
@@ -279,6 +436,10 @@ public:
     RpmReceiveStatus receiveReply(uint32_t *words, uint32_t capacity_words,
                                   uint32_t *word_count)
     {
+        if (!has_io_ || role_ == RpmSessionRole::None) {
+            if (word_count != nullptr) *word_count = 0u;
+            return RpmReceiveStatus::TransportError;
+        }
         return dispatch_.receive(words, capacity_words, word_count);
     }
 
@@ -291,11 +452,17 @@ public:
     uint32_t remoteRcid() const { return dispatch_.remoteRcid(); }
     uint32_t rxAvailable() const
     {
-        if (!has_io_) return 0u;
+        if (!has_io_ || role_ == RpmSessionRole::None) return 0u;
         const RpmQueueState q =
             cheeseburger_rpm_ring::readQueues(ops_, layout_);
         return q.rx_valid ? q.rx_pending : 0u;
     }
+    bool bound() const { return has_io_; }
+    bool sessionBound() const { return has_io_; }
+    RpmSessionRole role() const { return role_; }
+    bool w1Selected() const { return w1_selected_; }
+    uint32_t ownerGeneration() const { return owner_generation_; }
+    uint32_t bindingEpoch() const { return binding_epoch_; }
     const RpmRingFrame &lastFrame() const { return last_frame_; }
     const RpmRxFrame &lastClassified() const { return last_classified_; }
     const RpmOwnerDispatchResult &lastDispatch() const { return last_dispatch_; }
@@ -307,6 +474,7 @@ private:
         RpmOwnerSessionCore *self =
             static_cast<RpmOwnerSessionCore *>(context);
         if (self == nullptr || !self->production_enabled_ ||
+            self->role_ != RpmSessionRole::Production ||
             !self->has_io_ || self->faulted_)
             return false;
         if (words == nullptr || word_count == 0u ||
@@ -316,16 +484,53 @@ private:
         return tx.reason == RpmTxReason::Published;
     }
 
+    static bool sameLayout(const cb_smem::RpmLayout &a,
+                           const cb_smem::RpmLayout &b)
+    {
+        return a.tx == b.tx && a.txBytes == b.txBytes &&
+               a.rx == b.rx && a.rxBytes == b.rxBytes;
+    }
+
     RpmRingOps ops_ = {};
     cb_smem::RpmLayout layout_ = {};
+    cb_smem::RpmLayout last_layout_ = {};
     RpmOwnerDispatchTransport dispatch_;
     bool has_io_ = false;
+    bool has_last_layout_ = false;
+    bool w1_selected_ = false;
     bool production_enabled_ = false;
     bool faulted_ = false;
+    RpmSessionRole role_ = RpmSessionRole::None;
+    uint32_t owner_generation_ = 1u;
+    uint32_t binding_epoch_ = 0u;
     RpmRingFrame last_frame_ = {};
     RpmRxFrame last_classified_ = {};
     RpmOwnerDispatchResult last_dispatch_ = {};
     RpmTxResult last_tx_ = {};
 };
 
+inline bool RpmTransportLease::valid() const
+{
+    return session_ != nullptr &&
+           session_->leaseValid(owner_generation_, binding_epoch_);
+}
+
+inline bool RpmTransportLease::submit(const uint32_t *words,
+                                      uint32_t word_count)
+{
+    return session_ != nullptr &&
+           session_->leaseSubmit(owner_generation_, binding_epoch_, words,
+                                 word_count);
+}
+
+inline RpmReceiveStatus RpmTransportLease::receive(
+    uint32_t *words, uint32_t capacity_words, uint32_t *word_count)
+{
+    if (session_ == nullptr) {
+        if (word_count != nullptr) *word_count = 0u;
+        return RpmReceiveStatus::TransportError;
+    }
+    return session_->leaseReceive(owner_generation_, binding_epoch_, words,
+                                  capacity_words, word_count);
+}
 }  // namespace cheeseburger_rpm_owner_session

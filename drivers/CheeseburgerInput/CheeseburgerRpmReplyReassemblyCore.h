@@ -229,6 +229,21 @@ public:
         return result;
     }
 
+    void reset()
+    {
+        active_ = false;
+        quarantined_ = false;
+        total_bytes_ = 0u;
+        received_bytes_ = 0u;
+        remaining_bytes_ = 0u;
+        remote_rcid_ = 0u;
+        intent_id_ = 0u;
+        memset(bytes_, 0, sizeof(bytes_));
+        memset(words_, 0, sizeof(words_));
+        chunks_seen_ = 0u;
+        completed_count_ = 0u;
+        rejected_count_ = 0u;
+    }
     bool active() const { return active_; }
     bool quarantined() const { return quarantined_; }
     uint32_t totalBytes() const { return active_ ? total_bytes_ : 0u; }

@@ -83,10 +83,12 @@ GLINK edge (the recorded log includes `glink_ssr`) are consumed once without
 entering the RPM handshake state. Interleaved direct replies, malformed frames,
 bad chunks, identity changes, and mailbox/ACK conflicts fail closed.
 
-`productionTransport()` is `nullptr` by default and remains `nullptr` until
-both a valid PVT1 binding and an explicit `enableProduction(true)` are
-supplied. `NativeCheeseburgerInput.cpp` never enables it, so this diagnostic
-integration does not create a production RPM service or write path.
+`productionTransport()` returns an invalid generation-scoped
+`RpmTransportLease` by default and remains invalid until both a valid
+production binding and an explicit `enableProduction(true)` / bind sequence
+are supplied (A2b.22 adds unbind and generation guards). `NativeCheeseburgerInput.cpp`
+never enables it, so this diagnostic integration does not create a production
+RPM service or write path.
 
 ## Recorded log replay
 
