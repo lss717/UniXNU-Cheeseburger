@@ -430,6 +430,146 @@ static int test_only_valid_ipcrtr_updates_peer(void)
     return 0;
 }
 
+static int test_bad_continuation_clears_only_its_intent(void)
+{
+    uint8_t frame[FRAME_BYTES], frag[FRAG_CAP], bad[FRAG_CAP];
+    size_t n;
+
+    make_ipcrtr(frame, WLFW_IPCRTR_CTRL_NEW_SERVER, 0x45u, 0x0001u,
+                NODE, 7u);
+
+    for (unsigned kind = 0; kind < 4u; kind++) {
+        struct wlfw_glink_replayer r;
+        struct wlfw_peer peer = {0};
+        enum wlfw_event event = WLFW_INVALID;
+        wlfw_glink_replayer_init(&r, CHANNEL, NODE, 0u);
+
+        n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 1u,
+                          frame, 0u, 8u, FRAME_BYTES - 8u, 0u);
+        CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+              WLFW_GLINK_FRAGMENT);
+        n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 2u,
+                          frame, 0u, 8u, FRAME_BYTES - 8u, 0u);
+        CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+              WLFW_GLINK_FRAGMENT);
+
+        n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA_CONT, CHANNEL, 1u,
+                          frame, 8u, FRAME_BYTES - 8u, 0u, 0u);
+        if (kind == 0u) {
+            /* Truncated tail. */
+            CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n - 1u,
+                                  &event) == WLFW_GLINK_TRUNCATED);
+        } else if (kind == 1u) {
+            /* Trailing bytes after a complete tail. */
+            CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n + 1u,
+                                  &event) == WLFW_GLINK_TRAILING);
+        } else if (kind == 2u) {
+            /* Overflow header for the already active intent. */
+            memset(bad, 0, sizeof(bad));
+            put16(bad + 0, WLFW_GLINK_CMD_TX_DATA_CONT);
+            put16(bad + 2, CHANNEL);
+            put32(bad + 4, 1u);
+            put32(bad + 8, WLFW_GLINK_REPLAY_MAX_PACKET - 8u);
+            put32(bad + 12, 9u);
+            CHECK(wlfw_glink_feed(&r, &peer, r.generation, bad, 16u,
+                                  &event) == WLFW_GLINK_OVERFLOW);
+        } else {
+            /* Header cut after id/lcid/riid. Channel and intent are known. */
+            CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, 12u,
+                                  &event) == WLFW_GLINK_TRUNCATED);
+        }
+
+        /* The late tail for the damaged intent cannot complete the old packet. */
+        CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+              WLFW_GLINK_NO_ACTIVE);
+        CHECK(!peer.announced);
+
+        /* The other active intent was not disturbed and completes normally. */
+        n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA_CONT, CHANNEL, 2u,
+                          frame, 8u, FRAME_BYTES - 8u, 0u, 0u);
+        CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+              WLFW_GLINK_PACKET);
+        CHECK(event == WLFW_FOUND && peer.port == 7u);
+    }
+    return 0;
+}
+
+static int test_strict_intent_binding_and_capacity(void)
+{
+    uint8_t frame[FRAME_BYTES], frag[FRAG_CAP];
+    struct wlfw_glink_replayer r;
+    struct wlfw_peer peer = {0};
+    enum wlfw_event event = WLFW_INVALID;
+    size_t n;
+
+    make_ipcrtr(frame, WLFW_IPCRTR_CTRL_NEW_SERVER, 0x45u, 0x0001u,
+                NODE, 7u);
+    wlfw_glink_replayer_init_strict(&r, CHANNEL, NODE, 0u);
+
+    n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 1u,
+                      frame, 0u, FRAME_BYTES, 0u, 0u);
+    CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+          WLFW_GLINK_UNPUBLISHED_INTENT);
+    CHECK(!peer.announced);
+
+    CHECK(wlfw_glink_replayer_publish_intent(&r, 0u, 64u) ==
+          WLFW_GLINK_INTENT_INVALID);
+    CHECK(wlfw_glink_replayer_publish_intent(
+              &r, 1u, WLFW_GLINK_REPLAY_MAX_PACKET + 1u) ==
+          WLFW_GLINK_INTENT_INVALID);
+    CHECK(wlfw_glink_replayer_publish_intent(&r, 7u, 52u) ==
+          WLFW_GLINK_INTENT_OK);
+    CHECK(wlfw_glink_replayer_publish_intent(&r, 7u, 52u) ==
+          WLFW_GLINK_INTENT_DUPLICATE);
+    CHECK(wlfw_glink_replayer_publish_intent(&r, 8u, 51u) ==
+          WLFW_GLINK_INTENT_OK);
+
+    /* A fragment total larger than the published intent capacity is rejected
+       even when it fits the global host bound. */
+    n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 8u,
+                      frame, 0u, FRAME_BYTES, 0u, 0u);
+    CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+          WLFW_GLINK_OVERFLOW);
+    CHECK(!peer.announced);
+
+    n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 7u,
+                      frame, 0u, FRAME_BYTES, 0u, 0u);
+    CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+          WLFW_GLINK_PACKET);
+    CHECK(event == WLFW_FOUND && peer.port == 7u);
+
+    /* Disconnect/restart clears the published intent table as well as partial
+       frames and peer state; strict mode remains enabled. */
+    CHECK(wlfw_glink_replayer_reset(&r, &peer) == WLFW_LOST);
+    CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+          WLFW_GLINK_UNPUBLISHED_INTENT);
+    CHECK(wlfw_glink_replayer_publish_intent(&r, 9u, 52u) ==
+          WLFW_GLINK_INTENT_OK);
+    n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL, 9u,
+                      frame, 0u, FRAME_BYTES, 0u, 0u);
+    CHECK(wlfw_glink_feed(&r, &peer, r.generation, frag, n, &event) ==
+          WLFW_GLINK_PACKET);
+    CHECK(event == WLFW_FOUND);
+
+    /* Published ids are a separate table: ten ids may be published even though
+       there are only five concurrent reassembly slots. */
+    struct wlfw_glink_replayer full;
+    struct wlfw_peer full_peer = {0};
+    wlfw_glink_replayer_init_strict(&full, CHANNEL, NODE, 0u);
+    for (uint32_t i = 0; i < WLFW_GLINK_REPLAY_MAX_PUBLISHED_INTENTS; i++) {
+        CHECK(wlfw_glink_replayer_publish_intent(&full, 100u + i, 64u) ==
+              WLFW_GLINK_INTENT_OK);
+    }
+    CHECK(wlfw_glink_replayer_publish_intent(&full, 200u, 64u) ==
+          WLFW_GLINK_INTENT_TABLE_FULL);
+    n = make_fragment(frag, WLFW_GLINK_CMD_TX_DATA, CHANNEL,
+                      100u + WLFW_GLINK_REPLAY_MAX_PUBLISHED_INTENTS - 1u,
+                      frame, 0u, FRAME_BYTES, 0u, 0u);
+    CHECK(wlfw_glink_feed(&full, &full_peer, full.generation, frag, n,
+                          &event) == WLFW_GLINK_PACKET);
+    CHECK(event == WLFW_FOUND && full_peer.port == 7u);
+    return 0;
+}
 int main(void)
 {
     int ret;
@@ -440,5 +580,7 @@ int main(void)
     if ((ret = test_interleaved_intents_do_not_concatenate()) != 0) return ret;
     if ((ret = test_reset_generation_and_reannounce()) != 0) return ret;
     if ((ret = test_only_valid_ipcrtr_updates_peer()) != 0) return ret;
+    if ((ret = test_bad_continuation_clears_only_its_intent()) != 0) return ret;
+    if ((ret = test_strict_intent_binding_and_capacity()) != 0) return ret;
     return 0;
 }

@@ -19,20 +19,21 @@ Only the known PVT1 reference tree and XML prelink format are supported.
 
 ## W1 offline
 
-Compile tests/discovery.c, tests/ipcrtr_replay.c and tests/glink_replay.c as
-C11 with -Wall -Wextra -Werror and run all three. Supply only reassembled QRTR
-control messages to wlfw_observe after verifying the transport format. Initialize
-one zeroed peer per remote and instance. Clear it on remote restart or channel
-loss with wlfw_transport_reset(); do not infer loss from timeouts or stale packets.
-tests/ipcrtr_replay.c exercises complete 32-byte IPCRTR v1 headers plus 20-byte
-NEW_SERVER/REMOVE_SERVER control payloads only. tests/glink_replay.c places the
-MPSS SMEM-native 16-byte data-fragment header, payload and 8-byte FIFO padding
-below that decoder and feeds only complete packets into wlfw_observe_ipcrtr_v1;
-it is host replay only, with no GLINK MMIO/FIFO, QMI, firmware readiness or
-network interface. tests/build/test_cheeseburger_wlfw_host_replay.py compiles and
-runs all three C tests when a host compiler (CC, PATH or the local Zig tree) is
-available. Next check the MPSS SMEM layout and actual GLINK/IPCRTR transport
-before attaching a reader.
+Compile tests/discovery.c, tests/ipcrtr_replay.c, tests/glink_replay.c and
+tests/qmi_register.c as C11 with -Wall -Wextra -Werror and run all four. Supply
+only reassembled QRTR control messages to wlfw_observe after verifying the
+transport format. Initialize one zeroed peer per remote and instance. Clear it
+on remote restart or channel loss with wlfw_transport_reset(); do not infer loss
+from timeouts or stale packets. tests/ipcrtr_replay.c exercises complete 32-byte
+IPCRTR v1 headers plus 20-byte NEW_SERVER/REMOVE_SERVER control payloads only.
+tests/glink_replay.c places the MPSS SMEM-native 16-byte data-fragment header,
+payload and 8-byte FIFO padding below that decoder and feeds only complete
+packets into wlfw_observe_ipcrtr_v1. tests/qmi_register.c runs the first host
+WLFW v01 IND_REGISTER transaction over that path and stops before MSA_MEM_INFO.
+These are host replay tests only: no GLINK MMIO/FIFO, QMI transport, firmware
+readiness or network interface is present.
+tests/build/test_cheeseburger_wlfw_host_replay.py compiles and runs all four C
+tests when a host compiler (CC, PATH or the local Zig tree) is available.
 
 ## Post-frame probe and network A/B test (618ee114)
 
@@ -2607,13 +2608,15 @@ below it. The wire command reference is `glink_smem_native_xprt.c:1931-2024`:
 `u16 id, u16 lcid, u32 riid, u32 size, u32 size_left`, then `size` payload
 bytes and `ALIGN(size, 8)-size` FIFO padding bytes. Receive behavior is at
 `:679-770`; `glink.c:5295-5365` notifies the IPC Router only when the RX intent
-is complete. The host replayer uses five concurrent intents and a 2048-byte
-per-packet bound, matching the five `LO_RX_INTENT_SIZE` intents in
+is complete. The host replayer uses five concurrent reassembly slots and a
+2048-byte per-packet bound, matching the five `LO_RX_INTENT_SIZE` intents in
 `ipc_router_glink_xprt.c:49-54, 388-407`; this is deliberately not the RPM
-256-byte layout. It rejects oversized or malformed fragments, copies only the
-payload (never padding) into the selected channel/intent slot, checks
-`size_left` sequences, and calls `wlfw_observe_ipcrtr_v1` only after
-`size_left` reaches zero. A discarded partial packet never updates peer state.
+256-byte layout. Pure replay accepts any nonzero intent id. Strict mode uses a
+separate published `(intent id, capacity)` table (up to ten entries) and rejects
+unpublished ids, so the five slots are never mistaken for the five published
+intent ids. It rejects oversized or malformed fragments, copies only the payload
+(never padding), checks `size_left` sequences and capacity, and calls
+`wlfw_observe_ipcrtr_v1` only after `size_left` reaches zero.
 
 `ipc_router_glink_xprt.c:312-350` shows why the layers must not be conflated:
 after GLINK completes one packet, `glink_xprt_copy_data()` walks one packet's
@@ -2623,23 +2626,52 @@ host replayer therefore flattens transport fragments first and passes one
 contiguous complete packet to the IPCRTR decoder; it never concatenates across
 messages and does not treat a raw IPCRTR buffer as a GLINK fragment.
 
-`wlfw_glink_replayer_reset()` increments a host-only ingress generation,
-discards all partial intents and resets the discovered peer; it must be called
-only on observed disconnect/confirmed restart, never on a timeout. The wire
-has no generation, sequence number or checksum: a callback tagged with an old
-generation is rejected, a continuation after reset is rejected as no-active,
-but a complete old frame that arrives without a trustworthy generation tag is
-byte-identical to a fresh frame and can be accepted. The tests cover this
-limit explicitly. They also cover split points across the 32-byte IPCRTR
-header, nonzero padding, wrong channel, wrong intent, duplicate start, stale
-`size_left`, truncated/trailing fragments, max-length overflow, five-slot
-exhaustion, interleaved intents, half-packet disconnect, stale-generation
-rejection, reset/reannouncement, and invalid IPCRTR frames leaving the peer
-unchanged.
+Once the channel and intent are known, a malformed start/continuation (short
+header, truncated payload, trailing bytes or capacity overflow) clears only that
+intent's partial slot before returning. A later tail for the damaged intent
+therefore cannot complete the old message, while other active slots remain
+usable. `wlfw_glink_replayer_reset()` increments a host-only ingress generation,
+discards all partial slots and published intents, and resets the discovered
+peer; it must be called only on observed disconnect/confirmed restart, never on
+a timeout. The wire has no generation, sequence number or checksum: a callback
+tagged with an old generation is rejected, a continuation after reset is
+rejected as no-active, but a complete old frame that arrives without a
+trustworthy generation tag is byte-identical to a fresh frame and can be
+accepted. The tests cover split points across the 32-byte IPCRTR header,
+nonzero padding, wrong channel/intent, duplicate start, stale `size_left`,
+bad-tail slot clearing, strict published-intent/capacity binding, truncated or
+trailing fragments, overflow, five-slot exhaustion, interleaved intents,
+half-packet disconnect, stale-generation rejection, reset/reannouncement, and
+invalid IPCRTR frames leaving the peer unchanged.
 
-This remains host-side semantic replay only: it does not access the real MPSS
-SMEM FIFO, prove WLFW service availability, exchange QMI, or create a network
-interface.
+`wlfw_qmi_register.h` connects the first WLFW v01 QMI transaction in the host.
+The flow follows `icnss.c:2136-2188`: a GLINK-reassembled IPCRTR NEW_SERVER for
+service `0x45`, version 1, instance 0 is accepted by discovery; the host then
+explicitly calls connect and power-on simulation; `wlfw_qmi_register_start()`
+encodes the default-quirk IND_REGISTER request (`icnss.c:1395-1456`) with
+`client_id=0x4b4e454c` and TLVs `0x10/0x13/0x14/0x15/0x19`, wraps it in an
+IPCRTR v1 DATA packet, and records the 16-bit QMI transaction id. A service
+response is delivered as fragmented GLINK -> complete IPCRTR DATA -> optional
+packet callback -> QMI state. Validation covers ingress generation, source and
+destination endpoints, QMI control flag, transaction id, message id `0x0020`,
+IPCRTR/QMI/TLV lengths, mandatory result TLV `0x02`, optional fw_status TLV
+`0x10`, and result/error values.
+
+Only a matching QMI success response changes the phase to `REGISTERED`.
+Timeout is explicit via a logical deadline; late replies, duplicate replies,
+wrong-transaction old replies, rejected results, wrong endpoint/message id,
+malformed lengths/TLVs, service removal and transport restart are all rejected
+in regression. FW_READY is an indication (`0x04`, message `0x0021`) and is
+counted separately without changing registration or network state. The test
+vectors are independent fixed bytes derived from the WLFW v01 TLV definitions
+and `qmi_encdec` wire order, not merely a round trip through the encoder. The
+state stops after IND_REGISTER completion and before MSA_MEM_INFO; it never
+allocates MSA memory, sends a hardware request, claims FW_READY, or claims a
+network interface.
+
+The entire path remains host-side semantic replay only: it does not access the
+real MPSS SMEM FIFO, prove WLFW service availability, exchange live QMI, or
+create a network interface.
 
 The reproducible report is `boot-handoff-audit.json` (SHA-256
 `14c56f653107c571341db612800fa82d11b326ee6ce110811477a4c8c820ee72`), and

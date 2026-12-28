@@ -83,6 +83,9 @@ class WlfwHostReplayTests(unittest.TestCase):
     def test_glink_to_ipcrtr_host_replay(self) -> None:
         self._run_c_test("glink_replay.c")
 
+    def test_qmi_ind_register_host_replay(self) -> None:
+        self._run_c_test("qmi_register.c")
+
 
 if __name__ == "__main__":
     unittest.main()
