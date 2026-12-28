@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ class CheeseburgerGpuA2B27Tests(unittest.TestCase):
         self.assertTrue(c['darwinboot_rejects_request_device_tree'])
         self.assertTrue(c['darwinboot_reads_payload_adt'])
         self.assertEqual(c['board_placeholder_bytes'], 184)
+        self.assertTrue(c['board_placeholder_zero'])
         self.assertIn('ExitBootServices', c['capture_point'])
 
     def test_actual_a2b23_image_lacks_observation_property(self):
@@ -127,6 +129,16 @@ class CheeseburgerGpuA2B27Tests(unittest.TestCase):
             rpmo.write_bytes(rpmo.read_bytes() + b'\n')
             self.assertNotEqual(audit.verify_repo_sources(tmp),
                                 self.report['repo_files'])
+
+    def test_board_placeholder_reaches_the_adt_generator_bytes(self):
+        scripts = ROOT / 'scripts'
+        sys.path.insert(0, str(scripts))
+        from unixnu.devicetree import typed_properties
+        board = tomllib.loads((ROOT / 'devices/cheeseburger/board.toml').read_text(encoding='utf-8'))
+        chosen = board['adt']['chosen']['bytes']
+        generated = dict(typed_properties({'bytes': chosen}))
+        self.assertEqual(generated['unixnu,rpm-boot-observation-v1'], bytes(184))
+        self.assertFalse(any(generated['unixnu,rpm-boot-observation-v1']))
 
     def test_adt_placeholder_parser_when_clang_present(self):
         if shutil.which('clang') is None:

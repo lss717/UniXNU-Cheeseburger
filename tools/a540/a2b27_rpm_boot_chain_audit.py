@@ -65,7 +65,6 @@ LINEAGE_FACTS = (
 )
 
 EXPECTED_PROPERTY = "unixnu,rpm-boot-observation-v1"
-PLACEHOLDER = ('"' + EXPECTED_PROPERTY + '" = "' + ('0' * 368) + '"').encode()
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -98,7 +97,6 @@ def inspect_boot_chain(root: Path) -> dict[str, Any]:
     darwin = (root / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c").read_text(encoding="utf-8")
     payload_py = (root / "scripts/unixnu/payload.py").read_text(encoding="utf-8")
     rpmo = (root / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h").read_text(encoding="utf-8")
-    board_text = (root / "devices/cheeseburger/board.toml").read_text(encoding="utf-8")
 
     require(payload.get("loader") == "firmware", "cheeseburger loader is not firmware")
     require("dtb" not in payload, "cheeseburger payload unexpectedly has an entry DTB")
@@ -136,8 +134,13 @@ def inspect_boot_chain(root: Path) -> dict[str, Any]:
     require("CaptureRpmBootObservation" not in inject and
             "unixnu,rpm-boot-observation-v1" not in inject,
             "dead UniXNU application-side RPM capture still present")
-    require(PLACEHOLDER in board_text.encode(),
-            "board.toml is missing the 184-byte zero ADT placeholder")
+    chosen_bytes = board.get("adt", {}).get("chosen", {}).get("bytes", {})
+    placeholder_hex = chosen_bytes.get(EXPECTED_PROPERTY)
+    require(isinstance(placeholder_hex, str),
+            "board.toml is missing the ADT observation placeholder")
+    placeholder_value = bytes.fromhex(placeholder_hex)
+    require(len(placeholder_value) == 184 and not any(placeholder_value),
+            "ADT observation placeholder is not 184 zero bytes")
 
     return {
         "guest_loader": payload.get("loader"),
@@ -150,7 +153,8 @@ def inspect_boot_chain(root: Path) -> dict[str, Any]:
         "payload_generator_emits_darwinboot_driver_only_when_not_firmware": True,
         "capture_point": "DarwinBoot final GetMemoryMap immediately before ExitBootServices",
         "capture_guarded_by": "cb-gpu-a2b26=1 && w1=0 && no sibling probe",
-        "board_placeholder_bytes": 184,
+        "board_placeholder_bytes": len(placeholder_value),
+        "board_placeholder_zero": not any(placeholder_value),
     }
 
 

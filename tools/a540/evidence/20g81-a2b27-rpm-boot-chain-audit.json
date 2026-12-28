@@ -16,6 +16,7 @@
   },
   "boot_chain": {
     "board_placeholder_bytes": 184,
+    "board_placeholder_zero": true,
     "capture_guarded_by": "cb-gpu-a2b26=1 && w1=0 && no sibling probe",
     "capture_point": "DarwinBoot final GetMemoryMap immediately before ExitBootServices",
     "darwinboot_reads_payload_adt": true,
