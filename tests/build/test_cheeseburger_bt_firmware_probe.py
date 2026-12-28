@@ -106,6 +106,125 @@ class FirmwareProbeTests(unittest.TestCase):
         self.assertEqual(outside["status"], "no_matching_controller_firmware_records")
         self.assertEqual(outside["time_window"]["rejected_outside_window_records"], 1)
 
+    def test_vendor_current_header_and_global_download_success_are_separate(self) -> None:
+        candidates = [
+            {"name": "crbtfw21.tlv", "sha256": PATCH_SHA, "container_version": "200908", "role": "patch"},
+            {"name": "crnv21.bin", "sha256": NVM_SHA, "container_version": "200908", "role": "nvm"},
+        ]
+        dmesg_noise = (
+            "[    5.369958] ueventd: firmware: loading 'ipa_fws.mdt' for "
+            "'/devices/soc/soc:qcom,ipa_fws@1e08000/firmware/ipa_fws.mdt'\n"
+            "[  874.901186] type=1400 \"bluetooth@1.0-s\"\"447\"\"sda13\"\n"
+        )
+        logcat = (
+            "12-28 19:23:45.650   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "\t Current Product ID\t\t: 0x0000000a\n"
+            "12-28 19:23:45.650   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "\t Current Patch Version\t\t: 0x0001\n"
+            "12-28 19:23:45.650   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "\t Current ROM Build Version\t: 0x0201\n"
+            "12-28 19:23:45.650   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "\t Current SOC Version\t\t: 0x40010214\n"
+            "12-28 19:23:45.653   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "SocInit: Chipset Version (0x40010214000a0201)\n"
+            "12-28 19:23:45.677   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "File open /bt_firmware/image/crbtfw21.tlv succeeded\n"
+            "12-28 19:23:45.680   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "Product ID\t\t : 0x000a\n"
+            "12-28 19:23:45.680   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "Rom Build Version\t\t : 0x0201\n"
+            "12-28 19:23:45.680   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "Patch Version\t\t : 0x0002\n"
+            "12-28 19:23:46.238   801  6117 E vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "/bt_firmware/image/crnv21.b00 File Open Fail No such file or directory (2)\n"
+            "12-28 19:23:46.238   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "File open /bt_firmware/image/crnv21.bin succeeded\n"
+            "12-28 19:23:46.277   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "SocInit: Download TLV file successfully\n"
+            "12-28 19:23:46.278   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "HandleEdlCmdResEvt: BT SoC FW SU Build info: "
+            "BTFM.CHE.2.1.1-00300-QCACHROMZ-1, 32\n"
+            "12-28 19:23:46.287   801  6117 D vendor.qti.bluetooth@1.0-data_handler: "
+            "Firmware download succeded.\n"
+        )
+        noise_report = probe.analyze_bundle(
+            [{"source": "dmesg", "boot_id_sha256": SESSION, "text": dmesg_noise}],
+            expected_boot_id_sha256=SESSION,
+        )
+        self.assertEqual(noise_report["status"], "no_matching_controller_firmware_records")
+        self.assertEqual(noise_report["events"], [])
+
+        report = probe.analyze_bundle(
+            [
+                {"source": "dmesg", "boot_id_sha256": SESSION, "text": dmesg_noise},
+                {"source": "logcat", "boot_id_sha256": SESSION, "text": logcat},
+            ],
+            expected_boot_id_sha256=SESSION,
+            b0_candidates=candidates,
+            device_manifest=[
+                {"name": "crbtfw21.tlv", "sha256": PATCH_SHA},
+                {"name": "crnv21.bin", "sha256": NVM_SHA},
+            ],
+        )
+        self.assertEqual(report["status"], "controller_firmware_records_extracted")
+        self.assertEqual(report["controller_field_values"], {
+            "product": ["0x0000000a"],
+            "soc": ["0x40010214"],
+            "rom": ["0x00000201"],
+            "patch": ["0x00000001"],
+            "controller_version": [],
+        })
+        self.assertEqual(report["firmware_header_field_values"], {
+            "product": ["0x0000000a"],
+            "soc": [],
+            "rom": ["0x00000201"],
+            "patch": ["0x00000002"],
+            "controller_version": [],
+        })
+        self.assertEqual(report["controller_identity_values"],
+                         ["0x40010214000a0201"])
+        self.assertEqual(report["firmware_build_values"],
+                         ["BTFM.CHE.2.1.1-00300-QCACHROMZ-1, 32"])
+        self.assertEqual(report["field_conflicts"], {})
+        self.assertEqual(report["status"], "controller_firmware_records_extracted")
+        actual = {row["name"]: row for row in report["actual_runtime_files"]}
+        self.assertEqual(set(actual), {"crbtfw21.tlv", "crnv21.bin"})
+        for name in actual:
+            self.assertEqual(actual[name]["load_result"], "success")
+            self.assertEqual(actual[name]["open_result"], "success")
+            self.assertEqual(actual[name]["load_result_basis"],
+                             "global_download_success_after_open")
+            self.assertEqual(actual[name]["candidate_binding"],
+                             "device_digest_matches_b0_candidate")
+        self.assertEqual(set(report["observed_loaded_files"]),
+                         {"crbtfw21.tlv", "crnv21.bin"})
+
+    def test_file_open_alone_is_not_reported_as_download_success(self) -> None:
+        base = (
+            "12-28 19:23:45.677   801  6117 I vendor.qti.bluetooth@1.0-patch_dl_manager: "
+            "File open /bt_firmware/image/crbtfw21.tlv succeeded\n"
+        )
+        alone = probe.analyze_bundle(
+            [{"source": "logcat", "boot_id_sha256": SESSION, "text": base}],
+            expected_boot_id_sha256=SESSION,
+        )
+        row = alone["actual_runtime_files"][0]
+        self.assertEqual(row["open_result"], "success")
+        self.assertEqual(row["load_result"], "attempted")
+        self.assertEqual(row["load_result_basis"], "file_open_only")
+        self.assertEqual(alone["observed_loaded_files"], [])
+
+        failed = probe.analyze_bundle(
+            [{"source": "logcat", "boot_id_sha256": SESSION, "text": base +
+              "12-28 19:23:46.277   801  6117 E vendor.qti.bluetooth@1.0-patch_dl_manager: "
+              "Firmware download failed\n"}],
+            expected_boot_id_sha256=SESSION,
+        )
+        row = failed["actual_runtime_files"][0]
+        self.assertEqual(row["open_result"], "success")
+        self.assertEqual(row["load_result"], "failed")
+        self.assertEqual(row["load_result_basis"], "global_download_failure_after_open")
+
     def test_redacted_power_snapshot_scan_is_session_bound(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

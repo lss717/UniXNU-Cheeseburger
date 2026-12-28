@@ -54,20 +54,18 @@ FIELD_RE = {
     "product": re.compile(
         r"(?i)\bproduct(?:_id|_name|\s+id|\s+name)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
     "soc": re.compile(
-        r"(?i)\bsoc(?:_id|\s+id)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
+        r"(?i)\bsoc(?:_id|\s+id|\s+version)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
     "rom": re.compile(
-        r"(?i)\brom(?:_ver|\s+version|\s+build)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
+        r"(?i)\brom(?:_ver|\s+build\s+version|\s+version|\s+build)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
     "patch": re.compile(
         r"(?i)\bpatch(?:_ver|\s+version|\s+level)\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
     "controller_version": re.compile(
         r"(?i)\b(?:rome|controller|fw)\s+version\s*(?:is\s*)?[:=]?\s*(0x[0-9a-f]+|\d+)"),
 }
-FIELD_RE_BROAD = {
-    "product": re.compile(r"(?i)\bproduct\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
-    "soc": re.compile(r"(?i)\bsoc\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
-    "rom": re.compile(r"(?i)\brom\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
-    "patch": re.compile(r"(?i)\bpatch\s*[:=]\s*([A-Za-z0-9_.-]{1,64})"),
-}
+CHIPSET_VERSION_RE = re.compile(
+    r"(?i)\bchipset\s+version\s*\(\s*(0x[0-9a-f]+|\d+)\s*\)")
+FIRMWARE_BUILD_RE = re.compile(
+    r"(?i)\bBT\s+SoC\s+FW\s+SU\s+Build\s+info:\s*([A-Za-z0-9_.-]{1,64}(?:,\s*\d{1,4})?)")
 FILE_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_.-])([A-Za-z0-9][A-Za-z0-9_.-]{1,100}\.(?:tlv|bin|nvm))")
 CONTEXT_RE = re.compile(
@@ -76,6 +74,11 @@ FAIL_RE = re.compile(
     r"(?i)(\bfail(?:ed|ure)?\b|\berror\b|\berr\s*=|\bENOENT\b|not\s+found|denied|invalid|mismatch|timeout|timed\s+out)")
 SUCCESS_RE = re.compile(
     r"(?i)(\bsuccess(?:ful|fully)?\b|\bloaded\b|\bdownloaded\b|download\s+complete|setup\s+on\s+uart\s+is\s+completed|\bcomplete(?:d)?\b)")
+FILE_OPEN_SUCCESS_RE = re.compile(r"(?i)\bfile\s+open\b.*\b(?:succeeded|success)\b")
+DOWNLOAD_SUCCESS_RE = re.compile(
+    r"(?i)(\bdownload\s+tlv\s+file\s+successfully\b|\bfirmware\s+download\s+succeded\b|\bfirmware\s+download\s+succeeded\b)")
+DOWNLOAD_FAILURE_RE = re.compile(
+    r"(?i)\b(?:download\s+tlv\s+file|firmware\s+download)\b.*\b(?:fail(?:ed|ure)?|error)\b")
 ATTEMPT_RE = re.compile(
     r"(?i)(\brequest(?:ing|ed)?\b|\bload(?:ing)?\b|\bdownload(?:ing)?\b|\bopen(?:ing)?\b|\bstart(?:ing)?\b|\bselected\b|\btrying\b)")
 DMESG_RE = re.compile(r"^\s*\[\s*(\d+(?:\.\d+)?)\]\s*(.*)$")
@@ -128,6 +131,8 @@ def infer_role(filename: str) -> str:
 def infer_outcome(message: str) -> str:
     if FAIL_RE.search(message):
         return "failed"
+    if FILE_OPEN_SUCCESS_RE.search(message):
+        return "opened"
     if SUCCESS_RE.search(message):
         return "success"
     if ATTEMPT_RE.search(message):
@@ -135,19 +140,42 @@ def infer_outcome(message: str) -> str:
     return "unknown"
 
 
-def extract_fields(message: str) -> dict[str, str]:
+def infer_download_outcome(message: str) -> str | None:
+    if DOWNLOAD_FAILURE_RE.search(message):
+        return "failed"
+    if DOWNLOAD_SUCCESS_RE.search(message):
+        return "success"
+    return None
+
+
+def extract_field_scope(message: str) -> str:
+    if re.search(
+        r"(?i)\bcurrent\s+(?:product\s+id|patch\s+version|rom\s+build\s+version|soc\s+version)\b",
+        message,
+    ):
+        return "controller_current"
+    if re.search(
+        r"(?i)\b(?:product\s+id|rom\s+build\s+version|patch\s+version)\b",
+        message,
+    ) and not re.search(r"(?i)\bcurrent\b", message):
+        return "firmware_header"
+    return "controller_reported"
+
+
+def extract_fields(message: str, tag: str | None = None) -> dict[str, str]:
+    context = bool(CONTEXT_RE.search(message)) or bool(
+        tag and CONTEXT_RE.search(tag)
+    ) or bool(re.search(
+        r"(?i)\bcurrent\s+(?:product\s+id|patch\s+version|rom\s+build\s+version|soc\s+version)\b",
+        message,
+    ))
+    if not context:
+        return {}
     result: dict[str, str] = {}
     for field, regex in FIELD_RE.items():
         match = regex.search(message)
         if match:
             result[field] = normalize_value(match.group(1))
-    if CONTEXT_RE.search(message):
-        for field, regex in FIELD_RE_BROAD.items():
-            if field in result:
-                continue
-            match = regex.search(message)
-            if match:
-                result[field] = normalize_value(match.group(1))
     return result
 
 
@@ -187,16 +215,27 @@ def parse_log_line(raw: str, source: str) -> dict[str, Any] | None:
         if match:
             timestamp = {"kind": "iso_utc", "value": match.group(1)}
             message = match.group(2)
-    fields = extract_fields(message)
+    fields = extract_fields(message, tag)
     filenames = extract_filenames(message, bool(fields))
-    if not fields and not filenames:
+    chipset_match = CHIPSET_VERSION_RE.search(message)
+    chipset_version = normalize_value(chipset_match.group(1)) if chipset_match else None
+    build_match = FIRMWARE_BUILD_RE.search(message)
+    firmware_build = None
+    if build_match:
+        firmware_build = re.sub(r"\s+", " ", build_match.group(1)).replace(" ,", ",")[:80]
+    download_outcome = infer_download_outcome(message)
+    if not fields and not filenames and not chipset_version and not firmware_build and not download_outcome:
         return None
     return {
         "timestamp": timestamp,
         "tag": tag,
         "message_internal": message,
         "fields": fields,
+        "field_scope": extract_field_scope(message) if fields else None,
         "filenames": filenames,
+        "chipset_version": chipset_version,
+        "firmware_build": firmware_build,
+        "download_outcome": download_outcome,
     }
 
 
@@ -237,9 +276,27 @@ def extract_events(text: str, source: str, filters: dict[str, Any]) -> tuple[lis
             continue
         message = parsed.pop("message_internal")
         fields = parsed["fields"]
+        field_scope = parsed["field_scope"]
         filenames = parsed["filenames"]
+        chipset_version = parsed["chipset_version"]
+        firmware_build = parsed["firmware_build"]
+        download_outcome = parsed["download_outcome"]
         outcome = infer_outcome(message)
+        if download_outcome:
+            events.append({
+                "source": source,
+                "timestamp": parsed["timestamp"],
+                "tag": parsed["tag"],
+                "kind": "firmware_download_outcome",
+                "load_result": download_outcome,
+            })
         if filenames:
+            event_extra = {
+                key: value for key, value in (
+                    ("chipset_version", chipset_version),
+                    ("firmware_build", firmware_build),
+                ) if value
+            }
             for filename in filenames:
                 events.append({
                     "source": source,
@@ -249,6 +306,8 @@ def extract_events(text: str, source: str, filters: dict[str, Any]) -> tuple[lis
                     "role": infer_role(filename),
                     "filename": filename,
                     "load_result": outcome,
+                    "field_scope": field_scope,
+                    **event_extra,
                     **fields,
                 })
         elif fields:
@@ -256,9 +315,26 @@ def extract_events(text: str, source: str, filters: dict[str, Any]) -> tuple[lis
                 "source": source,
                 "timestamp": parsed["timestamp"],
                 "tag": parsed["tag"],
-                "kind": "controller_version",
+                "kind": (
+                    "firmware_header"
+                    if field_scope == "firmware_header"
+                    else "controller_version"
+                ),
                 "load_result": outcome if outcome != "unknown" else "observed",
+                "field_scope": field_scope,
+                "chipset_version": chipset_version,
+                "firmware_build": firmware_build,
                 **fields,
+            })
+        elif chipset_version or firmware_build:
+            events.append({
+                "source": source,
+                "timestamp": parsed["timestamp"],
+                "tag": parsed["tag"],
+                "kind": "controller_identity",
+                "load_result": "observed",
+                "chipset_version": chipset_version,
+                "firmware_build": firmware_build,
             })
     return events, rejected
 
@@ -369,16 +445,40 @@ def analyze_bundle(
         events.extend(parsed)
         rejected_time += rejected
 
-    field_values: dict[str, list[str]] = {
-        key: [] for key in ("product", "soc", "rom", "patch", "controller_version")
+    field_keys = ("product", "soc", "rom", "patch", "controller_version")
+    field_values_by_scope: dict[str, dict[str, list[str]]] = {
+        "controller": {key: [] for key in field_keys},
+        "firmware_header": {key: [] for key in field_keys},
     }
+    controller_identity_values: list[str] = []
+    firmware_build_values: list[str] = []
     for event in events:
-        for field in field_values:
+        scope = (
+            "firmware_header"
+            if event.get("field_scope") == "firmware_header"
+            else "controller"
+        )
+        for field in field_keys:
             value = event.get(field)
-            if value is not None and value not in field_values[field]:
-                field_values[field].append(value)
-    for values in field_values.values():
-        values.sort()
+            if value is not None and value not in field_values_by_scope[scope][field]:
+                field_values_by_scope[scope][field].append(value)
+        identity = event.get("chipset_version")
+        if identity and identity not in controller_identity_values:
+            controller_identity_values.append(identity)
+        build = event.get("firmware_build")
+        if build and build not in firmware_build_values:
+            firmware_build_values.append(build)
+    for scoped in field_values_by_scope.values():
+        for values in scoped.values():
+            values.sort()
+    controller_identity_values.sort()
+    firmware_build_values.sort()
+    controller_field_values = field_values_by_scope["controller"]
+    firmware_header_field_values = field_values_by_scope["firmware_header"]
+    if any(controller_field_values.values()):
+        field_values = controller_field_values
+    else:
+        field_values = firmware_header_field_values
 
     b0_by_name: dict[str, list[dict[str, Any]]] = {}
     for row in b0_candidates:
@@ -391,8 +491,13 @@ def analyze_bundle(
         if key:
             dev_by_name.setdefault(key, []).append(row)
 
+    global_download_events = [
+        (index, event)
+        for index, event in enumerate(events)
+        if event.get("kind") == "firmware_download_outcome"
+    ]
     actual: dict[str, dict[str, Any]] = {}
-    for event in events:
+    for event_index, event in enumerate(events):
         if event.get("kind") != "firmware_selection":
             continue
         name = str(event["filename"])
@@ -402,14 +507,19 @@ def analyze_bundle(
             "role": event.get("role") or infer_role(name),
             "observations": 0,
             "successes": 0,
+            "open_successes": 0,
             "failures": 0,
             "attempts": 0,
+            "open_events": [],
             "field_values": {k: [] for k in ("product", "soc", "rom", "patch")},
         })
         row["observations"] += 1
         result = event.get("load_result")
         if result == "success":
             row["successes"] += 1
+        elif result == "opened":
+            row["open_successes"] += 1
+            row["open_events"].append((event.get("source"), event_index))
         elif result == "failed":
             row["failures"] += 1
         elif result in ("attempted", "unknown"):
@@ -434,16 +544,56 @@ def analyze_bundle(
         row = actual[key]
         for field in row["field_values"]:
             row["field_values"][field].sort()
+        global_success_after_open = False
+        global_failure_after_open = False
+        for source, open_index in row["open_events"]:
+            later_outcomes = [
+                (outcome_index, outcome)
+                for outcome_index, outcome in global_download_events
+                if outcome.get("source") == source and outcome_index > open_index
+            ]
+            if later_outcomes:
+                latest = later_outcomes[-1][1].get("load_result")
+                if latest == "success":
+                    global_success_after_open = True
+                elif latest == "failed":
+                    global_failure_after_open = True
         if row["successes"] and row["failures"]:
             row["load_result"] = "mixed_success_failure"
+            row["load_result_basis"] = "conflicting_file_records"
         elif row["successes"]:
             row["load_result"] = "success"
+            row["load_result_basis"] = "explicit_file_load_success"
         elif row["failures"]:
             row["load_result"] = "failed"
+            row["load_result_basis"] = "explicit_file_load_failure"
+        elif row["open_successes"] and global_success_after_open and global_failure_after_open:
+            row["load_result"] = "mixed_success_failure"
+            row["load_result_basis"] = "conflicting_global_download_outcomes"
+        elif row["open_successes"] and global_failure_after_open:
+            row["load_result"] = "failed"
+            row["load_result_basis"] = "global_download_failure_after_open"
+        elif row["open_successes"] and global_success_after_open and not global_failure_after_open:
+            row["load_result"] = "success"
+            row["load_result_basis"] = "global_download_success_after_open"
+        elif row["open_successes"]:
+            row["load_result"] = "attempted"
+            row["load_result_basis"] = "file_open_only"
         elif row["attempts"]:
             row["load_result"] = "attempted"
+            row["load_result_basis"] = "attempt_only"
         else:
             row["load_result"] = "unknown"
+            row["load_result_basis"] = "no_outcome"
+        if row["open_successes"] and row["failures"]:
+            row["open_result"] = "mixed"
+        elif row["open_successes"]:
+            row["open_result"] = "success"
+        elif row["failures"]:
+            row["open_result"] = "failed"
+        else:
+            row["open_result"] = "unknown"
+        row.pop("open_events", None)
         b0_rows = b0_by_name.get(key, [])
         b0_digests = sorted({str(item["sha256"]).lower() for item in b0_rows})
         dev_digests = sorted({str(item["sha256"]).lower() for item in dev_by_name.get(key, [])})
@@ -476,13 +626,33 @@ def analyze_bundle(
         if len({name.casefold() for name in names}) > 1:
             selection_conflicts.append({"role": role, "names": sorted(names)})
 
-    field_conflicts = {key: values for key, values in field_values.items() if len(values) > 1}
-    conflicts = bool(candidate_conflicts or field_conflicts or selection_conflicts or file_outcome_conflicts)
+    field_conflicts_by_scope = {
+        scope: {
+            key: values for key, values in scoped.items() if len(values) > 1
+        }
+        for scope, scoped in field_values_by_scope.items()
+    }
+    field_conflicts: dict[str, list[str]] = {}
+    for conflicts_for_scope in field_conflicts_by_scope.values():
+        field_conflicts.update(conflicts_for_scope)
+    matching_events = [
+        event for event in events
+        if event.get("kind") in (
+            "firmware_selection", "controller_version",
+            "controller_identity", "firmware_header",
+        )
+    ]
+    conflicts = bool(
+        candidate_conflicts
+        or field_conflicts
+        or selection_conflicts
+        or file_outcome_conflicts
+    )
     if not sources:
         status = "no_log_sources"
     elif expected is not None and not session_matched_sources:
         status = "session_not_verified"
-    elif not events:
+    elif not matching_events:
         status = "no_matching_controller_firmware_records"
     elif conflicts:
         status = "conflicting_evidence"
@@ -512,7 +682,13 @@ def analyze_bundle(
             "rejected_outside_window_records": rejected_time,
         },
         "field_values": field_values,
+        "controller_field_values": controller_field_values,
+        "firmware_header_field_values": firmware_header_field_values,
+        "field_values_by_scope": field_values_by_scope,
         "field_conflicts": field_conflicts,
+        "field_conflicts_by_scope": field_conflicts_by_scope,
+        "controller_identity_values": controller_identity_values,
+        "firmware_build_values": firmware_build_values,
         "events": events,
         "actual_runtime_files": actual_rows,
         "observed_loaded_files": [

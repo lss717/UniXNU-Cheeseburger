@@ -126,8 +126,12 @@ The files are intentionally split:
   MAC addresses, pairing data or device serial. It keeps the B0 candidate
   inventory separate from runtime observations and can bind candidate hashes to
   the on-device firmware digest list; ambiguous candidates, missing logs and
-  conflicting successful filenames are explicit. `analyze` replays saved log
-  files offline without modifying the device.
+  conflicting successful filenames are explicit. Controller-current fields and
+  TLV-header target fields are reported in separate scopes, a successful file
+  open alone is not a download success, and global download completion is
+  correlated only after the open; unrelated dmesg `soc: qcom` paths are not
+  controller fields. `analyze` replays saved log files offline without
+  modifying the device.
 - `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
   AHB vote/branch and the UART3 apps branch/RCG. Provenance:
   `msm-clocks-hwio-8998.h` gives `GCC_APCS_CLOCK_BRANCH_ENA_VOTE=0x52004`,
