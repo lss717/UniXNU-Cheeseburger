@@ -497,6 +497,23 @@ GetMap (EFI_MEMORY_DESCRIPTOR **Map, UINTN *Capacity, UINTN *Size, UINTN *Key, U
   UINT32     Version;
   UINTN      Attempt;
 
+  ZeroMem (&RpmTime, sizeof (RpmTime));
+  ZeroMem (&RpmObsTime, sizeof (RpmObsTime));
+  ZeroMem (RpmObservationRecord, sizeof (RpmObservationRecord));
+  RpmTagFlags = 1u;
+  RpmObservationReady = FALSE;
+  if (RpmCorrelation && (gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RpmTime, NULL))) {
+    RpmObsTime.Year       = RpmTime.Year;
+    RpmObsTime.Month      = RpmTime.Month;
+    RpmObsTime.Day        = RpmTime.Day;
+    RpmObsTime.Hour       = RpmTime.Hour;
+    RpmObsTime.Minute     = RpmTime.Minute;
+    RpmObsTime.Second     = RpmTime.Second;
+    RpmObsTime.Nanosecond = RpmTime.Nanosecond;
+    RpmObsTime.TimeZone   = (UINT32)(INT32)RpmTime.TimeZone;
+    RpmObsTime.Daylight   = RpmTime.Daylight;
+    RpmTagFlags = 0u;
+  }
   for (Attempt = 0; Attempt < 3; Attempt++) {
     *Size = *Capacity;
     Status = gBS->GetMemoryMap (Size, *Map, Key, Stride, &Version);
@@ -1134,6 +1151,11 @@ Boot (
   UINTN                           RpmObservationOffset;
   BOOLEAN                         RpmObservation;
   BOOLEAN                         RpmCorrelation;
+  EFI_TIME                        RpmTime;
+  RPM_OBSERVATION_TIME            RpmObsTime;
+  UINT32                          RpmTagFlags;
+  UINT8                           RpmObservationRecord[RPM_OBSERVATION_SIZE];
+  BOOLEAN                         RpmObservationReady;
   EFI_PHYSICAL_ADDRESS            UsbDmaAddress;
   UINT64                          UsbDmaBytes;
   UINTN                           OutsideOffset;
@@ -1731,61 +1753,31 @@ Boot (
       if (Attempt == 0) { Status = EFI_LOAD_ERROR; goto Fail; }
       CpuDeadLoop ();
     }
-    if (RpmObservation) {
-      if (RpmObservationOffset != MAX_UINTN) {
-        WriteRpmObservation ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),
-                             Map, MapSize, Stride, Version);
-        if (DebugEnabled) Print (L"DARWINBOOT: rpm map observation written\n");
-      } else if (DebugEnabled) {
-        Print (L"DARWINBOOT: rpm map observation placeholder missing\n");
-      }
-    }
-    if (RpmCorrelation) {
-      if (RpmObservationOffset != MAX_UINTN) {
-        EFI_TIME              Time;
-        RPM_OBSERVATION_TIME  ObsTime;
-        UINT64                BootTag;
-        UINT32                TagFlags;
-        UINT8                 *Dest;
-        UINTN                 DescriptorCount;
-        BOOLEAN               Written;
-
-        ZeroMem (&Time, sizeof (Time));
-        ZeroMem (&ObsTime, sizeof (ObsTime));
-        TagFlags = 1u;
-        DescriptorCount = (Stride == 0u) ? 0u : (MapSize / Stride);
-        if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&Time, NULL))) {
-          ObsTime.Year       = Time.Year;
-          ObsTime.Month      = Time.Month;
-          ObsTime.Day        = Time.Day;
-          ObsTime.Hour       = Time.Hour;
-          ObsTime.Minute     = Time.Minute;
-          ObsTime.Second     = Time.Second;
-          ObsTime.Nanosecond = Time.Nanosecond;
-          ObsTime.TimeZone   = (UINT32)(INT32)Time.TimeZone;
-          ObsTime.Daylight   = Time.Daylight;
-          TagFlags = 0u;
-        }
-        BootTag = RpmObservationBootTag (&ObsTime, Key, Version, (UINT32)Stride,
-                                         (UINT32)DescriptorCount, Address);
-        Dest = (UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset);
-        Written = WriteRpmObservationCorrelated (Dest, Map, MapSize, Stride,
-                                                 Version, BootTag, TagFlags);
-        if (DebugEnabled) {
-          if (Written) {
-            Print (L"DARWINBOOT: rpm correlation taglo=%08x taghi=%08x crc=%08x matches=%u flags=%u\n",
-                   (UINT32)BootTag, (UINT32)(BootTag >> 32),
-                   RpmObsLoad32 (Dest + 180), RpmObsLoad32 (Dest + 28), TagFlags);
-          } else {
-            Print (L"DARWINBOOT: rpm correlation capture rejected\n");
-          }
-        }
-      } else if (DebugEnabled) {
-        Print (L"DARWINBOOT: rpm correlation placeholder missing\n");
+    // The final map-to-ExitBootServices window performs only pure computation
+    // into this preallocated buffer.  No GetTime, Print or other boot service
+    // is called here; retries overwrite the buffer and only the attempt whose
+    // ExitBootServices succeeds copies the record into the final ADT.
+    RpmObservationReady = FALSE;
+    if ((RpmObservation || RpmCorrelation) && (RpmObservationOffset != MAX_UINTN)) {
+      if (RpmObservation) {
+        WriteRpmObservation (RpmObservationRecord, Map, MapSize, Stride, Version);
+        RpmObservationReady = TRUE;
+      } else {
+        const UINTN DescriptorCount = (Stride == 0u) ? 0u : (MapSize / Stride);
+        const UINT64 BootTag = RpmObservationBootTag (
+            &RpmObsTime, Key, Version, (UINT32)Stride,
+            (UINT32)DescriptorCount, Address);
+        RpmObservationReady = WriteRpmObservationCorrelated (
+            RpmObservationRecord, Map, MapSize, Stride, Version,
+            BootTag, RpmTagFlags);
       }
     }
     Status = gBS->ExitBootServices (mImage, Key);
     if (!EFI_ERROR (Status)) {
+      if (RpmObservationReady && (RpmObservationOffset != MAX_UINTN)) {
+        CopyMem ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),
+                 RpmObservationRecord, sizeof (RpmObservationRecord));
+      }
       if (UsbDmaBytes != 0) { DarwinFlush (UsbDmaAddress, UsbDmaBytes); }
       if (Excluded == NULL) {
         DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, WindowSize, Video[0], Video[2] * Video[4], DebugEnabled ? 1 : 0);

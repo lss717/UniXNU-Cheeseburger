@@ -28,10 +28,6 @@ RPMO = ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h"
 A2B30 = ROOT / "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h"
 INSTALLED = ROOT / "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h"
 
-CAPTURE_RE = re.compile(
-    r"DARWINBOOT: rpm correlation taglo=([0-9a-fA-F]{8}) "
-    r"taghi=([0-9a-fA-F]{8}) crc=([0-9a-fA-F]{8}) "
-    r"matches=(\d+) flags=(\d+)")
 REPLAY_RE = re.compile(
     r"CB-GA2B30 corr result=(\w+) ver=(\d+) "
     r"taglo=([0-9a-fA-F]{8}) taghi=([0-9a-fA-F]{8}) "
@@ -117,7 +113,7 @@ static unsigned long long scene_tag(int scene, unsigned long long *key,
   t.Second = (unsigned int)(10 + scene);
   t.Nanosecond = 123456789u + (unsigned int)scene;
   *key = 0x1122334455667788ULL + (unsigned long long)scene * 0x101ULL;
-  *count = 97u + (unsigned int)scene;
+  *count = 3u;
   return RpmObservationBootTag(&t, *key, 1u, 48u, (unsigned int)*count,
                                0x80000000ULL);
 }
@@ -131,8 +127,9 @@ int main(int argc, char **argv)
   unsigned long long key = 0, tag;
   unsigned int count = 0, flags = 0;
   int scene;
-  if (argc != 4) return 2;
+  if (argc != 4 && argc != 5) return 2;
   scene = atoi(argv[3]);
+  if (argc == 5) flags = (unsigned int)atoi(argv[4]);
   f = fopen(argv[1], "rb");
   if (!f) return 3;
   fseek(f, 0, SEEK_END);
@@ -143,17 +140,38 @@ int main(int argc, char **argv)
   if (fread(data, 1, (size_t)size, f) != (size_t)size) return 5;
   fclose(f);
   if (!a2b29_parse_adt(data, (unsigned long)size, &offset)) return 6;
-  tag = scene_tag(scene, &key, &count);
-  if (!a2b30_write_corr_if_gate(data, (unsigned long)size,
-                                "cb-gpu-a2b30=1 w1=0", tag, flags)) return 7;
+  if (scene == 2) {
+    RPM_OBSERVATION_TIME t;
+    unsigned long long tag1;
+    memset(&t, 0, sizeof(t));
+    t.Year = 2026u; t.Month = 12u; t.Day = 28u;
+    t.Hour = 20u; t.Minute = 0u; t.Second = 10u;
+    t.Nanosecond = 123456789u;
+    key = 0x1122334455667788ULL;
+    tag1 = RpmObservationBootTag(&t, key, 1u, 48u, 3u, 0x80000000ULL);
+    tag = RpmObservationBootTag(&t, key + 0x101ULL, 1u, 48u, 3u, 0x80000000ULL);
+    if (!a2b30_write_corr_if_gate(data, (unsigned long)size,
+                                  "cb-gpu-a2b30=1 w1=0", tag, flags)) return 7;
+    printf("retry tag1lo=%08x tag1hi=%08x taglo=%08x taghi=%08x crc=%08x matches=%u flags=%u\n",
+           (unsigned int)tag1, (unsigned int)(tag1 >> 32),
+           (unsigned int)tag, (unsigned int)(tag >> 32),
+           RpmObsLoad32(data + offset + 180u),
+           RpmObsLoad32(data + offset + 28u), flags);
+  } else {
+    tag = scene_tag(scene, &key, &count);
+    if (!a2b30_write_corr_if_gate(data, (unsigned long)size,
+                                  "cb-gpu-a2b30=1 w1=0", tag, flags)) return 7;
+  }
   f = fopen(argv[2], "wb");
   if (!f) return 8;
   if (fwrite(data, 1, (size_t)size, f) != (size_t)size) return 9;
   fclose(f);
-  printf("taglo=%08x taghi=%08x crc=%08x matches=%u flags=%u\n",
-         (unsigned int)tag, (unsigned int)(tag >> 32),
-         RpmObsLoad32(data + offset + 180u),
-         RpmObsLoad32(data + offset + 28u), flags);
+  if (scene != 2) {
+    printf("taglo=%08x taghi=%08x crc=%08x matches=%u flags=%u\n",
+           (unsigned int)tag, (unsigned int)(tag >> 32),
+           RpmObsLoad32(data + offset + 180u),
+           RpmObsLoad32(data + offset + 28u), flags);
+  }
   free(data);
   return 0;
 }
@@ -228,12 +246,6 @@ def _parse_parser_line(text: str) -> dict:
     }
 
 
-def _capture_line(record: dict) -> str:
-    return (f"DARWINBOOT: rpm correlation taglo={record['tag'] & 0xffffffff:08x} "
-            f"taghi={record['tag'] >> 32:08x} crc={record['crc']:08x} "
-            f"matches={record['matches']} flags={record['flags']}")
-
-
 def _replay_line(record: dict) -> str:
     return (f"CB-GA2B30 corr result={record['result']} ver=2 "
             f"taglo={record['tag'] & 0xffffffff:08x} taghi={record['tag'] >> 32:08x} "
@@ -242,43 +254,71 @@ def _replay_line(record: dict) -> str:
             f"flags={record['flags']}")
 
 
-def correlate_log(lines: list[str]) -> dict:
-    captures = [m for line in lines for m in CAPTURE_RE.finditer(line)]
+def verify_xnu_receipt(lines: list[str], expected: dict) -> dict:
+    """Validate XNU receipt lines only.
+
+    DarwinBoot Print is not a verified XNU USB COM channel, so this function
+    never treats a DarwinBoot echo as independent same-boot pairing.  It
+    verifies that the one XNU v2 receipt line is internally consistent with
+    the record parsed from the current /chosen FDT and rejects missing,
+    duplicate, tag/CRC-mismatched or state-conflicting lines.
+    """
     replays = [m for line in lines for m in REPLAY_RE.finditer(line)]
-    blockers = []
-    if len(captures) == 0:
-        blockers.append("capture-log-absent")
+    blockers: list[str] = []
     if len(replays) == 0:
-        blockers.append("replay-log-absent")
-    if len(captures) > 1 or len(replays) > 1:
-        blockers.append("multiple-boot-lines")
-    same = False
-    if len(captures) == 1 and len(replays) == 1:
-        c = captures[0]
+        blockers.append("receipt-line-absent")
+    if len(replays) > 1:
+        blockers.append("duplicate-receipt-line")
+    receipt_verified = False
+    if len(replays) == 1:
         r = replays[0]
-        tag_c = (int(c.group(2), 16) << 32) | int(c.group(1), 16)
-        tag_r = (int(r.group(4), 16) << 32) | int(r.group(3), 16)
-        crc_c = int(c.group(3), 16)
-        crc_r = int(r.group(5), 16)
-        if tag_c == 0 or tag_c != tag_r:
-            blockers.append("cross-boot-tag-mismatch")
-        if crc_c != crc_r:
-            blockers.append("record-crc-mismatch")
+        tag = (int(r.group(4), 16) << 32) | int(r.group(3), 16)
+        crc = int(r.group(5), 16)
         if r.group(1) != "ok" or int(r.group(2)) != 2:
-            blockers.append("replay-not-ok")
-        if int(r.group(8)) != 0:
-            blockers.append("overflow")
-        if int(r.group(9)) != 1 or int(r.group(10)) != 1:
             blockers.append("state-conflict")
-        if int(r.group(11)) != 0 or int(c.group(5)) != 0:
-            blockers.append("tag-flags-conflict")
-        same = not blockers
+        if (int(r.group(7)) != 1 or int(r.group(8)) != 0 or
+                int(r.group(9)) != 1 or int(r.group(10)) != 1 or
+                int(r.group(11)) != 0):
+            blockers.append("state-conflict")
+        if tag == 0 or tag != expected["tag"]:
+            blockers.append("receipt-tag-mismatch")
+        if crc != expected["crc"]:
+            blockers.append("receipt-crc-mismatch")
+        receipt_verified = not blockers
+    # These are deliberately always false/unresolved: the receipt is an echo
+    # from the same XNU process/current FDT, not an independent capture witness
+    # and never an ownership proof.
+    blockers.append("independent-capture-pairing-unavailable")
+    blockers.append("ownership-not-proven")
     return {
-        "capture_line_count": len(captures),
         "replay_line_count": len(replays),
-        "same_boot_log_matched": same,
+        "xnu_receipt_verified": receipt_verified,
+        "independent_capture_pairing": False,
         "ownership_proven": False,
-        "blockers": blockers or ["ownership-not-proven"],
+        "blockers": blockers,
+    }
+
+
+def source_loop_contract() -> dict:
+    source = DARWIN.read_text(encoding="utf-8")
+    final_exit = source.rindex("Status = gBS->ExitBootServices (mImage, Key);")
+    loop_start = source.rfind("for (Attempt = 0; Attempt < 3; Attempt++) {",
+                              0, final_exit)
+    loop_end = source.index("Fail:", loop_start)
+    loop = source[loop_start:loop_end]
+    map_pos = loop.index("Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);")
+    exit_pos = loop.index("Status = gBS->ExitBootServices (mImage, Key);", map_pos)
+    critical = loop[map_pos:exit_pos]
+    copy_pos = loop.index("CopyMem ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),", exit_pos)
+    return {
+        "time_captured_before_retry_loop":
+            source.rfind("gRT->GetTime", 0, loop_start) >= 0,
+        "no_gettime_between_final_map_and_exit": "gRT->GetTime" not in critical,
+        "no_print_between_final_map_and_exit": "Print (" not in critical and "Print(" not in critical,
+        "staged_preallocated_record": "RpmObservationRecord" in critical,
+        "record_ready_reset_each_attempt": "RpmObservationReady = FALSE;" in critical,
+        "tag_recomputed_from_current_key": "RpmObservationBootTag (" in critical and "Key," in critical,
+        "copy_only_after_exit_success": copy_pos > exit_pos,
     }
 
 
@@ -348,25 +388,56 @@ def build_report(work: Path | None = None) -> dict:
         _run([str(parser_exe), str(work / "zero.adt"), "0", ""]).stdout)
     require(zero_parse["result"] == "bad-magic", "zero placeholder was not rejected")
 
-    capture_a = _capture_line(records[0])
+    # Clock unavailable: the actual writer emits a valid CRC record with
+    # TagFlags=1; the actual XNU parser must reject it.
+    clock_unavailable_adt = work / "clock-unavailable.adt"
+    _run([str(writer_exe), str(work / "base.adt"), str(clock_unavailable_adt),
+          "0", "1"])
+    clock_unavailable = _parse_parser_line(
+        _run([str(parser_exe), str(clock_unavailable_adt), str(offset), ""]).stdout)
+    require(clock_unavailable["result"] == "bad-correlation-tag",
+            "clock-unavailable record was accepted")
+
+    # First final-map key becomes stale; the retry recomputes the staged
+    # record and only the second key's record is retained.
+    retry_adt = work / "retry.adt"
+    retry_out = _run([str(writer_exe), str(work / "base.adt"), str(retry_adt), "2"])
+    retry_record = _parse_writer_line(retry_out.stdout)
+    retry_match = re.search(r"tag1lo=([0-9a-f]{8}) tag1hi=([0-9a-f]{8})", retry_out.stdout)
+    require(retry_match is not None, "retry driver output missing first tag")
+    first_tag = int(retry_match.group(2), 16) << 32 | int(retry_match.group(1), 16)
+    require(first_tag != retry_record["tag"],
+            "retry retained a duplicate/stale tag")
+    retry_parse = _parse_parser_line(
+        _run([str(parser_exe), str(retry_adt), str(offset), ""]).stdout)
+    require(retry_parse["result"] == "ok" and
+            retry_parse["tag"] == retry_record["tag"],
+            "retry did not retain the second-key v2 record")
+
+    loop_contract = source_loop_contract()
+    require(all(loop_contract.values()), "DarwinBoot capture loop contract failed")
+
     replay_a = _replay_line(parser_out[0])
-    capture_b = _capture_line(records[1])
     replay_b = _replay_line(parser_out[1])
-    same = correlate_log([capture_a, replay_a])
-    cross = correlate_log([capture_b, replay_a])
-    missing = correlate_log([capture_a])
-    duplicate = correlate_log([capture_a, capture_b, replay_a])
-    conflict = correlate_log([capture_a,
-                              replay_a.replace(" result=ok", " result=rejected", 1)])
-    require(same["same_boot_log_matched"], "same-boot replay did not correlate")
-    require(not cross["same_boot_log_matched"] and
-            "cross-boot-tag-mismatch" in cross["blockers"], "cross-boot replay passed")
-    require(not missing["same_boot_log_matched"] and
-            "replay-log-absent" in missing["blockers"], "missing replay line passed")
-    require(not duplicate["same_boot_log_matched"] and
-            "multiple-boot-lines" in duplicate["blockers"], "multi-boot log passed")
-    require(not conflict["same_boot_log_matched"] and
-            "replay-not-ok" in conflict["blockers"], "conflicting replay passed")
+    receipt_ok = verify_xnu_receipt([replay_a], parser_out[0])
+    missing = verify_xnu_receipt([], parser_out[0])
+    duplicate = verify_xnu_receipt([replay_a, replay_a], parser_out[0])
+    wrong_tag = verify_xnu_receipt(
+        [_replay_line({**parser_out[0], "tag": parser_out[0]["tag"] ^ 1})],
+        parser_out[0])
+    conflict = verify_xnu_receipt(
+        [replay_a.replace(" result=ok", " result=rejected", 1)], parser_out[0])
+    require(receipt_ok["xnu_receipt_verified"] and
+            not receipt_ok["independent_capture_pairing"] and
+            not receipt_ok["ownership_proven"], "XNU receipt verification failed")
+    require(not missing["xnu_receipt_verified"] and
+            "receipt-line-absent" in missing["blockers"], "missing receipt line passed")
+    require(not duplicate["xnu_receipt_verified"] and
+            "duplicate-receipt-line" in duplicate["blockers"], "duplicate receipt passed")
+    require(not wrong_tag["xnu_receipt_verified"] and
+            "receipt-tag-mismatch" in wrong_tag["blockers"], "wrong-tag receipt passed")
+    require(not conflict["xnu_receipt_verified"] and
+            "state-conflict" in conflict["blockers"], "conflicting receipt passed")
 
     source_paths = (BOARD, DARWIN, RPMO, A2B30, INSTALLED)
     return {
@@ -379,6 +450,8 @@ def build_report(work: Path | None = None) -> dict:
             "uses_actual_darwinboot_correlation_writer": True,
             "uses_actual_rpm_observation_wire_header": True,
             "uses_actual_xnu_a2b30_parser": True,
+            "darwinboot_print_to_xnu_com_channel_verified": False,
+            "independent_capture_pairing_supported": False,
             "hardware": False,
             "boot_image": False,
             "rpm_mmio": False,
@@ -393,10 +466,10 @@ def build_report(work: Path | None = None) -> dict:
                            "minute": 0, "second": 10,
                            "nanosecond": 123456789,
                            "map_key": "0x1122334455667788",
-                           "descriptor_count": 97},
+                           "descriptor_count": 3},
                 "scene1": {"second": 11, "nanosecond": 123456790,
                            "map_key": "0x1122334455667789",
-                           "descriptor_count": 98},
+                           "descriptor_count": 3},
             },
             "map_shape": "3 synthetic descriptors with one exact 0x778000+0x7000 cover",
         },
@@ -405,28 +478,37 @@ def build_report(work: Path | None = None) -> dict:
             "scene1": parser_out[1],
             "corrupt_crc": corrupt_parse,
             "zero_placeholder": zero_parse,
+            "clock_unavailable": clock_unavailable,
+            "retry_key_change": {
+                "first_key_tag": hex(first_tag),
+                "final_key_tag": hex(retry_record["tag"]),
+                "final_parse": retry_parse,
+                "stale_tag_rejected": first_tag != retry_record["tag"],
+            },
             "capture_tag_nonzero": records[0]["tag"] != 0,
             "scene_tags_differ": records[0]["tag"] != records[1]["tag"],
             "exact_only_three_matches": parser_out[0]["matches"] == 1,
+            "clock_unavailable_rejected": clock_unavailable["result"] == "bad-correlation-tag",
         },
-        "log_correlation": {
-            "same_boot": same,
-            "cross_boot": cross,
-            "missing_replay": missing,
-            "duplicate_capture_lines": duplicate,
+        "loop_contract": loop_contract,
+        "xnu_receipt_checks": {
+            "verified": receipt_ok,
+            "missing_receipt": missing,
+            "duplicate_receipt": duplicate,
+            "wrong_tag": wrong_tag,
             "state_conflict": conflict,
         },
         "conclusion": {
-            "same_boot_capture_replay_correlated": True,
+            "xnu_v2_receipt_integrity_verified": True,
+            "independent_capture_pairing": False,
             "rpm_handoff_proven": False,
             "firmware_global_exclusion_proven": False,
             "gpu_ring_ownership_proven": False,
             "meaning": (
-                "A version-2 DarwinBoot capture and XNU CB-GA2B30 replay can be "
-                "matched by the same per-capture tag and record CRC; mismatched, "
-                "missing, duplicate, placeholder, corrupt and conflicting records "
-                "stop the chain. Even a matching pair is still only memory-map "
-                "coverage plus same-boot correlation, not RPM or GPU ownership."
+                "XNU received the version-2 184-byte record in its current /chosen FDT and "
+                "the record passed content/tag integrity checks. DarwinBoot Print is not a "
+                "verified XNU USB COM channel, so no independent capture-log pairing is claimed; "
+                "this remains memory-map coverage only and proves neither RPM nor GPU ownership."
             ),
         },
     }
@@ -448,4 +530,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 

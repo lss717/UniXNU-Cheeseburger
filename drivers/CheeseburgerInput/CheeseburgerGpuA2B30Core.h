@@ -48,12 +48,13 @@ enum class CorrelationBlocker : uint32_t {
     RecordInvalid = 1u << 1,
     CaptureNotComplete = 1u << 2,
     ExactDescriptorAbsent = 1u << 3,
-    CaptureLogAbsent = 1u << 4,
-    ReplayLogAbsent = 1u << 5,
-    CrossBootTagMismatch = 1u << 6,
-    RecordCrcMismatch = 1u << 7,
+    ReceiptLineAbsent = 1u << 4,
+    DuplicateReceiptLine = 1u << 5,
+    ReceiptTagMismatch = 1u << 6,
+    ReceiptCrcMismatch = 1u << 7,
     StateConflict = 1u << 8,
-    OwnershipNotProven = 1u << 9,
+    IndependentCapturePairingUnavailable = 1u << 9,
+    OwnershipNotProven = 1u << 10,
 };
 
 struct CaptureAssessment {
@@ -64,11 +65,9 @@ struct CaptureAssessment {
     uint32_t blockers;
 };
 
-struct LogCorrelationInputs {
-    bool capture_log_present;
+struct ReceiptLineInputs {
     bool replay_log_present;
-    uint64_t capture_log_tag;
-    uint32_t capture_log_crc;
+    bool duplicate_replay_log;
     uint64_t replay_log_tag;
     uint32_t replay_log_crc;
     bool replay_reported_ok;
@@ -76,7 +75,8 @@ struct LogCorrelationInputs {
 
 struct CorrelationAssessment {
     CaptureAssessment capture;
-    bool same_boot_log_matched;
+    bool xnu_receipt_verified;
+    bool independent_capture_pairing;
     bool ownership_proven;
     uint32_t blockers;
 };
@@ -181,39 +181,42 @@ static inline CaptureAssessment assessCapture(
     return out;
 }
 
-static inline CorrelationAssessment assessLogCorrelation(
+static inline CorrelationAssessment assessXnuReceipt(
     CorrelatedParseResult result, const CorrelatedObservation *observation,
-    const LogCorrelationInputs &in)
+    const ReceiptLineInputs &in)
 {
     CorrelationAssessment out = {};
     out.capture = assessCapture(result, observation);
     out.blockers = out.capture.blockers;
     if (out.capture.record_ok && out.capture.captured &&
         out.capture.exact_descriptor_observed) {
-        if (!in.capture_log_present)
-            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::CaptureLogAbsent);
         if (!in.replay_log_present)
-            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::ReplayLogAbsent);
-        const bool tag_match = in.capture_log_present && in.replay_log_present &&
-                               in.capture_log_tag != 0u &&
-                               in.capture_log_tag == in.replay_log_tag;
-        const bool crc_match = in.capture_log_present && in.replay_log_present &&
-                               observation != nullptr &&
-                               in.capture_log_crc == observation->stored_crc32 &&
+            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::ReceiptLineAbsent);
+        if (in.duplicate_replay_log)
+            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::DuplicateReceiptLine);
+        const bool tag_match = in.replay_log_present && observation != nullptr &&
+                               in.replay_log_tag != 0u &&
+                               in.replay_log_tag == observation->boot_tag;
+        const bool crc_match = in.replay_log_present && observation != nullptr &&
                                in.replay_log_crc == observation->stored_crc32;
         if (!tag_match)
-            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::CrossBootTagMismatch);
+            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::ReceiptTagMismatch);
         if (!crc_match)
-            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::RecordCrcMismatch);
+            out.blockers |= static_cast<uint32_t>(CorrelationBlocker::ReceiptCrcMismatch);
         if (!in.replay_reported_ok)
             out.blockers |= static_cast<uint32_t>(CorrelationBlocker::StateConflict);
-        out.same_boot_log_matched = tag_match && crc_match &&
-                                    in.replay_reported_ok &&
-                                    out.blockers == 0u;
+        out.xnu_receipt_verified = tag_match && crc_match &&
+                                   in.replay_reported_ok &&
+                                   !in.duplicate_replay_log &&
+                                   out.blockers == 0u;
     }
-    // A memory-map capture and a matching serial tag never establish global
-    // ownership of the RPM queue or the GPU ring.
+    // There is no verified DARWINBOOT->XNU USB COM channel in this tree.  The
+    // XNU line is a receipt of the v2 record in the current /chosen FDT, not
+    // an independent capture-side witness and not an ownership proof.
+    out.independent_capture_pairing = false;
     out.ownership_proven = false;
+    out.blockers |= static_cast<uint32_t>(
+        CorrelationBlocker::IndependentCapturePairingUnavailable);
     out.blockers |= static_cast<uint32_t>(CorrelationBlocker::OwnershipNotProven);
     return out;
 }
@@ -243,11 +246,12 @@ static inline const char *correlationBlockerName(uint32_t blockers)
     if (blockers & static_cast<uint32_t>(CorrelationBlocker::RecordInvalid)) return "record-invalid";
     if (blockers & static_cast<uint32_t>(CorrelationBlocker::CaptureNotComplete)) return "capture-not-complete";
     if (blockers & static_cast<uint32_t>(CorrelationBlocker::ExactDescriptorAbsent)) return "exact-descriptor-absent";
-    if (blockers & static_cast<uint32_t>(CorrelationBlocker::CaptureLogAbsent)) return "capture-log-absent";
-    if (blockers & static_cast<uint32_t>(CorrelationBlocker::ReplayLogAbsent)) return "replay-log-absent";
-    if (blockers & static_cast<uint32_t>(CorrelationBlocker::CrossBootTagMismatch)) return "cross-boot-tag-mismatch";
-    if (blockers & static_cast<uint32_t>(CorrelationBlocker::RecordCrcMismatch)) return "record-crc-mismatch";
+    if (blockers & static_cast<uint32_t>(CorrelationBlocker::ReceiptLineAbsent)) return "receipt-line-absent";
+    if (blockers & static_cast<uint32_t>(CorrelationBlocker::DuplicateReceiptLine)) return "duplicate-receipt-line";
+    if (blockers & static_cast<uint32_t>(CorrelationBlocker::ReceiptTagMismatch)) return "receipt-tag-mismatch";
+    if (blockers & static_cast<uint32_t>(CorrelationBlocker::ReceiptCrcMismatch)) return "receipt-crc-mismatch";
     if (blockers & static_cast<uint32_t>(CorrelationBlocker::StateConflict)) return "state-conflict";
+    if (blockers & static_cast<uint32_t>(CorrelationBlocker::IndependentCapturePairingUnavailable)) return "independent-capture-pairing-unavailable";
     if (blockers & static_cast<uint32_t>(CorrelationBlocker::OwnershipNotProven)) return "ownership-not-proven";
     return "unknown";
 }

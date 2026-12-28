@@ -136,7 +136,7 @@ static inline void runGpuA2B30Once()
           unsigned(capture.exact_descriptor_observed),
           unsigned(capture.covers_descriptor_observed),
           observation.tag_flags);
-    IOLog("CB-GA2B30 assess capture=%u exact=%u cover=%u sameboot=unverified owner=0 pred=0 global=0 blocker=ownership-not-proven\n",
+    IOLog("CB-GA2B30 assess capture=%u exact=%u cover=%u pair=unavailable owner=0 pred=0 global=0 blocker=ownership-not-proven\n",
           unsigned(capture.record_ok && capture.captured),
           unsigned(capture.exact_descriptor_observed),
           unsigned(capture.covers_descriptor_observed));
@@ -145,3 +145,4 @@ static inline void runGpuA2B30Once()
 }
 
 }  // namespace cheeseburger_gpu_a2b30_io
+

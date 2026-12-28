@@ -37,7 +37,8 @@ class CheeseburgerGpuA2B30Tests(unittest.TestCase):
         self.assertIn("RpmCorrelationGate", rpmo)
         self.assertIn('"cb-gpu-a2b30=1"', rpmo)
         self.assertIn("parseCorrelatedObservation", core)
-        self.assertIn("same_boot_log_matched", core)
+        self.assertIn("xnu_receipt_verified", core)
+        self.assertIn("independent_capture_pairing", core)
         self.assertIn("ownership_proven = false", core)
         for forbidden in ("readMmio(", "writeMmio(", "IODeviceMemory",
                           "IOSleep(", "gBS->", "gRT->"):
@@ -58,6 +59,14 @@ class CheeseburgerGpuA2B30Tests(unittest.TestCase):
         self.assertIn("kCorrelatedBootTagOffset = 148u", core)
         self.assertIn("kCorrelatedTagFlagsOffset = 156u", core)
 
+    def test_darwinboot_retry_loop_is_pure_and_commits_only_success(self):
+        contract = audit.source_loop_contract()
+        self.assertTrue(all(contract.values()), contract)
+        self.assertTrue(contract["time_captured_before_retry_loop"])
+        self.assertTrue(contract["no_gettime_between_final_map_and_exit"])
+        self.assertTrue(contract["no_print_between_final_map_and_exit"])
+        self.assertTrue(contract["copy_only_after_exit_success"])
+
     def test_host_replay_evidence_when_present(self):
         if not EVIDENCE.is_file():
             self.skipTest("A2b.30 Mac host replay evidence not generated")
@@ -67,17 +76,32 @@ class CheeseburgerGpuA2B30Tests(unittest.TestCase):
         self.assertFalse(report["boundary"]["ownership_proven"])
         self.assertTrue(report["boundary"]["uses_actual_xnu_a2b30_parser"])
         self.assertTrue(report["boundary"]["uses_actual_darwinboot_correlation_writer"])
+        self.assertFalse(report["boundary"][
+            "darwinboot_print_to_xnu_com_channel_verified"])
+        self.assertFalse(report["boundary"]["independent_capture_pairing_supported"])
         self.assertTrue(report["record_checks"]["capture_tag_nonzero"])
         self.assertTrue(report["record_checks"]["scene_tags_differ"])
         self.assertEqual(report["record_checks"]["corrupt_crc"]["result"], "bad-crc")
         self.assertEqual(report["record_checks"]["zero_placeholder"]["result"], "bad-magic")
-        self.assertTrue(report["log_correlation"]["same_boot"]["same_boot_log_matched"])
-        self.assertFalse(report["log_correlation"]["cross_boot"]["same_boot_log_matched"])
-        self.assertIn("cross-boot-tag-mismatch",
-                      report["log_correlation"]["cross_boot"]["blockers"])
-        self.assertFalse(report["log_correlation"]["missing_replay"]["same_boot_log_matched"])
-        self.assertFalse(report["log_correlation"]["duplicate_capture_lines"]["same_boot_log_matched"])
-        self.assertFalse(report["log_correlation"]["state_conflict"]["same_boot_log_matched"])
+        self.assertEqual(report["record_checks"]["clock_unavailable"]["result"],
+                         "bad-correlation-tag")
+        self.assertTrue(all(report["loop_contract"].values()))
+        receipt = report["xnu_receipt_checks"]
+        self.assertTrue(receipt["verified"]["xnu_receipt_verified"])
+        self.assertFalse(receipt["verified"]["independent_capture_pairing"])
+        self.assertFalse(receipt["verified"]["ownership_proven"])
+        self.assertIn("independent-capture-pairing-unavailable",
+                      receipt["verified"]["blockers"])
+        self.assertFalse(receipt["missing_receipt"]["xnu_receipt_verified"])
+        self.assertIn("receipt-line-absent", receipt["missing_receipt"]["blockers"])
+        self.assertFalse(receipt["duplicate_receipt"]["xnu_receipt_verified"])
+        self.assertIn("duplicate-receipt-line", receipt["duplicate_receipt"]["blockers"])
+        self.assertFalse(receipt["wrong_tag"]["xnu_receipt_verified"])
+        self.assertIn("receipt-tag-mismatch", receipt["wrong_tag"]["blockers"])
+        self.assertFalse(receipt["state_conflict"]["xnu_receipt_verified"])
+        self.assertIn("state-conflict", receipt["state_conflict"]["blockers"])
+        self.assertTrue(report["conclusion"]["xnu_v2_receipt_integrity_verified"])
+        self.assertFalse(report["conclusion"]["independent_capture_pairing"])
         self.assertFalse(report["conclusion"]["rpm_handoff_proven"])
         self.assertFalse(report["conclusion"]["gpu_ring_ownership_proven"])
 
@@ -87,7 +111,8 @@ class CheeseburgerGpuA2B30Tests(unittest.TestCase):
             self.skipTest("host clang unavailable")
         with tempfile.TemporaryDirectory(prefix="a2b30-test-") as temporary:
             report = audit.build_report(Path(temporary))
-        self.assertTrue(report["log_correlation"]["same_boot"]["same_boot_log_matched"])
+        self.assertTrue(report["xnu_receipt_checks"]["verified"]["xnu_receipt_verified"])
+        self.assertFalse(report["conclusion"]["independent_capture_pairing"])
         self.assertFalse(report["conclusion"]["rpm_handoff_proven"])
         self.assertFalse(report["conclusion"]["gpu_ring_ownership_proven"])
 

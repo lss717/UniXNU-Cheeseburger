@@ -47,44 +47,77 @@ int main()
            capture.covers_descriptor_observed &&
            capture.blockers == 0u);
 
-    a30::LogCorrelationInputs same{};
-    same.capture_log_present = true;
+    a30::ReceiptLineInputs same{};
     same.replay_log_present = true;
-    same.capture_log_tag = tag;
     same.replay_log_tag = tag;
-    same.capture_log_crc = obs.stored_crc32;
     same.replay_log_crc = obs.stored_crc32;
     same.replay_reported_ok = true;
-    const a30::CorrelationAssessment matched = a30::assessLogCorrelation(
+    const a30::CorrelationAssessment received = a30::assessXnuReceipt(
         a30::CorrelatedParseResult::Ok, &obs, same);
-    assert(matched.same_boot_log_matched);
-    assert(!matched.ownership_proven);
-    assert((matched.blockers & static_cast<uint32_t>(
+    assert(received.xnu_receipt_verified);
+    assert(!received.independent_capture_pairing);
+    assert(!received.ownership_proven);
+    assert((received.blockers & static_cast<uint32_t>(
+                a30::CorrelationBlocker::IndependentCapturePairingUnavailable)) != 0u);
+    assert((received.blockers & static_cast<uint32_t>(
                 a30::CorrelationBlocker::OwnershipNotProven)) != 0u);
 
-    a30::LogCorrelationInputs cross = same;
-    cross.replay_log_tag = tag ^ 1u;
-    const a30::CorrelationAssessment crossed = a30::assessLogCorrelation(
-        a30::CorrelatedParseResult::Ok, &obs, cross);
-    assert(!crossed.same_boot_log_matched && !crossed.ownership_proven);
-    assert((crossed.blockers & static_cast<uint32_t>(
-                a30::CorrelationBlocker::CrossBootTagMismatch)) != 0u);
+    a30::ReceiptLineInputs duplicate = same;
+    duplicate.duplicate_replay_log = true;
+    const a30::CorrelationAssessment doubled = a30::assessXnuReceipt(
+        a30::CorrelatedParseResult::Ok, &obs, duplicate);
+    assert(!doubled.xnu_receipt_verified);
+    assert((doubled.blockers & static_cast<uint32_t>(
+                a30::CorrelationBlocker::DuplicateReceiptLine)) != 0u);
 
-    a30::LogCorrelationInputs missing = same;
-    missing.capture_log_present = false;
-    const a30::CorrelationAssessment missing_log = a30::assessLogCorrelation(
+    a30::ReceiptLineInputs wrong_tag = same;
+    wrong_tag.replay_log_tag = tag ^ 1u;
+    const a30::CorrelationAssessment tag_mismatch = a30::assessXnuReceipt(
+        a30::CorrelatedParseResult::Ok, &obs, wrong_tag);
+    assert(!tag_mismatch.xnu_receipt_verified);
+    assert((tag_mismatch.blockers & static_cast<uint32_t>(
+                a30::CorrelationBlocker::ReceiptTagMismatch)) != 0u);
+
+    a30::ReceiptLineInputs missing = same;
+    missing.replay_log_present = false;
+    const a30::CorrelationAssessment missing_line = a30::assessXnuReceipt(
         a30::CorrelatedParseResult::Ok, &obs, missing);
-    assert(!missing_log.same_boot_log_matched);
-    assert((missing_log.blockers & static_cast<uint32_t>(
-                a30::CorrelationBlocker::CaptureLogAbsent)) != 0u);
+    assert(!missing_line.xnu_receipt_verified);
+    assert((missing_line.blockers & static_cast<uint32_t>(
+                a30::CorrelationBlocker::ReceiptLineAbsent)) != 0u);
 
-    a30::LogCorrelationInputs conflict = same;
+    a30::ReceiptLineInputs conflict = same;
     conflict.replay_reported_ok = false;
-    const a30::CorrelationAssessment conflicted = a30::assessLogCorrelation(
+    const a30::CorrelationAssessment conflicted = a30::assessXnuReceipt(
         a30::CorrelatedParseResult::Ok, &obs, conflict);
-    assert(!conflicted.same_boot_log_matched);
+    assert(!conflicted.xnu_receipt_verified);
     assert((conflicted.blockers & static_cast<uint32_t>(
                 a30::CorrelationBlocker::StateConflict)) != 0u);
+
+    // A changed map key after a failed ExitBootServices attempt recomputes
+    // the staged record.  Only the final (second) record content exists.
+    RPM_OBSERVATION_TIME time{};
+    time.Year = 2026u; time.Month = 12u; time.Day = 28u;
+    time.Hour = 20u; time.Minute = 0u; time.Second = 10u;
+    const uint64_t tag_first = RpmObservationBootTag(
+        &time, 0x1111222233334444ULL, 1u, 48u, 97u, 0x80000000ULL);
+    const uint64_t tag_second = RpmObservationBootTag(
+        &time, 0x5555666677778888ULL, 1u, 48u, 98u, 0x80000000ULL);
+    assert(tag_first != 0u && tag_second != 0u && tag_first != tag_second);
+    uint8_t staged[RPM_OBSERVATION_SIZE] = {};
+    seed_builder(builder);
+    assert(RpmObservationEncodeCorrelated(&builder, 0u,
+                                          RPM_OBSERVATION_STAGE_FDT_PREP,
+                                          1u, 48u, 97u, tag_first, 0u,
+                                          staged) == RPM_OBSERVATION_SIZE);
+    seed_builder(builder);
+    assert(RpmObservationEncodeCorrelated(&builder, 0u,
+                                          RPM_OBSERVATION_STAGE_FDT_PREP,
+                                          1u, 48u, 98u, tag_second, 0u,
+                                          staged) == RPM_OBSERVATION_SIZE);
+    assert(a30::parseCorrelatedObservation(staged, sizeof(staged), obs) ==
+           a30::CorrelatedParseResult::Ok);
+    assert(obs.boot_tag == tag_second && obs.observation.descriptor_count == 98u);
 
     uint8_t bad[RPM_OBSERVATION_SIZE];
     std::memcpy(bad, wire, sizeof(bad));
@@ -95,7 +128,7 @@ int main()
     seed_builder(builder);
     assert(RpmObservationEncodeCorrelated(&builder, 0u,
                                           RPM_OBSERVATION_STAGE_FDT_PREP,
-                                          1u, 48u, 97u, 0u, 0u,
+                                          1u, 48u, 97u, tag, 1u,
                                           bad) == RPM_OBSERVATION_SIZE);
     assert(a30::parseCorrelatedObservation(bad, sizeof(bad), obs) ==
            a30::CorrelatedParseResult::BadCorrelationTag);
