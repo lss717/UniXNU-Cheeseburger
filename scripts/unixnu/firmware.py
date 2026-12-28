@@ -19,6 +19,46 @@ from .util import Error, clang_bin, git, log, run, tool, validate_clang_bin
 
 BACKENDS = ('mu-silicium', 'edk2-msm8998')
 
+# edk2-msm8998@c4cf20d stores this EDK2 source with CRLF line endings, while
+# its h237 compatibility patch is encoded with LF.  Git apply therefore
+# rejects the untouched submodule even though the patch is required for
+# diagnostic exception context output.  Normalize only this exact, reviewed
+# source file before handing the tree to the upstream build script; the script
+# still applies the patch normally and all exception-reporting semantics stay
+# unchanged.  Other revisions and mismatched patches fail closed.
+_LEGACY_EXCEPTION_PATCH = Path('Patches/h237-exception-context.patch')
+_LEGACY_EXCEPTION_TARGET = Path(
+    'Common/edk2/ArmPkg/Library/DefaultExceptionHandlerLib/AArch64/DefaultExceptionHandler.c')
+_LEGACY_EXCEPTION_PATCH_SHA256 = (
+    '1967c81241c8b5f6a70668483423f6fdd1981d9567006987c6800948e6b87109')
+
+
+def _normalize_legacy_exception_patch_source(uefi):
+    """Make the reviewed LF-only diagnostic patch applicable to the CRLF source.
+
+    Returns True when the target file was normalized.  It never edits the
+    patch and never skips it: edk2-msm8998/build.sh remains responsible for
+    checking/applying the patch before compiling.
+    """
+    patch = uefi / _LEGACY_EXCEPTION_PATCH
+    target = uefi / _LEGACY_EXCEPTION_TARGET
+    if not patch.is_file() or not target.is_file():
+        return False
+    actual = hashlib.sha256(patch.read_bytes()).hexdigest()
+    if actual != _LEGACY_EXCEPTION_PATCH_SHA256:
+        raise Error(
+            f'{patch}: diagnostic exception patch hash {actual} '
+            'is not the reviewed h237 patch')
+    data = target.read_bytes()
+    if b'\r\n' not in data:
+        return False
+    if b'\n' in data.replace(b'\r\n', b''):
+        raise Error(
+            f'{target}: mixed line endings prevent safe h237 patch normalization')
+    target.write_bytes(data.replace(b'\r\n', b'\n'))
+    log(f'firmware: normalized CRLF line endings in {target} for reviewed h237 patch')
+    return True
+
 
 def _device_path(ctx, value):
     path = Path(value).expanduser()
@@ -207,6 +247,7 @@ def build_edk2_msm8998(ctx, uefi, target='DEBUG'):
     log(f'firmware: edk2-msm8998 {uefi}')
     for name in ('bash', 'git', 'python3', 'make'):
         tool(name)
+    _normalize_legacy_exception_patch_source(uefi)
     output = ctx.work / 'firmware'
     output.mkdir(parents=True, exist_ok=True)
     command = ['bash', fw.get('script', 'build.sh'), '--device', fw.get('device', ctx.name),
