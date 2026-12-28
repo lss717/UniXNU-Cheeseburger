@@ -393,8 +393,10 @@ int main(int argc, char **argv)
     CHECK(completion.register_decoded(kd2, true, kr2.start,
                                       kr2.start + kr2.dwords) == Status::Ok);
     const auto irq1 = completion.inject_irq(kd1);
+    CHECK(irq1 == CompletionEvent::IrqObserved);
     const bool irq_does_not_complete = completion.completed_count() == 0u;
     const auto rptr1 = completion.inject_rptr(kr1.next_wptr);
+    CHECK(rptr1 == CompletionEvent::RptrObserved);
     const bool rptr_does_not_complete = completion.completed_count() == 0u;
     KernelEventWrite wrong_addr = kd1.context_eop;
     wrong_addr.address += 4u;
