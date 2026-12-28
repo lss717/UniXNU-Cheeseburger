@@ -109,6 +109,8 @@ constexpr uint8_t kTouchFingers = 10;
 
 static bool gA2b24ProbePresent = false;
 static bool gA2b24GateEvaluated = false;
+static cheeseburger_gpu_a2b24::GateResult gA2b24GateResult = {
+    cheeseburger_gpu_a2b24::GateDecision::Disabled, false};
 
 static bool probeArgPresent(const char *name)
 {
@@ -116,14 +118,14 @@ static bool probeArgPresent(const char *name)
     return PE_parse_boot_argn(name, &value, sizeof(value)) != 0;
 }
 
-static void evaluateA2b24Gate()
+static cheeseburger_gpu_a2b24::GateResult evaluateA2b24Gate()
 {
-    if (gA2b24GateEvaluated) return;
+    if (gA2b24GateEvaluated) return gA2b24GateResult;
     gA2b24GateEvaluated = true;
     uint32_t requested = 0;
     const bool requested_present = PE_parse_boot_argn(
         "cb-gpu-a2b24", &requested, sizeof(requested)) != 0;
-    if (!requested_present) return;
+    if (!requested_present) return gA2b24GateResult;
     // Presence of the new diagnostic suppresses every older probe even when
     // this run is rejected for a missing/mismatched isolation argument.
     gA2b24ProbePresent = true;
@@ -137,27 +139,34 @@ static void evaluateA2b24Gate()
     bool other = false;
     for (const char *name : other_names)
         if (probeArgPresent(name)) { other = true; break; }
-    // There is no proof that this kernel is the sole RPM ring reader/writer.
-    // Keep the runtime value false; the pure gate/offline tests can still
-    // exercise the Run decision without ever mapping the real ring.
-    constexpr bool kGlobalRpmAccessProven = false;
+    // XNU-local exclusion can be supplied by this branch's owner claim and
+    // RAII mapping lifetime.  Predecessor/firmware handoff and global AP
+    // exclusion remain independently unproven; none of these bits is inferred
+    // from w1=0 or an empty queue.
+    constexpr bool kXnuSingleOwnerClaimReady = true;
+    constexpr bool kPredecessorHandoffProven = false;
+    constexpr bool kMappingIrqLifetimeProven = true;
+    constexpr bool kFirmwareGlobalExclusionProven = false;
     const cheeseburger_gpu_a2b24::GateInputs inputs = {
         requested_present, requested, w1_present, w1, other,
-        kGlobalRpmAccessProven,
+        kXnuSingleOwnerClaimReady, kPredecessorHandoffProven,
+        kMappingIrqLifetimeProven, kFirmwareGlobalExclusionProven,
     };
     const cheeseburger_gpu_a2b24::GateResult result =
         cheeseburger_gpu_a2b24::evaluateGate(inputs);
-    IOLog("CB-GA2B24 gate=%s requested=%u w1p=%u w1=%u other=%u global=%u\n",
+    gA2b24GateResult = result;
+    IOLog("CB-GA2B24 gate=%s requested=%u w1p=%u w1=%u other=%u xnu=%u pred=%u map=%u global=%u\n",
           cheeseburger_gpu_a2b24::gateDecisionName(result.decision),
           requested, unsigned(w1_present), w1, unsigned(other),
-          unsigned(kGlobalRpmAccessProven));
+          unsigned(kXnuSingleOwnerClaimReady),
+          unsigned(kPredecessorHandoffProven),
+          unsigned(kMappingIrqLifetimeProven),
+          unsigned(kFirmwareGlobalExclusionProven));
     if (result.decision != cheeseburger_gpu_a2b24::GateDecision::Run) {
         IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0\n",
               cheeseburger_gpu_a2b24::gateDecisionName(result.decision));
-    } else {
-        // Defensive only: with no global owner proof the branch is unreachable.
-        IOLog("CB-GA2B24 stage=done result=skip reason=runtime-binding-unavailable reads=0 writes=0\n");
     }
+    return result;
 }
 
 const uint8_t kTouchDescriptor[] = {
@@ -1064,6 +1073,31 @@ extern "C" boolean_t pmap_valid_page(ppnum_t);
 extern "C" bool pmap_page_is_excluded(ppnum_t);
 extern "C" uint64_t vm_first_phys, vm_last_phys;
 
+static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
+
+class W1RpmAccessScope {
+public:
+    explicit W1RpmAccessScope(const char *op)
+        : op_(op), active_(w1RpmOwnerSession.claimExclusiveAccess())
+    {
+        if (!active_)
+            IOLog("CB-RA op=%s access=busy\n", op_);
+    }
+
+    ~W1RpmAccessScope()
+    {
+        if (active_) (void)w1RpmOwnerSession.releaseExclusiveAccess();
+    }
+
+    W1RpmAccessScope(const W1RpmAccessScope &) = delete;
+    W1RpmAccessScope &operator=(const W1RpmAccessScope &) = delete;
+    bool ok() const { return active_; }
+
+private:
+    const char *op_;
+    bool active_;
+};
+
 static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
 {
     IODeviceMemory *mem = IODeviceMemory::withRange(0x17911008, 4);
@@ -1085,6 +1119,8 @@ static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
 
 static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool smp = false)
 {
+    W1RpmAccessScope access("smem-mutex");
+    if (!access.ok()) return;
     // MSM8998 TCSR, SMEM mutex 3. No retry, never clear another owner.
     constexpr uint32_t address = 0x01f40000 + 3 * 0x1000;
     IODeviceMemory *mem = IODeviceMemory::withRange(address, 4);
@@ -1161,7 +1197,6 @@ struct W1RpmRingIo {
     uintptr_t toc;
 };
 
-static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
 static uint32_t w1RpmRead32(void *context, uint32_t offset)
 {
@@ -1236,6 +1271,7 @@ private:
     rpmsession::RpmDiagnosticSessionScope<W1RpmRingIo> scope_;
     bool bind_ok_;
 };
+
 static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 {
     if (!cb_smem::rpmPvt1(r)) {
@@ -1263,6 +1299,8 @@ static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 
 static void w1RpmDirectory(unsigned sample = 0)
 {
+    W1RpmAccessScope access("directory");
+    if (!access.ok()) return;
     constexpr uint32_t address = 0x778000 + 0x7000 - 256;
     IODeviceMemory *mem = IODeviceMemory::withRange(address, 256);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
@@ -1371,6 +1409,8 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r);
 
 static void w1RpmVersion(unsigned sample)
 {
+    W1RpmAccessScope access("version");
+    if (!access.ok()) return;
     uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
     const unsigned drc = w1RpmReadToc(words, r);
@@ -1638,6 +1678,8 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
 
 static void w1RpmOpen(unsigned sample)
 {
+    W1RpmAccessScope access("open");
+    if (!access.ok()) return;
     uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
     unsigned drc = w1RpmReadToc(words, r);
@@ -1867,6 +1909,8 @@ static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
 
 static void w1RpmRequest(unsigned sample)
 {
+    W1RpmAccessScope access("request");
+    if (!access.ok()) return;
     if (sample != 4 || w1RpmRequestSent) return;
     if (!w1RpmOpenReady) {
         IOLog("CB-WX n=4 blocked openReady=0\n");
@@ -1994,6 +2038,8 @@ static unsigned w1RpmVoteRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
 
 static void w1RpmVote(unsigned sample)
 {
+    W1RpmAccessScope access("vote");
+    if (!access.ok()) return;
     if (sample != 4 || w1RpmVoteSent) return;
     if (!w1RpmOpenReady) {
         IOLog("CB-WX n=4 vote blocked openReady=0\n");
@@ -2138,6 +2184,8 @@ static bool w1MssGateEnable(uintptr_t gcc, uint32_t offset, uint32_t mask,
 
 static void w1MssClockEnable(unsigned sample)
 {
+    W1RpmAccessScope access("mss-clock");
+    if (!access.ok()) return;
     if (sample != 4) return;
     w1MssClocksOk = 0;
     if (!w1RpmVoteCxOk || !w1RpmVoteMxOk) {
@@ -2321,6 +2369,8 @@ static void w1MssClockEnable(unsigned sample)
 
 static void w1MssProxyClockVotes(unsigned sample)
 {
+    W1RpmAccessScope access("mss-proxy");
+    if (!access.ok()) return;
     if (sample != 4) return;
     w1MssProxyOk = 0;
     if (!w1RpmVoteCxOk || !w1RpmVoteMxOk || !w1MssClocksOk) {
@@ -3312,6 +3362,123 @@ static void w1Load(unsigned sample)
     }
 }
 
+struct W1RpmA2b24PortState {
+    IOMemoryMap *ringMap = nullptr;
+    IOMemoryMap *irqMap = nullptr;
+    W1RpmRingIo io = {};
+    cb_smem::RpmLayout layout = {};
+    rpmring::RpmRingOps ops = {};
+};
+
+static void w1RpmA2b24PortClose(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    if (state == nullptr) return;
+    if (state->irqMap) state->irqMap->release();
+    if (state->ringMap) state->ringMap->release();
+    state->irqMap = nullptr;
+    state->ringMap = nullptr;
+    state->io = {};
+    state->layout = {};
+    state->ops = {};
+}
+
+static bool w1RpmA2b24PortOpen(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    if (state == nullptr) return false;
+    w1RpmA2b24PortClose(state);
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout r = {};
+    const unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu || drc || !cb_smem::rpmPvt1(r)) return false;
+    IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
+    state->ringMap = mem
+        ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!state->ringMap || !state->ringMap->getVirtualAddress() ||
+        state->ringMap->getLength() < 0x1000) {
+        w1RpmA2b24PortClose(state);
+        return false;
+    }
+    state->irqMap = w1RpmIrqMap();
+    if (!state->irqMap || !state->irqMap->getVirtualAddress() ||
+        state->irqMap->getLength() < 4) {
+        w1RpmA2b24PortClose(state);
+        return false;
+    }
+    state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
+                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress())};
+    state->layout = r;
+    state->ops = w1RpmMakeOps(&state->io);
+    return true;
+}
+
+static rpmring::RpmRingOps w1RpmA2b24PortOps(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    return state ? state->ops : rpmring::RpmRingOps{};
+}
+
+static cb_smem::RpmLayout w1RpmA2b24PortLayout(void *context)
+{
+    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
+    return state ? state->layout : cb_smem::RpmLayout{};
+}
+
+static uint64_t w1RpmA2b24NowUs()
+{
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000u;
+}
+
+// Native Run path.  This is only called when the isolated A2b24 gate has
+// global-access proof; the constant is still false in this round.  The
+// stepped runner and the fake-MMIO host replay are the same implementation.
+static void w1RpmA2b24HandshakeOnce()
+{
+    W1RpmA2b24PortState state = {};
+    const cheeseburger_gpu_a2b24::HandshakePort port = {
+        &state, &w1RpmA2b24PortOpen, &w1RpmA2b24PortOps, &w1RpmA2b24PortLayout,
+        &w1RpmA2b24PortClose,
+    };
+    cheeseburger_gpu_a2b24::RpmHandshakeOnlyRunner runner(
+        w1RpmOwnerSession, port, 5000000ull);
+    const uint64_t startUs = w1RpmA2b24NowUs();
+    if (!runner.start(startUs)) {
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
+              cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()));
+        (void)runner.finish();
+        return;
+    }
+    while (runner.stage() ==
+               cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+           runner.stage() ==
+               cheeseburger_gpu_a2b24::HandshakeStage::OpenSent) {
+        runner.poll(w1RpmA2b24NowUs());
+        if (runner.stage() ==
+                cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+            runner.stage() ==
+                cheeseburger_gpu_a2b24::HandshakeStage::OpenSent)
+            IOSleep(10);
+    }
+    const bool finished = runner.finish();
+    const bool ok = runner.stage() ==
+                        cheeseburger_gpu_a2b24::HandshakeStage::Ready &&
+                    runner.readyObserved() && finished;
+    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s vote=0\n",
+          ok ? "ok" : "fail",
+          cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()),
+          unsigned(runner.peerVersionRequestSeen()),
+          unsigned(runner.peerVersionAckSeen()),
+          unsigned(runner.peerOpenRequestSeen()),
+          unsigned(runner.peerOpenAckSeen()),
+          unsigned(runner.localOpenSent()), unsigned(runner.readyObserved()),
+          unsigned(finished),
+          rpmsession::rpmGenerationBlockerName(runner.finishBlocker()));
+}
+
 void inputThread(void *context, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "cheeseburger-input");
@@ -3461,6 +3628,9 @@ void inputThread(void *context, wait_result_t)
             }
         }
     }
+    if (gA2b24GateResult.decision ==
+        cheeseburger_gpu_a2b24::GateDecision::Run)
+        w1RpmA2b24HandshakeOnce();
     thread_terminate(current_thread());
 }
 

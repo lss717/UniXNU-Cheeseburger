@@ -15,6 +15,7 @@ using namespace cheeseburger_rpm_owner_session;
 using namespace cheeseburger_rpm_mx;
 using namespace cheeseburger_rpm_owner_transport;
 using namespace cheeseburger_rpm_rx;
+namespace a2b24 = cheeseburger_gpu_a2b24;
 
 static void appendByte(std::vector<uint8_t> &out, uint8_t value)
 {
@@ -130,6 +131,44 @@ static RpmRingOps makeDiagnosticOps(DiagnosticIo *io)
 {
     return {io, &diagnosticRead32, &diagnosticWrite32,
             &diagnosticBarrier, &diagnosticNotifyIrq};
+}
+
+struct HandshakeFixture {
+    FakeRpmRing fake;
+    uint32_t open_calls = 0u;
+    uint32_t close_calls = 0u;
+    bool fail_open = false;
+};
+
+static bool handshakePortOpen(void *context)
+{
+    HandshakeFixture *fixture = static_cast<HandshakeFixture *>(context);
+    ++fixture->open_calls;
+    return !fixture->fail_open;
+}
+
+static RpmRingOps handshakePortOps(void *context)
+{
+    HandshakeFixture *fixture = static_cast<HandshakeFixture *>(context);
+    return fixture->fake.ops();
+}
+
+static cb_smem::RpmLayout handshakePortLayout(void *context)
+{
+    HandshakeFixture *fixture = static_cast<HandshakeFixture *>(context);
+    return fixture->fake.layout;
+}
+
+static void handshakePortClose(void *context)
+{
+    HandshakeFixture *fixture = static_cast<HandshakeFixture *>(context);
+    ++fixture->close_calls;
+}
+
+static a2b24::HandshakePort makeHandshakePort(HandshakeFixture &fixture)
+{
+    return {&fixture, &handshakePortOpen, &handshakePortOps,
+            &handshakePortLayout, &handshakePortClose};
 }
 
 static void establishOpen(FakeRpmRing &fake, RpmOwnerSessionCore &session,
@@ -765,18 +804,26 @@ int main()
     // sibling probe, and never reaches the real ring without owner proof.
     {
         using namespace cheeseburger_gpu_a2b24;
-        const GateInputs off = {false, 0u, true, 0u, false, true};
+        const GateInputs off = {false, 0u, true, 0u, false, true, true, true, true};
         assert(evaluateGate(off).decision == GateDecision::Disabled);
-        const GateInputs missing_w1 = {true, 1u, false, 0u, false, true};
+        const GateInputs missing_w1 = {true, 1u, false, 0u, false, true, true, true, true};
         assert(evaluateGate(missing_w1).decision == GateDecision::W1Missing);
-        const GateInputs nonzero_w1 = {true, 1u, true, 1u, false, true};
+        const GateInputs nonzero_w1 = {true, 1u, true, 1u, false, true, true, true, true};
         assert(evaluateGate(nonzero_w1).decision == GateDecision::W1NonZero);
-        const GateInputs conflict = {true, 1u, true, 0u, true, true};
+        const GateInputs conflict = {true, 1u, true, 0u, true, true, true, true, true};
         assert(evaluateGate(conflict).decision == GateDecision::ProbeConflict);
-        const GateInputs no_proof = {true, 1u, true, 0u, false, false};
-        assert(evaluateGate(no_proof).decision ==
+        const GateInputs local_unproven = {true, 1u, true, 0u, false, false, true, true, true};
+        assert(evaluateGate(local_unproven).decision == GateDecision::LocalOwnerUnproven);
+        const GateInputs predecessor_unproven = {true, 1u, true, 0u, false, true, false, true, true};
+        assert(evaluateGate(predecessor_unproven).decision ==
+               GateDecision::PredecessorUnproven);
+        const GateInputs mapping_unproven = {true, 1u, true, 0u, false, true, true, false, true};
+        assert(evaluateGate(mapping_unproven).decision ==
+               GateDecision::MappingLifecycleUnproven);
+        const GateInputs global_unproven = {true, 1u, true, 0u, false, true, true, true, false};
+        assert(evaluateGate(global_unproven).decision ==
                GateDecision::GlobalAccessUnproven);
-        const GateInputs eligible = {true, 1u, true, 0u, false, true};
+        const GateInputs eligible = {true, 1u, true, 0u, false, true, true, true, true};
         assert(evaluateGate(eligible).decision == GateDecision::Run);
     }
 
@@ -956,9 +1003,203 @@ int main()
                wrapOffset(rx_tail_after, 8u, fake.layout.rxBytes));
     }
 
+    // A2b.25 end-to-end policy: the gate's Run decision feeds the same
+    // stepped production-handshake scheduler used by Native.  The replay
+    // follows the A2b.23 sample 3 -> sample 4 sequence: VERSION and OPEN are
+    // exchanged, READY remains false until the peer OPEN_ACK, the mode cannot
+    // submit a resource frame, and finish unbinds/releases the local claim.
+    {
+        HandshakeFixture fixture;
+        RpmOwnerSessionCore session;
+        const a2b24::GateInputs gate_inputs =
+            {true, 1u, true, 0u, false, true, true, true, true};
+        assert(a2b24::evaluateGate(gate_inputs).decision ==
+               a2b24::GateDecision::Run);
+        a2b24::RpmHandshakeOnlyRunner runner(
+            session, makeHandshakePort(fixture), 1000000u);
+        assert(runner.start(1000u));
+        assert(runner.stage() == a2b24::HandshakeStage::VersionSent);
+        assert(session.bound());
+        assert(session.role() == RpmSessionRole::ProductionHandshake);
+        assert(!session.productionTransport().valid());
+        assert(session.exclusiveAccessClaimed());
+
+        // A concurrent claimant cannot enter the same owner object and its
+        // port is never opened.
+        assert(!session.claimExclusiveAccess());
+        {
+            HandshakeFixture competing;
+            a2b24::RpmHandshakeOnlyRunner busy(
+                session, makeHandshakePort(competing), 1000000u);
+            assert(!busy.start(1000u));
+            assert(busy.stage() == a2b24::HandshakeStage::OwnerBusy);
+            assert(competing.open_calls == 0u &&
+                   competing.fake.write_calls == 0u);
+        }
+        // The failed competing runner's destructor must not unbind or disable
+        // the active owner.
+        assert(session.bound());
+        assert(session.role() == RpmSessionRole::ProductionHandshake);
+        assert(session.accessClaimConflicts() >= 1u);
+
+        // Sample 3: peer VERSION request/ACK, RPM OPEN request and the
+        // unrelated glink_ssr OPEN.  The runner drains these, emits the two
+        // ACKs and its own OPEN, and must still report waiting.
+        consumeTx(fixture.fake);
+        uint32_t peer_version[2] = {};
+        buildRpmVersionRequest(peer_version);
+        fixture.fake.pushRx(peer_version, 2u);
+        uint32_t peer_version_ack[2] = {};
+        buildRpmVersionAck(peer_version_ack);
+        fixture.fake.pushRx(peer_version_ack, 2u);
+        const std::vector<uint32_t> peer_open =
+            openFrame(3u, "rpm_requests", 13u);
+        push(fixture.fake, peer_open);
+        const std::vector<uint32_t> unrelated_open =
+            openFrame(4u, "glink_ssr", 10u);
+        push(fixture.fake, unrelated_open);
+        assert(runner.poll(2000u) == a2b24::HandshakeStage::OpenSent);
+        assert(runner.peerVersionRequestSeen());
+        assert(runner.peerVersionAckSeen());
+        assert(runner.peerOpenRequestSeen());
+        assert(!runner.peerOpenAckSeen());
+        assert(runner.localOpenSent());
+        assert(!runner.readyObserved());
+        assert(!session.openReady());
+        assert(fixture.fake.raw(fixture.fake.layout.rx) ==
+               fixture.fake.raw(fixture.fake.layout.rx + 4u));
+        consumeTx(fixture.fake);
+
+        // Sample 4: only the peer OPEN_ACK completes the handshake.
+        uint32_t open_ack[2] = {};
+        buildRpmOpenAck(1u, open_ack);
+        fixture.fake.pushRx(open_ack, 2u);
+        assert(runner.poll(3000u) == a2b24::HandshakeStage::Ready);
+        assert(runner.peerOpenAckSeen());
+        assert(runner.readyObserved());
+        assert(session.openReady());
+        assert(fixture.fake.raw(fixture.fake.layout.rx) ==
+               fixture.fake.raw(fixture.fake.layout.rx + 4u));
+
+        // Even after READY there is no resource lease; an MX frame is denied
+        // before touching the ring.
+        assert(!session.productionTransport().valid());
+        assert(!session.resourceSubmitEnabled());
+        uint32_t request[kRpmRequestWordCount] = {};
+        assert(buildMxRequest(1u, MxSet::Active, MxKey::Level, 128u, request));
+        const uint32_t writes = fixture.fake.write_calls;
+        const RpmTxResult blocked =
+            session.sendFrame(request, sizeof(request));
+        assert(blocked.reason == RpmTxReason::InvalidArgument);
+        assert(fixture.fake.write_calls == writes);
+
+        assert(runner.finish());
+        assert(runner.stage() == a2b24::HandshakeStage::Ready);
+        assert(!runner.finishBlocked());
+        assert(!session.bound());
+        assert(!session.productionEnabled());
+        assert(!session.openReady());
+        assert(!session.exclusiveAccessClaimed());
+        assert(fixture.close_calls == 1u);
+    }
+
+    // Dirty ring: the runner rejects takeover before any bind or write, closes
+    // its injection, and releases the local claim.
+    {
+        HandshakeFixture fixture;
+        RpmOwnerSessionCore session;
+        fixture.fake.put(fixture.fake.layout.tx + 4u, 8u);
+        a2b24::RpmHandshakeOnlyRunner runner(
+            session, makeHandshakePort(fixture), 1000000u);
+        assert(!runner.start(1000u));
+        assert(runner.stage() == a2b24::HandshakeStage::DirtyQueue);
+        assert(fixture.fake.write_calls == 0u);
+        assert(fixture.open_calls == 1u && fixture.close_calls == 1u);
+        assert(session.claimExclusiveAccess()); // released, so this succeeds
+        assert(session.releaseExclusiveAccess());
+        assert(!session.bound());
+        assert(!session.productionEnabled());
+    }
+
+    // Timeout before any poll: no MMIO is issued after the deadline; leaving
+    // the TX queue non-empty makes finish report the retained QueueNonEmpty
+    // fault instead of silently clearing the session.
+    {
+        HandshakeFixture fixture;
+        RpmOwnerSessionCore session;
+        a2b24::RpmHandshakeOnlyRunner runner(
+            session, makeHandshakePort(fixture), 1000000u);
+        assert(runner.start(1000u));
+        const uint32_t reads = fixture.fake.read_calls;
+        assert(runner.poll(1001000u) == a2b24::HandshakeStage::TimedOut);
+        assert(fixture.fake.read_calls == reads);
+        assert(!runner.finish());
+        assert(runner.finishBlocker() == RpmGenerationBlocker::QueueNonEmpty);
+        assert(session.faulted());
+        assert(!session.bound());
+        assert(!session.exclusiveAccessClaimed());
+        assert(fixture.close_calls == 1u);
+    }
+
+    // A stale OPEN_ACK before the current generation's local OPEN is rejected;
+    // the would-be PREEMPTOR cannot make ready, and finish retains the fault.
+    {
+        HandshakeFixture fixture;
+        RpmOwnerSessionCore session;
+        a2b24::RpmHandshakeOnlyRunner runner(
+            session, makeHandshakePort(fixture), 1000000u);
+        assert(runner.start(1000u));
+        consumeTx(fixture.fake);
+        uint32_t stale_ack[2] = {};
+        buildRpmOpenAck(1u, stale_ack);
+        fixture.fake.pushRx(stale_ack, 2u);
+        assert(runner.poll(2000u) == a2b24::HandshakeStage::Rejected);
+        assert(session.quarantined());
+        assert(!session.openReady());
+        assert(!runner.finish());
+        assert(runner.finishBlocker() == RpmGenerationBlocker::Quarantined);
+        assert(session.faulted());
+        assert(!session.bound());
+        assert(!session.exclusiveAccessClaimed());
+    }
+
+    // Early return through a scope must still unbind, disable, close the port,
+    // and release the local claim.  The peer consumes the VERSION TX first so
+    // this represents a clean early exit rather than a dirty timeout.
+    {
+        HandshakeFixture fixture;
+        RpmOwnerSessionCore session;
+        bool started = false;
+        {
+            a2b24::RpmHandshakeOnlyRunner runner(
+                session, makeHandshakePort(fixture), 1000000u);
+            started = runner.start(1000u);
+            consumeTx(fixture.fake);
+        }
+        assert(started);
+        assert(!session.bound());
+        assert(!session.productionEnabled());
+        assert(!session.faulted());
+        assert(!session.exclusiveAccessClaimed());
+        assert(fixture.close_calls == 1u);
+    }
+
+    // The local access claim is owner-scoped and does not masquerade as a
+    // firmware handoff proof.
+    {
+        RpmOwnerSessionCore session;
+        assert(session.claimExclusiveAccess());
+        assert(!session.claimExclusiveAccess());
+        assert(session.releaseExclusiveAccess());
+        assert(!session.releaseExclusiveAccess());
+        assert(session.claimExclusiveAccess());
+        assert(session.releaseExclusiveAccess());
+    }
+
     std::puts("PASS: GPU-A2b.21 RPM owner session regressions");
     std::puts("PASS: GPU-A2b.22 RPM session lifetime and generation regressions");
     std::puts("PASS: GPU-A2b.23 diagnostic scope ownership and handshake regressions");
     std::puts("PASS: GPU-A2b.24 generation handoff and handshake-only regressions");
+    std::puts("PASS: GPU-A2b.25 end-to-end handshake scheduler regressions");
     return 0;
 }

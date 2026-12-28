@@ -187,6 +187,33 @@ public:
         return true;
     }
 
+    // Kernel-local exclusion for every existing ring access entry.  This is
+    // intentionally not global firmware handoff evidence: it only prevents a
+    // second XNU caller from entering the same owner object while a mapping or
+    // diagnostic operation is live.  Nested bind() calls by the current
+    // claimant remain possible because the claim belongs to the same owner.
+    bool claimExclusiveAccess()
+    {
+        ++access_claim_attempts_;
+        if (local_access_claimed_) {
+            ++access_claim_conflicts_;
+            return false;
+        }
+        local_access_claimed_ = true;
+        return true;
+    }
+
+    bool releaseExclusiveAccess()
+    {
+        if (!local_access_claimed_) return false;
+        local_access_claimed_ = false;
+        return true;
+    }
+
+    bool exclusiveAccessClaimed() const { return local_access_claimed_; }
+    uint32_t accessClaimAttempts() const { return access_claim_attempts_; }
+    uint32_t accessClaimConflicts() const { return access_claim_conflicts_; }
+
     // Explicit production ownership is mutually exclusive with the W1
     // diagnostic role and is disabled by default.  The handshake-only role
     // uses the same bound RX/TX engine but has no resource-submit lease and
@@ -246,7 +273,7 @@ public:
     // protocol state.  It is valid only while unbound.
     bool resetForNewOwner()
     {
-        if (has_io_) return false;
+        if (has_io_ || local_access_claimed_) return false;
         const RpmGenerationBlocker blocker = generationBlocker(false);
         if (blocker != RpmGenerationBlocker::None) {
             last_transition_blocker_ = blocker;
@@ -537,6 +564,13 @@ public:
     }
     bool bound() const { return has_io_; }
     bool sessionBound() const { return has_io_; }
+    bool versioned() const { return dispatch_.versioned(); }
+    bool remoteOpen() const { return dispatch_.remoteOpen(); }
+    bool localOpenSent() const { return dispatch_.localOpenSent(); }
+    bool ownOpenAcknowledged() const
+    {
+        return dispatch_.ownOpenAcknowledged();
+    }
     RpmSessionRole role() const { return role_; }
     bool w1Selected() const { return w1_selected_; }
     RpmGenerationBlocker handoffBlocker() const
@@ -610,7 +644,7 @@ private:
         const RpmSessionRole target = handshake_only
             ? RpmSessionRole::ProductionHandshake
             : RpmSessionRole::Production;
-        if (production_enabled_) return role_ == target;
+        if (production_enabled_) return role_ == target && !faulted_;
         const RpmGenerationBlocker blocker = generationBlocker(false);
         if (blocker != RpmGenerationBlocker::None) {
             last_transition_blocker_ = blocker;
@@ -703,6 +737,9 @@ private:
     bool resource_submit_enabled_ = false;
     bool faulted_ = false;
     bool generation_clean_ = true;
+    bool local_access_claimed_ = false;
+    uint32_t access_claim_attempts_ = 0u;
+    uint32_t access_claim_conflicts_ = 0u;
     bool queue_snapshot_present_ = false;
     bool queue_snapshot_valid_ = false;
     bool queue_snapshot_empty_ = false;

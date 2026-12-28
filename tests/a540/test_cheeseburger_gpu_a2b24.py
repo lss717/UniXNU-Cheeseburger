@@ -65,6 +65,9 @@ class CheeseburgerGpuA2B24Tests(unittest.TestCase):
             self.assertNotIn(forbidden, gate_core)
         for token in ('GateDecision::Disabled', 'GateDecision::W1Missing',
                       'GateDecision::W1NonZero', 'GateDecision::ProbeConflict',
+                      'GateDecision::LocalOwnerUnproven',
+                      'GateDecision::PredecessorUnproven',
+                      'GateDecision::MappingLifecycleUnproven',
                       'GateDecision::GlobalAccessUnproven', 'GateDecision::Run'):
             self.assertIn(token, gate_core)
         self.assertIn('#include "CheeseburgerGpuA2B24Core.h"', native)
@@ -72,13 +75,14 @@ class CheeseburgerGpuA2B24Tests(unittest.TestCase):
                       'gA2b24ProbePresent = true;',
                       '"cb-gpu-a2b24"',
                       'PE_parse_boot_argn("w1", &w1',
-                      'constexpr bool kGlobalRpmAccessProven = false;',
+                      'constexpr bool kFirmwareGlobalExclusionProven = false;',
+                      'constexpr bool kXnuSingleOwnerClaimReady = true;',
                       'CB-GA2B24 gate=%s', 'CB-GA2B24 stage=done result=skip',
                       'if (!gA2b24ProbePresent)',
                       'const bool a2b14_guard_selected = gA2b24ProbePresent ||',
                       'w1=%u'):
             self.assertIn(token, native)
-        start = native.index('static void evaluateA2b24Gate()')
+        start = native.index('static cheeseburger_gpu_a2b24::GateResult evaluateA2b24Gate()')
         end = native.index('class NativeCheeseburgerInput', start)
         gate = native[start:end]
         for forbidden in ('IODeviceMemory', 'IOMemoryMap', 'readMmio',
@@ -106,7 +110,8 @@ class CheeseburgerGpuA2B24Tests(unittest.TestCase):
                       'buildMxRequest(3u, MxSet::Active, MxKey::Level, 128u, request)',
                       'assert(fake.write_calls == writes);',
                       'A data/reply frame cannot enter the handshake-only receive path',
-                      'evaluateGate(no_proof)',
+                      'evaluateGate(local_unproven)',
+                      'evaluateGate(global_unproven)',
                       'PASS: GPU-A2b.24 generation handoff and handshake-only regressions'):
             self.assertIn(token, test)
 

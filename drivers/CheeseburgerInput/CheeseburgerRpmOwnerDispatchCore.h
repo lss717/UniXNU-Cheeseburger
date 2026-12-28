@@ -333,6 +333,10 @@ public:
     }
 
     bool openReady() const { return open_ready_; }
+    bool versioned() const { return versioned_; }
+    bool remoteOpen() const { return remote_open_; }
+    bool localOpenSent() const { return local_open_sent_; }
+    bool ownOpenAcknowledged() const { return own_open_acknowledged_; }
     bool quarantined() const { return quarantined_; }
     bool reassemblyEnabled() const { return reassembly_enabled_; }
     bool reassemblyActive() const { return !quarantined_ && reassembler_.active(); }

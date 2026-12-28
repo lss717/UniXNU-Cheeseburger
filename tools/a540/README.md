@@ -309,3 +309,15 @@ gives no resource-submit lease and rejects non-handshake frames below the
 caller.  The Native `cb-gpu-a2b24`/`w1=0` gate is default-off, exclusive with
 all sibling probes, and remains at `global-access-unproven` with zero MMIO in
 the absence of a single RPM owner proof; no image is admitted by this work.
+
+
+The A2b.25 injected handshake scheduler and ring-owner audit is in
+[A540-GPU-A2B25-HANDSHAKE-SCHEDULER-AND-RING-OWNER.md](A540-GPU-A2B25-HANDSHAKE-SCHEDULER-AND-RING-OWNER.md).
+`RpmHandshakeOnlyRunner` is the stepped VERSION/OPEN engine used by the Native
+Run path and fake-MMIO replay; it claims the existing `w1RpmOwnerSession`
+access slot, checks dirty queues before the first TX, rejects stale ACKs,
+times out before extra MMIO, unbinds/closes in order, and never exposes a
+resource-submit lease.  The gate separates local XNU claim, predecessor
+handoff, mapping/IRQ lifetime and firmware-global exclusion from the separate
+Active/Sleep `rwmx` vote baseline.  Predecessor and firmware-global evidence
+remain false, so Native still stops at zero MMIO; no new image is admitted.
