@@ -158,6 +158,15 @@ CB-RG op=poll bind=1 unbind=1 gen=1 ep=8
 CB-RP n=4 op=done ready=1 peerVerAck=1 peerOpenAck=1 ... rxTail=48/48 bound=0 gen=1 ep=8
 ```
 
+A2b.31 later checked the exact ordering at `511901b2`: the last `CB-RG
+op=poll unbind=1` is emitted by the poll scope destructor, but `w1RpmOpen`
+then performs direct `readPair` calls (logged as `CB-WV n=4 after ...`) before
+the final `CB-RP n=4 op=done ... bound=0` line and releases its maps.  Thus
+`unbind=1` alone is not a no-later-MMIO claim; the source/log order and the
+absence of any later RPM marker after `done` are the narrow XNU-local evidence.
+It remains no proof of firmware/predecessor release or global ownership (see
+`A540-GPU-A2B31-UEFI-MAP-AND-RPM-HANDOFF.md`).
+
 The RX tail progressed `0/40 -> 40/48 -> 48/48` across actual polls; sample 3
 observed the peer version/open requests plus `glink_ssr` (correctly treated as
 `match=0`, not an RPM open), and sample 4 observed the peer OPEN_ACK.  All four

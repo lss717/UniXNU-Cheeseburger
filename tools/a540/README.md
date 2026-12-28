@@ -373,3 +373,13 @@ The same-boot UEFI map observation now lives in DarwinBoot immediately before
 `tx.write_index` at `0x778204` and `rx.read_index` at `0x778900`; XBL's
 `0x8000` reservation, TZ's same-name references and memory-map coverage still
 do not prove handoff or same-ring exclusion.
+
+
+The A2b.31 follow-up audit is in
+[A540-GPU-A2B31-UEFI-MAP-AND-RPM-HANDOFF.md](A540-GPU-A2B31-UEFI-MAP-AND-RPM-HANDOFF.md).
+It separates the A2b.30 v2 receipt (pass), final UEFI map coverage (miss), and
+ownership (unknown).  The actual FD table entry is `0x778000+0x8000` non-runtime
+MMIO; `CoreGetMemoryMap` omits it, so `matches=0` is expected.  The report also
+checks the 48-byte descriptor stride with the production correlated writer and
+records that A2b.23's final XNU `w1RpmOpen(4)` `done`/`bound=0` log cannot prove
+firmware predecessor release or global single-writer ownership.

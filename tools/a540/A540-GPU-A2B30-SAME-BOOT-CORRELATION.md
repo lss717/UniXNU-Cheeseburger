@@ -182,6 +182,12 @@ post-return PowerShell metadata script failed to persist the fastboot stdout
 transcript, so no exact `Sending/Booting` text is claimed; the exit code and
 device transition were observed, and the run was not retried.
 
+For accounting, keep these three dimensions separate:
+
+- v2 delivery and CRC: **pass** (`corr result=ok ver=2`, valid tag/CRC, 184-byte record);
+- final UEFI memory-map coverage: **miss** (`matches=0`, `exact=0`, `cover=0`; `done=rejected`);
+- ownership: **unknown** (`pair=unavailable`, `owner=0`, `pred=0`, `global=0`).
+
 The only `CB-GA2B30` lines in the 5,987-line capture were:
 
 ```text
@@ -202,8 +208,9 @@ address is unmapped or prove who owns it.  No MMIO, writes or votes occurred
 other GPU probe marker was present.
 
 All RPM/GPU gates remain closed.  Do not repeat this exact probe to try to
-change its result.  The next diagnostic question is why the final
-`GetMemoryMap` snapshot has no descriptor overlapping that target (or whether
-the static XBL line describes a different map/representation); the evidence
-file is `tools/a540/evidence/20g81-a2b30-on-device.json` and the raw capture is
-under `img/ab-runs/gpu-a2b30-1-readonly-f91c9f24-20261228-2233/on-device-20261228-224044/`.
+change its result.  The A2b.31 follow-up (`A540-GPU-A2B31-UEFI-MAP-AND-RPM-HANDOFF.md`)
+localizes the miss: the current FD's `RPM MSG RAM` entry is non-runtime
+`MMAP_IO`, and `CoreGetMemoryMap` omits non-runtime GCD MMIO entries.  The
+on-device evidence is `tools/a540/evidence/20g81-a2b30-on-device.json`; the raw
+capture is under
+`img/ab-runs/gpu-a2b30-1-readonly-f91c9f24-20261228-2233/on-device-20261228-224044/`.

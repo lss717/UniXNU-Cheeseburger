@@ -1,0 +1,702 @@
+{
+  "a2b23_handoff": {
+    "capture": {
+      "capture_boot_id_hex": "020d18ad",
+      "last_diagnostic_scope_close_marker": {
+        "bind": 1,
+        "epoch": 8,
+        "generation": 1,
+        "line": 4915,
+        "op": "poll",
+        "text": "t=287924652 CB-RG op=poll bind=1 unbind=1 gen=1 ep=8",
+        "unbind": 1
+      },
+      "last_logged_rpm_marker": {
+        "bound": 0,
+        "epoch": 8,
+        "generation": 1,
+        "line": 4917,
+        "ready": 1,
+        "rx_tail": [
+          72,
+          72
+        ],
+        "sample": 4,
+        "text": "t=287924699 CB-RP n=4 op=done ready=1 peerVerAck=1 peerOpenAck=1 localVerAck=1 localOpenAck=1 rxTail=48/48 bound=0 gen=1 ep=8"
+      },
+      "line_count": 7038,
+      "post_unbind_lines_before_done": {
+        "CB_WV_lines": [
+          "t=287924679 CB-WV n=4 after tx=30/30 rx=48/48 msgs=1 bad=0 version=1 peerVer=1 verAck=1 remoteOpen=1 rcid=3 openAck=1 localOpen=1 ownAck=1 ready=1"
+        ],
+        "range_end_line": 4916,
+        "range_start_line": 4916
+      },
+      "transport_markers_after_last_done": [],
+      "w1_sample_lines_after_last_done": []
+    },
+    "last_logged_transport_marker": "CB-RP n=4 op=done ... bound=0 gen=1 ep=8",
+    "last_ring_access_by_source": "raw readPair calls after w1RpmOpenPoll returns and before CB-RP done; these occur after the poll scope unbind log",
+    "last_xnu_rpm_transport_entry": "probe 18, sample 4, w1RpmOpen(4)",
+    "minimal_upstream_evidence": [
+      "An explicit same-boot predecessor release/quiescence record produced before ExitBootServices in XBL/ABL (same AP-side RPM FIFO, owner and release state).",
+      "A hardware/XPU access trace or secure-world/TZ owner/release query covering the AP-side RPM index writers for the same FIFO."
+    ],
+    "source": {
+      "binding_scope_is_not_global_handoff": true,
+      "full_file_lines": {
+        "done_log": 1692,
+        "irq_release": 1698,
+        "map_release": 1699,
+        "poll_call": 1661,
+        "post_poll_read_rx": 1681,
+        "post_poll_read_tx": 1680
+      },
+      "historical_511901b2_has_local_claim_api": false,
+      "historical_511901b2_unbind_snapshots_queue_before_clear": false,
+      "no_production_or_new_owner_transition_in_w1_open": true,
+      "poll_scope_is_local_in_w1RpmOpenPoll": true,
+      "post_poll_reads_occur_after_poll_scope_unbind": true,
+      "probe18_handshake_only": true,
+      "probe18_other_w1_paths_suppressed": true,
+      "sample_loop_is_0_to_4": true,
+      "session_scope_close_logged_after_unbind": true,
+      "source_evidence_can_prove_firmware_predecessor_stopped": false,
+      "source_order": {
+        "done_log_line_in_function": 110,
+        "irq_release_line_in_function": 116,
+        "map_release_line_in_function": 117,
+        "poll_call_line_in_function": 79,
+        "post_poll_read_rx_line_in_function": 99,
+        "post_poll_read_tx_line_in_function": 98
+      },
+      "w1RpmOpen_is_last_native_entry_for_probe18": true
+    },
+    "unbind_nuance": "CB-RG unbind=1 is followed by the direct readPair-derived CB-WV after line and the CB-RP done line; unbind alone is not a claim that no MMIO occurred after it. The source shows final map releases after done, and no later RPM marker in the capture.",
+    "what_is_not_proven": [
+      "No predecessor release: XBL/ABL/TZ/firmware quiescence or handoff is not observed.",
+      "No global single-writer proof: the XNU session and owner object are local software state, not hardware ownership.",
+      "No GPU ring ownership: the GPU ring is a separate hardware resource.",
+      "No hardware-level proof that another agent did not write the RPM ring during or after this boot."
+    ],
+    "what_is_proven": [
+      "The XNU W1 diagnostic's own probe-18 path reached sample 4 and logged its final done marker with bound=0.",
+      "The captured log has no CB-RP/CB-RG/CB-WV marker after that final done line.",
+      "In the historical 511901b2 source, probe 18 is rpmHandshakeOnly, the sample loop ends after sample 4, and the final w1RpmOpen call releases its maps before return.",
+      "Within this XNU diagnostic layer, no later W1/RPM path is enabled by the probe-18 source path."
+    ]
+  },
+  "a2b30_separated_dimensions": {
+    "final_uefi_memory_map_coverage": "miss: matches=0 exact=0 cover=0",
+    "ownership": "unknown: pair=unavailable owner=0 pred=0 global=0; neither firmware nor GPU ownership proven",
+    "v2_delivery_and_crc": "pass: corr result=ok ver=2 taglo=018f3bee taghi=be7a58d4 crc=55ee8764 desc=63"
+  },
+  "boot_image_packed": false,
+  "conclusion": {
+    "a2b30_gate_remains_closed": true,
+    "exact_zero_would_still_hold_for_0x8000_entry": true,
+    "firmware_global_exclusion_proven": false,
+    "gpu_ring_ownership_proven": false,
+    "matches_zero_is_consistent_with_current_fd_flow": true,
+    "next_device_test_worthwhile": false,
+    "reason": "Current evidence localizes the A2b30 miss to the non-runtime MMIO filter in the actual FD; repeating the same probe cannot add ownership evidence. The remaining blocker is an upstream handoff/release record.",
+    "rpm_predecessor_release_proven": false,
+    "uefi_2_10_7_2_interpretation": "EfiMemoryMappedIO in GetMemoryMap is for runtime mapping; it is not a full-board MMIO directory or an ownership record."
+  },
+  "device_accessed": false,
+  "firmware": {
+    "boot_image": {
+      "embedded_firmware_matches_fd": true,
+      "file": "cheeseburger-f91c9f24-20g81-gpu-a2b30-1-readonly.img",
+      "sha256": "2b661eabe672c43053b0f8b3a45573eca20e07d38d88416aa33d1c88baa62c74"
+    },
+    "build_artifacts": {
+      "dxe_core_efi_embedding": {
+        "expanded_size": 6686024,
+        "found": true,
+        "lzma_guid_offset": 106524,
+        "section_offset": 106520,
+        "section_size": 1219437
+      },
+      "dxe_core_efi_exact_bytes_embedded_in_fd": true,
+      "dxe_core_efi_sha256": "9369a8f9f9e59ae0746073aada9c4de38e7a7650479fa5d5825e78d4dc993d6e",
+      "memory_init_pei_obj_sha256": "21953623ff188343e48ce228d2b90cb721f971098de4dad1f274a529cf5a0722",
+      "platform_memory_map_obj_sha256": "1449f2bc8c2743222a590569b660a34997068cb256d0cbb2fb511bd759772f40",
+      "static_library_list_has_memory_init_pei": true,
+      "static_library_list_has_platform_memory_map": true
+    },
+    "fd_rpm_entry": {
+      "address": 7831552,
+      "arm_attribute": 9,
+      "hob_option_ordinal": 2,
+      "length": 32768,
+      "memory_type": 11,
+      "name_offset": 102336,
+      "raw_hex_72": "52504d204d53472052414d000000000000000000000000000000000000000000008077000000000000800000000000000200000001000000000400000b0000000900000000000000",
+      "resource_attribute": 1024,
+      "resource_type": 1,
+      "sha256_72": "ae7630f8d5e3fd20dada2407d892e3a5e7d8bef3db937a6112d10d2257f3ff7f",
+      "symbolic": {
+        "address": "0x00778000",
+        "arm_attribute": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+        "hob_option": "AddDev",
+        "length": "0x00008000",
+        "memory_type": "EfiMemoryMappedIO",
+        "resource_attribute": "EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE",
+        "resource_type": "EFI_RESOURCE_MEMORY_MAPPED_IO"
+      },
+      "total_occurrences_of_name_string": 1
+    },
+    "firmware_fd_bytes": 6291456,
+    "firmware_fd_sha256": "95fcebb24999bdbeb6cf7f1df9bd87c9f5deabe0f7c0afaa0684048bccc35704"
+  },
+  "hardware": false,
+  "kind": "cheeseburger-gpu-a2b31-uefi-map-and-rpm-handoff-audit",
+  "schema": 1,
+  "sources": {
+    "a2b23_capture_stderr_sha256": "c0a595a5f1e59e6523e06640539e0822b49425cc04269405b1d549dfa81a9387",
+    "a2b23_com_sha256": "8d12e065eba54678cfb39f57d2c2f1583751f7988ff821226ac1443c551aaef6",
+    "a2b23_commit": "511901b236cb58280018c018643ee0a7248bf41c",
+    "a2b27_evidence_sha256": "f3feba09b93517302a58368a8662aecb746ad0f46f685211c71d2e010e0ff5fe",
+    "a2b30_on_device_evidence_commit": "18e635f3bee77c63b1126c52a844a2c3d7e564f5",
+    "native_sha256": "629ca98a5450f1835d5f061ca2d3e9c6b8fabbdc0522ce85ca04cec9f9634356",
+    "rpm_owner_session_sha256": "43fb5928177c27072c16cc7328e00b0defb520f879b331f88de2d25cd670522a"
+  },
+  "status": "offline-audit-pass-no-ownership-proof",
+  "target_geometry": {
+    "current_fd_platform_table": {
+      "base": 7831552,
+      "size": 32768,
+      "source": "Actual FD raw entry and PlatformMemoryMapLib.c"
+    },
+    "get_memory_map_result": {
+      "cover": 0,
+      "exact": 0,
+      "matches": 0,
+      "reason": "Non-runtime EfiGcdMemoryTypeMemoryMappedIo entries are omitted by CoreGetMemoryMap."
+    },
+    "pvt1_active_window": {
+      "base": 7831552,
+      "size": 28672,
+      "source": "20g81-a2b27-rpm-boot-chain-audit.json: ring.active_window"
+    },
+    "xbl_uefi_static_reservation": {
+      "base": 7831552,
+      "size": 32768,
+      "source": "prior A2b27 evidence / XBL static map"
+    }
+  },
+  "uefi_path": {
+    "anchors": {
+      "core_count_filter_line": 1794,
+      "core_emit_filter_line": 1907,
+      "core_stride_formula_line": 1807,
+      "gcd_mmio_hob_line": 2598,
+      "gcd_runtime_capability_line": 945,
+      "memory_peim_allocation_hob_line": 72,
+      "memory_peim_get_table_line": 97,
+      "memory_peim_resource_hob_line": 69,
+      "platform_table_line": 63
+    },
+    "files": {
+      "cheeseburger_dsc": {
+        "bytes": 1396,
+        "path": "Platforms/Msm8998Pkg/Device/oneplus/cheeseburger/cheeseburger.dsc",
+        "sha256": "bcf3be195b734fb59e017347bb10560f578945c6e1bb89d922ab5a95c325f7f5"
+      },
+      "gcd": {
+        "bytes": 90973,
+        "path": "Common/edk2/MdeModulePkg/Core/Dxe/Gcd/Gcd.c",
+        "sha256": "a77de14706f5fcc228664cb2621730618055c0124b75ddfb68316e2fbda090ef"
+      },
+      "memory_init": {
+        "bytes": 5098,
+        "path": "Platforms/Msm8998FamilyPkg/MemoryInitPei/MemoryInitPeiLib.c",
+        "sha256": "7c719aca3fa27fb9c1c712082883372a7a48f1552acf88548162242111637ef6"
+      },
+      "msm8998_dsc": {
+        "bytes": 1073,
+        "path": "Platforms/Msm8998Pkg/Msm8998.dsc",
+        "sha256": "4f4d10bf339c6f00566982c52d85e65f63249dc7fb7d843e688641b31c147c4b"
+      },
+      "page": {
+        "bytes": 70719,
+        "path": "Common/edk2/MdeModulePkg/Core/Dxe/Mem/Page.c",
+        "sha256": "721f4efa246deb1b4c95049f1c3df389620239ecff776d51be00cffb3b26e74a"
+      },
+      "pi_hob_h": {
+        "bytes": 17800,
+        "path": "Common/edk2/MdePkg/Include/Pi/PiHob.h",
+        "sha256": "647d9fefcfc2f3b06c8d47c4a7f624a20ee55250a670f9c6eb97ab9a3e38caf1"
+      },
+      "platform_header": {
+        "bytes": 3983,
+        "path": "Platforms/Msm8998FamilyPkg/Include/Library/PlatformMemoryMapLib.h",
+        "sha256": "c7b4b008623aa7d4a170c3a67d56f7ac51c1df53fee93164ff5724fcc69eb9ca"
+      },
+      "platform_map": {
+        "bytes": 8636,
+        "path": "Silicon/QC/Msm8998/QcomPkg/Library/PlatformMemoryMapLib/PlatformMemoryMapLib.c",
+        "sha256": "72805f3bb3491b4d03b0e8c93ad760ed42d300d33b5751883ea6df937090e3ec"
+      },
+      "uefi_spec_h": {
+        "bytes": 92605,
+        "path": "Common/edk2/MdePkg/Include/Uefi/UefiSpec.h",
+        "sha256": "c8923a4a370ecb0b56239304b3b5f2ef4b4b1cbf17892fadfb5b0a6a5936bf2b"
+      }
+    },
+    "flow": {
+      "cheeseburger_includes_msm8998_dsc": true,
+      "core_get_memory_map_emits_non_runtime_mmio": false,
+      "core_get_memory_map_filters_on_attributes_runtime": true,
+      "descriptor_struct_bytes": 40,
+      "dsc_selects_platform_memory_map_lib": true,
+      "gcd_add_sets_runtime_in_capabilities_only": true,
+      "gcd_allocate_does_not_set_attributes": true,
+      "gcd_allocation_hob_adds_legacy_map_only_for_system_memory": true,
+      "gcd_maps_mmap_io_resource_to_memory_mapped_io": true,
+      "memory_peim_emits_memory_allocation_hob": true,
+      "memory_peim_emits_resource_hob": true,
+      "memory_peim_reads_platform_table": true,
+      "returned_descriptor_stride": 48,
+      "runtime_override_hits": [],
+      "scanned_platform_source_files": 40
+    },
+    "macros": {
+      "AddDev_ordinal": 2,
+      "MMAP_IO": "EFI_RESOURCE_MEMORY_MAPPED_IO",
+      "MmIO": "EfiMemoryMappedIO",
+      "NS_DEVICE": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+      "UNCACHEABLE": "EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE"
+    },
+    "platform_table": {
+      "arm_attribute": "NS_DEVICE",
+      "base": 7831552,
+      "hob_option": "AddDev",
+      "length": 32768,
+      "line": 63,
+      "memory_type": "MmIO",
+      "resource_attribute": "UNCACHEABLE",
+      "resource_type": "MMAP_IO"
+    }
+  },
+  "writer_scenarios": {
+    "actual_uefi_returned_stride_tested": 48,
+    "descriptor_struct_size_used_by_driver": 40,
+    "interpretation": "With the real 48-byte UEFI descriptor stride, a valid v2 record with status=Captured can have match_count=0 and capture=1; exact requires a descriptor with base=0x778000 and size=0x7000. The 0x8000 XBL/table entry would give match=1 cover=1 exact=0 if it ever appeared as a map descriptor, so it cannot satisfy the exact gate either.",
+    "padding_poison": "0xa5 in all 8 padding bytes of every synthetic 48-byte descriptor",
+    "scenarios": {
+      "absent_nonmatching": {
+        "descriptor_count": 3,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0x900000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0x100000000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "exact": 0,
+          "matches": 0
+        },
+        "passed": true,
+        "raw_matches": [],
+        "writer_match_count": 0,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "crc": 2637779188,
+          "descriptor_count": 3,
+          "exact": 0,
+          "match_count": 0,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "boundary_end_at_base": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x777000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "exact": 0,
+          "matches": 0
+        },
+        "passed": true,
+        "raw_matches": [],
+        "writer_match_count": 0,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "crc": 2154077872,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 0,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "boundary_partial_high": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x77e000",
+            "pages": 2,
+            "size": "0x2000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "exact": 0,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7856128,
+            "flags": 1,
+            "size": 8192
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "crc": 254185947,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "boundary_partial_low": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x777000",
+            "pages": 2,
+            "size": "0x2000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "exact": 0,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7827456,
+            "flags": 1,
+            "size": 8192
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "crc": 71649487,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "boundary_start_at_end": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x77f000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "exact": 0,
+          "matches": 0
+        },
+        "passed": true,
+        "raw_matches": [],
+        "writer_match_count": 0,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 0,
+          "crc": 2154077872,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 0,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "exact_0x778000_0x7000": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x778000",
+            "pages": 7,
+            "size": "0x7000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "none",
+          "capture": 1,
+          "cover": 1,
+          "exact": 1,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7831552,
+            "flags": 7,
+            "size": 28672
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "none",
+          "capture": 1,
+          "cover": 1,
+          "crc": 1164734576,
+          "descriptor_count": 2,
+          "exact": 1,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "stride48_poison_exact": {
+        "descriptor_count": 4,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0x778000",
+            "pages": 7,
+            "size": "0x7000"
+          },
+          {
+            "base": "0x900000",
+            "pages": 1,
+            "size": "0x1000"
+          },
+          {
+            "base": "0xa00000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "none",
+          "capture": 1,
+          "cover": 1,
+          "exact": 1,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7831552,
+            "flags": 7,
+            "size": 28672
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "none",
+          "capture": 1,
+          "cover": 1,
+          "crc": 178312680,
+          "descriptor_count": 4,
+          "exact": 1,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "wide_cover_0x770000_0x10000": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x770000",
+            "pages": 16,
+            "size": "0x10000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 1,
+          "exact": 0,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7798784,
+            "flags": 3,
+            "size": 65536
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 1,
+          "crc": 3874634146,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      },
+      "xbl_0x778000_0x8000": {
+        "descriptor_count": 2,
+        "descriptor_stride": 48,
+        "descriptors": [
+          {
+            "base": "0x778000",
+            "pages": 8,
+            "size": "0x8000"
+          },
+          {
+            "base": "0x100000",
+            "pages": 1,
+            "size": "0x1000"
+          }
+        ],
+        "encoded_descriptor_size": 48,
+        "expected": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 1,
+          "exact": 0,
+          "matches": 1
+        },
+        "passed": true,
+        "raw_matches": [
+          {
+            "base": 7831552,
+            "flags": 3,
+            "size": 32768
+          }
+        ],
+        "writer_match_count": 1,
+        "xnu_parse": {
+          "blocker": "exact-descriptor-absent",
+          "capture": 1,
+          "cover": 1,
+          "crc": 3843085078,
+          "descriptor_count": 2,
+          "exact": 0,
+          "match_count": 1,
+          "overflow": 0,
+          "result": "ok",
+          "tag": 1234605616436508552,
+          "tag_flags": 0
+        }
+      }
+    }
+  }
+}

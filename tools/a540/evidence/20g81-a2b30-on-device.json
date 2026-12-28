@@ -77,6 +77,20 @@
   },
   "result": "rejected",
   "schema": 1,
+  "separated_dimensions": {
+    "final_uefi_memory_map_coverage": {
+      "evidence": "descriptor_count=63 matches=0 exact=0 cover=0; done result=rejected",
+      "result": "miss"
+    },
+    "ownership": {
+      "evidence": "pair=unavailable owner=0 pred=0 global=0; no predecessor, firmware-exclusion, or GPU-ring ownership proof",
+      "result": "unknown"
+    },
+    "v2_delivery_and_crc": {
+      "evidence": "corr result=ok ver=2 taglo=018f3bee taghi=be7a58d4 crc=55ee8764 flags=0; record length=184",
+      "result": "pass"
+    }
+  },
   "source_commit": "f91c9f24c4eea6c535b9507a046b791035c24e3e",
   "stability": {
     "data_store_line": "t=11102261071 CheeseburgerUfs: Data store mode=2 lba=19015354 blocks=10486081 bytes=42950987776",
