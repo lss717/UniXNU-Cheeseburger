@@ -88,6 +88,22 @@ The files are intentionally split:
   mode fields, not the v1.3 alias pairs); it does not prove baud rate, pad
   mux, power, BAM, CTS or WCN3990. A read failure or all-ones sentinel is a
   recoverable stop and still restores the clock baseline.
+- `scripts/cheeseburger_bt_power_probe.py` is the B3c Android-side, read-only
+  power/pin evidence tool.  `capture` uses only a fixed allow-list of `adb`
+  read commands (no `su`, `setprop`, settings/rfkill writes, debugfs mounts or
+  device writes) to summarize the live FDT Bluetooth supplies, regulator
+  state/use-count and downstream `regulator_summary`, separate Bluetooth/Wi-Fi
+  rfkill/net state, clock and GPIO45-48 pinmux debugfs excerpts, and sanitized
+  dmesg/logcat excerpts.  Raw FDT, boot_id, device serial and MACs are never
+  persisted.  `diff` requires the same boot hash and expected cheeseburger
+  board across an off-before / on / off-after triplet and reports whether S3
+  or S4 gained and released a software use-count delta.  It explicitly marks
+  shared rails, missing/denied nodes and physical voltage identity as unknown;
+  sysfs/debugfs cannot prove a microvolt measurement or that two regulator
+  objects are the same board input.  The static reference records the audited
+  vendor `qca,bt-vdd-io-supply -> pm8998_s3 (1.352V)` versus mainline
+  `vddio-supply -> vreg_s4a_1p8 (1.8V)` mismatch and the per-pin TX/RX/CTS/RFR
+  back-feed preconditions; it never changes pinmux or power.
 - `bt_b2_tlmm.h` is the B2 read-only TLMM snapshot model for GPIO45-48
   (BLSP1 UART3). `pinctrl-msm8998.c` puts GPIO45-48 on the EAST tile
   (`0x900000`), `0x1000` stride, ctl at +0 and io at +4, so the window is
@@ -118,6 +134,11 @@ and the PVT1 `blsp1_uart3_on` / sleep words.
 branch status nibble decode (0x0/0x2 on, 0x8 off), BCR reset bit, RCG root
 enable/status and CFG src/div/MND decode.
 
+`tests/build/test_cheeseburger_bt_power_probe.py` covers the fixed read-only
+allow-list, FDT/regulator/rfkill/pinctrl parsing, serial/boot-id/MAC
+redaction, permission-denied unknown states, same-boot/board rejection, and
+shared S3 versus distinct S4 use-count/state deltas.
+
 `tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
@@ -138,6 +159,22 @@ zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /t
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3b_uart3_clock.c -o /tmp/bt_b3b_uart3_clock
 /tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock
 ```
+
+B3c Android capture is intentionally manual around the Bluetooth toggle (the
+tool never toggles radios and never invokes `su`):
+
+```sh
+python scripts/cheeseburger_bt_power_probe.py capture --phase off-before --output off-before.json
+# user enables Bluetooth manually
+python scripts/cheeseburger_bt_power_probe.py capture --phase on --output on.json
+# user disables Bluetooth manually
+python scripts/cheeseburger_bt_power_probe.py capture --phase off-after --output off-after.json
+python scripts/cheeseburger_bt_power_probe.py diff --off-before off-before.json --on on.json --off-after off-after.json --output diff.json
+```
+
+If the active adb shell lacks permission to read debugfs, the capture records
+`denied`/`missing` and the diff reports unknown instead of inferring a rail.
+The capture never stores the transient `--serial` value, boot ID or raw FDT.
 
 The host tests do not establish WCN3990 UART pins, power, firmware, IBS on a
 real wire, a measured controller version or any device result. B0 resource
