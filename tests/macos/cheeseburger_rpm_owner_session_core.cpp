@@ -91,6 +91,41 @@ static RpmSessionPollResult poll(FakeRpmRing &fake,
     return session.pollOne();
 }
 
+struct DiagnosticIo {
+    FakeRpmRing *ring;
+};
+
+static uint32_t diagnosticRead32(void *context, uint32_t offset)
+{
+    DiagnosticIo *io = static_cast<DiagnosticIo *>(context);
+    if (io == nullptr || io->ring == nullptr) return 0u;
+    return FakeRpmRing::read32(io->ring, offset);
+}
+
+static void diagnosticWrite32(void *context, uint32_t offset, uint32_t value)
+{
+    DiagnosticIo *io = static_cast<DiagnosticIo *>(context);
+    if (io == nullptr || io->ring == nullptr) return;
+    FakeRpmRing::write32(io->ring, offset, value);
+}
+
+static void diagnosticBarrier(void *)
+{
+}
+
+static bool diagnosticNotifyIrq(void *context)
+{
+    DiagnosticIo *io = static_cast<DiagnosticIo *>(context);
+    if (io == nullptr || io->ring == nullptr) return false;
+    return FakeRpmRing::notifyIrq(io->ring);
+}
+
+static RpmRingOps makeDiagnosticOps(DiagnosticIo *io)
+{
+    return {io, &diagnosticRead32, &diagnosticWrite32,
+            &diagnosticBarrier, &diagnosticNotifyIrq};
+}
+
 static void establishOpen(FakeRpmRing &fake, RpmOwnerSessionCore &session,
                           uint32_t rcid = 3u, bool production = false)
 {
@@ -538,7 +573,161 @@ int main()
         session.unbind();
     }
 
+    // Native diagnostic-wrapper boundary: the scope owns its IO context.
+    // A rejected re-entrant bind against another mapping must neither replace
+    // the outer context nor consume/write the second mapping.  After the outer
+    // scope closes, the unbound session performs zero MMIO.
+    {
+        FakeRpmRing ring_a;
+        FakeRpmRing ring_b;
+        DiagnosticIo source_a{&ring_a};
+        DiagnosticIo source_b{&ring_b};
+        RpmOwnerSessionCore session;
+        {
+            RpmDiagnosticSessionScope<DiagnosticIo> outer(
+                session, source_a, ring_a.layout, &makeDiagnosticOps);
+            assert(outer.ok());
+            assert(session.bound());
+            // Mutating the caller's source after construction must not alter
+            // the context retained by the active scope.
+            source_a.ring = &ring_b;
+            {
+                RpmDiagnosticSessionScope<DiagnosticIo> inner(
+                    session, source_b, ring_b.layout, &makeDiagnosticOps);
+                assert(!inner.ok());
+            }
+            assert(session.bound());
+            assert(ring_b.read_calls == 0u && ring_b.write_calls == 0u &&
+                   ring_b.irq_calls == 0u);
+
+            const uint32_t a_reads = ring_a.read_calls;
+            (void)session.rxAvailable();
+            assert(ring_a.read_calls > a_reads);
+            assert(ring_b.read_calls == 0u && ring_b.write_calls == 0u &&
+                   ring_b.irq_calls == 0u);
+
+            uint32_t version[2] = {};
+            buildRpmVersionRequest(version);
+            const uint32_t a_writes = ring_a.write_calls;
+            const uint32_t a_irqs = ring_a.irq_calls;
+            const RpmTxResult tx = session.sendFrame(version, sizeof(version));
+            assert(tx.reason == RpmTxReason::Published);
+            assert(tx.head_published && tx.irq_attempted && tx.irq_ok);
+            assert(ring_a.write_calls > a_writes);
+            assert(ring_a.irq_calls == a_irqs + 1u);
+            assert(ring_b.read_calls == 0u && ring_b.write_calls == 0u &&
+                   ring_b.irq_calls == 0u);
+        }
+        assert(!session.bound());
+        const uint32_t a_reads = ring_a.read_calls;
+        const uint32_t a_writes = ring_a.write_calls;
+        const uint32_t a_irqs = ring_a.irq_calls;
+        const RpmSessionPollResult stopped = session.pollOne();
+        assert(stopped.status == RpmSessionPollStatus::Stopped);
+        assert(ring_a.read_calls == a_reads &&
+               ring_a.write_calls == a_writes &&
+               ring_a.irq_calls == a_irqs);
+        assert(!session.productionTransport().valid());
+    }
+
+    // Cross-poll VERSION/OPEN handshake using one short-lived diagnostic
+    // scope per mapping.  TX publication/IRQ, the peer's observed frames, and
+    // the peer OPEN_ACK are separate events.  Repeated polling does not move
+    // the RX tail twice; openReady becomes true only after the local open mark
+    // is made while the same binding is still live.
+    {
+        FakeRpmRing fake;
+        DiagnosticIo io{&fake};
+        RpmOwnerSessionCore session;
+        uint32_t our_version[2] = {};
+        buildRpmVersionRequest(our_version);
+        {
+            RpmDiagnosticSessionScope<DiagnosticIo> scope(
+                session, io, fake.layout, &makeDiagnosticOps);
+            assert(scope.ok());
+            const RpmTxResult tx =
+                session.sendFrame(our_version, sizeof(our_version));
+            assert(tx.reason == RpmTxReason::Published);
+            assert(tx.head_published && tx.irq_attempted && tx.irq_ok);
+            session.markVersionRequestSent();
+        }
+        assert(!session.bound());
+        assert(fake.irq_calls == 1u);
+        // The peer consumed our VERSION request before replying.
+        fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
+
+        uint32_t peer_version[2] = {};
+        buildRpmVersionRequest(peer_version);
+        fake.pushRx(peer_version, 2u);
+        const uint32_t rx_tail_before = fake.raw(fake.layout.rx);
+        uint32_t rx_tail_after = 0u;
+        {
+            RpmDiagnosticSessionScope<DiagnosticIo> scope(
+                session, io, fake.layout, &makeDiagnosticOps);
+            assert(scope.ok());
+            const RpmSessionPollResult version_poll = session.pollOne();
+            assert(version_poll.status == RpmSessionPollStatus::Committed);
+            assert(version_poll.has_ack && version_poll.ack_marked_sent);
+            assert(version_poll.ack_tx.reason == RpmTxReason::Published);
+            assert(version_poll.ack_tx.irq_attempted &&
+                   version_poll.ack_tx.irq_ok);
+            rx_tail_after = fake.raw(fake.layout.rx);
+            assert(rx_tail_after == wrapOffset(rx_tail_before, 8u,
+                                               fake.layout.rxBytes));
+            const uint32_t writes = fake.write_calls;
+            const RpmSessionPollResult empty = session.pollOne();
+            assert(empty.status == RpmSessionPollStatus::NoFrame);
+            assert(fake.raw(fake.layout.rx) == rx_tail_after);
+            assert(fake.write_calls == writes);
+
+            const std::vector<uint32_t> peer_open =
+                openFrame(4u, "rpm_requests", 13u);
+            push(fake, peer_open);
+            const RpmSessionPollResult open_poll = session.pollOne();
+            assert(open_poll.status == RpmSessionPollStatus::Committed);
+            assert(open_poll.has_ack && open_poll.ack_marked_sent);
+            assert(open_poll.ack_tx.reason == RpmTxReason::Published);
+            assert(open_poll.ack_tx.irq_ok);
+            rx_tail_after = fake.raw(fake.layout.rx);
+        }
+        assert(!session.bound());
+        // Peer consumed the two ACK frames before our local OPEN is sent.
+        fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
+
+        uint32_t local_open[6] = {};
+        buildRpmLocalOpenRequest(local_open);
+        {
+            RpmDiagnosticSessionScope<DiagnosticIo> scope(
+                session, io, fake.layout, &makeDiagnosticOps);
+            assert(scope.ok());
+            const RpmTxResult open_tx =
+                session.sendFrame(local_open, sizeof(local_open));
+            assert(open_tx.reason == RpmTxReason::Published);
+            assert(open_tx.head_published && open_tx.irq_ok);
+            assert(session.markLocalOpenSent());
+        }
+        assert(!session.bound());
+        fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
+
+        uint32_t open_ack[2] = {};
+        buildRpmOpenAck(1u, open_ack);
+        fake.pushRx(open_ack, 2u);
+        {
+            RpmDiagnosticSessionScope<DiagnosticIo> scope(
+                session, io, fake.layout, &makeDiagnosticOps);
+            assert(scope.ok());
+            const RpmSessionPollResult ack_poll = session.pollOne();
+            assert(ack_poll.status == RpmSessionPollStatus::Committed);
+            assert(ack_poll.frame_committed);
+            assert(session.openReady());
+        }
+        assert(!session.bound());
+        assert(fake.raw(fake.layout.rx) ==
+               wrapOffset(rx_tail_after, 8u, fake.layout.rxBytes));
+    }
+
     std::puts("PASS: GPU-A2b.21 RPM owner session regressions");
     std::puts("PASS: GPU-A2b.22 RPM session lifetime and generation regressions");
+    std::puts("PASS: GPU-A2b.23 diagnostic scope ownership and handshake regressions");
     return 0;
 }

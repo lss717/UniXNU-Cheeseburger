@@ -1105,7 +1105,6 @@ struct W1RpmRingIo {
     uintptr_t toc;
 };
 
-static W1RpmRingIo w1RpmSessionIo = {};
 static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
 static uint32_t w1RpmRead32(void *context, uint32_t offset)
@@ -1146,25 +1145,40 @@ static rpmring::RpmRingOps w1RpmMakeOps(W1RpmRingIo *io)
             &w1RpmNotifyIrq};
 }
 
-static rpmring::RpmRingOps w1RpmBindSession(uintptr_t reg, uintptr_t irq,
-                                            uintptr_t toc = 0u)
-{
-    w1RpmSessionIo = {reg, irq, toc};
-    return w1RpmMakeOps(&w1RpmSessionIo);
-}
+// The diagnostic binding owns its MMIO context by value.  This is the same
+// lifetime rule as RpmDiagnosticSessionScope, but keeps the Native call sites
+// compact and logs the completed bind/unbind pair after the mapping is still
+// live.  A rejected re-entrant bind therefore cannot replace the context used
+// by the outer scope.
+class W1RpmSessionScope {
+public:
+    W1RpmSessionScope(const char *op, uintptr_t reg, uintptr_t irq,
+                      uintptr_t toc, const cb_smem::RpmLayout &layout)
+        : op_(op), io_{reg, irq, toc},
+          scope_(w1RpmOwnerSession, io_, layout, &w1RpmMakeOps),
+          bind_ok_(scope_.ok())
+    {
+    }
 
-struct W1RpmSessionScope {
-    bool active;
-    W1RpmSessionScope(const rpmring::RpmRingOps &ops,
-                      const cb_smem::RpmLayout &layout)
-        : active(w1RpmOwnerSession.bind(ops, layout)) {}
     ~W1RpmSessionScope()
     {
-        if (active) w1RpmOwnerSession.unbind();
+        const bool unbound = scope_.close();
+        IOLog("CB-RG op=%s bind=%u unbind=%u gen=%u ep=%u\n",
+              op_, unsigned(bind_ok_), unsigned(unbound),
+              w1RpmOwnerSession.ownerGeneration(),
+              w1RpmOwnerSession.bindingEpoch());
     }
+
     W1RpmSessionScope(const W1RpmSessionScope &) = delete;
     W1RpmSessionScope &operator=(const W1RpmSessionScope &) = delete;
-    bool ok() const { return active; }
+
+    bool ok() const { return bind_ok_; }
+
+private:
+    const char *op_;
+    W1RpmRingIo io_;
+    rpmsession::RpmDiagnosticSessionScope<W1RpmRingIo> scope_;
+    bool bind_ok_;
 };
 static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 {
@@ -1398,7 +1412,8 @@ static void w1RpmVersion(unsigned sample)
 }
 
 static unsigned w1RpmOpenPhase = 0;
-static unsigned w1RpmPeerVersion = 0, w1RpmVersionAckSent = 0, w1RpmVersioned = 0;
+static unsigned w1RpmPeerVersion = 0, w1RpmPeerVersionAck = 0;
+static unsigned w1RpmVersionAckSent = 0, w1RpmVersioned = 0;
 static unsigned w1RpmRemoteOpen = 0, w1RpmOpenAckSent = 0;
 static unsigned w1RpmLocalOpenSent = 0, w1RpmOwnOpened = 0;
 static unsigned w1RpmOpenReady = 0;
@@ -1422,22 +1437,42 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
     return rc;
 }
 
-static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
+static unsigned w1RpmTxAppend(unsigned sample, const char *op,
+                              uintptr_t reg, uintptr_t irq,
                               const cb_smem::RpmLayout &r,
-                              const uint32_t *words, uint32_t bytes)
+                              const uint32_t *words, uint32_t bytes,
+                              bool mark_version = false,
+                              bool mark_local_open = false,
+                              bool *mark_ok = nullptr)
 {
-    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    W1RpmSessionScope sessionScope(ops, r);
-    if (!sessionScope.ok()) return 0u;
-    return w1RpmOwnerSession.sendFrame(words, bytes).legacy_code;
+    if (mark_ok != nullptr) *mark_ok = false;
+    W1RpmSessionScope sessionScope(op, reg, irq, 0u, r);
+    if (!sessionScope.ok()) {
+        IOLog("CB-RP n=%u op=%s bind=0\n", sample, op);
+        return 0u;
+    }
+    const rpmring::RpmTxResult tx = w1RpmOwnerSession.sendFrame(words, bytes);
+    bool marked = !(mark_version || mark_local_open);
+    if (tx.reason == rpmring::RpmTxReason::Published) {
+        if (mark_version) {
+            w1RpmOwnerSession.markVersionRequestSent();
+            marked = true;
+        }
+        if (mark_local_open)
+            marked = w1RpmOwnerSession.markLocalOpenSent();
+    }
+    if (mark_ok != nullptr) *mark_ok = marked;
+    IOLog("CB-RP n=%u op=%s tx=%u pub=%u irqA=%u irqOk=%u mark=%u\n",
+          sample, op, tx.legacy_code, unsigned(tx.head_published),
+          unsigned(tx.irq_attempted), unsigned(tx.irq_ok), unsigned(marked));
+    return tx.legacy_code;
 }
 
 static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
                           const cb_smem::RpmLayout &r, unsigned &messages,
                           unsigned &bad)
 {
-    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    W1RpmSessionScope sessionScope(ops, r);
+    W1RpmSessionScope sessionScope("poll", reg, irq, 0u, r);
     if (!sessionScope.ok()) {
         IOLog("CB-WV n=%u owner-bind-failed\n", sample);
         bad = 1;
@@ -1489,15 +1524,23 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
         if (dispatch.action == RpmOwnerDispatchAction::SendVersionAck) {
             w1RpmPeerVersion = 1;
             w1RpmVersioned = 1;
-            IOLog("CB-WV n=%u m=%u verAck=%u\n", sample, messages,
-                  result.ack_tx.legacy_code);
+            IOLog("CB-WV n=%u m=%u verAck=%u pub=%u irqA=%u irqOk=%u mark=%u\n",
+                  sample, messages, result.ack_tx.legacy_code,
+                  unsigned(result.ack_tx.head_published),
+                  unsigned(result.ack_tx.irq_attempted),
+                  unsigned(result.ack_tx.irq_ok),
+                  unsigned(result.ack_marked_sent));
             if (result.ack_marked_sent) w1RpmVersionAckSent = 1;
             else bad = 1;
         } else if (dispatch.action == RpmOwnerDispatchAction::SendOpenAck) {
             w1RpmRemoteOpen = 1;
             w1RpmRcid = dispatch.ack_rcid;
-            IOLog("CB-WV n=%u m=%u openAck=%u rcid=%u\n", sample, messages,
-                  result.ack_tx.legacy_code, dispatch.ack_rcid);
+            IOLog("CB-WV n=%u m=%u openAck=%u pub=%u irqA=%u irqOk=%u mark=%u rcid=%u\n",
+                  sample, messages, result.ack_tx.legacy_code,
+                  unsigned(result.ack_tx.head_published),
+                  unsigned(result.ack_tx.irq_attempted),
+                  unsigned(result.ack_tx.irq_ok),
+                  unsigned(result.ack_marked_sent), dispatch.ack_rcid);
             if (result.ack_marked_sent) w1RpmOpenAckSent = 1;
             else bad = 1;
         } else if (classified.kind ==
@@ -1507,6 +1550,7 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
         } else if (classified.kind ==
                    cheeseburger_rpm_rx::RpmRxFrameKind::VersionAck) {
             w1RpmVersioned = 1;
+            w1RpmPeerVersionAck = 1;
         } else if (classified.kind ==
                    cheeseburger_rpm_rx::RpmRxFrameKind::OpenAck) {
             w1RpmOwnOpened = 1;
@@ -1529,6 +1573,11 @@ static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
               w1RpmOwnerSession.rxAvailable());
         bad = 1;
     }
+    IOLog("CB-RP n=%u op=poll frames=%u bad=%u peerVerReq=%u peerVerAck=%u localVerAck=%u peerOpenReq=%u localOpenAck=%u peerOpenAck=%u gen=%u ep=%u\n",
+          sample, messages, bad, w1RpmPeerVersion, w1RpmPeerVersionAck,
+          w1RpmVersionAckSent, w1RpmRemoteOpen, w1RpmOpenAckSent,
+          w1RpmOwnOpened, w1RpmOwnerSession.ownerGeneration(),
+          w1RpmOwnerSession.bindingEpoch());
 }
 
 static void w1RpmOpen(unsigned sample)
@@ -1578,15 +1627,10 @@ static void w1RpmOpen(unsigned sample)
             return;
         }
         const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
-        const unsigned send = w1RpmSendFrame(io.reg, irq, r, 0,
-                                             cb_smem::rpmHeader(0, 1), 0);
-        if (send == 3) {
-            w1RpmOpenPhase = 1;
-            const rpmring::RpmRingOps sessionOps = w1RpmBindSession(io.reg, irq, 0u);
-            W1RpmSessionScope sessionScope(sessionOps, r);
-            if (sessionScope.ok())
-                w1RpmOwnerSession.markVersionRequestSent();
-        }
+        const uint32_t version[2] = {cb_smem::rpmHeader(0, 1), 0u};
+        const unsigned send = w1RpmTxAppend(sample, "version", io.reg, irq,
+                                             r, version, sizeof(version), true);
+        if (send == 3) w1RpmOpenPhase = 1;
         const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
         const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WV n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
@@ -1620,12 +1664,15 @@ static void w1RpmOpen(unsigned sample)
             cb_smem::rpmHeader(2, 1), 13u,
             0x5f6d7072u, 0x75716572u, 0x73747365u, 0u
         };
-        const unsigned st = w1RpmTxAppend(io.reg, irq, r, open, sizeof(open));
-        IOLog("CB-WV n=%u openSend=%u lcid=1 rcid=%u\n", sample, st, w1RpmRcid);
-        if (st == 3) {
+        bool mark_ok = false;
+        const unsigned st = w1RpmTxAppend(sample, "open", io.reg, irq, r,
+                                          open, sizeof(open), false, true,
+                                          &mark_ok);
+        IOLog("CB-WV n=%u openSend=%u openMark=%u lcid=1 rcid=%u\n",
+              sample, st, unsigned(mark_ok), w1RpmRcid);
+        if (st == 3 && mark_ok) {
             w1RpmLocalOpenSent = 1;
             w1RpmOpenPhase = 2;
-            w1RpmOwnerSession.markLocalOpenSent();
         } else {
             bad = 1;
         }
@@ -1642,6 +1689,12 @@ static void w1RpmOpen(unsigned sample)
           messages, bad, w1RpmVersioned, w1RpmPeerVersion, w1RpmVersionAckSent,
           w1RpmRemoteOpen, w1RpmRcid, w1RpmOpenAckSent, w1RpmLocalOpenSent,
           w1RpmOwnOpened, unsigned(ready));
+    IOLog("CB-RP n=%u op=done ready=%u peerVerAck=%u peerOpenAck=%u localVerAck=%u localOpenAck=%u rxTail=%x/%x bound=%u gen=%u ep=%u\n",
+          sample, unsigned(ready), w1RpmPeerVersionAck, w1RpmOwnOpened,
+          w1RpmVersionAckSent, w1RpmOpenAckSent, afterRx.tail, afterRx.head,
+          unsigned(w1RpmOwnerSession.bound()),
+          w1RpmOwnerSession.ownerGeneration(),
+          w1RpmOwnerSession.bindingEpoch());
     irqMap->release();
     map->release();
 }
@@ -1708,8 +1761,7 @@ static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
                                  uintptr_t irq,
                                  const cb_smem::RpmLayout &r, uint32_t expectId)
 {
-    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
-    W1RpmSessionScope sessionScope(ops, r);
+    W1RpmSessionScope sessionScope("request-poll", reg, irq, 0u, r);
     if (!sessionScope.ok()) return 2u;
     for (unsigned guard = 0; guard < 8; ++guard) {
         const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
@@ -1806,7 +1858,8 @@ static void w1RpmRequest(unsigned sample)
         0x6c766c76u, 4u, 0u
     };
     w1RpmRequestSent = 1;
-    const unsigned send = w1RpmTxAppend(io.reg, irq, r, request, sizeof(request));
+    const unsigned send = w1RpmTxAppend(sample, "request", io.reg, irq, r,
+                                         request, sizeof(request));
     IOLog("CB-WX n=4 send=%u msg=%u type=zzzz chunk=40\n", send, msgId);
     if (send != 3) {
         irqMap->release();
@@ -1847,7 +1900,8 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         type, id, 12u,
         key, 4u, value
     };
-    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    unsigned send = w1RpmTxAppend(sample, "vote", reg, irq, r,
+                                   request, sizeof(request));
     IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
           sample, send, msgId, type, value);
     if (send != 3) {
@@ -3264,6 +3318,11 @@ void inputThread(void *context, wait_result_t)
     uint32_t probe = 0;
     if (!a2b14_guard_selected &&
         PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
+        // w1=18 is the isolated VERSION/OPEN handshake experiment.  The older
+        // numeric probes also ran the shared Wi-Fi-kext, SMEM/GCC and service
+        // discovery paths below; keep those out of the handshake experiment so
+        // its only MMIO is the mapped RPM ring/TOC and IRQ doorbell.
+        const bool rpmHandshakeOnly = probe == 18;
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
             "IO80211APIUserClient", "AppleBCMWLANCore"};
@@ -3289,7 +3348,7 @@ void inputThread(void *context, wait_result_t)
             IOLog("CB-W1 sample=%u peak=%u sb=%d wifid=%d configd=%d\n",
                   sample, __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE),
                   seen.springboard, seen.wifid, seen.configd);
-            if (probe >= 5) {
+            if (probe >= 5 && !rpmHandshakeOnly) {
                 IOLog("CB-WG n=%u prefs=%d\n", sample, seen.preferences);
             }
             if (probe == 13) observeMss(sample);
@@ -3322,22 +3381,26 @@ void inputThread(void *context, wait_result_t)
                                   probe >= 31 && probe <= 34,
                                   probe >= 32 && probe <= 34,
                                   probe == 33 || probe == 34, probe == 34);
-                w1Load(sample);
-                if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
-                if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                if (!rpmHandshakeOnly) {
+                    w1Load(sample);
+                    if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                    if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                }
             }
-            for (const char *name : classes) {
-                const OSSymbol *sym = OSSymbol::withCString(name);
-                if (!sym) continue;
-                bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
-                sym->release();
-                OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
-                IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
-                IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
-                      sample, name, unsigned(registered), unsigned(query != nullptr),
-                      unsigned(service != nullptr));
-                if (service) service->release();
-                if (query) query->release();
+            if (!rpmHandshakeOnly) {
+                for (const char *name : classes) {
+                    const OSSymbol *sym = OSSymbol::withCString(name);
+                    if (!sym) continue;
+                    bool registered = OSMetaClass::getMetaClassWithName(sym) != nullptr;
+                    sym->release();
+                    OSDictionary *query = registered ? IOService::serviceMatching(name) : nullptr;
+                    IOService *service = query ? IOService::copyMatchingService(query) : nullptr;
+                    IOLog("CB-W1 sample=%u name=%s meta=%u query=%u service=%u\n",
+                          sample, name, unsigned(registered), unsigned(query != nullptr),
+                          unsigned(service != nullptr));
+                    if (service) service->release();
+                    if (query) query->release();
+                }
             }
         }
     }

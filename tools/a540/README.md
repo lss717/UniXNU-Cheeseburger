@@ -285,3 +285,14 @@ frame: version/open handshake frames are identified strictly, `cmd=9/12` chunks
 remain `DataChunk` unless a final `cmd=9` chunk passes `parseRpmReply`, and all
 malformed/truncated/open-name/id mismatches fail closed. It has no MMIO, TX/RX
 index, IRQ or tail-commit code and is not wired into Native or Wi-Fi.
+
+
+The A2b.23 isolated handshake preparation is in
+[A540-GPU-A2B23-RPM-HANDSHAKE-PREP.md](A540-GPU-A2B23-RPM-HANDSHAKE-PREP.md).
+It removes the shared static diagnostic MMIO context in favor of a scope-owned
+context, unbinds before mapping release, and exercises the same template in a
+host re-entry/old-handle/cross-poll-handshake regression. It also suppresses
+the old `w1=18` common side paths (Wi-Fi kext loading, SMEM/GCC reads and
+service enumeration) so the selected experiment is limited to the RPM TOC/ring,
+IRQ doorbell and VERSION/OPEN frames. This is a queue-mutating diagnostic, not
+a read-only or production write path; no on-device result is claimed here.

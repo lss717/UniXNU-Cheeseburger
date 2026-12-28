@@ -533,4 +533,47 @@ inline RpmReceiveStatus RpmTransportLease::receive(
     return session_->leaseReceive(owner_generation_, binding_epoch_, words,
                                   capacity_words, word_count);
 }
+// RAII binding for the W1 diagnostic role.  The scope owns a private copy of
+// the IO context, so a rejected re-entrant binding cannot overwrite or dangle
+// the context retained by an already-active outer scope.
+template <typename IoContext>
+class RpmDiagnosticSessionScope {
+public:
+    using MakeOpsFn = RpmRingOps (*)(IoContext *);
+
+    RpmDiagnosticSessionScope(RpmOwnerSessionCore &session,
+                              const IoContext &io,
+                              const cb_smem::RpmLayout &layout,
+                              MakeOpsFn make_ops)
+        : session_(&session), io_(io), active_(false)
+    {
+        if (make_ops != nullptr)
+            active_ = session_->bind(make_ops(&io_), layout);
+    }
+
+    bool close()
+    {
+        if (!active_) return false;
+        active_ = false;
+        session_->unbind();
+        return true;
+    }
+
+    ~RpmDiagnosticSessionScope()
+    {
+        (void)close();
+    }
+
+    RpmDiagnosticSessionScope(const RpmDiagnosticSessionScope &) = delete;
+    RpmDiagnosticSessionScope &operator=(
+        const RpmDiagnosticSessionScope &) = delete;
+
+    bool ok() const { return active_; }
+    const IoContext &io() const { return io_; }
+
+private:
+    RpmOwnerSessionCore *session_;
+    IoContext io_;
+    bool active_;
+};
 }  // namespace cheeseburger_rpm_owner_session

@@ -27,20 +27,23 @@ class CheeseburgerGpuA2B22Tests(unittest.TestCase):
     def test_native_unbinds_before_map_release_on_all_session_paths(self):
         native = (ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp').read_text(
             encoding='utf-8')
-        self.assertEqual(native.count('w1RpmOwnerSession.bind('), 1)
-        for token in ('struct W1RpmSessionScope',
-                      ': active(w1RpmOwnerSession.bind(ops, layout))',
-                      'if (active) w1RpmOwnerSession.unbind();',
-                      'W1RpmSessionScope sessionScope(ops, r);',
-                      'W1RpmSessionScope sessionScope(sessionOps, r);',
-                      'W1RpmSessionScope sessionScope(ops, r);'):
+        # A2b.23 replaced the shared static context with a scope-owned context
+        # and the reusable RpmDiagnosticSessionScope template.
+        self.assertEqual(native.count('w1RpmOwnerSession.bind('), 0)
+        for token in ('class W1RpmSessionScope',
+                      'rpmsession::RpmDiagnosticSessionScope<W1RpmRingIo>',
+                      'const bool unbound = scope_.close();',
+                      'W1RpmSessionScope sessionScope("poll", reg, irq, 0u, r);',
+                      'W1RpmSessionScope sessionScope("request-poll", reg, irq, 0u, r);'):
             self.assertIn(token, native)
         for forbidden in ('enableProduction(', 'MxVoteManager',
-                          'RpmSingleReaderChannel', 'SharedRpmOwner'):
+                          'RpmSingleReaderChannel', 'SharedRpmOwner',
+                          'static W1RpmRingIo w1RpmSessionIo',
+                          'static rpmring::RpmRingOps w1RpmBindSession'):
             self.assertNotIn(forbidden, native)
-        # The only session bind is the scope constructor; callers cannot leave
-        # a callback live while releasing their IOMemoryMap.
-        self.assertEqual(native.count('w1RpmOwnerSession.bind('), 1)
+        # Native has no raw bind; the scope template owns the IO context and
+        # unbinds before its destructor returns to the caller's map lifetime.
+        self.assertNotIn('w1RpmBindSession', native)
 
     def test_host_regression_covers_unbind_reentry_generation_and_w1_conflict(self):
         test = (ROOT / 'tests/macos/cheeseburger_rpm_owner_session_core.cpp').read_text(
