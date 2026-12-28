@@ -7,10 +7,12 @@
     "python_vs_cpp_ring_equal": true,
     "python_vs_cpp_v0_equal": true,
     "python_vs_cpp_v1_equal": true,
-    "python_vs_cpp_v2_equal": true
+    "python_vs_cpp_v2_equal": true,
+    "python_vs_cpp_v31_equal": true
   },
   "cpp_host_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
   "cpp_v2_output_sha256": "c75eaafb3dda4e3dfc5716610f046f6c76d9083b700b64bf7f1afdb1836c042c",
+  "cpp_v31_output_sha256": "ac99bf699c79930ac2020228a95f6f8c46f49cd32a765dfc314324b92c0c20ca",
   "kind": "a5xx-host-cpp-core-differential",
   "mesa_semantics": {
     "blit_event": 30,
@@ -54,23 +56,39 @@
     "fixed_v2_marker_iova_format": "<case-base>+0x800000",
     "fixed_v2_max_target_bytes": 262144,
     "fixed_v2_ring_dwords": 64,
+    "fixed_v31_compiled_program_not_ir3_execution": true,
+    "fixed_v31_program_binary_sha256": {
+      "fs": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+      "vs": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece"
+    },
+    "fixed_v31_ring_dwords": 512,
+    "fixed_v31_shader_object_packets": [
+      151,
+      158
+    ],
+    "fixed_v31_stream_dwords": 344,
+    "fixed_v31_target_bytes": 11840,
     "hardware": false,
     "no_allocations": true,
     "no_arbitrary_physical_address_api": true,
     "no_user_submission_api": true,
     "pixels": false
   },
-  "python_vector_sha256": "0f90105675b67c0383d06bb08c3f75eb1c830e13e26346cd3e0ed4b300b0ec3e",
+  "python_vector_sha256": "7565874b0458fa3c58c8a43540c19f01139a8cba5b805b30a5bad9def57b13ec",
   "schema": 1,
   "source_sha256": {
-    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "81b4098e2accb6ded201d12f823da860e5cb76920c220478dfddb2cfcd53a1af",
-    "kits/AdrenoPM4/AdrenoA5xxHost.h": "3c8d189de6e204332ffb40c1b6e9d5f5d280872c9b34dba7e7d9a65089abc04f",
+    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "346d66588c50742f2e684140423555cd09cfaf5918da2097b97037ec041f1159",
+    "kits/AdrenoPM4/AdrenoA5xxHost.h": "2efaa9e0947aae9b502a7cf5c7a0445d60bf42569a9064f84b90f3f2ba94f250",
     "kits/AdrenoPM4/AdrenoA5xxV2.cpp": "d8f1cc43039cba0900f0a0fde9399cee3d471950e7860c44e83fb1bbbb798114",
     "kits/AdrenoPM4/AdrenoA5xxV2.h": "ae6bea1ba627cd37ba057ec0ac7a975bd95099eb24f1ddfb826aad5d4ba63bdf",
+    "kits/AdrenoPM4/AdrenoA5xxV31.cpp": "79ec298037ccc359aea1dbb216e38f9d2b914bd9c80e751368847017ff7a2626",
+    "kits/AdrenoPM4/AdrenoA5xxV31.h": "75cecc17d2a7d70809c51da81de0ccf58c0963184c4b1116c9b0c4d268e7a029",
+    "kits/AdrenoPM4/AdrenoA5xxV31Program.h": "281bf58cfb5dfecc0183012d3f2646033bab5847da3132f2ec4643f938171ad2",
     "kits/AdrenoPM4/AdrenoPM4.c": "c4b0227859a1e771c5f349524b718b08444f518ef960bfa4b50f6fd4ab30ad2f",
     "kits/AdrenoPM4/AdrenoPM4.h": "86f4e84eece0f2e67f786d03cea8b82c696377fc5af9f890dd164bbfe24abd29",
     "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5",
-    "kits/AdrenoPM4/test_a5xx_v2_host.cpp": "392e2251508aa40acfd3176f08f8b5aa08a25ff19a73128943cfa36d97a43dae"
+    "kits/AdrenoPM4/test_a5xx_v2_host.cpp": "392e2251508aa40acfd3176f08f8b5aa08a25ff19a73128943cfa36d97a43dae",
+    "kits/AdrenoPM4/test_a5xx_v31_host.cpp": "174c37d6d7e832f6f470e4f0ae190c470e0e3e5d2d2c81e755f45833ccadf9c7"
   },
   "status": "host-only-pass",
   "v2_differential": {
@@ -94,5 +112,21 @@
       "stream_dwords": 54,
       "stream_sha256": "2932ddad7452eb42f8780745db5d091125b10d7a77ec83660ac8b3a033d61f8b"
     }
+  },
+  "v31_differential": {
+    "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+    "python_vs_cpp_v31_equal": true,
+    "reference_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+    "resource_alias_and_ownership_negatives": true,
+    "ring_wrap_pad_index": 400,
+    "ring_wrap_pad_skip": 111,
+    "row_tail_bytes": 68,
+    "shader_object_high_word_negatives": true,
+    "shader_object_packet_indices": {
+      "fs": 158,
+      "vs": 151
+    },
+    "stream_dwords": 344,
+    "stream_sha256": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c"
   }
 }

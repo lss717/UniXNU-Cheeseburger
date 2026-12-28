@@ -164,8 +164,10 @@ differences are recorded in
 real A540 variant/link/binary evidence in
 [evidence/20g81-v3-program.json](evidence/20g81-v3-program.json).
 `a5xx_v31.py`/`a5xx_v31_probe.py` add the fixed 63x37 BGRA8 V3.1 host model,
-with exact IR3 loads, VFD/VPC/SP state, independent CPU reference, fence
-isolation and negative tests; the detailed audit is
+with exact IR3 loads, VFD/VPC/SP state, object-address and resource-ownership
+checks, independent CPU reference, fence isolation and negative tests; V3.2
+adds the fixed-buffer C++ core `kits/AdrenoPM4/AdrenoA5xxV31.{h,cpp}` and
+Python-vs-C++ differential under ASan/UBSan. The detailed audit is
 [A540-GPU-V31-COMPILED-SHADER-HOST.md](A540-GPU-V31-COMPILED-SHADER-HOST.md).
 The legacy V3 solid-color model remains unchanged.
 These are reviewed host models, not a claim of a complete GPU execution context

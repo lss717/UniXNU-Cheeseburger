@@ -20,7 +20,8 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertTrue(all(report["comparison"][key] for key in (
             "python_vs_cpp_v0_equal", "python_vs_cpp_ring_equal",
             "python_vs_cpp_iova_equal", "python_vs_cpp_v1_equal",
-            "python_vs_cpp_completion_equal", "python_vs_cpp_v2_equal")))
+            "python_vs_cpp_completion_equal", "python_vs_cpp_v2_equal",
+            "python_vs_cpp_v31_equal")))
         self.assertTrue(report["comparison"]["hardware_model_only"])
         self.assertFalse(report["comparison"]["cuda_or_device_access"])
         self.assertFalse(report["model_boundary"]["hardware"])
@@ -28,6 +29,13 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertFalse(report["model_boundary"]["device_access"])
         self.assertEqual(report["model_boundary"]["fixed_v2_ring_dwords"], 64)
         self.assertEqual(report["model_boundary"]["fixed_v2_max_target_bytes"], 262144)
+        self.assertEqual(report["model_boundary"]["fixed_v31_ring_dwords"], 512)
+        self.assertEqual(report["model_boundary"]["fixed_v31_stream_dwords"], 344)
+        self.assertEqual(report["model_boundary"]["fixed_v31_target_bytes"], 11840)
+        self.assertEqual(report["model_boundary"]["fixed_v31_shader_object_packets"],
+                         [151, 158])
+        self.assertTrue(report["model_boundary"][
+            "fixed_v31_compiled_program_not_ir3_execution"])
         self.assertEqual(len(report["mesa_semantics"]["differences"]), 3)
         text = EVIDENCE.read_text(encoding="utf-8")
         for marker in ("/Users/", "/Volumes/", "/home/", "/tmp/"):
@@ -52,6 +60,49 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertNotIn("malloc", source)
         self.assertNotIn("mmap", source)
         self.assertNotIn("ioctl", source)
+        v31_header = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV31.h").read_text(encoding="utf-8")
+        v31_source = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV31.cpp").read_text(encoding="utf-8")
+        v31_program = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV31Program.h").read_text(encoding="utf-8")
+        self.assertIn("kStreamDwords = 344u", v31_header)
+        self.assertIn("kV31FenceSequence = 0x22220001u", v31_header)
+        self.assertIn("AdrenoA5xxV31Program.h", v31_header)
+        self.assertIn("V31CommandBuffer = FixedPm4BufferT<344>", header)
+        self.assertIn("RingV31 = FixedRing<512>", header)
+        self.assertIn("appendType7", header)
+        self.assertIn("appendEventWrite", header)
+        self.assertIn("ResourceLedger", v31_header + v31_source)
+        self.assertIn("decode_vfd_attribute", v31_source)
+        self.assertIn("cpu_reference_triangle", v31_source)
+        self.assertIn("execute_decoded_triangle", v31_source)
+        self.assertNotIn("new ", v31_source)
+        self.assertNotIn("malloc", v31_source)
+        self.assertNotIn("mmap", v31_source)
+        self.assertNotIn("ioctl", v31_source)
+        self.assertIn("6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
+                      v31_program)
+        self.assertIn("026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
+                      v31_program)
+
+    def test_v31_differential_and_frame_hashes_are_pinned(self):
+        if not EVIDENCE.is_file():
+            self.skipTest("C++ host core evidence not generated in this checkout")
+        report = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        v31 = report["v31_differential"]
+        self.assertTrue(v31["python_vs_cpp_v31_equal"])
+        self.assertEqual(v31["stream_dwords"], 344)
+        self.assertEqual(
+            v31["stream_sha256"],
+            "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c")
+        self.assertEqual(v31["decoded_frame_sha256"],
+                         "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a")
+        self.assertEqual(v31["reference_frame_sha256"],
+                         v31["decoded_frame_sha256"])
+        self.assertEqual(v31["row_tail_bytes"], 68)
+        self.assertEqual(v31["ring_wrap_pad_index"], 400)
+        self.assertEqual(v31["ring_wrap_pad_skip"], 111)
+        self.assertEqual(v31["shader_object_packet_indices"], {"vs": 151, "fs": 158})
+        self.assertTrue(v31["shader_object_high_word_negatives"])
+        self.assertTrue(v31["resource_alias_and_ownership_negatives"])
 
     def test_v2_golden_digests_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():

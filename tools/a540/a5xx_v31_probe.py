@@ -8,6 +8,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,14 +36,19 @@ def require(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-def allocate_guarded(address: int, size: int, alignment: int, owner: str):
-    guard = 0x1000
+def allocate_guarded(address: int, size: int, alignment: int, owner: str, *,
+                     writable: bool = True, guarded: bool = True):
+    guard = 0x1000 if guarded else 0
     allocator = host.IovaAllocator(address - guard, size + 2 * guard)
     mapping = allocator.allocate(size, owner=owner, alignment=alignment,
                                  guard_before=guard, guard_after=guard,
-                                 writable=True)
+                                 readable=True, writable=writable)
     require(mapping.address == address, f"allocation did not land at {address:#x}")
     return allocator, mapping
+
+
+def pack_words(words: list[int]) -> bytearray:
+    return bytearray(struct.pack("<%dI" % len(words), *words))
 
 
 def variant_summary(variant: v31.Variant) -> dict:
@@ -71,22 +77,39 @@ def variant_summary(variant: v31.Variant) -> dict:
 def build_report(program_evidence_path: Path = PROGRAM_EVIDENCE) -> dict:
     program_evidence = json.loads(program_evidence_path.read_text())
     pair = v31.ProgramPair.from_compiled_evidence(program_evidence)
-    sequence = 0x31310001
+    sequence = 0x22220001
     words = v31.build_v31_triangle_words(pair, sequence)
     stream_digest = v31.sha256_le32(words)
     decoded = v31.decode_v31_stream(words)
     v31.validate_v31_decoded(decoded, pair)
 
     target_alloc, target_map = allocate_guarded(
-        v31.TARGET_IOVA, v31.FIXED_SPEC.size, 64, "target")
+        v31.TARGET_IOVA, v31.FIXED_SPEC.size, 64, "target", writable=True)
     vertex_alloc, vertex_map = allocate_guarded(
-        v31.VERTEX_IOVA, len(v31.VERTEX_BYTES), 64, "vertex")
+        v31.VERTEX_IOVA, len(v31.VERTEX_BYTES), 64, "vertices", writable=False)
     index_alloc, index_map = allocate_guarded(
-        v31.INDEX_IOVA, len(v31.INDEX_BYTES), 64, "index")
+        v31.INDEX_IOVA, len(v31.INDEX_BYTES), 64, "indices", writable=False)
+    marker_alloc, marker_map = allocate_guarded(
+        v31.MARKER_IOVA, v31.V31_MARKER_BYTES, 64, "fence", writable=True)
+    vs_code_alloc, vs_code_map = allocate_guarded(
+        v31.VS_CODE_IOVA, pair.vs.binary_bytes, 128, "vs-shader",
+        writable=False, guarded=False)
+    fs_code_alloc, fs_code_map = allocate_guarded(
+        v31.FS_CODE_IOVA, pair.fs.binary_bytes, 128, "fs-shader",
+        writable=False, guarded=False)
     target_data = bytearray([v31.FIXED_SENTINEL]) * v31.FIXED_SPEC.size
     target = off.HostResource(target_alloc, target_map, target_data)
     vertex = off.HostResource(vertex_alloc, vertex_map, bytearray(v31.VERTEX_BYTES))
     index = off.HostResource(index_alloc, index_map, bytearray(v31.INDEX_BYTES))
+    marker = off.HostResource(marker_alloc, marker_map,
+                              bytearray(v31.V31_MARKER_BYTES))
+    vs_code = off.HostResource(vs_code_alloc, vs_code_map,
+                               pack_words(list(pair.vs.binary_words)))
+    fs_code = off.HostResource(fs_code_alloc, fs_code_map,
+                               pack_words(list(pair.fs.binary_words)))
+    resources = v31.V31Resources(target=target, vertex=vertex, index=index,
+                                 marker=marker, vs_code=vs_code, fs_code=fs_code)
+    resources.validate(pair)
 
     # A modeled fence is independent from the explicit host execution path.
     events = [event for event in decoded["events"]
@@ -159,6 +182,84 @@ def build_report(program_evidence_path: Path = PROGRAM_EVIDENCE) -> dict:
         "dwords_differ": bgra_dword != rgba_dword,
         "rgba_stream_rejected": rgba_rejected,
     }
+
+    # Reproduce the reported shader-object gap at the exact 6-dword packets.
+    # The host object payload is [start_lo, start_hi, pvt_param, pvt_lo,
+    # pvt_hi, pvt_size].  Mutating the high start word (header+2) must fail.
+    object_negative: dict[str, object] = {}
+    for label, register, expected_index in (
+        ("vs", v31.REG_SP_VS_OBJ_START_LO, 151),
+        ("fs", v31.REG_SP_FS_OBJ_START_LO, 158),
+    ):
+        header = host.pkt4_header(register, 6)
+        locations = [i for i, value in enumerate(words) if value == header]
+        require(locations == [expected_index],
+                f"V3.1 {label} object packet is not at expected index")
+        fields = (
+            ("start_lo", 1), ("start_hi", 2), ("pvt_param", 3),
+            ("pvt_addr_lo", 4), ("pvt_addr_hi", 5), ("pvt_size", 6),
+        )
+        field_results: dict[str, str] = {}
+        for field_name, delta in fields:
+            mutated = list(words)
+            mutated[expected_index + delta] ^= 1
+            error_text = None
+            try:
+                v31.validate_v31_decoded(v31.decode_v31_stream(mutated), pair)
+            except v31.V31Error as error:
+                error_text = str(error)
+            require(error_text is not None,
+                    f"V3.1 {label} object {field_name} mutation was accepted")
+            field_results[field_name] = error_text
+        object_negative[label] = {
+            "header_index": expected_index,
+            "fields": field_results,
+            "high_word_negative": field_results["start_hi"],
+        }
+    negative["shader_object_start_and_private_state"] = object_negative
+
+    # Resource ownership/size/alignment/alias negatives.
+    baseline_layout = v31.default_resource_layout(pair)
+
+    def layout_error(regions) -> str:
+        try:
+            v31.validate_resource_layout(pair, tuple(regions))
+            return ""
+        except v31.V31Error as error:
+            return str(error)
+
+    alias_layout = list(baseline_layout)
+    alias_layout[5] = replace(
+        alias_layout[5], data_address=alias_layout[4].data_address,
+        block_first=alias_layout[4].block_first,
+        block_last=alias_layout[4].block_last)
+    wrong_owner = list(baseline_layout)
+    wrong_owner[0] = replace(wrong_owner[0], owner="not-target")
+    wrong_size = list(baseline_layout)
+    wrong_size[4] = replace(wrong_size[4], size=wrong_size[4].size - 1)
+    wrong_alignment = list(baseline_layout)
+    wrong_alignment[5] = replace(wrong_alignment[5], alignment=64)
+    bad_block = list(baseline_layout)
+    bad_block[1] = replace(bad_block[1],
+                           block_first=bad_block[1].data_address + 1)
+    resource_negative = {
+        "alias": layout_error(alias_layout),
+        "ownership": layout_error(wrong_owner),
+        "size": layout_error(wrong_size),
+        "alignment": layout_error(wrong_alignment),
+        "containment": layout_error(bad_block),
+    }
+    for key, value in resource_negative.items():
+        require(bool(value), f"V3.1 resource {key} negative was accepted")
+    try:
+        replace(resources, fs_code=resources.vs_code).validate(pair)
+        mapping_alias_error = ""
+    except v31.V31Error as error:
+        mapping_alias_error = str(error)
+    require(bool(mapping_alias_error),
+            "V3.1 aliased shader mapping was accepted")
+    resource_negative["mapping_alias"] = mapping_alias_error
+    negative["resource_space"] = resource_negative
 
     # Wrong stride negative: mutate the fetched register and ensure no draw
     # execution can silently reinterpret 12-byte vertices as 16-byte vertices.
@@ -262,7 +363,35 @@ def build_report(program_evidence_path: Path = PROGRAM_EVIDENCE) -> dict:
             "index_count": 3,
             "vs_code_iova": v31.VS_CODE_IOVA,
             "fs_code_iova": v31.FS_CODE_IOVA,
+            "marker_iova": v31.MARKER_IOVA,
+            "marker_bytes": v31.V31_MARKER_BYTES,
         },
+        "shader_objects": {
+            "vs": {
+                "start_lo_register": v31.REG_SP_VS_OBJ_START_LO,
+                "start_hi_register": v31.REG_SP_VS_OBJ_START_LO + 1,
+                "address": v31.VS_CODE_IOVA,
+                "size_bytes": pair.vs.binary_bytes,
+                "alignment_bytes": 128,
+                "inline_code_dwords": len(pair.vs.binary_words),
+            },
+            "fs": {
+                "start_lo_register": v31.REG_SP_FS_OBJ_START_LO,
+                "start_hi_register": v31.REG_SP_FS_OBJ_START_LO + 1,
+                "address": v31.FS_CODE_IOVA,
+                "size_bytes": pair.fs.binary_bytes,
+                "alignment_bytes": 128,
+                "inline_code_dwords": len(pair.fs.binary_words),
+            },
+        },
+        "resource_regions": [
+            {"name": region.name, "owner": region.owner,
+             "data_address": region.data_address, "size": region.size,
+             "data_last": region.data_last, "alignment": region.alignment,
+             "readable": region.readable, "writable": region.writable,
+             "block_first": region.block_first, "block_last": region.block_last}
+            for region in v31.default_resource_layout(pair)
+        ],
         "vfd": {key: vfd[key] for key in ("fetch", "decode", "dest",
                                            "control_0", "stride")},
         "program_state": {
@@ -321,6 +450,8 @@ def build_report(program_evidence_path: Path = PROGRAM_EVIDENCE) -> dict:
             "air_full_chain_input": True,
             "mesa_stage_link_input": True,
             "host_command_model": True,
+            "shader_object_contract": True,
+            "resource_space_contract": True,
             "decoded_matches_independent_cpu_reference": True,
             "hardware": False,
             "pixels": False,
@@ -347,7 +478,8 @@ def build_report(program_evidence_path: Path = PROGRAM_EVIDENCE) -> dict:
             "dwords": len(words),
             "sha256_le32": stream_digest,
             "shader_loads": [
-                {"state_block": item["state_block"],
+                {"packet_index": item["packet_index"],
+                 "state_block": item["state_block"],
                  "state_src": item["state_src"],
                  "dst_off": item["dst_off"],
                  "num_unit": item["num_unit"],

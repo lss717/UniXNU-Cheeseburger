@@ -43,24 +43,6 @@ bool align_up_checked(uint64_t value, uint64_t alignment, uint64_t *out)
     return add_checked(value, delta, out);
 }
 
-template <size_t Capacity>
-Status append_type7(FixedPm4BufferT<Capacity> &buffer, uint32_t opcode,
-                    const uint32_t *payload, size_t count)
-{
-    if (count > 0x3FFFu || (count != 0u && payload == nullptr) ||
-        buffer.count > FixedPm4BufferT<Capacity>::kCapacity)
-        return Status::InvalidArgument;
-    if (count + 1u > FixedPm4BufferT<Capacity>::kCapacity - buffer.count)
-        return Status::Capacity;
-    uint32_t header = 0u;
-    if (AdrenoPM4Type7(opcode, static_cast<uint32_t>(count), &header) != AdrenoPM4Success)
-        return Status::InvalidArgument;
-    buffer.words[buffer.count++] = header;
-    for (size_t index = 0u; index < count; ++index)
-        buffer.words[buffer.count++] = payload[index];
-    return Status::Ok;
-}
-
 }  // namespace
 
 template <size_t Capacity>
@@ -90,27 +72,54 @@ Status FixedPm4BufferT<Capacity>::appendRegisterWrite(uint32_t reg,
 }
 
 template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendType7(uint32_t opcode,
+                                              const uint32_t *payload,
+                                              size_t value_count)
+{
+    if (value_count > 0x3FFFu || (value_count != 0u && payload == nullptr) ||
+        count > kCapacity)
+        return Status::InvalidArgument;
+    if (value_count + 1u > kCapacity - count)
+        return Status::Capacity;
+    uint32_t header = 0u;
+    if (AdrenoPM4Type7(opcode, static_cast<uint32_t>(value_count), &header) != AdrenoPM4Success)
+        return Status::InvalidArgument;
+    words[count++] = header;
+    for (size_t index = 0u; index < value_count; ++index)
+        words[count++] = payload[index];
+    return Status::Ok;
+}
+
+template <size_t Capacity>
+Status FixedPm4BufferT<Capacity>::appendEventWrite(uint64_t address,
+                                                    uint32_t flags,
+                                                    uint32_t value)
+{
+    const uint32_t payload[4] = {
+        flags,
+        static_cast<uint32_t>(address),
+        static_cast<uint32_t>(address >> 32),
+        value,
+    };
+    return appendType7(kCpEventWrite, payload, 4u);
+}
+
+template <size_t Capacity>
 Status FixedPm4BufferT<Capacity>::appendNop()
 {
-    return append_type7(*this, kCpNop, nullptr, 0u);
+    return appendType7(kCpNop, nullptr, 0u);
 }
 
 template <size_t Capacity>
 Status FixedPm4BufferT<Capacity>::appendWaitForIdle()
 {
-    return append_type7(*this, kCpWaitForIdle, nullptr, 0u);
+    return appendType7(kCpWaitForIdle, nullptr, 0u);
 }
 
 template <size_t Capacity>
 Status FixedPm4BufferT<Capacity>::appendFixedMarkerCacheFlush(uint32_t value, bool irq)
 {
-    const uint32_t payload[4] = {
-        kCacheFlushTs | (irq ? kEventWriteIrq : 0u),
-        static_cast<uint32_t>(kMarkerIova),
-        static_cast<uint32_t>(kMarkerIova >> 32),
-        value,
-    };
-    return append_type7(*this, kCpEventWrite, payload, 4u);
+    return appendEventWrite(kMarkerIova, kCacheFlushTs | (irq ? kEventWriteIrq : 0u), value);
 }
 
 template <uint32_t Capacity>
@@ -526,7 +535,9 @@ Status encode_fixed_v1(Ring16 &ring, FixedPm4Buffer &out,
 
 template struct FixedPm4BufferT<32>;
 template struct FixedPm4BufferT<64>;
+template struct FixedPm4BufferT<344>;
 template class FixedRing<16>;
 template class FixedRing<64>;
+template class FixedRing<512>;
 
 }  // namespace adreno_a5xx_host

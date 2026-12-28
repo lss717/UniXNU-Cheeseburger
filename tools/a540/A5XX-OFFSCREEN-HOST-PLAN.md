@@ -9,11 +9,13 @@ retained unchanged as the synthetic legacy baseline. V3.1 now adds a separate,
 compiled-shader host model in `a5xx_v31.py`: project-authored AIR VS/FS are
 compiled through pinned Hakios/Mesa 25.0.7, assembled, linked by
 `ir3_link_shaders()`, and consumed as exact binary/state evidence before the
-host draw is decoded and executed. It is still a Python host model: there is no
-hardware pixel claim, no complete device submit stream, and no C++ V3.1 core
-yet. These tests run on the host without opening `/dev`, mapping MMIO, issuing
-DRM ioctls, loading firmware, voting RPM, creating a Metal device, or
-submitting work to a phone.
+host draw is decoded and executed. V3.2 adds the fixed-buffer, no-allocation
+C++ V3.1 triangle core in `AdrenoA5xxV31.{h,cpp}` and differentially checks all
+344 dwords plus the BGRA frame against the Python vector. It remains a host
+model: there is no hardware pixel claim, no IR3 CPU execution claim, and no
+complete device submit stream. These tests run on the host without opening
+`/dev`, mapping MMIO, issuing DRM ioctls, loading firmware, voting RPM,
+creating a Metal device, or submitting work to a phone.
 
 ## 1. Purpose and boundary
 
@@ -122,10 +124,11 @@ addresses.  It validates target/blit/marker range containment, 64-byte
 alignment, writability, guard separation and pairwise non-overlap, decodes the
 result with `AdrenoPM4Plan`, applies the decoded clear to a sentinel frame and
 compares byte-for-byte with an independent CPU reference.  The original V3
-solid-color baseline is retained for regression only.  V3.1 supplies the
-missing executable IR3 shader/state pair and is described below; promotion of
-V3.1 into a reusable C++ core and a complete device-facing submission remains
-future work.
+solid-color baseline is retained for regression only. V3.1 supplies the
+compiled AIR/IR3 shader and state pair, and V3.2 promotes that fixed contract
+into `AdrenoA5xxV31.{h,cpp}` with independent decoding, resource-ledger checks,
+ring wrap/timeout isolation and Python differential comparison. A complete
+device-facing submission remains future work.
 
 ### V3.1 compiled-shader host status
 
@@ -146,10 +149,14 @@ full chain reports:
   compiler-eliminated input, and compares its decoded result byte-for-byte
   against a constants-only CPU reference.
 
-V3.1's `a5xx_v31_probe.py` evidence is explicitly host-only: hardware pixels,
-a full A5xx submit context, C++ promotion and route through the XNU/KGSL
-driver remain unimplemented.  The old V3 `gpu_executable=false` flag is
-untouched and is not silently promoted.
+V3.2 fixes the shader-object address checks and implements the fixed-buffer C++
+core in `AdrenoA5xxV31.{h,cpp}` / `test_a5xx_v31_host.cpp`. The C++ core uses a
+512-dword ring, fixed target/vertex/index/marker/VS/FS ownership ranges, an
+exact 344-dword stream, and the real compiled shader words. It matches Python
+dword-for-dword and byte-for-byte for the BGRA frame under ASan/UBSan. The
+evidence remains host-only: hardware pixels, a full A5xx device submit
+context, and the XNU/KGSL route remain unimplemented. The old V3
+`gpu_executable=false` flag is untouched and is not silently promoted.
 
 ### V2 clear host-core status
 

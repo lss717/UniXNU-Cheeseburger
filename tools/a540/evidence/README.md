@@ -251,9 +251,15 @@ Key AIR results:
 V3.1 draw model over that compiled evidence:
 
 - 63x37 BGRA8, pitch 320, stride 12, four guard-validated fixed IOVAs;
-- 344-dword stream digest
-  `bbd70a22...34fdb344`, with exact VS/FS binaries loaded through direct
-  `CP_LOAD_STATE4` packets and checked by binary SHA-256;
+- fixed sequence `0x22220001` and 344-dword stream digest
+  `7634d6a3...523b978c`, with exact VS/FS binaries loaded through direct
+  `CP_LOAD_STATE4` packets and separate `SP_VS/FS_OBJ_START` address pairs at
+  stream packet indices 151/158, checked by binary SHA-256;
+- V3.2 validates both halves of each shader-object address, all private-memory
+  words, the 128-byte size/alignment, fixed ownership and non-alias against the
+  target/vertex/index/marker ranges; independent mutation negatives reject each
+  VS/FS object payload word, resource alias/ownership error, truncated mapping,
+  draw/fence reordering and every earlier channel/stride/mask/slot/format case;
 - derived VFD (`float2` + `UChar4Normalized`, stride 12), VPC (`SP_VS_OUT`,
   `SP_VS_VPC_DST`, smooth interpolation), SP/FS output, MRT format and blend
   state;
@@ -267,6 +273,13 @@ V3.1 draw model over that compiled evidence:
 - `hardware=false`, `pixels=false`, `gpu_execution_ready=false`,
   `device_access=false`. The evidence is not a GPU draw claim and is not a
   complete device submit context.
+- `a5xx-host-cpp-core.json` records the V3.2 fixed-buffer C++ differential:
+  all 344 stream dwords equal, decoded/reference frame SHA-256
+  `7fd8fa7f...159c04a`, 68 row-tail bytes preserved, 512-dword ring wrap at
+  pad index 400/skip 111, atomic capacity refusal, fence timeout quarantine
+  and generation/release checks; ASan/UBSan run cleanly. Mesa's direct
+  `SS4_DIRECT` inline load and indirect `SS4_INDIRECT` object path remain
+  documented as distinct semantics, not a hardware alias rule.
 
 The detailed state and source audit is in
 `A540-GPU-V31-COMPILED-SHADER-HOST.md`.

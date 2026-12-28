@@ -5,6 +5,8 @@
       "index_bytes": 6,
       "index_count": 3,
       "index_iova": 21474836480,
+      "marker_bytes": 16,
+      "marker_iova": 25769803776,
       "stride": 12,
       "vertex_bytes": 36,
       "vertex_iova": 17179869184,
@@ -145,6 +147,98 @@
         "yscale": 18.5,
         "zoffset": 0.5,
         "zscale": 0.5
+      }
+    },
+    "resource_regions": [
+      {
+        "alignment": 64,
+        "block_first": 12884897792,
+        "block_last": 12884917823,
+        "data_address": 12884901888,
+        "data_last": 12884913727,
+        "name": "target",
+        "owner": "target",
+        "readable": true,
+        "size": 11840,
+        "writable": true
+      },
+      {
+        "alignment": 64,
+        "block_first": 17179865088,
+        "block_last": 17179873315,
+        "data_address": 17179869184,
+        "data_last": 17179869219,
+        "name": "vertex",
+        "owner": "vertices",
+        "readable": true,
+        "size": 36,
+        "writable": false
+      },
+      {
+        "alignment": 64,
+        "block_first": 21474832384,
+        "block_last": 21474840581,
+        "data_address": 21474836480,
+        "data_last": 21474836485,
+        "name": "index",
+        "owner": "indices",
+        "readable": true,
+        "size": 6,
+        "writable": false
+      },
+      {
+        "alignment": 64,
+        "block_first": 25769799680,
+        "block_last": 25769807887,
+        "data_address": 25769803776,
+        "data_last": 25769803791,
+        "name": "marker",
+        "owner": "fence",
+        "readable": true,
+        "size": 16,
+        "writable": true
+      },
+      {
+        "alignment": 128,
+        "block_first": 30064771072,
+        "block_last": 30064775167,
+        "data_address": 30064771072,
+        "data_last": 30064771199,
+        "name": "vs_code",
+        "owner": "vs-shader",
+        "readable": true,
+        "size": 128,
+        "writable": false
+      },
+      {
+        "alignment": 128,
+        "block_first": 30064775168,
+        "block_last": 30064779263,
+        "data_address": 30064775168,
+        "data_last": 30064775295,
+        "name": "fs_code",
+        "owner": "fs-shader",
+        "readable": true,
+        "size": 128,
+        "writable": false
+      }
+    ],
+    "shader_objects": {
+      "fs": {
+        "address": 30064775168,
+        "alignment_bytes": 128,
+        "inline_code_dwords": 32,
+        "size_bytes": 128,
+        "start_hi_register": 58820,
+        "start_lo_register": 58819
+      },
+      "vs": {
+        "address": 30064771072,
+        "alignment_bytes": 128,
+        "inline_code_dwords": 32,
+        "size_bytes": 128,
+        "start_hi_register": 58797,
+        "start_lo_register": 58796
       }
     },
     "target": {
@@ -292,6 +386,40 @@
       "mesa_link_error": "slot 32: fragment IR3 input is missing",
       "total_in": 0,
       "varying_in": 0
+    },
+    "resource_space": {
+      "alias": "V3.1 resource spaces alias: vs_code/fs_code",
+      "alignment": "V3.1 fs_code alignment mismatch",
+      "containment": "V3.1 vertex ownership block does not contain data",
+      "mapping_alias": "V3.1 fs_code mapping address mismatch",
+      "ownership": "V3.1 target owner mismatch",
+      "size": "V3.1 vs_code size mismatch"
+    },
+    "shader_object_start_and_private_state": {
+      "fs": {
+        "fields": {
+          "pvt_addr_hi": "V3.1 FS shader private-memory state is not zero",
+          "pvt_addr_lo": "V3.1 FS shader private-memory state is not zero",
+          "pvt_param": "V3.1 FS shader private-memory state is not zero",
+          "pvt_size": "V3.1 FS shader private-memory state is not zero",
+          "start_hi": "V3.1 FS shader object address mismatch",
+          "start_lo": "V3.1 FS shader object address mismatch"
+        },
+        "header_index": 158,
+        "high_word_negative": "V3.1 FS shader object address mismatch"
+      },
+      "vs": {
+        "fields": {
+          "pvt_addr_hi": "V3.1 VS shader private-memory state is not zero",
+          "pvt_addr_lo": "V3.1 VS shader private-memory state is not zero",
+          "pvt_param": "V3.1 VS shader private-memory state is not zero",
+          "pvt_size": "V3.1 VS shader private-memory state is not zero",
+          "start_hi": "V3.1 VS shader object address mismatch",
+          "start_lo": "V3.1 VS shader object address mismatch"
+        },
+        "header_index": 151,
+        "high_word_negative": "V3.1 VS shader object address mismatch"
+      }
     },
     "truncated_index_resource": {
       "error": "V3.1 bound resources differ from fixed bytes"
@@ -540,7 +668,9 @@
     "hardware": false,
     "host_command_model": true,
     "mesa_stage_link_input": true,
-    "pixels": false
+    "pixels": false,
+    "resource_space_contract": true,
+    "shader_object_contract": true
   },
   "reference": {
     "byte_for_byte_equal": true,
@@ -728,6 +858,7 @@
       "index_size": 1,
       "instances": 1,
       "max_indices": 3,
+      "packet_index": 86,
       "prim_type": 4,
       "source_select": 0,
       "vis_cull": 0
@@ -737,16 +868,18 @@
       "address": 25769803776,
       "event": 4,
       "irq": true,
+      "packet_index": 87,
       "timestamp": false,
-      "value": 825294849
+      "value": 572653569
     },
-    "sha256_le32": "bbd70a228cc93668836c9b7bad8c3a47a271852359a25a66827b59fe34fdb344",
+    "sha256_le32": "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
     "shader_loads": [
       {
         "code_dwords": 32,
         "code_sha256_le32": "6cd39280f9596b305c0e80311c1b4dc73a05e210a6382c285debb22eeeec9ece",
         "dst_off": 0,
         "num_unit": 1,
+        "packet_index": 56,
         "state_block": 8,
         "state_src": 0,
         "state_type": 0
@@ -756,6 +889,7 @@
         "code_sha256_le32": "026c60df5accb7a7a02331adf1f069816608de99d49cf1ac8fc3b63b2c73b040",
         "dst_off": 0,
         "num_unit": 1,
+        "packet_index": 57,
         "state_block": 12,
         "state_src": 0,
         "state_type": 0

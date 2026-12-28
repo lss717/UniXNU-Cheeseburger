@@ -9,3 +9,5 @@ Build and interface details: [documentation](https://unixnu.com/drivers/adreno-p
 The fixed-buffer host-only A5xx V0/V1 model lives in `AdrenoA5xxHost.{h,cpp}` and is checked by `scripts/check-adreno-a5xx-host.py`. It has no device or arbitrary physical-address submission path.
 
 `AdrenoA5xxV2.{h,cpp}` adds the fixed V2 clear host model (256x256 RGBA8 and 63x37 non-compact BGRA8) with an independent 64-dword ring, fixed target/blit/marker ranges and Mesa 25.0.7 semantic-difference audit. It remains host-only and has no device submission path.
+
+`AdrenoA5xxV31.{h,cpp}` adds the V3.2 fixed-buffer compiled-shader triangle core: 344-dword stream, 512-dword ring, fixed target/vertex/index/marker/VS/FS ownership ranges, independent decoder and resource ledger. It consumes the embedded words from the pinned A540 AIR/IR3 compile, matches the Python host vector dword-for-dword and frame-for-frame, and remains host-only with no hardware or device submission path.

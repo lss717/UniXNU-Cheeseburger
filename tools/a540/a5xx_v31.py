@@ -168,6 +168,135 @@ def require(condition: bool, message: str) -> None:
 def sha256_le32(words: Sequence[int]) -> str:
     payload = struct.pack("<%dI" % len(words), *[host.u32(w) for w in words])
     return hashlib.sha256(payload).hexdigest()
+
+
+U64_MASK = 0xFFFF_FFFF_FFFF_FFFF
+V31_CODE_PAGE_BYTES = 0x1000
+V31_MARKER_BYTES = 16
+
+
+@dataclass(frozen=True)
+class ResourceRegion:
+    name: str
+    owner: str
+    data_address: int
+    size: int
+    alignment: int
+    readable: bool
+    writable: bool
+    block_first: int
+    block_last: int
+
+    @property
+    def data_last(self) -> int:
+        return self.data_address + self.size - 1
+
+
+@dataclass
+class V31Resources:
+    target: off.HostResource
+    vertex: off.HostResource
+    index: off.HostResource
+    marker: off.HostResource
+    vs_code: off.HostResource
+    fs_code: off.HostResource
+
+    def by_region(self) -> dict[str, off.HostResource]:
+        return {"target": self.target, "vertex": self.vertex,
+                "index": self.index, "marker": self.marker,
+                "vs_code": self.vs_code, "fs_code": self.fs_code}
+
+    def validate(self, pair: "ProgramPair") -> None:
+        regions = default_resource_layout(pair)
+        validate_resource_layout(pair, regions)
+        resources = self.by_region()
+        for region in regions:
+            resource = resources[region.name]
+            resource.validate(write=region.writable)
+            mapping = resource.mapping
+            require(mapping.address == region.data_address,
+                    f"V3.1 {region.name} mapping address mismatch")
+            require(mapping.size == region.size and
+                    len(resource.data) == region.size,
+                    f"V3.1 {region.name} mapping size mismatch")
+            require(mapping.owner == region.owner,
+                    f"V3.1 {region.name} mapping owner mismatch: {mapping.owner}")
+            require(mapping.readable and (mapping.writable or not region.writable),
+                    f"V3.1 {region.name} mapping access mismatch")
+
+
+def default_resource_layout(pair: "ProgramPair") -> tuple[ResourceRegion, ...]:
+    require(pair.vs.binary_bytes == pair.vs.instrlen * 32 * 4 and
+            pair.fs.binary_bytes == pair.fs.instrlen * 32 * 4,
+            "V3.1 compiled program size is not instruction-group aligned")
+    guard = 0x1000
+    return (
+        ResourceRegion("target", "target", TARGET_IOVA, FIXED_SPEC.size,
+                       64, True, True, TARGET_IOVA - guard,
+                       TARGET_IOVA + FIXED_SPEC.size - 1 + guard),
+        ResourceRegion("vertex", "vertices", VERTEX_IOVA, len(VERTEX_BYTES),
+                       64, True, False, VERTEX_IOVA - guard,
+                       VERTEX_IOVA + len(VERTEX_BYTES) - 1 + guard),
+        ResourceRegion("index", "indices", INDEX_IOVA, len(INDEX_BYTES),
+                       64, True, False, INDEX_IOVA - guard,
+                       INDEX_IOVA + len(INDEX_BYTES) - 1 + guard),
+        ResourceRegion("marker", "fence", MARKER_IOVA, V31_MARKER_BYTES,
+                       64, True, True, MARKER_IOVA - guard,
+                       MARKER_IOVA + V31_MARKER_BYTES - 1 + guard),
+        ResourceRegion("vs_code", "vs-shader", VS_CODE_IOVA,
+                       pair.vs.binary_bytes, 128, True, False,
+                       VS_CODE_IOVA, VS_CODE_IOVA + V31_CODE_PAGE_BYTES - 1),
+        ResourceRegion("fs_code", "fs-shader", FS_CODE_IOVA,
+                       pair.fs.binary_bytes, 128, True, False,
+                       FS_CODE_IOVA, FS_CODE_IOVA + V31_CODE_PAGE_BYTES - 1),
+    )
+
+
+def _is_power_of_two(value: int) -> bool:
+    return value > 0 and (value & (value - 1)) == 0
+
+
+def validate_resource_layout(pair: "ProgramPair",
+                             regions: Sequence[ResourceRegion]) -> None:
+    """Validate fixed ownership, alignment, size and non-alias invariants."""
+    expected_names = ("target", "vertex", "index", "marker", "vs_code", "fs_code")
+    require(tuple(region.name for region in regions) == expected_names,
+            "V3.1 resource layout has missing/duplicate/renamed regions")
+    for index, left in enumerate(regions):
+        for right in regions[index + 1:]:
+            require(left.block_last < right.block_first or
+                    right.block_last < left.block_first,
+                    f"V3.1 resource spaces alias: {left.name}/{right.name}")
+    expected = {region.name: region for region in default_resource_layout(pair)}
+    for region in regions:
+        fixed = expected[region.name]
+        require(region.owner == fixed.owner,
+                f"V3.1 {region.name} owner mismatch")
+        require(region.data_address == fixed.data_address,
+                f"V3.1 {region.name} fixed address mismatch")
+        require(region.size == fixed.size,
+                f"V3.1 {region.name} size mismatch")
+        require(region.alignment == fixed.alignment and
+                _is_power_of_two(region.alignment),
+                f"V3.1 {region.name} alignment mismatch")
+        require(region.data_address % region.alignment == 0,
+                f"V3.1 {region.name} data address is not aligned")
+        require(region.data_address >= 0 and region.size > 0 and
+                region.data_last <= U64_MASK,
+                f"V3.1 {region.name} data range overflows")
+        require(region.block_first <= region.data_address and
+                region.data_last <= region.block_last and
+                region.block_first >= 0 and region.block_last <= U64_MASK,
+                f"V3.1 {region.name} ownership block does not contain data")
+        require(region.block_first == fixed.block_first and
+                region.block_last == fixed.block_last,
+                f"V3.1 {region.name} ownership/guard boundary mismatch")
+        require(region.readable,
+                f"V3.1 {region.name} must be readable by the draw")
+        require(region.writable == fixed.writable,
+                f"V3.1 {region.name} writable policy mismatch")
+
+
 @dataclass(frozen=True)
 class Variant:
     entry: str
@@ -642,7 +771,7 @@ def decode_v31_stream(words: Sequence[int]) -> dict[str, Any]:
     events: list[dict[str, Any]] = []
     draws: list[dict[str, Any]] = []
     loads: list[dict[str, Any]] = []
-    for packet in packets:
+    for packet_index, packet in enumerate(packets):
         if packet.packet_type == 4:
             for i, value in enumerate(packet.payload):
                 registers[packet.identifier + i] = value
@@ -657,7 +786,8 @@ def decode_v31_stream(words: Sequence[int]) -> dict[str, Any]:
             state_type = d1 & 0x3
             ext_lo = (d1 >> 2) & 0x3FFFFFFF
             code = tuple(packet.payload[3:])
-            loads.append({"state_block": block, "state_src": src,
+            loads.append({"packet_index": packet_index,
+                          "state_block": block, "state_src": src,
                           "dst_off": dst_off, "num_unit": num_unit,
                           "state_type": state_type,
                           "ext_src_addr": ext_lo | (d2 << 32),
@@ -665,7 +795,8 @@ def decode_v31_stream(words: Sequence[int]) -> dict[str, Any]:
         elif packet.packet_type == 7 and packet.identifier == off.CP_DRAW_INDX_OFFSET:
             require(len(packet.payload) == 7, "V3.1 draw packet is not seven dwords")
             draw0, instances, count, first, lo, hi, max_indices = packet.payload
-            draws.append({"prim_type": draw0 & 0x3F,
+            draws.append({"packet_index": packet_index,
+                          "prim_type": draw0 & 0x3F,
                           "source_select": (draw0 >> 6) & 0x3,
                           "vis_cull": (draw0 >> 8) & 0x3,
                           "index_size": (draw0 >> 10) & 0x3,
@@ -676,7 +807,8 @@ def decode_v31_stream(words: Sequence[int]) -> dict[str, Any]:
         elif packet.packet_type == 7 and packet.identifier == host.CP_EVENT_WRITE:
             require(len(packet.payload) == 4, "event payload is not four dwords")
             flags, lo, hi, value = packet.payload
-            events.append({"event": flags & 0xFF,
+            events.append({"packet_index": packet_index,
+                           "event": flags & 0xFF,
                            "irq": bool(flags & host.EVENT_WRITE_IRQ),
                            "timestamp": bool(flags & host.EVENT_WRITE_TIMESTAMP),
                            "address": lo | (hi << 32), "value": value})
@@ -709,8 +841,10 @@ def _target_spec(decoded: Mapping[str, Any]) -> off.FramebufferSpec:
 
 
 def validate_v31_decoded(decoded: Mapping[str, Any], pair: ProgramPair) -> None:
-    """Check the decoded state against the pinned compiler/link result."""
+    """Check decoded state, program bytes and fixed resource ownership."""
     regs = decoded["registers"]
+    regions = {region.name: region for region in default_resource_layout(pair)}
+    validate_resource_layout(pair, tuple(regions.values()))
     p = derive_program_registers(pair)
     v = derive_vfd_registers(pair)
     for name, address, expected in (
@@ -761,6 +895,33 @@ def validate_v31_decoded(decoded: Mapping[str, Any], pair: ProgramPair) -> None:
                 f"V3.1 VFD decode {j} mismatch")
         require(_reg(regs, REG_VFD_DEST_CNTL + j) == v["dest"][j]["value"],
                 f"V3.1 VFD destination {j} mismatch")
+    # SP_{VS,FS}_OBJ_START is a six-dword packet: start address, private
+    # memory parameter/address, and private memory size.  The high words were
+    # previously unvalidated; require both halves and the full object region.
+    for label, base, variant, region_name in (
+        ("VS", REG_SP_VS_OBJ_START_LO, pair.vs, "vs_code"),
+        ("FS", REG_SP_FS_OBJ_START_LO, pair.fs, "fs_code"),
+    ):
+        region = regions[region_name]
+        lo = _reg(regs, base)
+        hi = _reg(regs, base + 1)
+        address = lo | (hi << 32)
+        require(address == region.data_address,
+                f"V3.1 {label} shader object address mismatch")
+        require(pair.vs.binary_bytes == pair.vs.instrlen * 32 * 4 and
+                pair.fs.binary_bytes == pair.fs.instrlen * 32 * 4,
+                "V3.1 shader object size is not instruction-group aligned")
+        require(variant.binary_bytes == region.size and
+                variant.code_dwords * 4 == variant.binary_bytes,
+                f"V3.1 {label} shader object size mismatch")
+        require(region.alignment == 128 and
+                region.data_address % region.alignment == 0,
+                f"V3.1 {label} shader object alignment mismatch")
+        require(_reg(regs, base + 2) == 0 and
+                _reg(regs, base + 3) == 0 and _reg(regs, base + 4) == 0 and
+                _reg(regs, base + 5) == 0,
+                f"V3.1 {label} shader private-memory state is not zero")
+
     spec = _target_spec(decoded)
     require(spec == FIXED_SPEC,
             "V3.1 decoded target is not the fixed 63x37 BGRA8 case")
@@ -778,13 +939,20 @@ def validate_v31_decoded(decoded: Mapping[str, Any], pair: ProgramPair) -> None:
     require(len(loads) == 2,
             "V3.1 stream must load exactly VS and FS shader code")
     by_block = {int(item["state_block"]): item for item in loads}
-    for block, variant in ((SB4_VS_SHADER, pair.vs), (SB4_FS_SHADER, pair.fs)):
+    for block, variant, region_name in (
+        (SB4_VS_SHADER, pair.vs, "vs_code"),
+        (SB4_FS_SHADER, pair.fs, "fs_code"),
+    ):
         load = by_block.get(block)
         require(load is not None, f"V3.1 shader block {block} was not loaded")
+        region = regions[region_name]
         require(load["state_src"] == SS4_DIRECT and
                 load["state_type"] == ST4_SHADER and load["dst_off"] == 0 and
                 load["num_unit"] == variant.instrlen,
                 f"V3.1 shader block {block} state header mismatch")
+        require(len(load["code_words"]) * 4 == region.size and
+                len(load["code_words"]) * 4 == variant.binary_bytes,
+                f"V3.1 shader block {block} inline size mismatch")
         require(load["code_words"] == variant.binary_words and
                 load["code_sha256"] == variant.binary_sha256,
                 f"V3.1 shader block {block} binary differs from compiled AIR variant")
@@ -797,6 +965,15 @@ def validate_v31_decoded(decoded: Mapping[str, Any], pair: ProgramPair) -> None:
             draw["first_index"] == 0 and draw["max_indices"] == 3 and
             draw["index_iova"] == INDEX_IOVA,
             "V3.1 draw packet does not match fixed indexed triangle")
+    require(draw["index_iova"] == regions["index"].data_address,
+            "V3.1 draw index address differs from owned index mapping")
+    fences = [event for event in decoded["events"]
+              if event["event"] == host.CACHE_FLUSH_TS]
+    require(len(fences) == 1 and fences[0]["address"] == regions["marker"].data_address and
+            fences[0]["irq"],
+            "V3.1 fence event does not target owned marker range")
+    require(draw["packet_index"] < fences[0]["packet_index"],
+            "V3.1 draw must precede the completion fence event")
 
 
 def decode_vfd_attribute(regs: Mapping[int, int], attribute_index: int,

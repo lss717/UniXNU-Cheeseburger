@@ -27,14 +27,40 @@ def allocate_guarded(address: int, size: int, alignment: int, owner: str):
     return allocator, mapping
 
 
-def fixture_resources():
-    ta, tm = allocate_guarded(v31.TARGET_IOVA, v31.FIXED_SPEC.size, 64, "target")
-    va, vm = allocate_guarded(v31.VERTEX_IOVA, len(v31.VERTEX_BYTES), 64, "vertex")
-    ia, im = allocate_guarded(v31.INDEX_IOVA, len(v31.INDEX_BYTES), 64, "index")
-    target = off.HostResource(ta, tm, bytearray([v31.FIXED_SENTINEL]) * v31.FIXED_SPEC.size)
-    vertex = off.HostResource(va, vm, bytearray(v31.VERTEX_BYTES))
-    index = off.HostResource(ia, im, bytearray(v31.INDEX_BYTES))
-    return target, vertex, index
+def allocate_exact(address, size, alignment, owner, *, writable, guarded=True):
+    guard = 0x1000 if guarded else 0
+    allocator = host.IovaAllocator(address - guard, size + 2 * guard)
+    mapping = allocator.allocate(size, owner=owner, alignment=alignment,
+                                 guard_before=guard, guard_after=guard,
+                                 readable=True, writable=writable)
+    assert mapping.address == address
+    return allocator, mapping
+
+
+def word_bytes(words):
+    return bytearray(struct.pack("<%dI" % len(words), *words))
+
+
+def fixture_resources(pair):
+    ta, tm = allocate_exact(v31.TARGET_IOVA, v31.FIXED_SPEC.size, 64,
+                            "target", writable=True)
+    va, vm = allocate_exact(v31.VERTEX_IOVA, len(v31.VERTEX_BYTES), 64,
+                            "vertices", writable=False)
+    ia, im = allocate_exact(v31.INDEX_IOVA, len(v31.INDEX_BYTES), 64,
+                            "indices", writable=False)
+    ma, mm = allocate_exact(v31.MARKER_IOVA, v31.V31_MARKER_BYTES, 64,
+                            "fence", writable=True)
+    ca, cm = allocate_exact(v31.VS_CODE_IOVA, pair.vs.binary_bytes, 128,
+                            "vs-shader", writable=False, guarded=False)
+    fa, fm = allocate_exact(v31.FS_CODE_IOVA, pair.fs.binary_bytes, 128,
+                            "fs-shader", writable=False, guarded=False)
+    return v31.V31Resources(
+        target=off.HostResource(ta, tm, bytearray([v31.FIXED_SENTINEL]) * v31.FIXED_SPEC.size),
+        vertex=off.HostResource(va, vm, bytearray(v31.VERTEX_BYTES)),
+        index=off.HostResource(ia, im, bytearray(v31.INDEX_BYTES)),
+        marker=off.HostResource(ma, mm, bytearray(v31.V31_MARKER_BYTES)),
+        vs_code=off.HostResource(ca, cm, word_bytes(pair.vs.binary_words)),
+        fs_code=off.HostResource(fa, fm, word_bytes(pair.fs.binary_words)))
 
 
 class V31ProgramEvidenceTests(unittest.TestCase):
@@ -126,7 +152,7 @@ class V31HostModelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.evidence = json.loads(PROGRAM_EVIDENCE.read_text())
         cls.pair = v31.ProgramPair.from_compiled_evidence(cls.evidence)
-        cls.words = v31.build_v31_triangle_words(cls.pair, 0x31310001)
+        cls.words = v31.build_v31_triangle_words(cls.pair, 0x22220001)
         cls.decoded = v31.decode_v31_stream(cls.words)
 
     def test_state_matches_fd5_program_and_emit_contract(self):
@@ -163,9 +189,9 @@ class V31HostModelTests(unittest.TestCase):
     def test_stream_is_deterministic_and_contains_real_binary_loads(self):
         self.assertEqual(344, len(self.words))
         self.assertEqual(
-            "bbd70a228cc93668836c9b7bad8c3a47a271852359a25a66827b59fe34fdb344",
+            "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c",
             v31.sha256_le32(self.words))
-        self.assertEqual(self.words, v31.build_v31_triangle_words(self.pair, 0x31310001))
+        self.assertEqual(self.words, v31.build_v31_triangle_words(self.pair, 0x22220001))
         loads = {item["state_block"]: item for item in self.decoded["shader_loads"]}
         self.assertEqual(8, loads[v31.SB4_VS_SHADER]["state_block"])
         self.assertEqual(12, loads[v31.SB4_FS_SHADER]["state_block"])
@@ -180,9 +206,11 @@ class V31HostModelTests(unittest.TestCase):
 
     def test_decoded_execution_matches_independent_cpu_reference(self):
         v31.validate_v31_decoded(self.decoded, self.pair)
-        target, vertex, index = fixture_resources()
+        resources = fixture_resources(self.pair)
+        resources.validate(self.pair)
         frame, decoded_samples = v31.execute_v31_decoded(
-            self.decoded, self.pair, target, vertex, index)
+            self.decoded, self.pair, resources.target, resources.vertex,
+            resources.index)
         reference, reference_samples = v31.cpu_reference_v31()
         self.assertEqual(reference.data, frame.data)
         self.assertEqual(reference.sha256(), frame.sha256())
@@ -209,23 +237,23 @@ class V31HostModelTests(unittest.TestCase):
                          bytes(frame.data[offset:offset + 4]))
 
     def test_fence_completion_never_auto_fills_pixels(self):
-        target, _, _ = fixture_resources()
-        before = bytes(target.data)
+        resources = fixture_resources(self.pair)
+        before = bytes(resources.target.data)
         completion = host.CompletionModel()
-        record = completion.register(0x31310001, v31.MARKER_IOVA,
-                                     expected_value=0x31310001,
+        record = completion.register(0x22220001, v31.MARKER_IOVA,
+                                     expected_value=0x22220001,
                                      ring_range=(0, len(self.words)))
-        completion.inject_irq(0x31310001)
+        completion.inject_irq(0x22220001)
         completion.inject_rptr(len(self.words))
         self.assertEqual("pending", record.status)
-        self.assertEqual(before, bytes(target.data))
-        completion.inject_writeback(0x31310001, 0x31310001)
+        self.assertEqual(before, bytes(resources.target.data))
+        completion.inject_writeback(0x22220001, 0x22220001)
         self.assertEqual("completed", record.status)
-        self.assertEqual(before, bytes(target.data))
+        self.assertEqual(before, bytes(resources.target.data))
 
     def test_channel_swap_stream_is_rejected(self):
         swapped = v31.build_v31_triangle_words(
-            self.pair, 0x31310001, pixel_format="RGBA8")
+            self.pair, 0x22220001, pixel_format="RGBA8")
         decoded = v31.decode_v31_stream(swapped)
         with self.assertRaisesRegex(v31.V31Error,
                                     "not the fixed 63x37 BGRA8 case"):
@@ -253,11 +281,69 @@ class V31HostModelTests(unittest.TestCase):
             replace(self.pair, link=bad_link).validate()
 
     def test_truncated_index_resource_is_rejected(self):
-        target, vertex, index = fixture_resources()
-        bad = off.HostResource(index.allocator, index.mapping,
+        resources = fixture_resources(self.pair)
+        bad = off.HostResource(resources.index.allocator, resources.index.mapping,
                                bytearray(v31.INDEX_BYTES[:-2]))
         with self.assertRaisesRegex(v31.V31Error, "differ from fixed bytes"):
-            v31.execute_v31_decoded(self.decoded, self.pair, target, vertex, bad)
+            v31.execute_v31_decoded(self.decoded, self.pair, resources.target,
+                                    resources.vertex, bad)
+
+
+    def test_shader_object_high_word_gap_and_private_memory_are_rejected(self):
+        self.assertEqual(151, next(
+            i for i, word in enumerate(self.words)
+            if word == host.pkt4_header(v31.REG_SP_VS_OBJ_START_LO, 6)))
+        self.assertEqual(158, next(
+            i for i, word in enumerate(self.words)
+            if word == host.pkt4_header(v31.REG_SP_FS_OBJ_START_LO, 6)))
+        # Exact reported gap: flipping the high start word used to pass validation.
+        for label, register, index in (
+            ("vs", v31.REG_SP_VS_OBJ_START_LO, 151),
+            ("fs", v31.REG_SP_FS_OBJ_START_LO, 158),
+        ):
+            self.assertEqual(host.pkt4_header(register, 6), self.words[index])
+            for delta in (1, 2, 3, 4, 5, 6):
+                mutated = list(self.words)
+                mutated[index + delta] ^= 1
+                with self.assertRaises(v31.V31Error, msg=f"{label} delta {delta}"):
+                    v31.validate_v31_decoded(
+                        v31.decode_v31_stream(mutated), self.pair)
+
+    def test_resource_layout_and_mapping_aliases_are_rejected(self):
+        baseline = list(v31.default_resource_layout(self.pair))
+        v31.validate_resource_layout(self.pair, tuple(baseline))
+        alias = list(baseline)
+        alias[5] = replace(alias[5],
+                           data_address=alias[4].data_address,
+                           block_first=alias[4].block_first,
+                           block_last=alias[4].block_last)
+        with self.assertRaisesRegex(v31.V31Error, "resource spaces alias"):
+            v31.validate_resource_layout(self.pair, tuple(alias))
+        wrong_owner = list(baseline)
+        wrong_owner[0] = replace(wrong_owner[0], owner="attacker")
+        with self.assertRaisesRegex(v31.V31Error, "owner mismatch"):
+            v31.validate_resource_layout(self.pair, tuple(wrong_owner))
+        wrong_size = list(baseline)
+        wrong_size[4] = replace(wrong_size[4], size=wrong_size[4].size - 1)
+        with self.assertRaisesRegex(v31.V31Error, "size mismatch"):
+            v31.validate_resource_layout(self.pair, tuple(wrong_size))
+        wrong_alignment = list(baseline)
+        wrong_alignment[5] = replace(wrong_alignment[5], alignment=64)
+        with self.assertRaisesRegex(v31.V31Error, "alignment mismatch"):
+            v31.validate_resource_layout(self.pair, tuple(wrong_alignment))
+        wrong_guard = list(baseline)
+        wrong_guard[1] = replace(wrong_guard[1],
+                                 block_first=wrong_guard[1].block_first - 1)
+        with self.assertRaisesRegex(v31.V31Error, "guard boundary mismatch"):
+            v31.validate_resource_layout(self.pair, tuple(wrong_guard))
+        resources = fixture_resources(self.pair)
+        resources.validate(self.pair)
+        with self.assertRaisesRegex(v31.V31Error, "fs_code mapping address mismatch"):
+            replace(resources, fs_code=resources.vs_code).validate(self.pair)
+        # Releasing one fixed mapping invalidates later ownership validation.
+        resources.vs_code.allocator.free(resources.vs_code.mapping.generation)
+        with self.assertRaises(host.IovaError):
+            resources.validate(self.pair)
 
 
 class V31EvidenceTests(unittest.TestCase):
