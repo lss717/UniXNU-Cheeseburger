@@ -34,11 +34,11 @@ def compiler_command():
 
 
 class RpmSessionArbiterTests(unittest.TestCase):
-    def test_host_arbiter_and_native_w1_wiring(self):
+    def run_host_core(self, name):
         compiler = compiler_command()
         if not compiler:
             self.skipTest("no C++ compiler available")
-        source = ROOT / "tests/macos/cheeseburger_rpm_session_arbiter.cpp"
+        source = ROOT / "tests/macos" / f"cheeseburger_{name}.cpp"
         with tempfile.TemporaryDirectory(prefix="rpm-session-") as temp:
             output = Path(temp) / ("rpm-session.exe" if os.name == "nt" else "rpm-session")
             result = subprocess.run(
@@ -55,7 +55,19 @@ class RpmSessionArbiterTests(unittest.TestCase):
                                  text=True, timeout=30)
             self.assertEqual(run.returncode, 0,
                              msg=run.stdout + run.stderr)
-            self.assertIn("rpm-session-arbiter: PASS", run.stdout)
+            return run.stdout
+
+    def test_shared_rpm_cores(self):
+        for name in (
+            "rpm_mx_core", "gpu_rpm_owner_core", "shared_rpm_owner_core",
+            "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
+            "rpm_owner_dispatch_core", "rpm_owner_session_core",
+        ):
+            with self.subTest(core=name):
+                self.run_host_core(name)
+
+    def test_host_arbiter_and_native_w1_wiring(self):
+        self.assertIn("rpm-session-arbiter: PASS", self.run_host_core("rpm_session_arbiter"))
 
         native = (ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
             encoding="utf-8")

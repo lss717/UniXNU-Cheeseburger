@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 #include "CheeseburgerRpmSessionArbiter.h"
+#include "CheeseburgerRpmOwnerSessionCore.h"
 
 using namespace cheeseburger_rpm_session;
 
@@ -26,6 +27,13 @@ static RpmOwnerEvidence completeEvidence()
 
 static void testProductionDefaultsClosed()
 {
+    // Importing the shared transport must not arm a second RPM writer.
+    cheeseburger_rpm_owner_session::RpmOwnerSessionCore transport;
+    assert(!transport.exclusiveAccessClaimed());
+    assert(!transport.productionEnabled());
+    assert(!transport.resourceSubmitEnabled());
+    assert(!transport.productionTransport().valid());
+
     RpmSessionArbiter arbiter;
     RpmSessionBlocker blocker = RpmSessionBlocker::None;
     RpmTransportLease lease = arbiter.acquireProduction(&blocker);
