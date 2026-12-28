@@ -551,6 +551,9 @@ static void test_role_conflict_and_timeout_release()
         assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head_before);
         assert(f.fake.raw(f.fake.layout.rx) == rx_tail_before);
         const uint32_t writes_after = f.fake.write_calls;
+        assert(!f.entry.abandon());
+        assert(!f.entry.abandon());
+        assert(f.fake.write_calls == writes_after);
         assert(!f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
         assert(f.entry.lastBlocker() ==
                rpmshared::RpmSharedBlocker::AlreadyAttempted);

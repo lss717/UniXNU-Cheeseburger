@@ -511,6 +511,55 @@ static void testOldLeaseAndFlushEpochInvalidation()
     assert(arbiter.activeRole() == rpmslot::RpmSessionRole::None);
 }
 
+static void testExclusiveGrantTokenIsolation()
+{
+    rpmslot::RpmSessionArbiter arbiter(openPolicy());
+    rpmslot::RpmSessionSlot slot(&arbiter);
+    rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+    uint32_t token = 0u;
+    assert(slot.ensureExclusive(rpmslot::RpmSessionRole::Production, &token,
+                                &blocker));
+    assert(token != 0u && blocker == rpmslot::RpmSessionBlocker::None);
+    assert(slot.validForGrant(rpmslot::RpmSessionRole::Production, token));
+    assert(!slot.validForGrant(rpmslot::RpmSessionRole::Production,
+                               token ^ 1u));
+    assert(!slot.validForGrant(rpmslot::RpmSessionRole::W1Diagnostic,
+                               token));
+
+    // A second exclusive acquire on the same slot never reuses the first
+    // grant and does not modify it.
+    uint32_t second = 0xdeadbeefu;
+    assert(!slot.ensureExclusive(rpmslot::RpmSessionRole::Production, &second,
+                                 &blocker));
+    assert(second == 0u &&
+           blocker == rpmslot::RpmSessionBlocker::Contended);
+    assert(slot.validForGrant(rpmslot::RpmSessionRole::Production, token));
+
+    // Wrong token cannot release; the right token releases exactly once.
+    assert(!slot.releaseGrant(rpmslot::RpmSessionRole::Production,
+                              token ^ 1u));
+    assert(slot.releaseGrant(rpmslot::RpmSessionRole::Production, token));
+    assert(!slot.valid());
+    assert(arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    assert(!slot.releaseGrant(rpmslot::RpmSessionRole::Production, token));
+
+    // The slot records the attempt; a fresh slot on the same arbiter gets a
+    // new token and rejects the old one.
+    assert(!slot.ensureExclusive(rpmslot::RpmSessionRole::Production, &second,
+                                 &blocker));
+    rpmslot::RpmSessionSlot fresh(&arbiter);
+    uint32_t third = 0u;
+    assert(fresh.ensureExclusive(rpmslot::RpmSessionRole::Production, &third,
+                                 &blocker));
+    assert(third != 0u);
+    // Grant tokens are scoped to their slot instance: the released old slot
+    // no longer accepts its old token, and a fresh slot accepts only its own.
+    assert(!slot.validForGrant(rpmslot::RpmSessionRole::Production, token));
+    assert(fresh.validForGrant(rpmslot::RpmSessionRole::Production, third));
+    assert(fresh.releaseGrant(rpmslot::RpmSessionRole::Production, third));
+    assert(arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+}
+
 int main()
 {
     testProductionGateStaysClosedAndWrongRoleWritesZero();
@@ -519,6 +568,7 @@ int main()
     testHandshakeThroughGatedFakeTransportSucceeds();
     testHandshakeRefusedWhileW1HoldsTheSlot();
     testHandshakeFailureCleanupReleasesProductionRole();
+    testExclusiveGrantTokenIsolation();
     testOldLeaseAndFlushEpochInvalidation();
     std::puts("PASS: main RPM session slot role ownership regressions");
     return 0;
