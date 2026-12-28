@@ -10,13 +10,15 @@
     "python_vs_cpp_v2_equal": true,
     "python_vs_cpp_v31_equal": true,
     "python_vs_cpp_v33_equal": true,
-    "python_vs_cpp_v34_equal": true
+    "python_vs_cpp_v34_equal": true,
+    "python_vs_cpp_v35_equal": true
   },
   "cpp_host_output_sha256": "c3c7c54231e3552e9b11f6f1ca6ad71c9bcb02583e8422c4427f26bd34009e89",
   "cpp_v2_output_sha256": "c75eaafb3dda4e3dfc5716610f046f6c76d9083b700b64bf7f1afdb1836c042c",
   "cpp_v31_output_sha256": "ac99bf699c79930ac2020228a95f6f8c46f49cd32a765dfc314324b92c0c20ca",
   "cpp_v33_output_sha256": "4ef4c022737fb9d47955aad540287a8646d682eadeac6c47b1858ee1aca45313",
   "cpp_v34_output_sha256": "1f093d986bbe1c40a7d4b1561f9bbce12c935bd151efed3b511e002d01c92ce5",
+  "cpp_v35_output_sha256": "43cfed4cfecfb0e844b7c86572f3c51b3166481aeabc204167f1f9fb39e330b2",
   "kind": "a5xx-host-cpp-core-differential",
   "mesa_semantics": {
     "blit_event": 30,
@@ -101,13 +103,18 @@
     "v34_inline_shader_not_ir3_execution": true,
     "v34_inline_shader_not_relocated": true,
     "v34_ring_dwords": 1024,
-    "v34_template_words": 549
+    "v34_template_words": 549,
+    "v35_full_fixed_restore_and_prep_lrz": true,
+    "v35_kernel_ring_dwords": 64,
+    "v35_kernel_wrapper_dwords": 21,
+    "v35_user_ib_dwords": 631,
+    "v35_user_pipe_fence_is_not_kernel_completion": true
   },
-  "python_vector_sha256": "823dd070bfcb3bb6a1d96fa91941563f720b28fb30f2bf0dd04edcb812b4efaf",
+  "python_vector_sha256": "431b8438e2d7c071781867893c3d15fd2da7219dd89e58ada946c96567f6270b",
   "schema": 1,
   "source_sha256": {
-    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "74ae6de60e1b0cb53d7bd328ec7c8107bd45017f59587d7c3c2d4debf0a5752d",
-    "kits/AdrenoPM4/AdrenoA5xxHost.h": "f8a6d744e91a0373bd29d837fa0b873243e92750a6691529aab98e6d1d10efbb",
+    "kits/AdrenoPM4/AdrenoA5xxHost.cpp": "81af4b87c19e48a75c2b36360739771f202ee88d5f031ebca6e9ffe5a734f46f",
+    "kits/AdrenoPM4/AdrenoA5xxHost.h": "dbd40bfb4704ff9d88096e93f32a28b05fed4acfdbc33efe69732a8041a42351",
     "kits/AdrenoPM4/AdrenoA5xxV2.cpp": "d8f1cc43039cba0900f0a0fde9399cee3d471950e7860c44e83fb1bbbb798114",
     "kits/AdrenoPM4/AdrenoA5xxV2.h": "ae6bea1ba627cd37ba057ec0ac7a975bd95099eb24f1ddfb826aad5d4ba63bdf",
     "kits/AdrenoPM4/AdrenoA5xxV31.cpp": "4a3ebfdf1f4fc711c8e0bf18457cca3069b1a8ae8103ed7acca18b5da7307a09",
@@ -117,13 +124,16 @@
     "kits/AdrenoPM4/AdrenoA5xxV33.h": "d8ac9afaaa7f9e22ef5a30a04c7a1c989e6195cd28f479e60b889c2549d00249",
     "kits/AdrenoPM4/AdrenoA5xxV34.cpp": "bc3979bf249c0995da4ccd81fa359b9b4e6cf9c16390f4e3ffde2960d8787e03",
     "kits/AdrenoPM4/AdrenoA5xxV34.h": "5ca4a7335f333c73818f9bcde13650a4b24cac2ab40c634e877f137b254996c2",
+    "kits/AdrenoPM4/AdrenoA5xxV35.cpp": "930ab498de10df8bd2eac6a8a4185b303584b8fd58cd77ad5e845a2cc85209a1",
+    "kits/AdrenoPM4/AdrenoA5xxV35.h": "929aeea1687fe2956226d3332bd3910cc173c798b502038f9677ba423501335f",
     "kits/AdrenoPM4/AdrenoPM4.c": "c4b0227859a1e771c5f349524b718b08444f518ef960bfa4b50f6fd4ab30ad2f",
     "kits/AdrenoPM4/AdrenoPM4.h": "86f4e84eece0f2e67f786d03cea8b82c696377fc5af9f890dd164bbfe24abd29",
     "kits/AdrenoPM4/test_a5xx_host.cpp": "ef13f35c115c6b80ca40af860d6a8060a765fca7bfca29d8891787cf868ebba5",
     "kits/AdrenoPM4/test_a5xx_v2_host.cpp": "392e2251508aa40acfd3176f08f8b5aa08a25ff19a73128943cfa36d97a43dae",
     "kits/AdrenoPM4/test_a5xx_v31_host.cpp": "174c37d6d7e832f6f470e4f0ae190c470e0e3e5d2d2c81e755f45833ccadf9c7",
     "kits/AdrenoPM4/test_a5xx_v33_host.cpp": "569d4bc48b90d493c08f15b5ed3ff0e280c489b1b7c326d5fe1c6861beb6af1c",
-    "kits/AdrenoPM4/test_a5xx_v34_host.cpp": "06697e7798952568dc7e148a010bcb68b60b74d99c0b1801598da7993ec245b9"
+    "kits/AdrenoPM4/test_a5xx_v34_host.cpp": "06697e7798952568dc7e148a010bcb68b60b74d99c0b1801598da7993ec245b9",
+    "kits/AdrenoPM4/test_a5xx_v35_host.cpp": "fb398108b205b88dafd92280438a81690f10cd2f7fe05bf8193cfb08fb4a91bb"
   },
   "status": "host-only-pass",
   "v2_differential": {
@@ -469,6 +479,173 @@
       ],
       "stream_sha256": "862865a515e7c41eff00e84cf7d37dd2858f6b97b8f390739976c2be700f3fa3",
       "word_count": 549
+    }
+  },
+  "v35_differential": {
+    "fixed_v34_stream_sha256": "862865a515e7c41eff00e84cf7d37dd2858f6b97b8f390739976c2be700f3fa3",
+    "kernel_wrapper": {
+      "completion_model_contract": true,
+      "independent_reference_equal": true,
+      "reopen_generation_isolation": true,
+      "ring_no_early_reuse": true,
+      "timeout_quarantine": true,
+      "wrapper_dwords": 21
+    },
+    "layouts": {
+      "layout_a": {
+        "changed_dword_indices": [
+          212,
+          213,
+          420,
+          421,
+          427,
+          428,
+          570,
+          571,
+          580,
+          581,
+          605,
+          606,
+          618,
+          619,
+          623,
+          624,
+          628,
+          629
+        ],
+        "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "stream_sha256": "04305759ee12119652e4f53fca9f80c1676a4a095d187e34bb5555034f3c24b1",
+        "word_count": 631
+      },
+      "layout_b": {
+        "changed_dword_indices": [
+          212,
+          213,
+          421,
+          427,
+          428,
+          570,
+          571,
+          580,
+          581,
+          605,
+          606,
+          618,
+          619,
+          623,
+          624,
+          628,
+          629
+        ],
+        "decoded_frame_sha256": "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+        "stream_sha256": "1968b240737ae205bfef6fec10d5c56e3ad21112867b9beafa356d6f8feafaf6",
+        "word_count": 631
+      }
+    },
+    "negative_tests": {
+      "atomic_output_unchanged": true,
+      "inline_shader_slot_rejected": true,
+      "missing_state_rejected": true,
+      "read_only_rejected": true,
+      "reordered_state_rejected": true,
+      "ring_full_atomic": true,
+      "ring_full_rejected": true,
+      "ring_invalid_atomic": true,
+      "ring_wrap_ok": true,
+      "stale_plan_atomic": true,
+      "stale_plan_rejected": true,
+      "stale_slot_rejected": true
+    },
+    "pollution_recovery": {
+      "critical_recovered": true,
+      "frame_matches_reference": true,
+      "stream_sha256": "37006d5ca4eea10534f3a98a4029f13b25fda88d992f95e414e109dcadf7c4b0",
+      "word_count": 665
+    },
+    "prefix_tests": {
+      "1": {
+        "slot_word_indices": [
+          214,
+          422,
+          429,
+          572,
+          582,
+          607,
+          620,
+          625,
+          630
+        ],
+        "stream_sha256": "bec94379275addb4669bdc0372ea627dcc9ab2d5d8fe698c713c0e2470a52da6",
+        "word_count": 633
+      },
+      "5": {
+        "slot_word_indices": [
+          218,
+          426,
+          433,
+          576,
+          586,
+          611,
+          624,
+          629,
+          634
+        ],
+        "stream_sha256": "c7f702ece26b7b60ab5b825f7d4cafb2d9243781ecbfb561a9b0467c0e8412b7",
+        "word_count": 637
+      }
+    },
+    "python_vs_cpp_v35_equal": true,
+    "template": {
+      "slot_word_indices": [
+        212,
+        420,
+        427,
+        570,
+        580,
+        605,
+        618,
+        623,
+        628
+      ],
+      "state_spans": [
+        {
+          "end": 163,
+          "first": 0,
+          "stage": "restore"
+        },
+        {
+          "end": 321,
+          "first": 163,
+          "stage": "sysmem_prep"
+        },
+        {
+          "end": 375,
+          "first": 321,
+          "stage": "draw_state"
+        },
+        {
+          "end": 591,
+          "first": 375,
+          "stage": "program_vfd"
+        },
+        {
+          "end": 608,
+          "first": 591,
+          "stage": "draw"
+        },
+        {
+          "end": 626,
+          "first": 608,
+          "stage": "sysmem_fini"
+        },
+        {
+          "end": 631,
+          "first": 626,
+          "stage": "fence"
+        }
+      ],
+      "stream_sha256": "1ae0794c65ca951a0b8c49f51286ec68da6461cebf58cec10d0e70ee86baf684",
+      "word_count": 631
     }
   }
 }

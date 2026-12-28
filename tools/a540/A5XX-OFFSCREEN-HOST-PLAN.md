@@ -18,11 +18,15 @@ page/guard checks, atomic preflight, 64-bit carry/overflow cases and the V3.2
 inline shader bytes kept immutable. V3.4 adds the fixed 549-dword sysmem-style
 triangle template and encoder-generated typed relocation positions in
 `a5xx_v34.py` / `AdrenoA5xxV34.{h,cpp}`; it retains the V3.3 vector and avoids
-absolute packet/dword relocation literals. The exact fixed subset and missing
-context/state list are in
-[A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md](A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md). It remains a host model: there is no
-hardware pixel claim, no IR3 CPU execution claim, and no complete device submit
-stream. These tests run on the host without opening `/dev`, mapping MMIO,
+absolute packet/dword relocation literals. V3.5 adds `a5xx_v35.py` /
+`AdrenoA5xxV35.{h,cpp}`: the complete fixed A540 restore, the unconditional
+sysmem-prep LRZ flush, the 21-dword LineageOS kernel-ring wrapper, and an
+address-checked bridge to the V1 completion model. The V3.4 vector remains
+unchanged. The exact fixed subset and missing context/state list are in
+[A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md](A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md)
+and [A540-GPU-V35-SUBMISSION-COMPLETION.md](A540-GPU-V35-SUBMISSION-COMPLETION.md).
+It remains a host model: there is no hardware pixel claim, no IR3 CPU execution
+claim, and no complete device submit stream. These tests run on the host without opening `/dev`, mapping MMIO,
 issuing DRM ioctls, loading firmware, voting RPM, creating a Metal device, or
 submitting work to a phone.
 

@@ -196,6 +196,35 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertEqual(v34["disabled_features"]["event_ids"],
                          [25, 38, 29, 28, 4])
 
+    def test_v35_kernel_ring_completion_differential_is_pinned(self):
+        if not EVIDENCE.is_file():
+            self.skipTest("C++ host core evidence not generated in this checkout")
+        report = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        v35 = report["v35_differential"]
+        self.assertTrue(v35["python_vs_cpp_v35_equal"])
+        self.assertEqual(
+            "862865a515e7c41eff00e84cf7d37dd2858f6b97b8f390739976c2be700f3fa3",
+            v35["fixed_v34_stream_sha256"])
+        self.assertEqual(631, v35["template"]["word_count"])
+        self.assertEqual(
+            "1ae0794c65ca951a0b8c49f51286ec68da6461cebf58cec10d0e70ee86baf684",
+            v35["template"]["stream_sha256"])
+        self.assertEqual(
+            [212, 420, 427, 570, 580, 605, 618, 623, 628],
+            v35["template"]["slot_word_indices"])
+        for name in ("layout_a", "layout_b"):
+            self.assertEqual(631, v35["layouts"][name]["word_count"])
+            self.assertEqual(
+                "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a",
+                v35["layouts"][name]["decoded_frame_sha256"])
+        self.assertEqual(21, v35["kernel_wrapper"]["wrapper_dwords"])
+        self.assertTrue(v35["kernel_wrapper"]["independent_reference_equal"])
+        self.assertTrue(v35["kernel_wrapper"]["completion_model_contract"])
+        self.assertTrue(v35["kernel_wrapper"]["ring_no_early_reuse"])
+        self.assertTrue(v35["kernel_wrapper"]["timeout_quarantine"])
+        self.assertTrue(v35["kernel_wrapper"]["reopen_generation_isolation"])
+        self.assertTrue(all(v35["negative_tests"].values()))
+
     def test_v2_golden_digests_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():
             self.skipTest("C++ host core evidence not generated in this checkout")
