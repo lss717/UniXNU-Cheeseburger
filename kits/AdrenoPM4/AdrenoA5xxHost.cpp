@@ -536,8 +536,10 @@ Status encode_fixed_v1(Ring16 &ring, FixedPm4Buffer &out,
 template struct FixedPm4BufferT<32>;
 template struct FixedPm4BufferT<64>;
 template struct FixedPm4BufferT<344>;
+template struct FixedPm4BufferT<1024>;
 template class FixedRing<16>;
 template class FixedRing<64>;
 template class FixedRing<512>;
+template class FixedRing<1024>;
 
 }  // namespace adreno_a5xx_host

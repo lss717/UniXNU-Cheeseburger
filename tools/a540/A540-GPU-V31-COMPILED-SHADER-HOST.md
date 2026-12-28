@@ -296,11 +296,12 @@ vendor bitstreams or host cache paths.
    now a reusable, no-allocation C++ core and is checked differentially against
    Python under ASan/UBSan (`kits/AdrenoPM4/AdrenoA5xxV31.{h,cpp}`).
 2. V3.3 now covers controlled BO handle/generation/offset resolution and the
-   audited target/VFD/index/VS/FS-object/fence relocations. The remaining
-   device-facing gap is the complete `fd5_emit_state`/
-   `fd5_emit_restore` state, actual code-BO placement policy, SMMU/IOVA policy
-   and reviewed completion/IRQ ownership; the concrete list is in
-   `A540-GPU-V33-CONTROLLED-RELOCATIONS.md`.
+   audited target/VFD/index/VS/FS-object/fence relocations. V3.4 adds a fixed
+   549-dword sysmem-style template with encoder-generated typed relocation
+   positions and independent packet decoding. The remaining device-facing gap
+   is the complete `fd5_emit_state`/`fd5_emit_restore` state, actual code-BO
+   placement policy, SMMU/IOVA policy and reviewed completion/IRQ ownership;
+   see `A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md`.
 3. Run the shaders through a real A540 execution path (or an independently
    qualified emulator) and compare hardware pixels against the host reference,
    including edge ties and norm-to-unorm rounding.

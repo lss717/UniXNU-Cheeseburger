@@ -27,6 +27,8 @@ import a5xx_v31  # noqa: E402
 import a5xx_v31_probe  # noqa: E402
 import a5xx_v33  # noqa: E402
 import a5xx_v33_probe  # noqa: E402
+import a5xx_v34  # noqa: E402
+import a5xx_v34_probe  # noqa: E402
 
 KIT = ROOT / "kits/AdrenoPM4"
 SOURCES = (
@@ -41,10 +43,13 @@ SOURCES = (
     KIT / "AdrenoA5xxV31.h",
     KIT / "AdrenoA5xxV33.cpp",
     KIT / "AdrenoA5xxV33.h",
+    KIT / "AdrenoA5xxV34.cpp",
+    KIT / "AdrenoA5xxV34.h",
     KIT / "test_a5xx_host.cpp",
     KIT / "test_a5xx_v2_host.cpp",
     KIT / "test_a5xx_v31_host.cpp",
     KIT / "test_a5xx_v33_host.cpp",
+    KIT / "test_a5xx_v34_host.cpp",
 )
 
 MESA_SOURCE_PINS = {
@@ -485,6 +490,143 @@ def compare_v33(cpp_v33: dict, frames: Path) -> dict:
     }
 
 
+def compare_v34(cpp_v34: dict, frames: Path) -> dict:
+    program_evidence = json.loads(
+        (ROOT / "tools/a540/evidence/20g81-v3-program.json").read_text())
+    pair = a5xx_v31.ProgramPair.from_compiled_evidence(program_evidence)
+    python_report = a5xx_v34_probe.build_report()
+    template = a5xx_v34.build_v34_template(pair, 0x22220001)
+    cpp_template = cpp_v34["template"]
+    require(cpp_template["word_count"] == len(template.words) ==
+            python_report["template"]["word_count"],
+            "C++ V3.4 template word count differs")
+    require(cpp_template["slot_sites"] == list(range(9)),
+            "C++ V3.4 slot site order differs")
+    py_slot_indices = [slot.word_index for slot in template.slots]
+    require(cpp_template["slot_word_indices"] == py_slot_indices,
+            "C++ V3.4 generated slot positions differ")
+    require(cpp_template["code_spans"] ==
+            [list(span) for span in template.code_spans],
+            "C++ V3.4 code spans differ")
+    py_spans = [{"stage": span.name, "first": span.first_word,
+                 "end": span.end_word} for span in template.state_spans]
+    require(cpp_template["state_spans"] == py_spans,
+            "C++ V3.4 state span order differs")
+
+    layout_tables = {
+        "layout_a": a5xx_v33.layout_a(),
+        "layout_b": a5xx_v33.layout_b(),
+    }
+    layout_summaries = {}
+    for name, table in layout_tables.items():
+        py_result = a5xx_v34.apply_v34_template(template, pair, table)
+        cpp_layout = cpp_v34["layouts"][name]
+        require(cpp_layout["command_words"] == list(py_result.words),
+                f"C++ V3.4 command words differ from Python: {name}")
+        require(cpp_layout["changed_dword_indices"] ==
+                list(py_result.changed_dword_indices),
+                f"C++ V3.4 changed indices differ: {name}")
+        require(cpp_layout["slot_word_indices"] == py_slot_indices,
+                f"C++ V3.4 plan slots differ: {name}")
+        py_frame, _ = a5xx_v34.execute_v34_decoded(
+            py_result.decoded, pair, table)
+        py_reference, _ = a5xx_v31.cpu_reference_v31()
+        cpp_decoded = (frames / f"{name}.decoded.bin").read_bytes()
+        cpp_reference = (frames / f"{name}.reference.bin").read_bytes()
+        require(cpp_decoded == py_frame.data,
+                f"C++ V3.4 decoded frame differs from Python: {name}")
+        require(cpp_reference == py_reference.data,
+                f"C++ V3.4 reference frame differs from Python: {name}")
+        require(cpp_decoded == cpp_reference,
+                f"C++ V3.4 decoded/reference frame differs: {name}")
+        require(sha_bytes(cpp_decoded) ==
+                python_report["layouts"][name]["decoded_frame_sha256"],
+                f"C++ V3.4 frame hash differs: {name}")
+        cpp_frame = cpp_layout["frame"]
+        require(cpp_frame["decoded_matches_reference"] and
+                cpp_frame["row_tail_sentinels_intact"] and
+                cpp_frame["pixel_30_17_rgba"] == [93, 100, 117, 255] and
+                cpp_frame["pixel_30_17_bgra"] == [117, 100, 93, 255],
+                f"C++ V3.4 frame/padding contract failed: {name}")
+        layout_summaries[name] = {
+            "word_count": len(py_result.words),
+            "stream_sha256": a5xx_v31.sha256_le32(py_result.words),
+            "changed_dword_indices": list(py_result.changed_dword_indices),
+            "decoded_frame_sha256": sha_bytes(cpp_decoded),
+            "reference_frame_sha256": sha_bytes(cpp_reference),
+        }
+
+    prefix_summaries = {}
+    for n in (1, 5):
+        prefix = a5xx_v34.build_v34_template(
+            pair, 0x22220001, extra_leading_nops=n)
+        py_result = a5xx_v34.apply_v34_template(
+            prefix, pair, a5xx_v33.layout_b())
+        cpp_prefix = cpp_v34["prefix_tests"][str(n)]
+        require(cpp_prefix["word_count"] == len(py_result.words),
+                f"C++ V3.4 prefix {n} word count differs")
+        require(cpp_prefix["command_words"] == list(py_result.words),
+                f"C++ V3.4 prefix {n} words differ")
+        require(cpp_prefix["slot_word_indices"] ==
+                [slot.word_index for slot in prefix.slots],
+                f"C++ V3.4 prefix {n} slot positions differ")
+        require(cpp_prefix["changed_dword_indices"] ==
+                list(py_result.changed_dword_indices),
+                f"C++ V3.4 prefix {n} changed indices differ")
+        require(cpp_prefix["frame_ok"],
+                f"C++ V3.4 prefix {n} frame execution failed")
+        prefix_summaries[str(n)] = {
+            "word_count": len(py_result.words),
+            "stream_sha256": a5xx_v31.sha256_le32(py_result.words),
+            "slot_word_indices": [slot.word_index for slot in prefix.slots],
+            "changed_dword_indices": list(py_result.changed_dword_indices),
+        }
+
+    polluted_template = a5xx_v34.build_v34_template(
+        pair, 0x22220001, prior_pollution=True)
+    polluted_result = a5xx_v34.apply_v34_template(
+        polluted_template, pair, a5xx_v33.layout_a())
+    cpp_polluted = cpp_v34["pollution"]
+    require(cpp_polluted["word_count"] == len(polluted_result.words),
+            "C++ V3.4 pollution word count differs")
+    require(cpp_polluted["command_words"] == list(polluted_result.words),
+            "C++ V3.4 pollution command words differ")
+    require(cpp_polluted["slot_word_indices"] ==
+            [slot.word_index for slot in polluted_template.slots],
+            "C++ V3.4 pollution slot positions differ")
+    require(cpp_polluted["critical_recovered"] and
+            cpp_polluted["frame_matches_reference"],
+            "C++ V3.4 prior-pollution recovery failed")
+
+    cpp_neg = cpp_v34["negative_tests"]
+    require(all(bool(value) for value in cpp_neg.values()),
+            "C++ V3.4 negative contract failed")
+    require(all(bool(value) for value in
+                python_report["negative_tests"].values()),
+            "Python V3.4 negative contract failed")
+    return {
+        "python_vs_cpp_v34_equal": True,
+        "fixed_v33_stream_sha256": python_report["provenance"][
+            "fixed_v32_stream_sha256"],
+        "template": {
+            "word_count": len(template.words),
+            "stream_sha256": a5xx_v31.sha256_le32(template.words),
+            "slot_word_indices": py_slot_indices,
+            "state_spans": py_spans,
+        },
+        "layouts": layout_summaries,
+        "prefix_tests": prefix_summaries,
+        "pollution_recovery": {
+            "word_count": len(polluted_result.words),
+            "stream_sha256": a5xx_v31.sha256_le32(polluted_result.words),
+            "critical_recovered": True,
+            "frame_matches_reference": True,
+        },
+        "negative_tests": cpp_neg,
+        "disabled_features": python_report["disabled_features"],
+    }
+
+
 def compile_sources(clang, clangxx, out: Path) -> dict[str, Path]:
     common = ["-O1", "-g", "-Wall", "-Wextra", "-Werror",
               "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
@@ -495,10 +637,12 @@ def compile_sources(clang, clangxx, out: Path) -> dict[str, Path]:
         (KIT / "AdrenoA5xxV2.cpp", clangxx, "c++17", "AdrenoA5xxV2"),
         (KIT / "AdrenoA5xxV31.cpp", clangxx, "c++17", "AdrenoA5xxV31"),
         (KIT / "AdrenoA5xxV33.cpp", clangxx, "c++17", "AdrenoA5xxV33"),
+        (KIT / "AdrenoA5xxV34.cpp", clangxx, "c++17", "AdrenoA5xxV34"),
         (KIT / "test_a5xx_host.cpp", clangxx, "c++17", "test_a5xx_host"),
         (KIT / "test_a5xx_v2_host.cpp", clangxx, "c++17", "test_a5xx_v2_host"),
         (KIT / "test_a5xx_v31_host.cpp", clangxx, "c++17", "test_a5xx_v31_host"),
         (KIT / "test_a5xx_v33_host.cpp", clangxx, "c++17", "test_a5xx_v33_host"),
+        (KIT / "test_a5xx_v34_host.cpp", clangxx, "c++17", "test_a5xx_v34_host"),
     )
     for source, compiler, standard, stem in specs:
         obj = out / f"{stem}.o"
@@ -576,10 +720,28 @@ def main(argv: list[str] | None = None) -> int:
             "C++ V3.3 host test did not report PASS")
     cpp_v33 = json.loads(v33_lines[0])["v33"]
 
+    v34_frames = out / "v34-frames"
+    v34_frames.mkdir(parents=True, exist_ok=True)
+    v34_exe = out / "a5xx_v34_host_test"
+    subprocess.run([*clangxx, "-fsanitize=address,undefined",
+                    str(objects["AdrenoPM4"]), str(objects["AdrenoA5xxHost"]),
+                    str(objects["AdrenoA5xxV31"]), str(objects["AdrenoA5xxV33"]),
+                    str(objects["AdrenoA5xxV34"]),
+                    str(objects["test_a5xx_v34_host"]),
+                    "-o", str(v34_exe)], check=True)
+    v34_proc = subprocess.run([str(v34_exe), str(v34_frames)], check=True,
+                              capture_output=True, text=True, timeout=180,
+                              env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
+    v34_lines = v34_proc.stdout.strip().splitlines()
+    require(len(v34_lines) >= 2 and v34_lines[-1].startswith("PASS:"),
+            "C++ V3.4 host test did not report PASS")
+    cpp_v34 = json.loads(v34_lines[0])["v34"]
+
     python_host = a5xx_host_probe.build_report()
     python_v2 = a5xx_offscreen_probe.build_report()["v2"]
     python_v31 = a5xx_v31_probe.build_report()
     python_v33 = a5xx_v33_probe.build_report()
+    python_v34 = a5xx_v34_probe.build_report()
     comparison = compare_host(python_host, cpp_host)
     v2_result = compare_v2(python_v2, cpp_v2, frames)
     comparison["python_vs_cpp_v2_equal"] = v2_result["python_vs_cpp_v2_equal"]
@@ -587,9 +749,11 @@ def main(argv: list[str] | None = None) -> int:
     comparison["python_vs_cpp_v31_equal"] = v31_result["python_vs_cpp_v31_equal"]
     v33_result = compare_v33(cpp_v33, v33_frames)
     comparison["python_vs_cpp_v33_equal"] = v33_result["python_vs_cpp_v33_equal"]
+    v34_result = compare_v34(cpp_v34, v34_frames)
+    comparison["python_vs_cpp_v34_equal"] = v34_result["python_vs_cpp_v34_equal"]
 
     vectors = {"host": python_host, "v2": python_v2,
-               "v31": python_v31, "v33": python_v33}
+               "v31": python_v31, "v33": python_v33, "v34": python_v34}
     report = {
         "schema": 1,
         "kind": "a5xx-host-cpp-core-differential",
@@ -606,10 +770,13 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(cpp_v31, sort_keys=True).encode()).hexdigest(),
         "cpp_v33_output_sha256": hashlib.sha256(
             json.dumps(cpp_v33, sort_keys=True).encode()).hexdigest(),
+        "cpp_v34_output_sha256": hashlib.sha256(
+            json.dumps(cpp_v34, sort_keys=True).encode()).hexdigest(),
         "comparison": comparison,
         "v2_differential": v2_result["v2_cases"],
         "v31_differential": v31_result,
         "v33_differential": v33_result,
+        "v34_differential": v34_result,
         "mesa_semantics": v2_result["mesa_semantics"],
         "model_boundary": {
             "fixed_ring_dwords": 16,
@@ -641,6 +808,12 @@ def main(argv: list[str] | None = None) -> int:
             ],
             "v33_direct_shader_bytes_not_relocated": True,
             "v33_no_arbitrary_address_patch": True,
+            "v34_template_words": 549,
+            "v34_ring_dwords": 1024,
+            "v34_fixed_state_scenario": "single-target/single-sample/no-depth/no-texture/no-blend sysmem-style",
+            "v34_encoder_generated_relocations": True,
+            "v34_inline_shader_not_relocated": True,
+            "v34_inline_shader_not_ir3_execution": True,
             "no_arbitrary_physical_address_api": True,
             "no_user_submission_api": True,
             "no_allocations": True,
@@ -654,7 +827,7 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(text, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(text)
-    print("PASS: A5xx host C++ V0/V1/V2/V3.1/V3.3 cores match Python vectors under ASan/UBSan")
+    print("PASS: A5xx host C++ V0/V1/V2/V3.1/V3.3/V3.4 cores match Python vectors under ASan/UBSan")
     return 0
 
 

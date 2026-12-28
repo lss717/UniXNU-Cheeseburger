@@ -170,7 +170,10 @@ adds the fixed-buffer C++ core `kits/AdrenoPM4/AdrenoA5xxV31.{h,cpp}` and
 Python-vs-C++ differential under ASan/UBSan. V3.3 adds the controlled BO
 table and typed PM4 relocation model in `a5xx_v33.py` / `AdrenoA5xxV33.{h,cpp}`
 with two deterministic layouts, page/guard/alias checks, atomic preflight and
-64-bit carry/overflow coverage. The detailed audits are
+64-bit carry/overflow coverage. V3.4 adds a fixed sysmem-style 549-dword
+template and encoder-generated typed positions in `a5xx_v34.py` /
+`AdrenoA5xxV34.{h,cpp}`, including prefix-shift, prior-state pollution and
+independent packet-decode tests; the detailed audits are
 [A540-GPU-V31-COMPILED-SHADER-HOST.md](A540-GPU-V31-COMPILED-SHADER-HOST.md)
 and
 [A540-GPU-V33-CONTROLLED-RELOCATIONS.md](A540-GPU-V33-CONTROLLED-RELOCATIONS.md).

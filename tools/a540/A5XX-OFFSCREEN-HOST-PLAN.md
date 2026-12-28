@@ -15,7 +15,12 @@ C++ V3.1 triangle core in `AdrenoA5xxV31.{h,cpp}` and differentially checks all
 six-buffer handle/generation/offset layouts and seven typed PM4 relocations in
 `a5xx_v33.py` and `AdrenoA5xxV33.{h,cpp}`, with two deterministic layouts,
 page/guard checks, atomic preflight, 64-bit carry/overflow cases and the V3.2
-inline shader bytes kept immutable. It remains a host model: there is no
+inline shader bytes kept immutable. V3.4 adds the fixed 549-dword sysmem-style
+triangle template and encoder-generated typed relocation positions in
+`a5xx_v34.py` / `AdrenoA5xxV34.{h,cpp}`; it retains the V3.3 vector and avoids
+absolute packet/dword relocation literals. The exact fixed subset and missing
+context/state list are in
+[A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md](A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md). It remains a host model: there is no
 hardware pixel claim, no IR3 CPU execution claim, and no complete device submit
 stream. These tests run on the host without opening `/dev`, mapping MMIO,
 issuing DRM ioctls, loading firmware, voting RPM, creating a Metal device, or
@@ -133,10 +138,14 @@ compiled AIR/IR3 shader and state pair, and V3.2 promotes that fixed contract
 into `AdrenoA5xxV31.{h,cpp}` with independent decoding, resource-ledger checks,
 ring wrap/timeout isolation and Python differential comparison. V3.3 adds
 `AdrenoA5xxV33.{h,cpp}` for controlled BO layout and typed relocation over the
-same 344-dword template; it does not promote the hardware gate. A complete
-device-facing submission remains future work; the concrete missing
+same 344-dword template; V3.4 adds a 549-dword fixed single-target/single-sample
+sysmem-style template with encoder-generated relocation positions and an
+independent packet decoder. It still does not promote the hardware gate. A
+complete device-facing submission remains future work; the concrete missing
 `fd5_emit_state`/`fd5_emit_restore` groups are listed in
-[A540-GPU-V33-CONTROLLED-RELOCATIONS.md](A540-GPU-V33-CONTROLLED-RELOCATIONS.md).
+[A540-GPU-V33-CONTROLLED-RELOCATIONS.md](A540-GPU-V33-CONTROLLED-RELOCATIONS.md)
+and the qualified V3.4 subset boundary is in
+[A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md](A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md).
 
 ### V3.1 compiled-shader host status
 

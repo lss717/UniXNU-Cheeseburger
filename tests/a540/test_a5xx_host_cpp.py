@@ -21,7 +21,8 @@ class A5xxHostCppCoreTests(unittest.TestCase):
             "python_vs_cpp_v0_equal", "python_vs_cpp_ring_equal",
             "python_vs_cpp_iova_equal", "python_vs_cpp_v1_equal",
             "python_vs_cpp_completion_equal", "python_vs_cpp_v2_equal",
-            "python_vs_cpp_v31_equal", "python_vs_cpp_v33_equal")))
+            "python_vs_cpp_v31_equal", "python_vs_cpp_v33_equal",
+            "python_vs_cpp_v34_equal")))
         self.assertTrue(report["comparison"]["hardware_model_only"])
         self.assertFalse(report["comparison"]["cuda_or_device_access"])
         self.assertFalse(report["model_boundary"]["hardware"])
@@ -46,6 +47,14 @@ class A5xxHostCppCoreTests(unittest.TestCase):
             "v33_direct_shader_bytes_not_relocated"])
         self.assertTrue(report["model_boundary"][
             "v33_no_arbitrary_address_patch"])
+        self.assertEqual(report["model_boundary"]["v34_template_words"], 549)
+        self.assertEqual(report["model_boundary"]["v34_ring_dwords"], 1024)
+        self.assertTrue(report["model_boundary"][
+            "v34_encoder_generated_relocations"])
+        self.assertTrue(report["model_boundary"][
+            "v34_inline_shader_not_relocated"])
+        self.assertTrue(report["model_boundary"][
+            "v34_inline_shader_not_ir3_execution"])
         self.assertEqual(len(report["mesa_semantics"]["differences"]), 3)
         text = EVIDENCE.read_text(encoding="utf-8")
         for marker in ("/Users/", "/Volumes/", "/home/", "/tmp/"):
@@ -108,6 +117,21 @@ class A5xxHostCppCoreTests(unittest.TestCase):
         self.assertIn("layout_b", v33_test)
         for forbidden in ("new ", "malloc", "mmap", "ioctl"):
             self.assertNotIn(forbidden, v33_source)
+        v34_header = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV34.h").read_text(encoding="utf-8")
+        v34_source = (ROOT / "kits/AdrenoPM4/AdrenoA5xxV34.cpp").read_text(encoding="utf-8")
+        v34_test = (ROOT / "kits/AdrenoPM4/test_a5xx_v34_host.cpp").read_text(encoding="utf-8")
+        self.assertIn("struct V34Template", v34_header)
+        self.assertIn("struct RelocationSlot", v34_header)
+        self.assertIn("enum class RelocSiteV34", v34_header)
+        self.assertIn("decode_v34_stream", v34_header + v34_source)
+        self.assertIn("build_v34_template", v34_header + v34_source)
+        self.assertIn("enqueue_v34_triangle", v34_header + v34_source)
+        self.assertIn("ProgramVfdChunk", v34_source)
+        self.assertIn("RingV34", header)
+        self.assertIn("V34CommandBuffer = FixedPm4BufferT<1024>", header)
+        self.assertIn("prior_pollution", v34_test)
+        for forbidden in ("new ", "malloc", "mmap", "ioctl"):
+            self.assertNotIn(forbidden, v34_source)
 
     def test_v31_differential_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():
@@ -147,6 +171,30 @@ class A5xxHostCppCoreTests(unittest.TestCase):
             self.assertEqual(v33["layouts"][name]["ring_wrap_pad_skip"], 111)
         self.assertTrue(v33["layouts"]["layout_b"]["carry_observed"])
         self.assertTrue(all(v33["negative_tests"].values()))
+
+    def test_v34_sysmem_differential_and_recovery_are_pinned(self):
+        if not EVIDENCE.is_file():
+            self.skipTest("C++ host core evidence not generated in this checkout")
+        report = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        v34 = report["v34_differential"]
+        self.assertTrue(v34["python_vs_cpp_v34_equal"])
+        self.assertEqual(v34["fixed_v33_stream_sha256"],
+                         "7634d6a3b436622414e9e437a030a7615b4c7940152d2bd30303bf71523b978c")
+        self.assertEqual(v34["template"]["word_count"], 549)
+        self.assertEqual(v34["template"]["slot_word_indices"],
+                         [130, 338, 345, 488, 498, 523, 536, 541, 546])
+        self.assertEqual(v34["layouts"]["layout_a"]["word_count"], 549)
+        self.assertEqual(v34["layouts"]["layout_b"]["word_count"], 549)
+        for name in ("layout_a", "layout_b"):
+            self.assertEqual(v34["layouts"][name]["decoded_frame_sha256"],
+                             "7fd8fa7f1811241035be4018f46d87d0751f1a67ccf2b039b61915a91359c04a")
+        self.assertEqual(v34["prefix_tests"]["1"]["word_count"], 551)
+        self.assertEqual(v34["prefix_tests"]["5"]["word_count"], 555)
+        self.assertTrue(v34["pollution_recovery"]["critical_recovered"])
+        self.assertTrue(v34["pollution_recovery"]["frame_matches_reference"])
+        self.assertTrue(all(v34["negative_tests"].values()))
+        self.assertEqual(v34["disabled_features"]["event_ids"],
+                         [25, 38, 29, 28, 4])
 
     def test_v2_golden_digests_and_frame_hashes_are_pinned(self):
         if not EVIDENCE.is_file():

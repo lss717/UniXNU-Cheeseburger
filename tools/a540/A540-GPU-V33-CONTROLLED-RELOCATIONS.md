@@ -239,4 +239,7 @@ each requires independent state tests before any device-facing submission:
 
 The V3.2/V3.3 flags remain `hardware=false`, `pixels=false`,
 `gpu_execution_ready=false` and `device_access=false`; V3 `gpu_executable`
-remains false.
+remains false. V3.4 subsequently replaces the fixed packet/dword relocation
+literals for the expanded 549-dword sysmem-style template with encoder-generated
+typed slots and an independent decoder; see
+`A540-GPU-V34-FIXED-SYSMEM-TRIANGLE.md`.

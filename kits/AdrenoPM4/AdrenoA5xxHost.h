@@ -57,6 +57,7 @@ struct FixedPm4BufferT {
 using FixedPm4Buffer = FixedPm4BufferT<32>;
 using V2CommandBuffer = FixedPm4BufferT<64>;
 using V31CommandBuffer = FixedPm4BufferT<344>;
+using V34CommandBuffer = FixedPm4BufferT<1024>;
 
 struct RingReservation {
     static constexpr uint32_t kNoPad = 0xFFFFFFFFu;
@@ -107,6 +108,7 @@ private:
 using Ring16 = FixedRing<16>;
 using RingV2 = FixedRing<64>;
 using RingV31 = FixedRing<512>;
+using RingV34 = FixedRing<1024>;
 
 enum class IovaWindowKind : uint8_t {
     Low = 0,

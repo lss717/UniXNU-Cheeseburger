@@ -319,6 +319,29 @@ and 13 changed-dword lists, frame hashes and all negative-case outcomes. The
 detailed fd5 packet/state audit and the missing next-stage state checklist are
 in `A540-GPU-V33-CONTROLLED-RELOCATIONS.md`.
 
+## V3.4 fixed sysmem-style triangle and encoder-generated relocation evidence
+
+`a5xx-v34-sysmem-stream.json` is emitted by `a5xx_v34_probe.py` and records a
+host-only fixed single-target/single-sample/no-depth/no-texture/no-blend stream
+in the pinned Mesa 25.0.7 sysmem order:
+
+- V3.3's 344-dword stream and digest are unchanged; the V3.4 template is 549
+  dwords with sequence `0x22220001` and nine typed relocation slots generated
+  at encode time (`[130,338,345,488,498,523,536,541,546]`);
+- restore subset -> sysmem prep (MRT0 active, MRT1-7 zero descriptors, MSAA
+  `[0,4]`) -> fixed draw state -> copied V3.1 program/VFD slice (DIRECT inline
+  shader bytes unchanged) -> indexed draw -> sysmem flush events -> fence;
+- event order is `[25,38,29,28,4]`: invalidate, LRZ flush, color timestamp,
+  depth timestamp and `CACHE_FLUSH_TS` fence;
+- prefix NOP lengths 1 and 5 produce 551/555-dword streams with all slots
+  shifted by +2/+6; stale plans, missing/reordered state, inline-shader slot
+  contamination, read-only targets and full/invalid rings are rejected;
+- prior-draw pollution (583 dwords) is overwritten by the fixed state block;
+  critical final registers and the independent CPU-reference frame recover;
+- the layer explicitly claims no IR3 CPU or GPU pixel execution.
+
+`a5xx-host-cpp-core.json` carries the matching `v34_differential` records.
+
 ## Hardware and firmware static inventory
 
 - `vendor-kernel.dtb`: `8345201` bytes, SHA-256 `29a50c3e...f532255e1`, 20
