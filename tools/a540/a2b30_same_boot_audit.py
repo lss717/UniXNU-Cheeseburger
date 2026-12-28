@@ -209,7 +209,7 @@ def _parse_writer_line(text: str) -> dict:
 
 def _parse_parser_line(text: str) -> dict:
     match = re.search(
-        r"result=(\w+) taglo=([0-9a-f]{8}) taghi=([0-9a-f]{8}) crc=([0-9a-f]{8}) "
+        r"result=([a-z-]+) taglo=([0-9a-f]{8}) taghi=([0-9a-f]{8}) crc=([0-9a-f]{8}) "
         r"desc=(\d+) matches=(\d+) overflow=(\d+) exact=(\d+) cover=(\d+) "
         r"flags=(\d+) capture=(\d+) blocker=(\S+)", text)
     require(match is not None, "parser did not emit a correlation line")
@@ -448,3 +448,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
