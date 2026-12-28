@@ -3408,7 +3408,7 @@ static bool w1RpmA2b24PortOpen(void *context)
         return false;
     }
     state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
-                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress())};
+                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u};
     state->layout = r;
     state->ops = w1RpmMakeOps(&state->io);
     return true;

@@ -16,7 +16,7 @@ REVIEW_BASE_COMMIT = "448032d1b9d30ca9f726df9bfc3c19dc50931ff2"
 
 PINNED_FILES = {
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
-        "291775380fb108d7ce3ff0013824798990cfa3b209202633eaad98946c2eface",
+        "e892935b66c14eb64c92e35ee11c3609df2e4f25604e2fd323517bee0440f8d9",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h":
         "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h":
