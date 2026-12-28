@@ -63,7 +63,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
             "rpm_session_slot", "rpm_shared_entry_core",
-            "rpm_production_port_core",
+            "rpm_production_port_core", "bt_rpm_boundary",
         ):
             with self.subTest(core=name):
                 self.run_host_core(name)
@@ -194,6 +194,39 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertIn("w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)",
                       native)
         self.assertIn("io->write_refused = true;", native)
+
+    def test_bt_rpm_boundary_stops_at_format_gap(self):
+        source = (ROOT / "tests/macos/cheeseburger_bt_rpm_boundary.cpp").read_text(
+            encoding="utf-8")
+        for token in (
+            "test_bt_transaction_shape_vs_mx_allowlist",
+            "test_bt_submit_gate_no_false_success",
+            "test_b3e_negative_delivery_semantics",
+            "WCN_BT_B3D_RTYPE_SMPA", "WCN_BT_B3D_RTYPE_CLKA",
+            "WCN_BT_B3D_KEY_PCCB", "isValidOwnerMxRequest",
+            "RpmSharedBlocker::RequestInvalid",
+            "BT_RPM_GATE_BUFFERED_SLEEP", "BT_RPM_GATE_FAILED",
+            "WCN_BT_B3E_CELL_BUFFERED_SLEEP",
+            "WCN_BT_B3E_ERR_ACK_CORRELATION",
+            "WCN_BT_B3E_ERR_DELIVERY_FAILED",
+            "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
+            "not claimed to be a validated BT wire frame",
+        ):
+            self.assertIn(token, source)
+        # The MX allowlist must stay rwmx/id0/single-KVP; no BT resource type
+        # may be widened into it without a validated wire format.
+        mx = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h").read_text(
+            encoding="utf-8")
+        for token in ("kMxResourceType = 0x786d7772u", "kMxResourceId = 0u",
+                      "kRpmRequestWordCount = 14u", "kMxLevelKey", "kMxEnableKey"):
+            self.assertIn(token, mx)
+        for forbidden in ("0x61706d73u", "0x616f646cu", "0x62626f62u",
+                          "0x616b6c63u", "WCN_BT_B3D"):
+            self.assertNotIn(forbidden, mx)
+        dispatch = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerDispatchCore.h").read_text(
+            encoding="utf-8")
+        self.assertIn("isValidOwnerMxRequest(words, word_count)", dispatch)
+        self.assertNotIn("WCN_BT_B3D", dispatch)
 
     def test_production_port_core_contract(self):
         port = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h").read_text(
