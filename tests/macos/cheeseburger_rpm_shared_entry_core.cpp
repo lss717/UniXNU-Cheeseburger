@@ -10,6 +10,7 @@
 #include <cstring>
 #include <vector>
 
+#include "CheeseburgerGpuA2B24Core.h"
 #include "CheeseburgerRpmFakeMmio.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerRpmSessionArbiter.h"
@@ -294,7 +295,7 @@ static void test_session_isolation_between_entries()
     {
         Fixture f(true);
         assert(f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
-        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.slot.holdsRole(rpmslot::RpmSessionRole::Production));
         rpmshared::RpmSharedEntry b(&f.slot, &f.session);
         const uint32_t writes = f.fake.write_calls;
         const uint32_t reads = f.fake.read_calls;
@@ -305,7 +306,7 @@ static void test_session_isolation_between_entries()
         assert(!b.release());
         assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
         assert(f.entry.stage() == rpmshared::RpmSharedStage::Acquired);
-        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.slot.holdsRole(rpmslot::RpmSessionRole::Production));
         assert(f.session.exclusiveAccessClaimed());
 
         openLinkFromAcquired(f);
@@ -348,7 +349,7 @@ static void test_session_isolation_between_entries()
         assert(!b.acquireProduction(f.fake.ops(), f.fake.layout));
         assert(!b.abandon());
         assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
-        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.slot.holdsRole(rpmslot::RpmSessionRole::Production));
         assert(f.session.bound() && f.session.exclusiveAccessClaimed());
         assert(!other.bound() && !other.exclusiveAccessClaimed());
         assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
@@ -371,7 +372,7 @@ static void test_session_isolation_between_entries()
                rpmshared::RpmSharedBlocker::ExclusiveAccessBusy);
         assert(!b.abandon());
         assert(!slot2.valid());
-        assert(f.slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(f.slot.holdsRole(rpmslot::RpmSessionRole::Production));
         assert(f.session.bound() && f.session.exclusiveAccessClaimed());
         assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
         assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
@@ -396,9 +397,244 @@ static void test_session_isolation_between_entries()
         assert(!f.entry.release());
         assert(f.entry.poll().event == rpmshared::RpmSharedEvent::Stopped);
         assert(f.fake.write_calls == writes);
-        assert(slot2.validFor(rpmslot::RpmSessionRole::Production));
+        assert(slot2.holdsRole(rpmslot::RpmSessionRole::Production));
         assert(f.session.exclusiveAccessClaimed());
         assert(c.abandon());
+    }
+}
+
+struct LegacyA2b24Port {
+    uint32_t open_calls = 0u;
+    uint32_t close_calls = 0u;
+};
+
+static bool legacyA2b24Open(void *context)
+{
+    ++static_cast<LegacyA2b24Port *>(context)->open_calls;
+    return false;
+}
+
+static cheeseburger_rpm_ring::RpmRingOps legacyA2b24Ops(void *)
+{
+    return {};
+}
+
+static cb_smem::RpmLayout legacyA2b24Layout(void *)
+{
+    return {};
+}
+
+static void legacyA2b24Close(void *context)
+{
+    ++static_cast<LegacyA2b24Port *>(context)->close_calls;
+}
+
+struct GrantedTransport {
+    FakeRpmRing *ring = nullptr;
+    rpmshared::RpmSharedEntry *entry = nullptr;
+    uint32_t writes_ok = 0u;
+    uint32_t writes_rejected = 0u;
+    uint32_t reads = 0u;
+
+    static uint32_t read32(void *context, uint32_t offset)
+    {
+        GrantedTransport *t = static_cast<GrantedTransport *>(context);
+        ++t->reads;
+        return FakeRpmRing::read32(t->ring, offset);
+    }
+
+    static void write32(void *context, uint32_t offset, uint32_t value)
+    {
+        GrantedTransport *t = static_cast<GrantedTransport *>(context);
+        const bool ok = t->entry != nullptr &&
+            t->entry->writeGranted(
+                reinterpret_cast<uintptr_t>(t->ring), offset, value,
+                [t](uintptr_t, uint32_t o, uint32_t v) {
+                    FakeRpmRing::write32(t->ring, o, v);
+                });
+        if (ok) ++t->writes_ok;
+        else ++t->writes_rejected;
+    }
+
+    static void barrier(void *context) { (void)context; }
+
+    static bool notifyIrq(void *context)
+    {
+        GrantedTransport *t = static_cast<GrantedTransport *>(context);
+        const bool ok = t->entry != nullptr &&
+            t->entry->writeGranted(0u, 0u, 1u,
+                                   [](uintptr_t, uint32_t, uint32_t) {});
+        if (!ok) return false;
+        return FakeRpmRing::notifyIrq(t->ring);
+    }
+
+    cheeseburger_rpm_ring::RpmRingOps ops()
+    {
+        return {this, &read32, &write32, &barrier, &notifyIrq};
+    }
+};
+
+static void test_granted_fake_transport_boundary()
+{
+    Fixture f(true);
+    GrantedTransport tr;
+    tr.ring = &f.fake;
+    tr.entry = &f.entry;
+
+    // The fake Native transport routes every ring write/IRQ through the
+    // entry's credential-carrying gate.
+    assert(f.entry.acquireProduction(tr.ops(), f.fake.layout));
+    assert(tr.writes_ok == 0u && tr.writes_rejected == 0u);
+    openLinkFromAcquired(f);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+    assert(tr.writes_ok > 0u && tr.writes_rejected == 0u);
+    assert(f.fake.write_calls == tr.writes_ok);
+
+    assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 12u));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> reply = innerReply(12u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+    assert(count == 5u && words[4] == 12u);
+    consumeTx(f.fake);
+    assert(tr.writes_rejected == 0u);
+    assert(f.entry.release());
+
+    // After release the old credential can no longer write; the fake ring
+    // must not see the rejected write.
+    const uint32_t writes_before = f.fake.write_calls;
+    tr.write32(&tr, 0x1234u, 0x55u);
+    assert(tr.writes_rejected == 1u);
+    assert(f.fake.write_calls == writes_before);
+    assert(!tr.notifyIrq(&tr));
+    uint32_t legacy_callbacks = 0u;
+    assert(!rpmslot::rpmSessionWrite(
+        f.slot, rpmslot::RpmSessionRole::Production, 0x1000u, 0x40u, 3u,
+        [&legacy_callbacks](uintptr_t, uint32_t, uint32_t) {
+            ++legacy_callbacks;
+        }));
+    assert(legacy_callbacks == 0u);
+}
+
+static void test_cross_mode_slot_isolation()
+{
+    // (1) A holds the SharedEntry exclusive grant.  The old untokenized
+    // Native A2b24 path (slot.ensure / validFor / rpmSessionWrite /
+    // releaseOwned and the handshake-only runner) must all be refused with
+    // zero I/O, and A must still complete the handshake and release.
+    {
+        Fixture f(true);
+        assert(f.entry.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(f.slot.valid() &&
+               f.slot.role() == rpmslot::RpmSessionRole::Production);
+
+        rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+        assert(!f.slot.ensure(rpmslot::RpmSessionRole::Production, &blocker));
+        assert(blocker == rpmslot::RpmSessionBlocker::Contended);
+        assert(!f.slot.validFor(rpmslot::RpmSessionRole::Production));
+
+        uint32_t callbacks = 0u;
+        assert(!rpmslot::rpmSessionWrite(
+            f.slot, rpmslot::RpmSessionRole::Production, 0x1000u, 0x40u, 7u,
+            [&callbacks](uintptr_t, uint32_t, uint32_t) { ++callbacks; }));
+        assert(callbacks == 0u);
+
+        assert(!f.slot.releaseOwned(rpmslot::RpmSessionRole::Production));
+        assert(f.slot.role() == rpmslot::RpmSessionRole::Production);
+        assert(f.session.exclusiveAccessClaimed() && f.session.bound());
+
+        // Actual old Native A2b24 handshake runner: refuses before opening
+        // the port or touching any ring register.
+        LegacyA2b24Port port;
+        const cheeseburger_gpu_a2b24::HandshakePort hp = {
+            &port, &legacyA2b24Open, &legacyA2b24Ops, &legacyA2b24Layout,
+            &legacyA2b24Close,
+        };
+        const uint32_t reads = f.fake.read_calls;
+        const uint32_t writes = f.fake.write_calls;
+        cheeseburger_gpu_a2b24::RpmHandshakeOnlyRunner runner(f.session, hp,
+                                                             5000000ull);
+        assert(!runner.start(0u));
+        assert(runner.stage() ==
+               cheeseburger_gpu_a2b24::HandshakeStage::OwnerBusy);
+        assert(port.open_calls == 0u && port.close_calls == 0u);
+        assert(f.fake.read_calls == reads && f.fake.write_calls == writes);
+
+        openLinkFromAcquired(f);
+        assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+        assert(f.entry.release());
+        assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    }
+
+    // (2) Reverse: a legacy Production lease acquired through ensure() is
+    // not a token grant.  SharedEntry must refuse with zero I/O, and the
+    // legacy owner can still write and release.
+    {
+        rpmslot::RpmSessionArbiter arbiter(openPolicy());
+        rpmslot::RpmSessionSlot slot(&arbiter);
+        rpmsession::RpmOwnerSessionCore session;
+        FakeRpmRing fake;
+        rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+        assert(slot.ensure(rpmslot::RpmSessionRole::Production, &blocker));
+        assert(slot.validFor(rpmslot::RpmSessionRole::Production));
+        assert(!slot.validForGrant(rpmslot::RpmSessionRole::Production, 1u));
+
+        rpmshared::RpmSharedEntry b(&slot, &session);
+        const uint32_t writes = fake.write_calls;
+        const uint32_t reads = fake.read_calls;
+        assert(!b.acquireProduction(fake.ops(), fake.layout));
+        assert(b.lastBlocker() == rpmshared::RpmSharedBlocker::SlotRefused);
+        assert(!b.abandon());
+        assert(fake.write_calls == writes && fake.read_calls == reads);
+
+        uint32_t callbacks = 0u;
+        assert(rpmslot::rpmSessionWrite(
+            slot, rpmslot::RpmSessionRole::Production, 0x1000u, 0x40u, 9u,
+            [&callbacks](uintptr_t, uint32_t, uint32_t) { ++callbacks; }));
+        assert(callbacks == 1u);
+        assert(slot.releaseOwned(rpmslot::RpmSessionRole::Production));
+        assert(arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+    }
+
+    // (3) W1 legacy compatibility is unchanged; an exclusive W1 grant (test
+    // only) refuses the legacy role-only write/release path.
+    {
+        rpmslot::RpmSessionArbiter arbiter(openPolicy());
+        rpmslot::RpmSessionSlot legacy(&arbiter);
+        rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+        assert(legacy.ensure(rpmslot::RpmSessionRole::W1Diagnostic, &blocker));
+        assert(legacy.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+        uint32_t callbacks = 0u;
+        assert(rpmslot::rpmSessionWrite(
+            legacy, rpmslot::RpmSessionRole::W1Diagnostic, 0x1000u, 0x40u, 1u,
+            [&callbacks](uintptr_t, uint32_t, uint32_t) { ++callbacks; }));
+        assert(callbacks == 1u);
+        assert(legacy.releaseOwned(rpmslot::RpmSessionRole::W1Diagnostic));
+
+        rpmslot::RpmSessionSlot exclusive(&arbiter);
+        uint32_t token = 0u;
+        assert(exclusive.ensureExclusive(rpmslot::RpmSessionRole::W1Diagnostic,
+                                         &token, &blocker));
+        assert(token != 0u);
+        assert(exclusive.validForGrant(rpmslot::RpmSessionRole::W1Diagnostic,
+                                       token));
+        assert(!exclusive.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+        assert(!exclusive.ensure(rpmslot::RpmSessionRole::W1Diagnostic,
+                                 &blocker));
+        callbacks = 0u;
+        assert(!rpmslot::rpmSessionWrite(
+            exclusive, rpmslot::RpmSessionRole::W1Diagnostic, 0x1000u, 0x40u, 2u,
+            [&callbacks](uintptr_t, uint32_t, uint32_t) { ++callbacks; }));
+        assert(callbacks == 0u);
+        assert(!exclusive.releaseOwned(rpmslot::RpmSessionRole::W1Diagnostic));
+        assert(exclusive.validForGrant(rpmslot::RpmSessionRole::W1Diagnostic,
+                                       token));
+        assert(exclusive.releaseGrant(rpmslot::RpmSessionRole::W1Diagnostic,
+                                      token));
     }
 }
 
@@ -586,6 +822,8 @@ int main()
     test_replay_capture_and_reply_routing();
     test_other_channel_data_is_not_consumed();
     test_session_isolation_between_entries();
+    test_cross_mode_slot_isolation();
+    test_granted_fake_transport_boundary();
     test_old_session_and_index_anomalies();
     test_cross_generation_and_duplicate_open();
     test_role_conflict_and_timeout_release();

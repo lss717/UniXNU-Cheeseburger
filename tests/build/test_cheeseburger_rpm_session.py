@@ -141,7 +141,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "UnknownChannelData", "UnknownControl", "UnmatchedReply",
             "UnroutableChannel", "StaleLease", "ConsumerMismatch",
             "ConsumerPending", "ReplyPending", "abandon()", "release()",
-            "ownsSession()", "NoFrame",
+            "ownsSession()", "writeGranted", "exclusiveGrant", "NoFrame",
         ):
             self.assertIn(token, entry)
         # The facade never clears/resets an index, never silently swallows
@@ -159,8 +159,14 @@ class RpmSessionArbiterTests(unittest.TestCase):
         slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
             encoding="utf-8")
         for token in ("ensureExclusive", "validForGrant", "releaseGrant",
-                      "grant_token_", "grant_counter_"):
+                      "grant_token_", "grant_counter_", "holdsRole",
+                      "rpmSessionWriteGranted", "grant_token_ == 0u"):
             self.assertIn(token, slot)
+        # A token grant must never be operable through the legacy gates.
+        self.assertIn("bool validFor(RpmSessionRole requested) const\n    {\n        return holdsRole(requested) && grant_token_ == 0u;", slot)
+        self.assertIn("if (lease_.role() == requested && grant_token_ == 0u)\n                return true;", slot)
+        self.assertIn("if (!slot.validFor(requested))\n        return false;", slot)
+        self.assertIn("if (!slot.validForGrant(requested, grant))\n        return false;", slot)
 
 
 if __name__ == "__main__":

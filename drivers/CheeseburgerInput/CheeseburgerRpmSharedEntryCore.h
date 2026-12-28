@@ -698,6 +698,23 @@ public:
         return released;
     }
 
+    // Credential-carrying write gate for a future Native adapter that binds
+    // RpmRingOps to this entry.  Only the live owner can use its grant; the
+    // legacy role-only gate rejects the same lease.
+    template <typename WriteFn>
+    bool writeGranted(uintptr_t base, uint32_t offset, uint32_t value,
+                      WriteFn write)
+    {
+        if (!ownsSession()) return false;
+        return cheeseburger_rpm_session::rpmSessionWriteGranted(
+            *slot_, RpmSessionRole::Production, slot_token_, base, offset,
+            value, write);
+    }
+
+    // Read-only credential accessor for an adapter that must carry the grant
+    // explicitly.  Treat it as a capability; never log or persist it.
+    uint32_t exclusiveGrant() const { return slot_token_; }
+
     RpmSharedStage stage() const { return stage_; }
     bool open() const { return stage_ == RpmSharedStage::Open; }
     bool stopped() const { return stage_ == RpmSharedStage::Stopped; }

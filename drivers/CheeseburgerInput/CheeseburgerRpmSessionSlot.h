@@ -44,7 +44,10 @@ public:
             return false;
         }
         if (lease_.valid()) {
-            if (lease_.role() == requested)
+            // Only a legacy (untokenized) same-role lease is idempotent.
+            // A lease issued through ensureExclusive() must never be reused
+            // or operated through the untokenized legacy path.
+            if (lease_.role() == requested && grant_token_ == 0u)
                 return true;
             if (blocker != nullptr) *blocker = RpmSessionBlocker::Contended;
             return false;
@@ -142,11 +145,23 @@ public:
         return released;
     }
 
+    // Read-only status: any lease (legacy or exclusive) is currently held.
     bool valid() const { return lease_.valid(); }
 
-    bool validFor(RpmSessionRole requested) const
+    // Read-only status query: some lease of `requested` is held, regardless
+    // of whether it is a legacy lease or an exclusive grant.  This never
+    // grants operation or release permission.
+    bool holdsRole(RpmSessionRole requested) const
     {
         return lease_.valid() && lease_.role() == requested;
+    }
+
+    // Legacy (untokenized) operation permission.  A lease issued through
+    // ensureExclusive() is deliberately NOT operable through this path;
+    // exclusive owners must use validForGrant()/rpmSessionWriteGranted().
+    bool validFor(RpmSessionRole requested) const
+    {
+        return holdsRole(requested) && grant_token_ == 0u;
     }
 
     RpmSessionRole role() const { return lease_.role(); }
@@ -208,9 +223,10 @@ private:
     uint32_t attempted_mask_ = 0u;
 };
 
-// Role-checked write gate shared by the Native ring callbacks and host
-// replay.  The write callback runs only after ownership for the requested
-// role has been validated; a wrong role produces zero callback invocations.
+// Legacy role-checked write gate shared by the current Native W1 ring
+// callbacks and host replay.  It accepts only an untokenized lease; a lease
+// issued through ensureExclusive() must not be operated from here.  A wrong
+// role or an exclusive grant produces zero callback invocations.
 template <typename WriteFn>
 bool rpmSessionWrite(RpmSessionSlot &slot, RpmSessionRole requested,
                      uintptr_t base, uint32_t offset, uint32_t value,
@@ -220,6 +236,20 @@ bool rpmSessionWrite(RpmSessionSlot &slot, RpmSessionRole requested,
         return false;
     if (requested == RpmSessionRole::W1Diagnostic &&
         !slot.markDiagnosticRingTouched(requested))
+        return false;
+    write(base, offset, value);
+    return true;
+}
+
+// Credential-carrying write gate for an exclusive grant.  The caller must
+// present the exact token returned by ensureExclusive(); the write callback
+// runs only while that grant is still the active lease.
+template <typename WriteFn>
+bool rpmSessionWriteGranted(RpmSessionSlot &slot, RpmSessionRole requested,
+                            uint32_t grant, uintptr_t base, uint32_t offset,
+                            uint32_t value, WriteFn write)
+{
+    if (!slot.validForGrant(requested, grant))
         return false;
     write(base, offset, value);
     return true;
