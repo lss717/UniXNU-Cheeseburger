@@ -172,12 +172,16 @@ def compiler_commands() -> tuple[list[str], list[str]]:
     return [clang], [clangxx]
 
 
-def bridge_source() -> str:
+def bridge_source(include_correlated: bool = False) -> str:
     source = DARWIN.read_text(encoding="utf-8")
     parser = source[source.index("STATIC\nBOOLEAN\nAdtNode ("):
                     source.index("STATIC\nBOOLEAN\nValidTrustCaches")]
     start = source.index("STATIC\nVOID\nWriteRpmObservation (")
-    writer = source[start:source.index("// End of the run of EfiConventionalMemory", start)]
+    end = source.index("// End of the run of EfiConventionalMemory", start)
+    correlated = "STATIC\nBOOLEAN\nWriteRpmObservationCorrelated ("
+    if (not include_correlated) and correlated in source[start:end]:
+        end = source.index(correlated, start)
+    writer = source[start:end]
     preamble = r'''
 #include <stdint.h>
 #include <stddef.h>

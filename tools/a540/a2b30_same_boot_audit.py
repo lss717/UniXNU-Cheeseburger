@@ -285,7 +285,7 @@ def correlate_log(lines: list[str]) -> dict:
 def _compile_tools(work: Path) -> tuple[Path, Path]:
     cc, cxx = compilers()
     bridge = work / "a2b30_bridge.c"
-    bridge.write_text(a29.bridge_source() + _extra_bridge_c(), encoding="utf-8", newline="\n")
+    bridge.write_text(a29.bridge_source(include_correlated=True) + _extra_bridge_c(), encoding="utf-8", newline="\n")
     writer_src = work / "a2b30_writer.c"
     writer_src.write_text(_writer_driver_c(), encoding="utf-8", newline="\n")
     writer_exe = work / "a2b30_writer"
