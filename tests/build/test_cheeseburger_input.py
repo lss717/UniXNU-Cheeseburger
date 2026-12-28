@@ -40,6 +40,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2BCore.h', 'CheeseburgerGpuA2B.h',
             'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h',
             'CheeseburgerRpmReplyReassemblyCore.h',
+            'CheeseburgerRpmRingCore.h', 'CheeseburgerRpmOwnerSessionCore.h',
             'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
             'CheeseburgerSharedRpmOwnerCore.h', 'CheeseburgerGpuProviderResult.h',
             'CheeseburgerGpuSupplyCore.h',
@@ -1148,5 +1149,30 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'DroppedPendingReply', '&RawOwner::submit, &raw, true',
                       'PASS: GPU-A2b.20 RPM reply chunk reassembly regressions'):
             self.assertIn(token, host)
+
+    def test_gpu_a2b21_owner_ring_boundary_is_single_and_default_disabled(self):
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        for forbidden in ('readMmio(reg, r.tx', 'writeMmio(reg, r.tx',
+                          'readMmio(reg, r.rx', 'writeMmio(reg, r.rx',
+                          'auto pair = [reg]', 'MxVoteManager',
+                          'RpmSingleReaderChannel', 'SharedRpmOwner',
+                          'enableProduction('):
+            self.assertNotIn(forbidden, native)
+        for token in ('#include "CheeseburgerRpmRingCore.h"',
+                      '#include "CheeseburgerRpmOwnerSessionCore.h"',
+                      'static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;',
+                      'rpmring::readFrameAt(', 'rpmring::appendTxFrame(',
+                      'w1RpmOwnerSession.pollOne()'):
+            self.assertIn(token, native)
+        component = next(item for item in tomllib.loads(
+            (ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+            if item['id'] == 'CheeseburgerInput')
+        for name in ('CheeseburgerRpmRingCore.h', 'CheeseburgerRpmOwnerSessionCore.h'):
+            self.assertIn(name, component['source_files'])
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        for token in ("('cheeseburger_rpm_ring_core', 'CheeseburgerRpmRingCore.h')",
+                      "('cheeseburger_rpm_owner_session_core', "
+                      "'CheeseburgerRpmOwnerSessionCore.h')"):
+            self.assertIn(token, build)
 if __name__ == '__main__':
     unittest.main()

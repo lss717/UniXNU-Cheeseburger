@@ -90,8 +90,15 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B4.h"
 #include "CheeseburgerGpuA2B7.h"
 #include "CheeseburgerGpuA2B14.h"
+#include "CheeseburgerRpmRingCore.h"
+#include "CheeseburgerRpmOwnerSessionCore.h"
 
 using namespace cheeseburger_input;
+using cheeseburger_rpm_mx::RpmReceiveStatus;
+using cheeseburger_rpm_owner_transport::RpmOwnerDispatchAction;
+using cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult;
+namespace rpmring = cheeseburger_rpm_ring;
+namespace rpmsession = cheeseburger_rpm_owner_session;
 
 namespace {
 
@@ -1092,6 +1099,60 @@ static void w1MutexTest(const volatile uint32_t *base, bool send = false, bool s
 
 }
 
+struct W1RpmRingIo {
+    uintptr_t reg;
+    uintptr_t irq;
+    uintptr_t toc;
+};
+
+static W1RpmRingIo w1RpmSessionIo = {};
+static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
+
+static uint32_t w1RpmRead32(void *context, uint32_t offset)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (offset >= cb_smem::rpmTocOffset && offset < cb_smem::rpmRamBytes) {
+        if (io == nullptr || io->toc == 0u) return 0u;
+        return readMmio(io->toc, offset - cb_smem::rpmTocOffset);
+    }
+    if (io == nullptr || io->reg == 0u) return 0u;
+    return readMmio(io->reg, offset);
+}
+
+static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (io == nullptr || io->reg == 0u) return;
+    writeMmio(io->reg, offset, value);
+}
+
+static void w1RpmBarrier(void *)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool w1RpmNotifyIrq(void *context)
+{
+    W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
+    if (io == nullptr || io->irq == 0u) return false;
+    writeMmio(io->irq, 0, cb_smem::rpmIrqMask);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+
+static rpmring::RpmRingOps w1RpmMakeOps(W1RpmRingIo *io)
+{
+    return {io, &w1RpmRead32, &w1RpmWrite32, &w1RpmBarrier,
+            &w1RpmNotifyIrq};
+}
+
+static rpmring::RpmRingOps w1RpmBindSession(uintptr_t reg, uintptr_t irq,
+                                            uintptr_t toc = 0u)
+{
+    w1RpmSessionIo = {reg, irq, toc};
+    return w1RpmMakeOps(&w1RpmSessionIo);
+}
+
 static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
 {
     if (!cb_smem::rpmPvt1(r)) {
@@ -1106,39 +1167,35 @@ static void w1RpmIndices(unsigned sample, const cb_smem::RpmLayout &r)
         IOLog("CB-WT n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     IOLog("CB-WT n=%u before-indices\n", sample);
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
-    uint32_t sent, received;
-    unsigned tc = cb_smem::rpmPending(tx, pair(r.tx), r.txBytes, sent);
-    unsigned rc = cb_smem::rpmPending(rx, pair(r.rx), r.rxBytes, received);
+    const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
     map->release();
-    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample, tx.tail, tx.head, tc, sent);
-    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample, rx.tail, rx.head, rc, received);
+    IOLog("CB-WT n=%u tx=%x/%x rc=%u pending=%u\n", sample,
+          q.tx.tail, q.tx.head, q.tx_code, q.tx_pending);
+    IOLog("CB-WT n=%u rx=%x/%x rc=%u pending=%u\n", sample,
+          q.rx.tail, q.rx.head, q.rx_code, q.rx_pending);
 }
 
 static void w1RpmDirectory(unsigned sample = 0)
 {
     constexpr uint32_t address = 0x778000 + 0x7000 - 256;
-    uint32_t words[64] = {};
-    IODeviceMemory *mem = IODeviceMemory::withRange(address, sizeof(words));
+    IODeviceMemory *mem = IODeviceMemory::withRange(address, 256);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
-    if (!map || !map->getVirtualAddress() || map->getLength() < sizeof(words)) {
+    if (!map || !map->getVirtualAddress() || map->getLength() < 256) {
         if (map) map->release();
         IOLog("CB-WS map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    IOLog("CB-WS before-toc=%x\n", address);
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
-    map->release();
+    W1RpmRingIo io = {0u, 0u, static_cast<uintptr_t>(map->getVirtualAddress())};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
-    unsigned rc = cb_smem::rpmDirectory(words, r);
+    IOLog("CB-WS before-toc=%x\n", address);
+    const unsigned rc = rpmring::readDirectory(ops, words, r);
+    map->release();
     IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
     if (sample && !rc) w1RpmIndices(sample, r);
@@ -1158,21 +1215,10 @@ static unsigned w1RpmSendFrame(uintptr_t reg, uintptr_t irq,
                                const cb_smem::RpmLayout &r, uint32_t at,
                                uint32_t header, uint32_t features)
 {
-    if (!cb_smem::rpmPvt1(r) || ((at | r.txBytes) & 7) || at > r.txBytes - 8 ||
-        readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
-    const uint32_t fifo = r.tx + 8 + at;
-    writeMmio(reg, fifo, header);
-    writeMmio(reg, fifo + 4, features);
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, fifo) != header || readMmio(reg, fifo + 4) != features) return 1;
-    if (readMmio(reg, r.tx) != at || readMmio(reg, r.tx + 4) != at) return 0;
-    writeMmio(reg, r.tx + 4, at + 8);
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, r.tx + 4) != at + 8) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    writeMmio(irq, 0, cb_smem::rpmIrqMask);
-    __asm__ volatile("dsb sy" ::: "memory");
-    return 3;
+    W1RpmRingIo io = {reg, irq, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const uint32_t words[2] = {header, features};
+    return rpmring::appendTxFrame(ops, r, words, sizeof(words), at).legacy_code;
 }
 
 static void w1RpmScan(unsigned sample, uintptr_t reg,
@@ -1182,42 +1228,33 @@ static void w1RpmScan(unsigned sample, uintptr_t reg,
                       unsigned &ackSeen, unsigned &openSeen,
                       unsigned &openRequests, unsigned &bad)
 {
+    W1RpmRingIo io = {reg, 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     uint32_t off = 0;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
     while (off + 8 <= available && messages < 16) {
-        uint32_t start = rx.tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) { bad = 1; break; }
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) {
+        const uint32_t start = rpmring::wrapOffset(rx.tail, off, r.rxBytes);
+        rpmring::RpmRingFrame frame = {};
+        const rpmring::RpmFrameReadStatus status = rpmring::readFrameAt(
+            ops, r, start, available - off, frame);
+        if (status != rpmring::RpmFrameReadStatus::Ok) {
             IOLog("CB-WU n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
-                  sample, messages, frc, len, cmd, p1, p2, available - off);
+                  sample, messages, unsigned(status), frame.bytes, frame.cmd,
+                  frame.p1, frame.p2, available - off);
             bad = 1;
             break;
         }
+        const uint32_t cmd = frame.cmd;
+        const uint32_t p1 = frame.p1;
+        const uint32_t p2 = frame.p2;
         IOLog("CB-WU n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
-              sample, messages, len, cmd, p1, p2);
+              sample, messages, frame.bytes, cmd, p1, p2);
         if (cmd == 2) {
-            uint32_t nameBytes = p2 & 0xffffu;
+            const uint32_t nameBytes = p2 & 0xffffu;
             char text[33] = {};
             uint32_t words[4] = {};
-            uint32_t copy = nameBytes < 32 ? nameBytes : 32;
+            const uint32_t copy = nameBytes < 32 ? nameBytes : 32;
             for (uint32_t i = 0; i < copy; i += 4) {
-                uint32_t w = wordAt(start, 8 + i);
+                const uint32_t w = frame.words[2u + i / 4u];
                 if (i / 4 < 4) words[i / 4] = w;
                 for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
                     text[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
@@ -1225,54 +1262,45 @@ static void w1RpmScan(unsigned sample, uintptr_t reg,
             for (uint32_t i = 0; i < copy; ++i)
                 if (text[i] && (text[i] < 0x20 || text[i] > 0x7e)) text[i] = '?';
             text[copy] = 0;
-            bool match = (nameBytes == 12 || nameBytes == 13) &&
-                         !strncmp(text, "rpm_requests", 12);
+            const bool match = (nameBytes == 12 || nameBytes == 13) &&
+                               !strncmp(text, "rpm_requests", 12);
             if (match) openRequests = 1;
             openSeen = 1;
             IOLog("CB-WU n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
-                  sample, messages, unsigned(match), nameBytes, text[0] ? text : "?",
-                  words[0], words[1], words[2], words[3]);
+                  sample, messages, unsigned(match), nameBytes,
+                  text[0] ? text : "?", words[0], words[1], words[2], words[3]);
         } else if (cmd == 9 || cmd == 12) {
-            uint32_t left = wordAt(start, 12);
-            IOLog("CB-WU n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+            IOLog("CB-WU n=%u m=%u data=1 chunk=%u left=%u\n",
+                  sample, messages, frame.chunk, frame.left);
         } else if (cmd == 0 || cmd == 1) {
             if (p1 == 1) {
                 if (cmd == 0) versionSeen = 1;
                 else ackSeen = 1;
             } else bad = 1;
         }
-        off += len;
+        off += frame.bytes;
         ++messages;
     }
     if (off != available) bad = 1;
 }
 
+static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r);
+
 static void w1RpmVersion(unsigned sample)
 {
     uint32_t words[64] = {};
-    IODeviceMemory *toc = IODeviceMemory::withRange(
-        cb_smem::rpmRamBase + cb_smem::rpmTocOffset, sizeof(words));
-    IOMemoryMap *tocMap = toc
-        ? toc->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache) : nullptr;
-    if (toc) toc->release();
-    if (!tocMap || !tocMap->getVirtualAddress() || tocMap->getLength() < sizeof(words)) {
-        if (tocMap) tocMap->release();
+    cb_smem::RpmLayout r = {};
+    const unsigned drc = w1RpmReadToc(words, r);
+    if (drc == 0xffffffffu) {
         IOLog("CB-WU n=%u toc-map-failed\n", sample);
         return;
     }
-    uintptr_t treg = static_cast<uintptr_t>(tocMap->getVirtualAddress());
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(treg, i * 4);
-    tocMap->release();
-
-    cb_smem::RpmLayout r = {};
-    unsigned drc = cb_smem::rpmDirectory(words, r);
     IOLog("CB-WU n=%u rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           sample, drc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
     if (drc || !cb_smem::rpmPvt1(r)) {
         IOLog("CB-WU n=%u gate=3 send=0\n", sample);
         return;
     }
-
     IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
@@ -1281,25 +1309,19 @@ static void w1RpmVersion(unsigned sample)
         IOLog("CB-WU n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
-    auto tx2 = pair(r.tx);
-    auto rx2 = pair(r.rx);
-
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     if (sample == 2) {
         if (w1RpmState) {
             IOLog("CB-WU n=2 gate=4 send=0 state=%u\n", w1RpmState);
             map->release();
             return;
         }
-        unsigned gate = cb_smem::rpmGate(r, tx, tx2, rx, rx2);
+        const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+        const unsigned gate = cb_smem::rpmGate(r, q.tx, q.tx2, q.rx, q.rx2);
         if (gate) {
             IOLog("CB-WU n=2 gate=%u send=0 tx=%x/%x rx=%x/%x\n",
-                  gate, tx.tail, tx.head, rx.tail, rx.head);
+                  gate, q.tx.tail, q.tx.head, q.rx.tail, q.rx.head);
             map->release();
             return;
         }
@@ -1310,12 +1332,12 @@ static void w1RpmVersion(unsigned sample)
             map->release();
             return;
         }
-        unsigned send = w1RpmSendFrame(reg,
+        const unsigned send = w1RpmSendFrame(io.reg,
             static_cast<uintptr_t>(irqMap->getVirtualAddress()),
             r, 0, cb_smem::rpmHeader(0, 1), 0);
         if (send == 3) w1RpmState = 1;
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WU n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
               send, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
               unsigned(send == 3));
@@ -1323,27 +1345,29 @@ static void w1RpmVersion(unsigned sample)
         map->release();
         return;
     }
-
-    uint32_t sent = 0, received = 0;
-    unsigned tc = cb_smem::rpmPending(tx, tx2, r.txBytes, sent);
-    unsigned rc = cb_smem::rpmPending(rx, rx2, r.rxBytes, received);
+    const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+    const cb_smem::RpmPair tx = q.tx;
+    const cb_smem::RpmPair rx = q.rx;
+    const uint32_t sent = q.tx_pending;
+    const uint32_t received = q.rx_pending;
+    const unsigned tc = q.tx_code;
+    const unsigned rc = q.rx_code;
     unsigned frames = 0, bad = 0, versionSeen = 0, ack = 0, openSeen = 0, openReq = 0;
     if (!rc) {
         if ((received & 7) || received > 128) bad = 1;
         else if (received)
-            w1RpmScan(sample, reg, r, rx, received, frames, versionSeen, ack,
+            w1RpmScan(sample, io.reg, r, rx, received, frames, versionSeen, ack,
                       openSeen, openReq, bad);
     }
     IOLog("CB-WU n=%u tx=%x/%x tc=%u pending=%u rx=%x/%x rc=%u pending=%u frames=%u bad=%u open=%u openReq=%u\n",
           sample, tx.tail, tx.head, tc, sent, rx.tail, rx.head, rc, received, frames, bad,
           openSeen, openReq);
-
     unsigned ackSend = 0;
     if (sample == 3 && w1RpmState == 1 && !tc && !rc && !bad &&
         versionSeen && tx.tail == 8 && tx.head == 8) {
         IOMemoryMap *irqMap = w1RpmIrqMap();
         if (irqMap && irqMap->getVirtualAddress() && irqMap->getLength() >= 4) {
-            ackSend = w1RpmSendFrame(reg,
+            ackSend = w1RpmSendFrame(io.reg,
                 static_cast<uintptr_t>(irqMap->getVirtualAddress()),
                 r, 8, cb_smem::rpmHeader(1, 1), 0);
             if (ackSend == 3) w1RpmState = 2;
@@ -1352,10 +1376,9 @@ static void w1RpmVersion(unsigned sample)
         }
         if (irqMap) irqMap->release();
     }
-
     const uint32_t expected = w1RpmState == 2 ? 16 : 8;
-    bool consumed = w1RpmState != 0 && !tc && tx.tail == expected && tx.head == expected;
-    bool ready = consumed && !rc && !bad && ack;
+    const bool consumed = w1RpmState != 0 && !tc && tx.tail == expected && tx.head == expected;
+    const bool ready = consumed && !rc && !bad && ack;
     IOLog("CB-WU n=%u ackSend=%u state=%u version=%u ack=%u ready=%u\n",
           sample, ackSend, w1RpmState, versionSeen, ack, unsigned(ready));
     map->release();
@@ -1379,154 +1402,116 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
         if (map) map->release();
         return 0xffffffffu;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    for (unsigned i = 0; i < 64; ++i) words[i] = readMmio(reg, i * 4);
+    W1RpmRingIo io = {0u, 0u, static_cast<uintptr_t>(map->getVirtualAddress())};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const unsigned rc = rpmring::readDirectory(ops, words, r);
     map->release();
-    return cb_smem::rpmDirectory(words, r);
+    return rc;
 }
 
 static unsigned w1RpmTxAppend(uintptr_t reg, uintptr_t irq,
                               const cb_smem::RpmLayout &r,
                               const uint32_t *words, uint32_t bytes)
 {
-    if (!cb_smem::rpmPvt1(r) || !words || (bytes & 7u) || bytes < 8 || bytes > r.txBytes - 8)
-        return 0;
-    uint32_t head = readMmio(reg, r.tx + 4);
-    uint32_t tail = readMmio(reg, r.tx);
-    if (head >= r.txBytes || tail >= r.txBytes || ((head | tail | r.txBytes) & 7))
-        return 0;
-    uint32_t freeBytes = tail <= head ? r.txBytes - head + tail : tail - head;
-    if (freeBytes < bytes + 8) return 0;
-    uint32_t at = head;
-    for (uint32_t i = 0; i < bytes / 4; ++i) {
-        writeMmio(reg, r.tx + 8 + at, words[i]);
-        at += 4;
-        if (at >= r.txBytes) at -= r.txBytes;
-    }
-    __asm__ volatile("dsb sy" ::: "memory");
-    at = head;
-    for (uint32_t i = 0; i < bytes / 4; ++i) {
-        if (readMmio(reg, r.tx + 8 + at) != words[i]) return 1;
-        at += 4;
-        if (at >= r.txBytes) at -= r.txBytes;
-    }
-    if (readMmio(reg, r.tx + 4) != head) return 0;
-    uint32_t newHead = head + bytes;
-    while (newHead >= r.txBytes) newHead -= r.txBytes;
-    writeMmio(reg, r.tx + 4, newHead);
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (readMmio(reg, r.tx + 4) != newHead) return 2;
-    __asm__ volatile("dsb sy" ::: "memory");
-    writeMmio(irq, 0, cb_smem::rpmIrqMask);
-    __asm__ volatile("dsb sy" ::: "memory");
-    return 3;
+    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
+    if (!w1RpmOwnerSession.bind(ops, r)) return 0u;
+    return w1RpmOwnerSession.sendFrame(words, bytes).legacy_code;
 }
 
 static void w1RpmOpenPoll(unsigned sample, uintptr_t reg, uintptr_t irq,
                           const cb_smem::RpmLayout &r, unsigned &messages,
                           unsigned &bad)
 {
-    uint32_t tail = readMmio(reg, r.rx);
-    uint32_t head = readMmio(reg, r.rx + 4);
-    if (tail >= r.rxBytes || head >= r.rxBytes || ((tail | head | r.rxBytes) & 7)) {
-        IOLog("CB-WV n=%u rx-bad tail=%x head=%x\n", sample, tail, head);
+    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
+    if (!w1RpmOwnerSession.bind(ops, r)) {
+        IOLog("CB-WV n=%u owner-bind-failed\n", sample);
         bad = 1;
         return;
     }
-    uint32_t available = head >= tail ? head - tail : r.rxBytes - tail + head;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
-    uint32_t off = 0;
-    while (off + 8 <= available && messages < 16) {
-        uint32_t start = tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) { bad = 1; break; }
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) {
-            IOLog("CB-WV n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x avail=%u\n",
-                  sample, messages, frc, len, cmd, p1, p2, available - off);
+    while (messages < 16u) {
+        const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
+        if (result.status == rpmsession::RpmSessionPollStatus::NoFrame ||
+            result.status == rpmsession::RpmSessionPollStatus::RingChanged)
+            break;
+        const rpmring::RpmRingFrame &frame = w1RpmOwnerSession.lastFrame();
+        const cheeseburger_rpm_rx::RpmRxFrame &classified =
+            w1RpmOwnerSession.lastClassified();
+        const RpmOwnerDispatchResult &dispatch = w1RpmOwnerSession.lastDispatch();
+        if (result.read_status != rpmring::RpmFrameReadStatus::Ok) {
+            IOLog("CB-WV n=%u m=%u parse=%u len=%u cmd=%u p1=%u p2=%x\n",
+                  sample, messages, unsigned(result.read_status), frame.bytes,
+                  frame.cmd, frame.p1, frame.p2);
             bad = 1;
             break;
         }
         IOLog("CB-WV n=%u m=%u len=%u cmd=%u p1=%u p2=%x\n",
-              sample, messages, len, cmd, p1, p2);
-        char openName[33] = {};
-        uint32_t openWords[4] = {};
-        uint32_t openNameBytes = 0;
-        bool openIsRpm = false;
-        if (cmd == 2) {
-            openNameBytes = p2 & 0xffffu;
-            uint32_t copy = openNameBytes < 32 ? openNameBytes : 32;
-            for (uint32_t i = 0; i < copy; i += 4) {
-                uint32_t w = wordAt(start, 8 + i);
-                if (i / 4 < 4) openWords[i / 4] = w;
-                for (uint32_t j = 0; j < 4 && i + j < copy; ++j)
-                    openName[i + j] = static_cast<char>((w >> (8 * j)) & 0xffu);
+              sample, messages, frame.bytes, frame.cmd, frame.p1, frame.p2);
+        if (frame.cmd == 2u) {
+            char openName[33] = {};
+            uint32_t openWords[4] = {};
+            const uint32_t openNameBytes = frame.p2 & 0xffffu;
+            const uint32_t copy = openNameBytes < 32u ? openNameBytes : 32u;
+            for (uint32_t i = 0; i < copy; i += 4u) {
+                const uint32_t w = frame.words[2u + i / 4u];
+                if (i / 4u < 4u) openWords[i / 4u] = w;
+                for (uint32_t j = 0; j < 4u && i + j < copy; ++j)
+                    openName[i + j] = static_cast<char>((w >> (8u * j)) & 0xffu);
             }
             for (uint32_t i = 0; i < copy; ++i)
-                if (openName[i] && (openName[i] < 0x20 || openName[i] > 0x7e)) openName[i] = '?';
+                if (openName[i] && (openName[i] < 0x20 || openName[i] > 0x7e))
+                    openName[i] = '?';
             openName[copy] = 0;
-            openIsRpm = (openNameBytes == 12 || openNameBytes == 13) &&
-                        !strncmp(openName, "rpm_requests", 12);
+            const bool openIsRpm =
+                classified.kind == cheeseburger_rpm_rx::RpmRxFrameKind::OpenRequest;
             IOLog("CB-WV n=%u m=%u open=1 match=%u nameLen=%u name=%s words=%x/%x/%x/%x\n",
                   sample, messages, unsigned(openIsRpm), openNameBytes,
-                  openName[0] ? openName : "?", openWords[0], openWords[1], openWords[2], openWords[3]);
-        } else if (cmd == 9 || cmd == 12) {
-            uint32_t left = wordAt(start, 12);
-            IOLog("CB-WV n=%u m=%u data=1 chunk=%u left=%u\n", sample, messages, chunk, left);
+                  openName[0] ? openName : "?", openWords[0], openWords[1],
+                  openWords[2], openWords[3]);
+        } else if (frame.cmd == 9u || frame.cmd == 12u) {
+            IOLog("CB-WV n=%u m=%u data=1 chunk=%u left=%u\n",
+                  sample, messages, frame.chunk, frame.left);
         }
-        uint32_t newTail = tail + off + len;
-        while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-        writeMmio(reg, r.rx, newTail);
-        __asm__ volatile("dsb sy" ::: "memory");
-        if ((cmd == 0 || cmd == 1) && p1 != 1) bad = 1;
-        if (cmd == 0 && p1 == 1) {
+        if (dispatch.action == RpmOwnerDispatchAction::SendVersionAck) {
             w1RpmPeerVersion = 1;
             w1RpmVersioned = 1;
-            if (!w1RpmVersionAckSent) {
-                uint32_t ack[2] = {cb_smem::rpmHeader(1, 1), 0};
-                unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
-                IOLog("CB-WV n=%u m=%u verAck=%u\n", sample, messages, st);
-                if (st == 3) w1RpmVersionAckSent = 1; else bad = 1;
-            }
-        } else if (cmd == 1 && p1 == 1) {
+            IOLog("CB-WV n=%u m=%u verAck=%u\n", sample, messages,
+                  result.ack_tx.legacy_code);
+            if (result.ack_marked_sent) w1RpmVersionAckSent = 1;
+            else bad = 1;
+        } else if (dispatch.action == RpmOwnerDispatchAction::SendOpenAck) {
+            w1RpmRemoteOpen = 1;
+            w1RpmRcid = dispatch.ack_rcid;
+            IOLog("CB-WV n=%u m=%u openAck=%u rcid=%u\n", sample, messages,
+                  result.ack_tx.legacy_code, dispatch.ack_rcid);
+            if (result.ack_marked_sent) w1RpmOpenAckSent = 1;
+            else bad = 1;
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::VersionRequest) {
+            w1RpmPeerVersion = 1;
             w1RpmVersioned = 1;
-        } else if (cmd == 2) {
-            if (openIsRpm) {
-                w1RpmRemoteOpen = 1;
-                w1RpmRcid = p1;
-                if (!w1RpmOpenAckSent) {
-                    uint32_t ack[2] = {cb_smem::rpmHeader(4, p1), 0};
-                    unsigned st = w1RpmTxAppend(reg, irq, r, ack, sizeof(ack));
-                    IOLog("CB-WV n=%u m=%u openAck=%u rcid=%u\n", sample, messages, st, p1);
-                    if (st == 3) w1RpmOpenAckSent = 1; else bad = 1;
-                }
-            }
-        } else if (cmd == 4) {
-            if (p1 == 1) {
-                w1RpmOwnOpened = 1;
-                IOLog("CB-WV n=%u m=%u localOpenAck=1\n", sample, messages);
-            }
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::VersionAck) {
+            w1RpmVersioned = 1;
+        } else if (classified.kind ==
+                   cheeseburger_rpm_rx::RpmRxFrameKind::OpenAck) {
+            w1RpmOwnOpened = 1;
+            IOLog("CB-WV n=%u m=%u localOpenAck=1\n", sample, messages);
         }
-        off += len;
+        if (result.status != rpmsession::RpmSessionPollStatus::Committed) {
+            IOLog("CB-WV n=%u m=%u owner=%s committed=%u ack=%u\n",
+                  sample, messages,
+                  rpmsession::rpmSessionPollStatusName(result.status),
+                  unsigned(result.frame_committed), result.ack_tx.legacy_code);
+            if (result.frame_committed) ++messages;
+            bad = 1;
+            break;
+        }
         ++messages;
         if (bad) break;
     }
-    if (off != available) {
-        IOLog("CB-WV n=%u partial=%u left=%u\n", sample, messages, available - off);
+    if (messages >= 16u && w1RpmOwnerSession.rxAvailable() >= 8u) {
+        IOLog("CB-WV n=%u partial=1 left=%u\n", sample,
+              w1RpmOwnerSession.rxAvailable());
         bad = 1;
     }
 }
@@ -1546,7 +1531,6 @@ static void w1RpmOpen(unsigned sample)
         IOLog("CB-WV n=%u gate=3\n", sample);
         return;
     }
-
     IODeviceMemory *mem = IODeviceMemory::withRange(cb_smem::rpmRamBase, 0x1000);
     IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
@@ -1555,25 +1539,19 @@ static void w1RpmOpen(unsigned sample)
         IOLog("CB-WV n=%u map-failed\n", sample);
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     if (sample == 2) {
         if (w1RpmOpenPhase) {
             IOLog("CB-WV n=2 gate=4 state=%u\n", w1RpmOpenPhase);
             map->release();
             return;
         }
-        auto tx = pair(r.tx);
-        auto rx = pair(r.rx);
-        auto tx2 = pair(r.tx);
-        auto rx2 = pair(r.rx);
-        unsigned gate = cb_smem::rpmGate(r, tx, tx2, rx, rx2);
+        const rpmring::RpmQueueState q = rpmring::readQueues(ops, r);
+        const unsigned gate = cb_smem::rpmGate(r, q.tx, q.tx2, q.rx, q.rx2);
         if (gate) {
             IOLog("CB-WV n=2 gate=%u tx=%x/%x rx=%x/%x\n",
-                  gate, tx.tail, tx.head, rx.tail, rx.head);
+                  gate, q.tx.tail, q.tx.head, q.rx.tail, q.rx.head);
             map->release();
             return;
         }
@@ -1584,12 +1562,17 @@ static void w1RpmOpen(unsigned sample)
             map->release();
             return;
         }
-        unsigned send = w1RpmSendFrame(reg,
-            static_cast<uintptr_t>(irqMap->getVirtualAddress()),
-            r, 0, cb_smem::rpmHeader(0, 1), 0);
-        if (send == 3) w1RpmOpenPhase = 1;
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+        const unsigned send = w1RpmSendFrame(io.reg, irq, r, 0,
+                                             cb_smem::rpmHeader(0, 1), 0);
+        if (send == 3) {
+            w1RpmOpenPhase = 1;
+            const rpmring::RpmRingOps sessionOps = w1RpmBindSession(io.reg, irq, 0u);
+            if (w1RpmOwnerSession.bind(sessionOps, r))
+                w1RpmOwnerSession.markVersionRequestSent();
+        }
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WV n=2 gate=0 send=%u tx=%x/%x rx=%x/%x ring=%u\n",
               send, afterTx.tail, afterTx.head, afterRx.tail, afterRx.head,
               unsigned(send == 3));
@@ -1597,9 +1580,8 @@ static void w1RpmOpen(unsigned sample)
         map->release();
         return;
     }
-
-    auto beforeTx = pair(r.tx);
-    auto beforeRx = pair(r.rx);
+    const cb_smem::RpmPair beforeTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair beforeRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WV n=%u before tx=%x/%x rx=%x/%x\n",
           sample, beforeTx.tail, beforeTx.head, beforeRx.tail, beforeRx.head);
     if (!w1RpmOpenPhase) {
@@ -1614,27 +1596,26 @@ static void w1RpmOpen(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     unsigned messages = 0, bad = 0;
-    w1RpmOpenPoll(sample, reg, irq, r, messages, bad);
-
+    w1RpmOpenPoll(sample, io.reg, irq, r, messages, bad);
     if (!bad && !w1RpmLocalOpenSent && w1RpmRemoteOpen && w1RpmVersioned) {
         uint32_t open[6] = {
             cb_smem::rpmHeader(2, 1), 13u,
             0x5f6d7072u, 0x75716572u, 0x73747365u, 0u
         };
-        unsigned st = w1RpmTxAppend(reg, irq, r, open, sizeof(open));
+        const unsigned st = w1RpmTxAppend(io.reg, irq, r, open, sizeof(open));
         IOLog("CB-WV n=%u openSend=%u lcid=1 rcid=%u\n", sample, st, w1RpmRcid);
         if (st == 3) {
             w1RpmLocalOpenSent = 1;
             w1RpmOpenPhase = 2;
+            w1RpmOwnerSession.markLocalOpenSent();
         } else {
             bad = 1;
         }
     }
-
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     bool ready = !bad && w1RpmOwnOpened && w1RpmRemoteOpen && w1RpmVersioned &&
                  w1RpmOpenAckSent && w1RpmLocalOpenSent &&
                  (!w1RpmPeerVersion || w1RpmVersionAckSent) &&
@@ -1708,62 +1689,55 @@ static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,
 }
 
 static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
+                                 uintptr_t irq,
                                  const cb_smem::RpmLayout &r, uint32_t expectId)
 {
-    uint32_t tail = readMmio(reg, r.rx);
-    uint32_t head = readMmio(reg, r.rx + 4);
-    if (tail >= r.rxBytes || head >= r.rxBytes || ((tail | head | r.rxBytes) & 7))
-        return 0;
-    uint32_t available = head >= tail ? head - tail : r.rxBytes - tail + head;
-    if (available < 8) return 0;
-    auto wordAt = [reg, &r](uint32_t start, uint32_t delta) -> uint32_t {
-        uint32_t at = start + delta;
-        while (at >= r.rxBytes) at -= r.rxBytes;
-        return readMmio(reg, r.rx + 8 + at);
-    };
-    uint32_t off = 0;
-    for (unsigned guard = 0; guard < 8 && off + 8 <= available; ++guard) {
-        uint32_t start = tail + off;
-        if (start >= r.rxBytes) start -= r.rxBytes;
-        uint32_t word0 = wordAt(start, 0);
-        uint32_t word1 = wordAt(start, 4);
-        uint32_t cmd = word0 & 0xffffu;
-        uint32_t p1 = word0 >> 16;
-        uint32_t p2 = word1;
-        uint32_t chunk = 0;
-        if (cmd == 9 || cmd == 12) {
-            if (off + 16 > available) return 0;
-            chunk = wordAt(start, 8);
-        }
-        uint32_t len = 0;
-        unsigned frc = cb_smem::rpmFrameBytes(cmd, p2, chunk, len);
-        if (frc || len < 8 || (len & 7) || len > available - off) return 0;
+    const rpmring::RpmRingOps ops = w1RpmBindSession(reg, irq, 0u);
+    if (!w1RpmOwnerSession.bind(ops, r)) return 2u;
+    for (unsigned guard = 0; guard < 8; ++guard) {
+        const rpmsession::RpmSessionPollResult result = w1RpmOwnerSession.pollOne();
+        if (result.status == rpmsession::RpmSessionPollStatus::NoFrame ||
+            result.status == rpmsession::RpmSessionPollStatus::RingChanged)
+            return 0u;
         uint32_t payload[64] = {};
-        uint32_t left = 0;
-        if (cmd == 9 || cmd == 12) {
-            left = wordAt(start, 12);
-            uint32_t copy = chunk < 256u ? chunk : 256u;
-            for (uint32_t i = 0; i + 4 <= copy; i += 4)
-                payload[i / 4] = wordAt(start, 16 + i);
-            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u chunk=%u left=%u\n",
-                  sample, cmd, p1, chunk, left);
-            uint32_t newTail = tail + off + len;
-            while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            writeMmio(reg, r.rx, newTail);
-            __asm__ volatile("dsb sy" ::: "memory");
-            if (cmd == 9 && left == 0 && chunk >= 8)
-                w1RpmParseAnswer(sample, payload, chunk, expectId);
-            if (w1RpmRequestAnswered) return 1;
-        } else {
-            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u p2=%x\n", sample, cmd, p1, p2);
-            uint32_t newTail = tail + off + len;
-            while (newTail >= r.rxBytes) newTail -= r.rxBytes;
-            writeMmio(reg, r.rx, newTail);
-            __asm__ volatile("dsb sy" ::: "memory");
+        uint32_t count = 0;
+        auto drainReply = [&]() -> bool {
+            if (w1RpmOwnerSession.receiveReply(payload, 64u, &count) !=
+                RpmReceiveStatus::Frame)
+                return false;
+            w1RpmParseAnswer(sample, payload, count * 4u, expectId);
+            if (w1RpmRequestMatched == 0) {
+                w1RpmRequestAnswered = 0;
+                w1RpmRequestError = 0;
+                w1RpmRequestErrorText[0] = 0;
+                return false;
+            }
+            return true;
+        };
+        if (result.status == rpmsession::RpmSessionPollStatus::MailboxBusy) {
+            if (drainReply()) return 1u;
+            continue;
         }
-        off += len;
+        if (result.read_status != rpmring::RpmFrameReadStatus::Ok) {
+            IOLog("CB-WX n=%u rx-bad=%u\n", sample, unsigned(result.read_status));
+            return 2u;
+        }
+        const rpmring::RpmRingFrame &frame = w1RpmOwnerSession.lastFrame();
+        if (frame.cmd == 9u || frame.cmd == 12u) {
+            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u chunk=%u left=%u\n",
+                  sample, frame.cmd, frame.p1, frame.chunk, frame.left);
+        } else {
+            IOLog("CB-WX n=%u rx=1 cmd=%u p1=%u p2=%x\n",
+                  sample, frame.cmd, frame.p1, frame.p2);
+        }
+        if (result.reply_queued && drainReply()) return 1u;
+        if (result.status == rpmsession::RpmSessionPollStatus::CommitUnknown)
+            return 2u;
+        if (result.status != rpmsession::RpmSessionPollStatus::Committed)
+            return 2u;
+        if (w1RpmRequestAnswered) return 1u;
     }
-    return w1RpmRequestAnswered;
+    return w1RpmRequestAnswered ? 1u : 0u;
 }
 
 static void w1RpmRequest(unsigned sample)
@@ -1788,12 +1762,10 @@ static void w1RpmRequest(unsigned sample)
         IOLog("CB-WX n=4 map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WX n=4 blocked queues tx=%x/%x rx=%x/%x\n",
@@ -1808,7 +1780,7 @@ static void w1RpmRequest(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     const uint32_t msgId = 1;
     uint32_t request[14] = {
         0x00010009u, 0u, 40u, 0u,
@@ -1816,20 +1788,20 @@ static void w1RpmRequest(unsigned sample)
         0x7a7a7a7au, 0u, 12u,
         0x6c766c76u, 4u, 0u
     };
-    unsigned send = w1RpmTxAppend(reg, irq, r, request, sizeof(request));
+    w1RpmRequestSent = 1;
+    const unsigned send = w1RpmTxAppend(io.reg, irq, r, request, sizeof(request));
     IOLog("CB-WX n=4 send=%u msg=%u type=zzzz chunk=40\n", send, msgId);
     if (send != 3) {
         irqMap->release();
         map->release();
         return;
     }
-    w1RpmRequestSent = 1;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        if (w1RpmRequestPoll(sample, io.reg, irq, r, msgId)) break;
         IOSleep(10);
     }
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 done answered=%u matched=%u error=%u tx=%x/%x rx=%x/%x\n",
           w1RpmRequestAnswered, w1RpmRequestMatched, w1RpmRequestError,
           afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
@@ -1866,7 +1838,7 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         return 0;
     }
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, r, msgId)) break;
+        if (w1RpmRequestPoll(sample, reg, irq, r, msgId)) break;
         IOSleep(10);
     }
     answered = w1RpmRequestAnswered;
@@ -1915,12 +1887,10 @@ static void w1RpmVote(unsigned sample)
         IOLog("CB-WX n=4 vote map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(map->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {static_cast<uintptr_t>(map->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 vote before tx=%x/%x rx=%x/%x\n", tx.tail, tx.head, rx.tail, rx.head);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WX n=4 vote blocked queues tx=%x/%x rx=%x/%x\n",
@@ -1935,30 +1905,28 @@ static void w1RpmVote(unsigned sample)
         map->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     w1RpmVoteSent = 1;
     w1RpmVoteCxOk = 0;
     w1RpmVoteMxOk = 0;
-
     unsigned answered = 0, matched = 0, error = 0;
-    w1RpmVoteRequest(sample, reg, irq, r, 1, 0x78637772u, 384u,
+    w1RpmVoteRequest(sample, io.reg, irq, r, 1, 0x78637772u, 384u,
                      answered, matched, error);
     bool cxOk = answered && matched && !error;
     w1RpmVoteCxOk = cxOk ? 1U : 0U;
     IOLog("CB-WX n=4 cx answered=%u matched=%u error=%u ok=%u\n",
           answered, matched, error, unsigned(cxOk));
     if (!cxOk) {
-        auto afterTx = pair(r.tx);
-        auto afterRx = pair(r.rx);
+        const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
         IOLog("CB-WX n=4 vote done cx=0 mx=0 tx=%x/%x rx=%x/%x\n",
               afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
         irqMap->release();
         map->release();
         return;
     }
-
-    auto midTx = pair(r.tx);
-    auto midRx = pair(r.rx);
+    const cb_smem::RpmPair midTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair midRx = rpmring::readPair(ops, r.rx);
     if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
         IOLog("CB-WX n=4 mx blocked queues tx=%x/%x rx=%x/%x\n",
               midTx.tail, midTx.head, midRx.tail, midRx.head);
@@ -1969,14 +1937,14 @@ static void w1RpmVote(unsigned sample)
         return;
     }
     answered = matched = error = 0;
-    w1RpmVoteRequest(sample, reg, irq, r, 2, 0x786d7772u, 384u,
+    w1RpmVoteRequest(sample, io.reg, irq, r, 2, 0x786d7772u, 384u,
                      answered, matched, error);
     bool mxOk = answered && matched && !error;
     w1RpmVoteMxOk = mxOk ? 1U : 0U;
     IOLog("CB-WX n=4 mx answered=%u matched=%u error=%u ok=%u\n",
           answered, matched, error, unsigned(mxOk));
-    auto afterTx = pair(r.tx);
-    auto afterRx = pair(r.rx);
+    const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 vote done cx=1 mx=%u tx=%x/%x rx=%x/%x\n",
           unsigned(mxOk), afterTx.tail, afterTx.head, afterRx.tail, afterRx.head);
     irqMap->release();
@@ -2068,11 +2036,10 @@ static void w1MssClockEnable(unsigned sample)
         return;
     }
     uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    W1RpmRingIo io = {reg, 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
+    auto tx = rpmring::readPair(ops, r.tx);
+    auto rx = rpmring::readPair(ops, r.rx);
     if (tx.tail != tx.head || rx.tail != rx.head) {
         IOLog("CB-WY n=4 swen blocked queues tx=%x/%x rx=%x/%x\n",
               tx.tail, tx.head, rx.tail, rx.head);
@@ -2101,8 +2068,8 @@ static void w1MssClockEnable(unsigned sample)
         rpmMap->release();
         return;
     }
-    auto loadTx = pair(r.tx);
-    auto loadRx = pair(r.rx);
+    auto loadTx = rpmring::readPair(ops, r.tx);
+    auto loadRx = rpmring::readPair(ops, r.rx);
     if (loadTx.tail != loadTx.head || loadRx.tail != loadRx.head) {
         IOLog("CB-WY n=4 cxload blocked queues tx=%x/%x rx=%x/%x\n",
               loadTx.tail, loadTx.head, loadRx.tail, loadRx.head);
@@ -2123,8 +2090,8 @@ static void w1MssClockEnable(unsigned sample)
         return;
     }
 
-    auto midTx = pair(r.tx);
-    auto midRx = pair(r.rx);
+    auto midTx = rpmring::readPair(ops, r.tx);
+    auto midRx = rpmring::readPair(ops, r.rx);
     if (midTx.tail != midTx.head || midRx.tail != midRx.head) {
         IOLog("CB-WY n=4 swen mx blocked queues tx=%x/%x rx=%x/%x\n",
               midTx.tail, midTx.head, midRx.tail, midRx.head);
@@ -2234,7 +2201,6 @@ static void w1MssProxyClockVotes(unsigned sample)
               w1RpmVoteCxOk, w1RpmVoteMxOk, w1MssClocksOk);
         return;
     }
-
     uint32_t words[64] = {};
     cb_smem::RpmLayout r = {};
     unsigned drc = w1RpmReadToc(words, r);
@@ -2251,10 +2217,8 @@ static void w1MssProxyClockVotes(unsigned sample)
         IOLog("CB-WZ n=4 proxy map-failed\n");
         return;
     }
-    uintptr_t reg = static_cast<uintptr_t>(rpmMap->getVirtualAddress());
-    auto pair = [reg](uint32_t offset) -> cb_smem::RpmPair {
-        return {readMmio(reg, offset), readMmio(reg, offset + 4)};
-    };
+    W1RpmRingIo io = {static_cast<uintptr_t>(rpmMap->getVirtualAddress()), 0u, 0u};
+    const rpmring::RpmRingOps ops = w1RpmMakeOps(&io);
     IOMemoryMap *irqMap = w1RpmIrqMap();
     if (!irqMap || !irqMap->getVirtualAddress() || irqMap->getLength() < 4) {
         if (irqMap) irqMap->release();
@@ -2262,19 +2226,18 @@ static void w1MssProxyClockVotes(unsigned sample)
         rpmMap->release();
         return;
     }
-    uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
-
+    const uintptr_t irq = static_cast<uintptr_t>(irqMap->getVirtualAddress());
     auto sendOne = [&](uint32_t msgId, uint32_t state, uint32_t id,
                        uint32_t key, uint32_t value) -> bool {
-        auto tx = pair(r.tx);
-        auto rx = pair(r.rx);
+        const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+        const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
         if (tx.tail != tx.head || rx.tail != rx.head) {
             IOLog("CB-WZ n=4 proxy msg=%u blocked queues tx=%x/%x rx=%x/%x\n",
                   msgId, tx.tail, tx.head, rx.tail, rx.head);
             return false;
         }
         unsigned answered = 0, matched = 0, error = 0;
-        w1RpmKvpRequest(sample, reg, irq, r, msgId, state, 0x306b6c63u,
+        w1RpmKvpRequest(sample, io.reg, irq, r, msgId, state, 0x306b6c63u,
                         id, key, value, answered, matched, error);
         const bool ok = answered && matched && !error;
         IOLog("CB-WZ n=4 proxy msg=%u state=%u id=%u key=%x value=%u "
@@ -2283,15 +2246,14 @@ static void w1MssProxyClockVotes(unsigned sample)
               answered, matched, error, unsigned(ok));
         return ok;
     };
-
     const bool xoActive = sendOne(6, 0u, 0u, 0x62616e45u, 1u);
     const bool xoSleep = xoActive ? sendOne(7, 1u, 0u, 0x62616e45u, 1u) : false;
     const bool qdssActive = xoSleep
         ? sendOne(8, 0u, 1u, 0x54415453u, 2147484u) : false;
     const bool qdssSleep = qdssActive
         ? sendOne(9, 1u, 1u, 0x54415453u, 2147484u) : false;
-    auto tx = pair(r.tx);
-    auto rx = pair(r.rx);
+    const cb_smem::RpmPair tx = rpmring::readPair(ops, r.tx);
+    const cb_smem::RpmPair rx = rpmring::readPair(ops, r.rx);
     const bool proxyOk = xoActive && xoSleep && qdssActive && qdssSleep;
     if (proxyOk) w1MssProxyOk = 1U;
     IOLog("CB-WZ n=4 proxy done xo=%u qdss=%u tx=%x/%x rx=%x/%x\n",
