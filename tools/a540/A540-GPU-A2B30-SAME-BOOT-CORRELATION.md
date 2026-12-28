@@ -1,147 +1,136 @@
-# GPU-A2b.30: same-boot capture/replay correlation (read-only preparation)
+# GPU-A2b.30.1: staged v2 capture, XNU receipt validation and read-only build gate
 
 Status: offline implementation, real DarwinBoot/XNU host replay and static
-wiring only. No boot image was built, no phone was touched, no MMIO/RPM/GPU/
-SMMU/PMIC/clock/reset/firmware/Data/Wi-Fi/Bluetooth operation occurred.
+wiring only. No boot image was flashed or started, no phone was touched and no
+RPM/GPU/SMMU/PMIC/clock/reset/firmware/Data/Wi-Fi/Bluetooth operation occurred.
 
-## 1. Evidence audit: RPM handoff is not GPU ring ownership
+## 1. What A2b.30.1 corrects
 
-The existing real-device logs and their limits are:
+A2b.30 originally proposed matching a DarwinBoot `Print` line with an XNU
+`CB-GA2B30` line.  That is not accepted as independent same-boot evidence:
 
-- A1/A2a/A2a.1/A2a.2/A2a.3 sampled bounded GPUCC/CX states. They show those
-  readbacks in their own runs; they do not capture a same-boot RPM ownership
-  record or a GPU-ring owner.
-- A2b.1/A2b.14 sampled GX/PMIC configuration read-only. A2b.14 proved the local
-  SPMI mapping/lane and FTS426 snapshot, not a global SPMI or RPM owner.
-- A2b.23's accepted COM (`gpu-a2b23-handshake-511901b2-...`) shows real
-  VERSION/OPEN peer ACKs, TX publication and IRQ doorbell writes. It is a
-  queue-mutating handshake and it does not include A2b.26's ADT observation;
-  it is not same-boot handoff or ownership evidence.
-- A2b.26/A2b.27/A2b.28 established that XBL's `0x778000+0x8000` reservation and
-  UEFI memory-map coverage do not identify the AP-side index writer. TZ has
-  code references to `rpm`/`rpm_requests`, but that does not establish use of
-  the active TX `0x200` / RX `0x900` FIFO pair.
-- A2b.29 proved the offline real `board.toml` ADT -> DarwinBoot `AdtNode` /
-  `WriteRpmObservation` -> XNU parser byte boundary. It did not run on a phone
-  and its final assessment keeps both global gates false.
+- the accepted A2b.23 USB COM capture contains zero `DARWINBOOT:` lines;
+- no path in this tree proves that UEFI `Print` reaches the XNU USB COM sink;
+- a same-process/current-FDT echo cannot be called an independent capture-side
+  witness.
 
-Two ownership questions must remain separate:
+A2b.30.1 therefore does **not** require or claim a DarwinBoot serial line.
+The same-boot carrier is the current boot's `/chosen` FDT passed by DarwinBoot
+to XNU.  XNU verifies that the v2 184-byte record is present, well-formed and
+consistent; the per-capture tag is a record identity/integrity token, not an
+independent ownership or cross-log proof.
 
-1. **RPM transport handoff**: whether a predecessor/firmware client released
-   the AP-side RPM FIFO and is excluded from it. A2b.29 leaves
-   `predecessor_handoff_proven=false` and
-   `firmware_global_exclusion_proven=false`.
-2. **GPU ring ownership**: whether one KGSL/driver owner is the sole writer of
-   the selected GPU ring and can safely expose GPU power/clock/reset/SMMU/IRQ.
-   None of the RPM evidence proves this. An empty GPU submit needs both the
-   GPU/KGSL/SMMU/power prerequisites and a separate sole-owner proof.
+The other correction is the final `GetMemoryMap` to `ExitBootServices` retry
+window:
 
-The first read-only gap that can be closed without touching any power domain
-or ring is: **can the DarwinBoot capture and the XNU replay be tied to one
-boot without relying on a static device tree, an empty queue, or a missing
-second writer?** A2b.26 had only an untagged 184-byte memory-map record, so a
-matching-looking record from another boot could not be excluded by the XNU
-consumer alone.
+- UEFI time is sampled once before the retry loop;
+- each attempt computes the 184-byte record into a preallocated stack buffer;
+- no `GetTime`, `Print` or other new boot service call is made inside the
+  final-map-to-ExitBootServices block;
+- only the attempt whose `ExitBootServices` succeeds copies the staged record
+  into the final ADT; a failed attempt cannot leave a competing record;
+- `TagFlags=1` when time is unavailable and XNU rejects that record.
 
-## 2. A2b.30 implementation
+## 2. Evidence boundary
 
-A2b.30 keeps the existing 184-byte `/chosen/unixnu,rpm-boot-observation-v1`
-slot and the A2b.26/v1 wire bytes unchanged. For the new experiment it writes a
-version-2 interpretation of the same 184-byte record:
+Two ownership questions remain separate:
 
-- same header, status, target and three memory-map match entries (max 3);
-- bytes `148..155`: a per-capture `boot_tag` derived from UEFI `GetTime`,
+1. **RPM transport handoff**: A2b.26–29 establish UEFI memory-map coverage and
+   offline ADT wiring, while predecessor release and firmware/global exclusion
+   remain unproven (`predecessor_handoff_proven=false`,
+   `firmware_global_exclusion_proven=false`).
+2. **GPU ring ownership**: A1/A2a and A2b.1/A2b.14 only sample their bounded
+   read-only domains. A2b.23 is a queue-mutating VERSION/OPEN handshake and
+   contains no A2b.26 ADT record. None proves a single GPU-ring owner, SMMU
+   mapping authority, or GPU power/clock/reset completeness.
+
+Static DT, an empty queue, `w1=0`, a missing second writer, or a matching
+same-process echo are never treated as ownership proof.
+
+## 3. A2b.30.1 wire and runtime contract
+
+The existing 184-byte `/chosen/unixnu,rpm-boot-observation-v1` slot and the
+A2b.26 v1 record are unchanged.  The new experiment writes version 2 into the
+same slot:
+
+- same header/status/target;
+- up to 3 memory-map match records;
+- bytes `148..155`: per-capture `boot_tag` derived from pre-captured UEFI time,
   `GetMemoryMap` key/version/descriptor stride/count and image base;
-- bytes `156..159`: tag flags (zero required for acceptance);
+- bytes `156..159`: tag flags (zero required);
 - bytes `160..179`: reserved zero;
-- byte `180..183`: CRC32 over the first 180 bytes.
+- bytes `180..183`: CRC32 over the first 180 bytes.
 
-The tag is a correlation token, not an ownership credential or cryptographic
-proof. It is used only to reject missing, mismatched, duplicate or cross-boot
-log pairs.
+DarwinBoot (`cb-gpu-a2b30=1 w1=0`) computes the record into
+`RpmObservationRecord[184]` after the accepted `GetMemoryMap` and copies it
+only after successful `ExitBootServices`.  The retry loop clear/recomputes the
+staged buffer each attempt.  No new DarwinBoot log line is part of acceptance.
 
-Wiring:
+XNU (`CheeseburgerGpuA2B30Core.h` / `CheeseburgerGpuA2B30.h`, tag `CB-GA2B30`):
 
-- `drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h`:
-  - keeps v1 `RpmObservationEncode`/`RpmObservationGate` unchanged for
-    `cb-gpu-a2b26=1 w1=0`;
-  - adds v2 `RpmObservationEncodeCorrelated`, `RpmObservationBootTag`,
-    `RpmCorrelationGate` for `cb-gpu-a2b30=1 w1=0`;
-  - both gates reject other GPU probes and duplicate/partial tokens.
-- `drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c`:
-  - after the final `GetMemoryMap` and before `ExitBootServices`, the
-    `cb-gpu-a2b30` branch computes the tag, writes the v2 record, and prints
-    only `taglo/taghi/crc/matches/flags` when debug output is enabled;
-  - no new memory mapping, no RPM access and no hardware write.
-- `drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h`:
-  - parses/validates only version-2 records;
-  - rejects missing/truncated/bad-magic/bad-version/bad-size/bad-CRC/overflow/
-    non-exact/bad-tag records;
-  - `assessLogCorrelation()` requires one capture line and one replay line in
-    the same log set with matching tag and CRC, and always returns
-    `ownership_proven=false`.
-- `drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h`:
-  - default off, exact `cb-gpu-a2b30=1` and `w1=0`, one-shot, strict
-    debug/serial/board checks, mutually exclusive with every other GPU probe;
-  - reads only `/chosen/unixnu-log`, `/` identity and
-    `/chosen/unixnu,rpm-boot-observation-v1`; it has no `IODeviceMemory`,
-    `readMmio`, `writeMmio`, `IOSleep`, `gBS` or `gRT` path.
+- default off, exact switch `cb-gpu-a2b30=1 w1=0`, one-shot, debug/serial and
+  board checks, mutually exclusive with every other GPU probe;
+- reads only `/chosen/unixnu-log`, board identity and the observation property;
+- has no `IODeviceMemory`, `readMmio`, `writeMmio`, `IOSleep`, `gBS` or `gRT`
+  path;
+- rejects missing/truncated/bad-magic/bad-version/bad-size/bad-CRC/bad-target/
+  bad-counts/bad-tag/clock-unavailable records;
+- outputs only a receipt of the v2 record in the current XNU FDT:
+  `CB-GA2B30 corr result=ok ver=2 taglo=... taghi=... crc=... desc=... matches=1 overflow=0 exact=1 cover=1 flags=0`
+  and `CB-GA2B30 done result=observed fdt=1 mmio=0 writes=0 vote=0`.
 
-## 3. Offline replay and negative cases
+## 4. Offline verification and negative cases
 
-`tools/a540/a2b30_same_boot_audit.py` builds the ADT from the real
-`devices/cheeseburger/board.toml`, extracts the actual DarwinBoot `AdtNode` and
-correlation writer, invokes it twice with distinct deterministic capture tags,
-and runs the actual XNU A2b30 parser on each resulting record.
+`tools/a540/a2b30_same_boot_audit.py` uses the real `board.toml` ADT, actual
+DarwinBoot `AdtNode`/correlation writer and actual XNU A2b30 parser.  It
+validates:
 
-Verified in the generated evidence:
-
-- real writer/parser agree on `tag`, `crc`, descriptor count, one exact match
-  and `cover=1`;
-- distinct capture scenes get distinct tags;
-- zero placeholder -> `bad-magic`; flipped CRC -> `bad-crc`;
-- same-boot capture + replay lines -> `same_boot_log_matched=true`;
-- capture from scene B + replay from scene A -> cross-boot tag mismatch;
-- missing replay line -> rejected;
-- duplicate capture lines from two scenes -> `multiple-boot-lines` rejected;
-- replay conflict (`result=rejected`) -> `state-conflict` rejected;
-- in every case `ownership_proven=false`, `rpm_handoff_proven=false`,
+- two deterministic capture scenes produce different tags and intact v2
+  records (`matches=1`, `exact=1`, `cover=1`, CRC accepted);
+- clock-unavailable (`TagFlags=1`) is rejected as `bad-correlation-tag`;
+- a stale first map-key tag is not retained; the second attempt's record and
+  tag are the final parsed record;
+- DarwinBoot loop source contract: time captured before loop, no GetTime or
+  Print between the final GetMemoryMap and ExitBootServices, staged buffer
+  cleared each attempt, copy only after successful ExitBootServices;
+- zero placeholder (bad-magic), corrupt CRC (bad-crc);
+- XNU receipt line present/one and internally consistent;
+- missing receipt, duplicate receipt/tag lines, tag mismatch, CRC mismatch and
+  state conflict are rejected;
+- every outcome still reports `independent_capture_pairing=false`,
+  `ownership_proven=false`, `rpm_handoff_proven=false` and
   `gpu_ring_ownership_proven=false`.
 
 Evidence: `tools/a540/evidence/20g81-a2b30-same-boot-correlation.json`.
-A2b.26/A2b.27/A2b.29 evidence were regenerated only to keep source hashes
-consistent with the new helper/writer functions; their ownership verdicts are
-unchanged.
 
-## 4. Next minimal read-only on-device experiment
+## 5. Next minimal read-only on-device experiment
 
-This is the only experiment proposed here; it does not enable, vote, write a
-register, configure SMMU or submit GPU work.
+Proposed switch and display settings:
 
-- Proposed switch: `cb-gpu-a2b30=1 w1=0` with the existing debug/serial image
-  settings (`debug=true`, `serial=true`), CPU desktop and existing addon/Data
-  configuration unchanged. Do not combine with any other `cb-gpu-*` or `w1`
-  probe.
-- Expected DarwinBoot line (one line, same capture):
-  `DARWINBOOT: rpm correlation taglo=<8hex> taghi=<8hex> crc=<8hex> matches=1 flags=0`
-- Expected XNU lines (one line family):
-  `CB-GA2B30 gate=run requested=1 w1p=1 w1=0 other=0`
-  `CB-GA2B30 corr result=ok ver=2 taglo=<same> taghi=<same> crc=<same> desc=<n> matches=1 overflow=0 exact=1 cover=1 flags=0`
-  `CB-GA2B30 assess capture=1 exact=1 cover=1 sameboot=unverified owner=0 pred=0 global=0 blocker=ownership-not-proven`
-  `CB-GA2B30 done result=observed fdt=1 mmio=0 writes=0 vote=0`
-- Success: exactly one DarwinBoot line and one XNU `corr result=ok` line in the
-  same captured boot, matching `taglo/taghi` and `crc`, `matches=1`,
-  `exact=1`, `cover=1`, `overflow=0`, and `done result=observed`.
-- Stop conditions: missing/rejected/corrupt/placeholder record, any tag or CRC
-  mismatch, duplicate lines from multiple boots, `w1!=0`/sibling probe/conflict
-  gate, wrong board, or any line showing MMIO/write/vote activity. A stop does
-  not authorize a retry or any power/ring operation.
-- The single question this experiment can answer: **did the same boot's
-  DarwinBoot ADT capture reach XNU intact, with the exact active RPM msgram
-  range and one matching correlation token?** It cannot answer predecessor
-  release, firmware exclusion, RPM ownership or GPU ring ownership.
+```text
+cb-gpu-a2b30=1 w1=0
+debug=true serial=true
+```
 
-From the offline side this is now ready to request a separately authorized
-read-only test image build/run. No image is built in this round, and this
-evidence does not reopen either A2b.26 global gate or authorize an empty GPU
-submit.
+Use the existing CPU desktop, default 40G seed, Data mode 2 and existing addon.
+Do not combine with any other `cb-gpu-*` or `w1` probe.
+
+Minimum acceptance lines from the XNU side:
+
+```text
+CB-GA2B30 gate=run requested=1 w1p=1 w1=0 other=0
+CB-GA2B30 corr result=ok ver=2 taglo=<8hex> taghi=<8hex> crc=<8hex> desc=<n> matches=1 overflow=0 exact=1 cover=1 flags=0
+CB-GA2B30 assess capture=1 exact=1 cover=1 pair=unavailable owner=0 pred=0 global=0 blocker=ownership-not-proven
+CB-GA2B30 done result=observed fdt=1 mmio=0 writes=0 vote=0
+```
+
+Do not require a `DARWINBOOT:` line; the existing UEFI-to-USB-COM path is not
+verified.  The success question is only: **does the current XNU boot receive
+an intact v2 DarwinBoot capture record in its own `/chosen` FDT?**  It does not
+prove predecessor release, RPM/firmware exclusion, GPU ring ownership or safe
+GPU power.
+
+Stop on missing/invalid record, bad tag/CRC/flags, missing or duplicate XNU
+receipt lines, `w1!=0`/sibling conflict, wrong board, gate skip, or any line
+showing MMIO/write/vote activity.  No image was built or run in this round;
+a separately authorized read-only test build is the next step.

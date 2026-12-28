@@ -63,11 +63,18 @@ class CheeseburgerGpuA2B27Tests(unittest.TestCase):
         self.assertIn('cb-gpu-a2b24', rpmo)
         # Capture must run after the final GetMemoryMap and immediately before
         # ExitBootServices, not in the UniXNU application DTB path.
-        exit_pos = darwin.index('Status = gBS->ExitBootServices (mImage, Key);')
-        get_pos = darwin.rfind('Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);', 0, exit_pos)
-        cap_pos = darwin.index('WriteRpmObservation ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),', 0, exit_pos)
+        exit_pos = darwin.rindex('Status = gBS->ExitBootServices (mImage, Key);')
+        loop_pos = darwin.rfind('for (Attempt = 0; Attempt < 3; Attempt++) {', 0, exit_pos)
+        get_pos = darwin.rfind('Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);', loop_pos, exit_pos)
+        cap_pos = darwin.index('WriteRpmObservation (RpmObservationRecord, Map, MapSize, Stride, Version);', get_pos, exit_pos)
+        copy_pos = darwin.index('CopyMem ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),', exit_pos)
         self.assertLess(get_pos, cap_pos)
         self.assertLess(cap_pos, exit_pos)
+        self.assertLess(exit_pos, copy_pos)
+        critical = darwin[get_pos:exit_pos]
+        self.assertNotIn('gRT->GetTime', critical)
+        self.assertNotIn('Print (', critical)
+        self.assertIn('RpmObservationRecord', critical)
 
     def test_pvt1_ring_geometry_and_ap_index_offsets(self):
         ring = self.report['ring']

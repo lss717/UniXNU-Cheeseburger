@@ -178,7 +178,7 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "e8d66ced9db87eba8830ca4cafcf3db2bdc8705c19e5bb5a9cfbb4d9ac5c7fac",
-    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "cc8d16f6d67a843b4025743041b75c65fc5f9ea3d5eb610bde4393c20bd316b2",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "5fe542e2572d3afcefb3d334b4ff6b6f486ed62bbcea2c1a442d9472090b9712",
     "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8",
     "package/UniXNUPkg/Library/UniXNULib/Boot.c": "1d3fff28eb7517df9aefb231b8cb862db8e23e8ab487b9453e8cd08c539dc4d8",
     "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",

@@ -1,8 +1,10 @@
 {
   "boundary": {
     "boot_image": false,
+    "darwinboot_print_to_xnu_com_channel_verified": false,
     "gpu_mmio": false,
     "hardware": false,
+    "independent_capture_pairing_supported": false,
     "ownership_proven": false,
     "rpm_mmio": false,
     "uses_actual_darwinboot_adtnode": true,
@@ -14,15 +16,16 @@
   "conclusion": {
     "firmware_global_exclusion_proven": false,
     "gpu_ring_ownership_proven": false,
-    "meaning": "A version-2 DarwinBoot capture and XNU CB-GA2B30 replay can be matched by the same per-capture tag and record CRC; mismatched, missing, duplicate, placeholder, corrupt and conflicting records stop the chain. Even a matching pair is still only memory-map coverage plus same-boot correlation, not RPM or GPU ownership.",
+    "independent_capture_pairing": false,
+    "meaning": "XNU received the version-2 184-byte record in its current /chosen FDT and the record passed content/tag integrity checks. DarwinBoot Print is not a verified XNU USB COM channel, so no independent capture-log pairing is claimed; this remains memory-map coverage only and proves neither RPM nor GPU ownership.",
     "rpm_handoff_proven": false,
-    "same_boot_capture_replay_correlated": true
+    "xnu_v2_receipt_integrity_verified": true
   },
   "inputs": {
     "deterministic_scene": {
       "scene0": {
         "day": 28,
-        "descriptor_count": 97,
+        "descriptor_count": 3,
         "hour": 20,
         "map_key": "0x1122334455667788",
         "minute": 0,
@@ -32,7 +35,7 @@
         "year": 2026
       },
       "scene1": {
-        "descriptor_count": 98,
+        "descriptor_count": 3,
         "map_key": "0x1122334455667789",
         "nanosecond": 123456790,
         "second": 11
@@ -41,63 +44,38 @@
     "map_shape": "3 synthetic descriptors with one exact 0x778000+0x7000 cover",
     "source_sha256": {
       "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
-      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "c48e61bc48033b10d644e81f18594454c6f4e52e521ce6e02bbb53b50fbca54f",
-      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h": "86021818d655b8168086da32d06f16d2ef30b48b4c672fad54e2df2952d43aff",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "cc8d16f6d67a843b4025743041b75c65fc5f9ea3d5eb610bde4393c20bd316b2",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "fab0f5e0906fde62c28c6af8d59940a8f7b5497c520145d12c9b342accd104eb",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h": "1798644390c117edc77aeef63a65f18241058e5fe95a8491304170a4863d079d",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "5fe542e2572d3afcefb3d334b4ff6b6f486ed62bbcea2c1a442d9472090b9712",
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8"
     }
   },
   "kind": "cheeseburger-gpu-a2b30-same-boot-correlation",
-  "log_correlation": {
-    "cross_boot": {
-      "blockers": [
-        "cross-boot-tag-mismatch",
-        "record-crc-mismatch"
-      ],
-      "capture_line_count": 1,
-      "ownership_proven": false,
-      "replay_line_count": 1,
-      "same_boot_log_matched": false
-    },
-    "duplicate_capture_lines": {
-      "blockers": [
-        "multiple-boot-lines"
-      ],
-      "capture_line_count": 2,
-      "ownership_proven": false,
-      "replay_line_count": 1,
-      "same_boot_log_matched": false
-    },
-    "missing_replay": {
-      "blockers": [
-        "replay-log-absent"
-      ],
-      "capture_line_count": 1,
-      "ownership_proven": false,
-      "replay_line_count": 0,
-      "same_boot_log_matched": false
-    },
-    "same_boot": {
-      "blockers": [
-        "ownership-not-proven"
-      ],
-      "capture_line_count": 1,
-      "ownership_proven": false,
-      "replay_line_count": 1,
-      "same_boot_log_matched": true
-    },
-    "state_conflict": {
-      "blockers": [
-        "replay-not-ok"
-      ],
-      "capture_line_count": 1,
-      "ownership_proven": false,
-      "replay_line_count": 1,
-      "same_boot_log_matched": false
-    }
+  "loop_contract": {
+    "copy_only_after_exit_success": true,
+    "no_gettime_between_final_map_and_exit": true,
+    "no_print_between_final_map_and_exit": true,
+    "record_ready_reset_each_attempt": true,
+    "staged_preallocated_record": true,
+    "tag_recomputed_from_current_key": true,
+    "time_captured_before_retry_loop": true
   },
   "record_checks": {
     "capture_tag_nonzero": true,
+    "clock_unavailable": {
+      "blocker": "record-invalid",
+      "capture": 0,
+      "cover": 0,
+      "crc": 3594910674,
+      "desc": 3,
+      "exact": 0,
+      "flags": 1,
+      "matches": 1,
+      "overflow": 0,
+      "result": "bad-correlation-tag",
+      "tag": 12350991531742942977
+    },
+    "clock_unavailable_rejected": true,
     "corrupt_crc": {
       "blocker": "record-invalid",
       "capture": 0,
@@ -112,31 +90,49 @@
       "tag": 0
     },
     "exact_only_three_matches": true,
+    "retry_key_change": {
+      "final_key_tag": "0xb09872e95eb02091",
+      "final_parse": {
+        "blocker": "none",
+        "capture": 1,
+        "cover": 1,
+        "crc": 1591005927,
+        "desc": 3,
+        "exact": 1,
+        "flags": 0,
+        "matches": 1,
+        "overflow": 0,
+        "result": "ok",
+        "tag": 12725047093776883857
+      },
+      "first_key_tag": "0xab67895c19655701",
+      "stale_tag_rejected": true
+    },
     "scene0": {
       "blocker": "none",
       "capture": 1,
       "cover": 1,
-      "crc": 2286501862,
+      "crc": 1465949941,
       "desc": 3,
       "exact": 1,
       "flags": 0,
       "matches": 1,
       "overflow": 0,
       "result": "ok",
-      "tag": 11268365871411959107
+      "tag": 12350991531742942977
     },
     "scene1": {
       "blocker": "none",
       "capture": 1,
       "cover": 1,
-      "crc": 134668728,
+      "crc": 903030601,
       "desc": 3,
       "exact": 1,
       "flags": 0,
       "matches": 1,
       "overflow": 0,
       "result": "ok",
-      "tag": 2114945570848389822
+      "tag": 859813200782669263
     },
     "scene_tags_differ": true,
     "zero_placeholder": {
@@ -154,5 +150,61 @@
     }
   },
   "schema": 1,
-  "status": "offline-replay-pass-no-ownership-proof"
+  "status": "offline-replay-pass-no-ownership-proof",
+  "xnu_receipt_checks": {
+    "duplicate_receipt": {
+      "blockers": [
+        "duplicate-receipt-line",
+        "independent-capture-pairing-unavailable",
+        "ownership-not-proven"
+      ],
+      "independent_capture_pairing": false,
+      "ownership_proven": false,
+      "replay_line_count": 2,
+      "xnu_receipt_verified": false
+    },
+    "missing_receipt": {
+      "blockers": [
+        "receipt-line-absent",
+        "independent-capture-pairing-unavailable",
+        "ownership-not-proven"
+      ],
+      "independent_capture_pairing": false,
+      "ownership_proven": false,
+      "replay_line_count": 0,
+      "xnu_receipt_verified": false
+    },
+    "state_conflict": {
+      "blockers": [
+        "state-conflict",
+        "independent-capture-pairing-unavailable",
+        "ownership-not-proven"
+      ],
+      "independent_capture_pairing": false,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "xnu_receipt_verified": false
+    },
+    "verified": {
+      "blockers": [
+        "independent-capture-pairing-unavailable",
+        "ownership-not-proven"
+      ],
+      "independent_capture_pairing": false,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "xnu_receipt_verified": true
+    },
+    "wrong_tag": {
+      "blockers": [
+        "receipt-tag-mismatch",
+        "independent-capture-pairing-unavailable",
+        "ownership-not-proven"
+      ],
+      "independent_capture_pairing": false,
+      "ownership_proven": false,
+      "replay_line_count": 1,
+      "xnu_receipt_verified": false
+    }
+  }
 }

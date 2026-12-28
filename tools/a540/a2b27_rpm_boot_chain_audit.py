@@ -113,16 +113,23 @@ def inspect_boot_chain(root: Path) -> dict[str, Any]:
     require("loader = '' if spec.get('loader', 'firmware') == 'firmware' else" in payload_py,
             "payload generator no longer specializes loader=firmware")
 
-    exit_pos = darwin.index("Status = gBS->ExitBootServices (mImage, Key);")
+    exit_pos = darwin.rindex("Status = gBS->ExitBootServices (mImage, Key);")
+    loop_pos = darwin.rfind("for (Attempt = 0; Attempt < 3; Attempt++) {", 0, exit_pos)
     getmap_pos = darwin.rfind("Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);",
-                              0, exit_pos)
-    capture_pos = darwin.index("WriteRpmObservation ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),",
-                               0, exit_pos)
+                              loop_pos, exit_pos)
+    capture_pos = darwin.index("WriteRpmObservation (RpmObservationRecord, Map, MapSize, Stride, Version);",
+                               getmap_pos, exit_pos)
+    copy_pos = darwin.index("CopyMem ((UINT8 *)(UINTN)(TreeAddress + RpmObservationOffset),",
+                            exit_pos)
     gate_pos = darwin.index("RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);")
-    require(0 <= getmap_pos < capture_pos < exit_pos,
-            "DarwinBoot capture is not after the final map query and before ExitBootServices")
-    require(gate_pos < capture_pos and "if (RpmObservation)" in darwin[getmap_pos:exit_pos],
+    critical = darwin[getmap_pos:exit_pos]
+    require(0 <= getmap_pos < capture_pos < exit_pos and copy_pos > exit_pos,
+            "DarwinBoot staged capture is not between final map and successful ExitBootServices")
+    require(gate_pos < capture_pos and "if (RpmObservation)" in critical,
             "DarwinBoot capture is not guarded by the explicit experiment gate")
+    require("RpmObservationRecord" in critical and
+            "gRT->GetTime" not in critical and "Print (" not in critical,
+            "DarwinBoot critical capture region is not a staged pure computation")
     require("if (RpmObservation)" in darwin and "RpmObservationOffset != MAX_UINTN" in darwin,
             "DarwinBoot placeholder guard missing")
     require(darwin.count("RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);") == 1 and
