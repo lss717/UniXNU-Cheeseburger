@@ -589,7 +589,10 @@ enum wcn_bt_b3e_status {
     WCN_BT_B3E_ERR_ROLLBACK_UNKNOWN = -17,
     WCN_BT_B3E_ERR_UNKNOWN_STATE = -18,
     WCN_BT_B3E_ERR_UNCONFIRMED = -19,
-    WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH = -20
+    WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH = -20,
+    WCN_BT_B3E_ERR_CONFIRMATION_NOT_PENDING = -21,
+    WCN_BT_B3E_ERR_CONFIRMATION_SOURCE = -22,
+    WCN_BT_B3E_ERR_CONFIRMATION_STALE = -23
 };
 
 enum wcn_bt_b3e_baseline_source {
@@ -602,14 +605,20 @@ enum wcn_bt_b3e_baseline_source {
 enum wcn_bt_b3e_sleep_state {
     WCN_BT_B3E_SLEEP_UNKNOWN = 0,
     WCN_BT_B3E_SLEEP_INHERITS_ACTIVE = 1, /* no independent sleep request sent */
-    WCN_BT_B3E_SLEEP_EXPLICIT = 2        /* independent sleep request was acked/accepted */
+    WCN_BT_B3E_SLEEP_EXPLICIT = 2        /* independent sleep was historically flushed/accepted in the owner cache */
 };
 
 enum wcn_bt_b3e_cell_state {
     WCN_BT_B3E_CELL_UNKNOWN = 0,
     WCN_BT_B3E_CELL_CACHED_LOCAL = 1,   /* owner baseline / vendor cache only */
-    WCN_BT_B3E_CELL_QUEUED_NO_ACK = 2,  /* locally queued, remote completion unknown */
-    WCN_BT_B3E_CELL_REMOTE_CONFIRMED = 3
+    WCN_BT_B3E_CELL_BUFFERED_SLEEP = 2, /* rpm-smd sleep buffer, not yet flushed */
+    WCN_BT_B3E_CELL_QUEUED_NO_ACK = 3,  /* immediate request queued without waitable ACK */
+    WCN_BT_B3E_CELL_REMOTE_CONFIRMED = 4
+};
+enum wcn_bt_b3e_observation_source {
+    WCN_BT_B3E_OBS_UNKNOWN = 0,
+    WCN_BT_B3E_OBS_LOCAL_CACHE = 1,          /* explicitly rejected */
+    WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK = 2
 };
 enum wcn_bt_b3e_txn_kind {
     WCN_BT_B3E_TXN_REGULATOR = 0,
@@ -624,6 +633,7 @@ enum wcn_bt_b3e_txn_kind {
 enum wcn_bt_b3e_delivery_status {
     WCN_BT_B3E_DELIVERY_ACKED = 1,
     WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK = 2,
+    WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP = 3,
     WCN_BT_B3E_DELIVERY_FAILED = -1,
     WCN_BT_B3E_DELIVERY_UNKNOWN = -2,
     WCN_BT_B3E_DELIVERY_STALE_ACK = -3,
@@ -644,7 +654,10 @@ struct wcn_bt_b3e_txn {
     uint8_t resource;
     uint8_t set;
     uint8_t kind;
-    uint8_t ack_required;  /* regulator: rpm_vreg_ack_required(); clock: always 1 */
+    uint8_t ack_requested;  /* vendor driver requested/asked to wait */
+    uint8_t force_ack;      /* host policy requires ACK on a waitable direct txn */
+    uint8_t buffered_sleep; /* rpm-smd sleep tree: no per-txn ACK possible */
+    uint8_t ack_required;   /* effective immediate ACK wait (never 1 for buffered) */
     uint8_t kvp_count;
     struct wcn_bt_b3e_kvp kvp[WCN_BT_B3E_MAX_KVP];
 };
@@ -688,6 +701,7 @@ struct wcn_bt_b3e_counters {
     uint64_t transactions;
     uint64_t ack_required;
     uint64_t queued_no_ack;
+    uint64_t buffered_sleep;
     uint64_t definite_failed;
     uint64_t unknown;
     uint64_t stale_ack;
@@ -698,6 +712,7 @@ struct wcn_bt_b3e_model {
     wcn_bt_b3e_submit_fn submit;
     void *ctx;
     uint8_t in_operation;
+    uint8_t force_ack_on_active;
     uint32_t owner_session;
     uint32_t owner_generation;
     uint64_t next_request_id;
@@ -716,6 +731,8 @@ struct wcn_bt_b3e_model {
                                          [WCN_BT_B3D_FIELD_COUNT];
     uint8_t valid_mask[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
     uint8_t confirmed_mask[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT];
+    uint64_t last_commit_id[WCN_BT_B3D_RESOURCE_COUNT][WCN_BT_B3D_SET_COUNT]
+                            [WCN_BT_B3D_FIELD_COUNT];
     uint64_t unconfirmed_mask;
     uint8_t local_release_complete;
     uint8_t release_unconfirmed;
@@ -833,6 +850,20 @@ static inline int wcn_bt_power_b3e_bind_owner(
     return WCN_BT_B3E_OK;
 }
 
+/* Host policy only: this does not edit DT.  It promotes every immediate,
+ * waitable active transaction to a matching ACK request, including valid
+ * decreases/withdrawals for diagnostics.  rpm-smd sleep-set requests are
+ * buffered before transmission, so force_ack is intentionally 0 there. */
+static inline int wcn_bt_power_b3e_set_force_ack_policy(
+    struct wcn_bt_b3e_model *model, int enabled)
+{
+    if (!model)
+        return WCN_BT_B3E_ERR_ARG;
+    if (model->in_operation)
+        return WCN_BT_B3E_ERR_BUSY;
+    model->force_ack_on_active = enabled ? 1u : 0u;
+    return WCN_BT_B3E_OK;
+}
 static inline int wcn_bt_power_b3e_set_baseline(
     struct wcn_bt_b3e_model *model, unsigned resource,
     const struct wcn_bt_b3e_baseline *baseline, unsigned source,
@@ -1115,8 +1146,14 @@ static inline int wcn_bt_b3e_build_regulator_txn(
     txn->resource = (uint8_t)resource;
     txn->set = (uint8_t)set;
     txn->kind = WCN_BT_B3E_TXN_REGULATOR;
-    txn->ack_required = (uint8_t)wcn_bt_b3e_ack_required(
+    unsigned vendor_ack = wcn_bt_b3e_ack_required(
         model, desc, resource, set, changed, desired);
+    txn->ack_requested = (uint8_t)vendor_ack;
+    txn->buffered_sleep = set == WCN_BT_B3D_SET_SLEEP ? 1u : 0u;
+    txn->force_ack = (!txn->buffered_sleep && model->force_ack_on_active) ?
+        1u : 0u;
+    txn->ack_required = (!txn->buffered_sleep &&
+                         (txn->ack_requested || txn->force_ack)) ? 1u : 0u;
 
     const uint8_t *order = desc->regulator_type == 4u ? bob_order : smps_order;
     unsigned order_count = desc->regulator_type == 4u ? 3u : 4u;
@@ -1152,15 +1189,21 @@ static inline void wcn_bt_b3e_mark_unknown(
     }
 }
 
-/* Submit one already-formed RPM transaction.  It validates the ACK tuple, so
- * a response from another session/generation or a reused request id cannot
- * mutate this model.  A definite negative delivery leaves committed state
- * unchanged; timeout/stale/duplicate delivery poisons the affected cells and
- * prevents every subsequent write. */
+/* Submit one already-formed RPM transaction.
+ *
+ * Active/direct transactions are waitable when ack_required=1; an ACK must
+ * echo this transaction's session/generation/request id.  Sleep-set messages
+ * take rpm-smd.c's sleep tree: submit() reports BUFFERED_SLEEP after local
+ * coalescing/acceptance, never an ACK.  A fake ACK on that path is rejected.
+ * Definite failure leaves committed state unchanged.  Unknown, stale,
+ * duplicate or correlated-wrong delivery poisons the affected cells.
+ */
 static inline int wcn_bt_b3e_submit_txn(
     struct wcn_bt_b3e_model *model, struct wcn_bt_b3e_txn *txn)
 {
     if (!model || !txn || !model->submit)
+        return WCN_BT_B3E_ERR_ARG;
+    if (txn->buffered_sleep && txn->ack_required)
         return WCN_BT_B3E_ERR_ARG;
     txn->request_id = model->next_request_id++;
     model->counters.transactions++;
@@ -1192,7 +1235,15 @@ static inline int wcn_bt_b3e_submit_txn(
         return WCN_BT_B3E_ERR_DELIVERY_FAILED;
     }
 
-    if (txn->ack_required) {
+    int remote_confirmed = 0;
+    if (txn->buffered_sleep) {
+        if (delivery.status != WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP) {
+            model->counters.unknown++;
+            wcn_bt_b3e_mark_unknown(model, txn);
+            return WCN_BT_B3E_ERR_DELIVERY_UNKNOWN;
+        }
+        model->counters.buffered_sleep++;
+    } else if (txn->ack_required) {
         if (delivery.status != WCN_BT_B3E_DELIVERY_ACKED) {
             model->counters.unknown++;
             wcn_bt_b3e_mark_unknown(model, txn);
@@ -1205,6 +1256,7 @@ static inline int wcn_bt_b3e_submit_txn(
             wcn_bt_b3e_mark_unknown(model, txn);
             return WCN_BT_B3E_ERR_ACK_CORRELATION;
         }
+        remote_confirmed = 1;
     } else {
         if (delivery.status != WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK) {
             model->counters.unknown++;
@@ -1220,9 +1272,11 @@ static inline int wcn_bt_b3e_submit_txn(
         model->current[txn->resource][txn->set][kvp->field].wire = kvp->value;
         model->valid_mask[txn->resource][txn->set] |=
             (uint8_t)WCN_BT_B3D_BIT(kvp->field);
+        model->last_commit_id[txn->resource][txn->set][kvp->field] =
+            txn->request_id;
         uint64_t cell_bit = wcn_bt_b3e_cell_bit(
             txn->resource, txn->set, kvp->field);
-        if (txn->ack_required) {
+        if (remote_confirmed) {
             model->confirmed_mask[txn->resource][txn->set] |=
                 (uint8_t)WCN_BT_B3D_BIT(kvp->field);
             model->unconfirmed_mask &= ~cell_bit;
@@ -1237,7 +1291,6 @@ static inline int wcn_bt_b3e_submit_txn(
         model->bt_touch_mask |= (uint8_t)(1u << txn->resource);
     return WCN_BT_B3E_OK;
 }
-
 static inline enum wcn_bt_b3e_cell_state wcn_bt_b3e_cell_state(
     const struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
     unsigned field)
@@ -1252,19 +1305,23 @@ static inline enum wcn_bt_b3e_cell_state wcn_bt_b3e_cell_state(
     if (model->confirmed_mask[resource][set] & bit)
         return WCN_BT_B3E_CELL_REMOTE_CONFIRMED;
     if (model->unconfirmed_mask & bit64)
-        return WCN_BT_B3E_CELL_QUEUED_NO_ACK;
+        return set == WCN_BT_B3D_SET_SLEEP ?
+            WCN_BT_B3E_CELL_BUFFERED_SLEEP : WCN_BT_B3E_CELL_QUEUED_NO_ACK;
     if (model->valid_mask[resource][set] & bit)
         return WCN_BT_B3E_CELL_CACHED_LOCAL;
     return WCN_BT_B3E_CELL_UNKNOWN;
 }
 
-/* Confirm one cell only from an explicit, same-boot owner observation.  This
- * is deliberately not fed by another resource's ACK or by a fresh handshake.
- * The observed wire value must match the current local target. */
+/* Confirm one cell only from an explicit post-commit owner observation.  The
+ * observation must target a currently pending cell, carry the same
+ * session/generation, identify an owner readback (not the local cache), and
+ * be ordered at or after the cell's latest accepted submit id.  This rejects
+ * stale same-value observations and duplicate confirmations. */
 static inline int wcn_bt_power_b3e_confirm_cell(
     struct wcn_bt_b3e_model *model, unsigned resource, unsigned set,
     unsigned field, uint32_t observed_wire, uint32_t session,
-    uint32_t generation)
+    uint32_t generation, uint64_t observed_after_request_id,
+    unsigned source)
 {
     if (!model || resource >= WCN_BT_B3D_RESOURCE_COUNT ||
         set >= WCN_BT_B3D_SET_COUNT || field >= WCN_BT_B3D_FIELD_COUNT)
@@ -1283,6 +1340,13 @@ static inline int wcn_bt_power_b3e_confirm_cell(
     if ((model->unknown_mask & bit64) ||
         !model->current[resource][set][field].known)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+    if (!(model->unconfirmed_mask & bit64))
+        return WCN_BT_B3E_ERR_CONFIRMATION_NOT_PENDING;
+    if (source != WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK)
+        return WCN_BT_B3E_ERR_CONFIRMATION_SOURCE;
+    if (observed_after_request_id <
+        model->last_commit_id[resource][set][field])
+        return WCN_BT_B3E_ERR_CONFIRMATION_STALE;
     if (model->current[resource][set][field].wire != observed_wire)
         return WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH;
     model->confirmed_mask[resource][set] |=
@@ -1293,7 +1357,6 @@ static inline int wcn_bt_power_b3e_confirm_cell(
         model->release_unconfirmed = 0u;
     return WCN_BT_B3E_OK;
 }
-
 /* A local no-ACK release is not recovery proof.  True only after a locally
  * completed release whose every queued-no-ACK cell was independently
  * confirmed for this session and whose session has no unknown cell. */
@@ -1485,7 +1548,11 @@ static inline int wcn_bt_b3e_clock_vote(
         txn.resource = (uint8_t)resource;
         txn.set = (uint8_t)set;
         txn.kind = WCN_BT_B3E_TXN_CLOCK;
-        txn.ack_required = 1u;
+        txn.ack_requested = 1u;
+        txn.buffered_sleep = set == WCN_BT_B3D_SET_SLEEP ? 1u : 0u;
+        txn.force_ack = (!txn.buffered_sleep && model->force_ack_on_active) ?
+            1u : 0u;
+        txn.ack_required = txn.buffered_sleep ? 0u : 1u;
         txn.kvp_count = 1u;
         txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
         txn.kvp[0].key = desc->enable_key;
@@ -1609,7 +1676,7 @@ static inline int wcn_bt_power_b3e_reconcile(
         return WCN_BT_B3E_ERR_BUSY;
     if (model->unknown_mask)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
-    if (model->unconfirmed_mask || model->release_unconfirmed)
+    if (model->release_unconfirmed)
         return WCN_BT_B3E_ERR_UNCONFIRMED;
     model->in_operation = 1u;
     int rc = wcn_bt_b3e_reconcile_impl(model, reverse_resources);
@@ -1799,7 +1866,8 @@ static inline int wcn_bt_power_b3e_bt_acquire(
         return WCN_BT_B3E_ERR_BUSY;
     if (model->unknown_mask)
         return WCN_BT_B3E_ERR_UNKNOWN_STATE;
-    if (model->unconfirmed_mask || model->release_unconfirmed)
+    if (model->release_unconfirmed ||
+        (!model->bt_held && model->unconfirmed_mask))
         return WCN_BT_B3E_ERR_UNCONFIRMED;
     if (model->bt_held)
         return WCN_BT_B3E_ERR_DUPLICATE;

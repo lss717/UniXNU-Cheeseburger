@@ -112,6 +112,13 @@ class BluetoothHostTests(unittest.TestCase):
                          ["pm8998_s5"])
         self.assertEqual(report["bt_node"]["clocks"][0]["resolved_alias_from_b0"],
                          "clk_rf_clk2_pin")
+        self.assertFalse(report["conclusions"]["bt_supply_parent_allow_atomic_any"])
+        self.assertFalse(report["conclusions"]["bt_supply_parent_always_wait_for_ack_any"])
+        self.assertTrue(report["conclusions"]["active_immediate_ack_available"])
+        self.assertFalse(report["conclusions"]["sleep_set_per_transaction_ack_available"])
+        semantics = report["rpm_smd_delivery_semantics"]
+        self.assertIn("buffered until msm_rpm_flush_requests()", semantics["sleep_set"]["delay"])
+        self.assertIn("wait_for_ack(1) returns success", semantics["sleep_set"]["completion"])
     def test_adt_detects_bluetooth_match_and_clean_adt_has_none(self) -> None:
         synthetic = adt_node("bluetooth", [("compatible", b"qca,wcn3990\0")], [])
         self.assertTrue(bt_audit.audit_adt(synthetic)["has_bluetooth_or_uart_resources"])

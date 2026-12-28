@@ -338,6 +338,32 @@ def analyze(dtb_path: Path):
                                    "it also means RF_CLK2_PIN may be the first AP request candidate"),
             },
         },
+        "rpm_smd_delivery_semantics": {
+            "actual_bt_parents_allow_atomic": [
+                row["parent_properties"]["allow_atomic"] for row in supplies
+            ],
+            "actual_bt_parents_always_wait_for_ack": [
+                row["parent_properties"]["always_wait_for_ack"] for row in supplies
+            ],
+            "active_set": {
+                "path": "rpm-smd.c:1410-1535,1557-1585,1065-1146",
+                "dedup": "no request coalescing; each send allocates a new nonzero msg_id not 0/1 and not already on wait-list",
+                "delay": "none; msm_rpm_glink_send_buffer retries glink_tx 50 times only; on timeout returns local error",
+                "noack": "msm_rpm_add_wait_list(msg_id, true); ACK handler completes/frees entry but caller has no completion handle",
+                "waitable": "msm_rpm_add_wait_list(msg_id, false); wait_for_ack waits for exact msg_id ACK errno; no timeout; standalone/msg_id=1 return success without ACK",
+                "noirq": "if qcom,allow-atomic, rpm-smd-regulator always calls send_request_noirq + wait_for_ack_noirq even when wait_for_ack was false; polling loop has no bounded timeout",
+                "ack_association": "ACK contains msg_id + errno; only matching wait-list msg_id is completed; stale/unknown ACK is ignored/traced",
+            },
+            "sleep_set": {
+                "path": "rpm-smd.c:679-720,762-803,1476-1478",
+                "buffer_key": "(resource_type, resource_id) red-black tree; KVP values merged by key",
+                "delay": "buffered until msm_rpm_flush_requests() in msm_rpm_enter_sleep(); not sent at setter call",
+                "completion": "buffer success returns msg_id=1; wait_for_ack(1) returns success immediately. flush sends without adding per-request wait-list entries and ignores errors except WARN; sleep ACKs are drained/ignored",
+                "implication": "there is no per-sleep-transaction ACK/completion; noaq/force-ack policy must not claim one",
+            },
+            "force_ack_policy_scope": ("host policy may promote every immediate active transaction, including valid decreases/withdrawals, "
+                                       "to an exact matching ACK; it cannot promote buffered sleep-set messages"),
+        },
         "glink_and_deferred_send": {
             "source": [
                 "rpm-smd.c:115 probe_status initial -EPROBE_DEFER",
@@ -374,6 +400,12 @@ def analyze(dtb_path: Path):
                     for row in bob["init_parameters"]) and
                 not bob["qcom_send_defaults"]),
             "order_resolved": False,
+            "bt_supply_parent_allow_atomic_any": any(row["parent_properties"]["allow_atomic"]
+                                                      for row in supplies),
+            "bt_supply_parent_always_wait_for_ack_any": any(row["parent_properties"]["always_wait_for_ack"]
+                                                            for row in supplies),
+            "active_immediate_ack_available": True,
+            "sleep_set_per_transaction_ack_available": False,
             "physical_rail_state_proven": False,
         },
     }

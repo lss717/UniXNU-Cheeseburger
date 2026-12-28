@@ -67,7 +67,9 @@ static int fake_submit(void *ctx, const struct wcn_bt_b3e_txn *txn,
     }
 
     memset(delivery, 0, sizeof(*delivery));
-    if (txn->ack_required) {
+    if (txn->buffered_sleep) {
+        delivery->status = WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP;
+    } else if (txn->ack_required) {
         delivery->status = WCN_BT_B3E_DELIVERY_ACKED;
         delivery->owner_session = txn->owner_session;
         delivery->owner_generation = txn->owner_generation;
@@ -238,7 +240,7 @@ static int trace_correlated(const struct fake *fake)
         CHECK(rec->txn.owner_session == fake->model->owner_session);
         CHECK(rec->txn.owner_generation == fake->model->owner_generation);
         if (rec->delivery.status == WCN_BT_B3E_DELIVERY_ACKED) {
-            CHECK(rec->txn.ack_required);
+            CHECK(!rec->txn.buffered_sleep && rec->txn.ack_required);
             CHECK(rec->delivery.owner_session ==
                   rec->txn.owner_session);
             CHECK(rec->delivery.owner_generation ==
@@ -246,7 +248,10 @@ static int trace_correlated(const struct fake *fake)
             CHECK(rec->delivery.request_id == rec->txn.request_id);
         } else if (rec->delivery.status ==
                    WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK) {
-            CHECK(!rec->txn.ack_required);
+            CHECK(!rec->txn.buffered_sleep && !rec->txn.ack_required);
+        } else if (rec->delivery.status ==
+                   WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP) {
+            CHECK(rec->txn.buffered_sleep && !rec->txn.ack_required);
         }
         if (i)
             CHECK(rec->txn.request_id > fake->rec[i - 1].txn.request_id);
@@ -286,7 +291,9 @@ static int confirm_all_unconfirmed(struct wcn_bt_b3e_model *model)
                 int rc = wcn_bt_power_b3e_confirm_cell(
                     model, resource, set, field,
                     model->current[resource][set][field].wire,
-                    model->owner_session, model->owner_generation);
+                    model->owner_session, model->owner_generation,
+                    model->last_commit_id[resource][set][field],
+                    WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK);
                 if (rc != WCN_BT_B3E_OK)
                     return rc;
             }
@@ -353,7 +360,8 @@ static int test_cold_vendor_sequence_and_release(void)
                  WCN_BT_B3D_KEY_PCCB, 1u));
     r = tx_at(&fake, 7);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_RF_CLK2_PIN, WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_CLOCK, 1u, 1u));
+                    WCN_BT_B3E_TXN_CLOCK, 0u, 1u));
+    CHECK(r->txn.ack_requested == 1u && r->txn.buffered_sleep == 1u);
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_ENABLE,
                  WCN_BT_B3D_KEY_PCCB, 1u));
 
@@ -367,7 +375,8 @@ static int test_cold_vendor_sequence_and_release(void)
         CHECK(model.valid_mask[resource][WCN_BT_B3D_SET_SLEEP] == 0u);
     }
     CHECK(model.counters.transactions == 8u);
-    CHECK(model.counters.ack_required == 8u);
+    CHECK(model.counters.ack_required == 7u);
+    CHECK(model.counters.buffered_sleep == 1u);
     CHECK(model.counters.queued_no_ack == 0u);
     CHECK(model.bt_held && model.bt_demand_installed);
 
@@ -384,7 +393,8 @@ static int test_cold_vendor_sequence_and_release(void)
                  WCN_BT_B3D_KEY_PCCB, 0u));
     r = tx_at(&fake, 1);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_RF_CLK2_PIN, WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_CLOCK, 1u, 1u));
+                    WCN_BT_B3E_TXN_CLOCK, 0u, 1u));
+    CHECK(r->txn.ack_requested == 1u && r->txn.buffered_sleep == 1u);
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_ENABLE,
                  WCN_BT_B3D_KEY_PCCB, 0u));
 
@@ -393,6 +403,8 @@ static int test_cold_vendor_sequence_and_release(void)
     r = tx_at(&fake, 2);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_BOB_PIN1, WCN_BT_B3D_SET_ACTIVE,
                     WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
+    CHECK(r->txn.ack_requested == 0u && r->txn.force_ack == 0u &&
+          r->txn.buffered_sleep == 0u);
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_ENABLE,
                  WCN_BT_B3D_KEY_SWEN, 0u));
     r = tx_at(&fake, 3);
@@ -435,7 +447,8 @@ static int test_cold_vendor_sequence_and_release(void)
 
     CHECK(!model.bt_held && !model.bt_demand_installed);
     CHECK(model.bt_on_mask == 0u && model.bt_touch_mask == 0u);
-    CHECK(model.counters.ack_required == 10u);
+    CHECK(model.counters.ack_required == 8u);
+    CHECK(model.counters.buffered_sleep == 2u);
     CHECK(model.counters.queued_no_ack == 9u);
     CHECK(model.counters.definite_failed == 0u);
     CHECK(model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
@@ -512,8 +525,11 @@ static int test_warm_sequence_separates_voltage_before_enable(void)
                     WCN_BT_B3E_TXN_CLOCK, 1u, 1u));
     CHECK(txn_shape(tx_at(&fake, 10), WCN_BT_B3D_RES_RF_CLK2_PIN,
                     WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_CLOCK, 1u, 1u));
-    CHECK(model.counters.ack_required == 11u);
+                    WCN_BT_B3E_TXN_CLOCK, 0u, 1u));
+    CHECK(tx_at(&fake, 10)->txn.ack_requested == 1u &&
+          tx_at(&fake, 10)->txn.buffered_sleep == 1u);
+    CHECK(model.counters.ack_required == 10u);
+    CHECK(model.counters.buffered_sleep == 1u);
     CHECK(model.counters.queued_no_ack == 0u);
     return 0;
 }
@@ -547,7 +563,8 @@ static int test_sleep_inherit_first_divergence_and_reequal(void)
                  WCN_BT_B3D_KEY_UV, 2040000u));
     r = tx_at(&fake, 1);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
+                    WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
+    CHECK(r->txn.ack_requested == 1u && r->txn.buffered_sleep == 1u);
     /* Numerically equal to the preexisting inherited 1904 value, but the
      * first sleep context had no submitted value (valid bit == 0), so the
      * divergence must still send it explicitly. */
@@ -570,7 +587,8 @@ static int test_sleep_inherit_first_divergence_and_reequal(void)
     CHECK(fake.count == 1);
     r = tx_at(&fake, 0);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
+                    WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
+    CHECK(r->txn.ack_requested == 1u && r->txn.buffered_sleep == 1u);
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_VOLTAGE,
                  WCN_BT_B3D_KEY_UV, 2040000u));
 
@@ -752,7 +770,7 @@ static int test_release_failure_retries_then_unknown_isolates(void)
     return 0;
 }
 
-static int test_clock_sleep_partial_ack_does_not_advance_vote(void)
+static int test_clock_buffered_sleep_failure_does_not_advance_vote(void)
 {
     struct fake fake;
     struct wcn_bt_b3e_model model;
@@ -948,6 +966,52 @@ static int test_other_consumer_is_preserved_after_bt_release(void)
 static int test_sleep_lost_ack_keeps_sleep_unsent_and_isolated(void);
 static int test_noack_confirmation_gate_old_receipt_and_reboot(void);
 
+static int test_force_ack_policy_for_withdrawals_and_sleep_limit(void)
+{
+    struct fake fake;
+    struct wcn_bt_b3e_model model;
+    CHECK(setup_model(&model, &fake, 0x20304050u, 31u, 0) ==
+          WCN_BT_B3E_OK);
+    CHECK(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    fake_clear_trace(&fake);
+    CHECK(wcn_bt_power_b3e_set_force_ack_policy(&model, 1) ==
+          WCN_BT_B3E_OK);
+    CHECK(wcn_bt_power_b3e_bt_release(&model) ==
+          WCN_BT_B3E_ERR_UNCONFIRMED);
+    CHECK(fake.count == 11);
+
+    /* Clock active is vendor-ACKed; clock sleep is still only buffered. */
+    CHECK(txn_shape(tx_at(&fake, 0), WCN_BT_B3D_RES_RF_CLK2_PIN,
+                    WCN_BT_B3D_SET_ACTIVE,
+                    WCN_BT_B3E_TXN_CLOCK, 1u, 1u));
+    CHECK(tx_at(&fake, 0)->txn.ack_requested == 1u &&
+          tx_at(&fake, 0)->txn.force_ack == 1u);
+    CHECK(txn_shape(tx_at(&fake, 1), WCN_BT_B3D_RES_RF_CLK2_PIN,
+                    WCN_BT_B3D_SET_SLEEP,
+                    WCN_BT_B3E_TXN_CLOCK, 0u, 1u));
+    CHECK(tx_at(&fake, 1)->txn.ack_requested == 1u &&
+          tx_at(&fake, 1)->txn.force_ack == 0u &&
+          tx_at(&fake, 1)->txn.buffered_sleep == 1u);
+
+    /* Vendor would queue the discrete decrease no-ACK; host policy promotes
+     * every immediate active request (including disable/decreases) to ACK. */
+    for (int i = 2; i < fake.count; i++) {
+        const struct tx_record *rec = &fake.rec[i];
+        CHECK(txn_shape(rec, rec->txn.resource, WCN_BT_B3D_SET_ACTIVE,
+                        WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
+        CHECK(rec->txn.ack_requested == 0u);
+        CHECK(rec->txn.force_ack == 1u);
+        CHECK(rec->txn.buffered_sleep == 0u);
+        CHECK(rec->delivery.status == WCN_BT_B3E_DELIVERY_ACKED);
+    }
+    CHECK(model.counters.buffered_sleep == 2u); /* acquire + release clock sleep */
+    CHECK(model.unconfirmed_mask ==
+          wcn_bt_b3e_cell_bit(WCN_BT_B3D_RES_RF_CLK2_PIN,
+                              WCN_BT_B3D_SET_SLEEP,
+                              WCN_BT_B3D_FIELD_ENABLE));
+    CHECK(!wcn_bt_power_b3e_recovery_confirmed(&model));
+    return 0;
+}
 int main(void)
 {
     int ret;
@@ -960,6 +1024,8 @@ int main(void)
         return ret;
     if ((ret = test_sleep_lost_ack_keeps_sleep_unsent_and_isolated()) != 0)
         return ret;
+    if ((ret = test_force_ack_policy_for_withdrawals_and_sleep_limit()) != 0)
+        return ret;
     if ((ret = test_noack_confirmation_gate_old_receipt_and_reboot()) != 0)
         return ret;
     if ((ret = test_definite_failure_rolls_back_committed_prefix()) != 0)
@@ -968,7 +1034,7 @@ int main(void)
         return ret;
     if ((ret = test_release_failure_retries_then_unknown_isolates()) != 0)
         return ret;
-    if ((ret = test_clock_sleep_partial_ack_does_not_advance_vote()) != 0)
+    if ((ret = test_clock_buffered_sleep_failure_does_not_advance_vote()) != 0)
         return ret;
     if ((ret = test_stale_duplicate_bad_ack_and_reentry()) != 0) return ret;
     if ((ret = test_other_consumer_is_preserved_after_bt_release()) != 0)
@@ -1005,7 +1071,8 @@ static int test_sleep_lost_ack_keeps_sleep_unsent_and_isolated(void)
                     WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
     CHECK(txn_shape(tx_at(&fake, 1), WCN_BT_B3D_RES_S5,
                     WCN_BT_B3D_SET_SLEEP,
-                    WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
+                    WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
+    CHECK(tx_at(&fake, 1)->txn.buffered_sleep == 1u);
     CHECK(model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
                        [WCN_BT_B3D_FIELD_VOLTAGE].wire == 2040000u);
     CHECK(model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_SLEEP]
@@ -1068,26 +1135,63 @@ static int test_noack_confirmation_gate_old_receipt_and_reboot(void)
           WCN_BT_B3E_ERR_UNCONFIRMED);
     CHECK(fake.count == 0);
 
+    uint64_t s5_enable_commit = model.last_commit_id[WCN_BT_B3D_RES_S5]
+                                                   [WCN_BT_B3D_SET_ACTIVE]
+                                                   [WCN_BT_B3D_FIELD_ENABLE];
     CHECK(wcn_bt_power_b3e_confirm_cell(
               &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
               WCN_BT_B3D_FIELD_ENABLE, 1u,
-              model.owner_session, model.owner_generation) ==
+              model.owner_session, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
           WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH);
     CHECK(wcn_bt_power_b3e_confirm_cell(
               &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
               WCN_BT_B3D_FIELD_ENABLE, 0u,
-              model.owner_session ^ 1u, model.owner_generation) ==
+              model.owner_session ^ 1u, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
           WCN_BT_B3E_ERR_SESSION);
     CHECK(wcn_bt_power_b3e_confirm_cell(
               &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
               WCN_BT_B3D_FIELD_ENABLE, 0u,
-              model.owner_session, model.owner_generation + 1u) ==
+              model.owner_session, model.owner_generation + 1u,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
           WCN_BT_B3E_ERR_GENERATION);
     CHECK(wcn_bt_power_b3e_confirm_cell(
               &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
               WCN_BT_B3D_FIELD_ENABLE, 0u,
-              model.owner_session, model.owner_generation) ==
+              model.owner_session, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_LOCAL_CACHE) ==
+          WCN_BT_B3E_ERR_CONFIRMATION_SOURCE);
+    CHECK(wcn_bt_power_b3e_confirm_cell(
+              &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+              WCN_BT_B3D_FIELD_ENABLE, 0u,
+              model.owner_session, model.owner_generation,
+              s5_enable_commit - 1u,
+              WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
+          WCN_BT_B3E_ERR_CONFIRMATION_STALE);
+    CHECK(wcn_bt_power_b3e_confirm_cell(
+              &model, WCN_BT_B3D_RES_S3, WCN_BT_B3D_SET_ACTIVE,
+              WCN_BT_B3D_FIELD_VOLTAGE,
+              model.current[WCN_BT_B3D_RES_S3][WCN_BT_B3D_SET_ACTIVE]
+                           [WCN_BT_B3D_FIELD_VOLTAGE].wire,
+              model.owner_session, model.owner_generation,
+              model.last_commit_id[WCN_BT_B3D_RES_S3]
+                                  [WCN_BT_B3D_SET_ACTIVE]
+                                  [WCN_BT_B3D_FIELD_VOLTAGE],
+              WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
+          WCN_BT_B3E_ERR_CONFIRMATION_NOT_PENDING);
+    CHECK(wcn_bt_power_b3e_confirm_cell(
+              &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+              WCN_BT_B3D_FIELD_ENABLE, 0u,
+              model.owner_session, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
           WCN_BT_B3E_OK);
+    CHECK(wcn_bt_power_b3e_confirm_cell(
+              &model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+              WCN_BT_B3D_FIELD_ENABLE, 0u,
+              model.owner_session, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
+          WCN_BT_B3E_ERR_CONFIRMATION_NOT_PENDING);
     CHECK(model.unconfirmed_mask != 0u);
     CHECK(!wcn_bt_power_b3e_recovery_confirmed(&model));
 
@@ -1103,7 +1207,8 @@ static int test_noack_confirmation_gate_old_receipt_and_reboot(void)
     CHECK(wcn_bt_power_b3e_confirm_cell(
               &reboot, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
               WCN_BT_B3D_FIELD_ENABLE, 0u,
-              model.owner_session, model.owner_generation) ==
+              model.owner_session, model.owner_generation,
+              s5_enable_commit, WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK) ==
           WCN_BT_B3E_ERR_SESSION);
     CHECK(reboot_fake.count == 0);
 

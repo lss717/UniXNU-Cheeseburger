@@ -75,8 +75,11 @@ The files are intentionally split:
   `startup_pending_mask`; S5's already-sent `pcmd=8` default is metadata and is
   never rewritten. Enable/voltage/current increases or first-valid fields
   require ACK; valid decreases are queued no-ACK; mode changes require ACK.
-  `RF_CLK2_PIN` is separate: active and sleep are two distinct one-KVP ACKed
-  messages and the last-vote cache advances only after its matching ACK.
+  `RF_CLK2_PIN` is separate: the active vote is an immediate one-KVP ACKed
+  message. The sleep vote enters rpm-smd's `(resource_type,resource_id)` sleep
+  buffer, is coalesced and flushed only at power-collapse entry; `wait_for_ack(1)`
+  returns success without a per-transaction ACK. No model transaction may claim
+  an ACK for that buffered sleep path.
   Baseline installation requires matching nonzero owner session/generation and
   `OwnerBoot` or `OwnerReconciled`; Android snapshots are rejected. Sleep state
   is explicit: `INHERITS_ACTIVE` (no independent sleep request yet),
@@ -94,19 +97,38 @@ The files are intentionally split:
   locally queued no-ACK cells. A release that still has no-ACK cells returns
   `WCN_BT_B3E_ERR_UNCONFIRMED`; acquire/reconcile stay blocked until each such
   cell is independently confirmed for the same owner session/generation with
-  `wcn_bt_power_b3e_confirm_cell()`. An ACK from another resource or a later
-  clock ACK cannot clear regulator cells. Baseline valid values are cache-only
-  until confirmed.
+  `wcn_bt_power_b3e_confirm_cell()`. Confirmation is accepted only for a
+  currently pending cell, from an explicit owner runtime readback source, with
+  an observation sequence not earlier than that cell's latest accepted request
+  id; local-cache, stale same-value, duplicate/non-pending and cross-generation
+  observations are rejected. An ACK from another resource or a later clock ACK
+  cannot clear regulator cells. Baseline valid values are cache-only until
+  confirmed. `wcn_bt_power_b3e_set_force_ack_policy(1)` records a host
+  diagnostic policy that promotes all immediate active transactions, including
+  valid decreases/withdrawals, to exact ACK waits without editing DT; buffered
+  sleep transactions remain `force_ack=0` and unconfirmed.
 - `scripts/cheeseburger_bt_b3f_init_audit.py` is the offline B3f first-request
   audit. It parses the compiled PVT1 DTB and reports each BT supply's RPM
   resource type/id, parent, qcom init properties, `qcom,set`, send-defaults,
   always-send flags, boot-on/always-on state, deferred BOB `bobm=2`, S5
   `pcmd=8` probe default, the RPM-GLINK node and `clk_rf_clk2_pin` specifier.
   It also records the source-backed clock-handoff candidate, absence of a
-  delayed rpm-smd send queue, and why exact first-request ordering cannot be
+  delayed queue on the active GLINK send path (while sleep-set uses its
+  separate coalescing tree), and why exact first-request ordering cannot be
   resolved from DTB alone. The generated local report is
   `img/b3f-bt-init/vendor-rpm-init-audit.json`; the script writes only an
-  offline JSON report.- `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
+  offline JSON report.
+- `scripts/cheeseburger_bt_firmware_probe.py` is the no-RPM Android controller
+  firmware evidence tool. `capture` uses a fixed read-only adb allow-list plus
+  optional explicit privileged mode, hashes boot id without storing it, keeps
+  only sanitized product/soc/rom/patch, selected TLV/NVM filename and load-result
+  fields from the current boot/time window, and never writes full dmesg/logcat,
+  MAC addresses, pairing data or device serial. It keeps the B0 candidate
+  inventory separate from runtime observations and can bind candidate hashes to
+  the on-device firmware digest list; ambiguous candidates, missing logs and
+  conflicting successful filenames are explicit. `analyze` replays saved log
+  files offline without modifying the device.
+- `bt_b3a_gcc.h` is the B3a read-only GCC snapshot model for the shared BLSP1
   AHB vote/branch and the UART3 apps branch/RCG. Provenance:
   `msm-clocks-hwio-8998.h` gives `GCC_APCS_CLOCK_BRANCH_ENA_VOTE=0x52004`,
   `GCC_BLSP1_BCR=0x17000`, `GCC_BLSP1_AHB_CBCR=0x17004`,
@@ -198,14 +220,16 @@ shared S3 versus distinct S4 use-count/state deltas.
 `tests/bt_b3e_power.c` independently checks exact cold and warm transaction
 sequences for S5, L25, BOB and `RF_CLK2_PIN` (plus S3/L7/L17), including
 merged cold enable batches, warm voltage-before-enable separation, KVP order,
-ACK/no-ACK boundaries, BOB `bobm=2`, and clock active/sleep ACKs. It covers
+ACK/no-ACK boundaries, BOB `bobm=2`, immediate clock-active ACK, and buffered clock-sleep non-ACK. It covers
 first sleep divergence with an unchanged numeric cache, re-equal behavior,
-sleep loss of ACK, baseline session/generation rejection, stale/duplicate/bad
+sleep buffered-path failure, baseline session/generation rejection, stale/duplicate/bad
 ACK correlation, reentrancy, partial rollback and retry, timeout isolation,
 consumer preservation, and proves no transaction targets S4. B3f cases also
-cover queued-no-ACK vs remote-confirmed cell state, partial release, recovery
-blocked across disconnect/reboot until same-session per-cell readback, stale
-ACK on a no-ACK release, and no transfer of clock ACK proof to regulators.
+cover queued-no-ACK/buffered-sleep vs remote-confirmed cell state, partial
+release, recovery blocked across disconnect/reboot until same-session per-cell
+readback, stale same-value/source/non-pending confirmation rejection, stale ACK
+on a no-ACK release, no transfer of clock ACK proof to regulators, and the
+host force-ACK policy on active withdrawals with buffered sleep excluded.
 `tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
