@@ -1,0 +1,93 @@
+{
+  "a2b30": {
+    "accepted": false,
+    "assess_line": "t=11102099512 CB-GA2B30 assess capture=1 exact=0 cover=0 pair=unavailable owner=0 pred=0 global=0 blocker=ownership-not-proven",
+    "capture_processed": true,
+    "corr_line": "t=11102099493 CB-GA2B30 corr result=ok ver=2 taglo=018f3bee taghi=be7a58d4 crc=55ee8764 desc=63 matches=0 overflow=0 exact=0 cover=0 flags=0",
+    "corr_result": "ok",
+    "covers_descriptor_observed": false,
+    "descriptor_count": 63,
+    "done_line": "t=11102099527 CB-GA2B30 done result=rejected fdt=1 mmio=0 writes=0 vote=0",
+    "done_result": "rejected",
+    "exact_descriptor_observed": false,
+    "gate_line": "t=11102099437 CB-GA2B30 gate=run requested=1 w1p=1 w1=0 other=0",
+    "match_count": 0,
+    "mmio": 0,
+    "overflow": 0,
+    "rejection_basis": "A2b30 runtime acceptance requires capture.captured and exact_descriptor_observed. The v2 record was syntax-valid, but the final UEFI memory map had 63 descriptors and zero matches for target 0x778000+0x7000, so exact and cover are both 0.",
+    "tag": {
+      "crc": "55ee8764",
+      "flags": 0,
+      "hi": "be7a58d4",
+      "lo": "018f3bee"
+    },
+    "version": 2,
+    "vote": 0,
+    "writes": 0
+  },
+  "capture": {
+    "apple_usb_serial": "140493B4-A55B-593F-A96A-77EFFEDD7BA4",
+    "boot_id_decimal": 17863747,
+    "boot_id_hex": "01109443",
+    "com_txt_sha256": "289f3ff7d242caf3a3a871d266a0c5f220e8f2c55a4c6d63d1f0560cc9de4bbf",
+    "dropped_bytes_total": 0,
+    "frames": 3821,
+    "lines": 5987,
+    "payload_bytes": 3169354,
+    "port": "COM11",
+    "sequence_max": 3823,
+    "sequence_min": 3,
+    "sequence_missing": []
+  },
+  "conclusion": "A2b30.1 on-device test failed acceptance with matches=0 exact=0 cover=0. No MMIO/write/vote occurred. The intended UEFI memory-map coverage gate remains closed and cannot be used as evidence for RPM or GPU ownership.",
+  "device_serial": "16149951",
+  "evidence_dir": "img/ab-runs/gpu-a2b30-1-readonly-f91c9f24-20261228-2233/on-device-20261228-224044/",
+  "fastboot_boot": {
+    "device_left_fastboot": true,
+    "execution_count": 1,
+    "exit_code": 0,
+    "second_fastboot_issued": false,
+    "stdout_stderr_capture": "unavailable-after-return (post-fastboot metadata command failed; no retry)",
+    "xnu_started": true
+  },
+  "fault_counts": {
+    "900E": 0,
+    "CUFSROOT FAIL": 0,
+    "Kernel data abort": 0,
+    "Kernel trap": 0,
+    "Undefined kernel": 0,
+    "panic(": 0
+  },
+  "hardware_tested": true,
+  "image": {
+    "bytes": 81375232,
+    "file": "cheeseburger-f91c9f24-20g81-gpu-a2b30-1-readonly.img",
+    "sha256": "2b661eabe672c43053b0f8b3a45573eca20e07d38d88416aa33d1c88baa62c74"
+  },
+  "kind": "gpu-a2b30-1-same-boot-capture-on-device",
+  "limits": [
+    "This was a read-only A2b30 diagnostic: done reports mmio=0 writes=0 vote=0.",
+    "The result is negative: the v2 record arrived and parsed, but the final UEFI memory map contained no overlapping descriptor for 0x778000+0x7000.",
+    "A rejected map-capture does not by itself explain why the address is absent from the final map, prove no firmware/secure-world access, or establish RPM/GPU ownership.",
+    "Do not repeat this same probe to change the result; inspect the map capture path or obtain an independent owner/handoff record first."
+  ],
+  "probe_scan": {
+    "cb_ga2b30_line_count": 4,
+    "other_gpu_probe_markers": []
+  },
+  "result": "rejected",
+  "schema": 1,
+  "source_commit": "f91c9f24c4eea6c535b9507a046b791035c24e3e",
+  "stability": {
+    "data_store_line": "t=11102261071 CheeseburgerUfs: Data store mode=2 lba=19015354 blocks=10486081 bytes=42950987776",
+    "err_nonzero": 0,
+    "heartbeat_count": 2891,
+    "heartbeat_first": 2,
+    "heartbeat_last": 2894,
+    "heartbeat_missing": [
+      6,
+      1387
+    ],
+    "stage_non18": 0
+  }
+}

@@ -168,7 +168,42 @@ GPU power.
 
 Stop on missing/invalid record, bad tag/CRC/flags, missing or duplicate XNU
 receipt lines, `w1!=0`/sibling conflict, wrong board, gate skip, or any line
-showing MMIO/write/vote activity.  No boot image has been packed, flashed or
-run; only the diagnostic kernel, payload and firmware components were built and
-verified.  A separately authorized single read-only boot test remains the next
-step after packing and re-verifying the boot image.
+showing MMIO/write/vote activity.  At the initial component-build stage no boot
+image had been packed, flashed or run; the separately authorized packed image
+was subsequently tested once, with its negative result recorded below.
+
+## 6. On-device result (2026-12-28): rejected
+
+One RAM-only `fastboot boot` of
+`cheeseburger-f91c9f24-20g81-gpu-a2b30-1-readonly.img` was executed with
+device serial `16149951`; the fastboot exit code was `0`, the device left
+fastboot, and XNU boot `01109443` enumerated on Apple USB COM11.  The
+post-return PowerShell metadata script failed to persist the fastboot stdout
+transcript, so no exact `Sending/Booting` text is claimed; the exit code and
+device transition were observed, and the run was not retried.
+
+The only `CB-GA2B30` lines in the 5,987-line capture were:
+
+```text
+CB-GA2B30 gate=run requested=1 w1p=1 w1=0 other=0
+CB-GA2B30 corr result=ok ver=2 taglo=018f3bee taghi=be7a58d4 crc=55ee8764 desc=63 matches=0 overflow=0 exact=0 cover=0 flags=0
+CB-GA2B30 assess capture=1 exact=0 cover=0 pair=unavailable owner=0 pred=0 global=0 blocker=ownership-not-proven
+CB-GA2B30 done result=rejected fdt=1 mmio=0 writes=0 vote=0
+```
+
+The v2 184-byte record arrived in XNU's `/chosen` FDT and passed syntax/CRC/tag
+parsing, but the final UEFI memory map contained 63 descriptors and **zero**
+overlapping descriptors for the target `0x778000+0x7000`.  Consequently
+`matches=0`, `exact=0`, `cover=0` and `done result=rejected`.  This shows that
+the previous static XBL/DTB map assumption did not produce exact same-boot
+UEFI memory-map coverage on this real path; it does not show that the hardware
+address is unmapped or prove who owns it.  No MMIO, writes or votes occurred
+(`mmio=0 writes=0 vote=0`), no panic/900E kernel fault was present, and no
+other GPU probe marker was present.
+
+All RPM/GPU gates remain closed.  Do not repeat this exact probe to try to
+change its result.  The next diagnostic question is why the final
+`GetMemoryMap` snapshot has no descriptor overlapping that target (or whether
+the static XBL line describes a different map/representation); the evidence
+file is `tools/a540/evidence/20g81-a2b30-on-device.json` and the raw capture is
+under `img/ab-runs/gpu-a2b30-1-readonly-f91c9f24-20261228-2233/on-device-20261228-224044/`.
