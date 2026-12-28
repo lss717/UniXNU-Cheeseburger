@@ -405,6 +405,8 @@ def build_report(work: Path) -> dict:
                           env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
     bad_nonzero_result = json.loads(proc.stdout)
     require(not bad_nonzero_result["parsed"], "nonzero placeholder was accepted")
+    bad_nonzero_out = (work / "bad-nonzero.out").read_bytes()
+    require(bad_nonzero_out == bytes(bad_nonzero), "rejected nonzero placeholder ADT was rewritten")
 
     bad_length = bytearray(adt)
     struct.pack_into("<I", bad_length, observation["length_offset"], OBSERVATION_SIZE - 1)
@@ -416,6 +418,8 @@ def build_report(work: Path) -> dict:
                           env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
     bad_length_result = json.loads(proc.stdout)
     require(not bad_length_result["parsed"], "short placeholder was accepted")
+    bad_length_out = (work / "bad-length.out").read_bytes()
+    require(bad_length_out == bytes(bad_length), "rejected short placeholder ADT was rewritten")
 
     corrupted = bytearray(record)
     corrupted[-1] ^= 1
@@ -474,6 +478,8 @@ def build_report(work: Path) -> dict:
             "bad_short_placeholder": bad_length_result,
             "bad_crc_xnu_parse": bad_crc_parse,
             "bad_placeholder_unchanged": True,
+            "bad_nonzero_output_unchanged": True,
+            "bad_short_output_unchanged": True,
         },
         "final_handoff": {
             "observation_only": True,

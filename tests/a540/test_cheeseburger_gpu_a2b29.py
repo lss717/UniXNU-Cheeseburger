@@ -64,6 +64,9 @@ class CheeseburgerGpuA2B29Tests(unittest.TestCase):
         self.assertFalse(report["record_checks"]["bad_nonzero_placeholder"]["parsed"])
         self.assertFalse(report["record_checks"]["bad_short_placeholder"]["parsed"])
         self.assertEqual(report["record_checks"]["bad_crc_xnu_parse"]["xnu_result"], "bad-crc")
+        self.assertTrue(report["record_checks"]["bad_placeholder_unchanged"])
+        self.assertTrue(report["record_checks"]["bad_nonzero_output_unchanged"])
+        self.assertTrue(report["record_checks"]["bad_short_output_unchanged"])
         self.assertFalse(report["final_handoff"]["predecessor_handoff_proven"])
         self.assertFalse(report["final_handoff"]["firmware_global_exclusion_proven"])
 
