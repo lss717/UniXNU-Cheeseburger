@@ -5,7 +5,11 @@ exercise the conservative classification rules; no synthetic vector is
 evidence from a device.
 """
 from pathlib import Path
+import contextlib
 import importlib.util
+import io
+import json
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +30,7 @@ def record(kind, source="synthetic", **kw):
         "source": source,
         "ts": 1.0,
         "boot_id": BOOT_A,
+        "clock": "global",
     }
     item.update(kw)
     return item
@@ -34,6 +39,9 @@ def record(kind, source="synthetic", **kw):
 def classify(events, **kw):
     kw.setdefault("allow_synthetic", True)
     kw.setdefault("window", WINDOW)
+    kw.setdefault("trace_clock", "global")
+    kw.setdefault("lost_events", 0)
+    kw.setdefault("overrun", False)
     return judge.classify(events, **kw)
 
 
@@ -89,6 +97,9 @@ class RpmTraceEvidenceTests(unittest.TestCase):
         self.assertEqual(result["evidence_kind"], "synthetic")
         self.assertEqual(result["boot_id"], BOOT_A)
         self.assertEqual(result["capture_window"], list(WINDOW))
+        self.assertEqual(result["trace_clock"], "global")
+        self.assertEqual(result["lost_events"], 0)
+        self.assertEqual(result["overrun"], 0)
         self.assertEqual(result["waiter_call_id"], "call-7")
         self.assertTrue(result["waiter_hit"])
         self.assertTrue(result["ack_matched"])
@@ -178,7 +189,9 @@ class RpmTraceEvidenceTests(unittest.TestCase):
         self.assertIn("missing-or-invalid-boot-id", result["reasons"])
 
         # No implicit/default capture window is allowed for proof.
-        result = judge.classify(normal_success(), allow_synthetic=True)
+        result = judge.classify(normal_success(), allow_synthetic=True,
+                                trace_clock="global", lost_events=0,
+                                overrun=False)
         self.assertEqual(result["outcome"], judge.UNKNOWN)
         self.assertIn("missing-or-invalid-capture-window", result["reasons"])
 
@@ -437,6 +450,106 @@ class RpmTraceEvidenceTests(unittest.TestCase):
         result = classify(events)
         self.assertEqual(result["outcome"], judge.PROVEN)
         self.assertEqual(result["consumer"], "shared-ambiguous")
+
+    def test_capture_clock_and_loss_metadata_are_required(self):
+        result = classify(normal_success(), trace_clock=None)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("missing-trace-clock", result["reasons"])
+
+        result = classify(normal_success(), trace_clock="local")
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("incomparable-trace-clock", result["reasons"])
+
+        events = normal_success()
+        del events[0]["clock"]
+        result = classify(events)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("missing-event-clock", result["reasons"])
+
+        events = normal_success()
+        events[0]["clock"] = "dmesg"
+        result = classify(events)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("mixed-or-mismatched-event-clock", result["reasons"])
+
+        result = classify(normal_success(), lost_events=None)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("missing-lost-events-count", result["reasons"])
+
+        for bad in (-1, "bad"):
+            result = classify(normal_success(), lost_events=bad)
+            self.assertEqual(result["outcome"], judge.UNKNOWN)
+            self.assertIn("invalid-lost-events-count", result["reasons"])
+
+        result = classify(normal_success(), lost_events=1)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("lost-or-overrun-events", result["reasons"])
+
+        result = classify(normal_success(), overrun=None)
+        self.assertEqual(result["outcome"], judge.UNKNOWN)
+        self.assertIn("missing-overrun-status", result["reasons"])
+
+        for bad in (True, 1):
+            result = classify(normal_success(), overrun=bad)
+            self.assertEqual(result["outcome"], judge.UNKNOWN)
+            self.assertIn("trace-overrun", result["reasons"])
+
+        for bad in (-1, "bad"):
+            result = classify(normal_success(), overrun=bad)
+            self.assertEqual(result["outcome"], judge.UNKNOWN)
+            self.assertIn("invalid-overrun-status", result["reasons"])
+
+        # A complete comparable-clock input still succeeds.  mono is another
+        # explicitly comparable trace clock, not a mix with global.
+        events = normal_success()
+        for event in events:
+            event["clock"] = "mono"
+        result = classify(events, trace_clock="mono")
+        self.assertEqual(result["outcome"], judge.PROVEN)
+
+    def test_nonfinite_timestamps_are_unknown(self):
+        for bad_ts in (float("nan"), float("inf"), float("-inf"), None):
+            events = normal_success()
+            events[0]["ts"] = bad_ts
+            result = classify(events)
+            self.assertEqual(result["outcome"], judge.UNKNOWN)
+            self.assertIn("non-finite-or-missing-event-timestamp",
+                          result["reasons"])
+
+    def test_cli_requires_complete_capture_metadata_without_defaults(self):
+        payload = {
+            "trace_clock": "global",
+            "window": list(WINDOW),
+            "lost_events": 0,
+            "overrun": False,
+            "events": normal_success(source="captured"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = judge.main([str(path)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["outcome"],
+                             judge.PROVEN)
+
+            for field, reason in (
+                ("trace_clock", "missing-trace-clock"),
+                ("lost_events", "missing-lost-events-count"),
+                ("overrun", "missing-overrun-status"),
+            ):
+                incomplete = json.loads(json.dumps(payload))
+                del incomplete[field]
+                path.write_text(json.dumps(incomplete), encoding="utf-8")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = judge.main([str(path)])
+                self.assertEqual(rc, 0)
+                result = json.loads(out.getvalue())
+                self.assertEqual(result["outcome"], judge.UNKNOWN)
+                self.assertIn(reason, result["reasons"])
 
     def test_tool_has_no_device_or_subprocess_path(self):
         source = MODULE.read_text(encoding="utf-8")

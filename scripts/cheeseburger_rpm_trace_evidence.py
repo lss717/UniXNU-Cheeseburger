@@ -2,9 +2,11 @@
 """Offline judge for one RPM-SMD trace/serial evidence candidate.
 
 This tool never touches a device.  Every input record must carry
-``source="captured"|"synthetic"`` and the same non-empty ``boot_id``.  Positive
-proof also requires an explicit capture ``window=(start, end)`` in the trace
-clock; there is no implicit tolerance.
+``source="captured"|"synthetic"``, the same non-empty ``boot_id``, a finite
+``ts``, and an explicit ``clock``.  Positive proof requires an explicit capture
+``window=(start, end)``, an explicit cross-CPU comparable ``trace_clock``
+(``global`` or ``mono``), explicit ``lost_events=0`` and ``overrun=False/0``.
+There is no implicit tolerance or missing-as-zero default.
 
 A wait kretprobe return has only a call_id and retval.  Its msg_id/path come
 only from a unique ``wait_enter`` record sharing that call_id and the same task
@@ -41,6 +43,7 @@ DEADBEEF = 0xDEADBEEF
 DEADFEED = 0xDEADFEED
 
 VALID_SOURCES = {"captured", "synthetic"}
+COMPARABLE_TRACE_CLOCKS = {"global", "mono"}
 
 
 def _as_int(value: Any) -> int | None:
@@ -108,6 +111,13 @@ def _valid_call_id(value: Any) -> str | None:
     return text or None
 
 
+def _normalize_clock(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    return text or None
+
+
 def _valid_boot_id(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -133,7 +143,9 @@ def _in_window(value: Any, window: tuple[float | int, float | int]) -> bool:
 
 def classify(events: list[dict[str, Any]], *,
              allow_synthetic: bool = False,
-             lost_events: int = 0,
+             lost_events: int | None = None,
+             overrun: bool | int | None = None,
+             trace_clock: str | None = None,
              standalone: bool = False,
              window: tuple[float | int, float | int] | None = None) -> dict[str, Any]:
     """Classify one candidate RPM transaction from boot-bound trace records.
@@ -149,6 +161,9 @@ def classify(events: list[dict[str, Any]], *,
         "evidence_kind": "invalid",
         "boot_id": None,
         "capture_window": None,
+        "trace_clock": None,
+        "lost_events": None,
+        "overrun": None,
         "msg_id": None,
         "waiter_call_id": None,
         "resource": None,
@@ -181,14 +196,6 @@ def classify(events: list[dict[str, Any]], *,
         result["reasons"].append("mixed-captured-and-synthetic-not-allowed")
         return finish()
 
-    known_lost = _as_int(lost_events)
-    if known_lost is None or known_lost < 0:
-        result["reasons"].append("invalid-lost-events-count")
-        return finish()
-    if known_lost > 0:
-        result["reasons"].append("lost-or-overrun-events")
-        return finish()
-
     boot_ids: set[str] = set()
     for record in records:
         boot_id = _valid_boot_id(record.get("boot_id"))
@@ -207,6 +214,54 @@ def classify(events: list[dict[str, Any]], *,
         return finish()
     result["capture_window"] = [capture_window[0], capture_window[1]]
     win_start, win_end = capture_window
+
+    clock_text = _normalize_clock(trace_clock)
+    if clock_text is None:
+        result["reasons"].append("missing-trace-clock")
+        return finish()
+    if clock_text not in COMPARABLE_TRACE_CLOCKS:
+        result["reasons"].append("incomparable-trace-clock")
+        return finish()
+    result["trace_clock"] = clock_text
+
+    for record in records:
+        event_clock = _normalize_clock(record.get("clock"))
+        if event_clock is None:
+            result["reasons"].append("missing-event-clock")
+            return finish()
+        if event_clock != clock_text:
+            result["reasons"].append("mixed-or-mismatched-event-clock")
+            return finish()
+        if _as_number(record.get("ts")) is None:
+            result["reasons"].append("non-finite-or-missing-event-timestamp")
+            return finish()
+
+    if lost_events is None:
+        result["reasons"].append("missing-lost-events-count")
+        return finish()
+    known_lost = _as_int(lost_events)
+    if known_lost is None or known_lost < 0:
+        result["reasons"].append("invalid-lost-events-count")
+        return finish()
+    if known_lost > 0:
+        result["reasons"].append("lost-or-overrun-events")
+        return finish()
+    result["lost_events"] = known_lost
+
+    if overrun is None:
+        result["reasons"].append("missing-overrun-status")
+        return finish()
+    if isinstance(overrun, bool):
+        overrun_count = 1 if overrun else 0
+    else:
+        overrun_count = _as_int(overrun)
+        if overrun_count is None or overrun_count < 0:
+            result["reasons"].append("invalid-overrun-status")
+            return finish()
+    if overrun_count != 0:
+        result["reasons"].append("trace-overrun")
+        return finish()
+    result["overrun"] = 0
 
     sends = [e for e in records if e.get("kind") == "send_active_set"]
     sends_sleep = [e for e in records
@@ -583,8 +638,12 @@ def main(argv: list[str] | None = None) -> int:
     events = data.get("events", data if isinstance(data, list) else [])
     result = classify(events,
                       allow_synthetic=args.allow_synthetic,
-                      lost_events=(data.get("lost_events", 0)
-                                   if isinstance(data, dict) else 0),
+                      lost_events=(data.get("lost_events")
+                                   if isinstance(data, dict) else None),
+                      overrun=(data.get("overrun")
+                               if isinstance(data, dict) else None),
+                      trace_clock=(data.get("trace_clock")
+                                   if isinstance(data, dict) else None),
                       standalone=(bool(data.get("standalone", False))
                                   if isinstance(data, dict) else False),
                       window=(data.get("window")
