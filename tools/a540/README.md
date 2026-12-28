@@ -322,3 +322,15 @@ resource-submit lease.  The gate separates local XNU claim, predecessor
 handoff, mapping/IRQ lifetime and firmware-global exclusion from the separate
 Active/Sleep `rwmx` vote baseline.  Predecessor and firmware-global evidence
 remain false, so Native still stops at zero MMIO; no new image is admitted.
+
+The A2b.26 RPM boot-handoff and firmware-exclusion audit is in
+[A540-GPU-A2B26-RPM-HANDOFF-EVIDENCE.md](A540-GPU-A2B26-RPM-HANDOFF-EVIDENCE.md).
+It records that XBL statically loads RPM firmware and names the
+`0x00778000+0x8000` message-RAM resource, while TZ contains actual
+`rpm`/`rpm_requests` instruction references and therefore remains a possible
+secure-world client.  Neither `predecessor_handoff_proven` nor
+`firmware_global_exclusion_proven` can be set.  A new passive UEFI capture
+publishes a 184-byte same-boot memory-map observation under
+`/chosen/unixnu,rpm-boot-observation-v1`; the default-off `cb-gpu-a2b26=1`
+XNU replay parses it with CRC/shape checks and logs `fdt=1 mmio=0 writes=0`.
+The memory map is descriptive and cannot open either global gate.
