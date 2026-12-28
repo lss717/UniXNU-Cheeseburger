@@ -62,7 +62,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "rpm_mx_core", "gpu_rpm_owner_core", "shared_rpm_owner_core",
             "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
-            "rpm_session_slot",
+            "rpm_session_slot", "rpm_shared_entry_core",
         ):
             with self.subTest(core=name):
                 self.run_host_core(name)
@@ -128,6 +128,26 @@ class RpmSessionArbiterTests(unittest.TestCase):
         for forbidden in ("IODeviceMemory", "IOMemoryMap", "readMmio", "writeMmio",
                           "fastboot", "subprocess"):
             self.assertNotIn(forbidden, slot)
+
+
+    def test_shared_entry_core_contract(self):
+        entry = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h").read_text(
+            encoding="utf-8")
+        for token in (
+            "class RpmSharedEntry", "acquireProduction",
+            "RpmSessionRole::Production", "sendVersionRequest",
+            "QueueNotEmpty", "QueueInvalid", "QueueUnstable",
+            "UnknownChannelData", "UnknownControl", "UnmatchedReply",
+            "ConsumerMismatch", "ConsumerPending", "ReplyPending",
+            "abandon()", "release()", "releaseOwned(RpmSessionRole::Production)",
+            "commitRxTail", "NoFrame",
+        ):
+            self.assertIn(token, entry)
+        # The facade never clears/reset an index and never maps real MMIO.
+        for forbidden in ("0x778204", "0x778900", "resetForNewOwner",
+                          "readMmio", "writeMmio", "IODeviceMemory",
+                          "IOMemoryMap", "fastboot", "subprocess"):
+            self.assertNotIn(forbidden, entry)
 
 
 if __name__ == "__main__":
