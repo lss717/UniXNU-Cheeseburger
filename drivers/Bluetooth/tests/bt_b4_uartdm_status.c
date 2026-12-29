@@ -215,6 +215,84 @@ static int test_decode_with_unconfigured_pins_and_power(void)
     return ret;
 }
 
+static int test_single_char_and_mode_conflicts(void)
+{
+    struct fake_b4_io io;
+    struct bt_b4_uartdm_ops ops = {fake_read};
+    struct bt_b4_uartdm_gate gate = open_gate();
+    struct bt_b4_uartdm_snapshot s;
+
+    /* All-zero DMEN is only a packed-PIO candidate, not usable evidence
+     * without the explicit PIO/configuration gate. */
+    set_vector(&io, 0x00u, 0x01u, 0x00u);
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_sc_enabled == 0u && s.rx_sc_enabled == 0u);
+    CHECK(s.sc_path_indicated == 0u && s.dmen_mode_conflict == 0u);
+    CHECK(s.pio_path_indicated == 1u);
+    CHECK(s.pio_fields_reliable == 0u);
+    CHECK(s.rx_link_data == BT_B4_CLAIM_UNKNOWN);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    /* Full interpretive proof is deliberately supplied below to prove that
+     * single-character modes still never authorize packed RXFS/NCF/DMRX use. */
+    gate.uart3_pinmux_verified = 1u;
+    gate.wcn_power_verified = 1u;
+    gate.uart3_pio_configuration_verified = 1u;
+
+    set_vector(&io, 0x10u, 0x01u, 0x00u); /* TX single-character only */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_sc_enabled == 1u && s.rx_sc_enabled == 0u);
+    CHECK(s.sc_path_indicated == 1u && s.dmen_mode_conflict == 0u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.rx_link_data == BT_B4_CLAIM_UNKNOWN);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x20u, 0x01u, 0x00u); /* RX single-character only */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_sc_enabled == 0u && s.rx_sc_enabled == 1u);
+    CHECK(s.sc_path_indicated == 1u && s.dmen_mode_conflict == 0u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.rx_link_data == BT_B4_CLAIM_UNKNOWN);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x30u, 0x01u, 0x00u); /* bidirectional single-character */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_sc_enabled == 1u && s.rx_sc_enabled == 1u);
+    CHECK(s.sc_path_indicated == 1u && s.dmen_mode_conflict == 0u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.rxfs_pio_pack_count == 3u); /* raw field only, never reliable here */
+    CHECK(s.rx_link_data == BT_B4_CLAIM_UNKNOWN);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x0cu, 0x01u, 0x00u); /* BAM both directions */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_bam_enabled == 1u && s.rx_bam_enabled == 1u);
+    CHECK(s.sc_path_indicated == 0u && s.dmen_mode_conflict == 0u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x3cu, 0x01u, 0x00u); /* BAM plus SC: contradictory */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.tx_bam_enabled == 1u && s.rx_bam_enabled == 1u);
+    CHECK(s.tx_sc_enabled == 1u && s.rx_sc_enabled == 1u);
+    CHECK(s.dmen_mode_conflict == 1u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x11u, 0x01u, 0x00u); /* legacy DM plus SC: contradictory */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.dmen_mode_conflict == 1u);
+    CHECK(s.pio_fields_reliable == 0u);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+
+    set_vector(&io, 0x40u, 0x01u, 0x00u); /* unknown DMEN bit: do not infer packed */
+    CHECK(bt_b4_uartdm_status_probe(&ops, &io, &gate, &s) == BT_B4_UARTDM_OK);
+    CHECK(s.dmen_unknown_bits == 1u);
+    CHECK(s.pio_path_indicated == 0u && s.pio_fields_reliable == 0u);
+    CHECK(s.pio_usable == BT_B4_CLAIM_UNKNOWN);
+    return 0;
+}
+
 static int test_read_failure_and_sentinel_stop(void)
 {
     struct fake_b4_io io;
@@ -251,6 +329,7 @@ int main(void)
     if ((ret = test_offsets_and_forbidden_registers()) != 0) return ret;
     if ((ret = test_gate_rejects_with_zero_reads()) != 0) return ret;
     if ((ret = test_decode_with_unconfigured_pins_and_power()) != 0) return ret;
+    if ((ret = test_single_char_and_mode_conflicts()) != 0) return ret;
     if ((ret = test_read_failure_and_sentinel_stop()) != 0) return ret;
     return 0;
 }

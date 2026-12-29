@@ -8,6 +8,11 @@ The fixed references are:
 - LineageOS 18.1 `9932c9e3` `drivers/bluetooth/bluetooth-power.c`,
   `drivers/pinctrl/qcom/pinctrl-msm8998.c` and `pinctrl-msm.c` for the vendor
   power order, TLMM tile/bit layout and register side effects;
+- Linux v6.12 `arch/arm64/boot/dts/qcom/msm8998.dtsi`,
+  `msm8998-oneplus-common.dtsi` and `drivers/tty/serial/msm_serial.c` for the
+  same BLSP1 UART3/WCN3990 binding and the packed-PIO contrast;
+- U-Boot `ece349ade297` `drivers/serial/serial_msm.c` for same-compatible
+  single-character TX/RX register semantics;
 - the offline BTFM 200908/201203 containers (`CRBTFW*.TLV` / `CRNV*.BIN`) for
   product/rom_build/patch_version values and file names;
 - mainline `drivers/bluetooth/btqca.c` / `hci_qca.c` (local reference copies in
@@ -81,33 +86,37 @@ The files are intentionally split:
   overrun bit4, parity/frame bit5 and break bit6; ISR bit6 is current CTS.
   The driver's "CTS Disabled"/"Peer is Busy" logs and active-low CTS_N make
   bit6=1 blocked and bit6=0 clear-to-send, but only when pinmux, power and
-  loopback state are independently known.  DMEN bits2/3 report v1.4 TX/RX
-  BAM enables; RXFS bits7..9 are the PIO packing count from msm_serial.c and
-  are not treated as reliable in BAM mode.  Reads require the B3b verified
-  clock-window gate; Native exposes them only through the default-off
-  `cb-bt-b4-status=1` selection inside that window.  Current pinmux/power/PIO
-  configuration are not proven, so CTS, external RX data and PIO usability
-  remain UNKNOWN even if raw bits are non-zero; zero/MR-only values are never
-  promoted to link-ready evidence.
-  **PIO boundary (B4 assessment):** PVT1's node is `qcom,msm-hsuart-v14`, and
-  both Q10/Lineage `msm_serial_hs.c` match that binding. That driver's probe
-  requires `core_mem`, `bam_mem`, `core_irq` and `bam_irq`; its TX/RX path
-  always enables DMEN bits 2/3 and issues `START_TX_BAM_IFC`/`START_RX_BAM_IFC`
-  through SPS. It has no poll/PIO `uart_ops`. The only PIO code found locally is
-  in `msm_serial.c` for `qcom,msm-uartdm-v1.4`, whose legacy offsets are
-  `SR 0x08`, `CR/IMR/ISR 0x10/0x14` and `TF/RF 0x70`; `msm_hsuart-v14` uses
-  `SR 0xa4`, `CR 0xa8`, `ISR 0xb4`, `TF 0x100`, `RF 0x140`, `DMRX 0x34`,
-  `NCF_TX 0x40`, `RX_TOTAL_SNAP 0xbc` and `RXFS 0x50`. Thus the other binding's
-  TX packing (NCF_TX count, LE 32-bit words, zero-filled last word) and RX walk
-  (stale snapshot delta or 4*RFWR, partial tail from RXFS/FORCE_STALE) are
-  reference only, not validated for this HSUART v14 instance. No PIO codec or
-  provider is implemented: hardware PIO capability, current-instance PIO
-  configuration and XNU takeover are all UNKNOWN. The minimum new evidence is
-  an official HSUART v1.4 register specification or a vendor/OSS
-  `qcom,msm-hsuart-v14` driver path that proves those PIO register semantics
-  with BAM disabled, including stale/force-stale side effects and start/reset
-  commands, plus pin/power ownership. Until then BAM/SPS remains the only
-  demonstrated PVT1 data path.
+  loopback state are independently known.  DMEN bits0/1 are legacy DM,
+  bits2/3 are BAM, and bits4/5 are TX/RX single-character (SC) mode.  RXFS
+  bits7..9 are the packed-PIO count and are never reliable in SC or BAM modes.
+  Reads require the B3b verified clock-window gate; Native exposes them only
+  through the default-off `cb-bt-b4-status=1` selection inside that window.
+  Current pinmux/power/PIO configuration are not proven, so CTS, external RX
+  data and PIO usability remain UNKNOWN even if raw bits are non-zero.
+  **PIO boundary (B4 assessment, revised):** the same BLSP1 UART3 at
+  `0x0c171000` appears in Linux v6.12 `msm8998.dtsi` as
+  `qcom,msm-uartdm-v1.4`, and `msm8998-oneplus-common.dtsi` binds that node to
+  WCN3990 (cheeseburger includes the common DTS).  Different compatible labels
+  therefore do not prove a different IP.  U-Boot `serial_msm.c` matches that
+  same compatible and uses the v1.4 map here (`SR 0xa4`, `CR 0xa8`, `TF 0x100`,
+  `RF 0x140`), sets DMEN bits4/5 for SC TX/RX, and transfers one byte at a
+  time through TF/RF.  That is useful same-IP reference evidence, not a PVT1
+  Bluetooth transfer or pin/power/owner proof.  By contrast, Linux v6.12
+  `msm_serial.c` defines the SC bits but does not use them in its console/poll
+  code; those paths are packed PIO using `NCF_TX`, `DMRX`, `RX_TOTAL_SNAP` and
+  `RXFS` (and its TF/RF constants are still `0x70`).  SC and packed PIO rules
+  must not be mixed.  The decoder now reports `tx_sc_enabled`, `rx_sc_enabled`,
+  `sc_path_indicated`, `dmen_mode_conflict` and `dmen_unknown_bits`.  SC values
+  never make `pio_fields_reliable` or `pio_usable` true; mixed legacy-DM/BAM/SC
+  bits are conflicts, and any unknown DMEN bit blocks packed-PIO inference.
+  Only all known mode bits zero is a packed-PIO candidate, gated by the explicit
+  pin/power/PIO-configuration evidence.  The three layers remain separate:
+  same-IP reference is supported; PVT1 runtime configuration still comes from
+  the `qcom,msm-hsuart-v14` DTB and is unverified for SC/PIO; XNU has no UART
+  owner/provider.  No SC enable, transfer codec/provider or hardware access was
+  added.  BAM/SPS remains the current driver's demonstrated path, and PIO/SC
+  use still requires a same-boot pinmux, power, ownership and configuration
+  proof.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;

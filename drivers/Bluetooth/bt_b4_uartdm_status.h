@@ -24,12 +24,24 @@
  *     as "CTS Disabled" / "CTS 1: Peer is Busy"; with active-low CTS_N this
  *     means raw bit6=1 is blocked/deasserted and bit6=0 is clear-to-send.
  *     It is only an external CTS claim when pinmux/power/loopback are known.
- *   - DMEN bits2/3 are TX/RX BAM enables on v1.4; bits0/1 are legacy DM/PIO
- *     bits used below v1.4.  RXFS packing count is bits7..9 as used by
- *     msm_serial.c's PIO path for qcom,msm-uartdm-v1.4; that is a cross-driver
- *     reference only and is not proof that this qcom,msm-hsuart-v14 instance
- *     can use PIO or its legacy TF/RF offsets.  No undocumented TXFS fields are
- *     decoded.
+ *   - Upstream Linux v6.12 (06090c9b622a) has the same BLSP1 UART3 at
+ *     0x0c171000 under "qcom,msm-uartdm-v1.4", and OnePlus common binds it to
+ *     WCN3990; cheeseburger includes that common DTS.  The compatible label
+ *     therefore does not prove a different IP.  PVT1 still uses
+ *     "qcom,msm-hsuart-v14" and this provider keeps the fixed 0x200 window.
+ *   - U-Boot ece349ade297 serial_msm.c matches that same compatible and uses
+ *     the v1.4 map here (SR 0xa4, CR 0xa8, TF 0x100, RF 0x140), setting DMEN
+ *     bits4/5 for single-character TX/RX and reading/writing one byte.  That
+ *     is reference for SC semantics on this IP only; it is not a PVT1
+ *     Bluetooth transfer or pin/power/owner proof.
+ *   - Linux v6.12 msm_serial.c defines the DMEN TX/RX SC bits but does not use
+ *     them in its console/poll paths; those paths use packed NCF_TX/DMRX/RXFS.
+ *     SC and packed PIO are separate and their rules must not be mixed.
+ *   - DMEN bits2/3 are BAM, bits0/1 are legacy DM, and bits4/5 are SC on
+ *     v1.4.  Only bits0..5 are classified.  Other bits set dmen_unknown_bits;
+ *     pio_path_indicated means only "packed-PIO candidate" (all known DMEN mode
+ *     bits zero), never SC or usability.  RXFS packing count is bits7..9 for
+ *     packed PIO only.  No undocumented TXFS fields are decoded.
  *
  * Safety boundary: the only callback is a 32-bit read at one of the seven
  * whitelisted offsets inside [0x0c171000, 0x0c171200).  There is no write
@@ -73,6 +85,9 @@ enum bt_b4_uartdm_reg {
 #define BT_B4_UARTDM_DMEN_RX_DM_EN 0x00000002u /* legacy <v1.4 */
 #define BT_B4_UARTDM_DMEN_TX_BAM_EN 0x00000004u
 #define BT_B4_UARTDM_DMEN_RX_BAM_EN 0x00000008u
+#define BT_B4_UARTDM_DMEN_TX_SC_EN 0x00000010u
+#define BT_B4_UARTDM_DMEN_RX_SC_EN 0x00000020u
+#define BT_B4_UARTDM_DMEN_KNOWN_MASK 0x0000003fu
 
 #define BT_B4_UARTDM_SR_RX_RDY 0x00000001u
 #define BT_B4_UARTDM_SR_TX_RDY 0x00000004u
@@ -145,7 +160,12 @@ struct bt_b4_uartdm_snapshot {
     uint8_t rx_bam_enabled;
     uint8_t tx_legacy_dm_enabled;
     uint8_t rx_legacy_dm_enabled;
-    uint8_t pio_path_indicated;
+    uint8_t tx_sc_enabled;
+    uint8_t rx_sc_enabled;
+    uint8_t sc_path_indicated;
+    uint8_t dmen_mode_conflict;
+    uint8_t dmen_unknown_bits;
+    uint8_t pio_path_indicated; /* packed-PIO candidate, not SC */
 
     uint8_t controller_tx_ready;
     uint8_t controller_tx_empty;
@@ -160,7 +180,7 @@ struct bt_b4_uartdm_snapshot {
     uint8_t pio_fields_reliable;
     enum bt_b4_claim cts_clear_to_send; /* external claim, UNKNOWN without pins/power */
     enum bt_b4_claim rx_link_data;      /* external claim, UNKNOWN without pins/power */
-    enum bt_b4_claim pio_usable;        /* UNKNOWN unless caller proves full PIO setup */
+    enum bt_b4_claim pio_usable;        /* packed PIO only; SC stays UNKNOWN */
 };
 
 static inline uint32_t bt_b4_uartdm_offset(unsigned reg)
@@ -263,9 +283,20 @@ static inline void bt_b4_uartdm_decode(struct bt_b4_uartdm_snapshot *s,
     s->rx_bam_enabled = (dmen & BT_B4_UARTDM_DMEN_RX_BAM_EN) != 0u;
     s->tx_legacy_dm_enabled = (dmen & BT_B4_UARTDM_DMEN_TX_DM_EN) != 0u;
     s->rx_legacy_dm_enabled = (dmen & BT_B4_UARTDM_DMEN_RX_DM_EN) != 0u;
-    s->pio_path_indicated = !s->tx_bam_enabled && !s->rx_bam_enabled &&
-                            !s->tx_legacy_dm_enabled &&
-                            !s->rx_legacy_dm_enabled;
+    s->tx_sc_enabled = (dmen & BT_B4_UARTDM_DMEN_TX_SC_EN) != 0u;
+    s->rx_sc_enabled = (dmen & BT_B4_UARTDM_DMEN_RX_SC_EN) != 0u;
+    s->sc_path_indicated = s->tx_sc_enabled || s->rx_sc_enabled;
+    s->dmen_unknown_bits = (dmen & ~BT_B4_UARTDM_DMEN_KNOWN_MASK) != 0u;
+    s->dmen_mode_conflict =
+        ((dmen & 0x00000003u) != 0u &&
+         ((dmen & 0x0000000cu) != 0u || (dmen & 0x00000030u) != 0u)) ||
+        ((dmen & 0x0000000cu) != 0u && (dmen & 0x00000030u) != 0u);
+    /* A packed-PIO candidate requires all known mode bits clear.  SC bits
+     * are a distinct single-character mode and never authorize the packed
+     * RXFS/NCF/DMRX interpretation below. */
+    s->pio_path_indicated =
+        (dmen & BT_B4_UARTDM_DMEN_KNOWN_MASK) == 0u &&
+        !s->dmen_unknown_bits;
 
     s->controller_rx_ready = (sr & BT_B4_UARTDM_SR_RX_RDY) != 0u;
     s->controller_tx_ready = (sr & BT_B4_UARTDM_SR_TX_RDY) != 0u;
@@ -280,8 +311,8 @@ static inline void bt_b4_uartdm_decode(struct bt_b4_uartdm_snapshot *s,
         (rxfs >> BT_B4_UARTDM_RXFS_BUF_SHIFT) &
         BT_B4_UARTDM_RXFS_BUF_MASK);
 
-    /* The PIO packing count and SR RXRDY are only PIO-path observations.
-     * BAM/legacy DM mode does not establish that these are the active path. */
+    /* RXFS pack count is meaningful only for the packed FIFO/PIO candidate,
+     * not for SC, BAM/legacy DM, or contradictory DMEN modes. */
     s->pio_fields_reliable = s->pio_path_indicated &&
                               gate->uart3_pinmux_verified &&
                               gate->wcn_power_verified &&

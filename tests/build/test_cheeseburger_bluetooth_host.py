@@ -132,6 +132,9 @@ class BluetoothHostTests(unittest.TestCase):
                       "BT_B4_UARTDM_OFF_SR",
                       "BT_B4_UARTDM_OFF_ISR",
                       "BT_B4_UARTDM_OFF_DMEN",
+                      "BT_B4_UARTDM_DMEN_TX_SC_EN",
+                      "BT_B4_UARTDM_DMEN_RX_SC_EN",
+                      "BT_B4_UARTDM_DMEN_KNOWN_MASK",
                       "BT_B4_UARTDM_SR_TX_EMPTY",
                       "BT_B4_UARTDM_SR_TX_RDY",
                       "BT_B4_UARTDM_SR_RX_RDY",
@@ -148,6 +151,7 @@ class BluetoothHostTests(unittest.TestCase):
             encoding="utf-8")
         for token in ("bt_b4_uartdm_status.h", "cb-bt-b4-status",
                       "btB4UartdmStatusProbe", "bt_b4_uartdm_status_probe",
+                      "sc=%u/%u packed=%u pio_fields=%u conflict=%u",
                       "btB3bUart3ClockTest(false, true)",
                       "gate.uart3_pinmux_verified = 0u",
                       "gate.wcn_power_verified = 0u"):

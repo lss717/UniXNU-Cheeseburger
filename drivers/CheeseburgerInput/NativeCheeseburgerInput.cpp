@@ -4319,7 +4319,7 @@ static void btB3bUart3ClockTest(bool probeUartdm, bool collectB4Status)
           report.uart_mr1, report.uart_mr2,
           report.uart_probe_reason ? report.uart_probe_reason : "not-run");
     if (collectB4Status) {
-        IOLog("CB-BT4 status rc=%s reads=%u valid=%02x mr1=%08x mr2=%08x dmen=%08x sr=%08x isr=%08x txfs=%08x rxfs=%08x txrdy=%u txemt=%u rxrdy=%u err=%u cts_raw=%u cts_flow=%u bam=%u/%u pio_path=%u cts=%s rx=%s pio=%s pinmux=0 power=0\n",
+        IOLog("CB-BT4 status rc=%s reads=%u valid=%02x mr1=%08x mr2=%08x dmen=%08x sr=%08x isr=%08x txfs=%08x rxfs=%08x txrdy=%u txemt=%u rxrdy=%u err=%u cts_raw=%u cts_flow=%u bam=%u/%u sc=%u/%u packed=%u pio_fields=%u conflict=%u unk=%u cts=%s rx=%s pio=%s pinmux=0 power=0\n",
               bt_b4_uartdm_result_name(b4.result),
               (unsigned)b4.read_calls, (unsigned)b4.valid_mask,
               b4.raw[BT_B4_UARTDM_REG_MR1],
@@ -4337,7 +4337,12 @@ static void btB3bUart3ClockTest(bool probeUartdm, bool collectB4Status)
               (unsigned)b4.mr1_cts_flow_enabled,
               (unsigned)b4.tx_bam_enabled,
               (unsigned)b4.rx_bam_enabled,
+              (unsigned)b4.tx_sc_enabled,
+              (unsigned)b4.rx_sc_enabled,
               (unsigned)b4.pio_path_indicated,
+              (unsigned)b4.pio_fields_reliable,
+              (unsigned)b4.dmen_mode_conflict,
+              (unsigned)b4.dmen_unknown_bits,
               bt_b4_claim_name(b4.cts_clear_to_send),
               bt_b4_claim_name(b4.rx_link_data),
               bt_b4_claim_name(b4.pio_usable));
