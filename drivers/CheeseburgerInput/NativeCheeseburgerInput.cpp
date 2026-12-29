@@ -1433,6 +1433,13 @@ static void w1RpmSessionEnd()
 // 1..9 are mapped to private ledger keys only for local slot/duplicate state.
 static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;
 
+static unsigned w1RpmTxAppend(unsigned sample, const char *op,
+                              uintptr_t reg, uintptr_t irq,
+                              const cb_smem::RpmLayout &r,
+                              const uint32_t *words, uint32_t bytes,
+                              bool mark_version, bool mark_local_open,
+                              bool *mark_ok);
+
 static cheeseburger_rpm_w1::RpmW1OwnerIdentity w1RpmW1Identity()
 {
     cheeseburger_rpm_w1::RpmW1OwnerIdentity identity = {};
@@ -1467,7 +1474,8 @@ static unsigned w1RpmSendCorrelatedRequest(
     }
     local_request_id = begin.local_request_id;
     const unsigned send =
-        w1RpmTxAppend(sample, op, reg, irq, r, words, bytes);
+        w1RpmTxAppend(sample, op, reg, irq, r, words, bytes,
+                      false, false, nullptr);
     const RpmW1OwnerIdentity afterSend = w1RpmW1Identity();
     RpmW1CorrelationStatus status = RpmW1CorrelationStatus::Ok;
     if (send == 3u) {

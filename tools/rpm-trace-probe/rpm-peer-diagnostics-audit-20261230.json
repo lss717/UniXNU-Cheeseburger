@@ -201,7 +201,7 @@
   },
   "repo_inputs": {
     "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h": "f97562ace4b6be304cfb36d8a35d8ea5c517a6900812d2dcdfd06fc37256bb21",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "62d2f9014adfab1b8096644425c709c5a71b6a2344125f9bcfbcb7be82a4d0dc",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "ef9cf438252479e197230b662803c8bd8743c95f13b920bd6f70d2aa76947762",
     "tools/rpm-trace-probe/android-metadata-20261229.json": "8281b49f5fd2554ffafa300cfd6327fdc2d45b467d08c10770e578e322b4c675",
     "tools/rpm-trace-probe/kernel-baseline-audit.json": "b8250843488031b3040ddf8275b81990dff0a170aa5d1c0d3b20601caad4d5cc"
   },
