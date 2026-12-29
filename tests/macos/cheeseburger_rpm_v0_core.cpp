@@ -9,6 +9,16 @@
 
 using namespace cheeseburger_rpm_v0;
 
+static RpmV0ReservationBinding reservationBinding(uint32_t consumer = 1u)
+{
+    RpmV0ReservationBinding binding = {};
+    binding.owner_generation = 0x11112222u;
+    binding.binding_epoch = 7u;
+    binding.claim_serial = 3u;
+    binding.slot_token = 4u;
+    binding.consumer = consumer;
+    return binding;
+}
 static RpmReply makeReply(uint32_t message_id, bool remote_error = false)
 {
     if (!remote_error) {
@@ -128,39 +138,85 @@ int main()
             txn.send_accepted = true;
             return txn;
         };
+        const RpmV0ReservationBinding binding = reservationBinding();
         RpmV0WireLedger protected_ledger;
         uint32_t token = 0u;
-        assert(protected_ledger.reserve(8u, 2u, &token));
+        assert(protected_ledger.reserve(8u, 2u, binding, &token));
         assert(protected_ledger.reservedFuture() == 8u);
         assert(protected_ledger.normalAvailable() == 56u);
         for (uint32_t i = 0u; i < 56u; ++i)
             assert(protected_ledger.add(make_txn(1000u + i)));
         assert(!protected_ledger.canAdd(0u));
-        assert(protected_ledger.canAdd(token));
+        assert(protected_ledger.canAdd(token, binding));
         for (uint32_t i = 0u; i < 8u; ++i)
-            assert(protected_ledger.add(make_txn(2000u + i), token));
+            assert(protected_ledger.add(make_txn(2000u + i), token, binding));
         assert(protected_ledger.activeCount() == 64u);
         assert(protected_ledger.reservedFuture() == 0u);
-        assert(!protected_ledger.canAdd(token));
+        assert(!protected_ledger.canAdd(token, binding));
         assert(protected_ledger.retire(2000u));
-        assert(protected_ledger.canAdd(token));
-        assert(protected_ledger.add(make_txn(2008u), token));
-        assert(!protected_ledger.add(make_txn(2009u), token));
-        assert(protected_ledger.releaseReservation(token));
-        assert(!protected_ledger.releaseReservation(token));
+        assert(protected_ledger.canAdd(token, binding));
+        assert(protected_ledger.add(make_txn(2008u), token, binding));
+        assert(!protected_ledger.add(make_txn(2009u), token, binding));
+        assert(protected_ledger.releaseReservation(token, binding));
+        assert(!protected_ledger.releaseReservation(token, binding));
+
+        // A token is tied to the exact owner/claim and consumer.  It cannot
+        // be used by another consumer, reused with mismatched transaction
+        // identity, or released through a foreign consumer.
+        RpmV0WireLedger bound_ledger;
+        uint32_t bound_token = 0u;
+        const RpmV0ReservationBinding wifi_binding = reservationBinding(2u);
+        assert(bound_ledger.reserve(2u, 0u, wifi_binding, &bound_token));
+        const RpmV0ReservationBinding bluetooth_binding = reservationBinding(3u);
+        const auto reserved_txn = make_txn(3000u);
+        assert(!bound_ledger.canAdd(bound_token, bluetooth_binding));
+        assert(!bound_ledger.add(reserved_txn, bound_token, bluetooth_binding));
+        RpmV0WireTransaction wrong_owner = reserved_txn;
+        wrong_owner.owner_session = 0x99999999u;
+        assert(!bound_ledger.add(wrong_owner, bound_token, wifi_binding));
+        assert(!bound_ledger.releaseReservation(bound_token,
+                                                bluetooth_binding));
+        assert(bound_ledger.add(reserved_txn, bound_token, wifi_binding));
+        assert(bound_ledger.reservedFuture() == 1u);
+        assert(bound_ledger.releaseReservation(bound_token, wifi_binding));
+        assert(bound_ledger.activeCount() == 1u);
+
+        // A replacement exclusive claim retires stale unused reservations
+        // from the previous claim while leaving already-published entries.
+        RpmV0WireLedger reclaimed_ledger;
+        uint32_t first_token = 0u;
+        assert(reclaimed_ledger.reserve(8u, 0u, reservationBinding(2u),
+                                        &first_token));
+        assert(reclaimed_ledger.add(make_txn(3100u), first_token,
+                                    reservationBinding(2u)));
+        RpmV0ReservationBinding next_claim = reservationBinding(2u);
+        next_claim.claim_serial = 4u;
+        assert(reclaimed_ledger.releaseReservationsFromOlderClaims(4u) == 1u);
+        assert(reclaimed_ledger.activeCount() == 1u);
+        assert(reclaimed_ledger.reservedFuture() == 0u);
+        assert(reclaimed_ledger.normalAvailable() == 63u);
+
+        RpmV0WireLedger overflow_ledger;
+        uint32_t overflow_token = 0u;
+        assert(!overflow_ledger.reserve(0xffffffffu, 0u, binding,
+                                        &overflow_token));
+        assert(!overflow_ledger.reserve(64u, 0xffffffffu, binding,
+                                        &overflow_token));
+        assert(overflow_ledger.activeCount() == 0u &&
+               overflow_ledger.reservedFuture() == 0u);
 
         RpmV0WireLedger boundary_ledger;
         for (uint32_t i = 0u; i < 54u; ++i)
             assert(boundary_ledger.add(make_txn(i + 2u)));
         uint32_t fit_token = 0u;
-        assert(boundary_ledger.reserve(8u, 2u, &fit_token)); // 54 + 8 + 2
-        assert(boundary_ledger.releaseReservation(fit_token));
+        assert(boundary_ledger.reserve(8u, 2u, binding, &fit_token)); // 54 + 8 + 2
+        assert(boundary_ledger.releaseReservation(fit_token, binding));
         assert(boundary_ledger.add(make_txn(56u)));          // active = 55
         uint32_t refused_token = 0u;
-        assert(!boundary_ledger.reserve(8u, 2u, &refused_token));
+        assert(!boundary_ledger.reserve(8u, 2u, binding, &refused_token));
         assert(boundary_ledger.retire(2u));                  // release one slot
-        assert(boundary_ledger.reserve(8u, 2u, &refused_token));
-        assert(boundary_ledger.releaseReservation(refused_token));
+        assert(boundary_ledger.reserve(8u, 2u, binding, &refused_token));
+        assert(boundary_ledger.releaseReservation(refused_token, binding));
     }
 
     // Shared encoder: 4-byte KVP, 8-byte KVP and rejected malformed inputs.

@@ -198,7 +198,7 @@ public:
         if (slots == 0u)
             return false;
         uint32_t token = 0u;
-        if (!entry_->reserveWireGroup(slots, other_consumer_headroom,
+        if (!entry_->reserveWireGroup(consumer_, slots, other_consumer_headroom,
                                       &token))
             return false;
         reservation_token_ = token;
@@ -210,7 +210,7 @@ public:
     {
         if (entry_ == nullptr || reservation_token_ == 0u)
             return false;
-        const bool released = entry_->releaseWireGroup(reservation_token_);
+        const bool released = entry_->releaseWireGroup(consumer_, reservation_token_);
         reservation_token_ = 0u;
         reservation_slots_ = 0u;
         return released;
@@ -269,6 +269,7 @@ public:
                 blocker == rpmshared::RpmSharedBlocker::ConsumerInvalid ||
                 blocker == rpmshared::RpmSharedBlocker::ConsumerPending ||
                 blocker == rpmshared::RpmSharedBlocker::WireLedgerFull ||
+                blocker == rpmshared::RpmSharedBlocker::ReservationInvalid ||
                 blocker == rpmshared::RpmSharedBlocker::Stopped) {
                 delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
                 return 0;

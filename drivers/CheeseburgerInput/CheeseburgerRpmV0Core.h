@@ -382,27 +382,42 @@ struct RpmV0WireLedgerEntry {
     RpmV0WireTransaction txn;
 };
 
+// Immutable owner identity attached to a reservation.  The consumer is a
+// policy tag supplied by SharedEntry; 0 is allowed only for an owner-wide
+// cleanup query, never for a live reservation.
+struct RpmV0ReservationBinding {
+    uint32_t owner_generation;
+    uint32_t binding_epoch;
+    uint32_t claim_serial;
+    uint32_t slot_token;
+    uint32_t consumer;
+};
+
 struct RpmV0WireReservation {
     bool used;
     uint32_t token;
     uint32_t limit;
     uint32_t inflight;
+    RpmV0ReservationBinding binding;
 };
 
 class RpmV0WireLedger {
 public:
-    bool canAdd(uint32_t reservation_token = 0u) const
+    bool canAdd(uint32_t reservation_token = 0u,
+                const RpmV0ReservationBinding &binding = {}) const
     {
         if (reservation_token != 0u) {
             const RpmV0WireReservation *res =
                 findReservation(reservation_token);
-            return res != nullptr && res->inflight < res->limit;
+            return res != nullptr && bindingMatches(*res, binding) &&
+                   res->inflight < res->limit;
         }
-        return active_count_ + reservedFuture() < kRpmV0WireLedgerCapacity;
+        return normalAvailable() != 0u;
     }
 
     bool add(const RpmV0WireTransaction &txn,
-             uint32_t reservation_token = 0u)
+             uint32_t reservation_token = 0u,
+             const RpmV0ReservationBinding &binding = {})
     {
         if (!isValidWireMessageId(txn.wire_message_id) || !txn.send_accepted ||
             (txn.wait_mode != RpmV0WaitMode::WaitAck &&
@@ -417,10 +432,13 @@ public:
         if (reservation_token != 0u) {
             reservation = findReservation(reservation_token);
             if (reservation == nullptr ||
+                !bindingMatches(*reservation, binding) ||
+                txn.owner_session !=
+                    reservation->binding.owner_generation ||
+                txn.owner_generation != reservation->binding.binding_epoch ||
                 reservation->inflight >= reservation->limit)
                 return false;
-        } else if (active_count_ + reservedFuture() >=
-                   kRpmV0WireLedgerCapacity) {
+        } else if (normalAvailable() == 0u) {
             return false;
         }
         uint32_t slot = kRpmV0WireLedgerCapacity;
@@ -495,16 +513,31 @@ public:
         return true;
     }
 
-    // Reserve peak concurrent slots for one call group.  `headroom` is an
-    // admission-only guard for other consumers: it is not reserved by this
+    // Reserve peak concurrent slots for one call group.  The arithmetic is
+    // checked sequentially against the remaining capacity at every step so
+    // malformed large inputs cannot wrap uint32_t.  `headroom` is an
+    // admission-only check for other consumers; it is not reserved by this
     // token, but the group is refused if claiming its peak would leave less
     // than that many unreserved slots.  Interleaved normal add() calls can
     // use only unreserved capacity and therefore cannot steal the token.
-    bool reserve(uint32_t slots, uint32_t headroom, uint32_t *token_out)
+    bool reserve(uint32_t slots, uint32_t headroom,
+                 const RpmV0ReservationBinding &binding,
+                 uint32_t *token_out)
     {
-        if (token_out == nullptr || slots == 0u ||
-            active_count_ + reservedFuture() + slots + headroom >
-                kRpmV0WireLedgerCapacity)
+        if (token_out == nullptr || slots == 0u || !bindingComplete(binding) ||
+            slots > kRpmV0WireLedgerCapacity ||
+            headroom > kRpmV0WireLedgerCapacity)
+            return false;
+        uint32_t future = reservedFuture();
+        if (active_count_ > kRpmV0WireLedgerCapacity ||
+            future > kRpmV0WireLedgerCapacity - active_count_)
+            return false;
+        uint32_t remaining =
+            kRpmV0WireLedgerCapacity - active_count_ - future;
+        if (slots > remaining)
+            return false;
+        remaining -= slots;
+        if (headroom > remaining)
             return false;
         uint32_t slot = kRpmV0WireReservationLimit;
         for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
@@ -525,22 +558,57 @@ public:
         reservations_[slot].used = true;
         reservations_[slot].token = token;
         reservations_[slot].limit = slots;
+        reservations_[slot].binding = binding;
         *token_out = token;
         return true;
     }
 
-    bool releaseReservation(uint32_t token)
+    bool releaseReservation(uint32_t token,
+                            const RpmV0ReservationBinding &binding)
     {
         RpmV0WireReservation *reservation = findReservation(token);
-        if (reservation == nullptr)
+        if (reservation == nullptr || !bindingMatches(*reservation, binding))
             return false;
-        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
-            if (entries_[i].used && !entries_[i].retired &&
-                entries_[i].reservation_token == token)
-                entries_[i].reservation_token = 0u;
-        }
-        *reservation = {};
+        releaseReservationAt(reservation);
         return true;
+    }
+
+    // Owner-scoped cleanup used by release()/abandon()/revocation.  It only
+    // drops unused reservations for this exact old binding; published entries
+    // remain in the ledger and their wire ids are never reclaimed here.
+    uint32_t releaseReservationsForOwner(
+        const RpmV0ReservationBinding &owner)
+    {
+        if (!ownerBindingComplete(owner))
+            return 0u;
+        uint32_t released = 0u;
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (!reservations_[i].used ||
+                !ownerMatches(reservations_[i], owner))
+                continue;
+            releaseReservationAt(&reservations_[i]);
+            ++released;
+        }
+        return released;
+    }
+
+    // Called only when a new exclusive access claim is granted.  There can be
+    // no live reservation for the just-issued claim yet, so every surviving
+    // reservation belongs to an older claim and its unused capacity is stale.
+    // Published/unretired entries and the wire-id high-water remain intact.
+    uint32_t releaseReservationsFromOlderClaims(uint32_t current_claim)
+    {
+        if (current_claim == 0u)
+            return 0u;
+        uint32_t released = 0u;
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (!reservations_[i].used ||
+                reservations_[i].binding.claim_serial == current_claim)
+                continue;
+            releaseReservationAt(&reservations_[i]);
+            ++released;
+        }
+        return released;
     }
 
     uint32_t activeCount() const { return active_count_; }
@@ -556,12 +624,54 @@ public:
     }
     uint32_t normalAvailable() const
     {
-        const uint32_t occupied = active_count_ + reservedFuture();
-        return occupied >= kRpmV0WireLedgerCapacity
-                   ? 0u : kRpmV0WireLedgerCapacity - occupied;
+        if (active_count_ >= kRpmV0WireLedgerCapacity)
+            return 0u;
+        const uint32_t future = reservedFuture();
+        const uint32_t remaining =
+            kRpmV0WireLedgerCapacity - active_count_;
+        return future >= remaining ? 0u : remaining - future;
     }
 
 private:
+    static bool bindingComplete(const RpmV0ReservationBinding &binding)
+    {
+        return binding.owner_generation != 0u &&
+               binding.binding_epoch != 0u &&
+               binding.claim_serial != 0u &&
+               binding.slot_token != 0u &&
+               binding.consumer != 0u;
+    }
+
+    static bool ownerBindingComplete(const RpmV0ReservationBinding &binding)
+    {
+        return binding.owner_generation != 0u &&
+               binding.binding_epoch != 0u &&
+               binding.claim_serial != 0u &&
+               binding.slot_token != 0u;
+    }
+
+    static bool bindingMatches(const RpmV0WireReservation &reservation,
+                               const RpmV0ReservationBinding &binding)
+    {
+        return bindingComplete(binding) &&
+               reservation.binding.owner_generation == binding.owner_generation &&
+               reservation.binding.binding_epoch == binding.binding_epoch &&
+               reservation.binding.claim_serial == binding.claim_serial &&
+               reservation.binding.slot_token == binding.slot_token &&
+               reservation.binding.consumer == binding.consumer;
+    }
+
+    static bool ownerMatches(const RpmV0WireReservation &reservation,
+                             const RpmV0ReservationBinding &owner)
+    {
+        return reservation.binding.owner_generation == owner.owner_generation &&
+               reservation.binding.binding_epoch == owner.binding_epoch &&
+               reservation.binding.claim_serial == owner.claim_serial &&
+               reservation.binding.slot_token == owner.slot_token &&
+               (owner.consumer == 0u ||
+                reservation.binding.consumer == owner.consumer);
+    }
+
     RpmV0WireReservation *findReservation(uint32_t token)
     {
         for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
@@ -578,6 +688,18 @@ private:
                 return &reservations_[i];
         }
         return nullptr;
+    }
+
+    void releaseReservationAt(RpmV0WireReservation *reservation)
+    {
+        if (reservation == nullptr) return;
+        const uint32_t token = reservation->token;
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (entries_[i].used && !entries_[i].retired &&
+                entries_[i].reservation_token == token)
+                entries_[i].reservation_token = 0u;
+        }
+        *reservation = {};
     }
 
     RpmV0WireLedgerEntry entries_[kRpmV0WireLedgerCapacity] = {};

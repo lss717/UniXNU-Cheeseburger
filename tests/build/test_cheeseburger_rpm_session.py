@@ -276,7 +276,9 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "noWaitNacks", "RpmV0WireLedgerEntry",
                       "reserveWireGroup", "releaseWireGroup",
                       "activeWireTransactions", "reservedWireSlots",
-                      "availableWireSlots", "WireLedgerFull"):
+                      "availableWireSlots", "WireLedgerFull",
+                      "ReservationInvalid", "RpmV0ReservationBinding",
+                      "currentReservationBinding"):
             self.assertIn(token, shared)
         session = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h").read_text(
             encoding="utf-8")
@@ -284,6 +286,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "nextWireMessageId()", "wire_ledger_",
                       "recordWireTransaction", "markWireReplySeen",
                       "reserveWireTransactions", "releaseWireReservation",
+                      "releaseWireReservationsForOwner",
+                      "releaseReservationsFromOlderClaims",
                       "no_wait_unanswered_current_"):
             self.assertIn(token, session)
         for forbidden in ("WCN_BT_B3D", "0x61706d73u", "0x616f646cu",

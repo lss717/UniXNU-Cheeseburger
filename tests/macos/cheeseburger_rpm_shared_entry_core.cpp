@@ -234,7 +234,8 @@ static bool submitMx(Fixture &f, rpmshared::RpmConsumer consumer,
 
 static bool submitMxMode(Fixture &f, rpmshared::RpmConsumer consumer,
                          uint32_t message_id,
-                         cheeseburger_rpm_v0::RpmV0WaitMode mode)
+                         cheeseburger_rpm_v0::RpmV0WaitMode mode,
+                         uint32_t reservation_token = 0u)
 {
     uint32_t request[kRpmRequestWordCount] = {};
     if (!buildMxRequest(message_id, MxSet::Active, MxKey::Level, 128u,
@@ -242,7 +243,8 @@ static bool submitMxMode(Fixture &f, rpmshared::RpmConsumer consumer,
         return false;
     return f.entry.submitV0WithPolicy(
         consumer, request, kRpmRequestWordCount, mode,
-        &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest);
+        &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest,
+        reservation_token);
 }
 
 static void test_default_policy_is_closed()
@@ -1140,6 +1142,166 @@ static void test_cross_generation_and_duplicate_open()
     }
 }
 
+static void test_reservation_owner_lifecycle_and_rebuild()
+{
+    Fixture f(true);
+    openLink(f);
+
+    // A reservation is pure unused-capacity state.  Releasing the owner must
+    // drop it without requiring a caller-side releaseWireGroup(), otherwise
+    // a rebuilt entry is denied capacity forever.  The old facade must not
+    // be able to release the new owner's token.
+    uint32_t first_token = 0u;
+    assert(f.entry.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    8u, 2u, &first_token));
+    assert(first_token != 0u);
+    assert(f.entry.activeWireTransactions() == 0u &&
+           f.entry.reservedWireSlots() == 8u &&
+           f.entry.availableWireSlots() == 56u);
+    assert(f.entry.release());
+    assert(f.entry.activeWireTransactions() == 0u &&
+           f.entry.reservedWireSlots() == 0u &&
+           f.entry.availableWireSlots() == 64u);
+
+    rpmslot::RpmSessionSlot slot2(&f.arbiter);
+    rpmshared::RpmSharedEntry second(&slot2, &f.session);
+    assert(second.acquireProduction(f.fake.ops(), f.fake.layout));
+    openLinkFromAcquiredParts(second, f.session, f.fake);
+    uint32_t second_token = 0u;
+    assert(second.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                   8u, 2u, &second_token));
+    assert(second_token != 0u && second_token != first_token);
+    assert(second.reservedWireSlots() == 8u);
+
+    // Stale facade and wrong-consumer release are both zero-state.
+    assert(!f.entry.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                     second_token));
+    assert(!second.releaseWireGroup(rpmshared::RpmConsumer::Wifi,
+                                    second_token));
+    assert(second.reservedWireSlots() == 8u);
+    assert(second.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                   second_token));
+    assert(second.reservedWireSlots() == 0u);
+    assert(second.release());
+
+    // Repeat the same-session rebuild a second time: old objects from both
+    // generations remain unable to release the current group.
+    rpmslot::RpmSessionSlot slot3(&f.arbiter);
+    rpmshared::RpmSharedEntry third(&slot3, &f.session);
+    assert(third.acquireProduction(f.fake.ops(), f.fake.layout));
+    openLinkFromAcquiredParts(third, f.session, f.fake);
+    uint32_t third_token = 0u;
+    assert(third.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                  8u, 2u, &third_token));
+    assert(!f.entry.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                     third_token));
+    assert(!second.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    third_token));
+    assert(third.reservedWireSlots() == 8u);
+    assert(third.release());
+}
+
+static void test_reservation_partial_publish_cleanup_and_late_reply()
+{
+    Fixture f(true);
+    openLink(f);
+    uint32_t token = 0u;
+    assert(f.entry.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    8u, 2u, &token));
+
+    // A token minted for Bluetooth cannot authorize Wifi publication or be
+    // released through the wrong consumer.  The refusal happens before any
+    // transport write or wire-id claim.
+    const uint32_t next_before_refusal = f.entry.nextWireMessageId();
+    const uint32_t writes_before_refusal = f.fake.write_calls;
+    assert(!submitMxMode(f, rpmshared::RpmConsumer::Wifi,
+                         next_before_refusal,
+                         cheeseburger_rpm_v0::RpmV0WaitMode::NoWait, token));
+    assert(f.entry.lastBlocker() ==
+           rpmshared::RpmSharedBlocker::ReservationInvalid);
+    assert(f.entry.nextWireMessageId() == next_before_refusal);
+    assert(f.fake.write_calls == writes_before_refusal);
+    assert(!f.entry.releaseWireGroup(rpmshared::RpmConsumer::Wifi, token));
+    assert(f.entry.reservedWireSlots() == 8u);
+
+    // Publish three NoWait transactions from the reserved group.  They are
+    // real unretired ledger entries, so cleanup must drop only the five
+    // unused reserved slots and must not erase those published requests.
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth,
+                            next_before_refusal + i,
+                            cheeseburger_rpm_v0::RpmV0WaitMode::NoWait,
+                            token));
+        consumeTx(f.fake);
+    }
+    assert(f.entry.activeWireTransactions() == 3u);
+    assert(f.entry.reservedWireSlots() == 5u);
+    assert(f.entry.availableWireSlots() == 56u);
+    assert(f.entry.abandon());
+    assert(f.entry.activeWireTransactions() == 3u);
+    assert(f.entry.reservedWireSlots() == 0u);
+    assert(f.entry.availableWireSlots() == 61u);
+    assert(f.entry.nextWireMessageId() == next_before_refusal + 3u);
+    assert(f.session.findWireTransaction(next_before_refusal) != nullptr);
+
+    // Rebuilt owner has fresh capacity.  A late reply for an old published
+    // NoWait entry retires only that old ledger entry; the new reservation is
+    // untouched and cannot be released by the abandoned facade.
+    rpmslot::RpmSessionSlot slot2(&f.arbiter);
+    rpmshared::RpmSharedEntry rebuilt(&slot2, &f.session);
+    assert(rebuilt.acquireProduction(f.fake.ops(), f.fake.layout));
+    openLinkFromAcquiredParts(rebuilt, f.session, f.fake);
+    uint32_t new_token = 0u;
+    assert(rebuilt.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    8u, 2u, &new_token));
+    assert(rebuilt.reservedWireSlots() == 8u);
+
+    const std::vector<uint8_t> late =
+        innerReply(next_before_refusal);
+    push(f.fake, dataFrame(3u, 0u, 9u, late.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = rebuilt.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::StaleNoWaitReplyIgnored);
+    assert(!rebuilt.stopped());
+    assert(rebuilt.activeWireTransactions() == 2u);
+    assert(rebuilt.reservedWireSlots() == 8u);
+    assert(rebuilt.availableWireSlots() == 54u);
+    assert(!f.entry.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                     new_token));
+    assert(rebuilt.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    new_token));
+    assert(rebuilt.reservedWireSlots() == 0u);
+    assert(rebuilt.activeWireTransactions() == 2u);
+}
+
+static void test_reservation_revocation_cleanup_is_zero_io()
+{
+    Fixture f(true);
+    openLink(f);
+    uint32_t token = 0u;
+    assert(f.entry.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth,
+                                    8u, 2u, &token));
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth, 2u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait, token));
+    consumeTx(f.fake);
+    assert(f.entry.activeWireTransactions() == 1u);
+    assert(f.entry.reservedWireSlots() == 7u);
+
+    const uint32_t reads = f.fake.read_calls;
+    const uint32_t writes = f.fake.write_calls;
+    const uint32_t irqs = f.fake.irq_calls;
+    assert(f.slot.releaseGrant(rpmslot::RpmSessionRole::Production,
+                               f.entry.exclusiveGrant()));
+    assert(f.entry.abandon());
+    assert(f.fake.read_calls == reads);
+    assert(f.fake.write_calls == writes);
+    assert(f.fake.irq_calls == irqs);
+    assert(f.entry.activeWireTransactions() == 1u);
+    assert(f.entry.reservedWireSlots() == 0u);
+    assert(f.entry.nextWireMessageId() == 3u);
+    assert(f.session.findWireTransaction(2u) != nullptr);
+    assert(f.session.faulted());
+}
+
 static void test_role_conflict_and_timeout_release()
 {
     // W1 holds the single slot: shared production admission is refused
@@ -1216,6 +1378,9 @@ int main()
     test_other_channel_data_is_not_consumed();
     test_session_isolation_between_entries();
     test_cross_mode_slot_isolation();
+    test_reservation_owner_lifecycle_and_rebuild();
+    test_reservation_partial_publish_cleanup_and_late_reply();
+    test_reservation_revocation_cleanup_is_zero_io();
     test_granted_fake_transport_boundary();
     test_old_session_and_index_anomalies();
     test_cross_generation_and_duplicate_open();

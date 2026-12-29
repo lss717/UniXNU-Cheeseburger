@@ -140,6 +140,7 @@ enum class RpmSharedBlocker : uint8_t {
     StaleLease,
     ReleaseBlocked,
     WireLedgerFull,
+    ReservationInvalid,
     Stopped,
     Count,
 };
@@ -172,6 +173,7 @@ static inline const char *rpmSharedBlockerName(RpmSharedBlocker blocker)
     case RpmSharedBlocker::StaleLease: return "stale-lease";
     case RpmSharedBlocker::ReleaseBlocked: return "release-blocked";
     case RpmSharedBlocker::WireLedgerFull: return "wire-ledger-full";
+    case RpmSharedBlocker::ReservationInvalid: return "reservation-invalid";
     case RpmSharedBlocker::Stopped: return "stopped";
     default: return "invalid";
     }
@@ -682,8 +684,14 @@ public:
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
-        if (!session_->canRecordWireTransaction(reservation_token)) {
-            last_blocker_ = RpmSharedBlocker::WireLedgerFull;
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding reservation_binding =
+            reservation_token != 0u ? currentReservationBinding(consumer)
+                                    : cheeseburger_rpm_v0::RpmV0ReservationBinding{};
+        if (!session_->canRecordWireTransaction(reservation_token,
+                                                reservation_binding)) {
+            last_blocker_ = reservation_token != 0u
+                                ? RpmSharedBlocker::ReservationInvalid
+                                : RpmSharedBlocker::WireLedgerFull;
             return false;
         }
         RpmTransportLease lease = session_->productionTransport();
@@ -713,7 +721,8 @@ public:
         txn.wait_mode = wait_mode;
         txn.send_accepted = true;
         txn.retired = false;
-        if (!session_->recordWireTransaction(txn, reservation_token)) {
+        if (!session_->recordWireTransaction(txn, reservation_token,
+                                             reservation_binding)) {
             // The frame has already been published; without the ledger the
             // outcome is uncertain and must not be retried or delivered.
             fail();
@@ -876,19 +885,23 @@ public:
     {
         return session_ != nullptr ? session_->nextWireMessageId() : 0u;
     }
-    bool reserveWireGroup(uint32_t slots, uint32_t other_headroom,
-                          uint32_t *token_out)
+    bool reserveWireGroup(RpmConsumer consumer, uint32_t slots,
+                          uint32_t other_headroom, uint32_t *token_out)
     {
-        if (!ownsSession() || stage_ != RpmSharedStage::Open ||
-            session_->faulted() || session_->quarantined())
+        if (!isConsumer(consumer) || !ownsSession() ||
+            stage_ != RpmSharedStage::Open || session_->faulted() ||
+            session_->quarantined())
             return false;
-        return session_->reserveWireTransactions(slots, other_headroom,
-                                                 token_out);
+        return session_->reserveWireTransactions(
+            slots, other_headroom, currentReservationBinding(consumer),
+            token_out);
     }
-    bool releaseWireGroup(uint32_t token)
+    bool releaseWireGroup(RpmConsumer consumer, uint32_t token)
     {
-        return session_ != nullptr && token != 0u &&
-               session_->releaseWireReservation(token);
+        if (!isConsumer(consumer) || token == 0u || !ownsSession())
+            return false;
+        return session_->releaseWireReservation(
+            token, currentReservationBinding(consumer));
     }
     uint32_t activeWireTransactions() const
     {
@@ -941,6 +954,21 @@ public:
     const RpmTxResult &lastTx() const { return last_tx_; }
 
 private:
+    cheeseburger_rpm_v0::RpmV0ReservationBinding currentReservationBinding(
+        RpmConsumer consumer) const
+    {
+        cheeseburger_rpm_v0::RpmV0ReservationBinding binding = {};
+        binding.owner_generation =
+            session_ != nullptr ? session_->ownerGeneration() : 0u;
+        binding.binding_epoch =
+            session_ != nullptr ? session_->bindingEpoch() : 0u;
+        binding.claim_serial =
+            session_ != nullptr ? session_->accessClaimSerial() : 0u;
+        binding.slot_token = slot_token_;
+        binding.consumer = static_cast<uint32_t>(consumer);
+        return binding;
+    }
+
     static bool isValidMxClientRequest(const uint32_t *words,
                                        uint32_t word_count)
     {
@@ -998,6 +1026,12 @@ private:
     {
         *clean_out = false;
         if (!owned_ || !sessionIdentityMatches()) return false;
+        // Capacity reservations are pure session-ledger state.  Drop only
+        // unused capacity for this exact old owner/claim binding; published
+        // unretired entries and the wire-id high-water remain untouched.
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding owner_binding =
+            currentReservationBinding(RpmConsumer::None);
+        (void)session_->releaseWireReservationsForOwner(owner_binding);
         const bool normal = allow_normal_unbind && ownsSession();
         bool clean = false;
         if (normal) {

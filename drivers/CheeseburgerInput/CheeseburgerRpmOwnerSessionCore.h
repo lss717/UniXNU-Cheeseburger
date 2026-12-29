@@ -205,6 +205,11 @@ public:
         }
         local_access_claimed_ = true;
         ++access_claim_serial_;
+        // A successful new claim proves that no earlier facade still owns the
+        // session.  Drop only their unused reservation quota; published
+        // ledger entries and the monotonic wire-id floor remain untouched.
+        (void)wire_ledger_.releaseReservationsFromOlderClaims(
+            access_claim_serial_);
         return true;
     }
 
@@ -359,34 +364,49 @@ public:
 
     uint32_t nextWireMessageId() const { return wire_ids_.next(); }
 
-    bool canRecordWireTransaction(uint32_t reservation_token = 0u) const
+    bool canRecordWireTransaction(
+        uint32_t reservation_token = 0u,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding = {}) const
     {
-        return wire_ledger_.canAdd(reservation_token);
+        return wire_ledger_.canAdd(reservation_token, binding);
     }
 
-    bool recordWireTransaction(const cheeseburger_rpm_v0::RpmV0WireTransaction &txn,
-                               uint32_t reservation_token = 0u)
+    bool recordWireTransaction(
+        const cheeseburger_rpm_v0::RpmV0WireTransaction &txn,
+        uint32_t reservation_token = 0u,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding = {})
     {
         if (!resourceSubmitEnabled() || !has_io_ || faulted_)
             return false;
-        if (!wire_ledger_.add(txn, reservation_token))
+        if (!wire_ledger_.add(txn, reservation_token, binding))
             return false;
         if (txn.wait_mode == cheeseburger_rpm_v0::RpmV0WaitMode::NoWait)
             ++no_wait_unanswered_current_;
         return true;
     }
 
-    bool reserveWireTransactions(uint32_t slots, uint32_t other_headroom,
-                                 uint32_t *token_out)
+    bool reserveWireTransactions(
+        uint32_t slots, uint32_t other_headroom,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding,
+        uint32_t *token_out)
     {
         if (!resourceSubmitEnabled() || !has_io_ || faulted_)
             return false;
-        return wire_ledger_.reserve(slots, other_headroom, token_out);
+        return wire_ledger_.reserve(slots, other_headroom, binding,
+                                    token_out);
     }
 
-    bool releaseWireReservation(uint32_t token)
+    bool releaseWireReservation(
+        uint32_t token,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding)
     {
-        return wire_ledger_.releaseReservation(token);
+        return wire_ledger_.releaseReservation(token, binding);
+    }
+
+    uint32_t releaseWireReservationsForOwner(
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding)
+    {
+        return wire_ledger_.releaseReservationsForOwner(binding);
     }
 
     uint32_t activeWireTransactions() const
