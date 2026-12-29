@@ -315,7 +315,10 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
                       "WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP",
                       "WCN_BT_B3E_DELIVERY_ACKED",
-                      "WCN_BT_B3E_DELIVERY_UNKNOWN"):
+                      "WCN_BT_B3E_DELIVERY_UNKNOWN",
+                      "BtReadbackSource", "OwnerRuntimeCell",
+                      "OtherConsumerAggregate", "LateReply",
+                      "syncConfirmedBtActiveRail", "applyBtReadback"):
             self.assertIn(token, adapter_h)
         rails_h = (ROOT / "drivers/Bluetooth/wcn_bt_shared_rails.h").read_text(
             encoding="utf-8")
@@ -343,6 +346,11 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "test_shared_state_change_blocks_acquire_rollback",
                       "test_shared_txn_validation_cross_field_count_and_roles",
                       "test_shared_ack_identity_verification",
+                      "test_no_wait_release_readback_sync_and_reacquire",
+                      "test_no_wait_readback_preserves_other_consumer_and_rejects_aggregate",
+                      "test_late_no_wait_replies_never_auto_confirm_or_sync",
+                      "WCN_BT_B3E_ERR_CONFIRMATION_SOURCE",
+                      "WCN_BT_B3E_ERR_CONFIRMATION_STALE",
                       "NoWaitReplyIgnored", "NoWaitNackObserved",
                       "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
                       "transactions == 33u", "buffered_sleep == 3u"):

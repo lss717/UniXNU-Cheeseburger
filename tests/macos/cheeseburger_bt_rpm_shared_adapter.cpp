@@ -1500,6 +1500,428 @@ static void test_shared_ack_identity_verification()
     }
 }
 
+static uint64_t activeCellsMask(unsigned resource)
+{
+    uint64_t mask = 0u;
+    for (unsigned field = 0u; field < WCN_BT_B3D_FIELD_COUNT; ++field) {
+        mask |= wcn_bt_b3e_cell_bit(resource, WCN_BT_B3D_SET_ACTIVE,
+                                    field);
+    }
+    return mask;
+}
+
+static void test_no_wait_release_readback_sync_and_reacquire()
+{
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    Harness h(&shared);
+    wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+
+    const rpmadapter::B3ePowerOp acquire_ops[1] = {
+        rpmadapter::B3ePowerOp::Acquire};
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    assert(h.adapter->releaseSequence());
+
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_release(&model) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+    assert(h.adapter->releaseSequence());
+
+    // Local release is complete, but the NoWait cells are not remote proof.
+    assert(model.local_release_complete == 1u && model.bt_held == 0u &&
+           model.release_unconfirmed == 1u &&
+           !wcn_bt_power_b3e_recovery_confirmed(&model));
+    const uint64_t s5_enable =
+        wcn_bt_b3e_cell_bit(WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+                            WCN_BT_B3D_FIELD_ENABLE);
+    const uint64_t s5_voltage =
+        wcn_bt_b3e_cell_bit(WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+                            WCN_BT_B3D_FIELD_VOLTAGE);
+    assert(model.unconfirmed_mask & s5_enable);
+    assert(model.unconfirmed_mask & s5_voltage);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_UNKNOWN);
+
+    const uint32_t s5_enable_value =
+        model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                     [WCN_BT_B3D_FIELD_ENABLE].wire;
+    const uint64_t s5_enable_commit =
+        model.last_commit_id[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_ENABLE];
+    const uint64_t pending_before = model.unconfirmed_mask;
+    const wcn_shared_consumer_state shared_before =
+        shared.rails[WCN_BT_B3D_RES_S5].consumers[WCN_SHARED_CONSUMER_BT];
+
+    // None of these are an attributable owner cell observation.
+    bool synced = true;
+    int rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::LocalCache, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_SOURCE && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OtherConsumerAggregate, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_SOURCE && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::LateReply, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_SOURCE && !synced);
+
+    // Stale, mismatched, cross-session and cross-generation owner claims are
+    // rejected before any shared state changes.
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation,
+        s5_enable_commit - 1u,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_STALE && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value ^ 1u,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_MISMATCH && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session + 1u, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_ERR_SESSION && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation + 1u, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_ERR_GENERATION && !synced);
+    assert(model.unconfirmed_mask == pending_before);
+    assert(std::memcmp(&shared.rails[WCN_BT_B3D_RES_S5]
+                            .consumers[WCN_SHARED_CONSUMER_BT],
+                       &shared_before, sizeof(shared_before)) == 0);
+
+    // Partial S5 readback confirms only ENABLE.  VOLTAGE is still pending, so
+    // the shared BT slot must remain UNKNOWN rather than becoming OFF.
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_OK && !synced);
+    assert(model.unconfirmed_mask & s5_voltage);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_UNKNOWN);
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+
+    // Repeating the same owner observation cannot confirm another cell.
+    synced = true;
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE, s5_enable_value,
+        model.owner_session, model.owner_generation, s5_enable_commit + 1u,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_NOT_PENDING && !synced);
+    assert(model.unconfirmed_mask & s5_voltage);
+
+    // The second S5 field completes only this rail's evidence.  Sync updates
+    // the BT slot, while global recovery waits for every other rail/cell.
+    const uint32_t s5_voltage_value =
+        model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                     [WCN_BT_B3D_FIELD_VOLTAGE].wire;
+    const uint64_t s5_voltage_commit =
+        model.last_commit_id[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_VOLTAGE];
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_VOLTAGE, s5_voltage_value,
+        model.owner_session, model.owner_generation, s5_voltage_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_OK && synced);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_OFF);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].voltage_uv == 0u);
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+
+    // A buffered sleep cell with the opposite enable value must never be
+    // mistaken for an active rail and overwrite the OFF active shared slot.
+    struct wcn_bt_b3e_txn sleep_txn;
+    std::memset(&sleep_txn, 0, sizeof(sleep_txn));
+    sleep_txn.owner_session = model.owner_session;
+    sleep_txn.owner_generation = model.owner_generation;
+    sleep_txn.client = WCN_BT_B3E_CLIENT_BT;
+    sleep_txn.resource = WCN_BT_B3D_RES_S5;
+    sleep_txn.set = WCN_BT_B3D_SET_SLEEP;
+    sleep_txn.kind = WCN_BT_B3E_TXN_REGULATOR;
+    sleep_txn.buffered_sleep = 1u;
+    sleep_txn.kvp_count = 1u;
+    sleep_txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+    sleep_txn.kvp[0].key = WCN_BT_B3D_KEY_SWEN;
+    sleep_txn.kvp[0].value = 1u;
+    assert(wcn_bt_b3e_submit_txn(&model, &sleep_txn) == WCN_BT_B3E_OK);
+    const uint64_t sleep_cell =
+        wcn_bt_b3e_cell_bit(WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_SLEEP,
+                            WCN_BT_B3D_FIELD_ENABLE);
+    assert(model.unconfirmed_mask & sleep_cell);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_OFF);
+    bool sleep_synced = true;
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_SLEEP,
+        WCN_BT_B3D_FIELD_ENABLE,
+        model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_SLEEP]
+                     [WCN_BT_B3D_FIELD_ENABLE].wire,
+        model.owner_session, model.owner_generation,
+        model.last_commit_id[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_SLEEP]
+                            [WCN_BT_B3D_FIELD_ENABLE],
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &sleep_synced);
+    assert(rc == WCN_BT_B3E_OK && !sleep_synced);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_OFF);
+
+    // Resolve every remaining pending cell.  Active cells sync only their own
+    // BT slot once all active cells on that rail are gone; sleep observations
+    // never alter the active shared slot.
+    for (unsigned resource = 0u; resource < WCN_BT_B3D_RESOURCE_COUNT;
+         ++resource) {
+        for (unsigned set = 0u; set < WCN_BT_B3D_SET_COUNT; ++set) {
+            for (unsigned field = 0u; field < WCN_BT_B3D_FIELD_COUNT;
+                 ++field) {
+                const uint64_t bit = wcn_bt_b3e_cell_bit(resource, set, field);
+                if (!(model.unconfirmed_mask & bit))
+                    continue;
+                const uint32_t observed =
+                    model.current[resource][set][field].wire;
+                const uint64_t commit =
+                    model.last_commit_id[resource][set][field];
+                bool cell_synced = true;
+                rc = h.adapter->applyBtReadback(
+                    model, resource, set, field, observed,
+                    model.owner_session, model.owner_generation, commit,
+                    rpmadapter::BtReadbackSource::OwnerRuntimeCell,
+                    &cell_synced);
+                assert(rc == WCN_BT_B3E_OK);
+                if (set == WCN_BT_B3D_SET_ACTIVE) {
+                    const bool complete =
+                        (model.unconfirmed_mask &
+                         activeCellsMask(resource)) == 0u;
+                    assert(cell_synced == complete);
+                } else {
+                    assert(!cell_synced);
+                }
+            }
+        }
+    }
+    assert(wcn_bt_power_b3e_recovery_confirmed(&model));
+    for (unsigned resource = 0u; resource < WCN_BT_B3D_RESOURCE_COUNT;
+         ++resource) {
+        assert(shared.rails[resource]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_OFF);
+    }
+
+    // Once all evidence is complete, the same B3e model can acquire again and
+    // its enabled state agrees with every shared BT slot after the ACK path.
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    assert(h.adapter->releaseSequence());
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+    for (unsigned resource = 0u; resource < WCN_BT_B3D_RESOURCE_COUNT;
+         ++resource) {
+        const uint8_t shared_state =
+            shared.rails[resource].consumers[WCN_SHARED_CONSUMER_BT].state;
+        assert((shared_state == WCN_SHARED_RAIL_ON) ==
+               (wcn_bt_b3e_enabled(&model, resource) != 0));
+        assert(shared_state == WCN_SHARED_RAIL_ON);
+    }
+}
+
+static void test_no_wait_readback_preserves_other_consumer_and_rejects_aggregate()
+{
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    Harness h(&shared);
+    wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+
+    const rpmadapter::B3ePowerOp acquire_ops[1] = {
+        rpmadapter::B3ePowerOp::Acquire};
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    assert(h.adapter->releaseSequence());
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_release(&model) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+    assert(h.adapter->releaseSequence());
+
+    // Another consumer acquires after the BT NoWait frames were queued but
+    // before any independent owner readback.  Its state must never be used as
+    // the BT observation and must never be overwritten by the BT sync.
+    set_shared_other(shared, WCN_BT_B3D_RES_S5,
+                     WCN_SHARED_CONSUMER_WIGIG, WCN_SHARED_RAIL_ON,
+                     1800000u, 3000u);
+    set_shared_other(shared, WCN_BT_B3D_RES_S3,
+                     WCN_SHARED_CONSUMER_CAMERA, WCN_SHARED_RAIL_ON,
+                     1352000u, 700u);
+    struct wcn_shared_aggregate aggregate;
+    assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_S5, &aggregate) == 0);
+    assert(aggregate.enable == WCN_SHARED_RAIL_ON);
+    assert(aggregate.voltage_uv == 1800000u);
+
+    const uint64_t s5_voltage_commit =
+        model.last_commit_id[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_VOLTAGE];
+    bool synced = true;
+    int rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_VOLTAGE, aggregate.voltage_uv,
+        model.owner_session, model.owner_generation, s5_voltage_commit,
+        rpmadapter::BtReadbackSource::OtherConsumerAggregate, &synced);
+    assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_SOURCE && !synced);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_WIGIG].state ==
+           WCN_SHARED_RAIL_ON);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_UNKNOWN);
+
+    const uint64_t s5_enable_commit =
+        model.last_commit_id[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_ENABLE];
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE,
+        model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                     [WCN_BT_B3D_FIELD_ENABLE].wire,
+        model.owner_session, model.owner_generation, s5_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_OK && !synced);
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S5, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_VOLTAGE,
+        model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
+                     [WCN_BT_B3D_FIELD_VOLTAGE].wire,
+        model.owner_session, model.owner_generation, s5_voltage_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_OK && synced);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_OFF);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_WIGIG].state ==
+           WCN_SHARED_RAIL_ON);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_WIGIG].voltage_uv ==
+           1800000u);
+
+    const uint64_t s3_enable_commit =
+        model.last_commit_id[WCN_BT_B3D_RES_S3][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_ENABLE];
+    rc = h.adapter->applyBtReadback(
+        model, WCN_BT_B3D_RES_S3, WCN_BT_B3D_SET_ACTIVE,
+        WCN_BT_B3D_FIELD_ENABLE,
+        model.current[WCN_BT_B3D_RES_S3][WCN_BT_B3D_SET_ACTIVE]
+                     [WCN_BT_B3D_FIELD_ENABLE].wire,
+        model.owner_session, model.owner_generation, s3_enable_commit,
+        rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+    assert(rc == WCN_BT_B3E_OK && synced);
+    assert(shared.rails[WCN_BT_B3D_RES_S3]
+               .consumers[WCN_SHARED_CONSUMER_BT].state ==
+           WCN_SHARED_RAIL_OFF);
+    assert(shared.rails[WCN_BT_B3D_RES_S3]
+               .consumers[WCN_SHARED_CONSUMER_CAMERA].state ==
+           WCN_SHARED_RAIL_ON);
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+}
+
+static void test_late_no_wait_replies_never_auto_confirm_or_sync()
+{
+    for (int mode = 0; mode < 2; ++mode) {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        Harness h(&shared);
+        h.nack_no_wait_late = mode != 0;
+        wcn_bt_b3e_model model;
+        assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+        const rpmadapter::B3ePowerOp acquire_ops[1] = {
+            rpmadapter::B3ePowerOp::Acquire};
+        assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+        assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+        assert(h.adapter->releaseSequence());
+        const rpmadapter::B3ePowerOp release_ops[1] = {
+            rpmadapter::B3ePowerOp::Release};
+        assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+        assert(wcn_bt_power_b3e_bt_release(&model) ==
+               WCN_BT_B3E_ERR_UNCONFIRMED);
+        assert(h.adapter->releaseSequence());
+
+        if (mode == 0) {
+            assert(h.late_ignored > 0u);
+            assert(h.entry.noWaitNacks() == 0u);
+        } else {
+            assert(h.late_nacks > 0u);
+            assert(h.entry.noWaitNacks() > 0u);
+        }
+        const uint64_t bob_enable =
+            wcn_bt_b3e_cell_bit(WCN_BT_B3D_RES_BOB_PIN1,
+                                WCN_BT_B3D_SET_ACTIVE,
+                                WCN_BT_B3D_FIELD_ENABLE);
+        assert(model.unconfirmed_mask & bob_enable);
+        assert(shared.rails[WCN_BT_B3D_RES_BOB_PIN1]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_UNKNOWN);
+        assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+
+        const uint32_t observed =
+            model.current[WCN_BT_B3D_RES_BOB_PIN1][WCN_BT_B3D_SET_ACTIVE]
+                         [WCN_BT_B3D_FIELD_ENABLE].wire;
+        const uint64_t commit =
+            model.last_commit_id[WCN_BT_B3D_RES_BOB_PIN1]
+                                [WCN_BT_B3D_SET_ACTIVE]
+                                [WCN_BT_B3D_FIELD_ENABLE];
+        bool synced = true;
+        int rc = h.adapter->applyBtReadback(
+            model, WCN_BT_B3D_RES_BOB_PIN1, WCN_BT_B3D_SET_ACTIVE,
+            WCN_BT_B3D_FIELD_ENABLE, observed,
+            model.owner_session, model.owner_generation, commit,
+            rpmadapter::BtReadbackSource::LateReply, &synced);
+        assert(rc == WCN_BT_B3E_ERR_CONFIRMATION_SOURCE && !synced);
+        assert(model.unconfirmed_mask & bob_enable);
+        assert(shared.rails[WCN_BT_B3D_RES_BOB_PIN1]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_UNKNOWN);
+        assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+
+        // Only the independent owner cell observation can settle this rail.
+        rc = h.adapter->applyBtReadback(
+            model, WCN_BT_B3D_RES_BOB_PIN1, WCN_BT_B3D_SET_ACTIVE,
+            WCN_BT_B3D_FIELD_ENABLE, observed,
+            model.owner_session, model.owner_generation, commit,
+            rpmadapter::BtReadbackSource::OwnerRuntimeCell, &synced);
+        assert(rc == WCN_BT_B3E_OK && synced);
+        assert(shared.rails[WCN_BT_B3D_RES_BOB_PIN1]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_OFF);
+        assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+    }
+}
+
 int main()
 {
     test_bob_nowait_then_wait_and_late_ack();
@@ -1518,6 +1940,9 @@ int main()
     test_shared_state_change_blocks_acquire_rollback();
     test_shared_txn_validation_cross_field_count_and_roles();
     test_shared_ack_identity_verification();
+    test_no_wait_release_readback_sync_and_reacquire();
+    test_no_wait_readback_preserves_other_consumer_and_rejects_aggregate();
+    test_late_no_wait_replies_never_auto_confirm_or_sync();
     std::printf("PASS: B3e shared-entry wait-policy adapter regressions\n");
     return 0;
 }

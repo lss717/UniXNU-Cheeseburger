@@ -146,6 +146,18 @@ enum class B3ePowerOp : uint8_t {
     Release = 1,
 };
 
+// Provenance of a host-supplied B3e cell observation.  Only the independent
+// owner runtime cell readback is eligible to confirm a pending cell; the
+// other values exist so callers/tests cannot accidentally treat local cache,
+// a rail aggregate, or a late protocol reply as that evidence.  This adapter
+// never performs a hardware read itself.
+enum class BtReadbackSource : uint8_t {
+    OwnerRuntimeCell = 0,
+    LocalCache = 1,
+    OtherConsumerAggregate = 2,
+    LateReply = 3,
+};
+
 // The warm B3e capture shape used by this host adapter: one Release emits
 // eight persistent NoWait requests plus two sequential WaitAck requests; one
 // Acquire emits ten sequential WaitAck requests and may roll back through the
@@ -208,6 +220,131 @@ public:
     }
 
     wcn_shared_rail_model *sharedRails() const { return shared_rails_; }
+
+    // Synchronize only the Bluetooth slot of one active rail from B3e cells
+    // that are already explicitly confirmed for this owner/session/generation.
+    // The shared-rail struct cannot represent partial field knowledge, so an
+    // ON result requires the state-defining fields to be confirmed; an OFF
+    // result requires every pending active cell on this rail to be resolved.
+    // No other consumer slot is ever changed.  MODE is intentionally not a
+    // shared-rail input (the aggregate model stores enable/voltage/load only).
+    int syncConfirmedBtActiveRail(
+        const struct wcn_bt_b3e_model &model, unsigned resource) const
+    {
+        if (entry_ == nullptr || shared_rails_ == nullptr || !entry_->open())
+            return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+        if (model.owner_session == 0u ||
+            model.owner_session != entry_->sessionGeneration())
+            return WCN_BT_B3E_ERR_SESSION;
+        if (model.owner_generation == 0u ||
+            model.owner_generation != entry_->sessionBindingEpoch())
+            return WCN_BT_B3E_ERR_GENERATION;
+        const struct wcn_bt_b3d_resource_desc *desc =
+            wcn_bt_b3d_resource_desc(resource);
+        if (desc == nullptr)
+            return WCN_BT_B3E_ERR_ARG;
+
+        uint64_t active_cells = 0u;
+        for (unsigned field = 0u; field < WCN_BT_B3D_FIELD_COUNT; ++field) {
+            active_cells |= wcn_bt_b3e_cell_bit(
+                resource, WCN_BT_B3D_SET_ACTIVE, field);
+        }
+        if (model.unknown_mask & active_cells)
+            return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+        if (model.unconfirmed_mask & active_cells)
+            return WCN_BT_B3E_ERR_UNCONFIRMED;
+
+        const uint8_t confirmed =
+            model.confirmed_mask[resource][WCN_BT_B3D_SET_ACTIVE];
+        if (!(confirmed & WCN_BT_B3D_MASK_ENABLE) ||
+            !model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                          [WCN_BT_B3D_FIELD_ENABLE].known)
+            return WCN_BT_B3E_ERR_UNCONFIRMED;
+        const uint32_t enable =
+            model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                         [WCN_BT_B3D_FIELD_ENABLE].wire;
+        if (enable > 1u)
+            return WCN_BT_B3E_ERR_INVALID;
+        if (enable == 0u) {
+            return wcn_shared_set_bt(shared_rails_, resource,
+                                     WCN_SHARED_RAIL_OFF, 0u, 0u) == 0 ?
+                WCN_BT_B3E_OK : WCN_BT_B3E_ERR_INVALID;
+        }
+
+        uint32_t voltage_uv = 0u;
+        if (desc->supported_mask & WCN_BT_B3D_MASK_VOLTAGE) {
+            if (!(confirmed & WCN_BT_B3D_MASK_VOLTAGE) ||
+                !model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                              [WCN_BT_B3D_FIELD_VOLTAGE].known)
+                return WCN_BT_B3E_ERR_UNCONFIRMED;
+            voltage_uv = model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                                       [WCN_BT_B3D_FIELD_VOLTAGE].wire;
+        }
+        uint32_t load_ua = 0u;
+        if ((desc->supported_mask & WCN_BT_B3D_MASK_CURRENT) &&
+            desc->bt_has_load) {
+            if (!(confirmed & WCN_BT_B3D_MASK_CURRENT) ||
+                !model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                              [WCN_BT_B3D_FIELD_CURRENT].known)
+                return WCN_BT_B3E_ERR_UNCONFIRMED;
+            const uint32_t current_ma =
+                model.current[resource][WCN_BT_B3D_SET_ACTIVE]
+                             [WCN_BT_B3D_FIELD_CURRENT].wire;
+            if (current_ma > 0x1fffu)
+                return WCN_BT_B3E_ERR_INVALID;
+            load_ua = current_ma * 1000u;
+        }
+        return wcn_shared_set_bt(shared_rails_, resource,
+                                 WCN_SHARED_RAIL_ON, voltage_uv,
+                                 load_ua) == 0 ?
+            WCN_BT_B3E_OK : WCN_BT_B3E_ERR_INVALID;
+    }
+
+    // Apply one explicit readback observation through the existing B3e
+    // confirm_cell() gate, then opportunistically synchronize the matching
+    // active rail slot when all evidence for that rail is sufficient.  A
+    // partial readback may confirm its own cell while leaving shared_synced
+    // false and the shared BT slot UNKNOWN.  Sleep observations never update
+    // the active shared slot.  The caller supplies the simulated/real owner
+    // observation; this host adapter does not manufacture one.
+    int applyBtReadback(
+        struct wcn_bt_b3e_model &model, unsigned resource, unsigned set,
+        unsigned field, uint32_t observed_wire, uint32_t observed_session,
+        uint32_t observed_generation, uint64_t observed_after_request_id,
+        BtReadbackSource source, bool *shared_synced = nullptr) const
+    {
+        if (shared_synced != nullptr)
+            *shared_synced = false;
+        if (entry_ == nullptr || shared_rails_ == nullptr || !entry_->open())
+            return WCN_BT_B3E_ERR_UNKNOWN_STATE;
+        if (model.owner_session == 0u ||
+            model.owner_session != entry_->sessionGeneration())
+            return WCN_BT_B3E_ERR_SESSION;
+        if (model.owner_generation == 0u ||
+            model.owner_generation != entry_->sessionBindingEpoch())
+            return WCN_BT_B3E_ERR_GENERATION;
+        if (observed_session != entry_->sessionGeneration())
+            return WCN_BT_B3E_ERR_SESSION;
+        if (observed_generation != entry_->sessionBindingEpoch())
+            return WCN_BT_B3E_ERR_GENERATION;
+
+        unsigned core_source = WCN_BT_B3E_OBS_UNKNOWN;
+        if (source == BtReadbackSource::OwnerRuntimeCell) {
+            core_source = WCN_BT_B3E_OBS_OWNER_RUNTIME_READBACK;
+        } else if (source == BtReadbackSource::LocalCache) {
+            core_source = WCN_BT_B3E_OBS_LOCAL_CACHE;
+        }
+        const int rc = wcn_bt_power_b3e_confirm_cell(
+            &model, resource, set, field, observed_wire, observed_session,
+            observed_generation, observed_after_request_id, core_source);
+        if (rc != WCN_BT_B3E_OK || set != WCN_BT_B3D_SET_ACTIVE)
+            return rc;
+
+        const int sync_rc = syncConfirmedBtActiveRail(model, resource);
+        if (shared_synced != nullptr)
+            *shared_synced = sync_rc == WCN_BT_B3E_OK;
+        return WCN_BT_B3E_OK;
+    }
 
     static int submitCallback(void *context,
                               const struct wcn_bt_b3e_txn *txn,
