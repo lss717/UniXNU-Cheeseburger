@@ -364,3 +364,31 @@ the shortest missing upstream artifact remains a same-boot record or an
 independently reviewed security-world/XPU query.  UEFI memory map, empty
 queues/indices, pmap state, TZ strings, static XBL/TZ strings, and Android ACK
 results are insufficient; R3 stays paused and production remains closed.
+
+## UEFI DXE RPM handoff producer audit (2026-12-29, offline)
+
+Static evidence is recorded in `uefi-rpm-handoff-audit-20261229.json`.  The
+packaged UEFI FD (`95fcebb2...`) expands to a DXE blob (`0da47f67...`) that
+contains exactly one `GlinkDxe.efi` (`7937a8bb...`) and one `NpaDxe.efi`
+(`c5b1549f...`).  Both drivers register `gEfiEventExitBootServicesGuid`
+callbacks:
+
+- GlinkDxe's callback at `0x4c18` constructs the 48-byte
+  `GLINK_SSR_DO_CLEANUP("apss")` message, opens `glink_ssr`, submits it with
+  `glink_txv`, and polls; it neither writes a same-boot handoff record nor
+  reads/validates `cleanup_done`, the AP FIFO indices, or other writers.
+- NpaDxe's callback at `0x1548` closes its GLINK channel (GlinkDxe protocol
+  vtable `+0x20` -> `glink_close`) and uninstalls its protocols.  It is a real
+  RPM client, but this static path does not prove that in-flight RPM requests
+  drained or that a remote completion was observed.
+- Both depex records are TRUE; callback order and TZ/HYP exclusivity remain
+  unproven.  A2b.23's successful VERSION/OPEN exchange proves reachability at
+  that time, not ownership.
+
+Therefore the packaged UEFI cleanup callbacks are a candidate producer, not a
+same-boot proof.  Do not enable the Native VERSION/OPEN path from this
+evidence.  The next sound step is an instrumented/reviewed UEFI record (boot
+nonce, FIFO base/range, four indices/state, last owner, cleanup result,
+ordered timestamp) passed through an agreed ADT/SMEM location; XNU should keep
+its verifier default-off and reject missing/mismatched records.  No SCM,
+RPM/SSR, power, pin or Data action is implied by this audit.
