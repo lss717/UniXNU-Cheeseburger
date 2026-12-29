@@ -315,6 +315,13 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             events=self._reset_events(), wait_fifo_base=0x779000)
         self.assertEqual(replay.replay_dynamic_cleanup(wrong_fifo)["result"], "wrong_fifo")
 
+        expected_image = replay.DynamicCleanupTrace().image_sha256
+        wrong_image = replay.DynamicCleanupTrace(
+            events=self._reset_events(), image_sha256="0" * 64)
+        self.assertEqual(replay.replay_dynamic_cleanup(
+            wrong_image, expected_image_sha256=expected_image)["result"],
+            "wrong_image_or_boot")
+
         wrong_boot = replay.DynamicCleanupTrace(
             events=self._reset_events(), wait_boot_id="boot-B")
         self.assertEqual(replay.replay_dynamic_cleanup(wrong_boot)["result"], "cross_boot_or_retry")
