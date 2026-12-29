@@ -122,6 +122,12 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_repo_file(path: Path) -> str:
+    # Git's canonical text form is LF; normalize worktree CRLF so Windows and
+    # Mac audits produce the same pinned source digest.
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -139,7 +145,7 @@ def build_report(root: Path) -> dict:
     for rel, expected in PINNED_FILES.items():
         path = root / rel
         require(path.is_file(), f"missing pinned source: {rel}")
-        actual = sha256_bytes(path.read_bytes())
+        actual = sha256_repo_file(path)
         require(actual == expected, f"pinned source hash mismatch: {rel}")
         hashes[rel] = actual
 

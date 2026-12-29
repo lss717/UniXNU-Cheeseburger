@@ -151,6 +151,10 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -228,7 +232,7 @@ def verify_repo_sources(root: Path) -> dict:
     for rel, expected in REPO_FILES.items():
         path = root / rel
         require(path.is_file(), f"missing A2b.14 source: {rel}")
-        actual = sha256_bytes(path.read_bytes())
+        actual = sha256_repo_file(path)
         require(actual == expected, f"A2b.14 source hash mismatch: {rel}")
         hashes[rel] = actual
 

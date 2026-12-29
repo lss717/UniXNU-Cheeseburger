@@ -107,6 +107,10 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -435,7 +439,7 @@ def verify_repo_sources(root: Path) -> dict[str, str]:
     for name in REPO_FILES:
         path = root / name
         require(path.is_file(), f"missing A2b.28 source: {name}")
-        result[name] = sha256_file(path)
+        result[name] = sha256_repo_file(path)
     return result
 
 

@@ -137,6 +137,10 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def rel(path: Path) -> str:
     return str(path.relative_to(PROJECT)).replace("\\", "/")
 
@@ -238,7 +242,7 @@ def build_report(root: Path = ROOT, project: Path | None = None) -> dict[str, An
     require((root / BASELINE_AUDIT_REL).is_file(), "kernel baseline audit is missing")
     require((root / ANDROID_METADATA_REL).is_file(), "android metadata audit is missing")
 
-    repo_inputs = {rel_path.as_posix(): sha256_file(root / rel_path)
+    repo_inputs = {rel_path.as_posix(): sha256_repo_file(root / rel_path)
                    for rel_path in REPO_INPUTS}
 
     q10_root = project / Q10_REL

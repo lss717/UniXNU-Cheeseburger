@@ -108,12 +108,16 @@ def sha256_bytes(data: bytes) -> str:
 def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
+
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
 def verify_repo_sources(root: Path) -> dict[str, str]:
     hashes = {}
     for rel in REPO_FILES:
         path = root / rel
         require(path.is_file(), f"A2b.17 source missing: {rel}")
-        hashes[rel] = sha256_file(path)
+        hashes[rel] = sha256_repo_file(path)
 
     provider = (root / "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h").read_text(encoding="utf-8")
     require(provider.index("if (target_uv == baseline_voltage_uv_)") <

@@ -1897,9 +1897,9 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
     "scripts/unixnu/devicetree.py": "bf615da08bae24db72c09e08f9ac00b1062172e98ad13eb89b57ddaeace1ed65",
-    "tools/a540/a2b26_rpm_handoff_audit.py": "37c5e2f3f83640e4615a2336eab84b32431e992be825f0d41aa360ea70e6f2e2",
-    "tools/a540/a2b27_rpm_boot_chain_audit.py": "1cc842ed6944d3064fe34f6c62b70473ecb19a7cf51f625f0bebda7e813fcd24",
-    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "f90a615650e606a9377131cd909eabee247899381febe1e7170b6ec04786e1cc"
+    "tools/a540/a2b26_rpm_handoff_audit.py": "09028657cc46dd73c1c7ea74eb8c157322294f7e597803073d325b1f64ddd1e9",
+    "tools/a540/a2b27_rpm_boot_chain_audit.py": "944f523a5938bcd00e53b2f1e7f8acf1506a22ece48df48db47b775f22ccd9bc",
+    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "c465cddadc3a414766639667bf9304240e2e71ed5593bbe1c2c48e4358680014"
   },
   "required_new_evidence": [
     "A same-boot writer-identity trace for 0x778204 and 0x778900 (hardware/XPU trace or equivalent), or an explicit predecessor release/quiescence record for the RPM AP endpoint.",
