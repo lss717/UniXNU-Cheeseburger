@@ -696,3 +696,36 @@ DxeCore 在目标 EBS 回调前后保留现有 GlinkDxe 日志摘要的离线评
   per-boot 写入计数。即使补齐，该捕获也只能证明回调内 open/TX 事件，两个授权门
   仍保持 false：`kPredecessorHandoffProven=false`、
   `kFirmwareGlobalExclusionProven=false`，R3 暂停、production 关闭。
+### R2.20 AP FIFO allocation table and TOC-count correction (2026-12-30, offline)
+
+`tools/a540/evidence/20g81-a2b28-rpm-fifo-allocation-audit.json` (SHA-256
+`7b2317c120ef57a75e0676c351eb28b54bf3442a45bde5d7233f017328199a35`) corrects
+the earlier A2b28 interpretation:
+
+- Linux and Lineage parse each RPM TOC record as `{id, offset, size}` for a FIFO
+  resource, not a logical GLINK channel. `offset` points to the 8-byte index
+  descriptor and `size` is data-FIFO capacity excluding those 8 bytes; therefore
+  `0x6f8` occupies `0x700` bytes total. The old statement that `count=12`
+  enumerates 12 logical channels is wrong and has been removed from the
+  generator, evidence JSON, and A2B28/A2B27 explanations. `count=12` matches
+  twelve FIFO resource entries: six bidirectional peer links, two FIFOs each.
+  `rpm_requests` and `glink_ssr` are OPEN-negotiated channels over the APSS pair.
+- The 200908 `rpm.mbn` candidate (SHA-256 `3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044`)
+  contains a referenced six-record link table at image RVA `0x1fd10` and a
+  12-record FIFO allocation table at RVA `0x1fdb8`; the pointer pair at file
+  offset `0x38d20` references both. Parsing validates links `apss`, `mpss`,
+  `lpass`, `dsps`, `tz`, `spss`; twelve unique paired IDs; host IDs
+  `0,1,2,3,7,8`; and size `0x6f8` for every FIFO. All twelve little-endian
+  occurrences of `0x6f8` in the candidate are exactly these size fields.
+- The static allocation table has no byte offsets. The capacity sum
+  `12 * 0x700 = 0x5400` fits before the TOC at `0x6f00` (headroom `0x1b00`),
+  but placement and overlap for the five non-APSS pairs cannot be verified.
+  A2b23 confirms only live `count=12` and the APSS pair `tx=0x200/rx=0x900`.
+  Only one extracted RPM candidate is available, so no cross-version
+  consistency claim is made.
+- Existing supported read-only Android interfaces do not expose the RPM msgram
+  TOC for a full live dump. Even a full live TOC would only confirm runtime
+  entries/offsets; it would not identify writers of `0x778204`/`0x778900`, prove
+  predecessor exit, or establish global AP FIFO exclusivity. No new probe was
+  requested. `kPredecessorHandoffProven=false`,
+  `kFirmwareGlobalExclusionProven=false`, R3 paused, production disabled.

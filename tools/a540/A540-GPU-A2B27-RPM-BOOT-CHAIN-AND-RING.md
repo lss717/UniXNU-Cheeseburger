@@ -74,8 +74,9 @@ LineageOS `glink_smem_native_xprt.c` fixes:
 - `RPM_TOC_ID = 0x67727430`, `RPM_TX_FIFO_ID = 0x61703272`,
   `RPM_RX_FIFO_ID = 0x72326170`, `RPM_TOC_SIZE = 256`
 - TOC is read at `msgram + resource_size(msgram_r) - 256`, i.e. offset `0x6f00`
-- TOC channel descriptor offsets are followed by 8 bytes of `read_index` and
-  `write_index` (`einfo->tx_fifo = tx_ch_desc + 1`)
+- TOC FIFO descriptor offsets point to the 8-byte `read_index`/`write_index`
+  descriptor (`einfo->tx_fifo = tx_ch_desc + 1`); the TOC `size` is data-FIFO
+  capacity and does not include those 8 bytes (so `0x6f8` occupies `0x700`)
 
 The accepted A2b23 COM confirms on-device `CB-WV ... magic=67727430 count=12
 tx=200/6f8 rx=900/6f8`, matching `CheeseburgerSmemProbe.h`:

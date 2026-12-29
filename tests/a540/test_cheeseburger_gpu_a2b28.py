@@ -69,6 +69,67 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertIn('rpm_requests', topo['live_logical_channel_names'])
         self.assertIn('glink_ssr', topo['live_logical_channel_names'])
 
+    def test_toc_count_is_fifo_allocations_not_logical_channels(self):
+        topo = self.report['glink_and_fifo_topology']
+        lp = topo['logical_vs_physical']
+        self.assertEqual(lp['toc_count'], 12)
+        self.assertEqual(lp['toc_count_meaning'],
+                         'FIFO resource entries, not GLINK logical channels')
+        self.assertEqual(lp['candidate_link_count'], 6)
+        self.assertEqual(lp['candidate_fifo_entry_count'], 12)
+        self.assertEqual(lp['candidate_host_ids'], [0, 1, 2, 3, 7, 8])
+        self.assertFalse(lp['live_full_toc_dump_available'])
+        self.assertIn('rpm_requests', topo['live_logical_channel_names'])
+        self.assertIn('not TOC entries', lp['interpretation'])
+        serialized = json.dumps(self.report)
+        self.assertNotIn('12-entry TOC enumerates GLINK logical channels', serialized)
+        self.assertNotIn('12 logical TOC channels', serialized)
+
+    def test_candidate_rpm_has_validated_12_entry_fifo_allocation_table(self):
+        topo = self.report['glink_and_fifo_topology']
+        table = topo['firmware_fifo_allocation_table']
+        rpm_image = next(item for item in self.report['candidate_boot_images']['artifacts']
+                         if item['label'] == 'rpm')
+        self.assertEqual(table['sha256'], rpm_image['sha256'])
+        self.assertEqual(table['elf_image_base'], '0x200000')
+        refs = table['reference_pointer_slot']
+        self.assertEqual(refs['file_offset'], 0x38d20)
+        self.assertEqual(refs['values'], ['0x1fd10', '0x1fdb8'])
+        self.assertEqual(table['link_table']['link_count'], 6)
+        self.assertEqual(table['fifo_allocation_table']['entry_count'], 12)
+        checks = table['checks']
+        self.assertTrue(checks['all_checks_pass'])
+        self.assertTrue(checks['names_exactly_expected'])
+        self.assertTrue(checks['link_ids_unique'])
+        self.assertTrue(checks['fifo_ids_unique'])
+        self.assertTrue(checks['all_link_ids_accounted_once'])
+        self.assertTrue(checks['paired_host_ids_consistent'])
+        self.assertTrue(checks['all_fifo_sizes_0x6f8'])
+        self.assertTrue(checks['all_fifo_sizes_8byte_aligned'])
+        self.assertTrue(checks['all_size_word_occurrences_are_fifo_size_fields'])
+        self.assertEqual(checks['size_word_occurrences_in_rpm_image'], 12)
+        self.assertFalse(checks['offsets_present_in_static_table'])
+        self.assertFalse(checks['runtime_full_toc_dumped'])
+        self.assertEqual([link['name'] for link in table['links']],
+                         ['apss', 'mpss', 'lpass', 'dsps', 'tz', 'spss'])
+        self.assertEqual([link['expected_host_id_from_smem_enum'] for link in table['links']],
+                         [0, 1, 2, 3, 7, 8])
+        apss = table['links'][0]
+        self.assertEqual(apss['id_a_hex'], '0x72326170')
+        self.assertEqual(apss['id_b_hex'], '0x61703272')
+        self.assertEqual(apss['fifo_size_hex'], '0x6f8')
+        size = table['size_meaning']
+        self.assertEqual(size['toc_entry_fields'], ['id', 'offset', 'size'])
+        self.assertEqual(size['descriptor_bytes'], 8)
+        self.assertEqual(size['data_bytes_per_fifo'], 0x6f8)
+        self.assertEqual(size['slot_bytes_per_fifo'], 0x700)
+        self.assertEqual(size['total_slot_bytes_for_12_entries'], 0x5400)
+        self.assertTrue(size['capacity_sum_fits_before_toc'])
+        self.assertEqual(size['unallocated_headroom_if_packed_before_toc'], 0x1b00)
+        self.assertIn('not a proof', size['note'])
+        self.assertEqual(table['live_apss_match']['observed_toc_count'], 12)
+        self.assertIn('did not dump the other ten', table['live_apss_match']['interpretation'])
+
     def test_rpm_peer_ids_but_not_direct_tz_fifo_ids(self):
         scope = self.report['peer_and_tz_static_scope']
         rpm = scope['rpm_peer_image']
@@ -102,6 +163,10 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertFalse(self.report['new_image'])
         self.assertIn('UEFI memory-map coverage snapshots',
                       self.report['next_experiment']['do_not_repeat'])
+        ro = self.report['android_read_only_interface_assessment']
+        self.assertFalse(ro['can_obtain_full_live_toc_with_supported_read_only_interfaces'])
+        self.assertIn('No new device probe requested', ro['decision'])
+        self.assertIn('would not identify who wrote', ro['if_full_live_toc_became_available'])
 
     def test_evidence_is_reproducible_from_reviewed_sources(self):
         external = ROOT.parent / 'img/a7-boot-handoff-20261228/boot-artifact-extraction.json'

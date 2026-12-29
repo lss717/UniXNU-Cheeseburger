@@ -49,17 +49,77 @@ The other PVT1 native GLINK endpoints for modem, ADSP and DSP are separate
 a mailbox transport at `0x1d05008`.  They do not share the `0x778000` RPM
 msgram window.
 
-The active RPM pair is fixed by the TOC identifiers:
+The active APSS RPM pair is fixed by the live TOC:
 
 - TOC ID `0x67727430`;
-- TX FIFO ID `0x61703272`, offset `0x200`, payload `0x6f8` bytes;
-- RX FIFO ID `0x72326170`, offset `0x900`, payload `0x6f8` bytes.
+- `RPM_TX_FIFO_ID` `0x61703272` (`ap2r`), descriptor offset `0x200`, size `0x6f8`;
+- `RPM_RX_FIFO_ID` `0x72326170` (`r2ap`), descriptor offset `0x900`, size `0x6f8`.
+
+A Linux/Lineage TOC record is `{id, offset, size}`. `offset` points to the
+8-byte descriptor (two 32-bit index words) in msgram; `size` is the data FIFO
+capacity and does **not** include the 8-byte descriptor. The live `0x6f8`
+therefore gives a total slot footprint of `0x6f8 + 8 = 0x700`:
+
+| object | active offset | range |
+| --- | ---: | ---: |
+| TOC | `0x6f00` | `0x6f00..0x7000` |
+| TX descriptor | `0x200` | `0x200..0x208` |
+| TX data FIFO | `0x208` | `0x208..0x900` (`0x6f8` bytes) |
+| RX descriptor | `0x900` | `0x900..0x908` |
+| RX data FIFO | `0x908` | `0x908..0x1000` (`0x6f8` bytes) |
 
 A2b23 COM observed the live TOC on-device as
-`magic=67727430 count=12 tx=200/6f8 rx=900/6f8`.  It also opened the logical
-channel names `rpm_requests` and `glink_ssr` over that same physical pair.
+`magic=67727430 count=12 tx=200/6f8 rx=900/6f8`. It also opened the logical
+channel names `rpm_requests` and `glink_ssr` over that same APSS pair.
 
-Endpoint roles are now explicit:
+The 12 TOC entries are **FIFO resource allocations**, not 12 logical GLINK
+channels. The live `count=12` matches the candidate RPM image's 12-record
+FIFO allocation table for six bidirectional peer links. `rpm_requests` and
+`glink_ssr` are logical channels negotiated by OPEN over the APSS pair and do
+not add TOC entries.
+
+### 2.1 Candidate RPM firmware allocation table
+
+The 200908 `rpm.mbn` candidate (SHA-256
+`3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044`)
+contains a referenced six-record link table at image RVA `0x1fd10` and a
+12-record FIFO allocation table at image RVA `0x1fdb8`. The candidate's data
+at file offset `0x38d20` (RPM image VA `0x29dd3c`) holds the two RVAs
+`0x1fd10` and `0x1fdb8`.
+
+Parsing and validation found:
+
+- six link records named `apss`, `mpss`, `lpass`, `dsps`, `tz`, and `spss`,
+  each with a unique pair of 32-bit link IDs;
+- twelve FIFO allocation records: each ID occurs once, every link pair is
+  present, paired host IDs match one another, and every record has size
+  `0x6f8`;
+- the host IDs are `0, 1, 2, 3, 7, 8` for the six links, consistent with the
+  `smem.h` host enumeration (APSS, MPSS, LPASS/Q6, DSPS, TZ, SPSS);
+- all twelve occurrences of the little-endian word `0x6f8` in `rpm.mbn` are
+  exactly the size fields of these twelve records;
+- the static table has no byte-offset fields. `12 * 0x700 = 0x5400` fits
+  before the TOC at `0x6f00` (headroom `0x1b00` if packed), but without live
+  offsets we cannot verify placement or overlap for the other five peers.
+
+| link | host id | paired ID words | size per FIFO |
+| --- | ---: | --- | ---: |
+| apss | 0 | `0x72326170`, `0x61703272` | `0x6f8` |
+| mpss | 1 | `0x72326d70`, `0x6d703272` | `0x6f8` |
+| lpass | 2 | `0x72326164`, `0x61643272` | `0x6f8` |
+| dsps | 3 | `0x72327363`, `0x73633272` | `0x6f8` |
+| tz | 7 | `0x7232747a`, `0x747a3272` | `0x6f8` |
+| spss | 8 | `0x52325350`, `0x53503252` | `0x6f8` |
+
+This is candidate-firmware allocation evidence, not a live full TOC dump. A2b23
+confirms live `count=12` and only the APSS pair offsets `0x200/0x900`; it does
+not show the other ten runtime TOC entries. Only one extracted RPM candidate is
+available locally, so cross-version equality is not testable. The candidate
+table suggests separate per-peer FIFO IDs (including distinct TZ/SPSS IDs), but
+it does not prove which runtime path TZ uses or establish exclusive ownership
+of the APSS pair.
+
+The endpoint roles are explicit:
 
 | memory | writer | evidence | limit |
 | --- | --- | --- | --- |
@@ -70,16 +130,13 @@ Endpoint roles are now explicit:
 | RX data `0x778908..0x779000` | RPM peer | G-Link FIFO protocol complement | not directly observed |
 | RX write index `0x778904` | RPM peer | G-Link FIFO protocol complement | not directly observed |
 
-The 12 TOC entries are logical GLINK channels, not 12 separate physical rings.
-The saved A2b23 COM proves the count and the matched RPM pair but does not dump
-all 12 entries, so it cannot allocate every logical channel to a physical pair.
-
 ## 3. Can existing allocation evidence distinguish same service from same ring?
 
 Partially, but not enough to open a gate.
 
 New bounded static checks:
 
+- the candidate link and 12-entry FIFO allocation tables at image RVAs `0x1fd10` and `0x1fdb8` are parsed and validated in `a2b28_rpm_fifo_allocation_audit.py`; the old interpretation of `count=12` as logical channels is corrected;
 - the 200908 `rpm.mbn` candidate contains the exact RPM TOC/TX/RX FIFO ID words
   at raw offsets `0x72c4`, `0x276f8`, `0x22d18`, `0x22db8`, `0x22d14` and
   `0x22dc4`; the other extracted candidates do not contain those ID words as
