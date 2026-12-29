@@ -269,18 +269,18 @@
       },
       {
         "grade": "B_static_consistent_not_runtime",
-        "statement": "TZ pair (tz2r/r2tz) matches the RPM server table and a structured TZ static configuration in both 200908 and 201203 candidates; TZ contains no AP pair IDs. Runtime binding to rpm_requests is not proven."
+        "statement": "TZ pair (tz2r/r2tz) matches the RPM server table and a structured TZ static configuration in both 200908 and 201203 candidates; TZ contains no AP pair IDs. MPSS/LPASS/DSPS also have paired static records in 201203 OTA NON-HLOS.bin (MODEM.B06, ADSP.B05, SLPI_V1/V2.B04). Runtime binding is not proven for any of these."
       },
       {
         "grade": "C_server_allocation_only",
-        "statement": "mpss, lpass, dsps and spss appear in the RPM server allocation table but have no matching local client configuration in the available boot candidate set; runtime binding is unknown."
+        "statement": "spss appears in the RPM server allocation table but has no matching client configuration in the reviewed local boot or NON-HLOS files; runtime binding is unknown."
       },
       {
         "grade": "D_unknown",
         "statement": "Exact live RPM/TZ partition hashes, same-boot writer identity, predecessor exit and global AP FIFO exclusivity remain unproven."
       }
     ],
-    "headline": "The RPM allocation table and available client-side static configurations are consistent for APSS and TZ; the TZ pair is a structured static pair, not a runtime binding. Other peers have server-side allocation only.",
+    "headline": "The RPM allocation table and available client-side static configurations are consistent for APSS, TZ, MPSS, LPASS and DSPS; those client records are static and do not prove runtime binding. SPSS has server-side allocation only.",
     "non_apss_runtime_binding_proven": false,
     "per_peer": [
       {
@@ -295,6 +295,7 @@
           "source": "Linux/Lineage constants and A2b23 tx/rx roles",
           "tx_id": "0x61703272 (ap2r, RPM_TX_FIFO_ID)"
         },
+        "grade": "A_confirmed",
         "host_id_from_rpm_allocation_table": 0,
         "peer": "apss",
         "runtime_binding_observed": true,
@@ -310,10 +311,42 @@
         ]
       },
       {
-        "client_side_classification": "server_allocation_only_no_local_client_config",
+        "client_file_hashes": {
+          "/IMAGE/MODEM.B06": "f31abef5e0483fba655a9bc431f47396b8c6ebd139636b52f1565e343d281887"
+        },
+        "client_files": [
+          "/IMAGE/MODEM.B06"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/MODEM.B06": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              0,
+              44
+            ],
+            "context_sha256": "e119383198221f1ead6605232a8b5847973cf17add12d218076ce1e159599fd8",
+            "first_label": "mp2r",
+            "first_offsets": [
+              12
+            ],
+            "first_value_hex": "0x6d703272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "mp2r",
+              "r2mp"
+            ],
+            "second_label": "r2mp",
+            "second_offsets": [
+              16
+            ],
+            "second_value_hex": "0x72326d70"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
         "client_side_evidence": [
-          "Only the RPM server allocation table records this peer pair in the local evidence set",
-          "No matching client firmware/config for this peer is present in the 200908 extracted boot set"
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
         ],
         "direction_interpretation": {
           "pair_msb_ascii": [
@@ -321,8 +354,9 @@
             "r2mp"
           ],
           "runtime_direction_observed": false,
-          "source": "ID ASCII naming only; runtime direction and binding unproven"
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
         },
+        "grade": "B_static_consistent_not_runtime",
         "host_id_from_rpm_allocation_table": 1,
         "peer": "mpss",
         "runtime_binding_observed": false,
@@ -338,10 +372,42 @@
         ]
       },
       {
-        "client_side_classification": "server_allocation_only_no_local_client_config",
+        "client_file_hashes": {
+          "/IMAGE/ADSP.B05": "ce8bfc3ff877beeece2764dbcbe4935c55385113257b4295f82abd22ae9103c6"
+        },
+        "client_files": [
+          "/IMAGE/ADSP.B05"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/ADSP.B05": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              1363540,
+              1363588
+            ],
+            "context_sha256": "ad8c26e979ad2b3032157a90cf1cadda9c6a285ed8812ef3dee2015a8464029e",
+            "first_label": "ad2r",
+            "first_offsets": [
+              1363556
+            ],
+            "first_value_hex": "0x61643272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "ad2r",
+              "r2ad"
+            ],
+            "second_label": "r2ad",
+            "second_offsets": [
+              1363560
+            ],
+            "second_value_hex": "0x72326164"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
         "client_side_evidence": [
-          "Only the RPM server allocation table records this peer pair in the local evidence set",
-          "No matching client firmware/config for this peer is present in the 200908 extracted boot set"
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
         ],
         "direction_interpretation": {
           "pair_msb_ascii": [
@@ -349,8 +415,9 @@
             "r2ad"
           ],
           "runtime_direction_observed": false,
-          "source": "ID ASCII naming only; runtime direction and binding unproven"
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
         },
+        "grade": "B_static_consistent_not_runtime",
         "host_id_from_rpm_allocation_table": 2,
         "peer": "lpass",
         "runtime_binding_observed": false,
@@ -366,10 +433,68 @@
         ]
       },
       {
-        "client_side_classification": "server_allocation_only_no_local_client_config",
+        "client_file_hashes": {
+          "/IMAGE/SLPI_V1.B04": "2f4b2c7f5dc11bf4a03d2586f763c503216fb17d5c76551bf9456a657ff11c15",
+          "/IMAGE/SLPI_V2.B04": "aabb6a3cfd176f8a6ea7926941019423f96ec890d2c3574d33c8fd20f4be8bd8"
+        },
+        "client_files": [
+          "/IMAGE/SLPI_V1.B04",
+          "/IMAGE/SLPI_V2.B04"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/SLPI_V1.B04": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "/IMAGE/SLPI_V2.B04": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
         "client_side_evidence": [
-          "Only the RPM server allocation table records this peer pair in the local evidence set",
-          "No matching client firmware/config for this peer is present in the 200908 extracted boot set"
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
         ],
         "direction_interpretation": {
           "pair_msb_ascii": [
@@ -377,8 +502,9 @@
             "r2sc"
           ],
           "runtime_direction_observed": false,
-          "source": "ID ASCII naming only; runtime direction and binding unproven"
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
         },
+        "grade": "B_static_consistent_not_runtime",
         "host_id_from_rpm_allocation_table": 3,
         "peer": "dsps",
         "runtime_binding_observed": false,
@@ -408,6 +534,7 @@
           "source": "ID ASCII naming and adjacent pair order; runtime direction not traced",
           "tz_to_rpm_id": "0x747a3272 (tz2r)"
         },
+        "grade": "B_static_consistent_not_runtime",
         "host_id_from_rpm_allocation_table": 7,
         "peer": "tz",
         "runtime_binding_observed": false,
@@ -436,7 +563,7 @@
         "client_side_classification": "server_allocation_only_no_local_client_config",
         "client_side_evidence": [
           "Only the RPM server allocation table records this peer pair in the local evidence set",
-          "No matching client firmware/config for this peer is present in the 200908 extracted boot set"
+          "No matching client firmware/config for this peer was found in the reviewed local boot set and 201203 NON-HLOS.bin"
         ],
         "direction_interpretation": {
           "pair_msb_ascii": [
@@ -446,6 +573,7 @@
           "runtime_direction_observed": false,
           "source": "ID ASCII naming only; runtime direction and binding unproven"
         },
+        "grade": "C_server_allocation_only",
         "host_id_from_rpm_allocation_table": 8,
         "peer": "spss",
         "runtime_binding_observed": false,
@@ -1771,7 +1899,7 @@
     "scripts/unixnu/devicetree.py": "bf615da08bae24db72c09e08f9ac00b1062172e98ad13eb89b57ddaeace1ed65",
     "tools/a540/a2b26_rpm_handoff_audit.py": "37c5e2f3f83640e4615a2336eab84b32431e992be825f0d41aa360ea70e6f2e2",
     "tools/a540/a2b27_rpm_boot_chain_audit.py": "1cc842ed6944d3064fe34f6c62b70473ecb19a7cf51f625f0bebda7e813fcd24",
-    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "2f55a4dc7ca1676bf92f51fdb7b4dcf4c51f51273b68b64644e1baa2f94e2d22"
+    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "f90a615650e606a9377131cd909eabee247899381febe1e7170b6ec04786e1cc"
   },
   "required_new_evidence": [
     "A same-boot writer-identity trace for 0x778204 and 0x778900 (hardware/XPU trace or equivalent), or an explicit predecessor release/quiescence record for the RPM AP endpoint.",
@@ -1802,6 +1930,12 @@
     "interpretation": "The 201203 OTA contains rpm.mbn and tz.mbn. Their whole-image SHA-256 values differ from the 200908 OPS candidates, but their RPM link/FIFO allocation tables and TZ tz2r/r2tz structured pair block are byte-identical. This makes the allocation/client pair result consistent across the two local release candidates, while exact live RPM/TZ partition identity remains unproven.",
     "live_device_identity_proven": false,
     "members": {
+      "nonhlos": {
+        "bytes": 111333376,
+        "name": "firmware-update/NON-HLOS.bin",
+        "sha256": "75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d",
+        "sha256_matches_recorded_constant": true
+      },
       "rpm": {
         "bytes": 233668,
         "name": "firmware-update/rpm.mbn",
@@ -1846,6 +1980,148 @@
           }
         ]
       }
+    },
+    "nonhlos_client_configuration": {
+      "client_files_by_peer": {
+        "dsps": [
+          "/IMAGE/SLPI_V1.B04",
+          "/IMAGE/SLPI_V2.B04"
+        ],
+        "lpass": [
+          "/IMAGE/ADSP.B05"
+        ],
+        "mpss": [
+          "/IMAGE/MODEM.B06"
+        ]
+      },
+      "files_scanned": 410,
+      "image_sha256": "75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d",
+      "interpretation": "A bounded FAT walk of NON-HLOS.bin found adjacent paired FIFO IDs for MODEM.B06 (mpss), ADSP.B05 (lpass) and two SLPI variants (dsps). Each pair is a structured static client configuration matching the RPM server table, but none proves runtime binding.",
+      "matched_client_files": [
+        {
+          "bytes": 2450752,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              1363540,
+              1363588
+            ],
+            "context_sha256": "ad8c26e979ad2b3032157a90cf1cadda9c6a285ed8812ef3dee2015a8464029e",
+            "first_label": "ad2r",
+            "first_offsets": [
+              1363556
+            ],
+            "first_value_hex": "0x61643272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "ad2r",
+              "r2ad"
+            ],
+            "second_label": "r2ad",
+            "second_offsets": [
+              1363560
+            ],
+            "second_value_hex": "0x72326164"
+          },
+          "path": "/IMAGE/ADSP.B05",
+          "peer": "lpass",
+          "sha256": "ce8bfc3ff877beeece2764dbcbe4935c55385113257b4295f82abd22ae9103c6"
+        },
+        {
+          "bytes": 50296,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              0,
+              44
+            ],
+            "context_sha256": "e119383198221f1ead6605232a8b5847973cf17add12d218076ce1e159599fd8",
+            "first_label": "mp2r",
+            "first_offsets": [
+              12
+            ],
+            "first_value_hex": "0x6d703272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "mp2r",
+              "r2mp"
+            ],
+            "second_label": "r2mp",
+            "second_offsets": [
+              16
+            ],
+            "second_value_hex": "0x72326d70"
+          },
+          "path": "/IMAGE/MODEM.B06",
+          "peer": "mpss",
+          "sha256": "f31abef5e0483fba655a9bc431f47396b8c6ebd139636b52f1565e343d281887"
+        },
+        {
+          "bytes": 1291972,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "path": "/IMAGE/SLPI_V1.B04",
+          "peer": "dsps",
+          "sha256": "2f4b2c7f5dc11bf4a03d2586f763c503216fb17d5c76551bf9456a657ff11c15"
+        },
+        {
+          "bytes": 1291972,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "path": "/IMAGE/SLPI_V2.B04",
+          "peer": "dsps",
+          "sha256": "aabb6a3cfd176f8a6ea7926941019423f96ec890d2c3574d33c8fd20f4be8bd8"
+        }
+      ],
+      "unmatched_server_only_peers": [
+        "spss"
+      ]
     },
     "ota_archive": {
       "bytes": 2583359039,

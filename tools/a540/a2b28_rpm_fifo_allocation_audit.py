@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import struct
@@ -47,6 +48,8 @@ OTA_201203_REL = Path(
 OTA_201203_SHA256 = "6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd"
 OTA_201203_RPM_MEMBER = "firmware-update/rpm.mbn"
 OTA_201203_TZ_MEMBER = "firmware-update/tz.mbn"
+OTA_201203_NONHLOS_MEMBER = "firmware-update/NON-HLOS.bin"
+OTA_201203_NONHLOS_SHA256 = "75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d"
 FIRMWARE_MANIFEST_REL = Path("tools/a540/evidence/20g81-firmware-manifest.json")
 
 RPM_TOC_ID = 0x67727430
@@ -887,6 +890,86 @@ def inspect_peer_and_tz(project: Path) -> dict[str, Any]:
     }
 
 
+def inspect_nonhlos_client_configs(data: bytes) -> dict[str, Any]:
+    from pyfatfs.PyFatFS import PyFatBytesIOFS
+
+    clients: list[dict[str, Any]] = []
+    files_scanned = 0
+    with PyFatBytesIOFS(io.BytesIO(data)) as fs:
+        for path in sorted(fs.walk.files("/")):
+            try:
+                file_data = fs.readbytes(path)
+            except Exception:
+                continue
+            files_scanned += 1
+            id_offsets: dict[str, list[int]] = {}
+            for label, value in RPM_ALLOCATION_IDS:
+                needle = struct.pack("<I", value)
+                offsets = []
+                start = 0
+                while True:
+                    found = file_data.find(needle, start)
+                    if found < 0:
+                        break
+                    offsets.append(found)
+                    start = found + 1
+                if offsets:
+                    id_offsets[label] = offsets
+            if not id_offsets:
+                continue
+            for peer in ("mpss", "lpass", "dsps"):
+                first_label, first_value = RPM_EXPECTED_LINK_IDS[peer][0]
+                second_label, second_value = RPM_EXPECTED_LINK_IDS[peer][1]
+                first_offsets = id_offsets.get(first_label, [])
+                second_offsets = id_offsets.get(second_label, [])
+                if (len(first_offsets) == 1 and len(second_offsets) == 1 and
+                        abs(first_offsets[0] - second_offsets[0]) == 4):
+                    start = min(first_offsets[0], second_offsets[0])
+                    context_start = max(0, start - 0x10)
+                    context_end = min(len(file_data), start + 0x20)
+                    observed_order = ([first_label, second_label]
+                                      if first_offsets[0] < second_offsets[0]
+                                      else [second_label, first_label])
+                    clients.append({
+                        "peer": peer,
+                        "path": path,
+                        "bytes": len(file_data),
+                        "sha256": sha256_bytes(file_data),
+                        "pair": {
+                            "first_label": first_label,
+                            "first_value_hex": f"0x{first_value:08x}",
+                            "first_offsets": first_offsets,
+                            "second_label": second_label,
+                            "second_value_hex": f"0x{second_value:08x}",
+                            "second_offsets": second_offsets,
+                            "adjacent_dword_pair": True,
+                            "observed_order": observed_order,
+                            "matches_expected_direction_naming": observed_order == [first_label, second_label],
+                            "context_file_range": [context_start, context_end],
+                            "context_sha256": sha256_bytes(file_data[context_start:context_end]),
+                            "classification": "structured_static_client_config_not_runtime_binding",
+                        },
+                    })
+    by_peer: dict[str, list[str]] = {}
+    for item in clients:
+        by_peer.setdefault(item["peer"], []).append(item["path"])
+    return {
+        "image_sha256": sha256_bytes(data),
+        "files_scanned": files_scanned,
+        "matched_client_files": clients,
+        "client_files_by_peer": by_peer,
+        "unmatched_server_only_peers": [
+            "spss"
+        ],
+        "interpretation": (
+            "A bounded FAT walk of NON-HLOS.bin found adjacent paired FIFO IDs for "
+            "MODEM.B06 (mpss), ADSP.B05 (lpass) and two SLPI variants (dsps). "
+            "Each pair is a structured static client configuration matching the RPM "
+            "server table, but none proves runtime binding."
+        ),
+    }
+
+
 def inspect_rpm_release_comparison(root: Path, project: Path,
                                    baseline_rpm: dict[str, Any],
                                    baseline_tz: dict[str, Any]) -> dict[str, Any]:
@@ -911,15 +994,20 @@ def inspect_rpm_release_comparison(root: Path, project: Path,
                 "201203 OTA is missing firmware-update/rpm.mbn")
         require(OTA_201203_TZ_MEMBER in names,
                 "201203 OTA is missing firmware-update/tz.mbn")
+        require(OTA_201203_NONHLOS_MEMBER in names,
+                "201203 OTA is missing firmware-update/NON-HLOS.bin")
         rpm_info = zf.getinfo(OTA_201203_RPM_MEMBER)
         tz_info = zf.getinfo(OTA_201203_TZ_MEMBER)
+        nonhlos_info = zf.getinfo(OTA_201203_NONHLOS_MEMBER)
         rpm_data = zf.read(rpm_info)
         tz_data = zf.read(tz_info)
+        nonhlos_data = zf.read(nonhlos_info)
 
     ota_rpm = inspect_rpm_fifo_allocation_table_data(
         rpm_data, f"{OTA_201203_REL.as_posix()}!{OTA_201203_RPM_MEMBER}")
     ota_tz = inspect_tz_static_config(
         tz_data, f"{OTA_201203_REL.as_posix()}!{OTA_201203_TZ_MEMBER}")
+    nonhlos_clients = inspect_nonhlos_client_configs(nonhlos_data)
 
     def marker_values(data: bytes) -> list[list[str]]:
         return sorted([m["field"], m["value"]] for m in version_markers(data))
@@ -981,9 +1069,17 @@ def inspect_rpm_release_comparison(root: Path, project: Path,
                 "sha256": ota_tz["sha256"],
                 "version_markers": ota_tz_markers,
             },
+            "nonhlos": {
+                "name": OTA_201203_NONHLOS_MEMBER,
+                "bytes": len(nonhlos_data),
+                "sha256": nonhlos_clients["image_sha256"],
+                "sha256_matches_recorded_constant": (
+                    nonhlos_clients["image_sha256"] == OTA_201203_NONHLOS_SHA256),
+            },
         },
         "rpm_allocation_table": ota_rpm,
         "tz_static_image": ota_tz,
+        "nonhlos_client_configuration": nonhlos_clients,
         "comparison_to_200908_ops_candidate": comparison,
         "live_device_identity_proven": False,
         "interpretation": (
@@ -998,7 +1094,8 @@ def inspect_rpm_release_comparison(root: Path, project: Path,
 
 def inspect_client_configuration_consistency(
         topology: dict[str, Any], peer_tz: dict[str, Any],
-        release_comparison: dict[str, Any]) -> dict[str, Any]:
+        release_comparison: dict[str, Any],
+        nonhlos_clients: dict[str, Any]) -> dict[str, Any]:
     table = topology["firmware_fifo_allocation_table"]
     tz_static = peer_tz["tz_static_image"]
     tz_pair = tz_static.get("tz_pair")
@@ -1019,6 +1116,7 @@ def inspect_client_configuration_consistency(
                 set(link["fifo_ids"]) == set(expected_ids)),
             "client_side_classification": "unknown",
             "runtime_binding_observed": False,
+            "grade": "C_server_allocation_only",
         }
         if name == "apss":
             row.update({
@@ -1035,6 +1133,7 @@ def inspect_client_configuration_consistency(
                     "runtime_direction_observed": True,
                 },
                 "runtime_binding_observed": True,
+                "grade": "A_confirmed",
             })
         elif name == "tz":
             row.update({
@@ -1061,22 +1160,51 @@ def inspect_client_configuration_consistency(
                     "runtime_direction_observed": False,
                 },
                 "runtime_binding_observed": False,
+                "grade": "B_static_consistent_not_runtime",
             })
         else:
-            row.update({
-                "client_side_classification": (
-                    "server_allocation_only_no_local_client_config"),
-                "client_side_evidence": [
-                    "Only the RPM server allocation table records this peer pair in the local evidence set",
-                    "No matching client firmware/config for this peer is present in the 200908 extracted boot set",
-                ],
-                "direction_interpretation": {
-                    "pair_msb_ascii": expected_names,
-                    "source": "ID ASCII naming only; runtime direction and binding unproven",
-                    "runtime_direction_observed": False,
-                },
-                "runtime_binding_observed": False,
-            })
+            client_files = nonhlos_clients.get("client_files_by_peer", {}).get(name, [])
+            if client_files:
+                matched = [item for item in nonhlos_clients.get("matched_client_files", [])
+                           if item["peer"] == name]
+                row.update({
+                    "client_side_classification": (
+                        "structured_static_nonhlos_client_config_not_runtime_binding"),
+                    "client_side_evidence": [
+                        "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+                        "The pair matches the RPM server allocation table",
+                    ],
+                    "client_files": client_files,
+                    "client_file_hashes": {
+                        item["path"]: item["sha256"] for item in matched
+                    },
+                    "client_pair_contexts": {
+                        item["path"]: item["pair"] for item in matched
+                    },
+                    "direction_interpretation": {
+                        "pair_msb_ascii": expected_names,
+                        "source": "ID ASCII pairing in client record; runtime direction not traced",
+                        "runtime_direction_observed": False,
+                    },
+                    "runtime_binding_observed": False,
+                    "grade": "B_static_consistent_not_runtime",
+                })
+            else:
+                row.update({
+                    "client_side_classification": (
+                        "server_allocation_only_no_local_client_config"),
+                    "client_side_evidence": [
+                        "Only the RPM server allocation table records this peer pair in the local evidence set",
+                        "No matching client firmware/config for this peer was found in the reviewed local boot set and 201203 NON-HLOS.bin",
+                    ],
+                    "direction_interpretation": {
+                        "pair_msb_ascii": expected_names,
+                        "source": "ID ASCII naming only; runtime direction and binding unproven",
+                        "runtime_direction_observed": False,
+                    },
+                    "runtime_binding_observed": False,
+                    "grade": "C_server_allocation_only",
+                })
         rows.append(row)
 
     return {
@@ -1096,11 +1224,11 @@ def inspect_client_configuration_consistency(
             },
             {
                 "grade": "B_static_consistent_not_runtime",
-                "statement": "TZ pair (tz2r/r2tz) matches the RPM server table and a structured TZ static configuration in both 200908 and 201203 candidates; TZ contains no AP pair IDs. Runtime binding to rpm_requests is not proven.",
+                "statement": "TZ pair (tz2r/r2tz) matches the RPM server table and a structured TZ static configuration in both 200908 and 201203 candidates; TZ contains no AP pair IDs. MPSS/LPASS/DSPS also have paired static records in 201203 OTA NON-HLOS.bin (MODEM.B06, ADSP.B05, SLPI_V1/V2.B04). Runtime binding is not proven for any of these.",
             },
             {
                 "grade": "C_server_allocation_only",
-                "statement": "mpss, lpass, dsps and spss appear in the RPM server allocation table but have no matching local client configuration in the available boot candidate set; runtime binding is unknown.",
+                "statement": "spss appears in the RPM server allocation table but has no matching client configuration in the reviewed local boot or NON-HLOS files; runtime binding is unknown.",
             },
             {
                 "grade": "D_unknown",
@@ -1112,8 +1240,8 @@ def inspect_client_configuration_consistency(
         "non_apss_runtime_binding_proven": False,
         "headline": (
             "The RPM allocation table and available client-side static configurations are "
-            "consistent for APSS and TZ; the TZ pair is a structured static pair, not a "
-            "runtime binding. Other peers have server-side allocation only."
+            "consistent for APSS, TZ, MPSS, LPASS and DSPS; those client records are static "
+            "and do not prove runtime binding. SPSS has server-side allocation only."
         ),
     }
 
@@ -1129,7 +1257,8 @@ def build_report(root: Path, project: Path | None = None) -> dict[str, Any]:
         root, project, topology["firmware_fifo_allocation_table"],
         peer_tz["tz_static_image"])
     client_configuration = inspect_client_configuration_consistency(
-        topology, peer_tz, release_comparison)
+        topology, peer_tz, release_comparison,
+        release_comparison.get("nonhlos_client_configuration", {}))
 
     return {
         "schema": 1,

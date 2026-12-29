@@ -734,7 +734,7 @@ the earlier A2b28 interpretation:
 ### R2.21 TZ client pair and 201203 OTA cross-check (2026-12-30, offline)
 
 `tools/a540/evidence/20g81-a2b28-rpm-fifo-allocation-audit.json` is updated to
-SHA-256 `57d8c739955e64e90d7b4f6acea2169dd7320cb7c668d815ebbd7aab8a3554cd`.
+SHA-256 `f138c94510b14606a9bef94fdbb5483460e4dbffffa40e066185e3fa53db7334`.
 
 - APSS client configuration is consistent at grade A: `ap2r=0x61703272` and
   `r2ap=0x72326170` match the RPM server allocation table, the Linux/Lineage
@@ -749,9 +749,14 @@ SHA-256 `57d8c739955e64e90d7b4f6acea2169dd7320cb7c668d815ebbd7aab8a3554cd`.
   image contains `ap2r`/`r2ap`; that absence is not proof of exclusivity. The
   static record does not prove that the `rpm_requests` code path binds to
   `tz2r`/`r2tz` at runtime.
-- `mpss`, `lpass`, `dsps`, `spss` are grade C server-allocation-only: only the
-  RPM allocation table records their pairs in the local evidence set; no client
-  firmware/config is present, so runtime binding is unknown.
+- `mpss`, `lpass`, `dsps` are grade B static-consistent, not runtime-proven:
+  the 201203 OTA `firmware-update/NON-HLOS.bin` (SHA-256
+  `75ff67a0...b8cb732d`) FAT walk over 410 files finds paired client records
+  `/IMAGE/MODEM.B06` (`mp2r/r2mp` at `0xc/0x10`), `/IMAGE/ADSP.B05`
+  (`ad2r/r2ad` at `0x14ce64/0x14ce68`) and `/IMAGE/SLPI_V1.B04` plus
+  `SLPI_V2.B04` (`sc2r/r2sc` at `0xdfd04/0xdfd08`). `spss` remains grade C
+  server-allocation-only; no SPSS client record was found. The client records
+  match the RPM table but do not prove runtime binding.
 - 201203 OTA `OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip`
   (2,583,359,039 B, independently verified SHA-256
   `6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd`) contains

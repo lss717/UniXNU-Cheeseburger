@@ -156,14 +156,35 @@ Client/config consistency grading:
 | --- | ---: | --- | --- | --- |
 | `apss` | 0 | `0x61703272`/`0x72326170` | Linux/Lineage constants + A2b23 live pair | A: confirmed |
 | `tz` | 7 | `0x747a3272`/`0x7232747a` | structured TZ static pair in both candidates, no AP IDs | B: static-consistent, runtime unproven |
-| `mpss` | 1 | `0x6d703272`/`0x72326d70` | server allocation table only in local set | C: server-only |
-| `lpass` | 2 | `0x61643272`/`0x72326164` | server allocation table only in local set | C: server-only |
-| `dsps` | 3 | `0x73633272`/`0x72327363` | server allocation table only in local set | C: server-only |
-| `spss` | 8 | `0x53503252`/`0x52325350` | server allocation table only in local set | C: server-only |
+| `mpss` | 1 | `0x6d703272`/`0x72326d70` | `201203 NON-HLOS /IMAGE/MODEM.B06` structured pair | B: static-consistent, runtime unproven |
+| `lpass` | 2 | `0x61643272`/`0x72326164` | `201203 NON-HLOS /IMAGE/ADSP.B05` structured pair | B: static-consistent, runtime unproven |
+| `dsps` | 3 | `0x73633272`/`0x72327363` | `201203 NON-HLOS /IMAGE/SLPI_V1.B04` and `SLPI_V2.B04` structured pair | B: static-consistent, runtime unproven |
+| `spss` | 8 | `0x53503252`/`0x52325350` | server allocation table only in reviewed local set | C: server-only |
 
 The `tz` result is stronger than a single string or constant, but it does not
 prove that `rpm_requests` binds to `tz2r`/`r2tz` at runtime, nor that TZ cannot
-also access the APSS pair. The other peer rows remain unknown on the client side.
+also access the APSS pair.
+
+The 201203 OTA `firmware-update/NON-HLOS.bin` (111,333,376 B, SHA-256
+`75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d`, matching
+the local extracted NON-HLOS set) was walked as FAT16 over all 410 files. It
+contains four structured client records with adjacent pairs:
+
+| client file | SHA-256 (abbrev.) | pair and file offset | context SHA-256 |
+| --- | --- | --- | --- |
+| `/IMAGE/MODEM.B06` | `f31abef5...d281887` | `mp2r=0x6d703272` @ `0xc`, `r2mp=0x72326d70` @ `0x10` | `e1193831...159599fd8` |
+| `/IMAGE/ADSP.B05` | `ce8bfc3f...9103c6` | `ad2r=0x61643272` @ `0x14ce64`, `r2ad=0x72326164` @ `0x14ce68` | `ad8c26e9...8464029e` |
+| `/IMAGE/SLPI_V1.B04` | `2f4b2c7f...ff11c15` | `sc2r=0x73633272` @ `0xdfd04`, `r2sc=0x72327363` @ `0xdfd08` | `3bed1419...a74dd51` |
+| `/IMAGE/SLPI_V2.B04` | `aabb6a3c...f4be8bd8` | `sc2r=0x73633272` @ `0xdfd04`, `r2sc=0x72327363` @ `0xdfd08` | `3bed1419...a74dd51` |
+
+The pairs match the RPM table host/peer allocations for MPSS (1), LPASS (2)
+and DSPS (3), and the two SLPI files are alternate client images for the same
+DSPS pair. The 200908 OPS NON-HLOS body was not separately parsed; the 200908
+and 201203 RPM tables are identical, so these client pairs are consistent with
+both candidate tables. No SPSS client record was found in the reviewed
+NON-HLOS set; SPSS remains server-table-only. The client records are static
+configuration, not runtime binding.
+
 No supported read-only Android interface exposes an RPM/TZ partition full hash
 that could distinguish the two same-version candidates; live userspace
 fingerprint `2009080001` and the running kernel build matching the 201203 OTA

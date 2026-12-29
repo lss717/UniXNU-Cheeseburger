@@ -201,6 +201,34 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertFalse(rc['live_device_identity_proven'])
         self.assertIn('byte-identical', rc['interpretation'])
 
+        nonhlos = rc['nonhlos_client_configuration']
+        self.assertEqual(nonhlos['image_sha256'],
+                         '75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d')
+        self.assertEqual(nonhlos['files_scanned'], 410)
+        self.assertEqual(nonhlos['client_files_by_peer'],
+                         {'dsps': ['/IMAGE/SLPI_V1.B04', '/IMAGE/SLPI_V2.B04'],
+                          'lpass': ['/IMAGE/ADSP.B05'],
+                          'mpss': ['/IMAGE/MODEM.B06']})
+        self.assertEqual(nonhlos['unmatched_server_only_peers'], ['spss'])
+        clients = {item['path']: item for item in nonhlos['matched_client_files']}
+        modem = clients['/IMAGE/MODEM.B06']
+        self.assertEqual(modem['sha256'],
+                         'f31abef5e0483fba655a9bc431f47396b8c6ebd139636b52f1565e343d281887')
+        self.assertEqual(modem['pair']['observed_order'], ['mp2r', 'r2mp'])
+        self.assertEqual(modem['pair']['first_offsets'], [0xc])
+        self.assertEqual(modem['pair']['second_offsets'], [0x10])
+        adsp = clients['/IMAGE/ADSP.B05']
+        self.assertEqual(adsp['pair']['observed_order'], ['ad2r', 'r2ad'])
+        self.assertEqual(adsp['pair']['first_offsets'], [0x14ce64])
+        self.assertEqual(adsp['pair']['second_offsets'], [0x14ce68])
+        slpi1 = clients['/IMAGE/SLPI_V1.B04']
+        slpi2 = clients['/IMAGE/SLPI_V2.B04']
+        self.assertEqual(slpi1['pair']['observed_order'], ['sc2r', 'r2sc'])
+        self.assertEqual(slpi2['pair']['observed_order'], ['sc2r', 'r2sc'])
+        self.assertEqual(slpi1['pair']['first_offsets'], [0xdfd04])
+        self.assertEqual(slpi1['pair']['second_offsets'], [0xdfd08])
+        self.assertNotEqual(slpi1['sha256'], slpi2['sha256'])
+
     def test_client_configuration_consistency_is_graded_and_does_not_overclaim(self):
         cc = self.report['client_configuration_consistency']
         by_peer = {row['peer']: row for row in cc['per_peer']}
@@ -210,6 +238,7 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertTrue(apss['runtime_binding_observed'])
         self.assertEqual(apss['client_side_classification'],
                          'structured_kernel_constants_plus_live_runtime_pair')
+        self.assertEqual(apss['grade'], 'A_confirmed')
         tz = by_peer['tz']
         self.assertEqual(tz['server_fifo_ids_hex'], ['0x747a3272', '0x7232747a'])
         self.assertFalse(tz['runtime_binding_observed'])
@@ -217,16 +246,28 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertTrue(tz['tz_pair_in_200908_and_201203'])
         self.assertEqual(tz['client_side_classification'],
                          'structured_static_tz_config_without_runtime_binding')
-        for name in ('mpss', 'lpass', 'dsps', 'spss'):
+        self.assertEqual(tz['grade'], 'B_static_consistent_not_runtime')
+        for name, path in (('mpss', '/IMAGE/MODEM.B06'),
+                           ('lpass', '/IMAGE/ADSP.B05'),
+                           ('dsps', '/IMAGE/SLPI_V1.B04')):
             row = by_peer[name]
             self.assertEqual(row['client_side_classification'],
-                             'server_allocation_only_no_local_client_config')
+                             'structured_static_nonhlos_client_config_not_runtime_binding')
+            self.assertIn(path, row['client_files'])
             self.assertFalse(row['runtime_binding_observed'])
+            self.assertEqual(row['grade'], 'B_static_consistent_not_runtime')
+        self.assertEqual(len(by_peer['dsps']['client_files']), 2)
+        spss = by_peer['spss']
+        self.assertEqual(spss['client_side_classification'],
+                         'server_allocation_only_no_local_client_config')
+        self.assertFalse(spss['runtime_binding_observed'])
+        self.assertEqual(spss['grade'], 'C_server_allocation_only')
         self.assertFalse(cc['non_apss_runtime_binding_proven'])
         self.assertEqual([item['grade'] for item in cc['graded_conclusions']],
                          ['A_confirmed', 'B_static_consistent_not_runtime',
                           'C_server_allocation_only', 'D_unknown'])
-        self.assertIn('not a runtime binding', cc['headline'])
+        self.assertIn('MPSS, LPASS and DSPS', cc['headline'])
+        self.assertIn('SPSS has server-side allocation only', cc['headline'])
 
     def test_same_service_does_not_prove_same_ring_and_gates_stay_closed(self):
         conclusion = self.report['channel_allocation_conclusion']
