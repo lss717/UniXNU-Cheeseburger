@@ -14,13 +14,13 @@ using namespace cheeseburger_shared_rpm_owner;
 
 struct ReplayTransport : RpmTransport {
     std::array<std::array<uint32_t, kRpmRequestWordCount>, 4> expected = {{
-        {{0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u, 0u,
-          0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 128u}},
         {{0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 2u, 0u,
-          0x786d7772u, 0u, 12u, 0x6e657773u, 4u, 1u}},
+          0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 128u}},
         {{0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 3u, 0u,
-          0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 64u}},
+          0x786d7772u, 0u, 12u, 0x6e657773u, 4u, 1u}},
         {{0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 4u, 0u,
+          0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 64u}},
+        {{0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 5u, 0u,
           0x786d7772u, 0u, 12u, 0x6e657773u, 4u, 0u}},
     }};
     std::vector<std::array<uint32_t, kRpmRequestWordCount> > writes;

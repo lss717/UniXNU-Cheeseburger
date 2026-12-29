@@ -47,6 +47,7 @@ extern "C" {
 namespace rpmshared = cheeseburger_rpm_shared_entry;
 namespace rpmslot = cheeseburger_rpm_session;
 namespace rpmsession = cheeseburger_rpm_owner_session;
+namespace rpmv0 = cheeseburger_rpm_v0;
 using namespace cheeseburger_rpm_ring;
 using namespace cheeseburger_rpm_owner_transport;
 using namespace cheeseburger_rpm_mx;
@@ -122,7 +123,7 @@ static struct wcn_bt_b3d_setpoint bt_off_point(unsigned resource)
     return point;
 }
 
-static struct wcn_bt_b3e_baseline bt_make_baseline(unsigned resource)
+static struct wcn_bt_b3e_baseline bt_make_baseline(unsigned resource, bool warm = false)
 {
     struct wcn_bt_b3e_baseline base;
     std::memset(&base, 0, sizeof(base));
@@ -136,14 +137,15 @@ static struct wcn_bt_b3e_baseline bt_make_baseline(unsigned resource)
         base.sleep_state = WCN_BT_B3E_SLEEP_EXPLICIT;
         return base;
     }
-    base.active_valid_mask = 0u;
+    base.active_valid_mask = warm ? desc->supported_mask : 0u;
     base.sleep_valid_mask = 0u;
     base.sleep_state = WCN_BT_B3E_SLEEP_INHERITS_ACTIVE;
     return base;
 }
 
 static int bt_setup_model(struct wcn_bt_b3e_model *model, BtTrace *trace,
-                          uint32_t session, uint32_t generation)
+                          uint32_t session, uint32_t generation,
+                          bool warm = false)
 {
     std::memset(trace, 0, sizeof(*trace));
     wcn_bt_power_b3e_init(model, bt_trace_submit, trace);
@@ -151,7 +153,7 @@ static int bt_setup_model(struct wcn_bt_b3e_model *model, BtTrace *trace,
     if (rc != WCN_BT_B3E_OK) return rc;
     for (unsigned resource = 0; resource < WCN_BT_B3D_RESOURCE_COUNT;
          ++resource) {
-        struct wcn_bt_b3e_baseline base = bt_make_baseline(resource);
+        struct wcn_bt_b3e_baseline base = bt_make_baseline(resource, warm);
         unsigned source = wcn_bt_b3d_resource_desc(resource)->is_clock
                               ? WCN_BT_B3E_BASELINE_OWNER_RECONCILED
                               : WCN_BT_B3E_BASELINE_OWNER_BOOT;
@@ -242,62 +244,12 @@ static void openOwner(rpmslot::RpmSessionArbiter &arbiter,
 }
 
 // --------------------------------------------------------- RPM v0 encode
-static uint32_t align4_u32(uint32_t value)
-{
-    return (value + 3u) & ~3u;
-}
 
-// Generic RPM v0 request embedded in one GLINK TX_DATA command packet.
-// All PVT1 BT KVP values are 4-byte words, matching vendor rpm-smd.c
-// msm_rpm_add_kvp_data() (data_size = ALIGN(size, 4), msg_size = data+8).
-static uint32_t build_v0_glink_message(uint32_t resource_type,
-                                       uint32_t resource_id, uint32_t set,
-                                       uint32_t msg_id,
-                                       const uint32_t *keys,
-                                       const uint32_t *values,
-                                       const uint32_t *value_bytes,
-                                       uint32_t kvp_count,
-                                       std::vector<uint32_t> &out)
-{
-    if (keys == nullptr || values == nullptr || value_bytes == nullptr ||
-        kvp_count == 0u || kvp_count > WCN_BT_B3E_MAX_KVP)
-        return 0u;
-    uint32_t data_len = 0u;
-    for (uint32_t i = 0u; i < kvp_count; ++i)
-        data_len += 8u + align4_u32(value_bytes[i]);
-    const uint32_t request_len = data_len + 20u;  // data_len + 28 - 8
-    const uint32_t msg_size = data_len + 28u;     // rpm_message_header_v0
-    const uint32_t payload_bytes = 16u + msg_size;  // GLINK command + RPM msg
-    const uint32_t frame_bytes = (payload_bytes + 7u) & ~7u;  // FIFO_ALIGNMENT 8
-    const uint32_t frame_words = frame_bytes / 4u;
-    out.assign(frame_words, 0u);
-    // glink_smem_native_xprt.c tx_data(): command { id/lcid, riid, size, left }.
-    out[0] = (1u << 16) | 9u;  // lcid=1, TX_DATA_CMD=9
-    out[1] = 0u;               // riid
-    out[2] = msg_size;         // cmd.size = RPM message bytes in this packet
-    out[3] = 0u;               // cmd.size_left = 0 (fits in one packet)
-    // rpm_message_header_v0 (7 words).
-    out[4] = 0x00716572u;      // service_type = "req\0"
-    out[5] = request_len;
-    out[6] = msg_id;
-    out[7] = set;
-    out[8] = resource_type;
-    out[9] = resource_id;
-    out[10] = data_len;
-    uint32_t at = 11u;
-    for (uint32_t i = 0u; i < kvp_count; ++i) {
-        out[at++] = keys[i];
-        out[at++] = align4_u32(value_bytes[i]);
-        // 4-byte value words; keep the signature general for future 8-byte KVPs.
-        const uint32_t words = align4_u32(value_bytes[i]) / 4u;
-        for (uint32_t w = 0u; w < words && w < 2u; ++w)
-            out[at++] = (w == 0u) ? values[i] : 0u;
-    }
-    return frame_bytes;
-}
-
+// BT-specific adapter: map one real B3e transaction to the shared v0 encoder.
+// The wire id is a caller-supplied uint32_t allocated independently; the B3e
+// uint64_t local request_id is not cast or truncated into this field.
 static uint32_t build_v0_bt_request(const struct wcn_bt_b3e_txn &txn,
-                                    uint32_t msg_id,
+                                    uint32_t wire_message_id,
                                     std::vector<uint32_t> &out)
 {
     const struct wcn_bt_b3d_resource_desc *desc =
@@ -305,53 +257,22 @@ static uint32_t build_v0_bt_request(const struct wcn_bt_b3e_txn &txn,
     if (desc == nullptr || txn.kvp_count == 0u ||
         txn.kvp_count > WCN_BT_B3E_MAX_KVP)
         return 0u;
-    uint32_t keys[WCN_BT_B3E_MAX_KVP] = {};
-    uint32_t values[WCN_BT_B3E_MAX_KVP] = {};
-    uint32_t bytes[WCN_BT_B3E_MAX_KVP] = {};
+    struct cheeseburger_rpm_v0::RpmV0Kvp kvps[WCN_BT_B3E_MAX_KVP] = {};
     for (uint32_t i = 0u; i < txn.kvp_count; ++i) {
-        keys[i] = txn.kvp[i].key;
-        values[i] = txn.kvp[i].value;
-        bytes[i] = 4u;
+        kvps[i].key = txn.kvp[i].key;
+        kvps[i].value = txn.kvp[i].value;
+        kvps[i].nbytes = 4u;
     }
-    return build_v0_glink_message(desc->resource_type, desc->resource_id,
-                                  txn.set, msg_id, keys, values, bytes,
-                                  txn.kvp_count, out);
-}
-
-// Mirrors rpm-smd.c msm_rpm_get_error_from_ack() for v0:
-// ack_msg_size = 20 bytes; residual = req_len - 20 + 8; 0 means success.
-// On error, the text starts after the 20-byte ack header and an 8-byte TLV
-// { "err\0", len } (tmp += 8 in vendor code).
-struct V0AckResult {
-    bool valid;
-    bool success;
-    uint32_t id_ack;
-    uint32_t residual;
-    uint32_t error_len;
-    const char *error_text;
-};
-
-static struct V0AckResult parse_v0_ack(const uint32_t *words,
-                                       uint32_t word_count)
-{
-    struct V0AckResult out = {};
-    if (words == nullptr || word_count < 5u || words[0] != 0x00716572u)
-        return out;
-    out.valid = true;
-    const uint32_t req_len = words[1];
-    out.id_ack = words[4];
-    out.residual = req_len - 20u + 8u;  // vendor unsigned arithmetic
-    if (out.residual == 0u) {
-        out.success = true;
-        return out;
-    }
-    if (word_count < 7u || words[5] != 0x00727265u) {
-        out.valid = false;
-        return out;
-    }
-    out.error_len = words[6];
-    out.error_text = reinterpret_cast<const char *>(&words[7]);
-    return out;
+    const struct cheeseburger_rpm_v0::RpmV0Request request = {
+        desc->resource_type, desc->resource_id, txn.set, wire_message_id,
+        kvps, txn.kvp_count
+    };
+    uint32_t words = 0u;
+    if (!cheeseburger_rpm_v0::rpmV0RequestWordCount(request, &words))
+        return 0u;
+    out.assign(words, 0u);
+    return cheeseburger_rpm_v0::buildRpmV0GlinkRequest(request, out.data(),
+                                                       words);
 }
 
 // --------------------------------------------------------- format probe
@@ -364,24 +285,21 @@ static void test_v0_encode_and_mx_policy_boundary()
     assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
     assert(trace.count >= 8);
 
-    // 1) Captured-compatible vector: W1/X accepted rwmx/vlvl=384 request.
-    // Builder output must equal the exact 14-word shape observed on device.
-    std::vector<uint32_t> mx_frame;
-    const uint32_t mx_key = 0x6c766c76u;    // "vlvl"
-    const uint32_t mx_value = 384u;
-    const uint32_t mx_bytes = 4u;
-    assert(build_v0_glink_message(0x786d7772u, 0u, 0u, 1u, &mx_key,
-                                  &mx_value, &mx_bytes, 1u, mx_frame) == 56u);
+    // 1) Independent W1/X reference shape: the shared MX encoder must
+    // reproduce the exact 14-word frame with a valid wire id (2, not sentinel 1).
+    uint32_t mx_words[kRpmRequestWordCount] = {};
+    assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 384u, mx_words));
+    std::vector<uint32_t> mx_frame(mx_words, mx_words + kRpmRequestWordCount);
     const uint32_t expected_mx[14] = {
-        0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u,
+        0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 2u,
         0u, 0x786d7772u, 0u, 12u, 0x6c766c76u, 4u, 384u,
     };
     assert(mx_frame.size() == 14u);
     for (uint32_t i = 0u; i < 14u; ++i)
         assert(mx_frame[i] == expected_mx[i]);
 
-    // 2) Real B3e S3 active transaction: smpa id 3, three KVPs
-    // (swen=1, uv=1352000, ma=0).  Synthetic v0 frame from the captured txn.
+    // 2) Reconstructed host frame from the real cold B3e S3 transaction
+    // (smpa id 3, three KVPs): NOT a captured raw wire byte stream.
     const struct wcn_bt_b3e_txn *s3 = &trace.txns[0];
     const struct wcn_bt_b3d_resource_desc *s3_desc =
         wcn_bt_b3d_resource_desc(s3->resource);
@@ -411,8 +329,9 @@ static void test_v0_encode_and_mx_policy_boundary()
     assert(s3_frame[17] == WCN_BT_B3D_KEY_MA && s3_frame[18] == 4u &&
            s3_frame[19] == 0u);
 
-    // 3) Real RF_CLK2_PIN active/sleep transactions: clka id 5, single pccb
-    // KVP.  These are synthetic v0 frames; no on-device clka ACK exists yet.
+    // 3) Reconstructed host frames from the real RF_CLK2_PIN active/sleep
+    // transactions: clka/id5 pccb.  These are synthetic encodings, not real
+    // wire captures and not proof of an on-device clka ACK.
     const struct wcn_bt_b3e_txn *clk_active = nullptr;
     const struct wcn_bt_b3e_txn *clk_sleep = nullptr;
     for (int i = 0; i < trace.count && i < BT_TRACE_MAX; ++i) {
@@ -442,18 +361,26 @@ static void test_v0_encode_and_mx_policy_boundary()
     assert(clk_frame[11] == WCN_BT_B3D_KEY_PCCB && clk_frame[12] == 4u &&
            clk_frame[13] == 1u);
 
-    // 4) Length/alignment matrix: 1..4 KVPs, 4-byte values.  Synthetic.
+    // 4) Length/alignment matrix: 1..4 KVPs, 4-byte values.  Synthetic frames.
     //    data_len 12/24/36/48; msg_size 40/52/64/76 bytes; GLINK FIFO frame
     //    56/72/80/96 bytes after 8-byte alignment (padding words are zero).
     for (uint32_t count = 1u; count <= 4u; ++count) {
-        uint32_t keys[4] = {0x6e657773u, 0x00007675u, 0x0000616du,
-                            0x646d7373u};
-        uint32_t values[4] = {1u, 2040000u, 0u, 2u};
-        uint32_t bytes[4] = {4u, 4u, 4u, 4u};
-        std::vector<uint32_t> frame;
-        const uint32_t got = build_v0_glink_message(
-            WCN_BT_B3D_RTYPE_SMPA, 5u, 0u, 9u, keys, values, bytes,
-            count, frame);
+        cheeseburger_rpm_v0::RpmV0Kvp kvps[4] = {};
+        const uint32_t keys[4] = {0x6e657773u, 0x00007675u, 0x0000616du,
+                                  0x646d7373u};
+        const uint32_t values[4] = {1u, 2040000u, 0u, 2u};
+        for (uint32_t i = 0u; i < count; ++i) {
+            kvps[i].key = keys[i];
+            kvps[i].value = values[i];
+            kvps[i].nbytes = 4u;
+        }
+        const cheeseburger_rpm_v0::RpmV0Request request = {
+            WCN_BT_B3D_RTYPE_SMPA, 5u, 0u, 9u, kvps, count};
+        uint32_t words = 0u;
+        assert(cheeseburger_rpm_v0::rpmV0RequestWordCount(request, &words));
+        std::vector<uint32_t> frame(words, 0u);
+        const uint32_t got = cheeseburger_rpm_v0::buildRpmV0GlinkRequest(
+            request, frame.data(), words);
         const uint32_t data_len = 12u * count;
         const uint32_t msg_size = 28u + data_len;
         const uint32_t payload = 16u + msg_size;
@@ -468,13 +395,15 @@ static void test_v0_encode_and_mx_policy_boundary()
         }
     }
 
-    // 5) v0 ACK parse: captured-derived success vector and a synthetic error
-    // vector in the vendor's post-ack TLV form.
+    // 5) v0 reply parser: the first vector preserves the accepted W1/X
+    // success shape (independent reference, not a new capture); the second is
+    // synthetic NACK shape.  Both are parsed through the shared core.
     const uint32_t success_ack[5] = {
         0x00716572u, 12u, 0x2367736du, 4u, 21u};
-    struct V0AckResult ack = parse_v0_ack(success_ack, 5u);
-    assert(ack.valid && ack.success && ack.id_ack == 21u &&
-           ack.residual == 0u);
+    const cheeseburger_rpm_v0::RpmReply ack =
+        cheeseburger_rpm_v0::parseRpmV0Reply(success_ack, 5u);
+    assert(ack.status == cheeseburger_rpm_v0::RpmReplyParseStatus::Ok &&
+           !ack.remote_error && ack.message_id == 21u);
     const char error_text[] = "resource does not exist";
     std::vector<uint32_t> error_ack = {
         0x00716572u, 44u, 0x2367736du, 4u, 22u, 0x00727265u, 24u};
@@ -488,11 +417,12 @@ static void test_v0_encode_and_mx_policy_boundary()
         }
         error_ack.push_back(word);
     }
-    ack = parse_v0_ack(error_ack.data(),
-                       static_cast<uint32_t>(error_ack.size()));
-    assert(ack.valid && !ack.success && ack.id_ack == 22u &&
-           ack.residual == 32u && ack.error_len == 24u &&
-           std::strcmp(ack.error_text, error_text) == 0);
+    const cheeseburger_rpm_v0::RpmReply nack =
+        cheeseburger_rpm_v0::parseRpmV0Reply(
+            error_ack.data(), static_cast<uint32_t>(error_ack.size()));
+    assert(nack.status == cheeseburger_rpm_v0::RpmReplyParseStatus::Ok &&
+           nack.remote_error && nack.message_id == 22u &&
+           std::strcmp(nack.error_text, error_text) == 0);
 
     // 6) Owner policy boundary: the v0 frames are structurally valid for the
     // RPM wire protocol, but isValidOwnerMxRequest() intentionally allows
@@ -775,9 +705,122 @@ static void test_b3e_negative_delivery_semantics()
             WCN_BT_B3D_MASK_ENABLE) == 0u);
 }
 
+
+// Real B3e warm-transaction stream, independent of the sanitized order test:
+// run the actual model for OFF1 (initialized ON -> OFF), ON and OFF2, then
+// encode every active transaction through the shared v0 core.  The synthetic
+// replies below exercise local correlation only; they are not captured ACKs.
+static void test_b3e_warm_30_v0_frames_and_correlation()
+{
+    struct BtTrace segment[3] = {};
+    const uint32_t sessions[3] = {0x51000001u, 0x51000002u, 0x51000003u};
+    const uint32_t generations[3] = {11u, 12u, 13u};
+
+    struct wcn_bt_b3e_model off1;
+    assert(bt_setup_model(&off1, &segment[0], sessions[0], generations[0],
+                          true) == WCN_BT_B3E_OK);
+    assert(wcn_bt_power_b3e_bt_acquire(&off1) == WCN_BT_B3E_OK);
+    segment[0].count = 0;
+    assert(wcn_bt_power_b3e_bt_release(&off1) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+
+    struct wcn_bt_b3e_model on;
+    assert(bt_setup_model(&on, &segment[1], sessions[1], generations[1],
+                          true) == WCN_BT_B3E_OK);
+    assert(wcn_bt_power_b3e_bt_acquire(&on) == WCN_BT_B3E_OK);
+
+    struct wcn_bt_b3e_model off2;
+    assert(bt_setup_model(&off2, &segment[2], sessions[2], generations[2],
+                          true) == WCN_BT_B3E_OK);
+    assert(wcn_bt_power_b3e_bt_acquire(&off2) == WCN_BT_B3E_OK);
+    segment[2].count = 0;
+    assert(wcn_bt_power_b3e_bt_release(&off2) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+
+    rpmv0::RpmV0WireIdAllocator wire_ids;
+    unsigned total_visible = 0u;
+    unsigned total_ack_required = 0u;
+    for (unsigned phase = 0u; phase < 3u; ++phase) {
+        const struct BtTrace &tr = segment[phase];
+        assert(tr.count == 11);
+        unsigned visible = 0u;
+        unsigned ack_required = 0u;
+        for (int i = 0; i < tr.count; ++i) {
+            const struct wcn_bt_b3e_txn &txn = tr.txns[i];
+            if (txn.buffered_sleep) {
+                assert(txn.resource == WCN_BT_B3D_RES_RF_CLK2_PIN);
+                assert(txn.set == WCN_BT_B3D_SET_SLEEP);
+                assert(txn.ack_required == 0u && txn.kvp_count == 1u);
+                continue;
+            }
+            ++visible;
+            if (txn.ack_required) ++ack_required;
+            const struct wcn_bt_b3d_resource_desc *desc =
+                wcn_bt_b3d_resource_desc(txn.resource);
+            assert(desc != nullptr && txn.kvp_count == 1u);
+
+            uint32_t wire_id = 0u;
+            assert(wire_ids.take(&wire_id));
+            assert(wire_id >= rpmv0::kFirstWireMessageId);
+
+            std::vector<uint32_t> frame;
+            const uint32_t bytes = build_v0_bt_request(txn, wire_id, frame);
+            assert(bytes == 56u && frame.size() == 14u);
+            assert((bytes % rpmv0::kFifoAlignmentBytes) == 0u);
+            assert(frame[0] == rpmv0::kTxDataHeader0 && frame[1] == 0u &&
+                   frame[2] == 40u && frame[3] == 0u &&
+                   frame[4] == rpmv0::kRequestMagic && frame[5] == 32u &&
+                   frame[6] == wire_id && frame[7] == txn.set &&
+                   frame[8] == desc->resource_type &&
+                   frame[9] == desc->resource_id && frame[10] == 12u &&
+                   frame[11] == txn.kvp[0].key && frame[12] == 4u &&
+                   frame[13] == txn.kvp[0].value);
+
+            rpmv0::RpmV0WireTransaction record = {};
+            record.local_request_id = txn.request_id;
+            record.owner_session = sessions[phase];
+            record.owner_generation = generations[phase];
+            record.wire_message_id = wire_id;
+            record.wait_mode = txn.ack_required ? rpmv0::RpmV0WaitMode::WaitAck
+                                                : rpmv0::RpmV0WaitMode::NoWait;
+            record.send_accepted = true;
+            record.retired = false;
+
+            // Synthetic success reply; explicitly host-only, never captured ACK.
+            uint32_t reply_words[5] = {
+                rpmv0::kReplyMagic, 12u, rpmv0::kReplyMsgIdType, 4u, wire_id};
+            const rpmv0::RpmReply reply = rpmv0::parseRpmV0Reply(reply_words, 5u);
+            assert(reply.status == rpmv0::RpmReplyParseStatus::Ok && !reply.remote_error);
+            const rpmv0::RpmV0CorrelationResult got =
+                rpmv0::correlateRpmV0Reply(record, reply, sessions[phase],
+                                            generations[phase]);
+            assert(got.local_request_id == txn.request_id);
+            assert(got.wire_message_id == wire_id);
+            assert(got.status == (txn.ack_required
+                                      ? rpmv0::RpmV0CorrelationStatus::MatchedAck
+                                      : rpmv0::RpmV0CorrelationStatus::NoWaitReplyObserved));
+        }
+        assert(visible == 10u);
+        if (phase == 1u)
+            assert(ack_required == 10u);
+        else
+            assert(ack_required == 2u);  // clock active + BOB pcv1 down
+        total_visible += visible;
+        total_ack_required += ack_required;
+    }
+    assert(total_visible == 30u && total_ack_required == 14u);
+    assert(wire_ids.next() == 32u);
+
+    // Local request ids are kept as uint64_t in each record and are never
+    // cast into the uint32_t wire id; the fresh ON-phase model starts local
+    // request_id at 1 while the wire allocator is already past 12.
+    assert(segment[1].txns[0].request_id == 1u);
+}
+
 int main()
 {
     test_v0_encode_and_mx_policy_boundary();
+    test_b3e_warm_30_v0_frames_and_correlation();
     test_bt_submit_gate_no_false_success();
     test_b3e_negative_delivery_semantics();
     std::printf("PASS: BT B3e vs MX-only shared RPM boundary regressions\n");

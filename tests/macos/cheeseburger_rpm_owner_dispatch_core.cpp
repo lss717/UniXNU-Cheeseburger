@@ -128,7 +128,7 @@ int main()
         RawOwner raw;
         RpmOwnerDispatchTransport d(&RawOwner::submit, &raw);
         uint32_t request[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(1u, MxSet::Active, MxKey::Level, 128u, request));
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
         assert(!d.submit(request, kRpmRequestWordCount));
         assert(d.submitCalls() == 1u);
         assert(raw.submit_calls == 0u && raw.accepted_writes == 0u);
@@ -143,7 +143,7 @@ int main()
         assert(d.submitCalls() == 2u && d.submittedRequests() == 1u);
         assert(raw.submit_calls == 1u && raw.accepted_writes == 1u);
         assert(raw.last_count == kRpmRequestWordCount);
-        assert(raw.last[0] == kRpmRequestHeader0 && raw.last[6] == 1u);
+        assert(raw.last[0] == kRpmRequestHeader0 && raw.last[6] == 2u);
         assert(raw.last[8] == kMxResourceType && raw.last[11] == kMxLevelKey);
         assert(raw.last[13] == 128u);
 
@@ -169,11 +169,11 @@ int main()
 
         uint32_t first[kRpmRequestWordCount] = {};
         uint32_t second[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(1u, MxSet::Active, MxKey::Level, 128u, first));
-        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 64u, second));
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, first));
+        assert(buildMxRequest(3u, MxSet::Active, MxKey::Level, 64u, second));
         assert(d.submit(first, kRpmRequestWordCount));
 
-        const std::vector<uint32_t> frame1 = replyFrame(7u, 1u);
+        const std::vector<uint32_t> frame1 = replyFrame(7u, 2u);
         RpmOwnerDispatchResult r =
             d.ingestRawFrame(frame1.data(), static_cast<uint32_t>(frame1.size()));
         assert(r.action == RpmOwnerDispatchAction::ReplyQueued);
@@ -182,7 +182,7 @@ int main()
         assert(!d.submit(second, kRpmRequestWordCount));
         assert(raw.accepted_writes == 1u);
 
-        const std::vector<uint32_t> frame2 = replyFrame(7u, 2u);
+        const std::vector<uint32_t> frame2 = replyFrame(7u, 3u);
         r = d.ingestRawFrame(frame2.data(), static_cast<uint32_t>(frame2.size()));
         assert(r.action == RpmOwnerDispatchAction::DroppedPendingReply);
         assert(d.droppedPendingReplies() == 1u && d.replyPending());
@@ -192,7 +192,7 @@ int main()
         assert(d.receive(words, 4u, &count) == RpmReceiveStatus::TransportError);
         assert(count == 0u && d.replyPending());
         assert(d.receive(words, 64u, &count) == RpmReceiveStatus::Frame);
-        assert(count == 5u && words[4] == 1u);
+        assert(count == 5u && words[4] == 2u);
         assert(!d.replyPending() && d.repliesConsumed() == 1u);
         assert(d.receive(nullptr, 64u, &count) == RpmReceiveStatus::TransportError);
         assert(d.receive(words, 64u, nullptr) == RpmReceiveStatus::TransportError);
@@ -250,7 +250,7 @@ int main()
         assert(d.ingestRawFrame(invalid, 2u).action == RpmOwnerDispatchAction::Rejected);
         assert(d.quarantined());
         uint32_t request[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(1u, MxSet::Active, MxKey::Level, 128u, request));
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
         assert(!d.submit(request, kRpmRequestWordCount));
         assert(raw.submit_calls == 0u);
     }
@@ -343,9 +343,9 @@ int main()
         assert(mx.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable, 1u));
 
         MxStepResult r = mx.step(false, 0u);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 1u);
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 2u);
         assert(r.set == MxSet::Active && r.key == MxKey::Level);
-        assert(raw.accepted_writes == 1u && raw.last[6] == 1u &&
+        assert(raw.accepted_writes == 1u && raw.last[6] == 2u &&
                raw.last[8] == kMxResourceType && raw.last[11] == kMxLevelKey &&
                raw.last[13] == 128u);
         queueReply(d, 7u, r.message_id);
@@ -353,7 +353,7 @@ int main()
         assert(mx.ackCount() == 1u && d.repliesConsumed() == 1u);
 
         r = mx.step(false, 2u);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 2u);
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 3u);
         assert(r.key == MxKey::Enable && raw.last[13] == 1u);
         queueReply(d, 7u, r.message_id);
         assert(mx.step(false, 3u).status == MxStepStatus::Acked);
@@ -364,13 +364,13 @@ int main()
         assert(mx.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         assert(mx.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable));
         r = mx.step(false, 5u);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 3u);
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 4u);
         assert(r.key == MxKey::Level && raw.last[13] == 64u);
         queueReply(d, 7u, r.message_id);
         assert(mx.step(false, 6u).status == MxStepStatus::Acked);
 
         r = mx.step(false, 7u);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 4u);
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 5u);
         assert(r.key == MxKey::Enable && raw.last[13] == 0u);
         queueReply(d, 7u, r.message_id);
         assert(mx.step(false, 8u).status == MxStepStatus::Acked);

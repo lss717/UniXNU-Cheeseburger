@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Reusable host/pure RPM v0 request encoding, reply parsing, wire message-id
+// allocation and reply correlation.  Nothing here maps or accesses RPM, GLINK
+// or any hardware; callers provide the single owner transport and baselines.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+namespace cheeseburger_rpm_v0 {
+
+constexpr uint32_t kTxDataHeader0 = 0x00010009u;  // lcid=1, TX_DATA_CMD=9
+constexpr uint32_t kRequestMagic = 0x00716572u;   // "req\0"
+constexpr uint32_t kReplyMagic = 0x00716572u;     // "req\0"
+constexpr uint32_t kReplyMsgIdType = 0x2367736du; // "msg#"
+constexpr uint32_t kReplyErrorType = 0x00727265u; // "err\0"
+constexpr uint32_t kRequestOverheadBytes = 20u;   // request_len = data_len + 20
+constexpr uint32_t kRpmHeaderBytes = 28u;         // rpm_message_header_v0
+constexpr uint32_t kGlkPrefixBytes = 16u;         // GLINK command + payload prefix
+constexpr uint32_t kFifoAlignmentBytes = 8u;
+constexpr uint32_t kKvpHeaderBytes = 8u;
+constexpr uint32_t kMaxKvpValueBytes = 8u;
+constexpr uint32_t kInvalidMessageId = 0u;
+constexpr uint32_t kUnsentMessageId = 1u;         // vendor wait-for-ack early return
+constexpr uint32_t kFirstWireMessageId = 2u;      // first valid allocated id
+
+static inline uint32_t align4_u32(uint32_t value)
+{
+    return (value + 3u) & ~3u;
+}
+
+static inline uint32_t align8_u32(uint32_t value)
+{
+    return (value + 7u) & ~7u;
+}
+
+static inline bool isValidWireMessageId(uint32_t message_id)
+{
+    return message_id >= kFirstWireMessageId;
+}
+
+struct RpmV0Kvp {
+    uint32_t key;
+    uint64_t value;   // little-endian bytes, up to kMaxKvpValueBytes
+    uint32_t nbytes;
+};
+
+struct RpmV0Request {
+    uint32_t resource_type;
+    uint32_t resource_id;
+    uint32_t set;
+    uint32_t message_id;  // wire id, never the B3e/owner uint64 request_id
+    const RpmV0Kvp *kvps;
+    uint32_t kvp_count;
+};
+
+// Returns false for malformed/overflowing requests.  out_words is the exact
+// 32-bit word count needed for the single-packet GLINK TX_DATA frame.
+static inline bool rpmV0RequestWordCount(const RpmV0Request &request,
+                                         uint32_t *out_words)
+{
+    if (out_words == nullptr)
+        return false;
+    *out_words = 0u;
+    if (!isValidWireMessageId(request.message_id) ||
+        request.set > 1u || request.kvps == nullptr ||
+        request.kvp_count == 0u)
+        return false;
+
+    uint64_t data_len = 0u;
+    for (uint32_t i = 0u; i < request.kvp_count; ++i) {
+        const RpmV0Kvp &kvp = request.kvps[i];
+        if (kvp.nbytes > kMaxKvpValueBytes)
+            return false;
+        uint64_t padded = (static_cast<uint64_t>(kvp.nbytes) + 3u) & ~3ull;
+        data_len += kKvpHeaderBytes + padded;
+        if (data_len > 0xffffffffu)
+            return false;
+    }
+    if (data_len == 0u || data_len + kRequestOverheadBytes > 0xffffffffu ||
+        data_len + kRpmHeaderBytes > 0xffffffffu ||
+        data_len + kRpmHeaderBytes + kGlkPrefixBytes > 0xffffffffu)
+        return false;
+
+    const uint64_t msg_size = data_len + kRpmHeaderBytes;
+    const uint64_t payload_bytes = msg_size + kGlkPrefixBytes;
+    const uint64_t frame_bytes =
+        (payload_bytes + kFifoAlignmentBytes - 1u) & ~(kFifoAlignmentBytes - 1u);
+    if (frame_bytes == 0u || (frame_bytes & 3u) != 0u ||
+        frame_bytes > 0xffffffffu)
+        return false;
+    *out_words = static_cast<uint32_t>(frame_bytes / 4u);
+    return true;
+}
+
+// Build one complete v0 GLINK TX_DATA message.  Returns frame byte length, or
+// 0 if the request is invalid, overflows, or does not fit out_capacity_words.
+static inline uint32_t buildRpmV0GlinkRequest(const RpmV0Request &request,
+                                               uint32_t *out,
+                                               uint32_t out_capacity_words)
+{
+    uint32_t frame_words = 0u;
+    if (!rpmV0RequestWordCount(request, &frame_words) ||
+        out == nullptr || frame_words > out_capacity_words)
+        return 0u;
+
+    uint64_t data_len64 = 0u;
+    for (uint32_t i = 0u; i < request.kvp_count; ++i) {
+        uint64_t padded = (static_cast<uint64_t>(request.kvps[i].nbytes) + 3u) &
+                          ~3ull;
+        data_len64 += kKvpHeaderBytes + padded;
+    }
+    const uint32_t data_len = static_cast<uint32_t>(data_len64);
+    const uint32_t request_len = data_len + kRequestOverheadBytes;
+    const uint32_t msg_size = data_len + kRpmHeaderBytes;
+    const uint32_t frame_bytes = static_cast<uint32_t>(frame_words * 4u);
+    memset(out, 0, static_cast<size_t>(frame_words) * sizeof(uint32_t));
+
+    out[0] = kTxDataHeader0;
+    out[1] = 0u;
+    out[2] = msg_size;
+    out[3] = 0u;
+    out[4] = kRequestMagic;
+    out[5] = request_len;
+    out[6] = request.message_id;
+    out[7] = request.set;
+    out[8] = request.resource_type;
+    out[9] = request.resource_id;
+    out[10] = data_len;
+
+    uint32_t at = 11u;
+    for (uint32_t i = 0u; i < request.kvp_count; ++i) {
+        const RpmV0Kvp &kvp = request.kvps[i];
+        const uint32_t padded = align4_u32(kvp.nbytes);
+        const uint32_t value_words = padded / 4u;
+        out[at++] = kvp.key;
+        out[at++] = padded;
+        for (uint32_t w = 0u; w < value_words; ++w) {
+            uint32_t word = 0u;
+            for (uint32_t b = 0u; b < 4u; ++b) {
+                const uint32_t byte_index = w * 4u + b;
+                if (byte_index < kvp.nbytes) {
+                    const uint32_t byte = static_cast<uint32_t>(
+                        (kvp.value >> (8u * byte_index)) & 0xffu);
+                    word |= byte << (8u * b);
+                }
+            }
+            out[at++] = word;
+        }
+    }
+    return frame_bytes;
+}
+
+enum class RpmReplyParseStatus {
+    Ok = 0,
+    TooShort,
+    BadMagic,
+    UnalignedLength,
+    LengthOverflow,
+    LengthMismatch,
+    TruncatedItemHeader,
+    ItemLengthOverflow,
+    ItemOverrun,
+    NonZeroPadding,
+    MessageItemWrongLength,
+    DuplicateMessageId,
+    MissingMessageId,
+};
+
+struct RpmReply {
+    RpmReplyParseStatus status;
+    uint32_t message_id;
+    uint32_t item_count;
+    bool has_message_id;
+    bool remote_error;
+    char error_text[24];
+};
+
+static inline const char *rpmReplyParseStatusName(RpmReplyParseStatus status)
+{
+    switch (status) {
+    case RpmReplyParseStatus::Ok: return "ok";
+    case RpmReplyParseStatus::TooShort: return "too-short";
+    case RpmReplyParseStatus::BadMagic: return "bad-magic";
+    case RpmReplyParseStatus::UnalignedLength: return "unaligned-length";
+    case RpmReplyParseStatus::LengthOverflow: return "length-overflow";
+    case RpmReplyParseStatus::LengthMismatch: return "length-mismatch";
+    case RpmReplyParseStatus::TruncatedItemHeader: return "truncated-item-header";
+    case RpmReplyParseStatus::ItemLengthOverflow: return "item-length-overflow";
+    case RpmReplyParseStatus::ItemOverrun: return "item-overrun";
+    case RpmReplyParseStatus::NonZeroPadding: return "nonzero-padding";
+    case RpmReplyParseStatus::MessageItemWrongLength: return "msg-item-wrong-length";
+    case RpmReplyParseStatus::DuplicateMessageId: return "duplicate-message-id";
+    case RpmReplyParseStatus::MissingMessageId: return "missing-message-id";
+    default: return "invalid";
+    }
+}
+
+// Strict v0 reply parser: one complete outer frame and one exact "msg#" item.
+// A remote NACK is represented by a separate "err\0" item and remote_error.
+static inline RpmReply parseRpmV0Reply(const uint32_t *words,
+                                       uint32_t word_count)
+{
+    RpmReply out;
+    memset(&out, 0, sizeof(out));
+    out.status = RpmReplyParseStatus::TooShort;
+    if (words == nullptr || word_count < 2u)
+        return out;
+    if (words[0] != kReplyMagic) {
+        out.status = RpmReplyParseStatus::BadMagic;
+        return out;
+    }
+    const uint32_t payload_bytes = words[1];
+    if ((payload_bytes & 3u) != 0u) {
+        out.status = RpmReplyParseStatus::UnalignedLength;
+        return out;
+    }
+    if (payload_bytes > 0xfffffff7u) {
+        out.status = RpmReplyParseStatus::LengthOverflow;
+        return out;
+    }
+    const uint64_t total_bytes = 8ULL + static_cast<uint64_t>(payload_bytes);
+    if (total_bytes != static_cast<uint64_t>(word_count) * 4ULL) {
+        out.status = RpmReplyParseStatus::LengthMismatch;
+        return out;
+    }
+
+    uint32_t at = 2u;
+    bool saw_message = false;
+    uint32_t message_id = 0u;
+    while (at < word_count) {
+        if (word_count - at < 2u) {
+            out.status = RpmReplyParseStatus::TruncatedItemHeader;
+            return out;
+        }
+        const uint32_t type = words[at];
+        const uint32_t length = words[at + 1u];
+        if (length > 0xfffffffcu) {
+            out.status = RpmReplyParseStatus::ItemLengthOverflow;
+            return out;
+        }
+        const uint32_t padded = (length + 3u) & ~3u;
+        const uint32_t item_words = 2u + padded / 4u;
+        if (item_words > word_count - at) {
+            out.status = RpmReplyParseStatus::ItemOverrun;
+            return out;
+        }
+        for (uint32_t i = length; i < padded; ++i) {
+            const uint32_t word = words[at + 2u + i / 4u];
+            if (((word >> ((i & 3u) * 8u)) & 0xffu) != 0u) {
+                out.status = RpmReplyParseStatus::NonZeroPadding;
+                return out;
+            }
+        }
+        if (type == kReplyMsgIdType) {
+            if (length != 4u) {
+                out.status = RpmReplyParseStatus::MessageItemWrongLength;
+                return out;
+            }
+            if (saw_message) {
+                out.status = RpmReplyParseStatus::DuplicateMessageId;
+                return out;
+            }
+            saw_message = true;
+            message_id = words[at + 2u];
+        } else if (type == kReplyErrorType) {
+            out.remote_error = true;
+            const uint32_t limit = length < sizeof(out.error_text) - 1u
+                                       ? length
+                                       : static_cast<uint32_t>(sizeof(out.error_text) - 1u);
+            for (uint32_t i = 0u; i < limit; ++i) {
+                const uint8_t c = static_cast<uint8_t>(
+                    (words[at + 2u + i / 4u] >> ((i & 3u) * 8u)) & 0xffu);
+                if (c == 0u) break;
+                out.error_text[i] = (c >= 0x20u && c <= 0x7eu)
+                                        ? static_cast<char>(c) : ' ';
+            }
+            out.error_text[limit] = '\0';
+        }
+        ++out.item_count;
+        at += item_words;
+    }
+    if (!saw_message) {
+        out.status = RpmReplyParseStatus::MissingMessageId;
+        return out;
+    }
+    out.has_message_id = true;
+    out.message_id = message_id;
+    out.status = RpmReplyParseStatus::Ok;
+    return out;
+}
+
+// One-session monotonic wire-id allocator.  0/1 are vendor sentinels and are
+// never emitted.  Exhaustion stops the session rather than wrapping into
+// possible stale/no-ACK replies; a new boot/owner may construct a new one.
+class RpmV0WireIdAllocator {
+public:
+    explicit RpmV0WireIdAllocator(uint32_t first = kFirstWireMessageId)
+    {
+        resetForNewBoot(first);
+    }
+
+    void resetForNewBoot(uint32_t first = kFirstWireMessageId)
+    {
+        next_ = isValidWireMessageId(first) ? first : kFirstWireMessageId;
+        exhausted_ = false;
+    }
+
+    bool take(uint32_t *out)
+    {
+        if (out == nullptr || exhausted_)
+            return false;
+        const uint32_t id = next_;
+        *out = id;
+        if (id == 0xffffffffu) {
+            exhausted_ = true;
+            next_ = kInvalidMessageId;
+        } else {
+            next_ = id + 1u;
+        }
+        return true;
+    }
+
+    uint32_t next() const { return exhausted_ ? kInvalidMessageId : next_; }
+    bool exhausted() const { return exhausted_; }
+
+private:
+    uint32_t next_ = kFirstWireMessageId;
+    bool exhausted_ = false;
+};
+
+enum class RpmV0WaitMode : uint8_t {
+    WaitAck = 0,
+    NoWait = 1,
+    BufferedSleep = 2,  // coalesced before msg_id allocation; no wire reply
+};
+
+struct RpmV0WireTransaction {
+    uint64_t local_request_id;  // B3e/owner-local id; never truncated on wire
+    uint32_t owner_session;
+    uint32_t owner_generation;
+    uint32_t wire_message_id;   // separately allocated 2..0xffffffff
+    RpmV0WaitMode wait_mode;
+    bool send_accepted;
+    bool retired;
+};
+
+enum class RpmV0CorrelationStatus : uint8_t {
+    InvalidReply = 0,
+    InvalidIdentity,
+    SendNotAccepted,
+    BufferedSleepNoWire,
+    MatchedAck,
+    MatchedNack,
+    NoWaitReplyObserved,
+    WrongWireMessageId,
+    WrongSession,
+    WrongGeneration,
+    LateOrDuplicate,
+};
+
+struct RpmV0CorrelationResult {
+    RpmV0CorrelationStatus status;
+    uint64_t local_request_id;
+    uint32_t wire_message_id;
+    bool remote_error;
+};
+
+// Pure local correlation.  On-wire replies contain only the uint32 msg_id and
+// error item; they do not contain the B3e local request_id or session/gen.
+static inline RpmV0CorrelationResult correlateRpmV0Reply(
+    const RpmV0WireTransaction &txn, const RpmReply &reply,
+    uint32_t active_session, uint32_t active_generation)
+{
+    RpmV0CorrelationResult out = {};
+    out.local_request_id = txn.local_request_id;
+    out.wire_message_id = reply.message_id;
+    out.remote_error = reply.remote_error;
+    if (!txn.owner_session || !txn.owner_generation ||
+        !active_session || !active_generation) {
+        out.status = RpmV0CorrelationStatus::InvalidIdentity;
+        return out;
+    }
+    if (txn.wait_mode == RpmV0WaitMode::BufferedSleep) {
+        out.status = RpmV0CorrelationStatus::BufferedSleepNoWire;
+        return out;
+    }
+    if (!txn.send_accepted) {
+        out.status = RpmV0CorrelationStatus::SendNotAccepted;
+        return out;
+    }
+    if (reply.status != RpmReplyParseStatus::Ok) {
+        out.status = RpmV0CorrelationStatus::InvalidReply;
+        return out;
+    }
+    if (txn.owner_session != active_session) {
+        out.status = RpmV0CorrelationStatus::WrongSession;
+        return out;
+    }
+    if (txn.owner_generation != active_generation) {
+        out.status = RpmV0CorrelationStatus::WrongGeneration;
+        return out;
+    }
+    if (!isValidWireMessageId(txn.wire_message_id) ||
+        reply.message_id != txn.wire_message_id) {
+        out.status = RpmV0CorrelationStatus::WrongWireMessageId;
+        return out;
+    }
+    if (txn.retired) {
+        out.status = RpmV0CorrelationStatus::LateOrDuplicate;
+        return out;
+    }
+    if (txn.wait_mode == RpmV0WaitMode::NoWait) {
+        out.status = RpmV0CorrelationStatus::NoWaitReplyObserved;
+        return out;
+    }
+    out.status = reply.remote_error ? RpmV0CorrelationStatus::MatchedNack
+                                    : RpmV0CorrelationStatus::MatchedAck;
+    return out;
+}
+
+}  // namespace cheeseburger_rpm_v0

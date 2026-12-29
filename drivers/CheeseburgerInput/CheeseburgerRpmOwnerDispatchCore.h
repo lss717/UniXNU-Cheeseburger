@@ -63,7 +63,7 @@ static inline bool isValidOwnerMxRequest(const uint32_t *words, uint32_t word_co
         words[3] != 0u ||
         words[4] != cheeseburger_rpm_mx::kRpmRequestMagic ||
         words[5] != cheeseburger_rpm_mx::kRpmRequestInnerBytes ||
-        words[6] == 0u ||
+        !cheeseburger_rpm_v0::isValidWireMessageId(words[6]) ||
         !cheeseburger_rpm_mx::validMxSet(
             static_cast<cheeseburger_rpm_mx::MxSet>(words[7])) ||
         words[8] != cheeseburger_rpm_mx::kMxResourceType ||

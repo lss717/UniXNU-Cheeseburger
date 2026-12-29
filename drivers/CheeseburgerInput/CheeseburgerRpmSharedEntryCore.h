@@ -639,7 +639,7 @@ public:
             return false;
         }
         const uint32_t message_id = words[6];
-        if (message_id == 0u) {
+        if (!cheeseburger_rpm_v0::isValidWireMessageId(message_id)) {
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }

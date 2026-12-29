@@ -303,7 +303,7 @@
     "drivers/CheeseburgerInput/CheeseburgerPmic.h": "3695be2415520d903825e9912ef53cb0340ea5f2db99cc21d7646bf61e21e5e6",
     "drivers/CheeseburgerInput/CheeseburgerPmic8005ProviderCore.h": "1f29c52fb0fa9059786a5c25e3618a9f724d436975d9bb8484c8ea3ef77f569e",
     "drivers/CheeseburgerInput/CheeseburgerPmicCore.h": "7e367496c7bfe8d2e349f8f2eb1dcc0042a842819a90f7c1cfa4e68a5a3dee8e",
-    "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+    "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
     "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "ffbec8ef98991e2edee9d1c27bfa509c072f6ff349603ff2e40c7c166e51f2e3",

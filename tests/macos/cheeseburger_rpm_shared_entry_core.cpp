@@ -311,9 +311,9 @@ static void test_session_isolation_between_entries()
 
         openLinkFromAcquired(f);
         assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
-        assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 1u));
+        assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 2u));
         consumeTx(f.fake);
-        const std::vector<uint8_t> reply = innerReply(1u);
+        const std::vector<uint8_t> reply = innerReply(2u);
         push(f.fake, dataFrame(3u, 0u, 9u, reply.data(), 20u, 0u));
         rpmshared::RpmSharedPollResult r = f.entry.poll();
         assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
@@ -322,7 +322,7 @@ static void test_session_isolation_between_entries()
         uint32_t count = 0u;
         assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
                                &count));
-        assert(count == 5u && words[4] == 1u);
+        assert(count == 5u && words[4] == 2u);
         consumeTx(f.fake);
         assert(f.entry.release());
         assert(!f.slot.valid());

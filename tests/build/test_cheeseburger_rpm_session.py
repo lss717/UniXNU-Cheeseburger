@@ -59,7 +59,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
 
     def test_shared_rpm_cores(self):
         for name in (
-            "rpm_mx_core", "gpu_rpm_owner_core", "shared_rpm_owner_core",
+            "rpm_v0_core", "rpm_mx_core", "gpu_rpm_owner_core", "shared_rpm_owner_core",
             "rpm_rx_dispatch_core", "rpm_reply_reassembly_core", "rpm_ring_core",
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
             "rpm_session_slot", "rpm_shared_entry_core",
@@ -200,41 +200,73 @@ class RpmSessionArbiterTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             "test_v0_encode_and_mx_policy_boundary",
+            "test_b3e_warm_30_v0_frames_and_correlation",
             "test_bt_submit_gate_no_false_success",
             "test_b3e_negative_delivery_semantics",
-            "build_v0_glink_message", "build_v0_bt_request", "parse_v0_ack",
-            "WCN_BT_B3D_RTYPE_SMPA", "WCN_BT_B3D_RTYPE_CLKA",
-            "WCN_BT_B3D_KEY_PCCB", "isValidOwnerMxRequest",
-            "RpmSharedBlocker::RequestInvalid",
+            "build_v0_bt_request", "rpmV0RequestWordCount",
+            "buildRpmV0GlinkRequest", "parseRpmV0Reply",
+            "correlateRpmV0Reply", "RpmV0WireIdAllocator",
+            "kFirstWireMessageId", "WCN_BT_B3D_RTYPE_SMPA",
+            "WCN_BT_B3D_RTYPE_CLKA", "WCN_BT_B3D_KEY_PCCB",
+            "isValidOwnerMxRequest", "RpmSharedBlocker::RequestInvalid",
             "BT_RPM_GATE_BUFFERED_SLEEP", "BT_RPM_GATE_FAILED",
             "WCN_BT_B3E_CELL_BUFFERED_SLEEP",
             "WCN_BT_B3E_ERR_ACK_CORRELATION",
             "WCN_BT_B3E_ERR_DELIVERY_FAILED",
-            "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
-            "expected_mx[14]", "0x00716572u", "request_len = data_len + 20u",
-            "frame_bytes = (payload_bytes + 7u) & ~7u",
-            "msm_rpm_get_error_from_ack", "Captured-compatible vector",
-            "Synthetic v0 frame",
+            "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN", "expected_mx[14]",
+            "0x00716572u", "Independent W1/X reference shape",
+            "Reconstructed host frame", "synthetic NACK shape",
         ):
             self.assertIn(token, source)
+        # The generic encoder/decoder lives in the shared core, not test-local.
+        for migrated in ("build_v0_glink_message", "struct V0AckResult",
+                         "parse_v0_ack"):
+            self.assertNotIn(migrated, source)
         # The device v0 selection evidence must stay documented in the test.
         for token in ("no reg property", "RPM_MSG_V0_FMT",
                       "0x31726576", "rpm_message_header_v0"):
             self.assertIn(token, source)
+
+        v0 = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmV0Core.h").read_text(
+            encoding="utf-8")
+        for token in ("kRequestOverheadBytes = 20u",
+                      "kFifoAlignmentBytes = 8u",
+                      "kFirstWireMessageId = 2u",
+                      "kMaxKvpValueBytes = 8u",
+                      "buildRpmV0GlinkRequest", "parseRpmV0Reply",
+                      "RpmV0WireIdAllocator", "correlateRpmV0Reply"):
+            self.assertIn(token, v0)
+        for forbidden in ("0x61706d73u", "0x616f646cu", "0x62626f62u",
+                          "0x616b6c63u", "WCN_BT_B3D", "isValidOwnerMxRequest"):
+            self.assertNotIn(forbidden, v0)
+
         # The MX allowlist must stay rwmx/id0/single-KVP; no BT resource type
         # may be widened into it without a validated wire format.
         mx = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h").read_text(
             encoding="utf-8")
         for token in ("kMxResourceType = 0x786d7772u", "kMxResourceId = 0u",
-                      "kRpmRequestWordCount = 14u", "kMxLevelKey", "kMxEnableKey"):
+                      "kRpmRequestWordCount = 14u", "kMxLevelKey", "kMxEnableKey",
+                      "v0::buildRpmV0GlinkRequest", "v0::parseRpmV0Reply",
+                      "v0::RpmV0WireIdAllocator"):
             self.assertIn(token, mx)
         for forbidden in ("0x61706d73u", "0x616f646cu", "0x62626f62u",
                           "0x616b6c63u", "WCN_BT_B3D"):
             self.assertNotIn(forbidden, mx)
+
         dispatch = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerDispatchCore.h").read_text(
             encoding="utf-8")
+        shared = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h").read_text(
+            encoding="utf-8")
         self.assertIn("isValidOwnerMxRequest(words, word_count)", dispatch)
-        self.assertNotIn("WCN_BT_B3D", dispatch)
+        self.assertIn("!cheeseburger_rpm_v0::isValidWireMessageId(words[6])",
+                      dispatch)
+        self.assertIn("isValidOwnerMxRequest(", shared)
+        self.assertIn("!cheeseburger_rpm_v0::isValidWireMessageId(message_id)",
+                      shared)
+        for forbidden in ("WCN_BT_B3D", "0x61706d73u", "0x616f646cu",
+                          "0x62626f62u", "0x616b6c63u"):
+            self.assertNotIn(forbidden, dispatch)
+            self.assertNotIn(forbidden, shared)
 
     def test_production_port_core_contract(self):
         port = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h").read_text(

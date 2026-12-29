@@ -22,7 +22,7 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h":
         "056c37d0a261ec08d58327696baeda2c75b9227f27bf2c128143269120975932",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
-        "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+        "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h":
         "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":
@@ -77,7 +77,7 @@ SOURCE_FACTS = (
      'if (mbaStartMode && sample == 4) w1MssClockEnable(sample);'),
     ('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h', 7,
      'RpmSingleReaderChannel::claim() proves exclusivity only inside this object;'),
-    ('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h', 457,
+    ('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h', 320,
      'explicit MxVoteManager(RpmSingleReaderChannel &channel,'),
     ('drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h', 432,
      'const RpmOwnerAssessment rpm_owner = assessRpmOwner(baseline_.rpm_owner);'),
