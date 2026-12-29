@@ -273,13 +273,17 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "StaleNoWaitReplyIgnored", "NoWaitNackObserved",
                       "DuplicateReply", "StaleReply", "noWaitSubmits",
                       "lateNoWaitReplies", "staleNoWaitReplies",
-                      "noWaitNacks", "RpmV0WireLedgerEntry"):
+                      "noWaitNacks", "RpmV0WireLedgerEntry",
+                      "reserveWireGroup", "releaseWireGroup",
+                      "activeWireTransactions", "reservedWireSlots",
+                      "availableWireSlots", "WireLedgerFull"):
             self.assertIn(token, shared)
         session = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h").read_text(
             encoding="utf-8")
         for token in ("claimWireMessageId", "wire_ids_", "reserveFresh",
                       "nextWireMessageId()", "wire_ledger_",
                       "recordWireTransaction", "markWireReplySeen",
+                      "reserveWireTransactions", "releaseWireReservation",
                       "no_wait_unanswered_current_"):
             self.assertIn(token, session)
         for forbidden in ("WCN_BT_B3D", "0x61706d73u", "0x616f646cu",
@@ -295,7 +299,9 @@ class RpmSessionArbiterTests(unittest.TestCase):
         adapter_h = (ROOT / "tests/macos/WcnBtRpmSharedAdapter.h").read_text(
             encoding="utf-8")
         for token in ("validateB3eRequest", "encodeB3eRequest",
-                      "submitV0WithPolicy", "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
+                      "submitV0WithPolicy", "plannedPeakExtraSlots",
+                      "reserveSequence", "releaseSequence",
+                      "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
                       "WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP",
                       "WCN_BT_B3E_DELIVERY_ACKED",
                       "WCN_BT_B3E_DELIVERY_UNKNOWN"):
@@ -303,10 +309,13 @@ class RpmSessionArbiterTests(unittest.TestCase):
         adapter_test = (ROOT / "tests/macos/cheeseburger_bt_rpm_shared_adapter.cpp").read_text(
             encoding="utf-8")
         for token in ("test_bob_nowait_then_wait_and_late_ack",
+                      "test_no_wait_normal_reply_before_next_operation",
                       "test_wait_nack_is_failed_not_delivered_to_other_consumer",
                       "test_no_wait_nack_while_wait_pending",
                       "test_irq_failure_is_unknown_and_no_wait_not_queued",
                       "test_full_30_active_plus_3_buffered_sleep_replay",
+                      "test_capacity_admission_boundary_interleaving_and_retry",
+                      "test_capacity_admission_survives_rebuild",
                       "NoWaitReplyIgnored", "NoWaitNackObserved",
                       "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
                       "transactions == 33u", "buffered_sleep == 3u"):

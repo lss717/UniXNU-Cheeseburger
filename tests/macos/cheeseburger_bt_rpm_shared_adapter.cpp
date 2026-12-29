@@ -284,6 +284,20 @@ struct Harness {
         return rpmadapter::HostAdapter::submitCallback(adapter.get(), txn,
                                                        delivery);
     }
+
+    bool submit_mx_no_wait(rpmshared::RpmConsumer consumer, uint32_t id)
+    {
+        uint32_t request[kRpmRequestWordCount] = {};
+        if (!buildMxRequest(id, MxSet::Active, MxKey::Level, 128u, request))
+            return false;
+        if (!entry.submitV0WithPolicy(
+                consumer, request, kRpmRequestWordCount,
+                rpmv0::RpmV0WaitMode::NoWait,
+                &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest))
+            return false;
+        consumeTx(fake);
+        return true;
+    }
 };
 
 static struct wcn_bt_b3d_setpoint off_point(unsigned resource)
@@ -467,6 +481,39 @@ static void test_bob_nowait_then_wait_and_late_ack()
     assert(h.entry.nextWireMessageId() == 4u);
 }
 
+static void test_no_wait_normal_reply_before_next_operation()
+{
+    Harness h;
+    struct wcn_bt_b3e_model model;
+    std::memset(&model, 0, sizeof(model));
+    wcn_bt_power_b3e_init(&model, &rpmadapter::HostAdapter::submitCallback,
+                          h.adapter.get());
+    const uint32_t session = h.entry.sessionGeneration();
+    const uint32_t generation = h.entry.sessionBindingEpoch();
+    assert(wcn_bt_power_b3e_bind_owner(&model, session, generation) ==
+           WCN_BT_B3E_OK);
+
+    struct wcn_bt_b3e_txn no_wait = make_bob_swen0(session, generation);
+    assert(wcn_bt_b3e_submit_txn(&model, &no_wait) == WCN_BT_B3E_OK);
+    assert(h.published_ids.size() == 1u && h.no_wait_ids.size() == 1u);
+    const uint32_t no_wait_id = h.published_ids[0];
+    // This reply is consumed as a normal NoWait reply before the next
+    // transaction; the harness must not also replay it as a late reply.
+    h.no_wait_ids.clear();
+    push(h.fake, dataFrame(3u, 9u, innerReply(no_wait_id)));
+    rpmshared::RpmSharedPollResult r = h.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::NoWaitReplyIgnored);
+    assert(!h.entry.stopped() && !h.entry.hasPending());
+    assert(h.entry.activeWireTransactions() == 0u);
+    assert(h.entry.noWaitSubmits() == 1u);
+
+    struct wcn_bt_b3e_txn wait =
+        make_bob_pcv1_wait(session, generation);
+    assert(wcn_bt_b3e_submit_txn(&model, &wait) == WCN_BT_B3E_OK);
+    assert(h.wait_acks == 1u && h.late_ignored == 0u);
+    assert(!h.entry.hasPending() && !h.entry.replyReady());
+}
+
 static void test_wait_nack_is_failed_not_delivered_to_other_consumer()
 {
     Harness h;
@@ -536,6 +583,9 @@ static void test_irq_failure_is_unknown_and_no_wait_not_queued()
 
 static void test_full_30_active_plus_3_buffered_sleep_replay()
 {
+    // Warm-phase replay: each phase uses a fresh warm B3e model bound to the
+    // same shared session.  It is a full transaction stream, not a single
+    // B3e model state machine continued across unconfirmed NoWait releases.
     Harness h;
     struct wcn_bt_b3e_model off1;
     struct wcn_bt_b3e_model on;
@@ -584,7 +634,143 @@ static void test_full_30_active_plus_3_buffered_sleep_replay()
     assert(h.entry.noWaitSubmits() == 16u);
     assert(h.wait_acks == 14u && h.wait_nacks == 0u);
     assert(h.late_ignored > 0u && h.bob_pair_seen);
+    assert(h.entry.activeWireTransactions() == 7u);
+    assert(h.entry.availableWireSlots() == 57u);
     assert(!h.entry.hasPending() && !h.entry.replyReady());
+}
+
+static void test_capacity_admission_boundary_interleaving_and_retry()
+{
+    // Continuous shared-entry state transition: a real warm ON B3e model is
+    // released after other-consumer ledger state exists, so capacity and the
+    // reservation are carried across the actual OFF sequence.
+    Harness h;
+    h.flush_no_wait_on_wait = false;
+
+    // Seed the real session ledger with 55 NoWait entries from another
+    // consumer, with no replies.  Nine slots remain; one release group needs
+    // 8 persistent slots plus 2 consumer-margin slots = 10.
+    for (uint32_t i = 0u; i < 55u; ++i)
+        assert(h.submit_mx_no_wait(rpmshared::RpmConsumer::Wifi, i + 2u));
+    assert(h.entry.activeWireTransactions() == 55u);
+    assert(h.entry.availableWireSlots() == 9u);
+    assert(h.entry.nextWireMessageId() == 57u);
+    assert(!h.entry.hasPending());
+
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(rpmadapter::plannedPeakExtraSlots(release_ops, 1u) == 8u);
+    const rpmadapter::B3ePowerOp pair[2] = {
+        rpmadapter::B3ePowerOp::Release, rpmadapter::B3ePowerOp::Acquire};
+    assert(rpmadapter::plannedPeakExtraSlots(pair, 2u) == 16u);
+    const rpmadapter::B3ePowerOp triple[3] = {
+        rpmadapter::B3ePowerOp::Release, rpmadapter::B3ePowerOp::Acquire,
+        rpmadapter::B3ePowerOp::Release};
+    assert(rpmadapter::plannedPeakExtraSlots(triple, 3u) == 16u);
+
+    // Prepare an ON-state B3e model without using the shared ledger, then
+    // switch its callback to the real adapter.  Admission must fail at
+    // position zero: no TX/IRQ, no wire-id claim, no partial release, and no
+    // false power success.
+    struct wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, false, true) == WCN_BT_B3E_OK);
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    model.counters = {};
+    model.submit = &rpmadapter::HostAdapter::submitCallback;
+    model.ctx = h.adapter.get();
+    const uint32_t writes = h.fake.write_calls;
+    const uint32_t irqs = h.fake.irq_calls;
+    const uint32_t next_id = h.entry.nextWireMessageId();
+    assert(!h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(h.fake.write_calls == writes && h.fake.irq_calls == irqs);
+    assert(h.entry.nextWireMessageId() == next_id);
+    assert(model.counters.transactions == 0u && model.bt_held == 1u &&
+           model.local_release_complete == 0u);
+    assert(h.published_ids.empty());
+
+    // A late reply for seeded id 2 retires one Wifi NoWait entry.  The group
+    // now fits exactly (54 active + 8 reserved + 2 margin = 64) and retries.
+    const std::vector<uint8_t> late2 = innerReply(2u);
+    push(h.fake, dataFrame(3u, 9u, late2));
+    rpmshared::RpmSharedPollResult r = h.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::NoWaitReplyIgnored);
+    assert(h.entry.activeWireTransactions() == 54u);
+    assert(h.entry.availableWireSlots() == 10u);
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(h.adapter->reservationSlots() == 8u);
+    assert(h.entry.reservedWireSlots() == 8u);
+    assert(h.entry.availableWireSlots() == 2u);
+
+    // Interleaved Wifi/GPU NoWait requests may consume only the two margin
+    // slots; they cannot steal the eight reserved slots.  A third one is
+    // refused with zero write while the B3e reservation remains intact.
+    assert(h.submit_mx_no_wait(rpmshared::RpmConsumer::Wifi, 57u));
+    assert(h.entry.availableWireSlots() == 1u);
+    assert(h.submit_mx_no_wait(rpmshared::RpmConsumer::Gpu, 58u));
+    assert(h.entry.availableWireSlots() == 0u);
+    const uint32_t interleaved_writes = h.fake.write_calls;
+    assert(!h.submit_mx_no_wait(rpmshared::RpmConsumer::Wifi, 59u));
+    assert(h.fake.write_calls == interleaved_writes);
+    assert(h.entry.nextWireMessageId() == 59u);
+    assert(h.entry.reservedWireSlots() == 8u);
+
+    // The reserved release executes completely: 2 WaitAck (temporary) and
+    // 8 NoWait (persistent) plus one buffered sleep that consumes no id.
+    assert(wcn_bt_power_b3e_bt_release(&model) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+    assert(model.counters.transactions == 11u &&
+           model.counters.ack_required == 2u &&
+           model.counters.queued_no_ack == 8u &&
+           model.counters.buffered_sleep == 1u &&
+           model.counters.unknown == 0u);
+    assert(h.wait_acks == 2u && h.wait_nacks == 0u);
+    assert(h.entry.activeWireTransactions() == 64u);
+    assert(h.entry.reservedWireSlots() == 0u);
+    assert(h.entry.nextWireMessageId() == 69u);
+    assert(h.adapter->releaseSequence());
+    assert(!h.adapter->releaseSequence());
+
+    // Full ledger: another group is rejected before any publish/id claim.
+    const uint32_t final_writes = h.fake.write_calls;
+    const uint32_t final_irqs = h.fake.irq_calls;
+    assert(!h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(h.fake.write_calls == final_writes &&
+           h.fake.irq_calls == final_irqs);
+    assert(h.entry.nextWireMessageId() == 69u);
+}
+
+static void test_capacity_admission_survives_rebuild()
+{
+    Harness h;
+    for (uint32_t i = 0u; i < 55u; ++i)
+        assert(h.submit_mx_no_wait(rpmshared::RpmConsumer::Wifi, i + 2u));
+    assert(h.entry.activeWireTransactions() == 55u);
+    assert(h.entry.release());
+
+    rpmslot::RpmSessionSlot slot2(&h.arbiter);
+    rpmshared::RpmSharedEntry rebuilt(&slot2, &h.session);
+    openOwner(h.arbiter, slot2, h.session, rebuilt, h.fake);
+    assert(rebuilt.activeWireTransactions() == 55u);
+
+    rpmadapter::HostAdapter rebuilt_adapter(
+        rebuilt, rpmshared::RpmConsumer::Bluetooth,
+        rpmadapter::AdapterHooks{&h, &Harness::published,
+                                 &Harness::wait_ack});
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(!rebuilt_adapter.reserveSequence(release_ops, 1u, 2u));
+    assert(rebuilt.nextWireMessageId() == 57u);
+
+    const std::vector<uint8_t> late2 = innerReply(2u);
+    push(h.fake, dataFrame(3u, 9u, late2));
+    rpmshared::RpmSharedPollResult r = rebuilt.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::StaleNoWaitReplyIgnored);
+    assert(rebuilt.staleNoWaitReplies() == 1u);
+    assert(rebuilt.activeWireTransactions() == 54u);
+    assert(rebuilt_adapter.reserveSequence(release_ops, 1u, 2u));
+    assert(rebuilt.reservedWireSlots() == 8u);
+    assert(rebuilt_adapter.releaseSequence());
+    assert(rebuilt.reservedWireSlots() == 0u);
 }
 
 static void test_b3e_production_submit_still_rejects_bt()
@@ -618,10 +804,13 @@ static void test_b3e_production_submit_still_rejects_bt()
 int main()
 {
     test_bob_nowait_then_wait_and_late_ack();
+    test_no_wait_normal_reply_before_next_operation();
     test_wait_nack_is_failed_not_delivered_to_other_consumer();
     test_no_wait_nack_while_wait_pending();
     test_irq_failure_is_unknown_and_no_wait_not_queued();
     test_full_30_active_plus_3_buffered_sleep_replay();
+    test_capacity_admission_boundary_interleaving_and_retry();
+    test_capacity_admission_survives_rebuild();
     test_b3e_production_submit_still_rejects_bt();
     std::printf("PASS: B3e shared-entry wait-policy adapter regressions\n");
     return 0;

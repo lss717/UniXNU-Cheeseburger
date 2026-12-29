@@ -359,17 +359,49 @@ public:
 
     uint32_t nextWireMessageId() const { return wire_ids_.next(); }
 
-    bool canRecordWireTransaction() const { return wire_ledger_.canAdd(); }
+    bool canRecordWireTransaction(uint32_t reservation_token = 0u) const
+    {
+        return wire_ledger_.canAdd(reservation_token);
+    }
 
-    bool recordWireTransaction(const cheeseburger_rpm_v0::RpmV0WireTransaction &txn)
+    bool recordWireTransaction(const cheeseburger_rpm_v0::RpmV0WireTransaction &txn,
+                               uint32_t reservation_token = 0u)
     {
         if (!resourceSubmitEnabled() || !has_io_ || faulted_)
             return false;
-        if (!wire_ledger_.add(txn))
+        if (!wire_ledger_.add(txn, reservation_token))
             return false;
         if (txn.wait_mode == cheeseburger_rpm_v0::RpmV0WaitMode::NoWait)
             ++no_wait_unanswered_current_;
         return true;
+    }
+
+    bool reserveWireTransactions(uint32_t slots, uint32_t other_headroom,
+                                 uint32_t *token_out)
+    {
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
+            return false;
+        return wire_ledger_.reserve(slots, other_headroom, token_out);
+    }
+
+    bool releaseWireReservation(uint32_t token)
+    {
+        return wire_ledger_.releaseReservation(token);
+    }
+
+    uint32_t activeWireTransactions() const
+    {
+        return wire_ledger_.activeCount();
+    }
+
+    uint32_t reservedWireSlots() const
+    {
+        return wire_ledger_.reservedFuture();
+    }
+
+    uint32_t availableWireSlots() const
+    {
+        return wire_ledger_.normalAvailable();
     }
 
     const cheeseburger_rpm_v0::RpmV0WireLedgerEntry *

@@ -640,7 +640,8 @@ public:
     bool submitV0WithPolicy(RpmConsumer consumer, const uint32_t *words,
                             uint32_t word_count,
                             cheeseburger_rpm_v0::RpmV0WaitMode wait_mode,
-                            RpmV0RequestValidator validator)
+                            RpmV0RequestValidator validator,
+                            uint32_t reservation_token = 0u)
     {
         last_blocker_ = RpmSharedBlocker::None;
         if (stage_ == RpmSharedStage::Stopped ||
@@ -681,7 +682,7 @@ public:
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
-        if (!session_->canRecordWireTransaction()) {
+        if (!session_->canRecordWireTransaction(reservation_token)) {
             last_blocker_ = RpmSharedBlocker::WireLedgerFull;
             return false;
         }
@@ -712,7 +713,7 @@ public:
         txn.wait_mode = wait_mode;
         txn.send_accepted = true;
         txn.retired = false;
-        if (!session_->recordWireTransaction(txn)) {
+        if (!session_->recordWireTransaction(txn, reservation_token)) {
             // The frame has already been published; without the ledger the
             // outcome is uncertain and must not be retried or delivered.
             fail();
@@ -874,6 +875,32 @@ public:
     uint32_t nextWireMessageId() const
     {
         return session_ != nullptr ? session_->nextWireMessageId() : 0u;
+    }
+    bool reserveWireGroup(uint32_t slots, uint32_t other_headroom,
+                          uint32_t *token_out)
+    {
+        if (!ownsSession() || stage_ != RpmSharedStage::Open ||
+            session_->faulted() || session_->quarantined())
+            return false;
+        return session_->reserveWireTransactions(slots, other_headroom,
+                                                 token_out);
+    }
+    bool releaseWireGroup(uint32_t token)
+    {
+        return session_ != nullptr && token != 0u &&
+               session_->releaseWireReservation(token);
+    }
+    uint32_t activeWireTransactions() const
+    {
+        return session_ != nullptr ? session_->activeWireTransactions() : 0u;
+    }
+    uint32_t reservedWireSlots() const
+    {
+        return session_ != nullptr ? session_->reservedWireSlots() : 0u;
+    }
+    uint32_t availableWireSlots() const
+    {
+        return session_ != nullptr ? session_->availableWireSlots() : 0u;
     }
     uint32_t sessionGeneration() const
     {

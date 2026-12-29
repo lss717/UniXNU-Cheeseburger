@@ -372,26 +372,37 @@ struct RpmV0WireTransaction {
 // detection and may be reclaimed only once retired; unretired entries are
 // never evicted.  A full ledger is fail-closed rather than overwriting state.
 constexpr uint32_t kRpmV0WireLedgerCapacity = 64u;
+constexpr uint32_t kRpmV0WireReservationLimit = 4u;
 
 struct RpmV0WireLedgerEntry {
     bool used;
     bool reply_seen;
     bool retired;
+    uint32_t reservation_token;
     RpmV0WireTransaction txn;
+};
+
+struct RpmV0WireReservation {
+    bool used;
+    uint32_t token;
+    uint32_t limit;
+    uint32_t inflight;
 };
 
 class RpmV0WireLedger {
 public:
-    bool canAdd() const
+    bool canAdd(uint32_t reservation_token = 0u) const
     {
-        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
-            if (!entries_[i].used || entries_[i].retired)
-                return true;
+        if (reservation_token != 0u) {
+            const RpmV0WireReservation *res =
+                findReservation(reservation_token);
+            return res != nullptr && res->inflight < res->limit;
         }
-        return false;
+        return active_count_ + reservedFuture() < kRpmV0WireLedgerCapacity;
     }
 
-    bool add(const RpmV0WireTransaction &txn)
+    bool add(const RpmV0WireTransaction &txn,
+             uint32_t reservation_token = 0u)
     {
         if (!isValidWireMessageId(txn.wire_message_id) || !txn.send_accepted ||
             (txn.wait_mode != RpmV0WaitMode::WaitAck &&
@@ -401,6 +412,16 @@ public:
             if (entries_[i].used &&
                 entries_[i].txn.wire_message_id == txn.wire_message_id)
                 return false;
+        }
+        RpmV0WireReservation *reservation = nullptr;
+        if (reservation_token != 0u) {
+            reservation = findReservation(reservation_token);
+            if (reservation == nullptr ||
+                reservation->inflight >= reservation->limit)
+                return false;
+        } else if (active_count_ + reservedFuture() >=
+                   kRpmV0WireLedgerCapacity) {
+            return false;
         }
         uint32_t slot = kRpmV0WireLedgerCapacity;
         for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
@@ -421,7 +442,11 @@ public:
             return false;
         entries_[slot] = {};
         entries_[slot].used = true;
+        entries_[slot].reservation_token = reservation_token;
         entries_[slot].txn = txn;
+        ++active_count_;
+        if (reservation != nullptr)
+            ++reservation->inflight;
         return true;
     }
 
@@ -456,13 +481,109 @@ public:
     bool retire(uint32_t wire_message_id)
     {
         RpmV0WireLedgerEntry *entry = find(wire_message_id);
-        if (entry == nullptr) return false;
+        if (entry == nullptr || entry->retired)
+            return false;
+        if (entry->reservation_token != 0u) {
+            RpmV0WireReservation *reservation =
+                findReservation(entry->reservation_token);
+            if (reservation != nullptr && reservation->inflight != 0u)
+                --reservation->inflight;
+            entry->reservation_token = 0u;
+        }
         entry->retired = true;
+        --active_count_;
         return true;
     }
 
+    // Reserve peak concurrent slots for one call group.  `headroom` is an
+    // admission-only guard for other consumers: it is not reserved by this
+    // token, but the group is refused if claiming its peak would leave less
+    // than that many unreserved slots.  Interleaved normal add() calls can
+    // use only unreserved capacity and therefore cannot steal the token.
+    bool reserve(uint32_t slots, uint32_t headroom, uint32_t *token_out)
+    {
+        if (token_out == nullptr || slots == 0u ||
+            active_count_ + reservedFuture() + slots + headroom >
+                kRpmV0WireLedgerCapacity)
+            return false;
+        uint32_t slot = kRpmV0WireReservationLimit;
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (!reservations_[i].used) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == kRpmV0WireReservationLimit)
+            return false;
+        uint32_t token = next_reservation_token_++;
+        if (token == 0u) token = next_reservation_token_++;
+        while (findReservation(token) != nullptr) {
+            token = next_reservation_token_++;
+            if (token == 0u) token = next_reservation_token_++;
+        }
+        reservations_[slot] = {};
+        reservations_[slot].used = true;
+        reservations_[slot].token = token;
+        reservations_[slot].limit = slots;
+        *token_out = token;
+        return true;
+    }
+
+    bool releaseReservation(uint32_t token)
+    {
+        RpmV0WireReservation *reservation = findReservation(token);
+        if (reservation == nullptr)
+            return false;
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (entries_[i].used && !entries_[i].retired &&
+                entries_[i].reservation_token == token)
+                entries_[i].reservation_token = 0u;
+        }
+        *reservation = {};
+        return true;
+    }
+
+    uint32_t activeCount() const { return active_count_; }
+    uint32_t reservedFuture() const
+    {
+        uint32_t total = 0u;
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (reservations_[i].used &&
+                reservations_[i].limit >= reservations_[i].inflight)
+                total += reservations_[i].limit - reservations_[i].inflight;
+        }
+        return total;
+    }
+    uint32_t normalAvailable() const
+    {
+        const uint32_t occupied = active_count_ + reservedFuture();
+        return occupied >= kRpmV0WireLedgerCapacity
+                   ? 0u : kRpmV0WireLedgerCapacity - occupied;
+    }
+
 private:
+    RpmV0WireReservation *findReservation(uint32_t token)
+    {
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (reservations_[i].used && reservations_[i].token == token)
+                return &reservations_[i];
+        }
+        return nullptr;
+    }
+
+    const RpmV0WireReservation *findReservation(uint32_t token) const
+    {
+        for (uint32_t i = 0u; i < kRpmV0WireReservationLimit; ++i) {
+            if (reservations_[i].used && reservations_[i].token == token)
+                return &reservations_[i];
+        }
+        return nullptr;
+    }
+
     RpmV0WireLedgerEntry entries_[kRpmV0WireLedgerCapacity] = {};
+    RpmV0WireReservation reservations_[kRpmV0WireReservationLimit] = {};
+    uint32_t active_count_ = 0u;
+    uint32_t next_reservation_token_ = 1u;
 };
 
 enum class RpmV0CorrelationStatus : uint8_t {

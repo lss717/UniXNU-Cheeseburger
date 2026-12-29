@@ -132,6 +132,44 @@ struct AdapterHooks {
     WaitAckFn wait_ack = nullptr;
 };
 
+enum class B3ePowerOp : uint8_t {
+    Acquire = 0,
+    Release = 1,
+};
+
+// The warm B3e capture shape used by this host adapter: one Release emits
+// eight persistent NoWait requests plus two sequential WaitAck requests; one
+// Acquire emits ten sequential WaitAck requests and may roll back through the
+// OFF sequence on a definite failure.  A sequence reservation includes one
+// WaitAck temporary slot as well as the OFF/rollback persistent NoWait peak.
+static inline uint32_t plannedPeakExtraSlots(const B3ePowerOp *ops,
+                                             uint32_t op_count)
+{
+    constexpr uint32_t kReleasePersistentNoWait = 8u;
+    constexpr uint32_t kAcquireRollbackPersistentNoWait = 8u;
+    uint32_t persistent = 0u;
+    uint32_t peak = 0u;
+    if (ops == nullptr)
+        return 0u;
+    for (uint32_t i = 0u; i < op_count; ++i) {
+        if (ops[i] == B3ePowerOp::Release) {
+            persistent += kReleasePersistentNoWait;
+            if (persistent > peak) peak = persistent;
+        } else if (ops[i] == B3ePowerOp::Acquire) {
+            // Normal ON needs one temporary WaitAck slot while preserving
+            // existing NoWait entries; a definite failure can roll back via
+            // the OFF sequence and add up to eight more unretired NoWait
+            // entries before stopping.
+            const uint32_t normal_peak = persistent + 1u;
+            const uint32_t rollback_peak =
+                persistent + kAcquireRollbackPersistentNoWait;
+            if (normal_peak > peak) peak = normal_peak;
+            if (rollback_peak > peak) peak = rollback_peak;
+        }
+    }
+    return peak;
+}
+
 class HostAdapter final {
 public:
     HostAdapter(rpmshared::RpmSharedEntry &entry,
@@ -150,6 +188,36 @@ public:
             return -1;
         return self->submit(txn, delivery);
     }
+
+    bool reserveSequence(const B3ePowerOp *ops, uint32_t op_count,
+                         uint32_t other_consumer_headroom)
+    {
+        if (entry_ == nullptr || reservation_token_ != 0u)
+            return false;
+        const uint32_t slots = plannedPeakExtraSlots(ops, op_count);
+        if (slots == 0u)
+            return false;
+        uint32_t token = 0u;
+        if (!entry_->reserveWireGroup(slots, other_consumer_headroom,
+                                      &token))
+            return false;
+        reservation_token_ = token;
+        reservation_slots_ = slots;
+        return true;
+    }
+
+    bool releaseSequence()
+    {
+        if (entry_ == nullptr || reservation_token_ == 0u)
+            return false;
+        const bool released = entry_->releaseWireGroup(reservation_token_);
+        reservation_token_ = 0u;
+        reservation_slots_ = 0u;
+        return released;
+    }
+
+    uint32_t reservationToken() const { return reservation_token_; }
+    uint32_t reservationSlots() const { return reservation_slots_; }
 
     int submit(const struct wcn_bt_b3e_txn *txn,
                struct wcn_bt_b3e_delivery *delivery)
@@ -192,7 +260,8 @@ public:
             txn->ack_required ? rpmv0::RpmV0WaitMode::WaitAck
                               : rpmv0::RpmV0WaitMode::NoWait;
         if (!entry_->submitV0WithPolicy(consumer_, frame, bytes / 4u, mode,
-                                        &validateB3eRequest)) {
+                                        &validateB3eRequest,
+                                        reservation_token_)) {
             const rpmshared::RpmSharedBlocker blocker =
                 entry_->lastBlocker();
             if (blocker == rpmshared::RpmSharedBlocker::RequestInvalid ||
@@ -237,6 +306,8 @@ private:
     rpmshared::RpmSharedEntry *entry_ = nullptr;
     rpmshared::RpmConsumer consumer_ = rpmshared::RpmConsumer::None;
     AdapterHooks hooks_ = {};
+    uint32_t reservation_token_ = 0u;
+    uint32_t reservation_slots_ = 0u;
 };
 
 }  // namespace wcn_bt_rpm_shared_adapter

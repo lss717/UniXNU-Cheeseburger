@@ -114,6 +114,55 @@ int main()
         assert(!ledger.add(bad));
     }
 
+    // Group capacity admission reserves peak slots, protects them from
+    // interleaved normal requests, and checks the required headroom for the
+    // other consumers before the first publication.
+    {
+        auto make_txn = [](uint32_t id) {
+            RpmV0WireTransaction txn = {};
+            txn.local_request_id = id;
+            txn.owner_session = 0x11112222u;
+            txn.owner_generation = 7u;
+            txn.wire_message_id = id;
+            txn.wait_mode = RpmV0WaitMode::NoWait;
+            txn.send_accepted = true;
+            return txn;
+        };
+        RpmV0WireLedger protected_ledger;
+        uint32_t token = 0u;
+        assert(protected_ledger.reserve(8u, 2u, &token));
+        assert(protected_ledger.reservedFuture() == 8u);
+        assert(protected_ledger.normalAvailable() == 56u);
+        for (uint32_t i = 0u; i < 56u; ++i)
+            assert(protected_ledger.add(make_txn(1000u + i)));
+        assert(!protected_ledger.canAdd(0u));
+        assert(protected_ledger.canAdd(token));
+        for (uint32_t i = 0u; i < 8u; ++i)
+            assert(protected_ledger.add(make_txn(2000u + i), token));
+        assert(protected_ledger.activeCount() == 64u);
+        assert(protected_ledger.reservedFuture() == 0u);
+        assert(!protected_ledger.canAdd(token));
+        assert(protected_ledger.retire(2000u));
+        assert(protected_ledger.canAdd(token));
+        assert(protected_ledger.add(make_txn(2008u), token));
+        assert(!protected_ledger.add(make_txn(2009u), token));
+        assert(protected_ledger.releaseReservation(token));
+        assert(!protected_ledger.releaseReservation(token));
+
+        RpmV0WireLedger boundary_ledger;
+        for (uint32_t i = 0u; i < 54u; ++i)
+            assert(boundary_ledger.add(make_txn(i + 2u)));
+        uint32_t fit_token = 0u;
+        assert(boundary_ledger.reserve(8u, 2u, &fit_token)); // 54 + 8 + 2
+        assert(boundary_ledger.releaseReservation(fit_token));
+        assert(boundary_ledger.add(make_txn(56u)));          // active = 55
+        uint32_t refused_token = 0u;
+        assert(!boundary_ledger.reserve(8u, 2u, &refused_token));
+        assert(boundary_ledger.retire(2u));                  // release one slot
+        assert(boundary_ledger.reserve(8u, 2u, &refused_token));
+        assert(boundary_ledger.releaseReservation(refused_token));
+    }
+
     // Shared encoder: 4-byte KVP, 8-byte KVP and rejected malformed inputs.
     {
         RpmV0Kvp kvp = {0x6c766c76u, 384u, 4u};
