@@ -1932,54 +1932,26 @@ static char w1RpmRequestErrorText[40] = {};
 static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,
                              uint32_t bytes, uint32_t expectId)
 {
-    if (bytes < 8 || payload[0] != 0x00716572u) {
-        IOLog("CB-WX n=%u answer=bad bytes=%u w0=%x w1=%x\n",
-              sample, bytes, bytes ? payload[0] : 0, bytes >= 8 ? payload[1] : 0);
+    const cheeseburger_rpm_v0::RpmReplyJudgement judged =
+        cheeseburger_rpm_v0::judgeRpmV0Reply(payload, bytes, expectId);
+    if (!judged.valid) {
+        IOLog("CB-WX n=%u answer=bad status=%s bytes=%u w0=%x w1=%x\n",
+              sample, cheeseburger_rpm_v0::rpmReplyParseStatusName(judged.status),
+              bytes, (payload != nullptr && bytes >= 4u) ? payload[0] : 0u,
+              (payload != nullptr && bytes >= 8u) ? payload[1] : 0u);
         return;
     }
-    uint32_t length = payload[1];
-    uint32_t total = length + 8;
-    if (total < 8 || total > bytes) total = bytes;
-    bool saw = false;
-    uint32_t msg = 0;
-    unsigned err = 0;
-    char text[40] = {};
-    for (uint32_t at = 8; at + 8 <= total;) {
-        uint32_t type = payload[at / 4];
-        uint32_t len = payload[at / 4 + 1];
-        if (len > total - at - 8) break;
-        uint32_t next = at + 8 + ((len + 3u) & ~3u);
-        if (next > total) break;
-        if (type == 0x2367736du && len >= 4 && at + 12 <= total) {
-            saw = true;
-            msg = payload[at / 4 + 2];
-        } else if (type == 0x00727265u) {
-            saw = true;
-            err = 1;
-            uint32_t n = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
-            if (at + 8 + n <= total) {
-                const uint8_t *src = reinterpret_cast<const uint8_t *>(payload) + at + 8;
-                for (uint32_t i = 0; i < n; ++i)
-                    text[i] = (src[i] >= 0x20 && src[i] <= 0x7e) ? static_cast<char>(src[i]) : ' ';
-                text[n] = 0;
-            }
-        } else {
-            IOLog("CB-WX n=%u item=%x len=%u\n", sample, type, len);
-        }
-        at = next;
-    }
-    if (!saw) {
-        IOLog("CB-WX n=%u answer=empty bytes=%u length=%u\n", sample, bytes, length);
-        return;
-    }
+    if (judged.matched)
+        w1RpmRequestMatched = 1;
     w1RpmRequestAnswered = 1;
-    if (msg == expectId && expectId) w1RpmRequestMatched = 1;
-    if (err) {
+    if (judged.remote_error) {
         w1RpmRequestError = 1;
-        strlcpy(w1RpmRequestErrorText, text, sizeof(w1RpmRequestErrorText));
+        strlcpy(w1RpmRequestErrorText, judged.error_text,
+                sizeof(w1RpmRequestErrorText));
     }
     IOLog("CB-WX n=%u reply=1 msg=%u match=%u err=%u text=%s\n",
-          sample, msg, unsigned(w1RpmRequestMatched), unsigned(w1RpmRequestError),
+          sample, judged.message_id, unsigned(judged.matched),
+          unsigned(judged.remote_error),
           w1RpmRequestErrorText[0] ? w1RpmRequestErrorText : "-");
 }
 

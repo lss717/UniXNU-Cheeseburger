@@ -7,6 +7,12 @@ review is GPU branch commit `448032d1b9d30ca9f726df9bfc3c19dc50931ff2`.
 `660 mV` at 257 MHz remains an offline CPR4 model prediction, not a measured
 rail voltage or a write permit.
 
+> R2.23 mainline update: `w1RpmParseAnswer` now delegates to the shared
+> strict `judgeRpmV0Reply`/`parseRpmV0Reply` helper. The historical lenient
+> parser description below is retained only as the original A2b.10 finding;
+> current mainline evidence records the strict shared-parser state.
+
+
 ## 1. Pinned main-branch facts
 
 `a2b10_rpm_owner_audit.py` verifies 25 exact source facts and the SHA-256 of

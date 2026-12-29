@@ -26,9 +26,10 @@
     "manual_rx_tail_write": true,
     "manual_tx_head_write": true,
     "mss_clock_scope": "GCC MSS branch/gate requests, not GPU gfx3d_clk_src",
-    "reply_parser_lenient_for_shared_owner": true,
-    "reply_parser_requires_exact_frame_length": false,
-    "reply_parser_sets_answered_before_message_match": true,
+    "reply_parser_lenient_for_shared_owner": false,
+    "reply_parser_requires_exact_frame_length": true,
+    "reply_parser_sets_answered_before_message_match": false,
+    "reply_parser_uses_shared_judge": true,
     "ring_irq_write": true,
     "role": "boot-arg diagnostic only; not a production shared RPM owner",
     "sends_rwcx_ma_100": true,
@@ -53,7 +54,7 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "2d9380ab96a6b6e26ab533e0d36f4501e27f423fc07ea618419fed570d9c35a8",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "e2284972f6ad641d2524a101391fba8bf9c062db073ae920d15f8725f9975334"
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "f1b639289b879dcc1c4bd7dd0487d913b637b168370555a9225fac675cbe7f20"
   },
   "review_base_commit": "448032d1b9d30ca9f726df9bfc3c19dc50931ff2",
   "runtime_write_permit": false,

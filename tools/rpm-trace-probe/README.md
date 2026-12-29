@@ -783,7 +783,7 @@ SHA-256 `f138c94510b14606a9bef94fdbb5483460e4dbffffa40e066185e3fa53db7334`.
 ### R2.22 RPM peer diagnostics and reset/link-down evidence assessment (2026-12-30, offline)
 
 `tools/rpm-trace-probe/rpm-peer-diagnostics-audit-20261230.json` (SHA-256
-`32746027b7ca8204a086d86efb7d45d0a90f62815eefecf66fa428252089737`) records the
+`ae4ac7facd6789f9f05846160782046168a8f2d27bcc0daf7ca6fc43d94c482b`) records the
 offline assessment of RPM-originated diagnostic surfaces:
 
 - **Config/DTB confirms the interface exists in this kernel/board image**:
@@ -828,3 +828,44 @@ offline assessment of RPM-originated diagnostic surfaces:
   adapter without enabling resource submission or production.
 - Both gates remain false; R3 is paused and production is disabled. No phone,
   MMIO, firmware, boot, packaging or RPM/SSR/SCM action was performed.
+
+### R2.23 W1 receive-side shared reply judgement and strict ACK regression (2026-12-30, mainline code change)
+
+The receive-side W1 path now uses the same strict v0 reply contract as the
+shared owner path:
+
+- `drivers/CheeseburgerInput/CheeseburgerRpmV0Core.h` provides
+  `judgeRpmV0Reply(words, bytes, expected_id)`, built directly on the strict
+  `parseRpmV0Reply`. It returns validity, matched expected id, remote-error,
+  message id, and error text.
+- `NativeCheeseburgerInput.cpp::w1RpmParseAnswer` delegates to that helper and
+  removes the old lenient length clamp/duplicate `msg#`/`err` parser. It checks
+  valid response, matched id, and remote error; malformed or unmatched replies
+  cannot make a W1 vote succeed. The shared `RpmReply.error_text` capacity was
+  enlarged to 40 bytes so legal longer error text is retained while preserving
+  the historical 23-character `resource does not exist` message exactly.
+- The existing owner chain was verified end-to-end: mailbox frame ingestion
+  classifies complete replies with the same strict parser; malformed payload
+  with a valid `msg#` followed by a corrupted item is rejected and quarantined
+  before `receiveReply`, does not queue a reply, and does not commit RX tail.
+  A valid 20-byte ACK, a wrong/late valid id, and a valid remote-error reply
+  were tested through mailbox -> `receiveReply` -> shared judgement -> W1
+  decision. Wrong/late ids are ignored for success and the next expected id can
+  still match; duplicate ids, truncation, bad frames, and valid-then-corrupt
+  payloads cannot misreport success or advance a vote. A second poll after a
+  rejected malformed frame is stopped with no duplicate RX-tail commit.
+- No TX request bytes, wire IDs, send ordering, W1 authorization, power
+  behavior, A2b24 handshake isolation, production gate, R3, firmware, or device
+  state was changed. The shared `RpmSharedEntry` wire-id/ledger path is **not**
+  wired into W1 TX: its `submitV0WithPolicy` still requires
+  `resourceSubmitEnabled`, and no non-production W1 submit role was added.
+  Reusing that ledger safely remains the next design/authorization boundary and
+  must preserve W1/Production mutual exclusion rather than opening a bypass.
+- Remaining risks: the W1 path still owns its fixed diagnostic request ids and
+  does not consume the shared ledger; a valid reply with a wrong id is consumed
+  and ignored rather than `receiveReply` failing, which is documented behavior;
+  malformed frames stop/quarantine the owner session and are not retried.
+- Host regressions added in `tests/macos/cheeseburger_rpm_v0_core.cpp` and
+  `tests/macos/cheeseburger_rpm_owner_session_core.cpp`; source/build checks in
+  `tests/build/test_cheeseburger_input.py`. Final synchronized validation is
+  recorded in `PROGRESS.md` and the RPM plan.

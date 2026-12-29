@@ -701,8 +701,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (probe == 19 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 19 && sample == 4) w1RpmRequest(sample);', source)
         for token in ('CB-WX', 'w1RpmRequest(', 'w1RpmRequestPoll(',
-                      'w1RpmParseAnswer(', '0x00716572u', '0x7a7a7a7au',
-                      '0x6c766c76u', '0x2367736du', '0x00727265u', 'msgId = 1'):
+                      'w1RpmParseAnswer(', 'judgeRpmV0Reply', '0x00716572u',
+                      '0x7a7a7a7au', '0x6c766c76u', 'msgId = 1'):
             self.assertIn(token, source)
         self.assertIn('ms <= 2000', source)
         self.assertIn('w1RpmRequestSent', source)

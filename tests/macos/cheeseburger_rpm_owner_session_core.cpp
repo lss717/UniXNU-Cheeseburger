@@ -1196,6 +1196,90 @@ int main()
         assert(session.releaseExclusiveAccess());
     }
 
+    // R2.23 W1 receive-side end-to-end: the real owner mailbox queues only
+    // strict complete replies, and the shared expected-id judgement is what
+    // W1 uses for its vote decision.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session);
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+
+        const std::vector<uint8_t> ack20 = innerReply(1u);
+        push(fake, dataFrame(3u, 0u, 9u, ack20.data(), 20u, 0u));
+        RpmSessionPollResult r = poll(fake, session);
+        assert(r.status == RpmSessionPollStatus::Committed && r.reply_queued);
+        assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::Frame);
+        cheeseburger_rpm_v0::RpmReplyJudgement ok =
+            cheeseburger_rpm_v0::judgeRpmV0Reply(words, count * 4u, 1u);
+        assert(ok.valid && ok.matched && !ok.remote_error &&
+               (ok.valid && ok.matched && !ok.remote_error));
+
+        // A valid but wrong/late id is not a W1 success; the next expected id
+        // can still be matched in the same session.
+        const std::vector<uint8_t> wrong_id = innerReply(9u);
+        push(fake, dataFrame(3u, 0u, 9u, wrong_id.data(), 20u, 0u));
+        r = poll(fake, session);
+        assert(r.status == RpmSessionPollStatus::Committed && r.reply_queued);
+        assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::Frame);
+        cheeseburger_rpm_v0::RpmReplyJudgement wrong =
+            cheeseburger_rpm_v0::judgeRpmV0Reply(words, count * 4u, 1u);
+        assert(wrong.valid && !wrong.matched &&
+               !(wrong.valid && wrong.matched && !wrong.remote_error));
+        const std::vector<uint8_t> expected = innerReply(7u);
+        push(fake, dataFrame(3u, 0u, 9u, expected.data(), 20u, 0u));
+        r = poll(fake, session);
+        assert(r.status == RpmSessionPollStatus::Committed && r.reply_queued);
+        assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::Frame);
+        cheeseburger_rpm_v0::RpmReplyJudgement matched =
+            cheeseburger_rpm_v0::judgeRpmV0Reply(words, count * 4u, 7u);
+        assert(matched.valid && matched.matched && !matched.remote_error);
+
+        // A valid error reply keeps its matching id and text, but cannot pass
+        // the W1 vote condition because remote_error is set.
+        const std::vector<uint8_t> nack_payload =
+            innerReply(2u, "resource does not exist");
+        push(fake, dataFrame(3u, 0u, 9u, nack_payload.data(), 52u, 0u));
+        r = poll(fake, session);
+        assert(r.status == RpmSessionPollStatus::Committed && r.reply_queued);
+        assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::Frame);
+        cheeseburger_rpm_v0::RpmReplyJudgement nack =
+            cheeseburger_rpm_v0::judgeRpmV0Reply(words, count * 4u, 2u);
+        assert(nack.valid && nack.matched && nack.remote_error);
+        assert(std::strcmp(nack.error_text, "resource does not exist") == 0);
+        assert(!(nack.valid && nack.matched && !nack.remote_error));
+    }
+
+    // Malformed reply containing a valid msg# item before a corrupted trailing
+    // item must be rejected before receiveReply; it must not be mistaken for a
+    // W1 success and must not advance/commit RX tail twice.
+    {
+        FakeRpmRing fake;
+        RpmOwnerSessionCore session;
+        establishOpen(fake, session);
+        const uint32_t bad_payload[7] = {
+            kRpmReplyMagic, 20u, kRpmReplyMsgIdType, 4u, 1u,
+            kRpmReplyErrorType, 8u
+        };
+        const std::vector<uint32_t> frame =
+            dataFrame(3u, 0u, 9u,
+                      reinterpret_cast<const uint8_t *>(bad_payload),
+                      sizeof(bad_payload), 0u);
+        push(fake, frame);
+        const uint32_t tail_before = fake.raw(fake.layout.rx);
+        RpmSessionPollResult r = poll(fake, session);
+        assert(r.status == RpmSessionPollStatus::Rejected &&
+               !r.reply_queued && !r.frame_committed);
+        assert(session.faulted() && session.quarantined());
+        assert(fake.raw(fake.layout.rx) == tail_before);
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::NoFrame);
+        assert(poll(fake, session).status == RpmSessionPollStatus::Stopped);
+        assert(fake.raw(fake.layout.rx) == tail_before);
+    }
+
     std::puts("PASS: GPU-A2b.21 RPM owner session regressions");
     std::puts("PASS: GPU-A2b.22 RPM session lifetime and generation regressions");
     std::puts("PASS: GPU-A2b.23 diagnostic scope ownership and handshake regressions");
