@@ -404,10 +404,14 @@ the deeper follow-up:
   no-op data/tx callbacks.  The callback does not queue an RX intent
   (`glink_queue_rx_intent` is not called), does not call `glink_close`, has
   no timeout around either loop, and never parses/validates a `cleanup_done`
-  message.  The post-`glink_txv` loop only tests the low byte returned by a
-  transport poll helper; a nonzero byte (event or error) is treated only as
-  an exit condition.  It cannot distinguish local TX acceptance, a matching
-  APSS `CLEANUP_DONE`, timeout, or channel close.
+  message.  **R2.15 correction:** the post-`glink_txv` loop's `0x3d20` is not
+  a transport poll call.  It loads `[channel+0x48]` and calls
+  `[transport+0x98]`, which this RPM xport resolves to `0x5610`, a
+  `wait_link_down`-shaped predicate: 1 iff all four TX/RX read/write indices
+  are zero, otherwise 0.  `0x3d20` returns true only when the callback's low
+  byte is zero, so the loop continues while any index is nonzero and exits
+  when all four are zero (or on any hypothetical nonzero low byte), without
+  advancing an RX tail or classifying an error.
 - The used DxeCore is exact-rebuildable: embedded DxeCore is 344,064 bytes
   at expanded-DXE offset `0x40c`, SHA-256 `9369a8f9...`, matching the
   `DEBUG_CLANG38` build output from the `edk2-msm8998-186b2512` feed
@@ -431,3 +435,43 @@ the deeper follow-up:
   GlinkDxe's private `glink_ssr` result, so no truthful producer can be
   built from this feed alone.  The shortest missing path is the reviewed
   vendor GLinkLib/Npa source or a platform-provided same-boot record.
+
+### R2.15 RPM xport intentless and 0x3d20 correction (2026-12-29, offline)
+
+`uefi-rpm-glink-transport-audit-20261229.json` (SHA-256
+`e6821520e31da83fec0e66a4d29dc9e047ce31f223aabafa7f7f80c57cb38890`) corrects
+the R2.14 inference boundary using the packaged GlinkDxe bytes (embedded
+`0x13dc64`, SHA-256 `7937a8bb...`; disassembly copy has identical `.text`):
+
+- `set_version` at `0x4f80` returns `3` = `GCAP_SIGNALS(1) | GCAP_INTENTLESS(2)`.
+  Therefore the RPM xport is intentless: no `glink_queue_rx_intent` is needed
+  for a DATA frame.  The no-op `glink_ssr` callbacks only mean the upper layer
+  does not parse or expose the payload; they do not prove data cannot arrive.
+- `xport_rpm_poll` is the separate function at `0x5150`.  It reads the RX ring
+  at `[xport+0xc8]`, dispatches only commands `{0,1,2,3,4,9,11,15}`, and
+  returns 0 for both an empty queue and a drained queue.  Unsupported commands
+  and malformed sizes enter the `0x53ec`/`0x54d4` -> `0x4bd8` assert/deadloop
+  path.  Command 9 (`TX_DATA`, handler `0x53fc`) delivers a packet context to
+  `core_if+0x58` without an RX intent; RX read-index (`[rx_desc+0]`) advances
+  after the callback returns, at `0x5510`, to the 8-byte-aligned frame end.
+- The cleanup callback's `0x3d20` loop still never calls `0x5150`: it waits on
+  `0x5610`'s all-four-indices-zero predicate.  `xport_rpm_poll` can consume
+  frames and advance the RX read index only if some other execution context
+  calls it; that alone does not identify a matching `CLEANUP_DONE`.
+- `cleanup_done` is a DATA payload on the `glink_ssr` channel, not a distinct
+  command.  The fixed `seq_num=0` in UEFI's `do_cleanup_msg` cannot exclude a
+  stale `(version=0, response=1, seq=0)` response without same-boot/session
+  binding and an after-request ring/trace cursor.  The shipped callback has
+  no such parser or record.  A2b.23's later `glink_ssr` OPEN is not cleanup
+  confirmation.
+- DxeCore source is rebuildable, but DxeCore alone can see only callback
+  dispatch order; `EFI_EVENT_NOTIFY` has void return and cannot expose
+  GlinkDxe's private `wait_link_down` result or RX payload.  With no reviewed
+  GlinkDxe/xport hook or platform XPU/access-trace record, the result remains
+  **unknown**; keep R3 paused and the production gates false.
+- Host-only synthetic replay: `scripts/cheeseburger_uefi_glink_replay.py`
+  and `tests/build/test_cheeseburger_uefi_glink_replay.py` cover the four
+  index predicate, no-poll wait/timeout, intentless DATA delivery and tail
+  advance, wrong channel, stale fixed-seq=0, wrap, truncation/overwrite,
+  unsupported/TX-completion commands, and OPEN not being cleanup.  The replay
+  is a model, not captured hardware evidence.
