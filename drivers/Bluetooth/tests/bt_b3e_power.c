@@ -402,8 +402,10 @@ static int test_cold_vendor_sequence_and_release(void)
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_ENABLE,
                  WCN_BT_B3D_KEY_PCCB, 0u));
 
-    /* BOB disable, then voltage decrease; both are valid decreases and the
-     * vendor sends them no-ACK. */
+    /* BOB disable is a downward ENABLE (no-ACK).  BOB pcv1 is the vendor's
+     * PIN_CTRL_VOLTAGE1 parameter, not VOLTAGE in power_level_params, so its
+     * downward change still waits for ACK (captured DEADFEED on both OFF
+     * phases).  The same rule is checked by the captured-sequence replay. */
     r = tx_at(&fake, 2);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_BOB_PIN1, WCN_BT_B3D_SET_ACTIVE,
                     WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
@@ -413,7 +415,9 @@ static int test_cold_vendor_sequence_and_release(void)
                  WCN_BT_B3D_KEY_SWEN, 0u));
     r = tx_at(&fake, 3);
     CHECK(txn_shape(r, WCN_BT_B3D_RES_BOB_PIN1, WCN_BT_B3D_SET_ACTIVE,
-                    WCN_BT_B3E_TXN_REGULATOR, 0u, 1u));
+                    WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
+    CHECK(r->txn.ack_requested == 1u && r->txn.force_ack == 0u &&
+          r->txn.buffered_sleep == 0u);
     CHECK(kvp_is(r, 0, WCN_BT_B3D_FIELD_VOLTAGE,
                  WCN_BT_B3D_KEY_PCV1, 3312000u));
 
@@ -451,9 +455,9 @@ static int test_cold_vendor_sequence_and_release(void)
 
     CHECK(!model.bt_held && !model.bt_demand_installed);
     CHECK(model.bt_on_mask == 0u && model.bt_touch_mask == 0u);
-    CHECK(model.counters.ack_required == 8u);
+    CHECK(model.counters.ack_required == 9u);
     CHECK(model.counters.buffered_sleep == 2u);
-    CHECK(model.counters.queued_no_ack == 9u);
+    CHECK(model.counters.queued_no_ack == 8u);
     CHECK(model.counters.definite_failed == 0u);
     CHECK(model.current[WCN_BT_B3D_RES_S5][WCN_BT_B3D_SET_ACTIVE]
                        [WCN_BT_B3D_FIELD_VOLTAGE].wire == 1904000u);
@@ -997,13 +1001,18 @@ static int test_force_ack_policy_for_withdrawals_and_sleep_limit(void)
           tx_at(&fake, 1)->txn.force_ack == 0u &&
           tx_at(&fake, 1)->txn.buffered_sleep == 1u);
 
-    /* Vendor would queue the discrete decrease no-ACK; host policy promotes
-     * every immediate active request (including disable/decreases) to ACK. */
+    /* Host policy promotes every immediate active request to ACK.  Vendor
+     * ack_requested is 0 for downward power-level ENABLE/VOLTAGE/CURRENT
+     * requests, except BOB pcv1 (PIN_CTRL_VOLTAGE1) which is outside that
+     * mask and remains vendor-ACKed even on a decrease. */
     for (int i = 2; i < fake.count; i++) {
         const struct tx_record *rec = &fake.rec[i];
+        int bob_pcv1 = rec->txn.resource == WCN_BT_B3D_RES_BOB_PIN1 &&
+                       rec->txn.kvp_count == 1u &&
+                       rec->txn.kvp[0].field == WCN_BT_B3D_FIELD_VOLTAGE;
         CHECK(txn_shape(rec, rec->txn.resource, WCN_BT_B3D_SET_ACTIVE,
                         WCN_BT_B3E_TXN_REGULATOR, 1u, 1u));
-        CHECK(rec->txn.ack_requested == 0u);
+        CHECK(rec->txn.ack_requested == (bob_pcv1 ? 1u : 0u));
         CHECK(rec->txn.force_ack == 1u);
         CHECK(rec->txn.buffered_sleep == 0u);
         CHECK(rec->delivery.status == WCN_BT_B3E_DELIVERY_ACKED);

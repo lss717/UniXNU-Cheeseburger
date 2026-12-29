@@ -119,6 +119,9 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b3e_transaction_model_and_ack_boundaries(self) -> None:
         self._run_host_c_test("bt_b3e_power")
 
+    def test_b3e_sanitized_capture_order_replay(self) -> None:
+        self._run_host_c_test("bt_b3e_capture_replay")
+
     def test_bt_rpm_submit_gate_staging_and_cancel_boundary(self) -> None:
         self._run_host_c_test("bt_rpm_submit_gate")
         for name in ("bt_rpm_submit_gate.h", "bt_rpm_submit_gate.c"):

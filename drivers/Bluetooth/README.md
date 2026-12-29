@@ -262,7 +262,9 @@ shared S3 versus distinct S4 use-count/state deltas.
 `tests/bt_b3e_power.c` independently checks exact cold and warm transaction
 sequences for S5, L25, BOB and `RF_CLK2_PIN` (plus S3/L7/L17), including
 merged cold enable batches, warm voltage-before-enable separation, KVP order,
-ACK/no-ACK boundaries, BOB `bobm=2`, immediate clock-active ACK, and buffered clock-sleep non-ACK. It covers
+ACK/no-ACK boundaries, BOB `bobm=2`, BOB `pcv1` wait semantics (PIN_CTRL_VOLTAGE1 is outside
+vendor `power_level_params`, so downward pcv1 still requests ACK), immediate clock-active ACK,
+and buffered clock-sleep non-ACK. It covers
 first sleep divergence with an unchanged numeric cache, re-equal behavior,
 sleep buffered-path failure, baseline session/generation rejection, stale/duplicate/bad
 ACK correlation, reentrancy, partial rollback and retry, timeout isolation,
@@ -272,6 +274,15 @@ release, recovery blocked across disconnect/reboot until same-session per-cell
 readback, stale same-value/source/non-pending confirmation rejection, stale ACK
 on a no-ACK release, no transfer of clock ACK proof to regulators, and the
 host force-ACK policy on active withdrawals with buffered sleep excluded.
+`tests/bt_b3e_capture_replay.c` replays the sanitized 2026-12-29 Android
+capture order (OFF→ON→OFF) without raw logs, PIDs, msg_ids or timestamps.  It
+compares resource, set, key/value, order and wait policy against the actual
+`wcn_bt_power.h` B3e generator for the initialized Android incremental state;
+it excludes the independent `clk2`/id0 BIMC rate request from the BT power
+ticket and treats fake submit ACKs as simulation only (captured `DEADFEED` is
+corroborating wait-policy evidence, never ACK success; absence alone is not
+treated as no-ACK proof).  The fixture is not a cold-boot owner baseline.
+
 `tests/bt_b3b_uart3_clock.c` is the fake-MMIO write-set and fault-injection
 suite: precheck failures cause zero writes; the happy path writes only the six
 UART3-exclusive words with writable-mask compliance and restores the baseline;
@@ -291,7 +302,8 @@ zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b2_tlmm.c -o /t
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3a_gcc.c -o /tmp/bt_b3a_gcc
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3b_uart3_clock.c -o /tmp/bt_b3b_uart3_clock
 zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3e_power.c -o /tmp/bt_b3e_power
-/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock && /tmp/bt_b3e_power
+zig cc -std=c11 -Wall -Wextra -Werror drivers/Bluetooth/tests/bt_b3e_capture_replay.c -o /tmp/bt_b3e_capture_replay
+/tmp/hci_version && /tmp/qca_version && /tmp/bt_b2_tlmm && /tmp/bt_b3a_gcc && /tmp/bt_b3b_uart3_clock && /tmp/bt_b3e_power && /tmp/bt_b3e_capture_replay
 python scripts/cheeseburger_bt_b3f_init_audit.py --dtb ../img/vendor-kernel.dtb --output ../img/b3f-bt-init/vendor-rpm-init-audit.json
 ```
 

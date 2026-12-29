@@ -1075,8 +1075,18 @@ static inline uint32_t wcn_bt_b3e_key_for_field(
     }
 }
 
-static inline int wcn_bt_b3e_is_power_level_field(unsigned field)
+static inline int wcn_bt_b3e_is_power_level_field(
+    const struct wcn_bt_b3d_resource_desc *desc, unsigned field)
 {
+    /* rpm_vreg_ack_required() treats its power-level mask as ENABLE,
+     * VOLTAGE, CURRENT (plus corner/bypass/level fields outside this model).
+     * BOB pin1 maps the model's VOLTAGE field to pcv1 = pin-ctrl voltage 1,
+     * which is a separate vendor parameter and not in that mask.  Downward
+     * BOB pcv1 changes therefore still wait for ACK; the 2026-12-29 Android
+     * capture shows DEADFEED on both OFF-phase pcv1 decreases. */
+    if (desc && desc->regulator_type == 4u &&
+        field == WCN_BT_B3D_FIELD_VOLTAGE)
+        return 0;
     return field == WCN_BT_B3D_FIELD_ENABLE ||
            field == WCN_BT_B3D_FIELD_VOLTAGE ||
            field == WCN_BT_B3D_FIELD_CURRENT;
@@ -1116,7 +1126,7 @@ static inline int wcn_bt_b3e_ack_required(
         if (!(changed & bit))
             continue;
         if ((model->valid_mask[resource][set] & bit) &&
-            wcn_bt_b3e_is_power_level_field(field) &&
+            wcn_bt_b3e_is_power_level_field(desc, field) &&
             desired[field] <=
                 model->current[resource][set][field].wire)
             continue;
