@@ -475,3 +475,72 @@ the R2.14 inference boundary using the packaged GlinkDxe bytes (embedded
   advance, wrong channel, stale fixed-seq=0, wrap, truncation/overwrite,
   unsupported/TX-completion commands, and OPEN not being cleanup.  The replay
   is a model, not captured hardware evidence.
+
+### R2.16 APSS link-reset control flow and dynamic replay (2026-12-29, offline)
+
+`uefi-rpm-reset-audit-20261229.json` (SHA-256
+`71c32a87f663d28ff6e2575d166cf59cf6b7a55de44776fb74ab9ffa597743ba`) records
+the R2.16 follow-up:
+
+- The inspected Qualcomm U-Boot v3 `glink_rpm_remove` reference sends a
+  48-byte APSS `do_cleanup` with `seq_num=1` only after the link is started and
+  `glink_ssr` is announced; it then waits for all four TX/RX indices to be zero
+  (100 ms bound) without reading the RX FIFO. The reference explicitly says
+  the RPM resets the link for an APSS cleanup and its completion is the
+  four-index zero condition, not a required `CLEANUP_DONE` reply. MSM8998 was
+  not in the tested SoC list, so this is a hypothesis for the local board, not
+  a guarantee.
+- The packaged UEFI `0x4c18` callback sends the same 48-byte layout except
+  `seq_num=0`, has no started/announced precheck, and has no timeout:
+  - `0x4cec -> glink_open 0x30f0`; on failure `0x4cf0 -> 0x4d34` returns
+    normally before TX or wait.
+  - Connected wait `0x4cf4..0x4d08` calls `0x3c68`, which resolves
+    `[channel+0x48]+0x88` to `0x5150` `xport_rpm_poll`; that pre-TX loop may
+    consume RX frames and advance RX read index (`0x778900`).
+  - TX `0x4d0c -> glink_txv 0x34b0` calls `transport+0x60 = 0x50c8` ->
+    `xport_send_cmd 0x4da8`. `0x4da8` checks free space, copies a wrapped
+    64-byte TX_DATA frame, and publishes the TX write index at `0x4ec0`
+    (`0x778204`) synchronously before `xport_send_cmd` returns 0 and before the
+    `0x4bec` doorbell. No asynchronous publication queue exists in this path;
+    a full ring returns 4 and never publishes.
+  - Post-TX wait `0x4d28 -> 0x3d20 -> [transport+0x98] = 0x5610`: `0x5610`
+    performs four separate reads (TX write, TX read, RX write, RX read, with
+    short-circuit). It returns 1 iff those reads are all zero. `0x3d20`
+    returns true on a zero low byte, so exact-image `0x5610` exits only when
+    one sequential scan sees all zero. It does not poll, does not advance RX
+    read index, has no barrier/lock/re-read, and can accept a mixed transient
+    scan. Initial probe zeroing and the separate `0x55ec` SSR-shaped local
+    reset are additional local write paths for `0x778204`/`0x778900`.
+- Callback normal return is not sufficient by itself: the early `glink_open`
+  failure branch returns normally with no TX or wait, and `EFI_EVENT_NOTIFY`
+  returns void. If a same-boot, image-bound record proves the callback entered
+  with `open_status=0`, reached the post-TX wait with callback RVA `0x5610`,
+  and returned, that proves one sequential four-read scan saw all zero; it
+  still does not prove publication, stability, or global exclusion.
+- DxeCore alone can only observe callback entry/return/order (and even that
+  requires an injected wrapper); it cannot see `glink_open` status, `0x4ec0`
+  publication, or `0x5610` read values. The minimal truthful record needs a
+  reviewed GlinkDxe/xport hook or platform XPU/access trace. DarwinBoot already
+  has up to three `GetMemoryMap`/`ExitBootServices` attempts and a 184-byte
+  pre-existing `RpmObservation` ADT placeholder, but currently writes only
+  memory-map overlap and goes directly to `DarwinEnter` after EBS success. A
+  default-off producer would need a preallocated non-overlapping buffer, an
+  armed nonce/boot/session/attempt identity, idempotent handling of failed EBS
+  attempts, and a post-EBS validated copy into a pre-existing ADT placeholder
+  before `DarwinEnter`; XNU would reject every missing/transient/unverified
+  field and keep both production gates false.
+- Host replay now has 20 unit tests: the original 12 plus 8 dynamic R2.16
+  tests in `scripts/cheeseburger_uefi_glink_replay.py` and
+  `tests/build/test_cheeseburger_uefi_glink_replay.py`. The positive synthetic
+  case reports only `consistent_with_stable_reset`; negatives reject initial
+  all-zero, unpublished TX, early open return, single-index wrap, empty queue
+  with nonzero indices, transient zero then active, mixed sequential sampling,
+  wrong FIFO, cross-boot/retry, missing record, timeout, EBS failure, and
+  U-Boot seq=1 bytes used against the UEFI seq=0 path. This is model evidence,
+  not hardware evidence.
+- Remaining gaps are unchanged: predecessor exit still lacks a same-boot
+  internal path/queue record, and AP-side global exclusion still lacks an
+  XPU/SMMU/owner trace or platform guarantee for the physical FIFO. Keep
+  `kPredecessorHandoffProven=false`, `kFirmwareGlobalExclusionProven=false`,
+  R3 paused, and production disabled; do not clear indices, add RX intents as
+  probes, resend SSR, or enable a VERSION/OPEN run.

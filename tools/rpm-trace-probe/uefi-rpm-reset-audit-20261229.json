@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-reset-audit",
+  "round": "R2.16",
+  "date": "2026-12-29",
+  "base_commit": "4d8f758b",
+  "scope": "offline static control-flow audit, synthetic dynamic replay, and DxeCore/DarwinBoot record design; no device access, MMIO, firmware change, RPM/SCM, image build, or boot",
+  "reference": {
+    "uboot_v3_4_url": "https://lore-kernel.gnuweeb.org/u-boot/20261214-qcom-rpm-glink-v3-4-30ae1820a81f@oss.qualcomm.com/T/",
+    "uboot_v3_0_test_scope_url": "https://lore-kernel.gnuweeb.org/u-boot/20261214-qcom-rpm-glink-v3-0-30ae1820a81f@oss.qualcomm.com/T/",
+    "uboot_behavior": "glink_rpm_remove() does nothing when qcom_glink_started() is false; otherwise, after glink_ssr is announced and opened, it sends a 48-byte do_cleanup(version=0, command=0, seq_num=1, name_len=5, name='apss'), then waits for tx/rx head and tail all zero for up to 100 ms while explicitly not reading the RX FIFO.",
+    "uboot_interpretation": "For an APSS-originated do_cleanup, the RPM resets the whole link instead of returning cleanup_done; CLEANUP_DONE is the ordinary remote-SSR response path, not an APSS-reset prerequisite.",
+    "msm8998_test_scope": "The v3 patch series explicitly says MSM8998, SM6115, SDM630 and Shikra were not tested; only SM6125 was device-tested. The reference is a hypothesis, not an MSM8998 guarantee."
+  },
+  "uefi_request_comparison": {
+    "uefi_rva": "0x4c18..0x4d20",
+    "uefi_bytes": 48,
+    "uefi_fields": {
+      "version": 0,
+      "command": 0,
+      "seq_num": 0,
+      "name_len": 5,
+      "name": "apss"
+    },
+    "reference_fields": {
+      "version": 0,
+      "command": 0,
+      "seq_num": 1,
+      "name_len": 5,
+      "name": "apss"
+    },
+    "differences": [
+      "seq_num is 0 in UEFI versus 1 in the inspected U-Boot reference",
+      "UEFI has no qcom_glink_started/announced precheck; it calls glink_open and returns early on failure",
+      "UEFI has no timeout in the connected wait, TX retry, or post-TX index wait",
+      "UEFI's post-TX wait has no bound and any nonzero low byte exits; U-Boot uses a 100 ms bound"
+    ],
+    "same": [
+      "48-byte layout",
+      "little-endian fields",
+      "version=0",
+      "command=0",
+      "name_len=5",
+      "name=apss"
+    ]
+  },
+  "cleanup_0x4c18_paths": {
+    "open": {
+      "call": "0x4cec -> glink_open 0x30f0",
+      "failure_branch": "0x4cf0 cbnz w0, 0x4d34: returns normally without TX publication or wait; callback is void, so EBS caller cannot distinguish this early return from the completed path"
+    },
+    "connected_wait": {
+      "range": "0x4cf4..0x4d08",
+      "state": "stack word initialized to 1; 0x4c0c stores GLINK_CONNECTED event=0",
+      "helper": "0x3c68 loads [channel+0x48] then calls [transport+0x88]; xport +0x88 is 0x5150 xport_rpm_poll, which can consume RX frames and advance RX read index",
+      "timeout": "none"
+    },
+    "tx_retry": {
+      "call": "0x4d0c..0x4d24 -> glink_txv 0x34b0 with payload at stack base x29-0x48, length 48, flags 0",
+      "loop": "nonzero return retries forever; return 0 proceeds to post-TX wait"
+    },
+    "real_tx_publication": {
+      "call_chain": "glink_txv 0x34b0 -> transport+0x60 = 0x50c8 -> xport_send_cmd 0x4da8",
+      "free_space": "0x4dec..0x4e14 reads TX descriptor [0] and [4]; requires frame_align8 + 8 <= free bytes; otherwise returns 4 without publishing",
+      "payload_copy": "0x5a60 copies command/data into the TX FIFO modulo [xport+0xe0]",
+      "publish": "0x4ec0 stores the new TX write index at [tx_desc+4] = 0x778204",
+      "doorbell": "0x4ef8..0x4efc calls 0x4bec to write the doorbell; xport_send_cmd then returns 0",
+      "async_queue": "No asynchronous publication queue is present in this low-level path; publication happens synchronously before xport_send_cmd returns and before glink_txv returns 0",
+      "wrap": "0x4ea8..0x4eb4 selects subtract ring_size when the new index crosses the ring end; frame copy wraps through 0x5a60",
+      "barrier_note": "No explicit DSB is visible between 0x5a60 copies and the 0x4ec0 index store in this binary; 0x4bec is the subsequent doorbell write. This is a static observation, not a cache-coherency test."
+    },
+    "post_tx_wait": {
+      "wrapper": "0x4d28..0x4d30 calls 0x3d20",
+      "callback_resolution": "0x3d20 loads [channel+0x48] then [transport+0x98] = 0x5610",
+      "callback_0x5610": "reads TX write index [tx_desc+4], TX read index [tx_desc], RX write index [rx_desc+4], RX read index [rx_desc], in that order and with short-circuit; returns 1 iff the four individual reads are all zero, else 0",
+      "wrapper_condition": "0x3d20 returns true iff (callback_result & 0xff) == 0; with exact 0x5610, the loop exits only when one sequential four-read scan sees all zero",
+      "does_not_poll": "0x3d20/0x5610 never calls 0x5150 and never writes RX read index or TX write index",
+      "does_not_timeout": "no deadline, retry bound, or terminal-state record",
+      "snapshot": "four separate 32-bit loads, no lock, no seqlock, no barrier, and no re-read; mixed sampling is possible"
+    },
+    "normal_return": {
+      "early_open_failure": "0x4cf0 -> 0x4d34 returns without TX or wait",
+      "stack_check_failure": "0x4d3c -> 0x4d50 -> 0x11a4 is a deadloop, not a normal return",
+      "post_wait_return": "only after post-TX wait exits (or early open branch); callback return is void and carries no status"
+    }
+  },
+  "other_local_index_writers": {
+    "xport_probe_zero": "0x57c0 sets TX write index 0x778204=0; 0x5814 sets RX read index 0x778900=0",
+    "xport_ssr_shape": "0x55ec (installed at xport+0x80) zeros TX write index 0x778204 and RX read index 0x778900 and sets deferred flag xport+0x100=1; xport_rpm_poll consumes the flag and calls core_if+0 on the next poll. This mirrors the Linux xport ssr local-reset path and is not on the 0x4c18 direct path.",
+    "normal_writers": {
+      "0x778204": "only 0x4ec0 normal TX publication in the reviewed send path; xport init/ssr also zero it",
+      "0x778900": "only 0x5510 normal RX poll commit in the reviewed poll path; xport init/ssr also zero it"
+    },
+    "peer_writers": {
+      "0x778200": "peer/RPM TX read index; AP only reads it",
+      "0x778904": "peer/RPM RX write index; AP only reads it"
+    }
+  },
+  "callback_return_inference": {
+    "normal_return_alone": "cannot prove cleanup TX or wait success because glink_open failure returns normally before TX/wait and the EBS callback is void",
+    "if_identity_and_path_recorded": "if a same-boot image/RVA record proves callback 0x4c18 entered with open_status=0, reached the post-TX wait, used callback 0x5610, and returned, then one sequential 0x5610 scan must have observed all four indices zero (0x5610's only nonzero return is 1)",
+    "still_not_proven": [
+      "request publication (must be recorded separately at 0x4ec0)",
+      "stable all-zero window after the single scan",
+      "no concurrent local writer/reset path",
+      "no peer/TZ/HYP/other AP writer",
+      "global AP FIFO exclusion"
+    ],
+    "exact_limit": "0x5610 returns 1 iff the four independent reads in one pass were all zero; it does not establish that the queue was empty, stable, or owned."
+  },
+  "dxecore_to_darwinboot_minimal_record": {
+    "dxecore_direct_observation": {
+      "possible": [
+        "EBS signal dispatch order/TPL",
+        "callback entry/return timing and RVA if DxeCore is rebuilt with a reviewed wrapper",
+        "CoreExitBootServices status around final-map termination",
+        "image/loaded-image identity metadata available to the wrapper"
+      ],
+      "impossible_or_insufficient": [
+        "callback return value (EFI_EVENT_NOTIFY is void)",
+        "GlinkDxe private open/TX/wait branch",
+        "the four index values read by 0x5610",
+        "RX payload consumption",
+        "later/other memory writers"
+      ],
+      "control_flow_inference_only": "knowing exact image hash and callback RVA plus entry/return narrows the path to early-open-failure versus normal post-wait return only if a path marker is also recorded; return alone cannot choose between them"
+    },
+    "darwinboot_current_handoff": {
+      "loop": "up to three GetMemoryMap/ExitBootServices attempts; RpmObservation (184 B) is written immediately before ExitBootServices, currently only memory-map overlap evidence",
+      "success": "after ExitBootServices succeeds, code goes directly to DarwinEnter; no post-EBS record copy/validation exists today",
+      "adt": "the ADT tree is packed in loader memory and the RpmObservation placeholder is pre-existing; any new same-boot record needs a pre-reserved non-overlapping buffer or a second pre-existing placeholder"
+    },
+    "minimal_truthful_producer": [
+      "1. Before final map: reviewed producer reserves a small record buffer and exposes its physical address/size via a protocol; DarwinBoot arms it before EBS with nonce, boot/session id, EBS attempt id, exact image hashes and FIFO identity 0x778000/0x7000.",
+      "2. In reviewed GlinkDxe/xport: record glink_open result and path marker, xport_send_cmd TX write before/after publication including wrap/free-space result, 0x5610 sequential index reads in order, 0x3d20 low-byte exit, and a post-wait stability sample (or explicit absence of one). Do not claim success from callback entry/return alone.",
+      "3. In DarwinBoot after ExitBootServices success and before DarwinEnter: read only the pre-reserved buffer, validate magic/version/nonce/attempt/image/FIFO/CRC, and copy a bounded record into a pre-existing ADT placeholder without allocating or expanding the tree.",
+      "4. XNU: require exact magic/version/size/CRC, same boot nonce and attempt, image hash + callback RVA 0x4c18/0x5610, exact FIFO base/size, published TX evidence, ordered four-index scan plus stability evidence, and terminal state; reject missing/truncated/early-return/mixed/transient/wrong-channel records as unknown."
+    ],
+    "minimal_missing_event": "The missing direct event is the internal branch/queue result inside GlinkDxe (especially open_status, 0x4ec0 publication, and the 0x5610 read values). DxeCore event wrapping cannot obtain it; it is easiest to obtain with a reviewed GlinkDxe/xport hook or platform XPU/access trace. That event excludes the early-open false positive, unpublished TX, and single-scan/mixed-sampling false positive.",
+    "producer_feasibility_now": "No firmware probe is implemented in this round. Existing feed has DxeCore source but only prebuilt GlinkDxe/NpaDxe binaries; reviewed GlinkDxe/xport source or a platform-provided trace/hook is still required."
+  },
+  "dynamic_host_replay": {
+    "script": "scripts/cheeseburger_uefi_glink_replay.py",
+    "test": "tests/build/test_cheeseburger_uefi_glink_replay.py",
+    "total_tests": 20,
+    "new_r2_16_tests": 8,
+    "model_only": true,
+    "positive": "same-boot/same-EBS/FIFO activity, 64-byte UEFI request published at TX write index, 0x5610 scan all zero, stable zero through EBS success -> consistent_with_stable_reset only; predecessor/global gates remain false",
+    "negative_covered": [
+      "initial all-zero",
+      "unpublished TX",
+      "early glink_open return",
+      "single TX-write wrap with peer read index nonzero",
+      "queue empty with nonzero equal indices",
+      "transient zero then active",
+      "mixed sequential reads",
+      "wrong FIFO",
+      "cross-boot",
+      "cross-EBS retry",
+      "missing wait/record",
+      "timeout",
+      "EBS failure",
+      "UEFI seq=0 versus U-Boot seq=1 mismatch",
+      "callback return without recorded wait"
+    ],
+    "reset_wait_rx_consumption": "model positive asserts reset_wait_consumed_rx=false; pre-TX connected wait is the only xport poll loop in 0x4c18"
+  },
+  "four_index_writer_review": {
+    "0x778200": {
+      "role": "TX read index",
+      "peer_writer": true,
+      "local_writer": false,
+      "reset_period_note": "peer may advance/read; no local GlinkDxe write found"
+    },
+    "0x778204": {
+      "role": "TX write index",
+      "normal_writer": "0x4ec0 xport_send_cmd",
+      "local_zero_paths": [
+        "0x57c0 init",
+        "0x55ec ssr-shaped reset"
+      ],
+      "other_concurrent_writer_proven": false
+    },
+    "0x778900": {
+      "role": "RX read index",
+      "normal_writer": "0x5510 xport_rpm_poll after callback",
+      "local_zero_paths": [
+        "0x5814 init",
+        "0x55ec ssr-shaped reset"
+      ],
+      "other_concurrent_writer_proven": false
+    },
+    "0x778904": {
+      "role": "RX write index",
+      "peer_writer": true,
+      "local_writer": false,
+      "reset_period_note": "peer may write/reset; no local GlinkDxe write found"
+    },
+    "conclusion": "Normal AP-owned index writers are constrained in the reviewed binary to send publication and poll commit (plus init/ssr-shaped local zeroing), but this is not a cross-VM/runtime exclusion proof. No lock or atomic snapshot spans the four index reads."
+  },
+  "gaps": {
+    "predecessor_exit": {
+      "status": "unknown",
+      "missing": "same-boot direct event for actual 0x4c18 path/open result, 0x4ec0 TX publication, and 0x5610 scan values; DxeCore callback entry/return alone is insufficient",
+      "cheapest_acquisition": "reviewed GlinkDxe/xport hook or platform XPU/access trace, or a reviewed producer integrated into the packaged FD with a preallocated record"
+    },
+    "ap_side_global_exclusion": {
+      "status": "unknown",
+      "missing": "a same-boot owner/access record or platform/XPU guarantee for the physical FIFO range and all AP-side writers; protocol roles and callback return do not exclude TZ/HYP/other-vCPU aliases",
+      "cheapest_acquisition": "platform XPU/SMMU/owner trace or documented platform partition/owner contract naming 0x778000/0x7000 and the four index words"
+    }
+  },
+  "stop_conditions": [
+    "missing/truncated record or early open failure",
+    "TX write index not published or free-space/ring-wrap inconsistency",
+    "scan all zero only once without stable post-wait evidence",
+    "mixed sequential reads or cross-boot/cross-attempt identity",
+    "wrong FIFO, wrong callback RVA, unsupported command, timeout, or EBS failure",
+    "any TZ/HYP/other AP writer conflict",
+    "any proposal to clear indices, add RX intent as a probe, resend SSR, or enable production without both gates"
+  ],
+  "gates": {
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  }
+}
