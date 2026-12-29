@@ -188,6 +188,11 @@ struct Harness {
     uint32_t wait_nacks = 0u;
     uint32_t wait_ack_calls = 0u;
     int nack_wait_index = -1;
+    bool fake_ack_without_consume = false;
+    bool invalidate_owner_before_ack = false;
+    uint32_t ack_owner_session_bias = 0u;
+    uint32_t ack_owner_generation_bias = 0u;
+    uint32_t ack_request_id_bias = 0u;
     uint32_t late_ignored = 0u;
     uint32_t late_nacks = 0u;
 
@@ -200,7 +205,10 @@ struct Harness {
             entry, rpmshared::RpmConsumer::Bluetooth,
             rpmadapter::AdapterHooks{this, &Harness::published,
                                      &Harness::wait_ack},
-            shared);
+            shared,
+            shared != nullptr
+                ? rpmadapter::SharedRailPolicy::Required
+                : rpmadapter::SharedRailPolicy::TestControlUnprotected);
     }
 
     static bool published(void *context, rpmshared::RpmSharedEntry &entry,
@@ -254,6 +262,21 @@ struct Harness {
                          struct wcn_bt_b3e_delivery *delivery)
     {
         Harness *self = static_cast<Harness *>(context);
+        if (self->fake_ack_without_consume) {
+            self->fake_ack_without_consume = false;
+            delivery->status = WCN_BT_B3E_DELIVERY_ACKED;
+            return true;
+        }
+        if (self->invalidate_owner_before_ack) {
+            self->invalidate_owner_before_ack = false;
+            const uint32_t owner = self->session.ownerGeneration();
+            const uint32_t binding = self->session.bindingEpoch();
+            const uint32_t claim = self->session.accessClaimSerial();
+            (void)self->session.invalidateBindingWithoutIo(owner, binding,
+                                                           claim);
+            delivery->status = WCN_BT_B3E_DELIVERY_ACKED;
+            return true;
+        }
         if (self->flush_no_wait_on_wait) {
             if (self->bob_no_wait_id != 0u &&
                 txn.resource == WCN_BT_B3D_RES_BOB_PIN1 &&
@@ -308,6 +331,12 @@ struct Harness {
             ++self->wait_nacks;
         } else {
             delivery->status = WCN_BT_B3E_DELIVERY_ACKED;
+            delivery->owner_session = txn.owner_session +
+                                      self->ack_owner_session_bias;
+            delivery->owner_generation = txn.owner_generation +
+                                         self->ack_owner_generation_bias;
+            delivery->request_id = txn.request_id +
+                                   self->ack_request_id_bias;
             ++self->wait_acks;
         }
         return true;
@@ -790,7 +819,8 @@ static void test_capacity_admission_survives_rebuild()
     rpmadapter::HostAdapter rebuilt_adapter(
         rebuilt, rpmshared::RpmConsumer::Bluetooth,
         rpmadapter::AdapterHooks{&h, &Harness::published,
-                                 &Harness::wait_ack});
+                                 &Harness::wait_ack},
+        nullptr, rpmadapter::SharedRailPolicy::TestControlUnprotected);
     const rpmadapter::B3ePowerOp release_ops[1] = {
         rpmadapter::B3ePowerOp::Release};
     assert(!rebuilt_adapter.reserveSequence(release_ops, 1u, 2u));
@@ -986,12 +1016,14 @@ static void test_shared_held_or_unknown_blocks_release_zero_io()
         txn.client = WCN_BT_B3E_CLIENT_BT;
         txn.resource = (uint8_t)c.resource;
         txn.set = WCN_BT_B3D_SET_ACTIVE;
-        txn.kind = WCN_BT_B3E_TXN_REGULATOR;
+        const struct wcn_bt_b3d_resource_desc *desc =
+            wcn_bt_b3d_resource_desc(c.resource);
+        txn.kind = desc->is_clock ? WCN_BT_B3E_TXN_CLOCK
+                                  : WCN_BT_B3E_TXN_REGULATOR;
         txn.ack_required = 1u;
         txn.kvp_count = 1u;
         txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
-        txn.kvp[0].key =
-            wcn_bt_b3d_resource_desc(c.resource)->enable_key;
+        txn.kvp[0].key = desc->enable_key;
         txn.kvp[0].value = 0u;
         wcn_bt_b3e_delivery delivery;
         assert(h.adapter->submit(&txn, &delivery) == 0);
@@ -1154,6 +1186,320 @@ static void test_shared_state_change_blocks_acquire_rollback()
     assert(s5.voltage_uv >= 1800000u);
 }
 
+
+static struct wcn_bt_b3e_txn make_s3_enable_txn(Harness &h)
+{
+    struct wcn_bt_b3e_txn txn;
+    std::memset(&txn, 0, sizeof(txn));
+    txn.request_id = 0x55u;
+    txn.owner_session = h.entry.sessionGeneration();
+    txn.owner_generation = h.entry.sessionBindingEpoch();
+    txn.client = WCN_BT_B3E_CLIENT_BT;
+    txn.resource = WCN_BT_B3D_RES_S3;
+    txn.set = WCN_BT_B3D_SET_ACTIVE;
+    txn.kind = WCN_BT_B3E_TXN_REGULATOR;
+    txn.ack_requested = 1u;
+    txn.ack_required = 1u;
+    txn.kvp_count = 1u;
+    txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+    txn.kvp[0].key = WCN_BT_B3D_KEY_SWEN;
+    txn.kvp[0].value = 1u;
+    return txn;
+}
+
+static void test_shared_txn_validation_cross_field_count_and_roles()
+{
+    // These cross-field/count/client/set shapes are handcrafted malformed
+    // transactions, not outputs of the current regulators/clock builders
+    // (wcn_bt_b3e_build_regulator_txn and wcn_bt_b3e_clock_vote derive key
+    // from field).  They prove the adapter cannot accept a future/handcrafted
+    // mismatched request as a legal power operation before encode/submit.
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+
+    struct wcn_bt_b3e_txn valid;
+    std::memset(&valid, 0, sizeof(valid));
+    valid.owner_session = 0x1111u;
+    valid.owner_generation = 0x2222u;
+    valid.request_id = 0x3333u;
+    valid.client = WCN_BT_B3E_CLIENT_BT;
+    valid.resource = WCN_BT_B3D_RES_S3;
+    valid.set = WCN_BT_B3D_SET_ACTIVE;
+    valid.kind = WCN_BT_B3E_TXN_REGULATOR;
+    valid.ack_required = 1u;
+    valid.kvp_count = 1u;
+    valid.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+    valid.kvp[0].key = WCN_BT_B3D_KEY_SWEN;
+    valid.kvp[0].value = 1u;
+
+    struct wcn_shared_bt_check check;
+    assert(wcn_shared_check_bt_txn(&shared, &valid, &check) == 0);
+    assert(check.allowed && check.blocker == WCN_SHARED_BLOCK_NONE);
+
+    // Cross-field: field says VOLTAGE but key is the ENABLE key.
+    struct wcn_bt_b3e_txn bad = valid;
+    bad.kvp[0].field = WCN_BT_B3D_FIELD_VOLTAGE;
+    bad.kvp[0].key = WCN_BT_B3D_KEY_SWEN;
+    bad.kvp[0].value = 1352000u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_KEY);
+
+    // Field unsupported by the resource (BOB has no current field).
+    bad = valid;
+    bad.resource = WCN_BT_B3D_RES_BOB_PIN1;
+    bad.kvp[0].field = WCN_BT_B3D_FIELD_CURRENT;
+    bad.kvp[0].key = WCN_BT_B3D_KEY_MA;
+    bad.kvp[0].value = 1u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_FIELD);
+
+    // Count checks happen before walking the array.
+    bad = valid;
+    bad.kvp_count = 0u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_KVP_COUNT);
+    bad = valid;
+    bad.kvp_count = WCN_BT_B3E_MAX_KVP + 1u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_KVP_COUNT);
+
+    // Non-BT client and unknown set are not silently skipped.
+    bad = valid;
+    bad.client = WCN_BT_B3E_CLIENT_OTHER;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_CLIENT);
+    bad = valid;
+    bad.set = WCN_BT_B3D_SET_COUNT;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_SET);
+    bad = valid;
+    bad.kind = WCN_BT_B3E_TXN_CLOCK;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_KIND);
+
+    // Duplicate field is ambiguous even if both entries are identical.
+    bad = valid;
+    bad.kvp_count = 2u;
+    bad.kvp[1] = bad.kvp[0];
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed &&
+           check.blocker == WCN_SHARED_BLOCK_DUPLICATE_FIELD);
+
+    // Value/unit constraints.
+    bad = valid;
+    bad.kvp[0].value = 2u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_VALUE);
+    bad = valid;
+    bad.kvp[0].field = WCN_BT_B3D_FIELD_VOLTAGE;
+    bad.kvp[0].key = WCN_BT_B3D_KEY_UV;
+    bad.kvp[0].value = 0u;
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_VALUE);
+    bad = valid;
+    bad.kvp[0].field = WCN_BT_B3D_FIELD_CURRENT;
+    bad.kvp[0].key = WCN_BT_B3D_KEY_MA;
+    bad.kvp[0].value = 1000000u;  // microvolts/amps unit confusion
+    assert(wcn_shared_check_bt_txn(&shared, &bad, &check) != 0);
+    assert(!check.allowed && check.blocker == WCN_SHARED_BLOCK_VALUE);
+
+    // Valid clock active and sleep-set transactions remain allowed specials.
+    struct wcn_bt_b3e_txn clk = valid;
+    clk.resource = WCN_BT_B3D_RES_RF_CLK2_PIN;
+    clk.kind = WCN_BT_B3E_TXN_CLOCK;
+    clk.set = WCN_BT_B3D_SET_ACTIVE;
+    clk.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+    clk.kvp[0].key = WCN_BT_B3D_KEY_PCCB;
+    clk.kvp[0].value = 1u;
+    assert(wcn_shared_check_bt_txn(&shared, &clk, &check) == 0);
+    struct wcn_bt_b3e_txn sleep = valid;
+    sleep.resource = WCN_BT_B3D_RES_S5;
+    sleep.set = WCN_BT_B3D_SET_SLEEP;
+    sleep.buffered_sleep = 1u;
+    sleep.ack_required = 0u;
+    sleep.kvp[0].field = WCN_BT_B3D_FIELD_VOLTAGE;
+    sleep.kvp[0].key = WCN_BT_B3D_KEY_UV;
+    sleep.kvp[0].value = 1904000u;
+    assert(wcn_shared_check_bt_txn(&shared, &sleep, &check) == 0);
+
+    // Missing model is a blocker, never a silent bypass.
+    assert(wcn_shared_check_bt_txn(nullptr, &valid, &check) != 0);
+    assert(!check.allowed &&
+           check.blocker == WCN_SHARED_BLOCK_MODEL_MISSING);
+
+    // Protected HostAdapter (default Required) rejects missing model before
+    // any reservation or SharedEntry submit.
+    Harness control;
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    rpmadapter::HostAdapter strict_adapter(
+        control.entry, rpmshared::RpmConsumer::Bluetooth,
+        rpmadapter::AdapterHooks{&control, &Harness::published,
+                                 &Harness::wait_ack});
+    const uint32_t writes = control.fake.write_calls;
+    const uint32_t irqs = control.fake.irq_calls;
+    const uint32_t next_id = control.entry.nextWireMessageId();
+    assert(!strict_adapter.reserveSequence(release_ops, 1u, 2u));
+    assert(strict_adapter.lastSharedBlocker().blocker ==
+           WCN_SHARED_BLOCK_MODEL_MISSING);
+    assert(control.entry.reservedWireSlots() == 0u);
+    assert(control.fake.write_calls == writes &&
+           control.fake.irq_calls == irqs);
+    assert(control.entry.nextWireMessageId() == next_id);
+    struct wcn_bt_b3e_txn direct = make_s3_enable_txn(control);
+    wcn_bt_b3e_delivery delivery;
+    assert(strict_adapter.submit(&direct, &delivery) == 0);
+    assert(delivery.status == WCN_BT_B3E_DELIVERY_FAILED);
+    assert(strict_adapter.lastSharedBlocker().blocker ==
+           WCN_SHARED_BLOCK_MODEL_MISSING);
+    assert(control.fake.write_calls == writes &&
+           control.fake.irq_calls == irqs);
+    assert(control.entry.nextWireMessageId() == next_id);
+
+    // The protected adapter also refuses an inconsistent handcrafted txn
+    // before encode/submit: zero TX, IRQ, wire-id or ledger consumption.
+    Harness h(&shared);
+    const uint32_t h_writes = h.fake.write_calls;
+    const uint32_t h_irqs = h.fake.irq_calls;
+    const uint32_t h_next = h.entry.nextWireMessageId();
+    struct wcn_bt_b3e_txn mismatch = make_s3_enable_txn(h);
+    mismatch.kvp[0].field = WCN_BT_B3D_FIELD_VOLTAGE;
+    mismatch.kvp[0].key = WCN_BT_B3D_KEY_SWEN;
+    mismatch.kvp[0].value = 1352000u;
+    wcn_bt_b3e_delivery d1;
+    assert(h.adapter->submit(&mismatch, &d1) == 0);
+    assert(d1.status == WCN_BT_B3E_DELIVERY_FAILED);
+    assert(h.adapter->lastSharedBlocker().blocker == WCN_SHARED_BLOCK_KEY);
+    struct wcn_bt_b3e_txn count_bad = make_s3_enable_txn(h);
+    count_bad.kvp_count = WCN_BT_B3E_MAX_KVP + 1u;
+    wcn_bt_b3e_delivery d2;
+    assert(h.adapter->submit(&count_bad, &d2) == 0);
+    assert(d2.status == WCN_BT_B3E_DELIVERY_FAILED);
+    assert(h.adapter->lastSharedBlocker().blocker ==
+           WCN_SHARED_BLOCK_KVP_COUNT);
+    assert(h.fake.write_calls == h_writes && h.fake.irq_calls == h_irqs);
+    assert(h.entry.nextWireMessageId() == h_next);
+    assert(h.entry.noWaitSubmits() == 0u && h.published_ids.empty());
+}
+
+static void test_shared_ack_identity_verification()
+{
+    // The valid ACK/NACK/unpublished cases below run through the real fake
+    // backend and current B3e path.  The biased delivery fields, fake ACK
+    // without pending consumption and invalidate-owner-before-ACK cases are
+    // explicit host-hook counterexamples used to prove HostAdapter does not
+    // confirm shared state before wire/consumer/session/binding checks.
+    struct wcn_bt_b3e_txn txn;
+    wcn_bt_b3e_delivery delivery;
+
+    // Normal WaitAck: the real pending wire id, Bluetooth consumer and the
+    // original session/binding/request are all verified before confirmation.
+    {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        Harness h(&shared);
+        txn = make_s3_enable_txn(h);
+        assert(h.adapter->submit(&txn, &delivery) == 0);
+        assert(delivery.status == WCN_BT_B3E_DELIVERY_ACKED);
+        assert(delivery.owner_session == txn.owner_session);
+        assert(delivery.owner_generation == txn.owner_generation);
+        assert(delivery.request_id == txn.request_id);
+        assert(h.published_ids.size() == 1u);
+        struct wcn_shared_aggregate agg;
+        assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_S3, &agg) == 0);
+        assert(agg.enable == WCN_SHARED_RAIL_ON);
+        assert(shared.rails[WCN_BT_B3D_RES_S3]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_ON);
+    }
+
+    // ACK-time identity/request mismatch and fake/old reply paths must remain
+    // UNKNOWN and must not confirm the shared BT slot.
+    for (int mode_index = 0; mode_index < 5; ++mode_index) {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        if (mode_index == 4) {
+            set_shared_other(shared, WCN_BT_B3D_RES_S3,
+                             WCN_SHARED_CONSUMER_CAMERA,
+                             WCN_SHARED_RAIL_ON, 1352000u, 700u);
+        }
+        Harness h(&shared);
+        if (mode_index == 0) h.ack_owner_session_bias = 1u;
+        else if (mode_index == 1) h.ack_owner_generation_bias = 1u;
+        else if (mode_index == 2) h.ack_request_id_bias = 1u;
+        else if (mode_index == 3) h.fake_ack_without_consume = true;
+        else h.invalidate_owner_before_ack = true;
+        txn = make_s3_enable_txn(h);
+        const uint32_t owner_before = txn.owner_session;
+        const uint32_t generation_before = txn.owner_generation;
+        assert(h.adapter->submit(&txn, &delivery) == -1);
+        assert(delivery.status == WCN_BT_B3E_DELIVERY_UNKNOWN);
+        assert(delivery.owner_session == 0u &&
+               delivery.owner_generation == 0u &&
+               delivery.request_id == 0u);
+        if (mode_index == 4) {
+            assert(h.session.ownerGeneration() != owner_before ||
+                   h.session.bindingEpoch() != generation_before ||
+                   h.entry.hasPending());
+            assert(shared.rails[WCN_BT_B3D_RES_S3]
+                       .consumers[WCN_SHARED_CONSUMER_CAMERA].state ==
+                   WCN_SHARED_RAIL_ON);
+        }
+        assert(shared.rails[WCN_BT_B3D_RES_S3]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state !=
+               WCN_SHARED_RAIL_ON);
+    }
+
+    // Confirmed NACK: do not withdraw BT's previous shared state (and never
+    // touch another consumer's vote).  This is distinct from an unpublished
+    // refusal below.
+    {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        assert(wcn_shared_set_bt(&shared, WCN_BT_B3D_RES_BOB_PIN1,
+                                 WCN_SHARED_RAIL_ON, 3600000u, 0u) == 0);
+        Harness h(&shared);
+        h.nack_next_wait = true;
+        txn = make_bob_pcv1_wait(h.entry.sessionGeneration(),
+                                 h.entry.sessionBindingEpoch());
+        txn.request_id = 0x77u;
+        assert(h.adapter->submit(&txn, &delivery) == 0);
+        assert(delivery.status == WCN_BT_B3E_DELIVERY_FAILED);
+        struct wcn_shared_aggregate bob;
+        assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_BOB_PIN1,
+                                    &bob) == 0);
+        assert(bob.enable == WCN_SHARED_RAIL_ON);
+        assert(shared.rails[WCN_BT_B3D_RES_BOB_PIN1]
+                   .consumers[WCN_SHARED_CONSUMER_BT].state ==
+               WCN_SHARED_RAIL_ON);
+    }
+
+    // Unpublished refusal (entry no longer open): zero TX/IRQ and shared state
+    // is untouched, not misclassified as a confirmed NACK.
+    {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        assert(wcn_shared_set_bt(&shared, WCN_BT_B3D_RES_BOB_PIN1,
+                                 WCN_SHARED_RAIL_ON, 3600000u, 0u) == 0);
+        Harness h(&shared);
+        assert(h.entry.release());
+        const uint32_t writes = h.fake.write_calls;
+        const uint32_t irqs = h.fake.irq_calls;
+        const uint32_t next_id = h.entry.nextWireMessageId();
+        txn = make_bob_pcv1_wait(h.entry.sessionGeneration(),
+                                 h.entry.sessionBindingEpoch());
+        txn.request_id = 0x78u;
+        assert(h.adapter->submit(&txn, &delivery) == 0);
+        assert(delivery.status == WCN_BT_B3E_DELIVERY_FAILED);
+        assert(h.fake.write_calls == writes && h.fake.irq_calls == irqs);
+        assert(h.entry.nextWireMessageId() == next_id);
+        struct wcn_shared_aggregate bob;
+        assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_BOB_PIN1,
+                                    &bob) == 0);
+        assert(bob.enable == WCN_SHARED_RAIL_ON);
+    }
+}
+
 int main()
 {
     test_bob_nowait_then_wait_and_late_ack();
@@ -1170,6 +1516,8 @@ int main()
     test_shared_bob_exclusive_and_nowait_not_off();
     test_shared_state_change_blocks_later_conflicting_frame();
     test_shared_state_change_blocks_acquire_rollback();
+    test_shared_txn_validation_cross_field_count_and_roles();
+    test_shared_ack_identity_verification();
     std::printf("PASS: B3e shared-entry wait-policy adapter regressions\n");
     return 0;
 }

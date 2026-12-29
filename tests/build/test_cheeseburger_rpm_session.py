@@ -308,13 +308,24 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "submitV0WithPolicy", "plannedPeakExtraSlots",
                       "reserveSequence", "releaseSequence",
                       "wcn_shared_rail_model", "wcn_shared_check_bt_txn",
-                      "wcn_shared_apply_bt_txn", "sharedSequenceAllowed",
+                      "wcn_shared_apply_bt_txn",
+                      "WCN_SHARED_BLOCK_MODEL_MISSING", "SharedRailPolicy",
+                      "TestControlUnprotected", "sharedSequenceAllowed",
                       "lastSharedBlocker",
                       "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
                       "WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP",
                       "WCN_BT_B3E_DELIVERY_ACKED",
                       "WCN_BT_B3E_DELIVERY_UNKNOWN"):
             self.assertIn(token, adapter_h)
+        rails_h = (ROOT / "drivers/Bluetooth/wcn_bt_shared_rails.h").read_text(
+            encoding="utf-8")
+        for token in ("wcn_shared_validate_bt_txn", "wcn_shared_check_bt_txn",
+                      "wcn_shared_apply_bt_txn", "wcn_shared_other_summary",
+                      "WCN_SHARED_BLOCK_MODEL_MISSING",
+                      "WCN_SHARED_BLOCK_KVP_COUNT",
+                      "WCN_SHARED_BLOCK_DUPLICATE_FIELD",
+                      "wcn_shared_check_bt_release"):
+            self.assertIn(token, rails_h)
         adapter_test = (ROOT / "tests/macos/cheeseburger_bt_rpm_shared_adapter.cpp").read_text(
             encoding="utf-8")
         for token in ("test_bob_nowait_then_wait_and_late_ack",
@@ -330,6 +341,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "test_shared_bob_exclusive_and_nowait_not_off",
                       "test_shared_state_change_blocks_later_conflicting_frame",
                       "test_shared_state_change_blocks_acquire_rollback",
+                      "test_shared_txn_validation_cross_field_count_and_roles",
+                      "test_shared_ack_identity_verification",
                       "NoWaitReplyIgnored", "NoWaitNackObserved",
                       "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
                       "transactions == 33u", "buffered_sleep == 3u"):

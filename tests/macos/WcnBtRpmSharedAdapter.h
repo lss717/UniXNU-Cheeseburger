@@ -133,6 +133,14 @@ struct AdapterHooks {
     WaitAckFn wait_ack = nullptr;
 };
 
+// Shared-rail protection is the default for HostAdapter.  The only unprotected
+// mode is an explicit test-control mode used by historical frame-order
+// comparisons; protected code must never silently omit the shared model.
+enum class SharedRailPolicy : uint8_t {
+    Required = 0,
+    TestControlUnprotected = 1
+};
+
 enum class B3ePowerOp : uint8_t {
     Acquire = 0,
     Release = 1,
@@ -176,17 +184,23 @@ public:
     HostAdapter(rpmshared::RpmSharedEntry &entry,
                 rpmshared::RpmConsumer consumer,
                 AdapterHooks hooks,
-                wcn_shared_rail_model *shared_rails = nullptr)
+                wcn_shared_rail_model *shared_rails = nullptr,
+                SharedRailPolicy shared_policy = SharedRailPolicy::Required)
         : entry_(&entry), consumer_(consumer), hooks_(hooks),
-          shared_rails_(shared_rails)
+          shared_rails_(shared_rails), shared_policy_(shared_policy)
     {
     }
 
-    void setSharedRails(wcn_shared_rail_model *shared_rails)
+    void setSharedRails(wcn_shared_rail_model *shared_rails,
+                        SharedRailPolicy shared_policy =
+                            SharedRailPolicy::Required)
     {
         shared_rails_ = shared_rails;
+        shared_policy_ = shared_policy;
         last_shared_ = {};
     }
+
+    SharedRailPolicy sharedPolicy() const { return shared_policy_; }
 
     const wcn_shared_bt_check &lastSharedBlocker() const
     {
@@ -210,6 +224,12 @@ public:
     {
         if (entry_ == nullptr || reservation_token_ != 0u)
             return false;
+        if (shared_rails_ == nullptr &&
+            shared_policy_ != SharedRailPolicy::TestControlUnprotected) {
+            last_shared_ = {};
+            last_shared_.blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
+            return false;
+        }
         const uint32_t slots = plannedPeakExtraSlots(ops, op_count);
         if (slots == 0u)
             return false;
@@ -254,6 +274,13 @@ public:
             txn->owner_generation != entry_->sessionBindingEpoch()) {
             // A stale B3e caller is refused before any write and gets no
             // false ACK identity.
+            delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
+            return 0;
+        }
+        if (shared_rails_ == nullptr &&
+            shared_policy_ != SharedRailPolicy::TestControlUnprotected) {
+            last_shared_ = {};
+            last_shared_.blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
             delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
             return 0;
         }
@@ -307,12 +334,27 @@ public:
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
+        const bool wait_ack_mode =
+            mode == rpmv0::RpmV0WaitMode::WaitAck;
+        if (wait_ack_mode) {
+            if (!ownerMatchesTxn(*txn) || !entry_->hasPending() ||
+                entry_->pendingMessageId() != wire_id ||
+                entry_->pendingConsumer() != consumer_) {
+                markSharedUncertain(txn);
+                delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
+                return -1;
+            }
+        }
         if (hooks_.published != nullptr &&
             !hooks_.published(hooks_.context, *entry_, *txn, wire_id)) {
             // The frame may already be on the wire; caller must not treat this
             // as a definite failure or retry the same id.
-            if (shared_rails_ != nullptr)
-                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
+            markSharedUncertain(txn);
+            delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
+            return -1;
+        }
+        if (!ownerMatchesTxn(*txn)) {
+            markSharedUncertain(txn);
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
@@ -320,37 +362,82 @@ public:
             // Local publish success is the entire NoWait contract.  It is not
             // a confirmed remote state; shared-rail model records UNKNOWN,
             // never a synthetic OFF.
-            if (shared_rails_ != nullptr)
-                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
+            markSharedUncertain(txn);
             delivery->status = WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK;
             return 0;
+        }
+        if (!entry_->hasPending() || entry_->pendingMessageId() != wire_id ||
+            entry_->pendingConsumer() != consumer_) {
+            markSharedUncertain(txn);
+            delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
+            return -1;
         }
         if (hooks_.wait_ack == nullptr ||
             !hooks_.wait_ack(hooks_.context, *entry_, *txn, wire_id,
                              delivery)) {
-            if (shared_rails_ != nullptr)
-                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
+            markSharedUncertain(txn);
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
         if (delivery->status == WCN_BT_B3E_DELIVERY_ACKED) {
+            // Commit shared-rail state only after the actual pending wire id,
+            // consumer and the original session/binding are still consistent
+            // and the reply was consumed.  A changed owner or stale/fake ACK
+            // must remain UNKNOWN and must not update the shared model.
+            if (!ownerMatchesTxn(*txn) || entry_->hasPending() ||
+                entry_->replyReady() || !deliveryOwnerMatches(*txn, *delivery)) {
+                markSharedUncertain(txn);
+                delivery->owner_session = 0u;
+                delivery->owner_generation = 0u;
+                delivery->request_id = 0u;
+                delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
+                return -1;
+            }
             if (shared_rails_ != nullptr)
                 (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 1);
-            delivery->owner_session = entry_->sessionGeneration();
-            delivery->owner_generation = entry_->sessionBindingEpoch();
+            delivery->owner_session = txn->owner_session;
+            delivery->owner_generation = txn->owner_generation;
             delivery->request_id = txn->request_id;
-        } else if (delivery->status != WCN_BT_B3E_DELIVERY_FAILED &&
-                   shared_rails_ != nullptr) {
-            (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
+        } else if (delivery->status != WCN_BT_B3E_DELIVERY_FAILED) {
+            markSharedUncertain(txn);
         }
         return 0;
     }
 
 private:
+    bool ownerMatchesTxn(const struct wcn_bt_b3e_txn &txn) const
+    {
+        return entry_ != nullptr &&
+               entry_->sessionGeneration() == txn.owner_session &&
+               entry_->sessionBindingEpoch() == txn.owner_generation;
+    }
+
+    static bool deliveryOwnerMatches(const struct wcn_bt_b3e_txn &txn,
+                                     const struct wcn_bt_b3e_delivery &delivery)
+    {
+        return (delivery.owner_session == 0u ||
+                delivery.owner_session == txn.owner_session) &&
+               (delivery.owner_generation == 0u ||
+                delivery.owner_generation == txn.owner_generation) &&
+               (delivery.request_id == 0u ||
+                delivery.request_id == txn.request_id);
+    }
+
+    void markSharedUncertain(const struct wcn_bt_b3e_txn *txn)
+    {
+        if (shared_rails_ != nullptr && txn != nullptr)
+            (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
+    }
+
     bool sharedSequenceAllowed(const B3ePowerOp *ops, uint32_t op_count)
     {
-        if (shared_rails_ == nullptr)
-            return true;
+        if (shared_rails_ == nullptr) {
+            if (shared_policy_ == SharedRailPolicy::TestControlUnprotected)
+                return true;
+            last_shared_ = {};
+            last_shared_.blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
+            return false;
+        }
         if (ops == nullptr || op_count == 0u) {
             last_shared_ = {};
             last_shared_.blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
@@ -380,6 +467,7 @@ private:
     rpmshared::RpmConsumer consumer_ = rpmshared::RpmConsumer::None;
     AdapterHooks hooks_ = {};
     wcn_shared_rail_model *shared_rails_ = nullptr;
+    SharedRailPolicy shared_policy_ = SharedRailPolicy::Required;
     wcn_shared_bt_check last_shared_ = {};
     uint32_t reservation_token_ = 0u;
     uint32_t reservation_slots_ = 0u;

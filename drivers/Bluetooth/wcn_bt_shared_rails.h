@@ -235,7 +235,17 @@ enum wcn_shared_blocker {
     WCN_SHARED_BLOCK_OTHER_ON_VOLTAGE_DOWN,
     WCN_SHARED_BLOCK_OTHER_ON_LOAD_DOWN,
     WCN_SHARED_BLOCK_OTHER_ON_TARGET_VOLTAGE,
-    WCN_SHARED_BLOCK_OTHER_ON_TARGET_LOAD
+    WCN_SHARED_BLOCK_OTHER_ON_TARGET_LOAD,
+    WCN_SHARED_BLOCK_MODEL_MISSING,
+    WCN_SHARED_BLOCK_TXN_NULL,
+    WCN_SHARED_BLOCK_KVP_COUNT,
+    WCN_SHARED_BLOCK_CLIENT,
+    WCN_SHARED_BLOCK_SET,
+    WCN_SHARED_BLOCK_KIND,
+    WCN_SHARED_BLOCK_FIELD,
+    WCN_SHARED_BLOCK_KEY,
+    WCN_SHARED_BLOCK_VALUE,
+    WCN_SHARED_BLOCK_DUPLICATE_FIELD
 };
 
 static inline const char *wcn_shared_blocker_name(unsigned blocker)
@@ -254,6 +264,16 @@ static inline const char *wcn_shared_blocker_name(unsigned blocker)
         return "other-on-target-voltage";
     case WCN_SHARED_BLOCK_OTHER_ON_TARGET_LOAD:
         return "other-on-target-load";
+    case WCN_SHARED_BLOCK_MODEL_MISSING: return "model-missing";
+    case WCN_SHARED_BLOCK_TXN_NULL: return "txn-null";
+    case WCN_SHARED_BLOCK_KVP_COUNT: return "kvp-count";
+    case WCN_SHARED_BLOCK_CLIENT: return "client";
+    case WCN_SHARED_BLOCK_SET: return "set";
+    case WCN_SHARED_BLOCK_KIND: return "kind";
+    case WCN_SHARED_BLOCK_FIELD: return "field";
+    case WCN_SHARED_BLOCK_KEY: return "key";
+    case WCN_SHARED_BLOCK_VALUE: return "value";
+    case WCN_SHARED_BLOCK_DUPLICATE_FIELD: return "duplicate-field";
     default: return "invalid";
     }
 }
@@ -334,7 +354,11 @@ static inline int wcn_shared_check_bt_release(
     struct wcn_shared_other_summary summary;
     if (out == NULL) return -1;
     wcn_shared_bt_check_init(out, resource);
-    if (model == NULL || resource >= WCN_BT_B3D_RESOURCE_COUNT) {
+    if (model == NULL) {
+        out->blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
+        return -1;
+    }
+    if (resource >= WCN_BT_B3D_RESOURCE_COUNT) {
         out->blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
         return -1;
     }
@@ -366,7 +390,11 @@ static inline int wcn_shared_check_bt_acquire(
     const struct wcn_bt_b3d_resource_desc *desc;
     if (out == NULL) return -1;
     wcn_shared_bt_check_init(out, resource);
-    if (model == NULL || resource >= WCN_BT_B3D_RESOURCE_COUNT) {
+    if (model == NULL) {
+        out->blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
+        return -1;
+    }
+    if (resource >= WCN_BT_B3D_RESOURCE_COUNT) {
         out->blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
         return -1;
     }
@@ -400,31 +428,152 @@ static inline int wcn_shared_check_bt_acquire(
     return 0;
 }
 
-/* Check one actual B3e transaction before it reaches RpmSharedEntry.  Only
- * active BT transactions touch the shared active rail model; sleep/buffered
- * transactions and non-BT clients are out of scope. */
+/* Structural validation of one B3e transaction.  This is deliberately kept
+ * separate from the shared-other-consumer state check because both check and
+ * apply must reject the same ambiguous/mismatched wire shape.
+ *
+ * Rules:
+ *  - model, txn, resource, set and kind must be valid;
+ *  - kvp_count is checked before walking any KVP array;
+ *  - only WCN_BT_B3E_CLIENT_BT is accepted by this BT-only adapter;
+ *  - every field must be supported by the resource descriptor;
+ *  - every field's wire key must equal wcn_bt_b3e_key_for_field(desc, field);
+ *  - duplicate fields are ambiguous and rejected;
+ *  - values obey ENABLE/mode/voltage(microvolt)/current(mA) units.
+ * Sleep transactions and the clock's single ENABLE KVP remain valid special
+ * cases; active regulator/clock semantics are checked by the caller. */
+static inline int wcn_shared_validate_bt_txn(
+    const struct wcn_shared_rail_model *model,
+    const struct wcn_bt_b3e_txn *txn,
+    struct wcn_shared_bt_check *out)
+{
+    const struct wcn_bt_b3d_resource_desc *desc;
+    unsigned seen_fields = 0u;
+    unsigned i;
+    if (out == NULL) return -1;
+    if (txn != NULL)
+        wcn_shared_bt_check_init(out, txn->resource);
+    else
+        wcn_shared_bt_check_init(out, 0xffu);
+    if (model == NULL) {
+        out->blocker = WCN_SHARED_BLOCK_MODEL_MISSING;
+        return -1;
+    }
+    if (txn == NULL) {
+        out->blocker = WCN_SHARED_BLOCK_TXN_NULL;
+        return -1;
+    }
+    if (txn->resource >= WCN_BT_B3D_RESOURCE_COUNT) {
+        out->blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
+        return -1;
+    }
+    if (txn->kvp_count == 0u ||
+        txn->kvp_count > WCN_BT_B3E_MAX_KVP) {
+        out->blocker = WCN_SHARED_BLOCK_KVP_COUNT;
+        return -1;
+    }
+    if (txn->client != WCN_BT_B3E_CLIENT_BT) {
+        out->blocker = WCN_SHARED_BLOCK_CLIENT;
+        return -1;
+    }
+    if (txn->set >= WCN_BT_B3D_SET_COUNT) {
+        out->blocker = WCN_SHARED_BLOCK_SET;
+        return -1;
+    }
+    desc = wcn_bt_b3d_resource_desc(txn->resource);
+    if (desc == NULL || (desc->qcom_set & (1u << txn->set)) == 0u) {
+        out->blocker = WCN_SHARED_BLOCK_SET;
+        return -1;
+    }
+    const uint8_t expected_kind = desc->is_clock
+                                      ? WCN_BT_B3E_TXN_CLOCK
+                                      : WCN_BT_B3E_TXN_REGULATOR;
+    if (txn->kind != expected_kind) {
+        out->blocker = WCN_SHARED_BLOCK_KIND;
+        return -1;
+    }
+    if (txn->buffered_sleep && txn->set != WCN_BT_B3D_SET_SLEEP) {
+        out->blocker = WCN_SHARED_BLOCK_SET;
+        return -1;
+    }
+    for (i = 0u; i < txn->kvp_count; ++i) {
+        const struct wcn_bt_b3e_kvp *kvp = &txn->kvp[i];
+        if (kvp->field >= WCN_BT_B3D_FIELD_COUNT) {
+            out->blocker = WCN_SHARED_BLOCK_FIELD;
+            return -1;
+        }
+        const unsigned bit = WCN_BT_B3D_BIT(kvp->field);
+        if ((desc->supported_mask & bit) == 0u) {
+            out->blocker = WCN_SHARED_BLOCK_FIELD;
+            return -1;
+        }
+        if ((seen_fields & bit) != 0u) {
+            out->blocker = WCN_SHARED_BLOCK_DUPLICATE_FIELD;
+            return -1;
+        }
+        seen_fields |= bit;
+        const uint32_t expected_key =
+            wcn_bt_b3e_key_for_field(desc, kvp->field);
+        if (expected_key == 0u || kvp->key != expected_key) {
+            out->blocker = WCN_SHARED_BLOCK_KEY;
+            return -1;
+        }
+        switch (kvp->field) {
+        case WCN_BT_B3D_FIELD_ENABLE:
+            if (kvp->value > 1u) {
+                out->blocker = WCN_SHARED_BLOCK_VALUE;
+                return -1;
+            }
+            break;
+        case WCN_BT_B3D_FIELD_VOLTAGE:
+            if (kvp->value < desc->min_microvolt ||
+                kvp->value > desc->max_microvolt) {
+                out->blocker = WCN_SHARED_BLOCK_VALUE;
+                return -1;
+            }
+            break;
+        case WCN_BT_B3D_FIELD_CURRENT:
+            if ((uint64_t)kvp->value * 1000u >
+                (uint64_t)WCN_BT_B3D_CURRENT_MAX_UA) {
+                out->blocker = WCN_SHARED_BLOCK_VALUE;
+                return -1;
+            }
+            break;
+        case WCN_BT_B3D_FIELD_MODE:
+            if (kvp->value > desc->mode_max) {
+                out->blocker = WCN_SHARED_BLOCK_VALUE;
+                return -1;
+            }
+            break;
+        default:
+            out->blocker = WCN_SHARED_BLOCK_FIELD;
+            return -1;
+        }
+    }
+    out->allowed = 1u;
+    return 0;
+}
+
+/* Check one actual B3e transaction before it reaches RpmSharedEntry.  The
+ * structural validator above runs first; only then are the other shared
+ * consumers inspected.  Valid sleep-set transactions and valid clock ENABLE
+ * requests are accepted special cases and never touch active shared rails. */
 static inline int wcn_shared_check_bt_txn(
     const struct wcn_shared_rail_model *model,
     const struct wcn_bt_b3e_txn *txn,
     struct wcn_shared_bt_check *out)
 {
     struct wcn_shared_other_summary summary;
-    unsigned resource;
     unsigned i;
-    if (out == NULL) return -1;
-    resource = txn != NULL ? txn->resource : 0xffu;
-    wcn_shared_bt_check_init(out, resource);
-    if (model == NULL || txn == NULL ||
-        resource >= WCN_BT_B3D_RESOURCE_COUNT) {
-        out->blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
+    if (wcn_shared_validate_bt_txn(model, txn, out) != 0)
         return -1;
-    }
-    if (txn->client != WCN_BT_B3E_CLIENT_BT ||
-        txn->set != WCN_BT_B3D_SET_ACTIVE || txn->buffered_sleep) {
+    if (txn->set != WCN_BT_B3D_SET_ACTIVE || txn->buffered_sleep) {
         out->allowed = 1u;
         return 0;
     }
-    wcn_shared_other_summary(model, resource, &summary);
+    // Validation passed; the shared-other-consumer gate is still pending.
+    out->allowed = 0u;
+    wcn_shared_other_summary(model, txn->resource, &summary);
     out->other_voltage_uv = summary.max_voltage_uv;
     out->other_load_ua = summary.total_load_ua;
     if (summary.any_unknown) {
@@ -469,17 +618,15 @@ static inline int wcn_shared_apply_bt_txn(
 {
     unsigned resource;
     struct wcn_shared_consumer_state *st;
+    struct wcn_shared_bt_check check;
     uint8_t state;
     uint32_t voltage;
     uint32_t load;
     unsigned i;
-    if (model == NULL || txn == NULL)
+    if (wcn_shared_validate_bt_txn(model, txn, &check) != 0)
         return -1;
     resource = txn->resource;
-    if (resource >= WCN_BT_B3D_RESOURCE_COUNT)
-        return -1;
-    if (txn->client != WCN_BT_B3E_CLIENT_BT ||
-        txn->set != WCN_BT_B3D_SET_ACTIVE || txn->buffered_sleep)
+    if (txn->set != WCN_BT_B3D_SET_ACTIVE || txn->buffered_sleep)
         return 0;
     if (!confirmed) {
         return wcn_shared_set_bt(model, resource, WCN_SHARED_RAIL_UNKNOWN,
