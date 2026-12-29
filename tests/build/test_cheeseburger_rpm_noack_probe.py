@@ -21,13 +21,28 @@ LINEAGE = ROOT.parent / (
 )
 
 
+def stats_text(blocks=8, dropped=0, overrun=0, commit_overrun=0):
+    parts = []
+    for _ in range(blocks):
+        parts.append(
+            f"entries: 1\noverrun: {overrun}\ncommit overrun: {commit_overrun}\n"
+            "bytes: 64\noldest event ts:  1.000000\nnow ts:  2.000000\n"
+            f"dropped events: {dropped}\nread events: 0\n"
+        )
+    return "".join(parts)
+
+
 def meta(**overrides):
     data = {
         "boot_id": "a" * 64,
         "trace_clock": "global",
         "window": [9.0, 12.0],
-        "lost_events": 0,
-        "overrun": False,
+        "expected_cpus": 8,
+        "stats_present": True,
+        "stats_parse_ok": True,
+        "stats_cpu_blocks": 8,
+        "stats_lost_events": 0,
+        "stats_overrun": False,
         "evidence_class": "synthetic_fixture",
         "kernel_identity_matched": False,
     }
@@ -129,8 +144,50 @@ class RpmNoackProbeParserTests(unittest.TestCase):
         self.assertEqual(tx["classification"], "delete_not_confirmed")
         self.assertFalse(tx["proven_by_probe"])
 
+    def test_stats_parser_requires_complete_nonempty_blocks(self):
+        empty = probe.parse_stats_text("", expected_blocks=8)
+        self.assertFalse(empty["present"])
+        self.assertFalse(empty["parse_ok"])
+        self.assertFalse(empty["complete"])
+
+        good = probe.parse_stats_text(stats_text(), expected_blocks=8)
+        self.assertTrue(good["present"])
+        self.assertTrue(good["parse_ok"])
+        self.assertTrue(good["complete"])
+        self.assertEqual(good["blocks"], 8)
+
+        partial = probe.parse_stats_text(stats_text(blocks=7), expected_blocks=8)
+        self.assertTrue(partial["parse_ok"])
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["blocks"], 7)
+
+        malformed = probe.parse_stats_text(stats_text() + "junk\n", expected_blocks=8)
+        self.assertFalse(malformed["parse_ok"])
+        self.assertFalse(malformed["complete"])
+
+    def test_capture_integrity_requires_complete_cpu_stats(self):
+        cases = [
+            (meta(stats_present=False, stats_parse_ok=False,
+                  stats_cpu_blocks=0, stats_lost_events=None, stats_overrun=None),
+             "missing-cpu-stats"),
+            (meta(stats_present=True, stats_parse_ok=False), "unparsed-or-empty-cpu-stats"),
+            (meta(stats_cpu_blocks=7), "incomplete-cpu-stats"),
+            (meta(stats_lost_events=1), "nonzero-lost-events"),
+            (meta(stats_overrun=1), "trace-overrun"),
+            (meta(stats_lost_events=1, declared_lost_events=0),
+             "nonzero-lost-events"),
+        ]
+        for metadata, expected_reason in cases:
+            with self.subTest(reason=expected_reason):
+                result = probe.classify(success_events(), [7], metadata)
+                tx = result["transactions"][0]
+                self.assertFalse(result["capture_integrity"]["ok"])
+                self.assertEqual(tx["classification"], "capture_incomplete")
+                self.assertIn(expected_reason, tx["capture_reasons"])
+                self.assertFalse(tx["runtime_eligible"])
+
     def test_capture_integrity_and_same_boot_are_gating(self):
-        result = probe.classify(success_events(), [7], meta(lost_events=1))
+        result = probe.classify(success_events(), [7], meta(stats_lost_events=1))
         self.assertEqual(result["transactions"][0]["classification"],
                          "capture_incomplete")
         self.assertIn("nonzero-lost-events",
@@ -181,6 +238,95 @@ class RpmNoackProbeParserTests(unittest.TestCase):
         tx = probe.classify(events, [7], meta())["transactions"][0]
         self.assertEqual(tx["classification"], "wait_return_mismatch")
         self.assertFalse(tx["proven_by_probe"])
+
+    def test_cli_missing_or_bad_stats_never_overrides_raw_evidence(self):
+        trace = "\n".join([
+            "bluetooth-11 [2] .... 10.000000: rpm_smd_wait_add: msg_id:7 delete_on_ack:1 rc:0",
+            "bluetooth-11 [2] .... 10.100000: rpm_smd_send_result: msg_id:7 msg_size:56 ret:56 set:0 noirq:0 noack:1",
+            "bluetooth-11 [3] .... 10.125000: rpm_smd_ack_process: msg_id:7 err:0 had_entry:1 matched:1 delete_on_ack:1 deleted:1",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory(prefix="rpm-noack-cli-") as td:
+            root = Path(td)
+            trace_path = root / "trace.txt"
+            config_path = root / "config.txt"
+            trace_path.write_text(trace, encoding="utf-8")
+            config_path.write_text("[global] local counter uptime\n", encoding="utf-8")
+            script = ROOT / "scripts/cheeseburger_rpm_noack_probe.py"
+            base = [
+                sys.executable, str(script), "--trace", str(trace_path),
+                "--config", str(config_path), "--boot-id", "a" * 64,
+                "--window", "9", "12", "--evidence-class", "captured_probe",
+                "--kernel-identity-matched",
+            ]
+
+            def run(extra):
+                proc = subprocess.run(base + extra, capture_output=True, text=True,
+                                      timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)
+
+            missing = run([])
+            self.assertFalse(missing["capture_integrity"]["ok"])
+            self.assertIn("missing-cpu-stats", missing["capture_integrity"]["reasons"])
+            self.assertEqual(missing["runtime_eligible_count"], 0)
+
+            empty_path = root / "empty_stats.txt"
+            empty_path.write_text("  \n", encoding="utf-8")
+            empty = run(["--stats", str(empty_path)])
+            self.assertFalse(empty["capture_integrity"]["ok"])
+            self.assertIn("unparsed-or-empty-cpu-stats",
+                          empty["capture_integrity"]["reasons"])
+            self.assertEqual(empty["runtime_eligible_count"], 0)
+
+            partial_path = root / "partial_stats.txt"
+            partial_path.write_text(stats_text(blocks=7), encoding="utf-8")
+            partial = run(["--stats", str(partial_path)])
+            self.assertFalse(partial["capture_integrity"]["ok"])
+            self.assertIn("incomplete-cpu-stats",
+                          partial["capture_integrity"]["reasons"])
+            self.assertEqual(partial["runtime_eligible_count"], 0)
+
+            malformed_path = root / "malformed_stats.txt"
+            malformed_path.write_text("entries: 1\n", encoding="utf-8")
+            malformed = run(["--stats", str(malformed_path)])
+            self.assertFalse(malformed["capture_integrity"]["ok"])
+            self.assertIn("unparsed-or-empty-cpu-stats",
+                          malformed["capture_integrity"]["reasons"])
+            self.assertEqual(malformed["runtime_eligible_count"], 0)
+
+            bad_path = root / "bad_stats.txt"
+            bad_path.write_text(stats_text(blocks=8, dropped=1), encoding="utf-8")
+            bad = run(["--stats", str(bad_path), "--lost-events", "0"])
+            self.assertFalse(bad["capture_integrity"]["ok"])
+            self.assertIn("nonzero-lost-events",
+                          bad["capture_integrity"]["reasons"])
+            self.assertIn("declared-lost-events-does-not-match-stats",
+                          bad["capture_integrity"]["reasons"])
+            self.assertEqual(bad["runtime_eligible_count"], 0)
+
+            overrun_path = root / "overrun_stats.txt"
+            overrun_path.write_text(stats_text(blocks=8, overrun=1), encoding="utf-8")
+            overrun = run(["--stats", str(overrun_path), "--lost-events", "0"])
+            self.assertFalse(overrun["capture_integrity"]["ok"])
+            self.assertIn("trace-overrun", overrun["capture_integrity"]["reasons"])
+            self.assertEqual(overrun["runtime_eligible_count"], 0)
+
+            good_path = root / "good_stats.txt"
+            good_path.write_text(stats_text(), encoding="utf-8")
+            good = subprocess.run(
+                [sys.executable, str(script), "--trace", str(trace_path),
+                 "--stats", str(good_path), "--config", str(config_path),
+                 "--boot-id", "a" * 64, "--window", "9", "12",
+                 "--evidence-class", "synthetic_fixture"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(good.returncode, 0, good.stderr)
+            good_json = json.loads(good.stdout)
+            self.assertTrue(good_json["capture_integrity"]["ok"])
+            self.assertEqual(good_json["outcome_counts"],
+                             {"no_wait_ack_success": 1})
+            self.assertEqual(good_json["runtime_eligible_count"], 0)
+            self.assertTrue(good_json["synthetic_fixture_only"])
 
     def test_legacy_capture_never_upgrades(self):
         if not CAPTURE.is_dir():
@@ -233,14 +379,84 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         self.assertFalse(data["capture_b3e"]["same_boot_kernel_identity_proven"])
         ops = data["local_candidates"]["ops_200908_boot_candidate"]
         self.assertIn("4.4.205-perf+", ops["linux_version"])
-        self.assertTrue(ops["extraction"]["padded_hash_matches_expected"])
+        self.assertEqual(ops["identity_status"], "parsed_candidate_not_same_boot")
+        self.assertTrue(ops["extraction"]["padded_hash_matches_package_metadata"])
+        self.assertFalse(ops["extraction"]["raw_hash_matches_package_metadata"])
+        self.assertEqual(ops["extraction"]["actual_bytes_read"], 22345000)
+        self.assertEqual(ops["hash_scopes"]["ops_boot_exact_bytes"]["length_bytes"],
+                         22345000)
+        self.assertEqual(ops["hash_scopes"]["ops_boot_exact_bytes"]["sha256"],
+                         "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019")
+        self.assertEqual(ops["hash_scopes"]["ops_boot_4k_padded"]["sha256"],
+                         "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0")
+        self.assertEqual(ops["hash_scopes"]["whole_boot_partition"]["length_bytes"],
+                         67108864)
+        self.assertIsNone(ops["hash_scopes"]["whole_boot_partition"]["sha256"])
+        self.assertEqual(ops["device_comparison_contract"]["length_bytes"], 22345000)
         self.assertEqual(ops["config_flags"]["CONFIG_KPROBES"], "n")
         self.assertEqual(ops["config_flags"]["CONFIG_BPF_SYSCALL"], "n")
         self.assertEqual(ops["config_flags"]["CONFIG_TRACING"], "y")
+        for command in data["minimal_readonly_acquisition_when_authorised"]:
+            if command.startswith("adb shell"):
+                self.assertTrue(command.startswith("adb shell '"),
+                                "PowerShell-unsafe adb command: " + command)
+                self.assertIn("'", command[11:], command)
         self.assertEqual(
             data["local_candidates"]["historical_ramoops"]["linux_version"].split()[2],
             "4.4.153-blu_spark-CUSTOM",
         )
+        official = data["official_q10_source_reference"]
+        self.assertEqual(official["commit"],
+                         "2103804389449d228b7b1080b99ccdbab7148668")
+        self.assertEqual(official["makefile_version"], "4.4.205")
+        self.assertEqual(
+            official["file_hashes"]["drivers/soc/qcom/rpm-smd.c"],
+            "2dd8fd79e80c438ff1bea41d2211afdb5211426090c63cb85d1d7f1ae2f2c2ef",
+        )
+        self.assertIn("drivers/soc/qcom/rpm-smd.c",
+                      official["target_files_equal_to_local_reference"])
+        self.assertFalse(data["probe_build_judgment"]["build_now"])
+        self.assertEqual(data["probe_build_judgment"]["technical_value"],
+                         "high_if_same_boot_identity_and_modules_match")
+
+    def test_boot_parse_failures_are_unknown_without_empty_digest(self):
+        empty = baseline_audit.parse_boot_image(b"")
+        self.assertEqual(empty["identity_status"], "unknown")
+        self.assertIsNone(empty["sha256_raw"])
+        self.assertIsNone(empty["sha256_4k_padded"])
+
+        header = bytearray(4096 + 1)
+        header[:8] = b"ANDROID!"
+        # kernel_size=1, ramdisk_size=0, page_size=4096, valid boot magic,
+        # but the one-byte kernel is not gzip.
+        import struct
+        struct.pack_into("<10I", header, 8, 1, 32768, 0, 0, 0, 0, 0, 4096, 0, 0)
+        bad = baseline_audit.parse_boot_image(bytes(header))
+        self.assertEqual(bad["identity_status"], "unknown")
+        self.assertIn("kernel-gzip-error", bad["parse_error"])
+        self.assertNotIn("kernel_raw_sha256", bad)
+
+    def test_ops_short_read_and_unreadable_are_unknown(self):
+        settings_xml = (
+            "<settings><program filename='boot.img' FileOffsetInSrc='0' "
+            "SizeInByteInSrc='16' Sha256='00' SECTOR_SIZE_IN_BYTES='4096' "
+            "num_partition_sectors='4'/></settings>"
+        )
+        with tempfile.TemporaryDirectory(prefix="rpm-ops-short-") as td:
+            root = Path(td)
+            settings = root / "settings.xml"
+            settings.write_text(settings_xml, encoding="utf-8")
+            short_ops = root / "short.ops"
+            short_ops.write_bytes(b"short")
+            short = baseline_audit.find_ops_boot(settings, short_ops)
+            self.assertEqual(short["identity_status"], "unknown")
+            self.assertFalse(short["read_ok"])
+            self.assertNotIn("sha256_raw", short)
+
+            missing = baseline_audit.find_ops_boot(settings, root / "missing.ops")
+            self.assertEqual(missing["identity_status"], "unknown")
+            self.assertFalse(missing["read_ok"])
+            self.assertIn("read_error", missing)
 
     def test_baseline_audit_reproduces_when_external_inputs_present(self):
         ops = ROOT.parent / baseline_audit.OPS_200908_REL
@@ -252,6 +468,10 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         self.assertEqual(actual["current_baseline"],
                          expected["current_baseline"])
         self.assertEqual(actual["capture_b3e"], expected["capture_b3e"])
+        self.assertEqual(actual["official_q10_source_reference"],
+                         expected["official_q10_source_reference"])
+        self.assertEqual(actual["probe_build_judgment"],
+                         expected["probe_build_judgment"])
         self.assertEqual(
             actual["local_candidates"]["ops_200908_boot_candidate"]["sha256_4k_padded"],
             expected["local_candidates"]["ops_200908_boot_candidate"]["sha256_4k_padded"],

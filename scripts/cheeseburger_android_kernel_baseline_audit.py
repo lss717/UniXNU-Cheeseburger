@@ -35,6 +35,51 @@ LINEAGE_REL = Path(
 )
 PROGRESS_REL = Path("PROGRESS.md")
 
+OFFICIAL_Q10_SOURCE_REFERENCE = {
+    "repository": "https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998",
+    "branch": "oneplus/QC8998_Q_10.0",
+    "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "makefile_version": "4.4.205",
+    "observed_via": "git ls-remote and raw.githubusercontent.com at the pinned commit (2026-12-29)",
+    "file_hashes": {
+        "Makefile": "008fc0e2a53c4498368ca8cc6b929741fde129de497d72c310fbb9814f700213",
+        "drivers/soc/qcom/rpm-smd.c": "2dd8fd79e80c438ff1bea41d2211afdb5211426090c63cb85d1d7f1ae2f2c2ef",
+        "include/trace/events/trace_rpm_smd.h": "5610b4feb9ba2abb2186b4fbfd78e32e7684513e4b5eb297a271fe822162583b",
+        "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts": "200541e5e100ec0e448d642533b4d6005c5aa5997bd17410c3a35a39fff80428",
+        "arch/arm64/configs/msm-perf_defconfig": "2e7d61601e9426077661ca0cb776444e33b5ce9e2d7955ba104562a22e261293",
+        "AndroidKernel.mk": "b4e856358a23a88d41eda72ae88cf6d07bcbdc3eb2b5b0c53f1da6725c183b5f",
+    },
+    "target_files_equal_to_local_reference": [
+        "drivers/soc/qcom/rpm-smd.c",
+        "include/trace/events/trace_rpm_smd.h",
+        "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts",
+    ],
+    "conclusion": (
+        "Official Q10 source matches the 4.4.205 package-kernel version and "
+        "the target rpm trace files are byte-identical to the local reference; "
+        "this is the right source candidate for a later experimental build, "
+        "but it is not yet proven to be the live device kernel."
+    ),
+}
+
+PROBE_BUILD_JUDGMENT = {
+    "build_now": False,
+    "technical_value": "high_if_same_boot_identity_and_modules_match",
+    "reasons": [
+        "Official Q10 commit 2103804389449d228b7b1080b99ccdbab7148668 is Makefile 4.4.205 and its rpm-smd.c/trace header are byte-identical to the reference used by the patch.",
+        "The 200908 OPS boot candidate is 4.4.205 and its config/DTB are locally audited, so an exact-source build is plausible after live verification.",
+        "The current ADB target is offline; no same-boot fingerprint/uname/config/boot hash/module evidence was collected.",
+        "The package kernel was built with GCC 4.9.x 20150123; that exact toolchain is not present in the checked local Windows/Mac tool paths.",
+        "Vendor modules are not extracted/vermagic-verified and the kernel uses CONFIG_MODVERSIONS + CONFIG_MODULE_SIG_FORCE, so an incompatible build could break Android modules.",
+    ],
+    "build_gate": (
+        "Collect same-boot metadata, confirm boot range hash 283ceff4..., "
+        "obtain the matching GCC 4.9.x toolchain and official Q10 source, "
+        "extract/verify vendor modules and vermagic, then build only a "
+        "non-flashed temporary image for review."
+    ),
+}
+
 CONFIG_KEYS = (
     "CONFIG_IKCONFIG",
     "CONFIG_IKCONFIG_PROC",
@@ -61,8 +106,13 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_optional(path: Path) -> bytes | None:
-    return path.read_bytes() if path.is_file() else None
+def safe_read(path: Path) -> tuple[bytes | None, str | None]:
+    if not path.is_file():
+        return None, None
+    try:
+        return path.read_bytes(), None
+    except OSError as exc:
+        return None, str(exc)
 
 
 def parse_linux_version(raw: bytes) -> str | None:
@@ -104,12 +154,16 @@ def extract_ikconfig(raw: bytes) -> tuple[str | None, str | None]:
 
 def parse_boot_image(boot: bytes) -> dict:
     result: dict = {
+        "identity_status": "unknown",
         "bytes": len(boot),
-        "sha256_raw": sha256(boot),
-        "sha256_4k_padded": sha256(boot + b"\x00" * ((-len(boot)) % 4096)),
+        "sha256_raw": sha256(boot) if boot else None,
+        "sha256_4k_padded": (
+            sha256(boot + b"\x00" * ((-len(boot)) % 4096)) if boot else None
+        ),
         "android_boot_magic": boot[:8] == b"ANDROID!",
     }
-    if not result["android_boot_magic"] or len(boot) < 64:
+    if not boot or not result["android_boot_magic"] or len(boot) < 64:
+        result["parse_error"] = "empty-or-not-an-Android-boot-image"
         return result
     (kernel_size, _kernel_addr, ramdisk_size, _ramdisk_addr,
      _second_size, _second_addr, _tags_addr, page_size,
@@ -121,15 +175,21 @@ def parse_boot_image(boot: bytes) -> dict:
         "cmdline": boot[64:576].split(b"\x00", 1)[0].decode("utf-8", "replace"),
     })
     if page_size <= 0 or page_size < 2048 or page_size + kernel_size > len(boot):
-        result["parse_error"] = "invalid boot-image geometry"
+        result["parse_error"] = "invalid-boot-image-geometry"
         return result
     kernel = boot[page_size:page_size + kernel_size]
     result["kernel_gzip_sha256"] = sha256(kernel)
+    if kernel[:2] != b"\x1f\x8b":
+        result["parse_error"] = "kernel-gzip-error:bad-magic"
+        return result
     try:
         dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
         raw = dec.decompress(kernel) + dec.flush()
     except zlib.error as exc:
-        result["parse_error"] = f"kernel gzip error: {exc}"
+        result["parse_error"] = f"kernel-gzip-error:{exc}"
+        return result
+    if not raw:
+        result["parse_error"] = "empty-decompressed-kernel"
         return result
     result["kernel_raw_bytes"] = len(raw)
     result["kernel_raw_sha256"] = sha256(raw)
@@ -142,38 +202,94 @@ def parse_boot_image(boot: bytes) -> dict:
     cfg_text, cfg_hash = extract_ikconfig(raw)
     result["embedded_config_sha256"] = cfg_hash
     result["config_flags"] = parse_config_flags(cfg_text) if cfg_text else None
+    result["config_parse_status"] = "ok" if cfg_text else "unknown"
+    if result["linux_version"]:
+        result["identity_status"] = "parsed_candidate_not_same_boot"
+    else:
+        result["parse_error"] = "linux-version-not-found"
     return result
 
 
 def find_ops_boot(settings_path: Path, ops_path: Path) -> dict:
-    root = ET.parse(settings_path).getroot()
-    boot_node = None
-    for node in root.iter("program"):
-        if node.attrib.get("filename") == "boot.img":
-            boot_node = node
-            break
-    if boot_node is None:
-        return {"present": False, "reason": "boot.img entry absent from settings.xml"}
-    offset = int(boot_node.attrib["FileOffsetInSrc"]) * 512
-    size = int(boot_node.attrib["SizeInByteInSrc"])
-    expected = boot_node.attrib.get("Sha256", "").lower()
-    with ops_path.open("rb") as handle:
-        handle.seek(offset)
-        data = handle.read(size)
+    try:
+        root = ET.parse(settings_path).getroot()
+        boot_node = None
+        for node in root.iter("program"):
+            if node.attrib.get("filename") == "boot.img":
+                boot_node = node
+                break
+        if boot_node is None:
+            return {"present": False, "identity_status": "unknown",
+                    "reason": "boot.img entry absent from settings.xml"}
+        offset = int(boot_node.attrib["FileOffsetInSrc"]) * 512
+        size = int(boot_node.attrib["SizeInByteInSrc"])
+        expected = boot_node.attrib.get("Sha256", "").lower()
+        partition_sector_bytes = int(boot_node.attrib.get("SECTOR_SIZE_IN_BYTES", "0"))
+        partition_sectors = int(boot_node.attrib.get("num_partition_sectors", "0"))
+        partition_bytes = partition_sector_bytes * partition_sectors
+    except (OSError, ValueError, KeyError, ET.ParseError) as exc:
+        return {"present": False, "identity_status": "unknown",
+                "reason": f"settings-unreadable-or-invalid:{exc}"}
+    try:
+        with ops_path.open("rb") as handle:
+            handle.seek(offset)
+            data = handle.read(size)
+    except OSError as exc:
+        return {
+            "present": ops_path.is_file(), "identity_status": "unknown",
+            "read_ok": False, "read_error": str(exc),
+            "expected_offset_bytes": offset, "expected_size_bytes": size,
+        }
     if len(data) != size:
-        return {"present": False, "reason": "short read from OPS"}
+        return {
+            "present": True, "identity_status": "unknown", "read_ok": False,
+            "read_error": "short-read-from-OPS",
+            "expected_offset_bytes": offset, "expected_size_bytes": size,
+            "actual_bytes_read": len(data),
+        }
     parsed = parse_boot_image(data)
     parsed.update({
         "present": True,
+        "read_ok": True,
         "extraction": {
             "source": OPS_200908_REL.as_posix(),
             "settings": SETTINGS_200908_REL.as_posix(),
             "offset_bytes": offset,
             "size_bytes": size,
+            "actual_bytes_read": len(data),
             "expected_sha256_field": expected,
+            "expected_sha256_scope": "4KiB-padded-package-boot-image",
             "expected_is_4k_padded": parsed["sha256_4k_padded"] == expected,
-            "raw_hash_matches_expected": parsed["sha256_raw"] == expected,
-            "padded_hash_matches_expected": parsed["sha256_4k_padded"] == expected,
+            "raw_exact_range_sha256": parsed["sha256_raw"],
+            "padded_4k_sha256": parsed["sha256_4k_padded"],
+            "raw_hash_matches_package_metadata": parsed["sha256_raw"] == expected,
+            "padded_hash_matches_package_metadata": parsed["sha256_4k_padded"] == expected,
+        },
+        "hash_scopes": {
+            "ops_boot_exact_bytes": {
+                "length_bytes": size,
+                "sha256": parsed["sha256_raw"],
+                "purpose": "compare only with exactly this many bytes from boot partition start",
+            },
+            "ops_boot_4k_padded": {
+                "length_bytes": size + (-size % 4096),
+                "sha256": parsed["sha256_4k_padded"],
+                "purpose": "OPS package metadata only; not a device comparison hash",
+            },
+            "whole_boot_partition": {
+                "length_bytes": partition_bytes or None,
+                "sha256": None,
+                "purpose": "must be reported separately if collected; not equivalent to boot image bytes",
+            },
+        },
+        "device_comparison_contract": {
+            "device": "/dev/block/by-name/boot",
+            "offset_bytes": 0,
+            "length_bytes": size,
+            "sha256": parsed["sha256_raw"],
+            "verify_actual_read_length_bytes": size,
+            "whole_partition_hash_is_not_equivalent": True,
+            "padded_4k_hash_is_not_for_device_comparison": True,
         },
     })
     return parsed
@@ -253,32 +369,42 @@ def historical_recorded_fingerprint(progress: Path) -> dict | None:
 
 def audit(root: Path) -> dict:
     capture_dir = root / CAPTURE_REL
-    capture = scan_capture_kernel_metadata(capture_dir)
+    capture = scan_capture_kernel_metadata(capture_dir) if capture_dir.is_dir() else {
+        "present": False, "same_boot_kernel_identity_proven": False,
+        "linux_version_observed": None, "fingerprint_observed": None,
+        "boot_id_sha256": None, "uname_observed": False,
+        "config_observed": False, "boot_sha256_observed": False,
+    }
 
-    hist = {"present": False}
-    hist_bytes = read_optional(root / HISTORICAL_DMESG_REL)
+    hist = {"present": False, "identity_status": "unknown"}
+    hist_bytes, hist_error = safe_read(root / HISTORICAL_DMESG_REL)
     if hist_bytes is not None:
         first_lines = b"\n".join(hist_bytes.splitlines()[:40])
         hist = {
             "present": True,
+            "identity_status": "parsed_reference_not_same_boot",
             "sha256": sha256(hist_bytes),
             "linux_version": parse_linux_version(first_lines),
             "role": "historical_ramoops_reference_only",
             "same_boot_as_b3e": False,
         }
+    elif hist_error is not None:
+        hist = {"present": True, "identity_status": "unknown",
+                "read_error": hist_error}
 
     ops = root / OPS_200908_REL
     settings = root / SETTINGS_200908_REL
-    ops_boot = (
-        find_ops_boot(settings, ops) if ops.is_file() and settings.is_file()
-        else {"present": False, "reason": "OPS or settings.xml absent"}
-    )
+    if ops.is_file() and settings.is_file():
+        ops_boot = find_ops_boot(settings, ops)
+    else:
+        ops_boot = {"present": False, "identity_status": "unknown",
+                    "reason": "OPS or settings.xml absent"}
     if ops_boot.get("present"):
         ops_boot["role"] = "200908_rescue_ops_boot_candidate_not_live_backup"
         ops_boot["same_boot_proven"] = False
 
-    ota_boot = {"present": False}
-    ota_bytes = read_optional(root / OTA_BOOT_REF_REL)
+    ota_boot = {"present": False, "identity_status": "unknown"}
+    ota_bytes, ota_error = safe_read(root / OTA_BOOT_REF_REL)
     if ota_bytes is not None:
         ota_boot = parse_boot_image(ota_bytes)
         ota_boot.update({
@@ -286,17 +412,26 @@ def audit(root: Path) -> dict:
             "role": "201203_ota_boot_reference_not_current_200908_fingerprint",
             "same_boot_proven": False,
         })
+    elif ota_error is not None:
+        ota_boot = {"present": True, "identity_status": "unknown",
+                    "read_error": ota_error}
 
-    vendor_dtb = read_optional(root / VENDOR_DTB_REL)
+    vendor_dtb, dtb_error = safe_read(root / VENDOR_DTB_REL)
     dtb = {
-        "present": vendor_dtb is not None,
+        "present": vendor_dtb is not None or dtb_error is not None,
+        "identity_status": "reference_only" if vendor_dtb is not None else "unknown",
         "sha256": sha256(vendor_dtb) if vendor_dtb is not None else None,
+        "read_error": dtb_error,
         "matches_ops_200908_boot_embedded_dtb": bool(
             vendor_dtb is not None and ops_boot.get("embedded_dtb_sha256") == sha256(vendor_dtb)
         ),
     }
 
-    lineage = parse_lineage_source(root / LINEAGE_REL)
+    try:
+        lineage = parse_lineage_source(root / LINEAGE_REL)
+    except OSError as exc:
+        lineage = {"present": True, "read_error": str(exc),
+                   "role": "reference_only_unreadable"}
     progress_fp = historical_recorded_fingerprint(root / PROGRESS_REL)
 
     return {
@@ -310,6 +445,8 @@ def audit(root: Path) -> dict:
             "vendor_dtb_reference": dtb,
         },
         "lineage_source_reference": lineage,
+        "official_q10_source_reference": OFFICIAL_Q10_SOURCE_REFERENCE,
+        "probe_build_judgment": PROBE_BUILD_JUDGMENT,
         "project_history_fingerprint_record": progress_fp,
         "current_baseline": {
             "kernel_identity": "unknown",
@@ -323,12 +460,15 @@ def audit(root: Path) -> dict:
             ),
         },
         "minimal_readonly_acquisition_when_authorised": [
-            "adb shell getprop ro.build.fingerprint; getprop ro.bootimage.build.fingerprint; getprop ro.build.display.id; getprop ro.build.version.incremental",
-            "adb shell uname -a; cat /proc/version; cat /proc/cmdline",
-            "adb shell 'sha256sum /sys/firmware/fdt /dev/block/by-name/boot 2>/dev/null || true'",
+            "adb shell 'getprop ro.build.fingerprint; getprop ro.bootimage.build.fingerprint; getprop ro.build.display.id; getprop ro.build.version.incremental'",
+            "adb shell 'uname -a; cat /proc/version; cat /proc/cmdline'",
+            "adb shell 'sha256sum /sys/firmware/fdt; cat /sys/firmware/devicetree/base/model; cat /sys/firmware/devicetree/base/compatible'",
+            "adb shell 'dd if=/dev/block/by-name/boot bs=22345000 count=1 2>/dev/null | wc -c'  # must report 22345000",
+            "adb shell 'dd if=/dev/block/by-name/boot bs=22345000 count=1 2>/dev/null | sha256sum'  # compare with raw exact-range OPS SHA-256 only",
             "adb shell 'zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_FTRACE; zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_KPROBES; zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_BPF_SYSCALL; zcat /proc/config.gz 2>/dev/null | sha256sum'",
             "adb shell 'cat /proc/modules; ls -l /vendor/lib/modules 2>/dev/null; sha256sum /vendor/lib/modules/*.ko 2>/dev/null || true'",
-            "record SHA-256 of /proc/sys/kernel/random/boot_id together with all replies from the same boot",
+            "adb shell 'sha256sum /proc/sys/kernel/random/boot_id'",
+            "record every reply with the same boot_id digest; do not hash the whole boot partition or use the 4KiB-padded OPS hash for the device comparison",
         ],
     }
 

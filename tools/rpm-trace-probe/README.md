@@ -35,25 +35,42 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
 - No standalone `.ko` files are extracted under `img`; the boot ramdisk has no
   modules.  Vendor modules remain inside the OPS/OTA vendor sparse images and
   their vermagic has not been verified.
-- No matching kernel source/toolchain for the live device is locally proven:
-  vendor builds used GCC 4.9.x; Windows has only the project-local Zig 0.17.1
-  helper, and the Mac has Apple clang/ld.lld but no aarch64-linux-gnu-gcc or
-  Android kernel toolchain.
+- Official OnePlus Q10 source reference: `OnePlusOSS/android_kernel_oneplus_msm8998`
+  branch `oneplus/QC8998_Q_10.0`, commit
+  `2103804389449d228b7b1080b99ccdbab7148668` has Makefile `4.4.205`.
+  Its `drivers/soc/qcom/rpm-smd.c` (`2dd8fd79…`) and
+  `include/trace/events/trace_rpm_smd.h` (`5610b4fe…`) are byte-identical to
+  the local reference files; the PVT1 DTS hash also matches.  This is the
+  right source candidate for a future exact-source build, but it is not proof
+  that the B3e boot used that tree.
+- No matching kernel toolchain for the live device is locally proven:
+  package builds used GCC 4.9.x 20150123; Windows has only the project-local
+  Zig 0.17.1 helper, and the Mac has Apple clang/ld.lld but no
+  aarch64-linux-gnu-gcc or Android kernel toolchain.
 
 `scripts/cheeseburger_android_kernel_baseline_audit.py` reproduces the JSON on
 a host that has the external `img/` artifacts.  Before a kernel build, run the
 minimal read-only checklist listed in `minimal_readonly_acquisition_when_authorised`
-in that JSON (fingerprint, `uname`, `/proc/version`, `/proc/config.gz` hash and
-flags, `/sys/firmware/fdt` + boot partition hash, `/proc/modules` and module
-hashes) on the same boot, with explicit user authorization.
+in that JSON on the same boot, with explicit user authorization.  The boot
+comparison is exact: read exactly 22,345,000 bytes from offset 0 and compare
+raw SHA-256 `283ceff4…`; the whole 64 MiB partition hash and the 4 KiB-padded
+OPS hash are different scopes and must be reported separately.
+
+On 2026-12-29 the ADB check returned `16149951 offline`; no live device
+metadata was collected.  `probe_build_judgment.build_now` is therefore false:
+the build direction is technically valuable (official 4.4.205 source and
+patch target files are aligned), but not justified until same-boot boot/config
+identity and vendor module/toolchain compatibility are verified.
 
 ## Passive trace patch
 
 `lineage-9932c9e3-passive-trace.patch` applies cleanly to the fixed reference
-source tree (`git apply --check` covered by host tests).  It is a draft for a
-future exact-source build, not a claim that this source matches the live
-device.  It adds only passive tracepoints and does not alter RPM send, wait,
-ACK, delete, return, or error behavior:
+source tree (`git apply --check` covered by host tests).  The two target files
+are byte-identical to the official OnePlus Q10 4.4.205 branch at commit
+`2103804389449d228b7b1080b99ccdbab7148668`, so the same hunk is the reviewable
+draft for that source candidate; it is not yet a claim that the live device
+matches it.  It adds only passive tracepoints and does not alter RPM send,
+wait, ACK, delete, return, or error behavior:
 
 - `rpm_smd_wait_add(msg_id, delete_on_ack, rc)`: logs the result of
   `msm_rpm_add_wait_list()`, including allocation failure.
@@ -95,6 +112,11 @@ patch and classifies each message id:
 - Evidence class is explicit: `synthetic_fixture`, `captured_legacy`, or
   `captured_probe`.  Only a captured probe with matching kernel identity and
   complete capture can set `runtime_eligible=true`.
+- Capture integrity requires a non-missing, non-empty, fully parsed CPU-stats
+  file with all 8 CPU blocks.  Missing stats, blank/malformed stats, incomplete
+  CPU blocks, overrun, or any dropped/commit-overrun counter all force
+  `capture_incomplete`.  Passing `--lost-events 0` cannot override raw stats;
+  a mismatch is reported and remains ineligible.
 
 Example legacy validation:
 

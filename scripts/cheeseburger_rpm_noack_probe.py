@@ -122,22 +122,53 @@ def parse_trace_text(text: str) -> list[dict]:
     return events
 
 
-def parse_stats_text(text: str) -> dict:
+def parse_stats_text(text: str, expected_blocks: int = 8) -> dict:
     pattern = re.compile(
         r"entries:\s*(\d+)\s*\noverrun:\s*(\d+)\s*\n"
         r"commit overrun:\s*(\d+)\s*\nbytes:\s*(\d+)\s*\n"
         r"oldest event ts:\s*[0-9.]+\s*\nnow ts:\s*[0-9.]+\s*\n"
         r"dropped events:\s*(\d+)\s*\nread events:\s*(\d+)"
     )
-    totals = {"entries": 0, "overrun": 0, "commit_overrun": 0,
-              "dropped_events": 0, "read_events": 0}
-    for m in pattern.finditer(text):
-        totals["entries"] += int(m.group(1))
-        totals["overrun"] += int(m.group(2))
-        totals["commit_overrun"] += int(m.group(3))
-        totals["dropped_events"] += int(m.group(5))
-        totals["read_events"] += int(m.group(6))
-    return totals
+    result = {
+        "present": bool(text.strip()),
+        "parse_ok": False,
+        "blocks": 0,
+        "expected_blocks": expected_blocks,
+        "complete": False,
+        "parse_error": None,
+        "entries": 0,
+        "overrun": 0,
+        "commit_overrun": 0,
+        "dropped_events": 0,
+        "read_events": 0,
+        "lost_events": 0,
+    }
+    if not text.strip():
+        result["parse_error"] = "empty"
+        return result
+    matches = list(pattern.finditer(text))
+    if not matches:
+        result["parse_error"] = "no-complete-cpu-stats-block"
+        return result
+    norm_text = re.sub(r"\s+", "", text)
+    norm_matched = re.sub(r"\s+", "", "".join(m.group(0) for m in matches))
+    result["blocks"] = len(matches)
+    if norm_text != norm_matched:
+        result["parse_error"] = "unparsed-stats-content"
+        return result
+    for m in matches:
+        result["entries"] += int(m.group(1))
+        result["overrun"] += int(m.group(2))
+        result["commit_overrun"] += int(m.group(3))
+        result["dropped_events"] += int(m.group(5))
+        result["read_events"] += int(m.group(6))
+    result["lost_events"] = (result["overrun"] + result["commit_overrun"] +
+                             result["dropped_events"])
+    result["parse_ok"] = True
+    result["complete"] = (
+        expected_blocks > 0 and result["blocks"] == expected_blocks
+    )
+    return result
 
 
 def active_clock_from_text(text: str) -> str | None:
@@ -170,14 +201,36 @@ def _capture_checks(metadata: dict, events: list[dict]) -> tuple[bool, list[str]
             window[0] <= window[1]):
         reasons.append("missing-or-invalid-window")
         window = None
-    lost = metadata.get("lost_events")
-    if type(lost) is not int or lost < 0:
-        reasons.append("missing-or-invalid-lost-events")
-    elif lost != 0:
+    expected_cpus = metadata.get("expected_cpus")
+    if type(expected_cpus) is not int or expected_cpus <= 0:
+        reasons.append("missing-or-invalid-expected-cpu-count")
+    if metadata.get("stats_present") is not True:
+        reasons.append("missing-cpu-stats")
+    if metadata.get("stats_parse_ok") is not True:
+        reasons.append("unparsed-or-empty-cpu-stats")
+    stats_blocks = metadata.get("stats_cpu_blocks")
+    if type(stats_blocks) is not int or stats_blocks < 0:
+        reasons.append("invalid-cpu-stats-block-count")
+    elif type(expected_cpus) is int and stats_blocks != expected_cpus:
+        reasons.append("incomplete-cpu-stats")
+    stats_lost = metadata.get("stats_lost_events")
+    if type(stats_lost) is not int or stats_lost < 0:
+        reasons.append("missing-or-invalid-stats-lost-events")
+    elif stats_lost != 0:
         reasons.append("nonzero-lost-events")
-    overrun = metadata.get("overrun")
-    if not (overrun is False or overrun == 0):
-        reasons.append("overrun-or-missing-overrun")
+    stats_overrun = metadata.get("stats_overrun")
+    if stats_overrun is not True and stats_overrun is not False and type(stats_overrun) is not int:
+        reasons.append("missing-or-invalid-stats-overrun")
+    elif bool(stats_overrun):
+        reasons.append("trace-overrun")
+    declared_lost = metadata.get("declared_lost_events")
+    if declared_lost is not None:
+        if type(declared_lost) is not int or declared_lost < 0:
+            reasons.append("invalid-declared-lost-events")
+        elif type(stats_lost) is int and declared_lost != stats_lost:
+            reasons.append("declared-lost-events-does-not-match-stats")
+    if metadata.get("declared_overrun") is True:
+        reasons.append("declared-overrun")
     if metadata.get("evidence_class") not in {
         "synthetic_fixture", "captured_legacy", "captured_probe"
     }:
@@ -385,6 +438,19 @@ def classify(events: list[dict], msg_ids: list[int] | None, metadata: dict) -> d
         "evidence_class": metadata.get("evidence_class", "unspecified"),
         "kernel_identity_matched": metadata.get("kernel_identity_matched") is True,
         "capture_integrity": {"ok": capture_ok, "reasons": reasons},
+        "capture_stats": {
+            "present": metadata.get("stats_present") is True,
+            "parse_ok": metadata.get("stats_parse_ok") is True,
+            "cpu_blocks": metadata.get("stats_cpu_blocks"),
+            "expected_cpus": metadata.get("expected_cpus"),
+            "complete": bool(
+                metadata.get("stats_parse_ok") is True
+                and metadata.get("stats_cpu_blocks") == metadata.get("expected_cpus")
+            ),
+            "lost_events": metadata.get("stats_lost_events"),
+            "overrun": metadata.get("stats_overrun"),
+            "declared_lost_events": metadata.get("declared_lost_events"),
+        },
         "transaction_count": len(transactions),
         "outcome_counts": dict(sorted(counts.items())),
         "runtime_eligible_count": sum(1 for x in transactions if x["runtime_eligible"]),
@@ -397,7 +463,7 @@ def audit_legacy_capture(capture_dir: Path) -> dict:
     trace_text = (capture_dir / "trace_raw.txt").read_text(encoding="utf-8", errors="replace")
     events = parse_trace_text(trace_text)
     stats = parse_stats_text((capture_dir / "trace_stats_raw.txt").read_text(
-        encoding="utf-8", errors="replace"))
+        encoding="utf-8", errors="replace"), expected_blocks=8)
     clock = active_clock_from_text((capture_dir / "capture_start.txt").read_text(
         encoding="utf-8", errors="replace"))
     window = capture_window_from_markers(events)
@@ -411,8 +477,12 @@ def audit_legacy_capture(capture_dir: Path) -> dict:
         "boot_id": boot_id,
         "trace_clock": clock,
         "window": window,
-        "lost_events": stats["overrun"] + stats["commit_overrun"] + stats["dropped_events"],
-        "overrun": bool(stats["overrun"] + stats["commit_overrun"]),
+        "expected_cpus": 8,
+        "stats_present": True,
+        "stats_parse_ok": stats["parse_ok"],
+        "stats_cpu_blocks": stats["blocks"],
+        "stats_lost_events": stats["lost_events"],
+        "stats_overrun": bool(stats["overrun"] + stats["commit_overrun"]),
         "evidence_class": "captured_legacy",
         "kernel_identity_matched": False,
     }
@@ -440,6 +510,7 @@ def main() -> int:
                     help="use CAPTURE_BEGIN/END trace markers when no --window is given")
     ap.add_argument("--boot-id")
     ap.add_argument("--window", nargs=2, type=float)
+    ap.add_argument("--expected-cpus", type=int, default=8)
     ap.add_argument("--lost-events", type=int)
     ap.add_argument("--overrun", action="store_true")
     ap.add_argument("--evidence-class", choices=[
@@ -455,8 +526,9 @@ def main() -> int:
         if args.trace is None or args.boot_id is None:
             ap.error("--trace and --boot-id are required unless --legacy-capture-dir is used")
         events = parse_trace_text(args.trace.read_text(encoding="utf-8", errors="replace"))
-        stats_text = args.stats.read_text(encoding="utf-8", errors="replace") if args.stats else ""
-        stats = parse_stats_text(stats_text)
+        stats_present = args.stats is not None and args.stats.is_file()
+        stats_text = args.stats.read_text(encoding="utf-8", errors="replace") if stats_present else ""
+        stats = parse_stats_text(stats_text, expected_blocks=args.expected_cpus)
         clock = active_clock_from_text(
             args.config.read_text(encoding="utf-8", errors="replace")
         ) if args.config else None
@@ -466,10 +538,15 @@ def main() -> int:
             "boot_id": args.boot_id,
             "trace_clock": clock,
             "window": window,
-            "lost_events": args.lost_events if args.lost_events is not None else (
-                stats["overrun"] + stats["commit_overrun"] + stats["dropped_events"]
-            ),
-            "overrun": bool(args.overrun or stats["overrun"] + stats["commit_overrun"]),
+            "expected_cpus": args.expected_cpus,
+            "stats_present": stats_present,
+            "stats_parse_ok": stats["parse_ok"] if stats_present else False,
+            "stats_cpu_blocks": stats["blocks"] if stats_present else 0,
+            "stats_lost_events": stats["lost_events"] if stats_present else None,
+            "stats_overrun": bool(stats["overrun"] + stats["commit_overrun"])
+                if stats_present else None,
+            "declared_lost_events": args.lost_events,
+            "declared_overrun": args.overrun,
             "evidence_class": args.evidence_class,
             "kernel_identity_matched": args.kernel_identity_matched,
         }
