@@ -59,8 +59,10 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
   Linux x86_64 ELF).  It cannot execute natively on Windows; in WSL its
   Python wrapper reported `real-aarch64-linux-android-gcc (GCC) 4.9.x
   20150123 (prerelease)` and a trivial aarch64 C object compiled successfully.
-  No kernel/module/image build was run.  The passive trace patch passes
-  `git apply --check` in the official Q10 tree.
+  The passive trace patch passes `git apply --check` in the official Q10 tree.
+  A later WSL offline build of the unpatched and patched official tree
+  succeeded (see "Offline kernel build verification" below); no bootable
+  image was produced.
 
 `scripts/cheeseburger_android_kernel_baseline_audit.py` reproduces the JSON on
 a host that has the external `img/` artifacts.  Before a kernel build, run the
@@ -86,12 +88,71 @@ metadata cannot retroactively identify B3e.
 Unprivileged ADB could not read the boot partition (`dd` printed Permission
 denied), `/sys/firmware/fdt`, `/proc/cmdline`, `/proc/bootloader_log`, or
 vendor module files.  Therefore the installed boot image raw hash remains
-`unknown`; the exact 22,345,000-byte comparison could not be performed.
-`probe_build_judgment.build_now` remains false, while
-`ready_for_next_compile_review` is true because official source, GCC 4.9
-toolchain, patch applicability, and vendor-module vermagic/MODVERSIONS shape
-are now prepared.  Remaining build blockers are installed-boot provenance,
-current-kernel signing-key/exported-CRC verification, and a native Linux build.
+`unknown`.  The two candidate lengths are distinct: the 200908 OPS boot
+candidate is 22,345,000 B (`283ceff4...` raw); the 201203 OTA boot reference
+is 22,340,904 B (`453ccf0c...` raw).  The running `/proc/version` string
+matches the 201203 reference, while the system fingerprint still says 200908;
+neither candidate is a live boot-partition readback.
+`probe_build_judgment.build_now` remains false.  Official source, the GCC 4.9
+toolchain, patch applicability, vendor-module vermagic/MODVERSIONS shape, and
+a full offline kernel/module compile are now verified.  Remaining blockers for
+any bootable image are installed-boot provenance, a reviewed vendor-module
+signing-key trust plan under `MODULE_SIG_FORCE=y`, and boot-image packaging,
+cmdline/ramdisk pairing and signing review (see below).
+
+## Offline kernel build verification (2026-12-29)
+
+Done in WSL Linux filesystem only; no device access, no image packaging.
+
+- Source: official `OnePlusOSS/android_kernel_oneplus_msm8998`, branch
+  `oneplus/QC8998_Q_10.0`, commit
+  `2103804389449d228b7b1080b99ccdbab7148668` (Makefile `4.4.205`).
+- Toolchain: GCC 4.9 prebuilt commit
+  `5e030eafe024784a73cdf47e6936ac0dbfc763dc`, wrapper shebang adjusted for
+  WSL and a `python3` shim on `PATH`.
+- Config: exact current-device `/proc/config.gz` (`683da4a4...` raw, `639ced4a...`
+  gzip).  `olddefconfig` produced 0 diff lines; `kernelrelease`
+  `4.4.205-perf+` for both builds.
+- First blocker: host GCC 13 default `-fno-common` broke `scripts/dtc/dtc`
+  (`multiple definition of yylloc`).  Worked around only with
+  `HOSTCFLAGS=-fcommon`; `CONFIG_MODULE_SIG_FORCE` and `CONFIG_MODVERSIONS`
+  were **not** disabled.
+- Command (both builds):
+  `PATH=/home/ls/ios16/toolbin:$PATH make -C <source> O=<out> ARCH=arm64
+  CROSS_COMPILE=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android-
+  HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules`
+
+| Artifact | Unpatched | Probe (passive trace patch) |
+| --- | --- | --- |
+| `vmlinux` bytes | 280,935,736 | 280,983,576 |
+| `vmlinux` SHA-256 | `257668c9...` | `19b702d0...` |
+| `System.map` SHA-256 | `41640813...` | `9163a904...` |
+| `Module.symvers` SHA-256 | `496d8e83...` | `496d8e83...` (identical) |
+| `rpm-smd.o` SHA-256 | — | `8fd7e08f...` (596,944 B) |
+
+All five tracepoints (`rpm_smd_wait_add`, `rpm_smd_send_result`,
+`rpm_smd_ack_process`, `rpm_smd_glink_rx_filtered`, `rpm_smd_wait_return`) are
+present in both the compiled `rpm-smd.o` and the linked probe `vmlinux`
+(including `__tracepoint_*`, `perf_trace_*`, `trace_event_raw_event_*`
+symbols).  The patch does not change exported-symbol CRCs.
+
+Vendor-module CRC audit against the rebuilt `Module.symvers`:
+
+- 200908 OPS vendor modules: `qca_cld3_wlan.ko` 423/423,
+  `wil6210.ko` 220/220, `msm_11ad_proxy.ko` 83/83 matched, 0 mismatch,
+  0 missing.
+- 201203 OTA vendor modules: 423/423, 220/220, 83/83 matched likewise.
+
+This is CRC compatibility only, not signature trust and not proof of what is
+installed on the phone.  The vendor modules are PKCS#7 signed by build-time
+keys (`E8:E3:D2:...` for 200908, `F5:0A:C7:...` for 201203); the rebuilt kernel
+generated its own key (`D0:6C:B8:...`) and `CONFIG_MODULE_SIG_FORCE=y` is still
+on, so the stock vendor modules would not be trusted by the rebuilt kernel by
+default.  No `MODULE_SIG`/`MODVERSIONS` check was disabled to make this pass.
+Machine-readable details:
+`offline-kernel-build-audit-20261229.json` and
+`ota-201203-vendor-module-audit-20261229.json`.  The live boot-partition hash
+remains `unknown` (unprivileged ADB cannot read it).
 
 ## Passive trace patch
 

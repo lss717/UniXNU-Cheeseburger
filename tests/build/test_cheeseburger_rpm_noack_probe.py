@@ -511,6 +511,31 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         self.assertTrue(prep["build_judgment"]["ready_for_next_compile_review"])
         self.assertFalse(prep["build_judgment"]["build_now"])
 
+    def test_offline_kernel_build_and_module_crc_audit(self):
+        data = json.loads((ROOT / "tools/rpm-trace-probe/offline-kernel-build-audit-20261229.json")
+                          .read_text(encoding="utf-8"))
+        self.assertTrue(data["probe_build"]["tracepoints_present_in_linked_vmlinux"])
+        self.assertEqual(set(data["probe_build"]["tracepoints_present_in_rpm_smd_object"]),
+                         {"rpm_smd_wait_add", "rpm_smd_send_result",
+                          "rpm_smd_ack_process", "rpm_smd_glink_rx_filtered",
+                          "rpm_smd_wait_return"})
+        self.assertEqual(data["baseline_build"]["module_symvers_sha256"],
+                         data["probe_build"]["module_symvers_sha256"])
+        for group in ("200908_ops_vendor_modules", "201203_ota_vendor_modules"):
+            for row in data["module_crc_compatibility"][group].values():
+                self.assertEqual(row["crc_matched"], row["entries"])
+                self.assertEqual(row["mismatched"], 0)
+                self.assertEqual(row["missing"], 0)
+        self.assertFalse(data["signature_trust"]["vendor_modules_trusted_by_default_in_rebuilt_kernel"])
+        self.assertFalse(data["judgment"]["ready_for_image_packaging"])
+        ota = json.loads((ROOT / "tools/rpm-trace-probe/ota-201203-vendor-module-audit-20261229.json")
+                         .read_text(encoding="utf-8"))
+        self.assertEqual(len(ota["modules"]), 3)
+        for row in ota["modules"].values():
+            self.assertEqual(row["crc_mismatched"], 0)
+            self.assertEqual(row["crc_missing"], 0)
+            self.assertEqual(row["sig_key"], "F5:0A:C7:D6:9A:8E:68:B0")
+
     def test_baseline_audit_reproduces_when_external_inputs_present(self):
         ops = ROOT.parent / baseline_audit.OPS_200908_REL
         settings = ROOT.parent / baseline_audit.SETTINGS_200908_REL
