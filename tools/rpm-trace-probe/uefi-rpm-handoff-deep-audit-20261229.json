@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-handoff-deep-audit",
+  "date": "2026-12-29",
+  "base_audit": "uefi-rpm-handoff-audit-20261229.json",
+  "base_audit_sha256": "de68205a89b5320e40d65d3f6bee6d0fe39e1feb899bf37ba76b2ac61a8be7ea",
+  "scope": "offline static audit; no device, UEFI execution, MMIO, RPM/SCM, image build, or boot",
+  "deep_audit": {
+    "round": "R2.14 deeper GlinkDxe RX/poll and DxeCore EBS dispatch audit",
+    "glink_rx_and_poll_control_flow": {
+      "open_config": {
+        "strings_in_0x4c18": "glink_ssr (name), rpm (edge), RPM (transport)",
+        "state_variable": "stack word initialized to 1 (GLINK_LOCAL_DISCONNECTED) at 0x4c60; its address is stored in the open config at sp+0x20",
+        "callback_slots": {
+          "0x4c04": "pure ret (no data/state work)",
+          "0x4c08": "pure ret (no data/state work)",
+          "0x4c0c": "writes w2 to [x1]; used as notify_state(handle, priv, event), with event 0 = GLINK_CONNECTED",
+          "0x4c14": "pure ret"
+        }
+      },
+      "connect_wait": {
+        "loop": "0x4cf4..0x4d08 waits until the state word becomes 0; while nonzero it calls helper 0x3c68(handle) repeatedly",
+        "timeout": "none in callback",
+        "state_observed": "only GLINK_CONNECTED via 0x4c0c; non-connected/error state has no distinct recorded result"
+      },
+      "tx_then_poll": {
+        "tx": "0x4d20 calls glink_txv path 0x34b0 with word0=0 and length=0x30; if return != 0 it retries forever",
+        "post_tx_loop": "0x4d28..0x4d30 calls helper 0x3d20 while it returns true; 0x3d20 invokes [channel+0x48]+0x98 and returns true iff the low byte of that callback result is zero",
+        "timeout": "none; no deadline, retry limit, or error classification",
+        "response_match": "none; no comparison to cleanup_done_msg version/response/seq_num or to the apss name"
+      },
+      "rx_intent": "No call to glink_queue_rx_intent (0x3654) exists in 0x4c18; the only 0x3654 call in GlinkDxe is the EFI protocol wrapper at 0x1670.",
+      "cleanup_close": "No glink_close (0x33e4) call on the glink_ssr handle after the cleanup TX.",
+      "what_can_be_distinguished": {
+        "local_glink_txv_accepted": "yes (return 0)",
+        "matching_cleanup_done_from_apss": "no; RX callback is a no-op and no response payload is parsed",
+        "timeout": "no; loops have no deadline and no failure record",
+        "remote_or_channel_close": "no; no close/ack state is recorded and glink_ssr is never closed",
+        "explanation": "The callback can only tell that glink_txv returned 0 and that the transport poll helper eventually returned a nonzero low byte (or a nonzero glink_open status). It cannot attribute that event to a matching CLEANUP_DONE, cannot distinguish an event from an error, and records nothing for XNU."
+      }
+    },
+    "dxe_core_rebuildability_and_ebs_order": {
+      "embedded_dxe_core": {
+        "offset_in_expanded_dxe": 1036,
+        "offset_hex": "0x40c",
+        "size": 344064,
+        "sha256": "9369a8f9f9e59ae0746073aada9c4de38e7a7650479fa5d5825e78d4dc993d6e",
+        "build_path_string": "/Users/lss/ios16/UniXNU-gpu/out/feeds/edk2-msm8998-186b2512/workspace/Build/cheeseburger/DEBUG_CLANG38/AARCH64/MdeModulePkg/Core/Dxe/DxeMain/DEBUG/DxeCore.dll"
+      },
+      "source_available": {
+        "feed_path": "/Users/lss/ios16/UniXNU-gpu/out/feeds/edk2-msm8998-186b2512 (also present under UniXNU/out/feeds/edk2-msm8998-186b2512)",
+        "feed_commit": "c4cf20d68584d58553a45776f9273d59e026387b",
+        "edk2_submodule": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
+        "edk2_platforms_submodule": "35a84b1838baacf0d470e76fb68a6ade30413450",
+        "build_output": "workspace/Build/cheeseburger/DEBUG_CLANG38/AARCH64/MdeModulePkg/Core/Dxe/DxeMain/DEBUG/DxeCore.efi",
+        "build_output_sha256": "9369a8f9f9e59ae0746073aada9c4de38e7a7650479fa5d5825e78d4dc993d6e",
+        "source_file_sha256": {
+          "Event.c": "596d2e178a6decd98d81e508fb04bbe531ad2559ce49a6233acd559ffd240a25",
+          "DxeMain.c": "0714d88f6e75a68c1be158fa7637ab876e5f3e5efa0c4fda3d73c45f9298dc4a",
+          "Tpl.c": "88c02ea9fe360ccefb16ba9d24c6a54dfa7018a361e8b97cffb5c48415da56fa",
+          "Library.c": "06530fb08ec47db878d16ea148605f683b48e948d0f764f8d51724056bc81bae"
+        },
+        "rebuildable": "yes, exact source checkout and matching built DxeCore.efi are present; not rebuilt in this round"
+      },
+      "symbols_rva": {
+        "CoreExitBootServices": "0x2bc0",
+        "CoreCreateEventEx": "0x40f0",
+        "CoreDispatchEventNotifies": "0x4130",
+        "CoreNotifyEvent": "0x42b0",
+        "CoreNotifySignalList": "0x4360",
+        "CoreSignalEvent": "0x4490"
+      },
+      "event_semantics": {
+        "create_event": "CoreCreateEventInternal maps gEfiEventExitBootServicesGuid to EVT_SIGNAL_EXIT_BOOT_SERVICES (Event.c:402-406) and uses InsertHeadList on gEventSignalQueue for EVT_NOTIFY_SIGNAL (Event.c:488-493).",
+        "terminate_map_then_signal": "CoreExitBootServices calls CoreTerminateMemoryMap before CoreNotifySignalList(gEfiEventExitBootServicesGuid) (DxeMain.c:780 then 794; binary RVAs 0xc3a0 and 0x4360). Thus the final memory map is already fixed when these callbacks run.",
+        "signal_and_dispatch": "CoreNotifySignalList walks gEventSignalQueue from Head->ForwardLink (head to tail = newest registered first), calls CoreNotifyEvent which appends to gEventQueue[NotifyTpl]; CoreReleaseEventLock restores TPL and CoreRestoreTpl dispatches gEventQueue via CoreDispatchEventNotifies (Event.c:238-257,205-229; Tpl.c:122-134).",
+        "same_tpl_order": "Both GlinkDxe and NpaDxe register at TPL 8 (TPL_CALLBACK) with EVT_NOTIFY_SIGNAL and the ExitBootServices group GUID. With the exact EDK2 code above, callbacks run in reverse registration order for equal TPL.",
+        "registration_order_argument": "NpaDxe init at 0xdb58 calls 0x107f4 to locate GLINK protocol GUID 3bfcf64d-00cd-41cb-bea5-a76c3a243ded; missing protocol follows the DEBUG assert/dead-loop path at 0xdd0c..0xdd5c before NpaDxe creates its event at 0x1624. GlinkDxe installs that protocol in its driver entry 0x14c0..0x14e4 and creates its event 0x14b8. Therefore GlinkDxe event creation precedes NpaDxe, and NpaDxe callback 0x1548 executes before GlinkDxe callback 0x4c18 under this build.",
+        "callback_return": "EFI_EVENT_NOTIFY is void; CoreDispatchEventNotifies invokes Event->NotifyFunction(Event, Context) and discards any return. No callback status, return code, or ordering record is stored in UEFI memory.",
+        "limits": "The ordering argument is static for this exact FD/build. It does not prove the cleanup was acknowledged, that the AP FIFO was drained, or that no TZ/HYP writer exists; other callbacks at other TPLs may also run, but they do not change these two callbacks relative order."
+      }
+    },
+    "passive_observation_design": {
+      "feasible_with_existing_feed_alone": false,
+      "blocker": "DxeCore source/build is available, but the feed has only prebuilt GlinkDxe.efi/NpaDxe.efi and their INF/depex; GLinkLib/core/src/glink_api.c, xport_rpm.c, NpaDxe rpm_mq.c, and rpm protocol source are not present. A separate observer DXE driver cannot read GlinkDxe private glink_ssr handle/RX result or NpaDxe queue state; it could only record that its own EBS callback ran, which is not cleanup proof.",
+      "minimum_missing_products": [
+        "Reviewed GLinkLib/GlinkDxe source or vendor build tree containing core/src/glink_api.c, core/src/glink_core_if.c, xport_rpm/src/xport_rpm.c and xport_rpm_config.c",
+        "Reviewed NpaDxe source or a platform-supported hook for rpm_flush/ACK completion and channel teardown order",
+        "Build/sign/repack path for the exact FD and a DarwinBoot ADT placeholder for the record (default-off)"
+      ],
+      "design_if_source_available": {
+        "1_reserve_before_final_map": "Allocate a fixed 4 KiB EfiRuntimeServicesData buffer in the reviewed producer DriverEntry (or otherwise before CoreTerminateMemoryMap); zero it and expose physical address/size through a dedicated protocol GUID. Verify it does not overlap kernel window, ADT tree, inputs or other reserved ranges.",
+        "2_arm_from_darwinboot": "Before ExitBootServices, DarwinBoot locates the protocol, validates the buffer range against the current map, creates a boot nonce, writes {magic, version, nonce, armed=1, generation} into it, and records the producer protocol/buffer identity in its own loader context.",
+        "3_ebs_callback_behavior": "At the ExitBootServices callback, perform no allocation/map mutation (final map already terminated). If source is integrated, queue an RX intent, send GLINK_SSR_DO_CLEANUP(apss), wait with a bounded monotonic deadline for a parsed cleanup_done_msg matching version/response/seq_num on the glink_ssr channel, and write only raw observed fields plus a terminal state (done_matched, timeout, send_failed, aborted, unknown) to the preallocated record. Do not claim success from txv returning 0, from any event, or from absence of an error.",
+        "4_retry_and_order": "CoreExitBootServices only signals the success EBS group after CoreTerminateMemoryMap succeeds; a stale MapKey signals gEventExitBootServicesFailedGuid and returns first (DxeMain.c:780-794). The producer record must be idempotent across retries and preserve the first terminal state. The same-TPL callback order can be recorded as {collection_order, sequence, each callback RVA/GUID/result=void} after source integration; no current binary writes such a record.",
+        "5_darwinboot_commit": "DarwinBoot already loads and patches the packed ADT Tree before ExitBootServices and writes RpmObservation before calling ExitBootServices (DarwinBoot.c:1690-1699). Add a post-ExitBootServices step (after line 1699 success, before DarwinEnter at line 1703/1714) that reads the preallocated record, validates magic/version/size/nonce/state/CRC and copies it into a pre-existing fixed-size ADT placeholder. Direct producer writes into ADT require passing the tree address to the producer before EBS; post-EBS copy is the safer default.",
+        "6_xnu_read": "XNU reads only the validated ADT record (or a pointer/size pair that points into the kernel window), requires exact nonce match, known version, full length and terminal state=matched_cleanup_done, and otherwise keeps the RPM handoff gate false. It must never infer success from a missing record, a truncated property, callback return, or a generic event.",
+        "7_no_alloc_after_final_map": "No AllocatePool/AllocatePages or dynamic ADT growth inside the EBS callback; all record space is reserved before CoreTerminateMemoryMap. Back-pressure/error paths write explicit timeout/unknown states into the reserved record."
+      },
+      "why_current_design_cannot_go_live": "Even with DxeCore source understood, the existing GlinkDxe callback has no RX callback payload parser, no RX intent, no timeout, no cleanup_done matching, and no result record; NpaDxe closes its GLINK channel without exposing the RPM queue completion. Therefore no XNU-side verifier can turn the current callbacks into proof of remote cleanup or absence of TZ/HYP writers."
+    }
+  }
+}

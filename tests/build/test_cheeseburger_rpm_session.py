@@ -137,7 +137,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             "class RpmSharedEntry", "acquireProduction",
-            "RpmSessionRole::Production", "ensureExclusive",
+            "bindAuthorizedProduction", "bindAuthorizedHandshake",
+            "enableProductionHandshakeOnly", "RpmSessionRole::Production", "ensureExclusive",
             "validForGrant", "releaseGrant", "sendVersionRequest",
             "SlotRefused", "QueueNotEmpty", "QueueInvalid", "QueueUnstable",
             "UnknownChannelData", "UnknownControl", "UnmatchedReply",
@@ -164,14 +165,14 @@ class RpmSessionArbiterTests(unittest.TestCase):
             '#include "CheeseburgerRpmProductionPortCore.h"',
             "static rpmshared::RpmSharedEntry gRpmSharedEntry(&gRpmSessionSlot",
             "gRpmSharedEntry.authorizeProduction(", "w1RpmA2b24SessionEnsure()",
-            "gRpmSharedEntry.bindAuthorizedProduction(",
+            "gRpmSharedEntry.bindAuthorizedHandshake(",
             "rpmsharedport::RpmProductionHandshakeRunner runner(",
             "rpmsharedport::RpmProductionPort",
             "gRpmSharedEntry.abandon()", "gRpmSharedEntry.lastBlocker()",
             "state.port.writeRefused()", "state.port.irqRefused()",
             "state.port.uncertain()", "w1RpmA2b24BackendWrite",
             "w1RpmA2b24BackendRead", "state->port.ops()",
-            "bindAuthorizedProduction(state.ops, state.layout)",
+            "bindAuthorizedHandshake(state.ops, state.layout)",
         ):
             self.assertIn(token, native)
 
@@ -183,7 +184,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertLess(fn.index("w1RpmA2b24SessionEnsure()"),
                         fn.index("w1RpmA2b24PortOpen(&state)"))
         self.assertLess(fn.index("w1RpmA2b24PortOpen(&state)"),
-                        fn.index("gRpmSharedEntry.bindAuthorizedProduction("))
+                        fn.index("gRpmSharedEntry.bindAuthorizedHandshake("))
+        self.assertNotIn("bindAuthorizedProduction(", fn)
         self.assertLess(fn.index("const bool clean = runner.finish();"),
                         fn.rindex("w1RpmA2b24PortClose(&state);"))
         self.assertLess(fn.index("(void)runner.finish();"),

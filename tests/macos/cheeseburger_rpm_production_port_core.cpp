@@ -175,14 +175,19 @@ struct Fixture {
 
 // Mirrors Native's order: authorize before any port open/map, then bind the
 // credential-carrying port.
-static void connectProduction(Fixture &f)
+static void connectHandshake(Fixture &f)
 {
     rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
     assert(f.entry.authorizeProduction(&blocker));
     assert(blocker == rpmslot::RpmSessionBlocker::None);
     assert(f.fake.write_calls == 0u);
     f.port.reset(&f.entry, f.backend.backend(), 0x778000u, 0x17911008u);
-    assert(f.entry.bindAuthorizedProduction(f.port.ops(), f.fake.layout));
+    assert(f.entry.bindAuthorizedHandshake(f.port.ops(), f.fake.layout));
+    // The slot/arbiter keeps the Production transport grant; the bound
+    // session is explicitly handshake-only and has no resource-submit lease.
+    assert(f.slot.validForGrant(rpmslot::RpmSessionRole::Production, f.entry.exclusiveGrant()));
+    assert(f.session.productionHandshakeOnly());
+    assert(!f.session.resourceSubmitEnabled());
     assert(f.fake.write_calls == 0u);
 }
 
@@ -269,7 +274,7 @@ static void test_w1_compatibility_and_production_refusal()
 static void test_normal_handshake_no_power_vote_and_release_order()
 {
     Fixture f(true);
-    connectProduction(f);
+    connectHandshake(f);
     assert(f.backend.backend_reads > 0u);   // queue gate is read-only
     assert(f.backend.backend_writes == 0u);
 
@@ -340,7 +345,7 @@ static void test_prebind_read_authorization_and_revoke_sentinel()
         assert(f.port.read32(&f.port, 0x40u) == 0x1234u);
         assert(f.backend.backend_reads == reads + 1u);
         assert(!f.port.readRefused());
-        assert(f.entry.bindAuthorizedProduction(f.port.ops(), f.fake.layout));
+        assert(f.entry.bindAuthorizedHandshake(f.port.ops(), f.fake.layout));
     }
 
     // Revoked before bind: the pre-bind gate must not touch the backend and
@@ -355,8 +360,8 @@ static void test_prebind_read_authorization_and_revoke_sentinel()
                                    f.entry.exclusiveGrant()));
         const uint32_t reads = f.backend.backend_reads;
         const uint32_t writes = f.backend.backend_writes;
-        assert(!f.entry.bindAuthorizedProduction(f.port.ops(),
-                                                 f.fake.layout));
+        assert(!f.entry.bindAuthorizedHandshake(f.port.ops(),
+                                                f.fake.layout));
         assert(f.entry.lastBlocker() ==
                rpmshared::RpmSharedBlocker::QueueInvalid);
         assert(f.port.readRefused());
@@ -371,7 +376,7 @@ static void test_prebind_read_authorization_and_revoke_sentinel()
 static void test_write_refusal_midframe_marks_uncertain_and_stops()
 {
     Fixture f(true);
-    connectProduction(f);
+    connectHandshake(f);
     f.backend.revoke_after_first_write = true;
 
     rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
@@ -458,7 +463,7 @@ static void test_write_refusal_midframe_marks_uncertain_and_stops()
 static void test_irq_failure_stops_without_retry()
 {
     Fixture f(true);
-    connectProduction(f);
+    connectHandshake(f);
     f.backend.fail_irq = true;
 
     rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
@@ -484,7 +489,7 @@ static void test_irq_failure_stops_without_retry()
 static void test_timeout_abandons_without_retry()
 {
     Fixture f(true);
-    connectProduction(f);
+    connectHandshake(f);
     rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
                                                        5000000ull);
     assert(runner.start(0u));
@@ -504,7 +509,7 @@ static void test_timeout_abandons_without_retry()
 static void test_unknown_channel_data_stops_handshake()
 {
     Fixture f(true);
-    connectProduction(f);
+    connectHandshake(f);
     rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
                                                        5000000ull);
     assert(runner.start(0u));
@@ -533,11 +538,114 @@ static void test_unknown_channel_data_stops_handshake()
     assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
 }
 
+static void test_handshake_bind_rejects_submit_and_elevation()
+{
+    Fixture f(true);
+    connectHandshake(f);
+
+    // No in-place promotion: ProductionHandshake is already active, so the
+    // full Production enabler must refuse and resourceSubmitEnabled stay false.
+    assert(f.session.enableProduction(true) == false);
+    assert(f.session.productionHandshakeOnly());
+    assert(!f.session.resourceSubmitEnabled());
+    assert(!f.session.productionTransport().valid());
+
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    driveToReady(f, runner);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
+    assert(f.session.productionHandshakeOnly());
+    assert(!f.session.resourceSubmitEnabled());
+
+    uint32_t request[kRpmRequestWordCount] = {};
+    assert(buildMxRequest(7u, MxSet::Active, MxKey::Level, 128u, request));
+    const uint32_t next_id = f.entry.nextWireMessageId();
+    const uint32_t active = f.entry.activeWireTransactions();
+    const uint32_t reserved = f.entry.reservedWireSlots();
+    const uint32_t writes = f.fake.write_calls;
+    const uint32_t reads = f.fake.read_calls;
+    const uint32_t irqs = f.fake.irq_calls;
+    const uint32_t tx_tail = f.fake.raw(f.fake.layout.tx);
+    const uint32_t tx_head = f.fake.raw(f.fake.layout.tx + 4u);
+
+    // SharedEntry's resource path and both wait policies must refuse before
+    // allocating an ID, changing the ledger, or touching TX/IRQ.
+    assert(!f.entry.submit(rpmshared::RpmConsumer::Bluetooth, request,
+                           kRpmRequestWordCount));
+    assert(f.entry.lastBlocker() ==
+           rpmshared::RpmSharedBlocker::TransportRefused);
+    assert(!f.entry.submitV0WithPolicy(
+        rpmshared::RpmConsumer::Bluetooth, request, kRpmRequestWordCount,
+        cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck,
+        &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest));
+    assert(f.entry.lastBlocker() ==
+           rpmshared::RpmSharedBlocker::TransportRefused);
+    assert(!f.entry.submitV0WithPolicy(
+        rpmshared::RpmConsumer::Bluetooth, request, kRpmRequestWordCount,
+        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait,
+        &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest));
+    assert(f.entry.lastBlocker() ==
+           rpmshared::RpmSharedBlocker::TransportRefused);
+
+    uint32_t token = 0x12345678u;
+    assert(!f.entry.reserveWireGroup(rpmshared::RpmConsumer::Bluetooth, 1u,
+                                     1u, &token));
+    assert(token == 0x12345678u);
+    assert(!f.entry.releaseWireGroup(rpmshared::RpmConsumer::Bluetooth, 1u));
+
+    // Even a direct session TX call for an MX frame is refused by the
+    // handshake-only role guard, not merely by SharedEntry's Open gate.
+    const RpmTxResult tx = f.session.sendFrame(request,
+                                               kRpmRequestWordCount * 4u);
+    assert(tx.reason == RpmTxReason::InvalidArgument);
+
+    assert(f.entry.nextWireMessageId() == next_id);
+    assert(f.entry.activeWireTransactions() == active);
+    assert(f.entry.reservedWireSlots() == reserved);
+    assert(f.fake.write_calls == writes);
+    assert(f.fake.read_calls == reads);
+    assert(f.fake.irq_calls == irqs);
+    assert(f.fake.raw(f.fake.layout.tx) == tx_tail);
+    assert(f.fake.raw(f.fake.layout.tx + 4u) == tx_head);
+    assert(f.entry.submits(rpmshared::RpmConsumer::Bluetooth) == 0u);
+    assert(f.entry.noWaitSubmits() == 0u);
+    assert(runner.finish());
+    assert(!f.session.productionEnabled());
+    assert(!f.session.resourceSubmitEnabled());
+}
+
+static void test_handshake_only_rejects_unexpected_rpm_data()
+{
+    Fixture f(true);
+    connectHandshake(f);
+    rpmsharedport::RpmProductionHandshakeRunner runner(f.entry, f.port,
+                                                       5000000ull);
+    assert(runner.start(0u));
+    consumeTx(f.fake);
+
+    const uint32_t rx_tail = f.fake.raw(f.fake.layout.rx);
+    const uint32_t writes = f.fake.write_calls;
+    const uint32_t irqs = f.fake.irq_calls;
+    const std::vector<uint8_t> stray = innerReply(7u);
+    push(f.fake, dataFrame(1u, 0u, 9u, stray.data(), 20u, 0u));
+    assert(runner.poll(10u) ==
+           rpmsharedport::RpmProductionHandshakeStage::Rejected);
+    assert(f.entry.stage() == rpmshared::RpmSharedStage::Stopped);
+    assert(f.fake.raw(f.fake.layout.rx) == rx_tail);
+    assert(f.fake.write_calls == writes);
+    assert(f.fake.irq_calls == irqs);
+    assert(!runner.finish());
+    assert(!f.slot.valid());
+    assert(f.arbiter.activeRole() == rpmslot::RpmSessionRole::None);
+}
+
 int main()
 {
     test_default_gate_zero_port_and_zero_io();
     test_w1_compatibility_and_production_refusal();
     test_normal_handshake_no_power_vote_and_release_order();
+    test_handshake_bind_rejects_submit_and_elevation();
+    test_handshake_only_rejects_unexpected_rpm_data();
     test_write_refusal_midframe_marks_uncertain_and_stops();
     test_prebind_read_authorization_and_revoke_sentinel();
     test_irq_failure_stops_without_retry();

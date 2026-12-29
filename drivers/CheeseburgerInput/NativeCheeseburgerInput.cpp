@@ -1369,14 +1369,16 @@ namespace rpmsharedport = cheeseburger_rpm_production_port;
 static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;
 
 // B3i follow-up: one role-aware slot owns the shared lease.  W1 may only
-// exercise the W1Diagnostic role and the isolated A2b24 handshake may only
-// exercise the Production role; neither can borrow or release the other's
-// lease.  The arbiter inside the slot remains the only admission point.
+// exercise the W1Diagnostic role; the isolated A2b24 path may only obtain the
+// Production transport grant and binds the session in ProductionHandshake
+// role.  Neither can borrow or release the other's lease.  The arbiter inside
+// the slot remains the only admission point.
 static rpmarbiter::RpmSessionSlot gRpmSessionSlot(&gRpmSessionArbiter);
 
 // R2.3: the single shared-entry facade over that same slot and the one owner
-// session.  The A2b24 production handshake below is its only Native caller
-// and remains behind the default-off production gate.
+// session.  The A2b24 handshake below is its only Native caller, uses the
+// handshake-only session bind, and remains behind the default-off production
+// gate.
 static rpmshared::RpmSharedEntry gRpmSharedEntry(&gRpmSessionSlot,
                                                  &w1RpmOwnerSession);
 static bool w1RpmSessionBlockedLogged = false;
@@ -4303,9 +4305,10 @@ static uint64_t w1RpmA2b24NowUs()
     return ns / 1000u;
 }
 
-// Acquire the exclusive Production grant before opening or mapping any RPM
-// page.  A refused authorization leaves reads=0 writes=0 and never touches
-// the port, TOC or queue indices.
+// Acquire the exclusive Production transport grant before opening or mapping
+// any RPM page.  The A2B24 session is later bound in the handshake-only role,
+// so resource submissions stay disabled.  A refused authorization leaves
+// reads=0 writes=0 and never touches the port, TOC or queue indices.
 static bool w1RpmA2b24SessionEnsure()
 {
     constexpr rpmarbiter::RpmSessionRole productionRole =
@@ -4349,7 +4352,7 @@ static void w1RpmA2b24HandshakeOnce()
         IOLog("CB-GA2B24 stage=done result=skip reason=port-open-failed reads=0 writes=0 vote=0\n");
         return;
     }
-    if (!gRpmSharedEntry.bindAuthorizedProduction(state.ops, state.layout)) {
+    if (!gRpmSharedEntry.bindAuthorizedHandshake(state.ops, state.layout)) {
         const char *reason =
             rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
         w1RpmA2b24SessionEnd();

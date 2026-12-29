@@ -392,3 +392,42 @@ nonce, FIFO base/range, four indices/state, last owner, cleanup result,
 ordered timestamp) passed through an agreed ADT/SMEM location; XNU should keep
 its verifier default-off and reject missing/mismatched records.  No SCM,
 RPM/SSR, power, pin or Data action is implied by this audit.
+
+### R2.14 deep control-flow and DxeCore dispatch audit (2026-12-29)
+
+`uefi-rpm-handoff-deep-audit-20261229.json` (SHA-256
+`d8e4906b32ea6cfe8a84aff1185c6dede6299bb4dac964524f4624787dccc58b`) records
+the deeper follow-up:
+
+- GlinkDxe's `glink_ssr` open configuration supplies only a state callback
+  (`0x4c0c`, writes the event word to the stack state; 0 = connected) and
+  no-op data/tx callbacks.  The callback does not queue an RX intent
+  (`glink_queue_rx_intent` is not called), does not call `glink_close`, has
+  no timeout around either loop, and never parses/validates a `cleanup_done`
+  message.  The post-`glink_txv` loop only tests the low byte returned by a
+  transport poll helper; a nonzero byte (event or error) is treated only as
+  an exit condition.  It cannot distinguish local TX acceptance, a matching
+  APSS `CLEANUP_DONE`, timeout, or channel close.
+- The used DxeCore is exact-rebuildable: embedded DxeCore is 344,064 bytes
+  at expanded-DXE offset `0x40c`, SHA-256 `9369a8f9...`, matching the
+  `DEBUG_CLANG38` build output from the `edk2-msm8998-186b2512` feed
+  (`c4cf20d`, EDK2 `e7aac7fc13`, edk2-platforms `35a84b18`).  Relevant map
+  RVAs are CoreExitBootServices `0x2bc0`, CoreCreateEventEx `0x40f0`,
+  CoreDispatchEventNotifies `0x4130`, CoreNotifyEvent `0x42b0`,
+  CoreNotifySignalList `0x4360`, CoreSignalEvent `0x4490`.
+- `CoreTerminateMemoryMap` runs before the ExitBootServices group is
+  signalled.  Event creation inserts signal events at the head of
+  `gEventSignalQueue`; `CoreNotifySignalList` queues them in that order and
+  `CoreReleaseEventLock`/`CoreRestoreTpl` dispatch them.  Both callbacks use
+  TPL 8, so equal-TPL callbacks run in reverse registration order.  Under
+  this build NpaDxe must initialize after GlinkDxe because it locates the
+  Glink protocol first; its callback therefore runs before GlinkDxe's.  The
+  callback return is void and is discarded by CoreDispatchEventNotifies.
+- A truthful default-off producer needs a buffer allocated before the final
+  memory map, an idempotent response to EBS retries, and a DarwinBoot
+  post-EBS copy into a pre-existing ADT placeholder before `DarwinEnter`.
+  The feed has DxeCore source but only prebuilt GlinkDxe/NpaDxe binaries;
+  GLinkLib/Npa source is missing.  A separate observer driver cannot obtain
+  GlinkDxe's private `glink_ssr` result, so no truthful producer can be
+  built from this feed alone.  The shortest missing path is the reviewed
+  vendor GLinkLib/Npa source or a platform-provided same-boot record.

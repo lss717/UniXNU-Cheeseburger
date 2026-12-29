@@ -19,8 +19,11 @@
 // directly; the registration gate cannot make a non-serialized owner safe.
 //
 // Rules enforced here:
-//   * admission is the Production role only (the shipped arbiter keeps the
-//     production backend disabled and every owner-evidence claim false);
+//   * admission is the Production transport role only at the arbiter/slot
+//     layer (the shipped arbiter keeps the production backend disabled and
+//     every owner-evidence claim false); a bound session may use either
+//     Production (resource submissions allowed after Open) or the explicit
+//     ProductionHandshake role (VERSION/OPEN control frames only);
 //   * a candidate owner first performs a read-only snapshot of both queue
 //     pairs.  A non-empty, unaligned or changing queue is treated as a
 //     previous/active session and stops immediately with zero writes.  This
@@ -308,85 +311,24 @@ public:
         return true;
     }
 
+    // Bind the exclusive Production transport grant to the session's full
+    // Production role.  Resource submissions remain available only after the
+    // shared handshake reaches Open.
     bool bindAuthorizedProduction(const RpmRingOps &ops,
                                   const cb_smem::RpmLayout &layout)
     {
-        last_blocker_ = RpmSharedBlocker::None;
-        if (stage_ != RpmSharedStage::Authorized) {
-            last_blocker_ = RpmSharedBlocker::InvalidStage;
-            return false;
-        }
-        if (!cheeseburger_rpm_ring::validOps(ops) ||
-            !cb_smem::rpmPvt1(layout)) {
-            last_blocker_ = RpmSharedBlocker::InvalidArgument;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        // The claim below is the session's only admission point.  If it
-        // fails, another owner holds the session: undo only our own slot
-        // grant and never touch that session.
-        if (!session_->claimExclusiveAccess()) {
-            last_blocker_ = RpmSharedBlocker::ExclusiveAccessBusy;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        session_claimed_ = true;
-        // A faulted/uncertain session from a previous dirty invalidation must
-        // not be read again: stop before any queue access.
-        if (session_->faulted() || session_->quarantined()) {
-            last_blocker_ = RpmSharedBlocker::SessionFaulted;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        // Read-only queue gate before enabling/binding anything.  A dirty or
-        // unstable pair means a previous or concurrent session may still own
-        // this FIFO.  Stop with zero writes and never clear an index.
-        const RpmQueueState q = cheeseburger_rpm_ring::readQueues(ops, layout);
-        if (!q.stable) {
-            last_blocker_ = RpmSharedBlocker::QueueUnstable;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        if (!q.tx_valid || !q.rx_valid) {
-            last_blocker_ = RpmSharedBlocker::QueueInvalid;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        if (q.tx_pending != 0u || q.rx_pending != 0u) {
-            last_blocker_ = RpmSharedBlocker::QueueNotEmpty;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        if (!session_->enableProduction(true)) {
-            last_blocker_ = RpmSharedBlocker::ProductionEnableRefused;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        session_enabled_ = true;
-        if (!session_->bindProduction(ops, layout)) {
-            last_blocker_ = RpmSharedBlocker::BindRefused;
-            (void)session_->enableProduction(false);
-            session_enabled_ = false;
-            releaseOwnedGrant();
-            stage_ = RpmSharedStage::Stopped;
-            return false;
-        }
-        bound_generation_ = session_->ownerGeneration();
-        bound_binding_ = session_->bindingEpoch();
-        bound_claim_serial_ = session_->accessClaimSerial();
-        ops_ = ops;
-        layout_ = layout;
-        have_layout_ = true;
-        owned_ = true;
-        stage_ = RpmSharedStage::Acquired;
-        return true;
+        return bindAuthorizedWithSessionRole(ops, layout, false);
+    }
+
+    // Bind the same Production transport grant to the session's
+    // ProductionHandshake role.  The slot/arbiter authorization and port
+    // credential remain Production; only the session role is handshake-only,
+    // so no resource-submit lease, wire ID reservation, or reply ledger may be
+    // created.  This is the Native A2b24 VERSION/OPEN path.
+    bool bindAuthorizedHandshake(const RpmRingOps &ops,
+                                 const cb_smem::RpmLayout &layout)
+    {
+        return bindAuthorizedWithSessionRole(ops, layout, true);
     }
 
     // Convenience for callers that already have ops/layout (host tests).
@@ -889,8 +831,9 @@ public:
                           uint32_t other_headroom, uint32_t *token_out)
     {
         if (!isConsumer(consumer) || !ownsSession() ||
-            stage_ != RpmSharedStage::Open || session_->faulted() ||
-            session_->quarantined())
+            stage_ != RpmSharedStage::Open ||
+            !session_->resourceSubmitEnabled() ||
+            session_->faulted() || session_->quarantined())
             return false;
         return session_->reserveWireTransactions(
             slots, other_headroom, currentReservationBinding(consumer),
@@ -898,7 +841,8 @@ public:
     }
     bool releaseWireGroup(RpmConsumer consumer, uint32_t token)
     {
-        if (!isConsumer(consumer) || token == 0u || !ownsSession())
+        if (!isConsumer(consumer) || token == 0u || !ownsSession() ||
+            !session_->resourceSubmitEnabled())
             return false;
         return session_->releaseWireReservation(
             token, currentReservationBinding(consumer));
@@ -992,6 +936,91 @@ private:
         case RpmConsumer::Gpu: return 2u;
         default: return 3u;
         }
+    }
+
+    bool bindAuthorizedWithSessionRole(const RpmRingOps &ops,
+                                       const cb_smem::RpmLayout &layout,
+                                       bool handshake_only)
+    {
+        last_blocker_ = RpmSharedBlocker::None;
+        if (stage_ != RpmSharedStage::Authorized) {
+            last_blocker_ = RpmSharedBlocker::InvalidStage;
+            return false;
+        }
+        if (!cheeseburger_rpm_ring::validOps(ops) ||
+            !cb_smem::rpmPvt1(layout)) {
+            last_blocker_ = RpmSharedBlocker::InvalidArgument;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        // The claim below is the session's only admission point.  If it
+        // fails, another owner holds the session: undo only our own slot
+        // grant and never touch that session.
+        if (!session_->claimExclusiveAccess()) {
+            last_blocker_ = RpmSharedBlocker::ExclusiveAccessBusy;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        session_claimed_ = true;
+        // A faulted/uncertain session from a previous dirty invalidation must
+        // not be read again: stop before any queue access.
+        if (session_->faulted() || session_->quarantined()) {
+            last_blocker_ = RpmSharedBlocker::SessionFaulted;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        // Read-only queue gate before enabling/binding anything.  A dirty or
+        // unstable pair means a previous or concurrent session may still own
+        // this FIFO.  Stop with zero writes and never clear an index.
+        const RpmQueueState q = cheeseburger_rpm_ring::readQueues(ops, layout);
+        if (!q.stable) {
+            last_blocker_ = RpmSharedBlocker::QueueUnstable;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        if (!q.tx_valid || !q.rx_valid) {
+            last_blocker_ = RpmSharedBlocker::QueueInvalid;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        if (q.tx_pending != 0u || q.rx_pending != 0u) {
+            last_blocker_ = RpmSharedBlocker::QueueNotEmpty;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        const bool enabled = handshake_only
+            ? session_->enableProductionHandshakeOnly(true)
+            : session_->enableProduction(true);
+        if (!enabled) {
+            last_blocker_ = RpmSharedBlocker::ProductionEnableRefused;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        session_enabled_ = true;
+        if (!session_->bindProduction(ops, layout)) {
+            last_blocker_ = RpmSharedBlocker::BindRefused;
+            (void)session_->enableProduction(false);
+            session_enabled_ = false;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        bound_generation_ = session_->ownerGeneration();
+        bound_binding_ = session_->bindingEpoch();
+        bound_claim_serial_ = session_->accessClaimSerial();
+        ops_ = ops;
+        layout_ = layout;
+        have_layout_ = true;
+        owned_ = true;
+        stage_ = RpmSharedStage::Acquired;
+        return true;
     }
 
     void fail()
