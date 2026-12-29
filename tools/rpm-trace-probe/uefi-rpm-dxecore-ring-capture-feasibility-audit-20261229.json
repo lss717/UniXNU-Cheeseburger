@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-dxecore-ring-capture-feasibility",
+  "round": "R2.19",
+  "date": "2026-12-29",
+  "base_commit": "17df5be6",
+  "scope": "offline UEFI spec, EDK2 DxeCore source, GlinkDxe ring, and loaded-image identity feasibility audit; no device, MMIO, firmware change, image build, boot, or protocol change",
+  "spec_basis": {
+    "uefi_2_10_chapter_9": {
+      "protocol": "EFI_LOADED_IMAGE_PROTOCOL",
+      "fields": [
+        "Revision",
+        "ParentHandle",
+        "SystemTable",
+        "DeviceHandle",
+        "FilePath",
+        "LoadOptions",
+        "ImageBase",
+        "ImageSize",
+        "ImageCodeType",
+        "ImageDataType",
+        "Unload"
+      ],
+      "relevant_guarantees": "FilePath is the device-path file portion for DeviceHandle; ImageBase/ImageSize identify the loaded image range; ImageCodeType/ImageDataType describe memory types. The protocol does not expose a byte hash or a section table.",
+      "use_limit": "FV file-path NameGuid plus ImageBase/ImageSize can identify the loaded GlinkDxe candidate within the current boot; exact section bounds must be read from the image's own PE headers/metadata inside the validated ImageBase..ImageBase+ImageSize range, not from a filename or blind memory scan."
+    },
+    "uefi_2_10_chapter_7": {
+      "ExitBootServices": "All EFI_EVENT_GROUP_EXIT_BOOT_SERVICES notifications must be signaled before ExitBootServices returns EFI_SUCCESS; event notification is a last-chance phase and must avoid external services/allocation.",
+      "edk2_order": "CoreExitBootServices signals BEFORE_EXIT_BOOT_SERVICES, disables timers, calls CoreTerminateMemoryMap, sets gMemoryMapTerminated=TRUE, then signals EXIT_BOOT_SERVICES. CoreDispatchEventNotifies runs the callback before ExitBootServices returns.",
+      "lifetime": "The image's mapped RAM remains readable during the callback and until ExitBootServices returns; after return, OS ownership begins and original image memory is not a guaranteed handoff source. Capture must occur inside the callback boundary, not later in DarwinBoot/XNU."
+    }
+  },
+  "image_identity_and_layout": {
+    "target": "packaged GlinkDxe.efi, SHA-256 7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "fv_file_guid_from_autogen_inf": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+    "size_of_image": "0xc000 (49152)",
+    "size_of_headers": "0x1000",
+    "sections": {
+      ".text": {
+        "virtual_address": "0x1000",
+        "virtual_size": "0x8000",
+        "raw_offset": "0x1000",
+        "raw_size": "0x8000"
+      },
+      ".data": {
+        "virtual_address": "0x9000",
+        "virtual_size": "0x2000",
+        "raw_offset": "0x9000",
+        "raw_size": "0x2000"
+      },
+      ".reloc": {
+        "virtual_address": "0xb000",
+        "virtual_size": "0x1000",
+        "raw_offset": "0xb000",
+        "raw_size": "0x1000"
+      }
+    },
+    "callback": {
+      "thunk_rva": "0x1464",
+      "body_rva": "0x4c18",
+      "section": ".text [0x1000,0x9000)",
+      "expected_loaded_address": "EFI_LOADED_IMAGE_PROTOCOL.ImageBase + 0x1464 for the event NotifyFunction; target body ImageBase + 0x4c18"
+    },
+    "ring": {
+      "ring_base_rva": "0x9208",
+      "ring_end_rva_exclusive": "0xaa08",
+      "count_rva": "0x9184",
+      "lock_pointer_rva": "0x91f8",
+      "section": ".data [0x9000,0xb000)",
+      "loaded_address": "ImageBase + 0x9208 .. ImageBase + 0xaa08",
+      "file_offset_note": "In this binary raw offset equals RVA for .data, so the on-disk ring offset also happens to be 0x9208; this coincidence must not be used as the runtime address. Runtime access must use ImageBase + RVA."
+    },
+    "identity_verdict": "Conditionally possible in DxeCore: capture the loaded image handle/metadata at CoreLoadImageCommon time, verify FV file path NameGuid 7942A7EB-..., ImageBase, ImageSize 0xc000, PE section table and callback RVA membership, then at EBS use only the cached identity/range. EFI_LOADED_IMAGE_PROTOCOL alone has no hash/section table; exact loaded bytes rely on DxeCore's trusted load path and the file-path/range checks. If FilePath does not expose the FV NameGuid or any check fails, stop with unknown."
+  },
+  "dxecore_boundary": {
+    "dispatch_site": "MdeModulePkg/Core/Dxe/Event/Event.c CoreDispatchEventNotifies around Event->NotifyFunction(Event, Event->NotifyContext)",
+    "possible_wrapper": "Before/after the target callback, read only the prevalidated GlinkDxe image data range and extract fixed numeric fields from the ring; copy only a bounded summary to a pre-reserved buffer. No Boot Services, allocation, protocol change, or memory-map change inside the callback.",
+    "allocations": "A fixed buffer must be reserved before CoreTerminateMemoryMap; EBS callback must perform zero allocation.",
+    "post_ebs": "CoreExitBootServices clears gBS/SystemTable boot fields after signaling the EBS group; DarwinBoot cannot be relied on to read the GlinkDxe image directly, but it can later read a DxeCore-owned pre-reserved handoff copy before DarwinEnter.",
+    "identification": "Event->NotifyFunction must equal cached ImageBase+0x1464 (and body inside .text at 0x4c18); image must have FV NameGuid 7942... and ImageBase+ImageSize matching 0xc000; ring/count addresses must be inside .data after PE-section validation.",
+    "if_identity_missing": "No blind memory scan and no EBS-after raw-image read. Return unknown and do not export data."
+  },
+  "ring_delta_problem": {
+    "count_semantics": "0x2d14's 0x9184 word is a next-slot index modulo 128, not a cumulative count; there is no total sequence, generation, timestamp, TID, or record CRC.",
+    "overwrite": "After 128 writes slots wrap and overwrite. If before==after, zero or 128*k writes are indistinguishable; if before/after differ, a full wrap plus extra writes can produce the same small delta. There is no in-ring way to prove no wrap.",
+    "concurrency": "The writer uses stub lock calls 0x4a20/0x4a24 and has no filtering or sequence; DxeCore cannot prove no interleaving/retry from the ring alone.",
+    "snapshot_possibility": "DxeCore can read before/after count and fields at two points, but cannot establish a known write delta or complete callback-only record sequence under all outcomes. A bounded scan can catch a candidate on a quiet/no-wrap boot, but cannot make a complete evidence guarantee."
+  },
+  "record_identifiers_without_pointer_deref": {
+    "fields_allowed": [
+      "line (+0x08)",
+      "class (+0x0c)",
+      "numeric (+0x28)"
+    ],
+    "sites": [
+      {
+        "rva": "0x33d8",
+        "line": "0x3a9 (937)",
+        "class": 2,
+        "numeric": "glink_open return status w20",
+        "limit": "open status can be seen only if this record is captured; no channel name without pointer deref"
+      },
+      {
+        "rva": "0x4e54",
+        "line": "0x115 (277)",
+        "class": 23,
+        "numeric": "command header word from x22; low 16 bits command id (9 for TX_DATA), high 16 rcid",
+        "limit": "pre-publish; ordinary channel TX_DATA can share id 9"
+      },
+      {
+        "rva": "0x4ef0",
+        "line": "0xac (172)",
+        "class": 23,
+        "numeric": "new TX write index after 0x4ec0",
+        "limit": "no payload/name/length; ordinary TX publication can produce it"
+      },
+      {
+        "rva": "0x3618",
+        "line": "0x45b (1115)",
+        "class": 4,
+        "numeric": "glink_txv return status w22",
+        "limit": "no APSS request identity"
+      }
+    ],
+    "pointer_rule": "Do not dereference record x0/x3/x4/x5 pointers or export raw memory; any validation of a pointer, if added, may only compare its numeric value to the already verified image range, not follow it."
+  },
+  "observable_scope": {
+    "can_conditionally_observe": [
+      "A clean, non-wrapped callback delta could show glink_open return status at line 0x3a9/class 2 and distinguish an early open failure from a successful open in that specific callback.",
+      "A clean sequence could show a pre-publish TX_DATA numeric header at line 0x115, a post-0x4ec0 write-index record at line 0xac, and glink_txv status at line 0x45b.",
+      "DxeCore can preserve this only while image RAM is valid inside the callback and copy it into its own pre-reserved buffer before EBS returns."
+    ],
+    "cannot_prove": [
+      "The log record has no payload length, APSS name, cleanup sequence/version, or channel-name string without dereferencing pointers; an ordinary TX_DATA at the same line/class can match the numeric pattern.",
+      "The modulo count cannot prove no overwrite, no multiple wraps, no retransmission, or no concurrent writer between before/after samples.",
+      "The post-TX wait 0x3d20/0x5610 emits no log record at all, and a successful xport_send_cmd does not prove remote reset or CLEANUP_DONE.",
+      "DxeCore callback entry/return and ring summaries cannot prove global AP FIFO exclusion or TZ/HYP absence."
+    ]
+  },
+  "implementation_decision": {
+    "worth_implementing_as_evidence_gate": false,
+    "reason": "Loaded-image identity and in-callback lifetime are feasible, but the existing ring's modulo count, no sequence/generation, no APSS payload identity, and stub lock make the delta/association ambiguous; a DxeCore-only snapshot cannot reliably exclude open early return and identify APSS publication in all cases.",
+    "no_parser_test_added": "No host parser/test was added because the irreducible ambiguity is in the producer record schema, not in a synthetic parser; adding a parser would create a model that cannot be promoted to evidence.",
+    "minimum_blocker": "The producer must add a monotonic non-wrapping sequence/generation plus an explicit request identity (payload length + APSS channel/sequence or hash) or provide a separate non-overwritten per-boot delta counter. That requires reviewed GlinkDxe/GLinkLib source or a platform trace; no current FD supports it.",
+    "minimal_change_if_source_becomes_available": [
+      "Add a pre-reserved DxeCore/GLink handoff buffer before CoreTerminateMemoryMap; zero allocation in EBS.",
+      "In reviewed GlinkDxe or DxeCore wrapper, bracket the exact GlinkDxe callback by verified ImageBase/ImageSize/FV GUID/section bounds and record before/after monotonic write sequence (not just modulo slot).",
+      "Export only line/class/numeric fields plus explicit APSS request id/payload length, not raw pointers or raw memory; DarwinBoot reads only its own validated copy before DarwinEnter.",
+      "Keep both handoff and global-exclusion gates false; this capture can at most establish callback-local open/TX events, not remote reset or exclusivity."
+    ]
+  },
+  "gates": {
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  }
+}

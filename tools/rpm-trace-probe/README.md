@@ -654,3 +654,45 @@ the sink audit:
   cannot prove remote reset, stable zero scans, or global AP FIFO exclusion.
 - No device, firmware modification, MMIO, index clear, RX intent, SSR resend,
   image, or packaging was performed. R3 and production gates remain closed.
+
+### R2.19 DxeCore 内读取 GlinkDxe ring 的可行性（2026-12-29，offline）
+
+`uefi-rpm-dxecore-ring-capture-feasibility-audit-20261229.json`（SHA-256
+`1a840695a1964a2e08bf0d75c96073b83f8ca6c68f9ba75fa306e8a557657dae`）记录了
+DxeCore 在目标 EBS 回调前后保留现有 GlinkDxe 日志摘要的离线评估：
+
+- **身份与生命周期在条件满足时可由 DxeCore 验证**：UEFI 2.10 第 9 章的
+  `EFI_LOADED_IMAGE_PROTOCOL` 给出 `FilePath`、`ImageBase` 和 `ImageSize`，但不提供
+  哈希或节表；`CoreLoadImageCommon` 可在加载时缓存指定 FV NameGuid
+  `7942A7EB-B7D5-4E2E-B908-831E4DE55B58` 的身份。EBS 前必须在
+  `ImageBase..ImageBase+0xc000` 范围内验证 PE 节表，确认回调 thunk `0x1464` /
+  主体 `0x4c18` 都落在 `.text`，且 `ring=ImageBase+0x9208..+0xaa08` 与
+  `count=ImageBase+0x9184` 落在已验证的 `.data`。运行时地址只能使用
+  `ImageBase+RVA`；本二进制 `.data` 的 raw offset 恰好等于 RVA 只是文件布局巧合。
+- **可观测窗口**：EDK2 `CoreDispatchEventNotifies` 在
+  `Event->NotifyFunction(Event, Event->NotifyContext)` 前后可插入只读包装；
+  `CoreExitBootServices` 在 `CoreTerminateMemoryMap` 后、清空 `gBS` 前通知 EBS
+  组。回调期间原镜像 RAM 仍可读，但 EBS 返回后不再保证可读。因此只能从加载时
+  已确认的身份/范围出发，在回调边界读取固定数值字段并复制到事先预留的缓冲；
+  EBS 回调内零分配、不调用 Boot Services、不改协议，DarwinBoot 只读 DxeCore
+  自己的交接副本，不能事后盲扫原镜像。
+- **现有 ring 不能形成可靠增量**：`0x9184` 是模 128 的下一槽位索引，不是累计
+  写计数；没有单调 sequence/generation、时间戳、TID 或记录 CRC。满 128 项即覆盖；
+  前后相等无法区分 0 次与 128×k 次写入，差值很小也可能夹着整圈覆盖；writer 的
+  stub lock `0x4a20/0x4a24` 也不足以证明无并发或重试。稀疏 before/after 快照最多
+  在安静、未回绕的启动上碰到候选记录，不能当作完整证据。
+- **即使取得干净增量也不能证明 APSS 清理**：`0x33d8` 的 line `0x3a9` / class 2
+  可显示某次 `glink_open` 返回状态；`0x4e54` 是发布前头字，`0x4ef0` 是写入 TX
+  write index 后、doorbell 前的数值，`0x3618` 是 `glink_txv` 返回状态。这些记录
+  都不含 payload 长度、APSS 通道名、cleanup seq/version 或哈希，普通 TX_DATA 可
+  共享同样 line/class/numeric 模式；`0x3d20/0x5610` 的 post-TX 等待完全没有日志。
+  不得追随记录中的指针，只能使用已验证的 line/class/numeric 字段。
+- **判断**：DxeCore-only 捕获的证据不足以排除 open 早退或可靠归属 APSS 发布，更
+  不能证明远端 reset、稳定四索引全零、TZ/HYP 写者或全局 AP FIFO 独占。阻塞在
+  producer 的日志 schema，而不是解析器；因此本轮未加入会制造“可升级模型”的
+  主机解析器或测试，也不建议把该方案接入证据门。最小解阻需要 reviewed
+  GlinkDxe/GLinkLib 源码或平台 trace，提供不回绕的单调 sequence/generation，并显式
+  记录 APSS 请求标识（payload length 加 APSS channel/sequence/hash）或独立的
+  per-boot 写入计数。即使补齐，该捕获也只能证明回调内 open/TX 事件，两个授权门
+  仍保持 false：`kPredecessorHandoffProven=false`、
+  `kFirmwareGlobalExclusionProven=false`，R3 暂停、production 关闭。
