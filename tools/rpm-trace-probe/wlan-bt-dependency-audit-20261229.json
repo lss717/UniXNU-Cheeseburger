@@ -313,8 +313,19 @@
       "init.target.rc": true
     }
   },
+  "passive_trace_v2": {
+    "build_audit": "tools/rpm-trace-probe/passive-trace-v2-build-audit-20261229.json",
+    "note": "v2 passive trace rebuild supersedes the probe vmlinux hash recorded in sources; shared consumer states are modeled in drivers/Bluetooth/wcn_bt_shared_rails.h",
+    "probe_vmlinux_sha256": "36ddaa7290d347abdf166e735cb0f88f1a17b97c1a34a2bccd50dfa78fbd114d"
+  },
   "schema": 1,
   "scope": "Offline source/config/init-script/certificate/capture-correlation audit only; no device access, no image packaging, no RPM/SSR/SCM/power changes.",
+  "shared_resource_model": {
+    "header": "drivers/Bluetooth/wcn_bt_shared_rails.h",
+    "minimal_bt_does_not_require_wlan": "static inference only; not a device-proven claim",
+    "scope": "Host-only offline model of S3/S5/L7/L17/L25/rf_clk2_pin potential consumers (BT, ICNSS, WiGig, camera), actual held state, conservative UNKNOWN aggregation and BT-release isolation; no hardware proof.",
+    "test": "drivers/Bluetooth/tests/bt_shared_rails.c"
+  },
   "shared_resources": {
     "icnss_node": {
       "clock": "clocks = <0x3b 0xa7c5602a> cxo_ref_clk_pin = clk_rf_clk2_pin (same clock as BT rf_clk2)",

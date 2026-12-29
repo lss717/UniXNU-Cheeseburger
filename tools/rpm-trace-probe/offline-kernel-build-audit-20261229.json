@@ -119,6 +119,7 @@
     "rpm_smd_object_bytes": 596944,
     "rpm_smd_object_sha256": "8fd7e08fb2bf4c0175f9aa387412de2f8fd37a7c48630ef4dcca4736d38f1327",
     "source_patched": true,
+    "superseded_by": "passive-trace-v2-build-audit-20261229.json",
     "system_map_sha256": "9163a90461f62d111d22b275f9d3ca0676fc17912c9d8eb18f47652908dbf145",
     "tracepoints_present_in_linked_vmlinux": true,
     "tracepoints_present_in_rpm_smd_object": [

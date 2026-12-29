@@ -13,6 +13,7 @@
     "parse_ok": true,
     "present": true
   },
+  "clock_dedup_votes_not_sent": 0,
   "evidence_class": "captured_legacy",
   "kernel_identity_matched": false,
   "kind": "cheeseburger-rpm-noack-probe-analysis",
@@ -44,6 +45,8 @@
   "outcome_counts": {
     "legacy_capture_lacks_probe_fields": 31
   },
+  "regulator_aggregate_without_send_detail": [],
+  "regulator_aggregates_without_wire_send": 0,
   "runtime_eligible_count": 0,
   "schema": 1,
   "synthetic_fixture_only": false,
@@ -53,6 +56,9 @@
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28983,
@@ -63,12 +69,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28984,
@@ -79,12 +91,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28985,
@@ -95,12 +113,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28987,
@@ -111,12 +135,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28988,
@@ -127,12 +157,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28989,
@@ -143,12 +179,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28990,
@@ -159,12 +201,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28991,
@@ -175,12 +223,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28992,
@@ -191,12 +245,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 28993,
@@ -207,12 +267,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29488,
@@ -223,12 +289,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29490,
@@ -239,12 +311,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29491,
@@ -255,12 +333,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29493,
@@ -271,12 +355,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29494,
@@ -287,12 +377,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29496,
@@ -303,12 +399,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29497,
@@ -319,12 +421,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29499,
@@ -335,12 +443,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29501,
@@ -351,12 +465,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29502,
@@ -367,12 +487,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 29503,
@@ -383,12 +509,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30257,
@@ -399,12 +531,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30259,
@@ -415,12 +553,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30260,
@@ -431,12 +575,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30262,
@@ -447,12 +597,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30263,
@@ -463,12 +619,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30264,
@@ -479,12 +641,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30265,
@@ -495,12 +663,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30266,
@@ -511,12 +685,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30267,
@@ -527,12 +707,18 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     },
     {
       "capture_ok": true,
       "capture_reasons": [],
       "classification": "legacy_capture_lacks_probe_fields",
+      "clock_link": {
+        "link_status": "not_observed"
+      },
       "evidence_class": "captured_legacy",
       "kernel_identity_matched": false,
       "msg_id": 30268,
@@ -543,6 +729,9 @@
       },
       "proven_by_probe": false,
       "reference_only": true,
+      "regulator_link": {
+        "link_status": "not_observed"
+      },
       "runtime_eligible": false
     }
   ]

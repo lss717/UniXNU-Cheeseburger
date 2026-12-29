@@ -20,9 +20,14 @@ ALLOWED_CLOCKS = {"global", "mono"}
 PROBE_KINDS = (
     "rpm_smd_wait_add",
     "rpm_smd_send_result",
+    "rpm_smd_wait_enter",
+    "rpm_smd_wait_return",
     "rpm_smd_ack_process",
     "rpm_smd_glink_rx_filtered",
-    "rpm_smd_wait_return",
+    "rpm_smd_reg_request",
+    "rpm_smd_reg_aggregate",
+    "rpm_smd_reg_send",
+    "rpm_smd_clk_vote",
 )
 CONFIRMED_OUTCOMES = {
     "no_wait_ack_success",
@@ -43,18 +48,59 @@ PATTERNS = {
         r"msg_id:(\d+)\s+msg_size:(\d+)\s+ret:(-?\d+)"
         r"\s+set:(\d+)\s+noirq:(\d+)\s+noack:(\d+)"
     ),
+    "rpm_smd_wait_enter": re.compile(
+        r"call_id:(\d+)\s+msg_id:(\d+)\s+noirq:(\d+)"
+        r"\s+standalone:(\d+)\s+comm:(.*)$"
+    ),
+    "rpm_smd_wait_return": re.compile(
+        r"call_id:(\d+)\s+msg_id:(\d+)\s+rc:(-?\d+)\s+path:(\d+)"
+        r"\s+noirq:(\d+)\s+pre_acked:(\d+)\s+comm:(.*)$"
+    ),
     "rpm_smd_ack_process": re.compile(
         r"msg_id:(\d+)\s+err:(-?\d+)\s+had_entry:(\d+)"
         r"\s+matched:(\d+)\s+delete_on_ack:(\d+)\s+deleted:(\d+)"
+        r"\s+already_acked:(\d+)"
     ),
     "rpm_smd_glink_rx_filtered": re.compile(
         r"msg_id:(\d+)\s+err:(-?\d+)"
     ),
+    "rpm_smd_reg_request": re.compile(
+        r"seq:(\d+)\s+name:(\S+)\s+comm:(.*?)\s+pid:(\d+)"
+        r"\s+rtype:0x([0-9a-fA-F]+)\s+rid:(\d+)"
+        r"\s+modified:0x([0-9a-fA-F]+)\s+enable:(\d+)"
+        r"\s+voltage:(\d+)\s+current:(\d+)\s+pcen:(\d+)"
+        r"\s+pcmd:(\d+)\s+pcv1:(\d+)\s+bobm:(\d+)"
+    ),
+    "rpm_smd_reg_aggregate": re.compile(
+        r"seq:(\d+)\s+name:(\S+)\s+rtype:0x([0-9a-fA-F]+)"
+        r"\s+rid:(\d+)\s+send_a:(\d+)\s+send_s:(\d+)"
+        r"\s+mod_a:0x([0-9a-fA-F]+)\s+mod_s:0x([0-9a-fA-F]+)"
+        r"\s+wack_a:(\d+)\s+wack_s:(\d+)\s+slp_sent:(\d+)"
+        r"\s+before:e(\d+) v(\d+) c(\d+) pe(\d+) pm(\d+) pv1_(\d+)"
+        r"\s+after:e(\d+) v(\d+) c(\d+) pe(\d+) pm(\d+) pv1_(\d+)"
+    ),
+    "rpm_smd_reg_send": re.compile(
+        r"seq:(\d+)\s+set:(\d+)\s+noirq:(\d+)\s+noack:(\d+)"
+        r"\s+wait_ack:(\d+)\s+msg_id:(\d+)\s+rc:(-?\d+)"
+    ),
+    "rpm_smd_clk_vote": re.compile(
+        r"seq:(\d+)\s+name:(\S+)\s+comm:(.*?)\s+pid:(\d+)"
+        r"\s+rtype:0x([0-9a-fA-F]+)\s+rid:(\d+)\s+ctx:(\d+)"
+        r"\s+value:(\d+)\s+prev:(\d+)\s+msg_id:(\d+)"
+        r"\s+rc:(-?\d+)\s+dedup:(\d+)\s+noirq:(\d+)"
+    ),
+}
+# Backward-compatible old-format patterns are recognised but never upgraded:
+# they lack the wait call_id / comm pairing required for a proven outcome.
+OLD_PATTERNS = {
     "rpm_smd_wait_return": re.compile(
         r"msg_id:(\d+)\s+rc:(-?\d+)\s+path:(\d+)\s+noirq:(\d+)"
     ),
+    "rpm_smd_ack_process": re.compile(
+        r"msg_id:(\d+)\s+err:(-?\d+)\s+had_entry:(\d+)"
+        r"\s+matched:(\d+)\s+delete_on_ack:(\d+)\s+deleted:(\d+)"
+    ),
 }
-
 
 def _field_bool(value: object) -> bool:
     return value is True or value == 1 or value == "1"
@@ -93,34 +139,107 @@ def parse_trace_text(text: str) -> list[dict]:
                             set=int(g.group(4)), noirq=_field_bool(int(g.group(5))),
                             noack=_field_bool(int(g.group(6))),
                             kind="send_result")
+            elif event == "rpm_smd_wait_enter":
+                item.update(call_id=int(g.group(1)), msg_id=int(g.group(2)),
+                            noirq=_field_bool(int(g.group(3))),
+                            standalone=_field_bool(int(g.group(4))),
+                            comm_ev=g.group(5).strip(), kind="wait_enter")
+            elif event == "rpm_smd_wait_return":
+                item.update(call_id=int(g.group(1)), msg_id=int(g.group(2)),
+                            wait_rc=int(g.group(3)), path=int(g.group(4)),
+                            noirq=_field_bool(int(g.group(5))),
+                            pre_acked=_field_bool(int(g.group(6))),
+                            comm_ev=g.group(7).strip(), kind="wait_return")
             elif event == "rpm_smd_ack_process":
                 item.update(msg_id=int(g.group(1)), err=int(g.group(2)),
                             had_entry=_field_bool(int(g.group(3))),
                             matched=_field_bool(int(g.group(4))),
                             delete_on_ack=_field_bool(int(g.group(5))),
                             deleted=_field_bool(int(g.group(6))),
+                            already_acked=_field_bool(int(g.group(7))),
                             kind="ack_process")
             elif event == "rpm_smd_glink_rx_filtered":
                 item.update(msg_id=int(g.group(1)), err=int(g.group(2)),
                             kind="glink_filtered")
-            elif event == "rpm_smd_wait_return":
-                item.update(msg_id=int(g.group(1)), wait_rc=int(g.group(2)),
-                            path=int(g.group(3)),
-                            noirq=_field_bool(int(g.group(4))),
-                            kind="wait_return")
-        elif event == "tracing_mark_write":
-            item.update(kind="marker", marker=rest.strip())
-        elif event == "rpm_smd_send_active_set":
-            mm = re.search(r"msg_id:(\d+)", rest)
-            if mm:
-                item.update(msg_id=int(mm.group(1)), kind="legacy_send")
-        elif event == "rpm_smd_ack_recvd":
-            mm = re.search(r"msg_id:(\d+)", rest)
-            if mm:
-                item.update(msg_id=int(mm.group(1)), kind="legacy_ack")
+            elif event == "rpm_smd_reg_request":
+                item.update(seq=int(g.group(1)), name=g.group(2),
+                            comm_ev=g.group(3).strip(), pid_ev=int(g.group(4)),
+                            res_type=int(g.group(5), 16), res_id=int(g.group(6)),
+                            modified_mask=int(g.group(7), 16),
+                            enable=int(g.group(8)), voltage=int(g.group(9)),
+                            current=int(g.group(10)), pin_enable=int(g.group(11)),
+                            pin_mode=int(g.group(12)), pin_v1=int(g.group(13)),
+                            mode_bob=int(g.group(14)), kind="reg_request")
+            elif event == "rpm_smd_reg_aggregate":
+                item.update(seq=int(g.group(1)), name=g.group(2),
+                            res_type=int(g.group(3), 16), res_id=int(g.group(4)),
+                            send_active=_field_bool(int(g.group(5))),
+                            send_sleep=_field_bool(int(g.group(6))),
+                            modified_active=int(g.group(7), 16),
+                            modified_sleep=int(g.group(8), 16),
+                            wait_ack_active=_field_bool(int(g.group(9))),
+                            wait_ack_sleep=_field_bool(int(g.group(10))),
+                            sleep_request_sent=_field_bool(int(g.group(11))),
+                            before={"enable": int(g.group(12)),
+                                    "voltage": int(g.group(13)),
+                                    "current": int(g.group(14)),
+                                    "pin_enable": int(g.group(15)),
+                                    "pin_mode": int(g.group(16)),
+                                    "pin_v1": int(g.group(17))},
+                            after={"enable": int(g.group(18)),
+                                   "voltage": int(g.group(19)),
+                                   "current": int(g.group(20)),
+                                   "pin_enable": int(g.group(21)),
+                                   "pin_mode": int(g.group(22)),
+                                   "pin_v1": int(g.group(23))},
+                            kind="reg_aggregate")
+            elif event == "rpm_smd_reg_send":
+                item.update(seq=int(g.group(1)), set=int(g.group(2)),
+                            noirq=_field_bool(int(g.group(3))),
+                            noack=_field_bool(int(g.group(4))),
+                            wait_ack=_field_bool(int(g.group(5))),
+                            msg_id=int(g.group(6)), rc=int(g.group(7)),
+                            kind="reg_send")
+            elif event == "rpm_smd_clk_vote":
+                item.update(seq=int(g.group(1)), name=g.group(2),
+                            comm_ev=g.group(3).strip(), pid_ev=int(g.group(4)),
+                            res_type=int(g.group(5), 16), res_id=int(g.group(6)),
+                            context=int(g.group(7)), value=int(g.group(8)),
+                            prev_value=int(g.group(9)), msg_id=int(g.group(10)),
+                            rc=int(g.group(11)),
+                            dedup=_field_bool(int(g.group(12))),
+                            noirq=_field_bool(int(g.group(13))),
+                            kind="clk_vote")
+        else:
+            opm = OLD_PATTERNS.get(event)
+            if opm:
+                g = opm.match(rest)
+                if g:
+                    item["format_version"] = "v1_old_no_call_id"
+                    if event == "rpm_smd_wait_return":
+                        item.update(msg_id=int(g.group(1)), wait_rc=int(g.group(2)),
+                                    path=int(g.group(3)),
+                                    noirq=_field_bool(int(g.group(4))),
+                                    kind="wait_return")
+                    elif event == "rpm_smd_ack_process":
+                        item.update(msg_id=int(g.group(1)), err=int(g.group(2)),
+                                    had_entry=_field_bool(int(g.group(3))),
+                                    matched=_field_bool(int(g.group(4))),
+                                    delete_on_ack=_field_bool(int(g.group(5))),
+                                    deleted=_field_bool(int(g.group(6))),
+                                    already_acked=False, kind="ack_process")
+            elif event == "tracing_mark_write":
+                item.update(kind="marker", marker=rest.strip())
+            elif event == "rpm_smd_send_active_set":
+                mm = re.search(r"msg_id:(\d+)", rest)
+                if mm:
+                    item.update(msg_id=int(mm.group(1)), kind="legacy_send")
+            elif event == "rpm_smd_ack_recvd":
+                mm = re.search(r"msg_id:(\d+)", rest)
+                if mm:
+                    item.update(msg_id=int(mm.group(1)), kind="legacy_ack")
         events.append(item)
     return events
-
 
 def parse_stats_text(text: str, expected_blocks: int = 8) -> dict:
     pattern = re.compile(
@@ -305,22 +424,49 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
     for e in probe:
         by_kind.setdefault(e["kind"], []).append(e)
     for kind in ("wait_add", "send_result", "ack_process",
-                 "glink_filtered", "wait_return"):
+                 "glink_filtered", "wait_enter", "wait_return"):
         vals = by_kind.get(kind, [])
         out["observed"][kind + "_count"] = len(vals)
         if len(vals) > 1:
             out["classification"] = "ambiguous_duplicate_probe_events"
             out["notes"].append(f"duplicate-{kind}")
             return out
+    out["observed"]["reg_send_count"] = len(by_kind.get("reg_send", []))
+    out["observed"]["clk_vote_count"] = len(by_kind.get("clk_vote", []))
 
     wait = by_kind.get("wait_add", [None])[0]
     send = by_kind.get("send_result", [None])[0]
     ack = by_kind.get("ack_process", [None])[0]
     filtered = by_kind.get("glink_filtered", [None])[0]
-    wait_ret = by_kind.get("wait_return", [None])[0]
+    wenter = by_kind.get("wait_enter", [None])[0]
+    wret = by_kind.get("wait_return", [None])[0]
+
     if wait is None:
+        if wenter is not None and wret is not None:
+            if (wenter.get("call_id") != wret.get("call_id") or
+                    wenter.get("msg_id") != msg_id or
+                    wret.get("msg_id") != msg_id or
+                    wenter.get("noirq") != wret.get("noirq")):
+                out["classification"] = "wait_pair_mismatch"
+                return out
+            if wenter.get("pid") != wret.get("pid") or \
+                    wenter.get("comm_ev") != wret.get("comm_ev"):
+                out["classification"] = "wait_pair_thread_mismatch"
+                return out
+            if wret.get("path") in (0, 1, 2, 3):
+                out["classification"] = "wait_early_return"
+                out["notes"].append(f"wait-path:{wret.get('path')}")
+                out["notes"].append(f"wait-rc:{wret.get('wait_rc')}")
+                return out
+        elif wenter is not None and wret is None:
+            out["classification"] = "wait_return_not_observed"
+            return out
+        elif wenter is None and wret is not None:
+            out["classification"] = "wait_enter_not_observed"
+            return out
         out["classification"] = "wait_add_not_observed"
         return out
+
     if send is not None and send["ts"] < wait["ts"]:
         out["classification"] = "send_before_wait_add"
         return out
@@ -337,8 +483,29 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
         )
         return out
 
+    # Early-return wait paths are reported explicitly and never treated as
+    # an ACK wait result, even when their return code is zero.
+    if wenter is not None and wret is not None:
+        if (wenter.get("call_id") != wret.get("call_id") or
+                wenter.get("msg_id") != wret.get("msg_id") or
+                wenter.get("noirq") != wret.get("noirq")):
+            out["classification"] = "wait_pair_mismatch"
+            return out
+        if wenter.get("pid") != wret.get("pid") or \
+                wenter.get("comm_ev") != wret.get("comm_ev"):
+            out["classification"] = "wait_pair_thread_mismatch"
+            return out
+        if wret.get("path") in (0, 1, 2, 3):
+            out["classification"] = "wait_early_return"
+            out["notes"].append(f"wait-path:{wret.get('path')}")
+            out["notes"].append(f"wait-rc:{wret.get('wait_rc')}")
+            return out
+
     no_wait = bool(wait.get("delete_on_ack"))
     if no_wait:
+        if wenter is not None or wret is not None:
+            out["classification"] = "ambiguous_wait_events_on_no_wait"
+            return out
         if send is None:
             out["classification"] = "send_result_not_observed"
             return out
@@ -356,6 +523,9 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
             return out
         if not ack.get("matched"):
             out["classification"] = "ack_unmatched_no_waiter"
+            return out
+        if ack.get("already_acked"):
+            out["classification"] = "duplicate_ack_observed"
             return out
         if not ack.get("delete_on_ack"):
             out["classification"] = "ack_delete_flag_mismatch"
@@ -376,6 +546,18 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
             out["classification"] = "unexpected_errno_domain"
             return out
     else:
+        if wenter is None:
+            out["classification"] = "wait_enter_not_observed"
+            return out
+        if wret is None:
+            out["classification"] = "wait_return_not_observed"
+            return out
+        if wret.get("path") not in (4, 5):
+            out["classification"] = "wait_return_path_unknown"
+            return out
+        if wenter.get("standalone"):
+            out["classification"] = "wait_standalone_unexpected_completion"
+            return out
         if send is None:
             out["classification"] = "send_result_not_observed"
             return out
@@ -394,15 +576,22 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
         if not ack.get("matched"):
             out["classification"] = "ack_unmatched_no_waiter"
             return out
+        if ack.get("already_acked"):
+            out["classification"] = "duplicate_ack_observed"
+            return out
         if ack.get("delete_on_ack") or ack.get("deleted"):
             out["classification"] = "unexpected_delete_for_wait_ack"
             return out
-        if wait_ret is None:
-            out["classification"] = "wait_return_not_observed"
+        if ack["ts"] > wret["ts"]:
+            out["classification"] = "ack_after_wait_return"
             return out
-        if wait_ret["path"] not in (4, 5) or wait_ret["wait_rc"] != ack.get("err"):
+        if wret["wait_rc"] != ack.get("err"):
             out["classification"] = "wait_return_mismatch"
             return out
+        if wret.get("noirq") and wret.get("path") == 4 and not wret.get("pre_acked"):
+            # path 4 is the pre-completed branch; a missing snapshot flag is
+            # suspicious but not fatal unless noirq poll path was expected.
+            out["notes"].append("path4-pre_acked-flag-false")
         err = ack.get("err")
         if err == 0:
             out["classification"] = "wait_ack_success"
@@ -422,6 +611,126 @@ def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
     return out
 
 
+def _attach_links(transactions: list[dict], events: list[dict]) -> None:
+    """Attach explicit seq/msg_id joins for regulator and clock requests.
+
+    Only explicit ids emitted by the patched kernel are joined.  Time
+    proximity and PID are never used for attribution; when the ids are
+    missing, ambiguous or the aggregate did not send, that is stated.
+    """
+    reqs = {}
+    aggs = {}
+    sends_by_msg = {}
+    sends_by_seq = {}
+    clk_by_msg = {}
+    for e in events:
+        k = e.get("kind")
+        if k == "reg_request":
+            reqs.setdefault(e["seq"], []).append(e)
+        elif k == "reg_aggregate":
+            aggs.setdefault(e["seq"], []).append(e)
+        elif k == "reg_send":
+            sends_by_msg.setdefault(e.get("msg_id"), []).append(e)
+            sends_by_seq.setdefault(e["seq"], []).append(e)
+        elif k == "clk_vote" and e.get("msg_id"):
+            clk_by_msg.setdefault(e["msg_id"], []).append(e)
+
+    for tx in transactions:
+        mid = tx["msg_id"]
+        rs = sends_by_msg.get(mid, [])
+        if not rs:
+            tx["regulator_link"] = {"link_status": "not_observed"}
+        elif len(rs) > 1:
+            tx["regulator_link"] = {
+                "link_status": "ambiguous_multiple_reg_send",
+                "msg_id": mid,
+            }
+        else:
+            send = rs[0]
+            seq = send["seq"]
+            rlist = reqs.get(seq, [])
+            alist = aggs.get(seq, [])
+            all_seq_sends = sends_by_seq.get(seq, [])
+            link = {
+                "link_status": "linked",
+                "seq": seq,
+                "msg_id": mid,
+                "set": send.get("set"),
+                "noirq": send.get("noirq"),
+                "noack": send.get("noack"),
+                "wait_ack": send.get("wait_ack"),
+                "send_rc": send.get("rc"),
+                "reg_send_count_for_aggregate": len(all_seq_sends),
+                "aggregate_send_active": None,
+                "aggregate_send_sleep": None,
+            }
+            if len(all_seq_sends) > 1:
+                # One aggregate may emit an active and a sleep transaction;
+                # both carry the same seq but distinct msg_ids.
+                link["link_status"] = "linked_with_aggregate_second_transaction"
+            if len(rlist) == 1:
+                r = rlist[0]
+                link.update({
+                    "regulator": r.get("name"),
+                    "request_comm": r.get("comm_ev"),
+                    "request_pid": r.get("pid_ev"),
+                    "request_modified_mask": r.get("modified_mask"),
+                    "request_after": {
+                        "enable": r.get("enable"),
+                        "voltage": r.get("voltage"),
+                        "current": r.get("current"),
+                        "pin_enable": r.get("pin_enable"),
+                        "pin_mode": r.get("pin_mode"),
+                        "pin_v1": r.get("pin_v1"),
+                        "mode_bob": r.get("mode_bob"),
+                    },
+                })
+            elif not rlist:
+                link["link_status"] = "reg_request_not_observed"
+            else:
+                link["link_status"] = "ambiguous_multiple_reg_request"
+            if len(alist) == 1:
+                a = alist[0]
+                link.update({
+                    "aggregate_name": a.get("name"),
+                    "aggregate_send_active": a.get("send_active"),
+                    "aggregate_send_sleep": a.get("send_sleep"),
+                    "aggregate_modified_active": a.get("modified_active"),
+                    "aggregate_modified_sleep": a.get("modified_sleep"),
+                    "aggregate_wait_ack_active": a.get("wait_ack_active"),
+                    "aggregate_wait_ack_sleep": a.get("wait_ack_sleep"),
+                    "aggregate_before": a.get("before"),
+                    "aggregate_after": a.get("after"),
+                })
+                if not a.get("send_active") and not a.get("send_sleep"):
+                    link["link_status"] = "aggregate_no_send"
+                elif send.get("set") == 0 and not a.get("send_active"):
+                    link["link_status"] = "send_set_not_marked_by_aggregate"
+                elif send.get("set") == 1 and not a.get("send_sleep"):
+                    link["link_status"] = "send_set_not_marked_by_aggregate"
+            elif not alist:
+                link["link_status"] = "reg_aggregate_not_observed"
+            else:
+                link["link_status"] = "ambiguous_multiple_reg_aggregate"
+            tx["regulator_link"] = link
+
+        cs = clk_by_msg.get(mid, [])
+        if not cs:
+            tx["clock_link"] = {"link_status": "not_observed"}
+        elif len(cs) > 1:
+            tx["clock_link"] = {"link_status": "ambiguous_multiple_clk_vote"}
+        else:
+            c = cs[0]
+            tx["clock_link"] = {
+                "link_status": "linked",
+                "seq": c.get("seq"), "name": c.get("name"),
+                "comm": c.get("comm_ev"), "pid": c.get("pid_ev"),
+                "context": c.get("context"), "value": c.get("value"),
+                "prev_value": c.get("prev_value"), "rc": c.get("rc"),
+                "dedup": c.get("dedup"), "noirq": c.get("noirq"),
+            }
+
+
 def classify(events: list[dict], msg_ids: list[int] | None, metadata: dict) -> dict:
     capture_ok, reasons = _capture_checks(metadata, events)
     if msg_ids is None:
@@ -431,6 +740,25 @@ def classify(events: list[dict], msg_ids: list[int] | None, metadata: dict) -> d
     for msg_id in sorted(set(int(x) for x in msg_ids)):
         same = [e for e in events if e.get("msg_id") == msg_id]
         transactions.append(_classify_one(msg_id, same, metadata, capture_ok, reasons))
+    _attach_links(transactions, events)
+    clk_dedup = sum(1 for e in events
+                    if e.get("kind") == "clk_vote" and e.get("dedup"))
+    agg_seqs = {}
+    wire_seqs = set()
+    for e in events:
+        if e.get("kind") == "reg_aggregate":
+            agg_seqs.setdefault(e["seq"], []).append(e)
+        elif e.get("kind") == "reg_send" and e.get("msg_id"):
+            wire_seqs.add(e["seq"])
+    no_send_aggs = []
+    for seq, rows in sorted(agg_seqs.items()):
+        if seq not in wire_seqs:
+            for row in rows:
+                no_send_aggs.append({
+                    "seq": seq, "name": row.get("name"),
+                    "send_active": row.get("send_active"),
+                    "send_sleep": row.get("send_sleep"),
+                })
     counts = Counter(item["classification"] for item in transactions)
     return {
         "schema": 1,
@@ -451,13 +779,15 @@ def classify(events: list[dict], msg_ids: list[int] | None, metadata: dict) -> d
             "overrun": metadata.get("stats_overrun"),
             "declared_lost_events": metadata.get("declared_lost_events"),
         },
+        "clock_dedup_votes_not_sent": clk_dedup,
+        "regulator_aggregates_without_wire_send": len(no_send_aggs),
+        "regulator_aggregate_without_send_detail": no_send_aggs,
         "transaction_count": len(transactions),
         "outcome_counts": dict(sorted(counts.items())),
         "runtime_eligible_count": sum(1 for x in transactions if x["runtime_eligible"]),
         "synthetic_fixture_only": metadata.get("evidence_class") == "synthetic_fixture",
         "transactions": transactions,
     }
-
 
 def audit_legacy_capture(capture_dir: Path) -> dict:
     trace_text = (capture_dir / "trace_raw.txt").read_text(encoding="utf-8", errors="replace")

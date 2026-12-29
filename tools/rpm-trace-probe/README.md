@@ -154,75 +154,92 @@ Machine-readable details:
 `ota-201203-vendor-module-audit-20261229.json`.  The live boot-partition hash
 remains `unknown` (unprivileged ADB cannot read it).
 
-## Passive trace patch
+## Passive trace patch (v2, 2026-12-29)
 
-`lineage-9932c9e3-passive-trace.patch` applies cleanly to the fixed reference
-source tree (`git apply --check` covered by host tests).  The two target files
-are byte-identical to the official OnePlus Q10 4.4.205 branch at commit
-`2103804389449d228b7b1080b99ccdbab7148668`, so the same hunk is the reviewable
-draft for that source candidate; it is not yet a claim that the live device
-matches it.  It adds only passive tracepoints and does not alter RPM send,
-wait, ACK, delete, return, or error behavior:
+`lineage-9932c9e3-passive-trace.patch` now touches five files (official Q10
+commit `2103804389449d228b7b1080b99ccdbab7148668`): `include/trace/events/trace_rpm_smd.h`,
+`drivers/soc/qcom/rpm-smd.c`, `include/soc/qcom/rpm-smd.h`,
+`drivers/regulator/rpm-smd-regulator.c` and `drivers/clk/msm/clock-rpm.c`.
+It adds passive tracepoints and id-returning internal send helpers only; it
+does not change RPM send/wait/ACK/delete behavior or the wire format.  The
+rebuilt probe kernel is recorded in
+`passive-trace-v2-build-audit-20261229.json` (vmlinux `36ddaa72...`,
+`Module.symvers` `e71b39a2...`; only `rpm_regulator_get` CRC changed,
+0x1a3dca8b -> 0x2efbc39f, and none of the audited vendor modules import it;
+all 423/220/83 ×2 module CRCs still match; `MODVERSIONS` and
+`MODULE_SIG_FORCE` kept).
 
-- `rpm_smd_wait_add(msg_id, delete_on_ack, rc)`: logs the result of
-  `msm_rpm_add_wait_list()`, including allocation failure.
-- `rpm_smd_send_result(msg_id, msg_size, ret, set, noirq, noack)`: logs the raw
-  transport return, so `ret == msg_size` distinguishes an accepted send from a
-  short/failed write.
-- `rpm_smd_ack_process(msg_id, err, had_entry, matched, delete_on_ack, deleted)`:
-  explicit match/delete/errno observation from `msm_rpm_process_ack()`.  Only
-  scalar values captured under the spinlock are passed to the trace after
-  unlock; the callback entry is never dereferenced after `kfree()`.
-- `rpm_smd_glink_rx_filtered(msg_id, err)`: marks the GLINK notify path where
-  no wait-list node exists before `msm_rpm_process_ack()` and the packet is
-  released without matching/deleting anything.
-- `rpm_smd_wait_return(msg_id, rc, path, noirq)`: records WaitAck return paths
-  and actual `rc`; path codes are 0 invalid id, 1 sentinel id=1, 2 standalone,
-  3 missing entry, 4 waiter/pre-completed, 5 noirq polled completion.
+- `rpm_smd_wait_enter(call_id, msg_id, noirq, standalone, comm)` and
+  `rpm_smd_wait_return(call_id, msg_id, rc, path, noirq, pre_acked, comm)`:
+  every normal/noirq wait call has a unique `call_id`; every return path
+  (0 invalid, 1 sentinel, 2 standalone, 3 missing entry, 4 normal/pre-completed,
+  5 noirq polled) carries the same id, message id, thread and return code.
+  Early returns are explicit and never treated as ACK results.
+- `rpm_smd_wait_add(msg_id, delete_on_ack, rc)` and
+  `rpm_smd_send_result(msg_id, msg_size, ret, set, noirq, noack)`: as before;
+  `delete_on_ack`/`noack` distinguish NoWait from WaitAck.
+- `rpm_smd_ack_process(msg_id, err, had_entry, matched, delete_on_ack, deleted,
+  already_acked)`: adds `already_acked` so duplicate ACKs are detected.
+- `rpm_smd_glink_rx_filtered(msg_id, err)`: preserved for GLINK no-node paths.
+- `rpm_smd_reg_request(seq, name, comm, pid, res_type, res_id, modified_mask,
+  enable, voltage, current, pin_enable, pin_mode, pin_v1, mode_bob)` and
+  `rpm_smd_reg_aggregate(seq, name, ... send_a/send_s, modified masks,
+  wait-ack flags, before/after aggregate values)`: record the consumer-side
+  request (driver object name + calling task/comm + modified fields) and the
+  aggregate before/after state for the same `seq`.
+- `rpm_smd_reg_send(seq, set, noirq, noack, wait_ack, msg_id, rc)`: joins one
+  aggregate to the actual wire `msg_id`/send result, including the no-ack or
+  noirq paths (via `msm_rpm_send_request_noack_id` / `..._noirq_id`).
+- `rpm_smd_clk_vote(seq, name, comm, pid, res_type, res_id, context, value,
+  prev_value, msg_id, rc, dedup, noirq)`: clock-side request with the
+  previous/new (peer-aggregated) vote and its actual wire `msg_id`; dedup
+  votes that never reached the wire are marked `msg_id=0, dedup=1`.
 
-The existing `DEADFEED`/`DEADBEEF` values are not used as proof.  A NoWait
-request has no waiter to emit `DEADFEED`; GLINK no-node filtering can be silent in the legacy capture.  Fast replies may be processed on
-another CPU before the post-send trace event, so the parser correlates by
-same-boot/window `msg_id` and requires only that `wait_add` precedes the ACK;
-it does not require `ack_process.ts < send_result.ts`.
+A request-time consumer name such as `vendor:bt_wcn3990` is **not** available
+inside the RPM regulator driver; the driver object (`pm8998_l7` vs
+`pm8998_l7_pin_ctrl`) plus the calling thread/comm are recorded.  Event-time
+consumer attribution therefore remains limited; do not claim a per-transaction
+`bt_wcn3990` owner from these events alone.
 
-## Offline parser
+## Offline parser (v2)
 
 `scripts/cheeseburger_rpm_noack_probe.py` consumes tracefs text emitted by the
 patch and classifies each message id:
 
-- NoWait confirmed success/failure requires all of:
-  `wait_add(delete_on_ack=1, rc=0)`, accepted `send_result(noack=1,
-  ret==msg_size)`, and `ack_process(matched=1, deleted=1, delete_on_ack=1,
-  err=<0 or 0>)`; target `err=0` is success, negative errno is failure.
-- WaitAck additionally requires matching `wait_return` path/rc.
-- `glink_rx_filtered`, `wait_add_failed`, `ack_unmatched_no_waiter`,
-  `delete_not_confirmed`, `not_observed`/`ack_not_observed_in_window`,
-  duplicate/conflicting events, outside-window and lost/overrun cases remain
-  separate non-success outcomes.  Missing an ACK observation is **not**
-  called no-ACK.
-- Evidence class is explicit: `synthetic_fixture`, `captured_legacy`, or
-  `captured_probe`.  Only a captured probe with matching kernel identity and
-  complete capture can set `runtime_eligible=true`.
-- Capture integrity requires a non-missing, non-empty, fully parsed CPU-stats
-  file with all 8 CPU blocks.  Missing stats, blank/malformed stats, incomplete
-  CPU blocks, overrun, or any dropped/commit-overrun counter all force
-  `capture_incomplete`.  Passing `--lost-events 0` cannot override raw stats;
-  a mismatch is reported and remains ineligible.
+- WaitAck success/failure requires a matching
+  `wait_enter/return` pair by `call_id` (same `msg_id`, `noirq`, thread/comm),
+  an accepted `send_result(noack=0, ret==msg_size)`, and
+  `ack_process(matched=1, err == return rc, already_acked=0,
+  delete_on_ack=0, deleted=0)`, with the ACK not after the wait return.
+  Early returns (`path 0..3`), unpaired calls, duplicate ACKs, ACKs after the
+  wait return, missing entries and mismatches are explicit non-success
+  outcomes.
+- NoWait success/failure requires `wait_add(delete_on_ack=1, rc=0)`, accepted
+  `send_result(noack=1)`, and `ack_process(matched=1, deleted=1,
+  already_acked=0)`; no wait call may be present for the same message.
+- Regulator/clock links are joined **only** by explicit `seq`/`msg_id` ids:
+  a `reg_send` links its `seq` to a `reg_request` and `reg_aggregate`; one
+  aggregate can feed more than one wire transaction (active+sleep) and that
+  multi-send status is reported; aggregates with no wire send are counted in
+  `regulator_aggregates_without_wire_send`; missing/duplicate ids are
+  ambiguous and never guessed by time or PID.  Clock `dedup` votes are counted
+  in `clock_dedup_votes_not_sent`.
+- Legacy captures (B3e) still parse with zero probe events and remain
+  `legacy_capture_lacks_probe_fields` for all 31 candidates; old v1
+  `wait_return`/`ack_process` lines without `call_id`/`already_acked` cannot
+  upgrade a WaitAck.
+- Evidence classes, capture-integrity requirements (full 8-CPU stats, zero
+  lost/overrun, comparable clock, same boot) and `runtime_eligible` rules are
+  unchanged.  Synthetic fixtures remain non-hardware evidence.
 
-Example legacy validation:
-
-```text
-python scripts/cheeseburger_rpm_noack_probe.py   --legacy-capture-dir ../img/b3e-rpm-trace-20261229   --output tools/rpm-trace-probe/legacy-capture-audit.json
-```
-
-The committed legacy audit has 31 candidate transactions (30 B3d BT power +
-one unassigned clk2 auxiliary), zero new probe events, zero upgraded
-transactions, and `legacy_capture_lacks_probe_fields` for all 31.  Synthetic
-tests in `tests/build/test_cheeseburger_rpm_noack_probe.py` exercise success,
-fast-ACK ordering, NACK, missing ACK, wait_add failure, filtered RX, duplicate
-events, lost events, cross-boot events, and WaitAck return pairing; they are
-explicitly not hardware evidence.
+Temporary diagnostic image review checklist (plan only; no image is generated
+here) is maintained in `CHEESEBURGER-RPM-20G81.md` R2.12 and
+`CHEESEBURGER-BLUETOOTH-20G81.md`: preserve Magisk/root for tracefs and
+`debug_mask`, precheck the new `/sys/kernel/debug/tracing/events/rpm_smd/*`
+names before touching BT, RAM-only `fastboot boot`, no flashing/Data/OTG
+changes, dual-baseline (201203 kernel version string / 200908 fingerprint)
+record, stop on missing events or lost data, and restore `debug_mask=0` /
+trace instance / Bluetooth state afterwards.
 
 ## WLAN/WiGig module dependencies and minimal Bluetooth acquisition (2026-12-29)
 
