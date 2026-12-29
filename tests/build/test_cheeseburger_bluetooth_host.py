@@ -121,6 +121,38 @@ class BluetoothHostTests(unittest.TestCase):
     def test_b3b_uart3_clock_host_simulation(self) -> None:
         self._run_host_c_test("bt_b3b_uart3_clock")
 
+    def test_b4_uartdm_status_host_replay(self) -> None:
+        self._run_host_c_test("bt_b4_uartdm_status")
+
+    def test_b4_uartdm_status_boundary_contract(self) -> None:
+        header = (ROOT / "drivers/Bluetooth/bt_b4_uartdm_status.h").read_text(
+            encoding="utf-8")
+        for token in ("BT_B4_UARTDM_BASE 0x0c171000ULL",
+                      "BT_B4_UARTDM_WINDOW_BYTES 0x200u",
+                      "BT_B4_UARTDM_OFF_SR",
+                      "BT_B4_UARTDM_OFF_ISR",
+                      "BT_B4_UARTDM_OFF_DMEN",
+                      "BT_B4_UARTDM_SR_TX_EMPTY",
+                      "BT_B4_UARTDM_SR_TX_RDY",
+                      "BT_B4_UARTDM_SR_RX_RDY",
+                      "BT_B4_UARTDM_ISR_CURRENT_CTS",
+                      "BT_B4_CLAIM_UNKNOWN",
+                      "bt_b4_uartdm_offset_whitelisted",
+                      "bt_b4_uartdm_address_whitelisted",
+                      "bt_b4_uartdm_status_probe"):
+            self.assertIn(token, header)
+        ops_start = header.index("struct bt_b4_uartdm_ops {")
+        ops_end = header.index("};", ops_start)
+        self.assertNotIn("write", header[ops_start:ops_end])
+        native = (ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
+            encoding="utf-8")
+        for token in ("bt_b4_uartdm_status.h", "cb-bt-b4-status",
+                      "btB4UartdmStatusProbe", "bt_b4_uartdm_status_probe",
+                      "btB3bUart3ClockTest(false, true)",
+                      "gate.uart3_pinmux_verified = 0u",
+                      "gate.wcn_power_verified = 0u"):
+            self.assertIn(token, native)
+
     def test_b3e_transaction_model_and_ack_boundaries(self) -> None:
         self._run_host_c_test("bt_b3e_power")
 
@@ -233,11 +265,14 @@ class BluetoothHostTests(unittest.TestCase):
         self.assertEqual(report["vendor_dtb"]["rpm_dependency"]["supplies_under_rpm_smd"], 6)
         refs = {(Path(row["path"]).as_posix(), row["token"])
                 for row in report["current_tree"]["checked_in_resource_references"]}
-        # The only in-tree UART3 core address reference is the default-off,
-        # read-only MR1/MR2 diagnostic; it is not a UART/BAM owner.
-        self.assertEqual(refs, {(
-            "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
-            "0x0c171000")})
+        # The in-tree UART3 core references are the default-off read-only
+        # B3b2/B4status diagnostics in Native plus the B4 status provider and
+        # its vector test; none is a UART/BAM owner.
+        self.assertEqual(refs, {
+            ("drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp", "0x0c171000"),
+            ("drivers/Bluetooth/bt_b4_uartdm_status.h", "0x0c171000"),
+            ("drivers/Bluetooth/tests/bt_b4_uartdm_status.c", "0x0c171000"),
+        })
         self.assertFalse(report["current_tree"]["resource_owner_known"])
 
         # B2: every supply is RPM-managed (active+sleep) and shared consumers

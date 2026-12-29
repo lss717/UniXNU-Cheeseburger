@@ -15,6 +15,7 @@
 #include "../Bluetooth/bt_b2_tlmm.h"
 #include "../Bluetooth/bt_b3a_gcc.h"
 #include "../Bluetooth/bt_b3b_uart3_clock.h"
+#include "../Bluetooth/bt_b4_uartdm_status.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -4147,6 +4148,7 @@ struct btB3bMmioContext {
     uintptr_t base;
     uintptr_t uartdm_base;
     const char *tag;
+    struct bt_b4_uartdm_snapshot *b4_status;
 };
 
 static int btB3bRead32(void *context, uint32_t offset, uint32_t *value)
@@ -4183,6 +4185,60 @@ static int btB3bUartdmRead(void *context, unsigned index, uint32_t *value)
     return 0;
 }
 
+/* B4 status provider: only the seven v1.4 register offsets listed in
+ * bt_b4_uartdm_status.h are reachable.  This callback has no write path. */
+static int btB4UartdmRead(void *context, uint32_t offset, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->uartdm_base == 0) return -1;
+    if (!bt_b4_uartdm_offset_whitelisted(offset) ||
+        (uint64_t)offset + sizeof(uint32_t) > kBtUartDmBytes)
+        return -1;
+    *value = readMmio(mmio->uartdm_base, offset);
+    return 0;
+}
+
+static int btB4UartdmStatusProbe(void *context,
+                                 const struct bt_b3b_report *report,
+                                 uint32_t observed_cbcr,
+                                 uint32_t observed_cmd,
+                                 uint32_t observed_cfg)
+{
+    if (context == nullptr || report == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->b4_status == nullptr) return -1;
+
+    struct bt_b4_uartdm_gate gate = {};
+    const bool shared_ready =
+        report->precheck_ok && report->observed_on &&
+        report->external_change == 0 &&
+        bt_b3a_blsp1_ahb_vote(report->baseline_vote) == 1u &&
+        bt_b3a_branch_state(report->baseline_ahb) == BT_B3A_BRANCH_ON &&
+        bt_b3a_bcr_ares(report->baseline_bcr) == 0u;
+    const bool uart3_branch =
+        bt_b3a_branch_state(observed_cbcr) == BT_B3A_BRANCH_ON;
+    const bool uart3_root =
+        ((observed_cmd >> 31) & 1u) == 0u &&
+        (observed_cmd & 0x2u) == 0x2u &&
+        (observed_cfg & BT_B3B_CFG_WRITABLE_MASK) == BT_B3B_CFG_7P3728M;
+    gate.clock_window_verified = shared_ready && uart3_branch && uart3_root;
+    gate.shared_blsp1_ahb_ready = shared_ready;
+    gate.uart3_branch_on = uart3_branch;
+    gate.uart3_root_on = uart3_root;
+    /* No pinmux ownership, WCN power, or PIO configuration proof exists in
+     * this diagnostic window.  Raw reads stay allowed, but external CTS/RX
+     * and PIO usability remain UNKNOWN in the decoder. */
+    gate.uart3_pinmux_verified = 0u;
+    gate.wcn_power_verified = 0u;
+    gate.uart3_pio_configuration_verified = 0u;
+
+    const struct bt_b4_uartdm_ops ops = { btB4UartdmRead };
+    const int rc = bt_b4_uartdm_status_probe(
+        &ops, context, &gate, mmio->b4_status);
+    return rc == BT_B4_UARTDM_OK ? 0 : -1;
+}
+
 static void btB3bDelayUs(void *context, uint32_t microseconds)
 {
     (void)context;
@@ -4198,11 +4254,13 @@ static void btB3bTrace(void *context, const char *stage, uint32_t a, uint32_t b)
           stage ? stage : "?", a, b);
 }
 
-static void btB3bUart3ClockTest(bool probeUartdm)
+static void btB3bUart3ClockTest(bool probeUartdm, bool collectB4Status)
 {
-    const char *tag = probeUartdm ? "CB-BT3B2" : "CB-BT3B";
-    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d\n",
-          tag, probeUartdm ? 1 : 0);
+    const bool doUartdm = probeUartdm || collectB4Status;
+    const char *tag = collectB4Status ? "CB-BT4" :
+        (probeUartdm ? "CB-BT3B2" : "CB-BT3B");
+    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d b4=%d\n",
+          tag, probeUartdm ? 1 : 0, collectB4Status ? 1 : 0);
     IOMemoryMap *map = mapPhysical(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
     if (map == nullptr) {
         IOLog("%s done ok=0 reason=map\n", tag);
@@ -4216,7 +4274,7 @@ static void btB3bUart3ClockTest(bool probeUartdm)
     }
     IOMemoryMap *uartdmMap = nullptr;
     uintptr_t uartdmBase = 0;
-    if (probeUartdm) {
+    if (doUartdm) {
         uartdmMap = btB2MapReadOnly(kBtUartDmBase, kBtUartDmBytes);
         if (uartdmMap == nullptr) {
             map->release();
@@ -4231,12 +4289,17 @@ static void btB3bUart3ClockTest(bool probeUartdm)
             return;
         }
     }
+    struct bt_b4_uartdm_snapshot b4 = {};
+    b4.result = BT_B4_UARTDM_ERR_GATE;
+    b4.reason = "not-run";
+    b4.failed_reg = 0xffu;
     struct btB3bMmioContext context = {
-        base, uartdmBase, tag
+        base, uartdmBase, tag, collectB4Status ? &b4 : nullptr
     };
     const struct bt_b3b_ops ops = {
         btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace,
-        probeUartdm ? btB3bUartdmRead : nullptr
+        probeUartdm ? btB3bUartdmRead : nullptr,
+        collectB4Status ? btB4UartdmStatusProbe : nullptr
     };
     struct bt_b3b_report report;
     const int rc = bt_b3b_uart3_clock_test(&ops, &context, &report);
@@ -4255,12 +4318,35 @@ static void btB3bUart3ClockTest(bool probeUartdm)
           tag, report.uart_probe_attempted, report.uart_probe_ok,
           report.uart_mr1, report.uart_mr2,
           report.uart_probe_reason ? report.uart_probe_reason : "not-run");
+    if (collectB4Status) {
+        IOLog("CB-BT4 status rc=%s reads=%u valid=%02x mr1=%08x mr2=%08x dmen=%08x sr=%08x isr=%08x txfs=%08x rxfs=%08x txrdy=%u txemt=%u rxrdy=%u err=%u cts_raw=%u cts_flow=%u bam=%u/%u pio_path=%u cts=%s rx=%s pio=%s pinmux=0 power=0\n",
+              bt_b4_uartdm_result_name(b4.result),
+              (unsigned)b4.read_calls, (unsigned)b4.valid_mask,
+              b4.raw[BT_B4_UARTDM_REG_MR1],
+              b4.raw[BT_B4_UARTDM_REG_MR2],
+              b4.raw[BT_B4_UARTDM_REG_DMEN],
+              b4.raw[BT_B4_UARTDM_REG_SR],
+              b4.raw[BT_B4_UARTDM_REG_ISR],
+              b4.raw[BT_B4_UARTDM_REG_TXFS],
+              b4.raw[BT_B4_UARTDM_REG_RXFS],
+              (unsigned)b4.controller_tx_ready,
+              (unsigned)b4.controller_tx_empty,
+              (unsigned)b4.controller_rx_ready,
+              (unsigned)b4.sr_error_any,
+              (unsigned)b4.isr_current_cts_raw,
+              (unsigned)b4.mr1_cts_flow_enabled,
+              (unsigned)b4.tx_bam_enabled,
+              (unsigned)b4.rx_bam_enabled,
+              (unsigned)b4.pio_path_indicated,
+              bt_b4_claim_name(b4.cts_clear_to_send),
+              bt_b4_claim_name(b4.rx_link_data),
+              bt_b4_claim_name(b4.pio_usable));
+    }
     IOLog("%s done ok=%d stage=%s reason=%s\n",
           tag, rc == BT_B3B_OK ? 1 : 0,
           report.stage ? report.stage : "?",
           report.reason ? report.reason : "?");
 }
-
 struct W1RpmA2b24PortState {
     struct BackendContext {
         uintptr_t reg = 0u;
@@ -4534,13 +4620,16 @@ void inputThread(void *context, wait_result_t)
     resource->release();
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
-    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read in the
-    // verified-on window (all with B2+B3a pre/post).  Exactly one selection
-    // may be present; conflicting selections are ignored.
+    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
+    // = B3b clock window plus the bounded read-only UARTDM v1.4 status set
+    // (all with B2+B3a pre/post).  Exactly one selection may be present;
+    // conflicting selections are ignored.  B4status never powers WCN, changes
+    // pinmux, reads RF, clears interrupts, or claims live link state.
     uint32_t btB2 = 0;
     uint32_t btB3a = 0;
     uint32_t btB3b = 0;
     uint32_t btB3b2 = 0;
+    uint32_t btB4Status = 0;
     const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
                         btB2 == 1u;
     const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
@@ -4549,20 +4638,28 @@ void inputThread(void *context, wait_result_t)
                          btB3b == 1u;
     const bool btB3b2On = PE_parse_boot_argn("cb-bt-b3b2", &btB3b2,
                                              sizeof(btB3b2)) && btB3b2 == 1u;
+    const bool btB4StatusOn = PE_parse_boot_argn("cb-bt-b4-status", &btB4Status,
+                                                 sizeof(btB4Status)) &&
+                              btB4Status == 1u;
     const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
-                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u);
+                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u) +
+                                 (btB4StatusOn ? 1u : 0u);
     if (btDiagCount > 1u) {
-        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u action=skip\n",
+        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u b4s=%u action=skip\n",
               btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u,
-              btB3b2On ? 1u : 0u);
+              btB3b2On ? 1u : 0u, btB4StatusOn ? 1u : 0u);
+    } else if (btB4StatusOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest(false, true);
     } else if (btB3b2On) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
-        btB3bUart3ClockTest(true);
+        btB3bUart3ClockTest(true, false);
     } else if (btB3bOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
-        btB3bUart3ClockTest(false);
+        btB3bUart3ClockTest(false, false);
     } else if (btB3aOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();

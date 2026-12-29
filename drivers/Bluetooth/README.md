@@ -70,6 +70,25 @@ The files are intentionally split:
   the request generation as a normal disconnect. The actual XNU UART RX
   provider and receive-window implementation are not yet present in this tree;
   offline tests use fixed protocol vectors and explicitly simulated callbacks.
+- `bt_b4_uartdm_status.h` is the bounded, default-off B4 UARTDM v1.4
+  read-only provider for PVT1 BLSP1 UART3 (`0x0c171000`, 0x200 core window).
+  It uses only the seven offsets proven by `msm_serial_hs_hwreg.h`'s v1.4
+  `msm_hs_regs`: MR1 0x00, MR2 0x04, DMEN 0x3c, TXFS 0x4c, RXFS 0x50,
+  SR 0xa4, ISR 0xb4.  TXFS/RXFS are marked read-only; the other five are
+  plain reads used by msm_serial_hs.  It never exposes RF 0x140 (read pops
+  FIFO), TF 0x100, CR/CSR/IMR/MISR, BCR, GPIO, power or BAM registers, and
+  has no write callback.  SR decodes RXRDY bit0, TXRDY bit2, TXEMT bit3,
+  overrun bit4, parity/frame bit5 and break bit6; ISR bit6 is current CTS.
+  The driver's "CTS Disabled"/"Peer is Busy" logs and active-low CTS_N make
+  bit6=1 blocked and bit6=0 clear-to-send, but only when pinmux, power and
+  loopback state are independently known.  DMEN bits2/3 report v1.4 TX/RX
+  BAM enables; RXFS bits7..9 are the PIO packing count from msm_serial.c and
+  are not treated as reliable in BAM mode.  Reads require the B3b verified
+  clock-window gate; Native exposes them only through the default-off
+  `cb-bt-b4-status=1` selection inside that window.  Current pinmux/power/PIO
+  configuration are not proven, so CTS, external RX data and PIO usability
+  remain UNKNOWN even if raw bits are non-zero; zero/MR-only values are never
+  promoted to link-ready evidence.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;
@@ -248,7 +267,7 @@ machine: last-vote failure keeps the ticket, unknown (lost ACK) keeps the
 ticket and blocks new holders, duplicate acquire/release, partial failure with
 dependent retained and independent cleanup, retry, and the Wi-Fi shared ticket.
 
-`tests/qca_version.c` covers the exact vendor command bytes, byte-wise vendor
+`tests/bt_b4_uartdm_status.c` covers the seven-offset whitelist and forbidden RF/TF/v1.3 aliases, zero-read gate rejection, BAM/PIO gating, SR/ISR/DMEN decode, loopback and unconfigured-pin/power unknowns, read failure/sentinel stop, and the explicit pin/power/PIO proof cases.  `tests/qca_version.c` covers the exact vendor command bytes, byte-wise vendor
 event reassembly, async/wrong-response filtering and fail-closed on bad
 length/status/zero ids, CTS/response timeout and stale generation, TLV patch
 header parsing and binding cross-check, and exact version selection from the
