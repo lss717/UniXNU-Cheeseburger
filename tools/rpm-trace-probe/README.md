@@ -779,3 +779,52 @@ SHA-256 `f138c94510b14606a9bef94fdbb5483460e4dbffffa40e066185e3fa53db7334`.
   A single next step that could change the decision is a same-boot writer/access
   record for `0x778204`/`0x778900` or a signed predecessor-release/handoff
   record; a full live TOC dump or candidate hash alone cannot change the gate.
+
+### R2.22 RPM peer diagnostics and reset/link-down evidence assessment (2026-12-30, offline)
+
+`tools/rpm-trace-probe/rpm-peer-diagnostics-audit-20261230.json` (SHA-256
+`32746027b7ca8204a086d86efb7d45d0a90f62815eefecf66fa428252089737`) records the
+offline assessment of RPM-originated diagnostic surfaces:
+
+- **Config/DTB confirms the interface exists in this kernel/board image**:
+  live `proc_config.gz` (raw SHA-256 `683da4a4...9854dce`, matching both the
+  200908 OPS and 201203 OTA embedded config) has `CONFIG_MSM_RPM_LOG=y`,
+  `CONFIG_MSM_RPM_STATS_LOG=y`, `CONFIG_MSM_RPM_SMD=y`,
+  `CONFIG_MSM_RPM_RBCPR_STATS_V2_LOG=y` and `CONFIG_DEBUG_FS=y`. PVT1 DTB has
+  enabled `qcom,rpm-log@200000` (with the expected ULog header properties),
+  `qcom,rpm-master-stats@778150`, `qcom,rpm-stats@200000`,
+  `qcom,rpm-rail-stats@200000` and `qcom,system-stats`; no
+  `qcom,rpmrbcpr-stats` node is present.
+- **`/sys/kernel/debug/rpm_log` is read-only but not decoded event evidence**:
+  Q10 and Lineage `rpm_log.c` expose `rpm_log` as `S_IRUGO`, with no write-fops
+  or MMIO writes and no clearing. It copies the RPM ULog circular buffer into
+  a per-reader allocation and prints each payload as raw
+  `- 0xXX, 0xXX, ...` hex bytes. There is no documented event/peer/boot
+  decoder in either tree. `rpm_master_stats`/`rpm_stats`/`system_stats`/
+  `rpm_rail_stats` are per-master or sleep/rail statistics, not sequenced
+  event logs. `/sys/kernel/debug/rpm_send_msg/message` is write-only and sends
+  an RPM request, so it is explicitly excluded.
+- **No same-boot handoff evidence**: `rpm_log` is an Android-kernel surface;
+  it is not copied to an ADT/DarwinBoot/XNU handoff record. A historical
+  `4.4.153-blu_spark-CUSTOM` ramoops contains `msm_rpm_log_probe: OK`
+  (line 617), but that is not the current boot and provides no payload. Saved
+  B3c debugfs evidence contains none of `rpm_log`, `rpm_master_stats` or
+  `rpm_stats`. Another Android boot's RPM log/master stats cannot prove XNU's
+  same-boot handoff, and empty output cannot prove absence of a reset or
+  exclusivity.
+- **Decision**: stop the peer-diagnostic branch at the field boundary. The
+  optional read-only surface check (if the user later chooses to inspect it) is
+  `timeout 2 dd if=/sys/kernel/debug/rpm_log bs=4096 count=1 2>/dev/null`;
+  expected output is zero or more raw hex lines, and permission failure,
+  timeout/empty output, or undecodable raw bytes are stop conditions. It is not
+  recommended as authorization evidence and no device operation was performed.
+- **Main-line engineering gap (non-authorization item)**: Native W1 diagnostic
+  send/poll still calls `w1RpmOwnerSession.sendFrame`/`pollOne` directly;
+  `gRpmSharedEntry` is bound only in the isolated A2b24 handshake path, and
+  `RpmSharedEntry::submitV0WithPolicy` requires `resourceSubmitEnabled`. The
+  shared wire-ID/ledger/ACK-dispatch path is therefore not exercised by the
+  real Native W1 flow. A concrete next item is to add a non-production
+  `W1Diagnostic` policy/role in `RpmSharedEntry` and host-test the real Native
+  adapter without enabling resource submission or production.
+- Both gates remain false; R3 is paused and production is disabled. No phone,
+  MMIO, firmware, boot, packaging or RPM/SSR/SCM action was performed.
