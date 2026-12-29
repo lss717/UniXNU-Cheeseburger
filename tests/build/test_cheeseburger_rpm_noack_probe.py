@@ -506,6 +506,8 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         self.assertTrue(prep["official_source"]["passive_trace_patch_applies"])
         self.assertEqual(prep["toolchain"]["commit"],
                          "5e030eafe024784a73cdf47e6936ac0dbfc763dc")
+        self.assertTrue(prep["toolchain"]["compiler_version_verified_in_wsl"])
+        self.assertTrue(prep["toolchain"]["trivial_aarch64_compile_verified"])
         self.assertTrue(prep["build_judgment"]["ready_for_next_compile_review"])
         self.assertFalse(prep["build_judgment"]["build_now"])
 

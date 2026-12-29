@@ -34,13 +34,17 @@
       "4.9.x",
       "20150123"
     ],
+    "compiler_version_output": "real-aarch64-linux-android-gcc (GCC) 4.9.x 20150123 (prerelease)",
+    "compiler_version_verified_in_wsl": true,
     "compiler_wrapper": "bin/aarch64-linux-android-gcc",
     "executable_on_windows": false,
     "host_elf": "ELF64 x86_64 Linux",
     "path": "img/toolchains/aarch64-linux-android-4.9-lineage-5e030eaf",
     "prepared_but_not_executed": true,
     "real_compiler": "bin/real-aarch64-linux-android-gcc",
-    "repository": "https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9"
+    "repository": "https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9",
+    "trivial_aarch64_compile_verified": true,
+    "wrapper_shebang_note": "bin/aarch64-linux-android-gcc uses #!/usr/bin/python; in WSL invoke it via python3 or provide a matching python symlink when using CROSS_COMPILE. No kernel build was performed."
   },
   "vendor_modules": {
     "current_kernel_signature_key_verified": false,
