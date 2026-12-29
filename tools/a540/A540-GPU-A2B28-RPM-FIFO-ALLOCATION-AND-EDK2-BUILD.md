@@ -113,11 +113,61 @@ Parsing and validation found:
 
 This is candidate-firmware allocation evidence, not a live full TOC dump. A2b23
 confirms live `count=12` and only the APSS pair offsets `0x200/0x900`; it does
-not show the other ten runtime TOC entries. Only one extracted RPM candidate is
-available locally, so cross-version equality is not testable. The candidate
-table suggests separate per-peer FIFO IDs (including distinct TZ/SPSS IDs), but
-it does not prove which runtime path TZ uses or establish exclusive ownership
-of the APSS pair.
+not show the other ten runtime TOC entries. The 201203 OTA adds a second local
+candidate and is compared below. The candidate table suggests separate
+per-peer FIFO IDs (including distinct TZ/SPSS IDs), but it does not prove which
+runtime path TZ uses or establish exclusive ownership of the APSS pair.
+
+### 2.2 Client-side static configuration and 201203 OTA comparison
+
+The 201203 OTA archive
+`OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip` (2,583,359,039 B;
+full archive SHA-256 `6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd`,
+independently verified) contains both `firmware-update/rpm.mbn` and
+`firmware-update/tz.mbn`:
+
+| component | 200908 OPS candidate SHA-256 | 201203 OTA member SHA-256 | version markers |
+| --- | --- | --- | --- |
+| `rpm.mbn` | `3d4a3ba9...59cf044` | `97500e52...f11bdb` | both `RPM.BF.1.7-00128` |
+| `tz.mbn` | `66fdf707...c827335` | `ceea2a0a...1d2612cc54` | both `TZ.BF.4.0.6-00157` |
+
+The whole-image hashes differ even though the visible version strings, the RPM
+allocation tables and the TZ `tz2r`/`r2tz` record are identical:
+
+- 200908 RPM `rpm.mbn` is 233,668 B and 201203 RPM is 233,668 B, but their
+  full SHA-256 values differ. Their link table (144 B), 12-entry FIFO table
+  (144 B) and table-reference slot (8 B) are byte-identical across both:
+  link `d520f0d84a4f9a81048ac2f47a40a53cae3d4d29c6b3910df3d03ba36499da78`,
+  FIFO `65017a54960c90acba322481037f2c26e03f3920005b0082e52c04d3e9912e5c`.
+- 200908 and 201203 `tz.mbn` both contain the adjacent 32-bit pair
+  `tz2r=0x747a3272` at file offset `0xea6a8` and `r2tz=0x7232747a` at
+  `0xea6ac`, inside the same structured static record context
+  `0xea690..0xea6d0` (SHA-256
+  `f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396`).
+  The context includes inline `RPM`, a pointer to the `rpm` string, the nearby
+  label `RPM->TZ IPC Int`, and following values `0x17911004`, `1`, `0xcc`, `1`.
+  This is **structured static client configuration**, not a runtime binding.
+  Neither TZ candidate contains `ap2r` or `r2ap`, nor any of the other
+  non-TZ allocation IDs.
+
+Client/config consistency grading:
+
+| peer | RPM table host | pair | client-side evidence | grade |
+| --- | ---: | --- | --- | --- |
+| `apss` | 0 | `0x61703272`/`0x72326170` | Linux/Lineage constants + A2b23 live pair | A: confirmed |
+| `tz` | 7 | `0x747a3272`/`0x7232747a` | structured TZ static pair in both candidates, no AP IDs | B: static-consistent, runtime unproven |
+| `mpss` | 1 | `0x6d703272`/`0x72326d70` | server allocation table only in local set | C: server-only |
+| `lpass` | 2 | `0x61643272`/`0x72326164` | server allocation table only in local set | C: server-only |
+| `dsps` | 3 | `0x73633272`/`0x72327363` | server allocation table only in local set | C: server-only |
+| `spss` | 8 | `0x53503252`/`0x52325350` | server allocation table only in local set | C: server-only |
+
+The `tz` result is stronger than a single string or constant, but it does not
+prove that `rpm_requests` binds to `tz2r`/`r2tz` at runtime, nor that TZ cannot
+also access the APSS pair. The other peer rows remain unknown on the client side.
+No supported read-only Android interface exposes an RPM/TZ partition full hash
+that could distinguish the two same-version candidates; live userspace
+fingerprint `2009080001` and the running kernel build matching the 201203 OTA
+boot reference are not RPM/TZ body hashes.
 
 The endpoint roles are explicit:
 
@@ -136,35 +186,42 @@ Partially, but not enough to open a gate.
 
 New bounded static checks:
 
-- the candidate link and 12-entry FIFO allocation tables at image RVAs `0x1fd10` and `0x1fdb8` are parsed and validated in `a2b28_rpm_fifo_allocation_audit.py`; the old interpretation of `count=12` as logical channels is corrected;
+- the candidate link and 12-entry FIFO allocation tables at image RVAs
+  `0x1fd10` and `0x1fdb8` are parsed and validated in
+  `a2b28_rpm_fifo_allocation_audit.py`; `count=12` is 12 FIFO resource entries,
+  not 12 logical GLINK channels;
 - the 200908 `rpm.mbn` candidate contains the exact RPM TOC/TX/RX FIFO ID words
   at raw offsets `0x72c4`, `0x276f8`, `0x22d18`, `0x22db8`, `0x22d14` and
-  `0x22dc4`; the other extracted candidates do not contain those ID words as
-  little-endian immediates;
+  `0x22dc4`; the other extracted 200908 boot candidates do not contain the AP
+  ID words as little-endian immediates;
 - `tz.mbn` contains AArch64 `ADRP+ADD` references to the service names
   `rpm_requests` (`0x1c03b8e8`) and `rpm` (`0x1c03b8ec`, `0x1c03ba18`);
 - `tz.mbn` contains a 64-bit static data pair `0x778000, 0x77ef00` at file
-  offset `0x11c5c0` (VA `0x1c1065c0`), which is consistent with the RPM
-  msgram/TOC addresses;
-- `tz.mbn` does **not** contain direct little-endian TOC/TX/RX FIFO ID words or
-  the four AP/peer index addresses as immediates.  That absence does not prove
-  TZ cannot compute an address at runtime.
+  offset `0x11c5c0` (VA `0x1c1065c0`), consistent with the RPM msgram/TOC
+  addresses;
+- **corrected TZ check**: 200908 and 201203 `tz.mbn` contain the paired IDs
+  `tz2r` and `r2tz` in the structured static record described in 2.2, but do
+  not contain the AP IDs `ap2r`/`r2ap` or the four AP/peer index words. A
+  missing AP ID in TZ is not proof that TZ can never compute or access an
+  address at runtime.
 
-Thus the physical HLOS<->RPM FIFO pair is established, and other GLINK
-endpoints can be separated by transport.  Existing evidence still cannot tell
-whether TZ's `rpm_requests` path is dormant, uses a different transport, or
-uses the same RPM ring and writes `0x778204`/`0x778900` in the same boot.
-Likewise it cannot identify the predecessor AP-side index writer or prove an
-explicit release/quiescence handoff.
+Thus the physical HLOS<->RPM FIFO pair is established, and separate peer IDs
+are visible in the RPM table plus the TZ static client configuration. Existing
+evidence still cannot tell whether TZ's `rpm_requests` path uses its static
+`r2tz`/`tz2r` pair at runtime, is dormant, uses another transport, or also
+writes the APSS FIFO pair. It also cannot identify the predecessor AP-side
+index writer or prove an explicit release/quiescence handoff.
 
-Do not run another memory-map or index snapshot for this question.  A new
+Do not run another memory-map or index snapshot for this question. A new
 runtime result only has value if it supplies one of:
 
 1. a same-boot writer-identity trace for `0x778204`/`0x778900` (hardware/XPU
    trace or equivalent) or an explicit predecessor release;
-2. secure-world/TZ build or runtime channel binding plus a release handshake;
-3. a supported read-only current-device XBL/TZ/RPM/ABL body/version identity
-   source.
+2. secure-world/TZ runtime binding or handoff proving whether `rpm_requests`
+   actually uses the static `r2tz`/`tz2r` pair, another transport, or the APSS
+   pair, plus a release handshake if shared;
+3. a supported read-only current-device XBL/TZ/RPM/ABL body/full-hash or signed
+   measurement source.
 
 ## 4. Default `edk2-msm8998-186b2512` patch compatibility
 

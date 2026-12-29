@@ -130,7 +130,7 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertEqual(table['live_apss_match']['observed_toc_count'], 12)
         self.assertIn('did not dump the other ten', table['live_apss_match']['interpretation'])
 
-    def test_rpm_peer_ids_but_not_direct_tz_fifo_ids(self):
+    def test_tz_static_config_contains_paired_tz_ids_without_ap_pair(self):
         scope = self.report['peer_and_tz_static_scope']
         rpm = scope['rpm_peer_image']
         self.assertTrue(rpm['fifo_id_offsets']['toc_id'])
@@ -142,15 +142,91 @@ class CheeseburgerGpuA2B28Tests(unittest.TestCase):
         self.assertTrue(tz['rpm_requests_code_refs'])
         self.assertTrue(tz['rpm_edge_code_refs'])
         self.assertIn(0x11c5c0, tz['msgram_toc_qword_pair']['file_offsets'])
-        self.assertFalse(tz['direct_fifo_id_words_present'])
-        self.assertFalse(tz['fifo_index_word_offsets_present'])
-        self.assertIn('does not prove', tz['interpretation'])
+        self.assertFalse(tz['ap_fifo_ids_present'])
+        self.assertTrue(tz['tz_fifo_ids_present'])
+        self.assertFalse(tz['ap_fifo_index_words_present'])
+        offsets = tz['allocation_id_word_offsets']
+        self.assertEqual(offsets['tz2r'], [0xea6a8])
+        self.assertEqual(offsets['r2tz'], [0xea6ac])
+        self.assertEqual(offsets['ap2r'], [])
+        self.assertEqual(offsets['r2ap'], [])
+        pair = tz['tz_pair']
+        self.assertIsNotNone(pair)
+        self.assertTrue(pair['adjacent_dword_pair'])
+        self.assertEqual(pair['adjacent_order'], 'tz2r_then_r2tz')
+        self.assertEqual(pair['context_inline_ascii'], 'RPM')
+        self.assertEqual(pair['context_pointer_string'], 'rpm')
+        self.assertEqual(pair['nearby_label'], 'RPM->TZ IPC Int')
+        self.assertEqual(
+            pair['classification'],
+            'structured_static_client_config_not_runtime_binding')
+        self.assertEqual(tz['classification'], pair['classification'])
+        self.assertIn('does not prove runtime binding', pair['interpretation'])
 
         presence = scope['fifo_identifier_presence_by_candidate_image']
-        self.assertGreater(presence['rpm']['tx_fifo_id'], 0)
-        self.assertEqual(presence['xbl']['tx_fifo_id'], 0)
-        self.assertEqual(presence['abl']['tx_fifo_id'], 0)
-        self.assertEqual(presence['tz']['tx_fifo_id'], 0)
+        self.assertGreater(presence['rpm']['allocation_ids']['ap2r'], 0)
+        self.assertGreater(presence['rpm']['allocation_ids']['tz2r'], 0)
+        self.assertEqual(presence['tz']['allocation_ids']['tz2r'], 1)
+        self.assertEqual(presence['tz']['allocation_ids']['r2tz'], 1)
+        self.assertEqual(presence['tz']['allocation_ids']['ap2r'], 0)
+        self.assertEqual(presence['tz']['allocation_ids']['r2ap'], 0)
+        for name in ('xbl', 'hyp', 'abl', 'pmic', 'devcfg',
+                     'keymaster', 'cmnlib', 'cmnlib64'):
+            self.assertEqual(sum(presence[name]['allocation_ids'].values()), 0)
+
+    def test_201203_ota_has_same_allocation_and_tz_pair_but_different_hashes(self):
+        rc = self.report['rpm_release_comparison_201203']
+        self.assertTrue(rc['available'])
+        archive = rc['ota_archive']
+        self.assertTrue(archive['contains_firmware_update_rpm_mbn'])
+        self.assertTrue(archive['contains_firmware_update_tz_mbn'])
+        self.assertTrue(archive['manifest_bytes_match'])
+        self.assertTrue(archive['manifest_sha256_matches_constant'])
+        self.assertEqual(archive['sha256_from_manifest'],
+                         '6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd')
+        self.assertEqual(rc['members']['rpm']['sha256'],
+                         '97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb')
+        self.assertEqual(rc['members']['tz']['sha256'],
+                         'ceea2a0ace5bb80b4791fca74fd4bd24cf4b569a1d6742fa42c3271d2612cc54')
+        cmp = rc['comparison_to_200908_ops_candidate']
+        self.assertFalse(cmp['rpm_full_sha256_equal_to_200908'])
+        self.assertTrue(cmp['rpm_size_equal_to_200908'])
+        self.assertTrue(cmp['rpm_version_marker_values_equal'])
+        self.assertTrue(cmp['rpm_allocation_tables_equal'])
+        self.assertFalse(cmp['tz_full_sha256_equal_to_200908'])
+        self.assertTrue(cmp['tz_version_marker_values_equal'])
+        self.assertTrue(cmp['tz_pair_config_equal_to_200908'])
+        self.assertFalse(cmp['tz_ap_fifo_ids_present'])
+        self.assertTrue(cmp['tz_tz_fifo_ids_present'])
+        self.assertFalse(rc['live_device_identity_proven'])
+        self.assertIn('byte-identical', rc['interpretation'])
+
+    def test_client_configuration_consistency_is_graded_and_does_not_overclaim(self):
+        cc = self.report['client_configuration_consistency']
+        by_peer = {row['peer']: row for row in cc['per_peer']}
+        self.assertEqual(set(by_peer), {'apss', 'mpss', 'lpass', 'dsps', 'tz', 'spss'})
+        apss = by_peer['apss']
+        self.assertEqual(apss['server_fifo_ids_hex'], ['0x61703272', '0x72326170'])
+        self.assertTrue(apss['runtime_binding_observed'])
+        self.assertEqual(apss['client_side_classification'],
+                         'structured_kernel_constants_plus_live_runtime_pair')
+        tz = by_peer['tz']
+        self.assertEqual(tz['server_fifo_ids_hex'], ['0x747a3272', '0x7232747a'])
+        self.assertFalse(tz['runtime_binding_observed'])
+        self.assertFalse(tz['ap_pair_ids_present_in_tz'])
+        self.assertTrue(tz['tz_pair_in_200908_and_201203'])
+        self.assertEqual(tz['client_side_classification'],
+                         'structured_static_tz_config_without_runtime_binding')
+        for name in ('mpss', 'lpass', 'dsps', 'spss'):
+            row = by_peer[name]
+            self.assertEqual(row['client_side_classification'],
+                             'server_allocation_only_no_local_client_config')
+            self.assertFalse(row['runtime_binding_observed'])
+        self.assertFalse(cc['non_apss_runtime_binding_proven'])
+        self.assertEqual([item['grade'] for item in cc['graded_conclusions']],
+                         ['A_confirmed', 'B_static_consistent_not_runtime',
+                          'C_server_allocation_only', 'D_unknown'])
+        self.assertIn('not a runtime binding', cc['headline'])
 
     def test_same_service_does_not_prove_same_ring_and_gates_stay_closed(self):
         conclusion = self.report['channel_allocation_conclusion']

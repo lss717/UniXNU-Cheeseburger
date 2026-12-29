@@ -696,6 +696,7 @@ DxeCore 在目标 EBS 回调前后保留现有 GlinkDxe 日志摘要的离线评
   per-boot 写入计数。即使补齐，该捕获也只能证明回调内 open/TX 事件，两个授权门
   仍保持 false：`kPredecessorHandoffProven=false`、
   `kFirmwareGlobalExclusionProven=false`，R3 暂停、production 关闭。
+
 ### R2.20 AP FIFO allocation table and TOC-count correction (2026-12-30, offline)
 
 `tools/a540/evidence/20g81-a2b28-rpm-fifo-allocation-audit.json` (SHA-256
@@ -721,11 +722,55 @@ the earlier A2b28 interpretation:
   `12 * 0x700 = 0x5400` fits before the TOC at `0x6f00` (headroom `0x1b00`),
   but placement and overlap for the five non-APSS pairs cannot be verified.
   A2b23 confirms only live `count=12` and the APSS pair `tx=0x200/rx=0x900`.
-  Only one extracted RPM candidate is available, so no cross-version
-  consistency claim is made.
+  At R2.20 only one extracted RPM candidate had been parsed; R2.21 adds the
+  201203 OTA candidate and compares both tables below.
 - Existing supported read-only Android interfaces do not expose the RPM msgram
   TOC for a full live dump. Even a full live TOC would only confirm runtime
   entries/offsets; it would not identify writers of `0x778204`/`0x778900`, prove
   predecessor exit, or establish global AP FIFO exclusivity. No new probe was
   requested. `kPredecessorHandoffProven=false`,
   `kFirmwareGlobalExclusionProven=false`, R3 paused, production disabled.
+
+### R2.21 TZ client pair and 201203 OTA cross-check (2026-12-30, offline)
+
+`tools/a540/evidence/20g81-a2b28-rpm-fifo-allocation-audit.json` is updated to
+SHA-256 `57d8c739955e64e90d7b4f6acea2169dd7320cb7c668d815ebbd7aab8a3554cd`.
+
+- APSS client configuration is consistent at grade A: `ap2r=0x61703272` and
+  `r2ap=0x72326170` match the RPM server allocation table, the Linux/Lineage
+  `glink_smem_native_xprt.c` constants and the A2b23 live `tx=0x200/rx=0x900`
+  pair.
+- TZ is grade B static-consistent, not runtime-proven: both the 200908 OPS and
+  201203 OTA `tz.mbn` contain `tz2r=0x747a3272` at file offset `0xea6a8` and
+  `r2tz=0x7232747a` at `0xea6ac` in the same structured static record context
+  (`0xea690..0xea6d0`, SHA-256
+  `f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396`), with
+  inline `RPM`, pointer to `rpm`, and nearby `RPM->TZ IPC Int`. Neither TZ
+  image contains `ap2r`/`r2ap`; that absence is not proof of exclusivity. The
+  static record does not prove that the `rpm_requests` code path binds to
+  `tz2r`/`r2tz` at runtime.
+- `mpss`, `lpass`, `dsps`, `spss` are grade C server-allocation-only: only the
+  RPM allocation table records their pairs in the local evidence set; no client
+  firmware/config is present, so runtime binding is unknown.
+- 201203 OTA `OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip`
+  (2,583,359,039 B, independently verified SHA-256
+  `6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd`) contains
+  `firmware-update/rpm.mbn` SHA-256
+  `97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb` and
+  `firmware-update/tz.mbn` SHA-256
+  `ceea2a0ace5bb80b4791fca74fd4bd24cf4b569a1d6742fa42c3271d2612cc54`.
+  Both whole-image hashes differ from 200908 OPS, but the RPM link/FIFO tables
+  (`d520f0d8...` / `65017a54...`) and TZ pair context are byte-identical across
+  the two candidates. The visible version markers are identical (`RPM.BF.1.7-00128`,
+  `TZ.BF.4.0.6-00157`), so version strings cannot distinguish the candidates.
+- Exact live RPM/TZ partition identity remains unknown: live userspace
+  fingerprint `2009080001` is not an RPM body hash, and the running kernel build
+  matching the 201203 OTA boot reference is not a firmware partition hash. No
+  supported read-only Android interface exposes a per-partition full hash that
+  distinguishes these same-version candidates. No phone/probe operation was
+  requested.
+- Both authorization gates remain false: `kPredecessorHandoffProven=false`,
+  `kFirmwareGlobalExclusionProven=false`, R3 paused, production disabled.
+  A single next step that could change the decision is a same-boot writer/access
+  record for `0x778204`/`0x778900` or a signed predecessor-release/handoff
+  record; a full live TOC dump or candidate hash alone cannot change the gate.
