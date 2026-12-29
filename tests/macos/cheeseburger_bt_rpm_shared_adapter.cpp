@@ -174,6 +174,11 @@ struct Harness {
     std::unique_ptr<rpmadapter::HostAdapter> adapter;
     std::vector<uint32_t> no_wait_ids;
     std::vector<uint32_t> published_ids;
+    std::vector<std::vector<uint32_t>> published_frames;
+    std::vector<wcn_bt_b3e_txn> published_txns;
+    wcn_shared_rail_model *shared = nullptr;
+    int inject_camera_on_s3_after = -1;
+    int inject_wigig_on_s5_after = -1;
     uint32_t bob_no_wait_id = 0u;
     bool bob_pair_seen = false;
     bool flush_no_wait_on_wait = true;
@@ -181,16 +186,21 @@ struct Harness {
     bool nack_next_wait = false;
     uint32_t wait_acks = 0u;
     uint32_t wait_nacks = 0u;
+    uint32_t wait_ack_calls = 0u;
+    int nack_wait_index = -1;
     uint32_t late_ignored = 0u;
     uint32_t late_nacks = 0u;
 
-    Harness() : arbiter(openPolicy()), slot(&arbiter), entry(&slot, &session)
+    explicit Harness(wcn_shared_rail_model *shared_rails = nullptr)
+        : arbiter(openPolicy()), slot(&arbiter), entry(&slot, &session),
+          shared(shared_rails)
     {
         openOwner(arbiter, slot, session, entry, fake);
         adapter = std::make_unique<rpmadapter::HostAdapter>(
             entry, rpmshared::RpmConsumer::Bluetooth,
             rpmadapter::AdapterHooks{this, &Harness::published,
-                                     &Harness::wait_ack});
+                                     &Harness::wait_ack},
+            shared);
     }
 
     static bool published(void *context, rpmshared::RpmSharedEntry &entry,
@@ -207,6 +217,26 @@ struct Harness {
             frame[6] != wire_id)
             return false;
         self->published_ids.push_back(wire_id);
+        self->published_frames.emplace_back(frame, frame + count);
+        self->published_txns.push_back(txn);
+        if (self->shared != nullptr &&
+            self->inject_camera_on_s3_after >= 0 &&
+            self->published_ids.size() ==
+                static_cast<size_t>(self->inject_camera_on_s3_after)) {
+            (void)wcn_shared_set(self->shared, WCN_BT_B3D_RES_S3,
+                                 WCN_SHARED_CONSUMER_CAMERA,
+                                 WCN_SHARED_RAIL_ON, 1352000u, 700u);
+            self->inject_camera_on_s3_after = -1;
+        }
+        if (self->shared != nullptr &&
+            self->inject_wigig_on_s5_after >= 0 &&
+            self->published_ids.size() ==
+                static_cast<size_t>(self->inject_wigig_on_s5_after)) {
+            (void)wcn_shared_set(self->shared, WCN_BT_B3D_RES_S5,
+                                 WCN_SHARED_CONSUMER_WIGIG,
+                                 WCN_SHARED_RAIL_ON, 1800000u, 3000u);
+            self->inject_wigig_on_s5_after = -1;
+        }
         if (!txn.ack_required) {
             self->no_wait_ids.push_back(wire_id);
             if (txn.resource == WCN_BT_B3D_RES_BOB_PIN1 &&
@@ -251,9 +281,14 @@ struct Harness {
             }
             self->no_wait_ids.clear();
         }
+        const bool nack_this =
+            self->nack_next_wait ||
+            (self->nack_wait_index >= 0 &&
+             self->wait_ack_calls ==
+                 static_cast<uint32_t>(self->nack_wait_index));
+        ++self->wait_ack_calls;
         const std::vector<uint8_t> reply =
-            self->nack_next_wait ? innerErrorReply(wire_id)
-                                 : innerReply(wire_id);
+            nack_this ? innerErrorReply(wire_id) : innerReply(wire_id);
         push(self->fake, dataFrame(3u, 9u, reply));
         rpmshared::RpmSharedPollResult r = entry.poll();
         if (r.event != rpmshared::RpmSharedEvent::ReplyReady ||
@@ -801,6 +836,324 @@ static void test_b3e_production_submit_still_rejects_bt()
     assert(h.fake.write_calls == writes && !h.entry.hasPending());
 }
 
+
+
+static void set_shared_other(wcn_shared_rail_model &shared,
+                             unsigned resource, unsigned consumer,
+                             uint8_t state, uint32_t voltage_uv,
+                             uint32_t load_ua)
+{
+    assert(wcn_shared_set(&shared, resource, consumer, state, voltage_uv,
+                          load_ua) == 0);
+}
+
+static void test_shared_off_preserves_historical_b3e_frames()
+{
+    // Control: no shared model, historical path.
+    Harness control;
+    wcn_bt_b3e_model ctrl_model;
+    assert(setup_b3e_model(&ctrl_model, control, true, true) ==
+           WCN_BT_B3E_OK);
+    const rpmadapter::B3ePowerOp acquire_ops[1] = {
+        rpmadapter::B3ePowerOp::Acquire};
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(control.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&ctrl_model) == WCN_BT_B3E_OK);
+    assert(control.adapter->releaseSequence());
+    assert(control.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_release(&ctrl_model) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+    assert(control.adapter->releaseSequence());
+
+    // Shared model with every other consumer explicitly OFF: admission and
+    // stream must be identical to the historical path.
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    Harness h(&shared);
+    wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    assert(h.adapter->releaseSequence());
+
+    for (unsigned r = 0u; r < WCN_BT_B3D_RESOURCE_COUNT; ++r) {
+        struct wcn_shared_aggregate agg;
+        assert(wcn_shared_aggregate(&shared, r, &agg) == 0);
+        assert(agg.enable == WCN_SHARED_RAIL_ON);
+        assert(agg.any_unknown == 0u);
+    }
+
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_release(&model) ==
+           WCN_BT_B3E_ERR_UNCONFIRMED);
+    assert(h.adapter->releaseSequence());
+
+    assert(h.published_ids == control.published_ids);
+    assert(h.published_frames == control.published_frames);
+    assert(h.published_txns.size() == control.published_txns.size());
+    assert(h.wait_acks == control.wait_acks);
+    assert(h.wait_nacks == 0u);
+
+    // NoWait OFF frames are only queued, never a confirmed OFF.  The clock
+    // disable is a WaitAck path (confirmed -> BT OFF); NoWait resources remain
+    // UNKNOWN in the shared model even though every other consumer is OFF.
+    for (unsigned r = 0u; r < WCN_BT_B3D_RESOURCE_COUNT; ++r) {
+        struct wcn_shared_aggregate agg;
+        assert(wcn_shared_aggregate(&shared, r, &agg) == 0);
+        assert(agg.enable != WCN_SHARED_RAIL_ON);
+        assert(wcn_shared_bt_release_safe(&shared, r) == 1);
+        if (r == WCN_BT_B3D_RES_RF_CLK2_PIN)
+            assert(agg.enable == WCN_SHARED_RAIL_OFF);
+        else
+            assert(agg.enable == WCN_SHARED_RAIL_UNKNOWN);
+    }
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+}
+
+static void test_shared_held_or_unknown_blocks_release_zero_io()
+{
+    struct Case {
+        unsigned resource;
+        unsigned consumer;
+        uint8_t state;
+        uint32_t voltage_uv;
+        uint32_t load_ua;
+        uint8_t expected_blocker;
+    };
+    const Case cases[] = {
+        {WCN_BT_B3D_RES_S3, WCN_SHARED_CONSUMER_CAMERA,
+         WCN_SHARED_RAIL_ON, 1352000u, 700u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_S5, WCN_SHARED_CONSUMER_WIGIG,
+         WCN_SHARED_RAIL_ON, 1800000u, 3000u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_L7, WCN_SHARED_CONSUMER_ICNSS,
+         WCN_SHARED_RAIL_ON, 1800000u, 2000u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_L17, WCN_SHARED_CONSUMER_ICNSS,
+         WCN_SHARED_RAIL_ON, 1304000u, 2000u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_L25, WCN_SHARED_CONSUMER_ICNSS,
+         WCN_SHARED_RAIL_ON, 3312000u, 2000u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_RF_CLK2_PIN, WCN_SHARED_CONSUMER_ICNSS,
+         WCN_SHARED_RAIL_ON, 0u, 0u,
+         WCN_SHARED_BLOCK_OTHER_ON_RELEASE},
+        {WCN_BT_B3D_RES_S3, WCN_SHARED_CONSUMER_CAMERA,
+         WCN_SHARED_RAIL_UNKNOWN, 0u, 0u,
+         WCN_SHARED_BLOCK_OTHER_UNKNOWN},
+        {WCN_BT_B3D_RES_L7, WCN_SHARED_CONSUMER_ICNSS,
+         WCN_SHARED_RAIL_UNKNOWN, 0u, 0u,
+         WCN_SHARED_BLOCK_OTHER_UNKNOWN},
+    };
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+
+    for (const Case &c : cases) {
+        wcn_shared_rail_model shared;
+        wcn_shared_rails_init_known_off(&shared);
+        set_shared_other(shared, c.resource, c.consumer, c.state,
+                         c.voltage_uv, c.load_ua);
+        Harness h(&shared);
+        const uint32_t reads = h.fake.read_calls;
+        const uint32_t writes = h.fake.write_calls;
+        const uint32_t irqs = h.fake.irq_calls;
+        const uint32_t next_id = h.entry.nextWireMessageId();
+        const uint32_t submits = h.entry.submits(rpmshared::RpmConsumer::Bluetooth);
+        assert(!h.adapter->reserveSequence(release_ops, 1u, 2u));
+        assert(h.adapter->reservationToken() == 0u);
+        assert(h.entry.reservedWireSlots() == 0u);
+        assert(h.fake.read_calls == reads && h.fake.write_calls == writes &&
+               h.fake.irq_calls == irqs);
+        assert(h.entry.nextWireMessageId() == next_id);
+        assert(h.entry.submits(rpmshared::RpmConsumer::Bluetooth) == submits);
+        assert(h.published_ids.empty());
+        const wcn_shared_bt_check &admission =
+            h.adapter->lastSharedBlocker();
+        assert(!admission.allowed);
+        assert(admission.blocker == c.expected_blocker);
+        assert(admission.resource == c.resource);
+        assert(admission.consumer == c.consumer);
+
+        // Even bypassing sequence admission, an actual active BT disable
+        // frame must be refused before SharedEntry sees it.  Zero TX/IRQ,
+        // no wire id consumed and no ledger entry allocated.
+        struct wcn_bt_b3e_txn txn;
+        std::memset(&txn, 0, sizeof(txn));
+        txn.owner_session = h.entry.sessionGeneration();
+        txn.owner_generation = h.entry.sessionBindingEpoch();
+        txn.client = WCN_BT_B3E_CLIENT_BT;
+        txn.resource = (uint8_t)c.resource;
+        txn.set = WCN_BT_B3D_SET_ACTIVE;
+        txn.kind = WCN_BT_B3E_TXN_REGULATOR;
+        txn.ack_required = 1u;
+        txn.kvp_count = 1u;
+        txn.kvp[0].field = WCN_BT_B3D_FIELD_ENABLE;
+        txn.kvp[0].key =
+            wcn_bt_b3d_resource_desc(c.resource)->enable_key;
+        txn.kvp[0].value = 0u;
+        wcn_bt_b3e_delivery delivery;
+        assert(h.adapter->submit(&txn, &delivery) == 0);
+        assert(delivery.status == WCN_BT_B3E_DELIVERY_FAILED);
+        const wcn_shared_bt_check &submitted =
+            h.adapter->lastSharedBlocker();
+        assert(!submitted.allowed);
+        assert(submitted.resource == c.resource);
+        assert(submitted.consumer == c.consumer);
+        if (c.state == WCN_SHARED_RAIL_ON)
+            assert(submitted.blocker == WCN_SHARED_BLOCK_OTHER_ON_DISABLE);
+        else
+            assert(submitted.blocker == WCN_SHARED_BLOCK_OTHER_UNKNOWN);
+        assert(h.fake.read_calls == reads && h.fake.write_calls == writes &&
+               h.fake.irq_calls == irqs);
+        assert(h.entry.nextWireMessageId() == next_id);
+        assert(h.entry.noWaitSubmits() == 0u);
+        assert(h.published_ids.empty());
+    }
+}
+
+static void test_shared_bob_exclusive_and_nowait_not_off()
+{
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    assert(shared.rails[WCN_BT_B3D_RES_BOB_PIN1].potential_mask ==
+           WCN_SHARED_BIT(WCN_SHARED_CONSUMER_BT));
+    assert(wcn_shared_set_bt(&shared, WCN_BT_B3D_RES_BOB_PIN1,
+                             WCN_SHARED_RAIL_ON, 3600000u, 0u) == 0);
+    Harness h(&shared);
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    assert(h.adapter->lastSharedBlocker().allowed == 1u);
+    assert(h.adapter->releaseSequence());
+
+    const uint32_t session = h.entry.sessionGeneration();
+    const uint32_t generation = h.entry.sessionBindingEpoch();
+    struct wcn_bt_b3e_txn no_wait = make_bob_swen0(session, generation);
+    wcn_bt_b3e_delivery delivery;
+    assert(h.adapter->submit(&no_wait, &delivery) == 0);
+    assert(delivery.status == WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK);
+    assert(h.published_ids.size() == 1u);
+    assert(h.published_txns.size() == 1u);
+    assert(h.published_txns[0].resource == WCN_BT_B3D_RES_BOB_PIN1);
+    assert(h.entry.noWaitSubmits() == 1u);
+    struct wcn_shared_aggregate bob;
+    assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_BOB_PIN1, &bob) == 0);
+    assert(bob.enable == WCN_SHARED_RAIL_UNKNOWN);
+    assert(bob.enable != WCN_SHARED_RAIL_OFF);
+    assert(wcn_shared_bt_release_safe(&shared, WCN_BT_B3D_RES_BOB_PIN1) == 1);
+
+    // The BOB voltage ACK does not confirm the earlier NoWait disable.  The
+    // shared BT slot stays UNKNOWN, never a synthetic OFF baseline.
+    struct wcn_bt_b3e_txn pcv1 = make_bob_pcv1_wait(session, generation);
+    struct wcn_bt_b3e_model model;
+    std::memset(&model, 0, sizeof(model));
+    wcn_bt_power_b3e_init(&model, &warmup_submit, nullptr);
+    assert(wcn_bt_power_b3e_bind_owner(&model, session, generation) ==
+           WCN_BT_B3E_OK);
+    assert(wcn_bt_b3e_submit_txn(&model, &pcv1) == WCN_BT_B3E_OK);
+    assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_BOB_PIN1, &bob) == 0);
+    assert(bob.enable == WCN_SHARED_RAIL_UNKNOWN);
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+}
+
+static void test_shared_state_change_blocks_later_conflicting_frame()
+{
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    Harness h(&shared);
+    wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+    const rpmadapter::B3ePowerOp acquire_ops[1] = {
+        rpmadapter::B3ePowerOp::Acquire};
+    const rpmadapter::B3ePowerOp release_ops[1] = {
+        rpmadapter::B3ePowerOp::Release};
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+    assert(wcn_bt_power_b3e_bt_acquire(&model) == WCN_BT_B3E_OK);
+    assert(h.adapter->releaseSequence());
+
+    h.published_ids.clear();
+    h.published_frames.clear();
+    h.published_txns.clear();
+    h.inject_camera_on_s3_after = 1;  // set after the first release frame
+    assert(h.adapter->reserveSequence(release_ops, 1u, 2u));
+    const int rc = wcn_bt_power_b3e_bt_release(&model);
+    assert(rc != WCN_BT_B3E_OK);
+    assert(rc == WCN_BT_B3E_ERR_DELIVERY_FAILED ||
+           rc == WCN_BT_B3E_ERR_ROLLBACK_FAILED);
+    const wcn_shared_bt_check &blocker = h.adapter->lastSharedBlocker();
+    assert(!blocker.allowed);
+    assert(blocker.resource == WCN_BT_B3D_RES_S3);
+    assert(blocker.consumer == WCN_SHARED_CONSUMER_CAMERA);
+    assert(blocker.blocker == WCN_SHARED_BLOCK_OTHER_ON_DISABLE ||
+           blocker.blocker == WCN_SHARED_BLOCK_OTHER_ON_RELEASE);
+    assert(!h.published_txns.empty());
+    for (const struct wcn_bt_b3e_txn &txn : h.published_txns)
+        assert(txn.resource != WCN_BT_B3D_RES_S3);
+    assert(h.adapter->reservationToken() != 0u);
+    assert(h.adapter->releaseSequence());
+    assert(h.entry.reservedWireSlots() == 0u);
+
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+    assert(model.bt_held == 1u);
+    struct wcn_shared_aggregate s3;
+    assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_S3, &s3) == 0);
+    assert(s3.enable == WCN_SHARED_RAIL_ON);
+    assert(shared.rails[WCN_BT_B3D_RES_S3]
+               .consumers[WCN_SHARED_CONSUMER_CAMERA].state ==
+           WCN_SHARED_RAIL_ON);
+}
+
+
+static void test_shared_state_change_blocks_acquire_rollback()
+{
+    wcn_shared_rail_model shared;
+    wcn_shared_rails_init_known_off(&shared);
+    Harness h(&shared);
+    wcn_bt_b3e_model model;
+    assert(setup_b3e_model(&model, h, true, true) == WCN_BT_B3E_OK);
+    const rpmadapter::B3ePowerOp acquire_ops[1] = {
+        rpmadapter::B3ePowerOp::Acquire};
+    assert(h.adapter->reserveSequence(acquire_ops, 1u, 2u));
+
+    // Acquire order: S3 enable, S5 voltage, S5 enable, L7 enable, ...
+    // After S5 is confirmed, WiGig starts holding S5 and the next WaitAck
+    // (L7) NACKs, forcing the B3e acquire rollback through run_bt_off.
+    h.inject_wigig_on_s5_after = 3;
+    h.nack_wait_index = 3;
+    const int rc = wcn_bt_power_b3e_bt_acquire(&model);
+    assert(rc == WCN_BT_B3E_ERR_ROLLBACK_FAILED ||
+           rc == WCN_BT_B3E_ERR_DELIVERY_FAILED);
+    const wcn_shared_bt_check &blocker = h.adapter->lastSharedBlocker();
+    assert(!blocker.allowed);
+    assert(blocker.resource == WCN_BT_B3D_RES_S5);
+    assert(blocker.consumer == WCN_SHARED_CONSUMER_WIGIG);
+    assert(blocker.blocker == WCN_SHARED_BLOCK_OTHER_ON_DISABLE ||
+           blocker.blocker == WCN_SHARED_BLOCK_OTHER_ON_VOLTAGE_DOWN);
+    assert(!h.published_txns.empty());
+
+    // No rollback frame on S5 may be submitted after WiGig took the rail.
+    bool saw_s5_after_injection = false;
+    for (size_t i = 3u; i < h.published_txns.size(); ++i) {
+        if (h.published_txns[i].resource == WCN_BT_B3D_RES_S5)
+            saw_s5_after_injection = true;
+    }
+    assert(!saw_s5_after_injection);
+    assert(h.adapter->reservationToken() != 0u);
+    assert(h.adapter->releaseSequence());
+    assert(h.entry.reservedWireSlots() == 0u);
+    assert(!wcn_bt_power_b3e_recovery_confirmed(&model));
+
+    struct wcn_shared_aggregate s5;
+    assert(wcn_shared_aggregate(&shared, WCN_BT_B3D_RES_S5, &s5) == 0);
+    assert(s5.enable == WCN_SHARED_RAIL_ON);
+    assert(shared.rails[WCN_BT_B3D_RES_S5]
+               .consumers[WCN_SHARED_CONSUMER_WIGIG].state ==
+           WCN_SHARED_RAIL_ON);
+    assert(s5.voltage_uv >= 1800000u);
+}
+
 int main()
 {
     test_bob_nowait_then_wait_and_late_ack();
@@ -812,6 +1165,11 @@ int main()
     test_capacity_admission_boundary_interleaving_and_retry();
     test_capacity_admission_survives_rebuild();
     test_b3e_production_submit_still_rejects_bt();
+    test_shared_off_preserves_historical_b3e_frames();
+    test_shared_held_or_unknown_blocks_release_zero_io();
+    test_shared_bob_exclusive_and_nowait_not_off();
+    test_shared_state_change_blocks_later_conflicting_frame();
+    test_shared_state_change_blocks_acquire_rollback();
     std::printf("PASS: B3e shared-entry wait-policy adapter regressions\n");
     return 0;
 }

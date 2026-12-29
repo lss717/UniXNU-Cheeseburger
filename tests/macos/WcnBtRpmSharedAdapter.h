@@ -15,6 +15,7 @@
 #endif
 extern "C" {
 #include "../../drivers/Bluetooth/wcn_bt_power.h"
+#include "../../drivers/Bluetooth/wcn_bt_shared_rails.h"
 }
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -174,10 +175,25 @@ class HostAdapter final {
 public:
     HostAdapter(rpmshared::RpmSharedEntry &entry,
                 rpmshared::RpmConsumer consumer,
-                AdapterHooks hooks)
-        : entry_(&entry), consumer_(consumer), hooks_(hooks)
+                AdapterHooks hooks,
+                wcn_shared_rail_model *shared_rails = nullptr)
+        : entry_(&entry), consumer_(consumer), hooks_(hooks),
+          shared_rails_(shared_rails)
     {
     }
+
+    void setSharedRails(wcn_shared_rail_model *shared_rails)
+    {
+        shared_rails_ = shared_rails;
+        last_shared_ = {};
+    }
+
+    const wcn_shared_bt_check &lastSharedBlocker() const
+    {
+        return last_shared_;
+    }
+
+    wcn_shared_rail_model *sharedRails() const { return shared_rails_; }
 
     static int submitCallback(void *context,
                               const struct wcn_bt_b3e_txn *txn,
@@ -196,6 +212,10 @@ public:
             return false;
         const uint32_t slots = plannedPeakExtraSlots(ops, op_count);
         if (slots == 0u)
+            return false;
+        // Shared consumer admission happens before reserveWireGroup so a
+        // refused sequence leaks no reservation, wire id, TX or IRQ.
+        if (!sharedSequenceAllowed(ops, op_count))
             return false;
         uint32_t token = 0u;
         if (!entry_->reserveWireGroup(consumer_, slots, other_consumer_headroom,
@@ -237,6 +257,14 @@ public:
             delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
             return 0;
         }
+        if (shared_rails_ != nullptr) {
+            wcn_shared_bt_check check;
+            if (wcn_shared_check_bt_txn(shared_rails_, txn, &check) != 0) {
+                last_shared_ = check;
+                delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
+                return 0;
+            }
+        }
         if (txn->buffered_sleep) {
             if (txn->ack_required)
                 return -1;
@@ -274,6 +302,8 @@ public:
                 delivery->status = WCN_BT_B3E_DELIVERY_FAILED;
                 return 0;
             }
+            if (shared_rails_ != nullptr)
+                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
@@ -281,32 +311,76 @@ public:
             !hooks_.published(hooks_.context, *entry_, *txn, wire_id)) {
             // The frame may already be on the wire; caller must not treat this
             // as a definite failure or retry the same id.
+            if (shared_rails_ != nullptr)
+                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
         if (mode == rpmv0::RpmV0WaitMode::NoWait) {
-            // Local publish success is the entire NoWait contract.
+            // Local publish success is the entire NoWait contract.  It is not
+            // a confirmed remote state; shared-rail model records UNKNOWN,
+            // never a synthetic OFF.
+            if (shared_rails_ != nullptr)
+                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
             delivery->status = WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK;
             return 0;
         }
         if (hooks_.wait_ack == nullptr ||
             !hooks_.wait_ack(hooks_.context, *entry_, *txn, wire_id,
                              delivery)) {
+            if (shared_rails_ != nullptr)
+                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
             delivery->status = WCN_BT_B3E_DELIVERY_UNKNOWN;
             return -1;
         }
         if (delivery->status == WCN_BT_B3E_DELIVERY_ACKED) {
+            if (shared_rails_ != nullptr)
+                (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 1);
             delivery->owner_session = entry_->sessionGeneration();
             delivery->owner_generation = entry_->sessionBindingEpoch();
             delivery->request_id = txn->request_id;
+        } else if (delivery->status != WCN_BT_B3E_DELIVERY_FAILED &&
+                   shared_rails_ != nullptr) {
+            (void)wcn_shared_apply_bt_txn(shared_rails_, txn, 0);
         }
         return 0;
     }
 
 private:
+    bool sharedSequenceAllowed(const B3ePowerOp *ops, uint32_t op_count)
+    {
+        if (shared_rails_ == nullptr)
+            return true;
+        if (ops == nullptr || op_count == 0u) {
+            last_shared_ = {};
+            last_shared_.blocker = WCN_SHARED_BLOCK_RESOURCE_INVALID;
+            return false;
+        }
+        for (uint32_t i = 0u; i < op_count; ++i) {
+            for (unsigned resource = 0u;
+                 resource < WCN_BT_B3D_RESOURCE_COUNT; ++resource) {
+                wcn_shared_bt_check check;
+                int rc = (ops[i] == B3ePowerOp::Acquire)
+                             ? wcn_shared_check_bt_acquire(
+                                   shared_rails_, resource, &check)
+                             : wcn_shared_check_bt_release(
+                                   shared_rails_, resource, &check);
+                if (rc != 0) {
+                    last_shared_ = check;
+                    return false;
+                }
+            }
+        }
+        last_shared_ = {};
+        last_shared_.allowed = 1u;
+        return true;
+    }
+
     rpmshared::RpmSharedEntry *entry_ = nullptr;
     rpmshared::RpmConsumer consumer_ = rpmshared::RpmConsumer::None;
     AdapterHooks hooks_ = {};
+    wcn_shared_rail_model *shared_rails_ = nullptr;
+    wcn_shared_bt_check last_shared_ = {};
     uint32_t reservation_token_ = 0u;
     uint32_t reservation_slots_ = 0u;
 };
