@@ -56,9 +56,11 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
   4.9 prebuilt is at
   `img/toolchains/aarch64-linux-android-4.9-lineage-5e030eaf` (commit
   `5e030eafe024784a73cdf47e6936ac0dbfc763dc`, 4.9.x/20150123 markers,
-  Linux x86_64 ELF).  It is prepared but not executed on Windows and no build
-  was run.  The passive trace patch passes `git apply --check` in the official
-  Q10 tree.
+  Linux x86_64 ELF).  It cannot execute natively on Windows; in WSL its
+  Python wrapper reported `real-aarch64-linux-android-gcc (GCC) 4.9.x
+  20150123 (prerelease)` and a trivial aarch64 C object compiled successfully.
+  No kernel/module/image build was run.  The passive trace patch passes
+  `git apply --check` in the official Q10 tree.
 
 `scripts/cheeseburger_android_kernel_baseline_audit.py` reproduces the JSON on
 a host that has the external `img/` artifacts.  Before a kernel build, run the
