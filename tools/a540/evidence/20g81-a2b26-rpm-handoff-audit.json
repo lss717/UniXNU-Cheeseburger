@@ -179,7 +179,7 @@
     "devices/cheeseburger/board.toml": "168b3c69478722294e9c217ded35f77bddfea787799ce38283c91fd2c7b55ec3",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "db0c539a4fea6d8ee81db206c00d866c0c6bb9f7c27831fcff51952c4517d8d4",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "3c3938c6cfd2269184dbba8849ff1febb2c44d4b02ef6a4e64f8f0311ab7efb8",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "71c68d5a8ae2ceb5f0797590c438bb9b39874fde1a67ae1ee364069afb2fa84c",
     "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "38426113c897fe711562f9c5552234be753ecd5beaa0c77eab5e4858d4683798",
     "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
     "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",

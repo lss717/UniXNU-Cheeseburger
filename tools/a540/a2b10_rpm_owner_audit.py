@@ -16,7 +16,7 @@ REVIEW_BASE_COMMIT = "448032d1b9d30ca9f726df9bfc3c19dc50931ff2"
 
 PINNED_FILES = {
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
-        "3c3938c6cfd2269184dbba8849ff1febb2c44d4b02ef6a4e64f8f0311ab7efb8",
+        "71c68d5a8ae2ceb5f0797590c438bb9b39874fde1a67ae1ee364069afb2fa84c",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h":
         "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h":
@@ -67,11 +67,11 @@ SOURCE_FACTS = (
      'bool ifaceOk = w1MssBranchEnable(gcc, kIface, iface0, iface);'),
     ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2566,
      'static void w1MssProxyClockVotes(unsigned sample)'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4726,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4731,
      'if (probe == 20 && sample >= 2) w1RpmOpen(sample);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4737,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4742,
      'if (mbaStartMode && sample == 4) w1RpmVote(sample);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4738,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4743,
      'if (mbaStartMode && sample == 4) w1MssClockEnable(sample);'),
     ('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h', 7,
      'RpmSingleReaderChannel::claim() proves exclusivity only inside this object;'),
