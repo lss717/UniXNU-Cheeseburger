@@ -1,0 +1,316 @@
+--- a/include/trace/events/trace_rpm_smd.h
++++ b/include/trace/events/trace_rpm_smd.h
+@@ -106,6 +106,135 @@
+ 	TP_ARGS(msg_id, rsc_type, rsc_id)
+ );
+ 
++TRACE_EVENT(rpm_smd_wait_add,
++
++	TP_PROTO(unsigned int msg_id, bool delete_on_ack, int rc),
++
++	TP_ARGS(msg_id, delete_on_ack, rc),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(bool, delete_on_ack)
++		__field(int, rc)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->delete_on_ack = delete_on_ack;
++		__entry->rc = rc;
++	),
++
++	TP_printk("msg_id:%u delete_on_ack:%u rc:%d",
++		__entry->msg_id, __entry->delete_on_ack ? 1 : 0,
++		__entry->rc)
++);
++
++TRACE_EVENT(rpm_smd_send_result,
++
++	TP_PROTO(unsigned int msg_id, unsigned int msg_size, int ret,
++		unsigned int set, bool noirq, bool noack),
++
++	TP_ARGS(msg_id, msg_size, ret, set, noirq, noack),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(unsigned int, msg_size)
++		__field(int, ret)
++		__field(unsigned int, set)
++		__field(bool, noirq)
++		__field(bool, noack)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->msg_size = msg_size;
++		__entry->ret = ret;
++		__entry->set = set;
++		__entry->noirq = noirq;
++		__entry->noack = noack;
++	),
++
++	TP_printk("msg_id:%u msg_size:%u ret:%d set:%u noirq:%u noack:%u",
++		__entry->msg_id, __entry->msg_size, __entry->ret,
++		__entry->set, __entry->noirq ? 1 : 0,
++		__entry->noack ? 1 : 0)
++);
++
++TRACE_EVENT(rpm_smd_ack_process,
++
++	TP_PROTO(unsigned int msg_id, int err, bool had_entry, bool matched,
++		bool delete_on_ack, bool deleted),
++
++	TP_ARGS(msg_id, err, had_entry, matched, delete_on_ack, deleted),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(int, err)
++		__field(bool, had_entry)
++		__field(bool, matched)
++		__field(bool, delete_on_ack)
++		__field(bool, deleted)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->err = err;
++		__entry->had_entry = had_entry;
++		__entry->matched = matched;
++		__entry->delete_on_ack = delete_on_ack;
++		__entry->deleted = deleted;
++	),
++
++	TP_printk("msg_id:%u err:%d had_entry:%u matched:%u delete_on_ack:%u deleted:%u",
++		__entry->msg_id, __entry->err,
++		__entry->had_entry ? 1 : 0, __entry->matched ? 1 : 0,
++		__entry->delete_on_ack ? 1 : 0, __entry->deleted ? 1 : 0)
++);
++
++TRACE_EVENT(rpm_smd_glink_rx_filtered,
++
++	TP_PROTO(unsigned int msg_id, int err),
++
++	TP_ARGS(msg_id, err),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(int, err)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->err = err;
++	),
++
++	TP_printk("msg_id:%u err:%d", __entry->msg_id, __entry->err)
++);
++
++TRACE_EVENT(rpm_smd_wait_return,
++
++	TP_PROTO(unsigned int msg_id, int rc, unsigned int path, bool noirq),
++
++	TP_ARGS(msg_id, rc, path, noirq),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(int, rc)
++		__field(unsigned int, path)
++		__field(bool, noirq)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->rc = rc;
++		__entry->path = path;
++		__entry->noirq = noirq;
++	),
++
++	TP_printk("msg_id:%u rc:%d path:%u noirq:%u",
++		__entry->msg_id, __entry->rc, __entry->path,
++		__entry->noirq ? 1 : 0)
++);
++
+ #endif
+ #define TRACE_INCLUDE_FILE trace_rpm_smd
+ #include <trace/define_trace.h>
+--- a/drivers/soc/qcom/rpm-smd.c
++++ b/drivers/soc/qcom/rpm-smd.c
+@@ -1119,30 +1119,42 @@
+ 	struct list_head *ptr, *next;
+ 	struct msm_rpm_wait_data *elem = NULL;
+ 	unsigned long flags;
++	bool had_entry = false;
++	bool matched = false;
++	bool delete_on_ack = false;
++	bool deleted = false;
+ 
+ 	spin_lock_irqsave(&msm_rpm_list_lock, flags);
+ 
+ 	list_for_each_safe(ptr, next, &msm_rpm_wait_list) {
+ 		elem = list_entry(ptr, struct msm_rpm_wait_data, list);
++		had_entry = true;
+ 		if (elem->msg_id == msg_id) {
++			delete_on_ack = elem->delete_on_ack;
+ 			elem->errno = errno;
+ 			elem->ack_recd = true;
+ 			complete(&elem->ack);
+-			if (elem->delete_on_ack) {
++			if (delete_on_ack) {
+ 				list_del(&elem->list);
+ 				kfree(elem);
++				deleted = true;
+ 			}
++			matched = true;
+ 			break;
+ 		}
+ 	}
+-	/* Special case where the sleep driver doesn't
+-	 * wait for ACKs. This would decrease the latency involved with
+-	 * entering RPM assisted power collapse.
++
++	spin_unlock_irqrestore(&msm_rpm_list_lock, flags);
++
++	/* Emit only scalar values captured under the lock; elem may be freed. */
++	trace_rpm_smd_ack_process(msg_id, errno, had_entry, matched,
++				  delete_on_ack, deleted);
++
++	/* Preserve the legacy empty-list marker.  It is not a per-message
++	 * unmatched result and must not be used as ACK evidence.
+ 	 */
+-	if (!elem)
++	if (!had_entry)
+ 		trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADBEEF);
+-
+-	spin_unlock_irqrestore(&msm_rpm_list_lock, flags);
+ }
+ 
+ struct msm_rpm_kvp_packet {
+@@ -1418,6 +1430,8 @@
+ 	uint32_t data_len = get_data_len(cdata->client_buf);
+ 	uint32_t set = get_set_type(cdata->client_buf);
+ 	uint32_t msg_id;
++	int wait_rc;
++	int send_ret;
+ 
+ 	if (probe_status)
+ 		return probe_status;
+@@ -1496,9 +1510,11 @@
+ 		return ret;
+ 	}
+ 
+-	msm_rpm_add_wait_list(msg_id, noack);
++	wait_rc = msm_rpm_add_wait_list(msg_id, noack);
++	trace_rpm_smd_wait_add(msg_id, noack, wait_rc);
+ 
+ 	ret = msm_rpm_send_buffer(&cdata->buf[0], msg_size, noirq);
++	send_ret = ret;
+ 
+ 	if (ret == msg_size) {
+ 		for (i = 0; (i < cdata->write_idx); i++)
+@@ -1517,6 +1533,7 @@
+ 		if (rc)
+ 			msm_rpm_free_list_entry(rc);
+ 	}
++	trace_rpm_smd_send_result(msg_id, msg_size, send_ret, set, noirq, noack);
+ 	return ret;
+ }
+ 
+@@ -1561,24 +1578,32 @@
+ 
+ 	if (!msg_id) {
+ 		pr_err("Invalid msg id\n");
++		trace_rpm_smd_wait_return(msg_id, -ENOMEM, 0u, false);
+ 		return -ENOMEM;
+ 	}
+ 
+-	if (msg_id == 1)
++	if (msg_id == 1) {
++		trace_rpm_smd_wait_return(msg_id, rc, 1u, false);
+ 		return rc;
+-
+-	if (standalone)
++	}
++
++	if (standalone) {
++		trace_rpm_smd_wait_return(msg_id, rc, 2u, false);
+ 		return rc;
++	}
+ 
+ 	elem = msm_rpm_get_entry_from_msg_id(msg_id);
+-	if (!elem)
++	if (!elem) {
++		trace_rpm_smd_wait_return(msg_id, rc, 3u, false);
+ 		return rc;
++	}
+ 
+ 	wait_for_completion(&elem->ack);
+ 	trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADFEED);
+ 
+ 	rc = elem->errno;
+ 	msm_rpm_free_list_entry(elem);
++	trace_rpm_smd_wait_return(msg_id, rc, 4u, false);
+ 
+ 	return rc;
+ }
+@@ -1629,17 +1654,23 @@
+ 	struct msm_rpm_wait_data *elem;
+ 	unsigned long flags;
+ 	int rc = 0;
++	unsigned int path = 3u;
+ 
+ 	if (!msg_id)  {
+ 		pr_err("Invalid msg id\n");
++		trace_rpm_smd_wait_return(msg_id, -ENOMEM, 0u, true);
+ 		return -ENOMEM;
+ 	}
+ 
+-	if (msg_id == 1)
++	if (msg_id == 1) {
++		trace_rpm_smd_wait_return(msg_id, 0, 1u, true);
+ 		return 0;
+-
+-	if (standalone)
++	}
++
++	if (standalone) {
++		trace_rpm_smd_wait_return(msg_id, 0, 2u, true);
+ 		return 0;
++	}
+ 
+ 	spin_lock_irqsave(&msm_rpm_data.smd_lock_read, flags);
+ 
+@@ -1653,6 +1684,7 @@
+ 
+ 	if (elem->errno != INIT_ERROR) {
+ 		rc = elem->errno;
++		path = 4u;
+ 		msm_rpm_free_list_entry(elem);
+ 		goto wait_ack_cleanup;
+ 	}
+@@ -1663,6 +1695,7 @@
+ 		msm_rpm_glink_read_data_noirq(elem);
+ 
+ 	rc = elem->errno;
++	path = 5u;
+ 
+ 	msm_rpm_free_list_entry(elem);
+ wait_ack_cleanup:
+@@ -1671,6 +1704,7 @@
+ 	if (!glink_enabled)
+ 		if (smd_is_pkt_avail(msm_rpm_data.ch_info))
+ 			tasklet_schedule(&data_tasklet);
++	trace_rpm_smd_wait_return(msg_id, rc, path, true);
+ 	return rc;
+ }
+ EXPORT_SYMBOL(msm_rpm_wait_for_ack_noirq);
+@@ -1847,6 +1881,7 @@
+ 	 */
+ 	if (!elem) {
+ 		spin_unlock_irqrestore(&rx_notify_lock, flags);
++		trace_rpm_smd_glink_rx_filtered(msg_id, errno);
+ 		glink_rx_done(handle, ptr, 0);
+ 		return;
+ 	}

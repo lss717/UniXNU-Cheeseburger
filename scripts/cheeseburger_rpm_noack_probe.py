@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Offline correlator for the passive RPM-SMD NoWait trace patch.
+
+The parser consumes tracefs text emitted by the review patch in
+tools/rpm-trace-probe/lineage-9932c9e3-passive-trace.patch.  It treats
+synthetic fixtures, captured legacy traces and same-kernel captured probes as
+different evidence classes.  Only the last class can be runtime-eligible.
+No device access is performed here.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+from collections import Counter
+from pathlib import Path
+
+ALLOWED_CLOCKS = {"global", "mono"}
+PROBE_KINDS = (
+    "rpm_smd_wait_add",
+    "rpm_smd_send_result",
+    "rpm_smd_ack_process",
+    "rpm_smd_glink_rx_filtered",
+    "rpm_smd_wait_return",
+)
+CONFIRMED_OUTCOMES = {
+    "no_wait_ack_success",
+    "no_wait_ack_failure",
+    "wait_ack_success",
+    "wait_ack_failure",
+}
+
+TRACE_LINE = re.compile(
+    r"^\s*(\S+)-(\d+)\s+\[(\d+)\]\s+\S+\s+"
+    r"([0-9]+\.[0-9]+):\s+([^:]+):\s*(.*)$"
+)
+PATTERNS = {
+    "rpm_smd_wait_add": re.compile(
+        r"msg_id:(\d+)\s+delete_on_ack:(\d+)\s+rc:(-?\d+)"
+    ),
+    "rpm_smd_send_result": re.compile(
+        r"msg_id:(\d+)\s+msg_size:(\d+)\s+ret:(-?\d+)"
+        r"\s+set:(\d+)\s+noirq:(\d+)\s+noack:(\d+)"
+    ),
+    "rpm_smd_ack_process": re.compile(
+        r"msg_id:(\d+)\s+err:(-?\d+)\s+had_entry:(\d+)"
+        r"\s+matched:(\d+)\s+delete_on_ack:(\d+)\s+deleted:(\d+)"
+    ),
+    "rpm_smd_glink_rx_filtered": re.compile(
+        r"msg_id:(\d+)\s+err:(-?\d+)"
+    ),
+    "rpm_smd_wait_return": re.compile(
+        r"msg_id:(\d+)\s+rc:(-?\d+)\s+path:(\d+)\s+noirq:(\d+)"
+    ),
+}
+
+
+def _field_bool(value: object) -> bool:
+    return value is True or value == 1 or value == "1"
+
+
+def parse_trace_text(text: str) -> list[dict]:
+    events: list[dict] = []
+    for line in text.splitlines():
+        m = TRACE_LINE.match(line)
+        if not m:
+            continue
+        comm, pid, cpu, ts, event, rest = m.groups()
+        item = {
+            "comm": comm,
+            "pid": int(pid),
+            "cpu": int(cpu),
+            "ts": float(ts),
+            "event": event,
+            "rest": rest,
+            "call_evidence": "captured_legacy" if event in (
+                "rpm_smd_send_active_set", "rpm_smd_ack_recvd"
+            ) else "captured_probe",
+        }
+        pm = PATTERNS.get(event)
+        if pm:
+            g = pm.match(rest)
+            if not g:
+                item["parse_error"] = "probe printk format mismatch"
+            elif event == "rpm_smd_wait_add":
+                item.update(msg_id=int(g.group(1)),
+                            delete_on_ack=_field_bool(int(g.group(2))),
+                            rc=int(g.group(3)), kind="wait_add")
+            elif event == "rpm_smd_send_result":
+                item.update(msg_id=int(g.group(1)),
+                            msg_size=int(g.group(2)), ret=int(g.group(3)),
+                            set=int(g.group(4)), noirq=_field_bool(int(g.group(5))),
+                            noack=_field_bool(int(g.group(6))),
+                            kind="send_result")
+            elif event == "rpm_smd_ack_process":
+                item.update(msg_id=int(g.group(1)), err=int(g.group(2)),
+                            had_entry=_field_bool(int(g.group(3))),
+                            matched=_field_bool(int(g.group(4))),
+                            delete_on_ack=_field_bool(int(g.group(5))),
+                            deleted=_field_bool(int(g.group(6))),
+                            kind="ack_process")
+            elif event == "rpm_smd_glink_rx_filtered":
+                item.update(msg_id=int(g.group(1)), err=int(g.group(2)),
+                            kind="glink_filtered")
+            elif event == "rpm_smd_wait_return":
+                item.update(msg_id=int(g.group(1)), wait_rc=int(g.group(2)),
+                            path=int(g.group(3)),
+                            noirq=_field_bool(int(g.group(4))),
+                            kind="wait_return")
+        elif event == "tracing_mark_write":
+            item.update(kind="marker", marker=rest.strip())
+        elif event == "rpm_smd_send_active_set":
+            mm = re.search(r"msg_id:(\d+)", rest)
+            if mm:
+                item.update(msg_id=int(mm.group(1)), kind="legacy_send")
+        elif event == "rpm_smd_ack_recvd":
+            mm = re.search(r"msg_id:(\d+)", rest)
+            if mm:
+                item.update(msg_id=int(mm.group(1)), kind="legacy_ack")
+        events.append(item)
+    return events
+
+
+def parse_stats_text(text: str) -> dict:
+    pattern = re.compile(
+        r"entries:\s*(\d+)\s*\noverrun:\s*(\d+)\s*\n"
+        r"commit overrun:\s*(\d+)\s*\nbytes:\s*(\d+)\s*\n"
+        r"oldest event ts:\s*[0-9.]+\s*\nnow ts:\s*[0-9.]+\s*\n"
+        r"dropped events:\s*(\d+)\s*\nread events:\s*(\d+)"
+    )
+    totals = {"entries": 0, "overrun": 0, "commit_overrun": 0,
+              "dropped_events": 0, "read_events": 0}
+    for m in pattern.finditer(text):
+        totals["entries"] += int(m.group(1))
+        totals["overrun"] += int(m.group(2))
+        totals["commit_overrun"] += int(m.group(3))
+        totals["dropped_events"] += int(m.group(5))
+        totals["read_events"] += int(m.group(6))
+    return totals
+
+
+def active_clock_from_text(text: str) -> str | None:
+    for line in text.splitlines():
+        m = re.search(r"\[([A-Za-z0-9_]+)\]", line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def capture_window_from_markers(events: list[dict]) -> list[float] | None:
+    markers = {e.get("marker"): e["ts"] for e in events
+               if e.get("kind") == "marker"}
+    if "CAPTURE_BEGIN" in markers and "CAPTURE_END" in markers:
+        return [markers["CAPTURE_BEGIN"], markers["CAPTURE_END"]]
+    return None
+
+
+def _capture_checks(metadata: dict, events: list[dict]) -> tuple[bool, list[str]]:
+    reasons: list[str] = []
+    boot_id = metadata.get("boot_id")
+    if not isinstance(boot_id, str) or not boot_id:
+        reasons.append("missing-boot-id")
+    clock = metadata.get("trace_clock")
+    if clock not in ALLOWED_CLOCKS:
+        reasons.append("incomparable-trace-clock")
+    window = metadata.get("window")
+    if not (isinstance(window, list) and len(window) == 2 and
+            all(isinstance(v, (int, float)) and math.isfinite(v) for v in window) and
+            window[0] <= window[1]):
+        reasons.append("missing-or-invalid-window")
+        window = None
+    lost = metadata.get("lost_events")
+    if type(lost) is not int or lost < 0:
+        reasons.append("missing-or-invalid-lost-events")
+    elif lost != 0:
+        reasons.append("nonzero-lost-events")
+    overrun = metadata.get("overrun")
+    if not (overrun is False or overrun == 0):
+        reasons.append("overrun-or-missing-overrun")
+    if metadata.get("evidence_class") not in {
+        "synthetic_fixture", "captured_legacy", "captured_probe"
+    }:
+        reasons.append("missing-evidence-class")
+    for event in events:
+        ts = event.get("ts")
+        if not isinstance(ts, (int, float)) or not math.isfinite(ts):
+            reasons.append("non-finite-event-timestamp")
+            break
+        if "boot_id" in event and event["boot_id"] != boot_id:
+            reasons.append("cross-boot-event")
+            break
+        if "clock" in event and event["clock"] != clock:
+            reasons.append("mixed-trace-clock-event")
+            break
+    return not reasons, sorted(set(reasons))
+
+
+def _inside(event: dict, window: list[float] | None) -> bool:
+    if window is None:
+        return False
+    return window[0] <= event.get("ts", -math.inf) <= window[1]
+
+
+def _result_base(msg_id: int, metadata: dict, capture_ok: bool,
+                 capture_reasons: list[str]) -> dict:
+    evidence_class = metadata.get("evidence_class", "unspecified")
+    return {
+        "msg_id": msg_id,
+        "classification": "capture_incomplete",
+        "capture_ok": capture_ok,
+        "capture_reasons": list(capture_reasons),
+        "evidence_class": evidence_class,
+        "kernel_identity_matched": metadata.get("kernel_identity_matched") is True,
+        "proven_by_probe": False,
+        "runtime_eligible": False,
+        "reference_only": not (metadata.get("kernel_identity_matched") is True),
+        "observed": {},
+        "notes": [],
+    }
+
+
+def _classify_one(msg_id: int, all_for_msg: list[dict], metadata: dict,
+                  capture_ok: bool, capture_reasons: list[str]) -> dict:
+    out = _result_base(msg_id, metadata, capture_ok, capture_reasons)
+    window = metadata.get("window")
+    inside = [e for e in all_for_msg if _inside(e, window)]
+    outside = [e for e in all_for_msg if not _inside(e, window)]
+    out["observed"] = {
+        "inside_window_events": len(inside),
+        "outside_window_events": len(outside),
+    }
+    if not capture_ok:
+        return out
+    if outside and not inside:
+        out["classification"] = "outside_capture_window"
+        return out
+    if any(e.get("event") in PROBE_KINDS for e in outside):
+        out["classification"] = "probe_event_outside_capture_window"
+        return out
+
+    probe = [e for e in inside if e.get("event") in PROBE_KINDS]
+    legacy = [e for e in inside if e.get("kind") in ("legacy_send", "legacy_ack")]
+    if not probe:
+        out["classification"] = (
+            "legacy_capture_lacks_probe_fields" if legacy
+            else "not_observed_in_window"
+        )
+        return out
+
+    by_kind: dict[str, list[dict]] = {}
+    for e in probe:
+        by_kind.setdefault(e["kind"], []).append(e)
+    for kind in ("wait_add", "send_result", "ack_process",
+                 "glink_filtered", "wait_return"):
+        vals = by_kind.get(kind, [])
+        out["observed"][kind + "_count"] = len(vals)
+        if len(vals) > 1:
+            out["classification"] = "ambiguous_duplicate_probe_events"
+            out["notes"].append(f"duplicate-{kind}")
+            return out
+
+    wait = by_kind.get("wait_add", [None])[0]
+    send = by_kind.get("send_result", [None])[0]
+    ack = by_kind.get("ack_process", [None])[0]
+    filtered = by_kind.get("glink_filtered", [None])[0]
+    wait_ret = by_kind.get("wait_return", [None])[0]
+    if wait is None:
+        out["classification"] = "wait_add_not_observed"
+        return out
+    if send is not None and send["ts"] < wait["ts"]:
+        out["classification"] = "send_before_wait_add"
+        return out
+    if ack is not None and ack["ts"] < wait["ts"]:
+        out["classification"] = "causal_order_invalid"
+        return out
+    if filtered is not None and filtered["ts"] < wait["ts"]:
+        out["classification"] = "causal_order_invalid"
+        return out
+    if wait["rc"] != 0:
+        out["classification"] = (
+            "glink_filtered_after_wait_add_failure" if filtered is not None
+            else "wait_add_failed"
+        )
+        return out
+
+    no_wait = bool(wait.get("delete_on_ack"))
+    if no_wait:
+        if send is None:
+            out["classification"] = "send_result_not_observed"
+            return out
+        if send["ret"] != send["msg_size"] or send["msg_size"] <= 0:
+            out["classification"] = "send_not_accepted"
+            return out
+        if not send.get("noack"):
+            out["classification"] = "send_mode_mismatch"
+            return out
+        if ack is None:
+            out["classification"] = (
+                "glink_filtered_no_waiter" if filtered is not None
+                else "ack_not_observed_in_window"
+            )
+            return out
+        if not ack.get("matched"):
+            out["classification"] = "ack_unmatched_no_waiter"
+            return out
+        if not ack.get("delete_on_ack"):
+            out["classification"] = "ack_delete_flag_mismatch"
+            return out
+        if not ack.get("deleted"):
+            out["classification"] = "delete_not_confirmed"
+            return out
+        if filtered is not None:
+            out["classification"] = "conflicting_ack_and_filtered_events"
+            return out
+        err = ack.get("err")
+        if err == 0:
+            out["classification"] = "no_wait_ack_success"
+        elif isinstance(err, int) and err < 0:
+            out["classification"] = "no_wait_ack_failure"
+            out["notes"].append(f"rpm-errno:{err}")
+        else:
+            out["classification"] = "unexpected_errno_domain"
+            return out
+    else:
+        if send is None:
+            out["classification"] = "send_result_not_observed"
+            return out
+        if send["ret"] != send["msg_size"] or send["msg_size"] <= 0:
+            out["classification"] = "send_not_accepted"
+            return out
+        if send.get("noack"):
+            out["classification"] = "send_mode_mismatch"
+            return out
+        if ack is None:
+            out["classification"] = (
+                "glink_filtered_no_waiter" if filtered is not None
+                else "ack_not_observed_in_window"
+            )
+            return out
+        if not ack.get("matched"):
+            out["classification"] = "ack_unmatched_no_waiter"
+            return out
+        if ack.get("delete_on_ack") or ack.get("deleted"):
+            out["classification"] = "unexpected_delete_for_wait_ack"
+            return out
+        if wait_ret is None:
+            out["classification"] = "wait_return_not_observed"
+            return out
+        if wait_ret["path"] not in (4, 5) or wait_ret["wait_rc"] != ack.get("err"):
+            out["classification"] = "wait_return_mismatch"
+            return out
+        err = ack.get("err")
+        if err == 0:
+            out["classification"] = "wait_ack_success"
+        elif isinstance(err, int) and err < 0:
+            out["classification"] = "wait_ack_failure"
+            out["notes"].append(f"rpm-errno:{err}")
+        else:
+            out["classification"] = "unexpected_errno_domain"
+            return out
+
+    out["proven_by_probe"] = out["classification"] in CONFIRMED_OUTCOMES
+    out["runtime_eligible"] = (
+        out["proven_by_probe"]
+        and metadata.get("evidence_class") == "captured_probe"
+        and metadata.get("kernel_identity_matched") is True
+    )
+    return out
+
+
+def classify(events: list[dict], msg_ids: list[int] | None, metadata: dict) -> dict:
+    capture_ok, reasons = _capture_checks(metadata, events)
+    if msg_ids is None:
+        msg_ids = sorted({e["msg_id"] for e in events
+                          if e.get("event") in PROBE_KINDS and "msg_id" in e})
+    transactions = []
+    for msg_id in sorted(set(int(x) for x in msg_ids)):
+        same = [e for e in events if e.get("msg_id") == msg_id]
+        transactions.append(_classify_one(msg_id, same, metadata, capture_ok, reasons))
+    counts = Counter(item["classification"] for item in transactions)
+    return {
+        "schema": 1,
+        "kind": "cheeseburger-rpm-noack-probe-analysis",
+        "evidence_class": metadata.get("evidence_class", "unspecified"),
+        "kernel_identity_matched": metadata.get("kernel_identity_matched") is True,
+        "capture_integrity": {"ok": capture_ok, "reasons": reasons},
+        "transaction_count": len(transactions),
+        "outcome_counts": dict(sorted(counts.items())),
+        "runtime_eligible_count": sum(1 for x in transactions if x["runtime_eligible"]),
+        "synthetic_fixture_only": metadata.get("evidence_class") == "synthetic_fixture",
+        "transactions": transactions,
+    }
+
+
+def audit_legacy_capture(capture_dir: Path) -> dict:
+    trace_text = (capture_dir / "trace_raw.txt").read_text(encoding="utf-8", errors="replace")
+    events = parse_trace_text(trace_text)
+    stats = parse_stats_text((capture_dir / "trace_stats_raw.txt").read_text(
+        encoding="utf-8", errors="replace"))
+    clock = active_clock_from_text((capture_dir / "capture_start.txt").read_text(
+        encoding="utf-8", errors="replace"))
+    window = capture_window_from_markers(events)
+    boot_id = (capture_dir / "boot_id_sha256.txt").read_text(encoding="utf-8").strip()
+    analyzed = json.loads((capture_dir / "analyzed_transactions.json").read_text(
+        encoding="utf-8"))
+    txs = list(analyzed.get("bt_resource_transactions", [])) + list(
+        analyzed.get("auxiliary_unassigned_requests", []))
+    msg_ids = [int(tx["dmesg"]["msg_id"]) for tx in txs]
+    metadata = {
+        "boot_id": boot_id,
+        "trace_clock": clock,
+        "window": window,
+        "lost_events": stats["overrun"] + stats["commit_overrun"] + stats["dropped_events"],
+        "overrun": bool(stats["overrun"] + stats["commit_overrun"]),
+        "evidence_class": "captured_legacy",
+        "kernel_identity_matched": False,
+    }
+    result = classify(events, msg_ids, metadata)
+    result["legacy_capture"] = {
+        "capture_dir": f"img/{capture_dir.name}",
+        "new_probe_event_count": sum(
+            1 for e in events if e.get("event") in PROBE_KINDS),
+        "stats": stats,
+        "clock": clock,
+        "window": window,
+        "boot_id_sha256": boot_id,
+        "upgraded_transaction_count": sum(
+            1 for x in result["transactions"] if x["proven_by_probe"]),
+    }
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--trace", type=Path)
+    ap.add_argument("--stats", type=Path)
+    ap.add_argument("--config", type=Path)
+    ap.add_argument("--implied-window-name", action="store_true",
+                    help="use CAPTURE_BEGIN/END trace markers when no --window is given")
+    ap.add_argument("--boot-id")
+    ap.add_argument("--window", nargs=2, type=float)
+    ap.add_argument("--lost-events", type=int)
+    ap.add_argument("--overrun", action="store_true")
+    ap.add_argument("--evidence-class", choices=[
+        "synthetic_fixture", "captured_legacy", "captured_probe"
+    ], default="synthetic_fixture")
+    ap.add_argument("--kernel-identity-matched", action="store_true")
+    ap.add_argument("--legacy-capture-dir", type=Path)
+    ap.add_argument("--output", type=Path)
+    args = ap.parse_args()
+    if args.legacy_capture_dir:
+        result = audit_legacy_capture(args.legacy_capture_dir)
+    else:
+        if args.trace is None or args.boot_id is None:
+            ap.error("--trace and --boot-id are required unless --legacy-capture-dir is used")
+        events = parse_trace_text(args.trace.read_text(encoding="utf-8", errors="replace"))
+        stats_text = args.stats.read_text(encoding="utf-8", errors="replace") if args.stats else ""
+        stats = parse_stats_text(stats_text)
+        clock = active_clock_from_text(
+            args.config.read_text(encoding="utf-8", errors="replace")
+        ) if args.config else None
+        window = list(args.window) if args.window else (
+            capture_window_from_markers(events) if args.implied_window_name else None)
+        metadata = {
+            "boot_id": args.boot_id,
+            "trace_clock": clock,
+            "window": window,
+            "lost_events": args.lost_events if args.lost_events is not None else (
+                stats["overrun"] + stats["commit_overrun"] + stats["dropped_events"]
+            ),
+            "overrun": bool(args.overrun or stats["overrun"] + stats["commit_overrun"]),
+            "evidence_class": args.evidence_class,
+            "kernel_identity_matched": args.kernel_identity_matched,
+        }
+        result = classify(events, None, metadata)
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text, encoding="utf-8", newline="\n")
+    else:
+        print(text, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
