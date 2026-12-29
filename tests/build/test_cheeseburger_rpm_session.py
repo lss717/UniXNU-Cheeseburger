@@ -234,7 +234,8 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "kFirstWireMessageId = 2u",
                       "kMaxKvpValueBytes = 8u",
                       "buildRpmV0GlinkRequest", "parseRpmV0Reply",
-                      "RpmV0WireIdAllocator", "correlateRpmV0Reply"):
+                      "RpmV0WireIdAllocator", "reserveFresh",
+                      "correlateRpmV0Reply"):
             self.assertIn(token, v0)
         for forbidden in ("0x61706d73u", "0x616f646cu", "0x62626f62u",
                           "0x616b6c63u", "WCN_BT_B3D", "isValidOwnerMxRequest"):
@@ -263,6 +264,15 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertIn("isValidOwnerMxRequest(", shared)
         self.assertIn("!cheeseburger_rpm_v0::isValidWireMessageId(message_id)",
                       shared)
+        for token in ("claimWireMessageId(message_id)",
+                      "correlateRpmV0Reply(", "pending_transaction_",
+                      "next_local_request_id_", "nextWireMessageId()"):
+            self.assertIn(token, shared)
+        session = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h").read_text(
+            encoding="utf-8")
+        for token in ("claimWireMessageId", "wire_ids_", "reserveFresh",
+                      "nextWireMessageId()"):
+            self.assertIn(token, session)
         for forbidden in ("WCN_BT_B3D", "0x61706d73u", "0x616f646cu",
                           "0x62626f62u", "0x616b6c63u"):
             self.assertNotIn(forbidden, dispatch)

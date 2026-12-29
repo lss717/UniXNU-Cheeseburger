@@ -20,7 +20,7 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h":
         "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h":
-        "056c37d0a261ec08d58327696baeda2c75b9227f27bf2c128143269120975932",
+        "c1828bc2f53eca522db41739ede562c56d357210172c2a46d0248ca82528597d",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
         "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h":

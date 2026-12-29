@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "CheeseburgerRpmOwnerDispatchCore.h"
+#include "CheeseburgerRpmV0Core.h"
 #include "CheeseburgerRpmReplyReassemblyCore.h"
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmRxDispatchCore.h"
@@ -337,6 +338,23 @@ public:
                role_ == RpmSessionRole::Production &&
                resource_submit_enabled_;
     }
+
+    // The one session owns the resource-request wire-id high-water mark.
+    // The response carries only msg_id, so reusing an id after release,
+    // abandon, binding remap or an entry rebuild would let a late duplicate
+    // masquerade as the next transaction.  Callers may choose any valid id
+    // at or above the current floor; lower/duplicate ids are refused before
+    // the caller reaches the transport.  The allocator is intentionally not
+    // reset by clearGenerationProtocol()/resetForNewOwner(): a fresh boot or
+    // owner object, not a same-ring reacquire, is the new id namespace.
+    bool claimWireMessageId(uint32_t requested)
+    {
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
+            return false;
+        return wire_ids_.reserveFresh(requested);
+    }
+
+    uint32_t nextWireMessageId() const { return wire_ids_.next(); }
 
     RpmTransportLease productionTransport()
     {
@@ -761,6 +779,9 @@ private:
     cb_smem::RpmLayout layout_ = {};
     cb_smem::RpmLayout last_layout_ = {};
     RpmOwnerDispatchTransport dispatch_;
+    // Same-session (not per-entry) high-water mark.  Never cleared by the
+    // protocol reset path so a rebuilt RpmSharedEntry cannot reuse old ids.
+    cheeseburger_rpm_v0::RpmV0WireIdAllocator wire_ids_;
     bool has_io_ = false;
     bool has_last_layout_ = false;
     bool w1_selected_ = false;

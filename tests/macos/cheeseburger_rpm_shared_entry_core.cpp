@@ -122,50 +122,61 @@ struct Fixture {
 };
 
 // Drive the sanitized A2b.23 handshake from an already acquired entry.
-static void openLinkFromAcquired(Fixture &f)
+static void openLinkFromAcquiredParts(rpmshared::RpmSharedEntry &entry,
+                                     rpmsession::RpmOwnerSessionCore &session,
+                                     FakeRpmRing &fake)
 {
-    assert(f.entry.sendVersionRequest());
-    assert(f.fake.raw(f.fake.layout.tx) == 0u &&
-           f.fake.raw(f.fake.layout.tx + 4u) == 8u);
-    consumeTx(f.fake);
+    const uint32_t tx_tail = fake.raw(fake.layout.tx);
+    const uint32_t tx_head = fake.raw(fake.layout.tx + 4u);
+    assert(tx_tail == tx_head);
+    assert(entry.sendVersionRequest());
+    assert(fake.raw(fake.layout.tx) == tx_tail &&
+           fake.raw(fake.layout.tx + 4u) ==
+               wrapOffset(tx_head, 8u, fake.layout.txBytes));
+    consumeTx(fake);
 
     uint32_t version_request[2] = {};
     buildRpmVersionRequest(version_request);
     uint32_t version_ack[2] = {};
     buildRpmVersionAck(version_ack);
-    f.fake.pushRx(version_request, 2u);
-    f.fake.pushRx(version_ack, 2u);
-    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    fake.pushRx(version_request, 2u);
+    fake.pushRx(version_ack, 2u);
+    rpmshared::RpmSharedPollResult r = entry.poll();
     assert(r.session_status == rpmsession::RpmSessionPollStatus::Committed &&
            r.event == rpmshared::RpmSharedEvent::HandshakeControl &&
            r.ack_sent);
-    consumeTx(f.fake);
-    r = f.entry.poll();
+    consumeTx(fake);
+    r = entry.poll();
     assert(r.session_status == rpmsession::RpmSessionPollStatus::Committed);
-    consumeTx(f.fake);
+    consumeTx(fake);
 
-    push(f.fake, openFrame(3u, "rpm_requests", 13u));
-    push(f.fake, openFrame(4u, "glink_ssr", 10u));
-    r = f.entry.poll();
+    push(fake, openFrame(3u, "rpm_requests", 13u));
+    push(fake, openFrame(4u, "glink_ssr", 10u));
+    r = entry.poll();
     assert(r.session_status == rpmsession::RpmSessionPollStatus::Committed &&
            r.ack_sent);
-    assert(f.entry.stage() == rpmshared::RpmSharedStage::LocalOpenSent);
+    assert(entry.stage() == rpmshared::RpmSharedStage::LocalOpenSent);
     // The entry sent OPEN_ACK and then the local rpm_requests OPEN.
-    consumeTx(f.fake);
+    consumeTx(fake);
 
-    r = f.entry.poll();
+    r = entry.poll();
     assert(r.event == rpmshared::RpmSharedEvent::UnknownControl &&
            r.other_rcid == 4u && r.frame_committed);
-    assert(f.entry.unknownControlCount() == 1u);
-    assert(!f.session.openReady());
+    assert(entry.unknownControlCount() == 1u);
+    assert(!session.openReady());
 
     uint32_t own_ack[2] = {};
     buildRpmOpenAck(1u, own_ack);
-    f.fake.pushRx(own_ack, 2u);
-    r = f.entry.poll();
+    fake.pushRx(own_ack, 2u);
+    r = entry.poll();
     assert(r.event == rpmshared::RpmSharedEvent::LinkOpen);
-    assert(f.entry.stage() == rpmshared::RpmSharedStage::Open);
-    assert(f.session.openReady());
+    assert(entry.stage() == rpmshared::RpmSharedStage::Open);
+    assert(session.openReady());
+}
+
+static void openLinkFromAcquired(Fixture &f)
+{
+    openLinkFromAcquiredParts(f.entry, f.session, f.fake);
 }
 
 static void openLink(Fixture &f)
@@ -175,14 +186,21 @@ static void openLink(Fixture &f)
     openLinkFromAcquired(f);
 }
 
-static bool submitMx(Fixture &f, rpmshared::RpmConsumer consumer,
-                     uint32_t message_id)
+static bool submitMxTo(rpmshared::RpmSharedEntry &entry,
+                       rpmshared::RpmConsumer consumer,
+                       uint32_t message_id)
 {
     uint32_t request[kRpmRequestWordCount] = {};
     if (!buildMxRequest(message_id, MxSet::Active, MxKey::Level, 128u,
                         request))
         return false;
-    return f.entry.submit(consumer, request, kRpmRequestWordCount);
+    return entry.submit(consumer, request, kRpmRequestWordCount);
+}
+
+static bool submitMx(Fixture &f, rpmshared::RpmConsumer consumer,
+                     uint32_t message_id)
+{
+    return submitMxTo(f.entry, consumer, message_id);
 }
 
 static void test_default_policy_is_closed()
@@ -210,9 +228,11 @@ static void test_replay_capture_and_reply_routing()
 
     // Wifi submits; Bluetooth cannot submit concurrently or steal the reply.
     assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 7u));
-    assert(f.entry.hasPending() &&
-           f.entry.pendingConsumer() == rpmshared::RpmConsumer::Wifi &&
-           f.entry.pendingMessageId() == 7u);
+    assert(f.entry.hasPending());
+    assert(f.entry.pendingConsumer() == rpmshared::RpmConsumer::Wifi);
+    assert(f.entry.pendingMessageId() == 7u);
+    assert(f.entry.pendingLocalRequestId() == 1u);
+    assert(f.entry.nextWireMessageId() == 8u);
     assert(!submitMx(f, rpmshared::RpmConsumer::Bluetooth, 8u));
     assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::ConsumerPending);
     consumeTx(f.fake);
@@ -250,6 +270,156 @@ static void test_replay_capture_and_reply_routing()
     assert(f.entry.stopped());
     assert(!f.entry.receive(rpmshared::RpmConsumer::Gpu, words, 64u, &count));
     assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 11u));
+}
+
+static void test_wire_message_ids_are_session_monotonic()
+{
+    Fixture f(true);
+    openLink(f);
+
+    // Wifi completes id 7.  A second consumer must not be allowed to reuse
+    // that wire id: the peer's reply carries only msg_id, so a late duplicate
+    // would otherwise be indistinguishable from the new transaction's reply.
+    assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 7u));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> reply7 = innerReply(7u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply7.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
+           r.reply_consumer == rpmshared::RpmConsumer::Wifi);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+    assert(count == 5u && words[4] == 7u);
+    consumeTx(f.fake);
+
+    const uint32_t writes = f.fake.write_calls;
+    assert(!submitMx(f, rpmshared::RpmConsumer::Wifi, 7u));
+    assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::RequestInvalid);
+    assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 7u));
+    assert(f.entry.lastBlocker() == rpmshared::RpmSharedBlocker::RequestInvalid);
+    assert(f.fake.write_calls == writes);
+    assert(!f.entry.hasPending() && !f.entry.replyReady());
+
+    // A fresh id is accepted, but the stale duplicate for 7 is still rejected
+    // and never delivered to the new GPU transaction.
+    assert(submitMx(f, rpmshared::RpmConsumer::Gpu, 8u));
+    consumeTx(f.fake);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply7.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::UnmatchedReply);
+    assert(r.blocker == rpmshared::RpmSharedBlocker::UnmatchedReply);
+    assert(f.entry.stopped());
+    assert(!f.entry.receive(rpmshared::RpmConsumer::Gpu, words, 64u, &count));
+}
+
+static void test_wire_ids_persist_across_entry_rebuilds_and_fail_closed()
+{
+    // A clean release resets the local protocol generation, but it must not
+    // reset the one session-wide wire-id namespace.  A rebuilt entry starts
+    // a new handshake and still cannot reuse id 20 from the previous owner.
+    {
+        Fixture f(true);
+        openLink(f);
+        assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 20u));
+        consumeTx(f.fake);
+        const std::vector<uint8_t> reply20 = innerReply(20u);
+        push(f.fake, dataFrame(3u, 0u, 9u, reply20.data(), 20u, 0u));
+        rpmshared::RpmSharedPollResult r = f.entry.poll();
+        assert(r.event == rpmshared::RpmSharedEvent::ReplyReady);
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
+                               &count));
+        consumeTx(f.fake);
+        assert(f.entry.nextWireMessageId() == 21u);
+        assert(f.entry.release());
+
+        rpmslot::RpmSessionSlot slot2(&f.arbiter);
+        rpmshared::RpmSharedEntry rebuilt(&slot2, &f.session);
+        assert(rebuilt.acquireProduction(f.fake.ops(), f.fake.layout));
+        openLinkFromAcquiredParts(rebuilt, f.session, f.fake);
+        assert(rebuilt.nextWireMessageId() == 21u);
+
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t reads = f.fake.read_calls;
+        assert(!submitMxTo(rebuilt, rpmshared::RpmConsumer::Gpu, 20u));
+        assert(rebuilt.lastBlocker() ==
+               rpmshared::RpmSharedBlocker::RequestInvalid);
+        assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
+        assert(rebuilt.nextWireMessageId() == 21u);
+
+        assert(submitMxTo(rebuilt, rpmshared::RpmConsumer::Gpu, 21u));
+        assert(rebuilt.pendingMessageId() == 21u);
+        consumeTx(f.fake);
+        push(f.fake, dataFrame(3u, 0u, 9u, reply20.data(), 20u, 0u));
+        r = rebuilt.poll();
+        assert(r.event == rpmshared::RpmSharedEvent::UnmatchedReply);
+        assert(r.blocker == rpmshared::RpmSharedBlocker::UnmatchedReply);
+        assert(rebuilt.stopped());
+        assert(!rebuilt.receive(rpmshared::RpmConsumer::Gpu, words, 64u,
+                                &count));
+    }
+
+    // A partial/failed transport submission still consumes its id.  The
+    // stopped entry cannot retry the same wire id, and the session floor has
+    // advanced even though no pending reply exists.
+    {
+        Fixture f(true);
+        openLink(f);
+        f.fake.irq_ok = false;
+        assert(!submitMx(f, rpmshared::RpmConsumer::Wifi, 40u));
+        assert(f.entry.lastBlocker() ==
+               rpmshared::RpmSharedBlocker::TransportRefused);
+        assert(!f.entry.hasPending() && !f.entry.replyReady());
+        assert(f.entry.nextWireMessageId() == 41u);
+        const uint32_t writes = f.fake.write_calls;
+        assert(!submitMx(f, rpmshared::RpmConsumer::Wifi, 40u));
+        assert(f.fake.write_calls == writes);
+    }
+
+    // abandon() with an unresolved request leaves the session faulted.  A
+    // rebuilt entry cannot reach the ring and the old id remains consumed.
+    {
+        Fixture f(true);
+        openLink(f);
+        assert(submitMx(f, rpmshared::RpmConsumer::Bluetooth, 50u));
+        consumeTx(f.fake);
+        assert(f.entry.abandon());
+        assert(f.entry.nextWireMessageId() == 51u);
+
+        rpmslot::RpmSessionSlot slot2(&f.arbiter);
+        rpmshared::RpmSharedEntry rebuilt(&slot2, &f.session);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t reads = f.fake.read_calls;
+        assert(!rebuilt.acquireProduction(f.fake.ops(), f.fake.layout));
+        assert(f.fake.write_calls == writes && f.fake.read_calls == reads);
+        assert(!submitMxTo(rebuilt, rpmshared::RpmConsumer::Wifi, 50u));
+        assert(rebuilt.nextWireMessageId() == 51u);
+    }
+
+    // UINT32_MAX is a terminal reservation.  After that transaction is
+    // retired, no later request can reuse it or any lower id.
+    {
+        Fixture f(true);
+        openLink(f);
+        assert(submitMx(f, rpmshared::RpmConsumer::Wifi, 0xffffffffu));
+        consumeTx(f.fake);
+        const std::vector<uint8_t> last_reply = innerReply(0xffffffffu);
+        push(f.fake, dataFrame(3u, 0u, 9u, last_reply.data(), 20u, 0u));
+        rpmshared::RpmSharedPollResult r = f.entry.poll();
+        assert(r.event == rpmshared::RpmSharedEvent::ReplyReady);
+        uint32_t words[64] = {};
+        uint32_t count = 0u;
+        assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
+                               &count));
+        consumeTx(f.fake);
+        assert(f.entry.nextWireMessageId() == 0u);
+        const uint32_t writes = f.fake.write_calls;
+        assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 0xffffffffu));
+        assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 2u));
+        assert(f.fake.write_calls == writes && !f.entry.hasPending());
+    }
 }
 
 static void test_other_channel_data_is_not_consumed()
@@ -820,6 +990,8 @@ int main()
 {
     test_default_policy_is_closed();
     test_replay_capture_and_reply_routing();
+    test_wire_message_ids_are_session_monotonic();
+    test_wire_ids_persist_across_entry_rebuilds_and_fail_closed();
     test_other_channel_data_is_not_consumed();
     test_session_isolation_between_entries();
     test_cross_mode_slot_isolation();

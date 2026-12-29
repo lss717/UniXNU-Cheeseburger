@@ -44,6 +44,21 @@ int main()
         assert(!last.take(&id));
         assert(!isValidWireMessageId(0u) && !isValidWireMessageId(1u) &&
                isValidWireMessageId(2u));
+
+        // SharedEntry reserves a caller-provided fresh id against the same
+        // monotonic high-water mark.  Skipped ids below a new reservation are
+        // burned; duplicate/lower ids are refused, and max is terminal.
+        RpmV0WireIdAllocator reserved;
+        assert(reserved.next() == 2u);
+        assert(!reserved.reserveFresh(1u));
+        assert(reserved.reserveFresh(7u) && reserved.next() == 8u);
+        assert(!reserved.reserveFresh(7u));
+        assert(!reserved.reserveFresh(2u) && reserved.next() == 8u);
+        assert(reserved.reserveFresh(9u) && reserved.next() == 10u);
+        assert(reserved.reserveFresh(0xffffffffu));
+        assert(reserved.exhausted() && reserved.next() == 0u);
+        assert(!reserved.reserveFresh(0xffffffffu));
+        assert(!reserved.take(&id));
     }
 
     // Shared encoder: 4-byte KVP, 8-byte KVP and rejected malformed inputs.

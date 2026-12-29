@@ -313,12 +313,21 @@ public:
             return false;
         const uint32_t id = next_;
         *out = id;
-        if (id == 0xffffffffu) {
-            exhausted_ = true;
-            next_ = kInvalidMessageId;
-        } else {
-            next_ = id + 1u;
-        }
+        advanceAfter(id);
+        return true;
+    }
+
+    // Reserve a caller-provided wire id only when it is strictly above every
+    // id already reserved in this allocator.  This preserves the Mx/W1
+    // caller's existing id for correlation while preventing reuse across
+    // consumers and across an entry that is released and rebuilt around the
+    // same session.  Gaps below the new high-water mark are deliberately
+    // consumed and never handed out later.  UINT32_MAX is terminal.
+    bool reserveFresh(uint32_t requested)
+    {
+        if (exhausted_ || !isValidWireMessageId(requested) || requested < next_)
+            return false;
+        advanceAfter(requested);
         return true;
     }
 
@@ -326,6 +335,16 @@ public:
     bool exhausted() const { return exhausted_; }
 
 private:
+    void advanceAfter(uint32_t id)
+    {
+        if (id == 0xffffffffu) {
+            exhausted_ = true;
+            next_ = kInvalidMessageId;
+        } else {
+            next_ = id + 1u;
+        }
+    }
+
     uint32_t next_ = kFirstWireMessageId;
     bool exhausted_ = false;
 };

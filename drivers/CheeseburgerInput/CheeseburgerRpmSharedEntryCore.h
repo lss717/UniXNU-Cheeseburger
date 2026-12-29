@@ -644,11 +644,33 @@ public:
             return false;
         }
         RpmTransportLease lease = session_->productionTransport();
-        if (!lease.valid() || !lease.submit(words, word_count)) {
+        if (!lease.valid()) {
             last_blocker_ = RpmSharedBlocker::TransportRefused;
             if (session_->faulted()) fail();
             return false;
         }
+        // The wire id is a session-wide high-water reservation, not a
+        // per-entry or per-consumer counter.  Refuse a stale/reused id
+        // before any transport write.  If lease.submit() later fails after
+        // reaching the transport, the id remains consumed on purpose.
+        if (!session_->claimWireMessageId(message_id)) {
+            last_blocker_ = RpmSharedBlocker::RequestInvalid;
+            return false;
+        }
+        if (!lease.submit(words, word_count)) {
+            last_blocker_ = RpmSharedBlocker::TransportRefused;
+            if (session_->faulted()) fail();
+            return false;
+        }
+        pending_transaction_ = {};
+        pending_transaction_.local_request_id = next_local_request_id_++;
+        pending_transaction_.owner_session = session_->ownerGeneration();
+        pending_transaction_.owner_generation = session_->bindingEpoch();
+        pending_transaction_.wire_message_id = message_id;
+        pending_transaction_.wait_mode =
+            cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck;
+        pending_transaction_.send_accepted = true;
+        pending_transaction_.retired = false;
         has_pending_ = true;
         pending_consumer_ = consumer;
         pending_message_id_ = message_id;
@@ -683,6 +705,9 @@ public:
         reply_consumer_ = RpmConsumer::None;
         has_pending_ = false;
         pending_consumer_ = RpmConsumer::None;
+        pending_message_id_ = 0u;
+        pending_transaction_.retired = true;
+        pending_transaction_ = {};
         ++replies_delivered_;
         return true;
     }
@@ -786,6 +811,14 @@ public:
     bool hasPending() const { return has_pending_; }
     RpmConsumer pendingConsumer() const { return pending_consumer_; }
     uint32_t pendingMessageId() const { return pending_message_id_; }
+    uint64_t pendingLocalRequestId() const
+    {
+        return pending_transaction_.local_request_id;
+    }
+    uint32_t nextWireMessageId() const
+    {
+        return session_ != nullptr ? session_->nextWireMessageId() : 0u;
+    }
     bool replyReady() const { return reply_ready_; }
     RpmConsumer replyConsumer() const { return reply_consumer_; }
     uint32_t replyMessageId() const { return reply_message_id_; }
@@ -923,18 +956,26 @@ private:
             out.other_rcid = f.p1;
             return RpmSharedEvent::UnknownControl;
         case A::ReplyQueued: {
-            uint32_t message_id = 0u;
-            if (d.reassembly.action ==
-                cheeseburger_rpm_reassembly::RpmReassemblyAction::Complete) {
-                message_id = d.reassembly.reply.message_id;
-            } else {
-                message_id = d.frame.reply.message_id;
-            }
-            out.reply_message_id = message_id;
-            if (has_pending_ && message_id == pending_message_id_) {
+            const cheeseburger_rpm_v0::RpmReply &reply =
+                (d.reassembly.action ==
+                 cheeseburger_rpm_reassembly::RpmReassemblyAction::Complete)
+                    ? d.reassembly.reply : d.frame.reply;
+            out.reply_message_id = reply.message_id;
+            // The reply carries only the wire msg_id.  Local session and
+            // binding epochs are checked in addition to the session-scoped
+            // monotonic id, but they are never claimed to exist on the wire.
+            const cheeseburger_rpm_v0::RpmV0CorrelationResult correlated =
+                cheeseburger_rpm_v0::correlateRpmV0Reply(
+                    pending_transaction_, reply,
+                    session_->ownerGeneration(), session_->bindingEpoch());
+            if (has_pending_ &&
+                (correlated.status ==
+                     cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedAck ||
+                 correlated.status ==
+                     cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedNack)) {
                 reply_ready_ = true;
                 reply_consumer_ = pending_consumer_;
-                reply_message_id_ = message_id;
+                reply_message_id_ = reply.message_id;
                 out.reply_consumer = reply_consumer_;
                 return RpmSharedEvent::ReplyReady;
             }
@@ -968,6 +1009,8 @@ private:
     bool has_pending_ = false;
     RpmConsumer pending_consumer_ = RpmConsumer::None;
     uint32_t pending_message_id_ = 0u;
+    cheeseburger_rpm_v0::RpmV0WireTransaction pending_transaction_ = {};
+    uint64_t next_local_request_id_ = 1u;
     bool reply_ready_ = false;
     RpmConsumer reply_consumer_ = RpmConsumer::None;
     uint32_t reply_message_id_ = 0u;
