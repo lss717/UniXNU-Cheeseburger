@@ -48,6 +48,7 @@ OFFICIAL_Q10_SOURCE_REFERENCE = {
         "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts": "200541e5e100ec0e448d642533b4d6005c5aa5997bd17410c3a35a39fff80428",
         "arch/arm64/configs/msm-perf_defconfig": "2e7d61601e9426077661ca0cb776444e33b5ce9e2d7955ba104562a22e261293",
         "AndroidKernel.mk": "b4e856358a23a88d41eda72ae88cf6d07bcbdc3eb2b5b0c53f1da6725c183b5f",
+        "drivers/misc/bootloader_log.c": "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
     },
     "target_files_equal_to_local_reference": [
         "drivers/soc/qcom/rpm-smd.c",
@@ -60,6 +61,43 @@ OFFICIAL_Q10_SOURCE_REFERENCE = {
         "this is the right source candidate for a later experimental build, "
         "but it is not yet proven to be the live device kernel."
     ),
+}
+
+SAME_BOOT_HANDOFF_CANDIDATES = {
+    "proc_bootloader_log": {
+        "source": "Official OnePlus Q10 drivers/misc/bootloader_log.c",
+        "driver_sha256": "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
+        "interface": "/proc/bootloader_log",
+        "same_boot": True,
+        "read_only_existing_android_interface": True,
+        "historical_evidence": (
+            "img/android-dmesg-ramoops.txt lines 206-207 show "
+            "XCB bootloader_log_probe and bootloader_log!, proving the driver "
+            "was probed in that historical Android boot"
+        ),
+        "status": "candidate_only_not_read_this_round",
+        "content_verifies_ap_fifo_handoff": "unknown",
+        "next_safe_step": (
+            "After separate user authorization, read /proc/bootloader_log "
+            "through the existing Android procfs interface on the same boot, "
+            "record length/hash and redacted matches for exact AP FIFO "
+            "addresses/indices, owner, OPEN/release/cleanup and boot nonce; "
+            "do not dump unrelated serial/device data and do not treat a log "
+            "line as proof unless it names the same FIFO and final owner state"
+        ),
+        "limits": (
+            "PVT1 DT reserves 1 MiB at 0x9fff7000 while XBL AddMem names a "
+            "32 KiB Log Buffer; the actual written extent and whether it "
+            "contains RPM/GLINK ownership information are unverified"
+        ),
+    },
+    "independent_xpu_owner_query": {
+        "status": "not_available_locally",
+        "requirement": (
+            "A platform/TZ/XPU interface that reports the owner/access state of "
+            "the same AP FIFO index page; static TZ dispatch has no such query"
+        ),
+    },
 }
 
 PROBE_BUILD_JUDGMENT = {
@@ -447,6 +485,7 @@ def audit(root: Path) -> dict:
         "lineage_source_reference": lineage,
         "official_q10_source_reference": OFFICIAL_Q10_SOURCE_REFERENCE,
         "probe_build_judgment": PROBE_BUILD_JUDGMENT,
+        "same_boot_handoff_candidates": SAME_BOOT_HANDOFF_CANDIDATES,
         "project_history_fingerprint_record": progress_fp,
         "current_baseline": {
             "kernel_identity": "unknown",

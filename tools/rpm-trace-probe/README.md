@@ -42,7 +42,10 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
   `include/trace/events/trace_rpm_smd.h` (`5610b4fe…`) are byte-identical to
   the local reference files; the PVT1 DTS hash also matches.  This is the
   right source candidate for a future exact-source build, but it is not proof
-  that the B3e boot used that tree.
+  that the B3e boot used that tree.  The official tree also contains
+  `drivers/misc/bootloader_log.c` (`5dbcb4c8…`), which exposes the XBL log
+  region through `/proc/bootloader_log`; the local Lineage reference tree does
+  not contain that driver.
 - No matching kernel toolchain for the live device is locally proven:
   package builds used GCC 4.9.x 20150123; Windows has only the project-local
   Zig 0.17.1 helper, and the Mac has Apple clang/ld.lld but no
@@ -142,11 +145,20 @@ artifacts and a static TZ dispatcher with no per-range VMID/owner query; it
 reports `ownership=unknown`, `runtime_owner_evidence_present=false`, and
 `share_reclaim_allowed=false`.
 
-The shortest missing upstream artifact is a same-boot record created before
-`ExitBootServices` (or an independently reviewed security-world/XPU query)
-that names the exact AP FIFO (`0x778000/0x7000`, indices
-`0x778204/0x778900`), its owner/last user, and release/cleanup state, bound to a
-boot/session nonce.  No such record or query interface exists in the local
-materials.  UEFI memory map, empty queues/indices, pmap state, TZ strings, and
-Android ACK results are insufficient; R3 stays paused and production remains
-closed.
+The only local **same-boot boot-chain channel** found is the official Q10
+`drivers/misc/bootloader_log.c` `/proc/bootloader_log` procfs interface.  It
+maps the DT `bootloader_log_mem@9fff7000` region (DT size 1 MiB; XBL AddMem
+names a 32 KiB Log Buffer, unresolved), and the historical Android dmesg
+(lines 206-207) confirms `XCB bootloader_log_probe` / `bootloader_log!` in
+that older boot.  It was **not read this round** because the ADB target was
+offline.  Its content is unknown; it may or may not contain the exact AP FIFO
+`0x778000/0x7000`, index `0x778204/0x778900`, owner and release/cleanup
+record, and a nonce proving same boot.  The next safe, separately authorized
+step is therefore a same-boot read-only `cat /proc/bootloader_log` (with
+revised redaction/length handling), not an XNU direct mapping.
+
+If that existing interface lacks the required named FIFO/owner/cleanup fields,
+the shortest missing upstream artifact remains a same-boot record or an
+independently reviewed security-world/XPU query.  UEFI memory map, empty
+queues/indices, pmap state, TZ strings, static XBL/TZ strings, and Android ACK
+results are insufficient; R3 stays paused and production remains closed.

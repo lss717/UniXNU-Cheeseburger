@@ -415,6 +415,14 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         )
         self.assertIn("drivers/soc/qcom/rpm-smd.c",
                       official["target_files_equal_to_local_reference"])
+        self.assertEqual(
+            official["file_hashes"]["drivers/misc/bootloader_log.c"],
+            "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
+        )
+        handoff = data["same_boot_handoff_candidates"]["proc_bootloader_log"]
+        self.assertEqual(handoff["interface"], "/proc/bootloader_log")
+        self.assertTrue(handoff["same_boot"])
+        self.assertEqual(handoff["content_verifies_ap_fifo_handoff"], "unknown")
         self.assertFalse(data["probe_build_judgment"]["build_now"])
         self.assertEqual(data["probe_build_judgment"]["technical_value"],
                          "high_if_same_boot_identity_and_modules_match")
@@ -472,6 +480,8 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
                          expected["official_q10_source_reference"])
         self.assertEqual(actual["probe_build_judgment"],
                          expected["probe_build_judgment"])
+        self.assertEqual(actual["same_boot_handoff_candidates"],
+                         expected["same_boot_handoff_candidates"])
         self.assertEqual(
             actual["local_candidates"]["ops_200908_boot_candidate"]["sha256_4k_padded"],
             expected["local_candidates"]["ops_200908_boot_candidate"]["sha256_4k_padded"],
