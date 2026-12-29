@@ -61,6 +61,59 @@ int main()
         assert(!reserved.take(&id));
     }
 
+    // The session ledger retains issued wire ids for late NoWait and
+    // duplicate classification.  It is bounded and fail-closed while any
+    // capacity is occupied by an unretired transaction.
+    {
+        RpmV0WireLedger ledger;
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            RpmV0WireTransaction txn = {};
+            txn.local_request_id = 0x100000000ULL + i;
+            txn.owner_session = 0x11112222u;
+            txn.owner_generation = 7u;
+            txn.wire_message_id = i + 2u;
+            txn.wait_mode = (i & 1u) ? RpmV0WaitMode::WaitAck
+                                     : RpmV0WaitMode::NoWait;
+            txn.send_accepted = true;
+            assert(ledger.canAdd());
+            assert(ledger.add(txn));
+        }
+        assert(!ledger.canAdd());
+        const RpmV0WireTransaction duplicate = [] {
+            RpmV0WireTransaction txn = {};
+            txn.wire_message_id = 2u;
+            txn.owner_session = 1u;
+            txn.owner_generation = 1u;
+            txn.wait_mode = RpmV0WaitMode::WaitAck;
+            txn.send_accepted = true;
+            return txn;
+        }();
+        assert(!ledger.add(duplicate));
+        RpmV0WireLedgerEntry *entry = ledger.find(9u);
+        assert(entry != nullptr && entry->txn.wire_message_id == 9u);
+        assert(ledger.markReplySeen(9u) && ledger.find(9u)->reply_seen);
+        assert(ledger.retire(9u) && ledger.find(9u)->retired);
+        assert(ledger.canAdd());
+        RpmV0WireTransaction replacement = {};
+        replacement.local_request_id = 0x200000000ULL;
+        replacement.owner_session = 0x11112222u;
+        replacement.owner_generation = 8u;
+        replacement.wire_message_id = 66u;
+        replacement.wait_mode = RpmV0WaitMode::NoWait;
+        replacement.send_accepted = true;
+        assert(ledger.add(replacement));
+        assert(ledger.find(66u) != nullptr);
+        assert(ledger.find(9u) == nullptr);
+        RpmV0WireTransaction bad = replacement;
+        bad.wire_message_id = 67u;
+        bad.send_accepted = false;
+        assert(!ledger.add(bad));
+        bad = replacement;
+        bad.wire_message_id = 68u;
+        bad.wait_mode = RpmV0WaitMode::BufferedSleep;
+        assert(!ledger.add(bad));
+    }
+
     // Shared encoder: 4-byte KVP, 8-byte KVP and rejected malformed inputs.
     {
         RpmV0Kvp kvp = {0x6c766c76u, 384u, 4u};

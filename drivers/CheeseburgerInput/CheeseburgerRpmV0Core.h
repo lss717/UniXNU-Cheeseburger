@@ -365,6 +365,106 @@ struct RpmV0WireTransaction {
     bool retired;
 };
 
+// Small session-scoped ledger of issued wire transactions.  The reply only
+// carries msg_id, so this is the explicit local inventory that lets a late
+// reply for a published NoWait request be distinguished from an unknown or
+// duplicate frame.  Entries are retained after retirement for duplicate
+// detection and may be reclaimed only once retired; unretired entries are
+// never evicted.  A full ledger is fail-closed rather than overwriting state.
+constexpr uint32_t kRpmV0WireLedgerCapacity = 64u;
+
+struct RpmV0WireLedgerEntry {
+    bool used;
+    bool reply_seen;
+    bool retired;
+    RpmV0WireTransaction txn;
+};
+
+class RpmV0WireLedger {
+public:
+    bool canAdd() const
+    {
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (!entries_[i].used || entries_[i].retired)
+                return true;
+        }
+        return false;
+    }
+
+    bool add(const RpmV0WireTransaction &txn)
+    {
+        if (!isValidWireMessageId(txn.wire_message_id) || !txn.send_accepted ||
+            (txn.wait_mode != RpmV0WaitMode::WaitAck &&
+             txn.wait_mode != RpmV0WaitMode::NoWait))
+            return false;
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (entries_[i].used &&
+                entries_[i].txn.wire_message_id == txn.wire_message_id)
+                return false;
+        }
+        uint32_t slot = kRpmV0WireLedgerCapacity;
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (!entries_[i].used) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == kRpmV0WireLedgerCapacity) {
+            for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+                if (entries_[i].retired) {
+                    slot = i;
+                    break;
+                }
+            }
+        }
+        if (slot == kRpmV0WireLedgerCapacity)
+            return false;
+        entries_[slot] = {};
+        entries_[slot].used = true;
+        entries_[slot].txn = txn;
+        return true;
+    }
+
+    RpmV0WireLedgerEntry *find(uint32_t wire_message_id)
+    {
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (entries_[i].used &&
+                entries_[i].txn.wire_message_id == wire_message_id)
+                return &entries_[i];
+        }
+        return nullptr;
+    }
+
+    const RpmV0WireLedgerEntry *find(uint32_t wire_message_id) const
+    {
+        for (uint32_t i = 0u; i < kRpmV0WireLedgerCapacity; ++i) {
+            if (entries_[i].used &&
+                entries_[i].txn.wire_message_id == wire_message_id)
+                return &entries_[i];
+        }
+        return nullptr;
+    }
+
+    bool markReplySeen(uint32_t wire_message_id)
+    {
+        RpmV0WireLedgerEntry *entry = find(wire_message_id);
+        if (entry == nullptr) return false;
+        entry->reply_seen = true;
+        return true;
+    }
+
+    bool retire(uint32_t wire_message_id)
+    {
+        RpmV0WireLedgerEntry *entry = find(wire_message_id);
+        if (entry == nullptr) return false;
+        entry->retired = true;
+        return true;
+    }
+
+private:
+    RpmV0WireLedgerEntry entries_[kRpmV0WireLedgerCapacity] = {};
+};
+
 enum class RpmV0CorrelationStatus : uint8_t {
     InvalidReply = 0,
     InvalidIdentity,

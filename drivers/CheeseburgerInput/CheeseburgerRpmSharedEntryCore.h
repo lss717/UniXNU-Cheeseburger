@@ -30,8 +30,11 @@
 //     exactly as observed in A2b23.  Data frames on another rcid are NOT
 //     silently consumed: this phase has no legitimate route for them, so
 //     they stop the shared entry with the RX tail untouched;
-//   * only one resource request can be in flight.  The reply is delivered
-//     only to the consumer that submitted the matching message id;
+//   * at most one WaitAck resource request is in flight.  Its reply is
+//     delivered only to the consumer that submitted the matching message id;
+//     a successfully published NoWait request leaves no waiter, consumes its
+//     session wire id, and is tracked in the session ledger so a late reply
+//     can be classified without blocking the next WaitAck;
 //   * release/abandon drops the lease without touching TX/RX indices.
 //
 // This header is offline-verifiable only.  It performs no MMIO by itself and
@@ -136,6 +139,7 @@ enum class RpmSharedBlocker : uint8_t {
     UnroutableChannel,
     StaleLease,
     ReleaseBlocked,
+    WireLedgerFull,
     Stopped,
     Count,
 };
@@ -167,6 +171,7 @@ static inline const char *rpmSharedBlockerName(RpmSharedBlocker blocker)
     case RpmSharedBlocker::UnroutableChannel: return "unroutable-channel";
     case RpmSharedBlocker::StaleLease: return "stale-lease";
     case RpmSharedBlocker::ReleaseBlocked: return "release-blocked";
+    case RpmSharedBlocker::WireLedgerFull: return "wire-ledger-full";
     case RpmSharedBlocker::Stopped: return "stopped";
     default: return "invalid";
     }
@@ -185,6 +190,11 @@ enum class RpmSharedEvent : uint8_t {
     RingChanged,
     PeerIndexAnomaly,
     UnmatchedReply,
+    DuplicateReply,
+    StaleReply,
+    NoWaitReplyIgnored,
+    StaleNoWaitReplyIgnored,
+    NoWaitNackObserved,
     Rejected,
     AckFailed,
     CommitUnknown,
@@ -206,6 +216,11 @@ static inline const char *rpmSharedEventName(RpmSharedEvent event)
     case RpmSharedEvent::RingChanged: return "ring-changed";
     case RpmSharedEvent::PeerIndexAnomaly: return "peer-index-anomaly";
     case RpmSharedEvent::UnmatchedReply: return "unmatched-reply";
+    case RpmSharedEvent::DuplicateReply: return "duplicate-reply";
+    case RpmSharedEvent::StaleReply: return "stale-reply";
+    case RpmSharedEvent::NoWaitReplyIgnored: return "no-wait-reply-ignored";
+    case RpmSharedEvent::StaleNoWaitReplyIgnored: return "stale-no-wait-reply-ignored";
+    case RpmSharedEvent::NoWaitNackObserved: return "no-wait-nack-observed";
     case RpmSharedEvent::Rejected: return "rejected";
     case RpmSharedEvent::AckFailed: return "ack-failed";
     case RpmSharedEvent::CommitUnknown: return "commit-unknown";
@@ -603,10 +618,29 @@ public:
         return out;
     }
 
-    // Submit one strict MX request for a named consumer.  Exactly one request
-    // may be in flight on the shared edge.
+    using RpmV0RequestValidator = bool (*)(const uint32_t *words,
+                                           uint32_t word_count);
+
+    // Submit one strict MX request for a named consumer.  This is the
+    // production policy: rwmx/id0, one KVP, WaitAck.  No BT frame can pass.
     bool submit(RpmConsumer consumer, const uint32_t *words,
                 uint32_t word_count)
+    {
+        return submitV0WithPolicy(
+            consumer, words, word_count,
+            cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck,
+            &RpmSharedEntry::isValidMxClientRequest);
+    }
+
+    // Explicit policy boundary for a host/offline v0 client.  It still uses
+    // this entry's owner/session, session-wide wire-id allocator, RX path and
+    // reply ledger.  The validator is intentionally caller-supplied so a
+    // future BT/Wi-Fi policy change is reviewable and cannot be reached by
+    // the production MX-only submit() above or by a Native runtime switch.
+    bool submitV0WithPolicy(RpmConsumer consumer, const uint32_t *words,
+                            uint32_t word_count,
+                            cheeseburger_rpm_v0::RpmV0WaitMode wait_mode,
+                            RpmV0RequestValidator validator)
     {
         last_blocker_ = RpmSharedBlocker::None;
         if (stage_ == RpmSharedStage::Stopped ||
@@ -622,12 +656,16 @@ public:
             last_blocker_ = RpmSharedBlocker::ConsumerInvalid;
             return false;
         }
+        if (wait_mode != cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck &&
+            wait_mode != cheeseburger_rpm_v0::RpmV0WaitMode::NoWait) {
+            last_blocker_ = RpmSharedBlocker::RequestInvalid;
+            return false;
+        }
         if (has_pending_ || reply_ready_) {
             last_blocker_ = RpmSharedBlocker::ConsumerPending;
             return false;
         }
-        if (!cheeseburger_rpm_owner_transport::isValidOwnerMxRequest(
-                words, word_count)) {
+        if (validator == nullptr || !validator(words, word_count)) {
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
@@ -643,6 +681,10 @@ public:
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
+        if (!session_->canRecordWireTransaction()) {
+            last_blocker_ = RpmSharedBlocker::WireLedgerFull;
+            return false;
+        }
         RpmTransportLease lease = session_->productionTransport();
         if (!lease.valid()) {
             last_blocker_ = RpmSharedBlocker::TransportRefused;
@@ -651,30 +693,43 @@ public:
         }
         // The wire id is a session-wide high-water reservation, not a
         // per-entry or per-consumer counter.  Refuse a stale/reused id
-        // before any transport write.  If lease.submit() later fails after
+        // before any transport write.  If lease.submitWithValidator() later fails after
         // reaching the transport, the id remains consumed on purpose.
         if (!session_->claimWireMessageId(message_id)) {
             last_blocker_ = RpmSharedBlocker::RequestInvalid;
             return false;
         }
-        if (!lease.submit(words, word_count)) {
+        if (!lease.submitWithValidator(words, word_count, validator)) {
             last_blocker_ = RpmSharedBlocker::TransportRefused;
             if (session_->faulted()) fail();
             return false;
         }
-        pending_transaction_ = {};
-        pending_transaction_.local_request_id = next_local_request_id_++;
-        pending_transaction_.owner_session = session_->ownerGeneration();
-        pending_transaction_.owner_generation = session_->bindingEpoch();
-        pending_transaction_.wire_message_id = message_id;
-        pending_transaction_.wait_mode =
-            cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck;
-        pending_transaction_.send_accepted = true;
-        pending_transaction_.retired = false;
+        cheeseburger_rpm_v0::RpmV0WireTransaction txn = {};
+        txn.local_request_id = next_local_request_id_++;
+        txn.owner_session = session_->ownerGeneration();
+        txn.owner_generation = session_->bindingEpoch();
+        txn.wire_message_id = message_id;
+        txn.wait_mode = wait_mode;
+        txn.send_accepted = true;
+        txn.retired = false;
+        if (!session_->recordWireTransaction(txn)) {
+            // The frame has already been published; without the ledger the
+            // outcome is uncertain and must not be retried or delivered.
+            fail();
+            last_blocker_ = RpmSharedBlocker::TransportRefused;
+            return false;
+        }
+        ++submits_[consumerIndex(consumer)];
+        if (wait_mode == cheeseburger_rpm_v0::RpmV0WaitMode::NoWait) {
+            // Publish succeeded; this is only a local queue acknowledgement.
+            // It does not occupy the single WaitAck slot or confirm RPM.
+            ++no_wait_submits_;
+            return true;
+        }
+        pending_transaction_ = txn;
         has_pending_ = true;
         pending_consumer_ = consumer;
         pending_message_id_ = message_id;
-        ++submits_[consumerIndex(consumer)];
         return true;
     }
 
@@ -701,6 +756,7 @@ public:
             return false;
         }
         *word_count = count;
+        (void)session_->retireWireTransaction(pending_message_id_);
         reply_ready_ = false;
         reply_consumer_ = RpmConsumer::None;
         has_pending_ = false;
@@ -819,6 +875,18 @@ public:
     {
         return session_ != nullptr ? session_->nextWireMessageId() : 0u;
     }
+    uint32_t sessionGeneration() const
+    {
+        return session_ != nullptr ? session_->ownerGeneration() : 0u;
+    }
+    uint32_t sessionBindingEpoch() const
+    {
+        return session_ != nullptr ? session_->bindingEpoch() : 0u;
+    }
+    uint32_t noWaitSubmits() const { return no_wait_submits_; }
+    uint32_t lateNoWaitReplies() const { return late_no_wait_replies_; }
+    uint32_t staleNoWaitReplies() const { return stale_no_wait_replies_; }
+    uint32_t noWaitNacks() const { return no_wait_nacks_; }
     bool replyReady() const { return reply_ready_; }
     RpmConsumer replyConsumer() const { return reply_consumer_; }
     uint32_t replyMessageId() const { return reply_message_id_; }
@@ -846,6 +914,13 @@ public:
     const RpmTxResult &lastTx() const { return last_tx_; }
 
 private:
+    static bool isValidMxClientRequest(const uint32_t *words,
+                                       uint32_t word_count)
+    {
+        return cheeseburger_rpm_owner_transport::isValidOwnerMxRequest(
+            words, word_count);
+    }
+
     static bool isConsumer(RpmConsumer consumer)
     {
         return consumer != RpmConsumer::None &&
@@ -940,6 +1015,15 @@ private:
         owned_ = false;
     }
 
+    bool drainIgnoredReplyMailbox()
+    {
+        uint32_t discard[cheeseburger_rpm_mx::kRpmMaxReplyWords] = {};
+        uint32_t count = 0u;
+        return session_->receiveReply(
+                   discard, cheeseburger_rpm_mx::kRpmMaxReplyWords, &count) ==
+               RpmReceiveStatus::Frame;
+    }
+
     RpmSharedEvent classifyCommitted(RpmSharedPollResult &out)
     {
         const cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult &d =
@@ -961,23 +1045,98 @@ private:
                  cheeseburger_rpm_reassembly::RpmReassemblyAction::Complete)
                     ? d.reassembly.reply : d.frame.reply;
             out.reply_message_id = reply.message_id;
+            const cheeseburger_rpm_v0::RpmV0WireLedgerEntry *entry =
+                session_->findWireTransaction(reply.message_id);
+            if (entry == nullptr) {
+                // Never issued in this session: unknown/wrong id.  Keep the
+                // existing strict UnmatchedReply terminal behavior.
+                fail();
+                out.blocker = RpmSharedBlocker::UnmatchedReply;
+                return RpmSharedEvent::UnmatchedReply;
+            }
+            if (entry->reply_seen || entry->retired) {
+                fail();
+                out.blocker = RpmSharedBlocker::UnmatchedReply;
+                return RpmSharedEvent::DuplicateReply;
+            }
             // The reply carries only the wire msg_id.  Local session and
             // binding epochs are checked in addition to the session-scoped
             // monotonic id, but they are never claimed to exist on the wire.
             const cheeseburger_rpm_v0::RpmV0CorrelationResult correlated =
                 cheeseburger_rpm_v0::correlateRpmV0Reply(
-                    pending_transaction_, reply,
-                    session_->ownerGeneration(), session_->bindingEpoch());
-            if (has_pending_ &&
-                (correlated.status ==
-                     cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedAck ||
-                 correlated.status ==
-                     cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedNack)) {
-                reply_ready_ = true;
-                reply_consumer_ = pending_consumer_;
-                reply_message_id_ = reply.message_id;
-                out.reply_consumer = reply_consumer_;
-                return RpmSharedEvent::ReplyReady;
+                    entry->txn, reply, session_->ownerGeneration(),
+                    session_->bindingEpoch());
+            if (entry->txn.wait_mode ==
+                cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck) {
+                if (!has_pending_ ||
+                    pending_message_id_ != reply.message_id) {
+                    fail();
+                    out.blocker = RpmSharedBlocker::UnmatchedReply;
+                    return RpmSharedEvent::StaleReply;
+                }
+                if (correlated.status ==
+                        cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedAck ||
+                    correlated.status ==
+                        cheeseburger_rpm_v0::RpmV0CorrelationStatus::MatchedNack) {
+                    if (!session_->markWireReplySeen(reply.message_id)) {
+                        fail();
+                        out.blocker = RpmSharedBlocker::ReplyPending;
+                        return RpmSharedEvent::Rejected;
+                    }
+                    reply_ready_ = true;
+                    reply_consumer_ = pending_consumer_;
+                    reply_message_id_ = reply.message_id;
+                    out.reply_consumer = reply_consumer_;
+                    return RpmSharedEvent::ReplyReady;
+                }
+                fail();
+                out.blocker = RpmSharedBlocker::UnmatchedReply;
+                if (correlated.status ==
+                        cheeseburger_rpm_v0::RpmV0CorrelationStatus::WrongSession ||
+                    correlated.status ==
+                        cheeseburger_rpm_v0::RpmV0CorrelationStatus::WrongGeneration)
+                    return RpmSharedEvent::StaleReply;
+                return RpmSharedEvent::UnmatchedReply;
+            }
+            if (entry->txn.wait_mode ==
+                cheeseburger_rpm_v0::RpmV0WaitMode::NoWait) {
+                // A NoWait request was published without a synchronous waiter.
+                // A late reply is known only by the session ledger id: consume
+                // it without delivery, but never let a NACK or duplicate look
+                // like success or a fresh transaction.
+                const bool nack = reply.remote_error;
+                const bool stale =
+                    (correlated.status ==
+                         cheeseburger_rpm_v0::RpmV0CorrelationStatus::WrongSession ||
+                     correlated.status ==
+                         cheeseburger_rpm_v0::RpmV0CorrelationStatus::WrongGeneration);
+                if (!session_->markWireReplySeen(reply.message_id) ||
+                    !session_->retireWireTransaction(reply.message_id)) {
+                    fail();
+                    out.blocker = RpmSharedBlocker::UnmatchedReply;
+                    return RpmSharedEvent::Rejected;
+                }
+                if (!drainIgnoredReplyMailbox()) {
+                    fail();
+                    out.blocker = RpmSharedBlocker::ReplyPending;
+                    return RpmSharedEvent::ReplyPending;
+                }
+                if (nack) {
+                    ++no_wait_nacks_;
+                    return RpmSharedEvent::NoWaitNackObserved;
+                }
+                if (stale) {
+                    ++stale_no_wait_replies_;
+                    return RpmSharedEvent::StaleNoWaitReplyIgnored;
+                }
+                if (correlated.status ==
+                    cheeseburger_rpm_v0::RpmV0CorrelationStatus::NoWaitReplyObserved) {
+                    ++late_no_wait_replies_;
+                    return RpmSharedEvent::NoWaitReplyIgnored;
+                }
+                fail();
+                out.blocker = RpmSharedBlocker::UnmatchedReply;
+                return RpmSharedEvent::UnmatchedReply;
             }
             fail();
             out.blocker = RpmSharedBlocker::UnmatchedReply;
@@ -1018,6 +1177,10 @@ private:
     uint32_t unknown_channel_data_ = 0u;
     uint32_t ring_changed_ = 0u;
     uint32_t replies_delivered_ = 0u;
+    uint32_t no_wait_submits_ = 0u;
+    uint32_t late_no_wait_replies_ = 0u;
+    uint32_t stale_no_wait_replies_ = 0u;
+    uint32_t no_wait_nacks_ = 0u;
     uint32_t releases_ = 0u;
     uint32_t last_other_rcid_ = 0u;
     uint32_t submits_[4] = {0u, 0u, 0u, 0u};

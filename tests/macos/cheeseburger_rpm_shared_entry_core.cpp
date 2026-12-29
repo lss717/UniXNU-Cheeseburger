@@ -79,6 +79,35 @@ static std::vector<uint8_t> innerReply(uint32_t message_id)
     return out;
 }
 
+static std::vector<uint8_t> innerErrorReply(uint32_t message_id,
+                                            const char *text)
+{
+    const char default_text[] = "resource does not exist";
+    if (text == nullptr) text = default_text;
+    const uint32_t text_len = static_cast<uint32_t>(std::strlen(text));
+    const uint32_t padded = (text_len + 3u) & ~3u;
+    const uint32_t inner_len = 20u + padded;
+    std::vector<uint32_t> words(7u + padded / 4u, 0u);
+    words[0] = kRpmReplyMagic;
+    words[1] = inner_len;
+    words[2] = kRpmReplyMsgIdType;
+    words[3] = 4u;
+    words[4] = message_id;
+    words[5] = kRpmReplyErrorType;
+    words[6] = text_len;
+    for (uint32_t i = 0u; i < text_len; ++i) {
+        words[7u + i / 4u] |= static_cast<uint32_t>(
+            static_cast<uint8_t>(text[i])) << ((i & 3u) * 8u);
+    }
+    std::vector<uint8_t> out;
+    out.reserve(words.size() * 4u);
+    for (uint32_t word : words) {
+        for (uint32_t i = 0u; i < 4u; ++i)
+            out.push_back(static_cast<uint8_t>((word >> (8u * i)) & 0xffu));
+    }
+    return out;
+}
+
 static std::vector<uint32_t> dataFrame(uint32_t rcid, uint32_t intent,
                                        uint32_t cmd, const uint8_t *payload,
                                        uint32_t chunk, uint32_t left)
@@ -203,6 +232,19 @@ static bool submitMx(Fixture &f, rpmshared::RpmConsumer consumer,
     return submitMxTo(f.entry, consumer, message_id);
 }
 
+static bool submitMxMode(Fixture &f, rpmshared::RpmConsumer consumer,
+                         uint32_t message_id,
+                         cheeseburger_rpm_v0::RpmV0WaitMode mode)
+{
+    uint32_t request[kRpmRequestWordCount] = {};
+    if (!buildMxRequest(message_id, MxSet::Active, MxKey::Level, 128u,
+                        request))
+        return false;
+    return f.entry.submitV0WithPolicy(
+        consumer, request, kRpmRequestWordCount, mode,
+        &cheeseburger_rpm_owner_transport::isValidOwnerMxRequest);
+}
+
 static void test_default_policy_is_closed()
 {
     Fixture f(false);
@@ -307,7 +349,7 @@ static void test_wire_message_ids_are_session_monotonic()
     consumeTx(f.fake);
     push(f.fake, dataFrame(3u, 0u, 9u, reply7.data(), 20u, 0u));
     r = f.entry.poll();
-    assert(r.event == rpmshared::RpmSharedEvent::UnmatchedReply);
+    assert(r.event == rpmshared::RpmSharedEvent::DuplicateReply);
     assert(r.blocker == rpmshared::RpmSharedBlocker::UnmatchedReply);
     assert(f.entry.stopped());
     assert(!f.entry.receive(rpmshared::RpmConsumer::Gpu, words, 64u, &count));
@@ -354,7 +396,7 @@ static void test_wire_ids_persist_across_entry_rebuilds_and_fail_closed()
         consumeTx(f.fake);
         push(f.fake, dataFrame(3u, 0u, 9u, reply20.data(), 20u, 0u));
         r = rebuilt.poll();
-        assert(r.event == rpmshared::RpmSharedEvent::UnmatchedReply);
+        assert(r.event == rpmshared::RpmSharedEvent::DuplicateReply);
         assert(r.blocker == rpmshared::RpmSharedBlocker::UnmatchedReply);
         assert(rebuilt.stopped());
         assert(!rebuilt.receive(rpmshared::RpmConsumer::Gpu, words, 64u,
@@ -420,6 +462,180 @@ static void test_wire_ids_persist_across_entry_rebuilds_and_fail_closed()
         assert(!submitMx(f, rpmshared::RpmConsumer::Gpu, 2u));
         assert(f.fake.write_calls == writes && !f.entry.hasPending());
     }
+}
+
+static void test_no_wait_late_reply_and_duplicate_isolation()
+{
+    Fixture f(true);
+    openLink(f);
+
+    // Publish a NoWait id 20; it must not occupy the WaitAck slot.  The next
+    // WaitAck id 21 may be submitted immediately.
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth, 20u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait));
+    assert(!f.entry.hasPending() && !f.entry.replyReady());
+    assert(f.entry.noWaitSubmits() == 1u);
+    consumeTx(f.fake);
+    assert(f.entry.nextWireMessageId() == 21u);
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Wifi, 21u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck));
+    assert(f.entry.hasPending() && f.entry.pendingMessageId() == 21u);
+    consumeTx(f.fake);
+
+    // Known late NoWait reply arrives while id 21 is pending: consume it,
+    // do not deliver it to Wifi, and leave id 21 pending.
+    const std::vector<uint8_t> late20 = innerReply(20u);
+    push(f.fake, dataFrame(3u, 0u, 9u, late20.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::NoWaitReplyIgnored);
+    assert(!f.entry.stopped() && f.entry.hasPending());
+    assert(f.entry.pendingMessageId() == 21u && !f.entry.replyReady());
+    assert(f.entry.lateNoWaitReplies() == 1u);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(!f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+
+    const std::vector<uint8_t> reply21 = innerReply(21u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply21.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
+           r.reply_consumer == rpmshared::RpmConsumer::Wifi);
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+    assert(count == 5u && words[4] == 21u);
+
+    // A second copy of the delivered WaitAck is a known duplicate, not a new
+    // transaction and not an unknown id.  It must stop without delivery.
+    push(f.fake, dataFrame(3u, 0u, 9u, reply21.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::DuplicateReply);
+    assert(r.blocker == rpmshared::RpmSharedBlocker::UnmatchedReply);
+    assert(f.entry.stopped());
+    assert(!f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u,
+                            &count));
+}
+
+static void test_no_wait_reply_without_pending_and_duplicate()
+{
+    Fixture f(true);
+    openLink(f);
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth, 70u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> reply70 = innerReply(70u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply70.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::NoWaitReplyIgnored);
+    assert(!f.entry.stopped() && !f.entry.hasPending() &&
+           !f.entry.replyReady());
+    assert(f.entry.lateNoWaitReplies() == 1u);
+    assert(f.entry.nextWireMessageId() == 71u);
+
+    // The late NoWait reply did not consume the next transaction's slot.
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Wifi, 71u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> reply71 = innerReply(71u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply71.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
+           r.reply_consumer == rpmshared::RpmConsumer::Wifi);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+
+    // A duplicate of the already-handled NoWait reply is known but never
+    // silently swallowed or delivered; it becomes an explicit duplicate stop.
+    push(f.fake, dataFrame(3u, 0u, 9u, reply70.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::DuplicateReply);
+    assert(f.entry.stopped());
+}
+
+static void test_no_wait_nack_is_observed_not_delivered()
+{
+    Fixture f(true);
+    openLink(f);
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth, 30u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait));
+    consumeTx(f.fake);
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Wifi, 31u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::WaitAck));
+    consumeTx(f.fake);
+
+    const std::vector<uint8_t> nack30 = innerErrorReply(30u, nullptr);
+    push(f.fake, dataFrame(3u, 0u, 9u, nack30.data(),
+                           static_cast<uint32_t>(nack30.size()), 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::NoWaitNackObserved);
+    assert(!f.entry.stopped() && f.entry.hasPending());
+    assert(f.entry.pendingMessageId() == 31u && !f.entry.replyReady());
+    assert(f.entry.noWaitNacks() == 1u);
+
+    const std::vector<uint8_t> reply31 = innerReply(31u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply31.data(), 20u, 0u));
+    r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+    assert(count == 5u && words[4] == 31u);
+}
+
+static void test_stale_no_wait_reply_after_rebuild()
+{
+    Fixture f(true);
+    openLink(f);
+    assert(submitMxMode(f, rpmshared::RpmConsumer::Bluetooth, 40u,
+                        cheeseburger_rpm_v0::RpmV0WaitMode::NoWait));
+    consumeTx(f.fake);
+    assert(f.entry.release());
+
+    rpmslot::RpmSessionSlot slot2(&f.arbiter);
+    rpmshared::RpmSharedEntry rebuilt(&slot2, &f.session);
+    assert(rebuilt.acquireProduction(f.fake.ops(), f.fake.layout));
+    openLinkFromAcquiredParts(rebuilt, f.session, f.fake);
+    assert(rebuilt.nextWireMessageId() == 41u);
+
+    // The same session ledger remembers id 40 across the local generation
+    // change.  It is a stale NoWait reply: consume without delivery and keep
+    // the rebuilt owner usable.
+    const std::vector<uint8_t> late40 = innerReply(40u);
+    push(f.fake, dataFrame(3u, 0u, 9u, late40.data(), 20u, 0u));
+    rpmshared::RpmSharedPollResult r = rebuilt.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::StaleNoWaitReplyIgnored);
+    assert(!rebuilt.stopped() && !rebuilt.hasPending());
+    assert(rebuilt.staleNoWaitReplies() == 1u);
+
+    assert(submitMxTo(rebuilt, rpmshared::RpmConsumer::Gpu, 41u));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> reply41 = innerReply(41u);
+    push(f.fake, dataFrame(3u, 0u, 9u, reply41.data(), 20u, 0u));
+    r = rebuilt.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(rebuilt.receive(rpmshared::RpmConsumer::Gpu, words, 64u, &count));
+    assert(count == 5u && words[4] == 41u);
+}
+
+static void test_wait_nack_is_delivered_to_waiting_consumer()
+{
+    Fixture f(true);
+    openLink(f);
+    assert(submitMxTo(f.entry, rpmshared::RpmConsumer::Wifi, 50u));
+    consumeTx(f.fake);
+    const std::vector<uint8_t> nack50 = innerErrorReply(50u, nullptr);
+    push(f.fake, dataFrame(3u, 0u, 9u, nack50.data(),
+                           static_cast<uint32_t>(nack50.size()), 0u));
+    rpmshared::RpmSharedPollResult r = f.entry.poll();
+    assert(r.event == rpmshared::RpmSharedEvent::ReplyReady &&
+           r.reply_consumer == rpmshared::RpmConsumer::Wifi);
+    uint32_t words[64] = {};
+    uint32_t count = 0u;
+    assert(f.entry.receive(rpmshared::RpmConsumer::Wifi, words, 64u, &count));
+    const RpmReply parsed = parseRpmReply(words, count);
+    assert(parsed.status == RpmReplyParseStatus::Ok &&
+           parsed.remote_error && parsed.message_id == 50u);
 }
 
 static void test_other_channel_data_is_not_consumed()
@@ -992,6 +1208,11 @@ int main()
     test_replay_capture_and_reply_routing();
     test_wire_message_ids_are_session_monotonic();
     test_wire_ids_persist_across_entry_rebuilds_and_fail_closed();
+    test_no_wait_late_reply_and_duplicate_isolation();
+    test_no_wait_reply_without_pending_and_duplicate();
+    test_no_wait_nack_is_observed_not_delivered();
+    test_stale_no_wait_reply_after_rebuild();
+    test_wait_nack_is_delivered_to_waiting_consumer();
     test_other_channel_data_is_not_consumed();
     test_session_isolation_between_entries();
     test_cross_mode_slot_isolation();

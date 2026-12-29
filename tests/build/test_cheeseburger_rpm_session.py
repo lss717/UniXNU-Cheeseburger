@@ -64,6 +64,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
             "rpm_owner_dispatch_core", "rpm_owner_session_core",
             "rpm_session_slot", "rpm_shared_entry_core",
             "rpm_production_port_core", "bt_rpm_boundary",
+            "bt_rpm_shared_adapter",
         ):
             with self.subTest(core=name):
                 self.run_host_core(name)
@@ -235,7 +236,7 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "kMaxKvpValueBytes = 8u",
                       "buildRpmV0GlinkRequest", "parseRpmV0Reply",
                       "RpmV0WireIdAllocator", "reserveFresh",
-                      "correlateRpmV0Reply"):
+                      "RpmV0WireLedger", "correlateRpmV0Reply"):
             self.assertIn(token, v0)
         for forbidden in ("0x61706d73u", "0x616f646cu", "0x62626f62u",
                           "0x616b6c63u", "WCN_BT_B3D", "isValidOwnerMxRequest"):
@@ -266,17 +267,55 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       shared)
         for token in ("claimWireMessageId(message_id)",
                       "correlateRpmV0Reply(", "pending_transaction_",
-                      "next_local_request_id_", "nextWireMessageId()"):
+                      "next_local_request_id_", "nextWireMessageId()",
+                      "submitV0WithPolicy", "submitWithValidator",
+                      "isValidMxClientRequest", "NoWaitReplyIgnored",
+                      "StaleNoWaitReplyIgnored", "NoWaitNackObserved",
+                      "DuplicateReply", "StaleReply", "noWaitSubmits",
+                      "lateNoWaitReplies", "staleNoWaitReplies",
+                      "noWaitNacks", "RpmV0WireLedgerEntry"):
             self.assertIn(token, shared)
         session = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h").read_text(
             encoding="utf-8")
         for token in ("claimWireMessageId", "wire_ids_", "reserveFresh",
-                      "nextWireMessageId()"):
+                      "nextWireMessageId()", "wire_ledger_",
+                      "recordWireTransaction", "markWireReplySeen",
+                      "no_wait_unanswered_current_"):
             self.assertIn(token, session)
         for forbidden in ("WCN_BT_B3D", "0x61706d73u", "0x616f646cu",
                           "0x62626f62u", "0x616b6c63u"):
             self.assertNotIn(forbidden, dispatch)
             self.assertNotIn(forbidden, shared)
+
+        da = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerDispatchCore.h").read_text(
+            encoding="utf-8")
+        for token in ("submitWithValidator", "RpmOwnerFrameValidator",
+                      "isValidOwnerMxRequest(words, word_count)"):
+            self.assertIn(token, da)
+        adapter_h = (ROOT / "tests/macos/WcnBtRpmSharedAdapter.h").read_text(
+            encoding="utf-8")
+        for token in ("validateB3eRequest", "encodeB3eRequest",
+                      "submitV0WithPolicy", "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
+                      "WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP",
+                      "WCN_BT_B3E_DELIVERY_ACKED",
+                      "WCN_BT_B3E_DELIVERY_UNKNOWN"):
+            self.assertIn(token, adapter_h)
+        adapter_test = (ROOT / "tests/macos/cheeseburger_bt_rpm_shared_adapter.cpp").read_text(
+            encoding="utf-8")
+        for token in ("test_bob_nowait_then_wait_and_late_ack",
+                      "test_wait_nack_is_failed_not_delivered_to_other_consumer",
+                      "test_no_wait_nack_while_wait_pending",
+                      "test_irq_failure_is_unknown_and_no_wait_not_queued",
+                      "test_full_30_active_plus_3_buffered_sleep_replay",
+                      "NoWaitReplyIgnored", "NoWaitNackObserved",
+                      "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
+                      "transactions == 33u", "buffered_sleep == 3u"):
+            self.assertIn(token, adapter_test)
+        shared_test = (ROOT / "tests/macos/cheeseburger_rpm_shared_entry_core.cpp").read_text(
+            encoding="utf-8")
+        for token in ("NoWaitReplyIgnored", "NoWaitNackObserved",
+                      "DuplicateReply", "StaleNoWaitReplyIgnored"):
+            self.assertIn(token, shared_test)
 
     def test_production_port_core_contract(self):
         port = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h").read_text(

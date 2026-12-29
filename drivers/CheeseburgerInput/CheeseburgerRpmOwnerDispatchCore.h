@@ -49,6 +49,8 @@ struct RpmOwnerDispatchResult {
 
 using RpmRawSubmitFn = bool (*)(void *context, const uint32_t *words,
                                 uint32_t word_count);
+using RpmOwnerFrameValidator = bool (*)(const uint32_t *words,
+                                        uint32_t word_count);
 
 // The MX manager is the only intended caller of this facade.  Refuse a
 // syntactically foreign 14-word buffer before it can reach the raw owner.
@@ -301,18 +303,23 @@ public:
         }
     }
 
-    // RpmTransport: submit is delegated to the one mainline raw owner callback.
-    // It never maps or writes a ring itself.
+    // RpmTransport: this remains the MX-only production path.
     bool submit(const uint32_t *words, uint32_t word_count) override
     {
         ++submit_calls_;
-        if (!isValidOwnerMxRequest(words, word_count) || raw_submit_ == nullptr ||
-            !open_ready_ || quarantined_ || reply_pending_ ||
-            (reassembly_enabled_ && reassembler_.active()))
+        if (!isValidOwnerMxRequest(words, word_count))
             return false;
-        if (!raw_submit_(context_, words, word_count)) return false;
-        ++submitted_requests_;
-        return true;
+        return submitValidated(words, word_count, &isValidOwnerMxRequest);
+    }
+
+    // Explicit policy boundary for an offline/host client.  The caller must
+    // supply the validator; no global switch changes the MX-only submit path
+    // above.  The same open/quarantine/mailbox/raw-owner checks still apply.
+    bool submitWithValidator(const uint32_t *words, uint32_t word_count,
+                             RpmOwnerFrameValidator validator)
+    {
+        ++submit_calls_;
+        return submitValidated(words, word_count, validator);
     }
 
     // RpmTransport: only an owner-ingested, strict CompleteReply is visible.
@@ -353,6 +360,18 @@ public:
     uint32_t droppedPendingReplies() const { return dropped_pending_replies_; }
 
 private:
+    bool submitValidated(const uint32_t *words, uint32_t word_count,
+                         RpmOwnerFrameValidator validator)
+    {
+        if (validator == nullptr || !validator(words, word_count) ||
+            raw_submit_ == nullptr || !open_ready_ || quarantined_ || reply_pending_ ||
+            (reassembly_enabled_ && reassembler_.active()))
+            return false;
+        if (!raw_submit_(context_, words, word_count)) return false;
+        ++submitted_requests_;
+        return true;
+    }
+
     RpmOwnerDispatchResult queueReplyPayload(const uint32_t *payload,
                                              uint32_t word_count,
                                              RpmOwnerDispatchResult result)
