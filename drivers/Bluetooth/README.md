@@ -55,6 +55,21 @@ The files are intentionally split:
   boundary and requires a fresh token from a request started after that
   boundary, so a pre-download response, cached snapshot or consumed token can
   never be used as post-download readback.
+  B4 RX-boundary hardening: `qca_version_request_poll()` checks CTS deadline
+  before reading CTS or writing, `qca_version_request_rx_consumed()` checks the
+  response deadline before feeding any byte, and the deadline helper is safe
+  across one uint32 wrap. The consumed out-parameter reports the exact prefix
+  of a callback batch used by this probe; a matching event stops at its last
+  byte and leaves following complete/partial H4 frames for the real receiver.
+  The legacy no-count wrapper fails closed if it would discard a suffix.
+  Because the WCN3990 version response carries no request id, a session-bound
+  request establishes only one attributable RX window per generation; a second
+  request in the same generation is refused with
+  `QCA_VERSION_ERR_UNATTRIBUTED_RX` before TX unless a new controller/owner
+  generation is rebound. A transport `UARTDM_DISCONNECTED` result invalidates
+  the request generation as a normal disconnect. The actual XNU UART RX
+  provider and receive-window implementation are not yet present in this tree;
+  offline tests use fixed protocol vectors and explicitly simulated callbacks.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;
