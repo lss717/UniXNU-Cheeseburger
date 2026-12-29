@@ -1,0 +1,38 @@
+{
+  "modules": {
+    "msm_11ad_proxy.ko": {
+      "bytes": 43846,
+      "crc_matched": 83,
+      "crc_mismatched": 0,
+      "crc_missing": 0,
+      "sha256": "0a271e6864adafb926e425b27f8b6acd2123c46d1379711d0f4b169497f368d9",
+      "sig_id": "PKCS#7",
+      "sig_key": "F5:0A:C7:D6:9A:8E:68:B0",
+      "vermagic": "4.4.205-perf+ SMP preempt mod_unload modversions aarch64",
+      "versions_entries": 83
+    },
+    "qca_cld3_wlan.ko": {
+      "bytes": 9694822,
+      "crc_matched": 423,
+      "crc_mismatched": 0,
+      "crc_missing": 0,
+      "sha256": "a9c26c314f6f977567a0269faf4fb1aac493138d4ff58a368c9dd8f0b76a5616",
+      "sig_id": "PKCS#7",
+      "sig_key": "F5:0A:C7:D6:9A:8E:68:B0",
+      "vermagic": "4.4.205-perf+ SMP preempt mod_unload modversions aarch64",
+      "versions_entries": 423
+    },
+    "wil6210.ko": {
+      "bytes": 409982,
+      "crc_matched": 220,
+      "crc_mismatched": 0,
+      "crc_missing": 0,
+      "sha256": "5853e638ceef0046328900723000e8ca632c1a377e064c045911d206844256ca",
+      "sig_id": "PKCS#7",
+      "sig_key": "F5:0A:C7:D6:9A:8E:68:B0",
+      "vermagic": "4.4.205-perf+ SMP preempt mod_unload modversions aarch64",
+      "versions_entries": 220
+    }
+  },
+  "ota": "OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip"
+}

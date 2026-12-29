@@ -1,0 +1,124 @@
+{
+  "artifacts": {
+    "clock_rpm_object_bytes": 187520,
+    "clock_rpm_object_sha256": "f32df6cea8ddd49c939a5804c261c06621f081b642888c928561977294ad37cb",
+    "module_symvers_bytes": 557922,
+    "module_symvers_lines": 10210,
+    "module_symvers_sha256": "e71b39a267c98199e1308dffe71d0378e46bd54055dcf0e19836a02cdeea3277",
+    "rpm_smd_object_bytes": 726144,
+    "rpm_smd_object_sha256": "e2ea878c5e8822133b1ca22791dce5c5015a5b656cdc4d2451f53dfdaccaf143",
+    "rpm_smd_regulator_object_bytes": 340336,
+    "rpm_smd_regulator_object_sha256": "337d06c7006dee05d825b2a436b6d832cac079d01ec3033389303d0da87cf507",
+    "signing_cert_sha256": "63a3848bfc6d1c8ec766675a8901c27b983b5045f9e1dcbaa24460e8499b86ac",
+    "signing_key_id": "1045A36E594EF08D11EFC58C015D3BA184AE285B",
+    "system_map_sha256": "96f4244a9341d295e333bf10c121ce07369b72255d97078f63aa09a3b4d18b2c",
+    "vmlinux_bytes": 281051224,
+    "vmlinux_sha256": "36ddaa7290d347abdf166e735cb0f88f1a17b97c1a34a2bccd50dfa78fbd114d"
+  },
+  "build": {
+    "command": "PATH=/home/ls/ios16/toolbin:$PATH make -C /home/ls/ios16/op5-q10-21038043 O=/home/ls/ios16/build-q10-probe ARCH=arm64 CROSS_COMPILE=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android- CC=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android-gcc HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules",
+    "host_notes": "The kernel Makefile routes CC through scripts/gcc-wrapper.py (Python 2 syntax) which fails under WSL python3; CC was overridden to the same GCC 4.9 toolchain wrapper. HOSTCFLAGS=-fcommon is the same host GCC 13 workaround as the previous build. No kernel config flag was changed.",
+    "result": "success"
+  },
+  "config": {
+    "changed_flags": [],
+    "device_config_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+    "kept": [
+      "CONFIG_MODVERSIONS=y",
+      "CONFIG_MODULE_SIG=y",
+      "CONFIG_MODULE_SIG_FORCE=y",
+      "CONFIG_MODULE_SIG_ALL=y",
+      "CONFIG_MODULE_SIG_SHA512=y",
+      "CONFIG_MODULE_SIG_KEY=certs/signing_key.pem",
+      "CONFIG_SYSTEM_TRUSTED_KEYS=verity.x509.pem"
+    ],
+    "kernelrelease": "4.4.205-perf+",
+    "probe_dot_config_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce"
+  },
+  "date": "2026-12-29",
+  "judgment": {
+    "bootable_image_generated": false,
+    "device_operations": [],
+    "modversions_kept": true,
+    "passive_trace_v2_compiled_and_linked": true,
+    "signature_policy_kept": true,
+    "supersedes": "offline-kernel-build-audit-20261229.json probe_build (v1 passive trace)"
+  },
+  "kind": "cheeseburger-rpm-passive-trace-v2-build-audit",
+  "module_symvers_delta": {
+    "audited_vendor_module_crc_check": {
+      "200908_ops": {
+        "mismatched": 0,
+        "missing": 0,
+        "msm_11ad_proxy.ko": "83/83",
+        "qca_cld3_wlan.ko": "423/423",
+        "wil6210.ko": "220/220"
+      },
+      "201203_ota": {
+        "mismatched": 0,
+        "missing": 0,
+        "msm_11ad_proxy.ko": "83/83",
+        "qca_cld3_wlan.ko": "423/423",
+        "wil6210.ko": "220/220"
+      },
+      "rpm_regulator_get_imported_by_audited_vendor_modules": false
+    },
+    "changed_exported_symbols": [
+      {
+        "new_crc": "0x2efbc39f",
+        "old_crc": "0x1a3dca8b",
+        "reason": "genksyms CRC delta caused by including trace/events/trace_rpm_smd.h in drivers/regulator/rpm-smd-regulator.c; struct definitions and prototypes were unchanged",
+        "symbol": "rpm_regulator_get"
+      }
+    ],
+    "new_probe_sha256": "e71b39a267c98199e1308dffe71d0378e46bd54055dcf0e19836a02cdeea3277",
+    "previous_probe_sha256": "496d8e832a651ff3aa15a537651c41f61852df7d8ac8ef3231d1fabf0963f607"
+  },
+  "patch": {
+    "applies_to_clean_official_head": true,
+    "file": "tools/rpm-trace-probe/lineage-9932c9e3-passive-trace.patch",
+    "files": [
+      "drivers/clk/msm/clock-rpm.c",
+      "drivers/regulator/rpm-smd-regulator.c",
+      "drivers/soc/qcom/rpm-smd.c",
+      "include/soc/qcom/rpm-smd.h",
+      "include/trace/events/trace_rpm_smd.h"
+    ],
+    "sha256": "57a4da91b8220f8f164e8e86e8c59396f3af22523f2c7aa3ffaa6f3e1fdeefc8",
+    "stat": "5 files changed, 687 insertions(+), 51 deletions(-)"
+  },
+  "schema": 1,
+  "scope": "Offline WSL rebuild of the official OnePlus Q10 4.4.205 tree with the extended passive trace patch; no bootable image produced, no device access.",
+  "source": {
+    "branch": "oneplus/QC8998_Q_10.0",
+    "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "makefile_version": "4.4.205",
+    "repo": "OnePlusOSS/android_kernel_oneplus_msm8998",
+    "worktree": "/home/ls/ios16/op5-q10-21038043"
+  },
+  "tracepoints": {
+    "defined_in_rpm_smd_object_and_linked_vmlinux": [
+      "rpm_smd_wait_add",
+      "rpm_smd_send_result",
+      "rpm_smd_wait_enter",
+      "rpm_smd_wait_return",
+      "rpm_smd_ack_process",
+      "rpm_smd_glink_rx_filtered",
+      "rpm_smd_reg_request",
+      "rpm_smd_reg_aggregate",
+      "rpm_smd_reg_send",
+      "rpm_smd_clk_vote"
+    ],
+    "references": {
+      "clock-rpm.o": [
+        "__tracepoint_rpm_smd_clk_vote"
+      ],
+      "rpm-smd-regulator.o": [
+        "__tracepoint_rpm_smd_reg_request",
+        "__tracepoint_rpm_smd_reg_aggregate",
+        "__tracepoint_rpm_smd_reg_send"
+      ]
+    },
+    "vmlinux_tracepoint_symbol_count": 15
+  }
+}

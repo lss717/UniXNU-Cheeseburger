@@ -291,7 +291,7 @@ int main()
         fake.put(fake.layout.tx + 4u, 0x30u);
 
         const uint32_t request[14] = {
-            0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 1u, 0u,
+            0x00010009u, 0u, 40u, 0u, 0x00716572u, 32u, 2u, 0u,
             0x7a7a7a7au, 0u, 12u, 0x6c766c76u, 4u, 0u
         };
         tx = session.sendFrame(request, sizeof(request));
@@ -300,7 +300,7 @@ int main()
         fake.put(fake.layout.tx, 0x68u);
 
         const std::vector<uint8_t> payload =
-            innerReply(1u, "resource does not exist");
+            innerReply(2u, "resource does not exist");
         assert(payload.size() == 52u);
         const std::vector<uint32_t> reply =
             dataFrame(3u, 0u, 9u, payload.data(),
@@ -318,7 +318,7 @@ int main()
                session.lastFrame().left == 0u);
         assert(session.lastDispatch().frame.reply.status ==
                    RpmReplyParseStatus::Ok &&
-               session.lastDispatch().frame.reply.message_id == 1u &&
+               session.lastDispatch().frame.reply.message_id == 2u &&
                session.lastDispatch().frame.reply.remote_error);
         assert(std::strcmp(session.lastDispatch().frame.reply.error_text,
                            "resource does not exist") == 0);
@@ -327,7 +327,7 @@ int main()
         uint32_t words[64] = {};
         uint32_t count = 0u;
         assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::Frame);
-        assert(count == 13u && words[4] == 1u);
+        assert(count == 13u && words[4] == 2u);
         assert(poll(fake, session).status == RpmSessionPollStatus::NoFrame);
         assert(session.receiveReply(words, 64u, &count) == RpmReceiveStatus::NoFrame);
     }
@@ -526,7 +526,7 @@ int main()
         // production request so the TX tail contains only this request.
         fake.put(fake.layout.tx, fake.raw(fake.layout.tx + 4u));
         uint32_t request[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(1u, MxSet::Active, MxKey::Enable, 1u, request));
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Enable, 1u, request));
         const uint32_t old_head = fake.raw(fake.layout.tx + 4u);
         assert(lease.submit(request, kRpmRequestWordCount));
         assert(fake.raw(fake.layout.tx + 4u) ==
@@ -1086,7 +1086,7 @@ int main()
         assert(!session.productionTransport().valid());
         assert(!session.resourceSubmitEnabled());
         uint32_t request[kRpmRequestWordCount] = {};
-        assert(buildMxRequest(1u, MxSet::Active, MxKey::Level, 128u, request));
+        assert(buildMxRequest(2u, MxSet::Active, MxKey::Level, 128u, request));
         const uint32_t writes = fixture.fake.write_calls;
         const RpmTxResult blocked =
             session.sendFrame(request, sizeof(request));

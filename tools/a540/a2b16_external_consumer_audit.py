@@ -209,7 +209,11 @@ def verify_repo_sources(root: Path) -> dict[str, str]:
             if any(token in text for token in (
                     "cpr4-ctrl@5061000", "qcom,gfxcc", "qcom,gdsc",
                     "gfx_corner", "05061000", "05065000", "msm-thermal",
-                    "vdd-gpucc-supply", "parent-supply")):
+                    "vdd-gpucc-supply")):
+                    # "parent-supply" is a generic regulator property and is
+                    # also named descriptively by mainline Bluetooth B3i docs
+                    # ("no parent-supply in DT"); the GPU-specific nodes above
+                    # still catch any real GPU supply consumer.
                 runtime_hits.append(str(path.relative_to(root)).replace("\\", "/"))
     require(not runtime_hits,
             "runtime source unexpectedly maps a GPU supply consumer: "

@@ -26,7 +26,7 @@ REPO_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h":
         "21ba090feb3e3ca301fe79486a5557a92084ee7e76e82d16959b1992552916c9",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
-        "e8d66ced9db87eba8830ca4cafcf3db2bdc8705c19e5bb5a9cfbb4d9ac5c7fac",
+        "d1278cd2c15badc84b4b2d1369ee12a209f66db62c67f82203c12449509aa65f",
     "tests/macos/cheeseburger_gpu_a2b14_core.cpp":
         "b31e5abeca350646f194a7b0b04332ed8095b5437ed38f3d1a5e1a5a7dbf8865",
 }

@@ -1,0 +1,57 @@
+{
+  "build_judgment": {
+    "build_now": false,
+    "minimal_next_build_inputs": [
+      "Same-boot exact 22,345,000-byte boot hash or another independently matched installed boot image.",
+      "Current-kernel vmlinux/System.map or public signing key for module signature and exported-symbol CRC verification.",
+      "Native Linux filesystem checkout of official Q10 commit 2103804389449d228b7b1080b99ccdbab7148668 and the prepared GCC 4.9 toolchain.",
+      "Explicit authorization before any compile/sign/pack/boot step."
+    ],
+    "ready_for_next_compile_review": true,
+    "why": "Official 4.4.205 source, matching GCC 4.9.x toolchain, and vendor-module vermagic/MODVERSIONS shape are now prepared, and the passive trace patch applies. The remaining blockers are exact live boot-partition provenance (permission denied), current-kernel signing key/module signature trust verification, and a native Linux build environment; no image build or boot is authorized this round."
+  },
+  "kind": "cheeseburger-official-q10-build-prep",
+  "official_source": {
+    "branch": "oneplus/QC8998_Q_10.0",
+    "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "makefile_version": "4.4.205",
+    "passive_trace_patch_applies": true,
+    "patch_check": "git apply --check succeeded in the official Q10 tree",
+    "path": "img/OnePlusOSS-kernel-Q10-21038043",
+    "repository": "https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998",
+    "target_file_sha256_lf": {
+      "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts": "200541e5e100ec0e448d642533b4d6005c5aa5997bd17410c3a35a39fff80428",
+      "drivers/misc/bootloader_log.c": "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
+      "drivers/soc/qcom/rpm-smd.c": "2dd8fd79e80c438ff1bea41d2211afdb5211426090c63cb85d1d7f1ae2f2c2ef",
+      "include/trace/events/trace_rpm_smd.h": "5610b4feb9ba2abb2186b4fbfd78e32e7684513e4b5eb297a271fe822162583b"
+    },
+    "windows_worktree_note": "Windows checkout uses sparse exclusion of drivers/gpu/drm/nouveau because aux.c is an NTFS-reserved path; target files are present and verified. Use a native Linux filesystem for a future full build."
+  },
+  "schema": 1,
+  "toolchain": {
+    "commit": "5e030eafe024784a73cdf47e6936ac0dbfc763dc",
+    "compiler_version_markers_present": [
+      "4.9.x",
+      "20150123"
+    ],
+    "compiler_version_output": "real-aarch64-linux-android-gcc (GCC) 4.9.x 20150123 (prerelease)",
+    "compiler_version_verified_in_wsl": true,
+    "compiler_wrapper": "bin/aarch64-linux-android-gcc",
+    "executable_on_windows": false,
+    "host_elf": "ELF64 x86_64 Linux",
+    "path": "img/toolchains/aarch64-linux-android-4.9-lineage-5e030eaf",
+    "prepared_but_not_executed": true,
+    "real_compiler": "bin/real-aarch64-linux-android-gcc",
+    "repository": "https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9",
+    "trivial_aarch64_compile_verified": true,
+    "wrapper_shebang_note": "bin/aarch64-linux-android-gcc uses #!/usr/bin/python; in WSL invoke it via python3 or provide a matching python symlink when using CROSS_COMPILE. No kernel build was performed."
+  },
+  "vendor_modules": {
+    "current_kernel_signature_key_verified": false,
+    "evidence": "tools/rpm-trace-probe/vendor-module-audit-20261229.json",
+    "module_vermagic_matches_official_candidate": true,
+    "modversions_sections_present_all_three": true,
+    "signed_pkcs7_all_three": true,
+    "vermagic": "4.4.205-perf+ SMP preempt mod_unload modversions aarch64"
+  }
+}

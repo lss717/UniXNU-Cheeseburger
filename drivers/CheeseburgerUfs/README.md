@@ -91,8 +91,13 @@ matched the rescue image on all 30 targets for size, SHA-256 and first
 cluster, and all 30 live MDT program headers matched the rescue MDT exactly.
 The strict path remains default-off (`cufsmodemverify=1`), reads only through
 the bounded LUN 4 path, and performs no write, SCM call, 112 MiB sharing or
-Q6 start. Its full stock-size path is 3,703 reads / 14,813 blocks and logs
-`bytes=56674141` at start.
+Q6 start. The strict A3 verifier (`cufsmodemverify=1`) uses 4 metadata
+commands / 17 blocks plus 25 file reads / 3,474 commands / 13,896 blocks:
+**3,478 SCSI commands and 13,913 blocks** total, and logs
+`CUFSMODVFY start files=25 bytes=56674141 ...`. The separate supplemental
+inventory (`cufsmodeminspect=1`) also reads MBA/MDT/B00/B01/WLANMDSP and uses
+**3,703 commands / 14,813 blocks** total (3,699 file reads plus 4 metadata
+reads). Those two counters must not be interchanged.
 
 ### Live inventory and strict-A3 image status
 
@@ -120,8 +125,9 @@ trust cache `b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290`,
 and firmware `0e2a5d3e3a1fd402b37dccb84e6e7bce3d9a15ff426c139b39cfddc3b0220f86`.
 Payload/kernel/ADT/trust verification is all true and the command line is
 1,018 B + NUL = 1,019/1,024 bytes with `cufsroot=1`, `offline-scaler-cpu=1`,
-`cufsmodem=1`, `cufsmodemverify=1`, no `w1=`. The strict image was booted once from fastboot on 2026-12-27 (`fastboot`
-returned 0 in 4.434 s; no flash/erase/write was performed). All 25 segment
+`cufsmodem=1`, `cufsmodemverify=1`, no `w1=`. The strict image was booted
+once from fastboot on 2026-12-27 (`fastboot` returned 0 in 4.434 s; no
+flash/erase/write was performed). All 25 segment
 records logged `hash=1`, followed by `CUFSMODVFY done ok=1 stage=0 files=25/25
 bytes=56674141 reads=3478 blocks=13913 us=1584263 peak=18910000 failed=0
 reason=ok`; the 3,474 file reads plus 4 metadata reads account for the total.

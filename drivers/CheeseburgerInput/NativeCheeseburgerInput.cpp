@@ -12,6 +12,9 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include "CheeseburgerSmemProbe.h"
+#include "../Bluetooth/bt_b2_tlmm.h"
+#include "../Bluetooth/bt_b3a_gcc.h"
+#include "../Bluetooth/bt_b3b_uart3_clock.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -20,6 +23,7 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
 #include <sys/proc.h>
@@ -36,12 +40,17 @@
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>
 #include <kern/clock.h>
+#include <libkern/crypto/sha2.h>
 #include <string.h>
 
 #include "OriginalHidDeviceABI.h"
 #include "CheeseburgerInputCore.h"
 #include "CheeseburgerPmicCore.h"
 #include "CheeseburgerMssLoadCore.h"
+#include "CheeseburgerMssAuthCore.h"
+#include "CheeseburgerMssPlanCore.h"
+#include "CheeseburgerRpmSessionArbiter.h"
+#include "CheeseburgerRpmSessionSlot.h"
 
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -52,6 +61,10 @@ extern "C" const uint8_t cb_mba_image[];
 extern "C" const uint8_t cb_mba_image_end[];
 extern "C" const uint8_t cb_modem_mdt_image[];
 extern "C" const uint8_t cb_modem_mdt_image_end[];
+extern "C" const uint8_t cb_mba_200908_image[];
+extern "C" const uint8_t cb_mba_200908_image_end[];
+extern "C" const uint8_t cb_modem_mdt_200908_image[];
+extern "C" const uint8_t cb_modem_mdt_200908_image_end[];
 extern "C" uintptr_t ml_static_vtop(uintptr_t);
 
 extern "C" {
@@ -93,10 +106,14 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
+#include "CheeseburgerRpmSharedEntryCore.h"
+#include "CheeseburgerRpmProductionPortCore.h"
 #include "CheeseburgerGpuA2B26.h"
 #include "CheeseburgerGpuA2B30.h"
 
 using namespace cheeseburger_input;
+namespace mssauth = cheeseburger_mss_auth;
+namespace rpmarbiter = cheeseburger_rpm_session;
 using cheeseburger_rpm_mx::RpmReceiveStatus;
 using cheeseburger_rpm_owner_transport::RpmOwnerDispatchAction;
 using cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult;
@@ -1077,13 +1094,22 @@ extern "C" boolean_t pmap_valid_page(ppnum_t);
 extern "C" bool pmap_page_is_excluded(ppnum_t);
 extern "C" uint64_t vm_first_phys, vm_last_phys;
 
+static bool w1RpmSessionEnsure();
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
+                            rpmarbiter::RpmSessionRole requested);
+
 static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
 class W1RpmAccessScope {
 public:
     explicit W1RpmAccessScope(const char *op)
-        : op_(op), active_(w1RpmOwnerSession.claimExclusiveAccess())
+        : op_(op), active_(false)
     {
+        if (!w1RpmSessionEnsure()) {
+            IOLog("CB-RA op=%s arbiter=busy\n", op_);
+            return;
+        }
+        active_ = w1RpmOwnerSession.claimExclusiveAccess();
         if (!active_)
             IOLog("CB-RA op=%s access=busy\n", op_);
     }
@@ -1199,6 +1225,11 @@ struct W1RpmRingIo {
     uintptr_t reg;
     uintptr_t irq;
     uintptr_t toc;
+    rpmarbiter::RpmSessionRole role = rpmarbiter::RpmSessionRole::W1Diagnostic;
+    // Latched when the role/touch gate refuses a write or IRQ.  Subsequent
+    // writes/IRQ from the same context are stopped instead of being retried;
+    // the ring core's readback then propagates the failure to the caller.
+    bool write_refused = false;
 };
 
 
@@ -1216,8 +1247,9 @@ static uint32_t w1RpmRead32(void *context, uint32_t offset)
 static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
-    if (io == nullptr || io->reg == 0u) return;
-    writeMmio(io->reg, offset, value);
+    if (io == nullptr || io->reg == 0u || io->write_refused) return;
+    if (!w1RpmLeaseWrite(io->reg, offset, value, io->role))
+        io->write_refused = true;
 }
 
 static void w1RpmBarrier(void *)
@@ -1228,8 +1260,11 @@ static void w1RpmBarrier(void *)
 static bool w1RpmNotifyIrq(void *context)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
-    if (io == nullptr || io->irq == 0u) return false;
-    writeMmio(io->irq, 0, cb_smem::rpmIrqMask);
+    if (io == nullptr || io->irq == 0u || io->write_refused) return false;
+    if (!w1RpmLeaseWrite(io->irq, 0, cb_smem::rpmIrqMask, io->role)) {
+        io->write_refused = true;
+        return false;
+    }
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
 }
@@ -1324,6 +1359,97 @@ static void w1RpmDirectory(unsigned sample = 0)
     IOLog("CB-WS rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\n",
           rc, words[0], words[1], r.tx, r.txBytes, r.rx, r.rxBytes);
     if (sample && !rc) w1RpmIndices(sample, r);
+}
+
+namespace rpmarbiter = cheeseburger_rpm_session;
+namespace rpmshared = cheeseburger_rpm_shared_entry;
+namespace rpmsharedport = cheeseburger_rpm_production_port;
+
+// B3i: one main-tree admission point for the raw W1 diagnostic and the future
+// production RPM owner.  Production is disabled by default and every owner
+// evidence claim is false; local exclusion is not firmware handoff proof.
+static rpmarbiter::RpmSessionArbiter gRpmSessionArbiter;
+
+// B3i follow-up: one role-aware slot owns the shared lease.  W1 may only
+// exercise the W1Diagnostic role; the isolated A2b24 path may only obtain the
+// Production transport grant and binds the session in ProductionHandshake
+// role.  Neither can borrow or release the other's lease.  The arbiter inside
+// the slot remains the only admission point.
+static rpmarbiter::RpmSessionSlot gRpmSessionSlot(&gRpmSessionArbiter);
+
+// R2.3: the single shared-entry facade over that same slot and the one owner
+// session.  The A2b24 handshake below is its only Native caller, uses the
+// handshake-only session bind, and remains behind the default-off production
+// gate.
+static rpmshared::RpmSharedEntry gRpmSharedEntry(&gRpmSessionSlot,
+                                                 &w1RpmOwnerSession);
+static bool w1RpmSessionBlockedLogged = false;
+
+static bool w1RpmSessionEnsure()
+{
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    if (gRpmSessionSlot.validFor(role))
+        return true;
+    rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
+    if (!gRpmSessionSlot.ensure(role, &blocker)) {
+        if (!w1RpmSessionBlockedLogged) {
+            IOLog("CB-RPMG role=w1 acquire=0 reason=%s held=%s prod=0\n",
+                  rpmarbiter::rpmSessionBlockerName(blocker),
+                  rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+            w1RpmSessionBlockedLogged = true;
+        }
+        return false;
+    }
+    IOLog("CB-RPMG role=w1 acquire=1 gen=%u bind=%u flush=%u prod=0\n",
+          gRpmSessionSlot.ownerGeneration(),
+          gRpmSessionSlot.bindingEpoch(),
+          gRpmSessionSlot.flushEpoch());
+    return true;
+}
+
+// The W1 caller owns only its diagnostic lease.  If another role holds the
+// slot, this returns without releasing it.
+static void w1RpmSessionEnd()
+{
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    if (!gRpmSessionSlot.valid())
+        return;
+    if (!gRpmSessionSlot.validFor(role)) {
+        IOLog("CB-RPMG role=w1 release=0 reason=not-owner held=%s\n",
+              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+        return;
+    }
+    const uint32_t generation = gRpmSessionSlot.ownerGeneration();
+    const uint32_t binding = gRpmSessionSlot.bindingEpoch();
+    const bool released = gRpmSessionSlot.releaseOwned(role);
+    IOLog("CB-RPMG role=w1 release=%u gen=%u bind=%u touched=%u\n",
+          unsigned(released), generation, binding,
+          unsigned(gRpmSessionArbiter.w1RingTouched()));
+}
+
+static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
+                            rpmarbiter::RpmSessionRole requested)
+{
+    if (!gRpmSessionSlot.validFor(requested)) {
+        if (!w1RpmSessionBlockedLogged) {
+            IOLog("CB-RPMG role=%s write=0 reason=no-lease held=%s offset=%x\n",
+                  rpmarbiter::rpmSessionRoleName(requested),
+                  rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()),
+                  offset);
+            w1RpmSessionBlockedLogged = true;
+        }
+        return false;
+    }
+    if (!rpmarbiter::rpmSessionWrite(
+            gRpmSessionSlot, requested, base, offset, value,
+            [](uintptr_t b, uint32_t o, uint32_t v) { writeMmio(b, o, v); })) {
+        IOLog("CB-RPMG role=%s write=0 reason=touch-rejected offset=%x\n",
+              rpmarbiter::rpmSessionRoleName(requested), offset);
+        return false;
+    }
+    return true;
 }
 
 static unsigned w1RpmState = 0;  // 0 none, 1 VERSION sent, 2 VERSION_ACK sent
@@ -2590,13 +2716,398 @@ static int cbScmAssignMssToHlos(uint64_t address, uint64_t size)
                                 address, size, true);
 }
 
+static const char *mssLayoutErrorName(mssauth::LayoutError error)
+{
+    switch (error) {
+    case mssauth::LayoutError::Ok: return "ok";
+    case mssauth::LayoutError::Null: return "layout-null";
+    case mssauth::LayoutError::Length: return "layout-length";
+    case mssauth::LayoutError::ElfHeader: return "layout-elf";
+    case mssauth::LayoutError::ProgramHeaderTable: return "layout-phdr-table";
+    case mssauth::LayoutError::LoadableCount: return "layout-loadable-count";
+    case mssauth::LayoutError::FileCount: return "layout-file-count";
+    case mssauth::LayoutError::ZeroOnly: return "layout-zero-only";
+    case mssauth::LayoutError::Relocatable: return "layout-relocatable";
+    case mssauth::LayoutError::SegmentBounds: return "layout-bounds";
+    case mssauth::LayoutError::Overlap: return "layout-overlap";
+    case mssauth::LayoutError::FileShape: return "layout-file-shape";
+    case mssauth::LayoutError::Alignment: return "layout-alignment";
+    case mssauth::LayoutError::Summary: return "layout-summary";
+    case mssauth::LayoutError::Metadata: return "layout-metadata";
+    default: return "layout-unknown";
+    }
+}
+
+static bool w1MssAuthImagesValid(
+    bool use200908, const uint8_t *mba, const uint8_t *mbaEnd,
+    const uint8_t *mdt, const uint8_t *mdtEnd, const char **reason,
+    mssauth::LayoutSummary *layoutSummary)
+{
+    const mssauth::ProfileSpec &profile = use200908
+        ? mssauth::kFirmware200908Profile
+        : mssauth::kLegacy201203Profile;
+    *reason = "unchecked";
+    const uintptr_t mbaStart = reinterpret_cast<uintptr_t>(mba);
+    const uintptr_t mbaEndAddress = reinterpret_cast<uintptr_t>(mbaEnd);
+    const uintptr_t mdtStart = reinterpret_cast<uintptr_t>(mdt);
+    const uintptr_t mdtEndAddress = reinterpret_cast<uintptr_t>(mdtEnd);
+    if (!mba || !mbaEnd || mbaEndAddress <= mbaStart) {
+        *reason = "mba-unavailable";
+        return false;
+    }
+    if (!mdt || !mdtEnd || mdtEndAddress <= mdtStart) {
+        *reason = "mdt-unavailable";
+        return false;
+    }
+    const uintptr_t mbaBytes = mbaEndAddress - mbaStart;
+    const uintptr_t mdtBytes = mdtEndAddress - mdtStart;
+    if (mbaBytes != profile.mbaBytes) {
+        *reason = "mba-size";
+        return false;
+    }
+    if (mdtBytes != profile.mdtBytes) {
+        *reason = "mdt-size";
+        return false;
+    }
+
+    uint8_t mbaDigest[32] = {};
+    uint8_t mdtDigest[32] = {};
+    SHA256_CTX hash;
+    SHA256_Init(&hash);
+    SHA256_Update(&hash, mba, static_cast<size_t>(mbaBytes));
+    SHA256_Final(mbaDigest, &hash);
+    SHA256_Init(&hash);
+    SHA256_Update(&hash, mdt, static_cast<size_t>(mdtBytes));
+    SHA256_Final(mdtDigest, &hash);
+
+    const mssauth::PairStatus pair = mssauth::classifyPair(mbaDigest, mdtDigest);
+    const mssauth::PairStatus expected = use200908
+        ? mssauth::PairStatus::Firmware200908
+        : mssauth::PairStatus::Legacy201203;
+    if (pair == mssauth::PairStatus::Mixed) {
+        *reason = "mixed-profile";
+        return false;
+    }
+    if (pair == mssauth::PairStatus::Unknown) {
+        *reason = "unknown-profile";
+        return false;
+    }
+    if (pair != expected ||
+        !mssauth::digestEqual(mbaDigest, profile.mbaSha256) ||
+        !mssauth::digestEqual(mdtDigest, profile.mdtSha256)) {
+        *reason = "profile-mismatch";
+        return false;
+    }
+    const mssauth::LayoutError layoutError = mssauth::validateMdtLayout(
+        mdt, static_cast<size_t>(mdtBytes), profile, layoutSummary);
+    if (layoutError != mssauth::LayoutError::Ok) {
+        *reason = mssLayoutErrorName(layoutError);
+        return false;
+    }
+    *reason = "ok";
+    return true;
+}
+
+static bool w1AdtU64(IORegistryEntry *node, const char *name, uint64_t *value)
+{
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data || data->getLength() != 8U || !data->getBytesNoCopy() || !value)
+        return false;
+    memcpy(value, data->getBytesNoCopy(), 8U);
+    return true;
+}
+
+static bool w1AdtRangeProperty(IORegistryEntry *node, const char *name,
+                               cheeseburger_mss_plan::Range *range,
+                               bool *present, bool *malformed)
+{
+    if (present) *present = false;
+    if (malformed) *malformed = false;
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data) return false;
+    if (present) *present = true;
+    if (!range || data->getLength() != 16U || !data->getBytesNoCopy()) {
+        if (malformed) *malformed = true;
+        return false;
+    }
+    const uint8_t *bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+    memcpy(&range->base, bytes, 8U);
+    memcpy(&range->size, bytes + 8U, 8U);
+    return true;
+}
+
+static bool w1AdtRangeTable(IORegistryEntry *node, const char *name,
+                            cheeseburger_mss_plan::Range *ranges, uint32_t *slots,
+                            bool *present, bool *malformed)
+{
+    if (present) *present = false;
+    if (malformed) *malformed = false;
+    OSData *data = node ? OSDynamicCast(OSData, node->getProperty(name)) : nullptr;
+    if (!data) return false;
+    if (present) *present = true;
+    const uint32_t length = data->getLength();
+    if (!ranges || !slots || length < 16U ||
+        length > cheeseburger_mss_plan::kMaxTableSlots * 16U ||
+        (length & 15U) || !data->getBytesNoCopy()) {
+        if (malformed) *malformed = true;
+        return false;
+    }
+    const uint8_t *bytes = static_cast<const uint8_t *>(data->getBytesNoCopy());
+    const uint32_t count = length / 16U;
+    for (uint32_t i = 0; i < count; ++i) {
+        memcpy(&ranges[i].base, bytes + i * 16U, 8U);
+        memcpy(&ranges[i].size, bytes + i * 16U + 8U, 8U);
+    }
+    *slots = count;
+    return true;
+}
+
+static void w1MssPlanPreflight()
+{
+    using namespace cheeseburger_mss_plan;
+    static const char *const kActionNames[] = {"invalid", "meta", "copy", "zero"};
+
+    IOLog("CB-MP n=1 start profile=200908 target=%llx/%llx\n",
+          static_cast<unsigned long long>(kTargetBase),
+          static_cast<unsigned long long>(kTargetBytes));
+
+    const char *profileReason = nullptr;
+    mssauth::LayoutSummary authLayout = {};
+    if (!w1MssAuthImagesValid(true, cb_mba_200908_image,
+                              cb_mba_200908_image_end,
+                              cb_modem_mdt_200908_image,
+                              cb_modem_mdt_200908_image_end,
+                              &profileReason, &authLayout)) {
+        IOLog("CB-MP n=1 done ok=0 reason=profile-%s\n",
+              profileReason ? profileReason : "unknown");
+        return;
+    }
+    IOLog("CB-MP n=1 source profile=200908 mba-sha256=1 mdt-sha256=1 layout=1\n");
+
+    const uintptr_t mdtStart = reinterpret_cast<uintptr_t>(cb_modem_mdt_200908_image);
+    const uintptr_t mdtEnd = reinterpret_cast<uintptr_t>(cb_modem_mdt_200908_image_end);
+    if (mdtEnd <= mdtStart) {
+        IOLog("CB-MP n=1 done ok=0 reason=mdt-unavailable\n");
+        return;
+    }
+    LoadPlan plan = {};
+    const PlanError planError = compileLoadPlan(
+        cb_modem_mdt_200908_image, static_cast<size_t>(mdtEnd - mdtStart),
+        mssauth::kFirmware200908Profile, &plan);
+    if (planError != PlanError::Ok) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", planErrorName(planError));
+        return;
+    }
+    IOLog("CB-MP n=1 plan ph=%u load=%u files=%u zero=%u meta=%u "
+          "file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu\n",
+          plan.summary.programHeaders, plan.summary.loadableSegments,
+          plan.summary.fileSegments, plan.summary.zeroSegments,
+          plan.summary.metadataHeaders,
+          static_cast<unsigned long long>(plan.summary.fileBytes),
+          static_cast<unsigned long long>(plan.summary.memBytes),
+          static_cast<unsigned long long>(plan.summary.tailZeroBytes),
+          static_cast<unsigned long long>(plan.summary.gapBytes),
+          static_cast<unsigned long long>(plan.summary.spanBytes));
+
+    MemoryEvidence evidence = {};
+    const char *reason = nullptr;
+
+    if (!PE_state.initialized || !PE_state.bootArgs ||
+        !PE_state.deviceTreeHead || PE_state.deviceTreeSize == 0U) {
+        reason = "bootargs-missing";
+    } else {
+        const boot_args *boot = static_cast<const boot_args *>(PE_state.bootArgs);
+        evidence.dramBase = 0ULL;
+        evidence.dramSize = 0ULL;
+        evidence.xnuBase = boot->physBase;
+        evidence.xnuSize = boot->memSize;
+        evidence.xnuUsable = boot->memSizeActual;
+        evidence.topOfKernelData = boot->topOfKernelData;
+        evidence.vmFirst = vm_first_phys;
+        evidence.vmLast = vm_last_phys;
+        evidence.videoBase = boot->Video.v_baseAddr;
+        if (evidence.videoBase != 0ULL && boot->Video.v_rowBytes != 0ULL &&
+            boot->Video.v_height != 0ULL) {
+            if (boot->Video.v_rowBytes > (~uint64_t{0}) / boot->Video.v_height)
+                reason = "video-range";
+            else
+                evidence.videoSize = boot->Video.v_rowBytes * boot->Video.v_height;
+        }
+        if (reason == nullptr) {
+            evidence.adtBase = ml_static_vtop(
+                reinterpret_cast<uintptr_t>(PE_state.deviceTreeHead));
+            evidence.adtSize = PE_state.deviceTreeSize;
+            evidence.bootArgsBase = ml_static_vtop(
+                reinterpret_cast<uintptr_t>(PE_state.bootArgs));
+            evidence.bootArgsSize = sizeof(boot_args);
+            if (evidence.adtBase == 0ULL || evidence.bootArgsBase == 0ULL)
+                reason = "bootargs-range";
+        }
+    }
+
+    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+    if (chosen == nullptr) {
+        if (reason == nullptr) reason = "xnu-evidence-missing";
+    } else {
+        uint64_t value = 0ULL;
+        if (reason == nullptr && w1AdtU64(chosen, "dram-base", &value))
+            evidence.dramBase = value;
+        else if (reason == nullptr)
+            reason = "dram-bounds";
+        if (reason == nullptr && w1AdtU64(chosen, "dram-size", &value))
+            evidence.dramSize = value;
+        else if (reason == nullptr)
+            reason = "dram-bounds";
+
+        bool present = false;
+        bool malformed = false;
+        if (w1AdtRangeTable(chosen, "darwinboot-memory-excluded",
+                            evidence.excluded, &evidence.excludedSlots,
+                            &present, &malformed)) {
+            /* parsed */
+        } else if (malformed && reason == nullptr) {
+            reason = "excluded-malformed";
+        }
+        present = false;
+        malformed = false;
+        if (w1AdtRangeTable(chosen, "darwinboot-memory-outside",
+                            evidence.outside, &evidence.outsideSlots,
+                            &present, &malformed)) {
+            /* parsed */
+        } else if (malformed && reason == nullptr) {
+            reason = "outside-malformed";
+        }
+        chosen->release();
+    }
+
+    IORegistryEntry *map = IORegistryEntry::fromPath(
+        "/chosen/memory-map", gIODTPlane);
+    if (map == nullptr) {
+        if (reason == nullptr) reason = "payload-missing";
+    } else {
+        static const char *const kPayloadNames[] = {
+            "PackedRAMDisk", "RAMDisk", "TrustCache", "GpuAddon", "RootPolicies",
+        };
+        bool haveRam = false;
+        bool haveTrust = false;
+        bool haveAddon = false;
+        for (const char *name : kPayloadNames) {
+            Range range = {};
+            bool present = false;
+            bool malformed = false;
+            if (w1AdtRangeProperty(map, name, &range, &present, &malformed)) {
+                if (range.size != 0ULL &&
+                    evidence.payloadCount < kMaxPayloads) {
+                    evidence.payloads[evidence.payloadCount++] = range;
+                    if (!strcmp(name, "PackedRAMDisk") || !strcmp(name, "RAMDisk"))
+                        haveRam = true;
+                    else if (!strcmp(name, "TrustCache"))
+                        haveTrust = true;
+                    else if (!strcmp(name, "GpuAddon"))
+                        haveAddon = true;
+                }
+            } else if (malformed && reason == nullptr) {
+                reason = "payload-malformed";
+            }
+        }
+        if (!haveRam || !haveTrust || !haveAddon) {
+            if (reason == nullptr) reason = "payload-missing";
+        }
+        map->release();
+    }
+
+    if (reason == nullptr) {
+        uint32_t valid = 0U;
+        uint32_t excluded = 0U;
+        const uint32_t pages = static_cast<uint32_t>(kTargetBytes / kPageBytes);
+        for (uint32_t i = 0; i < pages; ++i) {
+            const uint64_t pa = kTargetBase + static_cast<uint64_t>(i) * kPageBytes;
+            const ppnum_t pn = static_cast<ppnum_t>(pa >> 12);
+            if (pmap_valid_page(pn)) ++valid;
+            else if (pmap_page_is_excluded(pn)) ++excluded;
+        }
+        evidence.pmapPageCount = pages;
+        evidence.pmapValidPages = valid;
+        evidence.pmapExcludedPages = excluded;
+    }
+
+    IOLog("CB-MP n=1 boot dram=%llx/%llx xnu=%llx/%llx vm=%llx/%llx "
+          "usable=%llx top=%llx adt=%llx/%llx video=%llx/%llx bootargs=%llx/%llx\n",
+          static_cast<unsigned long long>(evidence.dramBase),
+          static_cast<unsigned long long>(evidence.dramSize),
+          static_cast<unsigned long long>(evidence.xnuBase),
+          static_cast<unsigned long long>(evidence.xnuSize),
+          static_cast<unsigned long long>(evidence.vmFirst),
+          static_cast<unsigned long long>(evidence.vmLast),
+          static_cast<unsigned long long>(evidence.xnuUsable),
+          static_cast<unsigned long long>(evidence.topOfKernelData),
+          static_cast<unsigned long long>(evidence.adtBase),
+          static_cast<unsigned long long>(evidence.adtSize),
+          static_cast<unsigned long long>(evidence.videoBase),
+          static_cast<unsigned long long>(evidence.videoSize),
+          static_cast<unsigned long long>(evidence.bootArgsBase),
+          static_cast<unsigned long long>(evidence.bootArgsSize));
+    uint32_t excludedCount = 0U;
+    for (uint32_t i = 0; i < evidence.excludedSlots; ++i) {
+        if (evidence.excluded[i].size != 0ULL) ++excludedCount;
+    }
+    uint32_t outsideCount = 0U;
+    for (uint32_t i = 0; i < evidence.outsideSlots; ++i) {
+        if (evidence.outside[i].size != 0ULL) ++outsideCount;
+    }
+    IOLog("CB-MP n=1 live excluded=%u/%u outside=%u/%u payload=%u "
+          "pmap-valid=%u/%u pmap-excluded=%u\n",
+          excludedCount, evidence.excludedSlots,
+          outsideCount, evidence.outsideSlots,
+          evidence.payloadCount, evidence.pmapValidPages,
+          evidence.pmapPageCount, evidence.pmapExcludedPages);
+
+    if (reason != nullptr) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", reason);
+        return;
+    }
+
+    MemorySummary memory = {};
+    const PlanError memoryError = validateMemoryEvidence(evidence, &memory);
+    if (memoryError != PlanError::Ok) {
+        IOLog("CB-MP n=1 done ok=0 reason=%s\n", planErrorName(memoryError));
+        return;
+    }
+
+    for (uint32_t i = 0; i < kProgramHeaders; ++i) {
+        const PlanEntry &entry = plan.entries[i];
+        const unsigned action = static_cast<unsigned>(entry.action);
+        const char *actionName = action < (sizeof(kActionNames) / sizeof(kActionNames[0]))
+            ? kActionNames[action] : "invalid";
+        IOLog("CB-MP n=1 ph=%02u type=%u load=%u action=%s paddr=%08x "
+              "filesz=%u memsz=%u tail=%u gap=%u align=%x file=%s ok=1\n",
+              i, entry.header.type, unsigned(entry.loadable), actionName,
+              entry.header.paddr, entry.header.filesz, entry.header.memsz,
+              entry.tailZero, entry.gapBefore, entry.header.align,
+              entry.file ? entry.file : "-");
+    }
+    IOLog("CB-MP n=1 done ok=1 reason=ok ph=%u load=%u files=%u zero=%u "
+          "meta=%u file-bytes=%llu mem-bytes=%llu tail-zero=%llu gaps=%llu span=%llu "
+          "payloads=%u outside=%u excluded=%u pmap-valid=%u/%u\n",
+          plan.summary.programHeaders, plan.summary.loadableSegments,
+          plan.summary.fileSegments, plan.summary.zeroSegments,
+          plan.summary.metadataHeaders,
+          static_cast<unsigned long long>(plan.summary.fileBytes),
+          static_cast<unsigned long long>(plan.summary.memBytes),
+          static_cast<unsigned long long>(plan.summary.tailZeroBytes),
+          static_cast<unsigned long long>(plan.summary.gapBytes),
+          static_cast<unsigned long long>(plan.summary.spanBytes),
+          memory.payloads, memory.outsideNonzero, memory.excludedNonzero,
+          memory.pmapValidPages, memory.pmapPageCount);
+}
 // w1=34 (AL): run only the stock MODEM.MDT metadata authentication after
 // MBA is ready.  This path uses RMB only; it must never read Q6 registers.
 // The metadata buffer is the upper half of the 2 MiB pil_mba_mem region:
 // vendor dma_alloc_attrs allocates the 1 MiB MBA first, then the 4K-aligned
 // 0x3000 metadata allocation at 0x94600000.
-static void w1MssMdtAuth(uintptr_t rmb)
+static void w1MssMdtAuth(uintptr_t rmb, bool use200908)
 {
+    const char *tag = use200908 ? "CB-AN" : "CB-AM";
     constexpr uint64_t kMdtBase = 0x94600000ULL;
     constexpr uint64_t kMdtTransferBytes = 0x3000ULL;
     constexpr uint32_t kMdtImageBytes = 8412u;
@@ -2604,19 +3115,21 @@ static void w1MssMdtAuth(uintptr_t rmb)
     constexpr uint64_t kMbaAssignedBytes = 0x100000ULL;
     constexpr uint64_t kMbaPoolBytes = 0x200000ULL;
 
-    const uintptr_t srcStart = reinterpret_cast<uintptr_t>(cb_modem_mdt_image);
-    const uintptr_t srcEnd = reinterpret_cast<uintptr_t>(cb_modem_mdt_image_end);
-    if (srcEnd <= srcStart) {
-        IOLog("CB-AM n=4 mdt unavailable\n");
+    const uint8_t *src = use200908 ? cb_modem_mdt_200908_image : cb_modem_mdt_image;
+    const uint8_t *srcEnd = use200908 ? cb_modem_mdt_200908_image_end
+                                      : cb_modem_mdt_image_end;
+    const uintptr_t srcStart = reinterpret_cast<uintptr_t>(src);
+    const uintptr_t srcEndAddress = reinterpret_cast<uintptr_t>(srcEnd);
+    if (!src || !srcEnd || srcEndAddress <= srcStart) {
+        IOLog("%s n=4 mdt unavailable\n", tag);
         return;
     }
-    const uintptr_t srcBytes = srcEnd - srcStart;
+    const uintptr_t srcBytes = srcEndAddress - srcStart;
     if (srcBytes != kMdtImageBytes) {
-        IOLog("CB-AM n=4 mdt bad-size=%u\n",
+        IOLog("%s n=4 mdt bad-size=%u\n", tag,
               static_cast<unsigned>(srcBytes));
         return;
     }
-    const uint8_t *src = cb_modem_mdt_image;
     auto le16 = [src](unsigned off) -> uint32_t {
         return static_cast<uint32_t>(src[off]) |
                (static_cast<uint32_t>(src[off + 1]) << 8);
@@ -2635,10 +3148,20 @@ static void w1MssMdtAuth(uintptr_t rmb)
     const bool headerOk = magic == 0x464c457fu && phoff == 52u &&
                           phentsize == 32u && phnum == 30u &&
                           entry == 0x8d000000u;
-    IOLog("CB-AM n=4 mdt bytes=%u magic=%x ph=%u/%u/%u entry=%x ok=%u\n",
-          static_cast<unsigned>(srcBytes), magic, phoff, phentsize, phnum,
-          entry, unsigned(headerOk));
+    IOLog("%s n=4 mdt bytes=%u magic=%x ph=%u/%u/%u entry=%x ok=%u\n",
+          tag, static_cast<unsigned>(srcBytes), magic, phoff, phentsize,
+          phnum, entry, unsigned(headerOk));
     if (!headerOk) return;
+    const mssauth::ProfileSpec &profile = use200908
+        ? mssauth::kFirmware200908Profile
+        : mssauth::kLegacy201203Profile;
+    const mssauth::LayoutError layoutError =
+        mssauth::validateMdtLayout(src, static_cast<size_t>(srcBytes), profile);
+    if (layoutError != mssauth::LayoutError::Ok) {
+        IOLog("%s n=4 mdt layout-reject=%s\n", tag,
+              mssLayoutErrorName(layoutError));
+        return;
+    }
 
     const uint64_t argsPhys = static_cast<uint64_t>(ml_static_vtop(
         reinterpret_cast<uintptr_t>(cbScmArgsPage)));
@@ -2654,8 +3177,8 @@ static void w1MssMdtAuth(uintptr_t rmb)
     const bool low32 = (kMdtBase + kMdtTransferBytes) <= 0x100000000ULL;
     const bool layoutOk = aligned && inPool && !mbaOverlap && !argsOverlap &&
                           low32;
-    IOLog("CB-AM n=4 layout mdt=%llx/%x align=%u inpool=%u mba-ov=%u "
-          "args=%llx args-ov=%u low32=%u ok=%u\n",
+    IOLog("%s n=4 layout mdt=%llx/%x align=%u inpool=%u mba-ov=%u "
+          "args=%llx args-ov=%u low32=%u ok=%u\n", tag,
           static_cast<unsigned long long>(kMdtBase),
           static_cast<unsigned>(kMdtTransferBytes), unsigned(aligned),
           unsigned(inPool), unsigned(mbaOverlap),
@@ -2667,7 +3190,7 @@ static void w1MssMdtAuth(uintptr_t rmb)
         kMdtBase, static_cast<uint32_t>(kMdtTransferBytes));
     if (!mdtMap || !mdtMap->getVirtualAddress() ||
         mdtMap->getLength() < kMdtTransferBytes) {
-        IOLog("CB-AM n=4 map-failed\n");
+        IOLog("%s n=4 map-failed\n", tag);
         if (mdtMap) mdtMap->release();
         return;
     }
@@ -2680,12 +3203,12 @@ static void w1MssMdtAuth(uintptr_t rmb)
         if (dst[i] != src[i]) { copyOk = false; break; }
     }
     mdtMap->release();
-    IOLog("CB-AM n=4 copy bytes=%u ok=%u\n",
+    IOLog("%s n=4 copy bytes=%u ok=%u\n", tag,
           static_cast<unsigned>(srcBytes), unsigned(copyOk));
     if (!copyOk) return;
 
     const int toMss = cbScmAssignMba(kMdtBase, kMdtTransferBytes);
-    IOLog("CB-AM n=4 scm mss=%d size=%llx\n", toMss,
+    IOLog("%s n=4 scm mss=%d size=%llx\n", tag, toMss,
           static_cast<unsigned long long>(kMdtTransferBytes));
     if (toMss != 0) return;
 
@@ -2695,7 +3218,7 @@ static void w1MssMdtAuth(uintptr_t rmb)
     const uint64_t t0 = mach_absolute_time();
     writeMmio(rmb, 0x08u, 0x01u);  // CMD_META_DATA_READY
     __asm__ volatile("dsb sy" ::: "memory");
-    IOLog("CB-AM n=4 start meta=%llx len=%x cmd=1\n",
+    IOLog("%s n=4 start meta=%llx len=%x cmd=1\n", tag,
           static_cast<unsigned long long>(kMdtBase), 0u);
 
     uint64_t timeoutTicks = 0;
@@ -2714,7 +3237,7 @@ static void w1MssMdtAuth(uintptr_t rmb)
         if (status != lastLogged) {
             changed = true;
             lastLogged = status;
-            IOLog("CB-AM n=4 status us=%llu raw=%x(%d)\n",
+            IOLog("%s n=4 status us=%llu raw=%x(%d)\n", tag,
                   static_cast<unsigned long long>(us), status,
                   static_cast<int32_t>(status));
         }
@@ -2729,25 +3252,52 @@ static void w1MssMdtAuth(uintptr_t rmb)
     absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
     const uint32_t pbl = readMmio(rmb, 0x04u);
     const bool ok = status == 0x03u && !timedOut && toHlos == 0;
-    IOLog("CB-AM n=4 done us=%llu pbl=%x mba=%x(%d) chg=%u timeout=%u "
-          "mss=%d hlos=%d ok=%u\n",
+    IOLog("%s n=4 done us=%llu pbl=%x mba=%x(%d) chg=%u timeout=%u "
+          "mss=%d hlos=%d ok=%u\n", tag,
           static_cast<unsigned long long>(endNs / 1000u), pbl, status,
           static_cast<int32_t>(status), unsigned(changed),
           unsigned(timedOut), toMss, toHlos, unsigned(ok));
 }
-
 }  // namespace
 
-static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady, bool mdtAuth)
+static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, bool lowScm, bool strapAcc, bool splitRelease, bool abDiag, bool haltTest, bool earlyRmb, bool lateRmb, bool postReady, unsigned mdtAuthProfile)
 {
     if (sample != 4) return;
+    const bool mdtAuth = mdtAuthProfile != 0u;
+    const bool profile200908 = mdtAuthProfile == 2u;
+    const char *authTag = profile200908 ? "CB-AN" : "CB-AM";
+    const char *aliveTag = mdtAuth ? authTag : "CB-AL";
+    const uint8_t *mbaImage = profile200908 ? cb_mba_200908_image : cb_mba_image;
+    const uint8_t *mbaImageEnd = profile200908 ? cb_mba_200908_image_end : cb_mba_image_end;
+    const uint8_t *mdtImage = profile200908 ? cb_modem_mdt_200908_image : cb_modem_mdt_image;
+    const uint8_t *mdtImageEnd = profile200908 ? cb_modem_mdt_200908_image_end : cb_modem_mdt_image_end;
+    if (mdtAuth) {
+        mssauth::LayoutSummary summary = {};
+        const char *reject = nullptr;
+        if (!w1MssAuthImagesValid(profile200908, mbaImage, mbaImageEnd,
+                                  mdtImage, mdtImageEnd, &reject, &summary)) {
+            IOLog("%s n=4 auth profile=%u rejected=%s\n", authTag,
+                  profile200908 ? 200908u : 201203u, reject);
+            return;
+        }
+        if (profile200908) {
+            IOLog("CB-AN n=4 auth profile=200908 mba-bytes=%u mdt-bytes=%u "
+                  "mba-sha256=1 mdt-sha256=1 layout=1 ph=%u load=%u files=%u "
+                  "sum-filesz=%u sum-memsz=%u span=%08x..%08x\n",
+                  static_cast<unsigned>(mbaImageEnd - mbaImage),
+                  static_cast<unsigned>(mdtImageEnd - mdtImage),
+                  summary.programHeaders, summary.loadableSegments,
+                  summary.fileSegments, summary.sumFilesz, summary.sumMemsz,
+                  summary.spanStart, summary.spanEnd);
+        }
+    }
     if (!w1MssClocksOk || !w1MssProxyOk) {
         IOLog("CB-AA n=4 mba blocked clocks=%u proxy=%u\n",
               w1MssClocksOk, w1MssProxyOk);
         return;
     }
-    const uintptr_t mbaStart = reinterpret_cast<uintptr_t>(cb_mba_image);
-    const uintptr_t mbaEnd = reinterpret_cast<uintptr_t>(cb_mba_image_end);
+    const uintptr_t mbaStart = reinterpret_cast<uintptr_t>(mbaImage);
+    const uintptr_t mbaEnd = reinterpret_cast<uintptr_t>(mbaImageEnd);
     if (mbaEnd <= mbaStart) {
         IOLog("CB-AA n=4 mba unavailable\n");
         return;
@@ -2757,10 +3307,10 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
         IOLog("CB-AA n=4 mba bad-size=%u\n", static_cast<unsigned>(imageBytes));
         return;
     }
-    const uint32_t magic = static_cast<uint32_t>(cb_mba_image[0]) |
-        (static_cast<uint32_t>(cb_mba_image[1]) << 8) |
-        (static_cast<uint32_t>(cb_mba_image[2]) << 16) |
-        (static_cast<uint32_t>(cb_mba_image[3]) << 24);
+    const uint32_t magic = static_cast<uint32_t>(mbaImage[0]) |
+        (static_cast<uint32_t>(mbaImage[1]) << 8) |
+        (static_cast<uint32_t>(mbaImage[2]) << 16) |
+        (static_cast<uint32_t>(mbaImage[3]) << 24);
     if (magic != 0x464c457fu) {
         IOLog("CB-AA n=4 mba bad-magic=%x\n", magic);
         return;
@@ -2815,11 +3365,11 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
 
     volatile uint32_t *mbaDst = reinterpret_cast<volatile uint32_t *>(
         mbaMap->getVirtualAddress());
-    const uint32_t *mbaSrc = reinterpret_cast<const uint32_t *>(cb_mba_image);
+    const uint32_t *mbaSrc = reinterpret_cast<const uint32_t *>(mbaImage);
     const uintptr_t words = imageBytes / 4U;
     for (uintptr_t i = 0; i < words; ++i) mbaDst[i] = mbaSrc[i];
     volatile uint8_t *mbaDstBytes = reinterpret_cast<volatile uint8_t *>(mbaDst);
-    for (uintptr_t i = words * 4U; i < imageBytes; ++i) mbaDstBytes[i] = cb_mba_image[i];
+    for (uintptr_t i = words * 4U; i < imageBytes; ++i) mbaDstBytes[i] = mbaImage[i];
     __asm__ volatile("dsb sy" ::: "memory");
     bool copyOk = true;
     for (uintptr_t i = 0; i < words; ++i) {
@@ -2827,7 +3377,7 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
     }
     if (copyOk) {
         for (uintptr_t i = words * 4U; i < imageBytes; ++i) {
-            if (mbaDstBytes[i] != cb_mba_image[i]) { copyOk = false; break; }
+            if (mbaDstBytes[i] != mbaImage[i]) { copyOk = false; break; }
         }
     }
     IOLog("CB-AA n=4 mba size=%u base=%x magic=%x copy=%u\n",
@@ -3097,15 +3647,14 @@ static void w1MssMbaStart(unsigned sample, bool holdReset, bool steppedRelease, 
                 } else if (!readySeen) {
                     uint64_t endNs = 0;
                     absolutetime_to_nanoseconds(mach_absolute_time() - t0, &endNs);
-                    IOLog(mdtAuth ? "CB-AM n=4 not-ready us=%llu\n"
-                                  : "CB-AL n=4 not-ready us=%llu\n",
+                    IOLog("%s n=4 not-ready us=%llu\n", aliveTag,
                           static_cast<unsigned long long>(endNs / 1000u));
                     releaseMaps();
                     return;
                 } else if (mdtAuth) {
-                    IOLog("CB-AM n=4 ready us=%llu pbl=1 mba=%x\n",
+                    IOLog("%s n=4 ready us=%llu pbl=1 mba=%x\n", authTag,
                           static_cast<unsigned long long>(readyUs), readyMba);
-                    w1MssMdtAuth(rmb);
+                    w1MssMdtAuth(rmb, profile200908);
                     releaseMaps();
                     return;
                 } else {
@@ -3366,13 +3915,331 @@ static void w1Load(unsigned sample)
     }
 }
 
+// B2 default-off, whitelisted, read-only TLMM snapshot of BLSP1 UART3 pins
+// (GPIO45-48, EAST tile).  The pinctrl table provenance, register fields and
+// the reason plain ctl/io reads have no side effects are documented in
+// drivers/Bluetooth/bt_b2_tlmm.h.  This path never writes a register, never
+// opens a clock or pinmux, never touches UART3/BAM, and stops on the first
+// unexpected address, mapping failure or all-ones sentinel read.
+static IOMemoryMap *btB2MapReadOnly(uint64_t base, uint32_t bytes)
+{
+    IODeviceMemory *memory = IODeviceMemory::withRange(base, bytes);
+    if (memory == nullptr) return nullptr;
+    IOMemoryMap *map = memory->map(kIOMapAnywhere | kIOMapReadOnly |
+                                   kIOMapInhibitCache);
+    memory->release();
+    return map;
+}
+
+static void btB2PinSnapshot()
+{
+    if (!bt_b2_window_valid()) {
+        IOLog("CB-BT2 done ok=0 reason=geometry\n");
+        return;
+    }
+    IOLog("CB-BT2 start base=%llx bytes=%llu ro=1 pins=45-48\n",
+          static_cast<unsigned long long>(BT_B2_TLMM_WINDOW_BASE),
+          static_cast<unsigned long long>(BT_B2_TLMM_WINDOW_BYTES));
+
+    IOMemoryMap *map = btB2MapReadOnly(BT_B2_TLMM_WINDOW_BASE,
+                                       BT_B2_TLMM_WINDOW_BYTES);
+    if (map == nullptr) {
+        IOLog("CB-BT2 done ok=0 reason=map\n");
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("CB-BT2 done ok=0 reason=map\n");
+        return;
+    }
+
+    unsigned uart3 = 0;
+    unsigned gpio = 0;
+    unsigned other = 0;
+    unsigned reads = 0;
+    for (unsigned pin = 0; pin < BT_B2_TLMM_PIN_COUNT; pin++) {
+        const uint32_t gpioNumber = BT_B2_TLMM_FIRST_GPIO + pin;
+        const uint64_t ctlAddr = bt_b2_register_address(pin * 2u);
+        const uint64_t ioAddr = bt_b2_register_address(pin * 2u + 1u);
+        if (!bt_b2_address_whitelisted(ctlAddr) ||
+            !bt_b2_address_whitelisted(ioAddr)) {
+            IOLog("CB-BT2 done ok=0 reason=whitelist pin=%u\n", gpioNumber);
+            map->release();
+            return;
+        }
+        const uint32_t ctl = readMmio(
+            base, static_cast<uint32_t>(ctlAddr - BT_B2_TLMM_WINDOW_BASE));
+        const uint32_t io = readMmio(
+            base, static_cast<uint32_t>(ioAddr - BT_B2_TLMM_WINDOW_BASE));
+        reads += 2u;
+        if (bt_b2_sentinel(ctl) || bt_b2_sentinel(io)) {
+            IOLog("CB-BT2 done ok=0 reason=sentinel pin=%u ctl=%08x io=%08x "
+                  "reads=%u\n", gpioNumber, ctl, io, reads);
+            map->release();
+            return;
+        }
+        const uint32_t mux = bt_b2_mux(ctl);
+        const char *fn = bt_b2_function_name(gpioNumber, mux);
+        if (mux == 2u) uart3++;
+        else if (mux == 0u) gpio++;
+        else other++;
+        IOLog("CB-BT2 p=%u ctl=%08x io=%08x mux=%u fn=%s bias=%s drv=%u "
+              "oe=%u in=%u out=%u\n",
+              gpioNumber, ctl, io, mux, fn, bt_b2_bias_name(bt_b2_bias(ctl)),
+              bt_b2_drive_ma(ctl), bt_b2_oe(ctl), bt_b2_in(io), bt_b2_out(io));
+    }
+    map->release();
+    IOLog("CB-BT2 done ok=1 reads=%u uart3=%u gpio=%u other=%u\n",
+          reads, uart3, gpio, other);
+}
+
+// B3a default-off, whitelisted, read-only GCC snapshot of the shared BLSP1
+// AHB vote/branch and the UART3 apps branch/RCG.  See bt_b3a_gcc.h for the
+// clock-gcc-8998.c / clock-local2.c register provenance.  Only the nine listed
+// words are read; nothing is written, no clock is enabled/disabled, and the
+// first unexpected address, map failure or 0xffffffff sentinel stops the run.
+static void btB3aGccSnapshot()
+{
+    if (!bt_b3a_window_valid()) {
+        IOLog("CB-BT3A done ok=0 reason=geometry\n");
+        return;
+    }
+    IOLog("CB-BT3A start base=100000 bytes=720896 ro=1 regs=9\n");
+    IOMemoryMap *map = btB2MapReadOnly(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
+    if (map == nullptr) {
+        IOLog("CB-BT3A done ok=0 reason=map\n");
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("CB-BT3A done ok=0 reason=map\n");
+        return;
+    }
+
+    uint32_t value[BT_B3A_REGISTER_COUNT] = {};
+    for (unsigned i = 0; i < BT_B3A_REGISTER_COUNT; i++) {
+        const uint64_t address = bt_b3a_register_address(i);
+        if (!bt_b3a_address_whitelisted(address)) {
+            IOLog("CB-BT3A done ok=0 reason=whitelist idx=%u\n", i);
+            map->release();
+            return;
+        }
+        value[i] = readMmio(base, bt_b3a_offset(i));
+        if (bt_b3a_sentinel(value[i])) {
+            IOLog("CB-BT3A done ok=0 reason=sentinel idx=%u reads=%u\n",
+                  i, i + 1u);
+            map->release();
+            return;
+        }
+    }
+    map->release();
+
+    const uint32_t vote = value[0];
+    const uint32_t bcr = value[1];
+    const uint32_t ahb = value[2];
+    const uint32_t uart3 = value[3];
+    const uint32_t cmd = value[4];
+    const uint32_t cfg = value[5];
+    const uint32_t m = value[6];
+    const uint32_t n = value[7];
+    const uint32_t d = value[8];
+
+    IOLog("CB-BT3A vote off=52004 val=%08x blsp1_ahb_vote=%u\n",
+          vote, bt_b3a_blsp1_ahb_vote(vote));
+    IOLog("CB-BT3A bcr off=17000 val=%08x ares=%u\n",
+          bcr, bt_b3a_bcr_ares(bcr));
+    IOLog("CB-BT3A ahb off=17004 val=%08x state=%s ena=%u hwctl=%u cdiv=%u\n",
+          ahb, bt_b3a_branch_state_name(bt_b3a_branch_state(ahb)),
+          bt_b3a_cbcr_enable(ahb), bt_b3a_cbcr_hw_ctl(ahb),
+          bt_b3a_cbcr_cdiv(ahb));
+    IOLog("CB-BT3A uart3 off=1e004 val=%08x state=%s ena=%u hwctl=%u cdiv=%u\n",
+          uart3, bt_b3a_branch_state_name(bt_b3a_branch_state(uart3)),
+          bt_b3a_cbcr_enable(uart3), bt_b3a_cbcr_hw_ctl(uart3),
+          bt_b3a_cbcr_cdiv(uart3));
+    IOLog("CB-BT3A rcg off=1e00c val=%08x root_en=%u status=%u cfg=%08x src=%u "
+          "div=%u mnd=%u\n",
+          cmd, bt_b3a_rcg_root_enable(cmd), bt_b3a_rcg_root_status(cmd),
+          cfg, bt_b3a_cfg_src_sel(cfg), bt_b3a_cfg_div(cfg),
+          bt_b3a_cfg_mnd_mode(cfg));
+    IOLog("CB-BT3A mnd m=%08x n=%08x d=%08x\n", m, n, d);
+    IOLog("CB-BT3A done ok=1 reads=9\n");
+}
+
+// B3b default-off, single-shot reversible UART3 clock test.  Only the six
+// UART3-exclusive clock words (M, N, D, CFG, CMD, CBCR) may be written; the
+// shared BLSP1 AHB vote/branch and BCR are read-only preconditions.  Every
+// write is validated by the state machine against its writable mask and this
+// adapter refuses any non-UART3 offset as a second guard.  B3b2 additionally
+// maps the v1.4 UARTDM core read-only and reads only MR1/MR2 after the branch
+// is verified on and before it is disabled.  No PLL, pinmux, BAM, IRQ, PMIC
+// or RPM register is touched.
+static const uint64_t kBtUartDmBase = 0x0c171000ULL;
+static const uint32_t kBtUartDmBytes = 0x200U;
+
+struct btB3bMmioContext {
+    uintptr_t base;
+    uintptr_t uartdm_base;
+    const char *tag;
+};
+
+static int btB3bRead32(void *context, uint32_t offset, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    const uint64_t address = BT_B3A_GCC_BASE + offset;
+    if (!bt_b3a_address_whitelisted(address)) return -1;
+    *value = readMmio(static_cast<struct btB3bMmioContext *>(context)->base, offset);
+    return 0;
+}
+
+static int btB3bWrite32(void *context, uint32_t offset, uint32_t value)
+{
+    if (context == nullptr) return -1;
+    if (offset != BT_B3B_OFF_M && offset != BT_B3B_OFF_N &&
+        offset != BT_B3B_OFF_D && offset != BT_B3B_OFF_CFG &&
+        offset != BT_B3B_OFF_CMD && offset != BT_B3B_OFF_CBCR)
+        return -1;
+    writeMmio(static_cast<struct btB3bMmioContext *>(context)->base, offset, value);
+    return 0;
+}
+
+static int btB3bUartdmRead(void *context, unsigned index, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->uartdm_base == 0) return -1;
+    uint32_t offset;
+    if (index == BT_B3B_UARTDM_MR1) offset = 0x0U;
+    else if (index == BT_B3B_UARTDM_MR2) offset = 0x4U;
+    else return -1;
+    if (offset + sizeof(uint32_t) > kBtUartDmBytes) return -1;
+    *value = readMmio(mmio->uartdm_base, offset);
+    return 0;
+}
+
+static void btB3bDelayUs(void *context, uint32_t microseconds)
+{
+    (void)context;
+    IODelay(microseconds);
+}
+
+static void btB3bTrace(void *context, const char *stage, uint32_t a, uint32_t b)
+{
+    const char *tag = context
+        ? static_cast<struct btB3bMmioContext *>(context)->tag
+        : "CB-BT3B";
+    IOLog("%s step=%s a=%08x b=%08x\n", tag ? tag : "CB-BT3B",
+          stage ? stage : "?", a, b);
+}
+
+static void btB3bUart3ClockTest(bool probeUartdm)
+{
+    const char *tag = probeUartdm ? "CB-BT3B2" : "CB-BT3B";
+    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d\n",
+          tag, probeUartdm ? 1 : 0);
+    IOMemoryMap *map = mapPhysical(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
+    if (map == nullptr) {
+        IOLog("%s done ok=0 reason=map\n", tag);
+        return;
+    }
+    const uintptr_t base = static_cast<uintptr_t>(map->getVirtualAddress());
+    if (base == 0) {
+        map->release();
+        IOLog("%s done ok=0 reason=map\n", tag);
+        return;
+    }
+    IOMemoryMap *uartdmMap = nullptr;
+    uintptr_t uartdmBase = 0;
+    if (probeUartdm) {
+        uartdmMap = btB2MapReadOnly(kBtUartDmBase, kBtUartDmBytes);
+        if (uartdmMap == nullptr) {
+            map->release();
+            IOLog("%s done ok=0 reason=uartdm-map\n", tag);
+            return;
+        }
+        uartdmBase = static_cast<uintptr_t>(uartdmMap->getVirtualAddress());
+        if (uartdmBase == 0) {
+            uartdmMap->release();
+            map->release();
+            IOLog("%s done ok=0 reason=uartdm-map\n", tag);
+            return;
+        }
+    }
+    struct btB3bMmioContext context = {
+        base, uartdmBase, tag
+    };
+    const struct bt_b3b_ops ops = {
+        btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace,
+        probeUartdm ? btB3bUartdmRead : nullptr
+    };
+    struct bt_b3b_report report;
+    const int rc = bt_b3b_uart3_clock_test(&ops, &context, &report);
+    if (uartdmMap != nullptr) uartdmMap->release();
+    map->release();
+    IOLog("%s base cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          tag, report.baseline_cbcr, report.baseline_cmd, report.baseline_cfg,
+          report.baseline_m, report.baseline_n, report.baseline_d);
+    IOLog("%s final cbcr=%08x cmd=%08x cfg=%08x m=%08x n=%08x d=%08x\n",
+          tag, report.final_cbcr, report.final_cmd, report.final_cfg,
+          report.final_m, report.final_n, report.final_d);
+    IOLog("%s data pre=%d writes=%d observed=%d restored=%d unknown=%d ext=%d\n",
+          tag, report.precheck_ok, report.writes, report.observed_on,
+          report.restored, report.unknown, report.external_change);
+    IOLog("%s uartdm attempted=%d ok=%d mr1=%08x mr2=%08x reason=%s\n",
+          tag, report.uart_probe_attempted, report.uart_probe_ok,
+          report.uart_mr1, report.uart_mr2,
+          report.uart_probe_reason ? report.uart_probe_reason : "not-run");
+    IOLog("%s done ok=%d stage=%s reason=%s\n",
+          tag, rc == BT_B3B_OK ? 1 : 0,
+          report.stage ? report.stage : "?",
+          report.reason ? report.reason : "?");
+}
+
 struct W1RpmA2b24PortState {
+    struct BackendContext {
+        uintptr_t reg = 0u;
+        uintptr_t irq = 0u;
+    };
     IOMemoryMap *ringMap = nullptr;
     IOMemoryMap *irqMap = nullptr;
-    W1RpmRingIo io = {};
+    BackendContext backend = {};
+    rpmsharedport::RpmProductionPort port;
     cb_smem::RpmLayout layout = {};
     rpmring::RpmRingOps ops = {};
 };
+
+static uint32_t w1RpmA2b24BackendRead(void *context, uint32_t offset)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->reg == 0u) return 0u;
+    return readMmio(ctx->reg, offset);
+}
+
+static void w1RpmA2b24BackendWrite(void *context, uint32_t offset,
+                                   uint32_t value)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->reg == 0u) return;
+    writeMmio(ctx->reg, offset, value);
+}
+
+static void w1RpmA2b24BackendBarrier(void *)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool w1RpmA2b24BackendIrq(void *context)
+{
+    W1RpmA2b24PortState::BackendContext *ctx =
+        static_cast<W1RpmA2b24PortState::BackendContext *>(context);
+    if (ctx == nullptr || ctx->irq == 0u) return false;
+    writeMmio(ctx->irq, 0, cb_smem::rpmIrqMask);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
 
 static void w1RpmA2b24PortClose(void *context)
 {
@@ -3382,11 +4249,15 @@ static void w1RpmA2b24PortClose(void *context)
     if (state->ringMap) state->ringMap->release();
     state->irqMap = nullptr;
     state->ringMap = nullptr;
-    state->io = {};
+    state->backend = {};
+    state->port.clear();
     state->layout = {};
     state->ops = {};
 }
 
+// Called only after gRpmSharedEntry.authorizeProduction() succeeded.  The
+// production ring/IRQ ops carry the exclusive grant through
+// RpmProductionPort; a refused credential latches the port closed.
 static bool w1RpmA2b24PortOpen(void *context)
 {
     W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
@@ -3411,23 +4282,22 @@ static bool w1RpmA2b24PortOpen(void *context)
         w1RpmA2b24PortClose(state);
         return false;
     }
-    state->io = {static_cast<uintptr_t>(state->ringMap->getVirtualAddress()),
-                 static_cast<uintptr_t>(state->irqMap->getVirtualAddress()), 0u};
+    state->backend.reg =
+        static_cast<uintptr_t>(state->ringMap->getVirtualAddress());
+    state->backend.irq =
+        static_cast<uintptr_t>(state->irqMap->getVirtualAddress());
+    const rpmsharedport::RpmProductionBackend backend = {
+        &state->backend,
+        &w1RpmA2b24BackendRead,
+        &w1RpmA2b24BackendWrite,
+        &w1RpmA2b24BackendBarrier,
+        &w1RpmA2b24BackendIrq,
+    };
     state->layout = r;
-    state->ops = w1RpmMakeOps(&state->io);
+    state->port.reset(&gRpmSharedEntry, backend, state->backend.reg,
+                      state->backend.irq);
+    state->ops = state->port.ops();
     return true;
-}
-
-static rpmring::RpmRingOps w1RpmA2b24PortOps(void *context)
-{
-    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
-    return state ? state->ops : rpmring::RpmRingOps{};
-}
-
-static cb_smem::RpmLayout w1RpmA2b24PortLayout(void *context)
-{
-    W1RpmA2b24PortState *state = static_cast<W1RpmA2b24PortState *>(context);
-    return state ? state->layout : cb_smem::RpmLayout{};
 }
 
 static uint64_t w1RpmA2b24NowUs()
@@ -3437,50 +4307,111 @@ static uint64_t w1RpmA2b24NowUs()
     return ns / 1000u;
 }
 
-// Native Run path.  This is only called when the isolated A2b24 gate has
-// global-access proof; the constant is still false in this round.  The
-// stepped runner and the fake-MMIO host replay are the same implementation.
+// Acquire the exclusive Production transport grant before opening or mapping
+// any RPM page.  The A2B24 session is later bound in the handshake-only role,
+// so resource submissions stay disabled.  A refused authorization leaves
+// reads=0 writes=0 and never touches the port, TOC or queue indices.
+static bool w1RpmA2b24SessionEnsure()
+{
+    constexpr rpmarbiter::RpmSessionRole productionRole =
+        rpmarbiter::RpmSessionRole::Production;
+    rpmarbiter::RpmSessionBlocker blocker = rpmarbiter::RpmSessionBlocker::None;
+    if (!gRpmSharedEntry.authorizeProduction(&blocker)) {
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s held=%s reads=0 writes=0 vote=0\n",
+              rpmarbiter::rpmSessionBlockerName(blocker),
+              rpmarbiter::rpmSessionRoleName(gRpmSessionSlot.role()));
+        return false;
+    }
+    IOLog("CB-RPMG role=%s acquire=1 gen=%u bind=%u flush=%u\n",
+          rpmarbiter::rpmSessionRoleName(productionRole),
+          gRpmSessionSlot.ownerGeneration(),
+          gRpmSessionSlot.bindingEpoch(),
+          gRpmSessionSlot.flushEpoch());
+    return true;
+}
+
+// Drop an authorization that was never bound (e.g. port open failed).  The
+// normal handshake path releases or abandons through the runner while the
+// mapping is still live.
+static void w1RpmA2b24SessionEnd()
+{
+    if (gRpmSharedEntry.authorized())
+        (void)gRpmSharedEntry.abandon();
+}
+
+// Native Run path.  Only reached when the isolated A2b24 gate has global
+// access proof (the constants remain false in this round).  It uses the same
+// RpmSharedEntry / RpmProductionPort / RpmProductionHandshakeRunner as the
+// host replay and never submits an MX request or power vote.
 static void w1RpmA2b24HandshakeOnce()
 {
+    if (!w1RpmA2b24SessionEnsure())
+        return;
     W1RpmA2b24PortState state = {};
-    const cheeseburger_gpu_a2b24::HandshakePort port = {
-        &state, &w1RpmA2b24PortOpen, &w1RpmA2b24PortOps, &w1RpmA2b24PortLayout,
-        &w1RpmA2b24PortClose,
-    };
-    cheeseburger_gpu_a2b24::RpmHandshakeOnlyRunner runner(
-        w1RpmOwnerSession, port, 5000000ull);
+    if (!w1RpmA2b24PortOpen(&state)) {
+        w1RpmA2b24SessionEnd();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=port-open-failed reads=0 writes=0 vote=0\n");
+        return;
+    }
+    if (!gRpmSharedEntry.bindAuthorizedHandshake(state.ops, state.layout)) {
+        const char *reason =
+            rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+        w1RpmA2b24SessionEnd();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
+              reason);
+        return;
+    }
+    rpmsharedport::RpmProductionHandshakeRunner runner(
+        gRpmSharedEntry, state.port, 5000000ull);
     const uint64_t startUs = w1RpmA2b24NowUs();
     if (!runner.start(startUs)) {
-        IOLog("CB-GA2B24 stage=done result=skip reason=%s reads=0 writes=0 vote=0\n",
-              cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()));
         (void)runner.finish();
+        const char *reason =
+            rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+        const uint32_t writes = state.port.writes();
+        w1RpmA2b24PortClose(&state);
+        IOLog("CB-GA2B24 stage=done result=skip reason=%s stage=%s reads=0 writes=%u vote=0\n",
+              reason, rpmsharedport::rpmProductionHandshakeStageName(runner.stage()),
+              writes);
         return;
     }
     while (runner.stage() ==
-               cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+               rpmsharedport::RpmProductionHandshakeStage::VersionSent ||
            runner.stage() ==
-               cheeseburger_gpu_a2b24::HandshakeStage::OpenSent) {
-        runner.poll(w1RpmA2b24NowUs());
+               rpmsharedport::RpmProductionHandshakeStage::OpenSent) {
+        (void)runner.poll(w1RpmA2b24NowUs());
         if (runner.stage() ==
-                cheeseburger_gpu_a2b24::HandshakeStage::VersionSent ||
+                rpmsharedport::RpmProductionHandshakeStage::VersionSent ||
             runner.stage() ==
-                cheeseburger_gpu_a2b24::HandshakeStage::OpenSent)
+                rpmsharedport::RpmProductionHandshakeStage::OpenSent)
             IOSleep(10);
     }
-    const bool finished = runner.finish();
-    const bool ok = runner.stage() ==
-                        cheeseburger_gpu_a2b24::HandshakeStage::Ready &&
-                    runner.readyObserved() && finished;
-    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s vote=0\n",
+    const bool ok =
+        runner.stage() == rpmsharedport::RpmProductionHandshakeStage::Ready &&
+        runner.readyObserved() && !state.port.failed();
+    const bool clean = runner.finish();
+    const bool port_failed = state.port.failed();
+    const bool write_refused = state.port.writeRefused();
+    const bool irq_refused = state.port.irqRefused();
+    const bool uncertain = state.port.uncertain();
+    const uint32_t writes = state.port.writes();
+    const uint32_t irqs = state.port.irqs();
+    const char *blocker =
+        rpmshared::rpmSharedBlockerName(gRpmSharedEntry.lastBlocker());
+    w1RpmA2b24PortClose(&state);
+    IOLog("CB-GA2B24 stage=done result=%s stage=%s peerVerReq=%u peerVerAck=%u peerOpenReq=%u peerOpenAck=%u openSent=%u ready=%u finish=%u blocker=%s reads=0 writes=%u irqs=%u portfail=%u wr=%u ir=%u unc=%u vote=0\n",
           ok ? "ok" : "fail",
-          cheeseburger_gpu_a2b24::handshakeStageName(runner.stage()),
+          rpmsharedport::rpmProductionHandshakeStageName(runner.stage()),
           unsigned(runner.peerVersionRequestSeen()),
           unsigned(runner.peerVersionAckSeen()),
           unsigned(runner.peerOpenRequestSeen()),
           unsigned(runner.peerOpenAckSeen()),
           unsigned(runner.localOpenSent()), unsigned(runner.readyObserved()),
-          unsigned(finished),
-          rpmsession::rpmGenerationBlockerName(runner.finishBlocker()));
+          unsigned(clean), blocker, writes, irqs, unsigned(port_failed),
+          unsigned(write_refused), unsigned(irq_refused),
+          unsigned(uncertain));
 }
 
 void inputThread(void *context, wait_result_t)
@@ -3536,6 +4467,43 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
+    // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
+    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read in the
+    // verified-on window (all with B2+B3a pre/post).  Exactly one selection
+    // may be present; conflicting selections are ignored.
+    uint32_t btB2 = 0;
+    uint32_t btB3a = 0;
+    uint32_t btB3b = 0;
+    uint32_t btB3b2 = 0;
+    const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
+                        btB2 == 1u;
+    const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
+                         btB3a == 1u;
+    const bool btB3bOn = PE_parse_boot_argn("cb-bt-b3b", &btB3b, sizeof(btB3b)) &&
+                         btB3b == 1u;
+    const bool btB3b2On = PE_parse_boot_argn("cb-bt-b3b2", &btB3b2,
+                                             sizeof(btB3b2)) && btB3b2 == 1u;
+    const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
+                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u);
+    if (btDiagCount > 1u) {
+        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u action=skip\n",
+              btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u,
+              btB3b2On ? 1u : 0u);
+    } else if (btB3b2On) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest(true);
+    } else if (btB3bOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest(false);
+    } else if (btB3aOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+    } else if (btB2On) {
+        btB2PinSnapshot();
+    }
     // Diagnostic only. HID timers run independently after device startup.
     // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
     // even when both boot arguments are present; A2b.14's own gate then skips.
@@ -3546,11 +4514,14 @@ void inputThread(void *context, wait_result_t)
                             sizeof(a2b14_guard)) && a2b14_guard == 1U);
     uint32_t probe = 0;
     if (!a2b14_guard_selected &&
-        PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 34)) {
-        // w1=18 is the isolated VERSION/OPEN handshake experiment.  The older
-        // numeric probes also ran the shared Wi-Fi-kext, SMEM/GCC and service
-        // discovery paths below; keep those out of the handshake experiment so
-        // its only MMIO is the mapped RPM ring/TOC and IRQ doorbell.
+        PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
+        if (probe == 36) {
+            w1MssPlanPreflight();
+            thread_terminate(current_thread());
+            return;
+        }
+        // w1=18 is the isolated VERSION/OPEN handshake experiment.  Keep
+        // shared Wi-Fi-kext, SMEM/GCC and service discovery out of it.
         const bool rpmHandshakeOnly = probe == 18;
         const char *classes[] = {"IOHIDDevice", "IONetworkController",
             "IONetworkInterface", "IO80211Controller", "IO80211Interface",
@@ -3582,38 +4553,46 @@ void inputThread(void *context, wait_result_t)
             }
             if (probe == 13) observeMss(sample);
             if (probe >= 2 && __atomic_load_n(&native_legacy_sample_dst_peak, __ATOMIC_ACQUIRE)) {
-                if (probe == 15 && sample == 2) w1RpmDirectory();
-                if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
-                if (probe == 17 && sample >= 2) w1RpmVersion(sample);
-                if (probe == 18 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 19 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 19 && sample == 4) w1RpmRequest(sample);
-                if (probe == 20 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 20 && sample == 4) w1RpmVote(sample);
-                if (probe == 21 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 21 && sample == 4) w1RpmVote(sample);
-                if (probe == 21 && sample == 4) w1MssClockEnable(sample);
-                if (probe == 22 && sample >= 2) w1RpmOpen(sample);
-                if (probe == 22 && sample == 4) w1RpmVote(sample);
-                if (probe == 22 && sample == 4) w1MssClockEnable(sample);
-                if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
-                const bool mbaStartMode = probe >= 23 && probe <= 34;
-                if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
-                if (mbaStartMode && sample == 4) w1RpmVote(sample);
-                if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
-                if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
-                if (mbaStartMode && sample == 4)
-                    w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
-                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,
-                                  probe == 28 || (probe >= 31 && probe <= 34),
-                                  probe == 29 || probe == 30, probe == 30,
-                                  probe >= 31 && probe <= 34,
-                                  probe >= 32 && probe <= 34,
-                                  probe == 33 || probe == 34, probe == 34);
-                if (!rpmHandshakeOnly) {
-                    w1Load(sample);
-                    if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
-                    if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                const bool rpmDiagProbe = probe >= 17 && probe <= 35;
+                const bool rpmDiagAllowed = !rpmDiagProbe || w1RpmSessionEnsure();
+                if (rpmDiagAllowed) {
+                    if (probe == 15 && sample == 2) w1RpmDirectory();
+                    if (probe == 16 && sample >= 2) w1RpmDirectory(sample);
+                    if (probe == 17 && sample >= 2) w1RpmVersion(sample);
+                    if (probe == 18 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 19 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 19 && sample == 4) w1RpmRequest(sample);
+                    if (probe == 20 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 20 && sample == 4) w1RpmVote(sample);
+                    if (probe == 21 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 21 && sample == 4) w1RpmVote(sample);
+                    if (probe == 21 && sample == 4) w1MssClockEnable(sample);
+                    if (probe == 22 && sample >= 2) w1RpmOpen(sample);
+                    if (probe == 22 && sample == 4) w1RpmVote(sample);
+                    if (probe == 22 && sample == 4) w1MssClockEnable(sample);
+                    if (probe == 22 && sample == 4) w1MssProxyClockVotes(sample);
+                    const bool mbaStartMode = probe >= 23 && probe <= 35;
+                    if (mbaStartMode && sample >= 2) w1RpmOpen(sample);
+                    if (mbaStartMode && sample == 4) w1RpmVote(sample);
+                    if (mbaStartMode && sample == 4) w1MssClockEnable(sample);
+                    if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);
+                    if (mbaStartMode && sample == 4) {
+                        const unsigned mdtAuthProfile = probe == 34 ? 1u :
+                                                        (probe == 35 ? 2u : 0u);
+                        w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,
+                                      probe >= 25 && probe <= 27, probe == 26, probe == 27,
+                                      probe == 28 || (probe >= 31 && probe <= 35),
+                                      probe == 29 || probe == 30, probe == 30,
+                                      probe >= 31 && probe <= 35,
+                                      probe >= 32 && probe <= 35,
+                                      probe == 33 || probe == 34 || probe == 35,
+                                      mdtAuthProfile);
+                    }
+                    if (!rpmHandshakeOnly) {
+                        w1Load(sample);
+                        if (probe >= 3 && probe != 13 && sample >= 2) w1Smem(sample, probe);
+                        if (probe >= 5 && probe != 13 && sample >= 2) w1Restart(sample);
+                    }
                 }
             }
             if (!rpmHandshakeOnly) {
@@ -3633,6 +4612,7 @@ void inputThread(void *context, wait_result_t)
             }
         }
     }
+    w1RpmSessionEnd();
     if (gA2b24GateResult.decision ==
         cheeseburger_gpu_a2b24::GateDecision::Run)
         w1RpmA2b24HandshakeOnce();

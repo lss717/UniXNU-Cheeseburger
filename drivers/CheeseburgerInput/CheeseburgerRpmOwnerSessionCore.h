@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "CheeseburgerRpmOwnerDispatchCore.h"
+#include "CheeseburgerRpmV0Core.h"
 #include "CheeseburgerRpmReplyReassemblyCore.h"
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmRxDispatchCore.h"
@@ -20,6 +21,7 @@ using cheeseburger_rpm_owner_transport::RpmOwnerDispatchAction;
 using cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult;
 using cheeseburger_rpm_owner_transport::RpmOwnerDispatchTransport;
 using cheeseburger_rpm_owner_transport::RpmRawSubmitFn;
+using cheeseburger_rpm_owner_transport::RpmOwnerFrameValidator;
 using cheeseburger_rpm_reassembly::RpmReassemblyAction;
 using cheeseburger_rpm_ring::RpmFrameReadStatus;
 using cheeseburger_rpm_ring::RpmQueueState;
@@ -136,6 +138,8 @@ public:
     bool valid() const;
     explicit operator bool() const { return valid(); }
     bool submit(const uint32_t *words, uint32_t word_count) override;
+    bool submitWithValidator(const uint32_t *words, uint32_t word_count,
+                             RpmOwnerFrameValidator validator);
     RpmReceiveStatus receive(uint32_t *words, uint32_t capacity_words,
                              uint32_t *word_count) override;
 
@@ -200,6 +204,12 @@ public:
             return false;
         }
         local_access_claimed_ = true;
+        ++access_claim_serial_;
+        // A successful new claim proves that no earlier facade still owns the
+        // session.  Drop only their unused reservation quota; published
+        // ledger entries and the monotonic wire-id floor remain untouched.
+        (void)wire_ledger_.releaseReservationsFromOlderClaims(
+            access_claim_serial_);
         return true;
     }
 
@@ -210,9 +220,39 @@ public:
         return true;
     }
 
+    // No-I/O invalidation for an owner whose credential was revoked while a
+    // binding was still live.  It succeeds only for the exact owner/binding
+    // identity and drops the ops/layout pointers without reading or writing
+    // any queue or register.  The session is left faulted so a later owner
+    // cannot treat the dirty binding as a clean generation.
+    bool invalidateBindingWithoutIo(uint32_t expected_owner_generation,
+                                    uint32_t expected_binding_epoch,
+                                    uint32_t expected_claim_serial)
+    {
+        if (!has_io_ || !local_access_claimed_ ||
+            owner_generation_ != expected_owner_generation ||
+            binding_epoch_ != expected_binding_epoch ||
+            access_claim_serial_ != expected_claim_serial)
+            return false;
+        clearGenerationProtocol();
+        ops_ = {};
+        layout_ = {};
+        has_io_ = false;
+        generation_clean_ = false;
+        faulted_ = true;
+        production_enabled_ = false;
+        resource_submit_enabled_ = false;
+        role_ = RpmSessionRole::None;
+        local_access_claimed_ = false;
+        ++binding_epoch_;
+        ++owner_generation_;
+        return true;
+    }
+
     bool exclusiveAccessClaimed() const { return local_access_claimed_; }
     uint32_t accessClaimAttempts() const { return access_claim_attempts_; }
     uint32_t accessClaimConflicts() const { return access_claim_conflicts_; }
+    uint32_t accessClaimSerial() const { return access_claim_serial_; }
 
     // Explicit production ownership is mutually exclusive with the W1
     // diagnostic role and is disabled by default.  The handshake-only role
@@ -307,6 +347,110 @@ public:
                resource_submit_enabled_;
     }
 
+    // The one session owns the resource-request wire-id high-water mark.
+    // The response carries only msg_id, so reusing an id after release,
+    // abandon, binding remap or an entry rebuild would let a late duplicate
+    // masquerade as the next transaction.  Callers may choose any valid id
+    // at or above the current floor; lower/duplicate ids are refused before
+    // the caller reaches the transport.  The allocator is intentionally not
+    // reset by clearGenerationProtocol()/resetForNewOwner(): a fresh boot or
+    // owner object, not a same-ring reacquire, is the new id namespace.
+    bool claimWireMessageId(uint32_t requested)
+    {
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
+            return false;
+        return wire_ids_.reserveFresh(requested);
+    }
+
+    uint32_t nextWireMessageId() const { return wire_ids_.next(); }
+
+    bool canRecordWireTransaction(
+        uint32_t reservation_token = 0u,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding = {}) const
+    {
+        return wire_ledger_.canAdd(reservation_token, binding);
+    }
+
+    bool recordWireTransaction(
+        const cheeseburger_rpm_v0::RpmV0WireTransaction &txn,
+        uint32_t reservation_token = 0u,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding = {})
+    {
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
+            return false;
+        if (!wire_ledger_.add(txn, reservation_token, binding))
+            return false;
+        if (txn.wait_mode == cheeseburger_rpm_v0::RpmV0WaitMode::NoWait)
+            ++no_wait_unanswered_current_;
+        return true;
+    }
+
+    bool reserveWireTransactions(
+        uint32_t slots, uint32_t other_headroom,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding,
+        uint32_t *token_out)
+    {
+        if (!resourceSubmitEnabled() || !has_io_ || faulted_)
+            return false;
+        return wire_ledger_.reserve(slots, other_headroom, binding,
+                                    token_out);
+    }
+
+    bool releaseWireReservation(
+        uint32_t token,
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding)
+    {
+        return wire_ledger_.releaseReservation(token, binding);
+    }
+
+    uint32_t releaseWireReservationsForOwner(
+        const cheeseburger_rpm_v0::RpmV0ReservationBinding &binding)
+    {
+        return wire_ledger_.releaseReservationsForOwner(binding);
+    }
+
+    uint32_t activeWireTransactions() const
+    {
+        return wire_ledger_.activeCount();
+    }
+
+    uint32_t reservedWireSlots() const
+    {
+        return wire_ledger_.reservedFuture();
+    }
+
+    uint32_t availableWireSlots() const
+    {
+        return wire_ledger_.normalAvailable();
+    }
+
+    const cheeseburger_rpm_v0::RpmV0WireLedgerEntry *
+    findWireTransaction(uint32_t wire_message_id) const
+    {
+        return wire_ledger_.find(wire_message_id);
+    }
+
+    bool markWireReplySeen(uint32_t wire_message_id)
+    {
+        cheeseburger_rpm_v0::RpmV0WireLedgerEntry *entry =
+            wire_ledger_.find(wire_message_id);
+        if (entry == nullptr || entry->reply_seen)
+            return false;
+        const bool current_generation =
+            entry->txn.owner_session == owner_generation_ &&
+            entry->txn.owner_generation == binding_epoch_;
+        if (entry->txn.wait_mode ==
+                cheeseburger_rpm_v0::RpmV0WaitMode::NoWait &&
+            current_generation && no_wait_unanswered_current_ != 0u)
+            --no_wait_unanswered_current_;
+        return wire_ledger_.markReplySeen(wire_message_id);
+    }
+
+    bool retireWireTransaction(uint32_t wire_message_id)
+    {
+        return wire_ledger_.retire(wire_message_id);
+    }
+
     RpmTransportLease productionTransport()
     {
         if (!resourceSubmitEnabled() || !has_io_ || faulted_)
@@ -326,6 +470,15 @@ public:
     {
         if (!leaseValid(owner_generation, binding_epoch)) return false;
         return dispatch_.submit(words, word_count);
+    }
+
+    bool leaseSubmitWithValidator(
+        uint32_t owner_generation, uint32_t binding_epoch,
+        const uint32_t *words, uint32_t word_count,
+        RpmOwnerFrameValidator validator)
+    {
+        if (!leaseValid(owner_generation, binding_epoch)) return false;
+        return dispatch_.submitWithValidator(words, word_count, validator);
     }
 
     RpmReceiveStatus leaseReceive(uint32_t owner_generation,
@@ -668,7 +821,15 @@ private:
         if (dispatch_.replyPending()) return RpmGenerationBlocker::ReplyPending;
         if (dispatch_.reassemblyActive())
             return RpmGenerationBlocker::ReassemblyActive;
-        if (dispatch_.submittedRequests() != dispatch_.repliesConsumed())
+        // NoWait publications are never expected to produce a reply.  The
+        // dispatch counter still counts them as submitted, so subtract only
+        // the current generation's unanswered NoWait records; a pending
+        // WaitAck still makes this blocker nonzero.
+        const uint32_t dispatched =
+            dispatch_.submittedRequests() >= dispatch_.repliesConsumed()
+                ? dispatch_.submittedRequests() - dispatch_.repliesConsumed()
+                : 0u;
+        if (dispatched > no_wait_unanswered_current_)
             return RpmGenerationBlocker::UnresolvedRequest;
         if (last_tx_.publish_unknown)
             return RpmGenerationBlocker::PublishUnknown;
@@ -699,6 +860,7 @@ private:
         queue_snapshot_present_ = false;
         queue_snapshot_valid_ = false;
         queue_snapshot_empty_ = false;
+        no_wait_unanswered_current_ = 0u;
         generation_clean_ = true;
         last_transition_blocker_ = RpmGenerationBlocker::None;
     }
@@ -730,6 +892,13 @@ private:
     cb_smem::RpmLayout layout_ = {};
     cb_smem::RpmLayout last_layout_ = {};
     RpmOwnerDispatchTransport dispatch_;
+    // Same-session (not per-entry) high-water mark.  Never cleared by the
+    // protocol reset path so a rebuilt RpmSharedEntry cannot reuse old ids.
+    cheeseburger_rpm_v0::RpmV0WireIdAllocator wire_ids_;
+    // The session ledger is also intentionally retained across a same-ring
+    // entry rebuild so a late reply to a prior NoWait request remains
+    // recognizable instead of becoming a new transaction's reply.
+    cheeseburger_rpm_v0::RpmV0WireLedger wire_ledger_;
     bool has_io_ = false;
     bool has_last_layout_ = false;
     bool w1_selected_ = false;
@@ -740,6 +909,7 @@ private:
     bool local_access_claimed_ = false;
     uint32_t access_claim_attempts_ = 0u;
     uint32_t access_claim_conflicts_ = 0u;
+    uint32_t access_claim_serial_ = 0u;
     bool queue_snapshot_present_ = false;
     bool queue_snapshot_valid_ = false;
     bool queue_snapshot_empty_ = false;
@@ -748,6 +918,7 @@ private:
         RpmGenerationBlocker::None;
     uint32_t owner_generation_ = 1u;
     uint32_t binding_epoch_ = 0u;
+    uint32_t no_wait_unanswered_current_ = 0u;
     RpmRingFrame last_frame_ = {};
     RpmRxFrame last_classified_ = {};
     RpmOwnerDispatchResult last_dispatch_ = {};
@@ -766,6 +937,15 @@ inline bool RpmTransportLease::submit(const uint32_t *words,
     return session_ != nullptr &&
            session_->leaseSubmit(owner_generation_, binding_epoch_, words,
                                  word_count);
+}
+
+inline bool RpmTransportLease::submitWithValidator(
+    const uint32_t *words, uint32_t word_count,
+    RpmOwnerFrameValidator validator)
+{
+    return session_ != nullptr &&
+           session_->leaseSubmitWithValidator(
+               owner_generation_, binding_epoch_, words, word_count, validator);
 }
 
 inline RpmReceiveStatus RpmTransportLease::receive(

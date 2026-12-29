@@ -1,0 +1,262 @@
+{
+  "capture_b3e": {
+    "boot_id_sha256": "6696eb8b27f83d28f0bfd77acbf271ed5cd42babce8b626b71822118485bdd3b",
+    "boot_sha256_observed": false,
+    "config_observed": false,
+    "fingerprint_observed": null,
+    "linux_version_observed": null,
+    "present": true,
+    "report_android_version": "Android 10 (report metadata)",
+    "same_boot_kernel_identity_proven": false,
+    "uname_observed": false
+  },
+  "current_baseline": {
+    "kernel_identity": "unknown",
+    "lineage_9932c9e3_role": "reference_only",
+    "reason": "B3e capture records boot_id and Android 10 only; it has no uname, kernel config, boot-image hash, fingerprint, or live module metadata.  Local package candidates and historical ramoops have different provenance and cannot be substituted.",
+    "same_version_source_proven": false
+  },
+  "kind": "cheeseburger-android-kernel-baseline-audit",
+  "lineage_source_reference": {
+    "git_metadata_present": false,
+    "makefile_version": "4.4.302",
+    "present": true,
+    "pvt1_dts_present": true,
+    "pvt1_dts_sha256": "200541e5e100ec0e448d642533b4d6005c5aa5997bd17410c3a35a39fff80428",
+    "role": "reference_only_unmatched_version",
+    "selected_config": "arch/arm64/configs/lineage_oneplus5_defconfig",
+    "selected_config_flags": {
+      "CONFIG_BPF_EVENTS": null,
+      "CONFIG_BPF_SYSCALL": "y",
+      "CONFIG_DEBUG_INFO_BTF": null,
+      "CONFIG_FTRACE": null,
+      "CONFIG_FUNCTION_TRACER": null,
+      "CONFIG_IKCONFIG": "y",
+      "CONFIG_IKCONFIG_PROC": "y",
+      "CONFIG_KPROBES": null,
+      "CONFIG_KPROBE_EVENTS": null,
+      "CONFIG_MODULES": "y",
+      "CONFIG_MODULE_SIG": null,
+      "CONFIG_MODULE_SIG_FORCE": null,
+      "CONFIG_MODVERSIONS": "y",
+      "CONFIG_PERF_EVENTS": null,
+      "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": "y",
+      "CONFIG_TRACEPOINTS": null,
+      "CONFIG_TRACING": null,
+      "CONFIG_UPROBES": null
+    },
+    "selected_config_sha256": "f2d1a507d15f4d4e2837c1f8b5f158370a947a86fdbefbcfd156a36b778676c2",
+    "tree_label": "android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb"
+  },
+  "local_candidates": {
+    "historical_ramoops": {
+      "identity_status": "parsed_reference_not_same_boot",
+      "linux_version": "Linux version 4.4.153-blu_spark-CUSTOM (stk@sparky) (gcc version 9.1.0 (blu_gcc-9.1.0) ) #168 SMP PREEMPT Mon May 27 16:35:01 WEST 2019",
+      "present": true,
+      "role": "historical_ramoops_reference_only",
+      "same_boot_as_b3e": false,
+      "sha256": "e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1"
+    },
+    "ops_200908_boot_candidate": {
+      "android_boot_magic": true,
+      "bytes": 22345000,
+      "cmdline": "androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 sched_enable_hmp=1 sched_enable_power_aware=1 service_locator.enable=1 swiotlb=2048 androidboot.usbconfigfs=true androidboot.usbcontroller=a800000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 buildvariant=user",
+      "config_flags": {
+        "CONFIG_BPF_EVENTS": null,
+        "CONFIG_BPF_SYSCALL": "n",
+        "CONFIG_DEBUG_INFO_BTF": null,
+        "CONFIG_FTRACE": "y",
+        "CONFIG_FUNCTION_TRACER": "n",
+        "CONFIG_IKCONFIG": "y",
+        "CONFIG_IKCONFIG_PROC": "y",
+        "CONFIG_KPROBES": "n",
+        "CONFIG_KPROBE_EVENTS": null,
+        "CONFIG_MODULES": "y",
+        "CONFIG_MODULE_SIG": "y",
+        "CONFIG_MODULE_SIG_FORCE": "y",
+        "CONFIG_MODVERSIONS": "y",
+        "CONFIG_PERF_EVENTS": "y",
+        "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": "y",
+        "CONFIG_TRACEPOINTS": "y",
+        "CONFIG_TRACING": "y",
+        "CONFIG_UPROBES": "n"
+      },
+      "config_parse_status": "ok",
+      "device_comparison_contract": {
+        "device": "/dev/block/by-name/boot",
+        "length_bytes": 22345000,
+        "offset_bytes": 0,
+        "padded_4k_hash_is_not_for_device_comparison": true,
+        "sha256": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019",
+        "verify_actual_read_length_bytes": 22345000,
+        "whole_partition_hash_is_not_equivalent": true
+      },
+      "embedded_config_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+      "embedded_dtb_bytes": 8345201,
+      "embedded_dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "extraction": {
+        "actual_bytes_read": 22345000,
+        "expected_is_4k_padded": true,
+        "expected_sha256_field": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0",
+        "expected_sha256_scope": "4KiB-padded-package-boot-image",
+        "offset_bytes": 232934912,
+        "padded_4k_sha256": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0",
+        "padded_hash_matches_package_metadata": true,
+        "raw_exact_range_sha256": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019",
+        "raw_hash_matches_package_metadata": false,
+        "settings": "img/ab-runs/a3-inspect-923d3616-20261227-1715/offline-rescue-200908/settings.xml",
+        "size_bytes": 22345000,
+        "source": "img/a7-boot-handoff-20261228/cheeseburger_23_O.01_200908.ops"
+      },
+      "hash_scopes": {
+        "ops_boot_4k_padded": {
+          "length_bytes": 22347776,
+          "purpose": "OPS package metadata only; not a device comparison hash",
+          "sha256": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0"
+        },
+        "ops_boot_exact_bytes": {
+          "length_bytes": 22345000,
+          "purpose": "compare only with exactly this many bytes from boot partition start",
+          "sha256": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019"
+        },
+        "whole_boot_partition": {
+          "length_bytes": 67108864,
+          "purpose": "must be reported separately if collected; not equivalent to boot image bytes",
+          "sha256": null
+        }
+      },
+      "identity_status": "parsed_candidate_not_same_boot",
+      "kernel_gzip_sha256": "d80d18c6173d47d8e90f9d48a1a70dd7daefd27d62f2ea9142e5a63fee8a9d4b",
+      "kernel_raw_bytes": 39450632,
+      "kernel_raw_sha256": "a7dd71b085d8f54cfa54ded1b0d5fb5eda224745f78c9140e49c65c5cf5017d7",
+      "kernel_size": 21524776,
+      "linux_version": "Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT Tue Sep 8 00:25:59 CST 2020",
+      "page_size": 4096,
+      "present": true,
+      "ramdisk_size": 808882,
+      "read_ok": true,
+      "role": "200908_rescue_ops_boot_candidate_not_live_backup",
+      "same_boot_proven": false,
+      "sha256_4k_padded": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0",
+      "sha256_raw": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019"
+    },
+    "ota_201203_boot_reference": {
+      "android_boot_magic": true,
+      "bytes": 22340904,
+      "cmdline": "androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 sched_enable_hmp=1 sched_enable_power_aware=1 service_locator.enable=1 swiotlb=2048 androidboot.usbconfigfs=true androidboot.usbcontroller=a800000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 buildvariant=user",
+      "config_flags": {
+        "CONFIG_BPF_EVENTS": null,
+        "CONFIG_BPF_SYSCALL": "n",
+        "CONFIG_DEBUG_INFO_BTF": null,
+        "CONFIG_FTRACE": "y",
+        "CONFIG_FUNCTION_TRACER": "n",
+        "CONFIG_IKCONFIG": "y",
+        "CONFIG_IKCONFIG_PROC": "y",
+        "CONFIG_KPROBES": "n",
+        "CONFIG_KPROBE_EVENTS": null,
+        "CONFIG_MODULES": "y",
+        "CONFIG_MODULE_SIG": "y",
+        "CONFIG_MODULE_SIG_FORCE": "y",
+        "CONFIG_MODVERSIONS": "y",
+        "CONFIG_PERF_EVENTS": "y",
+        "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": "y",
+        "CONFIG_TRACEPOINTS": "y",
+        "CONFIG_TRACING": "y",
+        "CONFIG_UPROBES": "n"
+      },
+      "config_parse_status": "ok",
+      "embedded_config_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+      "embedded_dtb_bytes": 8345201,
+      "embedded_dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "identity_status": "parsed_candidate_not_same_boot",
+      "kernel_gzip_sha256": "30d85c6e4204579e1109de49c5ee569c5d5506649a911b417c4282ea9753b3dd",
+      "kernel_raw_bytes": 39450632,
+      "kernel_raw_sha256": "4158fb8a4b304b17955e44e865c5ca83150ccae108edc54c55795b5b7e7c2fc3",
+      "kernel_size": 21524248,
+      "linux_version": "Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020",
+      "page_size": 4096,
+      "present": true,
+      "ramdisk_size": 808882,
+      "role": "201203_ota_boot_reference_not_current_200908_fingerprint",
+      "same_boot_proven": false,
+      "sha256_4k_padded": "653a8163c97facd53f263af0f244a447440f4853fbd284b1fdcf070b21c4c7dc",
+      "sha256_raw": "453ccf0c5a991f7b2705c98aa464d1a1d3e0783f5b1e3058fc8014aa47d5b72c"
+    },
+    "vendor_dtb_reference": {
+      "identity_status": "reference_only",
+      "matches_ops_200908_boot_embedded_dtb": true,
+      "present": true,
+      "read_error": null,
+      "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1"
+    }
+  },
+  "minimal_readonly_acquisition_when_authorised": [
+    "adb shell 'getprop ro.build.fingerprint; getprop ro.bootimage.build.fingerprint; getprop ro.build.display.id; getprop ro.build.version.incremental'",
+    "adb shell 'uname -a; cat /proc/version; cat /proc/cmdline'",
+    "adb shell 'sha256sum /sys/firmware/fdt; cat /sys/firmware/devicetree/base/model; cat /sys/firmware/devicetree/base/compatible'",
+    "adb shell 'dd if=/dev/block/by-name/boot bs=22345000 count=1 2>/dev/null | wc -c'  # must report 22345000",
+    "adb shell 'dd if=/dev/block/by-name/boot bs=22345000 count=1 2>/dev/null | sha256sum'  # compare with raw exact-range OPS SHA-256 only",
+    "adb shell 'zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_FTRACE; zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_KPROBES; zcat /proc/config.gz 2>/dev/null | grep -E CONFIG_BPF_SYSCALL; zcat /proc/config.gz 2>/dev/null | sha256sum'",
+    "adb shell 'cat /proc/modules; ls -l /vendor/lib/modules 2>/dev/null; sha256sum /vendor/lib/modules/*.ko 2>/dev/null || true'",
+    "adb shell 'sha256sum /proc/sys/kernel/random/boot_id'",
+    "record every reply with the same boot_id digest; do not hash the whole boot partition or use the 4KiB-padded OPS hash for the device comparison"
+  ],
+  "official_q10_source_reference": {
+    "branch": "oneplus/QC8998_Q_10.0",
+    "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "conclusion": "Official Q10 source matches the 4.4.205 package-kernel version and the target rpm trace files are byte-identical to the local reference; this is the right source candidate for a later experimental build, but it is not yet proven to be the live device kernel.",
+    "file_hashes": {
+      "AndroidKernel.mk": "b4e856358a23a88d41eda72ae88cf6d07bcbdc3eb2b5b0c53f1da6725c183b5f",
+      "Makefile": "008fc0e2a53c4498368ca8cc6b929741fde129de497d72c310fbb9814f700213",
+      "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts": "200541e5e100ec0e448d642533b4d6005c5aa5997bd17410c3a35a39fff80428",
+      "arch/arm64/configs/msm-perf_defconfig": "2e7d61601e9426077661ca0cb776444e33b5ce9e2d7955ba104562a22e261293",
+      "drivers/misc/bootloader_log.c": "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
+      "drivers/soc/qcom/rpm-smd.c": "2dd8fd79e80c438ff1bea41d2211afdb5211426090c63cb85d1d7f1ae2f2c2ef",
+      "include/trace/events/trace_rpm_smd.h": "5610b4feb9ba2abb2186b4fbfd78e32e7684513e4b5eb297a271fe822162583b"
+    },
+    "makefile_version": "4.4.205",
+    "observed_via": "git ls-remote and raw.githubusercontent.com at the pinned commit (2026-12-29)",
+    "repository": "https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998",
+    "target_files_equal_to_local_reference": [
+      "drivers/soc/qcom/rpm-smd.c",
+      "include/trace/events/trace_rpm_smd.h",
+      "arch/arm/boot/dts/qcom/cheeseburger-v2.1-pvt1.dts"
+    ]
+  },
+  "probe_build_judgment": {
+    "build_gate": "Confirm or otherwise bind the installed boot image, verify current-kernel module signing key and exported-symbol CRCs against vendor modules, use the prepared official Q10 source and GCC 4.9 toolchain in a native Linux build tree, then review a no-flash temporary boot image.",
+    "build_now": false,
+    "ready_for_next_compile_review": true,
+    "reasons": [
+      "Official OnePlus Q10 commit 2103804389449d228b7b1080b99ccdbab7148668 is 4.4.205 and its rpm-smd.c/trace header are byte-identical to the reference used by the patch.",
+      "Official source and a matching aarch64-linux-android GCC 4.9 toolchain (Lineage prebuilt commit 5e030eafe024784a73cdf47e6936ac0dbfc763dc) have been prepared locally.",
+      "Three vendor modules extracted from the 200908 OPS vendor image all carry vermagic 4.4.205-perf+ SMP preempt mod_unload modversions aarch64, PKCS#7 signatures, and non-empty __versions sections.",
+      "Current running kernel uname/build string is 4.4.205-perf+ Thu Dec 3 03:34:06 CST 2020 and matches the 201203 OTA boot reference, while the 200908/201203 config raw hash matches both candidates.",
+      "Remaining blockers: unprivileged ADB cannot read the installed boot partition or /sys/firmware/fdt, current-kernel signing key/exported-symbol CRC trust is not verified, and no native-Linux compile/image build has been performed or authorized."
+    ],
+    "technical_value": "high_prepared_for_next_compile_review"
+  },
+  "project_history_fingerprint_record": {
+    "fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "source": "PROGRESS.md historical record; not same-boot evidence for B3e"
+  },
+  "same_boot_handoff_candidates": {
+    "independent_xpu_owner_query": {
+      "requirement": "A platform/TZ/XPU interface that reports the owner/access state of the same AP FIFO index page; static TZ dispatch has no such query",
+      "status": "not_available_locally"
+    },
+    "proc_bootloader_log": {
+      "content_verifies_ap_fifo_handoff": "unknown",
+      "driver_sha256": "5dbcb4c80066cf890604dfd0cdec603c70300e775a5007b673a42ef6509095cf",
+      "historical_evidence": "img/android-dmesg-ramoops.txt lines 206-207 show XCB bootloader_log_probe and bootloader_log!, proving the driver was probed in that historical Android boot",
+      "interface": "/proc/bootloader_log",
+      "limits": "PVT1 DT reserves 1 MiB at 0x9fff7000 while XBL AddMem names a 32 KiB Log Buffer; the actual written extent and whether it contains RPM/GLINK ownership information are unverified",
+      "next_safe_step": "After separate user authorization, read /proc/bootloader_log through the existing Android procfs interface on the same boot, record length/hash and redacted matches for exact AP FIFO addresses/indices, owner, OPEN/release/cleanup and boot nonce; do not dump unrelated serial/device data and do not treat a log line as proof unless it names the same FIFO and final owner state",
+      "read_only_existing_android_interface": true,
+      "same_boot": true,
+      "source": "Official OnePlus Q10 drivers/misc/bootloader_log.c",
+      "status": "candidate_only_not_read_this_round"
+    }
+  },
+  "schema": 1
+}

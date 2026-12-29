@@ -1,0 +1,433 @@
+# Android RPM-SMD NoWait passive trace probe (offline draft)
+
+This directory is an offline, review-only kit for the next Android acquisition.
+It does not build or boot an image, and nothing here is a hardware result.
+
+## Baseline verdict
+
+The B3e `boot_id` identifies one Android boot, but the capture contains no
+`uname`, `/proc/version`, kernel config, boot-image hash, fingerprint, or live
+module metadata.  Its only version statement is the report label "Android 10".
+Therefore the B3e kernel identity remains **unknown**.
+
+Local artifacts, audited in `kernel-baseline-audit.json`:
+
+- `img/android-dmesg-ramoops.txt`: historical `4.4.153-blu_spark-CUSTOM`
+  (gcc 9.1, 2019-05-27); not the B3e capture and not a baseline.
+- `img/vendor-cheeseburger-boot-reference.img`: boot image extracted from the
+  201203 OTA reference package; decompressed kernel is
+  `4.4.205-perf+` built 2020-12-03.  It is not the current 200908 fingerprint
+  baseline.
+- `img/a7-boot-handoff-20261228/cheeseburger_23_O.01_200908.ops`: contains a
+  200908 `boot.img` candidate at the settings.xml offset.  Its raw bytes are
+  22,345,000, raw SHA-256 `283ceff4...`, 4 KiB-padded SHA-256
+  `b41bc7f4...` (matches the OPS Settings field).  Its gzip kernel decompresses
+  to `4.4.205-perf+ ... Tue Sep 8 00:25:59 CST 2020`; embedded DTB SHA-256
+  `29a50c3e...` matches `img/vendor-kernel.dtb`.  This is the strongest
+  local candidate, but it is a package artifact, not a readback from the
+  currently installed boot partition and not proof of the B3e boot.
+- `img/wifi-fpd/lineage-9932c9e3-src/...`: reference source tree, Makefile
+  `4.4.302`; no `.git` metadata.  `lineage_oneplus5_defconfig` does not match
+  the observed stock tracefs capabilities (it has no explicit TRACING/FTRACE
+  lines and has BPF_SYSCALL=y, whereas the stock package configs have
+  TRACING=y, FTRACE=y, FUNCTION_TRACER=n, KPROBES=n, BPF_SYSCALL=n,
+  MODULE_SIG_FORCE=y).  It must not be called "same version".
+- Vendor modules were subsequently extracted from the 200908 OPS `vendor.img`
+  sparse image (`tools/rpm-trace-probe/vendor-module-audit-20261229.json`):
+  `qca_cld3_wlan.ko`, `wil6210.ko`, `msm_11ad_proxy.ko`.  All three carry
+  vermagic `4.4.205-perf+ SMP preempt mod_unload modversions aarch64`,
+  PKCS#7 signatures (SHA-512, build-time key `E8:E3:D2:F8:0E:60:18:2B`), and
+  non-empty `__versions` sections (423/220/83 entries).  Cryptographic trust
+  against the current running kernel key still needs vmlinux/System.map or the
+  corresponding public key and was not claimed.
+- Official OnePlus Q10 source reference: `OnePlusOSS/android_kernel_oneplus_msm8998`
+  branch `oneplus/QC8998_Q_10.0`, commit
+  `2103804389449d228b7b1080b99ccdbab7148668` has Makefile `4.4.205`.
+  Its `drivers/soc/qcom/rpm-smd.c` (`2dd8fd79…`) and
+  `include/trace/events/trace_rpm_smd.h` (`5610b4fe…`) are byte-identical to
+  the local reference files; the PVT1 DTS hash also matches.  This is the
+  right source candidate for a future exact-source build, but it is not proof
+  that the B3e boot used that tree.  The official tree also contains
+  `drivers/misc/bootloader_log.c` (`5dbcb4c8…`), which exposes the XBL log
+  region through `/proc/bootloader_log`; the local Lineage reference tree does
+  not contain that driver.
+- Toolchain preparation: the official Q10 4.4.205 tree is cloned at
+  `img/OnePlusOSS-kernel-Q10-21038043`; the Lineage aarch64-linux-android GCC
+  4.9 prebuilt is at
+  `img/toolchains/aarch64-linux-android-4.9-lineage-5e030eaf` (commit
+  `5e030eafe024784a73cdf47e6936ac0dbfc763dc`, 4.9.x/20150123 markers,
+  Linux x86_64 ELF).  It cannot execute natively on Windows; in WSL its
+  Python wrapper reported `real-aarch64-linux-android-gcc (GCC) 4.9.x
+  20150123 (prerelease)` and a trivial aarch64 C object compiled successfully.
+  The passive trace patch passes `git apply --check` in the official Q10 tree.
+  A later WSL offline build of the unpatched and patched official tree
+  succeeded (see "Offline kernel build verification" below); no bootable
+  image was produced.
+
+`scripts/cheeseburger_android_kernel_baseline_audit.py` reproduces the JSON on
+a host that has the external `img/` artifacts.  Before a kernel build, run the
+minimal read-only checklist listed in `minimal_readonly_acquisition_when_authorised`
+in that JSON on the same boot, with explicit user authorization.  The boot
+comparison is exact: read exactly 22,345,000 bytes from offset 0 and compare
+raw SHA-256 `283ceff4…`; the whole 64 MiB partition hash and the 4 KiB-padded
+OPS hash are different scopes and must be reported separately.
+
+A follow-up same-boot ADB read-only capture on 2026-12-29 succeeded at the
+shell level (`tools/rpm-trace-probe/android-metadata-20261229.json`):
+`ro.build.fingerprint` is `OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys`,
+but `uname` and `/proc/version` are exactly
+`Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease)) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020`,
+which exactly matches the **201203 OTA boot reference**, not the 200908 OPS
+boot candidate (Sep 8 2020).  `/proc/config.gz` raw SHA-256
+`683da4a4...` matches the embedded config of both stock candidates and has
+TRACING=y, FTRACE=y, FUNCTION_TRACER=n, KPROBES=n, BPF_SYSCALL=n,
+MODULE_SIG_FORCE=y, MODVERSIONS=y.  The current boot_id digest
+`47b644e2...` differs from the historical B3e digest `6696eb8b...`, so current
+metadata cannot retroactively identify B3e.
+
+Unprivileged ADB could not read the boot partition (`dd` printed Permission
+denied), `/sys/firmware/fdt`, `/proc/cmdline`, `/proc/bootloader_log`, or
+vendor module files.  Therefore the installed boot image raw hash remains
+`unknown`.  The two candidate lengths are distinct: the 200908 OPS boot
+candidate is 22,345,000 B (`283ceff4...` raw); the 201203 OTA boot reference
+is 22,340,904 B (`453ccf0c...` raw).  The running `/proc/version` string
+matches the 201203 reference, while the system fingerprint still says 200908;
+neither candidate is a live boot-partition readback.
+`probe_build_judgment.build_now` remains false.  Official source, the GCC 4.9
+toolchain, patch applicability, vendor-module vermagic/MODVERSIONS shape, and
+a full offline kernel/module compile are now verified.  Remaining blockers for
+any bootable image are installed-boot provenance, a reviewed vendor-module
+signing-key trust plan under `MODULE_SIG_FORCE=y`, and boot-image packaging,
+cmdline/ramdisk pairing and signing review (see below).
+
+## Offline kernel build verification (2026-12-29)
+
+Done in WSL Linux filesystem only; no device access, no image packaging.
+
+- Source: official `OnePlusOSS/android_kernel_oneplus_msm8998`, branch
+  `oneplus/QC8998_Q_10.0`, commit
+  `2103804389449d228b7b1080b99ccdbab7148668` (Makefile `4.4.205`).
+- Toolchain: GCC 4.9 prebuilt commit
+  `5e030eafe024784a73cdf47e6936ac0dbfc763dc`, wrapper shebang adjusted for
+  WSL and a `python3` shim on `PATH`.
+- Config: exact current-device `/proc/config.gz` (`683da4a4...` raw, `639ced4a...`
+  gzip).  `olddefconfig` produced 0 diff lines; `kernelrelease`
+  `4.4.205-perf+` for both builds.
+- First blocker: host GCC 13 default `-fno-common` broke `scripts/dtc/dtc`
+  (`multiple definition of yylloc`).  Worked around only with
+  `HOSTCFLAGS=-fcommon`; `CONFIG_MODULE_SIG_FORCE` and `CONFIG_MODVERSIONS`
+  were **not** disabled.
+- Command (both builds):
+  `PATH=/home/ls/ios16/toolbin:$PATH make -C <source> O=<out> ARCH=arm64
+  CROSS_COMPILE=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android-
+  HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules`
+
+| Artifact | Unpatched | Probe (passive trace patch) |
+| --- | --- | --- |
+| `vmlinux` bytes | 280,935,736 | 280,983,576 |
+| `vmlinux` SHA-256 | `257668c9...` | `19b702d0...` |
+| `System.map` SHA-256 | `41640813...` | `9163a904...` |
+| `Module.symvers` SHA-256 | `496d8e83...` | `496d8e83...` (identical) |
+| `rpm-smd.o` SHA-256 | — | `8fd7e08f...` (596,944 B) |
+
+All five tracepoints (`rpm_smd_wait_add`, `rpm_smd_send_result`,
+`rpm_smd_ack_process`, `rpm_smd_glink_rx_filtered`, `rpm_smd_wait_return`) are
+present in both the compiled `rpm-smd.o` and the linked probe `vmlinux`
+(including `__tracepoint_*`, `perf_trace_*`, `trace_event_raw_event_*`
+symbols).  The patch does not change exported-symbol CRCs.
+
+Vendor-module CRC audit against the rebuilt `Module.symvers`:
+
+- 200908 OPS vendor modules: `qca_cld3_wlan.ko` 423/423,
+  `wil6210.ko` 220/220, `msm_11ad_proxy.ko` 83/83 matched, 0 mismatch,
+  0 missing.
+- 201203 OTA vendor modules: 423/423, 220/220, 83/83 matched likewise.
+
+This is CRC compatibility only, not signature trust and not proof of what is
+installed on the phone.  The vendor modules are PKCS#7 signed by build-time
+keys (`E8:E3:D2:...` for 200908, `F5:0A:C7:...` for 201203); the rebuilt kernel
+generated its own key (`D0:6C:B8:...`) and `CONFIG_MODULE_SIG_FORCE=y` is still
+on, so the stock vendor modules would not be trusted by the rebuilt kernel by
+default.  No `MODULE_SIG`/`MODVERSIONS` check was disabled to make this pass.
+Machine-readable details:
+`offline-kernel-build-audit-20261229.json` and
+`ota-201203-vendor-module-audit-20261229.json`.  The live boot-partition hash
+remains `unknown` (unprivileged ADB cannot read it).
+
+## Passive trace patch (v2, 2026-12-29)
+
+`lineage-9932c9e3-passive-trace.patch` now touches five files (official Q10
+commit `2103804389449d228b7b1080b99ccdbab7148668`): `include/trace/events/trace_rpm_smd.h`,
+`drivers/soc/qcom/rpm-smd.c`, `include/soc/qcom/rpm-smd.h`,
+`drivers/regulator/rpm-smd-regulator.c` and `drivers/clk/msm/clock-rpm.c`.
+It adds passive tracepoints and id-returning internal send helpers only; it
+does not change RPM send/wait/ACK/delete behavior or the wire format.  The
+rebuilt probe kernel is recorded in
+`passive-trace-v2-build-audit-20261229.json` (vmlinux `36ddaa72...`,
+`Module.symvers` `e71b39a2...`; only `rpm_regulator_get` CRC changed,
+0x1a3dca8b -> 0x2efbc39f, and none of the audited vendor modules import it;
+all 423/220/83 ×2 module CRCs still match; `MODVERSIONS` and
+`MODULE_SIG_FORCE` kept).
+
+- `rpm_smd_wait_enter(call_id, msg_id, noirq, standalone, comm)` and
+  `rpm_smd_wait_return(call_id, msg_id, rc, path, noirq, pre_acked, comm)`:
+  every normal/noirq wait call has a unique `call_id`; every return path
+  (0 invalid, 1 sentinel, 2 standalone, 3 missing entry, 4 normal/pre-completed,
+  5 noirq polled) carries the same id, message id, thread and return code.
+  Early returns are explicit and never treated as ACK results.
+- `rpm_smd_wait_add(msg_id, delete_on_ack, rc)` and
+  `rpm_smd_send_result(msg_id, msg_size, ret, set, noirq, noack)`: as before;
+  `delete_on_ack`/`noack` distinguish NoWait from WaitAck.
+- `rpm_smd_ack_process(msg_id, err, had_entry, matched, delete_on_ack, deleted,
+  already_acked)`: adds `already_acked` so duplicate ACKs are detected.
+- `rpm_smd_glink_rx_filtered(msg_id, err)`: preserved for GLINK no-node paths.
+- `rpm_smd_reg_request(seq, name, comm, pid, res_type, res_id, modified_mask,
+  enable, voltage, current, pin_enable, pin_mode, pin_v1, mode_bob)` and
+  `rpm_smd_reg_aggregate(seq, name, ... send_a/send_s, modified masks,
+  wait-ack flags, before/after aggregate values)`: record the consumer-side
+  request (driver object name + calling task/comm + modified fields) and the
+  aggregate before/after state for the same `seq`.
+- `rpm_smd_reg_send(seq, set, noirq, noack, wait_ack, msg_id, rc)`: joins one
+  aggregate to the actual wire `msg_id`/send result, including the no-ack or
+  noirq paths (via `msm_rpm_send_request_noack_id` / `..._noirq_id`).
+- `rpm_smd_clk_vote(seq, name, comm, pid, res_type, res_id, context, value,
+  prev_value, msg_id, rc, dedup, noirq)`: clock-side request with the
+  previous/new (peer-aggregated) vote and its actual wire `msg_id`; dedup
+  votes that never reached the wire are marked `msg_id=0, dedup=1`.
+
+A request-time consumer name such as `vendor:bt_wcn3990` is **not** available
+inside the RPM regulator driver; the driver object (`pm8998_l7` vs
+`pm8998_l7_pin_ctrl`) plus the calling thread/comm are recorded.  Event-time
+consumer attribution therefore remains limited; do not claim a per-transaction
+`bt_wcn3990` owner from these events alone.
+
+## Offline parser (v2)
+
+`scripts/cheeseburger_rpm_noack_probe.py` consumes tracefs text emitted by the
+patch and classifies each message id:
+
+- WaitAck success/failure requires a matching
+  `wait_enter/return` pair by `call_id` (same `msg_id`, `noirq`, thread/comm),
+  an accepted `send_result(noack=0, ret==msg_size)`, and
+  `ack_process(matched=1, err == return rc, already_acked=0,
+  delete_on_ack=0, deleted=0)`, with the ACK not after the wait return.
+  Early returns (`path 0..3`), unpaired calls, duplicate ACKs, ACKs after the
+  wait return, missing entries and mismatches are explicit non-success
+  outcomes.
+- NoWait success/failure requires `wait_add(delete_on_ack=1, rc=0)`, accepted
+  `send_result(noack=1)`, and `ack_process(matched=1, deleted=1,
+  already_acked=0)`; no wait call may be present for the same message.
+- Regulator/clock links are joined **only** by explicit `seq`/`msg_id` ids:
+  a `reg_send` links its `seq` to a `reg_request` and `reg_aggregate`; one
+  aggregate can feed more than one wire transaction (active+sleep) and that
+  multi-send status is reported; aggregates with no wire send are counted in
+  `regulator_aggregates_without_wire_send`; missing/duplicate ids are
+  ambiguous and never guessed by time or PID.  Clock `dedup` votes are counted
+  in `clock_dedup_votes_not_sent`.
+- Legacy captures (B3e) still parse with zero probe events and remain
+  `legacy_capture_lacks_probe_fields` for all 31 candidates; old v1
+  `wait_return`/`ack_process` lines without `call_id`/`already_acked` cannot
+  upgrade a WaitAck.
+- Evidence classes, capture-integrity requirements (full 8-CPU stats, zero
+  lost/overrun, comparable clock, same boot) and `runtime_eligible` rules are
+  unchanged.  Synthetic fixtures remain non-hardware evidence.
+
+Temporary diagnostic image review checklist (plan only; no image is generated
+here) is maintained in `CHEESEBURGER-RPM-20G81.md` R2.12 and
+`CHEESEBURGER-BLUETOOTH-20G81.md`: preserve Magisk/root for tracefs and
+`debug_mask`, precheck the new `/sys/kernel/debug/tracing/events/rpm_smd/*`
+names before touching BT, RAM-only `fastboot boot`, no flashing/Data/OTG
+changes, dual-baseline (201203 kernel version string / 200908 fingerprint)
+record, stop on missing events or lost data, and restore `debug_mask=0` /
+trace instance / Bluetooth state afterwards.
+
+## WLAN/WiGig module dependencies and minimal Bluetooth acquisition (2026-12-29)
+
+Machine-readable evidence: `wlan-bt-dependency-audit-20261229.json` (offline
+source/config/init/certificate/capture-correlation audit; no device access).
+A matching `offline-kernel-build-audit-20261229.json` was updated because the
+earlier "rebuilt key" value was the **baseline** build's key; the probe build
+has a distinct cert/key (below).
+
+Short answer:
+
+- **Android boot**: no evidence that stock WLAN module load failure blocks it.
+  `qca_cld3_wlan.ko` is loaded by `insmod` in vendor `init.target.rc` inside
+  `on boot`; `msm_11ad_proxy` is loaded by `modprobe` via `exec` in
+  `on early-init`; `wil6210` is demand-loaded from its PCI modalias.  Failing
+  `insmod`/`modprobe` is logged and the init action continues; no
+  `wait_for_prop`/`sys.boot_completed` gate depends on these modules.  This is
+  source/init-script inference, not an on-device fault-injection test.
+- **ADB**: independent.  `adbd` is `class core` and enabled by USB property
+  triggers in `init.usb.rc`; no WLAN module dependency.
+- **Bluetooth toggle**: `bluetooth-power.c` is built-in
+  (`CONFIG_MSM_BT_POWER=y`) and its compiled object has no cnss/icnss
+  references.  `CONFIG_CNSS` is **not set**, so the
+  `#if defined(CONFIG_CNSS) && defined(CONFIG_CLD_LL_CORE)` `cnss_get_platform_cap`
+  path compiles to the `#else` returning `false`.  `CONFIG_RFKILL=y`,
+  `CONFIG_SERIAL_MSM_HS=y`, `CONFIG_MSM_RPM_SMD=y` and
+  `CONFIG_REGULATOR_RPM_SMD=y` are built-in; the BT HAL binaries contain no
+  `wlan`/`cnss`/`icnss`/`qca_cld`/`wil6210` strings.
+- **RPM sampling baseline**: the BT-side request sequence is still valid, but
+  the **aggregate** RPM state is not identical to a stock Android boot.  BT
+  shares `pm8998_s5` with `msm_11ad_proxy`/`wil6210` (`vddio`), `ldoa7/17/25`
+  with `icnss` pin-ctrl consumers (`regulator-l7/17/25-pin-ctrl`), `pm8998_s3`
+  with camera consumers, and clock `rf_clk2_pin` with `icnss`
+  (`cxo_ref_clk_pin`).  `icnss` (`CONFIG_ICNSS=y`, built-in) enables its
+  regulators/clock on WLFW server arrival and, after FW_READY, only keeps them
+  on if a WLAN driver has registered; if `qca_cld3_wlan.ko` fails to load it
+  stays off.  The stock Android B3e capture was taken with WLAN active, so its
+  shared-rail/clock ambient votes are not the XNU BT-only baseline.
+
+Module load timing (vendor 200908 and 201203 init scripts are identical):
+
+| Module | Load point | Failure fatal? |
+| --- | --- | --- |
+| `msm_11ad_proxy.ko` | `init.qcom.rc` `on early-init`, `modprobe` | no (WiGig only) |
+| `wil6210.ko` | depends on `msm_11ad_proxy`; loaded on PCI modalias | no known boot/BT dep |
+| `qca_cld3_wlan.ko` | `init.target.rc` `on boot`, `insmod` | no (Wi-Fi unavailable/retry) |
+
+Boot reference comparison (200908 OPS boot candidate vs 201203 OTA boot
+reference): both have the same page size 4096, header version 0, second size 0,
+**identical ramdisk** (808,882 B gzip; decompressed 1,893,120 B, SHA-256
+`6e8abf40...`, minimal system-as-root cpio with `init` + `verity_key`),
+**identical embedded DTB** (8,345,201 B, SHA-256 `29a50c3e...`, same as
+`img/vendor-kernel.dtb`) and identical cmdline.  The kernel gzip/raw hashes,
+kernel size (21,524,776 vs 21,524,248), `os_version` (`0x14000146` vs
+`0x1400014b`) and total image sizes (22,345,000 vs 22,340,904 B) differ.
+
+Certificate trust (corrected; probe build is not the baseline build):
+
+- Stock 200908 kernel embeds module-signer cert serial `E8E3D2F80E60182B`
+  (DER SHA-256 `61a6b644...`) and it verifies the 200908
+  `qca_cld3_wlan.ko` PKCS#7 signature.
+- Stock 201203 kernel embeds cert serial `F50AC7D69A8E68B0` (DER SHA-256
+  `25cc5e7d...`) and verifies the 201203 `qca_cld3_wlan.ko`.
+- Rebuilt baseline cert SHA-256 `4f8e5fd6...`, key-id/serial
+  `D06CB844D9E22DAA...` (modinfo prefix `D0:6C:B8:...`).
+- Rebuilt probe cert SHA-256 `63a3848b...`, key-id/serial
+  `1045A36E594EF08D...` (modinfo prefix `10:45:A3:6E:59:4E:F0:8D`); the probe
+  `vmlinux` embeds the probe cert, not the baseline cert.
+- `CONFIG_MODULE_SIG_FORCE=y` and `CONFIG_MODVERSIONS=y` stay enabled.
+  Neither rebuilt kernel trusts the stock vendor modules by default.  No
+  private key is required for this audit; full Android compatibility needs a
+  separately reviewed signing-trust plan.  Minimal BT bring-up does not
+  depend on the three WLAN/WiGig modules.
+
+B3e capture correlation and missing evidence:
+
+- Same boot (boot_id SHA-256 `6696eb8b...`, not the current `47b644e2...`),
+  trace clock `global`, window `[1496.970485, 1540.826563]`, 0 drops/overrun.
+- dmesg `RPM req` gives `msg_id` + resource + KVP key/value; trace
+  `rpm_smd_send_active_set` gives the same `msg_id` + resource; they are joined
+  by unique `msg_id` and ±2 ms phase cluster.  `rpm_smd_ack_recvd` gives
+  `ctx/msg_id/errno`; observed `DEADFEED` is a waiter-wake sentinel, not ACK
+  success.  Regulator/clock tracepoints + same-PID/time + phase
+  `regulator_summary` (`vendor:bt_wcn3990` use_count 1→0→1→0) give only
+  phase-level BT consumer attribution.  The 31st candidate `msg_id=29502`
+  (`clk2/id0`) is not a B3d BT resource and is excluded; 30 BT transactions
+  remain (OFF 10 + ON 10 + OFF 10).
+- Missing (blocked offline): strict ACK proof needs same-boot
+  `wait_enter/wait_ret` with `call_id/pid/ret`; event-time consumer attribution
+  needs consumer/use_count on regulator/clock events; `msg_id=29502` consumer
+  identity is unknown (comm not captured); absolute XNU shared-rail baseline is
+  not B3e.  Next minimal action is to replay B3e as BT-consumer-only and flag
+  shared icnss/wil6210/camera consumers; a new same-boot instrumented capture
+  is only for strict ACK/consumer proof and needs separate authorization.
+
+## XNU AP FIFO handoff (R3)
+
+The same-boot Android trace can establish only the Android RPM-SMD behavior.
+It cannot prove that the preceding XBL/ABL/UEFI/TZ user of the shared AP FIFO
+exited or released ownership before XNU.  The local 200908 boot-chain audit
+(`img/a7-boot-handoff-20261228/boot-handoff-audit.json`) found static XBL/TZ
+artifacts and a static TZ dispatcher with no per-range VMID/owner query; it
+reports `ownership=unknown`, `runtime_owner_evidence_present=false`, and
+`share_reclaim_allowed=false`.
+
+The only local **same-boot boot-chain channel** found is the official Q10
+`drivers/misc/bootloader_log.c` `/proc/bootloader_log` procfs interface.  It
+maps the DT `bootloader_log_mem@9fff7000` region (DT size 1 MiB; XBL AddMem
+names a 32 KiB Log Buffer, unresolved), and the historical Android dmesg
+(lines 206-207) confirms `XCB bootloader_log_probe` / `bootloader_log!` in
+that older boot.  In the current online Android boot, the unprivileged
+`adb shell` received `Permission denied` for `/proc/bootloader_log`, so it was
+**not read and no raw content was saved**.  Its content is unknown; it may or
+may not contain the exact AP FIFO
+`0x778000/0x7000`, index `0x778204/0x778900`, owner and release/cleanup
+record, and a nonce proving same boot.  The next safe, separately authorized
+step is therefore a same-boot read-only `cat /proc/bootloader_log` (with
+revised redaction/length handling), not an XNU direct mapping.
+
+If that existing interface lacks the required named FIFO/owner/cleanup fields,
+the shortest missing upstream artifact remains a same-boot record or an
+independently reviewed security-world/XPU query.  UEFI memory map, empty
+queues/indices, pmap state, TZ strings, static XBL/TZ strings, and Android ACK
+results are insufficient; R3 stays paused and production remains closed.
+
+## UEFI DXE RPM handoff producer audit (2026-12-29, offline)
+
+Static evidence is recorded in `uefi-rpm-handoff-audit-20261229.json`.  The
+packaged UEFI FD (`95fcebb2...`) expands to a DXE blob (`0da47f67...`) that
+contains exactly one `GlinkDxe.efi` (`7937a8bb...`) and one `NpaDxe.efi`
+(`c5b1549f...`).  Both drivers register `gEfiEventExitBootServicesGuid`
+callbacks:
+
+- GlinkDxe's callback at `0x4c18` constructs the 48-byte
+  `GLINK_SSR_DO_CLEANUP("apss")` message, opens `glink_ssr`, submits it with
+  `glink_txv`, and polls; it neither writes a same-boot handoff record nor
+  reads/validates `cleanup_done`, the AP FIFO indices, or other writers.
+- NpaDxe's callback at `0x1548` closes its GLINK channel (GlinkDxe protocol
+  vtable `+0x20` -> `glink_close`) and uninstalls its protocols.  It is a real
+  RPM client, but this static path does not prove that in-flight RPM requests
+  drained or that a remote completion was observed.
+- Both depex records are TRUE; callback order and TZ/HYP exclusivity remain
+  unproven.  A2b.23's successful VERSION/OPEN exchange proves reachability at
+  that time, not ownership.
+
+Therefore the packaged UEFI cleanup callbacks are a candidate producer, not a
+same-boot proof.  Do not enable the Native VERSION/OPEN path from this
+evidence.  The next sound step is an instrumented/reviewed UEFI record (boot
+nonce, FIFO base/range, four indices/state, last owner, cleanup result,
+ordered timestamp) passed through an agreed ADT/SMEM location; XNU should keep
+its verifier default-off and reject missing/mismatched records.  No SCM,
+RPM/SSR, power, pin or Data action is implied by this audit.
+
+### R2.14 deep control-flow and DxeCore dispatch audit (2026-12-29)
+
+`uefi-rpm-handoff-deep-audit-20261229.json` (SHA-256
+`d8e4906b32ea6cfe8a84aff1185c6dede6299bb4dac964524f4624787dccc58b`) records
+the deeper follow-up:
+
+- GlinkDxe's `glink_ssr` open configuration supplies only a state callback
+  (`0x4c0c`, writes the event word to the stack state; 0 = connected) and
+  no-op data/tx callbacks.  The callback does not queue an RX intent
+  (`glink_queue_rx_intent` is not called), does not call `glink_close`, has
+  no timeout around either loop, and never parses/validates a `cleanup_done`
+  message.  The post-`glink_txv` loop only tests the low byte returned by a
+  transport poll helper; a nonzero byte (event or error) is treated only as
+  an exit condition.  It cannot distinguish local TX acceptance, a matching
+  APSS `CLEANUP_DONE`, timeout, or channel close.
+- The used DxeCore is exact-rebuildable: embedded DxeCore is 344,064 bytes
+  at expanded-DXE offset `0x40c`, SHA-256 `9369a8f9...`, matching the
+  `DEBUG_CLANG38` build output from the `edk2-msm8998-186b2512` feed
+  (`c4cf20d`, EDK2 `e7aac7fc13`, edk2-platforms `35a84b18`).  Relevant map
+  RVAs are CoreExitBootServices `0x2bc0`, CoreCreateEventEx `0x40f0`,
+  CoreDispatchEventNotifies `0x4130`, CoreNotifyEvent `0x42b0`,
+  CoreNotifySignalList `0x4360`, CoreSignalEvent `0x4490`.
+- `CoreTerminateMemoryMap` runs before the ExitBootServices group is
+  signalled.  Event creation inserts signal events at the head of
+  `gEventSignalQueue`; `CoreNotifySignalList` queues them in that order and
+  `CoreReleaseEventLock`/`CoreRestoreTpl` dispatch them.  Both callbacks use
+  TPL 8, so equal-TPL callbacks run in reverse registration order.  Under
+  this build NpaDxe must initialize after GlinkDxe because it locates the
+  Glink protocol first; its callback therefore runs before GlinkDxe's.  The
+  callback return is void and is discarded by CoreDispatchEventNotifies.
+- A truthful default-off producer needs a buffer allocated before the final
+  memory map, an idempotent response to EBS retries, and a DarwinBoot
+  post-EBS copy into a pre-existing ADT placeholder before `DarwinEnter`.
+  The feed has DxeCore source but only prebuilt GlinkDxe/NpaDxe binaries;
+  GLinkLib/Npa source is missing.  A separate observer driver cannot obtain
+  GlinkDxe's private `glink_ssr` result, so no truthful producer can be
+  built from this feed alone.  The shortest missing path is the reviewed
+  vendor GLinkLib/Npa source or a platform-provided same-boot record.

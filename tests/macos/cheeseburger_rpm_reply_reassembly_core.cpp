@@ -375,7 +375,7 @@ int main()
         assert(mx.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable, 1u));
 
         MxStepResult step = mx.step(false, 0u);
-        assert(step.status == MxStepStatus::Submitted && step.message_id == 1u);
+        assert(step.status == MxStepStatus::Submitted && step.message_id == 2u);
         assert(raw.accepted_writes == 1u);
         const std::vector<uint8_t> reply1 = innerReply(step.message_id);
         RpmOwnerDispatchResult r =
@@ -399,7 +399,7 @@ int main()
         assert(mx.ackCount() == 1u && d.repliesConsumed() == 1u);
 
         step = mx.step(false, 2u);
-        assert(step.status == MxStepStatus::Submitted && step.message_id == 2u);
+        assert(step.status == MxStepStatus::Submitted && step.message_id == 3u);
         assert(step.key == MxKey::Enable && raw.accepted_writes == 2u);
         const std::vector<uint8_t> reply2 = innerReply(step.message_id);
         r = sendChunks(d, 9u, reply2.data(), 20u, 0u);

@@ -61,7 +61,7 @@ class CheeseburgerGpuA2B25Tests(unittest.TestCase):
                       'kXnuSingleOwnerClaimReady, kPredecessorHandoffProven',
                       'if (gA2b24GateResult.decision ==',
                       'w1RpmA2b24HandshakeOnce();',
-                      'RpmHandshakeOnlyRunner runner(',
+                      'rpmsharedport::RpmProductionHandshakeRunner runner(',
                       'w1RpmA2b24PortOpen',
                       'w1RpmA2b24PortClose'):
             self.assertIn(token, native)
@@ -99,7 +99,7 @@ class CheeseburgerGpuA2B25Tests(unittest.TestCase):
             self.assertIn('W1RpmAccessScope access(', body, name)
         self.assertEqual(native.count('static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;'),
                          1)
-        self.assertIn('RpmHandshakeOnlyRunner runner(\n        w1RpmOwnerSession',
+        self.assertIn('rpmsharedport::RpmProductionHandshakeRunner runner(\n        gRpmSharedEntry, state.port, 5000000ull)',
                       native)
         self.assertIn('static unsigned w1RpmSendFrame(', native)
         self.assertIn('0x17911008', native)

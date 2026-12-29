@@ -1,6 +1,7 @@
 """Static wiring checks for the cheeseburger S3320/PM8998 input driver."""
 from pathlib import Path
 import re
+import sys
 import tomllib
 import unittest
 
@@ -29,6 +30,10 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         expected_sources = {
             'NativeCheeseburgerInput.cpp', 'CheeseburgerInputCore.h',
             'CheeseburgerPmicCore.h', 'CheeseburgerMssLoadCore.h',
+            'CheeseburgerMssAuthCore.h', 'CheeseburgerMssPlanCore.h',
+            'CheeseburgerMssRehearsalCore.h',
+            'CheeseburgerRpmSessionArbiter.h',
+            '../CheeseburgerUfs/CheeseburgerModemManifest.h',
             'CheeseburgerMmio.h', 'CheeseburgerQup.h',
             'CheeseburgerTouch.h', 'CheeseburgerPmic.h', 'CheeseburgerBattery.h',
             'CheeseburgerHaptics.h', 'CheeseburgerTorch.h',
@@ -38,17 +43,22 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerGpuA2A2Core.h', 'CheeseburgerGpuA2A2.h',
             'CheeseburgerGpuA2A3Core.h', 'CheeseburgerGpuA2A3.h',
             'CheeseburgerGpuA2BCore.h', 'CheeseburgerGpuA2B.h',
-            'CheeseburgerRpmMxCore.h', 'CheeseburgerRpmRxDispatchCore.h',
+            'CheeseburgerRpmV0Core.h', 'CheeseburgerRpmMxCore.h',
+            'CheeseburgerRpmRxDispatchCore.h',
             'CheeseburgerRpmReplyReassemblyCore.h',
             'CheeseburgerRpmRingCore.h', 'CheeseburgerRpmOwnerSessionCore.h',
             'CheeseburgerGpuA2B24Core.h',
-            'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmOwnerCore.h',
+            'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmSharedEntryCore.h',
+            'CheeseburgerRpmProductionPortCore.h',
+            'CheeseburgerRpmOwnerCore.h',
             'CheeseburgerSharedRpmOwnerCore.h', 'CheeseburgerGpuProviderResult.h',
             'CheeseburgerGpuSupplyCore.h',
             'CheeseburgerGpuPowerLeaseCore.h',
             'CheeseburgerPmic8005ProviderCore.h',
             'CheeseburgerGpuPmic8005LeaseAdapter.h',
             'CheeseburgerPmic8005SpmiWriteCore.h',
+            'CheeseburgerRpmSessionArbiter.h',
+            'CheeseburgerRpmSessionSlot.h',
             'CheeseburgerGpuA2B3Core.h', 'CheeseburgerGpuA2B3.h',
             'CheeseburgerGpuA2B4Core.h', 'CheeseburgerGpuA2B4.h',
             'CheeseburgerGpuA2B7Core.h', 'CheeseburgerGpuA2B7.h',
@@ -640,13 +650,17 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         test = (ROOT / 'tests/macos/cheeseburger_mss_load_core.cpp').read_text(encoding='utf-8')
         for token in ('ShareHlosAndMss', 'ReturnSharedToHlos', 'ReturnMssToHlos',
                       'HandoffSharedToMss', 'MbaReturnPending', 'ModemReturnPending',
-                      'ScmOwnership::Unknown', 'confirmedOwnership',
-                      'ScmOwnership::HlosOnly', 'onAuthTimeout'):
+                      'ScmOwnership::Unknown', 'OwnershipEvidence',
+                      'validateOwnershipEvidence', 'MissingSource',
+                      'PartialCoverage', 'DifferentBoot', 'Stale',
+                      'OwnershipMismatch', 'ScmOwnership::HlosOnly',
+                      'onAuthTimeout'):
             self.assertIn(token, header)
         for token in ('ShareReclaimFlow', 'MssLoadFlow', 'SharedRollbackPending',
                       'CompleteAuthFailedReturned', 'CompleteMssOwned',
-                      'MbaReturnResult', 'onAuthAmbiguous', 'unprovenOwnership',
-                      'ScmOwnership::Unknown'):
+                      'MbaReturnResult', 'onAuthAmbiguous', 'validEvidence',
+                      'missingSource', 'partial', 'conflict', 'stale',
+                      'differentBoot', 'wrongOwner'):
             self.assertIn(token, test)
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         self.assertIn('#include "CheeseburgerMssLoadCore.h"', source)
@@ -661,7 +675,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
     def test_w1_rpm_version_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
         header = (INPUT_DIR / 'CheeseburgerSmemProbe.h').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 34', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 17 && sample >= 2) w1RpmVersion(sample);', source)
         for token in ('CB-WU n=%u rc=', 'CB-WU n=2 gate=', 'CB-WU n=%u ackSend=',
                       'w1RpmSendFrame(', 'w1RpmIrqMap()'):
@@ -675,7 +689,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_open_probe_is_bounded_and_logged(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 34', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 18 && sample >= 2) w1RpmOpen(sample);', source)
         for token in ('CB-WV', 'w1RpmTxAppend(', 'w1RpmOpenPoll(',
                       'w1RpmReadToc(', 'openSend=', 'localOpenAck=',
@@ -909,7 +923,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_rpm_voltage_vote_probe_is_bounded_and_gated(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
-        self.assertIn('probe >= 1 && probe <= 34', source)
+        self.assertIn('probe >= 1 && probe <= 36', source)
         self.assertIn('if (probe == 20 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 20 && sample == 4) w1RpmVote(sample);', source)
         for token in ('w1RpmVote(', 'w1RpmVoteRequest(', 'w1RpmVoteSent',
@@ -969,25 +983,41 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
 
     def test_w1_mss_mba_start_is_gated_and_bounded(self):
         source = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(encoding='utf-8')
+        auth_core = (INPUT_DIR / 'CheeseburgerMssAuthCore.h').read_text(encoding='utf-8')
         builder = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
-        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 34;', source)
+        self.assertIn('#include <libkern/crypto/sha2.h>', source)
+        self.assertIn('#include "CheeseburgerMssAuthCore.h"', source)
+        self.assertIn('const bool mbaStartMode = probe >= 23 && probe <= 35;', source)
+        self.assertIn('#include "CheeseburgerMssPlanCore.h"', source)
+        plan_core = (INPUT_DIR / 'CheeseburgerMssPlanCore.h').read_text(encoding='utf-8')
+        for token in ('compileLoadPlan', 'validateMemoryEvidence', 'kTargetBase',
+                      'OutsideFull', 'OutsideOverlap', 'PayloadOverlap', 'XnuOverlap',
+                      'kBoardReserved', 'CheeseburgerModemManifest.h'):
+            self.assertIn(token, plan_core)
         self.assertIn('if (mbaStartMode && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1RpmVote(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssClockEnable(sample);', source)
         self.assertIn('if (mbaStartMode && sample == 4) w1MssProxyClockVotes(sample);', source)
-        self.assertIn('w1MssMbaStart(sample, probe == 24 || probe == 29 || probe == 30,\n'
-                      '                                  probe >= 25 && probe <= 27, probe == 26, probe == 27,\n'
-                      '                                  probe == 28 || (probe >= 31 && probe <= 34),\n'
-                      '                                  probe == 29 || probe == 30, probe == 30,\n'
-                      '                                  probe >= 31 && probe <= 34,\n'
-                      '                                  probe >= 32 && probe <= 34,\n'
-                      '                                  probe == 33 || probe == 34, probe == 34);', source)
+        self.assertIn('if (!a2b14_guard_selected &&', source)
+        self.assertIn('PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)', source)
+        self.assertIn('const bool rpmHandshakeOnly = probe == 18;', source)
+        self.assertIn('if (probe == 36) {', source)
+        self.assertIn('w1MssPlanPreflight();', source)
+        self.assertIn('CB-MP n=1 done ok=1 reason=ok', source)
+        for token in ('const unsigned mdtAuthProfile = probe == 34 ? 1u :',
+                      '(probe == 35 ? 2u : 0u);',
+                      'probe == 28 || (probe >= 31 && probe <= 35),',
+                      'probe >= 31 && probe <= 35,',
+                      'probe >= 32 && probe <= 35,',
+                      'probe == 33 || probe == 34 || probe == 35,',
+                      'mdtAuthProfile);'):
+            self.assertIn(token, source)
         start = source.index('static void w1MssMbaStart')
         end = source.index('static void w1MssClocks', start)
         function = source[start:end]
         for token in ('CB-AA', 'mba blocked clocks=', 'mba unavailable',
                       'mba bad-size=', 'mba bad-magic=', 'mba blocked overlap=',
-                      'cb_mba_image', 'cb_mba_image_end', '0x464c457fu',
+                      'mbaImage', 'mbaImageEnd', '0x464c457fu',
                       '0x04080000ULL', '0x04180000ULL', '0x00179000ULL',
                       '0x94500000ULL', 'kMbaBytes = 0x200000U',
                       'pre q6 reset=', 'pre rmb image=', 'copy=%u',
@@ -1004,32 +1034,39 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'CB-AQ n=4 halt-modem', 'earlyRmb', 'CB-AJ n=4 s0', 'CB-AJ n=4 s%u',
                       'lateRmb', 'CB-AK n=4 s%u', 'CB-AK n=4 rmb-done', 'IOSleep(1)',
                       'postReady', 'CB-AL n=4 ready', 'CB-AL n=4 alive', 'CB-AL n=4 chg',
-                      'CB-AL n=4 obs-done', 'CB-AL n=4 not-ready',
-                      'mdtAuth', 'CB-AM n=4 ready', 'CB-AM n=4 not-ready', 'w1MssMdtAuth(rmb)',
+                      'CB-AL n=4 obs-done', '%s n=4 not-ready',
+                      'mdtAuthProfile', 'profile200908', 'authTag', 'aliveTag',
+                      'w1MssAuthImagesValid(profile200908',
+                      'CB-AN n=4 auth profile=200908',
+                      '%s n=4 ready', 'w1MssMdtAuth(rmb, profile200908)',
+                      'cb_mba_200908_image', 'cb_modem_mdt_200908_image',
                       'us >= static_cast<uint64_t>(lateMs[next]) * 1000u',
                       'kMbaBase + 0x100000ULL', 'staticPhys'):
             self.assertIn(token, function)
         # The MODEM.MDT branch must return before the old Q6 read path.
         mdt_branch = function.index('} else if (mdtAuth) {')
-        mdt_call = function.index('w1MssMdtAuth(rmb);', mdt_branch)
+        mdt_call = function.index('w1MssMdtAuth(rmb, profile200908);', mdt_branch)
         mdt_return = function.index('return;', mdt_call)
         old_exec = function.index('CB-AG n=4 exec-release', mdt_return)
         self.assertLess(mdt_return, old_exec)
-        # The new helper is RMB-only and uses the stock 2 MiB pil_mba_mem layout.
+        # The authentication helper is RMB-only and selects the same-version blob pair.
         helper_start = source.index('static void w1MssMdtAuth')
         helper_end = source.index('}  // namespace', helper_start)
         helper = source[helper_start:helper_end]
-        for token in ('CB-AM n=4 mdt unavailable', 'cb_modem_mdt_image',
-                      'cb_modem_mdt_image_end', '8412u', '0x94600000ULL',
-                      '0x3000ULL', '0x100000ULL', '0x200000ULL',
-                      'argsOverlap', 'low32', 'CB-AM n=4 copy',
-                      'cbScmAssignMba(kMdtBase, kMdtTransferBytes)',
+        for token in ('const char *tag = use200908 ? "CB-AN" : "CB-AM";',
+                      'cb_modem_mdt_200908_image', 'cb_modem_mdt_200908_image_end',
+                      'cb_modem_mdt_image', 'cb_modem_mdt_image_end',
+                      '8412u', '0x94600000ULL', '0x3000ULL', '0x100000ULL',
+                      '0x200000ULL', 'argsOverlap', 'low32',
+                      'mssauth::kFirmware200908Profile', 'mssauth::kLegacy201203Profile',
+                      'mssauth::validateMdtLayout',
+                      'n=4 mdt unavailable', 'n=4 mdt bytes=%u magic=%x ph=%u/%u/%u entry=%x ok=%u',
+                      'n=4 copy', 'cbScmAssignMba(kMdtBase, kMdtTransferBytes)',
                       'cbScmAssignMssToHlos(kMdtBase, kMdtTransferBytes)',
                       'writeMmio(rmb, 0x18u, 0u)',
                       'writeMmio(rmb, 0x10u, static_cast<uint32_t>(kMdtBase))',
-                      'writeMmio(rmb, 0x08u, 0x01u)',
-                      'readMmio(rmb, 0x0cu)',
-                      'status == 0x03u', 'timedOut', 'CB-AM n=4 done'):
+                      'writeMmio(rmb, 0x08u, 0x01u)', 'readMmio(rmb, 0x0cu)',
+                      'status == 0x03u', 'timedOut', 'n=4 done'):
             self.assertIn(token, helper)
         self.assertNotIn('readMmio(q6', helper)
         self.assertNotIn('writeMmio(q6', helper)
@@ -1063,17 +1100,72 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         for token in ('civac', 'smc #0', '0x1117u', 'kScmVmidHlos = 0x03u',
                       'kScmVmidMssMsa = 0x0fu', 'kScmPermRead = 0x04u',
                       'kScmPermWrite = 0x02u', 'kScmPermExec = 0x01u', '0x02000000u',
-                      'cbScmAssignMssToHlos', 'w1MssMdtAuth'):
+                      'cbScmAssignMssToHlos', 'w1MssMdtAuth', 'w1MssAuthImagesValid',
+                      'SHA256_Init', 'SHA256_Update', 'SHA256_Final',
+                      'mssauth::classifyPair', 'mssauth::validateMdtLayout'):
             self.assertIn(token, helpers)
+        for token in ('kFirmware200908Profile', 'kLegacy201203Profile',
+                      'Mixed', 'Firmware200908', 'Legacy201203',
+                      'validateMdtLayout', 'sumFilesz', 'spanEnd'):
+            self.assertIn(token, auth_core)
         for token in ('CHEESEBURGER_MBA_IMAGE', 'CHEESEBURGER_MODEM_MDT',
-                      'MODEM_MDT_SHA256', '.incbin',
-                      'CheeseburgerMbaImage.o', 'CheeseburgerModemMdtImage.o',
-                      'extra_object', 'mdt_object',
-                      'mba_image_embedded', 'modem_mdt_image_embedded',
-                      'modem_mdt_image_sha256',
-                      'f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1'):
+                      'CHEESEBURGER_MBA_200908_IMAGE', 'CHEESEBURGER_MODEM_MDT_200908',
+                      'CHEESEBURGER_MODEM_B00_200908', 'CHEESEBURGER_MODEM_B01_200908',
+                      'mixed firmware profiles are mutually exclusive in one image',
+                      'cheeseburger_mss_auth_profile', 'validate_bundle',
+                      '.incbin', 'CheeseburgerMbaImage', 'CheeseburgerModemMdtImage',
+                      'CheeseburgerMba200908Image', 'CheeseburgerModemMdt200908Image',
+                      'extra_objects', 'mba_image_embedded', 'modem_mdt_image_embedded',
+                      'mba_200908_image_embedded', 'modem_mdt_200908_image_embedded',
+                      'mss_auth_profile', 'mss_auth_profile_verified',
+                      'mss_auth_profile_report', 'mss_auth_embedded_blobs'):
             self.assertIn(token, builder)
 
+    def test_mss_auth_profiles_reject_mixed_versions(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import cheeseburger_mss_auth_profile as profiles
+        old = profiles.PROFILES['201203']
+        new = profiles.PROFILES['200908']
+        self.assertEqual(profiles.identify_bundle(old['mba_sha256'], old['mdt_sha256'],
+                                                  old['b00_sha256'], old['b01_sha256']), '201203')
+        self.assertEqual(profiles.identify_bundle(new['mba_sha256'], new['mdt_sha256'],
+                                                  new['b00_sha256'], new['b01_sha256']), '200908')
+        for mba, mdt, b00, b01 in (
+                (old['mba_sha256'], new['mdt_sha256'], None, None),
+                (new['mba_sha256'], old['mdt_sha256'], None, None),
+                (new['mba_sha256'], new['mdt_sha256'], old['b00_sha256'], new['b01_sha256']),
+                (old['mba_sha256'], old['mdt_sha256'], new['b00_sha256'], old['b01_sha256'])):
+            with self.assertRaises(profiles.ProfileError) as caught:
+                profiles.identify_bundle(mba, mdt, b00, b01)
+            self.assertEqual(caught.exception.code, 'mixed-version')
+        self.assertEqual(new['sum_filesz'], 56674141)
+        self.assertEqual(new['sum_memsz'], 116483561)
+        self.assertEqual(old['sum_filesz'], 56674085)
+        self.assertNotEqual(new['mba_sha256'], old['mba_sha256'])
+        self.assertNotEqual(new['mdt_sha256'], old['mdt_sha256'])
+
+    def test_mss_auth_profiles_validate_real_rescue_inputs_when_present(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import cheeseburger_mss_auth_profile as profiles
+        new_dir = (ROOT.parent /
+                   'img/ab-runs/a3-inspect-923d3616-20261227-1715/'
+                   'offline-rescue-200908/extracted-200908')
+        if not new_dir.is_dir():
+            self.skipTest('external 200908 rescue inputs are not present on this host')
+        read = lambda name: (new_dir / name).read_bytes()
+        report = profiles.validate_bundle(
+            '200908', read('MBA.MBN'), read('MODEM.MDT'),
+            read('MODEM.B00'), read('MODEM.B01'), require_split=True)
+        self.assertTrue(report['split_mdt']['b00_b01_equals_mdt'])
+        self.assertEqual(report['layout']['loadable_segments'], 28)
+        self.assertEqual(report['layout']['file_segments'], 25)
+        self.assertEqual(report['layout']['span_start'], 0x8d000000)
+        self.assertEqual(report['layout']['span_end'], 0x94000000)
+        with self.assertRaises(profiles.ProfileError) as caught:
+            profiles.validate_bundle(
+                '200908', read('MBA.MBN'), (ROOT.parent / 'img/wifi-fpd/nonhlos/MODEM.MDT').read_bytes(),
+                read('MODEM.B00'), read('MODEM.B01'), require_split=True)
+        self.assertEqual(caught.exception.code, 'mixed-version')
 
     def test_gpu_a2b19_owner_dispatch_is_pure_and_wired_for_host_only(self):
         core = (INPUT_DIR / 'CheeseburgerRpmOwnerDispatchCore.h').read_text(

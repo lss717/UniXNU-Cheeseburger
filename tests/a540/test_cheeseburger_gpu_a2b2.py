@@ -14,6 +14,7 @@ def read(relative):
 class CheeseburgerGpuA2B2Tests(unittest.TestCase):
     def setUp(self):
         self.rpm = read('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h')
+        self.rpm_v0 = read('drivers/CheeseburgerInput/CheeseburgerRpmV0Core.h')
         self.supply = read('drivers/CheeseburgerInput/CheeseburgerGpuSupplyCore.h')
         self.rpm_test = read('tests/macos/cheeseburger_rpm_mx_core.cpp')
         self.supply_test = read('tests/macos/cheeseburger_gpu_supply_core.cpp')
@@ -23,14 +24,17 @@ class CheeseburgerGpuA2B2Tests(unittest.TestCase):
     def test_pure_core_sources_are_built_but_not_wired(self):
         components = tomllib.loads(read('components.toml'))['component']
         component = next(item for item in components if item['id'] == 'CheeseburgerInput')
-        for name in ('CheeseburgerRpmMxCore.h', 'CheeseburgerGpuSupplyCore.h'):
+        for name in ('CheeseburgerRpmV0Core.h', 'CheeseburgerRpmMxCore.h',
+                     'CheeseburgerGpuSupplyCore.h'):
             self.assertIn(name, component['source_files'])
         build = read('scripts/build-cheeseburger-input.py')
         for tuple_text in (
+                "('cheeseburger_rpm_v0_core', 'CheeseburgerRpmV0Core.h')",
                 "('cheeseburger_rpm_mx_core', 'CheeseburgerRpmMxCore.h')",
                 "('cheeseburger_gpu_supply_core', 'CheeseburgerGpuSupplyCore.h')"):
             self.assertIn(tuple_text, build)
-        for path in ('CheeseburgerRpmMxCore.h', 'CheeseburgerGpuSupplyCore.h'):
+        for path in ('CheeseburgerRpmV0Core.h', 'CheeseburgerRpmMxCore.h',
+                     'CheeseburgerGpuSupplyCore.h'):
             self.assertIn(f"ROOT / 'drivers/CheeseburgerInput/{path}'", build)
         for dead in ('CheeseburgerRpmMxCore.h', 'CheeseburgerGpuSupplyCore.h',
                      'MxVoteManager', 'RpmSingleReaderChannel', 'assessGpuSupply'):
@@ -41,27 +45,34 @@ class CheeseburgerGpuA2B2Tests(unittest.TestCase):
                 self.assertNotIn(hw, header)
 
     def test_shared_mx_protocol_is_strict_and_single_reader(self):
-        for token in ('0x00010009u', '40u', '0x00716572u', '32u',
-                      '0x786d7772u', 'kMxResourceId = 0u',
+        for token in ('40u', '32u', '0x786d7772u', 'kMxResourceId = 0u',
                       '0x6c766c76u', '0x6e657773u', 'kRpmRequestWordCount = 14u',
                       'MxSet::Active', 'MxSet::Sleep', 'MxKey::Level', 'MxKey::Enable',
                       'RpmTransport', 'RpmSingleReaderChannel', 'claim(uint32_t owner)',
                       'owner_ != 0u', 'kMxChannelOwnerToken',
-                      'RpmReplyParseStatus::LengthMismatch',
-                      'RpmReplyParseStatus::MissingMessageId',
-                      'RpmReplyParseStatus::DuplicateMessageId',
+                      'using RpmReplyParseStatus',
                       'reply.message_id != pending_.message_id',
                       'state_ = MxState::Unknown', 'ack-timeout',
                       'state_ = MxState::Rejected', 'reply-rejected',
                       'cx_hold_active', 'cx-hold-active',
                       'desiredFor(MxSet set, MxKey key)',
                       'd.value > desired', 'takeMessageId()',
-                      '0xffffffffu', 'MxBaselineSource', 'OwnerBoot',
+                      'MxBaselineSource', 'OwnerBoot',
                       'OwnerReconciled', 'HistoricalAck', 'SoftwareCache',
                       'VoltageReadback', 'mxBaselineSourceAuthoritative',
                       'MxCellState', 'cellState(', 'baseline-unknown',
-                      'request-value-invalid', 'buildMxRequest'):
+                      'request-value-invalid', 'buildMxRequest',
+                      'v0::buildRpmV0GlinkRequest', 'v0::parseRpmV0Reply'):
             self.assertIn(token, self.rpm)
+        for token in ('0x00010009u', '0x00716572u', '0x2367736du',
+                      '0x00727265u', 'kRequestOverheadBytes = 20u',
+                      'kFifoAlignmentBytes = 8u', 'kFirstWireMessageId = 2u',
+                      'RpmReplyParseStatus::LengthMismatch',
+                      'RpmReplyParseStatus::MissingMessageId',
+                      'RpmReplyParseStatus::DuplicateMessageId',
+                      'buildRpmV0GlinkRequest', 'parseRpmV0Reply',
+                      'RpmV0WireIdAllocator', '0xffffffffu'):
+            self.assertIn(token, self.rpm_v0)
         for token in ('384U', '128U', 'baseline-unknown', 'WrongMessageIdIgnored',
                       'InvalidReplyIgnored', 'DuplicateAckIgnored', 'LateAckIgnored',
                       'ReplyRejected', 'request-submit-failed', 'cx-hold-active',

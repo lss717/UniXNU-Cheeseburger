@@ -1,0 +1,90 @@
+{
+  "capture_boot": {
+    "adb_target": "16149951",
+    "boot_id_sha256_end": "47b644e2007a5e4f5b9de463e410c256243939d84318ea283c73ce2b73508b29",
+    "boot_id_sha256_start": "47b644e2007a5e4f5b9de463e410c256243939d84318ea283c73ce2b73508b29",
+    "collection": "unprivileged adb shell, read-only, no su",
+    "host_time_end": "2026-12-29 16:52:09 +08:00",
+    "host_time_start": "2026-12-29 16:50:20 +08:00",
+    "same_boot_id": true
+  },
+  "device_build": {
+    "bootimage_fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "device": "OnePlus5",
+    "display_id": "ONEPLUS A5000_24_200908",
+    "fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "hardware": "qcom",
+    "incremental": "2009080001",
+    "model": "ONEPLUS A5000",
+    "verified_boot_state": "orange"
+  },
+  "judgments": {
+    "current_boot_partition": "unknown: unprivileged ADB cannot read /dev/block/by-name/boot; exact hash and length not verified",
+    "current_running_kernel": "4.4.205-perf+ build 2020-12-03; exact Linux version string matches 201203 OTA boot reference, not 200908 OPS boot candidate",
+    "current_userspace_build": "2009080001 fingerprint; kernel build differs from userspace package build label",
+    "historical_b3e": {
+      "boot_id_sha256": "6696eb8b27f83d28f0bfd77acbf271ed5cd42babce8b626b71822118485bdd3b",
+      "conclusion": "current metadata cannot retroactively identify the historical B3e boot; keep B3e kernel identity separate",
+      "same_boot_as_current": false
+    },
+    "probe_build_decision": {
+      "build_now": false,
+      "ready_for_next_compile_review": true,
+      "reason": "Current running kernel build string matches 201203 OTA 4.4.205 reference and config hash matches stock config. Official Q10 source, GCC 4.9 toolchain, and vendor module vermagic/MODVERSIONS evidence are prepared, but unprivileged ADB could not read the installed boot partition or FDT, and current-kernel signing key/exported-symbol CRCs are not verified."
+    }
+  },
+  "kind": "cheeseburger-current-android-kernel-metadata",
+  "running_kernel": {
+    "build_time": "Thu Dec 3 03:34:06 CST 2020",
+    "compiler": "gcc 4.9.x 20150123 (prerelease)",
+    "config_flags": {
+      "CONFIG_BPF_EVENTS": null,
+      "CONFIG_BPF_SYSCALL": "n",
+      "CONFIG_DEBUG_INFO_BTF": null,
+      "CONFIG_FTRACE": "y",
+      "CONFIG_FUNCTION_TRACER": "n",
+      "CONFIG_IKCONFIG": "y",
+      "CONFIG_IKCONFIG_PROC": "y",
+      "CONFIG_KPROBES": "n",
+      "CONFIG_KPROBE_EVENTS": null,
+      "CONFIG_MODULES": "y",
+      "CONFIG_MODULE_SIG": "y",
+      "CONFIG_MODULE_SIG_FORCE": "y",
+      "CONFIG_MODVERSIONS": "y",
+      "CONFIG_PERF_EVENTS": "y",
+      "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": "y",
+      "CONFIG_TRACEPOINTS": "y",
+      "CONFIG_TRACING": "y"
+    },
+    "config_gz_bytes": 31019,
+    "config_gz_sha256": "639ced4a667f5e0eb6c8dcf6580fe50e76422f5501025b93f64c3bbf62c9ac6a",
+    "config_raw_bytes": 136943,
+    "config_raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+    "config_raw_sha256_matches_ops_200908": true,
+    "config_raw_sha256_matches_ota_201203": true,
+    "kernel_release": "4.4.205-perf+",
+    "matches_200908_ops_boot_linux_version": false,
+    "matches_201203_ota_boot_linux_version": true,
+    "proc_version": "Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020",
+    "uname": "Linux localhost 4.4.205-perf+ #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020 aarch64"
+  },
+  "schema": 1,
+  "unreadable_or_permission_denied": {
+    "boot_partition_exact_22345000": {
+      "command": "adb -s 16149951 exec-out dd if=/dev/block/by-name/boot bs=22345000 count=1",
+      "expected_exact_length": 22345000,
+      "reason": "unprivileged adb shell cannot read /dev/block/by-name/boot; no su attempted",
+      "returncode": 0,
+      "status": "unknown-permission-denied",
+      "stderr_bytes": 0,
+      "stdout": "dd: /dev/block/by-name/boot: Permission denied",
+      "stdout_bytes": 47
+    },
+    "devicetree_model_compatible": "Permission denied for unprivileged adb shell",
+    "proc_bootloader_log": "Permission denied for unprivileged adb shell via ls -l; content not read",
+    "proc_cmdline": "Permission denied for unprivileged adb shell",
+    "proc_modules": "empty output (0 bytes) from cat /proc/modules; cannot conclude modules absent from vendor partition",
+    "sys_firmware_fdt": "Permission denied for unprivileged adb shell",
+    "vendor_modules": "ls reported Permission denied for qca_cld3_wlan.ko, wil6210.ko, modules.dep, msm_11ad_proxy.ko, modules.alias; no modules hashed"
+  }
+}

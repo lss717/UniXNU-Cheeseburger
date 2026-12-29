@@ -19,11 +19,21 @@ Only the known PVT1 reference tree and XML prelink format are supported.
 
 ## W1 offline
 
-Compile tests/discovery.c as C11 and run it. Supply only reassembled QRTR control
-messages to wlfw_observe after verifying the transport format. Initialize one zeroed
-peer per remote and instance. Clear it on remote restart or channel loss.
-No hardware transport, firmware readiness or network interface is provided here.
-Next check the MPSS SMEM layout and actual IPCRTR wire format before attaching a reader.
+Compile tests/discovery.c, tests/ipcrtr_replay.c, tests/glink_replay.c and
+tests/qmi_register.c as C11 with -Wall -Wextra -Werror and run all four. Supply
+only reassembled QRTR control messages to wlfw_observe after verifying the
+transport format. Initialize one zeroed peer per remote and instance. Clear it
+on remote restart or channel loss with wlfw_transport_reset(); do not infer loss
+from timeouts or stale packets. tests/ipcrtr_replay.c exercises complete 32-byte
+IPCRTR v1 headers plus 20-byte NEW_SERVER/REMOVE_SERVER control payloads only.
+tests/glink_replay.c places the MPSS SMEM-native 16-byte data-fragment header,
+payload and 8-byte FIFO padding below that decoder and feeds only complete
+packets into wlfw_observe_ipcrtr_v1. tests/qmi_register.c runs the first host
+WLFW v01 IND_REGISTER transaction over that path and stops before MSA_MEM_INFO.
+These are host replay tests only: no GLINK MMIO/FIFO, QMI transport, firmware
+readiness or network interface is present.
+tests/build/test_cheeseburger_wlfw_host_replay.py compiles and runs all four C
+tests when a host compiler (CC, PATH or the local Zig tree) is available.
 
 ## Post-frame probe and network A/B test (618ee114)
 
@@ -1018,8 +1028,10 @@ timing sweep.
 
 ## AL — MODEM.MDT metadata authentication (w1=34)
 
-Independent diagnostic, default off (`probe >= 1 && probe <= 34`; w1=1..33
-and no-w1 unchanged). It is tagged `CB-AM` on the wire to avoid reusing AK's
+Independent diagnostic, default off (`probe >= 1 && probe <= 34` at the AL
+commit; the later A4 dispatcher extends the range to 35 while keeping
+`w1=34` on the original 201203 profile). It is tagged `CB-AM` on the wire to
+avoid reusing AK's
 `CB-AL`. It repeats the validated AA→Z clocks/proxy/MBA setup and the split
 CORE_ARES/GFMUX/STOP_CORE sequence, then the same AI/AJ early and late RMB
 samples. Once `pbl==1` and `mba in {1,2}` is observed, it calls
@@ -1131,7 +1143,8 @@ MODEM.Bxx, or wait for `STATUS_AUTH_COMPLETE (0x4)`.
 
 ## AM — offline modem load manifest, DTB/budget audit and next-stage gates
 
-No `w1=35` kernel mode, boot image or device boot was produced in this round.
+No `w1=35` kernel mode, boot image or device boot was produced in this AM
+round; `w1=35` is assigned later to the isolated 200908 A4 profile below.
 The real-segment preflight cannot be made truthful on the current image: the
 25 `MODEM.Bxx` payloads total 56,674,085 bytes and the ABL ramdisk window has
 only 8,384,512 bytes of headroom (see below). A mode that checked only the
@@ -1806,3 +1819,945 @@ format strings and `runModemInspect`/`readModemInspectFile`; the UFS `-Werror`
 compile log is zero bytes. Windows `tests/build/test_cheeseburger*.py` is
 102/102 and the Mac host/driver checks pass. The image is packed but not
 booted; an explicit hardware-test instruction is still required.
+
+## A4 — isolated 200908 MBA/MDT authentication profile (w1=35)
+
+### Old AL audit and retained fallback
+
+The original AL baseline was built at commit
+`f9f32932d94fd0143a4d545e85f7c98bbdcf3331` and packed at
+`E:\WindowsData\Project\ios16\img\ab-runs\wifi-al-persist\cheeseburger-f9f3293-id-20g81-wifi-al-persist.img`
+(81,383,424 B; SHA-256
+`0e64814030748294ecd3ee9636686072936419ea9d5ebccdec64802f4587cfb2`).
+Its payload kernel (`7ef00696b15df4c23cd74f686b9e8911be30d51b63f24f99e27d9e489d1a9bb5`)
+contains the 201203 pair only: MBA.MBN 230,056 B
+`1ed9ea23ed10195763ce5547686d62d3619424e37906785741416ef07ef0e66e`
+once at `0x3aec0`, and MODEM.MDT 8,412 B
+`f1c05dbcbf988d447de30ad7dcb620f029bf13c00940cf8908ae87019500aae1`
+once at `0x73168`; neither 200908 blob occurs in that image. The archived
+`legacy-al-embedded-scan.json` records those counts.
+
+That older builder checked MBA only as an ELF in the 52 B..2 MiB size window
+and recorded its digest without comparing it to a pinned value. It pinned the
+old MDT size/hash, but the runtime `w1MssMdtAuth` checked only the 8,412-byte
+length and the ELF header (`phoff=52`, `phentsize=32`, `phnum=30`,
+`entry=0x8d000000`). It did not prove the MBA digest, the B00+B01 split,
+the 30 program headers or the 28 loadable-segment boundaries. The successful
+`CB-AM` hardware authentication (201203 firmware) therefore cannot be reused
+as evidence for the live 200908 firmware, whose MBA and MDT digests both differ.
+
+The original AL image and the strict A3 200908 verifier image remain outside
+Git as rollback evidence. The A4 change does not alter default build
+behavior or any device partition, and `w1=34` remains the old-profile selector when an old
+AL-equivalent build embeds the 201203 pair. A4 images embed the 200908 pair
+only, so `w1=34` is intentionally rejected on the A4 image.
+
+### Same-version 200908 profile and build gating
+
+New host-side metadata lives in `scripts/cheeseburger_mss_auth_profile.py`
+with the no-firmware header `drivers/CheeseburgerInput/CheeseburgerMssAuthCore.h`.
+The 200908 profile is derived from the audited OEM
+`cheeseburger_23_O.01_200908_repack.zip` rescue image and pins:
+
+- MBA.MBN 230,056 B, SHA-256
+  `1aeb6aad7e5f08d48ce5d5fcef8efd86693a8ef9f718bc68f28b81c006325309`;
+- MODEM.MDT 8,412 B, SHA-256
+  `1f1161b535c3697f87637b21f5b4f6d5f161607909dad357d752eea18cc8ac68`;
+- MODEM.B00 1,012 B, SHA-256
+  `1cf9df57e7b0e107b4dcc14c66ba7652ff51a9fa67ffe2c1e615c9ae19e06917`;
+- MODEM.B01 7,400 B, SHA-256
+  `7308df54fdcc8d609e6170056f4d0f9823132bd1927e0a53a71704bd35193b83`;
+- exact `B00 || B01 == MDT` equality;
+- a 30-entry ELF32 program-header table with 28 loadable segments, 25
+  file-bearing segments, zero-only indices `[15,19,29]`, PH14
+  `filesz=memsz=1188`, PH17 `filesz=15683641, memsz=31154176`, span
+  `0x8d000000..0x94000000`, `sum_filesz=56674141`,
+  `sum_memsz=116483561`, `sum_zero_fill=59809420` and `gap_total=956951`.
+
+The legacy 201203 profile is retained in the same table with its own full
+MBA/MDT/B00/B01 digests, 1196-byte PH14, 15,683,577-byte PH17, `sum_filesz`
+56,674,085, `sum_memsz` 116,479,473, `sum_zero_fill` 59,805,388 and
+`gap_total` 961,039. Both the host validator and runtime `classifyPair()`
+reject old-MBA/new-MDT, new-MBA/old-MDT, unknown digests and partial B00/B01
+inputs. Host tests cover every mixed pair and each layout boundary.
+
+`scripts/build-cheeseburger-input.py` accepts two mutually exclusive input
+sets. The legacy set still uses `CHEESEBURGER_MBA_IMAGE` and
+`CHEESEBURGER_MODEM_MDT` (optional B00/B01). The isolated 200908 set requires
+all four variables `CHEESEBURGER_MBA_200908_IMAGE`,
+`CHEESEBURGER_MODEM_MDT_200908`, `CHEESEBURGER_MODEM_B00_200908` and
+`CHEESEBURGER_MODEM_B01_200908`. With no inputs all four image blob ranges
+remain empty stubs and normal builds are unchanged. With 200908 inputs the
+archive embeds
+`_cb_mba_200908_image`..`_end` and `_cb_modem_mdt_200908_image`..`_end` once
+each; `input-build-report.json` records the profile, B00+B01 equality, layout
+summary and embedded counts.
+
+### Runtime path and safety boundary
+
+`w1=35` is a separate, default-off selector. It validates both embedded blobs
+with runtime SHA-256 and the same 28-segment layout check, logs
+`CB-AN n=4 auth profile=200908 ...`, and then follows the existing AL
+split-release/early-RMB/late-RMB sequence. When `pbl=1` and `mba in {1,2}` is
+observed, it calls the same metadata-only path with the 200908 MDT:
+
+- metadata staging remains `0x94600000/0x3000`, the upper half of the 2 MiB
+  `pil_mba_mem` pool, disjoint from the 1 MiB MBA at `0x94500000`;
+- copy 8,412 bytes, `dsb sy`, read back all bytes, then release the CPU map;
+- one `MEM_PROT_ASSIGN` HLOS→MSS_MSA transfer for only that 0x3000 range;
+- write only RMB `PMI_CODE_LENGTH=0`, `PMI_META_DATA=0x94600000` and
+  `CMD_META_DATA_READY=1`;
+- poll RMB status for at most 10 s, accepting only `0x3` and stopping on a
+  negative value or timeout;
+- attempt exactly one MSS_MSA→HLOS return of the same range and report
+  `ok=1` only when status is 3 and the return rc is 0.
+
+From the STOP_CORE clear onward the path reads only RMB; it never falls back
+to Q6 reads. It adds no SCM operation type, does not share the 112 MiB modem
+range, does not load MODEM.Bxx or start the full baseband, and does not touch
+Data or OTG.
+
+### Offline validation and packed artifact
+
+The A4 implementation is committed as `4b98bbd3` and the digest-initializer
+fix as `6ddda5c3` (`6ddda5c3e6e1dc7d50d9675417153771457d21de`). Mac built the
+audited 200908 profile with `-Werror` object audit passing and all four host
+core tests passing; Windows and Mac each report 110/110 Cheeseburger Python
+tests (Mac's 6 external-sample skips are intentional). The full compile log
+still records the two pre-existing warnings (`CheeseburgerHaptics.h:57` shadow
+and the existing `readyUs/stepMs` narrowing); neither is in the new profile
+or authentication code. The profile-validation report records all pinned
+digests, `b00_b01_equals_mdt=true`, 30 PH / 28 loadable / 25 files and all
+layout totals.
+
+The packed image is outside Git at
+`E:\WindowsData\Project\ios16\img\ab-runs\a4-auth-200908-6ddda5c3-20261227-1929\cheeseburger-6ddda5c3-20g81-a4-auth-200908.img`
+(also mirrored from Mac `/Users/lss/ios16/ab-runs/a4-auth-200908-6ddda5c3-20261227-1929/`):
+81,383,424 B, SHA-256
+`55b7cd323e0dfb344af44313bda792ac23bc7ed90cc8becdf0a655b91241a354`.
+Payload is `677220d9...55a89e`; payload-kernel is
+`689052a1...97b76b22`; pre-pack kernel is `9d533326...e502591`; ADT is
+`3e41f6ec...92f3039`; trust cache is `b49eef61...ba87290` and GPU addon is
+`f67fd641...f1a6a`. The archive is `16f0653c...edcf755b`.
+
+The command line is 994 B + NUL = 995/1024 bytes, with `cufsroot=1`,
+`offline-scaler-cpu=1`, `w1=35`, and no `cufsmodem=1`,
+`cufsmodemverify=1` or `w1=34`. ADT `/chosen/unixnu-log` is verified as
+`debug=1`, `sinks=2`, `serial=1`. `verify.json` reports payload/kernel/ADT
+matches, trust-cache mapping and DarwinBoot cache validity all true. The
+image's embedded scan finds 200908 MBA/MDT once each at `0x3b050` and
+`0x732f8`, with both legacy 201203 blobs absent; the legacy AL scan finds the
+inverse and is archived beside it as `legacy-al-embedded-scan.json`.
+
+### A4 single-boot result (w1=35, COM11)
+
+On 2026-12-27, after the explicit user instruction, one temporary
+`fastboot -s 16149951 boot` of the A4 image returned `rc=0` in 12.164 s
+(12.186 s wall time); there was no flash, erase, write, reset or Data/OTG
+change. The device enumerated as Apple USB `COM11`, and a 300 s capture
+recorded 6,811 UXNL1 frames / 5,661,215 payload bytes. The complete `CB-AN`
+sequence was:
+
+```text
+CB-AN n=4 auth profile=200908 mba-bytes=230056 mdt-bytes=8412 mba-sha256=1 mdt-sha256=1 layout=1 ph=30 load=28 files=25 sum-filesz=56674141 sum-memsz=116483561 span=8d000000..94000000
+CB-AN n=4 ready us=72595 pbl=1 mba=2
+CB-AN n=4 mdt bytes=8412 magic=464c457f ph=52/32/30 entry=8d000000 ok=1
+CB-AN n=4 layout mdt=94600000/3000 align=1 inpool=1 mba-ov=0 args=180c3f000 args-ov=0 low32=1 ok=1
+CB-AN n=4 copy bytes=8412 ok=1
+CB-AN n=4 scm mss=0 size=3000
+CB-AN n=4 start meta=94600000 len=0 cmd=1
+CB-AN n=4 status us=36 raw=2(2)
+CB-AN n=4 status us=5038 raw=3(3)
+CB-AN n=4 done us=6734 pbl=1 mba=3(3) chg=1 timeout=0 mss=0 hlos=0 ok=1
+```
+
+The final line satisfies the acceptance gate: same-version 200908 MBA/MDT
+digests and layout passed, metadata copy and HLOS→MSS transfer succeeded,
+RMB reached `0x3`, the 0x3000 range was returned with both SCM return codes 0,
+and the final status was `mba=3(3) timeout=0 mss=0 hlos=0 ok=1`. This is the
+same-version 200908 hardware evidence that the old 201203 AL run could not
+provide. After the helper returned, `CB-WG` and `CB-W1` continued normally;
+`IO80211Controller service=0` and `AppleBCMWLANCore service=0` remain expected
+because A4 stops after metadata authentication and does not load the full
+modem or share the 112 MiB range. No `CB-AM`, rejection, layout/copy failure
+or stop condition occurred.
+
+Stability over the 300 s capture: heartbeat IDs 2..4728 (4,727 unique, no
+gaps), every heartbeat `stage=18 err=0`; last state `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`; both SHNGROOT windows were published; `Data store
+mode=2`; zero panic, 900E, UFS timeout/reset or verifier error. No retry was
+performed and the device remained running after the capture.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a4-auth-200908-6ddda5c3-20261227-1929\on-device-20261227-195722\`:
+`com.txt` SHA-256 `5b0252ac0dc1b8fc58265d30e8667e725bdc06722dab98e1fe0f742879f9429a`,
+`summary.json` `db0b49f704a07d945a3bdfa6ae422ee7324b07fb4e5a80fbb39ab7d3a05ea943`,
+`key-lines.txt` `25d55910bc51ff433a888065f3cef986b9f82f2e74dcbf099cc789ec1cf48a6d`,
+`fastboot-boot.txt` `fb8f710cc5139ecd05e471e26c8693533651e12a4a33f4b95b1bef9ddb6d8727`
+and `fault-scan.txt` `d3ff95f65484215befbe4729e17c6ce5a1bbf873768ee29898287529221d6821`.
+The summary reports 6,811 frames, 4,727 heartbeats, zero missing, zero faults
+and `a4.ok=true`.
+
+## A5 — read-only 200908 load-plan preflight (w1=36)
+
+`w1=36` is a separate, default-off, read-only diagnostic. It reuses the
+audited 200908 MBA/MDT profile and `CheeseburgerModemManifest.h`, but never
+starts clocks, maps the 112 MiB target, issues SCM, writes DeviceTree
+properties, loads `MODEM.Bxx` or starts Q6. It runs before the old W1 sample
+loop and logs only `CB-MP` lines.
+
+### Runtime evidence and validation
+
+The preflight reads the live boot handoff instead of relying on constants:
+
+- `PE_state.bootArgs` supplies the XNU physical base, window size, actual
+  usable size, `topOfKernelData`, video range and DeviceTree length;
+  `ml_static_vtop()` resolves the live ADT and boot-args physical ranges.
+- `vm_first_phys`/`vm_last_phys` must equal the XNU boot window, and the
+  target `[0x8d000000,0x94000000)` must be outside that window and outside
+  `topOfKernelData`.
+- `/chosen/dram-base` and `/chosen/dram-size` must contain the target.
+- `/chosen/darwinboot-memory-excluded` and the new
+  `/chosen/darwinboot-memory-outside` table are read at runtime. Both are
+  64-slot tables; the latter is enabled by `owned_memory_outside_ranges = 64`
+  in `devices/cheeseburger/board.toml`. The outside table must be present,
+  non-empty and not full, so its absence of the target is a complete free-run
+  result rather than a truncated table. Every nonzero entry is checked for
+  page alignment, ordering, bounds and target overlap.
+- `/chosen/memory-map` supplies the live `PackedRAMDisk`, `TrustCache` and
+  `GpuAddon` ranges; all must be present and must not overlap the target.
+  The ADT, boot-args, video and XNU payload ranges are also checked.
+- `pmap_valid_page()` and `pmap_page_is_excluded()` are evaluated for all
+  28,672 target pages; any `pmap_valid_page` hit is a hard stop.
+- The fixed PVT1 `/reserved-memory` map is audited from the packed appended DTB
+  by `cheeseburger_mss_plan_audit.py` and encoded as `kBoardReserved` in
+  `CheeseburgerMssPlanCore.h`: the 112 MiB target must be exactly
+  `modem_region`, and no other audited fixed reservation may intersect it.
+
+`compileLoadPlan()` checks all 30 program headers (PH0/PH1 ELF metadata plus
+28 loadable PH2..PH29), maps the 25 file-bearing segments to the exact
+`CheeseburgerModemManifest.h` names/sizes/mem sizes, identifies zero-only
+segments 15/19/29, and proves alignment, bounds, overflow, non-overlap, gap
+totals, per-segment tail zero-fill and the 112 MiB identity. The required
+identity is `file_bytes + tail_zero + gaps = 117,440,512`; for 200908 the
+values are 56,674,141 + 59,809,420 + 956,951.
+
+### Built image and offline evidence
+
+The image was built from commit
+`56b62f3b5563a7a0d166b40ee3459714d68d29cd` with the audited 200908 MBA/MDT
+and B00/B01 inputs, the preserved 40G Data seed (`--skip-setup`, post-skip
+SHA-256 `8cd37800e1dd6378918dfe0cfe399af9cb802c96209a6e9e8691a30096ad06e0`),
+owner trust cache `b49eef61…ba87290`, GPU addon `f67fd641…f1a6a` and
+`--unique-chip-id 0123456789abcdef`. `logging` was temporarily set to
+`debug=true/serial=true` for the payload, exactly as in A4, then restored;
+the committed board file still has debug/serial false.
+
+The packed image is
+`E:\WindowsData\Project\ios16\img\ab-runs\a5-mss-plan-56b62f3b-20261227-210831\cheeseburger-56b62f3b-20g81-a5-mss-plan.img`
+(also at `/Users/lss/ios16/ab-runs/a5-mss-plan-56b62f3b-20261227-210831/`):
+81,383,424 B, SHA-256
+`f69402f0ced2f6412857fdd4b1be7ddab6987f4ea52ecd5431fcafb50bd6b30a`.
+Payload is `c4ec56cfbd5e2b57016c128759c435578418b17895c5babc5065c815ddc3482a`;
+payload-kernel is `fc15708aae2f691bb26d12c71d871e2040ca2f57af09cff06350ae6751b56804`;
+pre-pack kernel is `00484ecfff593f7338d19eb4d96bc6350e04f3f4b841b0ea07a9b382af0e633d`;
+ADT is `7898bd2227c8d2f4e604e1ef64152c44d47e64987b305e8a66c9f770b7dfbac8`;
+the archive is `910adaeb1475833f999e62bb7e418cda29aeee4b5f5fab3b37980eaa7459fa5c`.
+The command line is 994 B + NUL = 995/1024 bytes with `cufsroot=1`,
+`offline-scaler-cpu=1`, `w1=36`, and no `cufsmodem=1`,
+`cufsmodemverify=1` or `w1=35`.
+
+The ADT template has `/chosen/unixnu-log` `debug=1/sinks=2/serial=1`, 64-slot
+excluded and outside placeholders, and all three live memory-map
+placeholders; `verify.json` reports payload/kernel/ADT/trust matches, trust
+mapping and DarwinBoot cache validity all true. `plan-audit.json`
+(`ok=true`, SHA-256
+`2ba4cad050efef77174e49add9a746d5a912514610087edfc6d4d2620eec5376`)
+validated the packed image's appended DTB (`modem_region` exactly
+`0x8d000000/0x7000000`, no other reserved overlap), the 30/28/25/3/2
+program-header summary and all 25 manifest file mappings. The embedded scan
+finds the 200908 MBA/MDT once each and both legacy 201203 blobs zero times.
+Windows and Mac archived 26 files have identical SHA-256 values. Windows and
+Mac Cheeseburger Python tests are each 114/114 (Mac's 6 external-sample skip
+is intentional); Mac `unixnu build kernel` passed all five host core tests,
+including `cheeseburger_mss_plan_core_test`, with the component `-Werror`
+object audit passing. The two pre-existing compile warnings remain as
+documented for A4.
+
+### A5 single-boot result (w1=36, COM11)
+
+On 2026-12-27, after the explicit user hardware-test instruction, one temporary
+`fastboot -s 16149951 boot` of the A5 image returned `rc=0` in 12.218 s.
+No flash, erase, reset, target write, SCM request or Q6 start was performed;
+OTG remained off and Data was not modified.
+
+The Apple USB `COM11` capture recorded 6,966 UXNL1 frames and 5,676,243
+payload bytes. The reconstructed `CB-MP` sequence contained all 36 expected
+lines (start, source, plan, boot, live, 30 program headers and done), with all
+30 program headers `ok=1` and the final acceptance line:
+
+```text
+CB-MP n=1 start profile=200908 target=8d000000/7000000
+CB-MP n=1 source profile=200908 mba-sha256=1 mdt-sha256=1 layout=1
+CB-MP n=1 plan ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512
+CB-MP n=1 boot dram=80000000/1fccc0000 xnu=180004000/100000000 vm=180004000/280004000 usable=fccbc000 top=184eb0000 adt=184cbd000/4bac video=9d400000/7e9000 bootargs=1801b0858/480
+CB-MP n=1 live excluded=1/64 outside=8/64 payload=3 pmap-valid=0/28672 pmap-excluded=0
+CB-MP n=1 done ok=1 reason=ok ph=30 load=28 files=25 zero=3 meta=2 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 payloads=3 outside=8 excluded=1 pmap-valid=0/28672
+```
+
+The live-memory result proves the 200908 load plan fits the audited 112 MiB
+`modem_region` without intersecting the XNU boot window, `topOfKernelData`,
+ADT, boot-args, video, live payload ranges or the 64-slot excluded/outside
+tables. None of the 28,672 target pages was reported as a valid pmap page.
+
+Stability over the capture was clean: 4,709 heartbeats, IDs 2..4710 with no
+gaps, every sample `stage=18 err=0`; the final heartbeat was `HB=4710` at
+`t=4901018153` with `cpu=on=8`, `ui=stg=11` and
+`live=1/1/1080x1920`. Both SHNGROOT windows were published, Data remained
+`mode=2 lba=19015354 blocks=10486081 bytes=42950987776`, and the fault scan
+found no panic, kernel trap, Data abort, undefined instruction, 900E, UFS
+timeout/reset or `CB-MP done ok=0`.
+
+Raw serial frames interleaved `tx=<n>` heartbeat fragments into the long
+boot, PH12 and PH25 lines. The raw capture is preserved unchanged; analysis
+must remove complete `tx=<n>` lines before joining fragments. In particular,
+the split `xnu=180` + `004000/100000000` reconstructs to
+`xnu=180004000/100000000`. The derived `key-lines.txt` and `summary.json`
+use the corrected reconstruction.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a5-mss-plan-56b62f3b-20261227-210831\on-device-20261227-212736\`:
+`com.txt` SHA-256
+`f828b25e1f9f781d6dce82b375a0eff6881cd6a953a804aae602a418a2425fae`;
+`com.raw` `8b59760e5e8bac7a1f367adde095e7a2942be2f10687cb428a446c8bb9ebb73a`;
+`com.txt.jsonl` `327f7b3f8a4e25fc896be131e0f1e91d6d962f4b3e2a51c4cc0d6fe276195cd4`;
+`summary.json` `4aa0c47abd6cbe6906a48a7adb82949911e83a54d5677ffac644d014952abb25`;
+`key-lines.txt` `2bf083df4a72c9ffd4610bd381850d2e8fc80554ec2a6e5c01be0b30c37998b5`;
+`fastboot-boot.txt` `730766e996bec0550de386ea8e56bf41caeecad2da6b1d329e313bdbcd885d36`;
+and `fault-scan.txt` `d3ff95f65484215befbe4729e17c6ce5a1bbf873768ee29898287529221d6821`.
+
+**Status: A5 read-only load-plan preflight passed on hardware.** The
+predeclared stop conditions were all clear, and this mode never wrote or
+shared the 112 MiB target, issued SCM, loaded `MODEM.Bxx` or started Q6.
+Any subsequent sharing or full-segment loading requires a separate reviewed
+stage; it is not authorized or implemented by this result.
+
+## A6 — bounded ordinary-buffer load rehearsal and ownership audit (offline; not booted)
+
+### Ownership conclusion: unknown
+
+The current evidence does not establish that HLOS owns the complete
+`[0x8d000000, 0x94000000)` 112 MiB range on this boot. The audit records each
+piece without overstating it:
+
+- the audited PVT1 DTB reserves the range as `modem_region`; reservation is not
+  XPU/SCM ownership;
+- A5 proved `pmap-valid=0/28672`, which only says XNU has no valid pmap mapping
+  in the window;
+- A4 transferred and authenticated the 0x3000-byte MDT staging range at
+  `0x94600000`, not the 112 MiB modem range;
+- no runtime full-range ownership query or SCM result, no bootloader/TZ handoff
+  record, and no executed vendor `pil_boot()` transition were observed;
+- the vendor cold-boot comment in `pil-msa.c` and its
+  `pil_assign_mem_to_subsys_and_linux()`/`pil_reclaim_mem()` sequence describe
+  the expected vendor path, not the state reached by this custom XNU boot.
+
+`ShareReclaimFlow::init()` therefore retains its explicit
+`confirmedOwnership == HlosOnly` gate and rejects the range before emitting a
+request. A6 does not change that gate and performs no SCM call, no target mapping
+or write, and no Q6 start. The detailed report is
+`ownership-audit.json` (SHA-256
+`fb8a961f18326c2f2e03ec763532ceb7d39046e5f2949cef53577e4c1ac61c07`).
+
+### Bounded rehearsal implementation
+
+`drivers/CheeseburgerInput/CheeseburgerMssRehearsalCore.h` is a pure,
+host-tested state machine that reuses the A5 `LoadPlan` and manifest. It uses
+one ordinary buffer sized for the largest segment:
+
+- `kWindowBytes = 31,154,176` (largest manifest `memsz`, not 112 MiB);
+- `kGuardBytes = 64` with `kAllocationBytes = 31,154,240`;
+- `kModemRehearsePeakBufferBytes = 31,236,160` including the A3 FAT/root
+  buffers and MDT/B00+B01 capture buffers.
+
+The core validates the 28 loadable segments, 25 file segments, three zero-only
+segments, target offsets, non-overlap, gap totals, per-segment tail zero-fill,
+the guard bytes, and the totals
+`56,674,141 + 59,809,420 + 956,951 = 117,440,512`. A gap is advanced
+logically and is never passed to a write; a source short/long read, digest
+mismatch, tail/zero corruption, overlap, gap mismatch or window overrun returns
+the first specific error.
+
+The UFS diagnostic is default-off via `cufsmodemrehearse=1` (it also requires
+`cufsroot=1` and `cufsmodem=1`, and is mutually exclusive with the selected
+A3/A3-invent diagnostics). It reuses `readModemVerifyBlocks()` and the A3
+read budgets (4096 reads / 16384 blocks), verifies the exact 200908
+MBA/MDT/B00/B01 bundle and `B00+B01 == MDT`, compiles the A5 plan from the
+on-disk MDT, and runs the rehearsal on the LUN 4 `IMAGE` files. It never maps
+`0x8d000000` or calls SCM/Q6. It logs one `CUFSMODRHY seg=...` line per segment
+with target offset, `filesz/memsz`, tail, gap, source SHA-256 and
+`hash=1 dst=1 zero=1`; failure records `failed-ph`, `name`, `reason` and
+`cleanup=1`, with the same cleanup result published as
+`ufs-modem-rehearse-cleanup-ok`.
+
+Expected success line (exact summary fields):
+
+```text
+CheeseburgerUfs: CUFSMODRHY done ok=1 stage=0 segs=28 files=25 zero=3 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 peak=31236160 window=31154176 ... cleanup=1
+```
+
+`scripts/cheeseburger_mss_rehearsal_audit.py` independently replays the actual
+200908 rescue `NON-HLOS.bin` FAT: it validates the 200908 profile, regenerates
+the fixed header comparison, runs the A5 plan, and replays all 28 segments in a
+single 31,154,176-byte ordinary bytearray. `rehearsal-audit.json` reports
+`ok=true`, 28/25/3 segments, 56,674,141 file bytes, 116,483,561 memory bytes,
+59,809,420 tail-zero bytes, 956,951 gap bytes and 117,440,512 span bytes
+(SHA-256 `911759fd2a9da970128e4dfb9debd389b57f4eb2961b87da976238202af2debf`).
+
+### Build, tests and image read-back
+
+The implementation commit is `0f703fd7`; `unixnu build kernel` passed the
+Mac `-Werror` component object audits, all host core tests (including
+`cheeseburger_mss_rehearsal_core_test`), and the full kernel/prelink. Windows
+and Mac Cheeseburger tests are both **125/125** (Mac skips the same 8
+external-sample tests).
+
+The packed image is
+`E:\WindowsData\Project\ios16\img\ab-runs\a6-mss-rehearsal-0f703fd7-20261227-2233\cheeseburger-0f703fd7-20g81-a6-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6-mss-rehearsal-0f703fd7-20261227-2233/`):
+81,383,424 B, SHA-256
+`200a730a7a9255bcf9319f26b7d4e67add39c8e5d7688b4f67c5d397ffa51765`.
+Payload is `ea288a19bc91885ba825a9a36b406c8dd6b5a8e2fb215d377ed202173a2f9f35`; payload-kernel is `c8d635f1db99ac8c0dde005799c0d9695e715c1f1d4abb1a661046308d456edf`;
+prepack kernel is `0366c1516ac9a2f06733d2d8ecd7c312c7e7bec8494e51da226b2fdba6164fee`;
+ADT is `01a1c8362f2e2720248ac12c28ca80b86024d05a829e95a99d3afe971fc9c7ac`.
+The command line is 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`, with no
+`w1=`, `cufsmodemverify` or `cufsmodeminspect`. The ADT has serial/debug sinks
+enabled, and `verify.json` reports payload/kernel/ADT/trust matches, trust-cache
+validity and ADT trust-cache mapping all true. `plan-audit.json` is `ok=true`
+(SHA-256 `0b9d7464284fad750fdf36be786a78b701c7000e078b6d5a9e3ff782d2f952e9`)
+and the embedded scan finds 200908 MBA/MDT once each and legacy 201203 blobs
+zero times. The reused owner trust cache is `b49eef61...ba87290`, GPU addon is
+`f67fd641...f1a6a`, and the preserved 40G Data seed is `8cd37800...ad06e0`.
+
+### Next hardware acceptance and stop conditions
+
+**Status: the original A6 image (`200a730a...a51765`) was booted once on
+2026-12-27 and failed in the rehearsal at stage 7 because of a test-side
+B00/B01 comparison bug. It is superseded by A6b below and must not be reused.
+The device was left running; no automatic retry or reset was performed.**
+
+The single hardware acceptance run should capture COM for at least 300 s and
+require the complete `CUFSMODRHY` start/plan/28-segment/done sequence with
+`ok=1 stage=0 segs=28 files=25 zero=3` and the exact totals above, plus stable
+heartbeat, UI/Data publication and no panic, 900E or UFS timeout/reset. Stop
+without retry on any `done ok=0`, missing/truncated line, name/size/hash/tail/gap
+error, unexpected `cleanup=0`, ownership-related discovery, or subsystem fault.
+A5 remains the rollback image. This result does not authorize the full 112 MiB
+share, actual target segment writes, final modem authentication or Q6 boot; those
+remain a separately reviewed stage.
+
+### A6 first hardware result and A6b correction (not booted)
+
+The single authorized A6 boot returned fastboot `rc=0` in 12.217 s. The COM
+capture recorded 5,403 UXNL1 frames / 5,280,918 payload bytes (two reported USB
+frame gaps, none affecting heartbeat continuity). The complete A6 result was:
+
+```text
+t=79196976 CheeseburgerUfs: CUFSMODRHY start profile=200908 targets=29 segs=28 files=25 zero=3 peak=31236160 window=31154176 max-reads=4096 max-blocks=16384 ordinary=1
+t=79272541 CheeseburgerUfs: CUFSMODRHY done ok=0 stage=7 segs=0 files=0 zero=0 file-bytes=0 mem-bytes=0 tail-zero=0 gaps=0 span=0 peak=31236160 window=31154176 reads=22 blocks=89 us=75448 failed-ph=0 name=none reason=b00b01-mismatch cleanup=1
+```
+
+No plan, segment or target access followed (`segs=0`; no SCM/Q6 path was
+reached). The first failure was a local comparison bug: the driver compared
+the concatenated B00+B01 buffer with a shifted copy of itself before comparing
+it with the MDT. Firmware digests and the offline B00+B01 reconstruction were
+correct. Commit `781fcf83` removes the invalid comparison and keeps the exact
+checks `b00Size + b01Size == mdtSize` and
+`memcmp(b00b01Buffer, mdtBuffer, mdtSize) == 0`; `ac0919bf` tightens the
+regression. The device remained stable for the full capture: 4,866 heartbeats,
+IDs 2..4867 with no gaps, every `stage=18 err=0`; SHNGROOT and Data remained
+published; zero panic/900E/UFS-reset faults. Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6-mss-rehearsal-0f703fd7-20261227-2233\on-device-20261227-225150\`;
+`summary.json` SHA-256
+`13632792dae1d3f760d4f6ebbe6664706c948ddee75f69e249e5759dd8af2c7` and
+`fault-scan.txt` `f754730e83369d0dda414d4db6780985e7e44c1b5b48042e278f556da8581b00`.
+
+The corrected **A6b** image was rebuilt from commit `ac0919bf` and packaged
+outside the device at
+`E:\WindowsData\Project\ios16\img\ab-runs\a6b-mss-rehearsal-ac0919bf-20261227-2301\cheeseburger-ac0919bf-20g81-a6b-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6b-mss-rehearsal-ac0919bf-20261227-2301/`):
+81,383,424 B, SHA-256
+`88bedd934167b3ecdd4f02082dbc49d2c8fefae6f7ff8bb140632cd5d9427b3e`.
+Payload is `115a154b45dfd279b8ddcbfb293e6201631332b8b1914ad2c6c7838f19a0de67`;
+payload-kernel is `3ef1ef590c418467aaa7fb45e496bb5676361a79da5a660af89df9793c690a38`;
+prepack kernel is `d273053366e511ef1e44004ce5ab6b3d610c91d67bbde2a089315f4c3ea52abc`;
+ADT is `12cf707e1e50faee2db828ab6df53e173fad911ff2e524f70efe5909a97f8606`.
+The command line remains 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`.
+`verify.json` reports all payload/kernel/ADT/trust matches plus valid trust
+cache and ADT mapping; `plan-audit.json` is `ok=true` (SHA-256
+`06ecf9373164d547007bd265b712f499d4e57f803aa04ddff05055feab661bc0`), and
+the embedded scan has 200908 MBA/MDT once each and 201203 zero times. Both Mac
+and Windows archived directories have identical 29-file hash sets.
+
+**Status: A6b was booted once on 2026-12-27 and passed the functional
+rehearsal (`done ok=1 stage=0`, 28/25/3, all totals exact). One evidence caveat
+remains: the console truncates long lines at 252 characters, so the terminal
+`reason=ok cleanup=1` suffix and the final `ok=1` suffix on 11 long segment lines
+were not printed. All 28 per-segment records still contained their offset,
+sizes, tail/gap, SHA-256 and hash/dst/zero results, and matched the offline
+reference. The successful path deterministically frees all five allocated
+buffers. This is a logging fix, not a rehearsal failure. No retry was made.**
+
+### A6b hardware result (functional pass; COM log truncation caveat)
+
+A single temporary `fastboot -s 16149951 boot` of the corrected A6b image
+returned `rc=0` in 12.232 s. No flash, erase, reset, SCM, target mapping/write
+or Q6 start was performed, and no retry was made. The 300-second COM capture
+recorded 6,993 UXNL1 frames / 5,613,497 payload bytes. The capture driver
+reported two USB frame gaps (409 dropped frames, non-heartbeat), but the
+heartbeat sequence remained complete.
+
+The rehearsal emitted all 28 segment records and reached:
+
+```text
+CUFSMODRHY done ok=1 stage=0 segs=28 files=25 zero=3 file-bytes=56674141 mem-bytes=116483561 tail-zero=59809420 gaps=956951 span=117440512 peak=31236160 window=31154176 reads=3496 blocks=13985 us=1813203 failed-ph=0 name=no...
+```
+
+The line is clipped by the 252-character serial line cap after `name=no`;
+`cleanup=1` and `reason=ok` are therefore not visible in COM. All 28 segment
+lines were parsed and compared to the offline 200908 reference: every file
+name, target offset, filesize, memsize, tail, gap and SHA-256 matched. The 14
+longest `CUFSMODRHY` lines (including `done`) are exactly 252 characters because
+of the console cap. This does not indicate a rehearsal error: `ok=1`, `stage=0`,
+`failed-ph=0` and all expected totals were emitted, and the code frees all five
+successfully allocated buffers on this path before logging `cleanup`.
+
+Stability over 300 seconds: 4,711 heartbeats, IDs 2..4712 with no gaps, every
+`stage=18 err=0`; both SHNGROOT windows and Data `mode=2 lba=19015354
+blocks=10486081 bytes=42950987776` remained published. The final heartbeat was
+`HB=4712 t=891249989` with `cpu=on=8`, `ui=stg=11`, `live=1/1/1080x1920`, and
+the fault scan found no panic, kernel trap, Data abort, undefined instruction,
+900E or UFS timeout/reset.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6b-mss-rehearsal-ac0919bf-20261227-2301\on-device-20261227-231136\`:
+`com.txt` SHA-256 `dc45e0619a28e8ca560cc1d65d30064b5979085b6dbe73ab08d6cca5ca242b6f`;
+`summary.json` `516b1ec3af841bee6ed543e8271609bb3dc44cc4304cf5b0b63e8503dc4bc578`;
+`segment-check.json` `c933505ddd2d22405ffddb4105c4668ca2e469597dd3904b398ca1fcc9974208`;
+`key-lines.txt` `ad928342590e13bb6f57f608e903f7b221a2dda9dfe0103fe7bdf7563e088c42`;
+`fault-scan.txt` `6ecb80dfa95ff16b8903188f97cf0b1518ef6804c09cf4c61e80372cc66343a7`;
+and `fastboot-boot.txt` `00584ef9ee0679806a41d736527f2f0dac38a2519caa36bc9559e863a8987979`.
+
+The next safe action is an offline logging-only shortening so future COM
+captures include the full suffix, followed by a separately approved test if
+needed. The A6b result remains limited to the ordinary-buffer rehearsal; it
+does not authorize the 112 MiB share, real segment writes, final modem
+authentication or Q6 boot. The ownership conclusion remains `unknown`.
+
+## A6c — short CUFSMODRHY records and log evidence reconciliation
+
+A6c addresses the 252-character console clipping observed in A6b without
+changing global COM, boot arguments, the A3 read budget or the bounded-memory
+rehearsal. `NativeCheeseburgerUfs.cpp` now emits each segment as two lines:
+
+- a metadata line: `seg/ph`, `copy|zero`, filename, offset, sizes, tail, gap,
+  and trailing `ok=1`;
+- a digest line keyed by the same `seg/ph`: full `sha256`, `hash=1`, `dst=1`,
+  `zero=1`, clusters, time and `ok=1`.
+
+The final records put `ok`, `stage`, `reason` and `cleanup` first:
+
+```text
+CheeseburgerUfs: CUFSMODRHY done ok=%u stage=%u reason=%s cleanup=%u segs=%u files=%u zero=%u failed-ph=%u name=%s
+CheeseburgerUfs: CUFSMODRHY bytes file=%llu mem=%llu tail=%llu gaps=%llu span=%llu
+CheeseburgerUfs: CUFSMODRHY res peak=%u win=%u reads=%u blocks=%llu us=%llu
+```
+
+The worst-case calculation includes `CheeseburgerUfs: `, a 20-digit `t=`
+timestamp, 64 hexadecimal digest bytes and all maximum-width numeric fields.
+The repository test bounds the worst-case line at **220 characters**, leaving
+at least **32 characters** below the measured 252-character cap.
+
+`scripts/cheeseburger_mss_rehearsal_log_audit.py` parses the reconstructed
+JSONL stream and distinguishes four cases rather than collapsing them:
+
+- `observed_pass`: 28 correlated `seg/ph` pairs, complete `done ok=1 reason=ok
+  cleanup=1`, complete bytes/resources and no truncation;
+- `incomplete_log_truncated`: a line reaches the 252-character cap;
+- `incomplete_log_missing_lines`: a complete-looking capture lost a meta or
+  digest line; the missing `seg/ph` is named;
+- `failed`: an observed `done ok=0` with its explicit reason and cleanup.
+
+Dropped capture frames are reported separately and never turned into an
+inferred rehearsal failure. The auditor never promotes an unobserved field
+from successful code path into observed evidence. The offline replay in
+`log-format-replay.json` covers the 28 real 200908 segments, a single lost
+digest line (seg 8), a single truncated line (seg 8), a `done ok=0` failure,
+and capture-only drops; the expected statuses are exactly the four categories
+above. SHA-256 of `log-format-replay.json` is
+`eb9d3d570995d149592740d6c052f74e266ebc495426dff1c3532c61fa31c7a2`.
+
+## A7 — explicit ownership evidence and boot-mode audit (offline)
+
+`CheeseburgerMssLoadCore.h` now has one `validateOwnershipEvidence()` gate used
+by both `MssLoadFlow::init()` and `ShareReclaimFlow::init()`. Evidence carries
+the exact modem/MBA/MDT ranges, owners, covered components, source bits, conflict
+count, boot-session ID, observation tick and max age. Both flows reject before
+emitting any action on:
+
+- missing runtime source;
+- partial component coverage or range mismatch;
+- ownership conflict;
+- stale or future observation;
+- evidence from a different boot session;
+- an owner mismatch against the explicit expected baseline.
+
+`MssLoadFlow` no longer derives three owners from valid ranges. Its positive and
+negative host tests cover the accepted complete baseline and every rejection
+category; `ShareReclaimFlow` uses the same gate with the modem-only requirement.
+The current workspace has no accepted runtime source, so the audit remains
+`unknown`, `share_reclaim_allowed=false`, `load_flow_ready=false`, with
+classification error `missing-source`.
+
+`scripts/cheeseburger_mss_ownership_audit.py` now reads the observed A6b boot
+mode and computes classification instead of calling a fixed `classify(false,
+false)`. The boot-mode comparison is:
+
+- **Cold boot:** vendor `peripheral-loader.c` `pil_boot()` sources the full
+  region from HLOS into HLOS+MSS and later reclaims it to MSS; `pil-msa.c`
+  assumes Linux already owns the region after cold boot. This is a vendor
+  assumption/path, not evidence that UniXNU executed it.
+- **Fastboot temporary boot:** the observed A6b boot used `fastboot ... boot`;
+  no vendor PIL full-range transition, SCM ownership query or handoff trace was
+  observed. DTB reservation, pmap absence and A4's `0x94600000/0x3000` metadata
+  transfer do not prove ownership of the 112 MiB range.
+- **SSR:** `pil-msa.c` has a `pil->modem_ssr` branch that returns `phy_addr/
+  phy_sz` to Linux before metadata assignment; no SSR occurred and no SSR
+  ownership trace exists for this boot.
+
+The audit therefore lists the exact missing evidence: a same-boot full-range
+source, accepted source class (`boot_handoff`, `scm_query` or `runtime_scm`),
+boot-session ID, observation time/freshness, full component coverage, conflict
+state and owner values. It marks `static_audit_exhausted=true` and
+`do_not_rerun_until` new same-boot runtime or bootloader/TZ evidence is
+available. Do not repeat the static audit or send a share request with an
+unknown owner.
+
+### A7 boot-artifact follow-up (offline)
+
+The matching boot-chain artifacts were subsequently extracted from the same
+OEM `cheeseburger_23_O.01_200908_repack.zip` rescue package for offline audit.
+The inner OPS is 4,187,317,760 B, SHA-256
+`5450df4dc1540a627b72f83cdf981aa593eebf7cc45d685d131fde320445d487`;
+its extracted `settings.xml` is SHA-256
+`45813225637db6a86e37933552ea6f6ce3c3c3a4a5443a6bff5d008f5e85b94c`.
+`cheeseburger_boot_handoff_audit.py` reads only the named OPS ranges and
+verifies each expected 4 KiB-padded digest. All selected artifacts matched:
+XBL `xbl.elf` file SHA-256
+`3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630`
+(padded `ab913e29c4b554fa8bd65f379a9a818f776edca5c46603de27ac8cf42305288f`,
+version `BOOT.XF.1.2.2.c1-00034-M8998LZB-2`); TZ `tz.mbn`
+`66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335`
+(`TZ.BF.4.0.6-00157`); HYP `hyp.mbn`
+`2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936`;
+ABL `abl.elf`
+`e11c6578d631b7381d72e5957a1e1a531c39001647f26a7ac32b01cf5aaa7063`.
+
+The XBL `AddMem` configuration names `Kernel` at
+`0x80000000+0x05800000`, `SMEM` at `0x86000000+0x00200000`, and a `DXE Heap`
+starting at `0x94000000`; `TzAppsRegnAddr=0x86d00000` with size
+`0x02200000`. No named XBL entry covers `0x8d000000..0x94000000`; the target
+is in the unnamed hole after `SMEM` and immediately below `DXE Heap`. TZ names
+the `MSS_MPU` and `MSS_Q6_MPU` XPU blocks, but the static image contains no
+full-range owner pair and those block names are not a runtime ownership record.
+
+The matching TZ image's SCM dispatch table contains 90 records, including 11
+registered commands for the memory-protection service (`0x0c`): `0x02`
+RESTORE_SEC_CFG, `0x03` GET_PTBL_MEM_SIZE, `0x04` PTBL_MEM_INIT, `0x05`
+SET_CP_POOL_SIZE, `0x0e` XPU violation-fatal policy, `0x0f` deprecated secure
+display control, `0x16` `HYP_MEM_PROTECT_ASSIGN`, `0x17` TAGVM, `0x18`
+HYP_SID_PROTECT_ASSIGN, `0x19` ASSIGN_IO_RANGE, and `0x23`
+ENABLE_TOGGLE_XPU. None returns the current per-range VMID/owner: `0x03`
+only sizes multimedia page-table memory, `0x0e` only configures/reports the
+violation-fatal policy, `0x16`/`0x18`/`0x19` mutate ownership or assignment,
+and `0x23` toggles XPU state. This matching firmware therefore exposes **no
+supported read-only SCM ownership query**.
+
+The same-device prior Android dmesg (serial `16149951`, SHA-256
+`e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1`)
+shows `modem_region@8cc00000` at `0x8d000000` size 112 MiB, as a
+`removed-dma-pool`, assigned to `4080000.qcom,mss`; `pil-q6v5-mss` reports
+`No pas_id found`, and `qcom,mba-mem@0` is assigned the separate MBA region.
+That proves Linux's prior-boot memory-management classification only. It does
+not provide a same-boot XPU owner, boot-session observation or SCM result, and
+the boot artifacts do not flip `confirmedOwnership` to `HlosOnly`.
+
+The boot-chain static audit is fail-closed. It reports `complete` only when the
+required XBL/TZ/HYP/ABL artifacts are present, every padded digest matches, the
+XBL and TZ versions match the selected `200908` profile, the XBL `AddMem` map is
+parsed, and the TZ dispatch table is complete, non-empty and has the exact
+expected 11 memory-protection commands (plus the remaining classified
+records). Empty, missing, truncated, tampered or version-mismatched input now
+produces `static_audit_status=unknown` and does not claim that a per-range
+ownership query is absent. On the verified 200908 image, no supported per-range
+SCM owner query exists.
+
+The handoff trace also found no producer for the runtime ownership record.
+`drivers/DarwinBoot/DarwinBootPkg/Driver/BootArgs.h` carries memory, kernel,
+video, DT and command-line fields only; `DarwinBoot.c` builds those boot args
+and memory-window metadata; and `NativeCheeseburgerInput.cpp:2617-2746` builds
+`MemoryEvidence` from `PE_state.bootArgs`, `/chosen`, `/chosen/memory-map` and
+pmap. None produces `OwnershipEvidence`, `bootSessionId`, `observedTick` or
+`maxAgeTicks`; those exist only in the host load model and tests. Cold boot,
+fastboot temporary boot and SSR are distinct paths, and the current fastboot
+boot has not supplied a same-boot bootloader/TZ owner record. Android dmesg,
+DT reservations and package artifacts cannot fill that gap.
+
+The Python ownership audit now mirrors the C++ gate for exact modem/MBA/MDT
+ranges, alignment, required coverage, overlapping conflicts, boot-session
+matching, observation freshness (including future timestamps) and owner
+baseline mismatch. `collect()` remains `None` because no real runtime source
+is wired; simulated evidence cannot authorize share or reclaim.
+
+### A7 cold-boot/SSR handoff contract comparison (offline)
+
+The local LineageOS 18.1 `9932c9e3` PIL implementation has a real cold-boot
+assumption, but no evidence is available that the current fastboot temporary
+boot satisfies it. The exact paths are:
+
+- `pil-q6v5-mss.c:218` sets `desc.modem_ssr=false` when the descriptor is
+  created. `peripheral-loader.c:1105` sets it true only in `pil_shutdown()`;
+  `peripheral-loader.c:1042` clears it back to false only after a complete
+  `auth_and_reset` succeeds. The flag is Linux-local state, not a TZ/XPU owner
+  record.
+- `peripheral-loader.c:970-1039` is the full `pil_boot()` image path:
+  `pil_init_mmap` and proxy vote, `init_image`, `mem_setup`, then for
+  `subsys_vmid > 0` `pil_assign_mem_to_subsys_and_linux(region)` (HLOS+MSS),
+  load every segment, `pil_reclaim_mem(region, subsys_vmid)` (MSS), and finally
+  `auth_and_reset`. Only then does it clear `modem_ssr`.
+- `pil-msa.c:717-740` is earlier, metadata-only authentication. If
+  `subsys_vmid > 0` and `modem_ssr` is true, it first returns the full
+  `phy_addr/phy_sz` region to Linux before assigning only the MDT metadata
+  buffer to MSS. `pil-msa.c:760-763` always returns that metadata buffer to
+  Linux after the authentication wait. On cold boot (`modem_ssr=false`) the
+  full-region return is deliberately skipped because the vendor comment
+  assumes Linux already owns the region.
+- Failure handling is asymmetric. After a full-region handoff, an
+  `auth_and_reset` failure enters `peripheral-loader.c:1044-1047` and assigns
+  the region back to Linux; later error exits can reclaim shared memory to
+  HLOS at `:1062-1067`, and `pil_free_memory()` does the same at `:1117-1124`.
+  However `pil_assign_mem_to_linux()` and `pil_reclaim_mem()` themselves panic
+  on a failed `hyp_assign_phys()` (`:340-352`, `:374-388`). The vendor error
+  path therefore cannot be treated as a guaranteed rollback if the XPU/SCM
+  call itself fails.
+
+Comparison with the actual Apple-side experiments:
+
+- A4/AL (`w1MssMbaStart` + `w1MssMdtAuth` in
+  `NativeCheeseburgerInput.cpp`) writes MBA at `0x94500000`, assigns the 1 MiB
+  MBA/DP window to MSS, starts MBA, copies the 8412 B MDT to `0x94600000`,
+  assigns only the `0x3000` metadata transfer window to MSS, waits for
+  `MBA_STATUS=3`, and returns that metadata window to HLOS. This matches the
+  intermediate state after `pil_msa_auth_modem_mdt` (`pil-msa.c:717-763`):
+  MDT metadata is back in HLOS, while MBA/DP remains in MSS. The final vendor
+  `pil_msa_mba_auth()` return of MBA/DP to HLOS is at `pil-msa.c:844-853` and
+  occurs only after the full segment load and `auth_and_reset`; A4 did not
+  perform that final step. Thus the MBA/MDT intermediate state is consistent
+  with the vendor sequence, but it is not the full boot state.
+- A4 does not execute `pil_assign_mem_to_subsys_and_linux` on the full
+  `[0x8d000000,0x94000000)` region, does not load the 28 MODEM segments, does
+  not call `pil_reclaim_mem` to hand the region to MSS, and does not run
+  `auth_and_reset`. MBA/MDT metadata return success therefore does not prove
+  full-region ownership or the later full modem loader state.
+- A5 and A6c were separate boots/steps. A6c's ordinary-buffer rehearsal and
+  300 s stability prove that bounded offline loading path, not that a prior
+  cold-boot contract was present in the A4 boot. Combining A4, A5 and A6c into
+  one successful PIL boot would be invalid.
+
+Conclusion: there is **no provable cold-boot or SSR handoff contract for the
+current fastboot temporary boot** in the available evidence. The vendor code
+documents what a normal Android cold boot and an SSR reload assume, but the
+current boot did not execute that full transition and its entry owner is
+unknown. Pause this path; do not substitute the Linux flag or assumption for a
+same-boot owner record.
+
+The minimum missing external evidence is one same-boot bootloader/TZ (or
+validated handoff) record carrying the boot session, boot mode
+(cold/fastboot/SSR), and current XPU/VMID ownership of the full 112 MiB modem
+range plus the separate MBA/MDT windows, or an independently approved safe
+read-only hardware observation. Obtain it from a trusted bootloader/TZ handoff
+artifact/log or an approved read-only owner readout; do not infer it from
+static packages, Linux `modem_ssr`, DT reservations, or blind XPU probing.
+
+### WLFW IPCRTR/GLINK host replay
+
+`wlfw_ipcrtr_replay.h` decodes one complete IPCRTR v1 frame: a 32-byte
+`rr_header_v1` plus one 20-byte `union rr_control_msg`. The 8998 reference
+(LineageOS 18.1 `9932c9e3`, `ipc_router_xprt.h`, `ipc_router.h` and
+`net/ipc_router/ipc_router_core.c`) supplies `WLFW_SERVICE_ID_V01=0x45`,
+version 1, instance 0. Header node/port fields are transport addresses; server
+ownership comes only from the NEW_SERVER/REMOVE_SERVER payload. Its tests
+cover first appearance, duplicate announcement, port change, server removal,
+wrong node/instance/version/service, header/payload mismatch, truncated and
+oversized frames, V2 skip, reset and reannouncement.
+
+`wlfw_glink_replay.h` adds the MPSS GLINK SMEM transport layer immediately
+below it. The wire command reference is `glink_smem_native_xprt.c:1931-2024`:
+`u16 id, u16 lcid, u32 riid, u32 size, u32 size_left`, then `size` payload
+bytes and `ALIGN(size, 8)-size` FIFO padding bytes. Receive behavior is at
+`:679-770`; `glink.c:5295-5365` notifies the IPC Router only when the RX intent
+is complete. The host replayer uses five concurrent reassembly slots and a
+2048-byte per-packet bound, matching the five `LO_RX_INTENT_SIZE` intents in
+`ipc_router_glink_xprt.c:49-54, 388-407`; this is deliberately not the RPM
+256-byte layout. Pure replay accepts any nonzero intent id. Strict mode uses a
+separate published `(intent id, capacity)` table (up to ten entries) and rejects
+unpublished ids, so the five slots are never mistaken for the five published
+intent ids. It rejects oversized or malformed fragments, copies only the payload
+(never padding), checks `size_left` sequences and capacity, and calls
+`wlfw_observe_ipcrtr_v1` only after `size_left` reaches zero.
+
+`ipc_router_glink_xprt.c:312-350` shows why the layers must not be conflated:
+after GLINK completes one packet, `glink_xprt_copy_data()` walks one packet's
+iovec/scatter buffers into an `rr_packet`. Those iovec slices are parts of one
+complete GLINK packet, not transport fragments and not separate messages. The
+host replayer therefore flattens transport fragments first and passes one
+contiguous complete packet to the IPCRTR decoder; it never concatenates across
+messages and does not treat a raw IPCRTR buffer as a GLINK fragment.
+
+Once the channel and intent are known, a malformed start/continuation (short
+header, truncated payload, trailing bytes or capacity overflow) clears only that
+intent's partial slot before returning. A later tail for the damaged intent
+therefore cannot complete the old message, while other active slots remain
+usable. `wlfw_glink_replayer_reset()` increments a host-only ingress generation,
+discards all partial slots and published intents, and resets the discovered
+peer; it must be called only on observed disconnect/confirmed restart, never on
+a timeout. The wire has no generation, sequence number or checksum: a callback
+tagged with an old generation is rejected, a continuation after reset is
+rejected as no-active, but a complete old frame that arrives without a
+trustworthy generation tag is byte-identical to a fresh frame and can be
+accepted. The tests cover split points across the 32-byte IPCRTR header,
+nonzero padding, wrong channel/intent, duplicate start, stale `size_left`,
+bad-tail slot clearing, strict published-intent/capacity binding, truncated or
+trailing fragments, overflow, five-slot exhaustion, interleaved intents,
+half-packet disconnect, stale-generation rejection, reset/reannouncement, and
+invalid IPCRTR frames leaving the peer unchanged.
+
+`wlfw_qmi_register.h` connects the first WLFW v01 QMI transaction in the host.
+The flow follows `icnss.c:2136-2188`: a GLINK-reassembled IPCRTR NEW_SERVER for
+service `0x45`, version 1, instance 0 is accepted by discovery; the host then
+explicitly calls connect and power-on simulation; `wlfw_qmi_register_start()`
+encodes the default-quirk IND_REGISTER request (`icnss.c:1395-1456`) with
+`client_id=0x4b4e454c` and TLVs `0x10/0x13/0x14/0x15/0x19`, wraps it in an
+IPCRTR v1 DATA packet, and records the 16-bit QMI transaction id. A service
+response is delivered as fragmented GLINK -> complete IPCRTR DATA -> optional
+packet callback -> QMI state. Validation covers ingress generation, source and
+destination endpoints, QMI control flag, transaction id, message id `0x0020`,
+IPCRTR/QMI/TLV lengths, mandatory result TLV `0x02`, optional fw_status TLV
+`0x10`, and result/error values.
+
+Only a matching QMI success response changes the phase to `REGISTERED`.
+Timeout is explicit via a logical deadline; late replies, duplicate replies,
+wrong-transaction old replies, rejected results, wrong endpoint/message id,
+malformed lengths/TLVs, service removal and transport restart are all rejected
+in regression. FW_READY is an indication (`0x04`, message `0x0021`) and is
+counted separately without changing registration or network state. The test
+vectors are independent fixed bytes derived from the WLFW v01 TLV definitions
+and `qmi_encdec` wire order, not merely a round trip through the encoder. The
+state stops after IND_REGISTER completion and before MSA_MEM_INFO; it never
+allocates MSA memory, sends a hardware request, claims FW_READY, or claims a
+network interface.
+
+The entire path remains host-side semantic replay only: it does not access the
+real MPSS SMEM FIFO, prove WLFW service availability, exchange live QMI, or
+create a network interface.
+
+The reproducible report is `boot-handoff-audit.json` (SHA-256
+`14c56f653107c571341db612800fa82d11b326ee6ce110811477a4c8c820ee72`), and
+the combined A7 ownership report is `ownership-audit-a7.json` (SHA-256
+`c8780ee0986baa4e50a9b640f44e81524a1725f08e6b832f6f8b70da04efabba`). Both
+remain outside Git with the other firmware-analysis outputs. The result is
+still `ownership=unknown`, `share_reclaim_allowed=false`,
+`load_flow_ready=false`. The next required evidence remains an actual same-boot
+bootloader/TZ handoff owner record or an independently reviewed safe read-only
+hardware observation; boot artifacts, static packages and prior Android logs
+must not be treated as that record.
+
+### A6c build and read-back
+
+The A6c image was built from commit `b6757c04` (implementation `c8a3e460`) and
+packaged at
+`E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\a6c-mss-rehearsal-b6757c04-20261227-2346\\cheeseburger-b6757c04-20g81-a6c-mss-rehearsal.img`
+(also `/Users/lss/ios16/ab-runs/a6c-mss-rehearsal-b6757c04-20261227-2346/`):
+81,383,424 B, SHA-256
+`4aa2c47ee933dcdb0a7160be535949e0d729dd01c141d345f61b5ae97dfbc765`.
+Payload is `c9cd3ee76bd8162336fbbd6261e5e6bba3bb4e3f0b4e3b95e21ade557fa52824`;
+payload-kernel is `58fe5028ac9c7b6a1fd00c410f58e72c56cc0c8ebe16db63afbaeee2d8984d1c`;
+prepack kernel is `8c305722c4b8993183974341b7ee4af11c97d08674ceb90b7f5da94daf1133ec`;
+ADT is `676524892da2e16842b3d250d2d87adc769f188d72c21b94a80540f72dc4c1c5`.
+The command line remains 1020 B + NUL = 1021/1024 with
+`cufsroot=1 offline-scaler-cpu=1 cufsmodem=1 cufsmodemrehearse=1`; no new
+boot argument was added. `verify.json` reports all payload/kernel/ADT/trust
+matches, trust validity and ADT trust-cache mapping true. `plan-audit.json` is
+`ok=true` (SHA-256
+`5ec30590de9980580cc0eaac3aa56baab669b47fa6098c859ceebf078c9069e8`);
+`ownership-audit.json` SHA-256
+`3a72f1445d17efb55f595fb111cacc16c3fd8130c1d5aff1276cff6cdda2f855`;
+`rehearsal-audit.json` SHA-256
+`911759fd2a9da970128e4dfb9debd389b57f4eb2961b87da976238202af2debf`.
+
+Windows and Mac Cheeseburger tests are **132/132** (Mac skips the same 8
+external samples); Mac component `-Werror` builds and `unixnu build kernel`
+passed. The Windows and Mac archived directories have identical 30-file hash
+sets. A6c was subsequently booted once and passed the complete COM audit; A6b
+remains the previous hardware-functional baseline and A5 remains the fallback.
+
+### A6c hardware result (complete COM pass)
+
+One temporary `fastboot -s 16149951 boot` of the A6c image returned `rc=0` in
+12.228 s. No flash, erase, reset, target mapping/write, SCM or Q6 start was
+performed, and no retry was made. The 300-second capture recorded 7,300 UXNL1
+frames / 5,667,589 payload bytes; the capture driver reported two USB frame
+gaps (493 dropped non-heartbeat frames), while the heartbeat sequence remained
+complete.
+
+The new split record completed without clipping:
+
+```text
+CUFSMODRHY done ok=1 stage=0 reason=ok cleanup=1 segs=28 files=25 zero=3 failed-ph=0 name=none
+CUFSMODRHY bytes file=56674141 mem=116483561 tail=59809420 gaps=956951 span=117440512
+CUFSMODRHY res peak=31236160 win=31154176 reads=3496 blocks=13985 us=1866181
+```
+
+`log-audit.json` reports `status=observed_pass`, 28
+complete `seg/ph` pairs, zero truncated lines, zero missing lines, no inferred
+fields, maximum observed line length **172**, and **80 characters** of margin
+under the 252-character cap. All 28 metadata/digest pairs were compared to the
+offline 200908 rehearsal reference and matched (offset, filesize, memsize, tail,
+gap and source SHA-256).
+
+Stability over 300 seconds: 4,680 heartbeats, IDs 2..4681 with no gaps, all
+`stage=18 err=0`; final `HB=4681 t=374334043` with `cpu=on=8`, `ui=stg=11`,
+`live=1/1/1080x1920`. Both SHNGROOT windows and Data `mode=2 lba=19015354
+blocks=10486081 bytes=42950987776` remained published. Fault counts were zero
+for panic, kernel trap, Data abort, undefined instruction, 900E and UFS
+timeout/reset. A7 ownership remains `unknown`, `share_reclaim_allowed=false`,
+`load_flow_ready=false`; this run did not exercise the 112 MiB share, real
+segment writes, final modem authentication or Q6 startup.
+
+Evidence is under
+`E:\WindowsData\Project\ios16\img\ab-runs\a6c-mss-rehearsal-b6757c04-20261227-2346\on-device-20261227-235827\`:
+`com.txt` SHA-256 `87dd19103fbeade1d7efff42ba2a69d457b4a5a70865a485ebbfeca4cf4e631e`;
+`summary.json` `fb4c72dcc4b8887ea21bbf77b80901b0603a7bfbe1d4a406972a85b189002c7e`;
+`log-audit.json` `24124eb2ef7c6227d5d51400afd953a296654bc5617841df056fd5465a037f45`;
+`segment-check.json` `7c6cec23e6665d54d955c4d69d80a5b3b5b766f6acccf89f02168d54289daace`;
+`key-lines.txt` `9c38e8fd2222484e9f00826c9e10b12f08d22d1413f5ccd149b61c9dd3c7585e`;
+`fault-scan.txt` `90c36267daa6b519066873e0a1ed92b68f271b606c145a59a2688163f2c8bd11`;
+and `fastboot-boot.txt` `409892b873c2be98b6cb564f0e5e5892b086ace580e184c6b55425ea8588d346`.
+
+**Status: A6c bounded ordinary-buffer rehearsal passed on hardware with the
+complete COM audit; no device retry was performed.** A6b is the previous
+hardware-functional baseline and A5 remains the fallback. The A7 ownership gate
+remains closed; no full-range share, real segment load, final authentication or
+Q6 start is authorized by this result.

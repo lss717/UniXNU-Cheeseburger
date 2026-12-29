@@ -19,11 +19,11 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h":
         "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
-        "6a75f5e5b208de85085ff88f65bb0ef62280e3fa3770747069e1c780220ba091",
+        "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":
         "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "tests/macos/cheeseburger_shared_rpm_owner_core.cpp":
-        "c4cfa406b25e863758aa2604b399269f93d333fe3a063c9b41aee6ee4e06f1b1",
+        "bdecc1dd85cc3b75e6fce6f809c993145eb6926f1ee25e703211ebec09c8357a",
 }
 
 OWNER_TOKENS = (

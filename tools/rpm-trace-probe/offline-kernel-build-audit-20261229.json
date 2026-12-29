@@ -1,0 +1,176 @@
+{
+  "baseline_build": {
+    "module_symvers_bytes": 557922,
+    "module_symvers_lines": 10210,
+    "module_symvers_sha256": "496d8e832a651ff3aa15a537651c41f61852df7d8ac8ef3231d1fabf0963f607",
+    "out_dir": "/home/ls/ios16/build-q10-baseline",
+    "signed_test_module_sig_key_prefix": "D0:6C:B8:44:D9:E2:2D:AA",
+    "signing_key_generated": true,
+    "signing_key_x509_sha256": "4f8e5fd6c47d91b71ff242ca7e0dec133084e5515dde99d1a2cf19e4e860ff00",
+    "source_unpatched": true,
+    "system_map_sha256": "41640813a3a4015c4e770ca282d6a635848c078c611f8926d6b29acd95f4f9ba",
+    "vmlinux_bytes": 280935736,
+    "vmlinux_sha256": "257668c90649942e2e1720b4ec3fc097eb2238f8b1f07f5ae4cd1b604400b08e"
+  },
+  "boot_reference_baselines": {
+    "200908_ops_boot_candidate": {
+      "candidate_bytes": 22345000,
+      "kernel_build_string": "Tue Sep 8 00:25:59 CST 2020",
+      "padded_4k_sha256": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0",
+      "raw_sha256": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019"
+    },
+    "201203_ota_boot_reference": {
+      "candidate_bytes": 22340904,
+      "kernel_build_string": "Thu Dec 3 03:34:06 CST 2020",
+      "padded_4k_sha256": "653a8163c97facd53f263af0f244a447440f4853fbd284b1fdcf070b21c4c7dc",
+      "raw_sha256": "453ccf0c5a991f7b2705c98aa464d1a1d3e0783f5b1e3058fc8014aa47d5b72c"
+    },
+    "current_running_kernel_version_matches": "201203_ota_boot_reference",
+    "live_boot_partition_hash": "unknown",
+    "scope_note": "22,345,000 B applies only to the 200908 OPS boot candidate; the 201203 OTA reference candidate length is 22,340,904 B. Neither is a live boot-partition readback."
+  },
+  "common_build_inputs": {
+    "arch": "arm64",
+    "build_command": "PATH=/home/ls/ios16/toolbin:$PATH make -C <source> O=<out> ARCH=arm64 CROSS_COMPILE=<gcc4.9-prefix> HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules",
+    "build_command_baseline": "PATH=/home/ls/ios16/toolbin:$PATH make -C /home/ls/ios16/op5-q10-21038043 O=/home/ls/ios16/build-q10-baseline ARCH=arm64 CROSS_COMPILE=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android- HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules",
+    "config_diff_after_olddefconfig_lines": 0,
+    "config_gz_sha256": "639ced4a667f5e0eb6c8dcf6580fe50e76422f5501025b93f64c3bbf62c9ac6a",
+    "config_raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+    "config_source": "current device /proc/config.gz from boot_id 47b644e2007a5e4f5b9de463e410c256243939d84318ea283c73ce2b73508b29",
+    "first_blocker": "Host GCC 13 default -fno-common caused scripts/dtc/dtc link multiple definition of yylloc; fixed only with HOSTCFLAGS=-fcommon; CONFIG_MODULE_SIG and CONFIG_MODVERSIONS were not disabled.",
+    "host_build_workaround": "HOSTCFLAGS=-fcommon",
+    "host_gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "kernelrelease": "4.4.205-perf+"
+  },
+  "judgment": {
+    "crc_compatible_with_extracted_vendor_module_sets": true,
+    "not_performed": [
+      "no boot image generation",
+      "no bootable image signing",
+      "no flashing",
+      "no fastboot boot",
+      "no RPM/SSR/SCM command",
+      "no power changes",
+      "no XNU R3 action"
+    ],
+    "probe_compile_success": true,
+    "ready_for_image_packaging": false,
+    "why_not_packaging": [
+      "No flashable/temporary boot image was generated or signed.",
+      "The current installed boot partition/module partition could not be read via unprivileged ADB, so live module/package provenance remains unconfirmed.",
+      "Existing vendor module signatures are not trusted by the rebuilt kernel by default under MODULE_SIG_FORCE; a reviewed module-signing trust plan is required for full Android boot if those modules must load.",
+      "Kernel command line, ramdisk pairing and boot-image signing/packing need separate review and authorization."
+    ]
+  },
+  "kind": "cheeseburger-offline-kernel-build-audit",
+  "module_crc_compatibility": {
+    "200908_ops_vendor_modules": {
+      "msm_11ad_proxy.ko": {
+        "crc_matched": 83,
+        "entries": 83,
+        "mismatched": 0,
+        "missing": 0
+      },
+      "qca_cld3_wlan.ko": {
+        "crc_matched": 423,
+        "entries": 423,
+        "mismatched": 0,
+        "missing": 0
+      },
+      "wil6210.ko": {
+        "crc_matched": 220,
+        "entries": 220,
+        "mismatched": 0,
+        "missing": 0
+      }
+    },
+    "201203_ota_vendor_modules": {
+      "msm_11ad_proxy.ko": {
+        "crc_matched": 83,
+        "entries": 83,
+        "mismatched": 0,
+        "missing": 0
+      },
+      "qca_cld3_wlan.ko": {
+        "crc_matched": 423,
+        "entries": 423,
+        "mismatched": 0,
+        "missing": 0
+      },
+      "wil6210.ko": {
+        "crc_matched": 220,
+        "entries": 220,
+        "mismatched": 0,
+        "missing": 0
+      }
+    },
+    "rebuilt_baseline_Module_symvers_sha256": "496d8e832a651ff3aa15a537651c41f61852df7d8ac8ef3231d1fabf0963f607",
+    "rebuilt_probe_Module_symvers_sha256": "496d8e832a651ff3aa15a537651c41f61852df7d8ac8ef3231d1fabf0963f607",
+    "scope": "All __versions CRC entries from the extracted module sets match the rebuilt official-Q10 kernel Module.symvers. This is CRC compatibility only, not signature trust and not proof that the current phone contains these module files."
+  },
+  "probe_build": {
+    "build_command_probe": "PATH=/home/ls/ios16/toolbin:$PATH make -C /home/ls/ios16/op5-q10-21038043 O=/home/ls/ios16/build-q10-probe ARCH=arm64 CROSS_COMPILE=/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf/bin/aarch64-linux-android- HOSTCFLAGS=-fcommon -j$(nproc) vmlinux modules",
+    "config_diff_after_olddefconfig_lines": 0,
+    "module_symvers_identical_to_baseline": true,
+    "module_symvers_sha256": "496d8e832a651ff3aa15a537651c41f61852df7d8ac8ef3231d1fabf0963f607",
+    "out_dir": "/home/ls/ios16/build-q10-probe",
+    "patch": "tools/rpm-trace-probe/lineage-9932c9e3-passive-trace.patch",
+    "patch_stat": "2 files changed, 177 insertions(+), 13 deletions(-)",
+    "rpm_smd_object_bytes": 596944,
+    "rpm_smd_object_sha256": "8fd7e08fb2bf4c0175f9aa387412de2f8fd37a7c48630ef4dcca4736d38f1327",
+    "source_patched": true,
+    "superseded_by": "passive-trace-v2-build-audit-20261229.json",
+    "system_map_sha256": "9163a90461f62d111d22b275f9d3ca0676fc17912c9d8eb18f47652908dbf145",
+    "tracepoints_present_in_linked_vmlinux": true,
+    "tracepoints_present_in_rpm_smd_object": [
+      "rpm_smd_wait_add",
+      "rpm_smd_send_result",
+      "rpm_smd_ack_process",
+      "rpm_smd_glink_rx_filtered",
+      "rpm_smd_wait_return"
+    ],
+    "vmlinux_bytes": 280983576,
+    "vmlinux_sha256": "19b702d06cbf3aa172846c988b8901367859dbf8e6a1d045b897ccdf06b5eb82"
+  },
+  "related_audits": [
+    "tools/rpm-trace-probe/ota-201203-vendor-module-audit-20261229.json"
+  ],
+  "schema": 1,
+  "signature_trust": {
+    "baseline_rebuild_cert_sha256": "4f8e5fd6c47d91b71ff242ca7e0dec133084e5515dde99d1a2cf19e4e860ff00",
+    "baseline_rebuild_key_id": "D06CB844D9E22DAA3E07BC5C0F122DAB79523F",
+    "cryptographic_verification_against_current_phone_kernel_key": false,
+    "current_phone_key_available": false,
+    "probe_rebuild_cert_sha256": "63a3848bfc6d1c8ec766675a8901c27b983b5045f9e1dcbaa24460e8499b86ac",
+    "probe_rebuild_key_id": "1045A36E594EF08D11EFC58C015D3BA184AE285B",
+    "probe_rebuild_key_id_prefix": "10:45:A3:6E:59:4E:F0:8D",
+    "probe_vmlinux_embeds_probe_cert_only": true,
+    "rebuilt_kernel_own_key_prefix": "D0:6C:B8:44:D9:E2:2D:AA",
+    "rebuilt_kernel_own_key_prefix_scope": "baseline build only (previous audit value); probe build has a different key, see fields below",
+    "stock_200908_cert_verifies_200908_qca_cld3_wlan_ko": true,
+    "stock_200908_module_signer_cert_sha256": "61a6b644704dc4222cf279e032885e26809f6915a8e5ee772098405ad54d2f93",
+    "stock_201203_cert_verifies_201203_qca_cld3_wlan_ko": true,
+    "stock_201203_module_signer_cert_sha256": "25cc5e7df0a73f9435d85fc6bb0a839f75926506c6db52d203b5525bd2b72e45",
+    "stock_kernels_embed_matching_module_signer_cert": true,
+    "vendor_200908_signer_key_prefix": "E8:E3:D2:F8:0E:60:18:2B",
+    "vendor_201203_signer_key_prefix": "F5:0A:C7:D6:9A:8E:68:B0",
+    "vendor_modules_trusted_by_default_in_rebuilt_kernel": false,
+    "why": "Stock 200908 kernel embeds a module-signer cert with serial/key-id E8E3D2F80E60182B and verifies the 200908 qca_cld3_wlan.ko PKCS#7 signature; stock 201203 kernel embeds serial/key-id F50AC7D69A8E68B0 and verifies the 201203 module. Rebuilt baseline and probe kernels each embed their own autogenerated cert with different key ids and sha256; the probe kernel embeds only its own cert (63a3848b...), not the baseline cert (4f8e5fd6...). CONFIG_MODULE_SIG_FORCE=y remains enabled, so neither rebuilt kernel would accept the stock vendor modules unless the matching stock cert were explicitly trusted. No signature check was disabled."
+  },
+  "source": {
+    "branch": "oneplus/QC8998_Q_10.0",
+    "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "linux_fs_path": "/home/ls/ios16/op5-q10-21038043",
+    "makefile_version": "4.4.205",
+    "official_repo": "OnePlusOSS/android_kernel_oneplus_msm8998"
+  },
+  "toolchain": {
+    "any_image_signed": false,
+    "commit": "5e030eafe024784a73cdf47e6936ac0dbfc763dc",
+    "compiler": "real-aarch64-linux-android-gcc (GCC) 4.9.x 20150123 (prerelease)",
+    "kernel_build_executed": true,
+    "kernel_image_packaged": false,
+    "linux_fs_path": "/home/ls/ios16/toolchain-aarch64-4.9-5e030eaf",
+    "wrapper_compat": "copied wrapper shebang patched to /usr/bin/env python3 in WSL; python shim for kernel scripts"
+  }
+}

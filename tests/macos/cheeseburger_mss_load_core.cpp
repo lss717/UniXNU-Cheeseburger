@@ -15,6 +15,34 @@ constexpr uint64_t kArgsPhys = 0x180c37000ULL;
 constexpr ScmMemProtRange kModem = {0x8d000000ULL, 0x07000000ULL};
 constexpr ScmMemProtRange kMba = {0x94500000ULL, 0x00100000ULL};
 constexpr ScmMemProtRange kMdt = {0x94600000ULL, 0x00003000ULL};
+constexpr uint64_t kNowTick = 10000ULL;
+constexpr uint64_t kBootSession = 0x16149951ULL;
+
+OwnershipEvidence validEvidence()
+{
+    OwnershipEvidence evidence = {};
+    evidence.modem = kModem;
+    evidence.mba = kMba;
+    evidence.mdt = kMdt;
+    evidence.owners = {ScmOwnership::HlosOnly, ScmOwnership::MssOnly,
+                       ScmOwnership::HlosOnly};
+    evidence.coveredComponents = kOwnershipComponentAll;
+    evidence.sources = kOwnershipSourceBootHandoff | kOwnershipSourceScmQuery;
+    evidence.conflictCount = 0U;
+    evidence.bootSessionId = kBootSession;
+    evidence.observedTick = kNowTick - 10ULL;
+    evidence.maxAgeTicks = 100ULL;
+    return evidence;
+}
+
+OwnershipEvidence shareEvidence()
+{
+    OwnershipEvidence evidence = validEvidence();
+    evidence.owners = {ScmOwnership::HlosOnly, ScmOwnership::Unknown,
+                       ScmOwnership::Unknown};
+    evidence.coveredComponents = kOwnershipComponentModem;
+    return evidence;
+}
 
 template <typename T>
 T readAt(const uint8_t *page, size_t offset)
@@ -237,7 +265,7 @@ void testLayoutValidation()
 
 void advanceToAwaitAuth(MssLoadFlow *flow)
 {
-    assert(flow->init(kModem, kMba, kMdt));
+    assert(flow->init(validEvidence(), kNowTick, kBootSession));
     expectAction(flow->nextAction(), ScmFlowAction::ShareHlosAndMss, kModem);
     assert(flow->onShareResult(ScmCallResult::Success));
     assert(flow->phase() == MssLoadPhase::SharedAwaitSegments);
@@ -253,7 +281,7 @@ void advanceToAwaitAuth(MssLoadFlow *flow)
 void testNormalFlow()
 {
     MssLoadFlow flow;
-    assert(flow.init(kModem, kMba, kMdt));
+    assert(flow.init(validEvidence(), kNowTick, kBootSession));
     assert(flow.ownership().modem == ScmOwnership::HlosOnly);
     assert(flow.ownership().mba == ScmOwnership::MssOnly);
     assert(flow.ownership().mdt == ScmOwnership::HlosOnly);
@@ -307,7 +335,7 @@ void testNormalFlow()
 void testShareFailureAndSharedRollback()
 {
     MssLoadFlow rejected;
-    assert(rejected.init(kModem, kMba, kMdt));
+    assert(rejected.init(validEvidence(), kNowTick, kBootSession));
     assert(rejected.onShareResult(ScmCallResult::Failure));
     assert(rejected.phase() == MssLoadPhase::ShareFailed);
     assert(rejected.ownership().modem == ScmOwnership::HlosOnly);
@@ -317,7 +345,7 @@ void testShareFailureAndSharedRollback()
     expectNoAction(rejected.nextAction());
 
     MssLoadFlow ambiguous;
-    assert(ambiguous.init(kModem, kMba, kMdt));
+    assert(ambiguous.init(validEvidence(), kNowTick, kBootSession));
     assert(ambiguous.onShareResult(ScmCallResult::Unknown));
     assert(ambiguous.phase() == MssLoadPhase::Isolated);
     assert(ambiguous.ownership().modem == ScmOwnership::Unknown);
@@ -326,7 +354,7 @@ void testShareFailureAndSharedRollback()
     expectNoAction(ambiguous.nextAction());
 
     MssLoadFlow rollback;
-    assert(rollback.init(kModem, kMba, kMdt));
+    assert(rollback.init(validEvidence(), kNowTick, kBootSession));
     assert(rollback.onShareResult(ScmCallResult::Success));
     assert(rollback.onSegmentsResult(false));
     assert(rollback.phase() == MssLoadPhase::SharedRollbackPending);
@@ -342,7 +370,7 @@ void testShareFailureAndSharedRollback()
         ScmCallResult::Failure, ScmCallResult::Unknown};
     for (ScmCallResult result : failedResults) {
         MssLoadFlow broken;
-        assert(broken.init(kModem, kMba, kMdt));
+        assert(broken.init(validEvidence(), kNowTick, kBootSession));
         assert(broken.onShareResult(ScmCallResult::Success));
         assert(broken.onSegmentsResult(false));
         expectAction(broken.nextAction(), ScmFlowAction::ReturnSharedToHlos, kModem);
@@ -361,7 +389,7 @@ void testHandoffAndAuthFailure()
         ScmCallResult::Failure, ScmCallResult::Unknown};
     for (ScmCallResult result : failedResults) {
         MssLoadFlow flow;
-        assert(flow.init(kModem, kMba, kMdt));
+        assert(flow.init(validEvidence(), kNowTick, kBootSession));
         assert(flow.onShareResult(ScmCallResult::Success));
         assert(flow.onSegmentsResult(true));
         expectAction(flow.nextAction(), ScmFlowAction::HandoffSharedToMss, kModem);
@@ -430,7 +458,7 @@ void testHandoffAndAuthFailure()
 void testShareReclaimFlow()
 {
     ShareReclaimFlow flow;
-    assert(flow.init(kModem, ScmOwnership::HlosOnly));
+    assert(flow.init(shareEvidence(), kModem, kNowTick, kBootSession));
     expectAction(flow.nextAction(), ScmFlowAction::ShareHlosAndMss, kModem);
     assert(flow.onShareResult(ScmCallResult::Success));
     assert(flow.phase() == ShareReclaimPhase::SharedReturnPending);
@@ -442,7 +470,7 @@ void testShareReclaimFlow()
     expectNoAction(flow.nextAction());
 
     ShareReclaimFlow rejected;
-    assert(rejected.init(kModem, ScmOwnership::HlosOnly));
+    assert(rejected.init(shareEvidence(), kModem, kNowTick, kBootSession));
     assert(rejected.onShareResult(ScmCallResult::Failure));
     assert(rejected.phase() == ShareReclaimPhase::ShareFailed);
     assert(rejected.ownership() == ScmOwnership::HlosOnly);
@@ -451,7 +479,7 @@ void testShareReclaimFlow()
     expectNoAction(rejected.nextAction());
 
     ShareReclaimFlow ambiguous;
-    assert(ambiguous.init(kModem, ScmOwnership::HlosOnly));
+    assert(ambiguous.init(shareEvidence(), kModem, kNowTick, kBootSession));
     assert(ambiguous.onShareResult(ScmCallResult::Unknown));
     assert(ambiguous.phase() == ShareReclaimPhase::Isolated);
     assert(ambiguous.ownership() == ScmOwnership::Unknown);
@@ -461,7 +489,7 @@ void testShareReclaimFlow()
         ScmCallResult::Failure, ScmCallResult::Unknown};
     for (ScmCallResult result : failedResults) {
         ShareReclaimFlow broken;
-        assert(broken.init(kModem, ScmOwnership::HlosOnly));
+        assert(broken.init(shareEvidence(), kModem, kNowTick, kBootSession));
         assert(broken.onShareResult(ScmCallResult::Success));
         expectAction(broken.nextAction(), ScmFlowAction::ReturnSharedToHlos, kModem);
         assert(broken.onReturnResult(result));
@@ -473,34 +501,104 @@ void testShareReclaimFlow()
     }
 }
 
-void testInvalidInit()
+void testOwnershipEvidenceGate()
 {
-    MssLoadFlow invalidFlow;
-    assert(!invalidFlow.init({0x8d000800ULL, 0x07000000ULL}, kMba, kMdt));
-    assert(invalidFlow.phase() == MssLoadPhase::Invalid);
-    assert(invalidFlow.ownership().modem == ScmOwnership::Unknown);
-    expectNoAction(invalidFlow.nextAction());
-    assert(!invalidFlow.onShareResult(ScmCallResult::Success));
+    MssLoadFlow flow;
+    assert(flow.init(validEvidence(), kNowTick, kBootSession));
+    assert(flow.evidenceError() == OwnershipEvidenceError::Ok);
+    assert(flow.phase() == MssLoadPhase::SharePending);
+    expectAction(flow.nextAction(), ScmFlowAction::ShareHlosAndMss, kModem);
 
-    assert(!invalidFlow.init(kModem, {0x8d000000ULL, 0x1000ULL}, kMdt));
-    assert(invalidFlow.phase() == MssLoadPhase::Invalid);
+    OwnershipEvidence evidence = validEvidence();
+    evidence.sources = 0U;
+    MssLoadFlow missingSource;
+    assert(!missingSource.init(evidence, kNowTick, kBootSession));
+    assert(missingSource.evidenceError() == OwnershipEvidenceError::MissingSource);
+    assert(missingSource.phase() == MssLoadPhase::Invalid);
+    expectNoAction(missingSource.nextAction());
 
-    ShareReclaimFlow invalidShare;
-    assert(!invalidShare.init({0x8d000000ULL, 0ULL}, ScmOwnership::HlosOnly));
-    assert(invalidShare.phase() == ShareReclaimPhase::Invalid);
-    assert(invalidShare.ownership() == ScmOwnership::Unknown);
-    expectNoAction(invalidShare.nextAction());
+    evidence = validEvidence();
+    evidence.coveredComponents = kOwnershipComponentModem | kOwnershipComponentMba;
+    MssLoadFlow partial;
+    assert(!partial.init(evidence, kNowTick, kBootSession));
+    assert(partial.evidenceError() == OwnershipEvidenceError::PartialCoverage);
+    expectNoAction(partial.nextAction());
 
-    ShareReclaimFlow unprovenOwnership;
-    assert(!unprovenOwnership.init(kModem, ScmOwnership::Unknown));
-    assert(unprovenOwnership.phase() == ShareReclaimPhase::Invalid);
-    assert(unprovenOwnership.ownership() == ScmOwnership::Unknown);
-    expectNoAction(unprovenOwnership.nextAction());
-    assert(!unprovenOwnership.init(kModem, ScmOwnership::MssOnly));
-    assert(unprovenOwnership.phase() == ShareReclaimPhase::Invalid);
-    expectNoAction(unprovenOwnership.nextAction());
+    evidence = validEvidence();
+    evidence.conflictCount = 1U;
+    MssLoadFlow conflict;
+    assert(!conflict.init(evidence, kNowTick, kBootSession));
+    assert(conflict.evidenceError() == OwnershipEvidenceError::Conflict);
+    expectNoAction(conflict.nextAction());
+
+    evidence = validEvidence();
+    MssLoadFlow stale;
+    assert(!stale.init(evidence, kNowTick + 101ULL, kBootSession));
+    assert(stale.evidenceError() == OwnershipEvidenceError::Stale);
+    expectNoAction(stale.nextAction());
+    evidence.observedTick = kNowTick + 1ULL;
+    MssLoadFlow future;
+    assert(!future.init(evidence, kNowTick, kBootSession));
+    assert(future.evidenceError() == OwnershipEvidenceError::Stale);
+    expectNoAction(future.nextAction());
+
+    evidence = validEvidence();
+    evidence.bootSessionId = kBootSession + 1ULL;
+    MssLoadFlow differentBoot;
+    assert(!differentBoot.init(evidence, kNowTick, kBootSession));
+    assert(differentBoot.evidenceError() == OwnershipEvidenceError::DifferentBoot);
+    expectNoAction(differentBoot.nextAction());
+
+    evidence = validEvidence();
+    evidence.owners.modem = ScmOwnership::MssOnly;
+    MssLoadFlow wrongOwner;
+    assert(!wrongOwner.init(evidence, kNowTick, kBootSession));
+    assert(wrongOwner.evidenceError() == OwnershipEvidenceError::OwnershipMismatch);
+    expectNoAction(wrongOwner.nextAction());
+
+    evidence = validEvidence();
+    evidence.mba = {0x8d000000ULL, 0x1000ULL};
+    MssLoadFlow wrongRange;
+    assert(!wrongRange.init(evidence, kNowTick, kBootSession));
+    assert(wrongRange.evidenceError() == OwnershipEvidenceError::RangeMismatch);
+    expectNoAction(wrongRange.nextAction());
+
+    const OwnershipEvidence good = validEvidence();
+    assert(validateOwnershipEvidence(
+               good, {0x8d000800ULL, 0x07000000ULL}, kMba, kMdt,
+               kOwnershipComponentAll, good.owners, kNowTick, kBootSession) ==
+           OwnershipEvidenceError::InvalidRange);
+
+    MssLoadFlow incomplete;
+    assert(!incomplete.init(shareEvidence(), kNowTick, kBootSession));
+    assert(incomplete.evidenceError() == OwnershipEvidenceError::PartialCoverage);
+    expectNoAction(incomplete.nextAction());
+
+    ShareReclaimFlow share;
+    assert(share.init(shareEvidence(), kModem, kNowTick, kBootSession));
+    assert(share.evidenceError() == OwnershipEvidenceError::Ok);
+    expectAction(share.nextAction(), ScmFlowAction::ShareHlosAndMss, kModem);
+
+    ShareReclaimFlow sharePartial;
+    evidence = shareEvidence();
+    evidence.coveredComponents = 0U;
+    assert(!sharePartial.init(evidence, kModem, kNowTick, kBootSession));
+    assert(sharePartial.evidenceError() == OwnershipEvidenceError::PartialCoverage);
+    expectNoAction(sharePartial.nextAction());
+
+    ShareReclaimFlow shareWrongModem;
+    assert(!shareWrongModem.init(shareEvidence(), {0x8d001000ULL, 0x07000000ULL},
+                                 kNowTick, kBootSession));
+    assert(shareWrongModem.evidenceError() == OwnershipEvidenceError::RangeMismatch);
+    expectNoAction(shareWrongModem.nextAction());
+
+    ShareReclaimFlow shareWrongOwner;
+    evidence = shareEvidence();
+    evidence.owners.modem = ScmOwnership::MssOnly;
+    assert(!shareWrongOwner.init(evidence, kModem, kNowTick, kBootSession));
+    assert(shareWrongOwner.evidenceError() == OwnershipEvidenceError::OwnershipMismatch);
+    expectNoAction(shareWrongOwner.nextAction());
 }
-
 }  // namespace
 
 int main()
@@ -511,7 +609,7 @@ int main()
     testShareFailureAndSharedRollback();
     testHandoffAndAuthFailure();
     testShareReclaimFlow();
-    testInvalidInit();
+    testOwnershipEvidenceGate();
     std::puts("PASS: Cheeseburger MSS SCM layout and ownership state machine");
     return 0;
 }

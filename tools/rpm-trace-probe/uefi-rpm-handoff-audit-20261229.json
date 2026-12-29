@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-handoff-audit",
+  "scope": "offline static audit only; no device, UEFI execution, MMIO, RPM/SCM, image build, or boot",
+  "date": "2026-12-29",
+  "question": "Does the packaged UEFI/DXE image produce or preserve a same-boot proof that every predecessor writer has released the AP RPM FIFO before XNU?",
+  "answer": "No. The packaged UEFI DXE contains a GLINK ExitBootServices callback that sends GLINK_SSR_DO_CLEANUP(\"apss\") and an NPA callback that closes its GLINK channel and uninstalls protocols, but neither callback writes a same-boot AP-FIFO owner/handoff record, waits for or verifies a cleanup_done response, or names the AP FIFO indices. Their relative invocation order is not proven from the binaries. This is evidence of intended cleanup behavior, not proof of completed handoff or absence of other writers.",
+  "inputs": {
+    "actual_uefi_fd": {
+      "path": "../img/ab-runs/gpu-a2b30-1-readonly-f91c9f24-20261228-2233/MSM8998PKG_UEFI.fd",
+      "size": 6291456,
+      "sha256": "95fcebb24999bdbeb6cf7f1df9bd87c9f5deabe0f7c0afaa0684048bccc35704",
+      "role": "UEFI firmware image used by the A2B30/A2B31 test line; hash identifies the exact artifact"
+    },
+    "expanded_dxe_blob": {
+      "path": "../img/b4-dep-audit-20261229/uefi_dxe_expanded.bin",
+      "size": 6686024,
+      "sha256": "0da47f675f43da82715d24ed5228c77be6932a98ef2e26b12858f03b2a8a463c",
+      "role": "decompressed DXE content used for byte-exact driver matching and disassembly"
+    },
+    "edk2_binary_copies": [
+      "../ios/main-route/projects/edk2-msm8998/Platforms/Msm8998Binaries/common/Binaries/GlinkDxe/GlinkDxe.efi",
+      "../ios/format2-route/projects/edk2-msm8998/Platforms/Msm8998Binaries/common/Binaries/GlinkDxe/GlinkDxe.efi",
+      "../ios/main-route/projects/edk2-msm8998/Platforms/Msm8998Binaries/common/Binaries/NpaDxe/NpaDxe.efi",
+      "../ios/format2-route/projects/edk2-msm8998/Platforms/Msm8998Binaries/common/Binaries/NpaDxe/NpaDxe.efi"
+    ],
+    "note": "Both local EDK2 copies contain byte-identical GlinkDxe.efi and NpaDxe.efi. The expanded DXE blob contains exactly one copy of each at the offsets below. Source-tree provenance and build date are not established by this match."
+  },
+  "exact_embedded_matches": [
+    {
+      "name": "GlinkDxe.efi",
+      "size": 49152,
+      "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+      "offset_in_expanded_dxe": 1301604,
+      "offset_hex": "0x13dc64",
+      "occurrences": 1,
+      "depex": "TRUE (2 bytes; sha256 557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23)"
+    },
+    {
+      "name": "NpaDxe.efi",
+      "size": 110592,
+      "sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+      "offset_in_expanded_dxe": 1432796,
+      "offset_hex": "0x15dcdc",
+      "occurrences": 1,
+      "depex": "TRUE (2 bytes; sha256 557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23)"
+    }
+  ],
+  "static_findings": {
+    "glink_dxe": {
+      "image_base": "PE32+ AArch64; analyzed RVAs equal raw file offsets for .text and .data",
+      "exit_boot_services_registration": {
+        "driver_entry_rva": "0x1468",
+        "create_event_ex_call_site": "0x14b8",
+        "callback_thunk_rva": "0x1464",
+        "callback_rva": "0x4c18",
+        "event_group_guid_rva": "0x9020",
+        "event_group_guid": "27abf055-b1b8-4c26-8048-748f37baa2df (gEfiEventExitBootServicesGuid)",
+        "event_type_and_tpl": "EVT_NOTIFY_SIGNAL (0x200) at event TPL 0x8",
+        "evidence": "0x1468 calls gBS->CreateEventEx with NotifyFunction=0x1464 (branch thunk to 0x4c18), NotifyContext=0, EventGroup=0x9020, and stores the event handle at 0x9150."
+      },
+      "callback_0x4c18": {
+        "strings_referenced": [
+          "glink_ssr",
+          "rpm",
+          "RPM",
+          "apss"
+        ],
+        "cleanup_message": {
+          "size": 48,
+          "layout": "struct do_cleanup_msg: version, command, seq_num, name_len, name[32]",
+          "version": 0,
+          "command": 0,
+          "command_name": "GLINK_SSR_DO_CLEANUP",
+          "seq_num": 0,
+          "name_len": 5,
+          "name": "apss"
+        },
+        "calls": [
+          "glink_open path at 0x30f0 (assert/name string glink_open); configuration references glink_ssr, rpm, and RPM",
+          "48-byte block passed at 0x4d20 to glink_txv path at 0x34b0 with word0=0 and length=0x30",
+          "0x3d20 poll/status helper is called in a loop while it reports a non-final result"
+        ],
+        "absence_of_evidence": [
+          "no write of an ADT property, SMEM record, or other same-boot handoff record is present in this exit callback",
+          "no read/validation of a cleanup_done_msg (version/response/seq_num) is present in this exit callback",
+          "no readback of AP FIFO TX/RX indices or remote indices is present",
+          "the function does not call glink_close after transmitting the cleanup message"
+        ],
+        "interpretation": "The callback attempts to notify the remote RPM side that APSS is cleaning up. static code proves the cleanup message is constructed and submitted; it does not prove the remote processed it, that prior RPM requests drained, or that no TZ/other writer shares the AP FIFO."
+      }
+    },
+    "npa_dxe": {
+      "image_base": "PE32+ AArch64; RVAs shown by llvm-objdump",
+      "exit_boot_services_registration": {
+        "driver_entry_rva": "0x15e0",
+        "callback_rva": "0x1548",
+        "event_group_guid_rva": "0x18020",
+        "event_group_guid": "27abf055-b1b8-4c26-8048-748f37baa2df (gEfiEventExitBootServicesGuid)",
+        "event_type_and_tpl": "EVT_NOTIFY_SIGNAL (0x200) at event TPL 0x8"
+      },
+      "callback_0x1548": {
+        "calls": [
+          "0xddc0 before teardown",
+          "gBS->UninstallMultipleProtocolInterfaces through gBS table offset 0x150"
+        ],
+        "helper_0xddc0": {
+          "semantics": "loads [0x18bf8+0x28] and tail-calls 0x10884",
+          "helper_0x10884": "locates the GLINK protocol GUID 3bfcf64d-00cd-41cb-bea5-a76c3a243ded from 0x180e0, then calls the protocol vtable offset +0x20",
+          "glink_protocol_vtable": "GlinkDxe .data at 0x9090; +0x20 is wrapper 0x15b8",
+          "wrapper_0x15b8": "calls GlinkDxe core 0x33e4, identified as glink_close by the glink_close assertion string at 0x7827",
+          "conclusion": "NpaDxe closes its GLINK channel on ExitBootServices"
+        },
+        "absence_of_evidence": [
+          "the callback does not itself read an RPM request/ACK queue or validate a remote completion barrier",
+          "no write of a same-boot owner/handoff record is present",
+          "the helper chain proves glink_close invocation, not that RPM drained every previously queued request or that a remote ACK/cleanup_done was observed"
+        ]
+      },
+      "rpm_stack_presence": [
+        "rpm_requests",
+        "rpm_glink_up",
+        "RPMMasterLog",
+        "rpm_mq.c",
+        "rpm_flush",
+        "rpm_force_sync",
+        "npa_rpm_post_request",
+        "npa_rpm_end_transaction_barrier"
+      ],
+      "interpretation": "NpaDxe is an actual UEFI RPM client stack and registers its own ExitBootServices teardown, but the available static binary lacks symbols/source for the helper path and does not expose a completed handoff record."
+    },
+    "callback_order": {
+      "depex": "Both drivers have a 2-byte TRUE depex; no ordering dependency is encoded.",
+      "edk2_core_behavior": "In this EDK2 MdeModulePkg CoreCreateEventEx implementation, event-group members are inserted at the head of gEventSignalQueue and queued to per-TPL notify lists; the runnable order depends on registration/load order and TPL. The actual driver registration order for this FD was not recovered.",
+      "conclusion": "No proof that NpaDxe closes/drains before GlinkDxe sends GLINK_SSR_DO_CLEANUP, or vice versa. A same-boot trace/order record is still missing."
+    },
+    "other_boot_layers": {
+      "xbl_abl_tz_hyp": "The previously audited 200908 OPS XBL/ABL/TZ/HYP artifacts are static package artifacts; the A7 audit found no per-range VMID/owner query and reported ownership=unknown, runtime_owner_evidence_present=false. They do not establish that XBL/ABL/TZ stopped writing the AP FIFO for this boot.",
+      "darwinboot": "DarwinBoot RpmObservation records only the UEFI memory map overlap; A2B31 proved 0x778000/0x8000 is non-runtime EfiMemoryMappedIO and filtered from CoreGetMemoryMap. It is not an ownership or handoff record.",
+      "a2b23": "A2B23 COM shows one successful VERSION/OPEN exchange after boot; it proves reachability at that time, not exclusive ownership or predecessor cleanup."
+    }
+  },
+  "gate_audit": {
+    "actual_call_chain": [
+      "NativeCheeseburgerInput.cpp:165-184 evaluateGate: kXnuSingleOwnerClaimReady=true, kPredecessorHandoffProven=false, kMappingIrqLifetimeProven=true, kFirmwareGlobalExclusionProven=false",
+      "NativeCheeseburgerInput.cpp:1369-1381: one gRpmSessionArbiter, one gRpmSessionSlot, one RpmSharedEntry over w1RpmOwnerSession",
+      "NativeCheeseburgerInput.cpp:4309-4340: w1RpmA2b24SessionEnsure calls gRpmSharedEntry.authorizeProduction before opening/mapping the port",
+      "NativeCheeseburgerInput.cpp:4341-4410: w1RpmA2b24PortOpen -> gRpmSharedEntry.bindAuthorizedProduction -> RpmProductionHandshakeRunner -> finish/abandon",
+      "CheeseburgerRpmSharedEntryCore.h:268-391: authorizeProduction obtains exclusive slot; bindAuthorizedProduction claims session, performs one read-only queue gate, enables production mode, binds ops",
+      "CheeseburgerRpmProductionPortCore.h:214-347: runner sends only VERSION/OPEN, consumes only handshake control frames, ignores glink_ssr OPEN, rejects unknown/reply/resource traffic, and releases or abandons at finish"
+    ],
+    "what_each_gate_actually_proves": {
+      "xnu_single_owner_claim_ready": "XNU-local only: one owner object/slot claim exists; does not prove firmware or TZ behavior.",
+      "mapping_irq_lifetime_proven": "local mapping/IRQ RAII lifetime; does not prove no external writer.",
+      "predecessor_handoff_proven": "Essential external claim: prior owner stopped writing and completed cleanup for this same boot. Current evidence: missing. UEFI callback exists but produces no observable completed-handoff record.",
+      "firmware_global_exclusion_proven": "Essential external claim: no TZ/HYP/other master writes the same AP FIFO at the same time. Current evidence: missing.",
+      "queues_quiescent": "A snapshot from read-only queue gate can be a necessary safety condition (stable, valid, pending==0), but an empty snapshot is not ownership proof and duplicates the SharedEntry queue gate.",
+      "owner_baseline_verified": "Needed before resource voting to avoid overwriting a prior owner's remote state; not needed for a VERSION/OPEN-only reachability handshake that sends no power/resource vote. Keeping it in the same gate is over-scoped for the handshake review.",
+      "production_owner_ready_owner_identity_verified_transport_bound_to_owner_rx_dispatch_owner_ready": "Mostly local implementation invariants established by claim/bind/lease identity, not independent upstream evidence; should be derived from the local state machine rather than represented as external proof.",
+      "other_reader_or_writer_present": "If positively observed, must veto; absence of observation is unknown, not proof of absence."
+    },
+    "duplicate_or_over_scoped": [
+      "Three independent layers currently block production: A2B24 gate, RpmSessionArbiter policy/evidence, and RpmSharedEntry runtime gate.",
+      "queues_quiescent overlaps the SharedEntry read-only queue gate; keep one safety check and do not treat either as external ownership proof.",
+      "owner_baseline_verified is not necessary for a no-submit VERSION/OPEN-only handshake; it belongs to the first resource-voting phase."
+    ],
+    "latent_code_observation": "bindAuthorizedProduction() calls enableProduction(true), placing the session in RpmSessionRole::Production (resource_submit_enabled=true), although the current A2B24 caller only runs RpmProductionHandshakeRunner and no Native code calls a submit method. The handshake-only role exists in RpmOwnerSessionCore and enforces control-frame-only TX/RX. Before any authorization review for a real VERSION/OPEN experiment, the entry should either bind a handshake-only role or otherwise prove that no resource-submit path is reachable. This audit did not change that code path."
+  },
+  "admission_review": {
+    "can_enter_single_shot_version_open_authorization_now": false,
+    "reason": "The essential external gates kPredecessorHandoffProven and kFirmwareGlobalExclusionProven remain false/unknown; the packaged UEFI callbacks do not produce a same-boot proof that can be checked by XNU, and both callback order and any TZ/other writer remain unproven. The current code also retains the Production role capability in the A2B24 bind (not exercised).",
+    "required_before_zero_write_review": [
+      "A same-boot upstream record naming AP FIFO base/range and indices 0x778204/0x778900 (plus peer indices), boot/session identity, last owner, OPEN/release/cleanup result, and a trusted signature or transport path to XNU.",
+      "Or an auditable platform owner query / trace proving no other master can write the same FIFO after the recorded handoff.",
+      "Recovered/verified source or instrumented build of the actual packaged GlinkDxe/NpaDxe showing the exact teardown order and whether NpaDxe drains all RPM requests before closing.",
+      "For the XNU side, an explicit handshake-only bind or equivalent zero-submit proof before enabling the experiment."
+    ],
+    "if_later_authorized_single_shot": {
+      "scope": "Only VERSION and OPEN control frames; no MX/resource submit, no power vote, no queue index reset, no SSR, no retry.",
+      "preconditions": "All external handoff/exclusion evidence checks pass for the exact boot; production gate constant changes are separately reviewed; default remains off.",
+      "required_observations": [
+        "exact boot identity and pairing of record to the current boot",
+        "mapped AP FIFO base/range and four index values before first write",
+        "soak/read-only stability window before first write",
+        "TX publication, IRQ, RX drain, control-frame validation, peer VERSION/OPEN replies, timeout and clean/uncertain release",
+        "boot_id unchanged after experiment; no unexpected other-channel data; stop on any unknown frame or index change"
+      ],
+      "stop_conditions": [
+        "any missing/mismatched boot or handoff evidence",
+        "any non-zero queue pending state or unexplained index change",
+        "any write/IRQ refusal, timeout, unknown channel/frame, or peer NACK/error",
+        "any sign of another active writer or TZ/owner conflict",
+        "system instability, boot_id change, or inability to release cleanly"
+      ],
+      "do_not_do": [
+        "do not clear indices",
+        "do not send power vote or MX request in this step",
+        "do not treat A2B23 or an empty queue as ownership proof",
+        "do not use EFI memory map descriptors as AP FIFO ownership evidence"
+      ]
+    }
+  },
+  "next_minimal_action": {
+    "preferred": "Recover the actual GlinkDxe/NpaDxe source and map/order, then build a reviewed UEFI-side producer that writes an immutable same-boot handoff record (with FIFO identity, indices/state, cleanup result, boot nonce) into an agreed ADT/SMEM location; only then add a default-off XNU verifier and re-review VERSION/OPEN.",
+    "fallback": "If source and a trusted record path are unavailable, do not build another identical probe or run VERSION/OPEN. The only remaining useful hardware action would be a separately authorized read-only boot-loader trace that is proven to carry these fields; Android ACK evidence cannot substitute.",
+    "not_implemented_here": "No placeholder verifier/producer, no production gate flips, and no bootable image were created."
+  }
+}

@@ -307,6 +307,137 @@ struct MssBufferOwnership {
     ScmOwnership mdt;
 };
 
+constexpr uint32_t kOwnershipComponentModem = 1U << 0;
+constexpr uint32_t kOwnershipComponentMba = 1U << 1;
+constexpr uint32_t kOwnershipComponentMdt = 1U << 2;
+constexpr uint32_t kOwnershipComponentAll =
+    kOwnershipComponentModem | kOwnershipComponentMba | kOwnershipComponentMdt;
+
+constexpr uint32_t kOwnershipSourceBootHandoff = 1U << 0;
+constexpr uint32_t kOwnershipSourceScmQuery = 1U << 1;
+constexpr uint32_t kOwnershipSourceRuntimeScm = 1U << 2;
+constexpr uint32_t kOwnershipSourceVendorTrace = 1U << 3;
+constexpr uint32_t kOwnershipSourceKnownMask =
+    kOwnershipSourceBootHandoff | kOwnershipSourceScmQuery |
+    kOwnershipSourceRuntimeScm | kOwnershipSourceVendorTrace;
+
+// All ownership decisions share this one explicit evidence gate.  A caller
+// cannot turn address validity, DRAM membership, a reservation node, pmap
+// absence or a previous boot into ownership evidence.
+struct OwnershipEvidence {
+    ScmMemProtRange modem;
+    ScmMemProtRange mba;
+    ScmMemProtRange mdt;
+    MssBufferOwnership owners;
+    uint32_t coveredComponents;
+    uint32_t sources;
+    uint32_t conflictCount;
+    uint64_t bootSessionId;
+    uint64_t observedTick;
+    uint64_t maxAgeTicks;
+};
+
+enum class OwnershipEvidenceError : uint8_t {
+    Ok = 0,
+    InvalidRange,
+    RangeMismatch,
+    MissingSource,
+    PartialCoverage,
+    Conflict,
+    DifferentBoot,
+    Stale,
+    OwnershipMismatch,
+};
+
+static inline const char *ownershipEvidenceErrorName(OwnershipEvidenceError error)
+{
+    switch (error) {
+    case OwnershipEvidenceError::Ok: return "ok";
+    case OwnershipEvidenceError::InvalidRange: return "invalid-range";
+    case OwnershipEvidenceError::RangeMismatch: return "range-mismatch";
+    case OwnershipEvidenceError::MissingSource: return "missing-source";
+    case OwnershipEvidenceError::PartialCoverage: return "partial-coverage";
+    case OwnershipEvidenceError::Conflict: return "ownership-conflict";
+    case OwnershipEvidenceError::DifferentBoot: return "different-boot";
+    case OwnershipEvidenceError::Stale: return "stale-evidence";
+    case OwnershipEvidenceError::OwnershipMismatch: return "ownership-mismatch";
+    default: return "unknown";
+    }
+}
+
+static inline bool scmRangeIs(ScmMemProtRange actual, ScmMemProtRange expected)
+{
+    return actual.address == expected.address && actual.size == expected.size;
+}
+
+static inline bool scmRangesOverlap(ScmMemProtRange a, ScmMemProtRange b);
+static inline bool scmRangeIsValid(ScmMemProtRange range);
+
+static inline OwnershipEvidenceError validateOwnershipEvidence(
+    const OwnershipEvidence &evidence,
+    ScmMemProtRange expectedModem, ScmMemProtRange expectedMba,
+    ScmMemProtRange expectedMdt, uint32_t requiredComponents,
+    MssBufferOwnership expectedOwners, uint64_t nowTick,
+    uint64_t expectedBootSessionId)
+{
+    if (requiredComponents == 0U ||
+        (requiredComponents & ~kOwnershipComponentAll) != 0U)
+        return OwnershipEvidenceError::InvalidRange;
+
+    if ((requiredComponents & kOwnershipComponentModem) != 0U) {
+        if (!scmRangeIsValid(expectedModem)) return OwnershipEvidenceError::InvalidRange;
+        if (!scmRangeIs(evidence.modem, expectedModem))
+            return OwnershipEvidenceError::RangeMismatch;
+    }
+    if ((requiredComponents & kOwnershipComponentMba) != 0U) {
+        if (!scmRangeIsValid(expectedMba)) return OwnershipEvidenceError::InvalidRange;
+        if (!scmRangeIs(evidence.mba, expectedMba))
+            return OwnershipEvidenceError::RangeMismatch;
+    }
+    if ((requiredComponents & kOwnershipComponentMdt) != 0U) {
+        if (!scmRangeIsValid(expectedMdt)) return OwnershipEvidenceError::InvalidRange;
+        if (!scmRangeIs(evidence.mdt, expectedMdt))
+            return OwnershipEvidenceError::RangeMismatch;
+    }
+
+    if ((requiredComponents & kOwnershipComponentModem) != 0U &&
+        (requiredComponents & kOwnershipComponentMba) != 0U &&
+        scmRangesOverlap(expectedModem, expectedMba))
+        return OwnershipEvidenceError::InvalidRange;
+    if ((requiredComponents & kOwnershipComponentModem) != 0U &&
+        (requiredComponents & kOwnershipComponentMdt) != 0U &&
+        scmRangesOverlap(expectedModem, expectedMdt))
+        return OwnershipEvidenceError::InvalidRange;
+    if ((requiredComponents & kOwnershipComponentMba) != 0U &&
+        (requiredComponents & kOwnershipComponentMdt) != 0U &&
+        scmRangesOverlap(expectedMba, expectedMdt))
+        return OwnershipEvidenceError::InvalidRange;
+
+    if ((evidence.sources & kOwnershipSourceKnownMask) == 0U)
+        return OwnershipEvidenceError::MissingSource;
+    if ((evidence.coveredComponents & requiredComponents) != requiredComponents)
+        return OwnershipEvidenceError::PartialCoverage;
+    if (evidence.conflictCount != 0U)
+        return OwnershipEvidenceError::Conflict;
+    if (evidence.bootSessionId == 0ULL ||
+        evidence.bootSessionId != expectedBootSessionId)
+        return OwnershipEvidenceError::DifferentBoot;
+    if (evidence.maxAgeTicks == 0ULL || nowTick < evidence.observedTick ||
+        nowTick - evidence.observedTick > evidence.maxAgeTicks)
+        return OwnershipEvidenceError::Stale;
+
+    if ((requiredComponents & kOwnershipComponentModem) != 0U &&
+        evidence.owners.modem != expectedOwners.modem)
+        return OwnershipEvidenceError::OwnershipMismatch;
+    if ((requiredComponents & kOwnershipComponentMba) != 0U &&
+        evidence.owners.mba != expectedOwners.mba)
+        return OwnershipEvidenceError::OwnershipMismatch;
+    if ((requiredComponents & kOwnershipComponentMdt) != 0U &&
+        evidence.owners.mdt != expectedOwners.mdt)
+        return OwnershipEvidenceError::OwnershipMismatch;
+    return OwnershipEvidenceError::Ok;
+}
+
 struct ScmActionRequest {
     ScmFlowAction action;
     ScmMemProtRange range;
@@ -346,35 +477,41 @@ static inline bool scmRangeIsValid(ScmMemProtRange range)
 // Full vendor ordering after AL's MDT authentication.  The caller performs
 // the SCM call described by nextAction() and reports its observed result.
 // The machine never retries an action and stops issuing actions immediately
-// after an ambiguous or failed ownership transfer.  init() encodes the
-// verified vendor baseline (AL completed: modem HLOS, MBA assigned to MSS,
-// MDT returned to HLOS); those initial owners are not derived from an address.
+// after an ambiguous or failed ownership transfer.  Initial ownership comes
+// only from complete, fresh, same-boot evidence; ranges alone never imply it.
+constexpr ScmMemProtRange kMssModemWindow = {0x8d000000ULL, 0x07000000ULL};
+constexpr ScmMemProtRange kMssMbaWindow = {0x94500000ULL, 0x00100000ULL};
+constexpr ScmMemProtRange kMssMdtWindow = {0x94600000ULL, 0x00003000ULL};
+
 class MssLoadFlow {
 public:
     MssLoadFlow() = default;
 
-    bool init(ScmMemProtRange modem, ScmMemProtRange mba,
-              ScmMemProtRange mdt)
+    bool init(const OwnershipEvidence &evidence, uint64_t nowTick,
+              uint64_t expectedBootSessionId)
     {
         phase_ = MssLoadPhase::Invalid;
         owners_ = {ScmOwnership::Unknown, ScmOwnership::Unknown,
                    ScmOwnership::Unknown};
-        if (!scmRangeIsValid(modem) || !scmRangeIsValid(mba) ||
-            !scmRangeIsValid(mdt) || scmRangesOverlap(modem, mba) ||
-            scmRangesOverlap(modem, mdt) || scmRangesOverlap(mba, mdt)) {
-            return false;
-        }
-        modem_ = modem;
-        mba_ = mba;
-        mdt_ = mdt;
-        owners_ = {ScmOwnership::HlosOnly, ScmOwnership::MssOnly,
-                   ScmOwnership::HlosOnly};
+        evidenceError_ = OwnershipEvidenceError::Ok;
+        const MssBufferOwnership baseline = {
+            ScmOwnership::HlosOnly, ScmOwnership::MssOnly,
+            ScmOwnership::HlosOnly};
+        evidenceError_ = validateOwnershipEvidence(
+            evidence, kMssModemWindow, kMssMbaWindow, kMssMdtWindow,
+            kOwnershipComponentAll, baseline, nowTick, expectedBootSessionId);
+        if (evidenceError_ != OwnershipEvidenceError::Ok) return false;
+        modem_ = kMssModemWindow;
+        mba_ = kMssMbaWindow;
+        mdt_ = kMssMdtWindow;
+        owners_ = baseline;
         authSucceeded_ = false;
         phase_ = MssLoadPhase::SharePending;
         return true;
     }
 
     MssLoadPhase phase() const { return phase_; }
+    OwnershipEvidenceError evidenceError() const { return evidenceError_; }
     const MssBufferOwnership &ownership() const { return owners_; }
     ScmMemProtRange modemRange() const { return modem_; }
     ScmMemProtRange mbaRange() const { return mba_; }
@@ -522,6 +659,7 @@ private:
     MssBufferOwnership owners_ = {
         ScmOwnership::Unknown, ScmOwnership::Unknown, ScmOwnership::Unknown};
     MssLoadPhase phase_ = MssLoadPhase::Invalid;
+    OwnershipEvidenceError evidenceError_ = OwnershipEvidenceError::Ok;
     bool authSucceeded_ = false;
 };
 
@@ -541,25 +679,31 @@ class ShareReclaimFlow {
 public:
     ShareReclaimFlow() = default;
 
-    // confirmedOwnership must come from evidence, not from address validity,
-    // DRAM membership, XNU-window exclusion or a reserved-memory node alone.
-    // Only a confirmed HLOS-only baseline may enter the first real SCM call;
-    // an unknown owner is rejected before any request can be emitted.
-    bool init(ScmMemProtRange modem, ScmOwnership confirmedOwnership)
+    // Share and return use the same explicit evidence gate as MssLoadFlow.
+    // Address validity, DRAM membership, XNU-window exclusion and a reserved
+    // memory node are not ownership evidence.
+    bool init(const OwnershipEvidence &evidence, ScmMemProtRange modem,
+              uint64_t nowTick, uint64_t expectedBootSessionId)
     {
         phase_ = ShareReclaimPhase::Invalid;
         owner_ = ScmOwnership::Unknown;
-        if (!scmRangeIsValid(modem) ||
-            (confirmedOwnership != ScmOwnership::HlosOnly)) {
-            return false;
-        }
+        evidenceError_ = OwnershipEvidenceError::Ok;
+        const MssBufferOwnership expected = {
+            ScmOwnership::HlosOnly, ScmOwnership::Unknown,
+            ScmOwnership::Unknown};
+        evidenceError_ = validateOwnershipEvidence(
+            evidence, modem, {0ULL, 0ULL}, {0ULL, 0ULL},
+            kOwnershipComponentModem, expected, nowTick,
+            expectedBootSessionId);
+        if (evidenceError_ != OwnershipEvidenceError::Ok) return false;
         modem_ = modem;
-        owner_ = confirmedOwnership;
+        owner_ = ScmOwnership::HlosOnly;
         phase_ = ShareReclaimPhase::SharePending;
         return true;
     }
 
     ShareReclaimPhase phase() const { return phase_; }
+    OwnershipEvidenceError evidenceError() const { return evidenceError_; }
     ScmOwnership ownership() const { return owner_; }
     ScmMemProtRange modemRange() const { return modem_; }
 
@@ -615,6 +759,7 @@ public:
 private:
     ScmMemProtRange modem_ = {0ULL, 0ULL};
     ScmOwnership owner_ = ScmOwnership::Unknown;
+    OwnershipEvidenceError evidenceError_ = OwnershipEvidenceError::Ok;
     ShareReclaimPhase phase_ = ShareReclaimPhase::Invalid;
 };
 

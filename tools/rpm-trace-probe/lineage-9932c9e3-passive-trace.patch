@@ -1,0 +1,1084 @@
+diff --git a/drivers/clk/msm/clock-rpm.c b/drivers/clk/msm/clock-rpm.c
+index ac093463..ea5ba7b4 100644
+--- a/drivers/clk/msm/clock-rpm.c
++++ b/drivers/clk/msm/clock-rpm.c
+@@ -18,6 +18,9 @@
+ #include <linux/clk/msm-clk-provider.h>
+ #include <soc/qcom/clock-rpm.h>
+ #include <soc/qcom/msm-clock-controller.h>
++#include <linux/sched.h>
++#include <linux/atomic.h>
++#include <trace/events/trace_rpm_smd.h>
+ 
+ #define __clk_rpmrs_set_rate(r, value, ctx) \
+ 	((r)->rpmrs_data->set_rate_fn((r), (value), (ctx)))
+@@ -28,10 +31,17 @@
+ #define clk_rpmrs_set_rate_active(r, value) \
+ 	   __clk_rpmrs_set_rate((r), (value), (r)->rpmrs_data->ctx_active_id)
+ 
++static atomic_t rpm_smd_clk_vote_seq = ATOMIC_INIT(0);
++
+ static int clk_rpmrs_set_rate_smd(struct rpm_clk *r, uint32_t value,
+ 				uint32_t context)
+ {
+ 	int ret;
++	const char *name = r->c.dbg_name ? r->c.dbg_name : "rpm_clk";
++	unsigned int seq = (unsigned int)atomic_inc_return(
++					&rpm_smd_clk_vote_seq);
++	uint32_t prev_value = 0u;
++	uint32_t msg_id = 0u;
+ 
+ 	struct msm_rpm_kvp kvp = {
+ 		.key = r->rpm_key,
+@@ -41,19 +51,28 @@ static int clk_rpmrs_set_rate_smd(struct rpm_clk *r, uint32_t value,
+ 
+ 	switch (context) {
+ 	case MSM_RPM_CTX_ACTIVE_SET:
+-		if (*r->last_active_set_vote == value)
+-			return 0;
++		prev_value = *r->last_active_set_vote;
+ 		break;
+ 	case MSM_RPM_CTX_SLEEP_SET:
+-		 if (*r->last_sleep_set_vote == value)
+-			return 0;
++		prev_value = *r->last_sleep_set_vote;
+ 		break;
+ 	default:
+ 		return -EINVAL;
+-	};
++	}
+ 
+-	ret = msm_rpm_send_message(context, r->rpm_res_type, r->rpm_clk_id,
+-			&kvp, 1);
++	if (prev_value == value) {
++		trace_rpm_smd_clk_vote(seq, name, current->comm,
++			(unsigned int)current->pid, r->rpm_res_type,
++			r->rpm_clk_id, context, value, prev_value, 0u, 0,
++			true, false);
++		return 0;
++	}
++
++	ret = msm_rpm_send_message_id(context, r->rpm_res_type,
++			r->rpm_clk_id, &kvp, 1, &msg_id);
++	trace_rpm_smd_clk_vote(seq, name, current->comm,
++		(unsigned int)current->pid, r->rpm_res_type, r->rpm_clk_id,
++		context, value, prev_value, msg_id, ret, false, false);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -307,16 +326,38 @@ int enable_rpm_scaling(void)
+ 	if (is_inited)
+ 		return 0;
+ 
+-	rc = msm_rpm_send_message_noirq(MSM_RPM_CTX_SLEEP_SET,
+-			RPM_MISC_CLK_TYPE, RPM_SCALING_ENABLE_ID, &kvp, 1);
++	{
++		unsigned int seq = (unsigned int)atomic_inc_return(
++					&rpm_smd_clk_vote_seq);
++		uint32_t msg_id = 0u;
++
++		rc = msm_rpm_send_message_noirq_id(MSM_RPM_CTX_SLEEP_SET,
++				RPM_MISC_CLK_TYPE, RPM_SCALING_ENABLE_ID,
++				&kvp, 1, &msg_id);
++		trace_rpm_smd_clk_vote(seq, "rpm_scaling", current->comm,
++			(unsigned int)current->pid, RPM_MISC_CLK_TYPE,
++			RPM_SCALING_ENABLE_ID, MSM_RPM_CTX_SLEEP_SET,
++			value, 0u, msg_id, rc, false, true);
++	}
+ 	if (rc < 0) {
+ 		if (rc != -EPROBE_DEFER)
+ 			WARN(1, "RPM clock scaling (sleep set) did not enable!\n");
+ 		return rc;
+ 	}
+ 
+-	rc = msm_rpm_send_message_noirq(MSM_RPM_CTX_ACTIVE_SET,
+-			RPM_MISC_CLK_TYPE, RPM_SCALING_ENABLE_ID, &kvp, 1);
++	{
++		unsigned int seq = (unsigned int)atomic_inc_return(
++					&rpm_smd_clk_vote_seq);
++		uint32_t msg_id = 0u;
++
++		rc = msm_rpm_send_message_noirq_id(MSM_RPM_CTX_ACTIVE_SET,
++				RPM_MISC_CLK_TYPE, RPM_SCALING_ENABLE_ID,
++				&kvp, 1, &msg_id);
++		trace_rpm_smd_clk_vote(seq, "rpm_scaling", current->comm,
++			(unsigned int)current->pid, RPM_MISC_CLK_TYPE,
++			RPM_SCALING_ENABLE_ID, MSM_RPM_CTX_ACTIVE_SET,
++			value, 0u, msg_id, rc, false, true);
++	}
+ 	if (rc < 0) {
+ 		if (rc != -EPROBE_DEFER)
+ 			WARN(1, "RPM clock scaling (active set) did not enable!\n");
+@@ -337,9 +378,22 @@ int vote_bimc(struct rpm_clk *r, uint32_t value)
+ 		.length = sizeof(value),
+ 	};
+ 
+-	rc = msm_rpm_send_message_noirq(MSM_RPM_CTX_ACTIVE_SET,
++	{
++		unsigned int seq = (unsigned int)atomic_inc_return(
++					&rpm_smd_clk_vote_seq);
++		uint32_t msg_id = 0u;
++		uint32_t prev = *r->last_active_set_vote;
++
++		rc = msm_rpm_send_message_noirq_id(MSM_RPM_CTX_ACTIVE_SET,
++				r->rpm_res_type, r->rpmrs_data->ctx_active_id,
++				&kvp, 1, &msg_id);
++		trace_rpm_smd_clk_vote(seq,
++			r->c.dbg_name ? r->c.dbg_name : "bimc",
++			current->comm, (unsigned int)current->pid,
+ 			r->rpm_res_type, r->rpmrs_data->ctx_active_id,
+-			&kvp, 1);
++			MSM_RPM_CTX_ACTIVE_SET, value, prev, msg_id, rc,
++			false, true);
++	}
+ 	if (rc < 0) {
+ 		if (rc != -EPROBE_DEFER)
+ 			WARN(1, "BIMC vote not sent!\n");
+diff --git a/drivers/regulator/rpm-smd-regulator.c b/drivers/regulator/rpm-smd-regulator.c
+index ec2f7c18..1f035d75 100644
+--- a/drivers/regulator/rpm-smd-regulator.c
++++ b/drivers/regulator/rpm-smd-regulator.c
+@@ -27,6 +27,9 @@
+ #include <linux/regulator/of_regulator.h>
+ #include <linux/regulator/rpm-smd-regulator.h>
+ #include <soc/qcom/rpm-smd.h>
++#include <linux/sched.h>
++#include <linux/atomic.h>
++#include <trace/events/trace_rpm_smd.h>
+ 
+ /* Debug Definitions */
+ 
+@@ -37,6 +40,7 @@ enum {
+ };
+ 
+ static int rpm_vreg_debug_mask;
++static atomic_t rpm_smd_reg_agg_seq = ATOMIC_INIT(0);
+ module_param_named(
+ 	debug_mask, rpm_vreg_debug_mask, int, S_IRUSR | S_IWUSR
+ );
+@@ -476,26 +480,42 @@ static int rpm_vreg_add_modified_requests(struct rpm_regulator *regulator,
+ }
+ 
+ static int rpm_vreg_send_request(struct rpm_regulator *regulator, u32 set,
+-				bool wait_for_ack)
++				bool wait_for_ack, unsigned int seq)
+ {
+ 	struct rpm_vreg *rpm_vreg = regulator->rpm_vreg;
+ 	struct msm_rpm_request *handle
+ 		= (set == RPM_SET_ACTIVE ? rpm_vreg->handle_active
+ 					: rpm_vreg->handle_sleep);
++	uint32_t msg_id = 0u;
++	bool noirq = false;
++	bool noack = false;
+ 	int rc = 0;
+ 	void *temp;
+ 
+ 	if (unlikely(rpm_vreg->allow_atomic)) {
+-		rc = msm_rpm_wait_for_ack_noirq(msm_rpm_send_request_noirq(
+-						  handle));
++		int raw_id;
++
++		noirq = true;
++		raw_id = msm_rpm_send_request_noirq(handle);
++		if (raw_id > 0)
++			msg_id = (uint32_t)raw_id;
++		rc = msm_rpm_wait_for_ack_noirq(raw_id);
+ 	} else if (wait_for_ack) {
+-		rc = msm_rpm_wait_for_ack(msm_rpm_send_request(handle));
++		int raw_id = msm_rpm_send_request(handle);
++
++		if (raw_id > 0)
++			msg_id = (uint32_t)raw_id;
++		rc = msm_rpm_wait_for_ack(raw_id);
+ 	} else {
+-		temp = msm_rpm_send_request_noack(handle);
++		noack = true;
++		temp = msm_rpm_send_request_noack_id(handle, &msg_id);
+ 		if (IS_ERR(temp))
+ 			rc = PTR_ERR(temp);
+ 	}
+ 
++	trace_rpm_smd_reg_send(seq, set, noirq, noack, wait_for_ack,
++			       msg_id, rc);
++
+ 	if (rc)
+ 		vreg_err(regulator,
+ 			"msm rpm send failed: %s %u; set=%s, rc=%d\n",
+@@ -570,7 +590,10 @@ static int rpm_vreg_aggregate_requests(struct rpm_regulator *regulator)
+ 	bool sleep_set_differs = false;
+ 	bool send_active = false;
+ 	bool send_sleep = false;
+-	bool wait_for_ack;
++	bool wait_ack_active = false;
++	bool wait_ack_sleep = false;
++	unsigned int seq = (unsigned int)atomic_inc_return(
++					&rpm_smd_reg_agg_seq);
+ 	int rc = 0;
+ 	int i;
+ 
+@@ -579,6 +602,18 @@ static int rpm_vreg_aggregate_requests(struct rpm_regulator *regulator)
+ 	modified_active = rpm_vreg->aggr_req_active.modified;
+ 	modified_sleep = rpm_vreg->aggr_req_sleep.modified;
+ 
++	trace_rpm_smd_reg_request(seq, regulator->rdesc.name, current->comm,
++		(unsigned int)current->pid,
++		rpm_vreg_string_to_int(rpm_vreg->resource_name),
++		rpm_vreg->resource_id, regulator->req.modified,
++		regulator->req.param[RPM_REGULATOR_PARAM_ENABLE],
++		regulator->req.param[RPM_REGULATOR_PARAM_VOLTAGE],
++		regulator->req.param[RPM_REGULATOR_PARAM_CURRENT],
++		regulator->req.param[RPM_REGULATOR_PARAM_PIN_CTRL_ENABLE],
++		regulator->req.param[RPM_REGULATOR_PARAM_PIN_CTRL_MODE],
++		regulator->req.param[RPM_REGULATOR_PARAM_PIN_CTRL_VOLTAGE1],
++		regulator->req.param[RPM_REGULATOR_PARAM_MODE_BOB]);
++
+ 	/*
+ 	 * Aggregate all of the requests for this regulator in both active
+ 	 * and sleep sets.
+@@ -640,15 +675,46 @@ static int rpm_vreg_aggregate_requests(struct rpm_regulator *regulator)
+ 		send_sleep = modified_sleep;
+ 	}
+ 
+-	/* Send active set request to the RPM if it contains new KVPs. */
+-	if (send_active) {
+-		wait_for_ack = rpm_vreg_ack_required(rpm_vreg, RPM_SET_ACTIVE,
++	/* Determine wait policy for each set before sending; pure query. */
++	if (send_active)
++		wait_ack_active = rpm_vreg_ack_required(rpm_vreg,
++					RPM_SET_ACTIVE,
+ 					rpm_vreg->aggr_req_active.param,
+ 					param_active,
+ 					rpm_vreg->aggr_req_active.valid,
+ 					modified_active);
++	if (send_sleep)
++		wait_ack_sleep = rpm_vreg_ack_required(rpm_vreg,
++					RPM_SET_SLEEP,
++					rpm_vreg->aggr_req_sleep.param,
++					param_sleep,
++					rpm_vreg->aggr_req_sleep.valid,
++					modified_sleep);
++
++	trace_rpm_smd_reg_aggregate(seq, regulator->rdesc.name,
++		rpm_vreg_string_to_int(rpm_vreg->resource_name),
++		rpm_vreg->resource_id,
++		send_active ? 1u : 0u, send_sleep ? 1u : 0u,
++		modified_active, modified_sleep,
++		wait_ack_active ? 1u : 0u, wait_ack_sleep ? 1u : 0u,
++		rpm_vreg->sleep_request_sent ? 1u : 0u,
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_ENABLE],
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_VOLTAGE],
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_CURRENT],
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_PIN_CTRL_ENABLE],
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_PIN_CTRL_MODE],
++		rpm_vreg->aggr_req_active.param[RPM_REGULATOR_PARAM_PIN_CTRL_VOLTAGE1],
++		param_active[RPM_REGULATOR_PARAM_ENABLE],
++		param_active[RPM_REGULATOR_PARAM_VOLTAGE],
++		param_active[RPM_REGULATOR_PARAM_CURRENT],
++		param_active[RPM_REGULATOR_PARAM_PIN_CTRL_ENABLE],
++		param_active[RPM_REGULATOR_PARAM_PIN_CTRL_MODE],
++		param_active[RPM_REGULATOR_PARAM_PIN_CTRL_VOLTAGE1]);
++
++	/* Send active set request to the RPM if it contains new KVPs. */
++	if (send_active) {
+ 		rc = rpm_vreg_send_request(regulator, RPM_SET_ACTIVE,
+-						wait_for_ack);
++						wait_ack_active, seq);
+ 		if (rc)
+ 			return rc;
+ 		rpm_vreg->aggr_req_active.valid |= modified_active;
+@@ -666,13 +732,8 @@ static int rpm_vreg_aggregate_requests(struct rpm_regulator *regulator)
+ 
+ 	/* Send sleep set request to the RPM if it contains new KVPs. */
+ 	if (send_sleep) {
+-		wait_for_ack = rpm_vreg_ack_required(rpm_vreg, RPM_SET_SLEEP,
+-					rpm_vreg->aggr_req_sleep.param,
+-					param_sleep,
+-					rpm_vreg->aggr_req_sleep.valid,
+-					modified_sleep);
+ 		rc = rpm_vreg_send_request(regulator, RPM_SET_SLEEP,
+-						wait_for_ack);
++						wait_ack_sleep, seq);
+ 		if (rc)
+ 			return rc;
+ 		else
+diff --git a/drivers/soc/qcom/rpm-smd.c b/drivers/soc/qcom/rpm-smd.c
+index e792c953..87d619d2 100644
+--- a/drivers/soc/qcom/rpm-smd.c
++++ b/drivers/soc/qcom/rpm-smd.c
+@@ -32,6 +32,7 @@
+ #include <linux/notifier.h>
+ #include <linux/slab.h>
+ #include <linux/workqueue.h>
++#include <linux/sched.h>
+ #include <linux/platform_device.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+@@ -1119,30 +1120,44 @@ static void msm_rpm_process_ack(uint32_t msg_id, int errno)
+ 	struct list_head *ptr, *next;
+ 	struct msm_rpm_wait_data *elem = NULL;
+ 	unsigned long flags;
++	bool had_entry = false;
++	bool matched = false;
++	bool delete_on_ack = false;
++	bool deleted = false;
++	bool already_acked = false;
+ 
+ 	spin_lock_irqsave(&msm_rpm_list_lock, flags);
+ 
+ 	list_for_each_safe(ptr, next, &msm_rpm_wait_list) {
+ 		elem = list_entry(ptr, struct msm_rpm_wait_data, list);
++		had_entry = true;
+ 		if (elem->msg_id == msg_id) {
++			delete_on_ack = elem->delete_on_ack;
++			already_acked = elem->ack_recd;
+ 			elem->errno = errno;
+ 			elem->ack_recd = true;
+ 			complete(&elem->ack);
+-			if (elem->delete_on_ack) {
++			if (delete_on_ack) {
+ 				list_del(&elem->list);
+ 				kfree(elem);
++				deleted = true;
+ 			}
++			matched = true;
+ 			break;
+ 		}
+ 	}
+-	/* Special case where the sleep driver doesn't
+-	 * wait for ACKs. This would decrease the latency involved with
+-	 * entering RPM assisted power collapse.
+-	 */
+-	if (!elem)
+-		trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADBEEF);
+ 
+ 	spin_unlock_irqrestore(&msm_rpm_list_lock, flags);
++
++	/* Emit only scalar values captured under the lock; elem may be freed. */
++	trace_rpm_smd_ack_process(msg_id, errno, had_entry, matched,
++				  delete_on_ack, deleted, already_acked);
++
++	/* Preserve the legacy empty-list marker.  It is not a per-message
++	 * unmatched result and must not be used as ACK evidence.
++	 */
++	if (!had_entry)
++		trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADBEEF);
+ }
+ 
+ struct msm_rpm_kvp_packet {
+@@ -1418,6 +1433,8 @@ static int msm_rpm_send_data(struct msm_rpm_request *cdata,
+ 	uint32_t data_len = get_data_len(cdata->client_buf);
+ 	uint32_t set = get_set_type(cdata->client_buf);
+ 	uint32_t msg_id;
++	int wait_rc;
++	int send_ret;
+ 
+ 	if (probe_status)
+ 		return probe_status;
+@@ -1496,9 +1513,11 @@ static int msm_rpm_send_data(struct msm_rpm_request *cdata,
+ 		return ret;
+ 	}
+ 
+-	msm_rpm_add_wait_list(msg_id, noack);
++	wait_rc = msm_rpm_add_wait_list(msg_id, noack);
++	trace_rpm_smd_wait_add(msg_id, noack, wait_rc);
+ 
+ 	ret = msm_rpm_send_buffer(&cdata->buf[0], msg_size, noirq);
++	send_ret = ret;
+ 
+ 	if (ret == msg_size) {
+ 		for (i = 0; (i < cdata->write_idx); i++)
+@@ -1517,6 +1536,7 @@ static int msm_rpm_send_data(struct msm_rpm_request *cdata,
+ 		if (rc)
+ 			msm_rpm_free_list_entry(rc);
+ 	}
++	trace_rpm_smd_send_result(msg_id, msg_size, send_ret, set, noirq, noack);
+ 	return ret;
+ }
+ 
+@@ -1544,41 +1564,80 @@ int msm_rpm_send_request_noirq(struct msm_rpm_request *handle)
+ }
+ EXPORT_SYMBOL(msm_rpm_send_request_noirq);
+ 
+-void *msm_rpm_send_request_noack(struct msm_rpm_request *handle)
++void *msm_rpm_send_request_noack_id(struct msm_rpm_request *handle,
++				    uint32_t *msg_id_out)
+ {
+ 	int ret;
+ 
+ 	ret = _msm_rpm_send_request(handle, true);
++	if (msg_id_out)
++		*msg_id_out = (ret > 0) ? (uint32_t)ret : 0u;
+ 
+ 	return ret < 0 ? ERR_PTR(ret) : NULL;
+ }
++
++void *msm_rpm_send_request_noack(struct msm_rpm_request *handle)
++{
++	return msm_rpm_send_request_noack_id(handle, NULL);
++}
+ EXPORT_SYMBOL(msm_rpm_send_request_noack);
+ 
++static atomic_t msm_rpm_wait_call_seq = ATOMIC_INIT(0);
++
++static unsigned int msm_rpm_next_call_id(void)
++{
++	unsigned int id = (unsigned int)atomic_inc_return(
++					&msm_rpm_wait_call_seq);
++
++	if (!id)
++		id = (unsigned int)atomic_inc_return(&msm_rpm_wait_call_seq);
++	return id;
++}
++
+ int msm_rpm_wait_for_ack(uint32_t msg_id)
+ {
+ 	struct msm_rpm_wait_data *elem;
++	unsigned int call_id = msm_rpm_next_call_id();
++	bool pre_acked = false;
+ 	int rc = 0;
+ 
++	trace_rpm_smd_wait_enter(call_id, msg_id, false, standalone,
++				 current->comm);
++
+ 	if (!msg_id) {
+ 		pr_err("Invalid msg id\n");
++		trace_rpm_smd_wait_return(call_id, msg_id, -ENOMEM, 0u, false,
++					  false, current->comm);
+ 		return -ENOMEM;
+ 	}
+ 
+-	if (msg_id == 1)
++	if (msg_id == 1) {
++		trace_rpm_smd_wait_return(call_id, msg_id, rc, 1u, false,
++					  false, current->comm);
+ 		return rc;
++	}
+ 
+-	if (standalone)
++	if (standalone) {
++		trace_rpm_smd_wait_return(call_id, msg_id, rc, 2u, false,
++					  false, current->comm);
+ 		return rc;
++	}
+ 
+ 	elem = msm_rpm_get_entry_from_msg_id(msg_id);
+-	if (!elem)
++	if (!elem) {
++		trace_rpm_smd_wait_return(call_id, msg_id, rc, 3u, false,
++					  false, current->comm);
+ 		return rc;
++	}
+ 
++	pre_acked = elem->ack_recd;
+ 	wait_for_completion(&elem->ack);
+ 	trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADFEED);
+ 
+ 	rc = elem->errno;
+ 	msm_rpm_free_list_entry(elem);
++	trace_rpm_smd_wait_return(call_id, msg_id, rc, 4u, false,
++				  pre_acked, current->comm);
+ 
+ 	return rc;
+ }
+@@ -1628,18 +1687,32 @@ int msm_rpm_wait_for_ack_noirq(uint32_t msg_id)
+ {
+ 	struct msm_rpm_wait_data *elem;
+ 	unsigned long flags;
++	unsigned int call_id = msm_rpm_next_call_id();
++	bool pre_acked = false;
+ 	int rc = 0;
++	unsigned int path = 3u;
++
++	trace_rpm_smd_wait_enter(call_id, msg_id, true, standalone,
++				 current->comm);
+ 
+ 	if (!msg_id)  {
+ 		pr_err("Invalid msg id\n");
++		trace_rpm_smd_wait_return(call_id, msg_id, -ENOMEM, 0u, true,
++					  false, current->comm);
+ 		return -ENOMEM;
+ 	}
+ 
+-	if (msg_id == 1)
++	if (msg_id == 1) {
++		trace_rpm_smd_wait_return(call_id, msg_id, 0, 1u, true,
++					  false, current->comm);
+ 		return 0;
++	}
+ 
+-	if (standalone)
++	if (standalone) {
++		trace_rpm_smd_wait_return(call_id, msg_id, 0, 2u, true,
++					  false, current->comm);
+ 		return 0;
++	}
+ 
+ 	spin_lock_irqsave(&msm_rpm_data.smd_lock_read, flags);
+ 
+@@ -1653,6 +1726,8 @@ int msm_rpm_wait_for_ack_noirq(uint32_t msg_id)
+ 
+ 	if (elem->errno != INIT_ERROR) {
+ 		rc = elem->errno;
++		path = 4u;
++		pre_acked = true;
+ 		msm_rpm_free_list_entry(elem);
+ 		goto wait_ack_cleanup;
+ 	}
+@@ -1663,6 +1738,7 @@ int msm_rpm_wait_for_ack_noirq(uint32_t msg_id)
+ 		msm_rpm_glink_read_data_noirq(elem);
+ 
+ 	rc = elem->errno;
++	path = 5u;
+ 
+ 	msm_rpm_free_list_entry(elem);
+ wait_ack_cleanup:
+@@ -1671,6 +1747,8 @@ wait_ack_cleanup:
+ 	if (!glink_enabled)
+ 		if (smd_is_pkt_avail(msm_rpm_data.ch_info))
+ 			tasklet_schedule(&data_tasklet);
++	trace_rpm_smd_wait_return(call_id, msg_id, rc, path, true,
++				  pre_acked, current->comm);
+ 	return rc;
+ }
+ EXPORT_SYMBOL(msm_rpm_wait_for_ack_noirq);
+@@ -1703,13 +1781,16 @@ bail:
+ }
+ EXPORT_SYMBOL(msm_rpm_send_message_noack);
+ 
+-int msm_rpm_send_message(enum msm_rpm_set set, uint32_t rsc_type,
+-		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems)
++int msm_rpm_send_message_id(enum msm_rpm_set set, uint32_t rsc_type,
++		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems,
++		uint32_t *msg_id_out)
+ {
+-	int i, rc;
++	int i, rc, msg_id;
+ 	struct msm_rpm_request *req =
+ 		msm_rpm_create_request(set, rsc_type, rsc_id, nelems);
+ 
++	if (msg_id_out)
++		*msg_id_out = 0u;
+ 	if (IS_ERR(req))
+ 		return PTR_ERR(req);
+ 
+@@ -1723,20 +1804,33 @@ int msm_rpm_send_message(enum msm_rpm_set set, uint32_t rsc_type,
+ 			goto bail;
+ 	}
+ 
+-	rc = msm_rpm_wait_for_ack(msm_rpm_send_request(req));
++	msg_id = msm_rpm_send_request(req);
++	if (msg_id_out)
++		*msg_id_out = (msg_id > 0) ? (uint32_t)msg_id : 0u;
++	rc = msm_rpm_wait_for_ack(msg_id);
+ bail:
+ 	msm_rpm_free_request(req);
+ 	return rc;
+ }
+-EXPORT_SYMBOL(msm_rpm_send_message);
+ 
+-int msm_rpm_send_message_noirq(enum msm_rpm_set set, uint32_t rsc_type,
++int msm_rpm_send_message(enum msm_rpm_set set, uint32_t rsc_type,
+ 		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems)
+ {
+-	int i, rc;
++	return msm_rpm_send_message_id(set, rsc_type, rsc_id, kvp, nelems,
++				       NULL);
++}
++EXPORT_SYMBOL(msm_rpm_send_message);
++
++int msm_rpm_send_message_noirq_id(enum msm_rpm_set set, uint32_t rsc_type,
++		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems,
++		uint32_t *msg_id_out)
++{
++	int i, rc, msg_id;
+ 	struct msm_rpm_request *req =
+ 		msm_rpm_create_request_noirq(set, rsc_type, rsc_id, nelems);
+ 
++	if (msg_id_out)
++		*msg_id_out = 0u;
+ 	if (IS_ERR(req))
+ 		return PTR_ERR(req);
+ 
+@@ -1750,11 +1844,21 @@ int msm_rpm_send_message_noirq(enum msm_rpm_set set, uint32_t rsc_type,
+ 			goto bail;
+ 	}
+ 
+-	rc = msm_rpm_wait_for_ack_noirq(msm_rpm_send_request_noirq(req));
++	msg_id = msm_rpm_send_request_noirq(req);
++	if (msg_id_out)
++		*msg_id_out = (msg_id > 0) ? (uint32_t)msg_id : 0u;
++	rc = msm_rpm_wait_for_ack_noirq(msg_id);
+ bail:
+ 	msm_rpm_free_request(req);
+ 	return rc;
+ }
++
++int msm_rpm_send_message_noirq(enum msm_rpm_set set, uint32_t rsc_type,
++		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems)
++{
++	return msm_rpm_send_message_noirq_id(set, rsc_type, rsc_id, kvp,
++					     nelems, NULL);
++}
+ EXPORT_SYMBOL(msm_rpm_send_message_noirq);
+ 
+ /**
+@@ -1847,6 +1951,7 @@ static void msm_rpm_trans_notify_rx(void *handle, const void *priv,
+ 	 */
+ 	if (!elem) {
+ 		spin_unlock_irqrestore(&rx_notify_lock, flags);
++		trace_rpm_smd_glink_rx_filtered(msg_id, errno);
+ 		glink_rx_done(handle, ptr, 0);
+ 		return;
+ 	}
+diff --git a/include/soc/qcom/rpm-smd.h b/include/soc/qcom/rpm-smd.h
+index 020ffe30..f207cc6b 100644
+--- a/include/soc/qcom/rpm-smd.h
++++ b/include/soc/qcom/rpm-smd.h
+@@ -128,6 +128,13 @@ int msm_rpm_send_request(struct msm_rpm_request *handle);
+  */
+ void *msm_rpm_send_request_noack(struct msm_rpm_request *handle);
+ 
++/*
++ * Internal id-returning variants used by in-tree RPM clients so tracing can
++ * join the client request to the on-wire msg_id.  Not exported to modules.
++ */
++void *msm_rpm_send_request_noack_id(struct msm_rpm_request *handle,
++				    uint32_t *msg_id_out);
++
+ /**
+  * msm_rpm_send_request_noirq() - Send the RPM messages using SMD. The
+  * function assigns a message id before sending the data out to the RPM.
+@@ -179,6 +186,10 @@ int msm_rpm_wait_for_ack_noirq(uint32_t msg_id);
+ int msm_rpm_send_message(enum msm_rpm_set set, uint32_t rsc_type,
+ 		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems);
+ 
++int msm_rpm_send_message_id(enum msm_rpm_set set, uint32_t rsc_type,
++		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems,
++		uint32_t *msg_id_out);
++
+ /**
+  * msm_rpm_send_message_noack() -Wrapper function for clients to send data
+  * given an array of key value pairs without waiting for ack.
+@@ -214,6 +225,10 @@ void *msm_rpm_send_message_noack(enum msm_rpm_set set, uint32_t rsc_type,
+ int msm_rpm_send_message_noirq(enum msm_rpm_set set, uint32_t rsc_type,
+ 		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems);
+ 
++int msm_rpm_send_message_noirq_id(enum msm_rpm_set set, uint32_t rsc_type,
++		uint32_t rsc_id, struct msm_rpm_kvp *kvp, int nelems,
++		uint32_t *msg_id_out);
++
+ /**
+  * msm_rpm_driver_init() - Initialization function that registers for a
+  * rpm platform driver.
+diff --git a/include/trace/events/trace_rpm_smd.h b/include/trace/events/trace_rpm_smd.h
+index c43f0305..4738639d 100644
+--- a/include/trace/events/trace_rpm_smd.h
++++ b/include/trace/events/trace_rpm_smd.h
+@@ -106,6 +106,407 @@ DEFINE_EVENT(rpm_send_msg, rpm_smd_send_active_set,
+ 	TP_ARGS(msg_id, rsc_type, rsc_id)
+ );
+ 
++TRACE_EVENT(rpm_smd_wait_add,
++
++	TP_PROTO(unsigned int msg_id, bool delete_on_ack, int rc),
++
++	TP_ARGS(msg_id, delete_on_ack, rc),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(bool, delete_on_ack)
++		__field(int, rc)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->delete_on_ack = delete_on_ack;
++		__entry->rc = rc;
++	),
++
++	TP_printk("msg_id:%u delete_on_ack:%u rc:%d",
++		__entry->msg_id, __entry->delete_on_ack ? 1 : 0,
++		__entry->rc)
++);
++
++TRACE_EVENT(rpm_smd_send_result,
++
++	TP_PROTO(unsigned int msg_id, unsigned int msg_size, int ret,
++		unsigned int set, bool noirq, bool noack),
++
++	TP_ARGS(msg_id, msg_size, ret, set, noirq, noack),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(unsigned int, msg_size)
++		__field(int, ret)
++		__field(unsigned int, set)
++		__field(bool, noirq)
++		__field(bool, noack)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->msg_size = msg_size;
++		__entry->ret = ret;
++		__entry->set = set;
++		__entry->noirq = noirq;
++		__entry->noack = noack;
++	),
++
++	TP_printk("msg_id:%u msg_size:%u ret:%d set:%u noirq:%u noack:%u",
++		__entry->msg_id, __entry->msg_size, __entry->ret,
++		__entry->set, __entry->noirq ? 1 : 0,
++		__entry->noack ? 1 : 0)
++);
++
++TRACE_EVENT(rpm_smd_ack_process,
++
++	TP_PROTO(unsigned int msg_id, int err, bool had_entry, bool matched,
++		bool delete_on_ack, bool deleted, bool already_acked),
++
++	TP_ARGS(msg_id, err, had_entry, matched, delete_on_ack, deleted,
++		already_acked),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(int, err)
++		__field(bool, had_entry)
++		__field(bool, matched)
++		__field(bool, delete_on_ack)
++		__field(bool, deleted)
++		__field(bool, already_acked)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->err = err;
++		__entry->had_entry = had_entry;
++		__entry->matched = matched;
++		__entry->delete_on_ack = delete_on_ack;
++		__entry->deleted = deleted;
++		__entry->already_acked = already_acked;
++	),
++
++	TP_printk("msg_id:%u err:%d had_entry:%u matched:%u delete_on_ack:%u deleted:%u already_acked:%u",
++		__entry->msg_id, __entry->err,
++		__entry->had_entry ? 1 : 0, __entry->matched ? 1 : 0,
++		__entry->delete_on_ack ? 1 : 0, __entry->deleted ? 1 : 0,
++		__entry->already_acked ? 1 : 0)
++);
++
++TRACE_EVENT(rpm_smd_glink_rx_filtered,
++
++	TP_PROTO(unsigned int msg_id, int err),
++
++	TP_ARGS(msg_id, err),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, msg_id)
++		__field(int, err)
++	),
++
++	TP_fast_assign(
++		__entry->msg_id = msg_id;
++		__entry->err = err;
++	),
++
++	TP_printk("msg_id:%u err:%d", __entry->msg_id, __entry->err)
++);
++
++TRACE_EVENT(rpm_smd_wait_enter,
++
++	TP_PROTO(unsigned int call_id, unsigned int msg_id, bool noirq,
++		bool standalone, const char *comm),
++
++	TP_ARGS(call_id, msg_id, noirq, standalone, comm),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, call_id)
++		__field(unsigned int, msg_id)
++		__field(bool, noirq)
++		__field(bool, standalone)
++		__array(char, comm, 16)
++	),
++
++	TP_fast_assign(
++		__entry->call_id = call_id;
++		__entry->msg_id = msg_id;
++		__entry->noirq = noirq;
++		__entry->standalone = standalone;
++		memcpy(__entry->comm, comm, 16);
++		__entry->comm[15] = 0;
++	),
++
++	TP_printk("call_id:%u msg_id:%u noirq:%u standalone:%u comm:%s",
++		__entry->call_id, __entry->msg_id,
++		__entry->noirq ? 1 : 0, __entry->standalone ? 1 : 0,
++		__entry->comm)
++);
++
++TRACE_EVENT(rpm_smd_wait_return,
++
++	TP_PROTO(unsigned int call_id, unsigned int msg_id, int rc,
++		unsigned int path, bool noirq, bool pre_acked,
++		const char *comm),
++
++	TP_ARGS(call_id, msg_id, rc, path, noirq, pre_acked, comm),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, call_id)
++		__field(unsigned int, msg_id)
++		__field(int, rc)
++		__field(unsigned int, path)
++		__field(bool, noirq)
++		__field(bool, pre_acked)
++		__array(char, comm, 16)
++	),
++
++	TP_fast_assign(
++		__entry->call_id = call_id;
++		__entry->msg_id = msg_id;
++		__entry->rc = rc;
++		__entry->path = path;
++		__entry->noirq = noirq;
++		__entry->pre_acked = pre_acked;
++		memcpy(__entry->comm, comm, 16);
++		__entry->comm[15] = 0;
++	),
++
++	TP_printk("call_id:%u msg_id:%u rc:%d path:%u noirq:%u pre_acked:%u comm:%s",
++		__entry->call_id, __entry->msg_id, __entry->rc, __entry->path,
++		__entry->noirq ? 1 : 0, __entry->pre_acked ? 1 : 0,
++		__entry->comm)
++);
++
++TRACE_EVENT(rpm_smd_reg_request,
++
++	TP_PROTO(unsigned int seq, const char *name, const char *comm,
++		unsigned int pid, unsigned int res_type, unsigned int res_id,
++		unsigned int modified_mask, unsigned int enable,
++		unsigned int voltage, unsigned int current_ua,
++		unsigned int pin_enable, unsigned int pin_mode,
++		unsigned int pin_v1, unsigned int mode_bob),
++
++	TP_ARGS(seq, name, comm, pid, res_type, res_id, modified_mask,
++		enable, voltage, current_ua, pin_enable, pin_mode, pin_v1,
++		mode_bob),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, seq)
++		__array(char, name, 32)
++		__array(char, comm, 16)
++		__field(unsigned int, pid)
++		__field(unsigned int, res_type)
++		__field(unsigned int, res_id)
++		__field(unsigned int, modified_mask)
++		__field(unsigned int, enable)
++		__field(unsigned int, voltage)
++		__field(unsigned int, current_ua)
++		__field(unsigned int, pin_enable)
++		__field(unsigned int, pin_mode)
++		__field(unsigned int, pin_v1)
++		__field(unsigned int, mode_bob)
++	),
++
++	TP_fast_assign(
++		__entry->seq = seq;
++		strlcpy(__entry->name, name, 32);
++		memcpy(__entry->comm, comm, 16);
++		__entry->comm[15] = 0;
++		__entry->pid = pid;
++		__entry->res_type = res_type;
++		__entry->res_id = res_id;
++		__entry->modified_mask = modified_mask;
++		__entry->enable = enable;
++		__entry->voltage = voltage;
++		__entry->current_ua = current_ua;
++		__entry->pin_enable = pin_enable;
++		__entry->pin_mode = pin_mode;
++		__entry->pin_v1 = pin_v1;
++		__entry->mode_bob = mode_bob;
++	),
++
++	TP_printk("seq:%u name:%s comm:%s pid:%u rtype:0x%08x rid:%u modified:0x%x enable:%u voltage:%u current:%u pcen:%u pcmd:%u pcv1:%u bobm:%u",
++		__entry->seq, __entry->name, __entry->comm, __entry->pid,
++		__entry->res_type, __entry->res_id, __entry->modified_mask,
++		__entry->enable, __entry->voltage, __entry->current_ua,
++		__entry->pin_enable, __entry->pin_mode, __entry->pin_v1,
++		__entry->mode_bob)
++);
++
++TRACE_EVENT(rpm_smd_reg_aggregate,
++
++	TP_PROTO(unsigned int seq, const char *name, unsigned int res_type,
++		unsigned int res_id, unsigned int send_active,
++		unsigned int send_sleep, unsigned int modified_active,
++		unsigned int modified_sleep, unsigned int wait_ack_active,
++		unsigned int wait_ack_sleep, unsigned int sleep_request_sent,
++		unsigned int before_enable, unsigned int before_voltage,
++		unsigned int before_current, unsigned int before_pin_enable,
++		unsigned int before_pin_mode, unsigned int before_pin_v1,
++		unsigned int after_enable, unsigned int after_voltage,
++		unsigned int after_current, unsigned int after_pin_enable,
++		unsigned int after_pin_mode, unsigned int after_pin_v1),
++
++	TP_ARGS(seq, name, res_type, res_id, send_active, send_sleep,
++		modified_active, modified_sleep, wait_ack_active,
++		wait_ack_sleep, sleep_request_sent, before_enable,
++		before_voltage, before_current, before_pin_enable,
++		before_pin_mode, before_pin_v1, after_enable,
++		after_voltage, after_current, after_pin_enable,
++		after_pin_mode, after_pin_v1),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, seq)
++		__array(char, name, 32)
++		__field(unsigned int, res_type)
++		__field(unsigned int, res_id)
++		__field(unsigned int, send_active)
++		__field(unsigned int, send_sleep)
++		__field(unsigned int, modified_active)
++		__field(unsigned int, modified_sleep)
++		__field(unsigned int, wait_ack_active)
++		__field(unsigned int, wait_ack_sleep)
++		__field(unsigned int, sleep_request_sent)
++		__field(unsigned int, before_enable)
++		__field(unsigned int, before_voltage)
++		__field(unsigned int, before_current)
++		__field(unsigned int, before_pin_enable)
++		__field(unsigned int, before_pin_mode)
++		__field(unsigned int, before_pin_v1)
++		__field(unsigned int, after_enable)
++		__field(unsigned int, after_voltage)
++		__field(unsigned int, after_current)
++		__field(unsigned int, after_pin_enable)
++		__field(unsigned int, after_pin_mode)
++		__field(unsigned int, after_pin_v1)
++	),
++
++	TP_fast_assign(
++		__entry->seq = seq;
++		strlcpy(__entry->name, name, 32);
++		__entry->res_type = res_type;
++		__entry->res_id = res_id;
++		__entry->send_active = send_active;
++		__entry->send_sleep = send_sleep;
++		__entry->modified_active = modified_active;
++		__entry->modified_sleep = modified_sleep;
++		__entry->wait_ack_active = wait_ack_active;
++		__entry->wait_ack_sleep = wait_ack_sleep;
++		__entry->sleep_request_sent = sleep_request_sent;
++		__entry->before_enable = before_enable;
++		__entry->before_voltage = before_voltage;
++		__entry->before_current = before_current;
++		__entry->before_pin_enable = before_pin_enable;
++		__entry->before_pin_mode = before_pin_mode;
++		__entry->before_pin_v1 = before_pin_v1;
++		__entry->after_enable = after_enable;
++		__entry->after_voltage = after_voltage;
++		__entry->after_current = after_current;
++		__entry->after_pin_enable = after_pin_enable;
++		__entry->after_pin_mode = after_pin_mode;
++		__entry->after_pin_v1 = after_pin_v1;
++	),
++
++	TP_printk("seq:%u name:%s rtype:0x%08x rid:%u send_a:%u send_s:%u mod_a:0x%x mod_s:0x%x wack_a:%u wack_s:%u slp_sent:%u before:e%u v%u c%u pe%u pm%u pv1_%u after:e%u v%u c%u pe%u pm%u pv1_%u",
++		__entry->seq, __entry->name, __entry->res_type,
++		__entry->res_id, __entry->send_active, __entry->send_sleep,
++		__entry->modified_active, __entry->modified_sleep,
++		__entry->wait_ack_active, __entry->wait_ack_sleep,
++		__entry->sleep_request_sent, __entry->before_enable,
++		__entry->before_voltage, __entry->before_current,
++		__entry->before_pin_enable, __entry->before_pin_mode,
++		__entry->before_pin_v1, __entry->after_enable,
++		__entry->after_voltage, __entry->after_current,
++		__entry->after_pin_enable, __entry->after_pin_mode,
++		__entry->after_pin_v1)
++);
++
++TRACE_EVENT(rpm_smd_reg_send,
++
++	TP_PROTO(unsigned int seq, unsigned int set, bool noirq, bool noack,
++		bool wait_ack, unsigned int msg_id, int rc),
++
++	TP_ARGS(seq, set, noirq, noack, wait_ack, msg_id, rc),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, seq)
++		__field(unsigned int, set)
++		__field(bool, noirq)
++		__field(bool, noack)
++		__field(bool, wait_ack)
++		__field(unsigned int, msg_id)
++		__field(int, rc)
++	),
++
++	TP_fast_assign(
++		__entry->seq = seq;
++		__entry->set = set;
++		__entry->noirq = noirq;
++		__entry->noack = noack;
++		__entry->wait_ack = wait_ack;
++		__entry->msg_id = msg_id;
++		__entry->rc = rc;
++	),
++
++	TP_printk("seq:%u set:%u noirq:%u noack:%u wait_ack:%u msg_id:%u rc:%d",
++		__entry->seq, __entry->set, __entry->noirq ? 1 : 0,
++		__entry->noack ? 1 : 0, __entry->wait_ack ? 1 : 0,
++		__entry->msg_id, __entry->rc)
++);
++
++TRACE_EVENT(rpm_smd_clk_vote,
++
++	TP_PROTO(unsigned int seq, const char *name, const char *comm,
++		unsigned int pid, unsigned int res_type, unsigned int res_id,
++		unsigned int context, unsigned int value,
++		unsigned int prev_value, unsigned int msg_id, int rc,
++		bool dedup, bool noirq),
++
++	TP_ARGS(seq, name, comm, pid, res_type, res_id, context, value,
++		prev_value, msg_id, rc, dedup, noirq),
++
++	TP_STRUCT__entry(
++		__field(unsigned int, seq)
++		__array(char, name, 32)
++		__array(char, comm, 16)
++		__field(unsigned int, pid)
++		__field(unsigned int, res_type)
++		__field(unsigned int, res_id)
++		__field(unsigned int, context)
++		__field(unsigned int, value)
++		__field(unsigned int, prev_value)
++		__field(unsigned int, msg_id)
++		__field(int, rc)
++		__field(bool, dedup)
++		__field(bool, noirq)
++	),
++
++	TP_fast_assign(
++		__entry->seq = seq;
++		strlcpy(__entry->name, name, 32);
++		memcpy(__entry->comm, comm, 16);
++		__entry->comm[15] = 0;
++		__entry->pid = pid;
++		__entry->res_type = res_type;
++		__entry->res_id = res_id;
++		__entry->context = context;
++		__entry->value = value;
++		__entry->prev_value = prev_value;
++		__entry->msg_id = msg_id;
++		__entry->rc = rc;
++		__entry->dedup = dedup;
++		__entry->noirq = noirq;
++	),
++
++	TP_printk("seq:%u name:%s comm:%s pid:%u rtype:0x%08x rid:%u ctx:%u value:%u prev:%u msg_id:%u rc:%d dedup:%u noirq:%u",
++		__entry->seq, __entry->name, __entry->comm, __entry->pid,
++		__entry->res_type, __entry->res_id, __entry->context,
++		__entry->value, __entry->prev_value, __entry->msg_id,
++		__entry->rc, __entry->dedup ? 1 : 0, __entry->noirq ? 1 : 0)
++);
++
+ #endif
+ #define TRACE_INCLUDE_FILE trace_rpm_smd
+ #include <trace/define_trace.h>

@@ -221,11 +221,11 @@ int main()
         r = m.step(false, 1U);
         assert(r.status == MxStepStatus::Submitted && r.key == MxKey::Level &&
                r.value == 192U && t.writes.size() == 1U);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 2U).status == MxStepStatus::Acked);
         r = m.step(false, 3U);
         assert(r.status == MxStepStatus::Submitted && r.key == MxKey::Enable &&
-               r.value == 1U && r.message_id == 2U && t.writes.size() == 2U);
+               r.value == 1U && r.message_id == 3U && t.writes.size() == 2U);
     }
 
     // Invalid level/swen observations block withdrawal rather than becoming a
@@ -238,7 +238,7 @@ int main()
                                    MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         assert(!m.observeBaseline(MxSet::Active, MxKey::Level, 385U,
@@ -255,7 +255,7 @@ int main()
                                    MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable, 1U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Enable));
         assert(!m.observeBaseline(MxSet::Active, MxKey::Enable, 2U,
@@ -291,18 +291,18 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 128U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         MxStepResult r = m.step(false, 100U);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 1U &&
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 2U &&
                r.value == 384U && t.writes.size() == 1U);
-        assertRequest(t.writes[0], 1U, MxSet::Active, MxKey::Level, 384U);
-        t.queueReply(1U);
+        assertRequest(t.writes[0], 2U, MxSet::Active, MxKey::Level, 384U);
+        t.queueReply(2U);
         r = m.step(false, 110U);
         assert(r.status == MxStepStatus::Acked && m.currentValue(MxSet::Active, MxKey::Level) == 384U);
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         r = m.step(false, 120U);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 2U &&
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 3U &&
                r.value == 128U && t.writes.size() == 2U);
-        assertRequest(t.writes[1], 2U, MxSet::Active, MxKey::Level, 128U);
-        t.queueReply(2U);
+        assertRequest(t.writes[1], 3U, MxSet::Active, MxKey::Level, 128U);
+        t.queueReply(3U);
         r = m.step(false, 130U);
         assert(r.status == MxStepStatus::Acked &&
                m.currentValue(MxSet::Active, MxKey::Level) == 128U);
@@ -321,22 +321,22 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         MxStepResult r = m.step(false, 100U);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 1U);
+        assert(r.status == MxStepStatus::Submitted && r.message_id == 2U);
         assert(m.setDemand(MxClient::Wifi, MxSet::Active, MxKey::Level, 256U));
         assert(m.observeBaseline(MxSet::Active, MxKey::Level, 96U, MxBaselineSource::OwnerReconciled));
-        t.queueReply(1U);
+        t.queueReply(2U);
         r = m.step(false, 110U);
         assert(r.status == MxStepStatus::Acked && m.currentValue(MxSet::Active, MxKey::Level) == 128U);
         r = m.step(false, 120U);
-        assert(r.status == MxStepStatus::Submitted && r.value == 256U && r.message_id == 2U);
-        t.queueReply(2U);
+        assert(r.status == MxStepStatus::Submitted && r.value == 256U && r.message_id == 3U);
+        t.queueReply(3U);
         r = m.step(false, 130U);
         assert(r.status == MxStepStatus::Acked);
         assert(m.clearDemand(MxClient::Wifi, MxSet::Active, MxKey::Level));
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         r = m.step(false, 140U);
-        assert(r.status == MxStepStatus::Submitted && r.value == 96U && r.message_id == 3U);
-        t.queueReply(3U);
+        assert(r.status == MxStepStatus::Submitted && r.value == 96U && r.message_id == 4U);
+        t.queueReply(4U);
         r = m.step(false, 150U);
         assert(r.status == MxStepStatus::Acked);
         assert(t.writes.size() == 3U);
@@ -370,13 +370,13 @@ int main()
         MxStepResult r = m.step(false, 0U);
         assert(r.status == MxStepStatus::Submitted && r.set == MxSet::Active &&
                r.key == MxKey::Level && t.writes.size() == 1U);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 10U).status == MxStepStatus::Acked);
         assert(m.setDemand(MxClient::Gpu, MxSet::Sleep, MxKey::Enable, 1U));
         r = m.step(false, 20U);
         assert(r.status == MxStepStatus::Submitted && r.set == MxSet::Sleep &&
                r.key == MxKey::Enable && r.value == 1U && t.writes.size() == 2U);
-        assertRequest(t.writes[1], 2U, MxSet::Sleep, MxKey::Enable, 1U);
+        assertRequest(t.writes[1], 3U, MxSet::Sleep, MxKey::Enable, 1U);
         assert(t.writes[1].words[8] == 0x786d7772U && t.writes[1].words[11] == 0x6e657773U);
     }
 
@@ -393,11 +393,11 @@ int main()
         MxStepResult r = m.step(false, 1U);
         assert(r.status == MxStepStatus::WrongMessageIdIgnored &&
                m.state() == MxState::WaitingAck && m.currentValue(MxSet::Active, MxKey::Level) == 64U);
-        t.replies.push_back({kRpmReplyMagic, 16U, kRpmReplyMsgIdType, 4U, 1U});
+        t.replies.push_back({kRpmReplyMagic, 16U, kRpmReplyMsgIdType, 4U, 2U});
         r = m.step(false, 2U);
         assert(r.status == MxStepStatus::InvalidReplyIgnored && m.state() == MxState::WaitingAck);
         assert(m.ackCount() == 0U);
-        t.queueReply(1U);
+        t.queueReply(2U);
         r = m.step(false, 3U);
         assert(r.status == MxStepStatus::Acked && m.ackCount() == 1U);
     }
@@ -411,7 +411,7 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U, true);
+        t.queueReply(2U, true);
         MxStepResult r = m.step(false, 1U);
         assert(r.status == MxStepStatus::ReplyRejected && m.state() == MxState::Rejected);
         assert(m.currentValue(MxSet::Active, MxKey::Level) == 64U && m.ackCount() == 0U);
@@ -430,11 +430,11 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 100U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);  // arrives after the deadline; not consumed until later
+        t.queueReply(2U);  // arrives after the deadline; not consumed until later
         MxStepResult r = m.step(false, 1100U);
         assert(r.status == MxStepStatus::TimedOut && m.state() == MxState::Unknown);
         r = m.step(false, 1101U);
-        assert(r.status == MxStepStatus::LateAckIgnored && r.message_id == 1U &&
+        assert(r.status == MxStepStatus::LateAckIgnored && r.message_id == 2U &&
                m.state() == MxState::Unknown && m.ackCount() == 0U);
         assert(m.currentValue(MxSet::Active, MxKey::Level) == 64U);
         assert(t.writes.size() == 1U);
@@ -446,9 +446,9 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 128U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
-        t.queueReply(1U);
+        t.queueReply(2U);
         MxStepResult r = m.step(false, 2U);
         assert(r.status == MxStepStatus::DuplicateAckIgnored && m.ackCount() == 1U &&
                m.currentValue(MxSet::Active, MxKey::Level) == 128U);
@@ -482,7 +482,7 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         t.fail_next_submit = true;
@@ -514,7 +514,7 @@ int main()
         assert(r.status == MxStepStatus::TimedOut && m.state() == MxState::Unknown);
     }
 
-    // Message IDs skip the reserved zero across wrap.
+    // Message IDs stop at 0xffffffff instead of wrapping into vendor 0/1.
     {
         FakeTransport t;
         RpmSingleReaderChannel ch(&t);
@@ -523,13 +523,14 @@ int main()
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         MxStepResult r = m.step(false, 0U);
         assert(r.status == MxStepStatus::Submitted && r.message_id == 0xffffffffU);
-        assert(m.nextMessageId() == 1U && t.writes[0].words[6] == 0xffffffffU);
+        assert(m.nextMessageId() == 0U && t.writes[0].words[6] == 0xffffffffU);
         t.queueReply(0xffffffffU);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
         assert(m.clearDemand(MxClient::Gpu, MxSet::Active, MxKey::Level));
         r = m.step(false, 2U);
-        assert(r.status == MxStepStatus::Submitted && r.message_id == 1U);
-        assert(t.writes[1].words[6] == 1U);
+        assert(r.status == MxStepStatus::Blocked &&
+               std::strcmp(r.blocker, "wire-message-id-exhausted") == 0);
+        assert(t.writes.size() == 1U);
     }
 
     // Replay-shaped observed W1/X reply (rwmx msg=2 matched, err=0) is parsed
@@ -557,7 +558,7 @@ int main()
         assert(m.establishBaseline(MxSet::Active, MxKey::Level, 64U, MxBaselineSource::OwnerBoot));
         assert(m.setDemand(MxClient::Gpu, MxSet::Active, MxKey::Level, 384U));
         assert(m.step(false, 0U).status == MxStepStatus::Submitted);
-        t.queueReply(1U);
+        t.queueReply(2U);
         assert(m.step(false, 1U).status == MxStepStatus::Acked);
         assert(m.invalidateBaseline(MxSet::Active, MxKey::Level));
         MxStepResult r = m.step(false, 2U);
