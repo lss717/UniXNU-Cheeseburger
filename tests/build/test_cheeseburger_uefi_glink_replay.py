@@ -1,4 +1,5 @@
 from pathlib import Path
+import dataclasses
 import importlib.util
 import sys
 import unittest
@@ -191,156 +192,302 @@ class UefiGlinkReplayTests(unittest.TestCase):
             result.events[0], expected_rcid=4).status, "not_data")
 
 class DynamicCleanupReplayTests(unittest.TestCase):
-    @staticmethod
-    def _reset_events() -> list[replay.IndexEvent]:
-        return [
-            replay.IndexEvent(0.0, "tx_write_index", 64),
-            replay.IndexEvent(0.0, "tx_read_index", 64),
-            replay.IndexEvent(0.0, "rx_write_index", 64),
-            replay.IndexEvent(0.0, "rx_read_index", 64),
-            replay.IndexEvent(8.0, "tx_write_index", 0),
-            replay.IndexEvent(8.0, "tx_read_index", 0),
-            replay.IndexEvent(8.0, "rx_write_index", 0),
-            replay.IndexEvent(8.0, "rx_read_index", 0),
-        ]
+    SOURCE = "synthetic-remote-reset"
+    BOOT = "boot-A"
+    ATTEMPT = 1
+    BASE = 0x778000
+    SIZE = 0x7000
+    IMAGE = "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba"
 
-    def _positive(self) -> replay.DynamicCleanupTrace:
-        return replay.DynamicCleanupTrace(events=self._reset_events())
+    def _baseline(self, *, tick=0.0, tx_read=0x40, tx_write=0x40,
+                  rx_read=0x40, rx_write=0x40, source=None, boot=None,
+                  attempt=None, fifo_base=None, fifo_size=None):
+        return replay.IndexBaseline(
+            tick, tx_read, tx_write, rx_read, rx_write,
+            source or self.SOURCE, boot or self.BOOT, attempt or self.ATTEMPT,
+            self.BASE if fifo_base is None else fifo_base,
+            self.SIZE if fifo_size is None else fifo_size)
 
-    def test_positive_stable_reset_is_consistent_not_authorization(self):
+    def _publish(self, *, tick_before=1.0, tick_after=2.0,
+                 before=0x40, after=0x80, tx_read=0x40, ring=0x6F8,
+                 frame=64, source=None, boot=None, attempt=None,
+                 fifo_base=None, fifo_size=None):
+        return replay.TxPublishRecord(
+            tick_before, tick_after, before, after, tx_read, ring, frame,
+            source or self.SOURCE, boot or self.BOOT, attempt or self.ATTEMPT,
+            self.BASE if fifo_base is None else fifo_base,
+            self.SIZE if fifo_size is None else fifo_size)
+
+    def _scan(self, values=(0, 0, 0, 0), ticks=(10.0, 11.0, 12.0, 13.0),
+              *, source=None, boot=None, attempt=None, fifo_base=None,
+              fifo_size=None):
+        return tuple(
+            replay.IndexRead(
+                ticks[i], replay.WAIT_LINK_DOWN_FIELD_ORDER[i], values[i],
+                source or self.SOURCE, boot or self.BOOT, attempt or self.ATTEMPT,
+                self.BASE if fifo_base is None else fifo_base,
+                self.SIZE if fifo_size is None else fifo_size)
+            for i in range(4)
+        )
+
+    def _snapshot(self, tick, values=(0, 0, 0, 0), *, source=None, boot=None,
+                  attempt=None, fifo_base=None, fifo_size=None):
+        return replay.IndexSnapshot(
+            tick, values[0], values[1], values[2], values[3],
+            source or self.SOURCE, boot or self.BOOT, attempt or self.ATTEMPT,
+            self.BASE if fifo_base is None else fifo_base,
+            self.SIZE if fifo_size is None else fifo_size)
+
+    def _stability(self, *, mode="continuous", start=10.0, end=20.0,
+                   snapshots=None, source=None, boot=None, attempt=None,
+                   fifo_base=None, fifo_size=None):
+        if snapshots is None:
+            snapshots = (self._snapshot(start), self._snapshot(end))
+        return replay.StabilityEvidence(
+            mode, start, end, source or self.SOURCE, boot or self.BOOT,
+            attempt or self.ATTEMPT,
+            self.BASE if fifo_base is None else fifo_base,
+            self.SIZE if fifo_size is None else fifo_size,
+            tuple(snapshots))
+
+    def _positive(self, *, source=None, boot=None, attempt=None,
+                  baseline=None, publish=None, scan_values=(0, 0, 0, 0),
+                  scan_ticks=(10.0, 11.0, 12.0, 13.0), stability=None):
+        source = source or self.SOURCE
+        boot = boot or self.BOOT
+        attempt = attempt or self.ATTEMPT
+        baseline = baseline or self._baseline(source=source, boot=boot, attempt=attempt)
+        publish = publish or self._publish(source=source, boot=boot, attempt=attempt)
+        scan = self._scan(scan_values, scan_ticks, source=source, boot=boot, attempt=attempt)
+        stability = stability or self._stability(source=source, boot=boot, attempt=attempt)
+        return replay.DynamicCleanupTrace(
+            boot_id=self.BOOT,
+            ebs_attempt=self.ATTEMPT,
+            fifo_base=self.BASE,
+            fifo_size=self.SIZE,
+            image_sha256=self.IMAGE,
+            open_status=0,
+            request_bytes=replay.UEFI_CLEANUP_REQUEST_BYTES,
+            baseline=baseline,
+            publish=publish,
+            scan_reads=scan,
+            stability=stability,
+            wait_started=True,
+            wait_finished=True,
+            wait_exit_low_byte=1,
+            ebs_success=True,
+            ebs_end_tick=20.0,
+        )
+
+    def test_r2_17_empty_default_and_reversed_scan_are_rejected(self):
+        default = replay.replay_dynamic_cleanup(replay.DynamicCleanupTrace())
+        self.assertEqual(default["result"], "missing_record_fields")
+        self.assertFalse(default["predecessor_handoff_proven"])
+
+        positive = self._positive()
+        reversed_ticks = dataclasses.replace(
+            positive,
+            scan_reads=tuple(dataclasses.replace(read, tick=tick)
+                             for read, tick in zip(positive.scan_reads, (13.0, 12.0, 11.0, 10.0))))
+        self.assertEqual(replay.replay_dynamic_cleanup(reversed_ticks)["result"],
+                         "scan_not_ordered")
+        reversed_fields = dataclasses.replace(
+            positive, scan_reads=tuple(reversed(positive.scan_reads)))
+        self.assertEqual(replay.replay_dynamic_cleanup(reversed_fields)["result"],
+                         "scan_field_order_invalid")
+
+    def test_explicit_remote_reset_positive_is_only_a_model_claim(self):
         result = replay.replay_dynamic_cleanup(self._positive())
-        self.assertEqual(result["result"], "consistent_with_stable_reset")
-        self.assertTrue(result["scan_all_zero"])
-        self.assertTrue(result["stable_zero"])
+        self.assertEqual(result["result"], "consistent_with_remote_reset_model")
         self.assertTrue(result["model_only"])
         self.assertFalse(result["predecessor_handoff_proven"])
         self.assertFalse(result["global_exclusion_proven"])
         self.assertFalse(result["reset_wait_consumed_rx"])
+        self.assertTrue(result["scan_all_zero"])
+        self.assertTrue(result["stable_zero"])
+        self.assertEqual(result["reset_origin"], "remote-reset")
         self.assertEqual(result["scan_values"], [0, 0, 0, 0])
 
-    def test_uefi_request_bytes_are_48_and_differ_from_uboot_reference_seq(self):
-        uefi = replay.UEFI_CLEANUP_REQUEST_BYTES
-        ref = replay.UBOOT_REFERENCE_CLEANUP_REQUEST_BYTES
-        self.assertEqual(len(uefi), 48)
-        self.assertEqual(len(ref), 48)
-        self.assertEqual(uefi[8:12], (0).to_bytes(4, "little"))
-        self.assertEqual(ref[8:12], (1).to_bytes(4, "little"))
-        self.assertEqual(uefi[:8], ref[:8])
-        self.assertEqual(uefi[12:], ref[12:])
-        self.assertEqual(replay.UEFI_CLEANUP_FRAME_BYTES, 16 + replay.align8(48))
-        bad = replay.DynamicCleanupTrace(
-            events=self._reset_events(), request_bytes=ref)
-        result = replay.replay_dynamic_cleanup(bad)
+    def test_missing_baseline_publish_scan_stability_and_fields_are_rejected(self):
+        positive = self._positive()
+        cases = [
+            (dataclasses.replace(positive, baseline=None), "missing_baseline"),
+            (dataclasses.replace(positive, publish=None), "missing_publish_record"),
+            (dataclasses.replace(positive, scan_reads=()), "missing_scan_record"),
+            (dataclasses.replace(positive, stability=None), "missing_stability_coverage"),
+            (dataclasses.replace(
+                positive,
+                baseline=dataclasses.replace(positive.baseline, boot_id="")),
+             "missing_record_fields"),
+        ]
+        for trace, expected in cases:
+            with self.subTest(expected=expected):
+                result = replay.replay_dynamic_cleanup(trace)
+                self.assertEqual(result["result"], expected)
+                self.assertFalse(result["predecessor_handoff_proven"])
+
+    def test_sparse_snapshots_and_incomplete_stability_are_insufficient(self):
+        positive = self._positive()
+        sparse = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(positive.stability, coverage_mode="sparse"))
+        self.assertEqual(replay.replay_dynamic_cleanup(sparse)["result"],
+                         "sparse_stability_evidence")
+
+        short = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(positive.stability, end_tick=15.0,
+                                          snapshots=(self._snapshot(10.0),
+                                                     self._snapshot(15.0))))
+        self.assertEqual(replay.replay_dynamic_cleanup(short)["result"],
+                         "stability_not_through_ebs")
+
+        missing_endpoint = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(positive.stability,
+                                          snapshots=(self._snapshot(10.0),)))
+        self.assertEqual(replay.replay_dynamic_cleanup(missing_endpoint)["result"],
+                         "missing_stability_coverage")
+
+        all_zero_baseline = dataclasses.replace(
+            positive,
+            baseline=self._baseline(tx_read=0, tx_write=0, rx_read=0, rx_write=0),
+            publish=self._publish(before=0, after=64, tx_read=0))
+        self.assertEqual(replay.replay_dynamic_cleanup(all_zero_baseline)["result"],
+                         "initial_all_zero_no_activity")
+
+    def test_publish_must_match_baseline_ring_values_and_request_bytes(self):
+        positive = self._positive()
+        mismatch_before = dataclasses.replace(
+            positive,
+            publish=dataclasses.replace(positive.publish, tx_write_before=0x48))
+        self.assertEqual(replay.replay_dynamic_cleanup(mismatch_before)["result"],
+                         "tx_publish_mismatch")
+
+        mismatch_after = dataclasses.replace(
+            positive,
+            publish=dataclasses.replace(positive.publish, tx_write_after=0x88))
+        self.assertEqual(replay.replay_dynamic_cleanup(mismatch_after)["result"],
+                         "tx_publish_mismatch")
+
+        full_ring = dataclasses.replace(
+            positive,
+            publish=dataclasses.replace(positive.publish, tx_read_at_publish=0x80))
+        self.assertEqual(replay.replay_dynamic_cleanup(full_ring)["result"],
+                         "tx_publish_mismatch")
+
+        bad_request = dataclasses.replace(
+            positive, request_bytes=replay.UBOOT_REFERENCE_CLEANUP_REQUEST_BYTES)
+        result = replay.replay_dynamic_cleanup(bad_request)
         self.assertEqual(result["result"], "request_mismatch")
         self.assertIn("reference U-Boot seq=1", result["reason"])
 
-    def test_initial_all_zero_unpublished_and_early_open_return_are_not_success(self):
-        initial = replay.DynamicCleanupTrace(tx_published=False, events=[])
-        result = replay.replay_dynamic_cleanup(initial)
-        self.assertEqual(result["result"], "unpublished_request")
-        self.assertFalse(result["predecessor_handoff_proven"])
-
-        unpublished = replay.DynamicCleanupTrace(
-            events=self._reset_events(), tx_published=False)
-        self.assertEqual(replay.replay_dynamic_cleanup(unpublished)["result"], "unpublished_request")
-
-        early = replay.DynamicCleanupTrace(
-            open_status=1, tx_published=False, wait_started=False,
-            wait_finished=True, events=[])
-        result = replay.replay_dynamic_cleanup(early)
-        self.assertEqual(result["result"], "early_open_failure")
-        self.assertIn("before cleanup TX", result["reason"])
-
-    def test_single_index_wrap_and_empty_queue_with_nonzero_indices_do_not_pass(self):
-        # A valid 64-byte publish may wrap the single TX-write index to zero.
-        # The peer TX-read index remains 0x40, so this is not an all-four reset.
-        wrap_only = replay.DynamicCleanupTrace(
-            tx_write_before=0x6B8,
-            tx_read_at_publish=0x40,
-            tx_write_after=0,
-            events=[
-                replay.IndexEvent(0.0, "tx_write_index", 0x6B8),
-                replay.IndexEvent(1.0, "tx_write_index", 0),
-                replay.IndexEvent(0.0, "tx_read_index", 0x40),
-                replay.IndexEvent(0.0, "rx_write_index", 0),
-                replay.IndexEvent(0.0, "rx_read_index", 0),
-            ])
-        result = replay.replay_dynamic_cleanup(wrap_only)
+    def test_single_tx_wrap_alone_is_not_an_all_four_reset(self):
+        baseline = self._baseline(tx_read=0x40, tx_write=0x6B8, rx_read=0x40, rx_write=0x40)
+        publish = self._publish(before=0x6B8, after=0, tx_read=0x40)
+        trace = self._positive(
+            baseline=baseline, publish=publish,
+            scan_values=(0, 0x40, 0, 0))  # tx_write wrapped, peers still nonzero
+        result = replay.replay_dynamic_cleanup(trace)
         self.assertEqual(result["result"], "wait_not_quiescent")
         self.assertEqual(result["scan_values"], [0, 0x40, 0, 0])
+        self.assertFalse(result.get("stable_zero", False))
 
-        # A logically empty queue can still have equal nonzero indices; 0x5610
-        # requires all four values to be zero and does not test head == tail.
-        queue_empty_nonzero = replay.DynamicCleanupTrace(
-            tx_write_before=0x40, tx_write_after=0x40 + replay.UEFI_CLEANUP_FRAME_BYTES,
-            events=[replay.IndexEvent(0.0, f, 0x40) for f in replay.INDEX_FIELDS])
-        result = replay.replay_dynamic_cleanup(queue_empty_nonzero)
-        self.assertEqual(result["result"], "wait_not_quiescent")
-        self.assertFalse(result["global_exclusion_proven"])
+    def test_same_tick_conflict_and_provenance_confusion_are_rejected(self):
+        positive = self._positive()
+        conflicting_snapshot = self._snapshot(10.0, (0, 0x11, 0, 0))
+        conflict = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(
+                positive.stability,
+                snapshots=(conflicting_snapshot, self._snapshot(20.0))))
+        self.assertEqual(replay.replay_dynamic_cleanup(conflict)["result"],
+                         "same_tick_conflict")
 
-    def test_transient_zero_then_active_is_rejected_despite_single_scan_zero(self):
-        events = self._reset_events() + [replay.IndexEvent(15.0, "rx_write_index", 0x20)]
-        result = replay.replay_dynamic_cleanup(
-            replay.DynamicCleanupTrace(events=events))
-        self.assertEqual(result["result"], "transient_or_mixed_zero")
-        self.assertTrue(result["scan_all_zero"])
-        self.assertFalse(result["stable_zero"])
+        local = self._positive(source="synthetic-local-reset")
+        self.assertEqual(replay.replay_dynamic_cleanup(local)["result"],
+                         "local_reset_only")
 
-    def test_mixed_sampling_can_satisfy_one_scan_but_not_a_stable_window(self):
-        # Each field is zero only when 0x5610 reads that field; at no time are
-        # all four fields zero together.  The short-circuit reader still sees
-        # four zeros and would exit its loop.
-        events = [
-            replay.IndexEvent(0.0, "tx_write_index", 64),
-            replay.IndexEvent(0.0, "tx_read_index", 64),
-            replay.IndexEvent(0.0, "rx_write_index", 64),
-            replay.IndexEvent(0.0, "rx_read_index", 64),
-            replay.IndexEvent(9.5, "tx_write_index", 0),
-            replay.IndexEvent(10.25, "tx_write_index", 64),
-            replay.IndexEvent(10.5, "tx_read_index", 0),
-            replay.IndexEvent(11.25, "tx_read_index", 64),
-            replay.IndexEvent(11.5, "rx_write_index", 0),
-            replay.IndexEvent(12.25, "rx_write_index", 64),
-            replay.IndexEvent(12.5, "rx_read_index", 0),
-            replay.IndexEvent(13.25, "rx_read_index", 64),
-        ]
-        result = replay.replay_dynamic_cleanup(
-            replay.DynamicCleanupTrace(events=events))
-        self.assertEqual(result["result"], "transient_or_mixed_zero")
-        self.assertEqual(result["scan_values"], [0, 0, 0, 0])
-        self.assertFalse(result["stable_zero"])
+        unknown_source = self._positive(source="unspecified")
+        self.assertEqual(replay.replay_dynamic_cleanup(unknown_source)["result"],
+                         "unknown_observation_source")
 
-    def test_wrong_fifo_boot_retry_missing_record_and_timeout_are_rejected(self):
-        wrong_fifo = replay.DynamicCleanupTrace(
-            events=self._reset_events(), wait_fifo_base=0x779000)
+        mixed = dataclasses.replace(
+            positive,
+            scan_reads=(dataclasses.replace(positive.scan_reads[0],
+                                            source="captured-remote-reset"),
+                        *positive.scan_reads[1:]))
+        self.assertEqual(replay.replay_dynamic_cleanup(mixed)["result"],
+                         "mixed_observation_source")
+
+    def test_wrong_fifo_boot_retry_image_and_callback_are_rejected(self):
+        positive = self._positive()
+        wrong_fifo = dataclasses.replace(
+            positive,
+            scan_reads=(dataclasses.replace(positive.scan_reads[0],
+                                            fifo_base=0x779000),
+                        *positive.scan_reads[1:]))
         self.assertEqual(replay.replay_dynamic_cleanup(wrong_fifo)["result"], "wrong_fifo")
 
-        expected_image = replay.DynamicCleanupTrace().image_sha256
-        wrong_image = replay.DynamicCleanupTrace(
-            events=self._reset_events(), image_sha256="0" * 64)
+        wrong_boot = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(positive.stability, boot_id="boot-B"))
+        self.assertEqual(replay.replay_dynamic_cleanup(wrong_boot)["result"],
+                         "cross_boot_or_retry")
+
+        wrong_attempt = dataclasses.replace(
+            positive,
+            scan_reads=(dataclasses.replace(positive.scan_reads[0], ebs_attempt=2),
+                        *positive.scan_reads[1:]))
+        self.assertEqual(replay.replay_dynamic_cleanup(wrong_attempt)["result"],
+                         "cross_boot_or_retry")
+
+        wrong_image = dataclasses.replace(positive, image_sha256="0" * 64)
         self.assertEqual(replay.replay_dynamic_cleanup(
-            wrong_image, expected_image_sha256=expected_image)["result"],
+            wrong_image, expected_image_sha256=self.IMAGE)["result"],
             "wrong_image_or_boot")
 
-        wrong_boot = replay.DynamicCleanupTrace(
-            events=self._reset_events(), wait_boot_id="boot-B")
-        self.assertEqual(replay.replay_dynamic_cleanup(wrong_boot)["result"], "cross_boot_or_retry")
+        wrong_callback = dataclasses.replace(positive, wait_callback_rva=0x5614)
+        self.assertEqual(replay.replay_dynamic_cleanup(wrong_callback)["result"],
+                         "wrong_callback")
 
-        wrong_retry = replay.DynamicCleanupTrace(
-            events=self._reset_events(), wait_ebs_attempt=2)
-        self.assertEqual(replay.replay_dynamic_cleanup(wrong_retry)["result"], "cross_boot_or_retry")
+    def test_early_return_timeout_and_ebs_failure_never_pass(self):
+        positive = self._positive()
+        early = dataclasses.replace(positive, open_status=1)
+        self.assertEqual(replay.replay_dynamic_cleanup(early)["result"], "early_open_failure")
 
-        missing = replay.DynamicCleanupTrace(
-            events=self._reset_events(), wait_finished=True, read_ticks=())
-        self.assertEqual(replay.replay_dynamic_cleanup(missing)["result"], "missing_wait_observation")
+        skipped = dataclasses.replace(positive, wait_started=False)
+        self.assertEqual(replay.replay_dynamic_cleanup(skipped)["result"], "wait_skipped")
 
-        timed_out = replay.DynamicCleanupTrace(
-            events=[replay.IndexEvent(0.0, f, 0x40) for f in replay.INDEX_FIELDS],
-            wait_finished=False)
+        timed_out = dataclasses.replace(positive, wait_finished=False)
         self.assertEqual(replay.replay_dynamic_cleanup(timed_out)["result"], "timeout")
 
-        no_ebs = replay.DynamicCleanupTrace(events=self._reset_events(), ebs_success=False)
+        bad_exit = dataclasses.replace(positive, wait_exit_low_byte=0)
+        self.assertEqual(replay.replay_dynamic_cleanup(bad_exit)["result"],
+                         "inconsistent_wait_record")
+
+        no_ebs_boundary = dataclasses.replace(positive, ebs_end_tick=None)
+        self.assertEqual(replay.replay_dynamic_cleanup(no_ebs_boundary)["result"],
+                         "missing_ebs_boundary")
+
+        no_ebs = dataclasses.replace(positive, ebs_success=False)
         self.assertEqual(replay.replay_dynamic_cleanup(no_ebs)["result"], "ebs_not_success")
+
+    def test_nonzero_scan_or_nonzero_stability_endpoint_is_unknown(self):
+        positive = self._positive()
+        nonzero_scan = dataclasses.replace(
+            positive,
+            scan_reads=self._scan((0, 0x20, 0, 0)))
+        self.assertEqual(replay.replay_dynamic_cleanup(nonzero_scan)["result"],
+                         "wait_not_quiescent")
+
+        nonzero_stability = dataclasses.replace(
+            positive,
+            stability=self._stability(
+                snapshots=(self._snapshot(10.0),
+                           self._snapshot(20.0, (0, 0x20, 0, 0)))))
+        self.assertEqual(replay.replay_dynamic_cleanup(nonzero_stability)["result"],
+                         "transient_or_mixed_zero")
 
     def test_verified_callback_return_only_implies_one_all_zero_scan(self):
         inferred = replay.infer_callback_return(
@@ -382,6 +529,7 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             wait_path_entered=True, wait_callback_rva=0x5614,
             wait_exit_low_byte=1)
         self.assertEqual(wrong_callback["result"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

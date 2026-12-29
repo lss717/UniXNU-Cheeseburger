@@ -544,3 +544,64 @@ the R2.16 follow-up:
   `kPredecessorHandoffProven=false`, `kFirmwareGlobalExclusionProven=false`,
   R3 paused, and production disabled; do not clear indices, add RX intents as
   probes, resend SSR, or enable a VERSION/OPEN run.
+
+### R2.17 strict record completeness and local-reset reachability (2026-12-29, offline)
+
+`uefi-rpm-local-reset-reachability-audit-20261229.json` (SHA-256
+`dcd1119da8d5502435da3b4f13a31936b907ccc776d795f26389bcbe17f4d1e5`) records
+the follow-up:
+
+- The replay model no longer treats an omitted observation as zero.
+  `DynamicCleanupTrace()` is now a negative fixture (`missing_record_fields`),
+  and a positive requires explicit top-level image/boot/session/FIFO/open/request
+  fields, a four-index `IndexBaseline`, a `TxPublishRecord` tied to the
+  baseline TX write index and xport free-space/64-byte-frame/wrap arithmetic,
+  four ordered `0x5610` `IndexRead` records with strictly increasing ticks and
+  matching identity, continuous `StabilityEvidence` spanning the scan through
+  the EBS boundary with explicit endpoint snapshots, and one non-mixed source.
+  Same-tick conflicts, local-reset provenance, unknown/mixed sources, sparse
+  snapshots, reversed scans, defaults, and missing fields are rejected. The
+  positive is now `consistent_with_remote_reset_model`, still `model_only=true`
+  with both authorization gates false and `reset_wait_consumed_rx=false`.
+- **xport+0x80 reachability**: `0x55ec` is installed once at xport+0x80 by
+  `0x58e4/0x5970` inside driver-entry xport init `0x5698`; it zeros
+  `0x778204`/`0x778900` and sets `xport+0x100=1`. No direct `bl 0x55ec` exists.
+  The only indirect `[reg+0x80]` calls (`0x268c`, `0x26fc`) use
+  `x24=[x20+0xa0]`, the core context allocated at `0x2b54`, not the xport
+  object; `xport+0x80` is only non-null-checked at `0x2a8c` during transport
+  registration. `0x5698` has one direct caller, DriverEntry `0x1484`; the EBS
+  event created at `0x14b8` calls `0x1464 -> 0x4c18` and has no path to
+  `0x5698`. This is static in-binary exclusion, not a runtime guarantee
+  against corruption or a different image.
+- **deferred flag lifetime**: `xport+0x100` has only `0x55ec` setting it
+  (`0x5608`) and `0x5150` reading/clearing it (`0x5180/0x5194`) before calling
+  `core_if+0`. If `0x55ec` is unreachable, normal traffic cannot set it; if an
+  external caller reached it, the flag persists until a later poll and has no
+  source/provenance bits. Probe initialization `0x57c0/0x5814` can still leave
+  an initially all-zero state at EBS, which is local/initial and not remote
+  reset; the replay now requires an explicit nonzero baseline.
+- **Existing records**: no persistent UEFI field records `glink_open` early
+  return, `0x4ec0` publication, or `0x5610` scan values. The existing
+  A2b23/A2b30 serial captures contain XNU-side `CB-*` data, not GlinkDxe debug
+  or wait records; GlinkDxe debug-print sites are not an independent captured
+  trace. Existing samples therefore cannot distinguish open early return,
+  real TX publication, or local zeroing.
+- **Minimal discrimination**: open-failure needs path/open status around
+  `0x4cf0/0x4d0c`; real publication needs TX write before/after, frame bytes,
+  ring size/wrap and timing around `0x4ec0`; local probe zeroing needs an
+  active same-boot baseline; remote reset needs the ordered `0x5610` scan plus
+  continuous coverage through EBS bound to image/boot/session/FIFO. The
+  minimum missing event remains inside reviewed GlinkDxe/xport or an external
+  platform access trace; DxeCore callback entry/return alone cannot distinguish
+  the cases and cannot supply either authorization gate.
+- Host regression now has 23 tests (12 original plus 11 dynamic R2.17 cases):
+  default/reversed scan rejected, missing baseline/publish/scan/stability
+  rejected, sparse/incomplete coverage rejected, publish arithmetic and
+  request-byte mismatch rejected, single TX-index wrap rejected unless all
+  four are stably zero, same-tick conflict/local-reset/unknown/mixed source
+  rejected, wrong FIFO/boot/attempt/image/callback rejected, early return/
+  timeout/EBS failure rejected, and callback-return inference remains
+  single-scan-only.
+- No firmware/hardware action was performed: R3 remains paused, production
+  gates remain false, and no index clear, RX intent, SSR resend, MMIO, image,
+  or device operation was attempted.

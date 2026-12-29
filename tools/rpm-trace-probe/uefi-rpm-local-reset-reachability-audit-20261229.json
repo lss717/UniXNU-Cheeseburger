@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-local-reset-reachability-audit",
+  "round": "R2.17",
+  "date": "2026-12-29",
+  "base_commit": "b7c2a412",
+  "scope": "offline static reachability and synthetic replay audit; no device, MMIO, firmware change, SSR/SCM, image build, or boot",
+  "image": {
+    "glinkdxe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "glinkdxe_offset": "0x13dc64",
+    "glinkdxe_size": 49152,
+    "note": "RVA analysis applies to the packaged GlinkDxe; nodebug copy has identical .text/.data/.reloc"
+  },
+  "xport_0x80": {
+    "function": "0x55ec (SSR-shaped local clear helper)",
+    "installed_at": "xport+0x80 by 0x58e4/0x5970 during xport init 0x5698",
+    "behavior": "zeros TX write index 0x778204 and RX read index 0x778900; sets deferred byte xport+0x100=1; returns 0",
+    "direct_in_binary_callers": [],
+    "indirect_call_sites_found": [
+      {
+        "site": "0x268c",
+        "base": "x24=[x20+0xa0]",
+        "note": "core context allocated at 0x2b54 and stored at xport+0xa0, not xport+0x80"
+      },
+      {
+        "site": "0x26fc",
+        "base": "x24=[x20+0xa0]",
+        "note": "same core context callback; not xport+0x80"
+      }
+    ],
+    "other_references": [
+      {
+        "site": "0x2a8c",
+        "kind": "registration validation",
+        "note": "checks xport+0x80 is non-null; does not copy or call it"
+      },
+      {
+        "site": "0x25d0",
+        "kind": "copy",
+        "note": "copies channel/context fields, not an xport callback call"
+      }
+    ],
+    "conclusion": "Within this GlinkDxe binary, xport+0x80=0x55ec has no reachable in-binary caller found. It is not invoked by 0x4c18, 0x3d20, 0x5150, 0x5698, or the EBS dispatch path. A memory-corruption/external-debugger caller or different firmware build would be outside this static exclusion."
+  },
+  "deferred_flag": {
+    "address": "xport+0x100",
+    "writers": [
+      {
+        "site": "0x5608",
+        "value": 1,
+        "function": "0x55ec"
+      }
+    ],
+    "readers": [
+      {
+        "site": "0x5180",
+        "function": "0x5150 xport_rpm_poll",
+        "condition": "byte == 1 then clear"
+      },
+      {
+        "site": "0x5194",
+        "function": "0x5150",
+        "action": "store 0"
+      }
+    ],
+    "lifetime": "Set only by 0x55ec; cleared only on the next 0x5150 poll. If 0x55ec is unreachable in this binary, normal EBS traffic cannot set this flag; if it were externally invoked, the flag would persist until a later poll and would not identify the source.",
+    "provenance": "No boot/session/image/request/response provenance; flag is not evidence of remote reset"
+  },
+  "probe_and_entry_reachability": {
+    "probe_init": "0x5698 has one direct caller: 0x1484 inside GlinkDxe DriverEntry 0x1468",
+    "driver_entry_behavior": "0x147c init, 0x1480 platform setup, 0x1484 xport probe/TOC init, 0x14b8 gBS->CreateEventEx(EVT_NOTIFY_SIGNAL=0x200, TPL=8, callback thunk 0x1464 -> 0x4c18)",
+    "probe_reentry_from_ebs": "No direct or indirect path from 0x4c18 to 0x5698 found; xport probe is not re-run by the EBS callback or a registered timer in this binary",
+    "probe_zero_effect": "0x57c0 and 0x5814 can leave an initially all-zero index state at EBS if the link was never used; this is an initial/local condition and is not remote reset",
+    "static_exclusion_limit": "Runtime corruption, a different GlinkDxe build, or code outside this image could change reachability; no runtime guarantee is inferred"
+  },
+  "existing_logs_and_samples": {
+    "uefi_debug": "GlinkDxe contains debug-print strings/calls (e.g. xport_rpm_poll / RPM ISR / send cmd at 0x2d14 sites), but this audit found no persistent status record or captured GlinkDxe debug lines in the existing A2b23/A2b30 COM samples; absence is not proof of non-execution",
+    "driver_state": "No UEFI status field records glink_open result, TX publication, wait scan values, or source of zeroing; xport+0x100 is only the deferred flag above",
+    "xnu_samples": "Existing A2b23/A2b30 serial evidence is XNU-side CB-* logging; it cannot distinguish UEFI 0x4cf0 early open failure, 0x4ec0 publication, or local zeroing",
+    "result": "No independent existing record distinguishes open early return, real TX publication, and local clear"
+  },
+  "minimal_discrimination_table": [
+    {
+      "case": "glink_open early failure / no wait",
+      "static_handling": "reachable branch 0x4cf0 -> 0x4d34; skips TX/wait",
+      "existing_independent_record": "none",
+      "required_observation": "record open_status and branch/path markers at 0x4cf0/0x4d0c"
+    },
+    {
+      "case": "real APSS TX publication",
+      "static_handling": "0x4da8 validates free space, copies, publishes 0x778204 at 0x4ec0 before doorbell 0x4bec",
+      "existing_independent_record": "none",
+      "required_observation": "TX write index before/after, frame_bytes=64, ring-size/wrap and tick ordering"
+    },
+    {
+      "case": "probe initialization zero",
+      "static_handling": "0x57c0/0x5814 run in DriverEntry probe; can leave initial all-zero indices if never used",
+      "existing_independent_record": "none",
+      "required_observation": "explicit active baseline at arm time with same boot/session/FIFO; reject all-zero baseline"
+    },
+    {
+      "case": "xport SSR-shaped local clear 0x55ec",
+      "static_handling": "no reachable in-binary caller found in current GlinkDxe; not on 0x4c18 path",
+      "existing_independent_record": "none",
+      "required_observation": "if a future image/source exposes it, record callback RVA/event and distinguish from remote 0x5610 scan; static exclusion is not runtime proof"
+    },
+    {
+      "case": "remote reset / APSS cleanup completion",
+      "static_handling": "requires published UEFI cleanup, ordered 0x5610 four-read zero scan, continuous/full stability through EBS, same boot/session/image/FIFO provenance",
+      "existing_independent_record": "none",
+      "required_observation": "reviewed GlinkDxe/xport producer or platform XPU/access trace with all fields; single sparse snapshot or model replay is insufficient"
+    }
+  ],
+  "replay_r2_17": {
+    "script": "scripts/cheeseburger_uefi_glink_replay.py",
+    "test": "tests/build/test_cheeseburger_uefi_glink_replay.py",
+    "total_tests": 23,
+    "key_guards": [
+      "DynamicCleanupTrace() no longer creates an implicit all-zero positive",
+      "explicit baseline, publish, four ordered 0x5610 reads, continuous stability interval through EBS, and same-boot identity/source are mandatory",
+      "reversed scan times or field order rejected",
+      "same-tick conflicting values rejected",
+      "sparse stability snapshots rejected",
+      "local-reset or unknown/mixed provenance rejected",
+      "positive outcome renamed consistent_with_remote_reset_model and remains model_only with both authorization gates false"
+    ],
+    "synthetic_only": true
+  },
+  "remaining_missing_event": {
+    "minimum": "A same-boot record from inside reviewed GlinkDxe/xport (or platform access trace) containing open result/path, TX publish before/after and wrap, ordered 0x5610 reads, and continuous stability coverage to EBS, bound to image hash, boot/session/EBS attempt and exact 0x778000/0x7000 FIFO",
+    "easiest_acquisition": "reviewed GlinkDxe/xport hook/producer with DarwinBoot pre-EBS arming and post-EBS ADT validation; without source, platform XPU/SMMU/access trace",
+    "why_dxecore_alone_insufficient": "EFI_EVENT_NOTIFY is void and DxeCore dispatch sees only callback entry/return/order; it cannot distinguish early open failure, TX publication, local clear, or 0x5610 scan values"
+  },
+  "gates": {
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  }
+}

@@ -468,15 +468,32 @@ WAIT_LINK_DOWN_FIELD_ORDER = (
     "rx_read_index",   # rx_desc+0
 )
 INDEX_FIELDS = WAIT_LINK_DOWN_FIELD_ORDER
+REMOTE_RESET_SOURCES = frozenset({"captured-remote-reset", "synthetic-remote-reset"})
+LOCAL_RESET_SOURCES = frozenset({
+    "local-reset", "captured-local-reset", "synthetic-local-reset",
+})
+
+
+def _source_kind(source: str) -> str:
+    if source in REMOTE_RESET_SOURCES:
+        return "remote"
+    if source in LOCAL_RESET_SOURCES:
+        return "local"
+    return "unknown"
 
 
 @dataclass(frozen=True)
-class IndexEvent:
-    """A synthetic timestamped change to one of the four ring indices."""
+class IndexRead:
+    """One explicit 0x5610 read, with provenance and same-boot identity."""
 
     tick: float
     field: str
     value: int
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
 
     def __post_init__(self) -> None:
         if self.field not in INDEX_FIELDS:
@@ -485,104 +502,187 @@ class IndexEvent:
             raise ValueError("index value outside uint32")
 
 
-@dataclass
-class DynamicCleanupTrace:
-    """Synthetic same-boot timeline for the 0x4c18/0x5610/0x5150 boundary.
+@dataclass(frozen=True)
+class IndexBaseline:
+    tick: float
+    tx_read_index: int
+    tx_write_index: int
+    rx_read_index: int
+    rx_write_index: int
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
 
-    The defaults describe a clean, synthetic positive: a UEFI APSS cleanup
-    request has been synchronously published (64-byte TX_DATA frame), the four
-    indices are zero at the 0x5610 read ticks and remain zero through a short
-    stability window until EBS success.  This is still model data: it never
-    turns the gate true for a real device.
+    def values(self) -> dict[str, int]:
+        return {
+            "tx_read_index": self.tx_read_index,
+            "tx_write_index": self.tx_write_index,
+            "rx_read_index": self.rx_read_index,
+            "rx_write_index": self.rx_write_index,
+        }
+
+
+@dataclass(frozen=True)
+class TxPublishRecord:
+    tick_before: float
+    tick_after: float
+    tx_write_before: int
+    tx_write_after: int
+    tx_read_at_publish: int
+    tx_ring_size: int
+    frame_bytes: int
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
+
+
+@dataclass(frozen=True)
+class IndexSnapshot:
+    tick: float
+    tx_read_index: int
+    tx_write_index: int
+    rx_read_index: int
+    rx_write_index: int
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
+
+    def values(self) -> dict[str, int]:
+        return {
+            "tx_read_index": self.tx_read_index,
+            "tx_write_index": self.tx_write_index,
+            "rx_read_index": self.rx_read_index,
+            "rx_write_index": self.rx_write_index,
+        }
+
+
+@dataclass(frozen=True)
+class StabilityEvidence:
+    """Explicit post-scan coverage record.
+
+    ``coverage_mode='continuous'`` means the source asserts a continuous
+    observation interval from ``start_tick`` through ``end_tick``.  A sparse
+    sample list (``coverage_mode='sparse'``) is intentionally never sufficient.
     """
 
-    boot_id: str = "boot-A"
-    ebs_attempt: int = 1
-    request_boot_id: str | None = None
-    request_ebs_attempt: int | None = None
-    wait_boot_id: str | None = None
-    wait_ebs_attempt: int | None = None
-    fifo_base: int = 0x778000
-    fifo_size: int = 0x7000
-    request_fifo_base: int | None = None
-    wait_fifo_base: int | None = None
-    image_sha256: str = "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba"
+    coverage_mode: str
+    start_tick: float
+    end_tick: float
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
+    snapshots: tuple[IndexSnapshot, ...] = ()
+
+
+@dataclass
+class DynamicCleanupTrace:
+    """Explicit same-boot record used by the host-only R2.17 replay.
+
+    No baseline, publish, scan, stability, identity, or source field is
+    synthesized from absence.  Constructing an empty ``DynamicCleanupTrace()``
+    is therefore a negative test, not an implicit all-zero positive.
+    """
+
+    boot_id: str = ""
+    ebs_attempt: int | None = None
+    fifo_base: int | None = None
+    fifo_size: int | None = None
+    image_sha256: str = ""
     callback_rva: int = 0x4C18
     wait_callback_rva: int = 0x5610
-    open_status: int = 0
-    tx_published: bool = True
-    tx_write_before: int = 0
-    tx_read_at_publish: int = 0
-    tx_write_after: int = UEFI_CLEANUP_FRAME_BYTES
-    tx_ring_size: int = 0x6F8
-    request_bytes: bytes = field(default_factory=lambda: UEFI_CLEANUP_REQUEST_BYTES)
-    wait_started: bool = True
-    wait_finished: bool = True
-    wait_exit_low_byte: int | None = 1
-    ebs_success: bool = True
-    read_ticks: tuple[float, float, float, float] = (10.0, 11.0, 12.0, 13.0)
-    stability_until_tick: float = 20.0
-    events: list[IndexEvent] = field(default_factory=list)
+    open_status: int | None = None
+    request_bytes: bytes = b""
+    baseline: IndexBaseline | None = None
+    publish: TxPublishRecord | None = None
+    scan_reads: tuple[IndexRead, ...] = ()
+    stability: StabilityEvidence | None = None
+    wait_started: bool = False
+    wait_finished: bool = False
+    wait_exit_low_byte: int | None = None
+    ebs_success: bool = False
+    ebs_end_tick: float | None = None
 
 
-def _value_at(events: list[IndexEvent], field_name: str, tick: float) -> int:
-    value = 0
-    best_tick: float | None = None
-    for event in events:
-        if event.field != field_name or event.tick > tick:
-            continue
-        if best_tick is None or event.tick >= best_tick:
-            best_tick = event.tick
-            value = event.value
-    return value
+def _identity_status(boot_id: str, ebs_attempt: int | None,
+                     fifo_base: int | None, fifo_size: int | None,
+                     trace: DynamicCleanupTrace) -> str:
+    if not boot_id or ebs_attempt is None or fifo_base is None or fifo_size is None:
+        return "missing"
+    if boot_id != trace.boot_id or ebs_attempt != trace.ebs_attempt:
+        return "boot_or_attempt"
+    if fifo_base != trace.fifo_base or fifo_size != trace.fifo_size:
+        return "fifo"
+    return "ok"
 
 
-def _state_at(events: list[IndexEvent], tick: float) -> dict[str, int]:
-    return {name: _value_at(events, name, tick) for name in INDEX_FIELDS}
+def _all_sources(trace: DynamicCleanupTrace) -> list[str]:
+    sources: list[str] = []
+    if trace.baseline is not None:
+        sources.append(trace.baseline.source)
+    if trace.publish is not None:
+        sources.append(trace.publish.source)
+    sources.extend(read.source for read in trace.scan_reads)
+    if trace.stability is not None:
+        sources.append(trace.stability.source)
+        sources.extend(snapshot.source for snapshot in trace.stability.snapshots)
+    return sources
 
 
-def _scan_all_zero(trace: DynamicCleanupTrace) -> tuple[bool, list[int]]:
-    if len(trace.read_ticks) != len(WAIT_LINK_DOWN_FIELD_ORDER):
-        raise ValueError("exactly four scan read ticks are required")
-    values = [
-        _value_at(trace.events, field_name, tick)
-        for field_name, tick in zip(WAIT_LINK_DOWN_FIELD_ORDER, trace.read_ticks)
-    ]
-    return all(value == 0 for value in values), values
+def _tick_value_conflict(trace: DynamicCleanupTrace) -> str | None:
+    seen: dict[tuple[float, str], int] = {}
 
+    def add(tick: float, field: str, value: int) -> str | None:
+        key = (float(tick), field)
+        previous = seen.get(key)
+        if previous is not None and previous != value:
+            return f"{field} at tick {tick}: {previous} != {value}"
+        seen[key] = value
+        return None
 
-def _stable_all_zero_through_ebs(trace: DynamicCleanupTrace) -> bool:
-    if len(trace.read_ticks) != 4:
-        return False
-    start = min(trace.read_ticks)
-    end = trace.stability_until_tick
-    if end < max(trace.read_ticks):
-        return False
-    checkpoints = set(float(t) for t in trace.read_ticks)
-    checkpoints.add(float(end))
-    for event in trace.events:
-        if start <= event.tick <= end:
-            checkpoints.add(float(event.tick))
-    # Sampling at every change point plus the endpoints catches a transient
-    # nonzero value even if the four individual scan reads happened to see 0.
-    return all(all(v == 0 for v in _state_at(trace.events, tick).values())
-               for tick in sorted(checkpoints))
-
-
-def _matches_optional(observed: str | int | None, expected: str | int) -> bool:
-    return observed is None or observed == expected
+    if trace.baseline is not None:
+        for field, value in trace.baseline.values().items():
+            conflict = add(trace.baseline.tick, field, value)
+            if conflict:
+                return conflict
+    if trace.publish is not None:
+        for tick, field, value in (
+            (trace.publish.tick_before, "tx_write_index", trace.publish.tx_write_before),
+            (trace.publish.tick_before, "tx_read_index", trace.publish.tx_read_at_publish),
+            (trace.publish.tick_after, "tx_write_index", trace.publish.tx_write_after),
+        ):
+            conflict = add(tick, field, value)
+            if conflict:
+                return conflict
+    for read in trace.scan_reads:
+        conflict = add(read.tick, read.field, read.value)
+        if conflict:
+            return conflict
+    if trace.stability is not None:
+        for snapshot in trace.stability.snapshots:
+            for field, value in snapshot.values().items():
+                conflict = add(snapshot.tick, field, value)
+                if conflict:
+                    return conflict
+    return None
 
 
 def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
                            expected_image_sha256: str | None = None,
                            expected_fifo_base: int = 0x778000,
                            expected_fifo_size: int = 0x7000) -> dict[str, object]:
-    """Replay a synthetic same-boot cleanup timeline with strict stop rules.
+    """Replay an explicit same-boot cleanup timeline with strict stop rules.
 
-    A positive result is intentionally named ``consistent_with_stable_reset``,
-    not ``handoff_proven``.  It means the supplied synthetic record contains
-    the complete path and stable all-zero evidence; it does not establish that
-    a real device produced such a record or that no other writer exists.
+    The positive result is only ``consistent_with_remote_reset_model``.  The
+    replay never creates missing observations from defaults, never accepts
+    local-only reset evidence, and never enables either production gate.
     """
     base: dict[str, object] = {
         "model_only": True,
@@ -601,81 +701,155 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
 
     if trace is None:
         return reject("missing_record", "no same-boot callback/wait record")
+    if (not trace.boot_id or trace.ebs_attempt is None or
+            trace.fifo_base is None or trace.fifo_size is None or
+            not trace.image_sha256 or trace.open_status is None or
+            not trace.request_bytes):
+        return reject("missing_record_fields", "top-level identity/open/request fields are missing")
     if trace.fifo_base != expected_fifo_base or trace.fifo_size != expected_fifo_size:
         return reject("wrong_fifo", "record FIFO does not match the PVT1 RPM FIFO")
-    if not _matches_optional(trace.request_fifo_base, trace.fifo_base):
-        return reject("wrong_fifo", "request FIFO identity differs")
-    if not _matches_optional(trace.wait_fifo_base, trace.fifo_base):
-        return reject("wrong_fifo", "wait FIFO identity differs")
     if expected_image_sha256 is not None and trace.image_sha256 != expected_image_sha256:
         return reject("wrong_image_or_boot", "image identity mismatch")
     if trace.callback_rva != 0x4C18 or trace.wait_callback_rva != 0x5610:
         return reject("wrong_callback", "callback or wait callback RVA mismatch")
-    if not _matches_optional(trace.request_boot_id, trace.boot_id) or not _matches_optional(trace.wait_boot_id, trace.boot_id):
-        return reject("cross_boot_or_retry", "boot identity mismatch")
-    if (not _matches_optional(trace.request_ebs_attempt, trace.ebs_attempt) or
-            not _matches_optional(trace.wait_ebs_attempt, trace.ebs_attempt)):
-        return reject("cross_boot_or_retry", "EBS attempt mismatch")
     if trace.open_status != 0:
         return reject("early_open_failure", "0x4c18 returned before cleanup TX after glink_open failure")
-    if not trace.tx_published or trace.tx_write_after == trace.tx_write_before:
-        return reject("unpublished_request", "no synchronous TX write-index publication recorded")
-    if trace.tx_ring_size <= 0 or trace.tx_ring_size % 8:
-        return reject("invalid_ring", "TX ring size is invalid")
-    if not (0 <= trace.tx_write_before < trace.tx_ring_size and
-            0 <= trace.tx_read_at_publish < trace.tx_ring_size):
-        return reject("invalid_ring", "TX descriptor indices are outside the ring")
-    delta = trace.tx_read_at_publish - trace.tx_write_before
-    free_bytes = delta if delta > 0 else trace.tx_ring_size + delta
-    if free_bytes < UEFI_CLEANUP_FRAME_BYTES + 8:
-        return reject("tx_publish_mismatch", "xport free-space guard requires 64-byte frame plus 8 bytes")
-    expected_after = (trace.tx_write_before + UEFI_CLEANUP_FRAME_BYTES) % trace.tx_ring_size
-    if trace.tx_write_after != expected_after:
-        return reject("tx_publish_mismatch", "TX write index does not reflect a published 64-byte cleanup frame")
+    if trace.baseline is None:
+        return reject("missing_baseline", "no explicit four-index baseline was recorded")
+    if trace.publish is None:
+        return reject("missing_publish_record", "no explicit TX publish record was recorded")
+    if len(trace.scan_reads) != 4:
+        return reject("missing_scan_record", "explicit four-read 0x5610 scan record is incomplete")
+    if trace.stability is None:
+        return reject("missing_stability_coverage", "no explicit post-scan stability record")
+    if trace.ebs_end_tick is None:
+        return reject("missing_ebs_boundary", "EBS success time is missing")
+
+    sources = _all_sources(trace)
+    if not sources:
+        return reject("unknown_observation_source", "no observation provenance")
+    if any(_source_kind(source) == "local" for source in sources):
+        return reject("local_reset_only", "at least one observation is local-reset provenance, not remote reset")
+    if any(_source_kind(source) != "remote" for source in sources):
+        return reject("unknown_observation_source", "observation provenance is missing or unknown")
+    if len(set(sources)) != 1:
+        return reject("mixed_observation_source", "all observations must share one provenance class")
+
+    identity_records = [
+        ("baseline", trace.baseline.boot_id, trace.baseline.ebs_attempt,
+         trace.baseline.fifo_base, trace.baseline.fifo_size),
+        ("publish", trace.publish.boot_id, trace.publish.ebs_attempt,
+         trace.publish.fifo_base, trace.publish.fifo_size),
+        ("stability", trace.stability.boot_id, trace.stability.ebs_attempt,
+         trace.stability.fifo_base, trace.stability.fifo_size),
+    ]
+    identity_records.extend(
+        ("scan", read.boot_id, read.ebs_attempt, read.fifo_base, read.fifo_size)
+        for read in trace.scan_reads
+    )
+    identity_records.extend(
+        ("stability", snapshot.boot_id, snapshot.ebs_attempt,
+         snapshot.fifo_base, snapshot.fifo_size)
+        for snapshot in trace.stability.snapshots
+    )
+    for _name, boot_id, attempt, fifo_base, fifo_size in identity_records:
+        status = _identity_status(boot_id, attempt, fifo_base, fifo_size, trace)
+        if status == "missing":
+            return reject("missing_record_fields", "an observation is missing boot/attempt/FIFO identity")
+        if status == "boot_or_attempt":
+            return reject("cross_boot_or_retry", "observation boot or EBS attempt differs")
+        if status == "fifo":
+            return reject("wrong_fifo", "observation FIFO identity differs")
+
+    conflict = _tick_value_conflict(trace)
+    if conflict:
+        return reject("same_tick_conflict", conflict)
+
+    baseline_values = trace.baseline.values()
+    if all(value == 0 for value in baseline_values.values()):
+        return reject("initial_all_zero_no_activity", "baseline is all zero; no active-link context was observed")
+
     if trace.request_bytes != UEFI_CLEANUP_REQUEST_BYTES:
         if trace.request_bytes == UBOOT_REFERENCE_CLEANUP_REQUEST_BYTES:
             return reject("request_mismatch", "reference U-Boot seq=1 bytes differ from the packaged UEFI seq=0 request")
         return reject("request_mismatch", "request bytes are not the packaged UEFI do_cleanup_msg")
+
+    publish = trace.publish
+    if not (trace.baseline.tick <= publish.tick_before < publish.tick_after):
+        return reject("publish_not_ordered", "publish event is not ordered after baseline")
+    if publish.frame_bytes != UEFI_CLEANUP_FRAME_BYTES or publish.tx_ring_size <= 0 or publish.tx_ring_size % 8:
+        return reject("tx_publish_mismatch", "publish frame/ring size is invalid")
+    if publish.tx_write_before != baseline_values["tx_write_index"]:
+        return reject("tx_publish_mismatch", "publish before-value does not match the baseline TX write index")
+    if not (0 <= publish.tx_write_before < publish.tx_ring_size and
+            0 <= publish.tx_read_at_publish < publish.tx_ring_size):
+        return reject("invalid_ring", "publish indices are outside the TX ring")
+    delta = publish.tx_read_at_publish - publish.tx_write_before
+    free_bytes = delta if delta > 0 else publish.tx_ring_size + delta
+    if free_bytes < publish.frame_bytes + 8:
+        return reject("tx_publish_mismatch", "xport free-space guard requires 64-byte frame plus 8 bytes")
+    expected_after = (publish.tx_write_before + publish.frame_bytes) % publish.tx_ring_size
+    if publish.tx_write_after != expected_after:
+        return reject("tx_publish_mismatch", "TX write after-value does not reflect the published frame")
+
     if not trace.wait_started:
         return reject("wait_skipped", "0x4c18 did not enter the post-TX 0x3d20 wait")
-    if len(trace.read_ticks) != 4:
-        return reject("missing_wait_observation", "no four-index 0x5610 scan was recorded")
+    if [read.field for read in trace.scan_reads] != list(WAIT_LINK_DOWN_FIELD_ORDER):
+        return reject("scan_field_order_invalid", "0x5610 must read TX write, TX read, RX write, RX read")
+    if any(trace.scan_reads[index].tick >= trace.scan_reads[index + 1].tick for index in range(3)):
+        return reject("scan_not_ordered", "the four 0x5610 read timestamps must be strictly increasing")
+    if trace.scan_reads[0].tick < publish.tick_after:
+        return reject("scan_not_ordered", "wait scan begins before the TX publish record")
     if not trace.wait_finished:
-        scan_ok, scan_values = _scan_all_zero(trace)
-        return reject("timeout", "bounded host replay reached timeout without all-zero scan",
-                      scan_values=scan_values, scan_all_zero=scan_ok)
+        return reject("timeout", "bounded host replay reached timeout without a completed wait")
     if trace.wait_exit_low_byte is None:
-        return reject("missing_wait_observation", "0x3d20 return low byte was not recorded")
+        return reject("missing_wait_result", "0x3d20 exit low byte was not recorded")
     if (trace.wait_exit_low_byte & 0xFF) == 0:
         return reject("inconsistent_wait_record", "0x3d20 would continue, not return, on low byte 0")
-    if trace.wait_callback_rva == 0x5610 and (trace.wait_exit_low_byte & 0xFF) != 1:
-        return reject("inconsistent_wait_record", "0x5610 only returns 0 or 1; normal return must have low byte 1")
+    if (trace.wait_exit_low_byte & 0xFF) != 1:
+        return reject("inconsistent_wait_record", "exact 0x5610 returns only 0 or 1")
 
-    scan_ok, scan_values = _scan_all_zero(trace)
-    if not scan_ok:
+    scan_values = [read.value for read in trace.scan_reads]
+    if any(value != 0 for value in scan_values):
         return reject("wait_not_quiescent", "0x5610 scan values were not all zero",
                       scan_values=scan_values, scan_all_zero=False)
-    stable_zero = _stable_all_zero_through_ebs(trace)
-    if not stable_zero:
-        return reject("transient_or_mixed_zero",
-                      "one four-read scan was all zero, but indices were not stable zero through EBS",
-                      scan_values=scan_values, scan_all_zero=True, stable_zero=False)
+
+    stability = trace.stability
+    if stability.coverage_mode != "continuous":
+        return reject("sparse_stability_evidence" if stability.coverage_mode == "sparse"
+                      else "missing_stability_coverage",
+                      "stability record is not an explicit continuous coverage interval")
+    if not (stability.start_tick <= trace.scan_reads[0].tick and
+            stability.end_tick >= trace.ebs_end_tick and
+            stability.end_tick >= trace.scan_reads[-1].tick):
+        return reject("stability_not_through_ebs", "stability coverage does not span the scan and EBS boundary")
+    if not stability.snapshots:
+        return reject("missing_stability_coverage", "continuous stability record has no endpoint snapshots")
+    if min(snapshot.tick for snapshot in stability.snapshots) != stability.start_tick or             max(snapshot.tick for snapshot in stability.snapshots) != stability.end_tick:
+        return reject("missing_stability_coverage", "continuous coverage lacks snapshots at both endpoints")
+    for snapshot in stability.snapshots:
+        if any(value != 0 for value in snapshot.values().values()):
+            return reject("transient_or_mixed_zero", "stability snapshot is not all zero",
+                          scan_values=scan_values, scan_all_zero=True, stable_zero=False)
+
     if not trace.ebs_success:
         return reject("ebs_not_success", "EBS did not succeed after cleanup callback",
                       scan_values=scan_values, scan_all_zero=True, stable_zero=True)
 
     out = dict(base)
     out.update({
-        "result": "consistent_with_stable_reset",
-        "reason": "same-boot image/RVA record has a published UEFI cleanup request, 0x5610 read all four indices zero, and indices stayed zero through EBS success",
+        "result": "consistent_with_remote_reset_model",
+        "reason": "same-boot explicit remote-reset record has matching baseline/publish, ordered all-zero 0x5610 scan, and continuous zero coverage through EBS success",
         "scan_values": scan_values,
         "scan_all_zero": True,
         "stable_zero": True,
-        "tx_frame_bytes": UEFI_CLEANUP_FRAME_BYTES,
-        "tx_wrapped": trace.tx_write_after < trace.tx_write_before,
+        "tx_frame_bytes": publish.frame_bytes,
+        "tx_wrapped": publish.tx_write_after < publish.tx_write_before,
         "wait_observed_single_scan_zero": True,
         "wait_observed_stable_zero": True,
-        "inference_limit": "consistent with APSS link reset only; not proof of real-device execution or global AP FIFO exclusion",
+        "reset_source": trace.baseline.source,
+        "reset_origin": "remote-reset",
+        "inference_limit": "consistent with an explicit synthetic remote-reset record only; not proof of real-device execution or global AP FIFO exclusion",
     })
     return out
 
@@ -686,13 +860,7 @@ def infer_callback_return(*, image_identity_verified: bool,
                           wait_path_entered: bool = False,
                           wait_callback_rva: int = 0x5610,
                           wait_exit_low_byte: int | None = None) -> dict[str, object]:
-    """What can be inferred from a normal 0x4c18 return, with no branch log.
-
-    A void EBS callback return alone is compatible with the early
-    ``glink_open`` failure branch.  Even when a reviewed record proves the
-    post-TX wait ran and the exact 0x5610 callback returned 1, it proves only a
-    single four-read scan, not a stable queue or global exclusion.
-    """
+    """What can be inferred from a normal 0x4c18 return, with no branch log."""
     base = {
         "image_identity_verified": image_identity_verified,
         "predecessor_handoff_proven": False,
