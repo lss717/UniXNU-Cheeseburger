@@ -105,6 +105,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B14.h"
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
+#include "CheeseburgerRpmW1CorrelationCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
 #include "CheeseburgerRpmSharedEntryCore.h"
 #include "CheeseburgerRpmProductionPortCore.h"
@@ -1427,6 +1428,83 @@ static void w1RpmSessionEnd()
           unsigned(gRpmSessionArbiter.w1RingTouched()));
 }
 
+// R2.24: non-production W1 request correlation.  This never submits to the
+// production owner and never widens isValidWireMessageId: the legacy wire ids
+// 1..9 are mapped to private ledger keys only for local slot/duplicate state.
+static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;
+
+static cheeseburger_rpm_w1::RpmW1OwnerIdentity w1RpmW1Identity()
+{
+    cheeseburger_rpm_w1::RpmW1OwnerIdentity identity = {};
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    // Only the legacy untokenized W1Diagnostic lease may operate the raw W1
+    // path.  An exclusive grant or the Production role is reported as None so
+    // this correlator cannot be used to bypass the existing authority split.
+    identity.role = gRpmSessionSlot.validFor(role)
+                        ? role
+                        : rpmarbiter::RpmSessionRole::None;
+    identity.session = gRpmSessionSlot.ownerGeneration();
+    identity.owner_generation = w1RpmOwnerSession.ownerGeneration();
+    identity.binding_epoch = w1RpmOwnerSession.bindingEpoch();
+    return identity;
+}
+
+static unsigned w1RpmSendCorrelatedRequest(
+    unsigned sample, const char *op, uint32_t msgId, uintptr_t reg,
+    uintptr_t irq, const cb_smem::RpmLayout &r, const uint32_t *words,
+    uint32_t bytes, uint64_t &local_request_id)
+{
+    using namespace cheeseburger_rpm_w1;
+    local_request_id = 0u;
+    const RpmW1BeginResult begin =
+        gW1RpmRequestCorrelator.begin(msgId, w1RpmW1Identity());
+    if (begin.status != RpmW1CorrelationStatus::Ok) {
+        IOLog("CB-WX n=%u op=%s corr-begin=0 msg=%u status=%s\n",
+              sample, op, msgId,
+              rpmW1CorrelationStatusName(begin.status));
+        return 0u;
+    }
+    local_request_id = begin.local_request_id;
+    const unsigned send =
+        w1RpmTxAppend(sample, op, reg, irq, r, words, bytes);
+    const RpmW1OwnerIdentity afterSend = w1RpmW1Identity();
+    RpmW1CorrelationStatus status = RpmW1CorrelationStatus::Ok;
+    if (send == 3u) {
+        status = gW1RpmRequestCorrelator.markPublished(local_request_id,
+                                                       afterSend);
+    } else if (send == 2u || send == 4u) {
+        status = gW1RpmRequestCorrelator.markSendUncertain(
+            local_request_id, afterSend);
+    } else {
+        status = gW1RpmRequestCorrelator.markSendRefused(local_request_id,
+                                                         afterSend);
+    }
+    IOLog("CB-WX n=%u op=%s corr=1 msg=%u local=%llu send=%u status=%s\n",
+          sample, op, msgId,
+          static_cast<unsigned long long>(local_request_id), send,
+          rpmW1CorrelationStatusName(status));
+    if (status != RpmW1CorrelationStatus::Ok)
+        return 0u;
+    return send;
+}
+
+static void w1RpmRecordWaitEnd(unsigned sample, uint64_t local_request_id,
+                               unsigned wait_rc, bool answered)
+{
+    if (answered || local_request_id == 0u) return;
+    using namespace cheeseburger_rpm_w1;
+    const RpmW1OwnerIdentity identity = w1RpmW1Identity();
+    const RpmW1CorrelationStatus status =
+        wait_rc == 2u
+            ? gW1RpmRequestCorrelator.markWaitAborted(local_request_id,
+                                                      identity)
+            : gW1RpmRequestCorrelator.markTimedOut(local_request_id, identity);
+    IOLog("CB-WX n=%u corr-wait=0 local=%llu rc=%u status=%s\n",
+          sample, static_cast<unsigned long long>(local_request_id), wait_rc,
+          rpmW1CorrelationStatusName(status));
+}
+
 static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
                             rpmarbiter::RpmSessionRole requested)
 {
@@ -1932,27 +2010,39 @@ static char w1RpmRequestErrorText[40] = {};
 static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,
                              uint32_t bytes, uint32_t expectId)
 {
-    const cheeseburger_rpm_v0::RpmReplyJudgement judged =
-        cheeseburger_rpm_v0::judgeRpmV0Reply(payload, bytes, expectId);
+    using namespace cheeseburger_rpm_w1;
+    const RpmW1ReplyResult judged =
+        gW1RpmRequestCorrelator.observeReplyExpected(
+            payload, bytes, expectId, w1RpmW1Identity());
     if (!judged.valid) {
-        IOLog("CB-WX n=%u answer=bad status=%s bytes=%u w0=%x w1=%x\n",
-              sample, cheeseburger_rpm_v0::rpmReplyParseStatusName(judged.status),
+        IOLog("CB-WX n=%u answer=bad status=%s bytes=%u w0=%x w1=%x corr=%s\n",
+              sample,
+              cheeseburger_rpm_v0::rpmReplyParseStatusName(judged.parse_status),
               bytes, (payload != nullptr && bytes >= 4u) ? payload[0] : 0u,
-              (payload != nullptr && bytes >= 8u) ? payload[1] : 0u);
+              (payload != nullptr && bytes >= 8u) ? payload[1] : 0u,
+              rpmW1CorrelationStatusName(judged.status));
         return;
     }
-    if (judged.matched)
-        w1RpmRequestMatched = 1;
-    w1RpmRequestAnswered = 1;
+    if (!judged.matched) {
+        IOLog("CB-WX n=%u reply=0 msg=%u expect=%u corr=%s local=%llu\n",
+              sample, judged.legacy_wire_message_id, expectId,
+              rpmW1CorrelationStatusName(judged.status),
+              static_cast<unsigned long long>(judged.local_request_id));
+        return;
+    }
+    w1RpmRequestMatched = 1u;
+    w1RpmRequestAnswered = 1u;
+    w1RpmRequestError = judged.remote_error ? 1u : 0u;
+    w1RpmRequestErrorText[0] = 0;
     if (judged.remote_error) {
-        w1RpmRequestError = 1;
         strlcpy(w1RpmRequestErrorText, judged.error_text,
                 sizeof(w1RpmRequestErrorText));
     }
-    IOLog("CB-WX n=%u reply=1 msg=%u match=%u err=%u text=%s\n",
-          sample, judged.message_id, unsigned(judged.matched),
-          unsigned(judged.remote_error),
-          w1RpmRequestErrorText[0] ? w1RpmRequestErrorText : "-");
+    IOLog("CB-WX n=%u reply=1 msg=%u match=1 err=%u text=%s corr=%s local=%llu\n",
+          sample, judged.legacy_wire_message_id, w1RpmRequestError,
+          w1RpmRequestErrorText[0] ? w1RpmRequestErrorText : "-",
+          rpmW1CorrelationStatusName(judged.status),
+          static_cast<unsigned long long>(judged.local_request_id));
 }
 
 static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
@@ -2058,18 +2148,28 @@ static void w1RpmRequest(unsigned sample)
         0x6c766c76u, 4u, 0u
     };
     w1RpmRequestSent = 1;
-    const unsigned send = w1RpmTxAppend(sample, "request", io.reg, irq, r,
-                                         request, sizeof(request));
+    w1RpmRequestAnswered = 0u;
+    w1RpmRequestMatched = 0u;
+    w1RpmRequestError = 0u;
+    w1RpmRequestErrorText[0] = 0;
+    uint64_t localRequestId = 0u;
+    const unsigned send = w1RpmSendCorrelatedRequest(
+        sample, "request", msgId, io.reg, irq, r, request, sizeof(request),
+        localRequestId);
     IOLog("CB-WX n=4 send=%u msg=%u type=zzzz chunk=40\n", send, msgId);
     if (send != 3) {
         irqMap->release();
         map->release();
         return;
     }
+    unsigned pollRc = 0u;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, io.reg, irq, r, msgId)) break;
+        pollRc = w1RpmRequestPoll(sample, io.reg, irq, r, msgId);
+        if (pollRc) break;
         IOSleep(10);
     }
+    w1RpmRecordWaitEnd(sample, localRequestId, pollRc,
+                       w1RpmRequestAnswered != 0u);
     const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
     const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 done answered=%u matched=%u error=%u tx=%x/%x rx=%x/%x\n",
@@ -2100,21 +2200,26 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         type, id, 12u,
         key, 4u, value
     };
-    unsigned send = w1RpmTxAppend(sample, "vote", reg, irq, r,
-                                   request, sizeof(request));
+    uint64_t localRequestId = 0u;
+    const unsigned send = w1RpmSendCorrelatedRequest(
+        sample, "vote", msgId, reg, irq, r, request, sizeof(request),
+        localRequestId);
     IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
           sample, send, msgId, type, value);
     if (send != 3) {
         answered = matched = error = 0;
         return 0;
     }
+    unsigned pollRc = 0u;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, irq, r, msgId)) break;
+        pollRc = w1RpmRequestPoll(sample, reg, irq, r, msgId);
+        if (pollRc) break;
         IOSleep(10);
     }
     answered = w1RpmRequestAnswered;
     matched = w1RpmRequestMatched;
     error = w1RpmRequestError;
+    w1RpmRecordWaitEnd(sample, localRequestId, pollRc, answered != 0u);
     return answered;
 }
 

@@ -54,12 +54,12 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "2d9380ab96a6b6e26ab533e0d36f4501e27f423fc07ea618419fed570d9c35a8",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "f1b639289b879dcc1c4bd7dd0487d913b637b168370555a9225fac675cbe7f20"
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "62d2f9014adfab1b8096644425c709c5a71b6a2344125f9bcfbcb7be82a4d0dc"
   },
   "review_base_commit": "448032d1b9d30ca9f726df9bfc3c19dc50931ff2",
   "runtime_write_permit": false,
   "schema": 1,
-  "source_facts_verified": 25,
+  "source_facts_verified": 24,
   "status": "offline-review-complete-runtime-blocked",
   "unknowns": [
     "no production XNU RPM owner with global single-reader/single-writer proof",

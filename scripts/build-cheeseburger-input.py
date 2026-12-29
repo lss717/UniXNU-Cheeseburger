@@ -402,6 +402,7 @@ def run_host_test():
             ('cheeseburger_rpm_reply_reassembly_core', 'CheeseburgerRpmReplyReassemblyCore.h'),
             ('cheeseburger_rpm_ring_core', 'CheeseburgerRpmRingCore.h'),
             ('cheeseburger_rpm_owner_session_core', 'CheeseburgerRpmOwnerSessionCore.h'),
+            ('cheeseburger_rpm_w1_correlation_core', 'CheeseburgerRpmW1CorrelationCore.h'),
             ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
             ('cheeseburger_rpm_shared_entry_core', 'CheeseburgerRpmSharedEntryCore.h'),
             ('cheeseburger_rpm_production_port_core', 'CheeseburgerRpmProductionPortCore.h'),

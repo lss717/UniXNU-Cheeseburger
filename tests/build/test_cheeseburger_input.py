@@ -47,6 +47,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerRpmRxDispatchCore.h',
             'CheeseburgerRpmReplyReassemblyCore.h',
             'CheeseburgerRpmRingCore.h', 'CheeseburgerRpmOwnerSessionCore.h',
+            'CheeseburgerRpmW1CorrelationCore.h',
             'CheeseburgerGpuA2B24Core.h',
             'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmSharedEntryCore.h',
             'CheeseburgerRpmProductionPortCore.h',
@@ -701,7 +702,8 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         self.assertIn('if (probe == 19 && sample >= 2) w1RpmOpen(sample);', source)
         self.assertIn('if (probe == 19 && sample == 4) w1RpmRequest(sample);', source)
         for token in ('CB-WX', 'w1RpmRequest(', 'w1RpmRequestPoll(',
-                      'w1RpmParseAnswer(', 'judgeRpmV0Reply', '0x00716572u',
+                      'w1RpmParseAnswer(', 'RpmW1RequestCorrelator',
+                      'observeReplyExpected', '0x00716572u',
                       '0x7a7a7a7au', '0x6c766c76u', 'msgId = 1'):
             self.assertIn(token, source)
         self.assertIn('ms <= 2000', source)
@@ -1268,5 +1270,44 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       "('cheeseburger_rpm_owner_session_core', "
                       "'CheeseburgerRpmOwnerSessionCore.h')"):
             self.assertIn(token, build)
+    def test_r2_24_w1_legacy_correlation_is_non_production(self):
+        core = (INPUT_DIR / 'CheeseburgerRpmW1CorrelationCore.h').read_text(
+            encoding='utf-8')
+        for token in ('RpmW1RequestCorrelator', 'isLegacyW1WireMessageId',
+                      'kLegacyWireMessageIdFirst = 1u',
+                      'kLegacyWireMessageIdLast = 9u',
+                      'kInternalLedgerKeyFirst = 0x80000000u',
+                      'RpmV0WireLedger', 'reserveFresh', 'RpmSessionRole::W1Diagnostic',
+                      'UnresolvedRequestPresent', 'LegacyWireMessageIdAlreadyUsed',
+                      'LateOrDuplicateReply', 'BindingEpochRegressed'):
+            self.assertIn(token, core)
+        for forbidden in ('writeMmio', 'readMmio', 'IODeviceMemory', 'IOMemoryMap',
+                          'submitV0WithPolicy', 'resourceSubmitEnabled',
+                          'isValidOwnerMxRequest', 'fastboot', 'subprocess'):
+            self.assertNotIn(forbidden, core)
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(
+            encoding='utf-8')
+        for token in ('#include "CheeseburgerRpmW1CorrelationCore.h"',
+                      'static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;',
+                      'w1RpmSendCorrelatedRequest', 'w1RpmRecordWaitEnd',
+                      'gW1RpmRequestCorrelator.begin(',
+                      'gW1RpmRequestCorrelator.markPublished(',
+                      'gW1RpmRequestCorrelator.observeReplyExpected('):
+            self.assertIn(token, native)
+        component = next(item for item in tomllib.loads(
+            (ROOT / 'components.toml').read_text(encoding='utf-8'))['component']
+            if item['id'] == 'CheeseburgerInput')
+        self.assertIn('CheeseburgerRpmW1CorrelationCore.h', component['source_files'])
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_rpm_w1_correlation_core', "
+                      "'CheeseburgerRpmW1CorrelationCore.h')", build)
+        host = (ROOT / 'tests/macos/cheeseburger_rpm_w1_correlation_core.cpp').read_text(
+            encoding='utf-8')
+        for token in ('w1RequestProbeFrame', 'w1LegacyFrame',
+                      'observeReplyExpected', 'BindingEpochRegressed',
+                      'ReplyForUncertainRequest', 'LateOrDuplicateReply',
+                      'RpmSessionRole::Production', 'PASS: R2.24'):
+            self.assertIn(token, host)
+
 if __name__ == '__main__':
     unittest.main()

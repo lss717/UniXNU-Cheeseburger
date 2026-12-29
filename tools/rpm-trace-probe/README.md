@@ -869,3 +869,47 @@ shared owner path:
   `tests/macos/cheeseburger_rpm_owner_session_core.cpp`; source/build checks in
   `tests/build/test_cheeseburger_input.py`. Final synchronized validation is
   recorded in `PROGRESS.md` and the RPM plan.
+
+### R2.24 W1 legacy wire-id and non-production correlation (2026-12-31, mainline code change)
+
+The raw W1 probes keep their existing on-wire message ids 1..9 and exact
+14-word request bytes. The public production contract remains unchanged:
+`isValidWireMessageId(1)` is still false and the generic `RpmV0WireIdAllocator`
+still starts at 2 and rejects `reserveFresh(1)`.
+
+`drivers/CheeseburgerInput/CheeseburgerRpmW1CorrelationCore.h` adds a
+non-production `RpmW1RequestCorrelator` used only by Native W1 diagnostics:
+
+- Maintains a bidirectional record mapping each legacy on-wire id (1..9) to a
+  private ledger key starting at `0x80000000`. The private key is used only in
+  the existing `RpmV0WireLedger` slot/reply/retire state; it is never emitted on
+  the wire. The legacy id remains the only value written in the request and
+  matched in replies.
+- Reuses the existing `RpmV0WireLedger` pure state logic for ledger capacity,
+  duplicate-key and reply-seen/retire handling; it does not call the production
+  `submitV0WithPolicy`/`resourceSubmitEnabled` path and adds no new submit role.
+- Accepts only the W1 diagnostic owner role and exact owner session/generation.
+  Binding remaps (monotonic `binding_epoch`) are accepted because Native W1
+  binds separately for each send and poll; a changed owner generation/session,
+  role conflict, or regressed binding epoch is rejected without matching.
+- Enforces at most one unresolved W1 request at a time and forbids reusing a
+  legacy id in the same correlator/boot. With no generation field in the wire
+  reply, reuse would be indistinguishable from a late duplicate and is refused
+  rather than guessed.
+- Distinguishes send refusal, uncertain send, timeout/abort, wrong/old id,
+  valid ACK, valid NACK, duplicate reply, cross-owner reply and role conflict.
+  Send refusal resolves as unpublished; uncertain send and timeout remain
+  unresolved and block the next request/vote. A late reply for a timed-out or
+  retired id can never complete a following vote.
+
+`NativeCheeseburgerInput.cpp` now routes `w1RpmRequest` and `w1RpmKvpRequest`
+through the existing `w1RpmTxAppend` send path with begin/publish/refusal
+bookkeeping, and `w1RpmParseAnswer` uses `observeReplyExpected` before updating
+the existing answered/matched/error flags. It does not add a second RX reader,
+change TX permission or IRQ ordering, change power/clock policy, or enable
+production/R3. `tests/macos/cheeseburger_rpm_w1_correlation_core.cpp` sends the
+exact W1 request/CX/vote frames for legacy ids 1..9 through the real owner
+mailbox with repeated bind/unbind epochs, verifies ID=1 ACK and error replies,
+and covers refusal, uncertain send, timeout, wrong/old/duplicate ids, owner and
+role conflicts, and disconnected zero-I/O behavior. This is host modeling and
+does not prove any same-boot XNU AP FIFO ownership.
