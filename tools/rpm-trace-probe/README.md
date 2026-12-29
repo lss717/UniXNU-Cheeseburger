@@ -224,6 +224,100 @@ fast-ACK ordering, NACK, missing ACK, wait_add failure, filtered RX, duplicate
 events, lost events, cross-boot events, and WaitAck return pairing; they are
 explicitly not hardware evidence.
 
+## WLAN/WiGig module dependencies and minimal Bluetooth acquisition (2026-12-29)
+
+Machine-readable evidence: `wlan-bt-dependency-audit-20261229.json` (offline
+source/config/init/certificate/capture-correlation audit; no device access).
+A matching `offline-kernel-build-audit-20261229.json` was updated because the
+earlier "rebuilt key" value was the **baseline** build's key; the probe build
+has a distinct cert/key (below).
+
+Short answer:
+
+- **Android boot**: no evidence that stock WLAN module load failure blocks it.
+  `qca_cld3_wlan.ko` is loaded by `insmod` in vendor `init.target.rc` inside
+  `on boot`; `msm_11ad_proxy` is loaded by `modprobe` via `exec` in
+  `on early-init`; `wil6210` is demand-loaded from its PCI modalias.  Failing
+  `insmod`/`modprobe` is logged and the init action continues; no
+  `wait_for_prop`/`sys.boot_completed` gate depends on these modules.  This is
+  source/init-script inference, not an on-device fault-injection test.
+- **ADB**: independent.  `adbd` is `class core` and enabled by USB property
+  triggers in `init.usb.rc`; no WLAN module dependency.
+- **Bluetooth toggle**: `bluetooth-power.c` is built-in
+  (`CONFIG_MSM_BT_POWER=y`) and its compiled object has no cnss/icnss
+  references.  `CONFIG_CNSS` is **not set**, so the
+  `#if defined(CONFIG_CNSS) && defined(CONFIG_CLD_LL_CORE)` `cnss_get_platform_cap`
+  path compiles to the `#else` returning `false`.  `CONFIG_RFKILL=y`,
+  `CONFIG_SERIAL_MSM_HS=y`, `CONFIG_MSM_RPM_SMD=y` and
+  `CONFIG_REGULATOR_RPM_SMD=y` are built-in; the BT HAL binaries contain no
+  `wlan`/`cnss`/`icnss`/`qca_cld`/`wil6210` strings.
+- **RPM sampling baseline**: the BT-side request sequence is still valid, but
+  the **aggregate** RPM state is not identical to a stock Android boot.  BT
+  shares `pm8998_s5` with `msm_11ad_proxy`/`wil6210` (`vddio`), `ldoa7/17/25`
+  with `icnss` pin-ctrl consumers (`regulator-l7/17/25-pin-ctrl`), `pm8998_s3`
+  with camera consumers, and clock `rf_clk2_pin` with `icnss`
+  (`cxo_ref_clk_pin`).  `icnss` (`CONFIG_ICNSS=y`, built-in) enables its
+  regulators/clock on WLFW server arrival and, after FW_READY, only keeps them
+  on if a WLAN driver has registered; if `qca_cld3_wlan.ko` fails to load it
+  stays off.  The stock Android B3e capture was taken with WLAN active, so its
+  shared-rail/clock ambient votes are not the XNU BT-only baseline.
+
+Module load timing (vendor 200908 and 201203 init scripts are identical):
+
+| Module | Load point | Failure fatal? |
+| --- | --- | --- |
+| `msm_11ad_proxy.ko` | `init.qcom.rc` `on early-init`, `modprobe` | no (WiGig only) |
+| `wil6210.ko` | depends on `msm_11ad_proxy`; loaded on PCI modalias | no known boot/BT dep |
+| `qca_cld3_wlan.ko` | `init.target.rc` `on boot`, `insmod` | no (Wi-Fi unavailable/retry) |
+
+Boot reference comparison (200908 OPS boot candidate vs 201203 OTA boot
+reference): both have the same page size 4096, header version 0, second size 0,
+**identical ramdisk** (808,882 B gzip; decompressed 1,893,120 B, SHA-256
+`6e8abf40...`, minimal system-as-root cpio with `init` + `verity_key`),
+**identical embedded DTB** (8,345,201 B, SHA-256 `29a50c3e...`, same as
+`img/vendor-kernel.dtb`) and identical cmdline.  The kernel gzip/raw hashes,
+kernel size (21,524,776 vs 21,524,248), `os_version` (`0x14000146` vs
+`0x1400014b`) and total image sizes (22,345,000 vs 22,340,904 B) differ.
+
+Certificate trust (corrected; probe build is not the baseline build):
+
+- Stock 200908 kernel embeds module-signer cert serial `E8E3D2F80E60182B`
+  (DER SHA-256 `61a6b644...`) and it verifies the 200908
+  `qca_cld3_wlan.ko` PKCS#7 signature.
+- Stock 201203 kernel embeds cert serial `F50AC7D69A8E68B0` (DER SHA-256
+  `25cc5e7d...`) and verifies the 201203 `qca_cld3_wlan.ko`.
+- Rebuilt baseline cert SHA-256 `4f8e5fd6...`, key-id/serial
+  `D06CB844D9E22DAA...` (modinfo prefix `D0:6C:B8:...`).
+- Rebuilt probe cert SHA-256 `63a3848b...`, key-id/serial
+  `1045A36E594EF08D...` (modinfo prefix `10:45:A3:6E:59:4E:F0:8D`); the probe
+  `vmlinux` embeds the probe cert, not the baseline cert.
+- `CONFIG_MODULE_SIG_FORCE=y` and `CONFIG_MODVERSIONS=y` stay enabled.
+  Neither rebuilt kernel trusts the stock vendor modules by default.  No
+  private key is required for this audit; full Android compatibility needs a
+  separately reviewed signing-trust plan.  Minimal BT bring-up does not
+  depend on the three WLAN/WiGig modules.
+
+B3e capture correlation and missing evidence:
+
+- Same boot (boot_id SHA-256 `6696eb8b...`, not the current `47b644e2...`),
+  trace clock `global`, window `[1496.970485, 1540.826563]`, 0 drops/overrun.
+- dmesg `RPM req` gives `msg_id` + resource + KVP key/value; trace
+  `rpm_smd_send_active_set` gives the same `msg_id` + resource; they are joined
+  by unique `msg_id` and ±2 ms phase cluster.  `rpm_smd_ack_recvd` gives
+  `ctx/msg_id/errno`; observed `DEADFEED` is a waiter-wake sentinel, not ACK
+  success.  Regulator/clock tracepoints + same-PID/time + phase
+  `regulator_summary` (`vendor:bt_wcn3990` use_count 1→0→1→0) give only
+  phase-level BT consumer attribution.  The 31st candidate `msg_id=29502`
+  (`clk2/id0`) is not a B3d BT resource and is excluded; 30 BT transactions
+  remain (OFF 10 + ON 10 + OFF 10).
+- Missing (blocked offline): strict ACK proof needs same-boot
+  `wait_enter/wait_ret` with `call_id/pid/ret`; event-time consumer attribution
+  needs consumer/use_count on regulator/clock events; `msg_id=29502` consumer
+  identity is unknown (comm not captured); absolute XNU shared-rail baseline is
+  not B3e.  Next minimal action is to replay B3e as BT-consumer-only and flag
+  shared icnss/wil6210/camera consumers; a new same-boot instrumented capture
+  is only for strict ACK/consumer proof and needs separate authorization.
+
 ## XNU AP FIFO handoff (R3)
 
 The same-boot Android trace can establish only the Android RPM-SMD behavior.

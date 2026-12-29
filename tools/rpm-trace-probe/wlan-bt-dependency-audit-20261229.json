@@ -1,0 +1,397 @@
+{
+  "answer_first": {
+    "does_it_affect_rpm_sampling_baseline": "Yes for aggregate shared-resource state and transaction details, no for Bluetooth's own request sequence. BT shares S5 with msm_11ad_proxy/wil6210 (vddio), L7/L17/L25 with icnss pin-ctrl consumers on the same ldoa7/17/25 resources, S3 with camera consumers, and rf_clk2_pin with icnss. Stock Android B3e was captured with the WLAN module loaded and icnss active; a probe kernel that rejects the stock WLAN module leaves icnss without a registered WLAN driver after FW_READY and therefore changes ambient consumer votes, aggregate KVPs, clock state and message counts. B3e cannot be used as an absolute XNU RPM baseline for those shared resources.",
+    "does_it_block_adb": "No dependency found: adbd is class core and is started by USB property triggers in init.usb.rc; it does not reference WLAN drivers/modules.",
+    "does_it_block_bluetooth_toggle": "Not in the kernel/userspace BT path: CONFIG_MSM_BT_POWER=y (built-in), CONFIG_RFKILL=y, CONFIG_SERIAL_MSM_HS=y, CONFIG_MSM_RPM_SMD=y, CONFIG_REGULATOR_RPM_SMD=y. bluetooth-power.c is built-in and its compiled object has no cnss/icnss references; the CONFIG_CNSS && CONFIG_CLD_LL_CORE cnss_get_platform_cap branch is compiled out because CONFIG_CNSS is not set. BT HAL binaries contain no wlan/cnss/icnss/qca_cld/wil6210 strings.",
+    "does_stock_wlan_module_load_failure_block_android_boot": "No evidence of blocking; init scripts treat insmod/modprobe failures as non-fatal and nothing waits for the WLAN modules at boot_completed. This is a source/init-script inference; no on-device fault-injection was performed."
+  },
+  "b3e_capture_correlation": {
+    "association_chain": [
+      "Same-boot: capture metadata records boot_id SHA-256 6696eb8b... and trace/stats are from that single boot; it is not the current boot 47b644e2...",
+      "Time: dedicated trace instance with clock=global; phase markers and 3 BT transition clusters on the global clock; no lost/overrun events",
+      "Per-transaction: dmesg RPM req lines give msg_id + rsc_type/rsc_id + KVP key/value; rpm_smd_send_active_set trace gives the same msg_id + rsc_type/rsc_id; matched by msg_id (unique per transaction) and window ±2 ms of the cluster",
+      "ACK observation: rpm_smd_ack_recvd gives ctx/msg_id/errno (observed DEADFEED = 0xDEADFEED waiter sentinel); DEADFEED is not proof of successful ACK",
+      "Framework layer: regulator_*/clock_* tracepoints + same-PID/time windows + phase regulator_summary use_count associate the transitions to BT at phase level (ftrace PID 11447 ON cluster / 800 OFF clusters in the raw capture; regulator_summary shows vendor:bt_wcn3990 use_count 1→0→1→0)",
+      "Exclusion: the 31st candidate msg_id 29502 (clk2/id0 KHz=546964) is not in the B3d BT resource set and is excluded; 30 BT-side transactions remain (OFF 10 + ON 10 + OFF 10). Other consumers' 1500+ send events were never selected because they do not fall in the BT resource+cluster+msg_id matches"
+    ],
+    "blocked_or_missing": [
+      "Strict ACK success proof: wait_enter/wait_ret call_id+pid+ret correlation is absent in stock Android (no kprobe/eBPF); current trace only shows waiter-wake sentinel DEADFEED and framework completion",
+      "Event-time consumer attribution: regulator/clock tracepoints omit consumer/use_count; regulator_summary is a phase-end snapshot",
+      "Exact identity of msg 29502 clk2 consumer: trace comm is not captured; excluded as not-BT",
+      "Absolute XNU RPM baseline on shared rails/clocks: stock B3e has WLAN/icnss (and other) consumers active; probe XNU without WLAN module has different ambient votes"
+    ],
+    "capture": {
+      "ack_recvd_count": 1418,
+      "boot_id_sha256": "6696eb8b27f83d28f0bfd77acbf271ed5cd42babce8b626b71822118485bdd3b",
+      "clock": "global",
+      "commit_overrun": 0,
+      "current_boot_id_sha256": "47b644e2007a5e4f5b9de463e410c256243939d84318ea283c73ce2b73508b29",
+      "dir": "img/b3e-rpm-trace-20261229",
+      "dropped_events": 0,
+      "entries": 12805,
+      "overrun": 0,
+      "same_boot_as_current": false,
+      "trace_send_active_set_count": 1542,
+      "window": [
+        1496.970485,
+        1540.826563
+      ]
+    },
+    "feasible": [
+      "BT-side per-transaction sequence (resource, KVP, order, wait-policy shape) for the 30 bt_wcn3990 driver requests",
+      "same-boot/msg_id/window correlation of dmesg KVP and trace send/ack events",
+      "capture integrity (0 drops/overrun/commit_overrun) and phase-level BT consumer association"
+    ],
+    "next_minimal_actions": [
+      "Offline: mark the B3e 30-transaction replay as BT-consumer-only; when comparing to XNU, explicitly subtract/flag shared ldoa7/ldoa17/ldoa25/rf_clk2_pin consumers (icnss) and S5 wil6210 consumer; do not copy absolute aggregate KVP/msg-id expectations",
+      "If strict ACK or event-time consumer attribution is required, the next action is a separately authorized same-boot instrumented collection (temporary kernel/eBPF with wait_enter/wait_ret call_id/pid/ret and regulator/clock consumer info), not more static analysis",
+      "For minimal BT bring-up (XNU), no signature-trust resolution for qca_cld3/wil6210/msm_11ad is needed: bt_power/rfkill/msm_serial_hs/rpm/glink are built-in; record the shared-resource delta and treat stock vendor modules as unverified for full Android compatibility",
+      "For full Android parity, a reviewed module-signing trust plan (trust the matching stock signer cert) is required; obtaining the vendor private key is not a precondition and no verification policy would be changed"
+    ]
+  },
+  "boot_reference_comparison": {
+    "200908_ops_boot": {
+      "bytes": 22345000,
+      "cmdline": "androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 sched_enable_hmp=1 sched_enable_power_aware=1 service_locator.enable=1 swiotlb=2048 androidboot.usbconfigfs=true androidboot.usbcontroller=a800000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 buildvariant=user",
+      "embedded_dtb_bytes": 8345201,
+      "embedded_dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "header_version": 0,
+      "kernel_gzip_sha256": "d80d18c6173d47d8e90f9d48a1a70dd7daefd27d62f2ea9142e5a63fee8a9d4b",
+      "kernel_raw_bytes": 39450632,
+      "kernel_raw_sha256": "a7dd71b085d8f54cfa54ded1b0d5fb5eda224745f78c9140e49c65c5cf5017d7",
+      "kernel_size": 21524776,
+      "linux_version": "4.4.205-perf+ ... Tue Sep 8 00:25:59 CST 2020",
+      "os_version": "0x14000146",
+      "page_size": 4096,
+      "ramdisk_after_bytes": 1893120,
+      "ramdisk_after_sha256": "6e8abf40f3e1a50205b3e6b0c843d9d81b33866491c2d37ca4894da040ccc79e",
+      "ramdisk_cpio_entries": [
+        "apex/",
+        "debug_ramdisk/",
+        "dev/",
+        "init (1891304 B)",
+        "mnt/",
+        "proc/",
+        "sys/",
+        "verity_key (524 B)",
+        "TRAILER!!!"
+      ],
+      "ramdisk_sha256_raw": "7277f611523f52984ed845b3fe0fbd4b311045882f5999aa7b912bc0c8850bcd",
+      "ramdisk_size": 808882,
+      "second_size": 0,
+      "sha256_4k_padded": "b41bc7f41ebe9807ceaeae72225c9db0d3008a9767dcb67697a73e4247c0aad0",
+      "sha256_raw": "283ceff4f02a8acc1e31b19d5f63da00df23d46e99d0fd382472fe60d78b7019"
+    },
+    "201203_ota_boot": {
+      "bytes": 22340904,
+      "cmdline": "androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 sched_enable_hmp=1 sched_enable_power_aware=1 service_locator.enable=1 swiotlb=2048 androidboot.usbconfigfs=true androidboot.usbcontroller=a800000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 buildvariant=user",
+      "embedded_dtb_bytes": 8345201,
+      "embedded_dtb_sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1",
+      "header_version": 0,
+      "kernel_gzip_sha256": "30d85c6e4204579e1109de49c5ee569c5d5506649a911b417c4282ea9753b3dd",
+      "kernel_raw_bytes": 39450632,
+      "kernel_raw_sha256": "4158fb8a4b304b17955e44e865c5ca83150ccae108edc54c55795b5b7e7c2fc3",
+      "kernel_size": 21524248,
+      "linux_version": "4.4.205-perf+ ... Thu Dec 3 03:34:06 CST 2020",
+      "os_version": "0x1400014b",
+      "page_size": 4096,
+      "ramdisk_after_bytes": 1893120,
+      "ramdisk_after_sha256": "6e8abf40f3e1a50205b3e6b0c843d9d81b33866491c2d37ca4894da040ccc79e",
+      "ramdisk_sha256_raw": "7277f611523f52984ed845b3fe0fbd4b311045882f5999aa7b912bc0c8850bcd",
+      "ramdisk_size": 808882,
+      "second_size": 0,
+      "sha256_4k_padded": "653a8163c97facd53f263af0f244a447440f4853fbd284b1fdcf070b21c4c7dc",
+      "sha256_raw": "453ccf0c5a991f7b2705c98aa464d1a1d3e0783f5b1e3058fc8014aa47d5b72c"
+    },
+    "comparison": {
+      "cmdline_identical": true,
+      "embedded_dtb_identical": true,
+      "header_version_same": true,
+      "kernel_differs": true,
+      "note": "Both ramdisks are the minimal system-as-root first-stage ramdisk (init binary + verity_key), not the vendor init scripts; both embedded DTBs are identical to img/vendor-kernel.dtb (sha256 29a50c3e...).",
+      "os_version_differs": true,
+      "page_size_same": true,
+      "ramdisk_identical": true
+    }
+  },
+  "bt_kernel_dependency": {
+    "bluetooth_power_object_cnss_or_icnss_references": "none (nm -u of build-q10-probe/drivers/bluetooth/bluetooth-power.o: no cnss/icnss symbols)",
+    "bluetooth_power_object_undefined_symbols": [
+      "clk_disable",
+      "clk_enable",
+      "clk_prepare",
+      "clk_unprepare",
+      "devm_clk_get",
+      "gpio_free",
+      "gpio_request",
+      "gpio_to_desc",
+      "gpiod_direction_output_raw",
+      "gpiod_set_raw_value",
+      "of_get_named_gpio_flags",
+      "regulator_count_voltages",
+      "regulator_disable",
+      "regulator_enable",
+      "regulator_get",
+      "regulator_put",
+      "regulator_set_load",
+      "regulator_set_voltage",
+      "rfkill_alloc",
+      "rfkill_destroy",
+      "rfkill_init_sw_state",
+      "rfkill_register",
+      "rfkill_unregister"
+    ],
+    "bt_power_sequence_off": "reverse order (clock unprepare/disable, BOBB/L25/L17/L7/S5/S3 disable, with voltage/load release per driver)",
+    "bt_power_sequence_on": [
+      "pm8998_s3 (IO; 1352 mV, set_voltage+enable)",
+      "pm8998_s5 (XTAL; 1904..2040 mV)",
+      "pm8998_l7 (CORE; 1800 mV)",
+      "pm8998_l17 (PA; 1304 mV)",
+      "pm8998_l25 (LDO; 3104..3312 mV)",
+      "pm8998_bob_pin1 (CHIP_PWD; 3312..3600 mV)",
+      "rf_clk2_pin (clk_prepare_enable)",
+      "optional GPIO reset if DT provides qca,bt-reset-gpio (PVT1 node does not show one)"
+    ],
+    "bt_supply_consumers_from_pvt1_dtb": {
+      "clocks[0]": "clk_rf_clk2_pin (clock-names rf_clk2, phandle 0x3b id 0xa7c5602a)",
+      "qca,bt-chip-pwd-supply": "pm8998_bob_pin1",
+      "qca,bt-vdd-core-supply": "pm8998_l7",
+      "qca,bt-vdd-io-supply": "pm8998_s3",
+      "qca,bt-vdd-ldo-supply": "pm8998_l25",
+      "qca,bt-vdd-pa-supply": "pm8998_l17",
+      "qca,bt-vdd-xtal-supply": "pm8998_s5"
+    },
+    "cnss_get_platform_cap_branch": {
+      "compiled_else_behavior": "enable_extldo() returns 'false' without calling CNSS",
+      "compiled_in": false,
+      "guard": "drivers/bluetooth/bluetooth-power.c:365-386 '#if defined(CONFIG_CNSS) && defined(CONFIG_CLD_LL_CORE)'"
+    },
+    "probe_vmlinux_symbols_absent": [
+      "cnss_get_platform_cap"
+    ],
+    "probe_vmlinux_symbols_present": [
+      "bluetooth_power",
+      "bt_power_probe",
+      "bt_power_driver",
+      "enable_extldo",
+      "rfkill_alloc",
+      "icnss_power_on",
+      "icnss_hw_power_on"
+    ],
+    "source_files": [
+      "drivers/bluetooth/bluetooth-power.c",
+      "drivers/bluetooth/btfm_slim.c",
+      "drivers/tty/serial/msm_serial_hs.c"
+    ]
+  },
+  "certificate_trust": {
+    "judgment": "Stock 200908/201203 kernels each embed and trust the cert that verifies their matching vendor modules. The rebuilt baseline and probe kernels each embed a different autogenerated cert; with CONFIG_MODULE_SIG_FORCE=y and CONFIG_MODVERSIONS=y kept enabled, the rebuilt probe kernel will not accept the stock vendor modules unless the stock cert is explicitly trusted (not done; no private key sought or required for this audit).",
+    "rebuilt_baseline": {
+      "cert_sha256": "4f8e5fd6c47d91b71ff242ca7e0dec133084e5515dde99d1a2cf19e4e860ff00",
+      "embedded_in_vmlinux_occurrences": 1,
+      "key_id": "D06CB844D9E22DAA3E07BC5C0F122DAB79523F",
+      "key_id_prefix": "D0:6C:B8:44:D9:E2:2D:AA"
+    },
+    "rebuilt_probe": {
+      "baseline_cert_occurrences_in_probe_vmlinux": 0,
+      "cert_sha256": "63a3848bfc6d1c8ec766675a8901c27b983b5045f9e1dcbaa24460e8499b86ac",
+      "embedded_in_vmlinux_occurrences": 1,
+      "key_id": "1045A36E594EF08D11EFC58C015D3BA184AE285B",
+      "key_id_prefix": "10:45:A3:6E:59:4E:F0:8D"
+    },
+    "stock_200908": {
+      "cert_der_sha256": "61a6b644704dc4222cf279e032885e26809f6915a8e5ee772098405ad54d2f93",
+      "modinfo_sig_key": "E8:E3:D2:F8:0E:60:18:2B",
+      "not_after": "Aug 14 16:23:50 2120 GMT",
+      "not_before": "Sep  7 16:23:50 2020 GMT",
+      "serial": "E8E3D2F80E60182B",
+      "subject": "CN=Build time autogenerated kernel key",
+      "verifies_200908_qca_cld3_wlan_ko_pkcs7_signature": true
+    },
+    "stock_201203": {
+      "cert_der_sha256": "25cc5e7df0a73f9435d85fc6bb0a839f75926506c6db52d203b5525bd2b72e45",
+      "modinfo_sig_key": "F5:0A:C7:D6:9A:8E:68:B0",
+      "not_after": "Nov  8 19:31:54 2120 GMT",
+      "not_before": "Dec  2 19:31:54 2020 GMT",
+      "serial": "F50AC7D69A8E68B0",
+      "subject": "CN=Build time autogenerated kernel key",
+      "verifies_201203_qca_cld3_wlan_ko_pkcs7_signature": true
+    },
+    "vendor_modules": {
+      "200908_pkcs7_issuer_serial": "E8E3D2F80E60182B",
+      "200908_qca_cld3_wlan_ko_sha256": "7699227b2b0326da8ae8d99d765cccb4d04ac3cae8c30979ca9a8428d545236d",
+      "201203_pkcs7_issuer_serial": "F50AC7D69A8E68B0",
+      "201203_qca_cld3_wlan_ko_sha256": "a9c26c314f6f977567a0269faf4fb1aac493138d4ff58a368c9dd8f0b76a5616"
+    }
+  },
+  "config_flags": {
+    "from_device_config": {
+      "CONFIG_BT": "y",
+      "CONFIG_BTFM_SLIM": "y",
+      "CONFIG_BTFM_SLIM_WCN3990": "y",
+      "CONFIG_CLD_LL_CORE": "y",
+      "CONFIG_CNSS": "not_set",
+      "CONFIG_CNSS2": "not_set",
+      "CONFIG_CNSS_GENL": "y",
+      "CONFIG_CNSS_UTILS": "y",
+      "CONFIG_ICNSS": "y",
+      "CONFIG_MODULE_SIG": "y",
+      "CONFIG_MODULE_SIG_ALL": "y",
+      "CONFIG_MODULE_SIG_FORCE": "y",
+      "CONFIG_MODULE_SIG_KEY": "certs/signing_key.pem",
+      "CONFIG_MODVERSIONS": "y",
+      "CONFIG_MSM_11AD": "m",
+      "CONFIG_MSM_BT_POWER": "y",
+      "CONFIG_MSM_GLINK": "y",
+      "CONFIG_MSM_RPM_SMD": "y",
+      "CONFIG_REGULATOR_RPM_SMD": "y",
+      "CONFIG_RFKILL": "y",
+      "CONFIG_SERIAL_MSM_HS": "y",
+      "CONFIG_SYSTEM_TRUSTED_KEYS": "verity.x509.pem",
+      "CONFIG_WCNSS_CORE": "not_set",
+      "CONFIG_WCNSS_MEM_PRE_ALLOC": "y",
+      "CONFIG_WIL6210": "m"
+    },
+    "notes": [
+      "CONFIG_CNSS is explicitly '# CONFIG_CNSS is not set' in the device config; CONFIG_CNSS_GENL and CONFIG_CNSS_UTILS are separate symbols and do not enable the CNSS driver path.",
+      "CONFIG_ICNSS=y is the active WLAN host driver support (Integrate Connectivity Subsystem) built into vmlinux; it is probed from the PVT1 DT node qcom,icnss@18800000.",
+      "qca_cld3_wlan.ko is an out-of-tree module not represented by a CONFIG_ symbol in this kernel tree; it is loaded by vendor init."
+    ]
+  },
+  "date": "2026-12-29",
+  "kind": "cheeseburger-wlan-bt-dependency-audit",
+  "module_load_timing": {
+    "hal_and_services": {
+      "bluetooth_hal": {
+        "class": "hal",
+        "property_wait": "none in .rc; started by class_start hal in system init.rc on boot",
+        "service": "vendor.bluetooth-1-0-qti /vendor/bin/hw/android.hardware.bluetooth@1.0-service-qti"
+      },
+      "cnss_daemon": {
+        "class": "late_start",
+        "note": "vendor service; not started before class_start late_start / nonencrypted; not blocking boot",
+        "service": "cnss-daemon"
+      },
+      "wifi_events": {
+        "note": "system/etc/init/wifi-events.rc triggers on sys.boot_completed=1 to set up a tracing instance; it does not gate boot_completed"
+      },
+      "wifi_hal": {
+        "class": "hal",
+        "property_wait": "none in .rc; started by class_start hal",
+        "service": "vendor.wifi_hal_legacy /vendor/bin/hw/android.hardware.wifi@1.0-service"
+      },
+      "wificond": {
+        "class": "main",
+        "property_wait": "none in .rc",
+        "service": "wificond"
+      }
+    },
+    "halt_failure_effect_conclusion": "Source/init-script inference: a failed qca_cld3_wlan insmod can make WLAN unavailable (HAL/wificond retry), but does not stop the boot action sequence, does not gate sys.boot_completed, does not start/stop adbd, and is not referenced by the BT HAL/power path. Not empirically injected on the device.",
+    "modules": {
+      "msm_11ad_proxy.ko": {
+        "failure_fatal": "no (modprobe process failure is logged; init continues)",
+        "load": "vendor init.qcom.rc on early-init: exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules msm_11ad_proxy"
+      },
+      "qca_cld3_wlan.ko": {
+        "failure_fatal": "no (init insmod failure is logged; boot continues; Wi-Fi service/wificond may be unavailable or retry; no boot_completed wait)",
+        "load": "vendor init.target.rc on boot (line 133): insmod /vendor/lib/modules/qca_cld3_wlan.ko"
+      },
+      "wil6210.ko": {
+        "failure_fatal": "no known boot/ADB/BT dependency; WiGig only",
+        "load": "depends on msm_11ad_proxy (modules.dep); PCI modalias pci:v00001AE9d00000302/0310 matches modules.alias -> loaded on PCIe device enumeration, not by an explicit insmod line"
+      }
+    },
+    "system_init_boot_order": [
+      "init.rc imports /vendor/etc/init/hw/init.${ro.hardware}.rc (ro.hardware=qcom from androidboot.hardware=qcom cmdline)",
+      "on boot: class_start hal -> class_start core; then on nonencrypted -> class_start main/late_start; on property:sys.boot_completed=1 only bootchart stop (+ wifi trace setup)",
+      "adbd: service class core, disabled; enabled via USB property triggers in init.usb.rc / init.usb.configfs.rc; no WLAN dependency"
+    ],
+    "vendor_200908_and_201203_init_scripts_identical": {
+      "android.hardware.bluetooth@1.0-service-qti.rc": true,
+      "android.hardware.wifi@1.0-service.rc": true,
+      "init.qcom.rc": true,
+      "init.target.rc": true
+    }
+  },
+  "schema": 1,
+  "scope": "Offline source/config/init-script/certificate/capture-correlation audit only; no device access, no image packaging, no RPM/SSR/SCM/power changes.",
+  "shared_resources": {
+    "icnss_node": {
+      "clock": "clocks = <0x3b 0xa7c5602a> cxo_ref_clk_pin = clk_rf_clk2_pin (same clock as BT rf_clk2)",
+      "compatible": "qcom,icnss",
+      "dt_path": "/soc/qcom,icnss@18800000",
+      "power_on_trigger_in_source": "icnss_driver_event_server_arrive() calls icnss_hw_power_on() (enables its regulators + clock) when the WLFW QMI service arrives; icnss_driver_event_fw_ready_ind() then calls icnss_hw_power_off() and, only if a WLAN driver ops is registered, calls icnss_call_driver_probe() which powers on again and probes qca_cld3; if qca_cld3 module failed to load, icnss_call_driver_probe() returns early without leaving its regulators/clock enabled after FW_READY",
+      "supplies": {
+        "vdd-0.8-cx-mx-supply": "regulator-l5 (ldoa5)",
+        "vdd-1.3-rfa-supply": "regulator-l17-pin-ctrl (same ldoa17 RPM resource as BT vdd-pa regulator-l17; pin-ctrl mode)",
+        "vdd-1.8-xo-supply": "regulator-l7-pin-ctrl (same ldoa7 RPM resource as BT vdd-core regulator-l7; pin-ctrl mode)",
+        "vdd-3.3-ch0-supply": "regulator-l25-pin-ctrl (same ldoa25 RPM resource as BT vdd-ldo regulator-l25; pin-ctrl mode)"
+      }
+    },
+    "impact_on_warm_off_on_off_baseline": [
+      "BT's own per-consumer request ordering/values are unchanged by WLAN module load state (drivers/bluetooth/bluetooth-power.c is built-in).",
+      "The RPM aggregate for ldoa7/ldoa17/ldoa25 and the rf_clk2_pin clock state include icnss's votes whenever the WLAN driver is up; if qca_cld3 fails to load, those icnss votes are absent after FW_READY.",
+      "The B3e Android capture was taken in a stock boot with WLAN driver loaded (and Wi-Fi active) and thus includes those ambient consumer votes; it must not be replayed as an absolute XNU shared-resource baseline without subtracting/acknowledging the WLAN consumers.",
+      "B3e's 30 selected transactions are the BT-side driver requests (smpa3/5, ldoa7/17/25, bobb1, clka5) and remain the correct BT-side model; the observed aggregate KVP values/message ids/counts and the clock on/off behavior on shared rails are Android-boot-specific."
+    ],
+    "msm_11ad_proxy_wil6210": {
+      "clocks": [
+        "rf_clk3_clk",
+        "rf_clk3_pin_clk"
+      ],
+      "compatible": "qcom,wil6210",
+      "dt_path": "/soc/qcom,wil6210",
+      "load_timing": "msm_11ad_proxy is modprobed in vendor init.qcom.rc 'on early-init'; its probe enables S7+S5 and clocks, enumerates PCIe, then calls msm_11ad_suspend_power_off() at the end, leaving the rails/clocks disabled. wil6210 depends on msm_11ad_proxy (modules.dep) and is loaded via its PCI modalias when the PCIe device is present.",
+      "relevance": "WiGig (60 GHz) only; shares S5 with BT xtal and S7 is not a BT rail. Its presence can add a disabled vddio consumer/probe-time transient to S5, and its probe-time power-on/off is an ambient RPM event at early boot.",
+      "supplies": {
+        "vdd-supply": "regulator-s7 (smpa7)",
+        "vddio-supply": "regulator-s5 (smpa5) — same rail as BT vdd-xtal"
+      }
+    },
+    "other_shared_consumers": {
+      "ldoa17": [
+        "bt_wcn3990 regulator-l17",
+        "icnss regulator-l17-pin-ctrl"
+      ],
+      "ldoa25": [
+        "bt_wcn3990 regulator-l25",
+        "icnss regulator-l25-pin-ctrl"
+      ],
+      "ldoa7": [
+        "bt_wcn3990 regulator-l7",
+        "icnss regulator-l7-pin-ctrl"
+      ],
+      "pm8998_s3": [
+        "camera@0/1 cam_v_custom1-supply",
+        "camera@2 cam_vdig-supply",
+        "bt_wcn3990"
+      ],
+      "pm8998_s5": [
+        "bt_wcn3990 qca,bt-vdd-xtal-supply",
+        "wil6210 vddio-supply"
+      ],
+      "rf_clk2_pin": [
+        "bt_wcn3990 rf_clk2",
+        "icnss cxo_ref_clk_pin"
+      ]
+    }
+  },
+  "sources": {
+    "device_config": {
+      "gzip_sha256": "639ced4a667f5e0eb6c8dcf6580fe50e76422f5501025b93f64c3bbf62c9ac6a",
+      "path": "/home/ls/ios16/inputs/device.config",
+      "raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce"
+    },
+    "kernel_source": {
+      "branch": "oneplus/QC8998_Q_10.0",
+      "commit": "2103804389449d228b7b1080b99ccdbab7148668",
+      "makefile_version": "4.4.205",
+      "path": "/home/ls/ios16/op5-q10-21038043",
+      "repo": "OnePlusOSS/android_kernel_oneplus_msm8998"
+    },
+    "rebuilt_baseline_vmlinux_sha256": "257668c90649942e2e1720b4ec3fc097eb2238f8b1f07f5ae4cd1b604400b08e",
+    "rebuilt_probe_vmlinux_sha256": "19b702d06cbf3aa172846c988b8901367859dbf8e6a1d045b897ccdf6b5eb82",
+    "vendor_200908_raw_sha256": "22a05b484dcd2f2efbb0519142c135a964a4b051320d7a46fd6b2c09cc23822d",
+    "vendor_201203_reconstructed_raw_sha256": "b3772202b0cb202ee8075e1364f88a4a267cf1b1c918849ff502da6fa067f563"
+  }
+}

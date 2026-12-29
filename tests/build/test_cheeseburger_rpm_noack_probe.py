@@ -536,6 +536,57 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
             self.assertEqual(row["crc_missing"], 0)
             self.assertEqual(row["sig_key"], "F5:0A:C7:D6:9A:8E:68:B0")
 
+    def test_wlan_bt_dependency_audit(self):
+        data = json.loads((ROOT / "tools/rpm-trace-probe/wlan-bt-dependency-audit-20261229.json")
+                          .read_text(encoding="utf-8"))
+        cfg = data["config_flags"]["from_device_config"]
+        self.assertEqual(cfg["CONFIG_MSM_BT_POWER"], "y")
+        self.assertEqual(cfg["CONFIG_RFKILL"], "y")
+        self.assertEqual(cfg["CONFIG_SERIAL_MSM_HS"], "y")
+        self.assertEqual(cfg["CONFIG_MSM_RPM_SMD"], "y")
+        self.assertEqual(cfg["CONFIG_REGULATOR_RPM_SMD"], "y")
+        self.assertEqual(cfg["CONFIG_MSM_GLINK"], "y")
+        self.assertEqual(cfg["CONFIG_CNSS"], "not_set")
+        self.assertEqual(cfg["CONFIG_ICNSS"], "y")
+        self.assertEqual(cfg["CONFIG_WIL6210"], "m")
+        self.assertEqual(cfg["CONFIG_MSM_11AD"], "m")
+        self.assertEqual(cfg["CONFIG_MODULE_SIG_FORCE"], "y")
+        self.assertEqual(cfg["CONFIG_MODVERSIONS"], "y")
+        bt = data["bt_kernel_dependency"]
+        self.assertEqual(bt["probe_vmlinux_symbols_absent"], ["cnss_get_platform_cap"])
+        self.assertFalse(bt["cnss_get_platform_cap_branch"]["compiled_in"])
+        self.assertEqual(bt["bluetooth_power_object_cnss_or_icnss_references"],
+                         "none (nm -u of build-q10-probe/drivers/bluetooth/bluetooth-power.o: no cnss/icnss symbols)")
+        comp = data["boot_reference_comparison"]
+        self.assertTrue(comp["comparison"]["ramdisk_identical"])
+        self.assertTrue(comp["comparison"]["embedded_dtb_identical"])
+        self.assertTrue(comp["comparison"]["cmdline_identical"])
+        self.assertTrue(comp["comparison"]["kernel_differs"])
+        self.assertEqual(comp["200908_ops_boot"]["bytes"], 22345000)
+        self.assertEqual(comp["201203_ota_boot"]["bytes"], 22340904)
+        self.assertNotEqual(comp["200908_ops_boot"]["sha256_raw"], comp["201203_ota_boot"]["sha256_raw"])
+        cert = data["certificate_trust"]
+        self.assertNotEqual(cert["rebuilt_baseline"]["cert_sha256"],
+                            cert["rebuilt_probe"]["cert_sha256"])
+        self.assertTrue(cert["stock_200908"]["verifies_200908_qca_cld3_wlan_ko_pkcs7_signature"])
+        self.assertTrue(cert["stock_201203"]["verifies_201203_qca_cld3_wlan_ko_pkcs7_signature"])
+        self.assertTrue(cert["rebuilt_probe"]["embedded_in_vmlinux_occurrences"] >= 1)
+        self.assertEqual(cert["rebuilt_probe"]["baseline_cert_occurrences_in_probe_vmlinux"], 0)
+        build = json.loads((ROOT / "tools/rpm-trace-probe/offline-kernel-build-audit-20261229.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(build["signature_trust"]["probe_rebuild_cert_sha256"],
+                         cert["rebuilt_probe"]["cert_sha256"])
+        self.assertNotEqual(build["signature_trust"]["baseline_rebuild_cert_sha256"],
+                            cert["rebuilt_probe"]["cert_sha256"])
+        shared = " ".join(data["shared_resources"]["impact_on_warm_off_on_off_baseline"]).lower()
+        self.assertIn("icnss", shared)
+        self.assertIn("b3e", shared)
+        corr = data["b3e_capture_correlation"]
+        self.assertFalse(corr["capture"]["same_boot_as_current"])
+        self.assertEqual(corr["capture"]["dropped_events"], 0)
+        self.assertGreater(len(corr["blocked_or_missing"]), 0)
+        self.assertGreater(len(corr["next_minimal_actions"]), 0)
+
     def test_baseline_audit_reproduces_when_external_inputs_present(self):
         ops = ROOT.parent / baseline_audit.OPS_200908_REL
         settings = ROOT.parent / baseline_audit.SETTINGS_200908_REL
