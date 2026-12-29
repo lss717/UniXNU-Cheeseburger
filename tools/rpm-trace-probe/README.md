@@ -396,7 +396,7 @@ RPM/SSR, power, pin or Data action is implied by this audit.
 ### R2.14 deep control-flow and DxeCore dispatch audit (2026-12-29)
 
 `uefi-rpm-handoff-deep-audit-20261229.json` (SHA-256
-`d8e4906b32ea6cfe8a84aff1185c6dede6299bb4dac964524f4624787dccc58b`) records
+`b55fdf05c0ed0cbe2c98f98e4d3a079e879e406cd4060dc342a8d687b77accf0`) records
 the deeper follow-up:
 
 - GlinkDxe's `glink_ssr` open configuration supplies only a state callback
