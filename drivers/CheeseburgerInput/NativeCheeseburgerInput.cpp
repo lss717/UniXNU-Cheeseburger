@@ -106,6 +106,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerRpmW1CorrelationCore.h"
+#include "CheeseburgerRpmW1SendCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
 #include "CheeseburgerRpmSharedEntryCore.h"
 #include "CheeseburgerRpmProductionPortCore.h"
@@ -1433,13 +1434,6 @@ static void w1RpmSessionEnd()
 // 1..9 are mapped to private ledger keys only for local slot/duplicate state.
 static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;
 
-static unsigned w1RpmTxAppend(unsigned sample, const char *op,
-                              uintptr_t reg, uintptr_t irq,
-                              const cb_smem::RpmLayout &r,
-                              const uint32_t *words, uint32_t bytes,
-                              bool mark_version, bool mark_local_open,
-                              bool *mark_ok);
-
 static cheeseburger_rpm_w1::RpmW1OwnerIdentity w1RpmW1Identity()
 {
     cheeseburger_rpm_w1::RpmW1OwnerIdentity identity = {};
@@ -1463,38 +1457,26 @@ static unsigned w1RpmSendCorrelatedRequest(
     uint32_t bytes, uint64_t &local_request_id)
 {
     using namespace cheeseburger_rpm_w1;
-    local_request_id = 0u;
-    const RpmW1BeginResult begin =
-        gW1RpmRequestCorrelator.begin(msgId, w1RpmW1Identity());
-    if (begin.status != RpmW1CorrelationStatus::Ok) {
-        IOLog("CB-WX n=%u op=%s corr-begin=0 msg=%u status=%s\n",
-              sample, op, msgId,
-              rpmW1CorrelationStatusName(begin.status));
-        return 0u;
-    }
-    local_request_id = begin.local_request_id;
-    const unsigned send =
-        w1RpmTxAppend(sample, op, reg, irq, r, words, bytes,
-                      false, false, nullptr);
-    const RpmW1OwnerIdentity afterSend = w1RpmW1Identity();
-    RpmW1CorrelationStatus status = RpmW1CorrelationStatus::Ok;
-    if (send == 3u) {
-        status = gW1RpmRequestCorrelator.markPublished(local_request_id,
-                                                       afterSend);
-    } else if (send == 2u || send == 4u) {
-        status = gW1RpmRequestCorrelator.markSendUncertain(
-            local_request_id, afterSend);
-    } else {
-        status = gW1RpmRequestCorrelator.markSendRefused(local_request_id,
-                                                         afterSend);
-    }
-    IOLog("CB-WX n=%u op=%s corr=1 msg=%u local=%llu send=%u status=%s\n",
+    W1RpmRingIo io = {reg, irq, 0u};
+    const RpmW1SendResult result = sendW1ProbeRequest(
+        gW1RpmRequestCorrelator, gRpmSessionSlot, w1RpmOwnerSession,
+        io, r, &w1RpmMakeOps, msgId, words, bytes);
+    local_request_id = result.local_request_id;
+    IOLog("CB-WX n=%u op=%s corr=1 msg=%u local=%llu tx=%u out=%s frame=%s corrstatus=%s pub=%u possible=%u irqA=%u irqOk=%u unc=%u\n",
           sample, op, msgId,
-          static_cast<unsigned long long>(local_request_id), send,
-          rpmW1CorrelationStatusName(status));
-    if (status != RpmW1CorrelationStatus::Ok)
-        return 0u;
-    return send;
+          static_cast<unsigned long long>(result.local_request_id),
+          unsigned(result.tx.legacy_code),
+          rpmW1SendOutcomeName(result.outcome),
+          rpmW1FrameRejectName(result.frame_status),
+          rpmW1CorrelationStatusName(result.correlation_status),
+          unsigned(result.frame_published), unsigned(result.possible_publish),
+          unsigned(result.tx.irq_attempted), unsigned(result.tx.irq_ok),
+          unsigned(result.tx.publish_unknown));
+    if (result.outcome == RpmW1SendOutcome::Published ||
+        result.outcome == RpmW1SendOutcome::PossiblyPublished ||
+        result.outcome == RpmW1SendOutcome::Unpublished)
+        return result.tx.legacy_code;
+    return 0u;
 }
 
 static void w1RpmRecordWaitEnd(unsigned sample, uint64_t local_request_id,

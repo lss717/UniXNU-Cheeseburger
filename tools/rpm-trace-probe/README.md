@@ -913,3 +913,53 @@ mailbox with repeated bind/unbind epochs, verifies ID=1 ACK and error replies,
 and covers refusal, uncertain send, timeout, wrong/old/duplicate ids, owner and
 role conflicts, and disconnected zero-I/O behavior. This is host modeling and
 does not prove any same-boot XNU AP FIFO ownership.
+
+### R2.25 restricted W1 send entry and actual RpmTxResult judgement (2026-12-31, mainline code change)
+
+R2.24 left a real boundary gap: Native `w1RpmSendCorrelatedRequest` took
+`msgId` and `words` separately, so the correlator began on the former while
+the session actually sent the latter, and the code inferred uncertainty from
+the legacy numeric `legacy_code` 2/4.  R2.25 closes that boundary without
+merging the W1 and production ID/ledger namespaces or enabling production
+submission:
+
+- `drivers/CheeseburgerInput/CheeseburgerRpmW1SendCore.h` adds the restricted
+  entry `sendW1ProbeRequest(...)`.  It accepts only the exact 14-word W1 probe
+  frames already emitted by Native: 56 bytes, GLINK TX_DATA lcid=1/cmd=9,
+  `msg_size=40`, RPM magic/`request_len=32`, one 4-byte KVP, and an allowlist
+  matching the existing w1RpmRequest, vote/rwcx/rwmx, swen and proxy-clock
+  requests (legacy wire IDs 1..9).  The expected message ID is checked against
+  `words[6]` and the accepted probe row before registration or any I/O.
+- The entry reuses the existing single `RpmSessionSlot`,
+  `RpmOwnerSessionCore`, `RpmDiagnosticSessionScope` and
+  `RpmW1RequestCorrelator`.  It requires the legacy untokenized W1Diagnostic
+  lease, rechecks role/session/owner-generation/binding-epoch after bind and
+  immediately before the first write, and rejects exclusive W1 grants,
+  Production/ProductionHandshake roles, pre-existing bindings and zero-I/O
+  revocation with no registration or backend write/IRQ.
+- It passes the actual `RpmTxResult` from `session.sendFrame`, not just the
+  legacy numeric code.  `txPublished()` and `txHeadPossiblyPublished()` from
+  the shared ring core distinguish `Published`, `PossiblyPublished`
+  (publish-readback unknown or IRQ failure), `PublishedUncorrelated` (frame
+  published but authority/identity/correlation failed) and clean `Unpublished`
+  (write verification failed before head publication).  Uncertain or
+  published-but-uncorrelated records remain unresolved and block the next vote;
+  they are never reported as safe to retry.  The single RX consumer and W1
+  correlation state are unchanged.
+- Native `w1RpmSendCorrelatedRequest` now delegates to this entry with the
+  existing `W1RpmRingIo`/`w1RpmMakeOps` role-checked write/IRQ gate.  VERSION/
+  OPEN control frames still use the original `w1RpmTxAppend` path; production
+  `RpmSharedEntry::submitV0WithPolicy`/`resourceSubmitEnabled`, production wire
+  IDs/ledger and `isValidWireMessageId(1)` are untouched.
+- `tests/macos/cheeseburger_rpm_w1_send_core.cpp` exercises the same wrapper as
+  Native with a fake role-checked backend: valid 14-word frames for IDs 1..9,
+  exact transmitted words, ID/frame mismatch, truncation, wrong GLK channel/
+  command and RPM header, unsupported probe, no-role/exclusive-grant/
+  Production-role conflict, pre-existing bind, revocation before first write
+  (zero backend writes/IRQ), IRQ failure, publish-readback unknown, known
+  unpublished write-verify failure, post-publish revocation
+  (`PublishedUncorrelated`) and zero change to the production allocator/ledger.
+- Conclusion: no further W1/production merge is justified.  The safe common
+  surface is the pure frame/result validation and session/ledger state already
+  shared through explicit headers; connecting W1 to the production submission
+  entry would require widening authority and was deliberately not done.

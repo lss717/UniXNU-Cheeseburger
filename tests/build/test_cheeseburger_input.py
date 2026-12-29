@@ -48,6 +48,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
             'CheeseburgerRpmReplyReassemblyCore.h',
             'CheeseburgerRpmRingCore.h', 'CheeseburgerRpmOwnerSessionCore.h',
             'CheeseburgerRpmW1CorrelationCore.h',
+            'CheeseburgerRpmW1SendCore.h',
             'CheeseburgerGpuA2B24Core.h',
             'CheeseburgerRpmOwnerDispatchCore.h', 'CheeseburgerRpmSharedEntryCore.h',
             'CheeseburgerRpmProductionPortCore.h',
@@ -1290,8 +1291,7 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
         for token in ('#include "CheeseburgerRpmW1CorrelationCore.h"',
                       'static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;',
                       'w1RpmSendCorrelatedRequest', 'w1RpmRecordWaitEnd',
-                      'gW1RpmRequestCorrelator.begin(',
-                      'gW1RpmRequestCorrelator.markPublished(',
+                      'sendW1ProbeRequest(', 'gW1RpmRequestCorrelator',
                       'gW1RpmRequestCorrelator.observeReplyExpected('):
             self.assertIn(token, native)
         component = next(item for item in tomllib.loads(
@@ -1307,6 +1307,38 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'observeReplyExpected', 'BindingEpochRegressed',
                       'ReplyForUncertainRequest', 'LateOrDuplicateReply',
                       'RpmSessionRole::Production', 'PASS: R2.24'):
+            self.assertIn(token, host)
+
+
+    def test_r2_25_restricted_w1_send_is_frame_bound_and_non_production(self):
+        core = (INPUT_DIR / 'CheeseburgerRpmW1SendCore.h').read_text(
+            encoding='utf-8')
+        for token in ('validateW1RequestFrame', 'RpmW1ProbeSpec',
+                      'sendW1ProbeRequest', 'RpmDiagnosticSessionScope',
+                      'txPublished(', 'txHeadPossiblyPublished(',
+                      'PublishedUncorrelated', 'PossiblyPublished',
+                      'RoleConflict', 'BindingChanged',
+                      'RpmW1RequestCorrelator', 'RpmSessionSlot'):
+            self.assertIn(token, core)
+        for forbidden in ('writeMmio', 'readMmio', 'IODeviceMemory', 'IOMemoryMap',
+                          'submitV0WithPolicy', 'resourceSubmitEnabled',
+                          'isValidOwnerMxRequest', 'fastboot', 'subprocess'):
+            self.assertNotIn(forbidden, core)
+        native = (INPUT_DIR / 'NativeCheeseburgerInput.cpp').read_text(
+            encoding='utf-8')
+        for token in ('#include "CheeseburgerRpmW1SendCore.h"',
+                      'sendW1ProbeRequest(', 'gW1RpmRequestCorrelator',
+                      'gRpmSessionSlot', 'w1RpmOwnerSession'):
+            self.assertIn(token, native)
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_rpm_w1_send_core', "
+                      "'CheeseburgerRpmW1SendCore.h')", build)
+        host = (ROOT / 'tests/macos/cheeseburger_rpm_w1_send_core.cpp').read_text(
+            encoding='utf-8')
+        for token in ('validateW1RequestFrame', 'sendW1ProbeRequest',
+                      'MessageIdMismatch', 'WrongByteLength',
+                      'PublishedUncorrelated', 'PossiblyPublished',
+                      'PASS: R2.25'):
             self.assertIn(token, host)
 
 if __name__ == '__main__':
