@@ -88,6 +88,12 @@ class BluetoothHostTests(unittest.TestCase):
             source = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("uartdm_cts_state", source)
             self.assertNotIn("uartdm_cts_asserted(", source)
+        std = (ROOT / "drivers/Bluetooth/hci_version.h").read_text(
+            encoding="utf-8")
+        for token in ("hci_version_request_rx_consumed",
+                      "consumed != size", "HCI_VERSION_ERR_RESPONSE_TIMEOUT",
+                      "discard a suffix"):
+            self.assertIn(token, std)
 
     def test_qca_download_preflight_requires_fresh_evidence(self) -> None:
         header = (ROOT / "drivers/Bluetooth/hci_qca_version.h").read_text(

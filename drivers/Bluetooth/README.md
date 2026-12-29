@@ -43,8 +43,12 @@ The files are intentionally split:
 - `hci_version.h` reads standard HCI Read Local Version (`0x1001`) and matches
   Command Complete `0x0e` by opcode. It records asynchronous events and wrong
   opcodes without completing the request, enforces CTS/response timeouts and
-  rejects a stale callback generation after reconnect. This alone cannot pick a
-  QCA patch.
+  rejects a stale callback generation after reconnect. Its
+  `hci_version_request_rx_consumed()` path checks the response deadline before
+  feeding any byte, stops exactly at the completing frame's last byte, and
+  reports the exact consumed prefix so a trailing complete/partial frame stays
+  available to the normal H4 receiver. The legacy no-count wrapper fails closed
+  if it would discard a suffix. This alone cannot pick a QCA patch.
 - `hci_qca_version.h` sends the WCN3990 vendor EDL version request
   (`0xFC00/0x19`, H4 `01 00 fc 01 19`) and parses the vendor event `0xFF`
   (`cresp=0x00`, `rtype=0x02`, 14-byte parameter block): le32 product_id,

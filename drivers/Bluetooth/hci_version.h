@@ -178,10 +178,18 @@ static inline int hci_version_request_poll(
     return HCI_VERSION_NEED_MORE;
 }
 
-static inline int hci_version_request_rx(
+/* Receive path for a real byte-stream owner.  *consumed reports exactly how
+ * many prefix bytes belong to this parser so the caller can pass the remaining
+ * suffix to the normal HCI stack/next consumer.  A successful version event
+ * stops at its own last byte; a trailing full frame or partial frame is not
+ * consumed.  Timeout is checked before any byte is fed, so bytes arriving at
+ * or after the deadline cannot complete the request and leave consumed=0. */
+static inline int hci_version_request_rx_consumed(
     struct hci_version_request *request, uint32_t callback_generation,
-    const uint8_t *data, size_t size, uint32_t now_ms)
+    const uint8_t *data, size_t size, uint32_t now_ms, size_t *consumed)
 {
+    if (consumed)
+        *consumed = 0u;
     if (!request || !data)
         return HCI_VERSION_ERR_INVALID;
     if (callback_generation != request->generation)
@@ -192,19 +200,25 @@ static inline int hci_version_request_rx(
         return request->error;
     if (request->phase != HCI_VERSION_PHASE_WAIT_RESPONSE)
         return HCI_VERSION_ERR_STATE;
+    if ((uint32_t)(now_ms - request->phase_started_ms) >=
+        request->response_timeout_ms)
+        return hci_version_request_fail(
+            request, HCI_VERSION_ERR_RESPONSE_TIMEOUT);
 
     int observation = HCI_VERSION_NEED_MORE;
     for (size_t i = 0; i < size; i++) {
         const uint8_t *packet = NULL;
         size_t packet_len = 0;
+        if (consumed)
+            *consumed = i + 1u;
         enum hci_h4_result h4 = hci_h4_feed_byte(
             &request->h4, data[i], &packet, &packet_len);
         if (h4 == HCI_H4_NEED_MORE)
             continue;
         if (h4 != HCI_H4_PACKET)
-            return hci_version_request_fail(
-                request, HCI_VERSION_ERR_H4);
+            return hci_version_request_fail(request, HCI_VERSION_ERR_H4);
         if (packet_len < 3u || packet[0] != HCI_H4_PKT_EVENT) {
+            request->async_events++;
             observation = HCI_VERSION_ASYNC_EVENT;
             continue;
         }
@@ -241,14 +255,28 @@ static inline int hci_version_request_rx(
         request->error = 0;
         return HCI_VERSION_COMPLETE;
     }
-
-    if (request->phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
-        now_ms - request->phase_started_ms >= request->response_timeout_ms)
-        return hci_version_request_fail(
-            request, HCI_VERSION_ERR_RESPONSE_TIMEOUT);
     return observation;
 }
 
+/* Legacy single-packet convenience wrapper.  It fails closed if this call had
+ * to discard a suffix after a completed event; real batch receivers must use
+ * hci_version_request_rx_consumed() and forward the unconsumed suffix. */
+static inline int hci_version_request_rx(
+    struct hci_version_request *request, uint32_t callback_generation,
+    const uint8_t *data, size_t size, uint32_t now_ms)
+{
+    if (!request)
+        return HCI_VERSION_ERR_INVALID;
+    const int already_complete =
+        request->phase == HCI_VERSION_PHASE_COMPLETE;
+    size_t consumed = 0u;
+    const int result = hci_version_request_rx_consumed(
+        request, callback_generation, data, size, now_ms, &consumed);
+    if (result == HCI_VERSION_COMPLETE && !already_complete &&
+        consumed != size)
+        return hci_version_request_fail(request, HCI_VERSION_ERR_STATE);
+    return result;
+}
 static inline int hci_version_request_disconnect(
     struct hci_version_request *request)
 {
