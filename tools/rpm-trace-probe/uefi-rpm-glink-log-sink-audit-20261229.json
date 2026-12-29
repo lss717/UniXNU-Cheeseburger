@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-glink-log-sink-audit",
+  "round": "R2.18",
+  "date": "2026-12-29",
+  "base_commit": "02f6a892",
+  "scope": "offline static audit of GlinkDxe logging/reachability and available GLinkLib sources; no device, MMIO, firmware change, SSR/SCM, image build, or boot",
+  "image": {
+    "glinkdxe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "offset_in_expanded_dxe": "0x13dc64",
+    "size": 49152,
+    "same_hash_in_feeds": [
+      "/Users/lss/ios16/UniXNU/out/feeds/edk2-msm8998-186b2512/Platforms/Msm8998Binaries/common/Binaries/GlinkDxe/GlinkDxe.efi",
+      "/Users/lss/ios16/UniXNU-gpu/out/feeds/edk2-msm8998-186b2512/Platforms/Msm8998Binaries/common/Binaries/GlinkDxe/GlinkDxe.efi",
+      "/Users/lss/ios16/UniXNU/out/feeds/edk2-msm8998-563bfa6d/Platforms/Msm8998Binaries/common/Binaries/GlinkDxe/GlinkDxe.efi"
+    ]
+  },
+  "log_writer_0x2d14": {
+    "rva": "0x2d14",
+    "final_output": "write-only static RAM ring in GlinkDxe image; no Console/DebugPrint/ReportStatusCode/gBS/gRT/EFI-variable/exported-protocol sink call",
+    "ring": {
+      "base_rva": "0x9208",
+      "entry_stride": 48,
+      "capacity": 128,
+      "count_rva": "0x9184",
+      "lock_pointer_rva": "0x91f8",
+      "state_flag_rva": "0x9180",
+      "write_behavior": "locks/serializes only with stub 0x4a20/0x4a24, writes 48-byte entry, increments/wraps count modulo 128; no read/consumer path is referenced by GlinkDxe"
+    },
+    "record_layout": {
+      "+0x00": "x0: first string/tag pointer (usually source/function tag)",
+      "+0x08": "w1: source line number",
+      "+0x0c": "w2: message/event class value; stored verbatim, no filtering in 0x2d14",
+      "+0x10": "x3: label/message pointer",
+      "+0x18": "x4: component/edge string pointer (e.g. RPM)",
+      "+0x20": "x5: context/optional value pointer",
+      "+0x28": "w6: numeric value (index/status/argument)"
+    },
+    "readers_in_binary": "No instruction in GlinkDxe reads ring base 0x9208 or count 0x9184; no protocol vtable/wrapper references them; no export directory exists",
+    "level_filter": "No compare/branch on w2 inside 0x2d14; all call sites reachable in the packaged binary store their record. There is no runtime severity filter at the sink.",
+    "compiled_state": "0x2d14 and its call sites are present in the packaged FD's GlinkDxe; they are not compiled out. They are effectively lost because no consumer/export/dump exists."
+  },
+  "cleanup_path_log_timing": [
+    {
+      "stage": "glink_open 0x30f0 (before cleanup TX)",
+      "sites": [
+        "0x31c0",
+        "0x332c",
+        "0x3364",
+        "0x33d8"
+      ],
+      "visible": "open return/error/status and line/component fields can be written to the internal ring; 0x33d8 runs after the 0x24e0 open attempt and carries w20 return status",
+      "relative_to_0x4ec0": "before TX"
+    },
+    {
+      "stage": "pre-TX connected wait 0x3c68 -> 0x5150",
+      "sites": [
+        "0x51ec",
+        "0x5214",
+        "0x5290"
+      ],
+      "visible": "RPM ISR write/read indices and nonempty Cmd Rx headers; these are poll observations and ordinary RX/control frames, not APSS TX publication",
+      "relative_to_0x4ec0": "before TX; no post-TX wait polling"
+    },
+    {
+      "stage": "xport_send_cmd 0x4da8",
+      "sites": [
+        {
+          "rva": "0x4e54",
+          "timing": "after free-space check and before 0x5a60 FIFO copy/0x4ec0 publication",
+          "meaning": "pre-publish 'send cmd' entry; cannot prove publish"
+        },
+        {
+          "rva": "0x4ef0",
+          "timing": "after 0x4ec0 TX write-index store and before 0x4bec doorbell",
+          "meaning": "post-publish record with the newly stored TX write index in the numeric field; still only in the internal ring"
+        }
+      ],
+      "relative_to_0x4ec0": "one pre-publish and one post-publish call site"
+    },
+    {
+      "stage": "glink_txv 0x34b0",
+      "sites": [
+        "0x3618",
+        "0x364c"
+      ],
+      "visible": "after transport send loop, w6 carries glink_txv return status (0 only on transport send success); no cleanup payload identity",
+      "relative_to_0x4ec0": "after xport_send_cmd returned; cannot stand alone for APSS request identity"
+    },
+    {
+      "stage": "post-TX wait 0x3d20 -> 0x5610",
+      "sites": [],
+      "visible": "no 0x2d14 call and no ring record for scan/exit/all-zero",
+      "relative_to_0x4ec0": "after TX; no wait completion event"
+    }
+  ],
+  "ebs_reachability": {
+    "ring_writes_during_ebs": true,
+    "path": "0x4c18 -> 0x30f0 glink_open (logs) / 0x3c68 -> 0x5150 poll (logs) / 0x34b0 -> 0x50c8 -> 0x4da8 send_cmd (logs 0x4e54 and 0x4ef0) / 0x3618 txv completion log; 0x3d20 wait itself does not log",
+    "receivable_by_current_handoff": false,
+    "reason": "The ring is internal static image memory, has no exported pointer/protocol/ADT property and no reader; current DarwinBoot/XNU do not copy or expose it. Events written during EBS are lost/overwritten when the image memory is reclaimed or no debugger is attached.",
+    "terminate_branch": "The current-FD 0x2d14 logging branch cannot be used as an independent same-boot evidence source without a firmware consumer/export or external memory debugger."
+  },
+  "what_the_ring_could_prove_if_recovered": [
+    "A 0x33d8 record can show glink_open returned a nonzero/open status in this boot, helping reject the open early-return false positive",
+    "A 0x4ef0 record with the post-store TX write index can show xport_send_cmd reached the publication point in this boot, unlike the pre-publish 0x4e54 record",
+    "A 0x3618 record reports the transport/txv return status after send",
+    "It cannot prove remote reset, CLEANUP_DONE, stable four-index zero, TZ/HYP exclusion, or a unique AP FIFO owner; the ring has no timestamps/sequence beyond slot order, 128-entry overwrite, and no post-TX wait entry"
+  ],
+  "existing_sources_builds": {
+    "glink_lib_sources_in_project": [],
+    "windows_search": "no glink_api.c, xport_rpm.c, xport_rpm_config.c, glink_core_if.c or GlinkDxe.inf source in E:\\WindowsData\\Project\\ios16",
+    "mac_feed": "only GlinkDxe.efi, depex and autogenerated GlinkDxe.inf with [Binaries.AARCH64]; INF has no [Sources] and explicitly says AUTOGENERATED FROM UEFIReader",
+    "hashes": "GlinkDxe.efi is 7937a8bb... in 186b2512 main/GPU and 563bfa6d feeds; no debug variant found",
+    "available_references": "Android/Linux glink_smem_native_xprt.c, glink.c, glink_ssr.c exist under img/wifi-fpd and OnePlusOSS-kernel, but are Linux ABI/implementation references, not UEFI GLinkLib/GlinkDxe source for this FD; DxeCore source exists but is not the GLink producer",
+    "shortest_external_dependency": "exact reviewed QcomPkg WP10 GLinkLib/GlinkDxe build tree matching GlinkDxe.efi 7937a8bb..., plus FD build/sign/repack path"
+  },
+  "single_recommended_evidence_path": {
+    "recommended": "Obtain the exact reviewed GLinkLib/GlinkDxe source/build tree and add a default-off passive ring drain/export after the existing 0x2d14 records are produced (or an external UEFI memory capture of the same ring). Do not add new producer events, do not use debug strings alone, and do not infer APSS publication from the pre-publish 0x4e54 or generic channel logs.",
+    "minimal_verification": "Build only a consumer that copies the already-written ring entries (count/order/0x30 records) and compare its binary to the exact FD baseline; verify 0x33d8 open status and 0x4ef0 post-publish record can be recovered for a known run",
+    "proof_limit": "Can defeat open early-return and prove local TX publication/status in the same boot; cannot prove remote cleanup/reset, stable all-zero, or global AP FIFO exclusion. Those still require the separate XPU/owner or remote-reset evidence.",
+    "why_not_other_rebuilds": "Android/Linux GLink code cannot be dropped into the UEFI FD without a different ABI, transport, allocator and build/sign chain; DxeCore alone cannot read GlinkDxe private ring or internal transaction state."
+  },
+  "remaining_gaps": {
+    "predecessor_handoff": "No current same-boot consumer for 0x2d14 ring; exact GlinkDxe source/build or external memory capture is required. Even after recovery, remote reset completion is not recorded by this ring.",
+    "ap_side_global_exclusion": "No owner/access evidence for physical FIFO 0x778000/0x7000 or TZ/HYP/other AP writers; outside this logging branch."
+  },
+  "gates": {
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  }
+}
