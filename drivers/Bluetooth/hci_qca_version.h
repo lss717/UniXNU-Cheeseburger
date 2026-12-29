@@ -644,16 +644,14 @@ static inline int qca_version_request_poll(struct qca_version_request *request,
                                          request->cts_timeout_ms))
             return qca_version_request_fail(request,
                                             QCA_VERSION_ERR_CTS_TIMEOUT);
-        if (uartdm_cts_asserted(request->uart)) {
-            size_t written = 0;
-            enum uartdm_result rc = uartdm_write(
-                request->uart, request->tx + request->tx_off,
-                request->tx_len - request->tx_off, &written);
-            if (rc == UARTDM_OK)
-                request->tx_off += written;
-            else if (rc == UARTDM_DISCONNECTED)
-                return qca_version_request_disconnect(request);
-            else if (rc != UARTDM_WOULD_BLOCK)
+        enum uartdm_cts_state cts = uartdm_cts_state(request->uart);
+        if (cts == UARTDM_CTS_ERROR)
+            return qca_version_request_fail(request, QCA_VERSION_ERR_UART);
+        if (cts == UARTDM_CTS_DISCONNECTED)
+            return qca_version_request_disconnect(request);
+
+        if (cts == UARTDM_CTS_ASSERTED) {
+            if (request->tx_off > request->tx_len)
                 return qca_version_request_fail(request,
                                                 QCA_VERSION_ERR_UART);
             if (request->tx_off == request->tx_len) {
@@ -661,6 +659,25 @@ static inline int qca_version_request_poll(struct qca_version_request *request,
                 request->phase_started_ms = now_ms;
                 return QCA_VERSION_NEED_MORE;
             }
+            const size_t pending = request->tx_len - request->tx_off;
+            size_t written = 0;
+            enum uartdm_result rc = uartdm_write(
+                request->uart, request->tx + request->tx_off,
+                pending, &written);
+            if (written > pending)
+                return qca_version_request_fail(request,
+                                                QCA_VERSION_ERR_UART);
+            request->tx_off += written;
+            if (rc == UARTDM_OK || rc == UARTDM_WOULD_BLOCK) {
+                if (request->tx_off == request->tx_len) {
+                    request->phase = HCI_VERSION_PHASE_WAIT_RESPONSE;
+                    request->phase_started_ms = now_ms;
+                }
+                return QCA_VERSION_NEED_MORE;
+            }
+            if (rc == UARTDM_DISCONNECTED)
+                return qca_version_request_disconnect(request);
+            return qca_version_request_fail(request, QCA_VERSION_ERR_UART);
         }
         return QCA_VERSION_NEED_MORE;
     }

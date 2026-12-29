@@ -71,6 +71,24 @@ class BluetoothHostTests(unittest.TestCase):
     def test_qca_vendor_version_host_replay(self) -> None:
         self._run_host_c_test("qca_version")
 
+    def test_uartdm_transport_contract_is_fail_closed(self) -> None:
+        backend = (ROOT / "drivers/Bluetooth/uartdm_backend.h").read_text(
+            encoding="utf-8")
+        for token in ("UARTDM_CTS_ERROR", "UARTDM_CTS_BLOCKED",
+                      "UARTDM_CTS_ASSERTED", "UARTDM_CTS_DISCONNECTED",
+                      "uartdm_cts_state", "accepted > size",
+                      "UARTDM_WOULD_BLOCK", "accepted == 0u"):
+            self.assertIn(token, backend)
+        cts_helper = backend[backend.index("uartdm_cts_asserted("):
+                             backend.index("uartdm_write(")]
+        self.assertIn("uartdm_cts_state(transport) == UARTDM_CTS_ASSERTED",
+                      cts_helper)
+        for rel in ("drivers/Bluetooth/hci_version.h",
+                    "drivers/Bluetooth/hci_qca_version.h"):
+            source = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("uartdm_cts_state", source)
+            self.assertNotIn("uartdm_cts_asserted(", source)
+
     def test_qca_download_preflight_requires_fresh_evidence(self) -> None:
         header = (ROOT / "drivers/Bluetooth/hci_qca_version.h").read_text(
             encoding="utf-8")

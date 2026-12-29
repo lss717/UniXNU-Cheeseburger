@@ -9,12 +9,22 @@
 
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 
+struct fake_write_step {
+    enum uartdm_result result;
+    size_t copy;
+    size_t reported;
+};
+
 struct fake_uart {
     uint8_t tx[128];
     size_t tx_len;
     int cts;
     unsigned writes;
+    unsigned write_calls;
     int disconnect_write;
+    struct fake_write_step write_steps[16];
+    size_t write_step_count;
+    size_t write_step;
 };
 
 static int fake_cts(void *ctx)
@@ -27,6 +37,27 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
 {
     struct fake_uart *uart = (struct fake_uart *)ctx;
     *written = 0;
+    uart->write_calls++;
+    if (uart->write_step_count != 0u) {
+        size_t index = uart->write_step;
+        if (index >= uart->write_step_count)
+            index = uart->write_step_count - 1u;
+        else
+            uart->write_step++;
+        const struct fake_write_step *step = &uart->write_steps[index];
+        size_t copy = step->copy;
+        if (copy > size)
+            copy = size;
+        if (copy > sizeof(uart->tx) - uart->tx_len)
+            copy = sizeof(uart->tx) - uart->tx_len;
+        if (copy != 0u) {
+            memcpy(uart->tx + uart->tx_len, data, copy);
+            uart->tx_len += copy;
+            uart->writes++;
+        }
+        *written = step->reported;
+        return step->result;
+    }
     if (uart->disconnect_write)
         return UARTDM_DISCONNECTED;
     if (!uart->cts)
@@ -287,6 +318,189 @@ static int test_cts_response_timeout_and_stale_generation(void)
     CHECK(qca_version_request_rx(&request, 6u, reference_event,
                                  sizeof(reference_event), 10u) ==
           QCA_VERSION_COMPLETE);
+    return 0;
+}
+
+static void add_fake_step(struct fake_uart *uart, enum uartdm_result result,
+                          size_t copy, size_t reported)
+{
+    if (uart->write_step_count < sizeof(uart->write_steps) /
+                                        sizeof(uart->write_steps[0])) {
+        uart->write_steps[uart->write_step_count].result = result;
+        uart->write_steps[uart->write_step_count].copy = copy;
+        uart->write_steps[uart->write_step_count].reported = reported;
+        uart->write_step_count++;
+    }
+}
+
+static int test_uartdm_short_write_backpressure_and_fault_contract(void)
+{
+    struct fake_uart uart;
+    struct qca_version_request request;
+    struct uartdm_transport transport;
+    struct qca_version_session session;
+    struct qca_version_evidence evidence;
+
+    /* A 5-byte command written one byte at a time with no-progress
+     * backpressure between bytes must remain byte-exact and be sent once. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 20u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    for (uint32_t i = 0; i < 9u; i++)
+        CHECK(qca_version_request_poll(&request, i) == QCA_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    CHECK(request.tx_off == sizeof(reference_command) && uart.tx_len == 5u);
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+    CHECK(uart.writes == 5u && uart.write_calls == 9u);
+    CHECK(qca_version_request_rx(&request, 20u, reference_event,
+                                 sizeof(reference_event), 20u) ==
+          QCA_VERSION_COMPLETE);
+
+    /* WOULD_BLOCK may report bytes already accepted.  They must be consumed
+     * exactly once rather than replayed on the next poll. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 2u, 2u);
+    add_fake_step(&uart, UARTDM_OK, 3u, 3u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 21u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.tx_len == 2u);
+    CHECK(qca_version_request_poll(&request, 1u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
+          request.tx_off == 5u && uart.tx_len == 5u);
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+    CHECK(uart.writes == 2u && uart.write_calls == 2u);
+
+    /* CTS callback errors, disconnects and over-reported booleans must not
+     * look like permission to write. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 22u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && uart.write_calls == 0u);
+
+    fake_init(&uart, 2); /* callback-level disconnected */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 23u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(request.generation == 24u && request.phase == HCI_VERSION_PHASE_FAILED);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 7); /* invalid over-report is not true */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 25u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    /* Over-reported and zero-progress write results fail closed. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 0u, 6u); /* > requested 5 bytes */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 26u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && request.tx_off == 0u);
+
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 0u, 0u); /* OK without progress */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 27u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && request.tx_off == 0u);
+
+    /* Every non-OK return class is bounded: partial ERR_IO advances then
+     * fails; ERR_INVALID requires zero count; unknown results and over-reports
+     * become closed failures rather than a 4th/5th-byte pointer corruption. */
+    {
+        struct {
+            enum uartdm_result result;
+            size_t copy;
+            size_t reported;
+            size_t expected_tx_off;
+        } cases[] = {
+            {UARTDM_ERR_IO, 1u, 1u, 1u},
+            {UARTDM_ERR_INVALID, 0u, 0u, 0u},
+            {(enum uartdm_result)77, 0u, 0u, 0u},
+            {UARTDM_WOULD_BLOCK, 0u, 6u, 0u},
+            {UARTDM_DISCONNECTED, 0u, 6u, 0u},
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            fake_init(&uart, 1);
+            add_fake_step(&uart, cases[i].result, cases[i].copy,
+                          cases[i].reported);
+            transport = fake_transport(&uart);
+            CHECK(qca_version_request_start(&request, &transport,
+                                            29u + (uint32_t)i, 0u,
+                                            50u, 100u) ==
+                  QCA_VERSION_NEED_MORE);
+            CHECK(qca_version_request_poll(&request, 0u) ==
+                  QCA_VERSION_ERR_UART);
+            CHECK(request.phase == HCI_VERSION_PHASE_FAILED);
+            CHECK(request.tx_off == cases[i].expected_tx_off);
+            CHECK(qca_version_request_poll(&request, 1u) ==
+                  QCA_VERSION_ERR_UART && uart.write_calls == 1u);
+        }
+    }
+
+    /* A partial write followed by disconnect fails, invalidates callbacks and
+     * cannot issue version evidence. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 2u, 2u);
+    add_fake_step(&uart, UARTDM_DISCONNECTED, 0u, 0u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_session_init(&session, &transport, 0x71u, 30u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 1u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(request.tx_off == 2u && request.generation == 31u);
+    CHECK(qca_version_request_rx(&request, 30u, pvt1_version_event,
+                                 sizeof(pvt1_version_event), 2u) ==
+          QCA_VERSION_ERR_STALE_CALLBACK);
+    CHECK(qca_version_request_rx(&request, 31u, pvt1_version_event,
+                                 sizeof(pvt1_version_event), 2u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+    CHECK(qca_version_request_poll(&request, 3u) ==
+          QCA_VERSION_ERR_DISCONNECTED && uart.write_calls == 2u);
+
+    /* Partial progress does not permit a later write at the CTS deadline. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 2u, 2u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_session_init(&session, &transport, 0x81u, 40u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.write_calls == 1u);
+    CHECK(qca_version_request_poll(&request, 50u) ==
+          QCA_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED &&
+          uart.write_calls == 1u && uart.tx_len == 2u);
+    size_t consumed = 99u;
+    CHECK(qca_version_request_rx_consumed(
+              &request, request.generation, pvt1_version_event,
+              sizeof(pvt1_version_event), 51u, &consumed) ==
+          QCA_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(consumed == 0u &&
+          qca_version_evidence_capture(&evidence, &request, &session) == 0);
     return 0;
 }
 
@@ -1262,5 +1476,6 @@ int main(void)
     if ((ret = test_version_evidence_binding_and_invalidation()) != 0) return ret;
     if ((ret = test_post_download_readback_boundary_and_request_serial()) != 0) return ret;
     if ((ret = test_rx_deadline_consumption_and_attribution_boundary()) != 0) return ret;
+    if ((ret = test_uartdm_short_write_backpressure_and_fault_contract()) != 0) return ret;
     return 0;
 }

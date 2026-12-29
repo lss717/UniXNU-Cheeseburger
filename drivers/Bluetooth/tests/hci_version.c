@@ -18,7 +18,11 @@ struct fake_uart {
     size_t max_write;
     unsigned flow_calls;
     unsigned flush_calls;
+    unsigned write_calls;
     int flow_enabled;
+    int write_zero;
+    int write_overreport;
+    int block_after_write;
 };
 
 static int fake_cts(void *ctx)
@@ -31,9 +35,16 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
                                      size_t size, size_t *written)
 {
     struct fake_uart *uart = (struct fake_uart *)ctx;
+    uart->write_calls++;
     *written = 0;
     if (!uart->cts)
         return UARTDM_WOULD_BLOCK;
+    if (uart->write_zero)
+        return UARTDM_OK;
+    if (uart->write_overreport) {
+        *written = size + 1u;
+        return UARTDM_OK;
+    }
     size_t take = size;
     if (uart->max_write && take > uart->max_write)
         take = uart->max_write;
@@ -42,6 +53,8 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
     memcpy(uart->tx + uart->tx_len, data, take);
     uart->tx_len += take;
     *written = take;
+    if (uart->block_after_write)
+        return UARTDM_WOULD_BLOCK;
     return UARTDM_OK;
 }
 
@@ -288,6 +301,123 @@ static int test_disconnect_stale_callback(void)
                                  sizeof(reference_event), 120u) ==
           HCI_VERSION_COMPLETE);
     CHECK(request.phase == HCI_VERSION_PHASE_COMPLETE);
+    return 0;
+}
+
+static int test_uartdm_contract_and_standard_version_boundaries(void)
+{
+    struct fake_uart uart;
+    struct uartdm_transport transport;
+    struct hci_version_request request;
+    struct hci_ibs_host ibs;
+
+    /* Only exact CTS values may permit a write. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 2);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 7);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 1);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 1);
+
+    /* Deadline is checked before CTS or write: asserted CTS at the deadline
+     * must not emit the command. */
+    fake_init(&uart, 1);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 20u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 50u) ==
+          HCI_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED &&
+          uart.write_calls == 0u && uart.tx_len == 0u);
+
+    /* CTS callback error, disconnected and invalid over-report are distinct. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 21u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 2);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 22u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) ==
+          HCI_VERSION_ERR_DISCONNECTED);
+    CHECK(request.generation == 23u && request.phase == HCI_VERSION_PHASE_FAILED);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 7);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 24u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    /* Over-reported or zero-progress OK results fail instead of corrupting
+     * tx_off or spinning forever. */
+    fake_init(&uart, 1);
+    uart.write_overreport = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 25u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(request.tx_off == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    fake_init(&uart, 1);
+    uart.write_zero = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 26u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(request.tx_off == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    /* Standard HCI also consumes accepted bytes reported with WOULD_BLOCK. */
+    fake_init(&uart, 1);
+    uart.max_write = 2u;
+    uart.block_after_write = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 28u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.tx_len == 2u);
+    CHECK(hci_version_request_poll(&request, 1u) == HCI_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
+          request.tx_off == sizeof(reference_command) &&
+          uart.tx_len == sizeof(reference_command));
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+
+    /* A one-byte IBS write that reports WOULD_BLOCK after accepting the byte
+     * must not remain pending and duplicate it on a later call. */
+    fake_init(&uart, 1);
+    uart.block_after_write = 1;
+    transport = fake_transport(&uart);
+    hci_ibs_init(&ibs, 100u, 2u);
+    CHECK(hci_ibs_wake(&ibs, &transport, 0u) == HCI_IBS_SENT);
+    CHECK(uart.tx_len == 1u && uart.tx[0] == HCI_IBS_WAKE_IND);
+    CHECK(ibs.tx_state == HCI_IBS_TX_WAKING && ibs.sent_wakes == 1u);
+    CHECK(hci_ibs_wake(&ibs, &transport, 1u) == HCI_IBS_PENDING);
+    CHECK(uart.tx_len == 1u && uart.write_calls == 1u);
+
+    /* Standard HCI short writes remain legal and continue byte-exact. */
+    fake_init(&uart, 1);
+    uart.max_write = 1u;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 27u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    for (uint32_t i = 0; i < sizeof(reference_command); i++) {
+        CHECK(hci_version_request_poll(&request, i) == HCI_VERSION_NEED_MORE);
+        CHECK(request.tx_off == (size_t)i + 1u);
+    }
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    CHECK(uart.tx_len == sizeof(reference_command) &&
+          memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
     return 0;
 }
 
@@ -809,6 +939,7 @@ int main(void)
     if ((ret = test_h4_framing()) != 0) return ret;
     if ((ret = test_read_local_version()) != 0) return ret;
     if ((ret = test_cts_and_response_timeout()) != 0) return ret;
+    if ((ret = test_uartdm_contract_and_standard_version_boundaries()) != 0) return ret;
     if ((ret = test_disconnect_stale_callback()) != 0) return ret;
     if ((ret = test_ibs_lost_ack()) != 0) return ret;
     if ((ret = test_shared_power_votes()) != 0) return ret;

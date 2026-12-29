@@ -23,7 +23,20 @@ The files are intentionally split:
 
 - `uartdm_backend.h` is the UARTDM abstraction. It exposes CTS, bounded write,
   flow-control enable/disable and TX flush. B4 may bind a real UARTDM driver to
-  it; B1 uses a fake backend and never touches BLSP1 UART3/BAM.
+  it; B1 uses a fake backend and never touches BLSP1 UART3/BAM.  The CTS
+  callback is tri-state by contract: exactly `1` means asserted and permits a
+  write, `0` is blocked, `2` is disconnected, and negative or any other value is
+  an error (never truthy permission); `uartdm_cts_state()` exposes all states and
+  the boolean `uartdm_cts_asserted()` returns true only for exact asserted.
+  `uartdm_write()` accepts short `OK` writes (`1..size`), allows
+  `WOULD_BLOCK` to report an already-accepted partial count (`0..size`), and
+  preserves an honest partial count on `DISCONNECTED`/`ERR_IO`; `written > size`,
+  `OK` with zero progress, or an unknown result becomes `ERR_IO`.  The standard
+  and QCA version pollers apply `written` before classifying a partial
+  `WOULD_BLOCK` (so accepted bytes are never replayed), check the CTS/response
+  deadline before CTS/write, fail closed on partial-then-disconnect/deadline and
+  therefore issue no response evidence; IBS treats a one-byte `WOULD_BLOCK` that
+  already reports `written=1` as sent and only `written=0` as pending.
 - `hci_h4.h` is the bounded H4 framer. It handles command, ACL, SCO, event and
   ISO headers, splits and coalescing. An oversized frame latches an error until
   reset, preventing accidental resynchronization inside bad payload.

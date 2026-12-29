@@ -69,11 +69,11 @@ static inline int hci_ibs_write_byte(const struct uartdm_transport *uart,
 {
     size_t written = 0;
     enum uartdm_result rc = uartdm_write(uart, &byte, 1u, &written);
-    if (rc == UARTDM_WOULD_BLOCK)
+    if (rc == UARTDM_WOULD_BLOCK && written == 0u)
         return HCI_IBS_PENDING;
-    if (rc != UARTDM_OK || written != 1u)
-        return HCI_IBS_ERR_IO;
-    return HCI_IBS_OK;
+    if ((rc == UARTDM_OK || rc == UARTDM_WOULD_BLOCK) && written == 1u)
+        return HCI_IBS_OK;
+    return HCI_IBS_ERR_IO;
 }
 
 static inline enum hci_ibs_result

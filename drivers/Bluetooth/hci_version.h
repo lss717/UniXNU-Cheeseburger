@@ -111,6 +111,9 @@ static inline int hci_version_request_fail(struct hci_version_request *request,
     return error;
 }
 
+static inline int hci_version_request_disconnect(
+    struct hci_version_request *request);
+
 static inline int hci_version_request_poll(
     struct hci_version_request *request, uint32_t now_ms)
 {
@@ -122,31 +125,54 @@ static inline int hci_version_request_poll(
         return request->error;
 
     if (request->phase == HCI_VERSION_PHASE_WAIT_CTS) {
-        if (uartdm_cts_asserted(request->uart)) {
-            size_t written = 0;
-            enum uartdm_result rc = uartdm_write(
-                request->uart, request->tx + request->tx_off,
-                request->tx_len - request->tx_off, &written);
-            if (rc == UARTDM_OK) {
-                request->tx_off += written;
-            } else if (rc != UARTDM_WOULD_BLOCK) {
+        /* Deadline is checked before CTS or write: no command byte may be
+         * emitted at/after the CTS deadline. */
+        if ((uint32_t)(now_ms - request->phase_started_ms) >=
+            request->cts_timeout_ms)
+            return hci_version_request_fail(
+                request, HCI_VERSION_ERR_CTS_TIMEOUT);
+
+        enum uartdm_cts_state cts = uartdm_cts_state(request->uart);
+        if (cts == UARTDM_CTS_ERROR)
+            return hci_version_request_fail(request, HCI_VERSION_ERR_UART);
+        if (cts == UARTDM_CTS_DISCONNECTED)
+            return hci_version_request_disconnect(request);
+
+        if (cts == UARTDM_CTS_ASSERTED) {
+            if (request->tx_off > request->tx_len)
                 return hci_version_request_fail(
                     request, HCI_VERSION_ERR_UART);
-            }
             if (request->tx_off == request->tx_len) {
                 request->phase = HCI_VERSION_PHASE_WAIT_RESPONSE;
                 request->phase_started_ms = now_ms;
                 return HCI_VERSION_NEED_MORE;
             }
+            const size_t pending = request->tx_len - request->tx_off;
+            size_t written = 0;
+            enum uartdm_result rc = uartdm_write(
+                request->uart, request->tx + request->tx_off,
+                pending, &written);
+            if (written > pending)
+                return hci_version_request_fail(request,
+                                                HCI_VERSION_ERR_UART);
+            request->tx_off += written;
+            if (rc == UARTDM_OK || rc == UARTDM_WOULD_BLOCK) {
+                if (request->tx_off == request->tx_len) {
+                    request->phase = HCI_VERSION_PHASE_WAIT_RESPONSE;
+                    request->phase_started_ms = now_ms;
+                }
+                return HCI_VERSION_NEED_MORE;
+            }
+            if (rc == UARTDM_DISCONNECTED)
+                return hci_version_request_disconnect(request);
+            return hci_version_request_fail(request, HCI_VERSION_ERR_UART);
         }
-        if (now_ms - request->phase_started_ms >= request->cts_timeout_ms)
-            return hci_version_request_fail(
-                request, HCI_VERSION_ERR_CTS_TIMEOUT);
         return HCI_VERSION_NEED_MORE;
     }
 
     if (request->phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
-        now_ms - request->phase_started_ms >= request->response_timeout_ms)
+        (uint32_t)(now_ms - request->phase_started_ms) >=
+            request->response_timeout_ms)
         return hci_version_request_fail(
             request, HCI_VERSION_ERR_RESPONSE_TIMEOUT);
     return HCI_VERSION_NEED_MORE;
