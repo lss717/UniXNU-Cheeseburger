@@ -89,6 +89,25 @@ The files are intentionally split:
   configuration are not proven, so CTS, external RX data and PIO usability
   remain UNKNOWN even if raw bits are non-zero; zero/MR-only values are never
   promoted to link-ready evidence.
+  **PIO boundary (B4 assessment):** PVT1's node is `qcom,msm-hsuart-v14`, and
+  both Q10/Lineage `msm_serial_hs.c` match that binding. That driver's probe
+  requires `core_mem`, `bam_mem`, `core_irq` and `bam_irq`; its TX/RX path
+  always enables DMEN bits 2/3 and issues `START_TX_BAM_IFC`/`START_RX_BAM_IFC`
+  through SPS. It has no poll/PIO `uart_ops`. The only PIO code found locally is
+  in `msm_serial.c` for `qcom,msm-uartdm-v1.4`, whose legacy offsets are
+  `SR 0x08`, `CR/IMR/ISR 0x10/0x14` and `TF/RF 0x70`; `msm_hsuart-v14` uses
+  `SR 0xa4`, `CR 0xa8`, `ISR 0xb4`, `TF 0x100`, `RF 0x140`, `DMRX 0x34`,
+  `NCF_TX 0x40`, `RX_TOTAL_SNAP 0xbc` and `RXFS 0x50`. Thus the other binding's
+  TX packing (NCF_TX count, LE 32-bit words, zero-filled last word) and RX walk
+  (stale snapshot delta or 4*RFWR, partial tail from RXFS/FORCE_STALE) are
+  reference only, not validated for this HSUART v14 instance. No PIO codec or
+  provider is implemented: hardware PIO capability, current-instance PIO
+  configuration and XNU takeover are all UNKNOWN. The minimum new evidence is
+  an official HSUART v1.4 register specification or a vendor/OSS
+  `qcom,msm-hsuart-v14` driver path that proves those PIO register semantics
+  with BAM disabled, including stale/force-stale side effects and start/reset
+  commands, plus pin/power ownership. Until then BAM/SPS remains the only
+  demonstrated PVT1 data path.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;

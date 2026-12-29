@@ -26,7 +26,10 @@
  *     It is only an external CTS claim when pinmux/power/loopback are known.
  *   - DMEN bits2/3 are TX/RX BAM enables on v1.4; bits0/1 are legacy DM/PIO
  *     bits used below v1.4.  RXFS packing count is bits7..9 as used by
- *     msm_serial.c's PIO path; no undocumented TXFS fields are decoded.
+ *     msm_serial.c's PIO path for qcom,msm-uartdm-v1.4; that is a cross-driver
+ *     reference only and is not proof that this qcom,msm-hsuart-v14 instance
+ *     can use PIO or its legacy TF/RF offsets.  No undocumented TXFS fields are
+ *     decoded.
  *
  * Safety boundary: the only callback is a 32-bit read at one of the seven
  * whitelisted offsets inside [0x0c171000, 0x0c171200).  There is no write
