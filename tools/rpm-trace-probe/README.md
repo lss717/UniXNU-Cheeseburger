@@ -32,9 +32,14 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
   lines and has BPF_SYSCALL=y, whereas the stock package configs have
   TRACING=y, FTRACE=y, FUNCTION_TRACER=n, KPROBES=n, BPF_SYSCALL=n,
   MODULE_SIG_FORCE=y).  It must not be called "same version".
-- No standalone `.ko` files are extracted under `img`; the boot ramdisk has no
-  modules.  Vendor modules remain inside the OPS/OTA vendor sparse images and
-  their vermagic has not been verified.
+- Vendor modules were subsequently extracted from the 200908 OPS `vendor.img`
+  sparse image (`tools/rpm-trace-probe/vendor-module-audit-20261229.json`):
+  `qca_cld3_wlan.ko`, `wil6210.ko`, `msm_11ad_proxy.ko`.  All three carry
+  vermagic `4.4.205-perf+ SMP preempt mod_unload modversions aarch64`,
+  PKCS#7 signatures (SHA-512, build-time key `E8:E3:D2:F8:0E:60:18:2B`), and
+  non-empty `__versions` sections (423/220/83 entries).  Cryptographic trust
+  against the current running kernel key still needs vmlinux/System.map or the
+  corresponding public key and was not claimed.
 - Official OnePlus Q10 source reference: `OnePlusOSS/android_kernel_oneplus_msm8998`
   branch `oneplus/QC8998_Q_10.0`, commit
   `2103804389449d228b7b1080b99ccdbab7148668` has Makefile `4.4.205`.
@@ -46,10 +51,14 @@ Local artifacts, audited in `kernel-baseline-audit.json`:
   `drivers/misc/bootloader_log.c` (`5dbcb4c8…`), which exposes the XBL log
   region through `/proc/bootloader_log`; the local Lineage reference tree does
   not contain that driver.
-- No matching kernel toolchain for the live device is locally proven:
-  package builds used GCC 4.9.x 20150123; Windows has only the project-local
-  Zig 0.17.1 helper, and the Mac has Apple clang/ld.lld but no
-  aarch64-linux-gnu-gcc or Android kernel toolchain.
+- Toolchain preparation: the official Q10 4.4.205 tree is cloned at
+  `img/OnePlusOSS-kernel-Q10-21038043`; the Lineage aarch64-linux-android GCC
+  4.9 prebuilt is at
+  `img/toolchains/aarch64-linux-android-4.9-lineage-5e030eaf` (commit
+  `5e030eafe024784a73cdf47e6936ac0dbfc763dc`, 4.9.x/20150123 markers,
+  Linux x86_64 ELF).  It is prepared but not executed on Windows and no build
+  was run.  The passive trace patch passes `git apply --check` in the official
+  Q10 tree.
 
 `scripts/cheeseburger_android_kernel_baseline_audit.py` reproduces the JSON on
 a host that has the external `img/` artifacts.  Before a kernel build, run the
@@ -59,11 +68,28 @@ comparison is exact: read exactly 22,345,000 bytes from offset 0 and compare
 raw SHA-256 `283ceff4…`; the whole 64 MiB partition hash and the 4 KiB-padded
 OPS hash are different scopes and must be reported separately.
 
-On 2026-12-29 the ADB check returned `16149951 offline`; no live device
-metadata was collected.  `probe_build_judgment.build_now` is therefore false:
-the build direction is technically valuable (official 4.4.205 source and
-patch target files are aligned), but not justified until same-boot boot/config
-identity and vendor module/toolchain compatibility are verified.
+A follow-up same-boot ADB read-only capture on 2026-12-29 succeeded at the
+shell level (`tools/rpm-trace-probe/android-metadata-20261229.json`):
+`ro.build.fingerprint` is `OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys`,
+but `uname` and `/proc/version` are exactly
+`Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease)) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020`,
+which exactly matches the **201203 OTA boot reference**, not the 200908 OPS
+boot candidate (Sep 8 2020).  `/proc/config.gz` raw SHA-256
+`683da4a4...` matches the embedded config of both stock candidates and has
+TRACING=y, FTRACE=y, FUNCTION_TRACER=n, KPROBES=n, BPF_SYSCALL=n,
+MODULE_SIG_FORCE=y, MODVERSIONS=y.  The current boot_id digest
+`47b644e2...` differs from the historical B3e digest `6696eb8b...`, so current
+metadata cannot retroactively identify B3e.
+
+Unprivileged ADB could not read the boot partition (`dd` printed Permission
+denied), `/sys/firmware/fdt`, `/proc/cmdline`, `/proc/bootloader_log`, or
+vendor module files.  Therefore the installed boot image raw hash remains
+`unknown`; the exact 22,345,000-byte comparison could not be performed.
+`probe_build_judgment.build_now` remains false, while
+`ready_for_next_compile_review` is true because official source, GCC 4.9
+toolchain, patch applicability, and vendor-module vermagic/MODVERSIONS shape
+are now prepared.  Remaining build blockers are installed-boot provenance,
+current-kernel signing-key/exported-CRC verification, and a native Linux build.
 
 ## Passive trace patch
 
@@ -150,8 +176,10 @@ The only local **same-boot boot-chain channel** found is the official Q10
 maps the DT `bootloader_log_mem@9fff7000` region (DT size 1 MiB; XBL AddMem
 names a 32 KiB Log Buffer, unresolved), and the historical Android dmesg
 (lines 206-207) confirms `XCB bootloader_log_probe` / `bootloader_log!` in
-that older boot.  It was **not read this round** because the ADB target was
-offline.  Its content is unknown; it may or may not contain the exact AP FIFO
+that older boot.  In the current online Android boot, the unprivileged
+`adb shell` received `Permission denied` for `/proc/bootloader_log`, so it was
+**not read and no raw content was saved**.  Its content is unknown; it may or
+may not contain the exact AP FIFO
 `0x778000/0x7000`, index `0x778204/0x778900`, owner and release/cleanup
 record, and a nonce proving same boot.  The next safe, separately authorized
 step is therefore a same-boot read-only `cat /proc/bootloader_log` (with

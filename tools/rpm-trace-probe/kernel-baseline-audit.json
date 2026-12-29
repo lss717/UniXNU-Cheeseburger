@@ -224,16 +224,17 @@
     ]
   },
   "probe_build_judgment": {
-    "build_gate": "Collect same-boot metadata, confirm boot range hash 283ceff4..., obtain the matching GCC 4.9.x toolchain and official Q10 source, extract/verify vendor modules and vermagic, then build only a non-flashed temporary image for review.",
+    "build_gate": "Confirm or otherwise bind the installed boot image, verify current-kernel module signing key and exported-symbol CRCs against vendor modules, use the prepared official Q10 source and GCC 4.9 toolchain in a native Linux build tree, then review a no-flash temporary boot image.",
     "build_now": false,
+    "ready_for_next_compile_review": true,
     "reasons": [
-      "Official Q10 commit 2103804389449d228b7b1080b99ccdbab7148668 is Makefile 4.4.205 and its rpm-smd.c/trace header are byte-identical to the reference used by the patch.",
-      "The 200908 OPS boot candidate is 4.4.205 and its config/DTB are locally audited, so an exact-source build is plausible after live verification.",
-      "The current ADB target is offline; no same-boot fingerprint/uname/config/boot hash/module evidence was collected.",
-      "The package kernel was built with GCC 4.9.x 20150123; that exact toolchain is not present in the checked local Windows/Mac tool paths.",
-      "Vendor modules are not extracted/vermagic-verified and the kernel uses CONFIG_MODVERSIONS + CONFIG_MODULE_SIG_FORCE, so an incompatible build could break Android modules."
+      "Official OnePlus Q10 commit 2103804389449d228b7b1080b99ccdbab7148668 is 4.4.205 and its rpm-smd.c/trace header are byte-identical to the reference used by the patch.",
+      "Official source and a matching aarch64-linux-android GCC 4.9 toolchain (Lineage prebuilt commit 5e030eafe024784a73cdf47e6936ac0dbfc763dc) have been prepared locally.",
+      "Three vendor modules extracted from the 200908 OPS vendor image all carry vermagic 4.4.205-perf+ SMP preempt mod_unload modversions aarch64, PKCS#7 signatures, and non-empty __versions sections.",
+      "Current running kernel uname/build string is 4.4.205-perf+ Thu Dec 3 03:34:06 CST 2020 and matches the 201203 OTA boot reference, while the 200908/201203 config raw hash matches both candidates.",
+      "Remaining blockers: unprivileged ADB cannot read the installed boot partition or /sys/firmware/fdt, current-kernel signing key/exported-symbol CRC trust is not verified, and no native-Linux compile/image build has been performed or authorized."
     ],
-    "technical_value": "high_if_same_boot_identity_and_modules_match"
+    "technical_value": "high_prepared_for_next_compile_review"
   },
   "project_history_fingerprint_record": {
     "fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",

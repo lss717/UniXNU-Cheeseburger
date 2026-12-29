@@ -425,7 +425,8 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
         self.assertEqual(handoff["content_verifies_ap_fifo_handoff"], "unknown")
         self.assertFalse(data["probe_build_judgment"]["build_now"])
         self.assertEqual(data["probe_build_judgment"]["technical_value"],
-                         "high_if_same_boot_identity_and_modules_match")
+                         "high_prepared_for_next_compile_review")
+        self.assertTrue(data["probe_build_judgment"]["ready_for_next_compile_review"])
 
     def test_boot_parse_failures_are_unknown_without_empty_digest(self):
         empty = baseline_audit.parse_boot_image(b"")
@@ -465,6 +466,48 @@ class RpmNoackProbeArtifactTests(unittest.TestCase):
             self.assertEqual(missing["identity_status"], "unknown")
             self.assertFalse(missing["read_ok"])
             self.assertIn("read_error", missing)
+
+    def test_current_android_metadata_keeps_builds_and_boots_separate(self):
+        data = json.loads((ROOT / "tools/rpm-trace-probe/android-metadata-20261229.json").read_text(
+            encoding="utf-8"))
+        boot = data["capture_boot"]
+        self.assertEqual(boot["boot_id_sha256_start"], boot["boot_id_sha256_end"])
+        self.assertTrue(boot["same_boot_id"])
+        kernel = data["running_kernel"]
+        self.assertEqual(kernel["kernel_release"], "4.4.205-perf+")
+        self.assertTrue(kernel["matches_201203_ota_boot_linux_version"])
+        self.assertFalse(kernel["matches_200908_ops_boot_linux_version"])
+        self.assertTrue(kernel["config_raw_sha256_matches_ops_200908"])
+        self.assertTrue(kernel["config_raw_sha256_matches_ota_201203"])
+        self.assertFalse(data["judgments"]["historical_b3e"]["same_boot_as_current"])
+        self.assertEqual(
+            data["unreadable_or_permission_denied"]["boot_partition_exact_22345000"]["status"],
+            "unknown-permission-denied",
+        )
+        self.assertIn("Permission denied",
+                      data["unreadable_or_permission_denied"]["proc_bootloader_log"])
+        self.assertFalse(data["judgments"]["probe_build_decision"]["build_now"])
+
+        modules = json.loads((ROOT / "tools/rpm-trace-probe/vendor-module-audit-20261229.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(len(modules["modules"]), 3)
+        for module in modules["modules"]:
+            self.assertEqual(module["vermagic"],
+                             "4.4.205-perf+ SMP preempt mod_unload modversions aarch64")
+            self.assertTrue(module["signed"])
+            self.assertTrue(module["modversions_section_present"])
+            self.assertGreater(module["modversions_entry_count_64b"], 0)
+        self.assertFalse(modules["verification"]["cryptographic_signature_verified_against_built_kernel"])
+
+        prep = json.loads((ROOT / "tools/rpm-trace-probe/official-q10-build-prep-20261229.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(prep["official_source"]["commit"],
+                         "2103804389449d228b7b1080b99ccdbab7148668")
+        self.assertTrue(prep["official_source"]["passive_trace_patch_applies"])
+        self.assertEqual(prep["toolchain"]["commit"],
+                         "5e030eafe024784a73cdf47e6936ac0dbfc763dc")
+        self.assertTrue(prep["build_judgment"]["ready_for_next_compile_review"])
+        self.assertFalse(prep["build_judgment"]["build_now"])
 
     def test_baseline_audit_reproduces_when_external_inputs_present(self):
         ops = ROOT.parent / baseline_audit.OPS_200908_REL
