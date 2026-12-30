@@ -7,8 +7,8 @@
   "inputs": {
     "cleanup_report": {
       "path": "UniXNU/tools/rpm-trace-probe/uefi-rpm-r235-cleanup-audit-20261230.json",
-      "sha256": "d23b18a992d3480eed306082fe4c2c8ea72967a561e422ff1f62f211c68acc45",
-      "bytes": 237142
+      "sha256": "1a12a39279f190a8f3314588da02457b09253cb3eaac08792f7b664463932fac",
+      "bytes": 229794
     },
     "boot_artifact_extraction": "img/a7-boot-handoff-20261228/boot-artifact-extraction.json",
     "settings_xml": "img/ab-runs/a3-inspect-923d3616-20261227-1715/offline-rescue-200908/settings.xml",
