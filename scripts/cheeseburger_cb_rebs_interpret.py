@@ -1,0 +1,1151 @@
+#!/usr/bin/env python3
+"""Offline interpreter for CB-REBS capture/status records emitted by XNU.
+
+This tool only reads supplied text logs.  It does not touch the device, RPM,
+SCM, firmware, kernel, or any hardware register.  It accepts the R2.40/R2.41
+CB-REBS line set, including legacy status lines without ``efail=`` and logs in
+which the USB capture layer inserted ``tx=<n>`` markers across line breaks.
+
+The separate fields intentionally do not collapse into one "success" flag:
+record integrity, image identity, callback order, NPA allocation verification,
+NPA counts, blockers, sidecar handoff, and final acceptance are reported
+independently.  In particular, an empty NPA queue observed at one boundary is
+never promoted to proof of remote RPM reset or AP FIFO ownership.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA = 1
+CAPTURE_MAGIC = 0x53424552  # "REBS" little-endian
+CAPTURE_SIZE = 4608
+STATUS_SIZE = 96
+COUNT_UNKNOWN = 0xFFFFFFFF
+
+STATUS_STAGE_NAMES = {
+    0: "NONE",
+    1: "LOAD_RECORD",
+    2: "EARLY_INIT",
+    3: "TRACKER_READY",
+    4: "PROTOCOL_INSTALLED",
+    5: "PROTOCOL_INSTALL_FAILED",
+    6: "EBS_BEGIN",
+    7: "IMAGES_VALID",
+    8: "ENTRIES_VALID",
+    9: "CAPTURE_INIT",
+    10: "CAPTURE_BEGIN",
+    11: "EBS_NOTIFY_DONE",
+    12: "CAPTURE_FINISHED",
+    13: "SEALED",
+    20: "DARWIN_ENTER",
+    21: "DARWIN_PROTOCOL_OK",
+    22: "DARWIN_PROTOCOL_MISSING",
+    23: "DARWIN_VALID",
+    24: "DARWIN_INVALID",
+    25: "DARWIN_STATUS_WRITTEN",
+}
+
+EVENT_STAGE_NAMES = {
+    1: "ATTEMPT_BEGIN",
+    2: "NPA_BEFORE",
+    3: "NPA_AFTER",
+    4: "GLINK_BEFORE",
+    5: "GLINK_AFTER",
+    6: "EBS_SUCCESS",
+    7: "EBS_FAILED",
+}
+
+STATUS_FAILURE_NAMES = {
+    0: "NONE",
+    1: "NOT_RUN",
+    2: "ALLOC",
+    3: "PROTOCOL_INSTALL",
+    4: "PROTOCOL_NOT_FOUND",
+    5: "PROTOCOL_BAD_SIGNATURE",
+    6: "IMAGE_RECORD_MISSING",
+    7: "IMAGE_INSTANCE_INVALID",
+    8: "IMAGE_CODE_CHANGED",
+    9: "ENTRY_WORD_MISMATCH",
+    10: "CAPTURE_INIT",
+    11: "CAPTURE_BEGIN",
+    12: "CALLBACK_SAMPLE",
+    13: "CAPTURE_FINISH",
+    14: "CAPTURE_SEAL",
+    15: "SLOT_NOT_WRITTEN",
+    16: "SLOT_INVALID",
+    17: "CRC_BAD",
+    18: "NONCE_MISMATCH",
+    19: "DARWIN_COPY",
+    20: "LOAD_RECORD_REJECTED",
+    21: "PROTOCOL_STATE",
+    22: "PROTOCOL_NOT_READY",
+}
+
+EVENT_FAILURE_NAMES = {
+    0: "NONE",
+    1: "CONTEXT_INVALID",
+    2: "LIST_INVALID",
+    3: "COUNT_CHANGED",
+    4: "SCALAR_INVALID",
+    5: "SCALAR_CHANGED",
+    6: "SNAPSHOT_NOT_ATTEMPTED",
+    7: "CALLBACK_IDENTITY",
+    8: "ALLOCATION_UNVERIFIED",
+    9: "OWNER_UNVERIFIED",
+    10: "TOKEN_STALE",
+    11: "READ_FAILED",
+    12: "STAGE_INVALID",
+}
+
+DARWIN_RESULT_NAMES = {
+    0: "NONE",
+    1: "COPIED",
+    2: "INVALID_ZEROED",
+}
+
+EVENT_FLAG_NAMES = {
+    0x00000001: "PRESENT",
+    0x00000002: "CALLBACK_RETURNED",
+    0x00000004: "IMAGE_IDENTITY_OK",
+    0x00000008: "CONTEXT_VALID",
+    0x00000010: "SNAPSHOT_PRESENT",
+    0x00000020: "SNAPSHOT_VALID",
+    0x00000040: "QUEUE_STABLE",
+    0x00000080: "SCALAR_STABLE",
+    0x00000100: "ALLOCATION_VERIFIED",
+}
+
+BLOCKER_NAMES = {
+    0x00000001: "FORMAT",
+    0x00000002: "NOT_SEALED",
+    0x00000004: "CRC",
+    0x00000008: "CROSS_BOOT",
+    0x00000010: "RECORDING_FAILURE",
+    0x00000020: "SEQUENCE",
+    0x00000040: "MONOTONIC_TIME",
+    0x00000080: "ATTEMPT_ORDER",
+    0x00000100: "NO_SUCCESS",
+    0x00000200: "INCONSISTENT",
+    0x00000400: "DUPLICATE_STAGE",
+    0x00000800: "MISSING_STAGE",
+    0x00001000: "CALLBACK_ORDER",
+    0x00002000: "CALLBACK_IDENTITY",
+    0x00004000: "NPA_PRE_SNAPSHOT",
+    0x00008000: "NPA_POST_SNAPSHOT",
+    0x00010000: "CONTEXT_CHANGED",
+    0x00020000: "NPA_UNFINISHED",
+    0x00040000: "NPA_COMPLETED_UNRETIRED",
+    0x00080000: "NPA_WAITER_ACTIVE",
+    0x00100000: "RPM_REMOTE_UNOBSERVED",
+    0x00200000: "LAST_ACCESS_UNOBSERVED",
+    0x00400000: "GLOBAL_EXCLUSION_UNOBSERVED",
+}
+
+PERMANENT_UNOBSERVED_BITS = 0x00100000 | 0x00200000 | 0x00400000
+
+SYNTHETIC_MARKER_RE = re.compile(
+    r"SYNTHETIC(?:\s+FIXTURE)?|NOT\s+(?:A\s+)?DEVICE\s+CAPTURE", re.I
+)
+
+_SLOT_RE = re.compile(
+    r"^CB-REBS slot present=(?P<present>\d+) len=(?P<length>\d+) "
+    r"magic=(?P<magic>[0-9a-fA-F]+) zero=(?P<zero>\d+) state=(?P<state>\d+) "
+    r"events=(?P<events>\d+) hdr=(?P<hdr>\d+) assess=(?P<assess>\d+) "
+    r"crc=(?P<crc_expected>[0-9a-fA-F]+)/(?P<crc_actual>[0-9a-fA-F]+)$"
+)
+_STATUS_DECODED_RE = re.compile(
+    r"^CB-REBS status present=(?P<present>\d+) decoded=1 proto=(?P<proto>\d+) "
+    r"sig=(?P<sig>[0-9a-fA-F]+) ver=(?P<ver>\d+) stage=(?P<stage>\d+) "
+    r"fail=(?P<fail>\d+)(?: efail=(?P<efail>\d+))? cb=(?P<cb>[0-9a-fA-F]+) "
+    r"rec=(?P<rec>\d+) ev=(?P<ev>\d+) darwin=(?P<darwin>\d+) dfail=(?P<dfail>\d+) "
+    r"slot=(?P<slot_magic>[0-9a-fA-F]+)/(?P<slot_zero>\d+)/(?P<slot_len>\d+)/(?P<slot_state>\d+) "
+    r"nonce=(?P<nonce>[0-9a-fA-F]{16})$"
+)
+_STATUS_UNDECODED_RE = re.compile(
+    r"^CB-REBS status present=(?P<present>\d+) len=(?P<length>\d+) decoded=0$"
+)
+_RECORD_INVALID_RE = re.compile(
+    r"^CB-REBS record-invalid header=(?P<header>\d+) assess=(?P<assess>\d+)$"
+)
+_ASSESS_RE = re.compile(
+    r"^CB-REBS assess ok=(?P<ok>\d+) fmt=(?P<fmt>\d+) sealed=(?P<sealed>\d+) "
+    r"crc=(?P<crc>\d+) ident=(?P<ident>\d+) complete=(?P<complete>\d+) "
+    r"order=(?P<order>\d+) attempt=(?P<attempt>\d+) alloc=(?P<alloc>\d+)$"
+)
+_NPA_RE = re.compile(
+    r"^CB-REBS npa pre=(?P<pre>\d+,\d+,\d+,\d+) post=(?P<post>\d+,\d+,\d+,\d+) "
+    r"waiter=(?P<waiter>\d+) msg=(?P<msg>\d+) preV=(?P<pre_valid>\d+) "
+    r"postV=(?P<post_valid>\d+) ctx=(?P<context>\d+)$"
+)
+_VERDICT_RE = re.compile(
+    r"^CB-REBS verdict empty=(?P<empty>\d+) unfinished=(?P<unfinished>\d+) "
+    r"completed=(?P<completed>\d+) waiter=(?P<waiter>\d+) blockers=(?P<blockers>[0-9a-fA-F]+)$"
+)
+_EVENT_RE = re.compile(
+    r"^CB-REBS ev seq=(?P<seq>\d+) att=(?P<att>\d+) stage=(?P<stage>\d+) "
+    r"flags=(?P<flags>[0-9a-fA-F]+) fail=(?P<fail>\d+) "
+    r"c=(?P<c>\d+,\d+,\d+,\d+) w=(?P<w>\d+) m=(?P<m>\d+) "
+    r"gen=(?P<gen>\d+) seq2=(?P<seq2>\d+)$"
+)
+_NO_CHOSEN_RE = re.compile(r"^CB-REBS no-chosen gated=(?P<gated>\d+)$")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def normalize_capture_bytes(raw: bytes) -> bytes:
+    """Remove transport markers and return logical lines as bytes.
+
+    This uses the line-aware normalizer so a legitimate final ``ctx=1`` field
+    is never mistaken for a transport ``tx=1`` suffix.
+    """
+    return "\n".join(item["text"] for item in normalize_capture_lines(raw)).encode("utf-8")
+
+
+def normalize_capture_lines(raw: bytes) -> list[dict[str, Any]]:
+    """Return logical lines with original physical-line spans.
+
+    A marker can be either a whole physical line or a suffix at the end of a
+    line.  In the suffix case, deleting ``tx=<n>\n`` joins that line with the
+    next physical line; that is exactly how the real R2.40 log splits
+    ``darwin=2`` as ``da`` + ``tx=<n>`` + ``rwin=2``.
+    """
+    text = raw.replace(b"\x00", b"").decode("utf-8", "replace")
+    physical = text.splitlines()
+    logical: list[dict[str, Any]] = []
+    pending_prefix: str | None = None
+    pending_start = 0
+
+    for number, physical_line in enumerate(physical, 1):
+        if pending_prefix is not None:
+            line = pending_prefix + physical_line
+            start = pending_start
+            pending_prefix = None
+        else:
+            line = physical_line
+            start = number
+
+        marker = re.search(r"tx=\d+$", line)
+        # npa lines legitimately end in ``ctx=<n>``; that contains the
+        # substring ``tx=<n>`` and must not be mistaken for a stream marker.
+        if marker is not None and re.search(r"(?:^|\s)ctx=[01]$", line):
+            marker = None
+        if marker is not None:
+            prefix = line[:marker.start()]
+            if prefix.strip():
+                pending_prefix = prefix
+                pending_start = start
+            continue
+
+        logical.append({"text": line, "line_start": start, "line_end": number})
+
+    if pending_prefix is not None:
+        logical.append({"text": pending_prefix, "line_start": pending_start,
+                        "line_end": len(physical) or pending_start})
+    return logical
+
+
+def _hex_fixed(value: int, width: int = 8) -> str:
+    return f"{value:0{width}x}"
+
+
+def _lookup(mapping: dict[int, str], value: int | None) -> str | None:
+    if value is None:
+        return None
+    return mapping.get(value, f"UNKNOWN_0x{value:x}")
+
+
+def _flag_names(value: int, mapping: dict[int, str]) -> list[str]:
+    return [name for bit, name in mapping.items() if value & bit]
+
+def parse_capture_line(logical: dict[str, Any]) -> dict[str, Any] | None:
+    """Parse one normalized physical line, or return None if not CB-REBS."""
+    text = logical["text"].strip()
+    prefix_match = re.match(r"^(?:t=(?P<timestamp>\d+)\s+)?(?P<payload>CB-REBS\b.*)$", text)
+    if prefix_match is None:
+        return None
+    timestamp_text = prefix_match.group("timestamp")
+    timestamp = int(timestamp_text) if timestamp_text is not None else None
+    payload = prefix_match.group("payload").strip()
+
+    base = {
+        "timestamp": timestamp,
+        "source_line_start": logical["line_start"],
+        "source_line_end": logical["line_end"],
+        "raw": payload,
+    }
+
+    m = _SLOT_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        magic = int(d["magic"], 16)
+        crc_expected = int(d["crc_expected"], 16)
+        crc_actual = int(d["crc_actual"], 16)
+        return {
+            **base,
+            "kind": "slot",
+            "present": int(d["present"]),
+            "length": int(d["length"]),
+            "magic": magic,
+            "magic_hex": d["magic"].lower().zfill(8),
+            "zero": int(d["zero"]),
+            "state": int(d["state"]),
+            "events": int(d["events"]),
+            "hdr": int(d["hdr"]),
+            "assess": int(d["assess"]),
+            "crc_expected": crc_expected,
+            "crc_actual": crc_actual,
+            "crc_expected_hex": _hex_fixed(crc_expected),
+            "crc_actual_hex": _hex_fixed(crc_actual),
+        }
+
+    m = _STATUS_DECODED_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        fail = int(d["fail"])
+        efail = int(d["efail"]) if d["efail"] is not None else None
+        cb = int(d["cb"], 16)
+        slot_magic = int(d["slot_magic"], 16)
+        return {
+            **base,
+            "kind": "status",
+            "present": int(d["present"]),
+            "decoded": 1,
+            "proto": int(d["proto"]),
+            "signature": int(d["sig"], 16),
+            "signature_hex": d["sig"].lower().zfill(8),
+            "version": int(d["ver"]),
+            "stage": int(d["stage"]),
+            "stage_name": _lookup(STATUS_STAGE_NAMES, int(d["stage"])),
+            "first_failure": fail,
+            "first_failure_name": _lookup(STATUS_FAILURE_NAMES, fail),
+            "final_failure": efail,
+            "final_failure_known": efail is not None,
+            "final_failure_name": _lookup(STATUS_FAILURE_NAMES, efail),
+            "callback_mask": cb,
+            "callback_mask_hex": f"{cb:x}",
+            "record_state": int(d["rec"]),
+            "events": int(d["ev"]),
+            "darwin_result": int(d["darwin"]),
+            "darwin_result_name": _lookup(DARWIN_RESULT_NAMES, int(d["darwin"])),
+            "darwin_failure": int(d["dfail"]),
+            "darwin_failure_name": _lookup(STATUS_FAILURE_NAMES, int(d["dfail"])),
+            "slot_magic": slot_magic,
+            "slot_magic_hex": d["slot_magic"].lower().zfill(8),
+            "slot_zero": int(d["slot_zero"]),
+            "slot_length": int(d["slot_len"]),
+            "slot_state": int(d["slot_state"]),
+            "nonce_hex": d["nonce"].lower(),
+        }
+
+    m = _STATUS_UNDECODED_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "status",
+            "present": int(d["present"]),
+            "length": int(d["length"]),
+            "decoded": 0,
+        }
+
+    m = _RECORD_INVALID_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "record_invalid",
+            "header": int(d["header"]),
+            "assess": int(d["assess"]),
+        }
+
+    m = _ASSESS_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        order = int(d["order"])
+        return {
+            **base,
+            "kind": "assess",
+            "ok": int(d["ok"]),
+            "format": int(d["fmt"]),
+            "sealed": int(d["sealed"]),
+            "crc": int(d["crc"]),
+            "identity": int(d["ident"]),
+            "complete": int(d["complete"]),
+            "order_code": order,
+            "order": (
+                "npa_before_glink" if order == 1 else
+                "glink_before_npa" if order == 0 else
+                "unknown" if order == COUNT_UNKNOWN else
+                "invalid"
+            ),
+            "attempt": int(d["attempt"]),
+            "allocation": int(d["alloc"]),
+        }
+
+    m = _NPA_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        pre = [int(x) for x in d["pre"].split(",")]
+        post = [int(x) for x in d["post"].split(",")]
+        waiter_raw = int(d["waiter"])
+        msg_raw = int(d["msg"])
+        post_valid = int(d["post_valid"])
+        context_stable = int(d["context"])
+        waiter_unknown = waiter_raw == COUNT_UNKNOWN
+        msg_unknown = msg_raw == COUNT_UNKNOWN
+        return {
+            **base,
+            "kind": "npa",
+            "pre_raw": pre,
+            "post_raw": post,
+            "pre": [None if x == COUNT_UNKNOWN else x for x in pre],
+            "post": [None if x == COUNT_UNKNOWN else x for x in post],
+            "pre_unknown_mask": [x == COUNT_UNKNOWN for x in pre],
+            "post_unknown_mask": [x == COUNT_UNKNOWN for x in post],
+            "waiter_raw": waiter_raw,
+            "waiter": (None if waiter_unknown else waiter_raw) if post_valid == 1 else None,
+            "waiter_unknown": waiter_unknown if post_valid == 1 else None,
+            "message_id_raw": msg_raw,
+            "message_id": (None if msg_unknown else msg_raw) if post_valid == 1 else None,
+            "message_id_unknown": msg_unknown if post_valid == 1 else None,
+            "pre_snapshot_valid": int(d["pre_valid"]),
+            "post_snapshot_valid": post_valid,
+            "context_stable": context_stable,
+            "snapshots_valid": int(d["pre_valid"]) == 1 and post_valid == 1,
+            "counts_comparable": (
+                int(d["pre_valid"]) == 1 and post_valid == 1 and context_stable == 1
+            ),
+        }
+
+    m = _VERDICT_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        blockers = int(d["blockers"], 16)
+        known_names = _flag_names(blockers, BLOCKER_NAMES)
+        unknown_bits = blockers & ~sum(BLOCKER_NAMES)
+        if unknown_bits:
+            known_names.append(f"UNKNOWN_BITS_0x{unknown_bits:08x}")
+        return {
+            **base,
+            "kind": "verdict",
+            "empty": int(d["empty"]),
+            "unfinished": int(d["unfinished"]),
+            "completed": int(d["completed"]),
+            "waiter": int(d["waiter"]),
+            "blockers": blockers,
+            "blockers_hex": _hex_fixed(blockers),
+            "blocker_names": known_names,
+        }
+
+    m = _EVENT_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        flags = int(d["flags"], 16)
+        counts = [int(x) for x in d["c"].split(",")]
+        return {
+            **base,
+            "kind": "event",
+            "sequence": int(d["seq"]),
+            "attempt": int(d["att"]),
+            "stage": int(d["stage"]),
+            "stage_name": _lookup(EVENT_STAGE_NAMES, int(d["stage"])),
+            "flags": flags,
+            "flag_names": _flag_names(flags, EVENT_FLAG_NAMES),
+            "failure": int(d["fail"]),
+            "failure_name": _lookup(EVENT_FAILURE_NAMES, int(d["fail"])),
+            "counts": counts,
+            "waiter": int(d["w"]),
+            "message_id": int(d["m"]),
+            "allocation_generation": int(d["gen"]),
+            "allocation_sequence": int(d["seq2"]),
+        }
+
+    m = _NO_CHOSEN_RE.match(payload)
+    if m:
+        return {
+            **base,
+            "kind": "no_chosen",
+            "gated": int(m.group("gated")),
+        }
+
+    return {**base, "kind": "malformed", "parse_error": "unrecognized_cb_rebs_line"}
+
+
+def _add_unique(target: list[str], value: str) -> None:
+    if value not in target:
+        target.append(value)
+
+def _interpretation_limits() -> list[str]:
+    return [
+        "empty=1 is only a zero-count observation at the NPA boundary sample; it does not prove drain, remote RPM reset, or AP FIFO exclusive ownership",
+        "assess ok=1 means only FormatValid and CrcValid; identity, completeness, callback order, and allocation are separate checks",
+        "status fail is the latched first failure and efail is the latest EBS/capture failure; a missing efail is unknown, not zero",
+        "alloc=1 verifies the traced NPA MQ allocation identity, not RPM ownership or a successful remote transaction",
+        "XNU passes header.BootNonce back into RpmEbsCaptureAssess; that cross-boot comparison is self-comparison, not independent boot attestation",
+    ]
+
+
+def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[str, Any]:
+    counts: dict[str, int] = {}
+    for entry in entries:
+        counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
+
+    contradictions: list[str] = []
+    reasons: list[str] = []
+    warnings: list[str] = []
+
+    if counts.get("malformed", 0):
+        _add_unique(contradictions, "malformed_cb_rebs_line")
+
+    for kind in ("slot", "status", "record_invalid", "assess", "npa", "verdict", "no_chosen"):
+        if counts.get(kind, 0) > 1:
+            _add_unique(contradictions, f"duplicate_{kind}_marker")
+
+    slot = next((e for e in entries if e["kind"] == "slot"), None)
+    status = next((e for e in entries if e["kind"] == "status"), None)
+    record_invalid = next((e for e in entries if e["kind"] == "record_invalid"), None)
+    assess = next((e for e in entries if e["kind"] == "assess"), None)
+    npa = next((e for e in entries if e["kind"] == "npa"), None)
+    verdict = next((e for e in entries if e["kind"] == "verdict"), None)
+    no_chosen = next((e for e in entries if e["kind"] == "no_chosen"), None)
+    events = [e for e in entries if e["kind"] == "event"]
+
+    timestamps = [e["timestamp"] for e in entries if e.get("timestamp") is not None]
+    source_lines = [n for e in entries for n in (e["source_line_start"], e["source_line_end"])]
+
+    block: dict[str, Any] = {
+        "block_index": block_index,
+        "source_line_start": min(source_lines) if source_lines else None,
+        "source_line_end": max(source_lines) if source_lines else None,
+        "timestamp_start": min(timestamps) if timestamps else None,
+        "timestamp_end": max(timestamps) if timestamps else None,
+        "markers": dict(sorted(counts.items())),
+        "slot": slot,
+        "status": status,
+        "record_invalid": record_invalid,
+        "assess": assess,
+        "npa": npa,
+        "verdict": verdict,
+        "events": events,
+        "contradictions": contradictions,
+        "reasons": reasons,
+        "warnings": warnings,
+    }
+
+    if no_chosen is not None:
+        if len(entries) != 1:
+            _add_unique(contradictions, "no_chosen_mixed_with_capture_lines")
+        _add_unique(reasons, "no_chosen_gated")
+        block.update({
+            "record_integrity_valid": False,
+            "identity_valid": None,
+            "capture_complete": None,
+            "callback_order": "unknown",
+            "allocation_verified": None,
+            "npa_counts": {"observed": False, "counts_comparable": False},
+            "blockers": {"value": None, "hex": None, "names": [], "permanent_unobserved_present": False},
+            "report_complete": counts.get("no_chosen", 0) == 1 and len(entries) == 1,
+            "capture_valid": False,
+            "handoff_status_valid": False,
+            "status_clean": False,
+            "acceptance_ready": False,
+            "limits": _interpretation_limits(),
+        })
+        return block
+
+    if slot is None:
+        _add_unique(reasons, "slot_line_missing")
+    if status is None:
+        _add_unique(reasons, "status_line_missing")
+    if slot is not None and slot["hdr"] == 1 and slot["assess"] == 1:
+        if assess is None:
+            _add_unique(reasons, "assess_line_missing")
+        if npa is None:
+            _add_unique(reasons, "npa_line_missing")
+        if verdict is None:
+            _add_unique(reasons, "verdict_line_missing")
+
+    slot_shape_valid = False
+    if slot is not None:
+        if slot["present"] != 1:
+            _add_unique(reasons, "slot_not_present")
+        if slot["length"] != CAPTURE_SIZE:
+            _add_unique(reasons, "record_size_invalid")
+        if slot["magic"] != CAPTURE_MAGIC:
+            _add_unique(reasons, "record_magic_invalid")
+        if slot["zero"] != 0:
+            _add_unique(reasons, "record_all_zero")
+        if slot["zero"] == 1 and any((slot["magic"], slot["state"], slot["events"], slot["hdr"], slot["assess"])):
+            _add_unique(contradictions, "slot_zero_flag_conflicts_with_nonzero_fields")
+        if slot["hdr"] != 1:
+            _add_unique(reasons, "record_header_invalid")
+        if slot["assess"] != 1:
+            _add_unique(reasons, "record_assessment_invalid")
+        if slot["state"] != 2:
+            _add_unique(reasons, "record_not_sealed")
+        if slot["crc_expected"] != slot["crc_actual"]:
+            _add_unique(reasons, "slot_crc_mismatch")
+        if (slot["present"] == 1 and slot["length"] == CAPTURE_SIZE and
+                slot["magic"] == CAPTURE_MAGIC and slot["zero"] == 0 and
+                slot["hdr"] == 1 and slot["assess"] == 1):
+            slot_shape_valid = True
+
+    if slot is not None:
+        if slot["hdr"] == 1 and slot["assess"] == 1:
+            if record_invalid is not None:
+                _add_unique(contradictions, "record_invalid_with_slot_claiming_valid")
+            if assess is None:
+                _add_unique(reasons, "record_claims_valid_but_assess_line_missing")
+        else:
+            if record_invalid is None:
+                _add_unique(reasons, "record_invalid_line_missing")
+            if assess is not None:
+                _add_unique(contradictions, "assess_line_with_slot_claiming_invalid")
+
+    if record_invalid is not None and slot is not None:
+        if record_invalid["header"] != slot["hdr"] or record_invalid["assess"] != slot["assess"]:
+            _add_unique(contradictions, "record_invalid_flags_disagree_with_slot")
+
+    record_integrity_valid = False
+    if slot_shape_valid and assess is not None and record_invalid is None:
+        if assess["ok"] != 1:
+            _add_unique(reasons, "assess_not_ok")
+        if assess["format"] != 1:
+            _add_unique(reasons, "assess_format_invalid")
+        if assess["sealed"] != 1:
+            _add_unique(reasons, "assess_not_sealed")
+        if assess["crc"] != 1:
+            _add_unique(reasons, "assess_crc_invalid")
+        if assess["ok"] == 1 and not all((assess["format"], assess["sealed"], assess["crc"])):
+            _add_unique(contradictions, "assess_ok_without_format_sealed_crc")
+        if assess["sealed"] == 1 and slot["state"] != 2:
+            _add_unique(contradictions, "assess_sealed_disagrees_with_slot_state")
+        if assess["crc"] == 1 and slot["crc_expected"] != slot["crc_actual"]:
+            _add_unique(contradictions, "assess_crc_disagrees_with_slot_crc")
+        if assess["format"] == 1 and slot["hdr"] != 1:
+            _add_unique(contradictions, "assess_format_disagrees_with_slot_header")
+        record_integrity_valid = (
+            slot_shape_valid
+            and assess["ok"] == 1
+            and assess["format"] == 1
+            and assess["sealed"] == 1
+            and assess["crc"] == 1
+            and not contradictions
+        )
+
+    identity_valid: bool | None = None
+    capture_complete: bool | None = None
+    callback_order = "unknown"
+    allocation_verified: bool | None = None
+    if assess is not None:
+        identity_valid = assess["identity"] == 1
+        capture_complete = assess["complete"] == 1
+        callback_order = assess["order"]
+        allocation_verified = assess["allocation"] == 1
+        if not identity_valid:
+            _add_unique(reasons, "identity_failed")
+        if not capture_complete:
+            _add_unique(reasons, "capture_incomplete")
+        if assess["order"] in ("unknown", "invalid"):
+            _add_unique(reasons, "callback_order_unknown" if assess["order"] == "unknown" else "callback_order_invalid")
+        if assess["attempt"] < 1 or assess["attempt"] > 4:
+            _add_unique(reasons, "attempt_out_of_range")
+    elif slot is not None and slot["hdr"] == 1 and slot["assess"] == 1:
+        _add_unique(reasons, "identity_not_observed")
+        _add_unique(reasons, "capture_completeness_not_observed")
+
+    expected_event_lines: int | None = None
+    if slot is not None:
+        expected_event_lines = min(slot["events"], 8)
+        if slot["events"] > 8:
+            _add_unique(warnings, "event_lines_truncated_by_observer_to_8")
+        if len(events) != expected_event_lines:
+            _add_unique(reasons, "event_lines_count_mismatch")
+            if len(events) > expected_event_lines:
+                _add_unique(contradictions, "extra_event_lines")
+        sequences = [e["sequence"] for e in events]
+        if len(sequences) != len(set(sequences)):
+            _add_unique(contradictions, "duplicate_event_sequence")
+        if sequences and sequences != list(range(1, len(sequences) + 1)):
+            _add_unique(reasons, "event_sequence_not_contiguous")
+
+    handoff_status_valid = False
+    status_clean = False
+    if status is not None and status.get("decoded") == 1:
+        if status["proto"] != 1 or status["signature"] != CAPTURE_MAGIC or status["version"] != 2:
+            _add_unique(reasons, "status_protocol_identity_invalid")
+        if status["first_failure"] != 0:
+            _add_unique(reasons, "status_first_failure_nonzero")
+        if not status["final_failure_known"]:
+            _add_unique(warnings, "efail_missing_legacy_or_truncated")
+        elif status["final_failure"] != 0:
+            _add_unique(reasons, "status_final_failure_nonzero")
+        if status["darwin_result"] == 1 and status["darwin_failure"] == 0:
+            handoff_status_valid = True
+        else:
+            _add_unique(reasons, "darwin_handoff_not_copied")
+            if status["darwin_result"] == 1 and status["darwin_failure"] != 0:
+                _add_unique(contradictions, "darwin_copied_with_nonzero_failure")
+            if status["darwin_result"] == 2 and status["darwin_failure"] == 0:
+                _add_unique(contradictions, "darwin_zeroed_without_failure")
+
+        if slot is not None:
+            if (status["slot_magic"] != slot["magic"] or
+                    status["slot_zero"] != slot["zero"] or
+                    status["slot_length"] != slot["length"] or
+                    status["slot_state"] != slot["state"]):
+                _add_unique(contradictions, "status_slot_tuple_mismatch")
+            if status["record_state"] != slot["state"]:
+                _add_unique(contradictions, "status_record_state_mismatch")
+            if status["events"] != slot["events"]:
+                _add_unique(contradictions, "status_event_count_mismatch")
+            if status["darwin_result"] == 1 and slot["magic"] != CAPTURE_MAGIC:
+                _add_unique(contradictions, "status_copied_but_slot_magic_invalid")
+            if status["darwin_result"] == 2 and slot_shape_valid:
+                _add_unique(contradictions, "status_not_copied_but_slot_valid")
+
+        status_clean = (
+            status["proto"] == 1
+            and status["signature"] == CAPTURE_MAGIC
+            and status["version"] == 2
+            and status["stage"] == 13
+            and status["first_failure"] == 0
+            and status["final_failure_known"]
+            and status["final_failure"] == 0
+            and (status["callback_mask"] & 0xF) == 0xF
+            and status["record_state"] == 2
+            and status["darwin_result"] == 1
+            and status["darwin_failure"] == 0
+            and slot is not None
+            and status["events"] == slot["events"]
+        )
+        if status["stage"] != 13:
+            _add_unique(reasons, "status_stage_not_sealed")
+        if (status["callback_mask"] & 0xF) != 0xF:
+            _add_unique(reasons, "status_callback_mask_incomplete")
+    elif status is not None:
+        _add_unique(reasons, "status_not_decoded")
+
+    npa_counts: dict[str, Any]
+    if npa is None:
+        npa_counts = {"observed": False, "counts_comparable": False}
+    else:
+        npa_counts = {
+            "observed": True,
+            "pre_raw": npa["pre_raw"],
+            "post_raw": npa["post_raw"],
+            "pre": npa["pre"],
+            "post": npa["post"],
+            "pre_unknown_mask": npa["pre_unknown_mask"],
+            "post_unknown_mask": npa["post_unknown_mask"],
+            "pre_snapshot_valid": npa["pre_snapshot_valid"] == 1,
+            "post_snapshot_valid": npa["post_snapshot_valid"] == 1,
+            "snapshots_valid": npa["snapshots_valid"],
+            "context_stable": npa["context_stable"] == 1,
+            "counts_comparable": npa["counts_comparable"],
+            "waiter": npa["waiter"],
+            "waiter_unknown": npa["waiter_unknown"],
+            "message_id": npa["message_id"],
+            "message_id_unknown": npa["message_id_unknown"],
+        }
+        if not npa["snapshots_valid"]:
+            _add_unique(reasons, "npa_snapshot_invalid")
+        if not npa["context_stable"]:
+            _add_unique(reasons, "npa_context_not_stable")
+
+    blockers_obj: dict[str, Any] = {
+        "value": None,
+        "hex": None,
+        "names": [],
+        "permanent_unobserved_present": False,
+    }
+    if verdict is not None:
+        blockers_obj = {
+            "value": verdict["blockers"],
+            "hex": verdict["blockers_hex"],
+            "names": verdict["blocker_names"],
+            "permanent_unobserved_present": (
+                verdict["blockers"] & PERMANENT_UNOBSERVED_BITS
+            ) == PERMANENT_UNOBSERVED_BITS,
+        }
+        if not blockers_obj["permanent_unobserved_present"]:
+            _add_unique(contradictions, "permanent_unobserved_blocker_bits_missing")
+        if npa is not None and npa["post_snapshot_valid"] == 1:
+            expected_empty = int(
+                npa["post_raw"][0] == 0
+                and npa["post_raw"][1] == 0
+                and npa["post_raw"][2] == 0
+            )
+            expected_unfinished = int(npa["post_raw"][0] != 0 or npa["post_raw"][1] != 0)
+            expected_completed = int(npa["post_raw"][2] != 0)
+            expected_waiter = int(npa["waiter_raw"] != 0)
+            if verdict["empty"] != expected_empty:
+                _add_unique(contradictions, "verdict_empty_disagrees_with_post_counts")
+            if verdict["unfinished"] != expected_unfinished:
+                _add_unique(contradictions, "verdict_unfinished_disagrees_with_post_counts")
+            if verdict["completed"] != expected_completed:
+                _add_unique(contradictions, "verdict_completed_disagrees_with_post_counts")
+            if verdict["waiter"] != expected_waiter:
+                _add_unique(contradictions, "verdict_waiter_disagrees_with_npa_waiter")
+            if verdict["unfinished"] == 1 and not (verdict["blockers"] & 0x00020000):
+                _add_unique(contradictions, "unfinished_without_blocker_bit")
+            if verdict["completed"] == 1 and not (verdict["blockers"] & 0x00040000):
+                _add_unique(contradictions, "completed_without_blocker_bit")
+            if verdict["waiter"] == 1 and not (verdict["blockers"] & 0x00080000):
+                _add_unique(contradictions, "waiter_without_blocker_bit")
+
+    report_complete = False
+    if slot is not None and status is not None and not counts.get("malformed", 0):
+        if slot["hdr"] == 1 and slot["assess"] == 1:
+            report_complete = (
+                record_invalid is None
+                and assess is not None
+                and npa is not None
+                and verdict is not None
+                and expected_event_lines is not None
+                and len(events) == expected_event_lines
+            )
+        else:
+            report_complete = record_invalid is not None and not events
+
+    capture_valid = bool(
+        record_integrity_valid
+        and identity_valid is True
+        and capture_complete is True
+        and report_complete
+        and not contradictions
+    )
+    local_blockers = (
+        verdict["blockers"] & ~PERMANENT_UNOBSERVED_BITS
+        if verdict is not None else 0
+    )
+    acceptance_ready = bool(
+        capture_valid
+        and handoff_status_valid
+        and status_clean
+        and verdict is not None
+        and local_blockers == 0
+        and not contradictions
+        and not warnings
+    )
+
+    if not capture_valid:
+        if slot is not None and slot["magic"] != CAPTURE_MAGIC:
+            _add_unique(reasons, "capture_has_no_valid_record")
+        elif not report_complete:
+            _add_unique(reasons, "report_incomplete")
+
+    block.update({
+        "record_integrity_valid": record_integrity_valid,
+        "identity_valid": identity_valid,
+        "capture_complete": capture_complete,
+        "callback_order": callback_order,
+        "allocation_verified": allocation_verified,
+        "npa_counts": npa_counts,
+        "blockers": blockers_obj,
+        "report_complete": report_complete,
+        "capture_valid": capture_valid,
+        "handoff_status_valid": handoff_status_valid,
+        "status_clean": status_clean,
+        "acceptance_ready": acceptance_ready,
+        "limits": _interpretation_limits(),
+    })
+    return block
+
+
+def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
+                    max_block_gap: int = 1_000_000) -> dict[str, Any]:
+    logical_lines = normalize_capture_lines(raw)
+    parsed: list[dict[str, Any]] = []
+    for logical in logical_lines:
+        entry = parse_capture_line(logical)
+        if entry is None:
+            if parsed and parsed[-1].get("kind") != "_break":
+                parsed.append({"kind": "_break"})
+            continue
+        parsed.append(entry)
+
+    groups: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    last_timestamp: int | None = None
+    for entry in parsed:
+        if entry["kind"] == "_break":
+            if current:
+                groups.append(current)
+                current = []
+                last_timestamp = None
+            continue
+        timestamp = entry.get("timestamp")
+        if current and timestamp is not None and last_timestamp is not None:
+            if timestamp < last_timestamp or timestamp - last_timestamp > max_block_gap:
+                groups.append(current)
+                current = []
+                last_timestamp = None
+        current.append(entry)
+        if timestamp is not None:
+            last_timestamp = timestamp
+    if current:
+        groups.append(current)
+
+    blocks = [_interpret_block(group, index + 1) for index, group in enumerate(groups)]
+    marker_match = SYNTHETIC_MARKER_RE.search(raw[:4096].decode("utf-8", "replace"))
+    return {
+        "schema": SCHEMA,
+        "source": source_name,
+        "bytes": len(raw),
+        "sha256": sha256_bytes(raw),
+        "synthetic_marker": bool(marker_match),
+        "logical_line_count": len(logical_lines),
+        "block_count": len(blocks),
+        "capture_valid_block_count": sum(1 for b in blocks if b["capture_valid"]),
+        "acceptance_ready_block_count": sum(1 for b in blocks if b["acceptance_ready"]),
+        "blocks": blocks,
+    }
+
+
+def interpret_file(path: Path, *, max_block_gap: int = 1_000_000) -> dict[str, Any]:
+    raw = path.read_bytes()
+    return interpret_bytes(raw, source_name=str(path), max_block_gap=max_block_gap)
+
+def nonce_boundary_review(repo_root: Path | None = None) -> dict[str, Any]:
+    """Static, read-only source review of nonce checks in the diagnostic path."""
+    if repo_root is None:
+        repo_root = Path(__file__).resolve().parents[1]
+    capture_h = repo_root / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
+    rpm_ebs = repo_root / "drivers/CheeseburgerInput/CheeseburgerRpmEbs.h"
+    handoff = repo_root / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsHandoff.h"
+    darwinboot = repo_root / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c"
+
+    def text(path: Path) -> str:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+    rpm_text = text(rpm_ebs)
+    capture_text = text(capture_h)
+    handoff_text = text(handoff)
+    darwin_text = text(darwinboot)
+
+    checks = {
+        "xnu_assess_uses_header_nonce": bool(re.search(
+            r"RpmEbsCaptureAssess\s*\(\s*gSlotCopy\s*,\s*gSummary\.header\.BootNonce",
+            rpm_text,
+            re.S,
+        )),
+        "xnu_does_not_compare_sidecar_nonce_to_header": not bool(re.search(
+            r"gSummary\.status\.BootNonce", rpm_text
+        )),
+        "xnu_assess_output_is_format_crc_only": bool(re.search(
+            r"return\s*\(Assessment->FormatValid\s*&&\s*Assessment->CrcValid\)\s*\?\s*1u\s*:\s*0u",
+            capture_text,
+            re.S,
+        )),
+        "darwin_handoff_checks_header_vs_protocol_nonce":
+            "Header.BootNonce != Protocol->BootNonce" in handoff_text,
+        "darwin_sidecar_copies_protocol_nonce": bool(re.search(
+            r"Status\.BootNonce\s*=\s*Proto->BootNonce", darwin_text
+        )),
+        "darwin_handoff_checks_record_address":
+            "Protocol->RecordAddress != (RPM_EBS_P_U64)(unsigned long long)(Record)" in handoff_text,
+    }
+
+    return {
+        "source_checks": checks,
+        "guaranteed_within_this_path": [
+            "DarwinBoot compares the sealed record's BootNonce with the DxeCore protocol BootNonce before copying",
+            "DarwinBoot copies the protocol nonce into the 96-byte status sidecar",
+            "XNU checks format, CRC, sealed state, raw-PE identity, callback completeness, and event consistency through RpmEbsCaptureAssess",
+            "The diagnostic record can distinguish missing, zeroed, copied, and specific failure stages through the sidecar",
+        ],
+        "not_independent_or_not_observable": [
+            "XNU calls RpmEbsCaptureAssess with gSummary.header.BootNonce as ExpectedBootNonce, so the cross-boot comparison is self-comparison",
+            "The XNU CB-REBS log does not print the record header nonce, so the sidecar nonce cannot be compared with it from this log alone",
+            "The DxeCore nonce is a diagnostic correlation token derived locally, not a cryptographic boot identity or external attestation",
+            "No CB-REBS field proves the prior-stage writer exited, AP FIFO global exclusivity, physical RPM queue state, or a remote RPM reset",
+            "Android logs or a later boot cannot substitute for same-boot XNU evidence",
+        ],
+        "direct_implications": [
+            "Do not treat assess ok=1 or a matching internal nonce as independent proof of a fresh platform boot",
+            "Use the sidecar stage/failure, raw-PE identity, callback sequence, NPA snapshots, and explicit blockers as separate evidence",
+        ],
+    }
+
+
+def build_report(paths: Iterable[Path], *, max_block_gap: int = 1_000_000,
+                 repo_root: Path | None = None) -> dict[str, Any]:
+    files = [interpret_file(Path(p), max_block_gap=max_block_gap) for p in paths]
+    return {
+        "schema": SCHEMA,
+        "tool": "cheeseburger_cb_rebs_interpret.py",
+        "files": files,
+        "total_blocks": sum(f["block_count"] for f in files),
+        "total_capture_valid_blocks": sum(f["capture_valid_block_count"] for f in files),
+        "total_acceptance_ready_blocks": sum(f["acceptance_ready_block_count"] for f in files),
+        "nonce_boundary_review": nonce_boundary_review(repo_root),
+    }
+
+
+def _fmt_bool(value: Any) -> str:
+    if value is None:
+        return "unknown"
+    return "yes" if value else "no"
+
+
+def format_human(report: dict[str, Any]) -> str:
+    out: list[str] = []
+    out.append(
+        f"CB-REBS offline report: {len(report['files'])} file(s), "
+        f"{report['total_blocks']} block(s), "
+        f"{report['total_capture_valid_blocks']} capture-valid, "
+        f"{report['total_acceptance_ready_blocks']} acceptance-ready"
+    )
+    for f in report["files"]:
+        out.append("")
+        out.append(
+            f"FILE {f['source']} bytes={f['bytes']} sha256={f['sha256']} "
+            f"synthetic={'yes' if f['synthetic_marker'] else 'no'}"
+        )
+        if not f["blocks"]:
+            out.append("  no CB-REBS capture block found")
+            continue
+        for b in f["blocks"]:
+            span = f"{b['source_line_start']}-{b['source_line_end']}"
+            out.append(
+                f"  BLOCK {b['block_index']} lines={span} "
+                f"timestamps={b['timestamp_start']}..{b['timestamp_end']}"
+            )
+            out.append(
+                f"    capture_valid={_fmt_bool(b['capture_valid'])} "
+                f"record_integrity={_fmt_bool(b['record_integrity_valid'])} "
+                f"identity={_fmt_bool(b['identity_valid'])} "
+                f"complete={_fmt_bool(b['capture_complete'])} "
+                f"report_complete={_fmt_bool(b['report_complete'])}"
+            )
+            out.append(
+                f"    callback_order={b['callback_order']} "
+                f"allocation_verified={_fmt_bool(b['allocation_verified'])} "
+                f"handoff_status_valid={_fmt_bool(b['handoff_status_valid'])} "
+                f"status_clean={_fmt_bool(b['status_clean'])} "
+                f"acceptance_ready={_fmt_bool(b['acceptance_ready'])}"
+            )
+
+            slot = b.get("slot")
+            if slot:
+                out.append(
+                    "    slot: "
+                    f"present={slot['present']} len={slot['length']} magic={slot['magic_hex']} "
+                    f"zero={slot['zero']} state={slot['state']} events={slot['events']} "
+                    f"hdr={slot['hdr']} assess={slot['assess']} "
+                    f"crc={slot['crc_expected_hex']}/{slot['crc_actual_hex']}"
+                )
+            else:
+                out.append("    slot: not observed")
+
+            status = b.get("status")
+            if status and status.get("decoded") == 1:
+                final_text = (
+                    f"{status['final_failure']} ({status['final_failure_name']})"
+                    if status["final_failure_known"] else "unknown (efail missing)"
+                )
+                out.append(
+                    "    status: "
+                    f"proto={status['proto']} sig={status['signature_hex']} ver={status['version']} "
+                    f"stage={status['stage']}({status['stage_name']}) "
+                    f"fail={status['first_failure']}({status['first_failure_name']}) "
+                    f"efail={final_text} cb={status['callback_mask_hex']} "
+                    f"rec={status['record_state']} ev={status['events']} "
+                    f"darwin={status['darwin_result']}({status['darwin_result_name']}) "
+                    f"dfail={status['darwin_failure']}({status['darwin_failure_name']}) "
+                    f"nonce={status['nonce_hex']}"
+                )
+            elif status:
+                out.append(f"    status: present={status['present']} len={status.get('length')} decoded=no")
+            else:
+                out.append("    status: not observed")
+
+            if b.get("assess"):
+                a = b["assess"]
+                out.append(
+                    "    assess: "
+                    f"ok={a['ok']} fmt={a['format']} sealed={a['sealed']} crc={a['crc']} "
+                    f"ident={a['identity']} complete={a['complete']} order={a['order']} "
+                    f"attempt={a['attempt']} alloc={a['allocation']}"
+                )
+            else:
+                out.append("    assess: not observed")
+
+            npa = b["npa_counts"]
+            if npa.get("observed"):
+                out.append(
+                    "    npa: "
+                    f"pre={npa['pre']} post={npa['post']} waiter={npa['waiter']} "
+                    f"msg={npa['message_id']} preV={npa['pre_snapshot_valid']} "
+                    f"postV={npa['post_snapshot_valid']} ctx={npa['context_stable']} "
+                    f"counts_comparable={npa['counts_comparable']}"
+                )
+            else:
+                out.append("    npa: not observed")
+
+            blockers = b["blockers"]
+            if blockers["value"] is not None:
+                out.append(f"    blockers: {blockers['hex']} {','.join(blockers['names'])}")
+            else:
+                out.append("    blockers: not observed")
+
+            if b["reasons"]:
+                out.append("    reasons: " + ", ".join(b["reasons"]))
+            if b["contradictions"]:
+                out.append("    contradictions: " + ", ".join(b["contradictions"]))
+            if b["warnings"]:
+                out.append("    warnings: " + ", ".join(b["warnings"]))
+            out.append(
+                "    limits: empty sample != drain/reset/exclusive; "
+                "assess ok=1 != identity/acceptance; fail is first failure"
+            )
+    out.append("")
+    out.append("Nonce boundary review:")
+    for item in report["nonce_boundary_review"]["not_independent_or_not_observable"]:
+        out.append("  - " + item)
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("logs", nargs="+", type=Path, help="CB-REBS-containing text log(s)")
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    parser.add_argument("--max-block-gap", type=int, default=1_000_000,
+                        help="split capture blocks when timestamp delta exceeds this (default: 1000000)")
+    parser.add_argument("--require-valid", action="store_true",
+                        help="exit 2 unless at least one full capture-valid block exists")
+    parser.add_argument("--repo-root", type=Path, default=None,
+                        help="repository root for nonce source review (default: script parent)")
+    args = parser.parse_args(argv)
+
+    try:
+        report = build_report(
+            args.logs,
+            max_block_gap=args.max_block_gap,
+            repo_root=args.repo_root or Path(__file__).resolve().parents[1],
+        )
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(format_human(report))
+
+    if args.require_valid and report["total_capture_valid_blocks"] == 0:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

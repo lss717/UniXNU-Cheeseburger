@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import cheeseburger_rpm_r240_audit as base
+import cheeseburger_cb_rebs_interpret as cb_rebs_interp
 
 ROOT = HERE.parent
 WORKSPACE = ROOT.parent
@@ -239,10 +240,9 @@ def prior_evidence(workspace):
     img = img_path.read_bytes()
     fd, dtb, boot_meta = extract_boot_fd(img)
     raw = log_path.read_bytes()
-    # The delayed capture stream inserts chunk markers `tx=<counter>\n`; they
-    # are transport metadata, not bytes emitted by XNU. Removing them rejoins
-    # the one split `darwin=2` status field deterministically.
-    normalized = re.sub(rb"tx=\d+\r?\n", b"", raw).decode("utf-8", "replace")
+    # Use the shared line-aware normalizer: transport `tx=<counter>` markers
+    # are removed without corrupting a legitimate trailing `ctx=<n>` field.
+    normalized = cb_rebs_interp.normalize_capture_bytes(raw).decode("utf-8", "replace")
     cbrebs = [line for line in normalized.splitlines() if "CB-REBS" in line]
     slot_m = re.search(
         r"CB-REBS slot present=(\d+) len=(\d+) magic=([0-9a-fA-F]+) zero=(\d+) "

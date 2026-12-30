@@ -1,0 +1,5 @@
+SYNTHETIC FIXTURE - NOT DEVICE CAPTURE
+t=700000 CB-REBS slot present=1 len=4608 magic=00000000 zero=1 state=0 events=0 hdr=0 assess=0 crc=00000000/00000000
+NOT A CB-REBS LINE - SAME FILE, LATER BOOT
+t=900000 CB-REBS status present=1 decoded=1 proto=1 sig=53424552 ver=2 stage=6 fail=20 efail=6 cb=0 rec=0 ev=0 darwin=2 dfail=22 slot=00000000/1/4608/0 nonce=778d89a0031499c9
+t=900010 CB-REBS record-invalid header=0 assess=0

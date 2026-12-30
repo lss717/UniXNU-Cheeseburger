@@ -1,0 +1,7 @@
+SYNTHETIC FIXTURE - NOT DEVICE CAPTURE
+t=300000 CB-REBS slot present=1 len=4608 magic=53424552 zero=0 state=2 events=6 hdr=1 assess=1 crc=11223344/11223344
+t=300010 CB-REBS status present=1 decoded=1 proto=1 sig=53424552 ver=2 stage=13 fail=0 efail=0 cb=f rec=2 ev=6 darwin=1 dfail=0 slot=53424552/0/4608/2 nonce=1122334455667788
+t=300020 CB-REBS assess ok=1 fmt=1 sealed=1 crc=1 ident=1 complete=1 order=1 attempt=1 alloc=1
+t=300030 CB-REBS npa pre=0,0,0,50 post=0,0,0,50 waiter=0 msg=9 preV=1 postV=1 ctx=1
+t=300040 CB-REBS verdict empty=1 unfinished=0 completed=0 waiter=0 blockers=00700000
+t=300050 CB-REBS ev seq=1 att=1 stage=1 flags=0001 fail=0 c=0,0,0,50 w=0 m=9 gen=0 seq2=0
