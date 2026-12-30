@@ -9,21 +9,19 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOLib.h>
 #include <kern/thread.h>
-#include <sys/reboot.h>
 #include <libkern/c++/OSString.h>
 #include <pexpert/pexpert.h>
 #include <stdarg.h>
 
-extern "C" int reboot_kernel(int, char *);
+extern "C" void halt_all_cpus(boolean_t reboot) __attribute__((noreturn));
 
 static bool androidRebootQueued;
 
 static void rebootIntoAndroid(void *, wait_result_t)
 {
     IOSleep(350);
-    const int error = reboot_kernel(RB_AUTOBOOT, nullptr);
-    IOLog("CB USB: normal reboot returned error=%d\n", error);
-    __atomic_store_n(&androidRebootQueued, false, __ATOMIC_RELEASE);
+    IOLog("CB USB: entering platform reboot\n");
+    halt_all_cpus(TRUE);
 }
 
 class UsbAndroidRebootCommand {
