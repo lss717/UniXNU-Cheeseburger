@@ -399,7 +399,7 @@ def build_report(workspace: Path, repo_root: Path) -> dict[str, Any]:
                 "do not assume NPA-before-GLINK order; record actual sequence",
                 "do not treat callback return or zero counts as drain/reset/exclusion",
             ],
-            "latest_safe_sample_if_after_unreadable": "NPA_BEFORE is last valid queue sample; never relabel it as NPA_AFTER. Current A does not unload NpaDxe or free MQ in callback, but after-callback access still requires validated allocation registry; otherwise unknown.",
+            "latest_safe_sample_if_after_unreadable": "NPA_BEFORE is the last valid queue sample; never relabel it as NPA_AFTER. Current A does not unload NpaDxe or free MQ in callback, but after-callback access still requires a validated allocation registry; otherwise unknown. Alternative: a reviewed NpaDxe hook at 0x1554 or a provider-specific allocation/count hook, neither present in current A.",
         },
         "same_boot_capture_contract": {
             "record_header": "RpmEbsCapture.h: 4608 B total, 256 B header, 128 B event, 32 events, 4 attempts, magic REBS v1, trailing CRC32",

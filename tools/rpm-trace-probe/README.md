@@ -1035,7 +1035,7 @@ submission:
 - 验证：Windows `test_cheeseburger*.py` 332/332；`tests/a540` 383 passed（4 skipped）；其中重放器 33/33、分区比对 5/5、R2.35 evidence 5/5、R2.36 audit 6/6。报告与工作副本位于 `../img/ab-runs/r236-rpm-identity-npa-audit-20261230/`。本轮仅离线，未操作手机、未打包、未重试 B、未改固件/运行时/Data/OTG，未发真实 RPM/SCM/SSR；A 的 81 个模块、R3/production 关闭均保持不变。
 ### R2.37 NpaDxe rpm_mq 生命周期与 DxeCore EBS 被动观测准备（2026-12-30，offline）
 
-审计报告：`uefi-rpm-r237-npa-ebs-audit-20261230.json`（SHA-256 `08de768b3c61a22995d5992c3852c8c2ea594a6874dfade5b117efd1036d6a9f`）。
+审计报告：`uefi-rpm-r237-npa-ebs-audit-20261230.json`（SHA-256 `a7e981ae7eab27301eb79d36c562bcea283d0881e9d7a708106b8886d5c4ac82`）。
 
 - **A 镜像与回调窗口**：实际 A 的 `DxeCore` (`0d29db8c...`)、`GlinkDxe` (`7937a8bb...`)、`NpaDxe` (`c5b1549f...`) 文件哈希、PE 大小与指令检查全部匹配。`DxeCore CoreDispatchEventNotifies` 在 RVA `0x4130`，`0x41c8 blr x8` 调用 `Event->NotifyFunction`，`0x41cc` 是返回后的首条指令；`CoreExitBootServices` 的 EBS 组通知在 `0x2c18`。这可支持在两个回调进入/返回处做被动包装，但边界观测不等于内部 close 或队列状态。
 - **NpaDxe rpm_mq 生命周期**：`NpaDxe` 入口 `0x15f0` 调用 `0xdb58`，其 `0xdc84` 只调用一次 `0xdeb0` 分配 40 B context，并把指针写到 `NpaDxe+0x18c00`；原镜像只有一个 allocator 调用点和一个全局指针，没有 MQ 释放路径。context `+0x00` 是下一消息号（初值 1），`+0x08/+0x10/+0x18/+0x20` 分别指向四条 24 B DList；头 `+0x04` 是 u32 count。队列角色分别为 `+0x18` holding、`+0x10` in_flight、`+0x08` completed_unretired、`+0x20` free。节点 40 B，初始 free list 50 个；`0xe00c`/`0xe164`/`0xe280`/`0xe454`/`0xe680` 构成分配、发送、完成、回收路径。节点在队列间移动前先移除，稳态不重复计数，但移动瞬间可形成短暂缺口，单次快照不是原子。
