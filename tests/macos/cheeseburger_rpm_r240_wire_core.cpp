@@ -199,7 +199,10 @@ static void test_status_and_handoff_failures()
     assert(RpmEbsHandoffValidateAndCopyReason(dest, sizeof(dest), &badp, record) == RPM_EBS_FAIL_NONCE_MISMATCH);
     std::vector<RPM_EBS_U8> corrupt(record, record + sizeof(record));
     corrupt[300] ^= 0x5au;
-    assert(RpmEbsHandoffValidateAndCopyReason(dest, sizeof(dest), &p, corrupt.data()) == RPM_EBS_FAIL_CRC_BAD);
+    assert(RpmEbsHandoffValidateAndCopyReason(dest, sizeof(dest), &p, corrupt.data()) == RPM_EBS_FAIL_IMAGE_INSTANCE_INVALID);
+    RPM_EBS_CAPTURE_PROTOCOL corrupt_proto = p;
+    corrupt_proto.RecordAddress = (uint64_t)(uintptr_t)corrupt.data();
+    assert(RpmEbsHandoffValidateAndCopyReason(dest, sizeof(dest), &corrupt_proto, corrupt.data()) == RPM_EBS_FAIL_CRC_BAD);
 }
 
 int main()
