@@ -43,7 +43,8 @@ def _board_args() -> list[str]:
 
     kernel_args = find(document, "kernel_args")
     assert isinstance(kernel_args, list)
-    return list(kernel_args)
+    # Each fixture supplies these separately to exercise missing arguments.
+    return [arg for arg in kernel_args if arg.partition("=")[0] not in ("cufsroot", "offline-scaler-cpu")]
 
 
 def _args(mode: str = "b2", prefix: tuple[str, ...] = ("cufsroot=1", "offline-scaler-cpu=1")) -> str:

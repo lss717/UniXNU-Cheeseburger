@@ -47,9 +47,9 @@ def require_complete(ctx):
         raise Error('the latest payload build did not complete; rerun unixnu build payload successfully before bootimg')
 
 
-def check_args(arguments, capacity=1001):
+def check_args(arguments, capacity=1001, *, cheeseburger=False):
     try:
-        line = check_command_args(arguments, capacity)
+        line = check_command_args(arguments, capacity, cheeseburger=cheeseburger)
         compact_ufs_nonce(line)
         return line
     except CommandLineError as error:
@@ -179,6 +179,21 @@ def entry_probe_mode(probe_spec):
     return ['--reset-delay', str(int(delay))] if delay else ['--no-reset']
 
 
+def kernel_arguments(ctx):
+    """Merge overrides by key and check the exact arguments used for this payload."""
+    spec = ctx.board['payload']
+    extra = list(getattr(ctx.args, 'kernel_arg', None) or [])
+    # Run-specific switches take precedence and stay at the front of the line.
+    names = {item.split('=', 1)[0] for item in extra}
+    if ctx.name == 'cheeseburger' and 'sheng-vsync' in names:
+        # Existing overrides use the older name. The driver reads vsync first.
+        names.add('vsync')
+    arguments = extra + [item for item in spec.get('kernel_args', []) if item.split('=', 1)[0] not in names]
+    capacity = int(spec.get('command_line_length', 1001))
+    line = check_args(arguments, capacity, cheeseburger=ctx.name == 'cheeseburger')
+    return arguments, line, capacity
+
+
 def build(ctx, kernel=None):
     log('payload')
     spec = ctx.board.get('payload')
@@ -217,13 +232,7 @@ def build(ctx, kernel=None):
     kernel = expand(kernel or getattr(args, 'kernel', None) or ctx.work / 'kernel/kernel.macho')
     if not kernel.is_file():
         raise Error(f'kernel not found: {kernel}; run "unixnu build kernel" or pass --kernel FILE')
-    extra = list(getattr(args, 'kernel_arg', None) or [])
-    # An extra NAME=VALUE replaces the board's argument of the same name. The extra arguments come first: a run's own switches
-    # (autoreset above all, which brings an unattended run back to fastboot) are the last to go if the line is ever cut short.
-    names = {item.split('=', 1)[0] for item in extra}
-    arguments = extra + [item for item in spec.get('kernel_args', []) if item.split('=', 1)[0] not in names]
-    line_capacity = int(spec.get("command_line_length", 1001))
-    line = check_args(arguments, line_capacity)
+    arguments, line, line_capacity = kernel_arguments(ctx)
     log(f'kernel args: {len(line.encode("ascii"))} bytes + NUL / {line_capacity} bytes: {line}')
     check_native_root(kernel, arguments, bool(ctx.board.get('adt', {}).get('defaults', {}).get('u32', {}).get('vmm-present')))
     owner_trust = getattr(args, 'owner_trust_cache', None)

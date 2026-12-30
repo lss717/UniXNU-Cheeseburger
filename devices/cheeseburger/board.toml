@@ -149,6 +149,9 @@ trust_cache_sha256 = ["1d6e4d01d02890335776af06132d35d2d6573ec25cd6d3062886aaa91
 title = "IOS16"
 subtitle = "ios16.6.1"
 kernel_args = [
+  # Required for the UFS root and the legacy CPU desktop, including debug boots.
+  "cufsroot=1",
+  "offline-scaler-cpu=1",
   "sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd",
   "offline-mobile-graphics-load=1",
   "offline-legacy-gop=1",
@@ -183,7 +186,8 @@ kernel_args = [
   "sheng-data-persist=2",
   "allow-root-hash-mismatch=1",
   "sheng-pmgr=2",
-  "sheng-vsync=60",
+  # refreshHz() accepts the short spelling. Keep room for the cufs nonce.
+  "vsync=60",
   "offline-legacy-dot-pitch=163",
   "sheng-aks-publish",
   "aks-sls=3",

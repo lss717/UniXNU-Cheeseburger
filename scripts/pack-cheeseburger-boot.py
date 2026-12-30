@@ -42,7 +42,7 @@ def validate_payload_command_lines(payload, capacity):
         try:
             text = config.read_bytes().decode('ascii')
             document = tomllib.loads(text)
-            return validate_entries(document, capacity)
+            return validate_entries(document, capacity, cheeseburger=True)
         except (UnicodeDecodeError, tomllib.TOMLDecodeError, CommandLineError) as error:
             raise SystemExit(f'invalid unixnu.toml command line: {error}') from error
 

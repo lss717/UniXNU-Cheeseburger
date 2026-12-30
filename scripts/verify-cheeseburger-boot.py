@@ -11,7 +11,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
-from unixnu.command_line import DARWINBOOT_COMMAND_LINE_BYTES, validate_entries
+from unixnu.command_line import DARWINBOOT_COMMAND_LINE_BYTES, CommandLineError, validate_entries
 from unixnu.a2b7_adt import verify_adt_gate, verify_command_line
 
 PAGE = 2048
@@ -161,8 +161,8 @@ def main():
             raise SystemExit('embedded ADT lacks /chosen/memory-map/TrustCache')
         try:
             config = tomllib.loads(files['config'].read_text(encoding='ascii'))
-            command_lines = validate_entries(config, args.command_line_capacity)
-        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+            command_lines = validate_entries(config, args.command_line_capacity, cheeseburger=True)
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError, CommandLineError) as error:
             raise SystemExit(f'cannot parse embedded unixnu.toml: {error}') from error
         a2b7_replay = None
         if args.a2b7_resource:
