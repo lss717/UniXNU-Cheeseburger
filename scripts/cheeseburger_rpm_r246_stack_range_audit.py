@@ -269,23 +269,32 @@ def audit_edk2_tree(root: Path) -> dict[str, Any]:
         "dxecore_hoblib_returns_relocated_list": _has_all(dxehoblib, [
             "return gHobList;",
         ]),
-        "earlyinit_after_gcd_and_event_services": _ordered(dxemain, [
-            "CoreInitializeGcdServices",
-            "CoreInitializeEventServices",
-            "RpmEbsR239EarlyInit ();",
-        ]),
-        "ebs_success_path_order": _ordered(dxemain, [
-            "Status = CoreTerminateMemoryMap (MapKey);",
-            "if (EFI_ERROR (Status)) {",
-            "gMemoryMapTerminated = TRUE;",
-            "RpmEbsR239BeginEbs ();",
-            "CoreNotifySignalList (&gEfiEventExitBootServicesGuid);",
-            "RpmEbsR239FinishEbs ();",
-        ]),
-        "ebs_failure_returns_before_begin": (
-            "CoreNotifySignalList (&gEventExitBootServicesFailedGuid);" in dxemain
-            and "return Status;" in dxemain
-        ),
+        "earlyinit_after_gcd_and_event_services": {
+            "ok": _ordered(dxemain, [
+                "CoreInitializeGcdServices",
+                "CoreInitializeEventServices",
+                "RpmEbsR239EarlyInit ();",
+            ]),
+            "checked": 3,
+        },
+        "ebs_success_path_order": {
+            "ok": _ordered(dxemain, [
+                "Status = CoreTerminateMemoryMap (MapKey);",
+                "if (EFI_ERROR (Status)) {",
+                "gMemoryMapTerminated = TRUE;",
+                "RpmEbsR239BeginEbs ();",
+                "CoreNotifySignalList (&gEfiEventExitBootServicesGuid);",
+                "RpmEbsR239FinishEbs ();",
+            ]),
+            "checked": 6,
+        },
+        "ebs_failure_returns_before_begin": {
+            "ok": (
+                "CoreNotifySignalList (&gEventExitBootServicesFailedGuid);" in dxemain
+                and "return Status;" in dxemain
+            ),
+            "checked": 2,
+        },
         "terminate_memory_map_key_check": _has_all(page, [
             "CoreTerminateMemoryMap (",
             "if (MapKey == mMemoryMapKey)",
@@ -522,4 +531,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 

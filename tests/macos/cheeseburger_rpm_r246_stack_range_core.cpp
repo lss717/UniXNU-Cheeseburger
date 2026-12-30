@@ -58,6 +58,12 @@ struct AlignedRegion {
   size_t              Size;
 };
 
+struct AlignedImage {
+  std::vector<UINT8> storage;
+  UINT8              *base;
+  size_t              size;
+};
+
 static std::vector<UINT8> ReadFile(const std::string &path) {
   std::ifstream in(path, std::ios::binary);
   assert(in.good());
@@ -499,4 +505,5 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.46 HOB primary range model accepts 5 records; rejects missing/out-of-range/boundary/switch cases before each read; closed hooks cannot mutate tracker; R2.41 production sealed-hook gap reproduced\n");
   return 0;
 }
+
 
