@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
         status_offset = ctypes.c_size_t()
         assert lib.parse_status(tree, len(tree), ctypes.byref(status_offset))
         offset = status_offset.value
-        assert tree[offset - 36:offset - 36 + 26] == b'unixnu,rpm-ebs-status-v1\0'
+        assert tree[offset - 36:offset - 36 + 25] == b'unixnu,rpm-ebs-status-v1\0'
         assert struct.unpack_from('<I', tree, offset - 4)[0] == 96 and offset + 96 <= len(tree)
     for value in (bytes(95), bytes(97), b'\x01' + bytes(95), bytes(95) + b'\x01'):
         assert not parse_all(chosen(size, ('unixnu,rpm-ebs-status-v1', value)))[0]
