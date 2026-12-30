@@ -15,6 +15,7 @@ preamble = '''
 #include <string.h>
 #include "WindowSize.h"
 #include "RpmObservation.h"
+#include "RpmEbsCapture.h"
 #define DARWIN_INPUT_COUNT 2
 #define DARWIN_INPUT_RECORD_SIZE 32
 typedef uint8_t UINT8; typedef uint32_t UINT32; typedef uint64_t UINT64;
@@ -37,8 +38,9 @@ int parse(const UINT8 *tree, UINTN size, UINT64 *window, UINTN *excluded, UINTN 
   UINTN at = 0, ramdisk = MAX_UINTN, trust = MAX_UINTN, addon = MAX_UINTN, policy = MAX_UINTN;
   BOOLEAN packed = FALSE, debug = FALSE;
   UINTN usbdma = MAX_UINTN;
+  UINTN rpmebs = MAX_UINTN;
   *window = 0; *excluded = MAX_UINTN; *capacity = 0; *inputs = MAX_UINTN; *rpm = MAX_UINTN;
-  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &debug) && at == size;
+  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &rpmebs, &debug) && at == size;
 }
 '''
 

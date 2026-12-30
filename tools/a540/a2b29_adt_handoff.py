@@ -183,6 +183,7 @@ def bridge_source() -> str:
 #include <stddef.h>
 #include <string.h>
 #include "RpmObservation.h"
+#include "RpmEbsCapture.h"
 #include "WindowSize.h"
 
 #define DARWIN_INPUT_COUNT 2
@@ -234,6 +235,7 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   UINTN Ramdisk = MAX_UINTN, Trust = MAX_UINTN, Addon = MAX_UINTN, Policy = MAX_UINTN;
   UINTN Excluded = MAX_UINTN, Capacity = 0, Inputs = MAX_UINTN, UsbDma = MAX_UINTN;
   UINTN Observation = MAX_UINTN;
+  UINTN RpmEbs = MAX_UINTN;
   UINT64 Window = 0;
   BOOLEAN Packed = FALSE, Debug = FALSE;
   if (RpmOffset == NULL) return 0;
@@ -241,7 +243,7 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   if (Data == NULL || Size == 0) return 0;
   if (!AdtNode(Data, Size, &At, 0, 3, &Ramdisk, &Trust, &Addon, &Policy,
                &Window, &Packed, &Excluded, &Capacity, &Inputs, &UsbDma,
-               &Observation, &Debug) || At != Size)
+               &Observation, &RpmEbs, &Debug) || At != Size)
     return 0;
   if (Observation == MAX_UINTN) return 0;
   *RpmOffset = (UINT64)Observation;
