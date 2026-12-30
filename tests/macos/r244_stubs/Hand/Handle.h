@@ -84,12 +84,16 @@ typedef struct {
 } EFI_LOADED_IMAGE_PROTOCOL;
 
 typedef struct {
-  EFI_HANDLE Handle;
-  UINT64     EntryPoint;
+  UINT64                      Signature;
+  EFI_HANDLE                  Handle;
+  UINT64                      Type;
+  BOOLEAN                     Started;
+  UINT64                      EntryPoint;
+  EFI_LOADED_IMAGE_PROTOCOL   Info;
 } LOADED_IMAGE_PRIVATE_DATA;
 
 #define LOADED_IMAGE_PRIVATE_DATA_FROM_THIS(Loaded) \
-  ((LOADED_IMAGE_PRIVATE_DATA *)(Loaded))
+  ((LOADED_IMAGE_PRIVATE_DATA *)((UINT8 *)(Loaded) - offsetof(LOADED_IMAGE_PRIVATE_DATA, Info)))
 
 extern VOID *gDxeCoreImageHandle;
 extern VOID *gDxeCoreST;

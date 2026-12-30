@@ -64,6 +64,7 @@
 #define RPM_EBS_FAIL_LOAD_RECORD_REJECTED        20u
 #define RPM_EBS_FAIL_PROTOCOL_STATE              21u
 #define RPM_EBS_FAIL_PROTOCOL_NOT_READY          22u
+#define RPM_EBS_FAIL_STACK_RANGE                 23u
 
 #define RPM_EBS_DARWIN_RESULT_NONE               0u
 #define RPM_EBS_DARWIN_RESULT_COPIED             1u
