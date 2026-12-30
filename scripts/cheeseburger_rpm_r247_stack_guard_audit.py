@@ -127,23 +127,73 @@ def audit_compiled_dxecore(dxecore_efi: Path | None, dxecore_debug: Path | None,
         built = dxecore_efi.read_bytes()
         result["dxecore_efi_sha256"] = sha256_bytes(built)
         result["dxecore_efi_matches_fd"] = built == fd_dxecore
-    if dxecore_debug and dxecore_debug.is_file() and shutil.which("xcrun"):
-        nm = subprocess.run(["xcrun", "llvm-nm", "-n", str(dxecore_debug)], capture_output=True, text=True)
-        symbols = {}
-        if nm.returncode == 0:
-            for line in nm.stdout.splitlines():
-                parts = line.split()
-                if len(parts) >= 3:
-                    symbols[parts[2]] = parts[0]
-        wanted = ["RpmEbsResolvePrimaryStackRange", "RpmEbsR239AllocHook", "RpmEbsR239FreeHook",
-                  "RpmEbsR239FinishEbs", "mRpmEbsClosed", "mRpmEbsStackRangeValid",
-                  "mRpmEbsPrimaryStackBase", "mRpmEbsPrimaryStackSize"]
-        result["symbols"] = {name: symbols.get(name) for name in wanted}
-        result["all_symbols_present"] = all(symbols.get(name) for name in wanted)
-        # Check the compiled EarlyInit/HOB scanner contains the expected EDK2
-        # library call and stack failure code references in the linked image.
-        if symbols.get("RpmEbsR239EarlyInit") and symbols.get("RpmEbsResolvePrimaryStackRange"):
-            result["compiled_hob_scanner_present"] = True
+    if not (dxecore_debug and dxecore_debug.is_file() and shutil.which("xcrun")):
+        return result
+    nm = subprocess.run(["xcrun", "llvm-nm", "-n", str(dxecore_debug)], capture_output=True, text=True)
+    symbols: dict[str, int] = {}
+    ordered: list[tuple[int, str]] = []
+    if nm.returncode == 0:
+        for line in nm.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3:
+                try:
+                    address = int(parts[0], 16)
+                except ValueError:
+                    continue
+                symbols[parts[2]] = address
+                ordered.append((address, parts[2]))
+    ordered.sort()
+    def next_address(name: str) -> int | None:
+        address = symbols.get(name)
+        if address is None:
+            return None
+        for candidate, _ in ordered:
+            if candidate > address:
+                return candidate
+        return address + 0x1000
+    def disassemble(name: str) -> str:
+        address = symbols.get(name)
+        stop = next_address(name)
+        if address is None or stop is None:
+            return ""
+        cp = subprocess.run([
+            "xcrun", "llvm-objdump", "-d", "--no-show-raw-insn",
+            f"--start-address={address:#x}", f"--stop-address={stop:#x}", str(dxecore_debug)
+        ], capture_output=True, text=True)
+        return cp.stdout if cp.returncode == 0 else ""
+    wanted = ["RpmEbsR239EarlyInit", "RpmEbsR239AllocHook", "RpmEbsR239FreeHook",
+              "RpmEbsR239FinishEbs", "RpmEbsAllocGateCode", "GetHobList",
+              "mRpmEbsClosed", "mRpmEbsStackRangeValid", "mRpmEbsPrimaryStackBase",
+              "mRpmEbsPrimaryStackSize"]
+    result["symbols"] = {name: (hex(symbols[name]) if name in symbols else None) for name in wanted}
+    early = disassemble("RpmEbsR239EarlyInit")
+    alloc = disassemble("RpmEbsR239AllocHook")
+    free = disassemble("RpmEbsR239FreeHook")
+    finish = disassemble("RpmEbsR239FinishEbs")
+    gate = disassemble("RpmEbsAllocGateCode")
+    result["instruction_checks"] = {
+        "earlyinit_calls_GetHobList": "GetHobList" in early,
+        "earlyinit_has_pcd_geometry": all(token in early for token in ("#0x10000", "#0x7000", "#0xe40", "#0xe48", "#0xe38")),
+        "allochook_checks_closed_before_tracker": (
+            "#0xc78" in alloc and "#0xe50" in alloc and alloc.index("#0xc78") < alloc.index("#0xe50")
+        ),
+        "freehook_checks_closed_before_tracker": (
+            "#0xc78" in free and "#0xe50" in free and free.index("#0xc78") < free.index("#0xe50")
+        ),
+        "finish_sets_closed_before_active_check": (
+            "#0xc78" in finish and "#0xe74" in finish and finish.index("#0xc78") < finish.index("#0xe74")
+        ),
+        "allochook_uses_64k_not_2m_window": ("#0x10000" in alloc and "#0x200000" not in alloc),
+        "allochook_checked_frame_reads": all(re.search(pattern, alloc) is not None for pattern in (
+            r"ldr\s+x10, \[x4\]", r"ldr\s+x19, \[x14\]",
+            r"ldr\s+x15, \[x10\]", r"ldr\s+x20, \[x10\]",
+        )),
+        "gatecode_words_preserved": all(token in gate for token in (
+            "#0x120", "#0xd63f", "#0x2149", "#0xf940", "#0x3e2", "#0xaa08",
+            "#0x3e0", "#0x321e", "#0x423", "#0x1260", "#0x1100",
+        )),
+    }
+    result["all_instruction_checks_ok"] = all(result["instruction_checks"].values())
     return result
 
 
@@ -199,7 +249,11 @@ def main(argv: list[str] | None = None) -> int:
             "fd_ok": fd_report["ok"],
             "host_cpp_ok": host.get("ok") if host.get("attempted") else None,
             "host_cpp_asan_ubsan_ok": asan.get("ok") if asan.get("attempted") else None,
-            "compiled_dxecore_ok": (compiled.get("dxecore_efi_matches_fd") is True and compiled.get("all_symbols_present", True) is True),
+            "compiled_dxecore_ok": (
+                (compiled.get("dxecore_efi_matches_fd") is True and
+                 compiled.get("all_instruction_checks_ok") is True)
+                if compiled.get("dxecore_efi_provided") else None
+            ),
             "hardware_or_rpm_authorization": False,
         }
         report = {

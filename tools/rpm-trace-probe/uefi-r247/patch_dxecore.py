@@ -197,4 +197,4 @@ s = rep(
     "load hook",
 )
 write(image, s)
-print("R241_DXE_PATCH_OK")
+print("R247_DXE_PATCH_OK")
