@@ -63,9 +63,84 @@
 #define RPM_EBS_ALLOC_FAIL_BOOT_MISMATCH           18u
 #define RPM_EBS_ALLOC_FAIL_COUNT_READ              19u
 #define RPM_EBS_ALLOC_FAIL_SCALAR_READ             20u
+#define RPM_EBS_ALLOC_FAIL_GATE_CALLER0            21u
+#define RPM_EBS_ALLOC_FAIL_GATE_CALLER1            22u
+#define RPM_EBS_ALLOC_FAIL_GATE_CALLER2            23u
+#define RPM_EBS_ALLOC_FAIL_GATE_READ               24u
+
+/* Exact instruction words of the verified NpaDxe/DALSys allocation path. */
+#define RPM_EBS_ALLOC_DALSYS_ALLOC_RETURN_RVA      0x000036f0u
+#define RPM_EBS_ALLOC_NPA_WRAPPER_RETURN_RVA       0x00012040u
+#define RPM_EBS_ALLOC_NPA_WRAPPER_ENTRY_DELTA      0x00000024u
+#define RPM_EBS_ALLOC_GATE_DALSYS_M4              0xd63f0120u /* blr x9 at DALSys+0x36ec */
+#define RPM_EBS_ALLOC_GATE_DALSYS_M8              0xf9402149u /* ldr x9,[x10,#0x40] */
+#define RPM_EBS_ALLOC_GATE_DALSYS_M12             0xaa0803e2u /* mov x2,x8 */
+#define RPM_EBS_ALLOC_GATE_DALSYS_M16             0x321e03e0u /* mov w0,#4 */
+#define RPM_EBS_ALLOC_GATE_NPA_M4                 0x94000423u /* bl 0x130c8 at NpaDxe+0x1203c */
+#define RPM_EBS_ALLOC_GATE_NPA_M8                 0x910023e1u /* add x1,sp,#8 */
+#define RPM_EBS_ALLOC_GATE_NPA_M12                0x11001260u /* add w0,w19,#4 */
 
 typedef int (*RPM_EBS_ALLOC_READ32) (void *Context, RPM_ALLOC_U64 Address, RPM_ALLOC_U32 *Value);
 typedef int (*RPM_EBS_ALLOC_READ64) (void *Context, RPM_ALLOC_U64 Address, RPM_ALLOC_U64 *Value);
+
+/**
+  Verify that (Ra0, Ra1, Ra2) are the return addresses produced by the known
+  NpaDxe 0x1201c allocation wrapper calling DALSys 0x36c8 -> gBS->AllocatePool.
+
+  Only caller code words are read through Read32 (never data/stack here).
+  The DxeCore glue calls this before any frame read; the exact word checks make
+  it independent of image base while still proving the call chain point.
+**/
+static inline int
+RpmEbsAllocGateCode (
+  RPM_EBS_U64         Ra0,
+  RPM_EBS_U64         Ra1,
+  RPM_EBS_U64         Ra2,
+  RPM_EBS_ALLOC_READ32 Read32,
+  void               *Context,
+  RPM_EBS_U32        *FailureReason
+  )
+{
+  RPM_ALLOC_U32  Word;
+  RPM_EBS_U32    Raw;
+  RPM_EBS_U32    Imm;
+
+  if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_NONE; }
+  if ((Read32 == (RPM_EBS_ALLOC_READ32)0) || (Ra0 < 16u) || (Ra1 < 12u) ||
+      (Ra2 < 4u) || ((Ra0 & 3u) != 0u) || ((Ra1 & 3u) != 0u) || ((Ra2 & 3u) != 0u)) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_READ; }
+    return 0;
+  }
+  if ((Read32 (Context, Ra0 - 4u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_DALSYS_M4) ||
+      (Read32 (Context, Ra0 - 8u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_DALSYS_M8) ||
+      (Read32 (Context, Ra0 - 12u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_DALSYS_M12) ||
+      (Read32 (Context, Ra0 - 16u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_DALSYS_M16)) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_CALLER0; }
+    return 0;
+  }
+  if ((Read32 (Context, Ra1 - 4u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_NPA_M4) ||
+      (Read32 (Context, Ra1 - 8u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_NPA_M8) ||
+      (Read32 (Context, Ra1 - 12u, &Word) == 0) || (Word != RPM_EBS_ALLOC_GATE_NPA_M12)) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_CALLER1; }
+    return 0;
+  }
+  if (Read32 (Context, Ra2 - 4u, &Word) == 0) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_READ; }
+    return 0;
+  }
+  Raw = Word;
+  if ((Raw & 0xfc000000u) != 0x94000000u) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_CALLER2; }
+    return 0;
+  }
+  Imm = Raw & 0x03ffffffu;
+  if ((Imm & 0x02000000u) != 0u) { Imm |= 0xfc000000u; }
+  if ((Ra2 - 4u) + ((RPM_EBS_U64)Imm << 2) != (Ra1 - RPM_EBS_ALLOC_NPA_WRAPPER_ENTRY_DELTA)) {
+    if (FailureReason != (RPM_EBS_U32 *)0) { *FailureReason = RPM_EBS_ALLOC_FAIL_GATE_CALLER2; }
+    return 0;
+  }
+  return 1;
+}
 
 typedef struct {
   RPM_ALLOC_U32  Valid;

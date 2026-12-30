@@ -406,6 +406,47 @@ static void test_unproven_pointers_are_never_read_and_unknown_is_not_zero() {
   }
 }
 
+
+static void test_owner_gate_matches_actual_a_instruction_words() {
+  // Exact A words from DALSys 0x36e0..0x36f0, NpaDxe 0x12034..0x12040,
+  // and the three NpaDxe call sites of 0x1201c (0xdec4, 0xff50, 0xdf24).
+  FakeMemory mem;
+  const uint64_t ra0 = 0x00000000710036f0ull;
+  const uint64_t ra1 = 0x0000000070012040ull;
+  const uint64_t ra2_ctx = 0x000000007000dec8ull;
+  const uint64_t ra2_list = 0x000000007000ff54ull;
+  const uint64_t ra2_node = 0x000000007000df28ull;
+  mem.Write32(ra0 - 4u, 0xd63f0120u); mem.Write32(ra0 - 8u, 0xf9402149u);
+  mem.Write32(ra0 - 12u, 0xaa0803e2u); mem.Write32(ra0 - 16u, 0x321e03e0u);
+  mem.Write32(ra1 - 4u, 0x94000423u); mem.Write32(ra1 - 8u, 0x910023e1u);
+  mem.Write32(ra1 - 12u, 0x11001260u);
+  mem.Write32(ra2_ctx - 4u, 0x94001056u);   // bl 0x1201c from 0xdec4
+  mem.Write32(ra2_list - 4u, 0x94000833u);  // bl 0x1201c from 0xff50
+  mem.Write32(ra2_node - 4u, 0x9400103eu);  // bl 0x1201c from 0xdf24
+  uint32_t fail = 0;
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_ctx, FakeRead32, &mem, &fail) == 1);
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_list, FakeRead32, &mem, &fail) == 1);
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_node, FakeRead32, &mem, &fail) == 1);
+
+  // Wrong wrapper word / wrong RA0 word / wrong call target must fail closed.
+  mem.Write32(ra1 - 8u, 0x910023e2u);
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_ctx, FakeRead32, &mem, &fail) == 0);
+  assert(fail == RPM_EBS_ALLOC_FAIL_GATE_CALLER1);
+  mem.Write32(ra1 - 8u, 0x910023e1u);
+  mem.Write32(ra0 - 8u, 0xf9402148u);
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_ctx, FakeRead32, &mem, &fail) == 0);
+  assert(fail == RPM_EBS_ALLOC_FAIL_GATE_CALLER0);
+  mem.Write32(ra0 - 8u, 0xf9402149u);
+  mem.Write32(ra2_ctx - 4u, 0x94001055u);
+  assert(RpmEbsAllocGateCode(ra0, ra1, ra2_ctx, FakeRead32, &mem, &fail) == 0);
+  assert(fail == RPM_EBS_ALLOC_FAIL_GATE_CALLER2);
+  mem.Write32(ra2_ctx - 4u, 0x94001056u);
+  // Unmapped call word -> read failure, never a pass.
+  mem.Write32(ra2_node - 4u, 0x9400103eu);
+  assert(RpmEbsAllocGateCode(ra0, ra1, 0x0000000070000000ull, FakeRead32, &mem, &fail) == 0);
+  assert(fail == RPM_EBS_ALLOC_FAIL_GATE_READ);
+}
+
 static void test_ebs_retry_uses_fresh_generation_and_last_attempt() {
   FakeMemory mem;
   RPM_ALLOC_TRACKER t;
@@ -479,6 +520,7 @@ int main() {
   test_tracker_lifecycle_and_fail_closed();
   test_token_capture_and_allocation_validated_sampling();
   test_unproven_pointers_are_never_read_and_unknown_is_not_zero();
+  test_owner_gate_matches_actual_a_instruction_words();
   test_ebs_retry_uses_fresh_generation_and_last_attempt();
   std::puts("PASS: R2.38 passive allocation tracker and allocation-validated NPA EBS boundary prototype");
   return 0;

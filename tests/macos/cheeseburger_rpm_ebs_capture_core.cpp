@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "RpmEbsCapture.h"
+#include "RpmEbsCaptureProtocol.h"
+#include "RpmEbsHandoff.h"
 
 static constexpr uint64_t kNpaBase = 0x0000000070000000ull;
 static constexpr uint64_t kGlinkBase = 0x0000000070100000ull;
@@ -319,6 +321,118 @@ static void test_order_duplicates_identity_and_monotonic(const RPM_EBS_U8 npa[32
     assert((h.CaptureFailures & RPM_EBS_CAPTURE_FAIL_NON_MONOTONIC) != 0u);
 }
 
+
+static void test_glink_registered_entry_and_trampoline(const RPM_EBS_U8 npa[32],
+                                                       const RPM_EBS_U8 glink[32])
+{
+  assert(RPM_EBS_GLINK_CALLBACK_RVA == 0x1464u);
+  assert(RPM_EBS_GLINK_ENTRY_RVA == 0x1464u);
+  assert(RPM_EBS_GLINK_BODY_RVA == 0x4c18u);
+  assert(RpmEbsGlinkEntryIsTrampoline(0x14000dedu) == 1u);
+  assert(RpmEbsGlinkEntryIsTrampoline(0x00000000u) == 0u);
+  // The existing standard builder uses RPM_EBS_GLINK_CALLBACK_RVA and must
+  // continue to represent the registered entry (0x1464), not the body.
+  RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
+  RPM_EBS_ASSESSMENT a;
+  build_standard(record, true, empty_reads(), npa, glink);
+  assert(RpmEbsCaptureAssess(record, kBootNonce, npa, glink, &a) == 1u);
+  assert(a.CaptureComplete == 1u && a.CallbackOrderNpaBeforeGlink == 1u);
+}
+
+static void test_allocation_generation_and_failure_events(const RPM_EBS_U8 npa[32],
+                                                          const RPM_EBS_U8 glink[32])
+{
+  const RPM_EBS_READ_SET empty = empty_reads();
+  RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
+  RPM_EBS_ASSESSMENT a;
+
+  init_record(record, npa, glink);
+  assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryAllocation(record, 1u, RPM_EBS_STAGE_NPA_BEFORE, 101u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u, &empty, 7u, 99u) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryAllocation(record, 1u, RPM_EBS_STAGE_NPA_AFTER, 102u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u, &empty, 7u, 99u) == 1u);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 103u, nullptr);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_AFTER, 104u, nullptr);
+  assert(RpmEbsCaptureFinishAttempt(record, 1u, 1u, 110u, 0u) == 1u);
+  assert(RpmEbsCaptureSeal(record) == 1u);
+  assert(RpmEbsCaptureAssess(record, kBootNonce, npa, glink, &a) == 1u);
+  assert(a.NpaAllocationVerified == 1u && a.NpaAfterSnapshotValid == 1u);
+  RPM_EBS_EVENT ev;
+  assert(RpmEbsCaptureReadEvent(record, 1u, &ev) == 1u);
+  assert((ev.Flags & RPM_EBS_EVENT_FLAG_ALLOCATION_VERIFIED) != 0u);
+  assert(ev.AllocationGeneration == 7u && ev.AllocationSequence == 99u);
+
+  // Different generation between before/after: snapshots stay valid but the
+  // allocation identity is NOT accepted as verified.
+  init_record(record, npa, glink);
+  assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryAllocation(record, 1u, RPM_EBS_STAGE_NPA_BEFORE, 101u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u, &empty, 7u, 99u) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryAllocation(record, 1u, RPM_EBS_STAGE_NPA_AFTER, 102u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u, &empty, 8u, 100u) == 1u);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 103u, nullptr);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_AFTER, 104u, nullptr);
+  assert(RpmEbsCaptureFinishAttempt(record, 1u, 1u, 110u, 0u) == 1u);
+  assert(RpmEbsCaptureSeal(record) == 1u);
+  assert(RpmEbsCaptureAssess(record, kBootNonce, npa, glink, &a) == 1u);
+  assert(a.NpaAllocationVerified == 0u && a.NpaAfterSnapshotValid == 1u);
+
+  // Explicit ownership failure: no snapshot, raw counts UNKNOWN, specific reason.
+  init_record(record, npa, glink);
+  assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryFailure(record, 1u, RPM_EBS_STAGE_NPA_BEFORE, 101u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u,
+      RPM_EBS_FAILURE_OWNER_UNVERIFIED) == 1u);
+  assert(RpmEbsCaptureRecordBoundaryAllocation(record, 1u, RPM_EBS_STAGE_NPA_AFTER, 102u,
+      kNpaBase, kNpaBase + RPM_EBS_NPA_CALLBACK_RVA, 1u, &empty, 7u, 99u) == 1u);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 103u, nullptr);
+  boundary(record, 1u, RPM_EBS_STAGE_GLINK_AFTER, 104u, nullptr);
+  assert(RpmEbsCaptureFinishAttempt(record, 1u, 1u, 110u, 0u) == 1u);
+  assert(RpmEbsCaptureSeal(record) == 1u);
+  assert(RpmEbsCaptureReadEvent(record, 1u, &ev) == 1u);
+  assert(ev.FailureReason == RPM_EBS_FAILURE_OWNER_UNVERIFIED);
+  assert((ev.Flags & RPM_EBS_EVENT_FLAG_SNAPSHOT_VALID) == 0u);
+  for (unsigned i = 0; i < 4u; i++) assert(ev.CountFirst[i] == RPM_EBS_CAPTURE_COUNT_UNKNOWN);
+  assert(RpmEbsCaptureAssess(record, kBootNonce, npa, glink, &a) == 1u);
+  assert(a.NpaBeforeSnapshotValid == 0u);
+  assert((a.Blockers & RPM_EBS_BLOCK_NPA_PRE_SNAPSHOT) != 0u);
+  assert(a.NpaAllocationVerified == 0u);
+}
+
+static void test_handoff_validate_and_copy(const RPM_EBS_U8 npa[32], const RPM_EBS_U8 glink[32])
+{
+  RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
+  RPM_EBS_U8 dest[RPM_EBS_CAPTURE_SIZE];
+  build_standard(record, true, empty_reads(), npa, glink);
+  RPM_EBS_CAPTURE_PROTOCOL proto = {};
+  proto.Signature = RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE;
+  proto.Version = RPM_EBS_CAPTURE_PROTOCOL_VERSION;
+  proto.Size = RPM_EBS_CAPTURE_SIZE;
+  proto.RecordAddress = (RPM_EBS_P_U64)(unsigned long long)(std::uintptr_t)record;
+  proto.BootNonce = kBootNonce;
+  std::memset(dest, 0xa5, sizeof(dest));
+  assert(RpmEbsHandoffValidateAndCopy(dest, sizeof(dest), &proto, record) == 1u);
+  assert(std::memcmp(dest, record, sizeof(dest)) == 0);
+
+  // Tampered sealed record: zero destination, reject.
+  RPM_EBS_U8 bad[RPM_EBS_CAPTURE_SIZE];
+  std::memcpy(bad, record, sizeof(bad)); bad[300] ^= 0x5au;
+  std::memset(dest, 0xa5, sizeof(dest));
+  assert(RpmEbsHandoffValidateAndCopy(dest, sizeof(dest), &proto, bad) == 0u);
+  for (unsigned i = 0; i < sizeof(dest); i++) assert(dest[i] == 0u);
+
+  // Wrong boot nonce: reject.
+  proto.BootNonce = kBootNonce + 1u;
+  assert(RpmEbsHandoffValidateAndCopy(dest, sizeof(dest), &proto, record) == 0u);
+  proto.BootNonce = kBootNonce;
+
+  // Unsealed record: reject.
+  init_record(bad, npa, glink);
+  assert(RpmEbsCaptureBeginAttempt(bad, 1u, 100u) == 1u);
+  assert(RpmEbsHandoffValidateAndCopy(dest, sizeof(dest), &proto, bad) == 0u);
+}
+
 int main()
 {
     RPM_EBS_U8 npa[32];
@@ -329,6 +443,9 @@ int main()
     test_snapshot_failures_never_become_zero(npa, glink);
     test_missing_corrupt_cross_boot_and_retry(npa, glink);
     test_order_duplicates_identity_and_monotonic(npa, glink);
+    test_glink_registered_entry_and_trampoline(npa, glink);
+    test_allocation_generation_and_failure_events(npa, glink);
+    test_handoff_validate_and_copy(npa, glink);
     std::puts("PASS: R2.37 RPM EBS capture record, queue snapshot, retry and validation regressions");
     return 0;
 }

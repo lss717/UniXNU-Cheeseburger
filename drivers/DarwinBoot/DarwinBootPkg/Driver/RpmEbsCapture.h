@@ -23,7 +23,14 @@
 #define RPM_EBS_NPA_IMAGE_SIZE                   0x0001b000u
 #define RPM_EBS_GLINK_IMAGE_SIZE                 0x0000c000u
 #define RPM_EBS_NPA_CALLBACK_RVA                 0x00001548u
-#define RPM_EBS_GLINK_CALLBACK_RVA               0x00004c18u
+/* DxeCore invokes the Event->NotifyFunction registered by GlinkDxe, which is
+   ImageBase+0x1464: a 4-byte 'b 0x4c18' trampoline to the real GLINK cleanup
+   body at ImageBase+0x4c18. The capture records the registered entry; R2.39
+   audits verify the trampoline and the audit/validation use the entry. */
+#define RPM_EBS_GLINK_ENTRY_RVA                  0x00001464u
+#define RPM_EBS_GLINK_BODY_RVA                   0x00004c18u
+#define RPM_EBS_GLINK_TRAMPOLINE_WORD            0x14000dedu
+#define RPM_EBS_GLINK_CALLBACK_RVA               RPM_EBS_GLINK_ENTRY_RVA
 #define RPM_EBS_NPA_MQ_POINTER_RVA               0x00018c00u
 #define RPM_EBS_NPA_MQ_CONTEXT_SIZE              0x00000028u
 #define RPM_EBS_NPA_LIST_HEADER_SIZE             0x00000018u
@@ -56,6 +63,7 @@
 #define RPM_EBS_EVENT_FLAG_SNAPSHOT_VALID        0x00000020u
 #define RPM_EBS_EVENT_FLAG_QUEUE_STABLE          0x00000040u
 #define RPM_EBS_EVENT_FLAG_SCALAR_STABLE         0x00000080u
+#define RPM_EBS_EVENT_FLAG_ALLOCATION_VERIFIED   0x00000100u
 
 #define RPM_EBS_FAILURE_NONE                     0u
 #define RPM_EBS_FAILURE_CONTEXT_INVALID          1u
@@ -65,6 +73,11 @@
 #define RPM_EBS_FAILURE_SCALAR_CHANGED           5u
 #define RPM_EBS_FAILURE_SNAPSHOT_NOT_ATTEMPTED   6u
 #define RPM_EBS_FAILURE_CALLBACK_IDENTITY        7u
+#define RPM_EBS_FAILURE_ALLOCATION_UNVERIFIED    8u
+#define RPM_EBS_FAILURE_OWNER_UNVERIFIED         9u
+#define RPM_EBS_FAILURE_TOKEN_STALE              10u
+#define RPM_EBS_FAILURE_READ_FAILED              11u
+#define RPM_EBS_FAILURE_STAGE_INVALID            12u
 
 #define RPM_EBS_CAPTURE_FAIL_OVERFLOW            0x00000001u
 #define RPM_EBS_CAPTURE_FAIL_NON_MONOTONIC       0x00000002u
@@ -99,6 +112,14 @@ typedef unsigned char       RPM_EBS_U8;
 typedef unsigned short      RPM_EBS_U16;
 typedef unsigned int        RPM_EBS_U32;
 typedef unsigned long long  RPM_EBS_U64;
+
+static inline RPM_EBS_U32
+RpmEbsGlinkEntryIsTrampoline (
+  RPM_EBS_U32 Word
+  )
+{
+  return (Word == RPM_EBS_GLINK_TRAMPOLINE_WORD) ? 1u : 0u;
+}
 
 typedef struct {
   RPM_EBS_U32  ContextValid;
@@ -170,6 +191,8 @@ typedef struct {
   RPM_EBS_U32  ScalarValidMask;
   RPM_EBS_U32  ScalarStableMask;
   RPM_EBS_U32  FailureReason;
+  RPM_EBS_U32  AllocationGeneration;
+  RPM_EBS_U32  AllocationSequence;
 } RPM_EBS_EVENT;
 
 typedef struct {
@@ -184,6 +207,7 @@ typedef struct {
   RPM_EBS_U32  NpaBeforeSnapshotValid;
   RPM_EBS_U32  NpaAfterSnapshotValid;
   RPM_EBS_U32  NpaContextStable;
+  RPM_EBS_U32  NpaAllocationVerified;
   RPM_EBS_U32  NpaBeforeCounts[4];
   RPM_EBS_U32  NpaAfterCounts[4];
   RPM_EBS_U32  NpaWaiterActivity;
@@ -238,6 +262,8 @@ typedef struct {
 #define RPM_EBS_EVT_SCALAR_STABLE_MASK           108u
 #define RPM_EBS_EVT_FAILURE_REASON               112u
 #define RPM_EBS_EVT_RESERVED                     116u
+#define RPM_EBS_EVT_ALLOCATION_GENERATION        120u
+#define RPM_EBS_EVT_ALLOCATION_SEQUENCE          124u
 
 static inline RPM_EBS_U16
 RpmEbsLoad16 (
@@ -456,6 +482,8 @@ RpmEbsCaptureReadEvent (
   Event->ScalarValidMask   = RpmEbsLoad32 (Raw + RPM_EBS_EVT_SCALAR_VALID_MASK);
   Event->ScalarStableMask  = RpmEbsLoad32 (Raw + RPM_EBS_EVT_SCALAR_STABLE_MASK);
   Event->FailureReason     = RpmEbsLoad32 (Raw + RPM_EBS_EVT_FAILURE_REASON);
+  Event->AllocationGeneration = RpmEbsLoad32 (Raw + RPM_EBS_EVT_ALLOCATION_GENERATION);
+  Event->AllocationSequence   = RpmEbsLoad32 (Raw + RPM_EBS_EVT_ALLOCATION_SEQUENCE);
   return 1;
 }
 static inline void
@@ -596,7 +624,7 @@ RpmEbsCaptureEffectiveCount (
 }
 
 static inline RPM_EBS_U32
-RpmEbsCaptureAppendEvent (
+RpmEbsCaptureAppendEventEx (
   RPM_EBS_U8   *Record,
   RPM_EBS_U32   Attempt,
   RPM_EBS_U32   Stage,
@@ -606,7 +634,9 @@ RpmEbsCaptureAppendEvent (
   RPM_EBS_U64   CallbackAddress,
   RPM_EBS_U64   MqContext,
   const RPM_EBS_SNAPSHOT  *Snapshot,
-  RPM_EBS_U32   FailureReason
+  RPM_EBS_U32   FailureReason,
+  RPM_EBS_U32   AllocationGeneration,
+  RPM_EBS_U32   AllocationSequence
   )
 {
   RPM_EBS_U8  *Raw;
@@ -676,11 +706,33 @@ RpmEbsCaptureAppendEvent (
     RpmEbsStore32 (Raw + RPM_EBS_EVT_SCALAR_STABLE_MASK, 0u);
   }
   RpmEbsStore32 (Raw + RPM_EBS_EVT_FAILURE_REASON, FailureReason);
+  RpmEbsStore32 (Raw + RPM_EBS_EVT_ALLOCATION_GENERATION, AllocationGeneration);
+  RpmEbsStore32 (Raw + RPM_EBS_EVT_ALLOCATION_SEQUENCE, AllocationSequence);
   RpmEbsStore32 (Record + RPM_EBS_HDR_EVENT_COUNT, Count + 1u);
   RpmEbsStore32 (Record + RPM_EBS_HDR_NEXT_SEQUENCE, Sequence + 1u);
   RpmEbsStore64 (Record + RPM_EBS_HDR_LAST_TICK, Tick);
   return 1;
 }
+
+static inline RPM_EBS_U32
+RpmEbsCaptureAppendEvent (
+  RPM_EBS_U8   *Record,
+  RPM_EBS_U32   Attempt,
+  RPM_EBS_U32   Stage,
+  RPM_EBS_U32   Flags,
+  RPM_EBS_U64   Tick,
+  RPM_EBS_U64   ImageBase,
+  RPM_EBS_U64   CallbackAddress,
+  RPM_EBS_U64   MqContext,
+  const RPM_EBS_SNAPSHOT  *Snapshot,
+  RPM_EBS_U32   FailureReason
+  )
+{
+  return RpmEbsCaptureAppendEventEx (Record, Attempt, Stage, Flags, Tick,
+                                     ImageBase, CallbackAddress, MqContext,
+                                     Snapshot, FailureReason, 0u, 0u);
+}
+
 static inline RPM_EBS_U32
 RpmEbsCaptureInit (
   RPM_EBS_U8   *Record,
@@ -763,7 +815,7 @@ RpmEbsCaptureBeginAttempt (
 }
 
 static inline RPM_EBS_U32
-RpmEbsCaptureRecordBoundary (
+RpmEbsCaptureRecordBoundaryInternal (
   RPM_EBS_U8   *Record,
   RPM_EBS_U32   Attempt,
   RPM_EBS_U32   Stage,
@@ -771,7 +823,10 @@ RpmEbsCaptureRecordBoundary (
   RPM_EBS_U64   ImageBase,
   RPM_EBS_U64   CallbackAddress,
   RPM_EBS_U32   ImageIdentityOk,
-  const RPM_EBS_READ_SET *Reads
+  const RPM_EBS_READ_SET *Reads,
+  RPM_EBS_U32   FailureOverride,
+  RPM_EBS_U32   AllocationGeneration,
+  RPM_EBS_U32   AllocationSequence
   )
 {
   RPM_EBS_HEADER   Header;
@@ -830,6 +885,26 @@ RpmEbsCaptureRecordBoundary (
     Snapshot.SnapshotValid     = 0;
     SnapshotPtr = &Snapshot;
   }
+  if ((FailureOverride != RPM_EBS_FAILURE_NONE) && (IdentityOk != 0u)) {
+    RPM_EBS_U32 UnknownIndex;
+    RpmEbsZero ((RPM_EBS_U8 *)&Snapshot, sizeof (Snapshot));
+    for (UnknownIndex = 0; UnknownIndex < 4u; UnknownIndex++) {
+      Snapshot.CountFirst[UnknownIndex]  = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+      Snapshot.CountSecond[UnknownIndex] = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+    }
+    Snapshot.WaiterFirst       = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+    Snapshot.WaiterSecond      = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+    Snapshot.MessageIdFirst    = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+    Snapshot.MessageIdSecond   = RPM_EBS_CAPTURE_COUNT_UNKNOWN;
+    Snapshot.ContextValid      = 0;
+    Snapshot.QueueValidMask    = 0;
+    Snapshot.QueueStableMask   = 0;
+    Snapshot.ScalarValidMask   = 0;
+    Snapshot.ScalarStableMask  = 0;
+    Snapshot.FailureReason     = FailureOverride;
+    Snapshot.SnapshotValid     = 0;
+    SnapshotPtr = &Snapshot;
+  }
 
   Flags = 0u;
   if (IdentityOk != 0u) { Flags |= RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK; }
@@ -850,12 +925,79 @@ RpmEbsCaptureRecordBoundary (
     Failure = RPM_EBS_FAILURE_SNAPSHOT_NOT_ATTEMPTED;
   }
 
+  if ((AllocationGeneration != 0u) && (AllocationSequence != 0u) &&
+      (IdentityOk != 0u) && (FailureOverride == RPM_EBS_FAILURE_NONE) &&
+      (SnapshotPtr != (RPM_EBS_SNAPSHOT *)0) && (Snapshot.SnapshotValid != 0u)) {
+    Flags |= RPM_EBS_EVENT_FLAG_ALLOCATION_VERIFIED;
+  } else {
+    AllocationGeneration = 0u;
+    AllocationSequence = 0u;
+  }
   Used = RpmEbsLoad32 (Record + RPM_EBS_HDR_ATTEMPTS_USED);
   if (Attempt != Used) { return 0; }
-  return RpmEbsCaptureAppendEvent (
+  return RpmEbsCaptureAppendEventEx (
            Record, Attempt, Stage, Flags, Tick, ImageBase, CallbackAddress,
            (SnapshotPtr != (RPM_EBS_SNAPSHOT *)0) ? Snapshot.Context : 0u,
-           SnapshotPtr, Failure);
+           SnapshotPtr, Failure, AllocationGeneration, AllocationSequence);
+}
+
+static inline RPM_EBS_U32
+RpmEbsCaptureRecordBoundary (
+  RPM_EBS_U8   *Record,
+  RPM_EBS_U32   Attempt,
+  RPM_EBS_U32   Stage,
+  RPM_EBS_U64   Tick,
+  RPM_EBS_U64   ImageBase,
+  RPM_EBS_U64   CallbackAddress,
+  RPM_EBS_U32   ImageIdentityOk,
+  const RPM_EBS_READ_SET *Reads
+  )
+{
+  return RpmEbsCaptureRecordBoundaryInternal (Record, Attempt, Stage, Tick,
+                                              ImageBase, CallbackAddress,
+                                              ImageIdentityOk, Reads,
+                                              RPM_EBS_FAILURE_NONE, 0u, 0u);
+}
+
+static inline RPM_EBS_U32
+RpmEbsCaptureRecordBoundaryAllocation (
+  RPM_EBS_U8   *Record,
+  RPM_EBS_U32   Attempt,
+  RPM_EBS_U32   Stage,
+  RPM_EBS_U64   Tick,
+  RPM_EBS_U64   ImageBase,
+  RPM_EBS_U64   CallbackAddress,
+  RPM_EBS_U32   ImageIdentityOk,
+  const RPM_EBS_READ_SET *Reads,
+  RPM_EBS_U32   AllocationGeneration,
+  RPM_EBS_U32   AllocationSequence
+  )
+{
+  return RpmEbsCaptureRecordBoundaryInternal (Record, Attempt, Stage, Tick,
+                                              ImageBase, CallbackAddress,
+                                              ImageIdentityOk, Reads,
+                                              RPM_EBS_FAILURE_NONE,
+                                              AllocationGeneration,
+                                              AllocationSequence);
+}
+
+static inline RPM_EBS_U32
+RpmEbsCaptureRecordBoundaryFailure (
+  RPM_EBS_U8   *Record,
+  RPM_EBS_U32   Attempt,
+  RPM_EBS_U32   Stage,
+  RPM_EBS_U64   Tick,
+  RPM_EBS_U64   ImageBase,
+  RPM_EBS_U64   CallbackAddress,
+  RPM_EBS_U32   ImageIdentityOk,
+  RPM_EBS_U32   FailureReason
+  )
+{
+  return RpmEbsCaptureRecordBoundaryInternal (Record, Attempt, Stage, Tick,
+                                              ImageBase, CallbackAddress,
+                                              ImageIdentityOk,
+                                              (const RPM_EBS_READ_SET *)0,
+                                              FailureReason, 0u, 0u);
 }
 
 static inline RPM_EBS_U32
@@ -1205,6 +1347,13 @@ RpmEbsCaptureAssess (
     Assessment->Blockers |= RPM_EBS_BLOCK_NPA_POST_SNAPSHOT;
   }
 
+  if (((NpaBefore.Flags & RPM_EBS_EVENT_FLAG_ALLOCATION_VERIFIED) != 0u) &&
+      ((NpaAfter.Flags & RPM_EBS_EVENT_FLAG_ALLOCATION_VERIFIED) != 0u) &&
+      (NpaBefore.AllocationGeneration != 0u) &&
+      (NpaBefore.AllocationGeneration == NpaAfter.AllocationGeneration) &&
+      (NpaBefore.AllocationSequence == NpaAfter.AllocationSequence)) {
+    Assessment->NpaAllocationVerified = 1u;
+  }
   Assessment->NpaDrainProven = 0u;
   Assessment->RemoteResetProven = 0u;
   Assessment->GlobalExclusionProven = 0u;
