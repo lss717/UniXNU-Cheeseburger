@@ -1227,9 +1227,8 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     return block
 
 
-def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
-                    max_block_gap: int = 1_000_000) -> dict[str, Any]:
-    logical_lines = normalize_capture_lines(raw)
+def parse_logical_lines(logical_lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Parse normalized logical lines while preserving optional provenance."""
     parsed: list[dict[str, Any]] = []
     for logical in logical_lines:
         entry = parse_capture_line(logical)
@@ -1237,8 +1236,14 @@ def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
             if parsed and parsed[-1].get("kind") != "_break":
                 parsed.append({"kind": "_break"})
             continue
+        if logical.get("frame_lines"):
+            entry["frame_lines"] = list(logical["frame_lines"])
         parsed.append(entry)
+    return parsed
 
+
+def group_parsed_lines(parsed: list[dict[str, Any]], *,
+                       max_block_gap: int = 1_000_000) -> list[list[dict[str, Any]]]:
     groups: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     last_timestamp: int | None = None
@@ -1260,11 +1265,30 @@ def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
             last_timestamp = timestamp
     if current:
         groups.append(current)
+    return groups
 
+
+def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
+                    max_block_gap: int = 1_000_000) -> dict[str, Any]:
+    logical_lines = normalize_capture_lines(raw)
+    parsed = parse_logical_lines(logical_lines)
+    groups = group_parsed_lines(parsed, max_block_gap=max_block_gap)
     blocks = [_interpret_block(group, index + 1) for index, group in enumerate(groups)]
+    for block in blocks:
+        block["semantic_acceptance_ready"] = block["acceptance_ready"]
+        block["source_consistency"] = {
+            "checked": False,
+            "source_consistent": None,
+            "single_capture_ready": False,
+            "reason": "plain_text_mode_has_no_uxnl1_frame_metadata",
+        }
+        block["single_capture_ready"] = False
     marker_match = SYNTHETIC_MARKER_RE.search(raw[:4096].decode("utf-8", "replace"))
     return {
         "schema": SCHEMA,
+        "tool": "cheeseburger_cb_rebs_interpret.py",
+        "input_mode": "text_semantic_only",
+        "source_consistency_checked": False,
         "source": source_name,
         "bytes": len(raw),
         "sha256": sha256_bytes(raw),
@@ -1273,6 +1297,9 @@ def interpret_bytes(raw: bytes, *, source_name: str = "<bytes>",
         "block_count": len(blocks),
         "capture_valid_block_count": sum(1 for b in blocks if b["capture_valid"]),
         "acceptance_ready_block_count": sum(1 for b in blocks if b["acceptance_ready"]),
+        "semantic_acceptance_ready_block_count": sum(1 for b in blocks if b["acceptance_ready"]),
+        "source_consistent_block_count": 0,
+        "single_capture_ready_block_count": 0,
         "blocks": blocks,
     }
 
@@ -1353,6 +1380,9 @@ def build_report(paths: Iterable[Path], *, max_block_gap: int = 1_000_000,
         "total_blocks": sum(f["block_count"] for f in files),
         "total_capture_valid_blocks": sum(f["capture_valid_block_count"] for f in files),
         "total_acceptance_ready_blocks": sum(f["acceptance_ready_block_count"] for f in files),
+        "input_mode": "text_semantic_only",
+        "source_consistency_checked": False,
+        "total_single_capture_ready_blocks": 0,
         "nonce_boundary_review": nonce_boundary_review(repo_root),
     }
 
@@ -1371,6 +1401,16 @@ def format_human(report: dict[str, Any]) -> str:
         f"{report['total_capture_valid_blocks']} capture-valid, "
         f"{report['total_acceptance_ready_blocks']} acceptance-ready"
     )
+    mode = report.get("input_mode", "text_semantic_only")
+    if mode == "text_semantic_only":
+        out.append(
+            "Input mode: text_semantic_only (plain text has no UXNL1 frame metadata; "
+            "acceptance_ready is semantic only, not source consistency)"
+        )
+    else:
+        out.append(
+            f"Input mode: {mode} (semantic fields and frame-source provenance are separate)"
+        )
     for f in report["files"]:
         out.append("")
         out.append(
@@ -1398,8 +1438,25 @@ def format_human(report: dict[str, Any]) -> str:
                 f"allocation_verified={_fmt_bool(b['allocation_verified'])} "
                 f"handoff_status_valid={_fmt_bool(b['handoff_status_valid'])} "
                 f"status_clean={_fmt_bool(b['status_clean'])} "
-                f"acceptance_ready={_fmt_bool(b['acceptance_ready'])}"
+                f"acceptance_ready={_fmt_bool(b['acceptance_ready'])} "
+                f"single_capture_ready={_fmt_bool(b.get('single_capture_ready'))}"
             )
+            provenance = b.get("source_consistency") or {}
+            if provenance.get("checked"):
+                out.append(
+                    "    source_consistency: "
+                    f"checked=yes source_consistent={_fmt_bool(provenance.get('source_consistent'))} "
+                    f"single_capture_ready={_fmt_bool(b.get('single_capture_ready'))} "
+                    f"frame_jsonl_lines={provenance.get('frame_jsonl_line_start')}-"
+                    f"{provenance.get('frame_jsonl_line_end')} "
+                    f"sequences={provenance.get('sequence_start')}.."
+                    f"{provenance.get('sequence_end')}"
+                )
+            else:
+                out.append(
+                    "    source_consistency=not checked (plain text lacks UXNL1 "
+                    "boot_id/sequence/dropped_bytes/payload frame mapping)"
+                )
 
             slot = b.get("slot")
             if slot:

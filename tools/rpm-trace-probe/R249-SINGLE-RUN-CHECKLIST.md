@@ -1,49 +1,67 @@
-# R2.48 单次 RAM-only 上机待测清单（R2.49 离线判定版）
+# R2.48 单次 RAM-only 上机待测清单（R2.50 帧级判定版）
 
-本清单只供用户明确授权后的**一次**临时启动使用；本仓库本轮没有执行任何手机命令，也没有生成或重打镜像。
+本清单只供用户明确授权后的**一次**临时启动使用；本轮没有执行任何手机命令、采集或重新打包。
 
 ## 1. 上机前校验
 
 - 镜像：`E:/WindowsData/Project/ios16/img/ab-runs/r248-npa-token-20261231/cheeseburger-r248-A-rebs.img`
-  - 大小 `81,383,424` B
-  - SHA-256 `2dbf8170d1ce5ecca4f4f9f0ec094a551c42f5a774407132c5a5a1264821f377`
-- FD：`2c69efd5749672cd30b7ba15092046edd073432c5230d07c7a629939943cb75c`
-- DxeCore：`2fecaf3ec7eeef874f8813a91e31f3f1279c589860f53348fa35f103fe96eb44`
-- 运行前执行包审计，必须全部为 true：
-  `python scripts/cheeseburger_rpm_r248_package_audit.py --run-dir E:/WindowsData/Project/ios16/img/ab-runs/r248-npa-token-20261231`
-- 确认回退镜像仍为 R2.47 `7a2477b7d8adcd7a220570140fac77e27829c6019ebf8f4a50249ea3d8ccea9c`，不要使用 B-main 或 R3/production 路径。
-- 只允许一次 `fastboot boot` 临时启动；不刷写、不清 userdata、不重启 B、不发 RPM/SCM/SSR。
+  - 大小 `81,383,424` B；SHA-256 `2dbf8170d1ce5ecca4f4f9f0ec094a551c42f5a774407132c5a5a1264821f377`
+- FD `2c69efd5749672cd30b7ba15092046edd073432c5230d07c7a629939943cb75c`；DxeCore `2fecaf3ec7eeef874f8813a91e31f3f1279c589860f53348fa35f103fe96eb44`
+- 运行 `python scripts/cheeseburger_rpm_r248_package_audit.py --run-dir E:/WindowsData/Project/ios16/img/ab-runs/r248-npa-token-20261231`，必须全 true。
+- 确认 R2.41 `f25871aa...` 与 R2.32a `d363ff96...` 回退仍在；不要使用 B-main 或 R3/production 路径。
 
-## 2. 采集
+## 2. 采集时必须保存的原始文件
 
-- 使用单次启动的完整 COM/串口原始日志，保留 `t=` 前缀和传输层 `tx=<n>` 标记；不要手工编辑、拼接或合并不同启动的日志。
-- 启动参数必须保留 `cb-rebs=1`、`cufsroot=1`、`offline-scaler-cpu=1`、`sheng-data-persist=2`。
-- 若串口出现换行但没有 `tx=` 标记，原始日志不可直接拼接；先保存原始文件并按下面判定器原样回放。
-
-## 3. 日志判定命令
+每次启动使用独立文件名，并同时保存 raw UXNL1 字节流（现有采集器会另外写文本、`.jsonl` 侧车和 `.events.jsonl`）：
 
 ```powershell
-python scripts/cheeseburger_cb_rebs_interpret.py <原始COM日志> --json > r249-judge.json
-python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); print('blocks',d['block_count'],'valid',d['capture_valid_block_count'],'ready',d['acceptance_ready_block_count']); print([(b['status'].get('first_failure'),b['status'].get('final_failure'),b['allocation_verified'],b['blockers']['hex']) for b in d['blocks'] if b.get('status')])" r249-judge.json
+python ./unixnu log com COM11 --seconds 180 --output E:\...\r250-capture.log --raw-output E:\...\r250-capture.raw
 ```
 
-判定单个块 ready 必须同时满足：
+保留以下文件，不要手工裁剪、拼接或合并不同启动：
 
-- `block_count == 1`、`capture_valid_block_count == 1`、`acceptance_ready_block_count == 1`
-- `acceptance_ready == true`，`contradictions == []`、`reasons == []`、`warnings == []`
-- `status.stage == 13`、`status.first_failure == 0`、`status.final_failure == 0`
-- `allocation_verified == true`，`blockers.hex == "00700000"`（只允许永久不可观测的 remote/last-access/global-exclusion 三项）
-- `callback_order` 为 `npa_before_glink` 或 `glink_before_npa`；两个顺序均为有效结果，不要求固定顺序
-- `tx=<n>` 标记跨行时 parser 能重连为同一逻辑行；`ctx=1` 是真实字段，不是传输标记。
+- `r250-capture.raw`：原始 UXNL1 帧字节流（用于 CRC 与 JSONL 逐帧复核）
+- `r250-capture.log`：纯文本（仅可作语义诊断）
+- `r250-capture.log.jsonl`：逐帧 `boot_id/sequence/dropped_bytes/type/flags/payload_b64` 侧车
+- `r250-capture.log.events.jsonl`：采集器连接/断开/端口变化事件
 
-## 4. 失败分支与停止条件
+## 3. 单次来源与语义联合判定
 
-出现任一项立即停止并保存原始日志，不重试、不追加实验：
+```powershell
+python scripts/cheeseburger_cb_rebs_capture.py `
+  E:\...\r250-capture.log.jsonl `
+  --raw-frames E:\...\r250-capture.raw `
+  --events-jsonl E:\...\r250-capture.log.events.jsonl `
+  --json --require-single-capture > r250-judge.json
+```
 
-- 无 `CB-REBS`、`no-chosen`、slot/status 缺失、记录未 seal、事件数不足或行被截断；
-- `status.fail != 0`（特别是 `STACK_RANGE=23`、`LOAD_RECORD_REJECTED=20`）、`status.final_failure != 0` 或 `efail` 缺失；
-- `allocation_verified=false`，BEFORE 捕获失败，回调中释放重分配，`CONTEXT_CHANGED`，`NPA_UNFINISHED`，或任何额外 blocker；
-- `nonce=0000000000000000`、状态与评估互相矛盾、同一文件出现多个启动/多个不同 boot 会话；
-- 串口日志内出现无 `tx=` 标记的断行，导致 parser 报 `malformed_cb_rebs_line`/`report_incomplete`。
+**退出码**：`0` 表示报告生成成功且（因有 `--require-single-capture`）至少有一个 `single_capture_ready=true` 的块；`2` 表示文件不可读/命令参数失败，或 `--require-valid`/`--require-single-capture` 条件不成立。没有 `--require-*` 时，只要报告生成即返回 0，即使捕获不 ready；只看退出码不够，必须查看 JSON。
 
-**设备侧已记录的可观测性缺口（R2.49）**：当前 XNU `CheeseburgerRpmEbs.h` 的 `CB-REBS slot` 行不打印 record header 的 `BootNonce`，只打印 status sidecar 的 nonce；因此把 boot A 的 slot 行与 boot B 的其余 CB-REBS 行做非零 nonce 混拼时，现有 Python parser 仍可能判 `acceptance_ready`。这不是本轮可修改主机侧能修复的解析问题，已记录为设备侧字段缺口；单次实验必须保证日志来自同一次启动且不做跨启动拼接，不能把 ready 当作独立 boot 归属证明。
+单个块 ready 必须同时满足：
+
+- 语义：`acceptance_ready=true`、`capture_valid=true`、`allocation_verified=true`、`status.first_failure=0`、`status.final_failure=0`、`blockers.hex=00700000`
+- 来源：`capture_integrity.schema_ok=true`、`single_boot=true`、`capture_sequence_ok=true`、`capture_lossless_during_capture=true`、`raw_frames.verified=true`、`events_sidecar.reconnect_observed=false`
+- 块帧：`source_consistency.source_consistent=true`、`single_capture_ready=true`；记录中必须有连续 JSONL 帧范围、同一 `boot_id`、连续 `sequence`（全局跨 log/marker/status）、块跨帧没有 `dropped_bytes` 变化、没有 `GAP` 标记
+- `callback_order` 可为 `npa_before_glink` 或 `glink_before_npa`，两种都有效
+
+## 4. 必须停止的分支
+
+- 缺字段/坏 JSON/坏 base64、非 `usb` source、未知 type/flags；
+- 任一块内或来源检查发现 sequence gap、重复冲突、乱序/重置、跨 `boot_id`、`dropped_bytes` 变化或 `GAP` 标记；
+- `raw_frames.verified=false`、JSONL 与 raw 帧不一致、events 出现 disconnect/二次 open/port-changed；
+- `STACK_RANGE=23`、`LOAD_RECORD_REJECTED=20`、其他非零 `fail/efail`、状态/事件矛盾、BEFORE 失败、回调中释放重分配、截断或记录不全；
+- 采集中间接入本身不失败：首个观测 `sequence!=1` 会记录 `capture_started_midstream=true`，但之后所有帧必须连续；非日志帧也占用全局 sequence，不贡献 CB-REBS 文本字节。
+
+## 5. 文本模式边界
+
+`python scripts/cheeseburger_cb_rebs_interpret.py <text.log> --json` 仍可作语义诊断，但其输出明确为 `input_mode=text_semantic_only`、`source_consistency_checked=false`，块级 `single_capture_ready=false`。纯文本没有 `boot_id/sequence/dropped_bytes/payload_b64`，不能作为单次来源通过。
+
+`boot_id` 只是采集会话关联字段，不能替代 record header 与 status sidecar 的 nonce 比对，也不能防止人为伪造 JSONL。严格拒绝非零跨 boot 混拼仍需要后续 XNU 输出 record header nonce；本轮不改 XNU/镜像。
+
+## 6. 既有原始 JSONL 复核
+
+```powershell
+python scripts/cheeseburger_cb_rebs_capture.py E:\WindowsData\Project\ios16\img\com-reboot-77f0645f-delayed.log.jsonl --json
+```
+
+应还原旧 `fail=20`（`final_failure=unknown`）、CB-REBS 帧范围 JSONL 行 55–56 / sequence 57–58、`acceptance_ready=0`；该文件 `dropped_bytes` 在 seq 802 从 0 增至 84，因此 `capture_lossless_during_capture=false`，而块 55–56 本身的来源帧仍连续且块内 dropped 不变。
