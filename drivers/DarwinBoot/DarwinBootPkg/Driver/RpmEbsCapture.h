@@ -166,6 +166,9 @@ typedef struct {
   RPM_EBS_U64  NpaImageSize;
   RPM_EBS_U64  GlinkImageBase;
   RPM_EBS_U64  GlinkImageSize;
+  /* Measured SHA-256 of the original PE source buffer (not loaded .text).
+     The producer compares it to its fixed A identity and records the actual
+     measured bytes; XNU compares those bytes to the same expected file SHA. */
   RPM_EBS_U8   NpaSha256[32];
   RPM_EBS_U8   GlinkSha256[32];
   RPM_EBS_U32  CaptureFailures;
@@ -1101,6 +1104,8 @@ static inline RPM_EBS_U32
 RpmEbsCaptureAssess (
   const RPM_EBS_U8  *Record,
   RPM_EBS_U64        ExpectedBootNonce,
+  /* SHA-256 of the original PE files, matching the producer's measured raw
+     file hashes rather than the loaded .text digest. */
   const RPM_EBS_U8   ExpectedNpaSha256[32],
   const RPM_EBS_U8   ExpectedGlinkSha256[32],
   RPM_EBS_ASSESSMENT *Assessment

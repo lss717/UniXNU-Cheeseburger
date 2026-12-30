@@ -1,5 +1,5 @@
 /** @file
-  R2.40 pure image-identity and immutable-code helpers for the isolated DxeCore
+  R2.41 pure image-identity and immutable-code helpers for the isolated DxeCore
   EBS diagnostic.  File SHA-256 is computed from the loader's original PE
   source buffer; loaded .text SHA-256 is measured separately and compared at
   EBS.  A runtime full-image hash is deliberately not compared to the file
@@ -77,6 +77,45 @@ RpmEbsImageExpectedFileSha256 (
   if (Kind == RPM_EBS_IMAGE_KIND_NPA)    { return NpaSha; }
   if (Kind == RPM_EBS_IMAGE_KIND_GLINK)  { return GlinkSha; }
   return (const RPM_EBS_U8 *)0;
+}
+
+/* FV file-name GUIDs in the byte order stored in an FFS file header and in
+   MEDIA_PIWG_FW_FILE_DP.FvFileName.  These distinguish the three target
+   modules from other same-sized FV drivers before touching any slot. */
+static inline const RPM_EBS_U8 *
+RpmEbsImageExpectedFvGuid (
+  RPM_EBS_U32  Kind
+  )
+{
+  static const RPM_EBS_U8  DalsysGuid[16] = {
+    0x60,0xd1,0x9b,0x8e,0x84,0xb1,0xdf,0x11,0x94,0xe2,0x08,0x00,0x20,0x0c,0x9a,0x66
+  };
+  static const RPM_EBS_U8  NpaGuid[16] = {
+    0xd1,0xf4,0x29,0xcb,0x37,0x7f,0x92,0x46,0xa4,0x16,0x93,0xe8,0x2e,0x21,0x97,0x11
+  };
+  static const RPM_EBS_U8  GlinkGuid[16] = {
+    0xeb,0xa7,0x42,0x79,0xd5,0xb7,0x2e,0x4e,0xb9,0x08,0x83,0x1e,0x4d,0xe5,0x5b,0x58
+  };
+  if (Kind == RPM_EBS_IMAGE_KIND_DALSYS) { return DalsysGuid; }
+  if (Kind == RPM_EBS_IMAGE_KIND_NPA)    { return NpaGuid; }
+  if (Kind == RPM_EBS_IMAGE_KIND_GLINK)  { return GlinkGuid; }
+  return (const RPM_EBS_U8 *)0;
+}
+
+/* Return a target kind only for an exact FV GUID match; all other same-size
+   modules return 0 and must not alter target slots or failure state. */
+static inline RPM_EBS_U32
+RpmEbsImageKindForFvGuid (
+  const RPM_EBS_U8  *Guid
+  )
+{
+  RPM_EBS_U32  Kind;
+  for (Kind = RPM_EBS_IMAGE_KIND_DALSYS; Kind <= RPM_EBS_IMAGE_KIND_GLINK; Kind++) {
+    if (RpmEbsImageMemEqual (Guid, RpmEbsImageExpectedFvGuid (Kind), 16u)) {
+      return Kind;
+    }
+  }
+  return 0u;
 }
 
 static inline RPM_EBS_U32

@@ -412,7 +412,8 @@ def run_host_test():
             ('cheeseburger_rpm_ebs_capture_core', 'RpmEbsCapture.h'),
             ('cheeseburger_rpm_alloc_tracker_core', 'RpmAllocTracker.h'),
             ('cheeseburger_rpm_sha256_core', 'RpmSha256.h'),
-            ('cheeseburger_rpm_r240_wire_core', 'RpmEbsImage.h')):
+            ('cheeseburger_rpm_r240_wire_core', 'RpmEbsImage.h'),
+            ('cheeseburger_rpm_r241_core', 'RpmEbsImage.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
