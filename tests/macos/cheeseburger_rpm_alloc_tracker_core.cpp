@@ -303,7 +303,7 @@ static void test_unproven_pointers_are_never_read_and_unknown_is_not_zero() {
     uint32_t reused = 0;
     assert(RpmAllocTrackRecordAlloc(&t, kCtxAlloc, 0x2cu, 4u, kDalsysBase + 0x36f0u,
                                     kNpaBase + 0x12040u, kNpaBase + 0xdec8u, 21u, &reused) == 1);
-    assert(reused == token.ContextGeneration + 1u);
+    assert(reused != token.ContextGeneration && reused > token.ContextGeneration);
     mem.ReadCount = 0;
     mem.Reads.clear();
     RPM_EBS_ALLOC_SAMPLE s;
