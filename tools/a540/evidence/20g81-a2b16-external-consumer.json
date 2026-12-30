@@ -234,7 +234,7 @@
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B16Core.h": "4a5feae57bc1ac59933b0bd8c7070764150454e90093276be895570a25ce31e9",
     "drivers/CheeseburgerInput/CheeseburgerPmic.h": "3695be2415520d903825e9912ef53cb0340ea5f2db99cc21d7646bf61e21e5e6",
     "drivers/CheeseburgerInput/CheeseburgerPmic8005SpmiWriteCore.h": "3e7b4d5f901c3e307e9940745d03a648ee3d0a16c58dff6e78d9625511febb3a",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "71c68d5a8ae2ceb5f0797590c438bb9b39874fde1a67ae1ee364069afb2fa84c",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b36af82175dfbea0f4aab4936a234aaa578e65b8f4e370bcf3e63153786dd38",
     "package/UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.c": "af84431a99852ca0f6a334d8c141c3d723df1beb0a9858d03e4747b46ed3687a",
     "tests/macos/cheeseburger_gpu_a2b16_core.cpp": "b39ededda3d11aaca4d16156e8f676be22c21e355e6f572e388b89d216f24020",
     "tools/a540/evidence/20g81-a2b14-on-device.json": "87f262f297c023aec0d65a00821d946454ef01437226bc596005af36c4daa688"
