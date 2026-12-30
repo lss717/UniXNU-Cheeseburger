@@ -36,6 +36,10 @@ R241_FD_SHA = "aba7257009bf485589e93ad1c8086d72c2357dbc30b1f5742733a62573703bbf"
 R232A_FALLBACK_SHA = "d363ff96c6252958572ddbc54b01a66633f7c3792fbec8aaa28f6ab2fd4aab89"
 DXE_GUID_RAW = "7fcba2d6186a2f4eb43b9920a733700a"
 PAGE = 2048
+DEFAULT_RUN_DIRS = [
+    WORKSPACE / "img/ab-runs/r247-stack-guard-20261231",
+    Path("/Users/lss/ios16/r247-stack-guard-20261231"),
+]
 
 
 def sha(data: bytes) -> str:
@@ -96,7 +100,7 @@ def check_args(line: str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--run-dir", type=Path, required=True)
+    ap.add_argument("--run-dir", type=Path, default=None)
     ap.add_argument("--r241-fd", type=Path, default=None)
     ap.add_argument("--r241-image", type=Path, default=None)
     ap.add_argument("--r232a-image", type=Path, default=None)
@@ -104,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-mcopy", action="store_true")
     args = ap.parse_args(argv)
     run = args.run_dir
+    if run is None:
+        run = next((candidate for candidate in DEFAULT_RUN_DIRS if candidate.is_dir()), None)
+    if run is None or not run.is_dir():
+        print("error: R2.47 run directory not found; pass --run-dir", file=sys.stderr)
+        return 2
     image = (run / "cheeseburger-r247-A-rebs.img").read_bytes()
     image_meta = parse_boot(image)
     fd_file = (run / "firmware/MSM8998PKG_UEFI.fd").read_bytes()
@@ -218,7 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     print(json.dumps(report, indent=2))
     s = report["summary"]
-    return 0 if all(v is not False for v in s.values() if v is not None) else 2
+    checks = [s["image_ok"], s["fd_ok"], s["payload_ok"], s["args_ok"],
+              s["template_ok"], s.get("fallbacks_present")]
+    return 0 if all(v is True for v in checks if v is not None) else 2
 
 
 if __name__ == "__main__":
