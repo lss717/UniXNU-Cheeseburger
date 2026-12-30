@@ -15,6 +15,7 @@ def _assets():
 
 
 class RpmR240ModelTests(unittest.TestCase):
+    @unittest.skipUnless((WORKSPACE / audit.A_FD_REL).is_file(), "A-main FD is unavailable")
     def test_real_a_entry_words_and_runtime_hash_split(self):
         fd = (WORKSPACE / audit.A_FD_REL).read_bytes()
         inner, mods = audit.extract_inner(fd)
