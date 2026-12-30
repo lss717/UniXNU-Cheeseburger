@@ -383,11 +383,13 @@ static void test_unproven_pointers_are_never_read_and_unknown_is_not_zero() {
     RPM_EBS_ALLOC_TOKEN token;
     assert(RpmEbsAllocCaptureToken(&t, 1u, kNpaBase, FakeRead64, FakeRead32, &mem, &token) == 1);
     // Bump the free count between first and second read by using a custom reader.
+    static int toggle_calls = 0;
+    toggle_calls = 0;
     struct Toggle {
       static int Read32(void *ctx, RPM_ALLOC_U64 addr, RPM_ALLOC_U32 *out) {
         FakeMemory *m = static_cast<FakeMemory *>(ctx);
         if (!m->Read32Raw(addr, out)) return 0;
-        if (addr == kListAlloc[3] + 4u + 4u) (*out)++;
+        if (addr == kListAlloc[3] + 4u + 4u) (*out) += static_cast<uint32_t>(++toggle_calls);
         return 1;
       }
     };
