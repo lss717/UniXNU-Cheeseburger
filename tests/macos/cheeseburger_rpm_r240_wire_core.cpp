@@ -25,7 +25,7 @@ static void put32(std::vector<uint8_t> &v, size_t off, uint32_t x)
 
 static std::vector<uint8_t> make_pe(uint8_t fill = 0x5a)
 {
-    std::vector<uint8_t> v(0x400, 0);
+    std::vector<uint8_t> v(0x2000, 0);
     v[0] = 'M'; v[1] = 'Z';
     const uint32_t pe = 0x80;
     put32(v, 0x3c, pe);
