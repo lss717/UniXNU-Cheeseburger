@@ -193,12 +193,17 @@ static VOID HostNpaNotify(VOID *Event, VOID *Context) {
 }
 
 static void InstallHostJump(UINT8 *at, void *target, size_t mapped) {
+  (void)mapped;
 #if defined(__x86_64__)
   const UINT64 a = (UINT64)(UINTN)target;
   at[0] = 0x48u; at[1] = 0xb8u;
   std::memcpy(at + 2u, &a, 8u);
   at[10] = 0xffu; at[11] = 0xe0u;
-  assert(mprotect(at, mapped, PROT_READ | PROT_EXEC) == 0);
+  {
+    const uintptr_t page = ((uintptr_t)at) & ~(uintptr_t)0xFFFu;
+    const size_t span = (size_t)((((uintptr_t)at + 16u + 0xFFFu) & ~(uintptr_t)0xFFFu) - page);
+    assert(mprotect((void *)page, span == 0u ? 0x1000u : span, PROT_READ | PROT_EXEC) == 0);
+  }
 #elif defined(__aarch64__)
   const UINT64 a = (UINT64)(UINTN)target;
   const UINT32 ldr_x16 = 0x58000070u;
@@ -208,7 +213,11 @@ static void InstallHostJump(UINT8 *at, void *target, size_t mapped) {
   std::memcpy(at + 4u, &br_x16, 4u);
   std::memcpy(at + 8u, &nop, 4u);
   std::memcpy(at + 12u, &a, 8u);
-  assert(mprotect(at, mapped, PROT_READ | PROT_EXEC) == 0);
+  {
+    const uintptr_t page = ((uintptr_t)at) & ~(uintptr_t)0xFFFu;
+    const size_t span = (size_t)((((uintptr_t)at + 20u + 0xFFFu) & ~(uintptr_t)0xFFFu) - page);
+    assert(mprotect((void *)page, span == 0u ? 0x1000u : span, PROT_READ | PROT_EXEC) == 0);
+  }
 #else
   (void)at; (void)target; (void)mapped;
   assert(false);
