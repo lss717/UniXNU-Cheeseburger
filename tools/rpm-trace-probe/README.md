@@ -1123,3 +1123,28 @@ submission:
 - **修后结果**：六个原始单点变体全部 `acceptance_ready_block_count=0`；flags/order/fail/ctx/nonce 五个矛盾收回 `capture_valid=false`，单纯 `alloc=0` 变体因 events 仍带 `ALLOCATION_VERIFIED` 而判为 `assess_allocation_disagrees_with_event_fields`。真实可产生的 no-allocation 捕获则为 `capture_valid=true / allocation_verified=false / acceptance_ready=false`；真实 NPA post 失败捕获为 `capture_valid=true / blockers=00708000 / acceptance_ready=false`；上下文变化且 blockers 匹配时为 `capture_valid=true / blockers=00710000 / acceptance_ready=false`。GLINK-first 合法正例仍 `capture_valid=true / acceptance_ready=true`。
 - **旧日志回放**：`com-reboot-77f0645f-delayed.log` 仍为 1 块、`report_complete=true`、`capture_valid=false`、`status stage=6 fail=20 efail=unknown dfail=22`，无 assess/npa/verdict；本轮修改未改变该结论。
 - **验证**：Windows 专项 23/23，`test_cheeseburger*.py` 380/380，`tests/a540` 383（4 skipped）；Mac 同步 `97e92d3b` 后专项 23（3 skipped，无旧 delayed log）、`test_cheeseburger*` 380（56 skipped）、`tests/a540` 383（9 skipped）。仍不可由日志证明前级退出、AP FIFO 独占、物理 RPM 队列/远端 reset/ACK；`acceptance_ready` 只表示日志与 RpmEbsCapture/RpmEbsHandoff 语义一致，不是 R3/生产授权。
+
+## R2.44（2026-12-31，仅离线）：真实 Dispatcher/DevicePath→CoreLoadImageCommon 与 FV GUID 主机夹具
+
+- **基线与范围**：实现 `e9ab929c`（R2.44 主机夹具/审计/测试）及 `01f43de1`（R2.41 排列模型改用原始 FFS GUID、补充 `model_scope`）。保留 R2.41 候选 `f25871aa…` 与回退镜像；未改固件、内核、ADT、payload 或启动镜像，未操作手机，未发真实 RPM/SCM/SSR，R3/production 关闭。
+- **实际 EDK2 构建源核对**：Mac 本地构建树 `/Users/lss/ios16/r241-uefi-main-699bcf1f/edk2-msm8998-186b2512/Common/edk2` 的提交为 `e7aac7fc137e247edad22f7ee53b9a1fba227397`，外层 UEFI 构建输入固定 `c4cf20d6`。上游文件哈希与工作树哈希均写入 `img/ab-runs/r244-fvpath-audit-20261231/r244-audit.json`；`Image.c` 工作树含 R2.41 hook，其他关键上游文件与 `HEAD` 一致。14 项源码链检查全部为真，具体：
+  - `MdeModulePkg/Core/Dxe/Dispatcher/Dispatcher.c` 的 `CoreFvToDevicePath` 以 `EfiInitializeFwVolDevicepathNode (&mFvDevicePath.File, DriverName)` 和 `AppendDevicePath` 构造 FV 文件设备路径；`CoreLoadImage` 调用传入 `DriverEntry->FvFileDevicePath`、`SourceBuffer=NULL`、`SourceSize=0`。
+  - `MdePkg/Library/UefiLib/UefiNotTiano.c` 的 `EfiInitializeFwVolDevicepathNode` 设置 `MEDIA_DEVICE_PATH`、`MEDIA_PIWG_FW_FILE_DP`、`sizeof(MEDIA_FW_VOL_FILEPATH_DEVICE_PATH)` 并复制原始 `NameGuid`。
+  - `MdePkg/Library/DxeServicesLib/DxeServicesLib.c` 的 `GetFileBufferByFilePath` 对 FV 路径以 `EFI_SECTION_PE32` 调用 `ReadSection`，返回完整 PE section buffer，并把 `*FileSize` 设为 `ImageBufferSize`。
+  - `MdeModulePkg/Core/Dxe/Image/Image.c` 的 `CoreLoadImageCommon` 保留 `OriginalFilePath = FilePath`，在无 `SourceBuffer` 时得到 `FHand.Source = GetFileBufferByFilePath(... &FHand.SourceSize)` 并置 `FHand.FreeBuffer=TRUE`；`Image->Info.ImageSize` 来自 `ImageContext.ImageSize`。R2.41 hook 位于 `ProtectUefiImage` 之后、`*ImageHandle` 成功返回与 `Done:` 之前，实参为 `FHand.Source/FHand.SourceSize`、`ImageBase/ImageSize/EntryPoint`、`Image->Handle`、`OriginalFilePath`。`Done:` 中 `FHand.FreeBuffer` 才释放 source，`OriginalFilePath` 也在其后释放；因此 hook 时三者均有效。LoadFile 分支另有 `OriginalFilePath = AppendDevicePath(...)`，FV Dispatcher 路径则直接沿用 FV 文件路径。
+- **真实 A FD 结果**：`r231b-uefi-main.../A-main/MSM8998PKG_UEFI.fd` SHA-256 `d5b4390f...`（与固定的 A-main 相同）。三个目标均为 FFS `EFI_SECTION_PE32` (`0x10`) PE payload：
+  - DALSys：188,416 B `0x2e000`，SizeOfImage `0x2e000`，SHA-256 `af43ce11…`
+  - NpaDxe：110,592 B `0x1b000`，SizeOfImage `0x1b000`，SHA-256 `c5b1549f…`
+  - GlinkDxe：49,152 B `0xc000`，SizeOfImage `0xc000`，SHA-256 `7937a8bb…`
+  - 三者的 `.text` raw offset 与 RVA 相同；另外五个真实 `0xc000` 非目标 FFS GUID（PcdDxe、SPI、UsbKbDxe、UsbMassStorageDxe、PartitionDxe）均确认存在于同一 FD。
+- **主机 C++ 夹具（直接编译实际 glue/header）**：`tests/macos/cheeseburger_rpm_r244_fvpath_core.cpp` 在 `tests/macos/r244_stubs` 的最小 EDK2 类型桩下直接包含 `tools/rpm-trace-probe/uefi-r241/rpm_ebs_dxe_glue.h` 与 `RpmEbsImage.h`，调用生产 `RpmEbsFvGuidFromDevicePath`、`RpmEbsImageKindForFvGuid`、`RpmEbsR239ObserveLoadedImage`、`RpmEbsR239ObserveUnloadedImage`、`RpmEbsImageRecordValidate`。夹具使用真实 FD 的 FFS GUID 原始字节和真实 PE body，构造带前缀 FV node、真实 file node、End node 的设备路径；覆盖：
+  - DALSys/NpaDxe/GlinkDxe 真实 GUID + 真实 PE：均能匹配、记录原始 PE+loaded `.text` 身份并验证成功。
+  - 同尺寸非目标五个 GUID：均被忽略，不改变任何 target slot 或锁存失败状态。
+  - 只有前缀无文件 node、短 file node、坏前缀长度、null 参数：解析返回 false，不进入记录逻辑。
+  - target GUID 配 SPI 同尺寸错误 PE：失败并锁存 `LOAD_RECORD_REJECTED`；SPI GUID 配 Glink PE：在 GUID 过滤处忽略，不锁存。
+  - Glink unload 后 live slot 失效；同地址 reload 生成新 handle/serial，旧 handle 记录不能复核；篡改 `.text` 后验证失败。
+  - 独立 ASan/UBSan host 编译运行也 PASS。
+- **对 R2.41 排列模型的修正**：`scripts/cheeseburger_rpm_r241_audit.py` 的 `simulate_order` 不再用模块名字 `GlinkDxe` 选择目标，改为按真实 `ffs_guid_bytes == GLINK_GUID`；R2.40 对照仍按 `pe_bytes == 0xc000`。其 720 排列仍只是 **GUID/size 级加载顺序模型**，输出增加 `model_scope` 明确说明；实际 `DevicePath` 前缀遍历、节点长度、GUID 解析和记录构造由 R2.44 主机 C++ 夹具专门覆盖，不能把 720 排列当作设备路径解析证明。
+- **可复用命令与产物**：`python scripts/cheeseburger_rpm_r244_fvpath_audit.py --json`（Mac 自动发现 EDK2 源码与 A FD；Windows 侧无源码/编译器时源码和 C++ 项标 skipped）。产物 `img/ab-runs/r244-fvpath-audit-20261231/r244-audit.json` SHA-256 `c65c34510381878047a0576661860afb6f25418c3da6150ba67cf347d773f09e`，`fd_ok=true`、`source_ok=true`、`host_cpp_ok=true`。
+- **边界**：真实运行固件的 `FvDevicePath` 命令行前缀字节没有被设备采集；主机夹具的前缀节点是依源码结构构造的合法代表，不是实机字节。因此 `OriginalFilePath` 的来源链和解析逻辑已由源码/真实 FD/主机 C++ 证明，但具体某次启动的 DevicePath 原值、是否发生模块重载、RPM/FIFO 所有权仍为 unknown；`r244-audit.json` 的 `rpm_or_fifo_authorization=false`。本轮未上机、未重试 B、未清索引/发 RPM，后续若需实机确认只登记为待用户授权的只读/诊断事项。
+- **验证**：Windows `test_cheeseburger_rpm_r244_fvpath_audit.py` 3 项（FD 通过，源码/C++ 在本机跳过）、`test_cheeseburger*.py` 383（2 skipped）、`tests/a540` 383（4 skipped）；Mac 同步后同一专项 3/3（含实际源码与 C++ 编译运行）、`test_cheeseburger*` 383（56 skipped）、`tests/a540` 383（9 skipped）。
