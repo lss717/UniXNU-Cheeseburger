@@ -101,6 +101,10 @@ static void PutU32(UINT8 *address, UINT32 value) {
   std::memcpy(address, &value, sizeof(value));
 }
 
+static void PutU64(UINT8 *address, UINT64 value) {
+  std::memcpy(address, &value, sizeof(value));
+}
+
 static void PutU64(UINT64 address, UINT64 value) {
   std::memcpy(reinterpret_cast<void *>((uintptr_t)address), &value, sizeof(value));
 }
@@ -505,5 +509,6 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.46 HOB primary range model accepts 5 records; rejects missing/out-of-range/boundary/switch cases before each read; closed hooks cannot mutate tracker; R2.41 production sealed-hook gap reproduced\n");
   return 0;
 }
+
 
 

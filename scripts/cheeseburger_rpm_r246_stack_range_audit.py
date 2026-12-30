@@ -336,7 +336,7 @@ def audit_edk2_tree(root: Path) -> dict[str, Any]:
         "entry_primary_0x10000_secondary_0x7000": bool(entry_dis and "#0x10000" in entry_dis and "#0x7000" in entry_dis and "#0x1000" in entry_dis),
         "prepi_mp_length_csel_0x7000": bool(main_dis and "#0x7, lsl #12" in main_dis and "csel\tw1, w8, w9, eq" in main_dis),
         "earlyinit_stores_sp_plus_8_local": bool(early_dis and "add\tx8, sp, #0x8" in early_dis and "str\tx8" in early_dis),
-        "allochook_uses_2mib_anchor_window": bool(hook_dis and "#0x200000" in hook_dis),
+        "allochook_uses_2mib_anchor_window": bool(hook_dis and ("#0x200000" in hook_dis or "#0x200, lsl #12" in hook_dis)),
     }
 
     expected_range = derive_primary_stack_range(
@@ -531,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
