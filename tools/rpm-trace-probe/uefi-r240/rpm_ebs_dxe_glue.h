@@ -92,7 +92,8 @@ RpmEbsReadWord (
 }
 
 STATIC
-int\nRpmEbsRead32 (
+int
+RpmEbsRead32 (
   void          *Context,
   RPM_ALLOC_U64  Address,
   RPM_ALLOC_U32 *Value
@@ -105,7 +106,8 @@ int\nRpmEbsRead32 (
 }
 
 STATIC
-int\nRpmEbsRead64 (
+int
+RpmEbsRead64 (
   void          *Context,
   RPM_ALLOC_U64  Address,
   RPM_ALLOC_U64 *Value
