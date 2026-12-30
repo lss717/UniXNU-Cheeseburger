@@ -606,13 +606,27 @@ class EventOrderEvidence:
 
 @dataclass(frozen=True)
 class IndexDescriptorLayout:
-    """Resolved target descriptor addresses for one cleanup target object."""
+    """Resolved target descriptor addresses for one cleanup target object.
+
+    ``tx_descriptor_base`` and ``rx_descriptor_base`` each name an 8-byte
+    range containing the two u32 indices used by the target.  Both bases must
+    be at least 4-byte aligned and the ranges must not overlap.  A host mock
+    uses ``address_domain='host-mock'`` and ``model_only=True`` and is not
+    checked against the AP FIFO bounds.  A real capture must be normalized to
+    ``ap-fifo`` (or ``rpm-mapped-ap-fifo``), carry an independently verified
+    mapping source and exact FIFO base/size, and stay inside that FIFO.
+    """
 
     target_name: str
     target_object: str
     tx_descriptor_base: int
     rx_descriptor_base: int
     model_only: bool = True
+    address_domain: str = "host-mock"
+    mapping_source: str = "synthetic-fixture"
+    mapping_verified: bool = False
+    mapped_fifo_base: int | None = None
+    mapped_fifo_size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -765,6 +779,24 @@ def _invalid_timestamp(trace: DynamicCleanupTrace) -> str | None:
     return None
 
 
+_EVENT_STAGE_RANK = {
+    "callback_start": 0,
+    "baseline": 1,
+    "publish_before": 2,
+    "publish_after": 3,
+    "reset_write_0": 4,
+    "reset_write_1": 5,
+    "reset_write_2": 6,
+    "reset_write_3": 7,
+    "scan_0": 8,
+    "scan_1": 9,
+    "scan_2": 10,
+    "scan_3": 11,
+    "callback_end": 12,
+    "ebs_success": 13,
+}
+
+
 def _order_evidence_status(trace: DynamicCleanupTrace) -> str | None:
     for edge in trace.order_evidence:
         if not edge.earlier or not edge.later or not edge.source:
@@ -772,8 +804,16 @@ def _order_evidence_status(trace: DynamicCleanupTrace) -> str | None:
         if (edge.boot_id != trace.boot_id or edge.ebs_attempt != trace.ebs_attempt or
                 edge.session_id != trace.session_id or edge.request_id != trace.request_id):
             return "order_evidence_identity_mismatch"
+        if trace.baseline is not None and edge.source != trace.baseline.source:
+            return "order_evidence_provenance_mismatch"
         if edge.earlier == edge.later:
             return "order_evidence_self_edge"
+        earlier_rank = _EVENT_STAGE_RANK.get(edge.earlier)
+        later_rank = _EVENT_STAGE_RANK.get(edge.later)
+        if earlier_rank is None or later_rank is None:
+            return "order_evidence_unknown_stage"
+        if earlier_rank > later_rank:
+            return "contradictory_order_evidence"
     return None
 
 
@@ -808,12 +848,47 @@ def _reset_writes_status(trace: DynamicCleanupTrace) -> str | None:
     if layout is None:
         return "missing_descriptor_layout"
     if (layout.target_name != trace.target_name or not layout.target_object or
+            not isinstance(layout.tx_descriptor_base, int) or
+            not isinstance(layout.rx_descriptor_base, int) or
             layout.tx_descriptor_base < 0 or layout.rx_descriptor_base < 0):
         return "reset_descriptor_mismatch"
-    if layout.tx_descriptor_base == layout.rx_descriptor_base:
-        return "reset_descriptor_mismatch"
-    if len({write.model_only for write in writes} | {layout.model_only}) != 1:
+    origins = {write.model_only for write in writes} | {layout.model_only}
+    if len(origins) != 1:
         return "mixed_record_origin"
+    model_only = next(iter(origins))
+    source = writes[0].source
+    if source.startswith("synthetic-"):
+        expected_model_only = True
+    elif source.startswith("captured-"):
+        expected_model_only = False
+    else:
+        return "record_origin_mismatch"
+    if model_only != expected_model_only:
+        return "record_origin_mismatch"
+
+    tx_base = layout.tx_descriptor_base
+    rx_base = layout.rx_descriptor_base
+    if tx_base > 0xFFFFFFF8 or rx_base > 0xFFFFFFF8:
+        return "reset_descriptor_mismatch"
+    if tx_base % 4 or rx_base % 4:
+        return "reset_descriptor_misaligned"
+    if not (tx_base + 8 <= rx_base or rx_base + 8 <= tx_base):
+        return "reset_descriptor_overlap"
+    if model_only:
+        if layout.address_domain != "host-mock" or layout.mapping_verified:
+            return "record_origin_mismatch"
+    else:
+        if layout.address_domain not in ("ap-fifo", "rpm-mapped-ap-fifo"):
+            return "real_layout_domain_invalid"
+        if not layout.mapping_source.strip() or not layout.mapping_verified:
+            return "real_layout_unverified"
+        if (layout.mapped_fifo_base != trace.fifo_base or
+                layout.mapped_fifo_size != trace.fifo_size):
+            return "real_layout_mapping_mismatch"
+        fifo_end = trace.fifo_base + trace.fifo_size
+        if not (trace.fifo_base <= tx_base and tx_base + 8 <= fifo_end and
+                trace.fifo_base <= rx_base and rx_base + 8 <= fifo_end):
+            return "reset_descriptor_out_of_fifo"
 
     specs = (
         ("tx_write_index", "tx", layout.tx_descriptor_base, 4),
@@ -1056,6 +1131,13 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
             "reset_writes_out_of_order": "reset-write sequence/timestamps are not ordered",
             "reset_value_nonzero": "a reset write did not write zero",
             "mixed_record_origin": "reset writes mix synthetic-model and non-model record markers",
+            "record_origin_mismatch": "record model_only marker conflicts with synthetic/captured source provenance",
+            "reset_descriptor_misaligned": "each 8-byte descriptor base must be at least 4-byte aligned",
+            "reset_descriptor_overlap": "TX and RX 8-byte descriptor ranges overlap",
+            "real_layout_domain_invalid": "captured descriptor layout is not normalized to a supported AP-FIFO domain",
+            "real_layout_unverified": "captured descriptor layout lacks an independently verified mapping basis",
+            "real_layout_mapping_mismatch": "captured descriptor mapping does not name the recorded FIFO base/size",
+            "reset_descriptor_out_of_fifo": "captured descriptor range lies outside the recorded AP FIFO",
         }
         return reject(reset_status, reasons[reset_status])
 
@@ -1080,6 +1162,9 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         ("baseline", trace.baseline.tick, "publish_before", publish.tick_before, True),
         ("publish_before", publish.tick_before, "publish_after", publish.tick_after, False),
         ("publish_after", publish.tick_after, "reset_write_0", reset_writes[0].tick, False),
+        ("reset_write_0", reset_writes[0].tick, "reset_write_1", reset_writes[1].tick, False),
+        ("reset_write_1", reset_writes[1].tick, "reset_write_2", reset_writes[2].tick, False),
+        ("reset_write_2", reset_writes[2].tick, "reset_write_3", reset_writes[3].tick, False),
         ("reset_write_3", reset_writes[-1].tick, "scan_0", scan_reads[0].tick, False),
         ("scan_0", scan_reads[0].tick, "scan_1", scan_reads[1].tick, False),
         ("scan_1", scan_reads[1].tick, "scan_2", scan_reads[2].tick, False),
@@ -1156,6 +1241,9 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         "reset_write_fields": [write.field for write in reset_writes],
         "reset_write_addresses": [write.address for write in reset_writes],
         "reset_write_model_only": all_model_only,
+        "record_origin": "synthetic-model" if all_model_only else "captured-remote",
+        "descriptor_address_domain": trace.descriptor_layout.address_domain,
+        "descriptor_mapping_verified": trace.descriptor_layout.mapping_verified,
         "selected_channel": trace.selected_channel,
         "registered_target": trace.registered_target,
         "session_id": trace.session_id,

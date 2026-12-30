@@ -90,7 +90,14 @@ class RpmR235EvidenceAuditTests(unittest.TestCase):
         self.assertEqual(design["evidence_gates"]["link_reset"]["status"], "unknown")
         self.assertEqual(design["evidence_gates"]["npa_drain_predecessor_exit"]["status"], "unknown")
         self.assertEqual(design["evidence_gates"]["ap_fifo_exclusion"]["status"], "unknown")
-        self.assertIn("0x46ce", design["single_most_discriminating_next_input"])
+        self.assertEqual(design["callback_model"]["runtime_order"], "unknown")
+        self.assertTrue(any(x.startswith("npa_close_call_start") for x in design["callback_model"]["npa_callback_chain"]))
+        self.assertTrue(any(x.startswith("glink_zero_index_scan") for x in design["callback_model"]["glink_callback_chain"]))
+        self.assertIn("not a callback timestamp", design["callback_model"]["npa_drain"])
+        self.assertIn("cheeseburger_rpm_partition_compare.py",
+                      design["next_actions"]["most_actionable_offline"])
+        self.assertIn("RPM remote PC producer",
+                      design["next_actions"]["no_more_source_less_requests"])
         gates = self.report["gates"]
         for name in ("runtime_firmware_identity_proven", "apss_link_reset_proven",
                      "npa_drain_and_predecessor_exit_proven", "global_exclusion_proven",

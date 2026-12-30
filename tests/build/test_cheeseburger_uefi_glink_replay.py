@@ -247,7 +247,14 @@ class DynamicCleanupReplayTests(unittest.TestCase):
                    snapshots=None, source=None, boot=None, attempt=None,
                    fifo_base=None, fifo_size=None):
         if snapshots is None:
-            snapshots = (self._snapshot(start), self._snapshot(end))
+            snapshots = (
+                self._snapshot(start, source=source or self.SOURCE,
+                               boot=boot or self.BOOT, attempt=attempt or self.ATTEMPT,
+                               fifo_base=fifo_base, fifo_size=fifo_size),
+                self._snapshot(end, source=source or self.SOURCE,
+                               boot=boot or self.BOOT, attempt=attempt or self.ATTEMPT,
+                               fifo_base=fifo_base, fifo_size=fifo_size),
+            )
         return replay.StabilityEvidence(
             mode, start, end, source or self.SOURCE, boot or self.BOOT,
             attempt or self.ATTEMPT,
@@ -255,15 +262,26 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             self.SIZE if fifo_size is None else fifo_size,
             tuple(snapshots))
 
-    def _descriptor_layout(self, *, model_only=True):
+    def _descriptor_layout(self, *, model_only=True, tx_base=None, rx_base=None,
+                           address_domain=None, mapping_source=None,
+                           mapping_verified=False, mapped_fifo_base=None,
+                           mapped_fifo_size=None):
+        tx_base = self.TX_DESCRIPTOR if tx_base is None else tx_base
+        rx_base = self.RX_DESCRIPTOR if rx_base is None else rx_base
         return replay.IndexDescriptorLayout(
-            "apss", self.TARGET_OBJECT, self.TX_DESCRIPTOR, self.RX_DESCRIPTOR,
-            model_only=model_only)
+            "apss", self.TARGET_OBJECT, tx_base, rx_base,
+            model_only=model_only,
+            address_domain=address_domain or ("host-mock" if model_only else "ap-fifo"),
+            mapping_source=mapping_source or (
+                "synthetic-fixture" if model_only else "captured-xport-layout-verified"),
+            mapping_verified=mapping_verified,
+            mapped_fifo_base=mapped_fifo_base,
+            mapped_fifo_size=mapped_fifo_size)
 
     def _reset_writes(self, *, source=None, boot=None, attempt=None,
                       session_id=None, request_id=None, target_name="apss",
                       target_object=None, writer="rpm-cleanup-handler-0x46ce",
-                      tx_base=None, rx_base=None, start_tick=3.0,
+                      tx_base=None, rx_base=None, start_tick=3.0, tick_step=1.0,
                       model_only=True):
         source = source or self.SOURCE
         boot = boot or self.BOOT
@@ -281,7 +299,7 @@ class DynamicCleanupReplayTests(unittest.TestCase):
         )
         return tuple(
             replay.IndexWriteRecord(
-                start_tick + index,
+                start_tick + index * tick_step,
                 field,
                 0,
                 source,
@@ -565,10 +583,25 @@ class DynamicCleanupReplayTests(unittest.TestCase):
         self.assertEqual(replay.replay_dynamic_cleanup(nonzero_stability)["result"],
                          "transient_or_mixed_zero")
 
-    def _order_edge(self, earlier, later):
+    def _order_edge(self, earlier, later, *, source=None):
         return replay.EventOrderEvidence(
-            earlier, later, self.SOURCE, self.BOOT, self.ATTEMPT,
+            earlier, later, source or self.SOURCE, self.BOOT, self.ATTEMPT,
             self.SESSION, self.REQUEST)
+
+    def _captured_positive(self, *, tx_base=0x778200, rx_base=0x778900,
+                           tick_start=3.0, tick_step=1.0, order_evidence=()):
+        source = "captured-remote-reset"
+        layout = self._descriptor_layout(
+            model_only=False, tx_base=tx_base, rx_base=rx_base,
+            address_domain="ap-fifo", mapping_source="captured-xport-layout-verified",
+            mapping_verified=True, mapped_fifo_base=self.BASE,
+            mapped_fifo_size=self.SIZE)
+        writes = self._reset_writes(
+            source=source, model_only=False, tx_base=tx_base, rx_base=rx_base,
+            start_tick=tick_start, tick_step=tick_step)
+        return self._positive(
+            source=source, descriptor_layout=layout, reset_writes=writes,
+            order_evidence=order_evidence)
 
     def test_r2_35_ebs_end_must_cover_reset_scan(self):
         positive = self._positive()
@@ -727,6 +760,106 @@ class DynamicCleanupReplayTests(unittest.TestCase):
         self.assertEqual(result["reset_write_addresses"],
                          [0xAA5004, 0xAA5000, 0xAA5104, 0xAA5100])
         self.assertFalse(result["production_allowed"])
+
+    def test_r2_36_captured_layout_requires_mapping_and_nonoverlapping_ranges(self):
+        valid = self._captured_positive(tx_base=0x778200, rx_base=0x778900)
+        result = replay.replay_dynamic_cleanup(valid)
+        self.assertEqual(result["result"], "consistent_with_apss_link_reset_model")
+        self.assertEqual(result["record_origin"], "captured-remote")
+        self.assertEqual(result["descriptor_address_domain"], "ap-fifo")
+        self.assertTrue(result["descriptor_mapping_verified"])
+        self.assertEqual(result["reset_write_addresses"],
+                         [0x778204, 0x778200, 0x778904, 0x778900])
+
+        # No hard-coded +0x100 relationship is required for a verified layout.
+        spaced = self._captured_positive(tx_base=0x778200, rx_base=0x778a00)
+        self.assertEqual(replay.replay_dynamic_cleanup(spaced)["result"],
+                         "consistent_with_apss_link_reset_model")
+
+        overlap = self._captured_positive(tx_base=0x778200, rx_base=0x778204)
+        self.assertEqual(replay.replay_dynamic_cleanup(overlap)["result"],
+                         "reset_descriptor_overlap")
+        misaligned = self._captured_positive(tx_base=0x778201, rx_base=0x778901)
+        self.assertEqual(replay.replay_dynamic_cleanup(misaligned)["result"],
+                         "reset_descriptor_misaligned")
+        outside = self._captured_positive(tx_base=0xAA5000, rx_base=0xAA5100)
+        self.assertEqual(replay.replay_dynamic_cleanup(outside)["result"],
+                         "reset_descriptor_out_of_fifo")
+
+        unverified = dataclasses.replace(
+            valid,
+            descriptor_layout=dataclasses.replace(valid.descriptor_layout,
+                                                  mapping_verified=False))
+        self.assertEqual(replay.replay_dynamic_cleanup(unverified)["result"],
+                         "real_layout_unverified")
+        bad_domain = dataclasses.replace(
+            valid,
+            descriptor_layout=dataclasses.replace(valid.descriptor_layout,
+                                                  address_domain="host-mock"))
+        self.assertEqual(replay.replay_dynamic_cleanup(bad_domain)["result"],
+                         "real_layout_domain_invalid")
+        wrong_map = dataclasses.replace(
+            valid,
+            descriptor_layout=dataclasses.replace(valid.descriptor_layout,
+                                                  mapped_fifo_base=0x779000))
+        self.assertEqual(replay.replay_dynamic_cleanup(wrong_map)["result"],
+                         "real_layout_mapping_mismatch")
+
+    def test_r2_36_synthetic_and_captured_origin_must_match_model_marker(self):
+        synthetic = self._positive()
+        fake_capture = dataclasses.replace(
+            synthetic,
+            descriptor_layout=dataclasses.replace(
+                synthetic.descriptor_layout, model_only=False,
+                address_domain="ap-fifo", mapping_source="claimed-capture",
+                mapping_verified=True, mapped_fifo_base=self.BASE,
+                mapped_fifo_size=self.SIZE),
+            reset_writes=tuple(dataclasses.replace(w, model_only=False)
+                               for w in synthetic.reset_writes))
+        self.assertEqual(replay.replay_dynamic_cleanup(fake_capture)["result"],
+                         "record_origin_mismatch")
+
+        captured = self._captured_positive()
+        synthetic_marked_capture = dataclasses.replace(
+            captured,
+            baseline=dataclasses.replace(captured.baseline, source=self.SOURCE),
+            publish=dataclasses.replace(captured.publish, source=self.SOURCE),
+            scan_reads=tuple(dataclasses.replace(r, source=self.SOURCE)
+                             for r in captured.scan_reads),
+            stability=dataclasses.replace(
+                captured.stability, source=self.SOURCE,
+                snapshots=tuple(dataclasses.replace(x, source=self.SOURCE)
+                                for x in captured.stability.snapshots)),
+            reset_writes=tuple(dataclasses.replace(w, source=self.SOURCE)
+                               for w in captured.reset_writes))
+        self.assertEqual(replay.replay_dynamic_cleanup(synthetic_marked_capture)["result"],
+                         "record_origin_mismatch")
+
+    def test_r2_36_equal_reset_write_ticks_need_order_edges_and_reject_contradictions(self):
+        captured = self._captured_positive(tick_start=4.0, tick_step=0.0)
+        self.assertEqual(replay.replay_dynamic_cleanup(captured)["result"],
+                         "same_tick_ambiguous")
+        edges = tuple(
+            self._order_edge(f"reset_write_{index}", f"reset_write_{index + 1}",
+                             source="captured-remote-reset")
+            for index in range(3))
+        ordered = dataclasses.replace(captured, order_evidence=edges)
+        result = replay.replay_dynamic_cleanup(ordered)
+        self.assertEqual(result["result"], "consistent_with_apss_link_reset_model")
+        self.assertEqual(result["record_origin"], "captured-remote")
+        contradictory = dataclasses.replace(
+            ordered,
+            order_evidence=edges + (
+                self._order_edge("reset_write_1", "reset_write_0",
+                                 source="captured-remote-reset"),))
+        self.assertEqual(replay.replay_dynamic_cleanup(contradictory)["result"],
+                         "contradictory_order_evidence")
+
+        synthetic_equal = dataclasses.replace(
+            self._positive(), reset_writes=tuple(
+                dataclasses.replace(w, tick=4.0) for w in self._positive().reset_writes))
+        self.assertEqual(replay.replay_dynamic_cleanup(synthetic_equal)["result"],
+                         "same_tick_ambiguous")
 
     def test_r2_35_post_zero_write_through_ebs_is_rejected(self):
         positive = self._positive()

@@ -255,18 +255,45 @@ def build_report(workspace: Path, repo_root: Path, cleanup_report_path: Path) ->
     }
 
     design = {
-        "scope": "future reviewed diagnostic only; no boot image is produced in R2.35",
+        "scope": "future reviewed diagnostic only; no boot image is produced in R2.35/R2.36",
         "correlation_key": ["boot_id_or_nonce", "ebs_attempt", "session_id", "request_id", "fifo_base_size"],
         "clock_policy": "one documented monotonic counter with frequency; if stages can share a tick, require explicit same-boot order edges; reject mixed clocks",
+        "callback_model": {
+            "static_expectation": "On current A, APRIORI places GlinkDxe before NpaDxe; the same-TPL ExitBootServices notification order is statically expected to invoke NpaDxe 0x1548 before GlinkDxe 0x4c18, but no same-boot runtime order has been captured.",
+            "runtime_order": "unknown",
+            "npa_callback_chain": [
+                "npa_callback_start (NpaDxe 0x1548)",
+                "npa_close_call_start (0x1550 -> 0xddc0 -> Glink protocol +0x20)",
+                "npa_close_call_return (0x1554; return status is ignored by caller)",
+                "npa_queue_snapshot_after_close (inside 0x1548 before tail uninstall)",
+                "npa_uninstall_call (tail branch at 0x1590 to gBS->UninstallMultipleProtocolInterfaces)",
+                "npa_callback_return (uninstall returns to dispatcher)"
+            ],
+            "glink_callback_chain": [
+                "glink_callback_start (GlinkDxe 0x4c18)",
+                "glink_open_return (0x4cec; nonzero returns early at 0x4d34)",
+                "glink_state_wait (0x4cf4..0x4d08)",
+                "glink_txv_loop (0x4d0c..0x4d20)",
+                "glink_zero_index_scan (0x4d28..0x4d30; poll 0x3d20 until callback low byte == 0)",
+                "glink_callback_return (0x4d40)"
+            ],
+            "expected_cross_edge": "npa_callback_return before glink_callback_start is a static expectation only; if a capture disagrees or lacks order evidence, keep runtime_order unknown rather than repairing the order.",
+            "npa_drain": "not a callback timestamp and not ordered after the Glink zero scan; it is a predicate that requires internal NPA rpm_mq queue/wait evidence at a stated sample point.",
+            "last_access": "not implied by either callback return; requires a bus/XPU/SMMU or platform-owned last-writer record for the same FIFO.",
+        },
         "timeline": [
-            {"stage": "callback_start", "required_record": "GlinkDxe 0x4c18 entry tick and image identity", "source_now": "not present"},
+            {"stage": "npa_callback_start", "required_record": "NpaDxe 0x1548 entry tick and image hash", "source_now": "not present"},
+            {"stage": "npa_close_call_start", "required_record": "call at 0x1550 into 0xddc0 / Glink protocol close", "source_now": "not present"},
+            {"stage": "npa_close_call_return", "required_record": "return at 0x1554 and close status before caller ignores it", "source_now": "not present"},
+            {"stage": "npa_queue_snapshot_after_close", "required_record": "validated NpaDxe rpm_mq list counts and wait state while callback identity is live", "source_now": "internal objects only; no fixed public interface; no same-boot sample"},
+            {"stage": "npa_callback_return", "required_record": "tail uninstall return and callback end", "source_now": "not present"},
+            {"stage": "glink_callback_start", "required_record": "GlinkDxe 0x4c18 entry tick and image hash; order relative to NPA callback only if observed", "source_now": "not present"},
             {"stage": "open_result", "required_record": "glink_open return in same request/session", "source_now": "not present"},
             {"stage": "tx_publish", "required_record": "64-byte APSS cleanup frame and TX write before/after", "source_now": "not present"},
-            {"stage": "peer_reset_write", "required_record": "RPM-side writer/PC 0x46ce and four target descriptor writes for apss/glink_ssr", "source_now": "not present; current rpm_log has no decoded schema"},
+            {"stage": "peer_reset_write", "required_record": "RPM-side writer/PC 0x46ce and four target descriptor writes for apss/glink_ssr", "source_now": "not present; current rpm_log has no decoded schema and no documented runtime source has been found"},
             {"stage": "zero_scan", "required_record": "ordered tx_write/tx_read/rx_write/rx_read reads with same request and full coverage to EBS", "source_now": "not present"},
-            {"stage": "npa_drain", "required_record": "NPA rpm_mq pending count/drain and glink_close result", "source_now": "no reviewed NpaDxe source or record"},
             {"stage": "predecessor_exit", "required_record": "authoritative last predecessor access/release record for same FIFO", "source_now": "not present"},
-            {"stage": "ebs_success", "required_record": "EBS success tick after callback end", "source_now": "not present"},
+            {"stage": "ebs_success", "required_record": "EBS success tick after both callback returns", "source_now": "not present"},
             {"stage": "xnu_first_access", "required_record": "first XNU access/reply correlated to same request/session", "source_now": "not present"},
         ],
         "evidence_gates": {
@@ -277,8 +304,8 @@ def build_report(workspace: Path, repo_root: Path, cleanup_report_path: Path) ->
             },
             "npa_drain_predecessor_exit": {
                 "status": "unknown",
-                "needed": ["NPA rpm_mq pending/drain evidence", "glink_close result", "last predecessor access/release record bound to same FIFO"],
-                "counterexamples_rejected": ["void callback return", "AP-selected subset of zero indices", "other-boot Android log"],
+                "needed": ["internal NpaDxe rpm_mq pending/completion state at a reviewed sample point after close", "NpaDxe callback return", "last predecessor access/release record bound to same FIFO"],
+                "counterexamples_rejected": ["void or status-ignoring close return", "AP-selected subset of zero indices", "queue count without validated object layout", "other-boot Android log"],
             },
             "ap_fifo_exclusion": {
                 "status": "unknown",
@@ -287,13 +314,18 @@ def build_report(workspace: Path, repo_root: Path, cleanup_report_path: Path) ->
             },
         },
         "pass_stop": {
-            "pass_model_only_if": ["all link-reset gate fields complete", "exact same boot/session/request/FIFO", "callback_end before EBS success", "no post-zero write through EBS"],
-            "stop_and_keep_unknown_if": ["any field missing or mismatched", "same-tick without order evidence", "RPM reset write not attributable", "NPA pending nonzero", "predecessor or XPU writer unresolved"],
+            "pass_model_only_if": ["all link-reset gate fields complete", "exact same boot/session/request/FIFO", "both callback chains complete and <= EBS success", "no post-zero write through EBS"],
+            "stop_and_keep_unknown_if": ["any field missing or mismatched", "same-tick without order evidence", "RPM reset write not attributable", "NPA pending nonzero or unavailable", "predecessor or XPU writer unresolved"],
             "expected_measurement_cost": "not authorized/estimable; no producer path exists in current A",
             "rollback": "RAM-only A boot; no flash; on missing/mismatched record keep R3/production closed and return to Android",
         },
         "device_test_ready": False,
-        "single_most_discriminating_next_input": "same-boot RPM-side record (or platform bus/XPU trace) that identifies the APSS glink_ssr request and the exact 0x46ce four-descriptor reset writes, together with the running RPM image hash; obtain this before building another UEFI probe",
+        "next_actions": {
+            "most_actionable_offline": "When an authorized same-boot rpm/rpmbak backup is available, run scripts/cheeseburger_rpm_partition_compare.py and compare payload, 4K padding and whole-partition scopes separately.",
+            "expected_new_information": "selects OPS or OTA candidate by exact bytes and reports primary/backup consistency; it does not prove the currently mapped RPM or handoff.",
+            "minimal_handoff_probe_if_reviewed": "Instrument NpaDxe 0x1548 to snapshot the validated rpm_mq list counts before close, after close return and before callback return; pair with Glink callback order and an independent FIFO writer/last-access trace. Counts alone do not authorize production.",
+            "no_more_source_less_requests": "No RPM remote PC producer exists in current A, rpm_log has no decoded schema, and callback return/all-zero scans cannot fill the gap; do not repeat a generic request without naming an interface.",
+        },
     }
 
     return {
