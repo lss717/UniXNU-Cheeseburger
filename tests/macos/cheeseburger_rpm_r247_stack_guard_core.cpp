@@ -489,6 +489,20 @@ int main(int argc, char **argv) {
     PutU64(frame_addr + 0x80u, expected_primary_end - 8u);
     RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr);
     RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr + 4u);
+    // Order and alignment failures inside the trusted range still reject
+    // before the next frame field is read.
+    BuildFrameChain(frame_addr, ra1, ra_list);
+    PutU64(frame_addr, frame_addr);
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr);
+    BuildFrameChain(frame_addr, ra1, ra_list);
+    PutU64(frame_addr, frame_addr + 0x84u);
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr);
+    BuildFrameChain(frame_addr, ra1, ra_list);
+    PutU64(frame_addr + 0x80u, frame_addr + 0x80u);
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr);
+    BuildFrameChain(frame_addr, ra1, ra_list);
+    PutU64(frame_addr + 0x80u, frame_addr + 0x81u);
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, tmp.data(), ra0, frame_addr);
     assert(mRpmEbsGateHits == hits_before);
     UnmapGuardPage(guard);
   }
