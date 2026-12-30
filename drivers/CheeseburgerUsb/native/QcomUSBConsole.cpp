@@ -4,6 +4,7 @@
 #include "USBConsoleBridge.h"
 #include "USBConsoleFunction.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOCommandGate.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
@@ -13,15 +14,37 @@
 #include <pexpert/pexpert.h>
 #include <stdarg.h>
 
-extern "C" void halt_all_cpus(boolean_t reboot) __attribute__((noreturn));
-
 static bool androidRebootQueued;
 
 static void rebootIntoAndroid(void *, wait_result_t)
 {
+    PE_Video video = {};
+    IOMemoryDescriptor *memory = nullptr;
+    IOMemoryMap *mapping = nullptr;
+    if (PE_current_console(&video) == 0 && video.v_baseAddr == 0x9d400000ULL &&
+        video.v_width == 1080 && video.v_height == 1920 &&
+        video.v_rowBytes == 4320 && video.v_depth == 32 && !video.v_rotate) {
+        memory = IOMemoryDescriptor::withPhysicalAddress(
+            video.v_baseAddr, video.v_rowBytes * video.v_height, kIODirectionInOut);
+        if (memory) mapping = memory->map(kIOMapAnywhere | kIOMapInhibitCache);
+    }
+    const auto paint = [&](unsigned stage, UInt32 color) {
+        if (!mapping || !mapping->getVirtualAddress()) return;
+        auto *pixels = reinterpret_cast<volatile UInt32 *>(mapping->getVirtualAddress());
+        for (unsigned y = 200; y < 224; ++y)
+            for (unsigned x = 64 + stage * 32; x < 88 + stage * 32; ++x)
+                pixels[y * 1080 + x] = color;
+        __asm__ volatile("dsb sy" ::: "memory");
+    };
+    paint(0, 0x00ffffff);
     IOSleep(350);
     IOLog("CB USB: entering platform reboot\n");
-    halt_all_cpus(TRUE);
+    paint(1, 0x00ffff00);
+    PEHaltRestart(kPERestartCPU);
+    paint(2, 0x00ff0000);
+    IOLog("CB USB: platform reboot returned\n");
+    if (mapping) mapping->release();
+    if (memory) memory->release();
 }
 
 class UsbAndroidRebootCommand {
