@@ -366,7 +366,8 @@ def build_report(workspace: Path, repo_root: Path) -> dict[str, Any]:
                 "remote RPM state, AP FIFO last writer, or global exclusion",
             ],
             "sum_policy": "report holding/in_flight/completed_unretired/free separately; do not sum when any component is unknown; unavailable count is 0xffffffff, never zero",
-        },        "dxecore_isolated_build_smoke": smoke,
+        },
+        "dxecore_isolated_build_smoke": smoke,
         "dxecore_passive_observation": {
             "static_proof_all_matches": all_static,
             "identity_links_match": all_linked,
@@ -377,6 +378,17 @@ def build_report(workspace: Path, repo_root: Path) -> dict[str, Any]:
                 "CoreCreateEventEx": "MdeModulePkg/Core/Dxe/Event/Event.c:398-500",
                 "EDK2_revision": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
                 "DxeCore_actual_A_sha256": EXPECTED["DxeCore"],
+            },
+            "actual_A_callback_contract": {
+                "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+                "npa_callback_rva": "0x1548",
+                "npa_action": "calls 0xddc0 -> Glink protocol close, ignores status, then tail-branches to UninstallMultipleProtocolInterfaces",
+                "npa_reads_mq_in_callback": False,
+                "npa_waits_for_drain": False,
+                "glink_callback_rva": "0x4c18",
+                "glink_action": "APSS glink_ssr open/wait/txv/poll sequence",
+                "static_expected_order": "NPA 0x1548 before GLINK 0x4c18 under APRIORI order and same-TPL reverse registration",
+                "runtime_order": "unknown; capture must record actual observer sequence rather than enforce static expectation",
             },
             "feasibility": feasibility,
             "required_fail_closed_checks": [

@@ -82,6 +82,13 @@ class RpmNpaEbsAuditTests(unittest.TestCase):
     def test_dxecore_boundary_is_feasible_but_counts_need_allocator_provenance(self):
         obs = self.report["dxecore_passive_observation"]
         self.assertTrue(obs["static_proof_all_matches"])
+        callbacks = obs["actual_A_callback_contract"]
+        self.assertEqual(callbacks["npa_callback_rva"], "0x1548")
+        self.assertEqual(callbacks["glink_callback_rva"], "0x4c18")
+        self.assertFalse(callbacks["npa_reads_mq_in_callback"])
+        self.assertFalse(callbacks["npa_waits_for_drain"])
+        self.assertIn("runtime_order", callbacks)
+        self.assertIn("unknown", callbacks["runtime_order"])
         f = obs["feasibility"]
         self.assertEqual(f["npa_callback_boundary"]["status"], "feasible-offline-contract")
         self.assertIn("0x41c8", f["npa_callback_boundary"]["how"])

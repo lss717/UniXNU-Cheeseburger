@@ -769,6 +769,17 @@
       "EDK2_revision": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
       "DxeCore_actual_A_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9"
     },
+    "actual_A_callback_contract": {
+      "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+      "npa_callback_rva": "0x1548",
+      "npa_action": "calls 0xddc0 -> Glink protocol close, ignores status, then tail-branches to UninstallMultipleProtocolInterfaces",
+      "npa_reads_mq_in_callback": false,
+      "npa_waits_for_drain": false,
+      "glink_callback_rva": "0x4c18",
+      "glink_action": "APSS glink_ssr open/wait/txv/poll sequence",
+      "static_expected_order": "NPA 0x1548 before GLINK 0x4c18 under APRIORI order and same-TPL reverse registration",
+      "runtime_order": "unknown; capture must record actual observer sequence rather than enforce static expectation"
+    },
     "feasibility": {
       "npa_callback_boundary": {
         "status": "feasible-offline-contract",
