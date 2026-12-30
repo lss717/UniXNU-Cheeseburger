@@ -194,10 +194,11 @@ def main(argv: list[str] | None = None) -> int:
         fallbacks["r232a"] = {"sha256": sha(args.r232a_image.read_bytes()),
                               "matches": sha(args.r232a_image.read_bytes()) == R232A_FALLBACK_SHA}
 
+    boot_json = {k: v for k, v in boot.items() if k not in ("fd", "dtb", "ramdisk", "kernel_section")}
     report = {
         "schema": 1,
         "scope": "offline R2.47 boot/FD/payload/preflight audit; no device operation",
-        "boot": boot,
+        "boot": boot_json,
         "template": template_info,
         "args": arg_check,
         "fd": fd_report,
