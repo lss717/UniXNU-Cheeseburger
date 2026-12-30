@@ -200,6 +200,11 @@ static void reportThread(void *, wait_result_t)
 
 static inline void runOnce()
 {
+    /* Cross-check both the exact token used by DarwinBoot and XNU's own
+       numeric boot-argument parser; any mismatch leaves the reader silent. */
+    if (!RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs")) {
+        return;
+    }
     uint32_t enabled = 0U;
     if (PE_parse_boot_argn("cb-rebs", &enabled, sizeof(enabled)) == 0 ||
         enabled != 1U) {
