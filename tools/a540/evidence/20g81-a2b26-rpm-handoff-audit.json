@@ -180,10 +180,10 @@
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "db0c539a4fea6d8ee81db206c00d866c0c6bb9f7c27831fcff51952c4517d8d4",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b36af82175dfbea0f4aab4936a234aaa578e65b8f4e370bcf3e63153786dd38",
-    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "a6749c01fdb4e4c346671b0a2c3a39b1dd4cc7b3cbca9cb55f2fb6c784d250e1",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "d1129f3a1e883496db85999e566678de7bb55d59f09eac1f8c12d4210d313010",
     "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "379cc6d804c6f59dddef716e806148fad91fc9a36325ed64680fc7ac1b706e89",
     "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",
-    "scripts/build-cheeseburger-input.py": "974580b3ab01c706f2a8b3f98dc4a4aa9eca519a21bd8d8e0708c5806839c698",
+    "scripts/build-cheeseburger-input.py": "0ad74f9fb6599533630cb4221218fa7c4645105cce6bee7b17d2f49348078119",
     "tests/macos/cheeseburger_gpu_a2b26_core.cpp": "ccc3e618e4e843681ad56b87d16ea99e9389c766112f5ba3f568cb9e163596a7"
   },
   "review_base_commit": "2d5bf146a0b56d1a5f6fe72c08b12066f5a66f6d",
