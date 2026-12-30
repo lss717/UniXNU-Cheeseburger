@@ -334,6 +334,7 @@ RpmEbsAllocSample (
     Sample->FailureReason = RPM_EBS_ALLOC_FAIL_TOKEN_NOT_VALID;
     return 0;
   }
+  Sample->FailureReason = RPM_EBS_ALLOC_FAIL_NONE;
 
   if (RpmAllocTrackValidate (Tracker,
                              Token->Context - RPM_EBS_ALLOC_USER_HEADER_SIZE,
