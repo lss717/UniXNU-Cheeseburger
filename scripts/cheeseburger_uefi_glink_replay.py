@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 import struct
 from typing import Iterable
 
@@ -585,12 +586,44 @@ class StabilityEvidence:
 
 
 @dataclass(frozen=True)
-class IndexWriteRecord:
-    """Explicit write to one of the four indices after the zero scan.
+class EventOrderEvidence:
+    """Extra ordering statement for two events that share one timestamp.
 
-    The R2.12 APSS self-cleanup branch clears the RPM-side target indices and
-    deliberately sends no CLEANUP_DONE reply.  A later write after the local
-    scan observed zero means the stability claim is no longer valid.
+    A timestamp equal to the previous stage is not enough to infer order from
+    the model itself.  A future reviewed capture must provide this explicit,
+    same-boot/session/request-bound edge; otherwise the replay keeps the result
+    ambiguous.
+    """
+
+    earlier: str
+    later: str
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    session_id: str
+    request_id: str
+
+
+@dataclass(frozen=True)
+class IndexDescriptorLayout:
+    """Resolved target descriptor addresses for one cleanup target object."""
+
+    target_name: str
+    target_object: str
+    tx_descriptor_base: int
+    rx_descriptor_base: int
+    model_only: bool = True
+
+
+@dataclass(frozen=True)
+class IndexWriteRecord:
+    """One index write bound to a specific cleanup request and target object.
+
+    R2.35 separates the four reset writes from later writes.  The writer label
+    alone is never evidence: each write must name the same boot/attempt/session/
+    request/target/FIFO/source and a descriptor base resolved from the supplied
+    layout.  ``model_only`` distinguishes a synthetic fixture/replay from a
+    captured record; it does not authorize production use.
     """
 
     tick: float
@@ -601,6 +634,17 @@ class IndexWriteRecord:
     ebs_attempt: int
     fifo_base: int
     fifo_size: int
+    writer: str = ""
+    session_id: str = ""
+    request_id: str = ""
+    target_name: str = ""
+    target_object: str = ""
+    descriptor_role: str = ""
+    descriptor_base: int | None = None
+    relative_offset: int | None = None
+    address: int | None = None
+    sequence: int | None = None
+    model_only: bool = True
 
     def __post_init__(self) -> None:
         if self.field not in INDEX_FIELDS:
@@ -611,11 +655,12 @@ class IndexWriteRecord:
 
 @dataclass
 class DynamicCleanupTrace:
-    """Explicit same-boot record used by the host-only R2.17 replay.
+    """Explicit same-boot record used by the host-only cleanup replay.
 
-    No baseline, publish, scan, stability, identity, or source field is
-    synthesized from absence.  Constructing an empty ``DynamicCleanupTrace()``
-    is therefore a negative test, not an implicit all-zero positive.
+    No baseline, publish, scan, stability, identity, request, write, or source
+    field is synthesized from absence.  Constructing an empty
+    ``DynamicCleanupTrace()`` is therefore a negative test, not an implicit
+    all-zero positive.
     """
 
     boot_id: str = ""
@@ -627,8 +672,13 @@ class DynamicCleanupTrace:
     wait_callback_rva: int = 0x5610
     open_status: int | None = None
     request_bytes: bytes = b""
+    session_id: str = ""
+    request_id: str = ""
+    target_name: str = ""
     baseline: IndexBaseline | None = None
     publish: TxPublishRecord | None = None
+    callback_start_tick: float | None = None
+    callback_end_tick: float | None = None
     scan_reads: tuple[IndexRead, ...] = ()
     stability: StabilityEvidence | None = None
     wait_started: bool = False
@@ -636,13 +686,13 @@ class DynamicCleanupTrace:
     wait_exit_low_byte: int | None = None
     ebs_success: bool = False
     ebs_end_tick: float | None = None
-    # R2.34: the packaged RPM branch only clears an APSS self-cleanup when
-    # the configured glink_ssr target was registered.  Keep those facts
-    # explicit rather than inferring them from a zero scan.
     selected_channel: str = ""
     registered_target: bool | None = None
     reset_writer: str = "unknown"
+    descriptor_layout: IndexDescriptorLayout | None = None
+    reset_writes: tuple[IndexWriteRecord, ...] = ()
     post_zero_writes: tuple[IndexWriteRecord, ...] = ()
+    order_evidence: tuple[EventOrderEvidence, ...] = ()
 
 
 def _identity_status(boot_id: str, ebs_attempt: int | None,
@@ -667,8 +717,132 @@ def _all_sources(trace: DynamicCleanupTrace) -> list[str]:
     if trace.stability is not None:
         sources.append(trace.stability.source)
         sources.extend(snapshot.source for snapshot in trace.stability.snapshots)
+    sources.extend(write.source for write in trace.reset_writes)
     sources.extend(write.source for write in trace.post_zero_writes)
     return sources
+
+
+def _finite_nonnegative_tick(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) >= 0.0
+    )
+
+
+def _invalid_timestamp(trace: DynamicCleanupTrace) -> str | None:
+    if trace.ebs_end_tick is None or not _finite_nonnegative_tick(trace.ebs_end_tick):
+        return "ebs_end_tick"
+    if not _finite_nonnegative_tick(trace.callback_start_tick):
+        return "callback_start_tick"
+    if not _finite_nonnegative_tick(trace.callback_end_tick):
+        return "callback_end_tick"
+    if trace.baseline is not None and not _finite_nonnegative_tick(trace.baseline.tick):
+        return "baseline.tick"
+    if trace.publish is not None:
+        if not _finite_nonnegative_tick(trace.publish.tick_before):
+            return "publish.tick_before"
+        if not _finite_nonnegative_tick(trace.publish.tick_after):
+            return "publish.tick_after"
+    for index, read in enumerate(trace.scan_reads):
+        if not _finite_nonnegative_tick(read.tick):
+            return f"scan_reads[{index}].tick"
+    if trace.stability is not None:
+        if not _finite_nonnegative_tick(trace.stability.start_tick):
+            return "stability.start_tick"
+        if not _finite_nonnegative_tick(trace.stability.end_tick):
+            return "stability.end_tick"
+        for index, snapshot in enumerate(trace.stability.snapshots):
+            if not _finite_nonnegative_tick(snapshot.tick):
+                return f"stability.snapshots[{index}].tick"
+    for index, write in enumerate(trace.reset_writes):
+        if not _finite_nonnegative_tick(write.tick):
+            return f"reset_writes[{index}].tick"
+    for index, write in enumerate(trace.post_zero_writes):
+        if not _finite_nonnegative_tick(write.tick):
+            return f"post_zero_writes[{index}].tick"
+    return None
+
+
+def _order_evidence_status(trace: DynamicCleanupTrace) -> str | None:
+    for edge in trace.order_evidence:
+        if not edge.earlier or not edge.later or not edge.source:
+            return "missing_order_evidence_fields"
+        if (edge.boot_id != trace.boot_id or edge.ebs_attempt != trace.ebs_attempt or
+                edge.session_id != trace.session_id or edge.request_id != trace.request_id):
+            return "order_evidence_identity_mismatch"
+        if edge.earlier == edge.later:
+            return "order_evidence_self_edge"
+    return None
+
+
+def _has_order_edge(trace: DynamicCleanupTrace, earlier: str, later: str) -> bool:
+    return any(
+        edge.earlier == earlier and edge.later == later and
+        edge.boot_id == trace.boot_id and edge.ebs_attempt == trace.ebs_attempt and
+        edge.session_id == trace.session_id and edge.request_id == trace.request_id and
+        bool(edge.source)
+        for edge in trace.order_evidence
+    )
+
+
+def _order_status(trace: DynamicCleanupTrace, earlier_stage: str, earlier_tick: float,
+                  later_stage: str, later_tick: float, *, allow_equal: bool = False) -> str | None:
+    if earlier_tick < later_tick:
+        return None
+    if earlier_tick == later_tick:
+        if allow_equal or _has_order_edge(trace, earlier_stage, later_stage):
+            return None
+        return "same_tick_ambiguous"
+    return "event_order_invalid"
+
+
+def _reset_writes_status(trace: DynamicCleanupTrace) -> str | None:
+    writes = trace.reset_writes
+    if not writes:
+        return "missing_reset_writes"
+    if len(writes) != 4:
+        return "reset_writes_invalid"
+    layout = trace.descriptor_layout
+    if layout is None:
+        return "missing_descriptor_layout"
+    if (layout.target_name != trace.target_name or not layout.target_object or
+            layout.tx_descriptor_base < 0 or layout.rx_descriptor_base < 0):
+        return "reset_descriptor_mismatch"
+    if layout.tx_descriptor_base == layout.rx_descriptor_base:
+        return "reset_descriptor_mismatch"
+    if len({write.model_only for write in writes} | {layout.model_only}) != 1:
+        return "mixed_record_origin"
+
+    specs = (
+        ("tx_write_index", "tx", layout.tx_descriptor_base, 4),
+        ("tx_read_index", "tx", layout.tx_descriptor_base, 0),
+        ("rx_write_index", "rx", layout.rx_descriptor_base, 4),
+        ("rx_read_index", "rx", layout.rx_descriptor_base, 0),
+    )
+    for index, (write, spec) in enumerate(zip(writes, specs)):
+        field, role, base, offset = spec
+        if write.sequence != index:
+            return "reset_writes_out_of_order"
+        if (write.session_id != trace.session_id or
+                write.request_id != trace.request_id or
+                write.target_name != trace.target_name or
+                write.target_object != layout.target_object):
+            return "reset_binding_mismatch"
+        if not write.writer or write.writer != trace.reset_writer:
+            return "reset_writer_mismatch"
+        if write.field != field or write.descriptor_role != role:
+            return "reset_descriptor_mismatch"
+        if write.descriptor_base != base or write.relative_offset != offset:
+            return "reset_descriptor_mismatch"
+        if write.address != base + offset:
+            return "reset_descriptor_mismatch"
+        if write.value != 0:
+            return "reset_value_nonzero"
+        if index and write.tick < writes[index - 1].tick:
+            return "reset_writes_out_of_order"
+    return None
 
 
 def _tick_value_conflict(trace: DynamicCleanupTrace) -> str | None:
@@ -706,8 +880,11 @@ def _tick_value_conflict(trace: DynamicCleanupTrace) -> str | None:
                 conflict = add(snapshot.tick, field, value)
                 if conflict:
                     return conflict
+    for write in (*trace.reset_writes, *trace.post_zero_writes):
+        conflict = add(write.tick, write.field, write.value)
+        if conflict:
+            return conflict
     return None
-
 
 def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
                            expected_image_sha256: str | None = None,
@@ -716,10 +893,11 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
     """Replay an explicit same-boot cleanup timeline with strict stop rules.
 
     The positive result is only ``consistent_with_apss_link_reset_model``.  It
-    requires the R2.34 RPM APSS self-cleanup branch facts (registered
-    glink_ssr target and explicit RPM 0x46ce reset-writer identity) in addition
-    to the older same-boot publication/scan/stability model.  It never accepts
-    local-only reset evidence and never enables either production gate.
+    requires the packaged APSS branch facts (registered glink_ssr target and an
+    explicitly bound RPM 0x46ce four-write sequence), the older same-boot
+    publication/scan/stability model, and a consistent finite event order from
+    callback start through EBS success.  It never accepts local-only reset
+    evidence and never enables either production gate.
     """
     base: dict[str, object] = {
         "model_only": True,
@@ -743,7 +921,8 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
     if (not trace.boot_id or trace.ebs_attempt is None or
             trace.fifo_base is None or trace.fifo_size is None or
             not trace.image_sha256 or trace.open_status is None or
-            not trace.request_bytes):
+            not trace.request_bytes or not trace.session_id or
+            not trace.request_id or not trace.target_name):
         return reject("missing_record_fields", "top-level identity/open/request fields are missing")
     if trace.fifo_base != expected_fifo_base or trace.fifo_size != expected_fifo_size:
         return reject("wrong_fifo", "record FIFO does not match the PVT1 RPM FIFO")
@@ -755,6 +934,8 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("missing_registration_evidence", "whether the configured target was registered is unknown")
     if not trace.registered_target:
         return reject("target_not_registered", "RPM 0x363c cannot reach 0x46ce without a registered target object")
+    if trace.target_name != "apss":
+        return reject("wrong_target", "this replay accepts only the packaged APSS self-cleanup target")
     if expected_image_sha256 is not None and trace.image_sha256 != expected_image_sha256:
         return reject("wrong_image_or_boot", "image identity mismatch")
     if trace.callback_rva != 0x4C18 or trace.wait_callback_rva != 0x5610:
@@ -769,8 +950,16 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("missing_scan_record", "explicit four-read 0x5610 scan record is incomplete")
     if trace.stability is None:
         return reject("missing_stability_coverage", "no explicit post-scan stability record")
+    if trace.callback_start_tick is None or trace.callback_end_tick is None:
+        return reject("missing_callback_boundary", "explicit callback start and end ticks are required")
     if trace.ebs_end_tick is None:
         return reject("missing_ebs_boundary", "EBS success time is missing")
+    invalid_time = _invalid_timestamp(trace)
+    if invalid_time is not None:
+        return reject("invalid_timestamp", f"non-finite, negative, or non-numeric timestamp: {invalid_time}")
+    order_evidence_error = _order_evidence_status(trace)
+    if order_evidence_error is not None:
+        return reject(order_evidence_error, "same-tick ordering evidence is missing fields or bound to another session/request/boot")
 
     sources = _all_sources(trace)
     if not sources:
@@ -804,6 +993,11 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         for snapshot in trace.stability.snapshots
     )
     identity_records.extend(
+        ("reset-write", write.boot_id, write.ebs_attempt,
+         write.fifo_base, write.fifo_size)
+        for write in trace.reset_writes
+    )
+    identity_records.extend(
         ("post-zero-write", write.boot_id, write.ebs_attempt,
          write.fifo_base, write.fifo_size)
         for write in trace.post_zero_writes
@@ -831,8 +1025,10 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("request_mismatch", "request bytes are not the packaged UEFI do_cleanup_msg")
 
     publish = trace.publish
-    if not (trace.baseline.tick <= publish.tick_before < publish.tick_after):
-        return reject("publish_not_ordered", "publish event is not ordered after baseline")
+    if publish.tick_after < publish.tick_before:
+        return reject("publish_not_ordered", "publish end precedes publish start")
+    if trace.baseline.tick > publish.tick_before:
+        return reject("publish_not_ordered", "baseline occurs after publish start")
     if publish.frame_bytes != UEFI_CLEANUP_FRAME_BYTES or publish.tx_ring_size <= 0 or publish.tx_ring_size % 8:
         return reject("tx_publish_mismatch", "publish frame/ring size is invalid")
     if publish.tx_write_before != baseline_values["tx_write_index"]:
@@ -848,14 +1044,59 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
     if publish.tx_write_after != expected_after:
         return reject("tx_publish_mismatch", "TX write after-value does not reflect the published frame")
 
+    reset_status = _reset_writes_status(trace)
+    if reset_status is not None:
+        reasons = {
+            "missing_reset_writes": "reset_writer is only a label; four bound reset-write records are required",
+            "reset_writes_invalid": "the reset-write sequence must contain exactly four records",
+            "missing_descriptor_layout": "resolved target descriptor layout is missing",
+            "reset_descriptor_mismatch": "a reset write does not match the resolved target descriptor layout",
+            "reset_binding_mismatch": "reset writes do not share the trace session/request/target binding",
+            "reset_writer_mismatch": "reset writes do not share the expected RPM 0x46ce writer identity",
+            "reset_writes_out_of_order": "reset-write sequence/timestamps are not ordered",
+            "reset_value_nonzero": "a reset write did not write zero",
+            "mixed_record_origin": "reset writes mix synthetic-model and non-model record markers",
+        }
+        return reject(reset_status, reasons[reset_status])
+
     if not trace.wait_started:
         return reject("wait_skipped", "0x4c18 did not enter the post-TX 0x3d20 wait")
     if [read.field for read in trace.scan_reads] != list(WAIT_LINK_DOWN_FIELD_ORDER):
         return reject("scan_field_order_invalid", "0x5610 must read TX write, TX read, RX write, RX read")
-    if any(trace.scan_reads[index].tick >= trace.scan_reads[index + 1].tick for index in range(3)):
-        return reject("scan_not_ordered", "the four 0x5610 read timestamps must be strictly increasing")
-    if trace.scan_reads[0].tick < publish.tick_after:
-        return reject("scan_not_ordered", "wait scan begins before the TX publish record")
+
+    # Reset writes must occur after publication and before the local all-zero
+    # scan; callback start/end and EBS success are separate ordered events.
+    reset_writes = trace.reset_writes
+    scan_reads = trace.scan_reads
+    ebs_tick = trace.ebs_end_tick
+    callback_start = trace.callback_start_tick
+    callback_end = trace.callback_end_tick
+
+    if ebs_tick < scan_reads[-1].tick:
+        return reject("ebs_before_reset_scan_complete", "EBS success is earlier than the final ordered reset scan read")
+
+    pairs = [
+        ("callback_start", callback_start, "baseline", trace.baseline.tick, True),
+        ("baseline", trace.baseline.tick, "publish_before", publish.tick_before, True),
+        ("publish_before", publish.tick_before, "publish_after", publish.tick_after, False),
+        ("publish_after", publish.tick_after, "reset_write_0", reset_writes[0].tick, False),
+        ("reset_write_3", reset_writes[-1].tick, "scan_0", scan_reads[0].tick, False),
+        ("scan_0", scan_reads[0].tick, "scan_1", scan_reads[1].tick, False),
+        ("scan_1", scan_reads[1].tick, "scan_2", scan_reads[2].tick, False),
+        ("scan_2", scan_reads[2].tick, "scan_3", scan_reads[3].tick, False),
+        ("scan_3", scan_reads[3].tick, "callback_end", callback_end, False),
+        ("callback_end", callback_end, "ebs_success", ebs_tick, False),
+    ]
+    for earlier_stage, earlier_tick, later_stage, later_tick, allow_equal in pairs:
+        status = _order_status(trace, earlier_stage, earlier_tick,
+                               later_stage, later_tick, allow_equal=allow_equal)
+        if status == "same_tick_ambiguous":
+            return reject(status, f"{earlier_stage} and {later_stage} share a tick without explicit ordering evidence")
+        if status == "event_order_invalid":
+            if earlier_stage in ("publish_after", "reset_write_3") or later_stage.startswith("scan_"):
+                return reject("scan_not_ordered", f"{earlier_stage} precedes {later_stage} in the required order")
+            return reject("event_order_invalid", f"{earlier_stage} must precede {later_stage}")
+
     if not trace.wait_finished:
         return reject("timeout", "bounded host replay reached timeout without a completed wait")
     if trace.wait_exit_low_byte is None:
@@ -865,7 +1106,7 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
     if (trace.wait_exit_low_byte & 0xFF) != 1:
         return reject("inconsistent_wait_record", "exact 0x5610 returns only 0 or 1")
 
-    scan_values = [read.value for read in trace.scan_reads]
+    scan_values = [read.value for read in scan_reads]
     if any(value != 0 for value in scan_values):
         return reject("wait_not_quiescent", "0x5610 scan values were not all zero",
                       scan_values=scan_values, scan_all_zero=False)
@@ -875,13 +1116,14 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("sparse_stability_evidence" if stability.coverage_mode == "sparse"
                       else "missing_stability_coverage",
                       "stability record is not an explicit continuous coverage interval")
-    if not (stability.start_tick <= trace.scan_reads[0].tick and
-            stability.end_tick >= trace.ebs_end_tick and
-            stability.end_tick >= trace.scan_reads[-1].tick):
+    if stability.start_tick > scan_reads[0].tick:
+        return reject("stability_not_through_ebs", "stability coverage starts after the first reset scan read")
+    if stability.end_tick < ebs_tick or stability.end_tick < scan_reads[-1].tick:
         return reject("stability_not_through_ebs", "stability coverage does not span the scan and EBS boundary")
     if not stability.snapshots:
         return reject("missing_stability_coverage", "continuous stability record has no endpoint snapshots")
-    if min(snapshot.tick for snapshot in stability.snapshots) != stability.start_tick or             max(snapshot.tick for snapshot in stability.snapshots) != stability.end_tick:
+    if (min(snapshot.tick for snapshot in stability.snapshots) != stability.start_tick or
+            max(snapshot.tick for snapshot in stability.snapshots) != stability.end_tick):
         return reject("missing_stability_coverage", "continuous coverage lacks snapshots at both endpoints")
     for snapshot in stability.snapshots:
         if any(value != 0 for value in snapshot.values().values()):
@@ -895,10 +1137,11 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("ebs_not_success", "EBS did not succeed after cleanup callback",
                       scan_values=scan_values, scan_all_zero=True, stable_zero=True)
 
+    all_model_only = all(write.model_only for write in reset_writes) and trace.descriptor_layout.model_only
     out = dict(base)
     out.update({
         "result": "consistent_with_apss_link_reset_model",
-        "reason": "registered glink_ssr target, exact APSS self-cleanup request, matching TX publication, ordered all-zero 0x5610 scan, explicit RPM 0x46ce writer identity, and continuous zero coverage through EBS success",
+        "reason": "registered glink_ssr target, exact APSS self-cleanup request, matching TX publication, four descriptor-bound RPM 0x46ce zero writes, ordered all-zero 0x5610 scan, and continuous zero coverage through EBS success",
         "scan_values": scan_values,
         "scan_all_zero": True,
         "stable_zero": True,
@@ -909,8 +1152,17 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         "reset_source": trace.baseline.source,
         "reset_origin": "rpm-cleanup-handler-0x46ce",
         "reset_writer_identity": trace.reset_writer,
+        "reset_write_count": len(reset_writes),
+        "reset_write_fields": [write.field for write in reset_writes],
+        "reset_write_addresses": [write.address for write in reset_writes],
+        "reset_write_model_only": all_model_only,
         "selected_channel": trace.selected_channel,
         "registered_target": trace.registered_target,
+        "session_id": trace.session_id,
+        "request_id": trace.request_id,
+        "callback_start_tick": trace.callback_start_tick,
+        "callback_end_tick": trace.callback_end_tick,
+        "ebs_success_tick": trace.ebs_end_tick,
         "self_target_reply_expected": False,
         "cleanup_done_required": False,
         "npa_drain_proven": False,
@@ -918,7 +1170,6 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         "inference_limit": "model-only: a link-reset-shaped record is not proof of real-device execution, NPA drain, predecessor handoff, or global AP FIFO exclusion",
     })
     return out
-
 
 def infer_callback_return(*, image_identity_verified: bool,
                           callback_rva: int = 0x4C18,

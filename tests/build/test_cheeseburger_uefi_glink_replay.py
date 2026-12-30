@@ -198,6 +198,11 @@ class DynamicCleanupReplayTests(unittest.TestCase):
     BASE = 0x778000
     SIZE = 0x7000
     IMAGE = "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba"
+    SESSION = "session-A"
+    REQUEST = "request-A"
+    TARGET_OBJECT = "target-object-0"
+    TX_DESCRIPTOR = 0xAA5000
+    RX_DESCRIPTOR = 0xAA5100
 
     def _baseline(self, *, tick=0.0, tx_read=0x40, tx_write=0x40,
                   rx_read=0x40, rx_write=0x40, source=None, boot=None,
@@ -250,9 +255,61 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             self.SIZE if fifo_size is None else fifo_size,
             tuple(snapshots))
 
+    def _descriptor_layout(self, *, model_only=True):
+        return replay.IndexDescriptorLayout(
+            "apss", self.TARGET_OBJECT, self.TX_DESCRIPTOR, self.RX_DESCRIPTOR,
+            model_only=model_only)
+
+    def _reset_writes(self, *, source=None, boot=None, attempt=None,
+                      session_id=None, request_id=None, target_name="apss",
+                      target_object=None, writer="rpm-cleanup-handler-0x46ce",
+                      tx_base=None, rx_base=None, start_tick=3.0,
+                      model_only=True):
+        source = source or self.SOURCE
+        boot = boot or self.BOOT
+        attempt = attempt or self.ATTEMPT
+        session_id = session_id if session_id is not None else self.SESSION
+        request_id = request_id if request_id is not None else self.REQUEST
+        target_object = target_object or self.TARGET_OBJECT
+        tx_base = self.TX_DESCRIPTOR if tx_base is None else tx_base
+        rx_base = self.RX_DESCRIPTOR if rx_base is None else rx_base
+        specs = (
+            ("tx_write_index", "tx", tx_base, 4),
+            ("tx_read_index", "tx", tx_base, 0),
+            ("rx_write_index", "rx", rx_base, 4),
+            ("rx_read_index", "rx", rx_base, 0),
+        )
+        return tuple(
+            replay.IndexWriteRecord(
+                start_tick + index,
+                field,
+                0,
+                source,
+                boot,
+                attempt,
+                self.BASE,
+                self.SIZE,
+                writer=writer,
+                session_id=session_id,
+                request_id=request_id,
+                target_name=target_name,
+                target_object=target_object,
+                descriptor_role=role,
+                descriptor_base=base,
+                relative_offset=offset,
+                address=base + offset,
+                sequence=index,
+                model_only=model_only,
+            )
+            for index, (field, role, base, offset) in enumerate(specs)
+        )
+
     def _positive(self, *, source=None, boot=None, attempt=None,
                   baseline=None, publish=None, scan_values=(0, 0, 0, 0),
-                  scan_ticks=(10.0, 11.0, 12.0, 13.0), stability=None):
+                  scan_ticks=(10.0, 11.0, 12.0, 13.0), stability=None,
+                  descriptor_layout=None, reset_writes=None,
+                  callback_start_tick=0.0, callback_end_tick=14.0,
+                  ebs_end_tick=20.0, order_evidence=()):
         source = source or self.SOURCE
         boot = boot or self.BOOT
         attempt = attempt or self.ATTEMPT
@@ -260,6 +317,9 @@ class DynamicCleanupReplayTests(unittest.TestCase):
         publish = publish or self._publish(source=source, boot=boot, attempt=attempt)
         scan = self._scan(scan_values, scan_ticks, source=source, boot=boot, attempt=attempt)
         stability = stability or self._stability(source=source, boot=boot, attempt=attempt)
+        descriptor_layout = descriptor_layout or self._descriptor_layout()
+        reset_writes = reset_writes or self._reset_writes(
+            source=source, boot=boot, attempt=attempt)
         return replay.DynamicCleanupTrace(
             boot_id=self.BOOT,
             ebs_attempt=self.ATTEMPT,
@@ -268,18 +328,26 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             image_sha256=self.IMAGE,
             open_status=0,
             request_bytes=replay.UEFI_CLEANUP_REQUEST_BYTES,
+            session_id=self.SESSION,
+            request_id=self.REQUEST,
+            target_name="apss",
             baseline=baseline,
             publish=publish,
+            callback_start_tick=callback_start_tick,
+            callback_end_tick=callback_end_tick,
             scan_reads=scan,
             stability=stability,
             wait_started=True,
             wait_finished=True,
             wait_exit_low_byte=1,
             ebs_success=True,
-            ebs_end_tick=20.0,
+            ebs_end_tick=ebs_end_tick,
             selected_channel="glink_ssr",
             registered_target=True,
             reset_writer="rpm-cleanup-handler-0x46ce",
+            descriptor_layout=descriptor_layout,
+            reset_writes=reset_writes,
+            order_evidence=tuple(order_evidence),
         )
 
     def test_r2_17_empty_default_and_reversed_scan_are_rejected(self):
@@ -496,6 +564,178 @@ class DynamicCleanupReplayTests(unittest.TestCase):
                            self._snapshot(20.0, (0, 0x20, 0, 0)))))
         self.assertEqual(replay.replay_dynamic_cleanup(nonzero_stability)["result"],
                          "transient_or_mixed_zero")
+
+    def _order_edge(self, earlier, later):
+        return replay.EventOrderEvidence(
+            earlier, later, self.SOURCE, self.BOOT, self.ATTEMPT,
+            self.SESSION, self.REQUEST)
+
+    def test_r2_35_ebs_end_must_cover_reset_scan(self):
+        positive = self._positive()
+        for tick in (0.5, 1.5, 5.0, 11.0):
+            with self.subTest(tick=tick):
+                result = replay.replay_dynamic_cleanup(
+                    dataclasses.replace(positive, ebs_end_tick=tick))
+                self.assertEqual(result["result"], "ebs_before_reset_scan_complete")
+        self.assertEqual(
+            replay.replay_dynamic_cleanup(
+                dataclasses.replace(positive, ebs_end_tick=20.0))["result"],
+            "consistent_with_apss_link_reset_model")
+        self.assertEqual(
+            replay.replay_dynamic_cleanup(
+                dataclasses.replace(positive, ebs_end_tick=21.0))["result"],
+            "stability_not_through_ebs")
+
+    def test_r2_35_timestamps_must_be_finite_and_ordered(self):
+        positive = self._positive()
+        bad_times = [
+            dataclasses.replace(positive, ebs_end_tick=float("nan")),
+            dataclasses.replace(positive, callback_start_tick=float("inf")),
+            dataclasses.replace(
+                positive,
+                baseline=dataclasses.replace(positive.baseline, tick=-1.0)),
+            dataclasses.replace(
+                positive,
+                publish=dataclasses.replace(positive.publish,
+                                            tick_after=float("inf"))),
+            dataclasses.replace(
+                positive,
+                scan_reads=(dataclasses.replace(positive.scan_reads[0],
+                                                tick=float("nan")),
+                            *positive.scan_reads[1:])),
+            dataclasses.replace(
+                positive,
+                stability=dataclasses.replace(positive.stability,
+                                              start_tick=float("-inf"))),
+        ]
+        for trace in bad_times:
+            with self.subTest(trace=trace):
+                self.assertEqual(replay.replay_dynamic_cleanup(trace)["result"],
+                                 "invalid_timestamp")
+
+        self.assertEqual(replay.replay_dynamic_cleanup(
+            dataclasses.replace(positive, callback_end_tick=None))["result"],
+            "missing_callback_boundary")
+        self.assertEqual(replay.replay_dynamic_cleanup(
+            dataclasses.replace(positive, callback_end_tick=15.0,
+                                ebs_end_tick=14.0))["result"],
+            "event_order_invalid")
+
+    def test_r2_35_same_tick_requires_explicit_order_evidence(self):
+        positive = self._positive()
+        same_scan_tick = dataclasses.replace(
+            positive,
+            scan_reads=(positive.scan_reads[0],
+                        dataclasses.replace(positive.scan_reads[1], tick=10.0),
+                        *positive.scan_reads[2:]))
+        self.assertEqual(replay.replay_dynamic_cleanup(same_scan_tick)["result"],
+                         "same_tick_ambiguous")
+        with_edge = dataclasses.replace(
+            same_scan_tick,
+            order_evidence=(self._order_edge("scan_0", "scan_1"),))
+        self.assertEqual(replay.replay_dynamic_cleanup(with_edge)["result"],
+                         "consistent_with_apss_link_reset_model")
+
+        same_return_tick = dataclasses.replace(positive, callback_end_tick=13.0)
+        self.assertEqual(replay.replay_dynamic_cleanup(same_return_tick)["result"],
+                         "same_tick_ambiguous")
+        with_return_edge = dataclasses.replace(
+            same_return_tick,
+            order_evidence=(self._order_edge("scan_3", "callback_end"),))
+        self.assertEqual(replay.replay_dynamic_cleanup(with_return_edge)["result"],
+                         "consistent_with_apss_link_reset_model")
+        wrong_identity_edge = dataclasses.replace(
+            same_scan_tick,
+            order_evidence=(dataclasses.replace(
+                self._order_edge("scan_0", "scan_1"), request_id="other-request"),))
+        self.assertEqual(replay.replay_dynamic_cleanup(wrong_identity_edge)["result"],
+                         "order_evidence_identity_mismatch")
+
+    def test_r2_35_reset_writes_must_be_bound_to_request_and_layout(self):
+        positive = self._positive()
+        self.assertEqual(replay.replay_dynamic_cleanup(
+            dataclasses.replace(positive, reset_writes=()))["result"],
+            "missing_reset_writes")
+        self.assertEqual(replay.replay_dynamic_cleanup(
+            dataclasses.replace(positive, reset_writes=positive.reset_writes[:3]))["result"],
+            "reset_writes_invalid")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0], value=1),
+                          *positive.reset_writes[1:])))["result"],
+            "reset_value_nonzero")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(positive.reset_writes[0],
+                          dataclasses.replace(positive.reset_writes[1],
+                                              writer="local-other"),
+                          *positive.reset_writes[2:])))["result"],
+            "reset_writer_mismatch")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0],
+                                              request_id="other-request"),
+                          *positive.reset_writes[1:])))["result"],
+            "reset_binding_mismatch")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0],
+                                              target_object="other-object"),
+                          *positive.reset_writes[1:])))["result"],
+            "reset_binding_mismatch")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0],
+                                              target_name="mpss"),
+                          *positive.reset_writes[1:])))["result"],
+            "reset_binding_mismatch")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0],
+                                              address=positive.reset_writes[0].address + 0x100),
+                          *positive.reset_writes[1:])))["result"],
+            "reset_descriptor_mismatch")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive, reset_writes=tuple(reversed(positive.reset_writes))))["result"],
+            "reset_writes_out_of_order")
+        reverse_time = (positive.reset_writes[0],
+                        dataclasses.replace(positive.reset_writes[1], tick=2.5),
+                        *positive.reset_writes[2:])
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive, reset_writes=reverse_time))["result"],
+            "reset_writes_out_of_order")
+        mixed_source = (
+            dataclasses.replace(positive.reset_writes[0], source="captured-remote-reset"),
+            *positive.reset_writes[1:])
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive, reset_writes=mixed_source))["result"],
+            "mixed_observation_source")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=(dataclasses.replace(positive.reset_writes[0],
+                                              boot_id="boot-B"),
+                          *positive.reset_writes[1:])))["result"],
+            "cross_boot_or_retry")
+        self.assertEqual(replay.replay_dynamic_cleanup(dataclasses.replace(
+            positive,
+            reset_writes=tuple(dataclasses.replace(w, model_only=False)
+                               for w in positive.reset_writes)))["result"],
+            "mixed_record_origin")
+
+        result = replay.replay_dynamic_cleanup(positive)
+        self.assertTrue(result["reset_write_model_only"])
+        self.assertEqual(result["reset_write_addresses"],
+                         [0xAA5004, 0xAA5000, 0xAA5104, 0xAA5100])
+        self.assertFalse(result["production_allowed"])
+
+    def test_r2_35_post_zero_write_through_ebs_is_rejected(self):
+        positive = self._positive()
+        write = dataclasses.replace(
+            positive.reset_writes[0], tick=14.0, value=0x20)
+        result = replay.replay_dynamic_cleanup(
+            dataclasses.replace(positive, post_zero_writes=(write,)))
+        self.assertEqual(result["result"], "post_zero_write")
+        self.assertFalse(result["stable_zero"])
 
     def test_r2_34_requires_registration_writer_and_no_later_write(self):
         positive = self._positive()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline R2.34 audit of the RPM APSS self-cleanup branch.
+"""Offline R2.35 audit of the RPM APSS self-cleanup branch.
 
 This tool reads only local firmware candidates and never opens a device.  It
 combines three host-side checks:
@@ -257,6 +257,9 @@ class RpmImage:
             "registration_callback_literal_is_0x46cf": self.u32(0x42F4) == 0x46CF,
             "object_init_loads_and_stores_0x46cf_at_plus_0x40": bytes(
                 self.mem[0x424C:0x4250]).hex() == "29490164",
+            "allocator_head_literal_is_0x90874": self.u32(0x304C) == 0x90874,
+            "g_link_ulog_string_at_0x2fe8": bytes(self.mem).find(b"G-LINK ULOG\x00") == 0x2FE8,
+            "g_link_ulog_adr_at_0x2fd4": bytes(self.mem[0x2FD4:0x2FD6]).hex() == "04a1",
             "single_cleanup_send_call_site_is_0x3830": send_positions == [SEND_CALL_RVA],
             "reset_callback_zero_stores_are_four_words": bytes(
                 self.mem[0x46E0:0x46F0]).hex() == "00214160206e0160606e4160606e0160",
@@ -333,40 +336,125 @@ def _replay_case_specs() -> tuple[ReplayCase, ...]:
     )
 
 
-def _expected_outcome(case: ReplayCase) -> dict[str, Any]:
-    if case.name == "unknown_target_seq7":
-        return {"terminal": "binary_assert_0x78", "reset_writes": [], "send_call": None}
-    if case.message_length is not None and case.message_length < 20:
-        return {"terminal": "returned_without_response", "reset_writes": [], "send_call": None}
-    if case.command != 0:
-        return {"terminal": "returned_without_response", "reset_writes": [], "send_call": None}
-    if not case.registered:
-        return {"terminal": "returned_without_response", "reset_writes": [], "send_call": None}
-    target_index = {"apss": 0, "mpss": 1}.get(case.target)
-    if target_index is None:
-        return {"terminal": "binary_assert_0x78", "reset_writes": [], "send_call": None}
-    base = target_index * 0x200
-    reset_offsets = [base + 4, base, base + 0x104, base + 0x100]
-    if case.target == "apss":
-        return {
-            "terminal": "returned_without_response",
-            "reset_writes": [{"offset": off, "value": 0} for off in reset_offsets],
-            "send_call": None,
-        }
+def _mock_descriptor_layout(target_index: int) -> dict[str, Any]:
+    """Host-only descriptor addresses used by the branch replay fixture."""
+    tx_base = 0xA5000 + 0x200 * target_index
+    rx_base = tx_base + 0x100
     return {
-        "terminal": "response_send_called",
-        "reset_writes": [{"offset": off, "value": 0} for off in reset_offsets],
-        "send_call": {"target_index": target_index, "size": 12,
-                      "response_words": [0, 1, case.sequence],
-                      "payload_hex": struct.pack("<3I", 0, 1, case.sequence).hex()},
+        "target_object": f"target-object-{target_index}",
+        "tx_descriptor_base": tx_base,
+        "rx_descriptor_base": rx_base,
+        "tx_size": 0x100,
+        "rx_size": 0x100,
     }
 
 
-def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
-    """Execute the real candidate bytes for one synthetic transport setup."""
+def _expected_reset_writes(target_index: int) -> list[dict[str, Any]]:
+    layout = _mock_descriptor_layout(target_index)
+    specs = (
+        ("tx_write_index", "tx", "tx_descriptor_base", 4),
+        ("tx_read_index", "tx", "tx_descriptor_base", 0),
+        ("rx_write_index", "rx", "rx_descriptor_base", 4),
+        ("rx_read_index", "rx", "rx_descriptor_base", 0),
+    )
+    rows = []
+    for sequence, (field, role, base_key, offset) in enumerate(specs):
+        base = layout[base_key]
+        rows.append({
+            "field": field,
+            "value": 0,
+            "target_object": layout["target_object"],
+            "descriptor_role": role,
+            "descriptor_base": base,
+            "relative_offset": offset,
+            "address": base + offset,
+            "sequence": sequence,
+            "model_only": True,
+        })
+    return rows
+
+
+def _response_payload(sequence: int) -> list[int]:
+    return [0, 1, sequence]
+
+
+def _expected_outcome(case: ReplayCase, allocator_condition: str = "baseline") -> dict[str, Any]:
+    if allocator_condition not in ("baseline", "free12"):
+        raise ValueError(f"unknown allocator condition: {allocator_condition}")
+    if case.name == "unknown_target_seq7":
+        if allocator_condition == "baseline":
+            return {"terminal": "binary_assert_0x78", "reset_writes": [],
+                    "send_call": None, "reaches_send_call_site": False,
+                    "send_completed": False, "peer_received": False}
+        payload = _response_payload(case.sequence)
+        return {
+            "terminal": "response_send_call_reached",
+            "reset_writes": [],
+            "send_call": {"target_index": -1, "size": 12,
+                          "response_words": payload,
+                          "payload_hex": struct.pack("<3I", *payload).hex()},
+            "reaches_send_call_site": True,
+            "send_completed": False,
+            "peer_received": False,
+        }
+    if case.message_length is not None and case.message_length < 20:
+        return {"terminal": "returned_without_response", "reset_writes": [],
+                "send_call": None, "reaches_send_call_site": False,
+                "send_completed": False, "peer_received": False}
+    if case.command != 0:
+        return {"terminal": "returned_without_response", "reset_writes": [],
+                "send_call": None, "reaches_send_call_site": False,
+                "send_completed": False, "peer_received": False}
+    if not case.registered:
+        return {"terminal": "returned_without_response", "reset_writes": [],
+                "send_call": None, "reaches_send_call_site": False,
+                "send_completed": False, "peer_received": False}
+    target_index = {"apss": 0, "mpss": 1}.get(case.target)
+    if target_index is None:
+        return {"terminal": "binary_assert_0x78", "reset_writes": [],
+                "send_call": None, "reaches_send_call_site": False,
+                "send_completed": False, "peer_received": False}
+    reset_rows = _expected_reset_writes(target_index)
+    if case.target == "apss":
+        return {
+            "terminal": "returned_without_response",
+            "reset_writes": reset_rows,
+            "send_call": None,
+            "reaches_send_call_site": False,
+            "send_completed": False,
+            "peer_received": False,
+        }
+    payload = _response_payload(case.sequence)
+    return {
+        "terminal": "response_send_call_reached",
+        "reset_writes": reset_rows,
+        "send_call": {"target_index": target_index, "size": 12,
+                      "response_words": payload,
+                      "payload_hex": struct.pack("<3I", *payload).hex()},
+        "reaches_send_call_site": True,
+        "send_completed": False,
+        "peer_received": False,
+    }
+
+
+def _write_projection(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    keys = ("field", "value", "target_object", "descriptor_role",
+            "descriptor_base", "relative_offset", "address", "sequence", "model_only")
+    return [{key: row.get(key) for key in keys} for row in rows]
+
+
+def replay_case(image: RpmImage, case: ReplayCase, *,
+                allocator_condition: str = "baseline") -> dict[str, Any]:
+    """Execute the candidate bytes with one synthetic transport setup.
+
+    The replay stops at the response-send *call site* 0x3830.  It never runs
+    the send call, so ``send_completed`` and ``peer_received`` are always false.
+    """
+    if allocator_condition not in ("baseline", "free12"):
+        raise ValueError(f"unknown allocator condition: {allocator_condition}")
     try:
         from unicorn import (
-            UC_ARCH_ARM, UC_ERR_READ_UNMAPPED, UC_HOOK_CODE, UC_HOOK_MEM_WRITE,
+            UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE,
             UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError,
         )
         from unicorn.arm_const import (
@@ -378,7 +466,6 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
         raise RuntimeError("Unicorn 2 is required for the firmware branch replay") from exc
 
     u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-    # Match the relative ELF layout used by the existing offline RPM replay.
     u.mem_map(0, 0x28000)
     u.mem_write(0, bytes(image.mem[:0x27FE4]))
     u.mem_map(0x90000, 0x20000)
@@ -391,8 +478,6 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
         return struct.unpack("<I", bytes(u.mem_read(address, 4)))[0]
 
     u.reg_write(UC_ARM_REG_SP, 0xAFF00)
-    # The binary's packaged config record is supplied after 0x36b0's DAL
-    # lookup; see config_contract() for the explicit boundary.
     u.reg_write(UC_ARM_REG_R0, image.config_record)
     u.emu_start(0x3707, 0x3714, count=60)
     if u.mem_read(word(0x90828), 5) != b"apss\x00" or u.mem_read(word(0x9082C), 10) != b"glink_ssr\x00":
@@ -401,18 +486,33 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
         raise AssertionError("runtime registration/reset function pointers changed")
 
     put(0x907F4, 0, 0)
+    # The allocator's free-list head is at 0x90874 in both candidates.  Keep
+    # the baseline empty, or expose exactly one 12-byte free node as requested
+    # by the R2.35 review reproduction.
+    put(0x90874, 0)
+    if allocator_condition == "free12":
+        put(0x90874, 0xA6000)
+        put(0xA6000, 0, 12)
+
     registered = case.registered and case.name != "unknown_target_seq7"
+    descriptor_regions: list[dict[str, Any]] = []
     for index in range(2):
         obj = 0xA2000 + 0x100 * index
-        desc = 0xA5000 + 0x200 * index
+        layout = _mock_descriptor_layout(index)
+        tx_desc = layout["tx_descriptor_base"]
+        rx_desc = layout["rx_descriptor_base"]
         entry = (obj, 1) if registered else (0, 0)
         put(0x908F0 + index * 8, *entry)
         put(0x90954 + index * 4, 0xA4000 + index * 0x20)
         put(obj + 0x40, word(0x42F4))
         put(obj + 0x4C, 0xA3000 + 0x100 * index)
-        put(obj + 0x60, desc, desc + 0x100)
-        put(desc, 24, 40)
-        put(desc + 0x100, 112, 120)
+        put(obj + 0x60, tx_desc, rx_desc)
+        put(tx_desc, 24, 40)
+        put(rx_desc, 112, 120)
+        descriptor_regions.extend([
+            {"object": layout["target_object"], "role": "tx", "base": tx_desc, "size": 0x100},
+            {"object": layout["target_object"], "role": "rx", "base": rx_desc, "size": 0x100},
+        ])
 
     target = case.target.encode("ascii")
     message = bytearray(48)
@@ -423,18 +523,24 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
     u.reg_write(UC_ARM_REG_R6, case.message_length if case.message_length is not None else len(message))
 
     trace: list[int] = []
-    writes: list[dict[str, int]] = []
+    writes: list[dict[str, Any]] = []
     sent: list[dict[str, Any]] = []
     hit_assert = False
     stop_reason = "returned"
+    instruction_counter = 0
+    ulog_related_pcs = {0x2FC4, 0x2FD4, 0x10988, 0x10990, 0x10A0C}
+    reached_ulog_pcs: set[int] = set()
     marker_rvas = {
         0x37D4, 0x37DA, 0x37E0, 0x37E4, 0x37EE, 0x363C, 0x3696,
         0x37FE, 0x381A, 0x3830, 0x3E18, 0x46CE,
     }
 
     def step(uc, pc, size, data):
-        nonlocal hit_assert, stop_reason
-        if pc in (0x2F32, 0x2F3E):  # no lock contention in this host replay
+        nonlocal hit_assert, stop_reason, instruction_counter
+        instruction_counter += 1
+        if pc in ulog_related_pcs:
+            reached_ulog_pcs.add(pc)
+        if pc in (0x2F32, 0x2F3E):
             uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
             return
         if pc == 0x78:
@@ -456,12 +562,34 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
                 "response_words": words,
                 "payload_hex": payload.hex(),
             })
-            stop_reason = "response_send_called"
+            stop_reason = "response_send_call_reached"
             uc.emu_stop()
 
     def track(uc, access, address, size, value, data):
-        if 0xA5000 <= address < 0xA5400:
-            writes.append({"offset": address - 0xA5000, "value": value & 0xFFFFFFFF})
+        for region in descriptor_regions:
+            base = region["base"]
+            if not (base <= address < base + region["size"]):
+                continue
+            relative = address - base
+            field_map = ({"tx_read_index": 0, "tx_write_index": 4}
+                         if region["role"] == "tx" else
+                         {"rx_read_index": 0, "rx_write_index": 4})
+            field = next((name for name, off in field_map.items() if off == relative), None)
+            if field is not None:
+                writes.append({
+                    "field": field,
+                    "value": value & 0xFFFFFFFF,
+                    "target_object": region["object"],
+                    "descriptor_role": region["role"],
+                    "descriptor_base": base,
+                    "relative_offset": relative,
+                    "address": address,
+                    "sequence": len(writes),
+                    "tick": float(instruction_counter),
+                    "clock": "host-instruction-ordinal",
+                    "model_only": True,
+                })
+            return
 
     u.hook_add(UC_HOOK_CODE, step)
     u.hook_add(UC_HOOK_MEM_WRITE, track)
@@ -475,33 +603,55 @@ def replay_case(image: RpmImage, case: ReplayCase) -> dict[str, Any]:
     if hit_assert:
         stop_reason = "binary_assert_0x78"
     elif sent:
-        stop_reason = "response_send_called"
+        stop_reason = "response_send_call_reached"
     elif u.reg_read(UC_ARM_REG_PC) == 0x3834:
         stop_reason = "returned_without_response"
     else:
         stop_reason = "stopped_unknown"
 
-    expected = _expected_outcome(case)
+    expected = _expected_outcome(case, allocator_condition)
     actual = {
         "terminal": stop_reason,
         "reset_writes": writes,
         "send_call": sent[0] if sent else None,
+        "reaches_send_call_site": bool(sent),
+        "send_completed": False,
+        "peer_received": False,
     }
     if len(sent) > 1:
-        raise AssertionError(f"{image.label}/{case.name}: multiple cleanup responses")
+        raise AssertionError(f"{image.label}/{case.name}: multiple cleanup response calls")
+    matches = (
+        actual["terminal"] == expected["terminal"]
+        and actual["send_call"] == expected["send_call"]
+        and actual["reaches_send_call_site"] == expected["reaches_send_call_site"]
+        and actual["send_completed"] == expected["send_completed"]
+        and actual["peer_received"] == expected["peer_received"]
+        and _write_projection(actual["reset_writes"]) == expected["reset_writes"]
+    )
     return {
         "case": asdict(case),
+        "allocator_condition": allocator_condition,
         "expected": expected,
         "actual": actual,
-        "matches_expected": actual == expected,
+        "matches_expected": matches,
         "path_markers": [f"0x{x:x}" for x in trace],
         "registered_objects_modeled": 2 if registered else 0,
+        "execution_model": {
+            "model_only": True,
+            "allocation_free_list_head": "0x90874",
+            "allocation_free_node": "0xa6000" if allocator_condition == "free12" else None,
+            "allocation_node_size": 12 if allocator_condition == "free12" else None,
+            "clock": "host-instruction-ordinal",
+            "stops_at": "0x3830 before the send call executes" if sent else ("0x78 assert helper" if hit_assert else "0x3834 return"),
+            "ulog_related_pcs_reached": [f"0x{x:x}" for x in sorted(reached_ulog_pcs)],
+            "ulog_event_write_observed": False,
+        },
     }
-
 
 def _review_input_signature(row: dict[str, Any]) -> tuple[Any, ...]:
     actual = row["actual"]
-    writes = tuple((item["offset"], item["value"]) for item in actual["reset_writes"])
+    writes = tuple((item["address"] - 0xA5000, item["value"])
+                   for item in actual["reset_writes"])
     sent = actual["send_call"]
     sent_signature = None if sent is None else (
         sent["target_index"], sent["size"], tuple(sent["response_words"]))
@@ -512,7 +662,7 @@ def _review_comparison(rows: list[dict[str, Any]]) -> dict[str, Any]:
     expected = {
         "apss_seq0_registered": ("returned_without_response", ((4, 0), (0, 0), (260, 0), (256, 0)), None),
         "apss_seq7_registered": ("returned_without_response", ((4, 0), (0, 0), (260, 0), (256, 0)), None),
-        "mpss_seq7_registered": ("response_send_called", ((516, 0), (512, 0), (772, 0), (768, 0)), (1, 12, (0, 1, 7))),
+        "mpss_seq7_registered": ("response_send_call_reached", ((516, 0), (512, 0), (772, 0), (768, 0)), (1, 12, (0, 1, 7))),
         "apss_seq0_unregistered": ("returned_without_response", (), None),
     }
     observed = {row["case"]["name"]: _review_input_signature(row) for row in rows}
@@ -525,19 +675,56 @@ def _review_comparison(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "cases": list(expected),
         "matches": not differences,
         "differences": differences,
-        "note": "compares the four cases reported in the independent R2.34 review input; the remaining cases are additional regression vectors",
+        "note": "compares the four cases reported in the independent R2.34 review input using R2.35 call-site terminology",
+    }
+
+
+def _semantic_outcome(row: dict[str, Any]) -> dict[str, Any]:
+    actual = row["actual"]
+    return {
+        "terminal": actual["terminal"],
+        "reset_writes": _write_projection(actual["reset_writes"]),
+        "send_call": actual["send_call"],
+        "reaches_send_call_site": actual["reaches_send_call_site"],
+        "send_completed": actual["send_completed"],
+        "peer_received": actual["peer_received"],
+    }
+
+
+def _allocator_invariance(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    by_name: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        by_name.setdefault(row["case"]["name"], {})[row["allocator_condition"]] = _semantic_outcome(row)
+    cases = {}
+    for name, conditions in by_name.items():
+        baseline = conditions.get("baseline")
+        free12 = conditions.get("free12")
+        cases[name] = {
+            "identical_across_allocator_conditions": baseline == free12,
+            "baseline": baseline,
+            "free12": free12,
+        }
+    return {
+        "all_six_shared_cases_identical": all(
+            value["identical_across_allocator_conditions"]
+            for name, value in cases.items() if name != "unknown_target_seq7"
+        ),
+        "cases": cases,
+        "note": "only unknown_target_seq7 is expected to differ: baseline reaches the 0x78 assertion helper; with one 12-byte free node it reaches the 0x3830 send-call site",
     }
 
 
 def analyze(workspace: Path) -> dict[str, Any]:
     candidates = load_candidates(workspace)
     cases = _replay_case_specs()
+    allocator_conditions = ("baseline", "free12")
     report: dict[str, Any] = {
         "schema": 1,
         "kind": "cheeseburger-rpm-apss-cleanup-audit",
-        "round": "R2.34",
+        "round": "R2.35",
         "date": "2026-12-30",
         "scope": "offline candidate-firmware ELF audit and synthetic branch replay; no device access, no firmware edit, no boot image build, no RPM/SCM/SSR request",
+        "supersedes": "R2.34 report retained unchanged; R2.35 corrects unknown-target allocator attribution and call-site terminology",
         "constants": {
             "base_fifo": f"0x{BASE_FIFO:x}",
             "fifo_size": f"0x{FIFO_SIZE:x}",
@@ -546,6 +733,14 @@ def analyze(workspace: Path) -> dict[str, Any]:
             "cleanup_handler_rva": f"0x{CLEANUP_HANDLER_RVA:x}",
             "send_call_rva": f"0x{SEND_CALL_RVA:x}",
             "reset_callback_rva": f"0x{RESET_CALLBACK_RVA:x}",
+            "allocator_free_list_head": "0x90874",
+            "allocator_free_node": "0xa6000",
+            "allocator_free_node_size": 12,
+        },
+        "allocator_conditions": {
+            "baseline": "head at 0x90874 is explicitly empty",
+            "free12": "head [0x90874]=0xa6000; node [0xa6000]=(next=0,size=12)",
+            "scope": "host memory only; never accessed on a device",
         },
         "candidates": {},
         "host_acceptance": {
@@ -561,19 +756,21 @@ def analyze(workspace: Path) -> dict[str, Any]:
                 "production_allowed": False,
             },
             "mandatory_evidence": [
-                "same boot/image/FIFO identity",
+                "same boot/image/FIFO/session/request identity",
                 "0x36b0 selected glink_ssr config record (package candidate only; runtime DAL result is not observed)",
                 "registered target object for the configured target",
                 "command=0, valid >=20-byte APSS do_cleanup request",
                 "open_status=0 (reject 0x4cf0 early return)",
                 "synchronous TX publication with matching 64-byte frame",
-                "ordered four-read 0x5610 scan and continuous zero coverage through EBS",
-                "explicit writer identity rpm-cleanup-handler-0x46ce and no later index write",
+                "four reset writes bound to the same request/target/descriptor layout and RPM 0x46ce writer",
+                "ordered four-read 0x5610 scan and continuous zero coverage through EBS success",
+                "explicit callback start/end and EBS success ordering; same-tick events need explicit order evidence",
             ],
             "negative_cases": [
                 "early glink_open return", "TX not published", "initial all-zero baseline",
                 "target not registered", "mixed four-index scan", "stale cross-boot record",
-                "write after zero", "missing reset-writer identity",
+                "write after zero", "missing reset-writer identity", "missing/partial reset writes",
+                "wrong descriptor/session/request binding", "non-finite or reversed timestamps",
             ],
         },
         "gaps": {
@@ -589,6 +786,10 @@ def analyze(workspace: Path) -> dict[str, Any]:
             "apss_self_cleanup_reply_expected": False,
             "cleanup_done_is_not_a_self_cleanup_success_condition": True,
             "mpss_or_other_known_target_reply_path_present": True,
+            "unknown_target_baseline_assert_0x78": True,
+            "unknown_target_with_free12_reaches_0x3830": True,
+            "unknown_target_never_resets_target": True,
+            "send_call_site_reached_is_not_send_completed": True,
             "same_boot_link_reset_observed": False,
             "runtime_firmware_candidate_match_known": False,
         },
@@ -606,10 +807,23 @@ def analyze(workspace: Path) -> dict[str, Any]:
         contract = image.static_contract()
         if not contract["ok"]:
             raise AssertionError(f"{key}: static firmware contract failed: {contract['checks']}")
-        replay_rows = [replay_case(image, case) for case in cases]
-        mismatch = [row["case"]["name"] for row in replay_rows if not row["matches_expected"]]
+        replay_rows = [
+            replay_case(image, case, allocator_condition=condition)
+            for condition in allocator_conditions
+            for case in cases
+        ]
+        mismatch = [
+            f"{row['allocator_condition']}:{row['case']['name']}"
+            for row in replay_rows if not row["matches_expected"]
+        ]
         if mismatch:
             raise AssertionError(f"{key}: replay mismatch for {mismatch}")
+        baseline_rows = [row for row in replay_rows if row["allocator_condition"] == "baseline"]
+        free_rows = [row for row in replay_rows if row["allocator_condition"] == "free12"]
+        unknown_by_condition = {
+            row["allocator_condition"]: row for row in replay_rows
+            if row["case"]["name"] == "unknown_target_seq7"
+        }
         report["candidates"][key] = {
             "sha256": image.actual_sha256,
             "bytes": len(image.raw),
@@ -622,6 +836,17 @@ def analyze(workspace: Path) -> dict[str, Any]:
             "static_contract": contract,
             "disassembly": image.disassembly_witnesses(),
             "replay_cases": replay_rows,
+            "allocator_invariance": _allocator_invariance(replay_rows),
+            "unknown_target_reproduction": {
+                "baseline": unknown_by_condition["baseline"]["actual"],
+                "free12": unknown_by_condition["free12"]["actual"],
+            },
+            "case_counts": {
+                "per_allocator_condition": len(cases),
+                "baseline": len(baseline_rows),
+                "free12": len(free_rows),
+                "total": len(replay_rows),
+            },
         }
 
     report["comparison"] = {
@@ -630,15 +855,21 @@ def analyze(workspace: Path) -> dict[str, Any]:
         "same_reset_callback_sha256": report["candidates"]["ops_200908"]["static_contract"]["ranges"]
             ["reset_callback_0x46ce_0x4706"]["sha256"],
         "same_observed_branch_results": all(
-            report["candidates"]["ops_200908"]["replay_cases"][i]["actual"]
-            == report["candidates"]["ota_201203"]["replay_cases"][i]["actual"]
-            for i in range(len(cases))
+            _semantic_outcome(ops_row) == _semantic_outcome(ota_row)
+            for ops_row, ota_row in zip(
+                report["candidates"]["ops_200908"]["replay_cases"],
+                report["candidates"]["ota_201203"]["replay_cases"])
         ),
         "review_input_comparison": {
-            key: _review_comparison(value["replay_cases"])
+            key: _review_comparison([row for row in value["replay_cases"]
+                                     if row["allocator_condition"] == "baseline"])
             for key, value in report["candidates"].items()
         },
-        "conclusion": "Both local candidates conditionally skip the 12-byte response for registered APSS self-cleanup and clear the target's four index words through 0x46ce; MPSS takes the response branch. This does not establish the device's running firmware or any same-boot completion.",
+        "allocator_invariance": {
+            key: value["allocator_invariance"]
+            for key, value in report["candidates"].items()
+        },
+        "conclusion": "Both candidates conditionally skip the 12-byte response for registered APSS self-cleanup and clear the target's four descriptor index words through 0x46ce; the same applies to MPSS before its response path. Unknown target without a free node asserts; with one 12-byte free node it reaches the 0x3830 call site with target index -1 and no reset. Reaching the call site does not prove the send completed or the peer received it.",
     }
     return report
 
@@ -658,8 +889,11 @@ def main(argv: list[str] | None = None) -> int:
         print(text, end="")
     for key, candidate in report["candidates"].items():
         rows = candidate["replay_cases"]
-        summary = ", ".join(f"{row['case']['name']}={row['actual']['terminal']}" for row in rows)
-        print(f"{key}: sha256={candidate['sha256']} cases: {summary}")
+        summary = "; ".join(
+            f"{row['allocator_condition']}:{row['case']['name']}={row['actual']['terminal']}"
+            for row in rows if row["case"]["name"] == "unknown_target_seq7"
+        )
+        print(f"{key}: sha256={candidate['sha256']} total_cases={len(rows)} unknown={summary}")
     return 0
 
 
