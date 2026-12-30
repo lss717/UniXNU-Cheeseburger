@@ -122,7 +122,7 @@ RpmEbsImageParseTextSection (
     return 0;
   }
   if ((RpmEbsLoad16 (Image + PeOffset + 4u) != 0xaa64u) ||
-      (RpmEbsLoad16 (Image + PeOffset + 20u) != 0x20bu)) {
+      (RpmEbsLoad16 (Image + PeOffset + 24u) != 0x20bu)) {
     return 0;
   }
   SectionCount = RpmEbsLoad16 (Image + PeOffset + 6u);
