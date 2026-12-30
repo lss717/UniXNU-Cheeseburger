@@ -173,7 +173,10 @@ def audit_compiled_dxecore(dxecore_efi: Path | None, dxecore_debug: Path | None,
     gate = disassemble("RpmEbsAllocGateCode")
     result["instruction_checks"] = {
         "earlyinit_calls_GetHobList": "GetHobList" in early,
-        "earlyinit_has_pcd_geometry": all(token in early for token in ("#0x10000", "#0x7000", "#0xe40", "#0xe48", "#0xe38")),
+        "earlyinit_has_pcd_geometry": all(token in early for token in (
+            "#0x10, lsl #12", "#0x17, lsl #12", "#0x7, lsl #12",
+            "#0xe40", "#0xe48", "#0xe38",
+        )),
         "allochook_checks_closed_before_tracker": (
             "#0xc78" in alloc and "#0xe50" in alloc and alloc.index("#0xc78") < alloc.index("#0xe50")
         ),
@@ -183,7 +186,10 @@ def audit_compiled_dxecore(dxecore_efi: Path | None, dxecore_debug: Path | None,
         "finish_sets_closed_before_active_check": (
             "#0xc78" in finish and "#0xe74" in finish and finish.index("#0xc78") < finish.index("#0xe74")
         ),
-        "allochook_uses_64k_not_2m_window": ("#0x10000" in alloc and "#0x200000" not in alloc),
+        "allochook_uses_64k_not_2m_window": (
+            "#0x10, lsl #12" in alloc and
+            "#0x200, lsl #12" not in alloc and "#0x200000" not in alloc
+        ),
         "allochook_checked_frame_reads": all(re.search(pattern, alloc) is not None for pattern in (
             r"ldr\s+x10, \[x4\]", r"ldr\s+x19, \[x14\]",
             r"ldr\s+x15, \[x10\]", r"ldr\s+x20, \[x10\]",
