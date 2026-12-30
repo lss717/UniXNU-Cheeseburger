@@ -179,8 +179,7 @@ static void BuildFrameChain(UINT64 frame_address, UINT64 ra1, UINT64 ra2) {
   PutU64(npa_fp + 8u, ra2);
 }
 
-static void ResetHook(const AlignedImage &dalsys, const AlignedImage &npa,
-                      RPM_ALLOC_TRACKER *tracker) {
+static void InitImages(const AlignedImage &dalsys, const AlignedImage &npa) {
   RpmEbsZero((RPM_EBS_U8 *)mRpmEbsImages, sizeof(mRpmEbsImages));
   assert(RpmEbsImageRecordBuild(&mRpmEbsImages[0], RPM_EBS_IMAGE_KIND_DALSYS,
                                 0x1111u, dalsys.base, dalsys.size,
@@ -192,6 +191,9 @@ static void ResetHook(const AlignedImage &dalsys, const AlignedImage &npa,
                                 npa.base, (UINT64)(UINTN)npa.base,
                                 npa.size, (UINT64)(UINTN)npa.base + 0x1000u,
                                 2u) == 1);
+}
+
+static void ResetTracking(RPM_ALLOC_TRACKER *tracker) {
   RpmAllocTrackInit(tracker, 0x123456789abcdef0ull);
   mRpmEbsTracker = tracker;
   mRpmEbsEarlyReady = 1u;
@@ -290,7 +292,7 @@ static void ExpectNoReadReject(const AlignedImage &dalsys, const AlignedImage &n
                                UINT32 expected_rejects, const char *label) {
   ReadLog log = {};
   std::vector<UINT8> buffer(0x100u, 0u);
-  ResetHook(dalsys, npa, tracker);
+  ResetTracking(tracker);
   assert(!GuardedAllocHook(4u, RPM_EBS_ALLOC_MQ_TRACKED_SIZE, buffer.data(),
                            (UINT64)(UINTN)dalsys.base + 0x36f0u,
                            frame_address, span, FALSE, &log));
@@ -312,6 +314,7 @@ int main(int argc, char **argv) {
   const std::vector<UINT8> npa_raw = ReadFile(dir + "/npa.pe");
   AlignedImage dalsys = MakeAlignedImage(dalsys_raw);
   AlignedImage npa = MakeAlignedImage(npa_raw);
+  InitImages(dalsys, npa);
   const UINT64 dalsys_base = (UINT64)(UINTN)dalsys.base;
   const UINT64 npa_base = (UINT64)(UINTN)npa.base;
   const UINT64 ra0 = dalsys_base + 0x36f0u;
@@ -347,7 +350,7 @@ int main(int argc, char **argv) {
 
   // Valid stack/HOB geometry: the proposed guarded hook must preserve the
   // same five allocations (context + four list headers) as R2.45.
-  ResetHook(dalsys, npa, &tracker);
+  ResetTracking(&tracker);
   std::vector<UINT8> ctx_storage(0x100u, 0u);
   std::vector<std::vector<UINT8>> list_storage;
   for (unsigned i = 0u; i < 4u; ++i) { list_storage.emplace_back(0x100u, 0u); }
@@ -386,7 +389,7 @@ int main(int argc, char **argv) {
 
   // R2.45 actual production path remains the five-hit baseline on the same
   // valid frame chain, while R2.41 itself still lacks the range guard.
-  ResetHook(dalsys, npa, &tracker);
+  ResetTracking(&tracker);
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   mRpmEbsStackAnchor = frame_addr;
   for (unsigned i = 0u; i < 4u; ++i) {
@@ -458,7 +461,7 @@ int main(int argc, char **argv) {
 
   // Proposed finish semantics: an unconditional closed latch stops both
   // hooks, including the Begin-failed case where Active never became one.
-  ResetHook(dalsys, npa, &tracker);
+  ResetTracking(&tracker);
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   log = {};
   assert(GuardedAllocHook(4u, RPM_EBS_ALLOC_MQ_TRACKED_SIZE, ctx_base,
@@ -474,7 +477,7 @@ int main(int argc, char **argv) {
 
   // Normal pre-EBS tracking and failed-EBS retry remain open; a completed
   // EBS closes only after the callback return point.
-  ResetHook(dalsys, npa, &tracker);
+  ResetTracking(&tracker);
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   log = {};
   assert(GuardedAllocHook(4u, RPM_EBS_ALLOC_MQ_TRACKED_SIZE, ctx_base,
@@ -495,7 +498,7 @@ int main(int argc, char **argv) {
   // mRpmEbsSealed and therefore appends another row after sealing.  This is
   // the concrete reason the unchanged R2.41 candidate cannot carry the new
   // protection claim and must be repacked.
-  ResetHook(dalsys, npa, &tracker);
+  ResetTracking(&tracker);
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   mRpmEbsStackAnchor = frame_addr;
   RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_MQ_TRACKED_SIZE, ctx_base, ra0, frame_addr);
@@ -509,6 +512,7 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.46 HOB primary range model accepts 5 records; rejects missing/out-of-range/boundary/switch cases before each read; closed hooks cannot mutate tracker; R2.41 production sealed-hook gap reproduced\n");
   return 0;
 }
+
 
 
 
