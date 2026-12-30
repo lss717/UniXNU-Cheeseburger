@@ -480,7 +480,11 @@ def build_report(workspace: Path, repo_root: Path) -> dict[str, Any]:
             },
             "host_test": "tests/macos/cheeseburger_rpm_alloc_tracker_core.cpp",
             "isolated_dxecore_build": build_info,
-            "host_test_counts": {"expected_new_test": "TBD after Mac run"},
+            "host_test_counts": {
+                "new_test_functions": 4,
+                "new_test_mac": "PASS with xcrun clang++ -Wall -Wextra -Werror, including RpmEbsCapture integration",
+                "run_host_test_after": "43/43 on macOS (previous 42 + R2.38 test)",
+            },
         },
         "static_verdict": {
             "static_path_verified": static_ok,

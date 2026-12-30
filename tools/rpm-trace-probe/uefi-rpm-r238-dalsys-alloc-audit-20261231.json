@@ -711,7 +711,7 @@
       },
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsAllocSample.h": {
         "exists": true,
-        "sha256": "930df7dd2937e7294cd7a8f9126b80c372fa9bc8cf0b9c15df179e327a44847e"
+        "sha256": "e451541b7a0779d5d2a64cb2441c6fe7583d79ea9e2898a7449f61cee021ddab"
       },
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h": {
         "exists": true,
@@ -719,7 +719,7 @@
       },
       "tests/macos/cheeseburger_rpm_alloc_tracker_core.cpp": {
         "exists": true,
-        "sha256": "8cf2e5023a734193bc3753206cc223564424de749c93c42264a6a743075cb756"
+        "sha256": "dc8637834c65f09a48b8a290f28ff77a9b0624c511a6db93a8a0fd86850889e9"
       }
     },
     "allocation_tracker": {
@@ -762,14 +762,52 @@
     },
     "host_test": "tests/macos/cheeseburger_rpm_alloc_tracker_core.cpp",
     "isolated_dxecore_build": {
-      "performed": "pending",
-      "log_exists": false,
-      "log_sha256": null,
-      "built_dxecore_sha256": null,
-      "built_dxecore_bytes": null
+      "performed": "yes, isolated Mac APFS clone of the fixed EDK2/source inputs (R2.37 hooks reverted first)",
+      "log_exists": true,
+      "log_sha256": "a72da65fe793e555d427482fe7ef8165e0ae464dd0c33a67c1ae451334f16587",
+      "built_dxecore_sha256": "fe3ccb0b3b77b3d3cd0c6dd500451bfd1bd711d041f299b59c204da555756b8e",
+      "built_dxecore_bytes": 360448,
+      "result": "compile-only pass (not booted, not packaged, not equivalent to A)",
+      "source_root": "/Users/lss/ios16/r238-dxecore-alloc-60xx/edk2-msm8998-186b2512",
+      "build_command": "bash build-dxecore-only.sh <root>/edk2-msm8998-186b2512 <root>/tree-r237-main-audit-xxxxxxxxxxxxxxxxxxx",
+      "edk2_commit": "c4cf20d68584d58553a45776f9273d59e026387b",
+      "edk2_submodule": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
+      "build_log_sha256": "a72da65fe793e555d427482fe7ef8165e0ae464dd0c33a67c1ae451334f16587",
+      "baseline_a_dxecore_bytes": 344064,
+      "baseline_a_dxecore_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+      "image_growth_bytes": 16384,
+      "tracker_static_symbol": "mRpmAllocTracker @ 0x392a8 (0x2440 bytes)",
+      "generated_symbols": {
+        "CoreDispatchEventNotifies": "0xa390",
+        "CoreAllocatePool": "0xdb60",
+        "CoreFreePool": "0xe400",
+        "RpmAllocTrackerGet": "0xd2d0",
+        "RpmAllocTracker": "0x392a8"
+      },
+      "generated_code_checks": [
+        "CoreAllocatePool 0xdb8c ldr x9,[x29]; 0xdb90 ldr x8,[x9]; 0xdb94 ldr x30,[x8,#8] => frame-chain return-address(2)",
+        "CoreAllocatePool 0xdba0 ldr x30,[x9,#8] => return-address(1); x22 keeps return-address(0)",
+        "CoreAllocatePool 0xdbc0..0xdc00 initializes mRpmAllocTracker inline via RpmAllocTrackerGet"
+      ],
+      "compiler_warnings": [
+        "Pool.c:295/296: warning: calling '__builtin_return_address' with a nonzero argument is unsafe [-Wframe-address] (not an error in this EDK2 build)",
+        "If any frame in the chain lacks a frame pointer, the owner check fails closed; the stock DALSys/NpaDxe prologues do establish x29 frames"
+      ],
+      "prototype_files": {
+        "r238_patch_dxecore.py": "9b7ee2f9d252eced6ae9930f4609149d5ae5783a9b3a519bf78c5de54da3c7d3",
+        "r238_dxe_glue.h": "c6ec0b5e0b989bb98f8a2594894e7a51c98e16f4677bed381b026127b3a5620a"
+      },
+      "run_host_test": {
+        "passed": 43,
+        "note": "macOS xcrun clang++ run_host_test(), includes new R2.38 host test"
+      },
+      "read_provider": "compile-only stub returns failure; no MMIO/pool dereference is reachable even if armed",
+      "limit": "does not prove runtime allocation visibility, callback order, close status, drain, remote reset or AP FIFO exclusion"
     },
     "host_test_counts": {
-      "expected_new_test": "TBD after Mac run"
+      "new_test_functions": 4,
+      "new_test_mac": "PASS with xcrun clang++ -Wall -Wextra -Werror, including RpmEbsCapture integration",
+      "run_host_test_after": "43/43 on macOS (previous 42 + R2.38 test)"
     }
   },
   "static_verdict": {

@@ -161,6 +161,21 @@ class RpmR238DalsysAllocAuditTests(unittest.TestCase):
         self.assertIn("RPM_EBS_READ_SET", sampler)
         self.assertIn("RpmEbsCaptureNormalizeSnapshot", host)
 
+    def test_isolated_dxecore_build_evidence_when_present(self):
+        summary = WORKSPACE / "img/ab-runs/r238-dalsys-alloc-ebs-20261231/build-summary.json"
+        if not summary.is_file():
+            self.skipTest("isolated Mac build summary is not present on this host")
+        b = self.report["prototype"]["isolated_dxecore_build"]
+        self.assertIn("compile-only pass", b["result"])
+        self.assertEqual(b["built_dxecore_bytes"], 360448)
+        self.assertEqual(b["built_dxecore_sha256"],
+                         "fe3ccb0b3b77b3d3cd0c6dd500451bfd1bd711d041f299b59c204da555756b8e")
+        self.assertEqual(b["build_log_sha256"],
+                         "a72da65fe793e555d427482fe7ef8165e0ae464dd0c33a67c1ae451334f16587")
+        self.assertIn("not booted", b["result"])
+        self.assertIn("0x392a8", b["tracker_static_symbol"])
+        self.assertTrue(any("frame-chain" in x for x in b["generated_code_checks"]))
+
 
 if __name__ == "__main__":
     unittest.main()
