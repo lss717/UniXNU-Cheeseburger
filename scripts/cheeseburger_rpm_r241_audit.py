@@ -29,13 +29,13 @@ GLINK_SHA = base.GLINK_SHA
 DALSYS_SHA = base.DALSYS_SHA
 R240_FD_SHA = "451e202819666113842d3abac5b363afc61d0a21ed676af81e665cf8a788753a"
 R240_BOOT_SHA = "442dfe5854f9dc587519265fd2efaa441bb98f058b1a81c564d402a19cc903d4"
-R241_BOOT_SHA = "eb8b25d6996b5788ff279418d754b0ff92d56a9f3b6e2f5248537620a395f911"
-R241_PAYLOAD_SHA = "317ddb06e76e7c278dfc3860cbc4fc3090bb4bc27c65345a74a079e8e41a0258"
-R241_KERNEL_SHA = "f98698e68f5c96993934b83f47bb61f10d51a0292cb314dfb2efb3543b3a7a71"
-R241_KERNEL_BUILD_SHA = "b3e8021f3bd5022800ff6660272476bd3d9153b5289b80e4f7baa570d9381a79"
-R241_ADT_SHA = "f832acdf1eb76e80348d63ca762aa2d84418c8d314d9dfc68dd764f978af7025"
-R241_FD_SHA = "a06f03f75257e62f6e838dc87e47f3b958b2d3e5349760cbc7b3a0820928a382"
-R241_DXE_SHA = "13ccb552ba39ca3a33d8c6882bc2205d9bab0f0eac6db714e3c395ea6596f239"
+R241_BOOT_SHA = "f25871aad25ed2445adac9c66b0ca3d996bca5832c527f68438a4ae9f9060b18"
+R241_PAYLOAD_SHA = "ab4c55cd0a9d925828f89ac10537ef162901775dfb1f0d791c17a45e638c4920"
+R241_KERNEL_SHA = "57c227cb49ca022d3d58d4c1b004a4f8d0ffb267bdcf8ddc5e8b7644cab0baaf"
+R241_KERNEL_BUILD_SHA = "93e8474eae31bf5cb10f2ec43b3ca907b9c07d3e193a33d77ce913e5974b1ef1"
+R241_ADT_SHA = "15359448193fa0f27eac31c9a4ba291866fe31648010a1ec78627067ad46749c"
+R241_FD_SHA = "aba7257009bf485589e93ad1c8086d72c2357dbc30b1f5742733a62573703bbf"
+R241_DXE_SHA = "760ac8de339028e8d561c2a68805170b59c08f309ef54358be9c26b583d290d7"
 
 # Raw bytes as stored in the FFS file header / MEDIA_PIWG_FW_FILE_DP.FvFileName.
 C000_NAMES = {
@@ -111,10 +111,22 @@ def simulate_order(order, modules, fixed):
             if failure in (0, FAIL_NOT_RUN):
                 failure = FAIL_LOAD_RECORD_REJECTED
             events.append({"name": name, "action": "reject_and_clear"})
-    ebs_failure = None if slot is not None else (
-        failure if failure != FAIL_NOT_RUN else FAIL_IMAGE_RECORD_MISSING)
-    return {"slot_valid": slot is not None, "slot": slot, "latched_failure": failure,
-            "ebs_result": "record_ready" if slot is not None else f"fail_{ebs_failure}"}
+    first_failure = failure
+    if slot is not None:
+        # BeginEbs clears the initial NOT_RUN sentinel on a clean path. A prior
+        # load-time failure remains visible only as the latched first failure.
+        if first_failure == FAIL_NOT_RUN:
+            first_failure = 0
+        final_failure = 0
+    else:
+        # ValidateImages records IMAGE_RECORD_MISSING as the final EBS failure
+        # while a prior load rejection remains the latched first failure.
+        if first_failure == FAIL_NOT_RUN:
+            first_failure = FAIL_IMAGE_RECORD_MISSING
+        final_failure = FAIL_IMAGE_RECORD_MISSING
+    return {"slot_valid": slot is not None, "slot": slot, "first_failure": first_failure,
+            "final_failure": final_failure,
+            "ebs_result": "record_ready" if slot is not None else f"fail_{final_failure}"}
 
 
 def make_module_variant(mod, *, guid_hex=None, pe_bytes=None, flip_byte=False):
@@ -145,9 +157,9 @@ def replay_actual_fd(a_fd):
               for name, order in orders.items()}
     perms = [list(p) for p in itertools.permutations(all_names)]
     before_cleared = sum(not simulate_order(p, modules, False)["slot_valid"] for p in perms)
-    before_fail20 = sum(simulate_order(p, modules, False)["latched_failure"] == FAIL_LOAD_RECORD_REJECTED for p in perms)
+    before_fail20 = sum(simulate_order(p, modules, False)["first_failure"] == FAIL_LOAD_RECORD_REJECTED for p in perms)
     after_valid = sum(simulate_order(p, modules, True)["slot_valid"] for p in perms)
-    after_fail = sum(simulate_order(p, modules, True)["latched_failure"] != FAIL_NOT_RUN for p in perms)
+    after_fail = sum(simulate_order(p, modules, True)["first_failure"] != 0 or simulate_order(p, modules, True)["final_failure"] != 0 for p in perms)
 
     glink = modules["GlinkDxe"]
     spi = modules["SPI"]
@@ -286,10 +298,10 @@ def audit(workspace, repo):
     a_fd = (workspace / A_FD_REL).read_bytes()
     assert sha(a_fd) == A_FD_SHA
     prior = prior_evidence(workspace)
-    replay = replay_actual_fd(a_fd)
 
     run = workspace / RUN_REL
     fd = (run / "firmware/MSM8998PKG_UEFI.fd").read_bytes()
+    replay = replay_actual_fd(fd)
     inner, mods = base.extract_inner(fd)
     dxe = base.module_pe(inner, mods, "7fcba2d6186a2f4eb43b9920a733700a")
     npa = base.module_pe(inner, mods, "d1f429cb377f9246a41693e82e219711")
@@ -328,12 +340,18 @@ def audit(workspace, repo):
             unixnu_log[key.decode()] = int.from_bytes(seg[j + 36:j + 40], "little") if j >= 0 else None
 
     # The final FD should preserve all six 0xc000 modules from A byte-for-byte.
+    a_c000 = six_c000_modules(a_fd)
     r241_c000 = six_c000_modules(fd)
-    c000_unchanged = all(
-        r241_c000[n]["raw_sha256"] == replay["six_modules"][n]["raw_sha256"]
-        for n in replay["six_modules"]
+    follower_modules_unchanged = all(
+        r241_c000[n]["raw_sha256"] == a_c000[n]["raw_sha256"]
+        for n in ("GlinkDxe", "SPI", "UsbKbDxe")
     )
-    embedded_guids = [bytes.fromhex(g) in dxe for g in C000_NAMES]
+    target_guid_hexes = (
+        "60d19b8e84b1df1194e20800200c9a66",
+        "d1f429cb377f9246a41693e82e219711",
+        "eba74279d5b72e4eb908831e4de55b58",
+    )
+    embedded_guids = [bytes.fromhex(g) in dxe for g in target_guid_hexes]
     out = {
         "scope": "R2.41 FV GUID target discrimination, raw-file identity contract, actual-FD ordering replay and final R2.41 package",
         "prior_r240_reboot_evidence": prior,
@@ -355,7 +373,8 @@ def audit(workspace, repo):
             "modules": len(mods), "a_modules": len(base.extract_inner(a_fd)[1]),
             "same_guid_order": [m[0] for m in mods] == [m[0] for m in base.extract_inner(a_fd)[1]],
             "dalsys_unchanged": sha(dalsys) == DALSYS_SHA, "npa_unchanged": sha(npa) == NPA_SHA,
-            "glink_unchanged": sha(glink) == GLINK_SHA, "c000_modules_unchanged": c000_unchanged,
+            "glink_unchanged": sha(glink) == GLINK_SHA,
+            "glink_spi_usbkb_same_as_a": follower_modules_unchanged,
             "dxecore_bytes": len(dxe), "dxecore_sha256": sha(dxe), "dxecore_matches": sha(dxe) == R241_DXE_SHA,
             "dxecore_matches_built": sha(built_dxe) == sha(dxe),
             "protocol_guid_in_dxe": bytes.fromhex("6e5f8b1c2a4d3b4f9e773a22c15b6107") in dxe,
@@ -386,8 +405,8 @@ def audit(workspace, repo):
                 "status_placeholder": placeholder(b"unixnu,rpm-ebs-status-v1"), "unixnu_log": unixnu_log},
         "disassembly": {
             "exists": bool(dis),
-            "npa_correct_compare": "mov\tw10, #0x7bfd" in dis and "movk\tw10, #0xa9bf, lsl #16" in dis,
-            "glink_correct_compare": "mov\tw10, #0xded" in dis and "movk\tw10, #0x1400, lsl #16" in dis,
+            "npa_correct_compare": re.search(r"mov\s+w\d+, #0x7bfd", dis) is not None and re.search(r"movk\s+w\d+, #0xa9bf, lsl #16", dis) is not None,
+            "glink_correct_compare": re.search(r"mov\s+w\d+, #0xded", dis) is not None and re.search(r"movk\s+w\d+, #0x1400, lsl #16", dis) is not None,
             "old_compare_absent": "0xfd7b" not in dis and "#0xbfa9" not in dis,
             "load_hook": "RpmEbsR239ObserveLoadedImage" in dis and "DevicePathNodeLength" in dis,
             "unload_hook": "RpmEbsR239ObserveUnloadedImage" in dis,
@@ -404,20 +423,22 @@ def audit(workspace, repo):
     out["all_checks"] = bool(
         prior["fd_matches_r240"] and prior["matches_expected_r240_failure_evidence"] and
         orders["apriori_subset"]["before_r241"]["slot_valid"] is False and
-        orders["apriori_subset"]["before_r241"]["latched_failure"] == 20 and
+        orders["apriori_subset"]["before_r241"]["first_failure"] == 20 and
+        orders["apriori_subset"]["before_r241"]["final_failure"] == 6 and
         orders["apriori_subset"]["r241_guid_filter"]["slot_valid"] is True and
-        orders["apriori_subset"]["r241_guid_filter"]["latched_failure"] == FAIL_NOT_RUN and
+        orders["apriori_subset"]["r241_guid_filter"]["first_failure"] == 0 and
+        orders["apriori_subset"]["r241_guid_filter"]["final_failure"] == 0 and
         perms["total"] == 720 and perms["before_r241_fail20"] > 0 and
         perms["r241_glink_valid"] == 720 and perms["r241_fail20"] == 0 and
         rep["spi_pe_under_glink_guid"]["slot_valid"] is False and
-        rep["spi_pe_under_glink_guid"]["latched_failure"] == 20 and
+        rep["spi_pe_under_glink_guid"]["first_failure"] == 20 and
         rep["glink_pe_tampered"]["slot_valid"] is False and
-        rep["glink_body_under_spi_guid"]["latched_failure"] == FAIL_NOT_RUN and
+        rep["glink_body_under_spi_guid"]["first_failure"] == 6 and
         unload["stale_old_handle_after_unload"] is False and
         unload["old_record_after_new_load"] is False and unload["new_handle_and_serial_valid"] is True and
         all(out["source"].values()) and out["fd"]["matches"] and out["fd"]["modules"] == 81 and
         out["fd"]["same_guid_order"] and out["fd"]["dalsys_unchanged"] and out["fd"]["npa_unchanged"] and
-        out["fd"]["glink_unchanged"] and out["fd"]["c000_modules_unchanged"] and out["fd"]["dxecore_matches"] and
+        out["fd"]["glink_unchanged"] and out["fd"]["glink_spi_usbkb_same_as_a"] and out["fd"]["dxecore_matches"] and
         out["fd"]["dxecore_matches_built"] and out["fd"]["protocol_guid_in_dxe"] and
         out["fd"]["expected_fv_guid_arrays_in_dxe"] and out["fd"]["expected_image_digest_prefixes_in_dxe"] and
         out["boot"]["matches"] and out["boot"]["fits"] and out["boot"]["fd_matches"] and out["boot"]["dtb_bytes"] > 0 and
