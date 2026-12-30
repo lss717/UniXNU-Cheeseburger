@@ -69,11 +69,11 @@ RpmEbsFvGuidFromDevicePath (
     if (IsDevicePathEnd (Node)) { return FALSE; }
     if ((Node->Type == MEDIA_DEVICE_PATH) &&
         (Node->SubType == MEDIA_PIWG_FW_FILE_DP)) {
-      if (Node->Length != sizeof (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH)) { return FALSE; }
+      if (DevicePathNodeLength (Node) != sizeof (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH)) { return FALSE; }
       *OutGuid = ((MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)Node)->FvFileName;
       return TRUE;
     }
-    if (Node->Length < sizeof (EFI_DEVICE_PATH_PROTOCOL)) { return FALSE; }
+    if (DevicePathNodeLength (Node) < sizeof (EFI_DEVICE_PATH_PROTOCOL)) { return FALSE; }
     Node = NextDevicePathNode (Node);
   }
   return FALSE;
