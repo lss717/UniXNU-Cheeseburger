@@ -1341,5 +1341,33 @@ class CheeseburgerInputWiringTests(unittest.TestCase):
                       'PASS: R2.25'):
             self.assertIn(token, host)
 
+    def test_r2_37_rpm_ebs_capture_core_is_pure_and_wired_to_host_build(self):
+        header = (ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h').read_text(
+            encoding='utf-8')
+        for token in ('RPM_EBS_CAPTURE_SIZE                     4608u',
+                      'RPM_EBS_CAPTURE_COUNT_UNKNOWN            0xffffffffu',
+                      'RpmEbsCaptureNormalizeSnapshot',
+                      'RpmEbsCaptureRecordBoundary',
+                      'RpmEbsCaptureAssess',
+                      'NpaDrainProven = 0u',
+                      'RemoteResetProven = 0u',
+                      'GlobalExclusionProven = 0u',
+                      'Assessment->NpaDrainProven = 0u'):
+            self.assertIn(token, header)
+        for forbidden in ('readMmio', 'writeMmio', 'IODeviceMemory', 'IOMemoryMap',
+                          'submitV0WithPolicy', 'resourceSubmitEnabled', 'fastboot'):
+            self.assertNotIn(forbidden, header)
+        build = (ROOT / 'scripts/build-cheeseburger-input.py').read_text(encoding='utf-8')
+        self.assertIn("('cheeseburger_rpm_ebs_capture_core', 'RpmEbsCapture.h')", build)
+        host = (ROOT / 'tests/macos/cheeseburger_rpm_ebs_capture_core.cpp').read_text(
+            encoding='utf-8')
+        for token in ('test_empty_queue_observation_and_order',
+                      'test_pending_states_are_separate_raw_counts',
+                      'test_snapshot_failures_never_become_zero',
+                      'test_missing_corrupt_cross_boot_and_retry',
+                      'test_order_duplicates_identity_and_monotonic',
+                      'PASS: R2.37'):
+            self.assertIn(token, host)
+
 if __name__ == '__main__':
     unittest.main()

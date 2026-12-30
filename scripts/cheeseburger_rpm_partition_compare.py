@@ -111,8 +111,16 @@ def compare_backup_to_candidate(candidate: bytes, backup: bytes,
     padded_prefix_match = padded_prefix is not None and padded_prefix == padded
     trailing = backup[padded_len:] if len(backup) > padded_len else b""
     trailing_all_zero = bool(backup) and not any(trailing) if trailing else True
+    expected_length_match = (
+        expected_partition_bytes is None or len(backup) == expected_partition_bytes
+    )
+    # A whole-partition match is valid only when the caller's expected partition
+    # size was supplied and the supplied file has exactly that length. Short or
+    # overlong zero-padded files are still useful prefixes, but never a complete
+    # partition match.
     full_zero_padded_match = (
-        len(backup) >= padded_len and padded_prefix_match and trailing_all_zero
+        expected_length_match and len(backup) >= padded_len and
+        padded_prefix_match and trailing_all_zero
     )
     if len(backup) < payload_len:
         length_relation = "shorter_than_payload"
@@ -135,6 +143,8 @@ def compare_backup_to_candidate(candidate: bytes, backup: bytes,
         status = "truncated_before_payload_end"
     elif payload_match and full_zero_padded_match:
         status = "payload_and_zero_padded_partition_match"
+    elif payload_match and padded_prefix_match and not expected_length_match:
+        status = "payload_and_4k_prefix_match_length_mismatch"
     elif payload_match and padded_prefix_match:
         status = "payload_and_4k_prefix_match_tail_differs"
     elif payload_match:
@@ -145,9 +155,7 @@ def compare_backup_to_candidate(candidate: bytes, backup: bytes,
     return {
         "partition_bytes": len(backup),
         "expected_partition_bytes": expected_partition_bytes,
-        "expected_partition_bytes_match": (
-            expected_partition_bytes is None or len(backup) == expected_partition_bytes
-        ),
+        "expected_partition_bytes_match": expected_length_match,
         "partition_full_sha256": sha256_bytes(backup),
         "partition_payload_prefix_sha256": sha256_bytes(payload_prefix) if payload_prefix is not None else None,
         "partition_4k_padded_prefix_sha256": sha256_bytes(padded_prefix) if padded_prefix is not None else None,
@@ -163,10 +171,15 @@ def compare_backup_to_candidate(candidate: bytes, backup: bytes,
         "status": status,
     }
 
-
-def analyze(candidates: dict[str, bytes], rpm_backup: bytes,
+def analyze(candidates: dict[str, bytes], rpm_backup: bytes | None,
             rpmbak_backup: bytes | None = None,
             expected_partition_bytes: int | None = DEFAULT_EXPECTED_PARTITION_BYTES) -> dict[str, Any]:
+    """Compare local candidate payloads with optional authorized backups.
+
+    With no authorized backup, content identity is left explicitly unknown.
+    A candidate-only report is still useful for metadata/hash inspection but
+    does not select the live or installed RPM.
+    """
     candidate_reports: dict[str, Any] = {}
     for key, raw in candidates.items():
         padded = pad_to_4k(raw)
@@ -179,7 +192,9 @@ def analyze(candidates: dict[str, bytes], rpm_backup: bytes,
         }
 
     partitions: dict[str, Any] = {}
-    raw_partitions = {"rpm": rpm_backup}
+    raw_partitions: dict[str, bytes] = {}
+    if rpm_backup is not None:
+        raw_partitions["rpm"] = rpm_backup
     if rpmbak_backup is not None:
         raw_partitions["rpmbak"] = rpmbak_backup
     for partition_name, backup in raw_partitions.items():
@@ -202,7 +217,7 @@ def analyze(candidates: dict[str, bytes], rpm_backup: bytes,
         }
 
     cross: dict[str, Any] = {"available": False}
-    if rpmbak_backup is not None:
+    if rpm_backup is not None and rpmbak_backup is not None:
         first_diff = _first_mismatch(rpm_backup, rpmbak_backup)
         cross = {
             "available": True,
@@ -214,35 +229,50 @@ def analyze(candidates: dict[str, bytes], rpm_backup: bytes,
                 set(partitions["rpm"]["payload_matches"]) ==
                 set(partitions["rpmbak"]["payload_matches"])
             ),
-            "both_bad_or_unknown": not partitions["rpm"]["payload_matches"] and
-                                   not partitions["rpmbak"]["payload_matches"],
+            "both_bad_or_unknown": (
+                not partitions["rpm"]["payload_matches"] and
+                not partitions["rpmbak"]["payload_matches"]
+            ),
+            "same_single_candidate_payload_match": (
+                len(partitions["rpm"]["payload_matches"]) == 1 and
+                partitions["rpm"]["payload_matches"] ==
+                partitions["rpmbak"]["payload_matches"]
+            ),
         }
 
-    all_payload_matches = sorted(set(
-        key for value in partitions.values() for key in value["payload_matches"]
-    ))
-    if not all_payload_matches:
-        content_status = "no_candidate_payload_match"
-    elif len(all_payload_matches) == 1 and (
-            rpmbak_backup is None or
-            partitions["rpm"]["payload_matches"] == partitions["rpmbak"]["payload_matches"]):
-        content_status = "single_candidate_payload_match"
+    if not raw_partitions:
+        content_status = "unknown_no_authorized_backup"
     else:
-        content_status = "mixed_or_inconsistent_candidate_payload_match"
+        match_sets = [set(value["payload_matches"]) for value in partitions.values()]
+        union = sorted(set().union(*match_sets))
+        if not union:
+            content_status = "no_candidate_payload_match"
+        elif len(union) == 1 and all(matches == set(union) for matches in match_sets):
+            content_status = "single_candidate_payload_match"
+        else:
+            content_status = "mixed_or_inconsistent_candidate_payload_match"
 
-    if rpmbak_backup is not None and len(all_payload_matches) == 1 and not cross["same_bytes"]:
-        backup_relation = "same_candidate_prefix_but_tail_or_full_bytes_differ"
-    elif rpmbak_backup is not None and not cross["same_length"]:
-        backup_relation = "length_mismatch"
-    elif rpmbak_backup is not None and not cross["same_bytes"]:
-        backup_relation = "primary_backup_mismatch"
+    if not raw_partitions:
+        primary_backup_relation = "unknown_no_authorized_backup"
+    elif rpm_backup is None:
+        primary_backup_relation = "primary_not_supplied"
     elif rpmbak_backup is None:
-        backup_relation = "backup_not_supplied"
+        primary_backup_relation = "backup_not_supplied"
     else:
-        backup_relation = "primary_backup_identical"
+        rpm_matches = set(partitions["rpm"]["payload_matches"])
+        bak_matches = set(partitions["rpmbak"]["payload_matches"])
+        both_same_candidate = len(rpm_matches) == 1 and rpm_matches == bak_matches
+        if cross["same_bytes"] and both_same_candidate:
+            primary_backup_relation = "primary_backup_identical"
+        elif both_same_candidate and not cross["same_length"]:
+            primary_backup_relation = "same_candidate_payload_but_length_differs"
+        elif both_same_candidate and not cross["same_bytes"]:
+            primary_backup_relation = "same_candidate_payload_but_tail_or_full_bytes_differ"
+        else:
+            primary_backup_relation = "primary_backup_mismatch_or_truncated"
 
     return {
-        "schema": 1,
+        "schema": 2,
         "kind": "cheeseburger-rpm-partition-compare",
         "scope": "offline read-only comparison of supplied local files; no device access",
         "hash_scopes": {
@@ -254,22 +284,23 @@ def analyze(candidates: dict[str, bytes], rpm_backup: bytes,
         },
         "candidates": candidate_reports,
         "partitions": partitions,
-        "primary_backup_relation": backup_relation,
+        "primary_backup_relation": primary_backup_relation,
         "primary_backup": cross,
         "content_status": content_status,
         "runtime_identity": {
             "current_running_rpm": "unknown",
             "same_boot_readback_proven": False,
             "same_boot_handoff_or_exclusivity_proven": False,
-            "why": "a supplied backup and its digest do not identify the currently running RPM or prove cleanup/handoff success",
+            "why": "even a matching authorized backup proves only supplied bytes; it does not identify the currently mapped RPM or prove cleanup/handoff success",
         },
         "notes": [
             "Metadata values are reported for context only and are never used to declare a byte match.",
-            "A primary/backup match proves only that the supplied backups contain the same compared bytes.",
+            "Without an authorized backup, content_status remains unknown_no_authorized_backup.",
+            "A whole-partition match requires the supplied partition length to equal expected_partition_bytes.",
+            "A primary/backup match proves only that both supplied backups contain the same compared bytes.",
             "Do not infer AP FIFO ownership, predecessor exit, or RPM cleanup success from this comparison.",
         ],
     }
-
 
 def _parse_candidate_argument(value: str) -> tuple[str, Path]:
     if "=" in value:
@@ -285,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", action="append", required=True,
                         help="LABEL=PATH; may be repeated")
-    parser.add_argument("--rpm", type=Path, required=True, help="local rpm partition/payload backup")
+    parser.add_argument("--rpm", type=Path, help="local rpm partition/payload backup (optional)")
     parser.add_argument("--rpmbak", type=Path, help="optional local rpmbak backup")
     parser.add_argument("--expected-partition-bytes", type=int, default=DEFAULT_EXPECTED_PARTITION_BYTES)
     parser.add_argument("--output", type=Path)
@@ -298,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         candidates[key] = path.read_bytes()
     report = analyze(
         candidates,
-        args.rpm.read_bytes(),
+        args.rpm.read_bytes() if args.rpm else None,
         args.rpmbak.read_bytes() if args.rpmbak else None,
         expected_partition_bytes=args.expected_partition_bytes,
     )

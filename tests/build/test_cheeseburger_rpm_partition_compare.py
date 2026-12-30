@@ -106,7 +106,7 @@ class RpmPartitionCompareTests(unittest.TestCase):
         tail = compare.analyze({"candidate-a": self.candidate}, self.full, bytes(changed_tail),
                                expected_partition_bytes=self.full_size)
         self.assertEqual(tail["primary_backup_relation"],
-                         "same_candidate_prefix_but_tail_or_full_bytes_differ")
+                         "same_candidate_payload_but_tail_or_full_bytes_differ")
         self.assertFalse(tail["primary_backup"]["same_bytes"])
         self.assertTrue(tail["primary_backup"]["same_candidate_match_sets"])
 
@@ -115,13 +115,74 @@ class RpmPartitionCompareTests(unittest.TestCase):
             self.full,
             compare.pad_to_4k(other) + b"\0" * (self.full_size - len(compare.pad_to_4k(other))),
             expected_partition_bytes=self.full_size)
-        self.assertEqual(mixed["primary_backup_relation"], "primary_backup_mismatch")
+        self.assertEqual(mixed["primary_backup_relation"],
+                         "primary_backup_mismatch_or_truncated")
         self.assertEqual(mixed["content_status"], "mixed_or_inconsistent_candidate_payload_match")
 
         no_backup = compare.analyze({"candidate-a": self.candidate}, self.full, None,
                                     expected_partition_bytes=self.full_size)
         self.assertEqual(no_backup["primary_backup_relation"], "backup_not_supplied")
         self.assertFalse(no_backup["primary_backup"]["available"])
+
+    def test_r2_37_whole_partition_match_requires_exact_expected_length(self):
+        expected = 524288
+        base_padded = self.padded
+        for length in (237568, 524287, 524289):
+            with self.subTest(length=length):
+                if length < len(base_padded):
+                    sample = base_padded[:length]
+                else:
+                    sample = base_padded + b"\x00" * (length - len(base_padded))
+                result = compare.compare_backup_to_candidate(
+                    self.candidate, sample, expected)
+                self.assertTrue(result["payload_exact_match"])
+                self.assertTrue(result["padded_4k_prefix_match"])
+                self.assertFalse(result["expected_partition_bytes_match"])
+                self.assertFalse(result["zero_padded_full_partition_match"])
+                self.assertEqual(result["status"],
+                                 "payload_and_4k_prefix_match_length_mismatch")
+                report = compare.analyze({"candidate-a": self.candidate}, sample,
+                                         expected_partition_bytes=expected)
+                self.assertEqual(
+                    report["partitions"]["rpm"]["zero_padded_full_partition_matches"], [])
+
+        exact = base_padded + b"\x00" * (expected - len(base_padded))
+        result = compare.compare_backup_to_candidate(self.candidate, exact, expected)
+        self.assertTrue(result["expected_partition_bytes_match"])
+        self.assertTrue(result["zero_padded_full_partition_match"])
+        self.assertEqual(result["status"], "payload_and_zero_padded_partition_match")
+
+    def test_r2_37_primary_only_match_never_claims_matching_backup_prefix(self):
+        full = self.full
+        truncated = full[:len(self.candidate) // 2]
+        report = compare.analyze({"candidate-a": self.candidate}, full, truncated,
+                                 expected_partition_bytes=self.full_size)
+        self.assertEqual(report["partitions"]["rpm"]["payload_matches"], ["candidate-a"])
+        self.assertEqual(report["partitions"]["rpmbak"]["payload_matches"], [])
+        self.assertEqual(report["content_status"],
+                         "mixed_or_inconsistent_candidate_payload_match")
+        self.assertEqual(report["primary_backup_relation"],
+                         "primary_backup_mismatch_or_truncated")
+        self.assertNotIn("same_candidate", report["primary_backup_relation"])
+
+        mismatched = bytearray(full)
+        mismatched[100] ^= 1
+        report = compare.analyze({"candidate-a": self.candidate}, full,
+                                 bytes(mismatched),
+                                 expected_partition_bytes=self.full_size)
+        self.assertEqual(report["primary_backup_relation"],
+                         "primary_backup_mismatch_or_truncated")
+        self.assertFalse(report["primary_backup"]["same_candidate_match_sets"])
+
+    def test_r2_37_missing_authorized_backup_is_explicitly_unknown(self):
+        report = compare.analyze({"candidate-a": self.candidate}, None, None,
+                                 expected_partition_bytes=self.full_size)
+        self.assertEqual(report["content_status"], "unknown_no_authorized_backup")
+        self.assertEqual(report["primary_backup_relation"],
+                         "unknown_no_authorized_backup")
+        self.assertEqual(report["partitions"], {})
+        self.assertFalse(report["primary_backup"]["available"])
+        self.assertEqual(report["runtime_identity"]["current_running_rpm"], "unknown")
 
     def test_real_candidates_metadata_and_padded_hash_if_assets_present(self):
         workspace = ROOT.parent
