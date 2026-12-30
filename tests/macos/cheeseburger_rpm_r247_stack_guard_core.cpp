@@ -29,7 +29,7 @@ static UINT8 gHostPool[0x20000];
 static size_t gHostPoolUsed = 0u;
 static LOADED_IMAGE_PRIVATE_DATA gLoaded[3];
 
-static UINT64 GetPerformanceCounter(VOID) { return 0x5555u; }
+UINT64 GetPerformanceCounter(VOID) { return 0x5555u; }
 
 EFI_STATUS CoreAllocatePool(UINT32 Type, UINTN Size, VOID **Buffer) {
   UINTN aligned;
@@ -588,4 +588,5 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.47 production glue HOB range/guard, R2.44 GUID identity, R2.45 five-hit gate, callback-time tracking, retry, and closed/sealed Finish paths\n");
   return 0;
 }
+
 
