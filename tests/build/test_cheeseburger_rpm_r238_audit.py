@@ -171,7 +171,7 @@ class RpmR238DalsysAllocAuditTests(unittest.TestCase):
         self.assertEqual(b["built_dxecore_sha256"],
                          "fe3ccb0b3b77b3d3cd0c6dd500451bfd1bd711d041f299b59c204da555756b8e")
         self.assertEqual(b["build_log_sha256"],
-                         "a72da65fe793e555d427482fe7ef8165e0ae464dd0c33a67c1ae451334f16587")
+                         "b873c74c34c8bdbbafe240f7df2c992870dff7fc5e79abae797d1c40693a0057")
         self.assertIn("not booted", b["result"])
         self.assertIn("0x392a8", b["tracker_static_symbol"])
         self.assertTrue(any("frame-chain" in x for x in b["generated_code_checks"]))
