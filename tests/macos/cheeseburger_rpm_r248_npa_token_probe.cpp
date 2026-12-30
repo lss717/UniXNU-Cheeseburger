@@ -225,8 +225,12 @@ static void InstallHostJump(UINT8 *at, void *target, size_t mapped) {
 }
 
 int main(int argc, char **argv) {
-  const bool expect_r247_bug = ((argc == 2) && (std::strcmp(argv[1], "--expect-r247-bug") == 0));
-  const std::string dir = (argc >= 2 && argv[1][0] != '-') ? argv[1] : ".";
+  bool expect_r247_bug = false;
+  std::string dir = ".";
+  for (int i = 1; i < argc; i++) {
+    if (std::strcmp(argv[i], "--expect-r247-bug") == 0) { expect_r247_bug = true; }
+    else { dir = argv[i]; }
+  }
   const std::vector<UINT8> dalsys_raw = ReadFile(dir + "/dalsys.pe");
   const std::vector<UINT8> npa_raw = ReadFile(dir + "/npa.pe");
   const std::vector<UINT8> glink_raw = ReadFile(dir + "/glink.pe");
