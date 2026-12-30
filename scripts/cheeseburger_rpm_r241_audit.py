@@ -52,6 +52,7 @@ C000_NAMES = {
 # UsbMassStorageDxe are not in that APRIORI file.
 APRIORI_ORDER = ["PartitionDxe", "GlinkDxe", "SPI", "UsbKbDxe"]
 APRIORI_LINES = {"PartitionDxe": 21, "GlinkDxe": 46, "SPI": 55, "UsbKbDxe": 65}
+GLINK_GUID = "eba74279d5b72e4eb908831e4de55b58"
 FAIL_NOT_RUN = 1
 FAIL_LOAD_RECORD_REJECTED = 20
 FAIL_IMAGE_RECORD_MISSING = 6
@@ -92,18 +93,27 @@ def six_c000_modules(fd):
 
 
 def simulate_order(order, modules, fixed):
-    """Replay the exact load-order boundary: R2.40 selected by size only;
-    R2.41 selects by FV GUID. Return final Glink slot and latched first error."""
+    """Replay the GUID/size-level load-order model.
+
+    R2.40 selected by PE size only; R2.41 selects by the raw FFS/FV file GUID.
+    This model intentionally uses ``ffs_guid_bytes`` rather than a module name;
+    exact DevicePath node/prefix parsing is covered by
+    ``scripts/cheeseburger_rpm_r244_fvpath_audit.py`` and its host C++ fixture.
+    """
     slot = None
     failure = FAIL_NOT_RUN
     events = []
     for position, name in enumerate(order):
         mod = modules[name]
-        kind_is_glink = (name == "GlinkDxe") if fixed else (mod["pe_bytes"] == 0xc000)
+        kind_is_glink = (
+            (mod["ffs_guid_bytes"] == GLINK_GUID)
+            if fixed else
+            (mod["pe_bytes"] == 0xc000)
+        )
         if not kind_is_glink:
             events.append({"name": name, "action": "ignore"})
             continue
-        if name == "GlinkDxe" and mod["raw_sha256"] == GLINK_SHA:
+        if kind_is_glink and mod["raw_sha256"] == GLINK_SHA:
             slot = {"name": name, "handle": f"H{position}", "raw_sha256": mod["raw_sha256"],
                     "text_sha256": mod["text_sha256"], "load_serial": len(events) + 1}
             events.append({"name": name, "action": "accept_target"})
@@ -193,7 +203,7 @@ def replay_actual_fd(a_fd):
     serial = 0
     def load(mod, name, handle, base_addr):
         nonlocal slot, serial
-        kind = "Glink" if name == "GlinkDxe" else 0
+        kind = "Glink" if mod["ffs_guid_bytes"] == GLINK_GUID else 0
         if kind == 0:
             return
         serial += 1
@@ -211,6 +221,7 @@ def replay_actual_fd(a_fd):
     old_record_still_stale = validate(old_record)
     new_record_valid = validate(slot) and slot["serial"] == 2 and slot["handle"] == "H2"
     return {
+        "model_scope": "GUID/size load-order model; exact DevicePath parsing is covered by R2.44 host C++ audit",
         "six_modules": {n: {"index": m["index"], "ffs_guid_bytes": m["ffs_guid_bytes"],
                             "pe_bytes": m["pe_bytes"], "raw_sha256": m["raw_sha256"],
                             "text_sha256": m["text_sha256"]} for n, m in modules.items()},

@@ -431,12 +431,12 @@ def extract_fixture_modules(fd_path: Path, module_dir: Path) -> dict[str, Any]:
         # Keep the filenames stable and explicit for the host C++ test.
         p = module_dir / {"DALSys": "dalsys.pe", "NpaDxe": "npa.pe", "GlinkDxe": "glink.pe"}[name]
         p.write_bytes(item["pe"])
-        written[name] = str(p)
+        written[name] = {"filename": p.name, "bytes": len(item["pe"])}
     spi = _module_pe_section(inner, modules, SAME_SIZE_NON_TARGETS["SPI"])
     if spi is None or spi.get("pe") is None:
         raise RuntimeError("missing SPI PE in FD")
     (module_dir / "spi.pe").write_bytes(spi["pe"])
-    written["SPI"] = str(module_dir / "spi.pe")
+    written["SPI"] = {"filename": "spi.pe", "bytes": len(spi["pe"])}
     return written
 
 
