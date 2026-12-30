@@ -28,6 +28,7 @@
 #include "RpmEbsCapture.h"
 #include "RpmEbsCaptureProtocol.h"
 #include "RpmEbsHandoff.h"
+#include "RpmEbsStatus.h"
 
 STATIC CONST EFI_GUID mRpmEbsCaptureProtocolGuid = {
   0x1c8b5f6e, 0x4d2a, 0x4f3b, { 0x9e, 0x77, 0x3a, 0x22, 0xc1, 0x5b, 0x61, 0x07 }
@@ -298,7 +299,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, BOOLEAN *DebugEnabled)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, UINTN *RpmEbsStatusOffset, BOOLEAN *DebugEnabled)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -316,6 +317,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  UsbDmaCandidate;
   UINTN  RpmObservationCandidate;
   UINTN  RpmEbsCaptureCandidate;
+  UINTN  RpmEbsStatusCandidate;
   CONST UINT8 *DebugCandidate;
   UINT32 DebugCandidateLength;
   CONST UINT8 *Name;
@@ -334,6 +336,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UsbDmaCandidate = MAX_UINTN;
   RpmObservationCandidate = MAX_UINTN;
   RpmEbsCaptureCandidate = MAX_UINTN;
+  RpmEbsStatusCandidate = MAX_UINTN;
   DebugCandidate = NULL;
   DebugCandidateLength = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
@@ -417,6 +420,12 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
       RpmEbsCaptureCandidate = *Offset;
     }
+    // Empty 96-byte staged-status sidecar filled by DarwinBoot after EBS.
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), RPM_EBS_STATUS_PROPERTY) == 0) {
+      if ((RpmEbsStatusCandidate != MAX_UINTN) || (Length != RPM_EBS_STATUS_SIZE) ||
+          !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+      RpmEbsStatusCandidate = *Offset;
+    }
     *Offset += Length;
     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
     *Offset = ALIGN_VALUE (*Offset, 4);
@@ -468,13 +477,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*RpmEbsCaptureOffset != MAX_UINTN)) { return FALSE; }
     *RpmEbsCaptureOffset = RpmEbsCaptureCandidate;
   }
+  if (RpmEbsStatusCandidate != MAX_UINTN) {
+    if ((Path != 1) || (*RpmEbsStatusOffset != MAX_UINTN)) { return FALSE; }
+    *RpmEbsStatusOffset = RpmEbsStatusCandidate;
+  }
   if ((Path == 4) && (DebugCandidate != NULL)) {
     if ((DebugCandidateLength != 4) || (*DebugEnabled != FALSE)) { return FALSE; }
     *DebugEnabled = (U32 (DebugCandidate) == 1);
   }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, DebugEnabled)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, RpmEbsStatusOffset, DebugEnabled)) { return FALSE; }
   }
   return TRUE;
 }
@@ -565,6 +578,76 @@ WriteRpmObservation (
   (VOID)RpmObservationEncode (&Builder, 0u, RPM_OBSERVATION_STAGE_FDT_PREP,
                               (RPM_OBS_U32)Version, (RPM_OBS_U32)Stride,
                               Count, (RPM_OBS_U8 *)Destination);
+}
+
+/* Run after gBS->ExitBootServices succeeds.  No boot services and no
+   allocation are used.  The sidecar is written even when the protocol or
+   record is absent/invalid so XNU can tell "not filled" from "cleared". */
+STATIC
+VOID
+WriteRpmEbsHandoff (
+  IN UINTN                         TreeAddress,
+  IN UINTN                         CaptureOffset,
+  IN UINTN                         StatusOffset,
+  IN const RPM_EBS_CAPTURE_PROTOCOL *Proto
+  )
+{
+  RPM_EBS_STATUS  Status;
+  RPM_EBS_U8     *Slot;
+  RPM_EBS_U32     Failure;
+  RPM_EBS_U32     SlotMagic;
+  RPM_EBS_HEADER  Header;
+
+  if (StatusOffset == MAX_UINTN) { return; }
+  RpmEbsStatusInit (&Status);
+  Slot = (CaptureOffset == MAX_UINTN) ? NULL
+       : (RPM_EBS_U8 *)(UINTN)(TreeAddress + CaptureOffset);
+  Status.SlotLength = (Slot == NULL) ? 0u : RPM_EBS_CAPTURE_SIZE;
+  Status.SlotZero = 1u;
+  if (Proto != NULL) {
+    Status.ProtocolFound = 1u;
+    Status.ProtocolSignature = Proto->Signature;
+    Status.ProtocolVersion = Proto->Version;
+    Status.ProtocolStage = Proto->Stage;
+    Status.ProtocolFailure = Proto->Failure;
+    Status.CallbackMask = Proto->CallbackMask;
+    Status.RecordState = Proto->RecordState;
+    Status.Events = Proto->Events;
+    Status.BootNonce = Proto->BootNonce;
+    Status.RecordAddress = Proto->RecordAddress;
+  } else {
+    Status.ProtocolFailure = RPM_EBS_FAIL_PROTOCOL_NOT_FOUND;
+  }
+
+  Failure = RpmEbsHandoffValidateAndCopyReason (
+              Slot,
+              (Slot == NULL) ? 0u : RPM_EBS_CAPTURE_SIZE,
+              Proto,
+              (Proto == NULL) ? NULL : (const RPM_EBS_U8 *)(UINTN)Proto->RecordAddress
+              );
+  if (Slot != NULL) {
+    SlotMagic = RpmEbsLoad32 (Slot);
+    Status.SlotMagic = SlotMagic;
+    Status.SlotZero = IsZeroBuffer (Slot, RPM_EBS_CAPTURE_SIZE) ? 1u : 0u;
+    if ((SlotMagic == RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE) &&
+        RpmEbsCaptureReadHeader (Slot, &Header)) {
+      Status.SlotState = Header.State;
+    }
+    if (Failure == RPM_EBS_FAIL_NONE) {
+      Status.DarwinResult = RPM_EBS_DARWIN_RESULT_COPIED;
+      Status.DarwinFailure = RPM_EBS_FAIL_NONE;
+      Status.CrcExpected = RpmEbsLoad32 (Slot + RPM_EBS_CAPTURE_CRC_OFFSET);
+      Status.CrcActual = RpmEbsCrc32 (Slot, RPM_EBS_CAPTURE_CRC_OFFSET);
+    } else {
+      Status.DarwinResult = RPM_EBS_DARWIN_RESULT_INVALID_ZEROED;
+      Status.DarwinFailure = Failure;
+    }
+  } else {
+    Status.DarwinResult = RPM_EBS_DARWIN_RESULT_INVALID_ZEROED;
+    Status.DarwinFailure = RPM_EBS_FAIL_SLOT_INVALID;
+  }
+  RpmEbsStatusEncode (&Status, (RPM_EBS_U8 *)(UINTN)(TreeAddress + StatusOffset));
+  DarwinFlush ((UINT64)(UINTN)(TreeAddress + StatusOffset), RPM_EBS_STATUS_SIZE);
 }
 
 // End of the run of EfiConventionalMemory that begins at Start: the UEFI map often lists physically
@@ -1112,6 +1195,8 @@ Boot (
   UINTN                           UsbDmaOffset;
   UINTN                           RpmObservationOffset;
   UINTN                           RpmEbsCaptureOffset;
+  UINTN                           RpmEbsStatusOffset;
+  BOOLEAN                         RpmEbsGate;
   RPM_EBS_CAPTURE_PROTOCOL       *RpmEbsProto;
   VOID                           *RpmEbsInterface;
   BOOLEAN                         RpmObservation;
@@ -1155,6 +1240,7 @@ Boot (
     }
   }
   RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);
+  RpmEbsGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-rebs");
   Root = NULL;
   Image = NULL;
   Tree = NULL;
@@ -1200,6 +1286,7 @@ Boot (
   UsbDmaOffset = MAX_UINTN;
   RpmObservationOffset = MAX_UINTN;
   RpmEbsCaptureOffset = MAX_UINTN;
+  RpmEbsStatusOffset = MAX_UINTN;
   RpmEbsProto = NULL;
   RpmEbsInterface = NULL;
   UsbDmaAddress = 0;
@@ -1207,7 +1294,7 @@ Boot (
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &RpmEbsStatusOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -1673,6 +1760,12 @@ Boot (
     DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
     DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
   }
+  if (RpmEbsGate) {
+    RpmEbsInterface = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol ((EFI_GUID *)&mRpmEbsCaptureProtocolGuid, NULL, &RpmEbsInterface))) {
+      RpmEbsProto = (RPM_EBS_CAPTURE_PROTOCOL *)RpmEbsInterface;
+    }
+  }
   for (Attempt = 0; Attempt < 3; Attempt++) {
     MapSize = Capacity;
     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
@@ -1723,19 +1816,12 @@ Boot (
         Print (L"DARWINBOOT: rpm map observation placeholder missing\n");
       }
     }
-    RpmEbsInterface = NULL;
-    if (!EFI_ERROR (gBS->LocateProtocol (&mRpmEbsCaptureProtocolGuid, NULL, &RpmEbsInterface))) {
-      RpmEbsProto = (RPM_EBS_CAPTURE_PROTOCOL *)RpmEbsInterface;
-    }
     Status = gBS->ExitBootServices (mImage, Key);
     if (!EFI_ERROR (Status)) {
-      if ((RpmEbsProto != NULL) && (RpmEbsCaptureOffset != MAX_UINTN)) {
-        (VOID)RpmEbsHandoffValidateAndCopy (
-                (UINT8 *)(UINTN)(TreeAddress + RpmEbsCaptureOffset),
-                RPM_EBS_CAPTURE_SIZE,
-                RpmEbsProto,
-                (const RPM_EBS_U8 *)(UINTN)RpmEbsProto->RecordAddress
-                );
+      if (RpmEbsGate && (RpmEbsStatusOffset != MAX_UINTN)) {
+        WriteRpmEbsHandoff (TreeAddress, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmEbsProto);
+      }
+      if (RpmEbsGate && (RpmEbsCaptureOffset != MAX_UINTN)) {
         DarwinFlush ((UINT64)(UINTN)(TreeAddress + RpmEbsCaptureOffset), RPM_EBS_CAPTURE_SIZE);
       }
       if (UsbDmaBytes != 0) { DarwinFlush (UsbDmaAddress, UsbDmaBytes); }

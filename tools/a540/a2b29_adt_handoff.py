@@ -177,13 +177,17 @@ def bridge_source() -> str:
     parser = source[source.index("STATIC\nBOOLEAN\nAdtNode ("):
                     source.index("STATIC\nBOOLEAN\nValidTrustCaches")]
     start = source.index("STATIC\nVOID\nWriteRpmObservation (")
-    writer = source[start:source.index("// End of the run of EfiConventionalMemory", start)]
+    writer_end = source.index("STATIC\nVOID\nWriteRpmEbsHandoff", start) \
+        if "STATIC\nVOID\nWriteRpmEbsHandoff" in source[start:] \
+        else source.index("// End of the run of EfiConventionalMemory", start)
+    writer = source[start:writer_end]
     preamble = r'''
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 #include "RpmObservation.h"
 #include "RpmEbsCapture.h"
+#include "RpmEbsStatus.h"
 #include "WindowSize.h"
 
 #define DARWIN_INPUT_COUNT 2
@@ -236,6 +240,7 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   UINTN Excluded = MAX_UINTN, Capacity = 0, Inputs = MAX_UINTN, UsbDma = MAX_UINTN;
   UINTN Observation = MAX_UINTN;
   UINTN RpmEbs = MAX_UINTN;
+  UINTN RpmEbsStatus = MAX_UINTN;
   UINT64 Window = 0;
   BOOLEAN Packed = FALSE, Debug = FALSE;
   if (RpmOffset == NULL) return 0;
@@ -243,7 +248,7 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   if (Data == NULL || Size == 0) return 0;
   if (!AdtNode(Data, Size, &At, 0, 3, &Ramdisk, &Trust, &Addon, &Policy,
                &Window, &Packed, &Excluded, &Capacity, &Inputs, &UsbDma,
-               &Observation, &RpmEbs, &Debug) || At != Size)
+               &Observation, &RpmEbs, &RpmEbsStatus, &Debug) || At != Size)
     return 0;
   if (Observation == MAX_UINTN) return 0;
   *RpmOffset = (UINT64)Observation;

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// R2.39 same-boot NPA EBS capture reader. Read-only: parses the ADT slot
-// filled by DarwinBoot after ExitBootServices and logs a bounded summary.
-// Gated by cb-rebs=1 and silent when the slot is zero/unsealed (ordinary boot).
+// R2.40 same-boot NPA EBS reader. Under cb-rebs=1 only, copies the ADT
+// capture/status properties before releasing /chosen, then waits in a bounded
+// background thread for the USB CDC console to confirm its first TX frame.
+// It never writes hardware and never changes ordinary boot behavior.
 #pragma once
 
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
+#include <libkern/c++/OSData.h>
+#include <string.h>
+#include <kern/thread.h>
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 
-#include "CheeseburgerGpuA1.h"
+#include "../CheeseburgerUsb/CheeseburgerUsb.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
 namespace cheeseburger_rpm_ebs_io {
 
@@ -21,47 +26,138 @@ static constexpr uint8_t kGlinkSha[32] = {
     0x79,0x37,0xa8,0xbb,0xa8,0x72,0x76,0xff,0x7a,0x14,0xef,0x2f,0xaa,0x4f,0x0a,0xc9,
     0x48,0x65,0x52,0xc7,0x08,0xac,0x46,0x39,0xff,0x54,0xe1,0xcf,0xfe,0x8c,0x24,0xba};
 
-static inline void runOnce()
+struct CachedSummary {
+    bool chosenPresent = false;
+    bool slotPresent = false;
+    bool statusPresent = false;
+    bool statusDecoded = false;
+    bool slotZero = false;
+    bool slotMagicOk = false;
+    bool headerValid = false;
+    bool assessmentValid = false;
+    uint32_t slotLength = 0U;
+    uint32_t statusLength = 0U;
+    uint32_t slotMagic = 0U;
+    uint32_t crcExpected = 0U;
+    uint32_t crcActual = 0U;
+    uint32_t eventCount = 0U;
+    RPM_EBS_HEADER header = {};
+    RPM_EBS_ASSESSMENT assessment = {};
+    RPM_EBS_STATUS status = {};
+    RPM_EBS_EVENT events[8] = {};
+};
+
+static CachedSummary gSummary;
+static uint8_t gSlotCopy[RPM_EBS_CAPTURE_SIZE];
+static uint8_t gStatusCopy[RPM_EBS_STATUS_SIZE];
+static bool gStarted = false;
+
+static inline uint32_t loadLe32(const uint8_t *p)
 {
-    uint32_t enabled = 0U;
-    if (PE_parse_boot_argn("cb-rebs", &enabled, sizeof(enabled)) == 0 ||
-        enabled != 1U) {
-        return;
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+static inline void copyProperty(OSData *data, uint8_t *dst, size_t capacity,
+                                uint32_t *reportedLength, bool *present)
+{
+    if (data == nullptr) return;
+    const size_t length = data->getLength();
+    *present = true;
+    *reportedLength = length > 0xffffffffU ? 0xffffffffU
+                                           : static_cast<uint32_t>(length);
+    if (data->getBytesNoCopy() != nullptr && length <= capacity) {
+        memcpy(dst, data->getBytesNoCopy(), length);
     }
+}
+
+static void captureSummary()
+{
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
-    if (chosen == nullptr) {
-        IOLog("CB-REBS no-chosen\n");
-        return;
-    }
-    const cheeseburger_gpu_a1_io::PropertyBytes raw =
-        cheeseburger_gpu_a1_io::readProperty(chosen, "unixnu,rpm-ebs-capture-v1");
+    if (chosen == nullptr) return;
+    gSummary.chosenPresent = true;
+
+    OSData *slotData = OSDynamicCast(
+        OSData, chosen->getProperty(RPM_EBS_CAPTURE_PROPERTY));
+    copyProperty(slotData, gSlotCopy, sizeof(gSlotCopy),
+                 &gSummary.slotLength, &gSummary.slotPresent);
+
+    OSData *statusData = OSDynamicCast(
+        OSData, chosen->getProperty(RPM_EBS_STATUS_PROPERTY));
+    copyProperty(statusData, gStatusCopy, sizeof(gStatusCopy),
+                 &gSummary.statusLength, &gSummary.statusPresent);
     chosen->release();
-    const uint32_t raw_len = raw.length > 0xffffffffU
-        ? 0xffffffffU : static_cast<uint32_t>(raw.length);
-    if (raw.bytes == nullptr || raw_len != RPM_EBS_CAPTURE_SIZE) {
-        IOLog("CB-REBS slot len=%u\n", raw_len);
+
+    if (gSummary.slotPresent && gSummary.slotLength == RPM_EBS_CAPTURE_SIZE) {
+        gSummary.slotZero = true;
+        for (uint32_t i = 0U; i < RPM_EBS_CAPTURE_SIZE; ++i) {
+            if (gSlotCopy[i] != 0U) { gSummary.slotZero = false; break; }
+        }
+        gSummary.slotMagic = loadLe32(gSlotCopy);
+        gSummary.slotMagicOk = gSummary.slotMagic == RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE;
+        if (gSummary.slotMagicOk) {
+            gSummary.headerValid = RpmEbsCaptureReadHeader(gSlotCopy, &gSummary.header) != 0U;
+        }
+        if (gSummary.headerValid) {
+            gSummary.crcExpected = loadLe32(gSlotCopy + RPM_EBS_CAPTURE_CRC_OFFSET);
+            gSummary.crcActual = RpmEbsCrc32(gSlotCopy, RPM_EBS_CAPTURE_CRC_OFFSET);
+            gSummary.assessmentValid = RpmEbsCaptureAssess(
+                gSlotCopy, gSummary.header.BootNonce, kNpaSha, kGlinkSha,
+                &gSummary.assessment) != 0U;
+            gSummary.eventCount = gSummary.header.EventCount;
+            if (gSummary.eventCount > 8U) gSummary.eventCount = 8U;
+            for (uint32_t i = 0U; i < gSummary.eventCount; ++i) {
+                if (RpmEbsCaptureReadEvent(gSlotCopy, i, &gSummary.events[i]) == 0U) {
+                    gSummary.eventCount = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (gSummary.statusPresent && gSummary.statusLength == RPM_EBS_STATUS_SIZE) {
+        gSummary.statusDecoded = RpmEbsStatusDecode(
+            gStatusCopy, gSummary.statusLength, &gSummary.status) != 0;
+    }
+}
+
+static void emitSummary()
+{
+    if (!gSummary.chosenPresent) {
+        IOLog("CB-REBS no-chosen gated=1\n");
         return;
     }
-    if (raw.bytes[0] != 'R' || raw.bytes[1] != 'E' ||
-        raw.bytes[2] != 'B' || raw.bytes[3] != 'S') {
-        // Ordinary boot: DarwinBoot left the placeholder zeroed.
+    IOLog("CB-REBS slot present=%u len=%u magic=%08x zero=%u state=%u events=%u hdr=%u assess=%u crc=%08x/%08x\n",
+          unsigned(gSummary.slotPresent), unsigned(gSummary.slotLength),
+          unsigned(gSummary.slotMagic), unsigned(gSummary.slotZero),
+          unsigned(gSummary.header.State), unsigned(gSummary.header.EventCount),
+          unsigned(gSummary.headerValid), unsigned(gSummary.assessmentValid),
+          unsigned(gSummary.crcExpected), unsigned(gSummary.crcActual));
+    if (gSummary.statusDecoded) {
+        const RPM_EBS_STATUS &s = gSummary.status;
+        IOLog("CB-REBS status present=1 decoded=1 proto=%u sig=%08x ver=%u stage=%u fail=%u cb=%x rec=%u ev=%u darwin=%u dfail=%u slot=%08x/%u/%u/%u nonce=%08x%08x\n",
+              unsigned(s.ProtocolFound), unsigned(s.ProtocolSignature),
+              unsigned(s.ProtocolVersion), unsigned(s.ProtocolStage),
+              unsigned(s.ProtocolFailure), unsigned(s.CallbackMask),
+              unsigned(s.RecordState), unsigned(s.Events),
+              unsigned(s.DarwinResult), unsigned(s.DarwinFailure),
+              unsigned(s.SlotMagic), unsigned(s.SlotZero), unsigned(s.SlotLength),
+              unsigned(s.SlotState), unsigned(s.BootNonce >> 32),
+              unsigned(s.BootNonce & 0xffffffffU));
+    } else {
+        IOLog("CB-REBS status present=%u len=%u decoded=0\n",
+              unsigned(gSummary.statusPresent), unsigned(gSummary.statusLength));
+    }
+    if (!gSummary.headerValid || !gSummary.assessmentValid) {
+        IOLog("CB-REBS record-invalid header=%u assess=%u\n",
+              unsigned(gSummary.headerValid), unsigned(gSummary.assessmentValid));
         return;
     }
-    RPM_EBS_HEADER h = {};
-    if (!RpmEbsCaptureReadHeader(raw.bytes, &h)) {
-        IOLog("CB-REBS header-invalid\n");
-        return;
-    }
-    RPM_EBS_ASSESSMENT a = {};
-    const uint32_t ok = RpmEbsCaptureAssess(
-        raw.bytes, h.BootNonce, kNpaSha, kGlinkSha, &a);
-    IOLog("CB-REBS hdr state=%u events=%u nonce=%08x%08x npa=%08x%08x glink=%08x%08x\n",
-          unsigned(h.State), unsigned(h.EventCount),
-          unsigned(h.BootNonce >> 32), unsigned(h.BootNonce & 0xffffffffU),
-          unsigned(h.NpaImageBase >> 32), unsigned(h.NpaImageBase & 0xffffffffU),
-          unsigned(h.GlinkImageBase >> 32), unsigned(h.GlinkImageBase & 0xffffffffU));
-    IOLog("CB-REBS assess ok=%u fmt=%u sealed=%u crc=%u ident=%u complete=%u order=%u attempt=%u alloc=%u\n",
-          unsigned(ok), unsigned(a.FormatValid), unsigned(a.Sealed), unsigned(a.CrcValid),
+    const RPM_EBS_ASSESSMENT &a = gSummary.assessment;
+    IOLog("CB-REBS assess ok=1 fmt=%u sealed=%u crc=%u ident=%u complete=%u order=%u attempt=%u alloc=%u\n",
+          unsigned(a.FormatValid), unsigned(a.Sealed), unsigned(a.CrcValid),
           unsigned(a.ImageIdentityValid), unsigned(a.CaptureComplete),
           unsigned(a.CallbackOrderNpaBeforeGlink), unsigned(a.SuccessAttempt),
           unsigned(a.NpaAllocationVerified));
@@ -77,9 +173,8 @@ static inline void runOnce()
           unsigned(a.NpaQueuesEmptyObserved), unsigned(a.NpaUnfinishedObserved),
           unsigned(a.NpaCompletedUnretiredObserved), unsigned(a.NpaWaiterActiveObserved),
           unsigned(a.Blockers));
-    for (uint32_t i = 0; i < h.EventCount && i < RPM_EBS_CAPTURE_MAX_EVENTS; i++) {
-        RPM_EBS_EVENT ev = {};
-        if (!RpmEbsCaptureReadEvent(raw.bytes, i, &ev)) break;
+    for (uint32_t i = 0U; i < gSummary.eventCount; ++i) {
+        const RPM_EBS_EVENT &ev = gSummary.events[i];
         IOLog("CB-REBS ev seq=%u att=%u stage=%u flags=%04x fail=%u c=%u,%u,%u,%u w=%u m=%u gen=%u seq2=%u\n",
               unsigned(ev.Sequence), unsigned(ev.Attempt), unsigned(ev.Stage),
               unsigned(ev.Flags), unsigned(ev.FailureReason),
@@ -87,6 +182,35 @@ static inline void runOnce()
               unsigned(ev.CountFirst[2]), unsigned(ev.CountFirst[3]),
               unsigned(ev.WaiterFirst), unsigned(ev.MessageIdFirst),
               unsigned(ev.AllocationGeneration), unsigned(ev.AllocationSequence));
+    }
+}
+
+static void reportThread(void *, wait_result_t)
+{
+    for (uint32_t attempt = 0U; attempt < 600U; ++attempt) {
+        if (__atomic_load_n(&cheeseburger_usb_console_tx_ready,
+                            __ATOMIC_ACQUIRE) != 0U) {
+            emitSummary();
+            break;
+        }
+        IOSleep(100);
+    }
+    thread_terminate(current_thread());
+}
+
+static inline void runOnce()
+{
+    uint32_t enabled = 0U;
+    if (PE_parse_boot_argn("cb-rebs", &enabled, sizeof(enabled)) == 0 ||
+        enabled != 1U) {
+        return;
+    }
+    if (gStarted) return;
+    gStarted = true;
+    captureSummary();
+    thread_t thread = nullptr;
+    if (kernel_thread_start(reportThread, nullptr, &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
     }
 }
 

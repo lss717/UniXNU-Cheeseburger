@@ -409,6 +409,7 @@ static void test_handoff_validate_and_copy(const RPM_EBS_U8 npa[32], const RPM_E
   proto.Signature = RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE;
   proto.Version = RPM_EBS_CAPTURE_PROTOCOL_VERSION;
   proto.Size = RPM_EBS_CAPTURE_SIZE;
+  proto.State = RPM_EBS_PROTOCOL_STATE_SEALED;
   proto.RecordAddress = (RPM_EBS_P_U64)(unsigned long long)(std::uintptr_t)record;
   proto.BootNonce = kBootNonce;
   std::memset(dest, 0xa5, sizeof(dest));
