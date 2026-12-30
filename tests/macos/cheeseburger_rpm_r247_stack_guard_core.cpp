@@ -437,6 +437,9 @@ int main(int argc, char **argv) {
   const UINT64 ra_list = (UINT64)(UINTN)npa.base + 0xff54u;
   std::vector<UINT8> ctx_storage(0x100u, 0u);
   std::vector<std::vector<UINT8>> list_storage;
+  std::vector<UINT8> pre_buffer1(0x100u, 0u), pre_buffer2(0x100u, 0u);
+  std::vector<UINT8> post_finish_buffer(0x100u, 0u);
+  std::vector<UINT8> fail_finish_buffer(0x100u, 0u), inactive_finish_buffer(0x100u, 0u);
   for (unsigned i = 0u; i < 4u; ++i) { list_storage.emplace_back(0x100u, 0u); }
   UINT8 *ctx_base = ctx_storage.data();
   UINT8 *ctx_user = ctx_base + 4u;
@@ -491,9 +494,9 @@ int main(int argc, char **argv) {
   }
 
   BuildFrameChain(frame_addr, ra1, ra_list);
-  RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, list_storage[0].data(), ra0, frame_addr);
+  RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, pre_buffer1.data(), ra0, frame_addr);
   assert(mRpmEbsClosed == 0u && mRpmEbsGateHits == 6u);
-  RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, list_storage[1].data(), ra0, frame_addr);
+  RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, pre_buffer2.data(), ra0, frame_addr);
   assert(mRpmEbsClosed == 0u && mRpmEbsGateHits == 7u);
 
   RpmEbsR239BeginEbs();
@@ -537,7 +540,7 @@ int main(int argc, char **argv) {
     const UINT32 free_before = mRpmEbsTracker->FreeSuccess;
     const UINT32 free_unknown_before = mRpmEbsTracker->FreeUnknown;
     void *guard = MapGuardPage();
-    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, list_storage[2].data(),
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, post_finish_buffer.data(),
                         ra0, (UINT64)(UINTN)guard);
     RpmEbsR239FreeHook(ctx_base);
     UnmapGuardPage(guard);
@@ -560,7 +563,7 @@ int main(int argc, char **argv) {
   assert(mRpmEbsProtocol.State == RPM_EBS_PROTOCOL_STATE_FAILED);
   {
     const UINT32 alloc_before = mRpmEbsTracker->AllocSuccess;
-    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, list_storage[2].data(),
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, fail_finish_buffer.data(),
                         ra0, frame_addr);
     RpmEbsR239FreeHook(ctx_base);
     assert(mRpmEbsTracker->AllocSuccess == alloc_before);
@@ -578,7 +581,7 @@ int main(int argc, char **argv) {
   {
     const UINT32 alloc_before = mRpmEbsTracker->AllocSuccess;
     const UINT32 free_unknown_before = mRpmEbsTracker->FreeUnknown;
-    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, list_storage[2].data(),
+    RpmEbsR239AllocHook(4u, RPM_EBS_ALLOC_LIST_TRACKED_SIZE, inactive_finish_buffer.data(),
                         ra0, frame_addr);
     RpmEbsR239FreeHook(ctx_base);
     assert(mRpmEbsTracker->AllocSuccess == alloc_before);
@@ -588,5 +591,6 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.47 production glue HOB range/guard, R2.44 GUID identity, R2.45 five-hit gate, callback-time tracking, retry, and closed/sealed Finish paths\n");
   return 0;
 }
+
 
 
