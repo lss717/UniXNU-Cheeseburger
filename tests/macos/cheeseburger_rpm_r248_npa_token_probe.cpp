@@ -27,7 +27,6 @@ EFI_GUID gEfiLoadedImageProtocolGuid = {};
 static UINT8 gPool[0x20000];
 static size_t gPoolUsed;
 static LOADED_IMAGE_PRIVATE_DATA gLoaded[3];
-static UINT32 gNpaIndex = 0u;
 
 UINT64 GetPerformanceCounter(VOID) { return 0x5555u; }
 
