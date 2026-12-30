@@ -13,10 +13,10 @@ TEMPLATE_REL = Path("img/ab-runs/r232a-boot-main-a7faf4cb-20261231/template/chee
 PROPERTY_CAPTURE = b"unixnu,rpm-ebs-capture-v1"
 PROPERTY_STATUS = b"unixnu,rpm-ebs-status-v1"
 EXPECTED = {
-    "boot_img": "74a5025f38cc717383bddad8f1cbe9ab968b453e439d884688210c85f48817ab",
-    "payload": "31f4e9f1b3b8385fc8daad12731f5377cac5b5e25b761bd7df72c95a6cde3bf0",
-    "payload_kernel": "2a8b72c4f03896146f17e10a2d3a6c7c4d92a20fa52aaa65c61cee397d616b7a",
-    "adt": "722d25f2f50e58203bef84b87d6ca99a457abbb0ff55062ad8e36e651da1b0a7",
+    "boot_img": "442dfe5854f9dc587519265fd2efaa441bb98f058b1a81c564d402a19cc903d4",
+    "payload": "dfe296ade54294fd1dc9dd37b0d7bf25b503eae88db490a67466f1000e9da9f2",
+    "payload_kernel": "799ebd9b1297c2e1e4db76b9f95f6dc331d8d30664ef5af4f45e2c4723d68528",
+    "adt": "930f4df33922228428f7e6baaad0943f7417793776aa4c13b67091dc5d259673",
     "fd": "451e202819666113842d3abac5b363afc61d0a21ed676af81e665cf8a788753a",
     "dxecore": "b9007543231b1757b7da8601455a61b0220806fbdc2e372e976de8c0c2f99df6",
     "fallback": "d363ff96c6252958572ddbc54b01a66633f7c3792fbec8aaa28f6ab2fd4aab89",
