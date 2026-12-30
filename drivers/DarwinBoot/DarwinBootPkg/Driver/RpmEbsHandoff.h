@@ -51,8 +51,7 @@ RpmEbsHandoffValidateAndCopyReason (
   }
   if ((Protocol->Signature != RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE) ||
       (Protocol->Version != RPM_EBS_CAPTURE_PROTOCOL_VERSION) ||
-      (Protocol->Size != RPM_EBS_CAPTURE_SIZE) ||
-      (Protocol->Reserved0 != 0u)) {
+      (Protocol->Size != RPM_EBS_CAPTURE_SIZE)) {
     RpmEbsHandoffZero (Destination, RPM_EBS_CAPTURE_SIZE);
     return RPM_EBS_FAIL_PROTOCOL_BAD_SIGNATURE;
   }

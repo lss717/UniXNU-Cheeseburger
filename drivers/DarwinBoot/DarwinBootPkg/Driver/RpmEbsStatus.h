@@ -76,7 +76,7 @@ typedef struct {
   RPM_EBS_U32  ProtocolSignature;
   RPM_EBS_U32  ProtocolVersion;
   RPM_EBS_U32  ProtocolStage;
-  RPM_EBS_U32  ProtocolFailure;
+  RPM_EBS_U32  ProtocolFailure; /* latched first failure */
   RPM_EBS_U32  CallbackMask;
   RPM_EBS_U32  RecordState;
   RPM_EBS_U32  Events;
@@ -90,7 +90,8 @@ typedef struct {
   RPM_EBS_U64  RecordAddress;
   RPM_EBS_U32  CrcExpected;
   RPM_EBS_U32  CrcActual;
-  RPM_EBS_U32  Reserved[2];
+  RPM_EBS_U32  ProtocolFinalFailure; /* latest EBS/capture failure */
+  RPM_EBS_U32  Reserved;
 } RPM_EBS_STATUS;
 
 static inline void
@@ -104,6 +105,7 @@ RpmEbsStatusInit (
   Status->Magic = RPM_EBS_STATUS_MAGIC;
   Status->Version = RPM_EBS_STATUS_VERSION;
   Status->ProtocolFailure = RPM_EBS_FAIL_NOT_RUN;
+  Status->ProtocolFinalFailure = RPM_EBS_FAIL_NOT_RUN;
   Status->DarwinFailure = RPM_EBS_FAIL_NOT_RUN;
   Status->SlotZero = 1u;
 }
@@ -114,7 +116,6 @@ RpmEbsStatusEncode (
   RPM_EBS_U8            *Out
   )
 {
-  RPM_EBS_U32  Index;
   RpmEbsZero (Out, RPM_EBS_STATUS_SIZE);
   RpmEbsStore32 (Out + 0u,  Status->Magic);
   RpmEbsStore32 (Out + 4u,  Status->Version);
@@ -136,9 +137,8 @@ RpmEbsStatusEncode (
   RpmEbsStore64 (Out + 72u, Status->RecordAddress);
   RpmEbsStore32 (Out + 80u, Status->CrcExpected);
   RpmEbsStore32 (Out + 84u, Status->CrcActual);
-  for (Index = 0u; Index < 2u; Index++) {
-    RpmEbsStore32 (Out + 88u + Index * 4u, Status->Reserved[Index]);
-  }
+  RpmEbsStore32 (Out + 88u, Status->ProtocolFinalFailure);
+  RpmEbsStore32 (Out + 92u, Status->Reserved);
 }
 
 static inline int
@@ -172,8 +172,8 @@ RpmEbsStatusDecode (
   Status->RecordAddress = RpmEbsLoad64 (Raw + 72u);
   Status->CrcExpected = RpmEbsLoad32 (Raw + 80u);
   Status->CrcActual = RpmEbsLoad32 (Raw + 84u);
-  Status->Reserved[0] = RpmEbsLoad32 (Raw + 88u);
-  Status->Reserved[1] = RpmEbsLoad32 (Raw + 92u);
+  Status->ProtocolFinalFailure = RpmEbsLoad32 (Raw + 88u);
+  Status->Reserved = RpmEbsLoad32 (Raw + 92u);
   return (Status->Magic == RPM_EBS_STATUS_MAGIC) &&
          (Status->Version == RPM_EBS_STATUS_VERSION) ? 1 : 0;
 }

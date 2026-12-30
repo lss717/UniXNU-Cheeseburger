@@ -35,11 +35,11 @@ typedef struct {
   RPM_EBS_P_U32  Size;
   RPM_EBS_P_U32  State;
   RPM_EBS_P_U32  Stage;
-  RPM_EBS_P_U32  Failure;
+  RPM_EBS_P_U32  Failure;       /* latched first failure across the boot */
   RPM_EBS_P_U32  CallbackMask;
   RPM_EBS_P_U32  Events;
   RPM_EBS_P_U32  RecordState;
-  RPM_EBS_P_U32  Reserved0;
+  RPM_EBS_P_U32  FinalFailure;  /* latest EBS/capture failure, NONE on clean success */
   RPM_EBS_P_U64  RecordAddress;
   RPM_EBS_P_U64  BootNonce;
   RPM_EBS_P_U32  Reserved1[2];

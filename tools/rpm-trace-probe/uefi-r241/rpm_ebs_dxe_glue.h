@@ -85,10 +85,12 @@ RpmEbsSetFailure (
   UINT32  Failure
   )
 {
+  if ((Failure == RPM_EBS_FAIL_NONE) || (Failure == RPM_EBS_FAIL_NOT_RUN)) { return; }
   if ((mRpmEbsProtocol.Failure == RPM_EBS_FAIL_NONE) ||
       (mRpmEbsProtocol.Failure == RPM_EBS_FAIL_NOT_RUN)) {
     mRpmEbsProtocol.Failure = Failure;
   }
+  mRpmEbsProtocol.FinalFailure = Failure;
 }
 
 STATIC
@@ -210,6 +212,7 @@ RpmEbsR239EarlyInit (
   mRpmEbsProtocol.State = RPM_EBS_PROTOCOL_STATE_UNINIT;
   mRpmEbsProtocol.Stage = RPM_EBS_STAGE_EARLY_INIT;
   mRpmEbsProtocol.Failure = RPM_EBS_FAIL_NOT_RUN;
+  mRpmEbsProtocol.FinalFailure = RPM_EBS_FAIL_NOT_RUN;
   mRpmEbsProtocol.BootNonce = (RPM_EBS_P_U64)mRpmEbsBootNonce;
   RpmEbsZero ((RPM_EBS_U8 *)mRpmEbsImages, (RPM_EBS_U32)sizeof (mRpmEbsImages));
 
@@ -219,7 +222,7 @@ RpmEbsR239EarlyInit (
     RpmAllocZeroMemory (mRpmEbsTracker, sizeof (*mRpmEbsTracker));
     RpmAllocTrackInit (mRpmEbsTracker, mRpmEbsBootNonce);
   } else {
-    mRpmEbsProtocol.Failure = RPM_EBS_FAIL_ALLOC;
+    RpmEbsSetFailure (RPM_EBS_FAIL_ALLOC);
   }
 
   Status = CoreAllocatePool (EfiBootServicesData, RPM_EBS_CAPTURE_SIZE, &Buffer);
@@ -227,8 +230,8 @@ RpmEbsR239EarlyInit (
     mRpmEbsRecord = (RPM_EBS_U8 *)Buffer;
     RpmEbsZero (mRpmEbsRecord, RPM_EBS_CAPTURE_SIZE);
     mRpmEbsProtocol.RecordAddress = (RPM_EBS_P_U64)(UINTN)mRpmEbsRecord;
-  } else if (mRpmEbsProtocol.Failure == RPM_EBS_FAIL_NOT_RUN) {
-    mRpmEbsProtocol.Failure = RPM_EBS_FAIL_ALLOC;
+  } else {
+    RpmEbsSetFailure (RPM_EBS_FAIL_ALLOC);
   }
 
   if ((mRpmEbsTracker != NULL) && (mRpmEbsRecord != NULL)) {
@@ -514,6 +517,7 @@ RpmEbsR239BeginEbs (
   }
   mRpmEbsProtocol.Stage = RPM_EBS_STAGE_EBS_BEGIN;
   mRpmEbsProtocol.State = RPM_EBS_PROTOCOL_STATE_CAPTURING;
+  mRpmEbsProtocol.FinalFailure = RPM_EBS_FAIL_NOT_RUN;
   Failure = RpmEbsValidateImages ();
   if (Failure != RPM_EBS_FAIL_NONE) {
     RpmEbsSetFailure (Failure);
@@ -548,6 +552,10 @@ RpmEbsR239BeginEbs (
     RpmEbsUpdateRecordSummary ();
     return;
   }
+  if (mRpmEbsProtocol.Failure == RPM_EBS_FAIL_NOT_RUN) {
+    mRpmEbsProtocol.Failure = RPM_EBS_FAIL_NONE;
+  }
+  mRpmEbsProtocol.FinalFailure = RPM_EBS_FAIL_NONE;
   mRpmEbsProtocol.Stage = RPM_EBS_STAGE_CAPTURE_BEGIN;
   mRpmEbsActive = 1u;
   RpmEbsUpdateRecordSummary ();

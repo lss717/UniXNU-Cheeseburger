@@ -12,6 +12,7 @@
 static constexpr uint64_t kNpaBase = 0x0000000070000000ull;
 static constexpr uint64_t kGlinkBase = 0x0000000070100000ull;
 static constexpr uint64_t kNonce = 0x0123456789abcdefull;
+static_assert(sizeof(RPM_EBS_STATUS) == RPM_EBS_STATUS_SIZE, "status sidecar layout");
 
 static void hexbytes(const char *hex, uint8_t *out, size_t n)
 {
@@ -86,6 +87,23 @@ static void test_fv_guid_discrimination()
     assert(RpmEbsImageKindForFvGuid(other) == 0U);
 }
 
+static void test_first_and_final_failure_are_distinct()
+{
+    RPM_EBS_STATUS s = {};
+    RpmEbsStatusInit(&s);
+    s.ProtocolFailure = RPM_EBS_FAIL_LOAD_RECORD_REJECTED;
+    s.ProtocolFinalFailure = RPM_EBS_FAIL_IMAGE_RECORD_MISSING;
+    RPM_EBS_U8 raw[RPM_EBS_STATUS_SIZE];
+    RpmEbsStatusEncode(&s, raw);
+    RPM_EBS_STATUS d = {};
+    assert(RpmEbsStatusDecode(raw, sizeof(raw), &d) == 1);
+    assert(d.ProtocolFailure == RPM_EBS_FAIL_LOAD_RECORD_REJECTED);
+    assert(d.ProtocolFinalFailure == RPM_EBS_FAIL_IMAGE_RECORD_MISSING);
+    RpmEbsStatusInit(&s);
+    assert(s.ProtocolFailure == RPM_EBS_FAIL_NOT_RUN);
+    assert(s.ProtocolFinalFailure == RPM_EBS_FAIL_NOT_RUN);
+}
+
 static void test_identity_semantics_end_to_end()
 {
     RPM_EBS_U8 npa[32], glink[32];
@@ -127,6 +145,7 @@ static void test_identity_semantics_end_to_end()
 int main()
 {
     test_fv_guid_discrimination();
+    test_first_and_final_failure_are_distinct();
     test_identity_semantics_end_to_end();
     std::puts("PASS: R2.41 FV GUID discrimination and raw-file identity handoff->XNU assessment");
     return 0;

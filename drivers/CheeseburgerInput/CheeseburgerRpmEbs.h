@@ -137,10 +137,11 @@ static void emitSummary()
           unsigned(gSummary.crcExpected), unsigned(gSummary.crcActual));
     if (gSummary.statusDecoded) {
         const RPM_EBS_STATUS &s = gSummary.status;
-        IOLog("CB-REBS status present=1 decoded=1 proto=%u sig=%08x ver=%u stage=%u fail=%u cb=%x rec=%u ev=%u darwin=%u dfail=%u slot=%08x/%u/%u/%u nonce=%08x%08x\n",
+        IOLog("CB-REBS status present=1 decoded=1 proto=%u sig=%08x ver=%u stage=%u fail=%u efail=%u cb=%x rec=%u ev=%u darwin=%u dfail=%u slot=%08x/%u/%u/%u nonce=%08x%08x\n",
               unsigned(s.ProtocolFound), unsigned(s.ProtocolSignature),
               unsigned(s.ProtocolVersion), unsigned(s.ProtocolStage),
-              unsigned(s.ProtocolFailure), unsigned(s.CallbackMask),
+              unsigned(s.ProtocolFailure), unsigned(s.ProtocolFinalFailure),
+              unsigned(s.CallbackMask),
               unsigned(s.RecordState), unsigned(s.Events),
               unsigned(s.DarwinResult), unsigned(s.DarwinFailure),
               unsigned(s.SlotMagic), unsigned(s.SlotZero), unsigned(s.SlotLength),

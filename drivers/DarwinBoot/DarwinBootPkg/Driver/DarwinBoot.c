@@ -610,6 +610,7 @@ WriteRpmEbsHandoff (
     Status.ProtocolVersion = Proto->Version;
     Status.ProtocolStage = Proto->Stage;
     Status.ProtocolFailure = Proto->Failure;
+    Status.ProtocolFinalFailure = Proto->FinalFailure;
     Status.CallbackMask = Proto->CallbackMask;
     Status.RecordState = Proto->RecordState;
     Status.Events = Proto->Events;
