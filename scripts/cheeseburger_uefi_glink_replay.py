@@ -443,6 +443,8 @@ def summarize_actual_uefi_cleanup() -> dict[str, object]:
         "post_tx_callback_semantics": "all four TX/RX read/write indices equal zero (wait_link_down-shaped)",
         "xport_rpm_poll_rva": "0x5150",
         "post_tx_loop_calls_xport_poll": False,
+        "apss_self_cleanup_reply_expected": False,
+        "other_target_reply_branch": "0x381a..0x3830 -> send 0x3864",
         "intentless_capability_result": UEFI_XPORT_SET_VERSION_RESULT,
         "intentless_capability_bits": {"signals": GCAP_SIGNALS, "intentless": GCAP_INTENTLESS},
         "cleanup_done_parsed_by_uefi": False,
@@ -582,6 +584,31 @@ class StabilityEvidence:
     snapshots: tuple[IndexSnapshot, ...] = ()
 
 
+@dataclass(frozen=True)
+class IndexWriteRecord:
+    """Explicit write to one of the four indices after the zero scan.
+
+    The R2.12 APSS self-cleanup branch clears the RPM-side target indices and
+    deliberately sends no CLEANUP_DONE reply.  A later write after the local
+    scan observed zero means the stability claim is no longer valid.
+    """
+
+    tick: float
+    field: str
+    value: int
+    source: str
+    boot_id: str
+    ebs_attempt: int
+    fifo_base: int
+    fifo_size: int
+
+    def __post_init__(self) -> None:
+        if self.field not in INDEX_FIELDS:
+            raise ValueError(f"unknown index field: {self.field}")
+        if self.value < 0 or self.value > 0xFFFFFFFF:
+            raise ValueError("index write value outside uint32")
+
+
 @dataclass
 class DynamicCleanupTrace:
     """Explicit same-boot record used by the host-only R2.17 replay.
@@ -609,6 +636,13 @@ class DynamicCleanupTrace:
     wait_exit_low_byte: int | None = None
     ebs_success: bool = False
     ebs_end_tick: float | None = None
+    # R2.34: the packaged RPM branch only clears an APSS self-cleanup when
+    # the configured glink_ssr target was registered.  Keep those facts
+    # explicit rather than inferring them from a zero scan.
+    selected_channel: str = ""
+    registered_target: bool | None = None
+    reset_writer: str = "unknown"
+    post_zero_writes: tuple[IndexWriteRecord, ...] = ()
 
 
 def _identity_status(boot_id: str, ebs_attempt: int | None,
@@ -633,6 +667,7 @@ def _all_sources(trace: DynamicCleanupTrace) -> list[str]:
     if trace.stability is not None:
         sources.append(trace.stability.source)
         sources.extend(snapshot.source for snapshot in trace.stability.snapshots)
+    sources.extend(write.source for write in trace.post_zero_writes)
     return sources
 
 
@@ -680,9 +715,11 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
                            expected_fifo_size: int = 0x7000) -> dict[str, object]:
     """Replay an explicit same-boot cleanup timeline with strict stop rules.
 
-    The positive result is only ``consistent_with_remote_reset_model``.  The
-    replay never creates missing observations from defaults, never accepts
-    local-only reset evidence, and never enables either production gate.
+    The positive result is only ``consistent_with_apss_link_reset_model``.  It
+    requires the R2.34 RPM APSS self-cleanup branch facts (registered
+    glink_ssr target and explicit RPM 0x46ce reset-writer identity) in addition
+    to the older same-boot publication/scan/stability model.  It never accepts
+    local-only reset evidence and never enables either production gate.
     """
     base: dict[str, object] = {
         "model_only": True,
@@ -691,6 +728,8 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         "reset_wait_consumed_rx": False,
         "actual_callback_return_alone_is_sufficient": False,
         "requires_same_boot_image_identity": True,
+        "npa_drain_proven": False,
+        "production_allowed": False,
     }
 
     def reject(status: str, reason: str, **extra: object) -> dict[str, object]:
@@ -708,6 +747,14 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("missing_record_fields", "top-level identity/open/request fields are missing")
     if trace.fifo_base != expected_fifo_base or trace.fifo_size != expected_fifo_size:
         return reject("wrong_fifo", "record FIFO does not match the PVT1 RPM FIFO")
+    if not trace.selected_channel:
+        return reject("missing_channel_identity", "the selected SSR channel was not recorded")
+    if trace.selected_channel != "glink_ssr":
+        return reject("wrong_channel", "APSS self-cleanup must use the glink_ssr channel")
+    if trace.registered_target is None:
+        return reject("missing_registration_evidence", "whether the configured target was registered is unknown")
+    if not trace.registered_target:
+        return reject("target_not_registered", "RPM 0x363c cannot reach 0x46ce without a registered target object")
     if expected_image_sha256 is not None and trace.image_sha256 != expected_image_sha256:
         return reject("wrong_image_or_boot", "image identity mismatch")
     if trace.callback_rva != 0x4C18 or trace.wait_callback_rva != 0x5610:
@@ -734,6 +781,10 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         return reject("unknown_observation_source", "observation provenance is missing or unknown")
     if len(set(sources)) != 1:
         return reject("mixed_observation_source", "all observations must share one provenance class")
+    if not trace.reset_writer or trace.reset_writer == "unknown":
+        return reject("missing_writer_identity", "the four-index clear has no attributable writer")
+    if trace.reset_writer != "rpm-cleanup-handler-0x46ce":
+        return reject("wrong_writer_identity", "the observed clear is not the RPM cleanup handler used by the packaged APSS branch")
 
     identity_records = [
         ("baseline", trace.baseline.boot_id, trace.baseline.ebs_attempt,
@@ -751,6 +802,11 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         ("stability", snapshot.boot_id, snapshot.ebs_attempt,
          snapshot.fifo_base, snapshot.fifo_size)
         for snapshot in trace.stability.snapshots
+    )
+    identity_records.extend(
+        ("post-zero-write", write.boot_id, write.ebs_attempt,
+         write.fifo_base, write.fifo_size)
+        for write in trace.post_zero_writes
     )
     for _name, boot_id, attempt, fifo_base, fifo_size in identity_records:
         status = _identity_status(boot_id, attempt, fifo_base, fifo_size, trace)
@@ -832,14 +888,17 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
             return reject("transient_or_mixed_zero", "stability snapshot is not all zero",
                           scan_values=scan_values, scan_all_zero=True, stable_zero=False)
 
+    if trace.post_zero_writes:
+        return reject("post_zero_write", "an index write occurred after the zero scan",
+                      scan_values=scan_values, scan_all_zero=True, stable_zero=False)
     if not trace.ebs_success:
         return reject("ebs_not_success", "EBS did not succeed after cleanup callback",
                       scan_values=scan_values, scan_all_zero=True, stable_zero=True)
 
     out = dict(base)
     out.update({
-        "result": "consistent_with_remote_reset_model",
-        "reason": "same-boot explicit remote-reset record has matching baseline/publish, ordered all-zero 0x5610 scan, and continuous zero coverage through EBS success",
+        "result": "consistent_with_apss_link_reset_model",
+        "reason": "registered glink_ssr target, exact APSS self-cleanup request, matching TX publication, ordered all-zero 0x5610 scan, explicit RPM 0x46ce writer identity, and continuous zero coverage through EBS success",
         "scan_values": scan_values,
         "scan_all_zero": True,
         "stable_zero": True,
@@ -848,8 +907,15 @@ def replay_dynamic_cleanup(trace: DynamicCleanupTrace | None, *,
         "wait_observed_single_scan_zero": True,
         "wait_observed_stable_zero": True,
         "reset_source": trace.baseline.source,
-        "reset_origin": "remote-reset",
-        "inference_limit": "consistent with an explicit synthetic remote-reset record only; not proof of real-device execution or global AP FIFO exclusion",
+        "reset_origin": "rpm-cleanup-handler-0x46ce",
+        "reset_writer_identity": trace.reset_writer,
+        "selected_channel": trace.selected_channel,
+        "registered_target": trace.registered_target,
+        "self_target_reply_expected": False,
+        "cleanup_done_required": False,
+        "npa_drain_proven": False,
+        "production_allowed": False,
+        "inference_limit": "model-only: a link-reset-shaped record is not proof of real-device execution, NPA drain, predecessor handoff, or global AP FIFO exclusion",
     })
     return out
 

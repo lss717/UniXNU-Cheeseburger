@@ -277,6 +277,9 @@ class DynamicCleanupReplayTests(unittest.TestCase):
             wait_exit_low_byte=1,
             ebs_success=True,
             ebs_end_tick=20.0,
+            selected_channel="glink_ssr",
+            registered_target=True,
+            reset_writer="rpm-cleanup-handler-0x46ce",
         )
 
     def test_r2_17_empty_default_and_reversed_scan_are_rejected(self):
@@ -298,14 +301,19 @@ class DynamicCleanupReplayTests(unittest.TestCase):
 
     def test_explicit_remote_reset_positive_is_only_a_model_claim(self):
         result = replay.replay_dynamic_cleanup(self._positive())
-        self.assertEqual(result["result"], "consistent_with_remote_reset_model")
+        self.assertEqual(result["result"], "consistent_with_apss_link_reset_model")
         self.assertTrue(result["model_only"])
         self.assertFalse(result["predecessor_handoff_proven"])
         self.assertFalse(result["global_exclusion_proven"])
         self.assertFalse(result["reset_wait_consumed_rx"])
+        self.assertFalse(result["self_target_reply_expected"])
+        self.assertFalse(result["cleanup_done_required"])
+        self.assertFalse(result["npa_drain_proven"])
+        self.assertFalse(result["production_allowed"])
         self.assertTrue(result["scan_all_zero"])
         self.assertTrue(result["stable_zero"])
-        self.assertEqual(result["reset_origin"], "remote-reset")
+        self.assertEqual(result["reset_origin"], "rpm-cleanup-handler-0x46ce")
+        self.assertEqual(result["reset_writer_identity"], "rpm-cleanup-handler-0x46ce")
         self.assertEqual(result["scan_values"], [0, 0, 0, 0])
 
     def test_missing_baseline_publish_scan_stability_and_fields_are_rejected(self):
@@ -488,6 +496,50 @@ class DynamicCleanupReplayTests(unittest.TestCase):
                            self._snapshot(20.0, (0, 0x20, 0, 0)))))
         self.assertEqual(replay.replay_dynamic_cleanup(nonzero_stability)["result"],
                          "transient_or_mixed_zero")
+
+    def test_r2_34_requires_registration_writer_and_no_later_write(self):
+        positive = self._positive()
+        cases = [
+            (dataclasses.replace(positive, registered_target=None),
+             "missing_registration_evidence"),
+            (dataclasses.replace(positive, registered_target=False),
+             "target_not_registered"),
+            (dataclasses.replace(positive, selected_channel=""),
+             "missing_channel_identity"),
+            (dataclasses.replace(positive, selected_channel="glink"),
+             "wrong_channel"),
+            (dataclasses.replace(positive, reset_writer=""),
+             "missing_writer_identity"),
+            (dataclasses.replace(positive, reset_writer="local-0x55ec"),
+             "wrong_writer_identity"),
+            (dataclasses.replace(
+                positive,
+                post_zero_writes=(replay.IndexWriteRecord(
+                    14.0, "tx_write_index", 0x20, self.SOURCE,
+                    self.BOOT, self.ATTEMPT, self.BASE, self.SIZE),)),
+             "post_zero_write"),
+        ]
+        for trace, expected in cases:
+            with self.subTest(expected=expected):
+                result = replay.replay_dynamic_cleanup(trace)
+                self.assertEqual(result["result"], expected)
+                self.assertFalse(result["production_allowed"])
+                self.assertFalse(result["predecessor_handoff_proven"])
+                self.assertFalse(result["global_exclusion_proven"])
+
+    def test_no_reply_or_single_zero_scan_is_not_success(self):
+        positive = self._positive()
+        self.assertFalse(replay.summarize_actual_uefi_cleanup()
+                         ["apss_self_cleanup_reply_expected"])
+        sparse = dataclasses.replace(
+            positive,
+            stability=dataclasses.replace(positive.stability,
+                                          coverage_mode="sparse"))
+        self.assertEqual(replay.replay_dynamic_cleanup(sparse)["result"],
+                         "sparse_stability_evidence")
+        one_scan = dataclasses.replace(positive, stability=None)
+        self.assertEqual(replay.replay_dynamic_cleanup(one_scan)["result"],
+                         "missing_stability_coverage")
 
     def test_verified_callback_return_only_implies_one_all_zero_scan(self):
         inferred = replay.infer_callback_return(

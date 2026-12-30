@@ -561,8 +561,11 @@ the follow-up:
   the EBS boundary with explicit endpoint snapshots, and one non-mixed source.
   Same-tick conflicts, local-reset provenance, unknown/mixed sources, sparse
   snapshots, reversed scans, defaults, and missing fields are rejected. The
-  positive is now `consistent_with_remote_reset_model`, still `model_only=true`
-  with both authorization gates false and `reset_wait_consumed_rx=false`.
+  positive at R2.17 was renamed to `consistent_with_remote_reset_model`, still
+  `model_only=true` with both authorization gates false and
+  `reset_wait_consumed_rx=false`. R2.34 later tightened the same model to
+  `consistent_with_apss_link_reset_model` and added the registration/reset-
+  writer/post-zero-write guards recorded below.
 - **xport+0x80 reachability**: `0x55ec` is installed once at xport+0x80 by
   `0x58e4/0x5970` inside driver-entry xport init `0x5698`; it zeros
   `0x778204`/`0x778900` and sets `xport+0x100=1`. No direct `bl 0x55ec` exists.
@@ -979,7 +982,30 @@ submission:
   - `NpaDxe` 入口 `0x15e0` 在 `0x1624` 以 TPL 8 注册回调 `0x1548`，同组 GUID 位于 `0x18020`（同为 `27ABF055-B1B8-4C26-8048-748F37BAA2DF`）；`0x1548` 先 `0x1550 bl 0xddc0`，它经 `0x10884` LocateProtocol Glink GUID `3BFCF64D-00CD-41CB-BEA5-A76C3A243DED` 并调用 Glink protocol `+0x20`（接口 `0x9090` 的 `0x15b8` → `0x33e4 glink_close`），随后 `0x1590 br gBS+0x150` 卸载 `(NPA GUID,0x180f0)` 与 `(276732AB...,0x182a0)` 两组接口。回调不检查 `glink_close` 返回，不等待 `rpm_mq` 排空、不查匹配 barrier/ACK；`glink_close` 内只有一次 transport 间接调用，没有 close-ack 等待循环。
   - **顺序与边界**：按 APRIORI 与创建顺序，预期 NpaDxe 回调先于 GlinkDxe 回调；实际注册/回调顺序未由现有固件记录，且 `CoreDispatchEventNotifies` 丢弃回调返回值。关闭/清理后 Glink 传输对象及可能 IRQ/poll、其他 GLINK 通道、平台 TZ/HYP 写者均未由回调排除；A2b.23 的 `glink_ssr OPEN` 或四索引静止不能替代交接证明。
 - **三项证据缺口（仍全部未知）**：
-  1. `APSS reset completed`：无匹配 `cleanup_done(version,response,seq,source)` 解析或对端 reset 结果；本地关闭/全零不等于远端 reset。
+  1. `APSS reset completed`：R2.33 当时把匹配 `cleanup_done(version,response,seq,source)` 列作候选；R2.34 复核已证明同名 APSS 自清理分支不发送回复。这里不能把“无 cleanup_done”本身当作失败或缺口，应改为核对同启动的链路复位证据；本地关闭/全零仍不等于远端 reset。
   2. `predecessor exit completed`：无同启动记录表明所有前级使用者已退出/排空并把 AP FIFO 移交；EBS 返回或回调返回本身不够。
   3. `AP FIFO global exclusion`：无 AP FIFO 单一写者/XPU/平台 owner 记录；TOC 仅区分 FIFO，不说明运行时还有谁写同一 FIFO。
-- **首选验证方案**：在拿到与实际二进制匹配的 reviewed GlinkDxe/GLinkLib/NpaDxe 源码前，不制作新的实机镜像。若取得源码，首选仅保留 A 的驱动/供电策略，在现有 EBS 回调中加入同启动记录：boot nonce/session、AP FIFO 基址/范围、四索引前后值、NPA `rpm_mq` pending/drain 与 `glink_close` 结果、`glink_txv` 结果及有界 timeout 内解析到的 `cleanup_done(version,response,seq,source)`；回调前后记录身份/顺序/返回值，预分配运行期缓冲，EBS 后由 DarwinBoot 复制到 ADT 占位，XNU 仅校验完整记录后评估。DxeCore-only 包装器最多记录回调进出/定位，不能作为 R3 授权证据。R3 与 production 保持关闭。
+- **首选验证方案（R2.34 修订）**：在拿到与实际二进制匹配的 reviewed GlinkDxe/GLinkLib/NpaDxe 源码前，不制作新的实机镜像。APSS 自清理不要求 `cleanup_done`；若取得源码，只在 A 驱动/供电不变的前提下预分配记录 boot nonce/session、配置选择结果、目标注册与否、open 结果、TX 发布前后值、按序四索引读值、复位写者/后续写入、NPA `rpm_mq` drain 与 `glink_close` 结果、`glink_txv` 结果、EBS 回调顺序；EBS 后由 DarwinBoot 复制到 ADT 占位。该记录最多证明本地路径和链路复位形状，仍不能单独证明前级退出或 AP FIFO 全局独占。DxeCore-only 包装器最多记录回调进出/定位，不能作为 R3 授权证据。R3 与 production 保持关闭。
+
+
+### R2.34 APSS 自清理不等待 CLEANUP_DONE；候选固件与验收逻辑复核（2026-12-30，offline）
+
+证据文件：`uefi-rpm-r234-cleanup-audit-20261230.json`。复核输入保留在 `img/ab-runs/r234-apss-review-inputs-20261230/`，本轮输出在 `img/ab-runs/r234-apss-cleanup-audit-20261230/`。
+
+- **候选身份与边界**：OPS 200908 的 `rpm.mbn` SHA-256 `3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044`，OTA 201203 的 `firmware-update/rpm.mbn` SHA-256 `97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb`。两者都是 233668 B ELF32 ARM。代码区 `0x36b0..0x384c` SHA-256 均为 `2ba5e75d…`；`0x46ce..0x4706` 复位回调均为 `f169107a…`。这只能定位到两个候选包，不能证明手机当前运行哪一个。
+- **配置从哪来**：`0x36b0` 用路径 `/dev/core/mproc/glink/ssr` 和属性 `config` 经 `0x1864/0x1894` 访问 DAL 配置；`0x36fc` 将返回记录的 `+4/+8/+0xc` 名复制到运行时描述符。两候选的静态配置链均为 `0x9dca4 -> 0x9dd34 (0x18c B) -> 0x1fce8`；记录字段是 `rpm / apss / glink_ssr / RPM`，且 `0x1fce8` 全镜像只被引用一次。离线回放以该静态首子记录作输入；**运行设备 DAL 最终选择什么仍是 unknown**，不能把包内候选当实机观测。
+- **APSS 自清理实际分支**：`0x37d4` 先要求消息至少 20 B，`0x37d8` 要求命令字段为 0；`0x3cd4` 解析目标名，`0x363c` 按目标索引扫描注册对象。已知目标且有注册对象时进入 `0x3e18`，其 `+0x40` 回调在初始化时由 `0x424c` 装入 `0x46cf`，即 `0x46ce`：该函数依次向对象 `+0x60`/`+0x64` 的描述符写 `+4,+0,+0x104,+0x100` 四个 0，并置对象 `+0x88=1`。`0x44ae` 的接收循环读到该字节后会跳开普通读指针回写。
+- **回复与非目标行为**：回调结束后 `0x37fa` 比较消息目标与配置 `+4`（`apss`）；相等时 `0x37fe -> 0x3834` 直接释放返回，**不构造也不发送 12 B 回复**。所以 APSS 自清理不能以 `cleanup_done` 为成功条件。已知非同名目标（如 `mpss`）即使先执行同一目标对象的 `0x46ce` 清零，随后比较不等，会走 `0x381a..0x3830 -> 0x3864` 发送 `[version=0,response=1,seq]` 的 12 B 回复。APSS 无注册对象时不进入 `0x3e18/0x46ce`，但最终同样不发送回复；非零命令、短消息在注册/清零前返回；未知目标进入 `0x78` 断言路径，均无四索引清零。
+- **可复现主机结果**（两个候选各 7 例，逐例相同；`scripts/cheeseburger_rpm_cleanup_audit.py`，测试 `tests/build/test_cheeseburger_rpm_cleanup_audit.py`）：
+
+  | case | 清零 | 发送回复 | 终点 |
+  |---|---:|---:|---|
+  | apss seq0/seq7 + registered | 4 次（目标 0） | 否 | `returned_without_response` |
+  | mpss seq7 + registered | 4 次（目标 1） | 是，12 B `[0,1,7]` | `response_send_called` |
+  | apss seq0 + unregistered | 0 | 否 | `returned_without_response` |
+  | apss seq7 + command!=0 | 0 | 否 | `returned_without_response` |
+  | apss seq7 + 16 B short message | 0 | 否 | `returned_without_response` |
+  | unknown target seq7 | 0 | 否 | `binary_assert_0x78` |
+
+- **验收逻辑修订**：`scripts/cheeseburger_uefi_glink_replay.py` 的 `replay_dynamic_cleanup` 现在除原基线/TX 发布/四读时序/连续稳定性/EBS 外，还强制 `selected_channel=glink_ssr`、`registered_target=true`、明确 `reset_writer=rpm-cleanup-handler-0x46ce`，并拒绝零扫描后的任何 `IndexWriteRecord`。正例结果改名为 `consistent_with_apss_link_reset_model`，明确 `self_target_reply_expected=false`、`cleanup_done_required=false`、`npa_drain_proven=false`、`production_allowed=false`；无注册、无写者、误通道、初始全零、发送未发布、混合采样、跨启动、清零后再写均不能成功。重放器针对性回归 25/25；候选固件审计脚本 5/5（Windows；Mac 具备同一资产与 Unicorn/Capstone 时同测）。
+- **R2.34d 判断**：现有 A 只有已加载的 GlinkDxe/NpaDxe 二进制，没有可与 0x33d8/0x4ef0 日志关联的同启动消费者；DxeCore 回调包装只能看到 void 回调进出，无法区分 `glink_open` 早退、0x4ec0 发布、0x5610 四读；更看不到 RPM 侧 `0x46ce` 写者、前级最后访问或 XNU 首次接管。因此**不要基于现有材料再打同类回调/全零探针**。下一项首选外部输入是：在获授权的同一次启动中，取得可归属到 APSS `glink_ssr` 的 RPM 侧复位写事件（或同等权威的链路复位完成记录），并与 UEFI 请求发布、NPA drain 与 XNU 首次访问按 boot/session/request id 对齐；仅有 Glink/NPA 源码可帮助制作本地记录，但仍不能代替对端与前级/独占证据。R3/production 保持关闭。
