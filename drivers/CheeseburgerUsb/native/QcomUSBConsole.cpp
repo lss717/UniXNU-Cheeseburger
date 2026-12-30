@@ -8,9 +8,69 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOLib.h>
+#include <kern/thread.h>
+#include <sys/reboot.h>
 #include <libkern/c++/OSString.h>
 #include <pexpert/pexpert.h>
 #include <stdarg.h>
+
+extern "C" int reboot_kernel(int, char *);
+
+static bool androidRebootQueued;
+
+static void rebootIntoAndroid(void *, wait_result_t)
+{
+    IOSleep(350);
+    const int error = reboot_kernel(RB_AUTOBOOT, nullptr);
+    IOLog("CB USB: normal reboot returned error=%d\n", error);
+    __atomic_store_n(&androidRebootQueued, false, __ATOMIC_RELEASE);
+}
+
+class UsbAndroidRebootCommand {
+    UInt8 frame[16] = {};
+    unsigned used = 0;
+
+    static UInt32 readLE32(const UInt8 *p)
+    {
+        return UInt32(p[0]) | UInt32(p[1]) << 8 |
+               UInt32(p[2]) << 16 | UInt32(p[3]) << 24;
+    }
+
+public:
+    void reset() { used = 0; }
+
+    void receive(const UInt8 *bytes, unsigned length)
+    {
+        static constexpr UInt8 prefix[] = {'U', 'X', 'C', '1', 1, 1, 0, 0};
+        for (unsigned i = 0; i < length; ++i) {
+            const UInt8 byte = bytes[i];
+            if (used < sizeof(prefix) && byte != prefix[used]) {
+                used = 0;
+                if (byte != prefix[0]) continue;
+            }
+            frame[used++] = byte;
+            if (used != sizeof(frame)) continue;
+            used = 0;
+            UInt32 crc = ~UInt32(0);
+            for (unsigned j = 0; j < 12; ++j) {
+                crc ^= frame[j];
+                for (unsigned bit = 0; bit < 8; ++bit)
+                    crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320U : 0);
+            }
+            const UInt32 request = readLE32(frame + 8);
+            if (!request || ~crc != readLE32(frame + 12)) continue;
+            if (__atomic_exchange_n(&androidRebootQueued, true, __ATOMIC_ACQ_REL)) continue;
+            thread_t thread = THREAD_NULL;
+            if (kernel_thread_start(rebootIntoAndroid, nullptr, &thread) == KERN_SUCCESS) {
+                IOLog("CB USB: ack req=%u op=reboot.android\n", request);
+                thread_deallocate(thread);
+            } else {
+                __atomic_store_n(&androidRebootQueued, false, __ATOMIC_RELEASE);
+                IOLog("CB USB: reboot.android worker unavailable req=%u\n", request);
+            }
+        }
+    }
+};
 
 OSDefineMetaClassAndStructors(QcomUSBConsole, IOService);
 namespace {
@@ -64,6 +124,7 @@ struct QcomUSBConsole::State {
     bool communication, gateAdded=false, timerAdded=false, handler=false, descriptorHandler=false;
     bool active=false, stopping=false, online=false, notificationPending=true, lastDTR=false;
     unsigned interfaceNumber=0, rxBytes=0, rxOffset=0, pendingTX=0;
+    UsbAndroidRebootCommand rebootCommand;
     unsigned txFrameBytes=0, txSent=0;
     UInt32 rxSession=0;
     UInt32 polls=0, received=0, rejected=0;
@@ -104,6 +165,7 @@ struct QcomUSBConsole::State {
     void sessionChanged() {
         const auto session=__atomic_load_n(&portState,__ATOMIC_ACQUIRE);
         if(rxSession==session) return;
+        rebootCommand.reset();
         rxBytes=rxOffset=0;rxSession=session;
         if(!channels[1].busy) {pendingTX=txFrameBytes=txSent=0;}
         const bool enabled=active && dtr();
@@ -116,6 +178,7 @@ struct QcomUSBConsole::State {
         retireStale();
     }
     void disconnect() {
+        rebootCommand.reset();
         active=false; rxBytes=rxOffset=0;
         if (communication) terminal(false);
         else { ml_usb_console_set_enabled(false); online=false; }
@@ -143,7 +206,8 @@ struct QcomUSBConsole::State {
                 if(open) {
                     if(rxOffset<rxBytes) {
                         auto *p=static_cast<UInt8 *>(channels[0].buffer->getBytesNoCopy());
-                        rxOffset+=ml_usb_console_write_rx(p+rxOffset,rxBytes-rxOffset);
+                        rebootCommand.receive(p+rxOffset,rxBytes-rxOffset);
+                        rxOffset=rxBytes;
                     }
                     if(rxOffset==rxBytes && !channels[0].busy) {rxOffset=rxBytes=0;submit(0,BufferBytes);}
                     if(!channels[1].busy && !channels[1].cancelling) {
