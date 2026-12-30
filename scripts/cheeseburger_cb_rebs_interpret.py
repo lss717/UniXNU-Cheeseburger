@@ -1447,6 +1447,7 @@ def format_human(report: dict[str, Any]) -> str:
                     "    source_consistency: "
                     f"checked=yes source_consistent={_fmt_bool(provenance.get('source_consistent'))} "
                     f"single_capture_ready={_fmt_bool(b.get('single_capture_ready'))} "
+                    f"strict_acceptance_ready={_fmt_bool(provenance.get('strict_acceptance_ready'))} "
                     f"frame_jsonl_lines={provenance.get('frame_jsonl_line_start')}-"
                     f"{provenance.get('frame_jsonl_line_end')} "
                     f"sequences={provenance.get('sequence_start')}.."

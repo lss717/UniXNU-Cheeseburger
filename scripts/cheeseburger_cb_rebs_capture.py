@@ -7,6 +7,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -239,9 +240,14 @@ def default_events_path(jsonl_path: Path) -> Path:
     return jsonl_path.with_name(base + ".events.jsonl")
 
 
-def load_events_sidecar(path: Path | None) -> dict[str, Any]:
+def load_events_sidecar(path: Path | None, *, explicit: bool = False) -> dict[str, Any]:
     if path is None or not path.is_file():
-        return {"provided": False, "path": None, "reconnect_observed": None}
+        return {"provided": bool(explicit), "path": str(path) if explicit else None,
+                "ok": False if explicit else None,
+                "errors": [{"error": "events_file_missing"}] if explicit else [],
+                "event_count": 0, "event_names": [], "events": [],
+                "capture_start_count": 0, "open_count": 0, "disconnect_count": 0,
+                "port_changed_count": 0, "reconnect_observed": None}
     raw = path.read_bytes()
     errors: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
@@ -250,7 +256,9 @@ def load_events_sidecar(path: Path | None) -> dict[str, Any]:
     except UnicodeDecodeError as error:
         return {"provided": True, "path": str(path), "sha256": sha256_bytes(raw),
                 "ok": False, "errors": [{"error": "invalid_utf8", "detail": str(error)}],
-                "reconnect_observed": True}
+                "event_count": 0, "event_names": [], "events": [],
+                "capture_start_count": 0, "open_count": 0, "disconnect_count": 0,
+                "port_changed_count": 0, "reconnect_observed": True}
     for number, line in enumerate(lines, 1):
         if not line.strip():
             errors.append({"line": number, "error": "blank_event_line"})
@@ -267,12 +275,74 @@ def load_events_sidecar(path: Path | None) -> dict[str, Any]:
     names = [event["event"] for event in events]
     reconnect = bool(names.count("disconnect") or names.count("port-changed") or
                      names.count("open") > 1 or names.count("capture-start") > 1)
+    if not events and not errors:
+        errors.append({"error": "empty_events_file"})
     return {"provided": True, "path": str(path), "sha256": sha256_bytes(raw),
             "ok": not errors, "errors": errors, "event_count": len(events),
-            "event_names": names, "capture_start_count": names.count("capture-start"),
+            "event_names": names, "events": events,
+            "capture_start_count": names.count("capture-start"),
             "open_count": names.count("open"), "disconnect_count": names.count("disconnect"),
             "port_changed_count": names.count("port-changed"),
             "reconnect_observed": reconnect}
+
+
+def evaluate_strict_events(events: dict[str, Any], frames: list[dict[str, Any]]) -> dict[str, Any]:
+    """Strict acceptance uses the actual non-reconnect collector event sequence."""
+    reasons: list[str] = []
+    event_errors = [item.get("error") for item in events.get("errors", []) if isinstance(item, dict)]
+    if not events.get("provided") or "events_file_missing" in event_errors:
+        reasons.append("events_sidecar_missing")
+    elif not events.get("ok"):
+        reasons.append("events_sidecar_empty_or_invalid")
+    else:
+        names = list(events.get("event_names", []))
+        if names != ["capture-start", "open"]:
+            reasons.append("events_not_exact_capture_start_open")
+        if events.get("reconnect_observed"):
+            reasons.append("capture_reconnect_observed")
+        event_rows = list(events.get("events", []))
+        valid_shape = True
+        for event in event_rows:
+            name = event.get("event")
+            timestamp = event.get("time")
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
+                valid_shape = False
+            if name in ("capture-start", "open") and not (isinstance(event.get("port"), str) and event.get("port")):
+                valid_shape = False
+        if not valid_shape:
+            reasons.append("events_time_or_port_invalid")
+        elif frames:
+            capture_start_time = event_rows[0]["time"]
+            open_time = event_rows[1]["time"]
+            if capture_start_time > open_time:
+                reasons.append("events_capture_start_after_open")
+            received = [frame.get("received_at") for frame in frames]
+            host_ms = [frame.get("host_ms") for frame in frames]
+            timing_ok = all(
+                not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+                for value in received)
+            host_ok = all(
+                not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+                for value in host_ms)
+            if not timing_ok or not host_ok:
+                reasons.append("frame_capture_timing_missing")
+            else:
+                if frames[0]["received_at"] + 1.0 < open_time:
+                    reasons.append("first_frame_precedes_open_event")
+                if any(received[i] < received[i - 1] - 1e-9 for i in range(1, len(received))):
+                    reasons.append("frame_received_at_not_monotonic")
+                if any(host_ms[i] < host_ms[i - 1] for i in range(1, len(host_ms))):
+                    reasons.append("frame_host_ms_not_monotonic")
+        else:
+            reasons.append("no_frames_for_event_binding")
+    unique = list(dict.fromkeys(reasons))
+    return {
+        "ok": not unique, "reasons": unique,
+        "expected_event_sequence": ["capture-start", "open"],
+        "observed_event_sequence": list(events.get("event_names", [])),
+        "provided": bool(events.get("provided")),
+        "reconnect_observed": events.get("reconnect_observed"),
+    }
 
 def _split_physical_lines_with_frames(data: bytes, byte_frames: list[int]) -> list[tuple[str, set[int]]]:
     """Split LF/CRLF/CR lines while retaining the JSONL frame that supplied each line."""
@@ -376,28 +446,58 @@ def interpret_capture_file(jsonl_path: Path, *, raw_path: Path | None = None,
     seq = analyze_sequence(frames)
     dedup = seq["dedup"]
 
+    events_explicit = events_path is not None
     if events_path is None and use_auto_events:
-        events_path = default_events_path(jsonl_path)
-    events = load_events_sidecar(events_path)
-    raw_info = None
-    if raw_path is not None:
-        raw_parsed = parse_raw_frames(raw_path)
-        expected = [(f["boot_id"], f["sequence"], f["type"], f["flags"],
-                     f["dropped_bytes"], f["payload"]) for f in frames]
-        actual = [(f["boot_id"], f["sequence"], f["type"], f["flags"],
-                   f["dropped_bytes"], f["payload"]) for f in raw_parsed["frames"]]
-        raw_info = {key: value for key, value in raw_parsed.items() if key != "frames"}
-        raw_info["jsonl_frame_count"] = len(expected)
-        raw_info["matches_jsonl"] = actual == expected
-        raw_info["verified"] = bool(raw_parsed["exact_consumption"] and actual == expected)
+        candidate = default_events_path(jsonl_path)
+        events_path = candidate if candidate.is_file() else None
+    events = load_events_sidecar(events_path, explicit=events_explicit)
+    if raw_path is None:
+        raw_info = {"provided": False, "verified": None}
+    elif not raw_path.is_file():
+        raw_info = {"provided": True, "path": str(raw_path), "verified": False,
+                    "errors": [{"error": "raw_file_missing"}]}
+    else:
+        try:
+            raw_parsed = parse_raw_frames(raw_path)
+            expected = [(f["boot_id"], f["sequence"], f["type"], f["flags"],
+                         f["dropped_bytes"], f["payload"]) for f in frames]
+            actual = [(f["boot_id"], f["sequence"], f["type"], f["flags"],
+                       f["dropped_bytes"], f["payload"]) for f in raw_parsed["frames"]]
+            raw_info = {key: value for key, value in raw_parsed.items() if key != "frames"}
+            raw_info["provided"] = True
+            raw_info["jsonl_frame_count"] = len(expected)
+            raw_info["matches_jsonl"] = actual == expected
+            raw_info["verified"] = bool(raw_parsed["exact_consumption"] and actual == expected)
+        except OSError as error:
+            raw_info = {"provided": True, "path": str(raw_path), "verified": False,
+                        "errors": [{"error": "raw_file_unreadable", "detail": str(error)}]}
 
-    raw_verified = None if raw_info is None else raw_info["verified"]
+    raw_verified = None if not raw_info.get("provided") else raw_info.get("verified")
     reconnect = events.get("reconnect_observed")
-    events_ok = events.get("ok", True) and not bool(reconnect)
+    events_ok = events.get("ok", True) is not False and not bool(reconnect)
+    strict_events = evaluate_strict_events(events, frames)
     capture_sequence_ok = bool(seq["sequence_ok"])
     capture_session_ok = bool(not parsed["errors"] and seq["single_boot"] and
                               capture_sequence_ok and raw_verified is not False and events_ok)
     capture_lossless = bool(seq["lossless_during_capture"])
+    strict_common_reasons: list[str] = []
+    if parsed["errors"]:
+        strict_common_reasons.append("capture_schema_errors")
+    if not seq["single_boot"]:
+        strict_common_reasons.append("cross_boot_frames_in_capture")
+    if not capture_sequence_ok:
+        strict_common_reasons.append("capture_sequence_not_continuous")
+    if not capture_lossless:
+        strict_common_reasons.append("capture_not_lossless_during_capture")
+    if not raw_info.get("provided"):
+        strict_common_reasons.append("raw_frames_required")
+    else:
+        raw_errors = [item.get("error") for item in raw_info.get("errors", []) if isinstance(item, dict)]
+        if "raw_file_missing" in raw_errors:
+            strict_common_reasons.append("raw_frames_file_missing")
+        elif raw_info.get("verified") is not True:
+            strict_common_reasons.append("raw_frames_not_verified")
+    strict_common_reasons.extend(strict_events["reasons"])
 
     stream = bytearray()
     byte_frames: list[int] = []
@@ -483,6 +583,53 @@ def interpret_capture_file(jsonl_path: Path, *, raw_path: Path | None = None,
             "frames": [_frame_public(frame) for frame in span_rows], "issues": issues}
         block["single_capture_ready"] = single_capture_ready
 
+    for block in blocks:
+        reasons = list(strict_common_reasons)
+        if len(blocks) == 0:
+            reasons.append("no_cb_rebs_report")
+        elif len(blocks) > 1:
+            reasons.append("multiple_cb_rebs_reports")
+        if not block["capture_valid"]:
+            reasons.append("semantic_capture_not_valid")
+        if not block["acceptance_ready"]:
+            reasons.append("semantic_acceptance_not_ready")
+        if not block["source_consistency"]["source_consistent"]:
+            reasons.append("block_source_not_consistent")
+            reasons.extend(issue for issue in block["source_consistency"]["issues"]
+                           if issue not in ("capture_not_lossless_during_capture",
+                                            "semantic_capture_not_acceptance_ready"))
+        unique_reasons = list(dict.fromkeys(reasons))
+        block["strict_acceptance_ready"] = not unique_reasons
+        block["strict_acceptance"] = {"ready": not unique_reasons,
+                                      "reasons": unique_reasons}
+        block["source_consistency"]["strict_acceptance_ready"] = not unique_reasons
+
+    strict_block_count = sum(1 for block in blocks if block["strict_acceptance_ready"])
+    if strict_block_count == 1:
+        strict_reasons: list[str] = []
+    elif len(blocks) == 0:
+        strict_reasons = list(dict.fromkeys(strict_common_reasons + ["no_cb_rebs_report"]))
+    elif len(blocks) > 1:
+        strict_reasons = list(dict.fromkeys(strict_common_reasons + ["multiple_cb_rebs_reports"]))
+    else:
+        strict_reasons = list(blocks[0]["strict_acceptance"]["reasons"]) if blocks else ["no_cb_rebs_report"]
+    strict_acceptance = {
+        "ready": strict_block_count == 1,
+        "reasons": strict_reasons,
+        "requires": {
+            "unique_complete_report": len(blocks) == 1 and blocks[0]["acceptance_ready"],
+            "raw_frames_verified": raw_info.get("provided") is True and raw_info.get("verified") is True,
+            "events_sidecar_strict": strict_events["ok"],
+            "events_reconnect_free": events.get("reconnect_observed") is False,
+            "capture_lossless": capture_lossless,
+            "single_boot": seq["single_boot"],
+            "capture_sequence_ok": capture_sequence_ok,
+            "semantic_acceptance_ready": len(blocks) == 1 and blocks[0]["acceptance_ready"],
+            "block_source_consistent": len(blocks) == 1 and blocks[0]["source_consistency"]["source_consistent"],
+        },
+        "events": strict_events,
+    }
+
     capture_integrity = {
         "input_mode": "uxnl1_jsonl_single_capture",
         "source_file": str(jsonl_path), "source_bytes": parsed["bytes"],
@@ -507,8 +654,9 @@ def interpret_capture_file(jsonl_path: Path, *, raw_path: Path | None = None,
         "gap_flag_frames": seq["gap_flag_frames"],
         "capture_lossless_during_capture": capture_lossless,
         "full_snapshot_resets": full_resets,
-        "raw_frames": raw_info or {"provided": False, "verified": None},
-        "events_sidecar": events, "capture_session_ok": capture_session_ok,
+        "raw_frames": raw_info,
+        "events_sidecar": events, "strict_events": strict_events,
+        "capture_session_ok": capture_session_ok,
         "capture_source_ok": bool(capture_session_ok and capture_lossless),
     }
     marker_match = cb.SYNTHETIC_MARKER_RE.search(stream_bytes[:4096].decode("utf-8", "replace"))
@@ -525,6 +673,8 @@ def interpret_capture_file(jsonl_path: Path, *, raw_path: Path | None = None,
         "semantic_acceptance_ready_block_count": sum(1 for b in blocks if b["acceptance_ready"]),
         "source_consistent_block_count": sum(1 for b in blocks if b["source_consistency"]["source_consistent"]),
         "single_capture_ready_block_count": sum(1 for b in blocks if b["single_capture_ready"]),
+        "strict_acceptance": strict_acceptance,
+        "strict_acceptance_ready_block_count": strict_block_count,
         "blocks": blocks, "nonce_boundary_review": cb.nonce_boundary_review(),
         "limits": [
             "boot_id is the UXNL1 producer capture-session id, not a cryptographic identity and not a substitute for record-header versus status-sidecar nonce comparison",
@@ -552,7 +702,10 @@ def format_human(report: dict[str, Any]) -> str:
         f"  raw_frames={cap['raw_frames'].get('verified')} "
         f"events_reconnect={cap['events_sidecar'].get('reconnect_observed')}",
         f"  source_consistent_blocks={report['source_consistent_block_count']} "
-        f"single_capture_ready_blocks={report['single_capture_ready_block_count']}", "",
+        f"single_capture_ready_blocks={report['single_capture_ready_block_count']} "
+        f"strict_acceptance_ready_blocks={report['strict_acceptance_ready_block_count']}",
+        f"  strict_acceptance_ready={report['strict_acceptance']['ready']} "
+        f"reasons={','.join(report['strict_acceptance']['reasons']) or 'none'}", "",
     ]
     wrapper = {"files": [report], "total_blocks": report["block_count"],
                "total_capture_valid_blocks": report["capture_valid_block_count"],
@@ -572,7 +725,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-valid", action="store_true",
                         help="exit 2 unless at least one CB-REBS block is semantically capture-valid")
     parser.add_argument("--require-single-capture", action="store_true",
-                        help="exit 2 unless at least one block is semantic-ready and strict source-consistent")
+                        help="diagnostic gate: exit 2 unless at least one block has single_capture_ready=true (raw/events optional)")
+    parser.add_argument("--require-strict-acceptance", action="store_true",
+                        help="strict acceptance gate: require raw+valid events, unique complete report, lossless capture and semantic readiness; exit 2 otherwise")
     args = parser.parse_args(argv)
     try:
         report = interpret_capture_file(args.capture_jsonl, raw_path=args.raw_frames,
@@ -582,9 +737,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else format_human(report))
+    if args.require_strict_acceptance and not report["strict_acceptance"]["ready"]:
+        reasons = ", ".join(report["strict_acceptance"]["reasons"]) or "strict acceptance requirements not met"
+        print(f"strict acceptance failed: {reasons}", file=sys.stderr)
+        return 2
     if args.require_valid and report["capture_valid_block_count"] == 0:
+        print("require-valid failed: no semantically capture-valid CB-REBS block", file=sys.stderr)
         return 2
     if args.require_single_capture and report["single_capture_ready_block_count"] == 0:
+        print("require-single-capture failed: no diagnostic single_capture_ready block", file=sys.stderr)
         return 2
     return 0
 

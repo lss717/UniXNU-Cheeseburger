@@ -77,6 +77,13 @@ def build_frames(text: str, *, boot_id: int, start_sequence: int = 1,
     return frames
 
 
+
+
+STRICT_EVENTS = [
+    {"event": "capture-start", "time": 900.0, "port": "COM1", "identity": None, "serial": None},
+    {"event": "open", "time": 950.0, "port": "COM1"},
+]
+
 def write_jsonl(path: Path, frames: list[dict]) -> None:
     rows = []
     for frame in frames:
@@ -185,12 +192,12 @@ class R250RealCaptureReplayTests(unittest.TestCase):
             self.assertFalse(cap["events_sidecar"]["reconnect_observed"])
 
     def test_77f_cli_is_analysis_success_but_not_single_capture_ready(self):
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(capture.main([str(REAL_JSONL), "--json"]), 0)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(capture.main([
                 str(REAL_JSONL), "--json", "--require-single-capture"]), 2)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(capture.main([
                 str(REAL_JSONL), "--json", "--require-valid"]), 2)
 
@@ -393,6 +400,118 @@ class R250SyntheticFrameTests(unittest.TestCase):
         self.assertEqual(report["single_capture_ready_block_count"], 0)
 
 @unittest.skipUnless(r249_pipeline() is not None, "R2.49 pipeline artifact unavailable")
+class R250StrictAcceptanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.body = scenario_body(r249_pipeline().read_text(encoding="utf-8"), "npa_first")
+        cls.glink_body = scenario_body(r249_pipeline().read_text(encoding="utf-8"), "glink_first")
+
+    def frames(self, *, body: str | None = None, boot_id: int = 0x7777) -> list[dict]:
+        return build_frames(body or self.body, boot_id=boot_id, start_sequence=700,
+                            chunk_size=200, interleave_nonlog=True)
+
+    def test_strict_positive_requires_raw_valid_events_and_unique_ready_block(self):
+        report = run_frames(self.frames(), with_raw=True, events=STRICT_EVENTS)
+        self.assertTrue(report["strict_acceptance"]["ready"])
+        self.assertEqual(report["strict_acceptance_ready_block_count"], 1)
+        self.assertEqual(report["strict_acceptance"]["reasons"], [])
+        self.assertTrue(report["blocks"][0]["strict_acceptance_ready"])
+        self.assertTrue(report["blocks"][0]["acceptance_ready"])
+        self.assertTrue(report["capture_integrity"]["raw_frames"]["verified"])
+        self.assertTrue(report["capture_integrity"]["strict_events"]["ok"])
+        self.assertFalse(report["capture_integrity"]["events_sidecar"]["reconnect_observed"])
+
+    def test_missing_raw_or_events_keeps_jsonl_diagnostic_but_fails_strict(self):
+        frames = self.frames()
+        no_events = run_frames(frames, with_raw=True)
+        self.assertEqual(no_events["single_capture_ready_block_count"], 1)
+        self.assertFalse(no_events["strict_acceptance"]["ready"])
+        self.assertIn("events_sidecar_missing", no_events["strict_acceptance"]["reasons"])
+
+        no_raw = run_frames(frames, with_raw=False, events=STRICT_EVENTS)
+        self.assertEqual(no_raw["single_capture_ready_block_count"], 1)
+        self.assertFalse(no_raw["strict_acceptance"]["ready"])
+        self.assertIn("raw_frames_required", no_raw["strict_acceptance"]["reasons"])
+
+    def test_empty_invalid_or_reconnected_events_are_rejected(self):
+        frames = self.frames()
+        empty = run_frames(frames, with_raw=True, events=[])
+        self.assertFalse(empty["strict_acceptance"]["ready"])
+        self.assertIn("events_sidecar_empty_or_invalid", empty["strict_acceptance"]["reasons"])
+        self.assertEqual(empty["single_capture_ready_block_count"], 0)
+
+        malformed = run_frames(frames, with_raw=True, events=[
+            {"event": "capture-start", "time": 900.0, "port": "COM1"},
+            {"event": "open", "port": "COM1"},
+        ])
+        self.assertFalse(malformed["strict_acceptance"]["ready"])
+        self.assertIn("events_time_or_port_invalid", malformed["strict_acceptance"]["reasons"])
+
+        reconnected = run_frames(frames, with_raw=True, events=[
+            {"event": "capture-start", "time": 900.0, "port": "COM1"},
+            {"event": "open", "time": 950.0, "port": "COM1"},
+            {"event": "disconnect", "time": 960.0, "port": "COM1"},
+            {"event": "open", "time": 970.0, "port": "COM1"},
+        ])
+        self.assertFalse(reconnected["strict_acceptance"]["ready"])
+        self.assertIn("events_not_exact_capture_start_open", reconnected["strict_acceptance"]["reasons"])
+        self.assertIn("capture_reconnect_observed", reconnected["strict_acceptance"]["reasons"])
+
+    def test_events_must_precede_first_frame(self):
+        frames = self.frames()
+        report = run_frames(frames, with_raw=True, events=[
+            {"event": "capture-start", "time": 1200.0, "port": "COM1"},
+            {"event": "open", "time": 1300.0, "port": "COM1"},
+        ])
+        self.assertFalse(report["strict_acceptance"]["ready"])
+        self.assertIn("first_frame_precedes_open_event", report["strict_acceptance"]["reasons"])
+
+    def test_strict_rejects_multiple_reports_or_an_extra_failed_block(self):
+        good_and_extra = self.body + "R250-NOT-A-CB-REBS-LINE\n" + self.glink_body
+        two_good = run_frames(self.frames(body=good_and_extra), with_raw=True, events=STRICT_EVENTS)
+        self.assertEqual(two_good["block_count"], 2)
+        self.assertTrue(two_good["blocks"][0]["acceptance_ready"])
+        self.assertTrue(two_good["blocks"][1]["acceptance_ready"])
+        self.assertFalse(two_good["strict_acceptance"]["ready"])
+        self.assertEqual(two_good["strict_acceptance_ready_block_count"], 0)
+        self.assertIn("multiple_cb_rebs_reports", two_good["strict_acceptance"]["reasons"])
+
+        broken_block = "CB-REBS slot present=1 len=4608 magic=00000000 zero=1 state=0 events=0 hdr=0 assess=0 crc=00000000/00000000\n"
+        good_and_failed = run_frames(self.frames(body=self.body + "R250-BREAK\n" + broken_block),
+                                     with_raw=True, events=STRICT_EVENTS)
+        self.assertEqual(good_and_failed["block_count"], 2)
+        self.assertTrue(good_and_failed["blocks"][0]["acceptance_ready"])
+        self.assertFalse(good_and_failed["blocks"][1]["acceptance_ready"])
+        self.assertFalse(good_and_failed["strict_acceptance"]["ready"])
+        self.assertEqual(good_and_failed["strict_acceptance_ready_block_count"], 0)
+
+    def test_strict_cli_requires_all_evidence_and_explains_failure(self):
+        frames = self.frames()
+        with tempfile.TemporaryDirectory(prefix="r250-strict-cli-") as temporary:
+            root = Path(temporary)
+            jsonl = root / "capture.log.jsonl"
+            raw = root / "capture.raw"
+            events = root / "capture.log.events.jsonl"
+            write_jsonl(jsonl, frames)
+            write_raw(raw, frames)
+            events.write_text("\n".join(json.dumps(event) for event in STRICT_EVENTS) + "\n",
+                              encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(capture.main([
+                    str(jsonl), "--raw-frames", str(raw), "--events-jsonl", str(events),
+                    "--json", "--require-strict-acceptance"]), 0)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = capture.main([
+                    str(jsonl), "--raw-frames", str(raw), "--events-jsonl", str(root / "missing.events.jsonl"),
+                    "--json", "--require-strict-acceptance"])
+            self.assertEqual(rc, 2)
+            self.assertIn("strict acceptance failed:", stderr.getvalue())
+            self.assertIn("events_sidecar_missing", stderr.getvalue())
+
+
+@unittest.skipUnless(r249_pipeline() is not None, "R2.49 pipeline artifact unavailable")
 class R250CliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -409,7 +528,7 @@ class R250CliTests(unittest.TestCase):
                 ([str(positive), "--json", "--require-single-capture"], 0),
                 ([str(positive), "--json", "--require-valid"], 0),
             ):
-                with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     rc = capture.main(args)
                 self.assertEqual(rc, expected)
 
@@ -419,9 +538,9 @@ class R250CliTests(unittest.TestCase):
                              "dropped_bytes": 32, "payload": b"HB=end t=9 data\n", "source": "usb"})
             degraded_path = root / "degraded.log.jsonl"
             write_jsonl(degraded_path, degraded)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(capture.main([str(degraded_path), "--json", "--require-valid"]), 0)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(capture.main([
                     str(degraded_path), "--json", "--require-single-capture"]), 2)
 
