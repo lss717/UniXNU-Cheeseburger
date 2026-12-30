@@ -286,7 +286,7 @@ static BOOLEAN GuardedFreeHook(VOID *Buffer, BOOLEAN closed) {
                                  GetPerformanceCounter()) != 0;
 }
 
-static void ExpectNoReadReject(const AlignedImage &dalsys, const AlignedImage &npa,
+static void ExpectNoReadReject(const AlignedImage &dalsys,
                                RPM_ALLOC_TRACKER *tracker, const StackSpan &span,
                                UINT64 frame_address, UINT32 expected_reads,
                                UINT32 expected_rejects, const char *label) {
@@ -403,60 +403,60 @@ int main(int argc, char **argv) {
 
   // Missing/duplicate geometry is rejected before a read.
   StackSpan missing = {0u, 0u, FALSE};
-  ExpectNoReadReject(dalsys, npa, &tracker, missing, frame_addr, 0u, 0u, "missing range");
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, primary.Base - 8u, 0u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, missing, frame_addr, 0u, 0u, "missing range");
+  ExpectNoReadReject(dalsys, &tracker, primary, primary.Base - 8u, 0u, 1u,
                      "secondary-stack frame");
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, primary.Base + 4u, 0u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, primary, primary.Base + 4u, 0u, 1u,
                      "unaligned frame");
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, primary.Base + primary.Size,
+  ExpectNoReadReject(dalsys, &tracker, primary, primary.Base + primary.Size,
                      0u, 1u, "frame at exact end");
 
   // FrameAddress itself is the first read; at end-8 it is legal, but the
   // saved x29 cannot lead to a second legal frame and is rejected without a
   // second dereference.
   PutU64(primary.Base + primary.Size - 8u, 0u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, primary.Base + primary.Size - 8u,
+  ExpectNoReadReject(dalsys, &tracker, primary, primary.Base + primary.Size - 8u,
                      1u, 0u, "frame last word");
 
   // DalsysFp crossing the primary-stack boundary must not read DalsysFp+8.
   PutU64(frame_addr, primary.Base + primary.Size - 8u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 1u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 1u, 1u,
                      "DalsysFp+8 cross-boundary");
 
   // DalsysFp order/alignment checks happen before DalsysFp+8 is read.
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   PutU64(frame_addr, frame_addr);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 1u, 0u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 1u, 0u,
                      "DalsysFp not increasing");
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   PutU64(frame_addr, frame_addr + 0x81u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 1u, 0u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 1u, 0u,
                      "DalsysFp unaligned");
 
   // NpaFp order/alignment checks happen after reading NpaFp and before NpaFp+8.
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   PutU64(frame_addr + 0x80u, frame_addr + 0x80u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 3u, 0u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 3u, 0u,
                      "NpaFp not increasing");
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   PutU64(frame_addr + 0x80u, frame_addr + 0x81u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 3u, 0u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 3u, 0u,
                      "NpaFp unaligned");
   BuildFrameChain(frame_addr, ra1, ra_ctx);
   PutU64(frame_addr + 0x80u, primary.Base + primary.Size - 8u);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, frame_addr, 3u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, primary, frame_addr, 3u, 1u,
                      "NpaFp+8 cross-boundary");
 
   // A stack switch into the secondary-stack portion of the very same HOB is
   // rejected, as is a switch to a separate host-only stack allocation.
   const UINT64 secondary_frame = stack_base + 0x1000u;
   BuildFrameChain(secondary_frame, ra1, ra_ctx);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, secondary_frame, 0u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, primary, secondary_frame, 0u, 1u,
                      "same-HOB secondary stack");
   AlignedRegion outside = MakeRegion(0x4000u);
   const UINT64 outside_frame = (UINT64)(UINTN)outside.Base + 0x1000u;
   BuildFrameChain(outside_frame, ra1, ra_ctx);
-  ExpectNoReadReject(dalsys, npa, &tracker, primary, outside_frame, 0u, 1u,
+  ExpectNoReadReject(dalsys, &tracker, primary, outside_frame, 0u, 1u,
                      "separate switched stack");
 
   // Proposed finish semantics: an unconditional closed latch stops both
@@ -512,6 +512,7 @@ int main(int argc, char **argv) {
   std::printf("PASS: R2.46 HOB primary range model accepts 5 records; rejects missing/out-of-range/boundary/switch cases before each read; closed hooks cannot mutate tracker; R2.41 production sealed-hook gap reproduced\n");
   return 0;
 }
+
 
 
 
