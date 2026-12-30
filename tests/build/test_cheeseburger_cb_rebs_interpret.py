@@ -62,6 +62,13 @@ class SyntheticFixtureTests(unittest.TestCase):
         self.assertEqual(b["status"]["final_failure"], 0)
         self.assertEqual(b["status"]["stage_name"], "SEALED")
         self.assertTrue(any("empty=1 is only" in x for x in b["limits"]))
+        self.assertEqual(npa["message_id"], 42)
+        self.assertEqual([e["flags"] for e in b["events"]],
+                         [0x0001, 0x01FD, 0x01FF, 0x0005, 0x0007, 0x0003])
+        self.assertEqual(b["event_audit"]["computed_callback_order"], 1)
+        self.assertTrue(b["event_audit"]["computed_allocation_verified"])
+        self.assertTrue(b["event_audit"]["all_events_visible"])
+        self.assertEqual(b["event_audit"]["event_problems"], [])
 
     def test_legacy_missing_efail_keeps_final_failure_unknown(self):
         f = interpret(fixture("synthetic_r241_legacy_missing_efail.txt"))
@@ -157,23 +164,106 @@ class SyntheticFixtureTests(unittest.TestCase):
         self.assertTrue(b["npa"]["counts_comparable"])
 
     def test_unknown_npa_count_sentinel_is_not_zero(self):
-        raw = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
-        raw = raw.replace(
-            "npa pre=0,0,0,50 post=0,0,0,50 waiter=0 msg=9 preV=1 postV=1 ctx=1",
-            "npa pre=4294967295,4294967295,4294967295,4294967295 post=4294967295,4294967295,4294967295,4294967295 waiter=4294967295 msg=4294967295 preV=0 postV=0 ctx=0",
-        )
-        raw = raw.replace(
-            "verdict empty=1 unfinished=0 completed=0 waiter=0 blockers=00700000",
-            "verdict empty=0 unfinished=0 completed=0 waiter=0 blockers=0070c000",
-        )
-        f = cb.interpret_bytes(raw.encode())
+        f = interpret(fixture("synthetic_r241_complete_with_post_failure.txt"))
         b = f["blocks"][0]
-        self.assertEqual(b["npa_counts"]["pre"], [None, None, None, None])
+        self.assertTrue(b["capture_valid"])
+        self.assertFalse(b["acceptance_ready"])
+        self.assertEqual(b["npa_counts"]["pre"], [0, 0, 0, 50])
         self.assertEqual(b["npa_counts"]["post"], [None, None, None, None])
+        self.assertEqual(b["npa_counts"]["post_raw"], [4294967295] * 4)
+        self.assertEqual(b["npa_counts"]["waiter_raw"], 0)
+        self.assertEqual(b["npa_counts"]["message_id_raw"], 0)
         self.assertIsNone(b["npa_counts"]["waiter"])
         self.assertIsNone(b["npa_counts"]["message_id"])
         self.assertFalse(b["npa_counts"]["counts_comparable"])
+        self.assertIn("npa_snapshot_invalid", b["reasons"])
+        self.assertIn("allocation_unverified", b["reasons"])
+        self.assertEqual(b["blockers"]["hex"], "00708000")
+        self.assertEqual(b["contradictions"], [])
+
+    def test_reported_mutations_are_never_acceptance_ready(self):
+        base = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
+        cases = [
+            ("boundary_flags_zero", "flags=01fd", "flags=0000",
+             "event_present_flag_missing"),
+            ("alloc_only_zero", "alloc=1", "alloc=0",
+             "assess_allocation_disagrees_with_event_fields"),
+            ("order_flip", "order=1", "order=0",
+             "assess_order_disagrees_with_event_sequence"),
+            ("stage3_fail_nonzero", "stage=3 flags=01ff fail=0",
+             "stage=3 flags=01ff fail=7", "event_snapshot_valid_with_failure"),
+            ("ctx_without_blocker", "ctx=1", "ctx=0",
+             "npa_context_blocker_mismatch"),
+            ("nonce_zero", "nonce=1122334455667788",
+             "nonce=0000000000000000", "sidecar_nonce_zero_with_assess"),
+        ]
+        for name, old, new, expected in cases:
+            with self.subTest(name=name):
+                mutated = base.replace(old, new, 1)
+                self.assertNotEqual(mutated, base)
+                report = cb.interpret_bytes(mutated.encode())
+                self.assertEqual(report["acceptance_ready_block_count"], 0)
+                b = report["blocks"][0]
+                self.assertFalse(b["acceptance_ready"])
+                self.assertIn(expected, b["contradictions"])
+
+    def test_zero_nonce_without_assessment_is_a_failed_handoff_not_cross_boot_contradiction(self):
+        raw = "\n".join([
+            "SYNTHETIC FIXTURE - NOT DEVICE CAPTURE",
+            "t=10 CB-REBS slot present=1 len=4608 magic=00000000 zero=1 state=0 events=0 hdr=0 assess=0 crc=00000000/00000000",
+            "t=11 CB-REBS status present=1 decoded=1 proto=0 sig=00000000 ver=0 stage=0 fail=4 efail=4 cb=0 rec=0 ev=0 darwin=2 dfail=22 slot=00000000/1/4608/0 nonce=0000000000000000",
+            "t=12 CB-REBS record-invalid header=0 assess=0",
+        ]).encode()
+        b = cb.interpret_bytes(raw)["blocks"][0]
+        self.assertFalse(b["capture_valid"])
         self.assertFalse(b["acceptance_ready"])
+        self.assertFalse(b["handoff_status_valid"])
+        self.assertEqual(b["contradictions"], [])
+        self.assertIn("sidecar_nonce_zero", b["reasons"])
+
+    def test_glink_first_realizable_record_is_accepted(self):
+        f = interpret(fixture("synthetic_r241_glink_first.txt"))
+        b = f["blocks"][0]
+        self.assertTrue(b["capture_valid"])
+        self.assertTrue(b["acceptance_ready"])
+        self.assertEqual(b["callback_order"], "glink_before_npa")
+        self.assertEqual(b["event_audit"]["computed_callback_order"], 0)
+        self.assertEqual(b["contradictions"], [])
+
+    def test_no_allocation_is_valid_capture_but_not_ready(self):
+        f = interpret(fixture("synthetic_r241_no_allocation.txt"))
+        b = f["blocks"][0]
+        self.assertTrue(b["capture_valid"])
+        self.assertFalse(b["allocation_verified"])
+        self.assertFalse(b["acceptance_ready"])
+        self.assertIn("allocation_unverified", b["reasons"])
+        self.assertEqual(b["contradictions"], [])
+        self.assertEqual([e["flags"] for e in b["events"]],
+                         [0x0001, 0x00FD, 0x00FF, 0x0005, 0x0007, 0x0003])
+
+    def test_complete_capture_with_post_failure_is_distinct_from_contradiction(self):
+        f = interpret(fixture("synthetic_r241_complete_with_post_failure.txt"))
+        b = f["blocks"][0]
+        self.assertTrue(b["capture_valid"])
+        self.assertFalse(b["acceptance_ready"])
+        self.assertFalse(b["allocation_verified"])
+        self.assertEqual(b["contradictions"], [])
+        self.assertEqual(b["events"][2]["flags"], 0x0017)
+        self.assertEqual(b["events"][2]["failure"], 9)
+
+    def test_context_change_needs_matching_blocker_and_is_not_ready(self):
+        base = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
+        mutated = base.replace("ctx=1", "ctx=0", 1)
+        bad = cb.interpret_bytes(mutated.encode())["blocks"][0]
+        self.assertFalse(bad["capture_valid"])
+        self.assertIn("npa_context_blocker_mismatch", bad["contradictions"])
+
+        coherent = mutated.replace("blockers=00700000", "blockers=00710000", 1)
+        good = cb.interpret_bytes(coherent.encode())["blocks"][0]
+        self.assertTrue(good["capture_valid"])
+        self.assertFalse(good["acceptance_ready"])
+        self.assertEqual(good["contradictions"], [])
+        self.assertIn("CONTEXT_CHANGED", good["blockers"]["names"])
 
     def test_human_output_keeps_limits_and_unknown_efail(self):
         report = cb.build_report([fixture("synthetic_r241_legacy_missing_efail.txt")])

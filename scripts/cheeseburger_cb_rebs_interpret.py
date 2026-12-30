@@ -149,6 +149,37 @@ BLOCKER_NAMES = {
 
 PERMANENT_UNOBSERVED_BITS = 0x00100000 | 0x00200000 | 0x00400000
 
+EVENT_FLAG_PRESENT_BIT = 0x00000001
+EVENT_FLAG_CALLBACK_RETURNED_BIT = 0x00000002
+EVENT_FLAG_IMAGE_IDENTITY_BIT = 0x00000004
+EVENT_FLAG_CONTEXT_VALID_BIT = 0x00000008
+EVENT_FLAG_SNAPSHOT_PRESENT_BIT = 0x00000010
+EVENT_FLAG_SNAPSHOT_VALID_BIT = 0x00000020
+EVENT_FLAG_QUEUE_STABLE_BIT = 0x00000040
+EVENT_FLAG_SCALAR_STABLE_BIT = 0x00000080
+EVENT_FLAG_ALLOCATION_VERIFIED_BIT = 0x00000100
+EVENT_FLAG_ALLOWED_MASK = 0x000001FF
+EVENT_FLAG_SNAPSHOT_REQUIRED_BITS = (
+    EVENT_FLAG_PRESENT_BIT
+    | EVENT_FLAG_IMAGE_IDENTITY_BIT
+    | EVENT_FLAG_CONTEXT_VALID_BIT
+    | EVENT_FLAG_SNAPSHOT_PRESENT_BIT
+    | EVENT_FLAG_SNAPSHOT_VALID_BIT
+    | EVENT_FLAG_QUEUE_STABLE_BIT
+    | EVENT_FLAG_SCALAR_STABLE_BIT
+)
+
+BLOCKER_CROSS_BOOT_BIT = 0x00000008
+BLOCKER_INCONSISTENT_BIT = 0x00000200
+BLOCKER_CALLBACK_ORDER_BIT = 0x00001000
+BLOCKER_CALLBACK_IDENTITY_BIT = 0x00002000
+BLOCKER_NPA_PRE_SNAPSHOT_BIT = 0x00004000
+BLOCKER_NPA_POST_SNAPSHOT_BIT = 0x00008000
+BLOCKER_CONTEXT_CHANGED_BIT = 0x00010000
+BLOCKER_NPA_UNFINISHED_BIT = 0x00020000
+BLOCKER_NPA_COMPLETED_UNRETIRED_BIT = 0x00040000
+BLOCKER_NPA_WAITER_ACTIVE_BIT = 0x00080000
+
 SYNTHETIC_MARKER_RE = re.compile(
     r"SYNTHETIC(?:\s+FIXTURE)?|NOT\s+(?:A\s+)?DEVICE\s+CAPTURE", re.I
 )
@@ -493,6 +524,313 @@ def _interpretation_limits() -> list[str]:
     ]
 
 
+
+def _event_counts_are_unknown(event: dict[str, Any]) -> bool:
+    return (
+        all(value == COUNT_UNKNOWN for value in event["counts"])
+        and event["waiter"] == COUNT_UNKNOWN
+        and event["message_id"] == COUNT_UNKNOWN
+    )
+
+
+def _event_snapshot_support_ok(event: dict[str, Any]) -> bool:
+    """Necessary visible conditions for RpmEbsEventSnapshotValid (not full proof)."""
+    if (event["flags"] & EVENT_FLAG_SNAPSHOT_REQUIRED_BITS) != EVENT_FLAG_SNAPSHOT_REQUIRED_BITS:
+        return False
+    if event["failure"] != 0:
+        return False
+    if any(value == COUNT_UNKNOWN for value in event["counts"]):
+        return False
+    if event["waiter"] == COUNT_UNKNOWN or event["message_id"] == COUNT_UNKNOWN:
+        return False
+    return True
+
+
+def _validate_one_event(event: dict[str, Any], contradictions: list[str],
+                        reasons: list[str], problems: list[str]) -> None:
+    """Check producer/assessor invariants visible in one CB-REBS event line."""
+    def bad(code: str) -> None:
+        _add_unique(contradictions, code)
+        _add_unique(problems, code)
+
+    stage = event["stage"]
+    flags = event["flags"]
+    failure = event["failure"]
+    counts_unknown = all(v == COUNT_UNKNOWN for v in event["counts"])
+    waiter_unknown = event["waiter"] == COUNT_UNKNOWN
+    message_unknown = event["message_id"] == COUNT_UNKNOWN
+    all_unknown = counts_unknown and waiter_unknown and message_unknown
+    gen = event["allocation_generation"]
+    alloc_seq = event["allocation_sequence"]
+
+    if flags & ~EVENT_FLAG_ALLOWED_MASK:
+        bad("event_unknown_flag_bits")
+    if (flags & EVENT_FLAG_PRESENT_BIT) == 0:
+        bad("event_present_flag_missing")
+    if stage not in EVENT_STAGE_NAMES:
+        bad("event_stage_invalid")
+    if event["attempt"] < 1 or event["attempt"] > 4:
+        bad("event_attempt_invalid")
+
+    should_return = stage in (3, 5, 6)  # NPA_AFTER, GLINK_AFTER, EBS_SUCCESS
+    if should_return and (flags & EVENT_FLAG_CALLBACK_RETURNED_BIT) == 0:
+        bad("event_callback_returned_missing")
+    if not should_return and (flags & EVENT_FLAG_CALLBACK_RETURNED_BIT):
+        bad("event_callback_returned_unexpected")
+
+    if stage == 1:  # ATTEMPT_BEGIN: AppendEvent flags=0, no snapshot
+        if flags != EVENT_FLAG_PRESENT_BIT:
+            bad("begin_event_flags_invalid")
+        if failure != 0:
+            bad("begin_event_failure_nonzero")
+        if not all_unknown or gen != 0 or alloc_seq != 0:
+            bad("begin_event_fields_not_empty")
+        return
+
+    if stage == 6:  # EBS_SUCCESS from FinishAttempt(success=1)
+        if flags != (EVENT_FLAG_PRESENT_BIT | EVENT_FLAG_CALLBACK_RETURNED_BIT):
+            bad("success_event_flags_invalid")
+        if failure != 0:
+            bad("success_event_failure_nonzero")
+        if not all_unknown or gen != 0 or alloc_seq != 0:
+            bad("success_event_fields_not_empty")
+        return
+
+    if stage == 7:  # EBS_FAILED: FinishAttempt may carry status, but no snapshot
+        if flags != EVENT_FLAG_PRESENT_BIT:
+            bad("failed_event_flags_invalid")
+        if not all_unknown or gen != 0 or alloc_seq != 0:
+            bad("failed_event_fields_not_empty")
+        return
+
+    # Boundary stages 2..5.  A producer always ORs PRESENT.
+    snapshot_present = bool(flags & EVENT_FLAG_SNAPSHOT_PRESENT_BIT)
+    snapshot_valid = bool(flags & EVENT_FLAG_SNAPSHOT_VALID_BIT)
+    if not snapshot_present and (flags & (
+            EVENT_FLAG_CONTEXT_VALID_BIT | EVENT_FLAG_SNAPSHOT_VALID_BIT |
+            EVENT_FLAG_QUEUE_STABLE_BIT | EVENT_FLAG_SCALAR_STABLE_BIT |
+            EVENT_FLAG_ALLOCATION_VERIFIED_BIT)):
+        bad("event_snapshot_bits_without_present")
+
+    if snapshot_valid:
+        if (flags & EVENT_FLAG_SNAPSHOT_REQUIRED_BITS) != EVENT_FLAG_SNAPSHOT_REQUIRED_BITS:
+            bad("event_snapshot_valid_flags_incomplete")
+        if failure != 0:
+            bad("event_snapshot_valid_with_failure")
+        if (counts_unknown or waiter_unknown or message_unknown):
+            bad("event_snapshot_valid_with_unknown_fields")
+        alloc_flag = bool(flags & EVENT_FLAG_ALLOCATION_VERIFIED_BIT)
+        ids_ok = gen != 0 and alloc_seq != 0
+        if alloc_flag and not ids_ok:
+            bad("event_allocation_flag_missing_ids")
+        if ids_ok and not alloc_flag:
+            bad("event_allocation_ids_without_flag")
+        if not alloc_flag and (gen != 0 or alloc_seq != 0):
+            bad("event_allocation_ids_without_flag")
+        return
+
+    if snapshot_present:
+        # A present but invalid snapshot must report a concrete failure, and
+        # producer-only valid bits must stay clear.
+        if failure == 0:
+            bad("event_snapshot_invalid_without_failure")
+        if flags & (EVENT_FLAG_QUEUE_STABLE_BIT | EVENT_FLAG_SCALAR_STABLE_BIT |
+                    EVENT_FLAG_ALLOCATION_VERIFIED_BIT):
+            bad("event_invalid_snapshot_has_valid_only_flags")
+        if gen != 0 or alloc_seq != 0:
+            bad("event_invalid_snapshot_allocation_nonzero")
+        return
+
+    # No snapshot was submitted.  RecordBoundaryInternal then requires a
+    # validated identity and writes all snapshot fields as UNKNOWN.
+    expected = EVENT_FLAG_PRESENT_BIT | EVENT_FLAG_IMAGE_IDENTITY_BIT
+    if stage in (3, 5):
+        expected |= EVENT_FLAG_CALLBACK_RETURNED_BIT
+    if flags != expected:
+        bad("event_no_snapshot_flags_invalid")
+    if not all_unknown or gen != 0 or alloc_seq != 0:
+        bad("event_no_snapshot_fields_not_unknown")
+    expected_failure = 6 if stage in (2, 3) else 0  # 6 = SNAPSHOT_NOT_ATTEMPTED
+    if failure != expected_failure:
+        bad("event_no_snapshot_failure_mismatch")
+
+
+def _validate_event_assess_consistency(
+    events: list[dict[str, Any]],
+    slot: dict[str, Any] | None,
+    status: dict[str, Any] | None,
+    assess: dict[str, Any] | None,
+    npa: dict[str, Any] | None,
+    verdict: dict[str, Any] | None,
+    capture_complete: bool | None,
+    contradictions: list[str],
+    reasons: list[str],
+    warnings: list[str],
+) -> dict[str, Any]:
+    """Cross-check visible event fields against assessment/sidecar reports."""
+    all_events_visible = bool(
+        slot is not None
+        and slot["events"] <= 8
+        and len(events) == slot["events"]
+    )
+    event_problems: list[dict[str, Any]] = []
+    for event in events:
+        problems: list[str] = []
+        _validate_one_event(event, contradictions, reasons, problems)
+        if problems:
+            event_problems.append({"sequence": event["sequence"], "problems": problems})
+
+    audit: dict[str, Any] = {
+        "all_events_visible": all_events_visible,
+        "visible_event_count": len(events),
+        "event_problems": event_problems,
+        "computed_callback_order": None,
+        "computed_allocation_verified": None,
+        "selected_attempt_stage_counts": {},
+    }
+
+    # Sidecar nonce is required nonzero by RpmEbsHandoffValidateAndCopyReason.
+    # XNU also passes header.BootNonce as ExpectedBootNonce, so a zero value
+    # necessarily sets CROSS_BOOT; a nonzero sidecar and CROSS_BOOT cannot both
+    # come from a copied handoff record.
+    if status is not None and status.get("decoded") == 1:
+        nonce_zero = status["nonce_hex"] == "0000000000000000"
+        # A zero sidecar nonce is legitimate when no protocol was found or
+        # handoff was rejected.  It is impossible only once a copied record is
+        # actually assessed by XNU.
+        if assess is not None:
+            if nonce_zero:
+                _add_unique(contradictions, "sidecar_nonce_zero_with_assess")
+                if verdict is not None and not (verdict["blockers"] & BLOCKER_CROSS_BOOT_BIT):
+                    _add_unique(contradictions, "nonce_zero_without_cross_boot_blocker")
+            elif verdict is not None and (verdict["blockers"] & BLOCKER_CROSS_BOOT_BIT):
+                _add_unique(contradictions, "cross_boot_blocker_with_nonzero_sidecar_nonce")
+
+    if assess is None:
+        return audit
+
+    # Verdict/blockers versus NPA outputs are derived by RpmEbsCaptureAssess
+    # whenever an assessment line exists, independent of event-line visibility.
+    if verdict is not None and npa is not None:
+        blockers = verdict["blockers"]
+        pre_v = npa["pre_snapshot_valid"] == 1
+        post_v = npa["post_snapshot_valid"] == 1
+        context_stable = npa["context_stable"] == 1
+
+        if post_v:
+            expected_empty = int(npa["post_raw"][0] == 0 and npa["post_raw"][1] == 0 and npa["post_raw"][2] == 0)
+            expected_unfinished = int(npa["post_raw"][0] != 0 or npa["post_raw"][1] != 0)
+            expected_completed = int(npa["post_raw"][2] != 0)
+            expected_waiter = int(npa["waiter_raw"] != 0)
+            if verdict["empty"] != expected_empty:
+                _add_unique(contradictions, "verdict_empty_disagrees_with_post_counts")
+            if verdict["unfinished"] != expected_unfinished:
+                _add_unique(contradictions, "verdict_unfinished_disagrees_with_post_counts")
+            if verdict["completed"] != expected_completed:
+                _add_unique(contradictions, "verdict_completed_disagrees_with_post_counts")
+            if verdict["waiter"] != expected_waiter:
+                _add_unique(contradictions, "verdict_waiter_disagrees_with_npa_waiter")
+            if bool(blockers & BLOCKER_NPA_UNFINISHED_BIT) != bool(expected_unfinished):
+                _add_unique(contradictions, "npa_unfinished_blocker_disagrees_with_counts")
+            if bool(blockers & BLOCKER_NPA_COMPLETED_UNRETIRED_BIT) != bool(expected_completed):
+                _add_unique(contradictions, "npa_completed_blocker_disagrees_with_counts")
+            if bool(blockers & BLOCKER_NPA_WAITER_ACTIVE_BIT) != bool(expected_waiter):
+                _add_unique(contradictions, "npa_waiter_blocker_disagrees_with_counts")
+        else:
+            if any((verdict["empty"], verdict["unfinished"], verdict["completed"], verdict["waiter"])):
+                _add_unique(contradictions, "verdict_nonzero_without_valid_post_snapshot")
+            if blockers & (BLOCKER_NPA_UNFINISHED_BIT | BLOCKER_NPA_COMPLETED_UNRETIRED_BIT |
+                           BLOCKER_NPA_WAITER_ACTIVE_BIT):
+                _add_unique(contradictions, "npa_queue_blocker_without_valid_post_snapshot")
+
+        if context_stable and not (pre_v and post_v):
+            _add_unique(contradictions, "context_stable_without_both_snapshots")
+        if capture_complete is True:
+            if bool(blockers & BLOCKER_NPA_PRE_SNAPSHOT_BIT) != (not pre_v):
+                _add_unique(contradictions, "npa_pre_snapshot_blocker_mismatch")
+            if bool(blockers & BLOCKER_NPA_POST_SNAPSHOT_BIT) != (not post_v):
+                _add_unique(contradictions, "npa_post_snapshot_blocker_mismatch")
+            expected_context_block = bool(post_v and not context_stable)
+            if bool(blockers & BLOCKER_CONTEXT_CHANGED_BIT) != expected_context_block:
+                _add_unique(contradictions, "npa_context_blocker_mismatch")
+
+    if assess["identity"] == 0 and verdict is not None:
+        if not (verdict["blockers"] & BLOCKER_CALLBACK_IDENTITY_BIT):
+            _add_unique(contradictions, "identity_failure_without_callback_identity_blocker")
+
+    # Order/allocation/snapshot checks below use selected events from the
+    # successful attempt.  They are only complete when all emitted events were
+    # visible (the logger prints at most the first eight).
+    if not all_events_visible:
+        return audit
+
+    attempt = assess["attempt"]
+    selected_by_stage: dict[int, list[dict[str, Any]]] = {}
+    for event in events:
+        if event["attempt"] == attempt:
+            selected_by_stage.setdefault(event["stage"], []).append(event)
+    audit["selected_attempt_stage_counts"] = {
+        str(stage): len(items) for stage, items in sorted(selected_by_stage.items())
+    }
+    unique_stages = {
+        stage: selected_by_stage.get(stage, [])[0]
+        for stage in (1, 2, 3, 4, 5)
+        if len(selected_by_stage.get(stage, [])) == 1
+    }
+    stages_unique = len(unique_stages) == 5
+
+    if capture_complete is True:
+        if not stages_unique:
+            _add_unique(contradictions, "assess_complete_without_unique_selected_stages")
+        else:
+            for stage in (2, 3, 4, 5):
+                event = unique_stages[stage]
+                if not (event["flags"] & EVENT_FLAG_IMAGE_IDENTITY_BIT):
+                    _add_unique(contradictions, "assess_complete_without_event_identity_flag")
+                if stage in (3, 5) and not (event["flags"] & EVENT_FLAG_CALLBACK_RETURNED_BIT):
+                    _add_unique(contradictions, "assess_complete_without_event_returned_flag")
+            success_events = [e for e in events if e["stage"] == 6]
+            if not success_events:
+                _add_unique(contradictions, "assess_complete_without_success_event")
+            elif not (verdict is not None and (verdict["blockers"] & BLOCKER_INCONSISTENT_BIT)):
+                if len(success_events) != 1 or success_events[0]["attempt"] != attempt:
+                    _add_unique(contradictions, "assess_attempt_disagrees_with_success_event")
+
+    if all(stage in unique_stages for stage in (2, 3, 4, 5)):
+        npa_before = unique_stages[2]
+        npa_after = unique_stages[3]
+        glink_before = unique_stages[4]
+        glink_after = unique_stages[5]
+        if npa_after["sequence"] < glink_before["sequence"]:
+            computed_order = 1
+        elif glink_after["sequence"] < npa_before["sequence"]:
+            computed_order = 0
+        else:
+            computed_order = COUNT_UNKNOWN
+        audit["computed_callback_order"] = computed_order
+        if assess["order_code"] != computed_order:
+            _add_unique(contradictions, "assess_order_disagrees_with_event_sequence")
+
+        expected_alloc = bool(
+            (npa_before["flags"] & EVENT_FLAG_ALLOCATION_VERIFIED_BIT)
+            and (npa_after["flags"] & EVENT_FLAG_ALLOCATION_VERIFIED_BIT)
+            and npa_before["allocation_generation"] != 0
+            and npa_before["allocation_generation"] == npa_after["allocation_generation"]
+            and npa_before["allocation_sequence"] == npa_after["allocation_sequence"]
+        )
+        audit["computed_allocation_verified"] = expected_alloc
+        if (assess["allocation"] == 1) != expected_alloc:
+            _add_unique(contradictions, "assess_allocation_disagrees_with_event_fields")
+
+        if npa is not None:
+            if npa["pre_snapshot_valid"] == 1 and not _event_snapshot_support_ok(npa_before):
+                _add_unique(contradictions, "assessment_pre_snapshot_without_event_support")
+            if npa["post_snapshot_valid"] == 1 and not _event_snapshot_support_ok(npa_after):
+                _add_unique(contradictions, "assessment_post_snapshot_without_event_support")
+
+    return audit
+
+
 def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[str, Any]:
     counts: dict[str, int] = {}
     for entry in entries:
@@ -557,6 +895,14 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
             "handoff_status_valid": False,
             "status_clean": False,
             "acceptance_ready": False,
+            "event_audit": {
+                "all_events_visible": False,
+                "visible_event_count": 0,
+                "event_problems": [],
+                "computed_callback_order": None,
+                "computed_allocation_verified": None,
+                "selected_attempt_stage_counts": {},
+            },
             "limits": _interpretation_limits(),
         })
         return block
@@ -688,7 +1034,12 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
             _add_unique(warnings, "efail_missing_legacy_or_truncated")
         elif status["final_failure"] != 0:
             _add_unique(reasons, "status_final_failure_nonzero")
-        if status["darwin_result"] == 1 and status["darwin_failure"] == 0:
+        if status["nonce_hex"] == "0000000000000000":
+            _add_unique(reasons, "sidecar_nonce_zero")
+            if status["darwin_result"] == 1 and status["darwin_failure"] == 0:
+                _add_unique(contradictions, "darwin_copied_with_zero_nonce")
+        if (status["darwin_result"] == 1 and status["darwin_failure"] == 0 and
+                status["nonce_hex"] != "0000000000000000"):
             handoff_status_valid = True
         else:
             _add_unique(reasons, "darwin_handoff_not_copied")
@@ -724,6 +1075,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
             and status["record_state"] == 2
             and status["darwin_result"] == 1
             and status["darwin_failure"] == 0
+            and status["nonce_hex"] != "0000000000000000"
             and slot is not None
             and status["events"] == slot["events"]
         )
@@ -751,14 +1103,16 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
             "snapshots_valid": npa["snapshots_valid"],
             "context_stable": npa["context_stable"] == 1,
             "counts_comparable": npa["counts_comparable"],
+            "waiter_raw": npa["waiter_raw"],
             "waiter": npa["waiter"],
             "waiter_unknown": npa["waiter_unknown"],
+            "message_id_raw": npa["message_id_raw"],
             "message_id": npa["message_id"],
             "message_id_unknown": npa["message_id_unknown"],
         }
         if not npa["snapshots_valid"]:
             _add_unique(reasons, "npa_snapshot_invalid")
-        if not npa["context_stable"]:
+        elif not npa["context_stable"]:
             _add_unique(reasons, "npa_context_not_stable")
 
     blockers_obj: dict[str, Any] = {
@@ -802,6 +1156,13 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
             if verdict["waiter"] == 1 and not (verdict["blockers"] & 0x00080000):
                 _add_unique(contradictions, "waiter_without_blocker_bit")
 
+    event_audit = _validate_event_assess_consistency(
+        events, slot, status, assess, npa, verdict, capture_complete,
+        contradictions, reasons, warnings,
+    )
+    if assess is not None and assess["allocation"] == 0:
+        _add_unique(reasons, "allocation_unverified")
+
     report_complete = False
     if slot is not None and status is not None and not counts.get("malformed", 0):
         if slot["hdr"] == 1 and slot["assess"] == 1:
@@ -832,8 +1193,11 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         and handoff_status_valid
         and status_clean
         and verdict is not None
+        and allocation_verified is True
+        and event_audit["all_events_visible"]
         and local_blockers == 0
         and not contradictions
+        and not reasons
         and not warnings
     )
 
@@ -856,6 +1220,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         "handoff_status_valid": handoff_status_valid,
         "status_clean": status_clean,
         "acceptance_ready": acceptance_ready,
+        "event_audit": event_audit,
         "limits": _interpretation_limits(),
     })
     return block
@@ -1098,6 +1463,12 @@ def format_human(report: dict[str, Any]) -> str:
             else:
                 out.append("    blockers: not observed")
 
+            if b.get("events"):
+                ev_bits = " ".join(
+                    f"#{e['sequence']}:s{e['stage']}:f{e['flags']:04x}:e{e['failure']}:a{e['attempt']}"
+                    for e in b["events"]
+                )
+                out.append("    events: " + ev_bits)
             if b["reasons"]:
                 out.append("    reasons: " + ", ".join(b["reasons"]))
             if b["contradictions"]:
