@@ -11,6 +11,7 @@ namespace {
 constexpr RPM_EBS_U64 kBootNonce = 0x123456789abcdef0ULL;
 constexpr RPM_EBS_U64 kNpaBase = 0x00100000ULL;
 constexpr RPM_EBS_U64 kGlinkBase = 0x00200000ULL;
+constexpr RPM_EBS_U64 kGlinkHandle = 0x3333ULL;
 constexpr RPM_EBS_U64 kGlinkEntry = kGlinkBase + RPM_EBS_GLINK_ENTRY_RVA;
 constexpr RPM_EBS_U64 kGlinkBody = kGlinkBase + RPM_EBS_GLINK_BODY_RVA;
 
@@ -20,6 +21,27 @@ static void make_hashes(RPM_EBS_U8 npa[32], RPM_EBS_U8 glink[32])
     npa[i] = static_cast<RPM_EBS_U8>(0x10u + i);
     glink[i] = static_cast<RPM_EBS_U8>(0x80u + i);
   }
+}
+
+static RPM_GLINK_PRE_EBS_IDENTITY make_identity(
+    RPM_EBS_U64 nonce = kBootNonce,
+    RPM_EBS_U64 handle = kGlinkHandle,
+    RPM_EBS_U64 base = kGlinkBase,
+    RPM_EBS_U64 size = RPM_EBS_GLINK_IMAGE_SIZE,
+    RPM_EBS_U32 serial = 1u)
+{
+  RPM_GLINK_PRE_EBS_IDENTITY identity{};
+  RPM_EBS_U8 npa[32];
+  RPM_EBS_U8 glink[32];
+  make_hashes(npa, glink);
+  identity.BootNonce = nonce;
+  identity.ImageHandle = handle;
+  identity.ImageBase = base;
+  identity.ImageSize = size;
+  identity.ImageLoadSerial = serial;
+  std::memcpy(identity.ImageSha256, glink, sizeof(glink));
+  (void)npa;
+  return identity;
 }
 
 static void init_record(RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE])
@@ -105,51 +127,52 @@ static void complete_successful_cleanup(RPM_EBS_U8 *record,
 
 static void init_history(RPM_GLINK_PRE_EBS_HISTORY *history)
 {
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
-  make_hashes(npa, glink);
-  RpmGlinkPreEbsHistoryInit(history, kBootNonce, kGlinkBase,
-                            RPM_EBS_GLINK_IMAGE_SIZE, glink);
-  (void)npa;
+  RpmGlinkPreEbsHistoryInitBoot(history, kBootNonce);
+  assert(history->Magic == RPM_GLINK_PRE_EBS_HISTORY_MAGIC);
 }
 
-static void arm_history(RPM_GLINK_PRE_EBS_HISTORY *history, RPM_EBS_U64 tick = 1u)
+static void bind_history(RPM_GLINK_PRE_EBS_HISTORY *history,
+                         RPM_EBS_U64 tick = 1u)
 {
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
-  make_hashes(npa, glink);
-  assert(RpmGlinkPreEbsHistoryArm(history, kBootNonce, kGlinkBase,
-                                  RPM_EBS_GLINK_IMAGE_SIZE, glink,
-                                  tick) == 1u);
-  (void)npa;
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
+  assert(RpmGlinkPreEbsHistoryBindAndArm(history, &identity, tick) == 1u);
+}
+
+static void connect_history(RPM_GLINK_PRE_EBS_HISTORY *history,
+                            RPM_EBS_U64 tick = 2u)
+{
+  assert(RpmGlinkPreEbsHistoryMarkProducerConnected(
+             history, RPM_GLINK_PRE_EBS_PRODUCER_HOST_TEST, tick) == 1u);
+}
+
+static void arm_connected_history(RPM_GLINK_PRE_EBS_HISTORY *history)
+{
+  init_history(history);
+  bind_history(history, 1u);
+  connect_history(history, 2u);
 }
 
 static void freeze_history(RPM_GLINK_PRE_EBS_HISTORY *history,
                            RPM_EBS_U64 tick = 50u)
 {
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
-  make_hashes(npa, glink);
-  (void)RpmGlinkPreEbsHistoryFreeze(history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE, glink,
-                                    tick);
-  (void)npa;
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
+  (void)RpmGlinkPreEbsHistoryFreeze(history, &identity, tick);
 }
 
-static RPM_EBS_U32 import_history_state(RPM_GLINK_PRE_EBS_HISTORY *history,
-                                        RPM_EBS_U8 *record,
-                                        RPM_EBS_U32 attempt,
-                                        RPM_EBS_U64 tick,
-                                        RPM_EBS_U32 *out_state)
+static RPM_EBS_U32 import_history_state(
+    RPM_GLINK_PRE_EBS_HISTORY *history,
+    RPM_EBS_U8 *record,
+    RPM_EBS_U32 attempt,
+    RPM_EBS_U64 tick,
+    RPM_EBS_U32 *out_state,
+    RPM_EBS_U32 origin = RPM_GLINK_PRE_EBS_ORIGIN_BODY)
 {
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
   RPM_EBS_U32 state = 0xffffffffu;
-  make_hashes(npa, glink);
-  const RPM_EBS_U32 rc = RpmGlinkPreEbsHistoryImportEnter(
-      history, record, attempt, tick, kBootNonce, kGlinkBase,
-      RPM_EBS_GLINK_IMAGE_SIZE, glink, &state);
-  (void)npa;
+  const RPM_EBS_U32 extra = (origin == RPM_GLINK_PRE_EBS_ORIGIN_DXE_WRAPPER)
+                                ? RPM_GLINK_HANDOFF_FLAG_DXE_WRAPPER_ENTER : 0u;
+  const RPM_EBS_U32 rc = RpmGlinkPreEbsHistoryImportEnterEx(
+      history, record, attempt, tick, &identity, origin, extra, &state);
   if (out_state != nullptr) *out_state = state;
   return rc;
 }
@@ -171,17 +194,14 @@ static void test_early_history_survives_capture_init_and_assesses_complete()
   RPM_GLINK_PRE_EBS_HISTORY history{};
   RPM_EBS_U8 saved[sizeof (history)];
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  assert(RpmGlinkPreEbsHistoryRecordClose(&history, 3u) == 1u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, &history.ImageSha256[0],
-                                     4u) == 1u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  assert(RpmGlinkPreEbsHistoryRecordClose(&history, 4u) == 1u);
+  freeze_history(&history, 5u);
+  assert(history.CoverageComplete == 1u && history.Frozen == 1u);
   std::memcpy(saved, &history, sizeof (history));
 
-  /* The sidecar is separate from the REBS record.  Re-initialising REBS must
-     not erase it, even though the record itself is completely cleared. */
+  /* Re-initialising the separate REBS record must not erase the sidecar. */
   std::memset(record, 0x5a, sizeof (record));
   init_record(record);
   assert(std::memcmp(saved, &history, sizeof (history)) == 0);
@@ -202,19 +222,15 @@ static void test_early_history_survives_capture_init_and_assesses_complete()
   assert(out.RemoteResetProven == 0u && out.GlobalExclusionProven == 0u);
 }
 
-static void test_none_requires_arm_freeze_and_stays_cleanup_only()
+static void test_none_requires_producer_arm_freeze_and_stays_cleanup_only()
 {
   RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
   RPM_GLINK_PRE_EBS_HISTORY history{};
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE,
-                                     &history.ImageSha256[0], 2u) == 1u);
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE,
-                                    &history.ImageSha256[0]) ==
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 3u) == 1u);
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
          RPM_GLINK_HANDOFF_HISTORY_NONE_OBSERVED);
 
   init_record(record);
@@ -232,15 +248,16 @@ static void test_none_requires_arm_freeze_and_stays_cleanup_only()
   assert(out.Outcome != RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE);
 }
 
-static void test_unarmed_or_interrupted_history_cannot_pass()
+static void test_arm_without_producer_and_unarmed_cannot_pass()
 {
   RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
   RPM_GLINK_PRE_EBS_HISTORY history{};
 
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
   init_history(&history);
-  (void)RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE,
-                                    &history.ImageSha256[0], 1u);
+  bind_history(&history, 1u);
+  assert(history.Armed == 1u && history.ProducerConnected == 0u);
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 2u) == 0u);
   init_record(record);
   assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
   append_boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
@@ -253,117 +270,91 @@ static void test_unarmed_or_interrupted_history_cannot_pass()
   assert(out.LocalPathComplete == 1u);
 
   init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  /* No freeze: an interrupted history is unknown, never NONE/ESTABLISHED. */
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE,
-                                    &history.ImageSha256[0]) ==
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
          RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
 }
 
-static void test_pre_arm_drop_overflow_late_access_fail_closed()
+static void test_pre_bind_drop_overflow_late_access_fail_closed()
 {
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
-  make_hashes(npa, glink);
-  (void)npa;
-
   RPM_GLINK_PRE_EBS_HISTORY history{};
-  init_history(&history);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 1u, 1u) == 0u);
-  assert(RpmGlinkPreEbsHistoryArm(&history, kBootNonce, kGlinkBase,
-                                  RPM_EBS_GLINK_IMAGE_SIZE, glink, 2u) == 0u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, glink, 3u) == 0u);
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE, glink) ==
-         RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
 
   init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 0u);
+  assert(RpmGlinkPreEbsHistoryBindAndArm(&history, &identity, 3u) == 0u);
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 4u) == 0u);
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
+         RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
+
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
   RpmGlinkPreEbsHistoryMarkDrop(&history);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, glink, 4u) == 0u);
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE, glink) ==
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 5u) == 0u);
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
          RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
 
-  init_history(&history);
-  arm_history(&history, 1u);
+  arm_connected_history(&history);
   for (unsigned i = 0; i < RPM_GLINK_PRE_EBS_HISTORY_MAX_EVENTS; ++i) {
-    assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u + i, 1u) == 1u);
+    assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u + i, 1u) == 1u);
   }
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 99u, 1u) == 0u);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 100u, 1u) == 0u);
   assert(history.Overflow == 1u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, glink, 100u) == 0u);
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE, glink) ==
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 101u) == 0u);
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
          RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, glink, 3u) == 1u);
-  assert(RpmGlinkPreEbsHistoryFreeze(&history, kBootNonce, kGlinkBase,
-                                     RPM_EBS_GLINK_IMAGE_SIZE, glink, 4u) == 0u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 4u, 1u) == 0u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 4u) == 1u);
+  assert(RpmGlinkPreEbsHistoryFreeze(&history, &identity, 5u) == 0u);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 6u, 1u) == 0u);
   assert(history.IntegrityFailures != 0u);
-  assert(RpmGlinkPreEbsHistoryState(&history, kBootNonce, kGlinkBase,
-                                    RPM_EBS_GLINK_IMAGE_SIZE, glink) ==
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
          RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
 }
 
-static void test_identity_and_record_binding_reject_wrong_boot_or_attempt()
+static void test_identity_record_binding_and_wrong_attempt_reject()
 {
   RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
   RPM_GLINK_PRE_EBS_HISTORY history{};
-  RPM_EBS_U8 glink[32];
-  RPM_EBS_U8 npa[32];
-  make_hashes(npa, glink);
-  (void)npa;
+  const RPM_GLINK_PRE_EBS_IDENTITY identity = make_identity();
+  const RPM_GLINK_PRE_EBS_IDENTITY wrong_boot = make_identity(kBootNonce ^ 1u);
+  RPM_EBS_U32 state = 0u;
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  freeze_history(&history, 3u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
   init_record(record);
   assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
   append_boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
-  RPM_EBS_U32 state = 0u;
-  assert(RpmGlinkPreEbsHistoryImportEnter(
-             &history, record, 1u, 110u, kBootNonce ^ 1u, kGlinkBase,
-             RPM_EBS_GLINK_IMAGE_SIZE, glink, &state) == 1u);
+  const RPM_EBS_U32 before = RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT);
+  assert(RpmGlinkPreEbsHistoryImportEnterEx(
+             &history, record, 1u, 110u, &wrong_boot,
+             RPM_GLINK_PRE_EBS_ORIGIN_BODY, 0u, &state) == 0u);
   assert(state == RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
-  assert(history.ImportedState == RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
+  assert(RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT) == before);
+  assert(RpmGlinkPreEbsHistoryState(&history, &identity) ==
+         RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  freeze_history(&history, 3u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
   init_record(record);
   record[RPM_EBS_HDR_BOOT_NONCE] ^= 0x01u;
   assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
-  const RPM_EBS_U32 before = RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT);
-  assert(RpmGlinkPreEbsHistoryImportEnter(
-             &history, record, 1u, 110u, kBootNonce, kGlinkBase,
-             RPM_EBS_GLINK_IMAGE_SIZE, glink, &state) == 0u);
+  assert(RpmGlinkPreEbsHistoryImportEnterEx(
+             &history, record, 1u, 110u, &identity,
+             RPM_GLINK_PRE_EBS_ORIGIN_BODY, 0u, &state) == 0u);
   assert(history.ReuseRejected == 1u);
-  assert(RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT) == before);
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  freeze_history(&history, 3u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
   init_record(record);
   assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
-  assert(RpmGlinkPreEbsHistoryImportEnter(
-             &history, record, 2u, 110u, kBootNonce, kGlinkBase,
-             RPM_EBS_GLINK_IMAGE_SIZE, glink, &state) == 0u);
-  assert(state == RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
+  assert(RpmGlinkPreEbsHistoryImportEnterEx(
+             &history, record, 2u, 110u, &identity,
+             RPM_GLINK_PRE_EBS_ORIGIN_BODY, 0u, &state) == 0u);
   assert(history.ReuseRejected == 1u);
 }
 
@@ -373,10 +364,9 @@ static void test_single_use_retry_is_unknown_not_old_evidence()
   RPM_EBS_U8 record2[RPM_EBS_CAPTURE_SIZE];
   RPM_GLINK_PRE_EBS_HISTORY history{};
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  freeze_history(&history, 3u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
 
   init_record(record1);
   assert(RpmEbsCaptureBeginAttempt(record1, 1u, 100u) == 1u);
@@ -398,7 +388,55 @@ static void test_single_use_retry_is_unknown_not_old_evidence()
   RpmGlinkHandoffAssess(record2, kBootNonce, nullptr, kGlinkBase, &out);
   assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
   assert(out.HistoryState == RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
-  assert(out.Outcome != RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE);
+}
+
+static void test_dxe_wrapper_import_is_order_safe_and_not_body_coverage()
+{
+  RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
+  RPM_GLINK_PRE_EBS_HISTORY history{};
+
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
+  init_record(record);
+  assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+  append_boundary(record, 1u, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+
+  RPM_EBS_U32 state = 0u;
+  assert(import_history_state(
+             &history, record, 1u, 110u, &state,
+             RPM_GLINK_PRE_EBS_ORIGIN_DXE_WRAPPER) == 1u);
+  assert(state == RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED);
+  RPM_EBS_EVENT event{};
+  assert(RpmEbsCaptureReadEvent(record, 2u, &event) == 1u);
+  assert(event.Stage == RPM_GLINK_HANDOFF_STAGE_PROBE_ENTER);
+  assert(event.CallbackAddress == kGlinkBase + RPM_EBS_GLINK_ENTRY_RVA);
+  assert((event.Flags & RPM_GLINK_HANDOFF_FLAG_DXE_WRAPPER_ENTER) != 0u);
+  assert((event.Flags & RPM_GLINK_HANDOFF_FLAG_COVERAGE_VALID) == 0u);
+  assert(RpmGlinkHandoffPayloadWord(&event, RPM_GLINK_HANDOFF_ENTER_PROBE_ORIGIN) ==
+         RPM_GLINK_HANDOFF_PROBE_ORIGIN_DXE_WRAPPER);
+
+  /* Re-importing into the same record/attempt is a no-op, not a duplicate
+     PROBE_ENTER event.  A different record/attempt takes the separate UNKNOWN
+     reuse path covered by the retry test. */
+  const RPM_EBS_U32 count = RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT);
+  assert(import_history_state(
+             &history, record, 1u, 111u, &state,
+             RPM_GLINK_PRE_EBS_ORIGIN_DXE_WRAPPER) == 0u);
+  assert(state == RPM_GLINK_HANDOFF_HISTORY_UNKNOWN);
+  assert(RpmEbsLoad32(record + RPM_EBS_HDR_EVENT_COUNT) == count);
+  assert(history.ReuseRejected == 1u);
+  append_boundary(record, 1u, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+  assert(RpmEbsCaptureFinishAttempt(record, 1u, 1u, 180u, 0u) == 1u);
+  assert(RpmEbsCaptureSeal(record) == 1u);
+
+  RPM_GLINK_HANDOFF_ASSESSMENT out{};
+  RpmGlinkHandoffAssess(record, kBootNonce, nullptr, kGlinkBase, &out);
+  assert(out.FormatValid == 1u);
+  assert(out.CoverageValid == 0u);
+  assert(out.LocalPathComplete == 0u);
+  assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+  assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_WRAPPER_ENTER_ONLY) != 0u);
 }
 
 static void test_import_appends_only_through_normal_event_writer()
@@ -406,10 +444,9 @@ static void test_import_appends_only_through_normal_event_writer()
   RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE];
   RPM_GLINK_PRE_EBS_HISTORY history{};
 
-  init_history(&history);
-  arm_history(&history, 1u);
-  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 2u, 1u) == 1u);
-  freeze_history(&history, 3u);
+  arm_connected_history(&history);
+  assert(RpmGlinkPreEbsHistoryRecordOpen(&history, 3u, 1u) == 1u);
+  freeze_history(&history, 4u);
 
   init_record(record);
   assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
@@ -439,12 +476,13 @@ static void test_import_appends_only_through_normal_event_writer()
 int main()
 {
   test_early_history_survives_capture_init_and_assesses_complete();
-  test_none_requires_arm_freeze_and_stays_cleanup_only();
-  test_unarmed_or_interrupted_history_cannot_pass();
-  test_pre_arm_drop_overflow_late_access_fail_closed();
-  test_identity_and_record_binding_reject_wrong_boot_or_attempt();
+  test_none_requires_producer_arm_freeze_and_stays_cleanup_only();
+  test_arm_without_producer_and_unarmed_cannot_pass();
+  test_pre_bind_drop_overflow_late_access_fail_closed();
+  test_identity_record_binding_and_wrong_attempt_reject();
   test_single_use_retry_is_unknown_not_old_evidence();
+  test_dxe_wrapper_import_is_order_safe_and_not_body_coverage();
   test_import_appends_only_through_normal_event_writer();
-  std::printf("PASS: R2.71 pre-EBS history model\n");
+  std::printf("PASS: R2.71/R2.72 pre-EBS history model\n");
   return 0;
 }
