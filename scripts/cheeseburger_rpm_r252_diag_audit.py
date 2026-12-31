@@ -278,7 +278,6 @@ def audit_compiled_dxecore(dxecore_efi: Path | None, dxecore_debug: Path | None,
     checks = {
         "invoke_symbol": "RpmEbsR239InvokeNotify" in symbols,
         "boundary_symbol": "RpmEbsNpaBoundary" in symbols,
-        "diagnostic_writer_symbol": "RpmEbsR252WriteDiagnostics" in symbols,
         "two_boundary_calls": len(boundary_calls) == 2,
         "callback_between_boundaries": (
             len(boundary_calls) == 2 and
@@ -297,10 +296,19 @@ def audit_compiled_dxecore(dxecore_efi: Path | None, dxecore_debug: Path | None,
         "--disassemble-symbols=RpmEbsR239FinishEbs", str(dxecore_debug)
     ], capture_output=True, text=True)
     finish_text = finish.stdout
-    checks["finish_calls_diag_writer"] = (
-        "<RpmEbsR252WriteDiagnostics>" in finish_text and
-        finish_text.find("<RpmEbsR252WriteDiagnostics>") < finish_text.find("<RpmEbsCaptureSeal>"))
-    checks["finish_calls_seal"] = "<RpmEbsCaptureSeal>" in finish_text
+    # RpmEbsR252WriteDiagnostics and RpmEbsCaptureSeal are inlined in the
+    # release DxeCore, so verify the compiled immediate/store sequence instead
+    # of requiring named calls that LTO legitimately removes.
+    diag_magic = ("#0x4944" in finish_text and
+                  "#0x4741, lsl #16" in finish_text and
+                  "#0x1, lsl #32" in finish_text and
+                  "#0x94]" in finish_text and "#0xa0]" in finish_text)
+    crc_seal = ("#0x11fc" in finish_text and "#0x2" in finish_text)
+    checks["finish_inline_diag_writer"] = diag_magic
+    checks["finish_inline_crc_sealer"] = crc_seal
+    checks["finish_diag_before_crc"] = bool(
+        diag_magic and crc_seal and
+        finish_text.find("#0x4944") < finish_text.find("#0x11fc"))
     result["instruction_checks"] = checks
     result["all_instruction_checks_ok"] = all(checks.values())
     result["finish_disassembly_excerpt"] = "\n".join(finish_text.splitlines()[:80])
