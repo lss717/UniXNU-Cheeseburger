@@ -219,6 +219,21 @@ _VERDICT_RE = re.compile(
     r"^CB-REBS verdict empty=(?P<empty>\d+) unfinished=(?P<unfinished>\d+) "
     r"completed=(?P<completed>\d+) waiter=(?P<waiter>\d+) blockers=(?P<blockers>[0-9a-fA-F]+)$"
 )
+_DIAG_GATE_RE = re.compile(
+    r"^CB-REBS diag-gate magic=(?P<magic>[0-9a-fA-F]+) ver=(?P<version>\d+) "
+    r"flags=(?P<flags>[0-9a-fA-F]+) hits=(?P<hits>\d+) rejects=(?P<rejects>\d+) "
+    r"last=(?P<last>\d+) calls=(?P<calls>\d+) cand=(?P<cand>\d+) "
+    r"rej=(?P<alloc_rejects>\d+) first=(?P<first>\d+) mask=(?P<mask>[0-9a-fA-F]+) "
+    r"blocked=(?P<blocked>\d+) filtered=(?P<filtered>\d+)$"
+)
+_DIAG_NPA_RE = re.compile(
+    r"^CB-REBS diag-npa ready=(?P<ready>\d+) failclosed=(?P<failclosed>\d+) "
+    r"alloc=(?P<alloc>\d+) allocfail=(?P<allocfail>\d+) "
+    r"nextgen=(?P<nextgen>\d+) nextseq=(?P<nextseq>\d+) "
+    r"ok=(?P<ok>\d+) failed=(?P<failed>\d+) preTok=(?P<pre_tok>\d+) "
+    r"preSample=(?P<pre_sample>\d+) postTok=(?P<post_tok>\d+) "
+    r"postSample=(?P<post_sample>\d+)$"
+)
 _EVENT_RE = re.compile(
     r"^CB-REBS ev seq=(?P<seq>\d+) att=(?P<att>\d+) stage=(?P<stage>\d+) "
     r"flags=(?P<flags>[0-9a-fA-F]+) fail=(?P<fail>\d+) "
@@ -477,6 +492,50 @@ def parse_capture_line(logical: dict[str, Any]) -> dict[str, Any] | None:
             "blocker_names": known_names,
         }
 
+    m = _DIAG_GATE_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "diag_gate",
+            "magic": int(d["magic"], 16),
+            "magic_hex": _hex_fixed(int(d["magic"], 16)),
+            "version": int(d["version"]),
+            "flags": int(d["flags"], 16),
+            "flags_hex": _hex_fixed(int(d["flags"], 16), 1),
+            "gate_hits": int(d["hits"]),
+            "gate_rejects": int(d["rejects"]),
+            "gate_last_reject": int(d["last"]),
+            "alloc_hook_calls": int(d["calls"]),
+            "alloc_hook_candidates": int(d["cand"]),
+            "alloc_hook_rejects": int(d["alloc_rejects"]),
+            "alloc_first_reject": int(d["first"]),
+            "alloc_reject_mask": int(d["mask"], 16),
+            "alloc_reject_mask_hex": _hex_fixed(int(d["mask"], 16)),
+            "alloc_blocked_state": int(d["blocked"]),
+            "alloc_filtered": int(d["filtered"]),
+        }
+
+    m = _DIAG_NPA_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "diag_npa",
+            "tracker_ready": int(d["ready"]),
+            "tracker_fail_closed": int(d["failclosed"]),
+            "tracker_alloc_success": int(d["alloc"]),
+            "tracker_alloc_failure": int(d["allocfail"]),
+            "tracker_next_generation": int(d["nextgen"]),
+            "tracker_next_sequence": int(d["nextseq"]),
+            "npa_samples_ok": int(d["ok"]),
+            "npa_samples_failed": int(d["failed"]),
+            "npa_before_token_reason": int(d["pre_tok"]),
+            "npa_before_sample_reason": int(d["pre_sample"]),
+            "npa_after_token_reason": int(d["post_tok"]),
+            "npa_after_sample_reason": int(d["post_sample"]),
+        }
+
     m = _EVENT_RE.match(payload)
     if m:
         d = m.groupdict()
@@ -521,6 +580,7 @@ def _interpretation_limits() -> list[str]:
         "assess ok=1 means only FormatValid and CrcValid; identity, completeness, callback order, and allocation are separate checks",
         "status fail is the latched first failure and efail is the latest EBS/capture failure; a missing efail is unknown, not zero",
         "alloc=1 verifies the traced NPA MQ allocation identity, not RPM ownership or a successful remote transaction",
+        "diag-gate/diag-npa are producer counters for diagnosis; they do not change acceptance, prove NPA drain, or authorize RPM access",
         "XNU passes header.BootNonce back into RpmEbsCaptureAssess; that cross-boot comparison is self-comparison, not independent boot attestation",
     ]
 
@@ -844,7 +904,8 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     if counts.get("malformed", 0):
         _add_unique(contradictions, "malformed_cb_rebs_line")
 
-    for kind in ("slot", "status", "record_invalid", "assess", "npa", "verdict", "no_chosen"):
+    for kind in ("slot", "status", "record_invalid", "assess", "npa", "verdict",
+                 "diag_gate", "diag_npa", "no_chosen"):
         if counts.get(kind, 0) > 1:
             _add_unique(contradictions, f"duplicate_{kind}_marker")
 
@@ -854,6 +915,8 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     assess = next((e for e in entries if e["kind"] == "assess"), None)
     npa = next((e for e in entries if e["kind"] == "npa"), None)
     verdict = next((e for e in entries if e["kind"] == "verdict"), None)
+    diag_gate = next((e for e in entries if e["kind"] == "diag_gate"), None)
+    diag_npa = next((e for e in entries if e["kind"] == "diag_npa"), None)
     no_chosen = next((e for e in entries if e["kind"] == "no_chosen"), None)
     events = [e for e in entries if e["kind"] == "event"]
 
@@ -873,6 +936,11 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         "assess": assess,
         "npa": npa,
         "verdict": verdict,
+        "diagnostics": {
+            "present": diag_gate is not None and diag_npa is not None,
+            "gate": diag_gate,
+            "npa": diag_npa,
+        },
         "events": events,
         "contradictions": contradictions,
         "reasons": reasons,

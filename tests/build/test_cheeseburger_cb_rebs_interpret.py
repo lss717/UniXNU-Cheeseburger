@@ -70,6 +70,45 @@ class SyntheticFixtureTests(unittest.TestCase):
         self.assertTrue(b["event_audit"]["all_events_visible"])
         self.assertEqual(b["event_audit"]["event_problems"], [])
 
+    def test_optional_diagnostics_are_parsed_without_changing_acceptance(self):
+        base = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
+        lines = base.splitlines()
+        insert_at = next(i for i, line in enumerate(lines) if "CB-REBS ev " in line)
+        lines[insert_at:insert_at] = [
+            "t=100045 CB-REBS diag-gate magic=47414944 ver=1 flags=1 hits=5 rejects=1 last=21 calls=12 cand=6 rej=1 first=10 mask=00000200 blocked=2 filtered=4",
+            "t=100046 CB-REBS diag-npa ready=1 failclosed=0 alloc=5 allocfail=0 nextgen=6 nextseq=6 ok=0 failed=2 preTok=10 preSample=0 postTok=10 postSample=16",
+        ]
+        report = cb.interpret_bytes(("\n".join(lines) + "\n").encode())
+        self.assertEqual(report["acceptance_ready_block_count"], 1)
+        b = report["blocks"][0]
+        self.assertTrue(b["acceptance_ready"])
+        self.assertTrue(b["diagnostics"]["present"])
+        gate = b["diagnostics"]["gate"]
+        self.assertEqual(gate["magic_hex"], "47414944")
+        self.assertEqual(gate["gate_hits"], 5)
+        self.assertEqual(gate["gate_rejects"], 1)
+        self.assertEqual(gate["gate_last_reject"], 21)
+        self.assertEqual(gate["alloc_first_reject"], 10)
+        self.assertEqual(gate["alloc_reject_mask"], 0x200)
+        npa = b["diagnostics"]["npa"]
+        self.assertEqual(npa["npa_samples_failed"], 2)
+        self.assertEqual(npa["npa_before_token_reason"], 10)
+        self.assertEqual(npa["npa_after_sample_reason"], 16)
+        self.assertEqual(b["contradictions"], [])
+
+    def test_duplicate_diagnostic_lines_are_rejected_but_old_logs_remain_valid(self):
+        old = interpret(fixture("synthetic_r241_positive.txt"))
+        self.assertFalse(old["blocks"][0]["diagnostics"]["present"])
+        self.assertTrue(old["blocks"][0]["acceptance_ready"])
+        base = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
+        lines = base.splitlines()
+        insert_at = next(i for i, line in enumerate(lines) if "CB-REBS ev " in line)
+        diag = "t=100045 CB-REBS diag-gate magic=47414944 ver=1 flags=1 hits=5 rejects=0 last=0 calls=12 cand=5 rej=0 first=0 mask=00000000 blocked=2 filtered=4"
+        lines[insert_at:insert_at] = [diag, diag]
+        b = cb.interpret_bytes(("\n".join(lines) + "\n").encode())["blocks"][0]
+        self.assertFalse(b["acceptance_ready"])
+        self.assertIn("duplicate_diag_gate_marker", b["contradictions"])
+
     def test_legacy_missing_efail_keeps_final_failure_unknown(self):
         f = interpret(fixture("synthetic_r241_legacy_missing_efail.txt"))
         b = f["blocks"][0]

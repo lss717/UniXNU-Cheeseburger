@@ -88,9 +88,21 @@ def source_reader_format_strings() -> list[str]:
     return result
 
 
-def audit_payload_reader(payload_path: Path, payload_json: Path | None, tmpdir: Path) -> dict[str, Any]:
+def historical_r248_format_strings() -> list[str]:
+    """R2.48 reader formats, excluding optional R2.52 diagnostic extensions.
+
+    The R2.49 audit intentionally checks frozen historical R2.48 payloads; the
+    current reader may later emit additional optional lines, so old-payload
+    identity must compare only the formats that existed in that payload.
+    """
+    return [item for item in source_reader_format_strings()
+            if not item.startswith("CB-REBS diag-")]
+
+
+def audit_payload_reader(payload_path: Path, payload_json: Path | None, tmpdir: Path,
+                         formats_override: list[str] | None = None) -> dict[str, Any]:
     kernel = extract_payload_kernel(payload_path, tmpdir)
-    formats = source_reader_format_strings()
+    formats = list(formats_override) if formats_override is not None else historical_r248_format_strings()
     encoded = [item.encode("utf-8") for item in formats]
     present = [kernel.count(item) for item in encoded]
     payload_meta = json.loads(payload_json.read_text(encoding="utf-8")) if payload_json and payload_json.is_file() else {}
@@ -107,6 +119,8 @@ def audit_payload_reader(payload_path: Path, payload_json: Path | None, tmpdir: 
         "checked_format_strings": formats,
         "format_string_occurrences": dict(zip(formats, present)),
         "all_current_format_strings_present": bool(formats) and all(count > 0 for count in present),
+        "format_scope": "r248_historical_baseline" if formats_override is None else "caller_supplied",
+        "all_source_format_strings_count": len(source_reader_format_strings()),
         "scope": "format-string identity only; proves the payload contains this reader's emitted formats, not device runtime behavior",
     }
     result["ok"] = bool(
@@ -125,12 +139,16 @@ def compiler() -> list[str] | None:
     return None
 
 
-def run_host_pipeline(module_dir: Path, output_path: Path, sanitize: bool) -> dict[str, Any]:
+def run_host_pipeline(module_dir: Path, output_path: Path, sanitize: bool, *,
+                      pipeline_source: Path | None = None,
+                      glue_variant: str = "uefi-r248",
+                      stem: str = "r249-reader-pipeline") -> dict[str, Any]:
     comp = compiler()
     if comp is None:
         return {"attempted": False, "skipped": True, "reason": "clang++/xcrun unavailable"}
     out_dir = output_path.parent
-    exe = out_dir / ("r249-reader-pipeline-asan" if sanitize else "r249-reader-pipeline")
+    source = pipeline_source or XNU_PIPELINE_SOURCE
+    exe = out_dir / (f"{stem}-asan" if sanitize else stem)
     cmd = [
         *comp, "-std=c++17", "-Wall", "-Wextra", "-Werror",
         "-Wno-null-arithmetic", "-Wno-unused-function",
@@ -140,9 +158,9 @@ def run_host_pipeline(module_dir: Path, output_path: Path, sanitize: bool) -> di
     cmd += [
         "-I", str(ROOT / "tests/macos/r249_stubs"),
         "-I", str(ROOT / "tests/macos/r244_stubs"),
-        "-I", str(ROOT / "tools/rpm-trace-probe/uefi-r248"),
+        "-I", str(ROOT / "tools/rpm-trace-probe" / glue_variant),
         "-I", str(ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver"),
-        str(XNU_PIPELINE_SOURCE), "-o", str(exe),
+        str(source), "-o", str(exe),
     ]
     cp = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if cp.returncode != 0:

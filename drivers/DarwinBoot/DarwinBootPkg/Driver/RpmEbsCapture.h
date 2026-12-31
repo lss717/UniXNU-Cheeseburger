@@ -224,6 +224,35 @@ typedef struct {
   RPM_EBS_U32  GlobalExclusionProven;
   RPM_EBS_U32  Blockers;
 } RPM_EBS_ASSESSMENT;
+
+typedef struct {
+  RPM_EBS_U32  Magic;
+  RPM_EBS_U32  Version;
+  RPM_EBS_U32  Flags;
+  RPM_EBS_U32  GateHits;
+  RPM_EBS_U32  GateRejects;
+  RPM_EBS_U32  GateLastReject;
+  RPM_EBS_U32  AllocHookCalls;
+  RPM_EBS_U32  AllocHookCandidates;
+  RPM_EBS_U32  AllocHookRejects;
+  RPM_EBS_U32  AllocFirstReject;
+  RPM_EBS_U32  AllocRejectMask;
+  RPM_EBS_U32  AllocBlockedState;
+  RPM_EBS_U32  AllocFiltered;
+  RPM_EBS_U32  TrackerReady;
+  RPM_EBS_U32  TrackerFailClosed;
+  RPM_EBS_U32  TrackerAllocSuccess;
+  RPM_EBS_U32  TrackerAllocFailure;
+  RPM_EBS_U32  TrackerNextGeneration;
+  RPM_EBS_U32  TrackerNextSequence;
+  RPM_EBS_U32  NpaSamplesOk;
+  RPM_EBS_U32  NpaSamplesFailed;
+  RPM_EBS_U32  NpaBeforeTokenReason;
+  RPM_EBS_U32  NpaBeforeSampleReason;
+  RPM_EBS_U32  NpaAfterTokenReason;
+  RPM_EBS_U32  NpaAfterSampleReason;
+  RPM_EBS_U32  Reserved;
+} RPM_EBS_DIAGNOSTICS;
 /* Header byte offsets. */
 #define RPM_EBS_HDR_MAGIC                        0u
 #define RPM_EBS_HDR_VERSION                      4u
@@ -243,6 +272,40 @@ typedef struct {
 #define RPM_EBS_HDR_NPA_SHA256                   80u
 #define RPM_EBS_HDR_GLINK_SHA256                 112u
 #define RPM_EBS_HDR_CAPTURE_FAILURES             144u
+/* R2.52 optional diagnostic extension, wholly inside the existing 256-byte
+   header and CRC-covered. Old R1 records leave it zero; readers must require
+   both magic and version before interpreting any field. */
+#define RPM_EBS_DIAG_MAGIC                       0x47414944u /* "DIAG" */
+#define RPM_EBS_DIAG_VERSION                     1u
+#define RPM_EBS_DIAG_FLAG_TRACKER_PRESENT        0x00000001u
+#define RPM_EBS_DIAG_SAMPLE_CONTEXT_CHANGED      0x00000100u
+#define RPM_EBS_HDR_DIAG_MAGIC                   148u
+#define RPM_EBS_HDR_DIAG_VERSION                 152u
+#define RPM_EBS_HDR_DIAG_FLAGS                   156u
+#define RPM_EBS_HDR_DIAG_GATE_HITS               160u
+#define RPM_EBS_HDR_DIAG_GATE_REJECTS            164u
+#define RPM_EBS_HDR_DIAG_GATE_LAST_REJECT        168u
+#define RPM_EBS_HDR_DIAG_ALLOC_HOOK_CALLS         172u
+#define RPM_EBS_HDR_DIAG_ALLOC_HOOK_CANDIDATES    176u
+#define RPM_EBS_HDR_DIAG_ALLOC_HOOK_REJECTS       180u
+#define RPM_EBS_HDR_DIAG_ALLOC_FIRST_REJECT       184u
+#define RPM_EBS_HDR_DIAG_ALLOC_REJECT_MASK        188u
+#define RPM_EBS_HDR_DIAG_ALLOC_BLOCKED_STATE      192u
+#define RPM_EBS_HDR_DIAG_ALLOC_FILTERED           196u
+#define RPM_EBS_HDR_DIAG_TRACKER_READY            200u
+#define RPM_EBS_HDR_DIAG_TRACKER_FAIL_CLOSED      204u
+#define RPM_EBS_HDR_DIAG_TRACKER_ALLOC_SUCCESS    208u
+#define RPM_EBS_HDR_DIAG_TRACKER_ALLOC_FAILURE    212u
+#define RPM_EBS_HDR_DIAG_TRACKER_NEXT_GEN         216u
+#define RPM_EBS_HDR_DIAG_TRACKER_NEXT_SEQ         220u
+#define RPM_EBS_HDR_DIAG_NPA_SAMPLES_OK           224u
+#define RPM_EBS_HDR_DIAG_NPA_SAMPLES_FAILED       228u
+#define RPM_EBS_HDR_DIAG_NPA_BEFORE_TOKEN_REASON  232u
+#define RPM_EBS_HDR_DIAG_NPA_BEFORE_SAMPLE_REASON 236u
+#define RPM_EBS_HDR_DIAG_NPA_AFTER_TOKEN_REASON   240u
+#define RPM_EBS_HDR_DIAG_NPA_AFTER_SAMPLE_REASON  244u
+#define RPM_EBS_HDR_DIAG_RESERVED                 248u
+#define RPM_EBS_DIAG_REGION_SIZE                  108u
 
 /* Event byte offsets. */
 #define RPM_EBS_EVT_SEQUENCE                     0u
@@ -400,6 +463,91 @@ RpmEbsAttemptEnded (
 {
   return (RpmEbsEventStageCount (Record, Attempt, RPM_EBS_STAGE_EBS_SUCCESS) != 0) ||
          (RpmEbsEventStageCount (Record, Attempt, RPM_EBS_STAGE_EBS_FAILED) != 0);
+}
+
+static inline void
+RpmEbsCaptureReadDiagnostics (
+  const RPM_EBS_U8       *Record,
+  RPM_EBS_DIAGNOSTICS    *Diagnostics
+  )
+{
+  if ((Record == (const RPM_EBS_U8 *)0) || (Diagnostics == (RPM_EBS_DIAGNOSTICS *)0)) {
+    return;
+  }
+  Diagnostics->Magic                  = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_MAGIC);
+  Diagnostics->Version                = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_VERSION);
+  Diagnostics->Flags                  = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_FLAGS);
+  Diagnostics->GateHits               = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_GATE_HITS);
+  Diagnostics->GateRejects            = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_GATE_REJECTS);
+  Diagnostics->GateLastReject         = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_GATE_LAST_REJECT);
+  Diagnostics->AllocHookCalls         = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_CALLS);
+  Diagnostics->AllocHookCandidates    = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_CANDIDATES);
+  Diagnostics->AllocHookRejects       = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_REJECTS);
+  Diagnostics->AllocFirstReject       = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_FIRST_REJECT);
+  Diagnostics->AllocRejectMask        = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_REJECT_MASK);
+  Diagnostics->AllocBlockedState      = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_BLOCKED_STATE);
+  Diagnostics->AllocFiltered          = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_ALLOC_FILTERED);
+  Diagnostics->TrackerReady           = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_READY);
+  Diagnostics->TrackerFailClosed      = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_FAIL_CLOSED);
+  Diagnostics->TrackerAllocSuccess    = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_ALLOC_SUCCESS);
+  Diagnostics->TrackerAllocFailure    = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_ALLOC_FAILURE);
+  Diagnostics->TrackerNextGeneration  = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_NEXT_GEN);
+  Diagnostics->TrackerNextSequence    = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_TRACKER_NEXT_SEQ);
+  Diagnostics->NpaSamplesOk           = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_SAMPLES_OK);
+  Diagnostics->NpaSamplesFailed       = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_SAMPLES_FAILED);
+  Diagnostics->NpaBeforeTokenReason   = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_BEFORE_TOKEN_REASON);
+  Diagnostics->NpaBeforeSampleReason  = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_BEFORE_SAMPLE_REASON);
+  Diagnostics->NpaAfterTokenReason    = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_AFTER_TOKEN_REASON);
+  Diagnostics->NpaAfterSampleReason   = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_NPA_AFTER_SAMPLE_REASON);
+  Diagnostics->Reserved               = RpmEbsLoad32 (Record + RPM_EBS_HDR_DIAG_RESERVED);
+}
+
+static inline void
+RpmEbsCaptureWriteDiagnostics (
+  RPM_EBS_U8                   *Record,
+  const RPM_EBS_DIAGNOSTICS    *Diagnostics
+  )
+{
+  if ((Record == (RPM_EBS_U8 *)0) || (Diagnostics == (const RPM_EBS_DIAGNOSTICS *)0)) {
+    return;
+  }
+  RpmEbsZero (Record + RPM_EBS_HDR_DIAG_MAGIC, RPM_EBS_DIAG_REGION_SIZE);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_MAGIC, Diagnostics->Magic);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_VERSION, Diagnostics->Version);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_FLAGS, Diagnostics->Flags);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_GATE_HITS, Diagnostics->GateHits);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_GATE_REJECTS, Diagnostics->GateRejects);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_GATE_LAST_REJECT, Diagnostics->GateLastReject);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_CALLS, Diagnostics->AllocHookCalls);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_CANDIDATES, Diagnostics->AllocHookCandidates);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_HOOK_REJECTS, Diagnostics->AllocHookRejects);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_FIRST_REJECT, Diagnostics->AllocFirstReject);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_REJECT_MASK, Diagnostics->AllocRejectMask);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_BLOCKED_STATE, Diagnostics->AllocBlockedState);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_ALLOC_FILTERED, Diagnostics->AllocFiltered);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_READY, Diagnostics->TrackerReady);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_FAIL_CLOSED, Diagnostics->TrackerFailClosed);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_ALLOC_SUCCESS, Diagnostics->TrackerAllocSuccess);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_ALLOC_FAILURE, Diagnostics->TrackerAllocFailure);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_NEXT_GEN, Diagnostics->TrackerNextGeneration);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_TRACKER_NEXT_SEQ, Diagnostics->TrackerNextSequence);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_SAMPLES_OK, Diagnostics->NpaSamplesOk);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_SAMPLES_FAILED, Diagnostics->NpaSamplesFailed);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_BEFORE_TOKEN_REASON, Diagnostics->NpaBeforeTokenReason);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_BEFORE_SAMPLE_REASON, Diagnostics->NpaBeforeSampleReason);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_AFTER_TOKEN_REASON, Diagnostics->NpaAfterTokenReason);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_NPA_AFTER_SAMPLE_REASON, Diagnostics->NpaAfterSampleReason);
+  RpmEbsStore32 (Record + RPM_EBS_HDR_DIAG_RESERVED, Diagnostics->Reserved);
+}
+
+static inline int
+RpmEbsCaptureDiagnosticsValid (
+  const RPM_EBS_DIAGNOSTICS  *Diagnostics
+  )
+{
+  return ((Diagnostics != (const RPM_EBS_DIAGNOSTICS *)0) &&
+          (Diagnostics->Magic == RPM_EBS_DIAG_MAGIC) &&
+          (Diagnostics->Version == RPM_EBS_DIAG_VERSION)) ? 1 : 0;
 }
 
 static inline RPM_EBS_U32

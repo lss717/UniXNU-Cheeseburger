@@ -35,6 +35,7 @@ struct CachedSummary {
     bool slotMagicOk = false;
     bool headerValid = false;
     bool assessmentValid = false;
+    bool diagnosticsPresent = false;
     uint32_t slotLength = 0U;
     uint32_t statusLength = 0U;
     uint32_t slotMagic = 0U;
@@ -42,6 +43,7 @@ struct CachedSummary {
     uint32_t crcActual = 0U;
     uint32_t eventCount = 0U;
     RPM_EBS_HEADER header = {};
+    RPM_EBS_DIAGNOSTICS diagnostics = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_EBS_STATUS status = {};
     RPM_EBS_EVENT events[8] = {};
@@ -101,6 +103,9 @@ static void captureSummary()
             gSummary.headerValid = RpmEbsCaptureReadHeader(gSlotCopy, &gSummary.header) != 0U;
         }
         if (gSummary.headerValid) {
+            RpmEbsCaptureReadDiagnostics(gSlotCopy, &gSummary.diagnostics);
+            gSummary.diagnosticsPresent =
+                RpmEbsCaptureDiagnosticsValid(&gSummary.diagnostics) != 0;
             gSummary.crcExpected = loadLe32(gSlotCopy + RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.crcActual = RpmEbsCrc32(gSlotCopy, RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.assessmentValid = RpmEbsCaptureAssess(
@@ -174,6 +179,23 @@ static void emitSummary()
           unsigned(a.NpaQueuesEmptyObserved), unsigned(a.NpaUnfinishedObserved),
           unsigned(a.NpaCompletedUnretiredObserved), unsigned(a.NpaWaiterActiveObserved),
           unsigned(a.Blockers));
+    if (gSummary.diagnosticsPresent) {
+        const RPM_EBS_DIAGNOSTICS &d = gSummary.diagnostics;
+        IOLog("CB-REBS diag-gate magic=%08x ver=%u flags=%x hits=%u rejects=%u last=%u calls=%u cand=%u rej=%u first=%u mask=%08x blocked=%u filtered=%u\n",
+              unsigned(d.Magic), unsigned(d.Version), unsigned(d.Flags),
+              unsigned(d.GateHits), unsigned(d.GateRejects), unsigned(d.GateLastReject),
+              unsigned(d.AllocHookCalls), unsigned(d.AllocHookCandidates),
+              unsigned(d.AllocHookRejects), unsigned(d.AllocFirstReject),
+              unsigned(d.AllocRejectMask), unsigned(d.AllocBlockedState),
+              unsigned(d.AllocFiltered));
+        IOLog("CB-REBS diag-npa ready=%u failclosed=%u alloc=%u allocfail=%u nextgen=%u nextseq=%u ok=%u failed=%u preTok=%u preSample=%u postTok=%u postSample=%u\n",
+              unsigned(d.TrackerReady), unsigned(d.TrackerFailClosed),
+              unsigned(d.TrackerAllocSuccess), unsigned(d.TrackerAllocFailure),
+              unsigned(d.TrackerNextGeneration), unsigned(d.TrackerNextSequence),
+              unsigned(d.NpaSamplesOk), unsigned(d.NpaSamplesFailed),
+              unsigned(d.NpaBeforeTokenReason), unsigned(d.NpaBeforeSampleReason),
+              unsigned(d.NpaAfterTokenReason), unsigned(d.NpaAfterSampleReason));
+    }
     for (uint32_t i = 0U; i < gSummary.eventCount; ++i) {
         const RPM_EBS_EVENT &ev = gSummary.events[i];
         IOLog("CB-REBS ev seq=%u att=%u stage=%u flags=%04x fail=%u c=%u,%u,%u,%u w=%u m=%u gen=%u seq2=%u\n",
