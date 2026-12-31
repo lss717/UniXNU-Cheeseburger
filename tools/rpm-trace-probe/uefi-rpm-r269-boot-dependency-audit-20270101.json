@@ -1,0 +1,291 @@
+{
+  "round": "R2.69",
+  "schema": 1,
+  "scope": "offline boot-dependency review; no module deletion, no firmware build, no device/RPM/SCM/SSR",
+  "r264_fd": {
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-npa-tracker-20261231\\firmware\\MSM8998PKG_UEFI.fd",
+    "sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "bytes": 6291456,
+    "module_count": 81,
+    "pe_section_count": 78,
+    "dependency_section_count": 58,
+    "glink_ffs_present": true,
+    "npa_ffs_present": true
+  },
+  "protocol_and_depex": {
+    "protocol_guids": {
+      "glink": "3BFCF64D-00CD-41CB-BEA5-A76C3A243DED",
+      "npa": "79D6C870-725E-489E-A0A1-27E7A5D0CB35",
+      "npa_second": "276732AB-BB39-4DCE-B5D9-2746CDD6D518",
+      "clock": "241AFAE6-885F-4F6C-A7EA-C28EAB79C3E5"
+    },
+    "glink_pe_occurrences": [
+      {
+        "ffs_guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+        "pe_section_index": 0,
+        "offset": 36960,
+        "rva_hex": "0x9060"
+      },
+      {
+        "ffs_guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+        "pe_section_index": 0,
+        "offset": 98528,
+        "rva_hex": "0x180e0"
+      }
+    ],
+    "glink_pe_labels": [
+      "GlinkDxe",
+      "NpaDxe"
+    ],
+    "npa_pe_occurrences": [
+      {
+        "ffs_guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+        "pe_section_index": 0,
+        "offset": 98416,
+        "rva_hex": "0x18070"
+      },
+      {
+        "ffs_guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+        "pe_section_index": 0,
+        "offset": 90272,
+        "rva_hex": "0x160a0"
+      },
+      {
+        "ffs_guid": "C44697D5-B4AA-4030-9749-29860844183D",
+        "pe_section_index": 0,
+        "offset": 201184,
+        "rva_hex": "0x311e0"
+      },
+      {
+        "ffs_guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+        "pe_section_index": 0,
+        "offset": 69872,
+        "rva_hex": "0x110f0"
+      },
+      {
+        "ffs_guid": "29B950CF-586D-49EA-9D71-F88645CCDAF6",
+        "pe_section_index": 0,
+        "offset": 25056,
+        "rva_hex": "0x61e0"
+      }
+    ],
+    "npa_pe_labels": [
+      "ClockDxe",
+      "NpaDxe",
+      "PmicDxe",
+      "UniXNUDxe",
+      "UsbConfigDxe"
+    ],
+    "npa_second_pe_occurrences": [
+      {
+        "ffs_guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+        "pe_section_index": 0,
+        "offset": 98432,
+        "rva_hex": "0x18080"
+      }
+    ],
+    "clock_pe_occurrences": [
+      {
+        "ffs_guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+        "pe_section_index": 0,
+        "offset": 90208,
+        "rva_hex": "0x16060"
+      },
+      {
+        "ffs_guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+        "pe_section_index": 0,
+        "offset": 102960,
+        "rva_hex": "0x19230"
+      },
+      {
+        "ffs_guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+        "pe_section_index": 0,
+        "offset": 69888,
+        "rva_hex": "0x11100"
+      }
+    ],
+    "glink_dep_occurrences": [],
+    "npa_dep_occurrences": [],
+    "dep_deadlock_observation": "No dependency section contains the GLINK or NPA protocol GUID; DEPEX does not schedule either by protocol, so absence would manifest as runtime LocateProtocol behavior rather than a DEPEX deadlock."
+  },
+  "module_identity_crosscheck": {
+    "GlinkDxe": {
+      "guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+      "present": true,
+      "pe_hashes": [
+        "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba"
+      ],
+      "matches_r233_A": true
+    },
+    "NpaDxe": {
+      "guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+      "present": true,
+      "pe_hashes": [
+        "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5"
+      ],
+      "matches_r233_A": true
+    },
+    "ClockDxe": {
+      "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+      "present": true,
+      "pe_hashes": [
+        "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6"
+      ],
+      "matches_r233_A": true
+    },
+    "PmicDxe": {
+      "guid": "C44697D5-B4AA-4030-9749-29860844183D",
+      "present": true,
+      "pe_hashes": [
+        "16c722765b9862ca28557ef4510c7d8d1a16830e22d8b02f32eb53ad7f3e236c"
+      ],
+      "matches_r233_A": true
+    },
+    "SPMI": {
+      "guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC",
+      "present": true,
+      "pe_hashes": [
+        "910bb5fc610ba2a56b640827527e8ce51d5b47a6501cad371eba3b3585e2a868"
+      ],
+      "matches_r233_A": true
+    },
+    "SdccDxe": {
+      "guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+      "present": true,
+      "pe_hashes": [
+        "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64"
+      ],
+      "matches_r233_A": true
+    },
+    "SPI": {
+      "guid": "7A32BD23-F735-4F57-AA1A-447D2FE3BE0D",
+      "present": true,
+      "pe_hashes": [
+        "1abe9111e0a517e947e8c8d39c29295638c618f43701c64f8db1670d1356a985"
+      ],
+      "matches_r233_A": true
+    },
+    "UsbConfigDxe": {
+      "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+      "present": true,
+      "pe_hashes": [
+        "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f"
+      ],
+      "matches_r233_A": true
+    }
+  },
+  "source_review": {
+    "available": true,
+    "source_root": "/Users/lss/ios16/r241-uefi-main-699bcf1f/edk2-msm8998-186b2512",
+    "dxe_inc_count": 6,
+    "dxe_inc_with_glink": [
+      "Platforms/Msm8998Binaries/cheeseburger/dxe.inc",
+      "Platforms/Msm8998Binaries/chiron/dxe.inc",
+      "Platforms/Msm8998Binaries/common/dxe.inc",
+      "Platforms/Msm8998Binaries/htc_ocmdtwl/dxe.inc",
+      "Platforms/Msm8998Binaries/joan/dxe.inc",
+      "Platforms/Msm8998Binaries/sagit/dxe.inc"
+    ],
+    "dxe_inc_with_npa": [
+      "Platforms/Msm8998Binaries/cheeseburger/dxe.inc",
+      "Platforms/Msm8998Binaries/chiron/dxe.inc",
+      "Platforms/Msm8998Binaries/common/dxe.inc",
+      "Platforms/Msm8998Binaries/htc_ocmdtwl/dxe.inc",
+      "Platforms/Msm8998Binaries/joan/dxe.inc",
+      "Platforms/Msm8998Binaries/sagit/dxe.inc"
+    ],
+    "all_platform_dxe_include_both": true,
+    "board_dsc_match": true,
+    "board_fdf_match": true,
+    "board_dsc_includes_msm8998_dsc": true,
+    "board_fdf_uses_apriori": true,
+    "board_fdf_uses_dxe_inc": true,
+    "cheeseburger_dxe_has_glink": true,
+    "cheeseburger_dxe_has_npa": true,
+    "cheeseburger_apriori_has_glink": true,
+    "cheeseburger_apriori_has_npa": true,
+    "glink_inf_depex_true": true,
+    "npa_inf_depex_true": true,
+    "board_dsc_or_fdf_has_explicit_glink_npa_pcd_switch": false,
+    "note": "All current Msm8998 platform dxe.inc files include both GlinkDxe and NpaDxe; no board-level no-RPM toggle was found in the cheeseburger DSC/FDF."
+  },
+  "prior_dependency_findings": {
+    "source_report": "tools/rpm-trace-probe/uefi-rpm-r233-audit-20261230.json",
+    "npa_protocol_consumers": [
+      "ClockDxe",
+      "PmicDxe",
+      "UsbConfigDxe",
+      "UniXNUDxe"
+    ],
+    "glink_protocol_consumer": [
+      "NpaDxe"
+    ],
+    "glink_provider": "GlinkDxe",
+    "npa_provider": "NpaDxe",
+    "npa_dependent_critical_modules": [
+      "PmicDxe",
+      "ClockDxe",
+      "UsbConfigDxe"
+    ],
+    "pmic_npa_behavior": "R2.33 reports a static DEBUG assert/self-loop path at PmicDxe 0x13f5c after a failed NPA/GLINK resource lookup; exact runtime PC for the R2.32a B failure was not instrumented.",
+    "clock_npa_behavior": "ClockDxe wraps several NPA calls and skips the vtable path on LocateProtocol failure; missing NPA can silently degrade clock resource setup.",
+    "unixnu_touch_power": "UniXNUDxe handles a failed Npa protocol lookup as a nonfatal path; this does not establish PmicDxe/ClockDxe hardware safety.",
+    "glink_absence_path": "NpaDxe initialization dynamically LocateProtocol(glink); missing Glink follows the R2.33 audited failure path before its EBS callback/NPA protocol installation."
+  },
+  "observed_boot_records": {
+    "a_main": {
+      "classification": "A_main_booted_to_SpringBoard_and_stable_360s; actual_touch_pending_user_confirmation",
+      "booted_to_springboard": true,
+      "a_main_fd": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182"
+    },
+    "b_main": {
+      "classification": "B_main_early_UEFI_stall_no_XNU_COM",
+      "stopped_before_xnu_com": true,
+      "b_main_fd": "d805d900c7a34c965d0e88ae4768472357be3e021e99dec1ecfd1176899d1390",
+      "limits": "Photo last visible UEFI stage around PmicDxe; exact failing instruction/dependency not proven by instrumentation."
+    }
+  },
+  "routes": {
+    "instrumented_handoff": {
+      "feasible_offline": true,
+      "risk": "medium",
+      "removes_known_writer": false,
+      "strength": "uses hash-matched exact PE plus R2.68 record; can distinguish open result, TX publish, wait predicate and post-access in a controlled run",
+      "limits": "requires binary-level passive instrumentation and safe load-time pointer binding; cannot alone prove remote reset or TZ/HYP exclusion"
+    },
+    "minimal_boot_without_glink_npa": {
+      "feasible_now": false,
+      "risk": "high",
+      "removes_known_writer": true,
+      "blocking_evidence": "The only built/tested A-main vs B-main pair (81->79 modules) failed in early UEFI before XNU COM; static dependency graph points to NPA consumers including PmicDxe and ClockDxe, with PmicDxe NPA failure path requiring further offline closure.",
+      "remaining_unknown": "Whether a minimal UEFI path can omit PmicDxe/ClockDxe and their dependent hardware initialization while preserving display, input, storage and payload loading; no verified no-NPA/no-Glink configuration exists."
+    }
+  },
+  "recommendation": {
+    "route": "instrumented_handoff",
+    "r2_70_task": "R2.70: offline exact-PE GlinkDxe load-to-EBS passive instrumentation prototype with safe load-time record binding, instruction-equivalent AArch64 replay, and R2.68 event classification.",
+    "entry_conditions": [
+      "exact GlinkDxe PE hash 7937a8bb...",
+      "no EBS-time Boot Services or allocations",
+      "no extra RX intent, queue write/clear, or SSR",
+      "per-patch register/stack/condition-code equivalence and record coverage proven by host replay"
+    ],
+    "acceptance": [
+      "host replay distinguishes never-open, open-failure with established history, published-incomplete, wait-zero, post-access, and missing/duplicate/out-of-order events",
+      "before/after codes preserve original control flow and return values",
+      "R2.68 record fields have real producers for every required event"
+    ],
+    "stop_conditions": [
+      "no safe load-time pointer binding",
+      "instrumentation changes branch/register/stack semantics or needs Boot Services in EBS",
+      "event coverage cannot distinguish missing records from zero events",
+      "any proposal deletes or alters GlinkDxe/NpaDxe in default boot without a fully revalidated dependency closure"
+    ]
+  },
+  "gates": {
+    "production_enabled": false,
+    "r3_authorized": false,
+    "modules_deleted": false,
+    "firmware_packaged": false
+  }
+}

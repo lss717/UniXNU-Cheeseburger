@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -44,6 +45,22 @@ class R269BootDependencyTests(unittest.TestCase):
         self.assertEqual(refs["glink_dep_occurrences"], [])
         self.assertEqual(refs["npa_dep_occurrences"], [])
         self.assertTrue(all(v["matches_r233_A"] for v in self.report["module_identity_crosscheck"].values()))
+
+    def test_archived_report_contains_real_source_review(self):
+        report_path = ROOT / "tools/rpm-trace-probe/uefi-rpm-r269-boot-dependency-audit-20270101.json"
+        if not report_path.is_file():
+            self.skipTest("archived R2.69 report not present")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        source = report["source_review"]
+        self.assertTrue(source["available"])
+        self.assertEqual(source["dxe_inc_count"], 6)
+        self.assertTrue(source["all_platform_dxe_include_both"])
+        self.assertTrue(source["cheeseburger_dxe_has_glink"])
+        self.assertTrue(source["cheeseburger_dxe_has_npa"])
+        self.assertTrue(source["glink_inf_depex_true"])
+        self.assertTrue(source["npa_inf_depex_true"])
+        self.assertFalse(source["board_dsc_or_fdf_has_explicit_glink_npa_pcd_switch"])
+        self.assertEqual(source["source_root"], "/Users/lss/ios16/r241-uefi-main-699bcf1f/edk2-msm8998-186b2512")
 
     def test_boot_route_evidence_keeps_minimal_removal_unverified(self):
         boot = self.report["observed_boot_records"]
