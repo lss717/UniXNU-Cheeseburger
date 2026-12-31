@@ -22,6 +22,8 @@ HAVE_REPLAY_INPUTS = replay.PE_PATH.is_file() and (WORKSPACE / "img/ab-runs/r233
 
 
 class R270ArchivedReportTests(unittest.TestCase):
+    # Historical artifact from before the R2.71 TX-publish semantics fix.  It
+    # remains readable for audit, but new conclusions must use the R2.71 report.
     REPORT = ROOT / "tools/rpm-trace-probe/uefi-rpm-r270-glink-passive-replay-20270101.json"
 
     def test_archived_replay_report_is_fail_closed(self):
@@ -48,6 +50,28 @@ class R270ArchivedReportTests(unittest.TestCase):
         self.assertFalse(report["gates"]["r3_authorized"])
 
 
+class R271ArchivedReportTests(unittest.TestCase):
+    REPORT = ROOT / "tools/rpm-trace-probe/uefi-rpm-r271-pre-ebs-history-and-tx-semantics-20270102.json"
+
+    def test_corrected_replay_report_does_not_promote_tx_return_zero(self):
+        if not self.REPORT.is_file():
+            self.skipTest("archived R2.71 report not present")
+        report = json.loads(self.REPORT.read_text(encoding="utf-8"))
+        self.assertIn("corrects R2.70", report["round"])
+        self.assertTrue(report["replay_semantics"]["tx_return_zero_is_not_publish_evidence"])
+        self.assertIn("does not prove deployable patch equivalence", report["replay_semantics"]["equivalence_scope"])
+        ev = report["evaluations"]
+        self.assertEqual(ev["replay_tx_return_zero_no_publish"]["tx_published"], 0)
+        self.assertEqual(ev["replay_tx_return_zero_no_publish"]["outcome"], 6)
+        self.assertEqual(ev["replay_tx_return_zero_no_publish"]["local_path_complete"], 0)
+        self.assertEqual(ev["replay_tx_return_zero_no_publish_stalled_unsealed"]["format"], 0)
+        self.assertEqual(ev["synthetic_tx_return_no_publish_evidence"]["tx_published"], 0)
+        self.assertEqual(ev["synthetic_tx_return_no_publish_evidence"]["outcome"], 6)
+        self.assertEqual(report["pre_ebs_history_model"]["status"], "host_only_not_deployed")
+        self.assertFalse(report["pre_ebs_history_model"]["rebs_capture_init_clears_sidecar"])
+        self.assertTrue(report["pre_ebs_history_model"]["single_use_import"])
+
+
 class R270StaticTests(unittest.TestCase):
     def test_budget_and_lifecycle_model_is_fail_closed(self):
         budget = replay.make_event_budget_report()
@@ -70,9 +94,12 @@ class R270StaticTests(unittest.TestCase):
         source = MODULE.read_text(encoding="utf-8")
         self.assertIn("pre_ebs_history_result", source)
         self.assertIn("no deployable firmware", source)
+        self.assertTrue((ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmGlinkPreEbsHistory.h").is_file())
+        self.assertTrue((ROOT / "tests/macos/cheeseburger_rpm_glink_pre_ebs_history.cpp").is_file())
+        self.assertIn("cheeseburger_rpm_glink_pre_ebs_history", (ROOT / "scripts/build-cheeseburger-input.py").read_text(encoding="utf-8"))
 
     def test_record_builders_preserve_header_and_crc(self):
-        for builder in (replay.build_open_failure, replay.build_wait_complete, replay.build_published_unsealed):
+        for builder in (replay.build_open_failure, replay.build_wait_complete, replay.build_tx_return_zero_unsealed):
             record = builder()
             self.assertEqual(len(record), replay.CAPTURE_SIZE)
             self.assertEqual(record[:4], b"REBS")
@@ -82,7 +109,7 @@ class R270StaticTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", record, replay.LAST_SUCCESS_OFF)[0], 1)
         self.assertEqual(struct.unpack_from("<I", record, replay.CRC_OFF)[0],
                          __import__("zlib").crc32(record[:replay.CRC_OFF]) & 0xffffffff)
-        unsealed = replay.build_published_unsealed()
+        unsealed = replay.build_tx_return_zero_unsealed()
         self.assertEqual(struct.unpack_from("<I", unsealed, 12)[0], 1)
 
 
@@ -93,16 +120,25 @@ class R270ReplayTests(unittest.TestCase):
         rows = {r["name"]: r for r in result["scenarios"]}
         self.assertEqual(rows["cleanup_open_failure"]["passive_event_stages"], [0x100, 0x101, 0x105])
         self.assertEqual(rows["cleanup_open_failure"]["passive"]["open_failures"], 1)
-        self.assertEqual(rows["wait_local_complete"]["passive_event_stages"],
-                         [0x100, 0x101, 0x102, 0x103, 0x105])
-        self.assertEqual(rows["wait_local_complete"]["passive"]["wait_scans"], 1)
-        self.assertEqual(rows["wait_local_complete"]["passive"]["zero_seen"], 1)
-        self.assertEqual(rows["published_stalled"]["passive_event_stages"],
-                         [0x100, 0x101, 0x102, 0x103])
-        self.assertTrue(rows["published_stalled"]["passive"]["stalled"])
-        self.assertFalse(rows["published_stalled"]["passive"]["returned"])
+        quiet = rows["tx_return_zero_no_publish_evidence"]
+        self.assertEqual(quiet["passive_event_stages"], [0x100, 0x101, 0x102, 0x103, 0x105])
+        self.assertEqual(quiet["passive"]["tx_return_zero_calls"], 1)
+        self.assertEqual(quiet["passive"]["tx_publish_observed"], 0)
+        self.assertEqual(quiet["passive"]["tx_published"], 0)
+        self.assertEqual(quiet["tx_return_semantics"], "stub_return_zero_is_not_publish_evidence")
+        tx_event = next(e for e in quiet["passive"]["events"] if e["stage"] == 0x102)
+        self.assertEqual(tx_event["payload"][1], 0)
+        self.assertEqual(tx_event["flags"] & replay.FLAG_TX_PUBLISHED, 0)
+        self.assertEqual(quiet["passive"]["wait_scans"], 1)
+        self.assertEqual(quiet["passive"]["zero_seen"], 1)
+        stalled = rows["tx_return_zero_no_publish_stalled"]
+        self.assertEqual(stalled["passive_event_stages"], [0x100, 0x101, 0x102, 0x103])
+        self.assertEqual(stalled["passive"]["tx_published"], 0)
+        self.assertTrue(stalled["passive"]["stalled"])
+        self.assertFalse(stalled["passive"]["returned"])
         for row in rows.values():
-            self.assertTrue(row["same_non_record_state"], row["name"])
+            self.assertTrue(row["same_simulated_non_record_state"], row["name"])
+            self.assertIn("Unicorn model only", row["equivalence_scope"])
 
 
 if __name__ == "__main__":

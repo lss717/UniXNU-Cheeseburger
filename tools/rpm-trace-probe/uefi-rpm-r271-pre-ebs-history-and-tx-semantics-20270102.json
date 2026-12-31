@@ -1,0 +1,685 @@
+{
+  "round": "R2.71 (corrects R2.70 replay TX-publish semantics)",
+  "schema": 1,
+  "scope": "offline exact-PE passive replay model plus host-only pre-EBS history model; no deployable firmware, no default modification, no device",
+  "pe": {
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r233-uefi-rpm-handoff-audit-20261230\\binaries\\GlinkDxe.efi",
+    "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "exact_bytes": {
+      "all_expected_words_match": true,
+      "checked_count": 15,
+      "mismatches": {}
+    }
+  },
+  "lifecycle_and_capacity": {
+    "order": [
+      "CoreInitializeEventServices -> RpmEbsR239EarlyInit: nonce generated, 4608 B record allocated and zeroed, protocol installed; header is not REBS yet",
+      "DXE drivers load including GlinkDxe; any pre-EBS history written into the record would be zeroed later",
+      "CoreTerminateMemoryMap succeeds -> RpmEbsR239BeginEbs: RpmEbsCaptureInit zeros the whole 4608 B record and writes REBS header; mRpmEbsAttempt=1 and BeginAttempt appends ATTEMPT_BEGIN",
+      "EBS callbacks: GLINK_BEFORE -> cleanup body -> PROBE events -> PROBE_EXIT -> GLINK_AFTER -> RpmEbsR239FinishEbs appends EBS_SUCCESS and seals"
+    ],
+    "pre_ebs_history_result": "HISTORY_UNKNOWN in the current REBS container: current EarlyInit zeroing + BeginEbs RpmEbsCaptureInit wipe means pre-EBS history does not survive there. R2.71 adds a host-only, preallocated sidecar model (RpmGlinkPreEbsHistory.h) that survives this clear and is imported once through PROBE_ENTER; it is not wired into firmware and does not prove load-time binding.",
+    "coverage_window": "Inside GlinkDxe 0x4c18 cleanup callback only, from entry through callback return. GLINK_BEFORE/AFTER are DxeCore envelope events outside the body; post-return local access and other module/TZ/HYP accesses are outside this window and remain unknown.",
+    "budget": {
+      "existing_events_per_attempt": 6,
+      "added_custom_events_per_attempt": 6,
+      "total_events_per_full_attempt": 12,
+      "capacity_events": 32,
+      "max_full_attempts_without_overflow": 2,
+      "rows": [
+        {
+          "attempts_requested": 1,
+          "event_count": 12,
+          "capture_failures": 0,
+          "attempts_used": 1,
+          "last_success_attempt": 1,
+          "next_sequence": 13,
+          "fits_without_overflow": true
+        },
+        {
+          "attempts_requested": 2,
+          "event_count": 24,
+          "capture_failures": 0,
+          "attempts_used": 2,
+          "last_success_attempt": 2,
+          "next_sequence": 25,
+          "fits_without_overflow": true
+        },
+        {
+          "attempts_requested": 3,
+          "event_count": 32,
+          "capture_failures": 1,
+          "attempts_used": 3,
+          "last_success_attempt": 0,
+          "next_sequence": 33,
+          "fits_without_overflow": false
+        },
+        {
+          "attempts_requested": 4,
+          "event_count": 32,
+          "capture_failures": 1,
+          "attempts_used": 3,
+          "last_success_attempt": 0,
+          "next_sequence": 33,
+          "fits_without_overflow": false
+        }
+      ],
+      "overflow_semantics": "Append event refuses the 33rd write, sets CaptureFailures OVERFLOW, leaves prior bytes untouched; R2.69 evaluator sets FormatValid=0/conflict and never reports completion.",
+      "actual_current_glue": "RpmEbsR239BeginEbs sets mRpmEbsAttempt=1 and is guarded by active/sealed/closed; the current R2.64 producer has one attempt, 12 events total, 20 slots free. The 1-4 attempt table describes generic record/retry capacity, not a current retry loop.",
+      "full_slot_probe": {
+        "filled_event_count": 32,
+        "thirty_third_accepted": false,
+        "event_array_unchanged_after_overflow": true,
+        "capture_failures_after_overflow": 1
+      }
+    }
+  },
+  "replay": {
+    "scenarios": [
+      {
+        "name": "cleanup_open_failure",
+        "original": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 1,
+          "tx_attempts": 0,
+          "tx_return_zero_calls": 0,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 0,
+          "zero_seen": 0
+        },
+        "passive": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 1,
+          "tx_attempts": 0,
+          "tx_return_zero_calls": 0,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 0,
+          "zero_seen": 0,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 262144,
+              "payload": [
+                1,
+                1,
+                54,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 261,
+              "flags": 67174400,
+              "payload": [
+                1,
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "tx_return_semantics": "stub_return_zero_is_not_publish_evidence",
+        "same_simulated_non_record_state": true,
+        "same_non_record_state": true,
+        "equivalence_scope": "Unicorn model only; Python hooks do not alter simulated CPU/stack/image memory and are not equivalent to a deployable firmware patch",
+        "passive_event_stages": [
+          256,
+          257,
+          261
+        ]
+      },
+      {
+        "name": "tx_return_zero_no_publish_evidence",
+        "original": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_return_zero_calls": 1,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 1,
+          "zero_seen": 1
+        },
+        "passive": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_return_zero_calls": 1,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 1,
+          "zero_seen": 1,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 786432,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 258,
+              "flags": 33554432,
+              "payload": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 259,
+              "flags": 39845888,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 261,
+              "flags": 67174400,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                1,
+                1,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "tx_return_semantics": "stub_return_zero_is_not_publish_evidence",
+        "same_simulated_non_record_state": true,
+        "same_non_record_state": true,
+        "equivalence_scope": "Unicorn model only; Python hooks do not alter simulated CPU/stack/image memory and are not equivalent to a deployable firmware patch",
+        "passive_event_stages": [
+          256,
+          257,
+          258,
+          259,
+          261
+        ]
+      },
+      {
+        "name": "tx_return_zero_no_publish_stalled",
+        "original": {
+          "returned": false,
+          "stalled": true,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_return_zero_calls": 1,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 3,
+          "zero_seen": 0
+        },
+        "passive": {
+          "returned": false,
+          "stalled": true,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_return_zero_calls": 1,
+          "tx_publish_observed": 0,
+          "tx_published": 0,
+          "wait_scans": 3,
+          "zero_seen": 0,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 786432,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 258,
+              "flags": 33554432,
+              "payload": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "stage": 259,
+              "flags": 35651584,
+              "payload": [
+                3,
+                0,
+                0,
+                8,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ]
+        },
+        "tx_return_semantics": "stub_return_zero_is_not_publish_evidence",
+        "same_simulated_non_record_state": true,
+        "same_non_record_state": true,
+        "equivalence_scope": "Unicorn model only; Python hooks do not alter simulated CPU/stack/image memory and are not equivalent to a deployable firmware patch",
+        "passive_event_stages": [
+          256,
+          257,
+          258,
+          259
+        ]
+      }
+    ]
+  },
+  "replay_semantics": {
+    "tx_return_zero_is_not_publish_evidence": true,
+    "tx_stub_source": "Unicorn Python hooks replace GlinkDxe call targets; they are not actual firmware instrumentation",
+    "publish_field_limits": "The passive model leaves TX published=0 because the replay has no independent FIFO publication observation. Explicit synthetic records set tx_published=1 only to exercise the evaluator and are labelled synthetic.",
+    "equivalence_scope": "same_non_record_state compares simulated CPU/stack/image bytes inside the Unicorn model only; it does not prove deployable patch equivalence."
+  },
+  "pre_ebs_history_model": {
+    "header": "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmGlinkPreEbsHistory.h",
+    "host_test": "tests/macos/cheeseburger_rpm_glink_pre_ebs_history.cpp",
+    "status": "host_only_not_deployed",
+    "separate_from_rebs": true,
+    "rebs_capture_init_clears_sidecar": false,
+    "required_bind_point": "before the first related GlinkDxe access and before RpmEbsCaptureInit",
+    "required_freeze_point": "after CoreTerminateMemoryMap succeeds and immediately before RpmEbsCaptureInit clears the REBS record",
+    "single_use_import": true,
+    "unknown_limits": [
+      "no actual load-time pointer binding or reserved-memory ownership proof",
+      "no production producer in DxeCore or GlinkDxe",
+      "no proof that all pre-EBS accesses were observed; missing history remains UNKNOWN"
+    ]
+  },
+  "evaluations": {
+    "replay_open_failure": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 3,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 1,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_tx_return_zero_no_publish": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 6,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_tx_return_zero_no_publish_stalled_unsealed": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_interrupted_unsealed": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_timeout_published_incomplete": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 4,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_cleanup_only": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 7,
+      "blockers": 12288,
+      "history": 1,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 1,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_tx_return_no_publish_evidence": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 6,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_missing_before": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 768,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_wrong_identity": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 16,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_out_of_order": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 320,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_post_access": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 5,
+      "blockers": 14592,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 1,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_capture_overflow": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 320,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_1": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 448,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 0,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_2": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 448,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 0,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_3": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_4": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    }
+  },
+  "interpretation": {
+    "replay_records_are_model_only": true,
+    "actual_binary_patch_deployed": false,
+    "device_measurements_present": false,
+    "fifo_indices_source": "synthetic Unicorn memory model, not a device sample",
+    "pre_ebs_history_preserved_in_rebs": false,
+    "pre_ebs_history_sidecar_model_present": true,
+    "pre_ebs_history_sidecar_deployed": false,
+    "binding_blocker": "No proven load-time pointer binding from DxeCore record to GlinkDxe private memory; replay models the observer at exact instruction addresses and does not emit a deployable patch.",
+    "outcome_limits": [
+      "open failure can be classified CLEANUP_OPEN_FAILED (HistoryState=UNKNOWN)",
+      "a Simulated TX return of zero without an independent publication observation remains tx_published=0; local completion is not inferred from the return value",
+      "local wait completion with HistoryState=UNKNOWN remains INSUFFICIENT_EVIDENCE with LocalPathComplete=1, not ESTABLISHED_LOCAL_COMPLETE or CLEANUP_ONLY",
+      "stalled published wait cannot produce a sealed passive record because original callback has no timeout; partial/unsealed record is rejected",
+      "cleanup-only and established-history outcomes require the separate pre-EBS history mechanism; the host model can produce them only in offline tests, not from this replay",
+      "post-return access is outside the callback-local observation window and remains unknown"
+    ]
+  },
+  "gates": {
+    "production_enabled": false,
+    "r3_authorized": false,
+    "remote_reset_proven": false,
+    "global_exclusion_proven": false
+  }
+}

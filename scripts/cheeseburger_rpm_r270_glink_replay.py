@@ -316,7 +316,8 @@ def build_open_failure(include_before: bool = True) -> bytes:
 def build_wait_complete(history: int = HISTORY_UNKNOWN, prior: int = 0,
                         timeout: bool = False, post: bool = False,
                         include_before: bool = True, include_open: bool = True,
-                        wrong_hash: bool = False, reorder: bool = False) -> bytes:
+                        wrong_hash: bool = False, reorder: bool = False,
+                        tx_published: int = 0) -> bytes:
     rb = RecordBuilder()
     if wrong_hash: rb.buf[GLINK_SHA_OFF:GLINK_SHA_OFF + 32] = bytes([0xA5] * 32)
     rb.begin_attempt(1, 100)
@@ -326,20 +327,20 @@ def build_wait_complete(history: int = HISTORY_UNKNOWN, prior: int = 0,
     if reorder:
         ev_wait(rb, 1, 0 if timeout else 1, 1 if timeout else 0, 0x8 if timeout else 0,
                 [0, 0, 0, 8] if timeout else [0, 0, 0, 0])
-        ev_tx(rb, 1, 1, 0, [0, 0, 0, 0])
+        ev_tx(rb, 1, tx_published, 0, [0, 0, 0, 0])
     else:
-        ev_tx(rb, 1, 1, 0, [0, 0, 0, 0])
+        ev_tx(rb, 1, tx_published, 0, [0, 0, 0, 0])
         ev_wait(rb, 1, 0 if timeout else 1, 1 if timeout else 0, 0x8 if timeout else 0,
                 [0, 0, 0, 8] if timeout else [0, 0, 0, 0])
     if post: ev_post(rb, 1, [0, 0, 0, 1])
-    ev_exit(rb, 1, 1 if include_open else 0, 0, 1, 1, 0 if timeout else 1, 1 if post else 0)
+    ev_exit(rb, 1, 1 if include_open else 0, 0, tx_published, 1, 0 if timeout else 1, 1 if post else 0)
     standard_after(rb, 1, 170); rb.finish_attempt(1, True, 180); rb.seal()
     return bytes(rb.buf)
 
 
-def build_published_unsealed() -> bytes:
+def build_tx_return_zero_unsealed() -> bytes:
     rb = RecordBuilder(); rb.begin_attempt(1, 100); standard_before(rb, 1, 110)
-    ev_enter(rb); ev_open(rb, 1, 1, 0, 0); ev_tx(rb, 1, 1, 0, [0, 0, 0, 0])
+    ev_enter(rb); ev_open(rb, 1, 1, 0, 0); ev_tx(rb, 1, 0, 0, [0, 0, 0, 0])
     ev_wait(rb, 3, 0, 0, 0x8, [0, 0, 0, 8])
     return bytes(rb.buf)
 
@@ -368,8 +369,8 @@ class Scenario:
 
 SCENARIOS = [
     Scenario("cleanup_open_failure", 0x36, [], [], 0),
-    Scenario("wait_local_complete", 0, [0], [[0, 0, 0, 0]], 1),
-    Scenario("published_stalled", 0, [0], [[0, 0, 0, 1]], 3, True),
+    Scenario("tx_return_zero_no_publish_evidence", 0, [0], [[0, 0, 0, 0]], 1),
+    Scenario("tx_return_zero_no_publish_stalled", 0, [0], [[0, 0, 0, 1]], 3, True),
 ]
 
 
@@ -396,7 +397,9 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
     state: dict[str, Any] = {
         "returned": False, "stalled": False, "open_calls": 0,
         "open_failures": 0, "open_result": scenario.open_result & 0xFFFFFFFF,
-        "tx_attempts": 0, "tx_failures": 0, "tx_published": 0,
+        "tx_attempts": 0, "tx_failures": 0, "tx_return_zero_calls": 0,
+        "tx_publish_observed": 0, "tx_published": 0,
+        "tx_return_semantics": "stub_return_only_not_publish_evidence",
         "wait_scans": 0, "zero_seen": 0, "indices": [0, 0, 0, 0],
         "events": [], "stop_pc": None,
     }
@@ -452,14 +455,17 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
             result = uc_obj.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF
             state["tx_attempts"] += 1
             if result == 0:
-                state["tx_published"] = 1
+                # The Unicorn TX callee is a stub.  A zero return only proves
+                # this simulated call returned zero; it is not a FIFO-local
+                # publish observation.  Never set tx_published here.
+                state["tx_return_zero_calls"] += 1
                 state["indices"] = scenario.wait_indices[0] if scenario.wait_indices else [0, 0, 0, 0]
                 set_indices(state["indices"])
                 if observe and not tx_event_emitted:
                     tx_event_emitted = True
                     append_obs(STAGE_TX_PUBLISH,
-                               [state["tx_attempts"], 1, 0, state["tx_failures"]] + state["indices"],
-                               FLAG_INDEX_SNAPSHOT_VALID | FLAG_TX_PUBLISHED)
+                               [state["tx_attempts"], 0, 0, state["tx_failures"]] + state["indices"],
+                               FLAG_INDEX_SNAPSHOT_VALID)
             else:
                 state["tx_failures"] += 1
             return
@@ -539,9 +545,12 @@ def run_replay() -> dict[str, Any]:
         )
         rows.append({
             "name": sc.name,
-            "original": {k: original[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_published", "wait_scans", "zero_seen")},
-            "passive": {k: passive[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_published", "wait_scans", "zero_seen", "events")},
+            "original": {k: original[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen")},
+            "passive": {k: passive[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen", "events")},
+            "tx_return_semantics": "stub_return_zero_is_not_publish_evidence",
+            "same_simulated_non_record_state": same,
             "same_non_record_state": same,
+            "equivalence_scope": "Unicorn model only; Python hooks do not alter simulated CPU/stack/image memory and are not equivalent to a deployable firmware patch",
             "passive_event_stages": [e["stage"] for e in passive["events"]],
         })
     return {"scenarios": rows}
@@ -623,16 +632,17 @@ def main() -> int:
     budget = make_event_budget_report()
     records = {
         "replay_open_failure": build_open_failure(),
-        "replay_wait_local_complete": build_wait_complete(),
-        "replay_published_stalled_unsealed": build_published_unsealed(),
+        "replay_tx_return_zero_no_publish": build_wait_complete(tx_published=0),
+        "replay_tx_return_zero_no_publish_stalled_unsealed": build_tx_return_zero_unsealed(),
         "replay_interrupted_unsealed": build_interrupted_unsealed(),
-        "synthetic_timeout_published_incomplete": build_wait_complete(timeout=True),
-        "synthetic_cleanup_only": build_wait_complete(history=HISTORY_NONE_OBSERVED, prior=0),
-        "synthetic_missing_before": build_wait_complete(include_before=False),
-        "synthetic_wrong_identity": build_wait_complete(wrong_hash=True),
-        "synthetic_out_of_order": build_wait_complete(reorder=True),
-        "synthetic_post_access": build_wait_complete(post=True),
-        "synthetic_capture_overflow": mark_capture_failure(build_wait_complete(), 1),
+        "synthetic_timeout_published_incomplete": build_wait_complete(timeout=True, tx_published=1),
+        "synthetic_cleanup_only": build_wait_complete(history=HISTORY_NONE_OBSERVED, prior=0, tx_published=1),
+        "synthetic_tx_return_no_publish_evidence": build_wait_complete(tx_published=0),
+        "synthetic_missing_before": build_wait_complete(include_before=False, tx_published=1),
+        "synthetic_wrong_identity": build_wait_complete(wrong_hash=True, tx_published=1),
+        "synthetic_out_of_order": build_wait_complete(reorder=True, tx_published=1),
+        "synthetic_post_access": build_wait_complete(post=True, tx_published=1),
+        "synthetic_capture_overflow": mark_capture_failure(build_wait_complete(tx_published=1), 1),
     }
     if args.record_dir:
         args.record_dir.mkdir(parents=True, exist_ok=True)
@@ -646,9 +656,9 @@ def main() -> int:
         rb.seal()
         evaluations[f"budget_attempts_{attempts}"] = assess_record(args.assessor, bytes(rb.buf))
     report = {
-        "round": "R2.70",
+        "round": "R2.71 (corrects R2.70 replay TX-publish semantics)",
         "schema": 1,
-        "scope": "offline exact-PE passive replay model; no deployable firmware, no default modification, no device",
+        "scope": "offline exact-PE passive replay model plus host-only pre-EBS history model; no deployable firmware, no default modification, no device",
         "pe": {"path": str(PE_PATH), "sha256": pe_hash, "exact_bytes": verify_exact_bytes(sections)},
         "lifecycle_and_capacity": {
             "order": [
@@ -657,24 +667,48 @@ def main() -> int:
                 "CoreTerminateMemoryMap succeeds -> RpmEbsR239BeginEbs: RpmEbsCaptureInit zeros the whole 4608 B record and writes REBS header; mRpmEbsAttempt=1 and BeginAttempt appends ATTEMPT_BEGIN",
                 "EBS callbacks: GLINK_BEFORE -> cleanup body -> PROBE events -> PROBE_EXIT -> GLINK_AFTER -> RpmEbsR239FinishEbs appends EBS_SUCCESS and seals",
             ],
-            "pre_ebs_history_result": "HISTORY_UNKNOWN: current EarlyInit zeroing + BeginEbs RpmEbsCaptureInit wipe means no pre-EBS history survives in the current REBS record. HISTORY_NONE/ESTABLISHED cannot be asserted without a separate persistent history store.",
+            "pre_ebs_history_result": "HISTORY_UNKNOWN in the current REBS container: current EarlyInit zeroing + BeginEbs RpmEbsCaptureInit wipe means pre-EBS history does not survive there. R2.71 adds a host-only, preallocated sidecar model (RpmGlinkPreEbsHistory.h) that survives this clear and is imported once through PROBE_ENTER; it is not wired into firmware and does not prove load-time binding.",
             "coverage_window": "Inside GlinkDxe 0x4c18 cleanup callback only, from entry through callback return. GLINK_BEFORE/AFTER are DxeCore envelope events outside the body; post-return local access and other module/TZ/HYP accesses are outside this window and remain unknown.",
             "budget": budget,
         },
         "replay": replay,
+        "replay_semantics": {
+            "tx_return_zero_is_not_publish_evidence": True,
+            "tx_stub_source": "Unicorn Python hooks replace GlinkDxe call targets; they are not actual firmware instrumentation",
+            "publish_field_limits": "The passive model leaves TX published=0 because the replay has no independent FIFO publication observation. Explicit synthetic records set tx_published=1 only to exercise the evaluator and are labelled synthetic.",
+            "equivalence_scope": "same_non_record_state compares simulated CPU/stack/image bytes inside the Unicorn model only; it does not prove deployable patch equivalence.",
+        },
+        "pre_ebs_history_model": {
+            "header": "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmGlinkPreEbsHistory.h",
+            "host_test": "tests/macos/cheeseburger_rpm_glink_pre_ebs_history.cpp",
+            "status": "host_only_not_deployed",
+            "separate_from_rebs": True,
+            "rebs_capture_init_clears_sidecar": False,
+            "required_bind_point": "before the first related GlinkDxe access and before RpmEbsCaptureInit",
+            "required_freeze_point": "after CoreTerminateMemoryMap succeeds and immediately before RpmEbsCaptureInit clears the REBS record",
+            "single_use_import": True,
+            "unknown_limits": [
+                "no actual load-time pointer binding or reserved-memory ownership proof",
+                "no production producer in DxeCore or GlinkDxe",
+                "no proof that all pre-EBS accesses were observed; missing history remains UNKNOWN",
+            ],
+        },
         "evaluations": evaluations,
         "interpretation": {
             "replay_records_are_model_only": True,
             "actual_binary_patch_deployed": False,
             "device_measurements_present": False,
             "fifo_indices_source": "synthetic Unicorn memory model, not a device sample",
-            "pre_ebs_history_preserved": False,
+            "pre_ebs_history_preserved_in_rebs": False,
+            "pre_ebs_history_sidecar_model_present": True,
+            "pre_ebs_history_sidecar_deployed": False,
             "binding_blocker": "No proven load-time pointer binding from DxeCore record to GlinkDxe private memory; replay models the observer at exact instruction addresses and does not emit a deployable patch.",
             "outcome_limits": [
                 "open failure can be classified CLEANUP_OPEN_FAILED (HistoryState=UNKNOWN)",
+                "a Simulated TX return of zero without an independent publication observation remains tx_published=0; local completion is not inferred from the return value",
                 "local wait completion with HistoryState=UNKNOWN remains INSUFFICIENT_EVIDENCE with LocalPathComplete=1, not ESTABLISHED_LOCAL_COMPLETE or CLEANUP_ONLY",
                 "stalled published wait cannot produce a sealed passive record because original callback has no timeout; partial/unsealed record is rejected",
-                "cleanup-only and established-history outcomes require a future persistent pre-EBS history mechanism and cannot be claimed from this replay",
+                "cleanup-only and established-history outcomes require the separate pre-EBS history mechanism; the host model can produce them only in offline tests, not from this replay",
                 "post-return access is outside the callback-local observation window and remains unknown",
             ],
         },
