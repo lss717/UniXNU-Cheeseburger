@@ -1,0 +1,337 @@
+{
+  "schema": 1,
+  "round": "R2.72",
+  "scope": "offline isolated A-main DxeCore diagnostic integration; no packaging into boot.img, no device, no MMIO/RPM/SCM/SSR",
+  "source": {
+    "ok": true,
+    "checks": {
+      "early_init_boot_model": true,
+      "load_image_bind_arm": true,
+      "unload_invalidates_binding": true,
+      "glink_before_then_wrapper_probe": true,
+      "freeze_before_import": true,
+      "wrapper_only_flag_and_origin": true,
+      "duplicate_import_guard": true,
+      "no_fake_producer_connection": true,
+      "no_fake_open_close_events": true,
+      "patcher_copies_sidecar_headers": true,
+      "patcher_is_dxecore_only": true,
+      "history_producer_required": true,
+      "wrapper_cannot_claim_coverage": true
+    },
+    "files": {
+      "glue_sha256": "fe9dd14478ad65b22e90a413fb026beaed1258e92d04714b1fa9c3b3942b4dce",
+      "patcher_sha256": "c7d06c0b7664b46a97c85e94e938d5b57d509cd003f8ba640147b5bfa348ea35",
+      "history_header_sha256": "1202fff3bd338de8e46cbae1e6d5b0037188083b0c3701190e31dac272d583b6",
+      "record_header_sha256": "d3189428213a6da797283ca3fb1bbd9c7d2ae8bf52bc5e818faa10d7a4687891"
+    }
+  },
+  "fd": {
+    "path": "/Users/lss/ios16/r272-pre-ebs-history-20270102/firmware/MSM8998PKG_UEFI.fd",
+    "sha256": "d57fba9f19ff7798d752949dd94d00564e2a70a4812b2c9cd0b2cacdf7b97c49",
+    "bytes": 6291456,
+    "module_count": 81,
+    "module_count_is_81": true,
+    "targets": {
+      "DALSys": {
+        "bytes": 188416,
+        "sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673",
+        "size_matches": true,
+        "sha_matches": true
+      },
+      "NpaDxe": {
+        "bytes": 110592,
+        "sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+        "size_matches": true,
+        "sha_matches": true
+      },
+      "GlinkDxe": {
+        "bytes": 49152,
+        "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+        "size_matches": true,
+        "sha_matches": true
+      }
+    },
+    "targets_unchanged": true,
+    "dxecore_pe_sha256": "ce326815fc561cf68248519979cf6077d011329612fe1a624eb549afdb61b377",
+    "dxecore_pe_bytes": 364544
+  },
+  "build_log_excerpt": [
+    "FVMAIN [99%Full] 6706496 (0x665540) total, 6706488 (0x665538) used, 8 (0x8) free",
+    "FVMAIN_COMPACT [20%Full] 6258688 (0x5f8000) total, 1303608 (0x13e438) used, 4955080 (0x4b9bc8) free"
+  ],
+  "host": {
+    "attempted": true,
+    "compiler": [
+      "xcrun",
+      "clang++"
+    ],
+    "history_model": {
+      "build": {
+        "cmd": [
+          "xcrun",
+          "clang++",
+          "-std=c++17",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-null-arithmetic",
+          "-Wno-unused-function",
+          "-I",
+          "/Users/lss/ios16/UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver",
+          "/Users/lss/ios16/UniXNU/tests/macos/cheeseburger_rpm_glink_pre_ebs_history.cpp",
+          "-o",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-ufwc6cz9/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "",
+        "stderr": ""
+      },
+      "run": {
+        "cmd": [
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-ufwc6cz9/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "PASS: R2.71/R2.72 pre-EBS history model\n",
+        "stderr": ""
+      },
+      "ok": true
+    },
+    "handoff_record": {
+      "build": {
+        "cmd": [
+          "xcrun",
+          "clang++",
+          "-std=c++17",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-null-arithmetic",
+          "-Wno-unused-function",
+          "-I",
+          "/Users/lss/ios16/UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver",
+          "/Users/lss/ios16/UniXNU/tests/macos/cheeseburger_rpm_glink_handoff_record.cpp",
+          "-o",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-8uzfp5lj/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "",
+        "stderr": ""
+      },
+      "run": {
+        "cmd": [
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-8uzfp5lj/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "PASS: R2.68\nPASS: R2.69\n",
+        "stderr": ""
+      },
+      "ok": true
+    },
+    "dxecore_wiring": {
+      "build": {
+        "cmd": [
+          "xcrun",
+          "clang++",
+          "-std=c++17",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-null-arithmetic",
+          "-Wno-unused-function",
+          "-I",
+          "/Users/lss/ios16/UniXNU/tests/macos/r244_stubs",
+          "-I",
+          "/Users/lss/ios16/UniXNU/tools/rpm-trace-probe/uefi-r272",
+          "-I",
+          "/Users/lss/ios16/UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver",
+          "/Users/lss/ios16/UniXNU/tests/macos/cheeseburger_rpm_r272_pre_ebs_integration.cpp",
+          "-o",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-77tyh8ej/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "",
+        "stderr": ""
+      },
+      "run": {
+        "cmd": [
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-77tyh8ej/host-test",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-modules-6ffvko75"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "PASS: R2.72 isolated DxeCore pre-EBS wiring\n",
+        "stderr": ""
+      },
+      "ok": true
+    },
+    "history_model_asan_ubsan": {
+      "build": {
+        "cmd": [
+          "xcrun",
+          "clang++",
+          "-std=c++17",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-null-arithmetic",
+          "-Wno-unused-function",
+          "-O1",
+          "-g",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "-I",
+          "/Users/lss/ios16/UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver",
+          "/Users/lss/ios16/UniXNU/tests/macos/cheeseburger_rpm_glink_pre_ebs_history.cpp",
+          "-o",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-qybiz57i/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "",
+        "stderr": ""
+      },
+      "run": {
+        "cmd": [
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-qybiz57i/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "PASS: R2.71/R2.72 pre-EBS history model\n",
+        "stderr": ""
+      },
+      "ok": true
+    },
+    "dxecore_wiring_asan_ubsan": {
+      "build": {
+        "cmd": [
+          "xcrun",
+          "clang++",
+          "-std=c++17",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-null-arithmetic",
+          "-Wno-unused-function",
+          "-O1",
+          "-g",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "-I",
+          "/Users/lss/ios16/UniXNU/tests/macos/r244_stubs",
+          "-I",
+          "/Users/lss/ios16/UniXNU/tools/rpm-trace-probe/uefi-r272",
+          "-I",
+          "/Users/lss/ios16/UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver",
+          "/Users/lss/ios16/UniXNU/tests/macos/cheeseburger_rpm_r272_pre_ebs_integration.cpp",
+          "-o",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-nx9i_2a4/host-test"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "",
+        "stderr": ""
+      },
+      "run": {
+        "cmd": [
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-audit-nx9i_2a4/host-test",
+          "/var/folders/kg/lm4yl5_s4wg_wzqmmz7nblbr0000gn/T/r272-modules-6ffvko75"
+        ],
+        "exit": 0,
+        "ok": true,
+        "stdout": "PASS: R2.72 isolated DxeCore pre-EBS wiring\n",
+        "stderr": ""
+      },
+      "ok": true
+    },
+    "ok": true
+  },
+  "compiled_dxecore": {
+    "dxecore_efi_provided": true,
+    "dxecore_debug_provided": true,
+    "embedded_pe_sha256": "ce326815fc561cf68248519979cf6077d011329612fe1a624eb549afdb61b377",
+    "embedded_pe_bytes": 364544,
+    "dxecore_efi_sha256": "ce326815fc561cf68248519979cf6077d011329612fe1a624eb549afdb61b377",
+    "dxecore_efi_matches_embedded_pe": true,
+    "dxecore_debug_sha256": "ce86cfdababfef05eaed95f41bd26eef9fdd1d57913386af651fa6966b7e967a",
+    "tools_available": true,
+    "nm_returncode": 0,
+    "required_symbols": {
+      "RpmEbsR239EarlyInit": "0000000000003e30",
+      "RpmEbsR239ObserveLoadedImage": "00000000000043c0",
+      "RpmEbsR239BeginEbs": "0000000000005890",
+      "RpmEbsR239InvokeNotify": "0000000000006c20",
+      "RpmGlinkHandoffAppendEvent": "0000000000008690",
+      "RpmGlinkPreEbsHistoryBindingMatches": "0000000000008430",
+      "RpmGlinkPreEbsHistoryState": "0000000000008540",
+      "mRpmEbsGlinkPreHistory": "000000000003bc90",
+      "mRpmEbsGlinkHistoryImportCalls": "000000000003c194",
+      "mRpmEbsGlinkHistoryImportSuccess": "000000000003c19c"
+    },
+    "required_symbols_present": true,
+    "objdump_returncode": 0,
+    "disassembly_function_names": [
+      "RpmEbsR239BeginEbs",
+      "RpmEbsR239EarlyInit",
+      "RpmEbsR239InvokeNotify",
+      "RpmEbsR239ObserveLoadedImage"
+    ],
+    "instruction_evidence": {
+      "early_references_sidecar": true,
+      "observe_loaded_references_sidecar": true,
+      "begin_does_not_directly_freeze_sidecar": true,
+      "invoke_references_sidecar": true,
+      "invoke_calls_handoff_append": true,
+      "invoke_checks_binding": true,
+      "invoke_checks_state": true,
+      "invoke_tracks_import_count": true,
+      "invoke_tracks_import_success": true,
+      "invoke_contains_wrapper_magic_constant": true
+    },
+    "instruction_evidence_ok": true,
+    "disassembly_excerpt": {
+      "early_sidecar_refs": [
+        "    3f84: 101be869     \tadr\tx9, 0x3bc90 <mRpmEbsGlinkPreHistory>",
+        "    3fa8: f2a90a6b     \tmovk\tx11, #0x4853, lsl #16"
+      ],
+      "load_sidecar_refs": [
+        "    4818: 101ba3c8     \tadr\tx8, 0x3bc90 <mRpmEbsGlinkPreHistory>",
+        "    4824: 72a90a6b     \tmovk\tw11, #0x4853, lsl #16"
+      ],
+      "invoke_sidecar_refs": [
+        "    6e3c: 101a72b5     \tadr\tx21, 0x3bc90 <mRpmEbsGlinkPreHistory>",
+        "    72a8: 101a4f40     \tadr\tx0, 0x3bc90 <mRpmEbsGlinkPreHistory>",
+        "    732c: 101a7348     \tadr\tx8, 0x3c194 <mRpmEbsGlinkHistoryImportCalls>",
+        "    7524: 9400045b     \tbl\t0x8690 <RpmGlinkHandoffAppendEvent>",
+        "    754c: 101a6288     \tadr\tx8, 0x3c19c <mRpmEbsGlinkHistoryImportSuccess>"
+      ]
+    }
+  },
+  "summary": {
+    "source_ok": true,
+    "fd_ok": true,
+    "host_ok": true,
+    "compiled_dxecore_ok": true,
+    "production_enabled": false,
+    "r3_authorized": false,
+    "device_operation": false,
+    "firmware_deployment": false
+  },
+  "interpretation": {
+    "actual_compiled": true,
+    "real_early_bind_and_clear_survival": "DxeCore static sidecar is initialized in EarlyInit and bound after GlinkDxe load; RpmEbsCaptureInit clears only the separate REBS record.",
+    "glink_wrapper_only": "GLINK_BEFORE wrapper freezes and appends one wrapper-origin PROBE_ENTER before invoking the unchanged callback; assessor rejects it as body coverage.",
+    "no_producer_connected": "The isolated DxeCore calls no MarkProducerConnected and records no fake open/close events; history remains UNKNOWN.",
+    "first_missing_interface": "Exact GlinkDxe internal event producer (open return / TX publication / wait / body PROBE_EXIT) is absent because vendor PE is untouched.",
+    "evidence_limits": [
+      "host test uses actual extracted PE bytes but is not a live boot",
+      "wrapper-only PROBE_ENTER is not cleanup-body coverage",
+      "no remote reset, AP FIFO exclusivity or actual TX publish is proven"
+    ]
+  }
+}
