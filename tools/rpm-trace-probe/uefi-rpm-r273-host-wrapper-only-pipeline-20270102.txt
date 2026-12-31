@@ -1,0 +1,30 @@
+HOST-ONLY OFFLINE PIPELINE ARTIFACT - NOT A DEVICE CAPTURE
+Source: tests/macos/cheeseburger_rpm_r272_reader_pipeline.cpp with extracted A-main DALSys/NpaDxe/GlinkDxe PE fixtures
+Scope: R2.72 isolated DxeCore wrapper-only record -> DarwinBoot handoff -> current XNU reader/format -> CB-REBS text
+
+R272-SCENARIO name=wrapper_only_valid_npa
+CB-REBS slot present=1 len=4608 magic=53424552 zero=0 state=2 events=7 hdr=1 assess=1 crc=7d0a2286/7d0a2286
+CB-REBS status present=1 decoded=1 proto=1 sig=53424552 ver=2 stage=13 fail=0 efail=0 cb=f rec=2 ev=7 darwin=1 dfail=0 slot=53424552/0/4608/2 nonce=6a21bf102a74bb35
+CB-REBS assess ok=1 fmt=1 sealed=1 crc=1 ident=1 complete=1 order=1 attempt=1 alloc=1
+CB-REBS npa pre=0,0,0,50 post=0,0,0,50 waiter=0 msg=42 preV=1 postV=1 ctx=1
+CB-REBS verdict empty=1 unfinished=0 completed=0 waiter=0 blockers=00700000
+CB-REBS diag-gate magic=47414944 ver=1 flags=1 hits=0 rejects=0 last=0 calls=0 cand=0 rej=0 first=0 mask=00000000 blocked=0 filtered=0
+CB-REBS diag-npa ready=1 failclosed=0 alloc=5 allocfail=0 nextgen=6 nextseq=6 ok=2 failed=0 preTok=0 preSample=0 postTok=0 postSample=0
+CB-REBS diag-tracker magic=32524944 ver=1 tv=2 cap=512 size=36944 ready=1 fc=0 close=0 live=5 peak=5 gen=6 seq=6
+CB-REBS diag-life alloc=5 allocfail=0 recRej=0 free=0 freeUnk=0 freeDbl=0 reuse=0 evict=0 dup=0 inv=0
+CB-REBS ev seq=1 att=1 stage=1 flags=0001 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0
+CB-REBS evx seq=1 c2=4294967295,4294967295,4294967295,4294967295 img=0 cb=0 tick=4240
+CB-REBS ev seq=2 att=1 stage=2 flags=01fd fail=0 c=0,0,0,50 w=0 m=42 gen=5 seq2=5
+CB-REBS evx seq=2 c2=0,0,0,50 img=274bf000000 cb=274bf001548 tick=4256
+CB-REBS ev seq=3 att=1 stage=3 flags=01ff fail=0 c=0,0,0,50 w=0 m=42 gen=5 seq2=5
+CB-REBS evx seq=3 c2=0,0,0,50 img=274bf000000 cb=274bf001548 tick=4272
+CB-REBS ev seq=4 att=1 stage=4 flags=0005 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0
+CB-REBS evx seq=4 c2=4294967295,4294967295,4294967295,4294967295 img=274bf020000 cb=274bf021464 tick=4288
+CB-REBS ev seq=5 att=1 stage=256 flags=8020001 fail=0 c=0,0,0,1 w=0 m=0 gen=0 seq2=0
+CB-REBS evx seq=5 c2=1,0,0,3 img=274bf020000 cb=274bf021464 tick=4320
+CB-REBS ev seq=6 att=1 stage=5 flags=0007 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0
+CB-REBS evx seq=6 c2=4294967295,4294967295,4294967295,4294967295 img=274bf020000 cb=274bf021464 tick=4336
+CB-REBS ev seq=7 att=1 stage=6 flags=0003 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0
+CB-REBS evx seq=7 c2=4294967295,4294967295,4294967295,4294967295 img=0 cb=0 tick=4352
+CB-REBS glink outcome=6 history=0 coverage=0 local=0 tx=0 zero=0 post=0 blockers=00007180 attempt=1 wrapper=1
+R272-END name=wrapper_only_valid_npa

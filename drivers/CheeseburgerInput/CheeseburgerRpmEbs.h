@@ -16,6 +16,7 @@
 #include "../CheeseburgerUsb/CheeseburgerUsb.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkHandoffRecord.h"
 
 namespace cheeseburger_rpm_ebs_io {
 
@@ -37,6 +38,8 @@ struct CachedSummary {
     bool assessmentValid = false;
     bool diagnosticsPresent = false;
     bool trackerDiagnosticsPresent = false;
+    bool glinkHandoffPresent = false;
+    bool glinkHandoffValid = false;
     uint32_t slotLength = 0U;
     uint32_t statusLength = 0U;
     uint32_t slotMagic = 0U;
@@ -47,8 +50,9 @@ struct CachedSummary {
     RPM_EBS_DIAGNOSTICS diagnostics = {};
     RPM_EBS_TRACKER_DIAGNOSTICS trackerDiagnostics = {};
     RPM_EBS_ASSESSMENT assessment = {};
+    RPM_GLINK_HANDOFF_ASSESSMENT glinkHandoff = {};
     RPM_EBS_STATUS status = {};
-    RPM_EBS_EVENT events[8] = {};
+    RPM_EBS_EVENT events[RPM_EBS_CAPTURE_MAX_EVENTS] = {};
 };
 
 static CachedSummary gSummary;
@@ -117,12 +121,23 @@ static void captureSummary()
                 gSlotCopy, gSummary.header.BootNonce, kNpaSha, kGlinkSha,
                 &gSummary.assessment) != 0U;
             gSummary.eventCount = gSummary.header.EventCount;
-            if (gSummary.eventCount > 8U) gSummary.eventCount = 8U;
+            if (gSummary.eventCount > RPM_EBS_CAPTURE_MAX_EVENTS) {
+                gSummary.eventCount = RPM_EBS_CAPTURE_MAX_EVENTS;
+            }
             for (uint32_t i = 0U; i < gSummary.eventCount; ++i) {
                 if (RpmEbsCaptureReadEvent(gSlotCopy, i, &gSummary.events[i]) == 0U) {
                     gSummary.eventCount = i;
                     break;
                 }
+                if (gSummary.events[i].Stage >= 0x00000100U) {
+                    gSummary.glinkHandoffPresent = true;
+                }
+            }
+            if (gSummary.glinkHandoffPresent) {
+                RpmGlinkHandoffAssess(
+                    gSlotCopy, gSummary.header.BootNonce, kGlinkSha, 0u,
+                    &gSummary.glinkHandoff);
+                gSummary.glinkHandoffValid = true;
             }
         }
     }
@@ -224,6 +239,25 @@ static void emitSummary()
               unsigned(ev.CountFirst[2]), unsigned(ev.CountFirst[3]),
               unsigned(ev.WaiterFirst), unsigned(ev.MessageIdFirst),
               unsigned(ev.AllocationGeneration), unsigned(ev.AllocationSequence));
+        if (gSummary.glinkHandoffPresent) {
+            IOLog("CB-REBS evx seq=%u c2=%u,%u,%u,%u img=%llx cb=%llx tick=%llu\n",
+                  unsigned(ev.Sequence),
+                  unsigned(ev.CountSecond[0]), unsigned(ev.CountSecond[1]),
+                  unsigned(ev.CountSecond[2]), unsigned(ev.CountSecond[3]),
+                  static_cast<unsigned long long>(ev.ImageBase),
+                  static_cast<unsigned long long>(ev.CallbackAddress),
+                  static_cast<unsigned long long>(ev.Tick));
+        }
+    }
+    if (gSummary.glinkHandoffPresent && gSummary.glinkHandoffValid) {
+        const RPM_GLINK_HANDOFF_ASSESSMENT &g = gSummary.glinkHandoff;
+        const unsigned wrapperOnly =
+            (g.Blockers & RPM_GLINK_HANDOFF_BLOCK_WRAPPER_ENTER_ONLY) != 0U ? 1U : 0U;
+        IOLog("CB-REBS glink outcome=%u history=%u coverage=%u local=%u tx=%u zero=%u post=%u blockers=%08x attempt=%u wrapper=%u\n",
+              unsigned(g.Outcome), unsigned(g.HistoryState),
+              unsigned(g.CoverageValid), unsigned(g.LocalPathComplete),
+              unsigned(g.TxPublished), unsigned(g.ZeroSeen), unsigned(g.PostAccess),
+              unsigned(g.Blockers), unsigned(g.Attempt), wrapperOnly);
     }
 }
 

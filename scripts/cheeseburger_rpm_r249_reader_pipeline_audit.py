@@ -70,13 +70,17 @@ def extract_payload_kernel(payload_path: Path, tmpdir: Path) -> bytes:
     return out.read_bytes()
 
 
-def source_reader_format_strings() -> list[str]:
+def source_reader_format_strings(*, include_extensions: bool = False) -> list[str]:
     source = READER_SOURCE.read_text(encoding="utf-8")
     values: list[str] = []
     for match in re.finditer(r'IOLog\("((?:[^"\\]|\\.)*)"', source):
         literal = match.group(1)
         if literal.startswith("CB-REBS "):
             literal = literal.replace("\\n", "")
+            if (not include_extensions and
+                    (literal.startswith("CB-REBS evx ") or
+                     literal.startswith("CB-REBS glink "))):
+                continue
             values.append(literal)
     # Preserve source order, remove duplicates (none expected).
     seen: set[str] = set()
