@@ -76,6 +76,7 @@ class PlatformRebootContractTests(unittest.TestCase):
 
         dts = (ROOT / "devices/cheeseburger/dts/cheeseburger.dts").read_text(encoding="utf-8")
         self.assertIn('unixnu,psci-halt-restart = <1>;', dts)
+        self.assertLess(dts.index('unixnu,psci-halt-restart = <1>;'), dts.index('chosen {'))
         usb = (ROOT / "drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp").read_text(encoding="utf-8")
         self.assertIn("PEHaltRestart(kPERestartCPU);", usb)
         self.assertIn("platform reboot returned", usb)
