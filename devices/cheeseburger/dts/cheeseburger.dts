@@ -10,11 +10,6 @@
     #address-cells = <2>;
     #size-cells = <2>;
 
-    /* msm8998.dtsi supplies /psci (arm,psci-1.0, method = "smc").
-     * ArmDTPlatform validates PSCI_VERSION before registering PE_halt_restart;
-     * boards without this opt-in keep their existing halt/restart behavior. */
-    unixnu,psci-halt-restart = <1>;
-
     chosen {
         unixnu,board-id = "oneplus,cheeseburger";
     };

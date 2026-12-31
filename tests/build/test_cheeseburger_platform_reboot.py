@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,9 +75,10 @@ class PlatformRebootContractTests(unittest.TestCase):
         self.assertLess(platform.index("registerPsciHaltRestart (provider)", register_at),
                         platform.index("registerService ();", register_at))
 
+        board = tomllib.loads((ROOT / "devices/cheeseburger/board.toml").read_text(encoding="utf-8"))
+        self.assertEqual(board["adt"]["root"]["u32"]["unixnu,psci-halt-restart"], 1)
         dts = (ROOT / "devices/cheeseburger/dts/cheeseburger.dts").read_text(encoding="utf-8")
-        self.assertIn('unixnu,psci-halt-restart = <1>;', dts)
-        self.assertLess(dts.index('unixnu,psci-halt-restart = <1>;'), dts.index('chosen {'))
+        self.assertNotIn("psci-halt-restart", dts)
         usb = (ROOT / "drivers/CheeseburgerUsb/native/QcomUSBConsole.cpp").read_text(encoding="utf-8")
         self.assertIn("PEHaltRestart(kPERestartCPU);", usb)
         self.assertIn("platform reboot returned", usb)

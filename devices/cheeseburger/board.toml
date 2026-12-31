@@ -216,6 +216,13 @@ persistent_data = true
 # routing/settings profile.
 "target-sub-type" = "D21AP"
 
+# msm8998.dtsi supplies /psci (arm,psci-1.0, method = "smc"). ArmDTPlatform
+# validates PSCI_VERSION before registering PE_halt_restart; other boards do
+# not carry this opt-in and keep their existing halt/restart behavior.
+[adt.root.u32]
+"unixnu,psci-halt-restart" = 1
+
+
 # mobilegestalt's device_map lookup matches this 20-byte product-id from the
 # original D21AP /product node.  Without it MGGetProductType() returns -1 and
 # VirtualAudio rejects the D21 actuator settings profile.
