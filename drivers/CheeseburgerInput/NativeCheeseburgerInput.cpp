@@ -1852,12 +1852,13 @@ static apdesc::Sample w1RpmReadApDescSample(const cb_smem::RpmLayout &layout,
     return sample;
 }
 
+static bool gRpmDescPostEbsAttempted = false;
 static bool gRpmDescFirstAttempted = false;
 static bool gRpmDescPreLocalAttempted = false;
-static bool gRpmDescFirstCaptured = false;
+static bool gRpmDescPreviousCaptured = false;
 static bool gRpmDescLayoutKnown = false;
 static cb_smem::RpmLayout gRpmDescLayout = {};
-static apdesc::Sample gRpmDescFirst = {};
+static apdesc::Sample gRpmDescPrevious = {};
 
 // R2.61: bounded, default-off read-only AP descriptor observation.  The
 // first sample is taken after HID resource validation and before HID device
@@ -1866,11 +1867,15 @@ static apdesc::Sample gRpmDescFirst = {};
 // descriptors (TX @ r.tx, RX @ r.rx) are mapped read-only and read.  The
 // read-only operation counter records accepted XNU W1 ring writes; it is not
 // evidence about other AP-side writers or TZ.
-static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce)
+static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
+                               bool release_session)
 {
     uint32_t raw = 0u;
     if (!PE_parse_boot_argn("cb-rpm-desc", &raw, sizeof(raw))) return;
-    if (strcmp(phase, "first") == 0) {
+    if (strcmp(phase, "postebs") == 0) {
+        if (gRpmDescPostEbsAttempted) return;
+        gRpmDescPostEbsAttempted = true;
+    } else if (strcmp(phase, "first") == 0) {
         if (gRpmDescFirstAttempted) return;
         gRpmDescFirstAttempted = true;
     } else if (strcmp(phase, "prelocal") == 0) {
@@ -1950,19 +1955,17 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce)
           unsigned(sample.rx_stable), sample.local_ops, sample.reads,
           sample.tx_read, sample.tx_write, sample.tx_read2, sample.tx_write2,
           sample.rx_read, sample.rx_write, sample.rx_read2, sample.rx_write2);
-    if (strcmp(phase, "first") == 0) {
-        gRpmDescFirst = sample;
-        gRpmDescFirstCaptured = true;
-    } else if (gRpmDescFirstCaptured) {
-        const apdesc::Delta delta = apdesc::compareSamples(gRpmDescFirst, sample);
+    if (gRpmDescPreviousCaptured) {
+        const apdesc::Delta delta = apdesc::compareSamples(gRpmDescPrevious, sample);
         IOLog("CB-RAD d=%s tag=261 n=%08x%08x ok=%u cls=%u mask=%x ap=%u peer=%u local=%u/%u\n",
               phase, nonceHi, nonceLo, unsigned(delta.valid),
               static_cast<unsigned>(delta.change_class), delta.mask,
               unsigned(delta.ap_owned_changed), unsigned(delta.peer_owned_changed),
-              gRpmDescFirst.local_ops, sample.local_ops);
+              gRpmDescPrevious.local_ops, sample.local_ops);
     }
-    // The existing w1RpmSessionEnd at the end of inputThread releases the
-    // diagnostic lease.  This path does not acquire or release a second one.
+    gRpmDescPrevious = sample;
+    gRpmDescPreviousCaptured = true;
+    if (release_session && accessOk) w1RpmSessionEnd();
 }
 
 static unsigned w1RpmTxAppend(unsigned sample, const char *op,
@@ -4836,7 +4839,7 @@ void inputThread(void *context, wait_result_t)
         return;
     }
 
-    w1RpmDescDiagPhase("first", cheeseburger_rpm_ebs_io::diagnosticBootNonce());
+    w1RpmDescDiagPhase("first", cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
 
     for (uint32_t mode = NativeCheeseburgerInput::kTouchMode;
          mode <= NativeCheeseburgerInput::kKeyMode; ++mode) {
@@ -4867,7 +4870,7 @@ void inputThread(void *context, wait_result_t)
     const bool rpmDescArgPresent = PE_parse_boot_argn(
         "cb-rpm-desc", &rpmDescArg, sizeof(rpmDescArg)) != 0;
     const bool rpmDiagArgPresent = rpmTocArgPresent || rpmDescArgPresent;
-    w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce());
+    w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
     // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
@@ -5064,6 +5067,8 @@ extern "C" void native_cheeseburger_input_start(void)
     gA2b26ProbePresent = PE_parse_boot_argn(
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     cheeseburger_rpm_ebs_io::runOnce();
+    w1RpmDescDiagPhase("postebs",
+                       cheeseburger_rpm_ebs_io::diagnosticBootNonce(), true);
     evaluateA2b24Gate();
     if (gA2b26ProbePresent)
         cheeseburger_gpu_a2b26_io::runGpuA2B26Once();

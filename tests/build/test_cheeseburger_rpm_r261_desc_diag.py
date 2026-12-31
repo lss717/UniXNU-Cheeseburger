@@ -101,6 +101,30 @@ def render_log(first, second, *, nonce=NONCE, include_diff=True, include_second=
     return "\n".join(lines) + "\n"
 
 
+def render_log3(postebs, first, prelocal):
+    lines = [
+        f"t=1 CB-REBS status present=1 decoded=1 nonce={prelocal['nonce']}",
+        "t=2 " + render_sample(postebs),
+        "t=3 " + render_sample(first),
+    ]
+    m1 = mask_for(postebs, first)
+    c1 = class_for(m1)
+    lines.append(
+        f"t=4 CB-RAD d=first tag=261 n={first['nonce']} ok={int(postebs['ok'] and first['ok'])} "
+        f"cls={c1} mask={m1:x} ap={int(bool(m1 & 3))} "
+        f"peer={int(bool(m1 & 12))} local={postebs['local']}/{first['local']}"
+    )
+    lines.append("t=5 " + render_sample(prelocal))
+    m2 = mask_for(first, prelocal)
+    c2 = class_for(m2)
+    lines.append(
+        f"t=6 CB-RAD d=prelocal tag=261 n={prelocal['nonce']} ok={int(first['ok'] and prelocal['ok'])} "
+        f"cls={c2} mask={m2:x} ap={int(bool(m2 & 3))} "
+        f"peer={int(bool(m2 & 12))} local={first['local']}/{prelocal['local']}"
+    )
+    return "\n".join(lines) + "\n"
+
+
 class R261HostParserTests(unittest.TestCase):
     def test_stable_and_peer_only(self):
         first = default_sample("first")
@@ -153,6 +177,33 @@ class R261HostParserTests(unittest.TestCase):
                 self.assertFalse(r["diagnosis_complete"], r)
                 self.assertFalse(r["r3_authorized"])
 
+    def test_postebs_three_sample_compare_and_backward_compatibility(self):
+        postebs = default_sample("postebs")
+        first = default_sample("first")
+        prelocal = default_sample("prelocal")
+        r = diag.parse_log_text(render_log3(postebs, first, prelocal))
+        self.assertTrue(r["diagnosis_complete"], r)
+        self.assertEqual(r["outcome"], "stable")
+        self.assertTrue(r["stationary_proves_exclusivity"] is False)
+        self.assertEqual(set(r["comparisons"]), {
+            "postebs_to_first", "first_to_prelocal", "postebs_to_prelocal"
+        })
+        self.assertTrue(all(v["mask"] == 0 for v in r["comparisons"].values()))
+
+        changed = default_sample("first", tx_write=0x18)
+        r = diag.parse_log_text(render_log3(postebs, changed, prelocal))
+        self.assertTrue(r["diagnosis_complete"], r)
+        self.assertEqual(r["outcome"], "changed")
+        self.assertEqual(r["comparisons"]["postebs_to_first"]["class"], 4)
+        self.assertEqual(r["comparisons"]["first_to_prelocal"]["class"], 4)
+        self.assertEqual(r["comparisons"]["postebs_to_prelocal"]["mask"], 0)
+
+        bad = default_sample("first")
+        lines = render_log3(postebs, bad, prelocal).splitlines()
+        lines = [line for line in lines if "CB-RAD d=first " not in line]
+        r = diag.parse_log_text("\n".join(lines) + "\n")
+        self.assertFalse(r["diagnosis_complete"], r)
+
     def test_skip_and_malformed_lines_are_not_complete(self):
         first = default_sample("first")
         second = default_sample("prelocal")
@@ -172,6 +223,7 @@ class R261SourceAndHostCoreTests(unittest.TestCase):
     def test_native_readonly_boundary_and_phase_wiring(self):
         native = NATIVE.read_text(encoding="utf-8")
         self.assertIn('#include "CheeseburgerRpmApDescDiag.h"', native)
+        self.assertIn('w1RpmDescDiagPhase("postebs"', native)
         self.assertIn('w1RpmDescDiagPhase("first"', native)
         self.assertIn('w1RpmDescDiagPhase("prelocal"', native)
         self.assertIn('PE_parse_boot_argn("cb-rpm-desc"', native)

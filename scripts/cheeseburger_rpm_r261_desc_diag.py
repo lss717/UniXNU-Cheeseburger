@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Host-side parser for R2.61 bounded, read-only AP descriptor observations.
+"""Host-side parser for R2.61/R2.62 bounded AP descriptor observations.
 
 Only two 8-byte AP descriptors are in scope: TX descriptor at 0x778200 and RX
 descriptor at 0x778900 (relative offsets 0x200 and 0x900 in RPM RAM).  The
-parser binds both samples to the same CB-REBS status nonce and never turns a
-stationary observation into firmware-exclusion proof.
+parser binds every sample to the same CB-REBS status nonce and never turns a
+stationary observation into firmware-exclusion proof.  R2.62 adds the optional
+earlier `postebs` sample and compares adjacent samples; two-sample R2.61 logs
+remain accepted unchanged.
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ CLASS_NAMES = {
 }
 
 SAMPLE_RE = re.compile(
-    r"CB-RAD s=(first|prelocal) tag=261 "
+    r"CB-RAD s=(postebs|first|prelocal) tag=261 "
     r"n=([0-9a-f]{16}) ok=([01]) t=([0-9a-fA-F]+) "
     r"o=([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+) "
     r"a=([01]) m=([01]) txv=([01]) rxv=([01]) txs=([01]) rxs=([01]) "
@@ -50,12 +52,12 @@ SAMPLE_RE = re.compile(
     r"rx=([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)$"
 )
 DIFF_RE = re.compile(
-    r"CB-RAD d=prelocal tag=261 n=([0-9a-f]{16}) ok=([01]) "
+    r"CB-RAD d=(first|prelocal) tag=261 n=([0-9a-f]{16}) ok=([01]) "
     r"cls=(\d+) mask=([0-9a-fA-F]+) ap=([01]) peer=([01]) "
     r"local=(\d+)/(\d+)$"
 )
 SKIP_RE = re.compile(
-    r"CB-RAD skip=1 tag=261 s=(first|prelocal) n=([0-9a-f]{16}) "
+    r"CB-RAD skip=1 tag=261 s=(postebs|first|prelocal) n=([0-9a-f]{16}) "
     r"gate=([a-z-]+) reads=0 writes=0$"
 )
 REBS_STATUS_RE = re.compile(r"CB-REBS status .*nonce=([0-9a-fA-F]{16})\b")
@@ -170,15 +172,15 @@ def parse_log_text(text: str) -> dict[str, Any]:
         diff_match = DIFF_RE.fullmatch(fragment)
         if diff_match:
             diffs.append({
-                "phase": "prelocal",
-                "nonce": diff_match.group(1).lower(),
-                "device_ok": int(diff_match.group(2)),
-                "device_class": int(diff_match.group(3)),
-                "device_mask": int(diff_match.group(4), 16),
-                "device_ap": int(diff_match.group(5)),
-                "device_peer": int(diff_match.group(6)),
-                "local_before": int(diff_match.group(7)),
-                "local_after": int(diff_match.group(8)),
+                "phase": diff_match.group(1),
+                "nonce": diff_match.group(2).lower(),
+                "device_ok": int(diff_match.group(3)),
+                "device_class": int(diff_match.group(4)),
+                "device_mask": int(diff_match.group(5), 16),
+                "device_ap": int(diff_match.group(6)),
+                "device_peer": int(diff_match.group(7)),
+                "local_before": int(diff_match.group(8)),
+                "local_after": int(diff_match.group(9)),
             })
             continue
         skip_match = SKIP_RE.fullmatch(fragment)
@@ -220,63 +222,95 @@ def parse_log_text(text: str) -> dict[str, Any]:
         if not sample["valid"]:
             errors.append(f"{name}: sample invalid or unstable")
 
-    if set(samples) != {"first", "prelocal"}:
-        errors.append("expected exactly first and prelocal samples")
+    phase_order = ["postebs", "first", "prelocal"]
+    present = [phase for phase in phase_order if phase in samples]
+    required = {"postebs", "first", "prelocal"} if "postebs" in samples else {"first", "prelocal"}
+    if set(samples) != required:
+        errors.append("expected " + "/".join(sorted(required)) + " samples")
 
-    diff: dict[str, Any] | None = None
-    if len(diffs) == 1:
-        diff = diffs[0]
-    elif len(diffs) > 1:
-        errors.append("duplicate CB-RAD diff lines")
-    elif "first" in samples and "prelocal" in samples:
-        errors.append("missing CB-RAD diff line")
+    diff_by_phase: dict[str, dict[str, Any]] = {}
+    for record in diffs:
+        phase = record["phase"]
+        if phase in diff_by_phase:
+            errors.append(f"duplicate CB-RAD diff line for {phase}")
+        else:
+            diff_by_phase[phase] = record
 
-    if diff is not None:
-        if status_nonce is None or diff["nonce"] != status_nonce:
-            errors.append("diff nonce not matched to CB-REBS status")
-        if "first" in samples and "prelocal" in samples:
-            first = samples["first"]
-            second = samples["prelocal"]
-            mask = _change_mask(first, second)
-            cls = _classify(mask)
-            if diff["device_mask"] != mask:
-                errors.append("device diff mask differs from reconstructed mask")
-            if diff["device_class"] != cls:
-                errors.append("device diff class differs from reconstructed class")
-            if diff["device_ok"] != int(first["valid"] and second["valid"]):
-                errors.append("device diff validity differs")
-            if diff["device_ap"] != int(bool(
-                    mask & (CHANGE_TX_WRITE | CHANGE_RX_READ))):
-                errors.append("device ap flag differs")
-            if diff["device_peer"] != int(bool(
-                    mask & (CHANGE_TX_READ | CHANGE_RX_WRITE))):
-                errors.append("device peer flag differs")
-            if (diff["local_before"] != first["local_ops"] or
-                    diff["local_after"] != second["local_ops"]):
-                errors.append("device local operation counts differ")
+    comparisons: dict[str, Any] = {}
+    for previous, current in zip(present, present[1:]):
+        first_sample = samples[previous]
+        second_sample = samples[current]
+        record = diff_by_phase.get(current)
+        mask = _change_mask(first_sample, second_sample)
+        cls = _classify(mask)
+        comparisons[f"{previous}_to_{current}"] = {
+            "mask": mask,
+            "class": cls,
+            "class_name": CLASS_NAMES[cls],
+            "valid": bool(first_sample["valid"] and second_sample["valid"]),
+        }
+        if record is None:
+            errors.append(f"missing CB-RAD diff line for {current}")
+            continue
+        if status_nonce is None or record["nonce"] != status_nonce:
+            errors.append(f"{current}: diff nonce not matched to CB-REBS status")
+        if record["device_mask"] != mask:
+            errors.append(f"{current}: device diff mask differs from reconstructed mask")
+        if record["device_class"] != cls:
+            errors.append(f"{current}: device diff class differs from reconstructed class")
+        if record["device_ok"] != int(first_sample["valid"] and second_sample["valid"]):
+            errors.append(f"{current}: device diff validity differs")
+        if record["device_ap"] != int(bool(mask & (CHANGE_TX_WRITE | CHANGE_RX_READ))):
+            errors.append(f"{current}: device ap flag differs")
+        if record["device_peer"] != int(bool(mask & (CHANGE_TX_READ | CHANGE_RX_WRITE))):
+            errors.append(f"{current}: device peer flag differs")
+        if (record["local_before"] != first_sample["local_ops"] or
+                record["local_after"] != second_sample["local_ops"]):
+            errors.append(f"{current}: device local operation counts differ")
 
+    if "postebs" in samples and "prelocal" in samples:
+        mask = _change_mask(samples["postebs"], samples["prelocal"])
+        cls = _classify(mask)
+        comparisons["postebs_to_prelocal"] = {
+            "mask": mask,
+            "class": cls,
+            "class_name": CLASS_NAMES[cls],
+            "valid": bool(samples["postebs"]["valid"] and samples["prelocal"]["valid"]),
+        }
+
+    extra_diffs = set(diff_by_phase) - {current for _, current in zip(present, present[1:])}
+    if extra_diffs:
+        errors.append("unexpected CB-RAD diff line(s): " + ",".join(sorted(extra_diffs)))
+
+    diff = diff_by_phase.get("prelocal")
     if skips:
         outcome = "skipped" if not samples else "ambiguous"
     elif errors:
         outcome = "invalid"
-    elif diff is None:
+    elif not present or len(present) < 2:
         outcome = "incomplete"
+    elif len(present) == 2:
+        outcome = comparisons["first_to_prelocal"]["class_name"]
+    elif all(comp["mask"] == 0 for comp in comparisons.values()):
+        outcome = "stable"
     else:
-        outcome = CLASS_NAMES.get(diff["device_class"], "invalid")
+        outcome = "changed"
 
     diagnosis_complete = bool(
-        not errors and not skips and set(samples) == {"first", "prelocal"}
+        not errors and not skips and set(samples) == required
         and all(sample["valid"] for sample in samples.values())
-        and diff is not None
+        and all(comparisons.get(f"{previous}_to_{current}", {}).get("valid")
+                for previous, current in zip(present, present[1:]))
     )
     return {
         "schema": 1,
-        "round": "R2.61",
+        "round": "R2.61/R2.62",
         "network_access": False,
         "device_access": False,
         "samples": samples,
         "skips": skips,
         "diff": diff,
+        "comparisons": comparisons,
         "cb_rebs_nonces": cb_rebs_nonces,
         "errors": errors,
         "diagnosis_complete": diagnosis_complete,

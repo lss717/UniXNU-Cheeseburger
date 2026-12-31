@@ -97,7 +97,10 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertNotIn("w1RpmSessionLease", native)
         self.assertNotIn("acquireDiagnostic", native)
         self.assertNotIn("acquireProduction", native)
-        self.assertEqual(native.count("w1RpmSessionEnd();"), 1)
+        # R2.61/R2.62 acquire/release the early descriptor probe in
+        # native_cheeseburger_input_start; inputThread still has its single
+        # final release for the normal W1 path.
+        self.assertEqual(native.count("w1RpmSessionEnd();"), 2)
 
         start = native.index("struct W1RpmRingIo")
         end = native.index("static bool w1MssClockOn", start)
