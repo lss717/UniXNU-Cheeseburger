@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "RpmGlinkHandoffRecord.h"
@@ -518,10 +519,76 @@ static void test_same_attempt_binding_and_crc()
     assert((bad.Blockers & RPM_GLINK_HANDOFF_BLOCK_CRC) != 0u);
 }
 
+static bool parse_hex_sha256(const char *text, RPM_EBS_U8 out[32])
+{
+    if (text == nullptr || std::strlen(text) != 64u) return false;
+    for (unsigned i = 0; i < 32u; ++i) {
+        char pair[3] = {text[i * 2u], text[i * 2u + 1u], 0};
+        char *end = nullptr;
+        const unsigned long value = std::strtoul(pair, &end, 16);
+        if (end == pair || *end != 0 || value > 0xffu) return false;
+        out[i] = static_cast<RPM_EBS_U8>(value);
+    }
+    return true;
+}
+
+static bool load_record_for_cli(const char *path,
+                                RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE])
+{
+    std::FILE *file = std::fopen(path, "rb");
+    if (file == nullptr) return false;
+    const size_t got = std::fread(record, 1u, RPM_EBS_CAPTURE_SIZE, file);
+    const int extra = std::fgetc(file);
+    std::fclose(file);
+    return got == RPM_EBS_CAPTURE_SIZE && extra == EOF;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if ((argc == 3 || argc == 6) &&
+        (std::strcmp(argv[1], "--assess-record") == 0)) {
+        RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE] = {};
+        RPM_EBS_U8 expected_sha[32] = {};
+        const RPM_EBS_U8 *expected_sha_ptr = nullptr;
+        RPM_EBS_U64 expected_nonce = 0u;
+        RPM_EBS_U64 expected_base = 0u;
+        if (argc == 6) {
+            char *end = nullptr;
+            expected_nonce = std::strtoull(argv[3], &end, 16);
+            if (end == argv[3] || *end != 0 ||
+                !parse_hex_sha256(argv[4], expected_sha)) {
+                std::printf("{\"valid_file\":false}\n");
+                return 2;
+            }
+            expected_base = std::strtoull(argv[5], &end, 16);
+            if (end == argv[5] || *end != 0) {
+                std::printf("{\"valid_file\":false}\n");
+                return 2;
+            }
+            expected_sha_ptr = expected_sha;
+        }
+        if (!load_record_for_cli(argv[2], record)) {
+            std::printf("{\"valid_file\":false}\n");
+            return 2;
+        }
+        RPM_GLINK_HANDOFF_ASSESSMENT out{};
+        RpmGlinkHandoffAssess(record, expected_nonce, expected_sha_ptr,
+                              expected_base, &out);
+        std::printf(
+            "{\"valid_file\":true,\"format\":%u,\"outcome\":%u,\"blockers\":%u,"
+            "\"history\":%u,\"coverage\":%u,\"open_calls\":%u,"
+            "\"open_failures\":%u,\"tx_published\":%u,\"wait_scans\":%u,"
+            "\"zero_seen\":%u,\"post_access\":%u,\"local_path_complete\":%u,"
+            "\"remote_reset_proven\":%u,\"global_exclusion_proven\":%u}\n",
+            out.FormatValid, out.Outcome, out.Blockers, out.HistoryState,
+            out.CoverageValid, out.OpenCalls, out.OpenFailures,
+            out.TxPublished, out.WaitScans, out.ZeroSeen, out.PostAccess,
+            out.LocalPathComplete, out.RemoteResetProven,
+            out.GlobalExclusionProven);
+        return 0;
+    }
     test_established_local_complete();
     test_callback_envelope_missing_or_partial();
     test_cleanup_only_history_is_distinct();

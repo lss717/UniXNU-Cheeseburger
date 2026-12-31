@@ -678,6 +678,7 @@ RpmGlinkHandoffAssess (
                          RPM_GLINK_HANDOFF_BLOCK_CONFLICT |
                          RPM_GLINK_HANDOFF_BLOCK_MISSING_EVENT)) != 0u) {
     Out->FormatValid = 0u;
+    Out->LocalPathComplete = 0u;
   }
   if ((Out->FormatValid == 0u) ||
       ((Out->Blockers & (RPM_GLINK_HANDOFF_BLOCK_SEQUENCE |
