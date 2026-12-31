@@ -193,7 +193,10 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="r252-payload-") as td:
         payload_kernel = r249.extract_payload_kernel(payload_path, Path(td))
-    formats = r249.source_reader_format_strings()
+    # R2.52 predates the R2.53 diag-tracker/diag-life reader lines.  Freeze
+    # this historical audit to the formats that actually existed in R2.52.
+    formats = [fmt for fmt in r249.source_reader_format_strings()
+               if "diag-tracker" not in fmt and "diag-life" not in fmt]
     present = {fmt: payload_kernel.count(fmt.encode("utf-8")) for fmt in formats}
     diagnostic_formats = [fmt for fmt in formats if "CB-REBS diag-" in fmt]
     payload_report = {
