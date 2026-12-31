@@ -97,6 +97,42 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertNotIn("w1RpmSessionLease", native)
         self.assertNotIn("acquireDiagnostic", native)
         self.assertNotIn("acquireProduction", native)
+        # R2.65: the three external "unobserved" bits from RpmEbsCapture are
+        # diagnostic only and must never be wired into production admission.
+        gate_files = {
+            "NativeCheeseburgerInput.cpp": native,
+            "CheeseburgerRpmSessionArbiter.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmSessionSlot.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmSharedEntryCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmOwnerSessionCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmProductionPortCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h"
+            ).read_text(encoding="utf-8"),
+        }
+        ebs_blockers = (
+            "RPM_EBS_BLOCK_RPM_REMOTE_UNOBSERVED",
+            "RPM_EBS_BLOCK_LAST_ACCESS_UNOBSERVED",
+            "RPM_EBS_BLOCK_GLOBAL_EXCLUSION_UNOBSERVED",
+        )
+        for name, source in gate_files.items():
+            for blocker in ebs_blockers:
+                self.assertNotIn(blocker, source, f"{blocker} wired into {name}")
+        capture = (
+            ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
+        ).read_text(encoding="utf-8")
+        for blocker in ebs_blockers:
+            self.assertIn(blocker, capture)
+        self.assertIn("Assessment->RemoteResetProven = 0u;", capture)
+        self.assertIn("Assessment->GlobalExclusionProven = 0u;", capture)
+
         # R2.64 shares one early descriptor lease across postebs -> first ->
         # prelocal.  The descriptor helper must not release it per phase; the
         # normal final path and each early/start-failure cleanup release once.

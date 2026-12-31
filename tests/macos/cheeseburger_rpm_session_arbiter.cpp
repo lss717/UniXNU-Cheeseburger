@@ -56,6 +56,52 @@ static void testProductionDefaultsClosed()
     assert(blocker == RpmSessionBlocker::OtherReaderOrWriter);
 }
 
+static void testEveryProductionEvidenceFieldIsRequired()
+{
+    // 0x00100000/0x00200000/0x00400000 in RpmEbsCapture.h are diagnostic
+    // "unobserved" bits.  These assertions exercise the separate, real
+    // production admission bundle in RpmSessionArbiter.h: every field except
+    // the negative other_reader_or_writer_present bit must be true.
+    for (unsigned bit = 0u; bit < 8u; ++bit) {
+        RpmSessionPolicy policy = {};
+        policy.production_backend_enabled = true;
+        policy.evidence = completeEvidence();
+        switch (bit) {
+        case 0u: policy.evidence.production_owner_ready = false; break;
+        case 1u: policy.evidence.owner_identity_verified = false; break;
+        case 2u: policy.evidence.global_single_reader_proven = false; break;
+        case 3u: policy.evidence.global_single_writer_proven = false; break;
+        case 4u: policy.evidence.transport_bound_to_owner = false; break;
+        case 5u: policy.evidence.rx_dispatch_owner_ready = false; break;
+        case 6u: policy.evidence.queues_quiescent = false; break;
+        case 7u: policy.evidence.owner_baseline_verified = false; break;
+        default: assert(false);
+        }
+        RpmSessionArbiter arbiter(policy);
+        RpmSessionBlocker blocker = RpmSessionBlocker::None;
+        RpmTransportLease lease = arbiter.acquireProduction(&blocker);
+        assert(!lease.valid());
+        assert(blocker == RpmSessionBlocker::OwnerEvidenceMissing);
+        assert(arbiter.activeRole() == RpmSessionRole::None);
+    }
+
+    RpmSessionPolicy policy = {};
+    policy.production_backend_enabled = true;
+    policy.evidence = completeEvidence();
+    policy.evidence.other_reader_or_writer_present = true;
+    RpmSessionArbiter conflict(policy);
+    RpmSessionBlocker blocker = RpmSessionBlocker::None;
+    assert(!conflict.acquireProduction(&blocker).valid());
+    assert(blocker == RpmSessionBlocker::OtherReaderOrWriter);
+
+    policy.evidence = completeEvidence();
+    RpmSessionArbiter ready(policy);
+    RpmTransportLease lease = ready.acquireProduction(&blocker);
+    assert(lease.valid());
+    assert(blocker == RpmSessionBlocker::None);
+    assert(lease.release());
+}
+
 static void testW1OwnsOnlyLeaseAndBlocksProductionForBoot()
 {
     RpmSessionPolicy policy = {};
@@ -188,6 +234,7 @@ static void testConcurrentAcquireHasAtMostOneOwner()
 int main()
 {
     testProductionDefaultsClosed();
+    testEveryProductionEvidenceFieldIsRequired();
     testW1OwnsOnlyLeaseAndBlocksProductionForBoot();
     testProductionAndW1ShareOneLease();
     testGenerationBindingAndFlushEpochInvalidateOldLeases();
