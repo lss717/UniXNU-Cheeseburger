@@ -197,7 +197,7 @@ class R273ActualPipelineTests(unittest.TestCase):
         self.assertFalse(nb["glink_handoff"]["body_coverage"])
         self.assertIn("glink_assess_summary_missing", nb["reasons"])
 
-        # Dropping the evx payload fields keeps the base record valid but
+        # Dropping only evx payload fields keeps the base record valid but
         # prevents positive body authorization.
         no_evx = "\n".join(
             line for line in wrapper.splitlines()
@@ -207,6 +207,23 @@ class R273ActualPipelineTests(unittest.TestCase):
         self.assertFalse(eb["acceptance_ready"])
         self.assertFalse(eb["glink_handoff"]["body_coverage"])
         self.assertIn("glink_event_extended_fields_missing", eb["reasons"])
+
+        # Exact pre-adapter XNU shape: the old reader printed the 7 base event
+        # lines (with stage=256 and full flags) but neither evx nor glink.
+        old_xnu = "\n".join(
+            line for line in wrapper.splitlines()
+            if not line.startswith("CB-REBS evx ")
+            and not line.startswith("CB-REBS glink ")
+        ) + "\n"
+        ob = cb.interpret_bytes(old_xnu.encode("utf-8"))["blocks"][0]
+        self.assertTrue(ob["capture_valid"])
+        self.assertFalse(ob["acceptance_ready"])
+        self.assertTrue(ob["glink_handoff"]["wrapper_only"])
+        self.assertFalse(ob["glink_handoff"]["summary_present"])
+        self.assertFalse(ob["glink_handoff"]["raw_event_fields_complete"])
+        self.assertFalse(ob["glink_handoff"]["body_coverage"])
+        self.assertIn("glink_event_extended_fields_missing", ob["reasons"])
+        self.assertIn("glink_assess_summary_missing", ob["reasons"])
 
 
 class R273ParserSeparationTests(unittest.TestCase):
@@ -224,6 +241,8 @@ class R273ParserSeparationTests(unittest.TestCase):
         block = report["blocks"][0]
         self.assertTrue(block["capture_valid"])
         self.assertTrue(block["acceptance_ready"])
+        self.assertTrue(block["event_audit"]["all_events_visible"])
+        self.assertEqual(block["event_audit"]["extended_event_field_count"], 11)
         self.assertEqual(block["contradictions"], [])
         self.assertEqual(block["reasons"], [])
         self.assertEqual(block["warnings"], [])

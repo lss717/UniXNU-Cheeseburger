@@ -167,6 +167,38 @@
       "outcome": 6,
       "history": 0,
       "blockers_hex": "00007180"
+    },
+    "pre_adapter_xnu_shape": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_event_extended_fields_missing",
+        "glink_custom_event_invalid",
+        "glink_assess_summary_missing",
+        "glink_wrapper_only_not_body"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 0,
+      "glink_present": true,
+      "glink_summary_present": false,
+      "wrapper_only": true,
+      "cleanup_coverage": false,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "wrapper_only_not_body",
+      "glink_problems": [
+        "custom_extended_fields_missing"
+      ],
+      "outcome": null,
+      "history": null,
+      "blockers_hex": null
     }
   },
   "legacy_compatibility": {

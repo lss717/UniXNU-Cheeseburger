@@ -91,6 +91,11 @@ def main() -> int:
                            if not line.startswith("CB-REBS glink ")) + "\n"
     no_evx = "\n".join(line for line in wrapper.splitlines()
                        if not line.startswith("CB-REBS evx ")) + "\n"
+    old_xnu_shape = "\n".join(
+        line for line in wrapper.splitlines()
+        if not line.startswith("CB-REBS evx ")
+        and not line.startswith("CB-REBS glink ")
+    ) + "\n"
 
     legacy_block = CB.interpret_bytes(LEGACY.read_bytes())["blocks"][0]
     synthetic = CB.interpret_bytes(TEST_MOD.body_positive_fixture())
@@ -138,6 +143,7 @@ def main() -> int:
             "unknown_stage": interpret_summary(parse_block(unsupported)),
             "missing_glink_summary": interpret_summary(parse_block(no_summary)),
             "missing_evx_fields": interpret_summary(parse_block(no_evx)),
+            "pre_adapter_xnu_shape": interpret_summary(parse_block(old_xnu_shape)),
         },
         "legacy_compatibility": {
             "fixture": str(LEGACY),
