@@ -1,0 +1,589 @@
+{
+  "boot_epochs": {
+    "a2b23": {
+      "boot_id": 34412717,
+      "capture_boot_hex": "0x020d18ad",
+      "observations": "A2b23 XNU CB-WV TOC summary; APSS pair only; not a full 12-entry TOC dump.",
+      "phase": "post-UEFI / pre-Android XNU diagnostic",
+      "source": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\gpu-a2b23-handshake-511901b2-20261228-1137\\on-device-20261228-115843\\com.txt.jsonl"
+    },
+    "cross_boot_combination_allowed": false,
+    "r253": {
+      "boot_ids": [
+        48858331
+      ],
+      "observations": "R2.53 CB-REBS EBS callback order and NPA queue snapshot; no TOC or TZ observation.",
+      "phase": "pre-EBS UEFI callback capture",
+      "source": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-ondevice-20261231\\r253-judge.json"
+    },
+    "reason": "A2b23 boot_id(s) and R2.53 boot_id(s) differ. Their observations cannot be joined into one same-boot ownership proof; static RPM/TZ candidates are not live-body identity.",
+    "same_boot_complete_stack_present": false
+  },
+  "checks": {
+    "a2b23_boot_id_matches_summary_boot": true,
+    "a2b23_jsonl_hash_ok": true,
+    "a2b23_lines_hash_ok": true,
+    "a2b23_summary_hash_ok": true,
+    "apss_pair_live_summary_present": true,
+    "apss_runtime_pair_confirmed": true,
+    "boot_ids_are_distinct": true,
+    "full_live_toc_not_observed": true,
+    "native_source_hash_ok": true,
+    "r220_hash_ok": true,
+    "r253_judge_hash_ok": true,
+    "r254_hash_ok": true,
+    "r257_existing_branch_not_distinguished": true,
+    "r257_hash_ok": true,
+    "r258_hash_ok": true,
+    "r258_no_pre_ebs_coresight_path": true,
+    "ring_source_hash_ok": true,
+    "smem_source_hash_ok": true,
+    "tz_ap_pair_ids_absent_as_static_words": true,
+    "tz_conditional_clear_runtime_path_unproven": true,
+    "tz_conditional_shared_toc_clear_static_path_present": true,
+    "tz_runtime_binding_not_confirmed": true,
+    "xnu_toc_reader_reads_64_words_and_collapses_to_apss": true
+  },
+  "core_answer": {
+    "answer": "Not established. Static RPM/TZ configuration is consistent with a separate TZ pair, but no live TZ TOC offset, runtime binding, lifecycle, or writer trace is observed; separate static IDs do not prove TZ cannot affect the shared AP queue.",
+    "classification": "static_consistency_only_runtime_unknown",
+    "question": "Can existing evidence establish that normal TZ RPM traffic uses independent endpoints?",
+    "strongest_supported_statement": "The candidate RPM allocation table and TZ static record are internally consistent with an independent TZ endpoint pair; the APSS pair is live-confirmed only for the APSS client.",
+    "what_would_change_it": "A same-boot full live TOC showing tz2r/r2tz absent or present with disjoint offsets, plus a TZ runtime binding or access trace; a disjoint live pair alone still does not prove exclusive AP writer behavior."
+  },
+  "endpoint_matrix": [
+    {
+      "direction": "APSS_to_RPM",
+      "evidence_grade": "A_runtime_confirmed_APSS_pair",
+      "evidence_sources": [
+        "R2.20 RPM allocation table (static server IDs/host IDs/sizes)",
+        "A2b23 live TOC summary tx=0x200/0x6f8 rx=0x900/0x6f8",
+        "Lineage glink_smem_native_xprt.c TOC loop and descriptor writes",
+        "CheeseburgerRpmRingCore.h / NativeCheeseburgerInput.cpp AP-side index writes"
+      ],
+      "fifo_id": "0x61703272",
+      "id_name": "ap2r",
+      "live_data_range": [
+        "0x778208",
+        "0x778900"
+      ],
+      "live_descriptor_offset": 512,
+      "live_descriptor_range": [
+        "0x778200",
+        "0x778208"
+      ],
+      "live_toc_entry_observed": true,
+      "peer": "apss",
+      "role_if_same_glink_fifo_protocol": "AP writes TX write_index at 0x778204; RPM peer writes TX read_index at 0x778200 (peer role protocol-derived).",
+      "rpm_host_id_from_allocation_table": 0,
+      "rpm_link_record": "apss",
+      "runtime_binding_observed": true,
+      "static_capacity_bytes": 1784,
+      "static_capacity_hex": "0x6f8",
+      "static_offsets_present_in_allocation_table": false,
+      "unknowns": [
+        "No runtime writer identity for the indices themselves; only the APSS endpoint binding is live-observed."
+      ]
+    },
+    {
+      "direction": "RPM_to_APSS",
+      "evidence_grade": "A_runtime_confirmed_APSS_pair",
+      "evidence_sources": [
+        "R2.20 RPM allocation table (static server IDs/host IDs/sizes)",
+        "A2b23 live TOC summary tx=0x200/0x6f8 rx=0x900/0x6f8",
+        "Lineage glink_smem_native_xprt.c TOC loop and descriptor writes",
+        "CheeseburgerRpmRingCore.h / NativeCheeseburgerInput.cpp AP-side index writes"
+      ],
+      "fifo_id": "0x72326170",
+      "id_name": "r2ap",
+      "live_data_range": [
+        "0x778908",
+        "0x779000"
+      ],
+      "live_descriptor_offset": 2304,
+      "live_descriptor_range": [
+        "0x778900",
+        "0x778908"
+      ],
+      "live_toc_entry_observed": true,
+      "peer": "apss",
+      "role_if_same_glink_fifo_protocol": "AP writes RX read_index at 0x778900; RPM peer writes RX write_index at 0x778904 (peer role protocol-derived).",
+      "rpm_host_id_from_allocation_table": 0,
+      "rpm_link_record": "apss",
+      "runtime_binding_observed": true,
+      "static_capacity_bytes": 1784,
+      "static_capacity_hex": "0x6f8",
+      "static_offsets_present_in_allocation_table": false,
+      "unknowns": [
+        "No runtime writer identity for the indices themselves; only the APSS endpoint binding is live-observed."
+      ]
+    },
+    {
+      "direction": "TZ_to_RPM_if_bound",
+      "evidence_grade": "B_static_consistent_not_runtime",
+      "evidence_sources": [
+        "R2.20 RPM allocation table: paired TZ IDs with host_id 7 and size 0x6f8",
+        "R2.20/R2.21 TZ static record: tz2r/r2tz context in 200908 and 201203 candidates"
+      ],
+      "fifo_id": "0x747a3272",
+      "id_name": "tz2r",
+      "live_data_range": null,
+      "live_descriptor_offset": null,
+      "live_descriptor_range": null,
+      "live_toc_entry_observed": false,
+      "peer": "tz",
+      "role_if_same_glink_fifo_protocol": "If same FIFO protocol is used: TZ writes its TX write index and RPM writes its TX read index; absolute addresses are unknown.",
+      "rpm_host_id_from_allocation_table": 7,
+      "rpm_link_record": "tz",
+      "runtime_binding_observed": false,
+      "static_capacity_bytes": 1784,
+      "static_capacity_hex": "0x6f8",
+      "static_offsets_present_in_allocation_table": false,
+      "unknowns": [
+        "No TZ live TOC offset or descriptor/data range was dumped.",
+        "Static client record does not prove runtime binding or use.",
+        "Direction is inferred from names and pair order, not runtime tracing."
+      ]
+    },
+    {
+      "direction": "RPM_to_TZ_if_bound",
+      "evidence_grade": "B_static_consistent_not_runtime",
+      "evidence_sources": [
+        "R2.20 RPM allocation table: paired TZ IDs with host_id 7 and size 0x6f8",
+        "R2.20/R2.21 TZ static record: tz2r/r2tz context in 200908 and 201203 candidates"
+      ],
+      "fifo_id": "0x7232747a",
+      "id_name": "r2tz",
+      "live_data_range": null,
+      "live_descriptor_offset": null,
+      "live_descriptor_range": null,
+      "live_toc_entry_observed": false,
+      "peer": "tz",
+      "role_if_same_glink_fifo_protocol": "If same FIFO protocol is used: TZ writes its RX read index and RPM writes its RX write index; absolute addresses are unknown.",
+      "rpm_host_id_from_allocation_table": 7,
+      "rpm_link_record": "tz",
+      "runtime_binding_observed": false,
+      "static_capacity_bytes": 1784,
+      "static_capacity_hex": "0x6f8",
+      "static_offsets_present_in_allocation_table": false,
+      "unknowns": [
+        "No TZ live TOC offset or descriptor/data range was dumped.",
+        "Static client record does not prove runtime binding or use.",
+        "Direction is inferred from names and pair order, not runtime tracing."
+      ]
+    }
+  ],
+  "independence_from_glink_cleanup": {
+    "glink_cleanup_publication_or_remote_completion_resolved": false,
+    "relationship": "Whether GlinkDxe published APSS cleanup and whether TZ/other pre-XNU writers can touch the AP endpoint are separate questions; neither result substitutes for the other.",
+    "tz_ap_endpoint_ownership_resolved": false
+  },
+  "minimal_verification_plan": {
+    "cheapest_new_offline_observation_to_schedule": {
+      "cannot_prove": [
+        "Runtime TZ binding, writer identity, or predecessor release.",
+        "That TZ never writes 0x778204/0x778900 through another route.",
+        "GlinkDxe cleanup was published or RPM completed it."
+      ],
+      "distinguishes": [
+        "TZ pair absent from live TOC: static tz2r/r2tz configuration is not represented in the live allocation table at that handoff.",
+        "TZ pair present with disjoint offsets: supports independent runtime allocation, but does not prove TZ binds to or uses it.",
+        "TZ pair present/overlapping the APSS range: direct contradiction to an independent-endpoint assumption."
+      ],
+      "name": "same-boot full live TOC entry log",
+      "status": "not executed in R2.59; requires separate explicit authorization and a temporary XNU probe, not an Android interface.",
+      "what_changes": "The existing read-only XNU probe already fetches the 256-byte TOC and has all 64 words in w1RpmReadToc(); rpmDirectory() currently keeps only ap2r/r2ap. A future authorized diagnostic could log the 12 un-dereferenced (id, offset, size) entries and boot identity."
+    },
+    "decisive_next_external_measurement": "A same-boot platform/secure-world/XPU/SMMU access trace (or signed TZ/RPM release contract) that names the writer/VMID/PC for 0x77ef00 and the APSS indices 0x778204/0x778900 across the pre-XNU transition.",
+    "minimum_missing_inputs": [
+      "Full live 12-entry RPM TOC from one boot (id, offset, size), with explicit TZ/PVT1/device identity and without cross-boot mixing.",
+      "Runtime TZ binding or access evidence for the shared RPM msgram and APSS pair, or a platform ownership/release contract.",
+      "Predecessor last-writer/release record for 0x778204 and 0x778900 (and shared TOC 0x77ef00) before XNU takes over."
+    ],
+    "problem": "Existing evidence cannot tell whether TZ's normal RPM path is confined to its own endpoints or can affect the shared AP endpoint.",
+    "stop_conditions": [
+      "Do not build or run a new image merely to repeat APSS-only TOC summary or four-index snapshots.",
+      "Stop if the full live TOC cannot identify the device/boot and all 12 entries unambiguously; report unknown rather than inferring from a partial TOC.",
+      "Even a disjoint live TZ pair does not open R3; keep both XNU gates false until writer/release evidence is available."
+    ],
+    "where_to_obtain": {
+      "body_identity_if_needed": "Read-only current-device XBL/TZ/RPM body identity/signed version source; candidate OPS/OTA hashes are not live partition reads.",
+      "full_live_toc": "Existing XNU w1RpmReadToc path during a separately authorized read-only diagnostic boot, logging all entries without dereferencing offsets.",
+      "tz_runtime_binding_or_writer": "Secure-world/SoC vendor trace or platform XPU/SMMU ownership interface; not available from supported Android sysfs/debugfs or the current offline artifacts."
+    }
+  },
+  "possible_paths_that_remain_compatible_with_evidence": [
+    {
+      "affects_ap_queue": "not directly, if runtime binding uses tz2r/r2tz only",
+      "counterexample": "A full live TOC could omit tz2r/r2tz, or runtime could bind TZ to a different transport; neither is observable in current material.",
+      "evidence": [
+        "RPM allocation table contains paired TZ IDs with host_id 7 and size 0x6f8 (R2.20).",
+        "TZ candidate contains an adjacent tz2r/r2tz record with RPM context and no AP pair IDs (R2.20)."
+      ],
+      "path": "tz_own_endpoints_if_runtime_binding_exists",
+      "status": "unknown; static configuration consistent but runtime binding unobserved"
+    },
+    {
+      "affects_ap_queue": "yes, if it occurs",
+      "counterexample": "A same-boot access trace of 0x778204/0x778900 with no TZ VMID/PC would exclude this path for that boot.",
+      "evidence": [
+        "TZ static data has no ap2r/r2ap IDs, but the code/data image is not a platform ownership contract.",
+        "R2.54 conditional shared TOC clear and R2.58 no pre-EBS writer trace leave indirect/shared access possible."
+      ],
+      "path": "tz_direct_or_indirect_write_to_shared_apss_indices",
+      "status": "unproven; not excluded"
+    },
+    {
+      "affects_ap_queue": "shared TOC metadata, not AP indices directly",
+      "counterexample": "A same-boot TZ trace showing the gate path not executed, or an owned immutable TOC instance, would remove this concern.",
+      "evidence": [
+        "TZ conditional write at 0x77ef00 (zero to 4 B) when w18 == 0.",
+        "R2.54 marks runtime_execution_proven=false."
+      ],
+      "path": "tz_conditional_shared_toc_clear_0x77ef00",
+      "status": "static path present; runtime execution unproven"
+    },
+    {
+      "affects_ap_queue": "unknown",
+      "counterexample": "A platform memory map or trace binding 0x15f000 to a different block would exclude this concern.",
+      "evidence": [
+        "TZ helper 0x1c095010 reads and zeroes 0x15f000 when entered with w0==5.",
+        "The address semantic name is unknown in R2.54; no evidence ties it to the RPM AP FIFO."
+      ],
+      "path": "tz_unknown_mmio_helper_0x15f000",
+      "status": "static path present; target semantic and runtime execution unproven"
+    },
+    {
+      "affects_ap_queue": "yes, independent of TZ",
+      "counterexample": "A same-boot writer identity trace or signed release record covering the AP FIFO and TOC before XNU access.",
+      "evidence": [
+        "R2.54 static XBL/HYP descriptors do not prove runtime release.",
+        "R2.57 shows GlinkDxe callback return does not distinguish open early-return from TX publication."
+      ],
+      "path": "other_ap_side_writers_xbl_hyp_abl_or_uefi",
+      "status": "unproven; not excluded"
+    }
+  ],
+  "pre_ebs_observation_sources": {
+    "android_supported_full_toc_interface": false,
+    "conclusion": "No existing independent pre-EBS observation source records TZ endpoint ownership or AP FIFO writers. Do not add another blind runtime snapshot.",
+    "independent_of_android_existing": [
+      {
+        "boot_ids": [
+          48858331
+        ],
+        "limit": "Gives NPA\u2192GLINK callback ordering and local NPA counts, not TOC entries or TZ binding.",
+        "name": "R2.53 CB-REBS UEFI callback capture",
+        "observes_toc_or_tz": false,
+        "pre_ebs": true
+      },
+      {
+        "boot_id": 34412717,
+        "limit": "Runs after EBS in XNU; reads a summary of the APSS pair and does not emit the other ten TOC entries or any TZ binding.",
+        "name": "A2b23 XNU CB-WV TOC summary",
+        "observes_toc_or_tz": "APSS pair only",
+        "pre_ebs": false
+      }
+    ],
+    "independent_pre_ebs_trace_source_from_r258": false,
+    "independent_pre_ebs_tz_or_writer_source_found": false
+  },
+  "prior_evidence_index": [
+    {
+      "artifact": "tools/a540/evidence/20g81-a2b28-rpm-fifo-allocation-audit.json",
+      "does_not_prove": [
+        "Current-device body identity, full live TOC, TZ runtime binding, writer identity, predecessor exit, or global AP FIFO exclusion."
+      ],
+      "provides": [
+        "Structured RPM link/allocation tables for six peers; APSS live pair summary; TZ static pair; no live TZ offsets; no runtime binding."
+      ],
+      "round": "R2.20/R2.21"
+    },
+    {
+      "artifact": "img/ab-runs/r253-ondevice-20261231/r253-judge.json",
+      "does_not_prove": [
+        "TOC contents, TZ endpoint usage, writer identity, or GlinkDxe TX publication."
+      ],
+      "provides": [
+        "Same-boot callback order npa_before_glink and NPA pre/post snapshot; boot_id(s) [48858331]."
+      ],
+      "round": "R2.53"
+    },
+    {
+      "artifact": "tools/rpm-trace-probe/uefi-rpm-r254-owner-audit-20261231.json",
+      "does_not_prove": [
+        "Runtime execution of the TZ path or ownership of the AP FIFO."
+      ],
+      "provides": [
+        "TZ static pair and conditional shared TOC clear path; XBL/HYP/RPM static descriptors."
+      ],
+      "round": "R2.54"
+    },
+    {
+      "artifact": "tools/rpm-trace-probe/uefi-rpm-r257-takeover-conditions-20261231.json",
+      "does_not_prove": [
+        "Whether the cleanup request was actually published on the real boot or that TZ is quiescent."
+      ],
+      "provides": [
+        "GlinkDxe open/TX/wait static branch analysis and host replay boundaries."
+      ],
+      "round": "R2.57"
+    },
+    {
+      "artifact": "tools/rpm-trace-probe/uefi-rpm-r258-coresight-feasibility-20261231.json",
+      "does_not_prove": [
+        "TZ runtime endpoint binding or AP FIFO ownership."
+      ],
+      "provides": [
+        "No executable CoreSight/RPM ETM capture path in the UEFI FD; Android runtime tracing cannot cover pre-EBS callbacks."
+      ],
+      "round": "R2.58"
+    }
+  ],
+  "schema": "cheeseburger-rpm-r259-ap-tz-endpoint-ownership-v1",
+  "scope": "offline aggregation of existing R2.20/R2.21, R2.53, R2.54-R2.58 evidence; no device, binary rescan, image, MMIO, RPM/SCM/SSR, or gate action",
+  "shared_apss_pair": {
+    "apss_pair_static_identity": {
+      "allocation_table_has_no_offsets": true,
+      "host_id": 0,
+      "live_toc_summary_observed": [
+        {
+          "count": 12,
+          "line": 4,
+          "magic": "0x67727430",
+          "rx": "0x900/6f8",
+          "tx": "0x200/6f8"
+        },
+        {
+          "count": 12,
+          "line": 9,
+          "magic": "0x67727430",
+          "rx": "0x900/6f8",
+          "tx": "0x200/6f8"
+        },
+        {
+          "count": 12,
+          "line": 27,
+          "magic": "0x67727430",
+          "rx": "0x900/6f8",
+          "tx": "0x200/6f8"
+        }
+      ],
+      "pair": [
+        "ap2r=0x61703272",
+        "r2ap=0x72326170"
+      ],
+      "rpm_link_name": "apss"
+    },
+    "apss_side_writes_from_source": {
+      "rpm_peer_rx_write_index": "0x778904 (protocol complement, not directly observed)",
+      "rpm_peer_tx_read_index": "0x778200 (protocol complement, not directly observed)",
+      "rx_read_index": "0x778900 (AP writes RX read index)",
+      "tx_write_index": "0x778204 (AP writes TX write index)"
+    },
+    "evidence_grade": "A_for_APSS_pair_binding_and_source_roles; writer_identity_unknown",
+    "runtime_writer_identity_observed": false
+  },
+  "source_artifacts": {
+    "a2b23_jsonl": {
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\gpu-a2b23-handshake-511901b2-20261228-1137\\on-device-20261228-115843\\com.txt.jsonl",
+      "sha256": "bdd072a1fb2c02b7c5f48589a3cd3a9683f57076790fbf5bd8ad98750fe06816"
+    },
+    "a2b23_lines": {
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\gpu-a2b23-handshake-511901b2-20261228-1137\\on-device-20261228-115843\\a2b23-lines.txt",
+      "sha256": "a7e88ded7b7b781e9986f07a4d8e101f0ed8617b915c1e0ec3649395996baca6"
+    },
+    "a2b23_summary": {
+      "capture_boot_hex": "0x020d18ad",
+      "fault_counts": {
+        "900E": 0,
+        "CUFSROOT FAIL": 0,
+        "Kernel data abort": 0,
+        "Kernel trap": 0,
+        "Undefined kernel": 0,
+        "panic(": 0
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\gpu-a2b23-handshake-511901b2-20261228-1137\\on-device-20261228-115843\\summary.json",
+      "result": "pass",
+      "sha256": "425f71d8030b428394b471cc67eb2a9b4a6d6bbf10c721f98bcc6381fd0841e9"
+    },
+    "lineage_glink": {
+      "display_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c",
+      "lines": {
+        "ap_rx_read_index": {
+          "line": 473,
+          "needle": "einfo->rx_ch_desc->read_index = read_index;"
+        },
+        "ap_tx_write_index": {
+          "line": 552,
+          "needle": "einfo->tx_ch_desc->write_index = write_index;"
+        },
+        "rpm_rx_fifo_id": {
+          "line": 50,
+          "needle": "#define RPM_RX_FIFO_ID 0x72326170"
+        },
+        "rpm_toc_id": {
+          "line": 48,
+          "needle": "#define RPM_TOC_ID 0x67727430"
+        },
+        "rpm_tx_fifo_id": {
+          "line": 49,
+          "needle": "#define RPM_TX_FIFO_ID 0x61703272"
+        },
+        "rx_desc_from_offset": {
+          "line": 2701,
+          "needle": "einfo->rx_ch_desc = msgram + *tocp;"
+        },
+        "rx_toc_lookup": {
+          "line": 2696,
+          "needle": "if (*tocp != RPM_RX_FIFO_ID)"
+        },
+        "toc_parse": {
+          "line": 2644,
+          "needle": "memcpy32_fromio(toc, msgram + resource_size(msgram_r) - RPM_TOC_SIZE,"
+        },
+        "tx_desc_from_offset": {
+          "line": 2668,
+          "needle": "einfo->tx_ch_desc = msgram + *tocp;"
+        },
+        "tx_toc_lookup": {
+          "line": 2663,
+          "needle": "if (*tocp != RPM_TX_FIFO_ID)"
+        }
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\soc\\qcom\\glink_smem_native_xprt.c",
+      "sha256": "2b979ca9db4e61a4d126fecb7f2c2b2cffc5773b960f5facadc72c0e3782d70c"
+    },
+    "r220": {
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\a540\\evidence\\20g81-a2b28-rpm-fifo-allocation-audit.json",
+      "sha256": "3480bdd5039ebcde04e1e5acdb157e398843edf53785142a45f3333552468dc5"
+    },
+    "r253_judge": {
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-ondevice-20261231\\r253-judge.json",
+      "sha256": "31cd93e7a750ea128c55320ea25835bba1a58c4d4af9f5c7ae86f0bd11787c80"
+    },
+    "r254": {
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\rpm-trace-probe\\uefi-rpm-r254-owner-audit-20261231.json",
+      "sha256": "1938db650e8f42b526a378ddfcc8ca3e6ee3803c33c5f9d3e63d6f3e4530dcd8"
+    },
+    "r257": {
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\rpm-trace-probe\\uefi-rpm-r257-takeover-conditions-20261231.json",
+      "sha256": "0562e860eba3237a230e15796ab34ec6893adeee16c7ec82c7805f89e2631fed"
+    },
+    "r258": {
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\rpm-trace-probe\\uefi-rpm-r258-coresight-feasibility-20261231.json",
+      "sha256": "667d05023ad3a19545690f04bbe71c7d00e3aef00703950ac2e7e6ab1153d994"
+    },
+    "xnu_native": {
+      "display_path": "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
+      "lines": {
+        "cb_wv_summary": {
+          "line": 1888,
+          "needle": "IOLog(\"CB-WV n=%u rc=%u magic=%x count=%u tx=%x/%x rx=%x/%x\\n\","
+        },
+        "open_path_toc_read": {
+          "line": 1881,
+          "needle": "uint32_t words[64] = {};\n    cb_smem::RpmLayout r = {};\n    unsigned drc = w1RpmReadToc(words, r);"
+        },
+        "read_toc_definition": {
+          "line": 1716,
+          "needle": "static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)\n{"
+        },
+        "readtoc_internal_directory": {
+          "line": 1729,
+          "needle": "const unsigned rc = rpmring::readDirectory(ops, words, r);\n    map->release();\n    return rc;"
+        }
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\drivers\\CheeseburgerInput\\NativeCheeseburgerInput.cpp",
+      "sha256": "4b36af82175dfbea0f4aab4936a234aaa578e65b8f4e370bcf3e63153786dd38"
+    },
+    "xnu_ring_core": {
+      "display_path": "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h",
+      "lines": {
+        "collapse_directory": {
+          "line": 122,
+          "needle": "return cb_smem::rpmDirectory(words, out);"
+        },
+        "read_64_words": {
+          "line": 120,
+          "needle": "for (uint32_t i = 0u; i < 64u; ++i)"
+        },
+        "read_directory": {
+          "line": 114,
+          "needle": "static inline unsigned readDirectory(const RpmRingOps &ops,"
+        }
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\drivers\\CheeseburgerInput\\CheeseburgerRpmRingCore.h",
+      "sha256": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7"
+    },
+    "xnu_smem_probe": {
+      "display_path": "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h",
+      "lines": {
+        "only_ap_tx": {
+          "line": 90,
+          "needle": "bool tx = entry[0] == 0x61703272;"
+        },
+        "rpm_directory": {
+          "line": 82,
+          "needle": "static inline unsigned rpmDirectory(const uint32_t (&words)[64], RpmLayout &out)"
+        },
+        "skip_non_ap": {
+          "line": 91,
+          "needle": "if (!tx && entry[0] != 0x72326170) continue;"
+        }
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\drivers\\CheeseburgerInput\\CheeseburgerSmemProbe.h",
+      "sha256": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23"
+    }
+  },
+  "tz_relative": {
+    "grade": "B_static_consistent_not_runtime",
+    "interpretation": "The RPM candidate allocation table and TZ static record are consistent with a separate TZ pair, but no live TOC entry, runtime binding, writer trace, or link-up/cleanup lifecycle was observed in the same boot.",
+    "live_tz_toc_entry_observed": false,
+    "normal_tz_endpoint_status": "unknown",
+    "runtime_binding_observed": false,
+    "static_pair_configured": true,
+    "static_pair_ids": [
+      "tz2r",
+      "r2tz"
+    ],
+    "tz_contains_ap_pair_ids_as_data_words": false,
+    "tz_pair_context_sha256": "f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396",
+    "tz_pair_offsets_file": {
+      "r2tz": [
+        960172
+      ],
+      "tz2r": [
+        960168
+      ]
+    }
+  },
+  "verdict": {
+    "ap_fifo_global_exclusion_proven": false,
+    "diagnostic_image_recommended": false,
+    "new_pre_ebs_observation_source_found": false,
+    "normal_tz_runtime_uses_independent_endpoints_proven": false,
+    "predecessor_exit_proven": false,
+    "production_enabled": false,
+    "r3_authorized": false,
+    "same_boot_evidence_generated": false,
+    "stop_reason": "Existing offline materials establish only static endpoint consistency and a separate live APSS pair; the TZ live TOC offset/runtime binding, writer identity and predecessor release are absent. Stop after documenting the ownership matrix; do not repeat Android-pair snapshots or add unowned probes.",
+    "tz_live_toc_binding_observed": false,
+    "tz_may_still_affect_ap_queue_or_shared_state": true,
+    "tz_static_own_pair_consistent": true
+  },
+  "xnu_preconditions": {
+    "firmware_global_exclusion": {
+      "current_status": "unknown: static TZ pair does not prove runtime binding or exclude indirect/shared access; no access trace.",
+      "required_evidence": "platform ownership/access contract or same-boot writer trace proving XNU is the only writer of 0x778204 and 0x778900",
+      "satisfied": false
+    },
+    "predecessor_exit": {
+      "current_status": "unknown: TZ conditional shared TOC clear path and static msgram references are unexecuted/unattributed; no same-boot last-writer record.",
+      "required_evidence": "same-boot proof that no TZ/XBL/ABL/HYP/UEFI writer can still touch the APSS TOC or FIFO after its release",
+      "satisfied": false
+    },
+    "production_enabled": false,
+    "r3_authorized": false
+  }
+}
