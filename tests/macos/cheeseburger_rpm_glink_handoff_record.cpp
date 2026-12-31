@@ -122,11 +122,27 @@ static void append_exit(RPM_EBS_U8 *record, bool coverage,
                   payload);
 }
 
+static void append_boundary_ex(RPM_EBS_U8 *record, RPM_EBS_U32 stage,
+                               RPM_EBS_U32 flags, RPM_EBS_U32 failure,
+                               RPM_EBS_U64 tick, RPM_EBS_U64 image_base,
+                               RPM_EBS_U64 callback)
+{
+    assert(RpmEbsCaptureAppendEvent(record, 1u, stage, flags, tick, image_base,
+                                    callback, 0u,
+                                    (const RPM_EBS_SNAPSHOT *)0,
+                                    failure) == 1u);
+}
+
+static void finish_attempt_only(RPM_EBS_U8 *record, RPM_EBS_U32 attempt = 1u)
+{
+    assert(RpmEbsCaptureFinishAttempt(record, attempt, 1u, 180u, 0u) == 1u);
+    assert(RpmEbsCaptureSeal(record) == 1u);
+}
+
 static void finish_ok(RPM_EBS_U8 *record, RPM_EBS_U32 attempt = 1u)
 {
     append_boundary(record, RPM_EBS_STAGE_GLINK_AFTER, 170u);
-    assert(RpmEbsCaptureFinishAttempt(record, attempt, 1u, 180u, 0u) == 1u);
-    assert(RpmEbsCaptureSeal(record) == 1u);
+    finish_attempt_only(record, attempt);
 }
 
 static void assess(const RPM_EBS_U8 *record, RPM_GLINK_HANDOFF_ASSESSMENT &out)
@@ -156,6 +172,174 @@ static void test_established_local_complete()
     assert(out.LocalPathComplete == 1u);
     assert(out.RemoteResetProven == 0u && out.GlobalExclusionProven == 0u);
     assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_REMOTE_UNOBSERVED) != 0u);
+}
+
+static void test_callback_envelope_missing_or_partial()
+{
+    RPM_EBS_U8 no_boundary[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(no_boundary);
+    assert(RpmEbsCaptureBeginAttempt(no_boundary, 1u, 100u) == 1u);
+    append_enter(no_boundary, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(no_boundary, 1u, 1u, 0u, 0u);
+    append_tx(no_boundary, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(no_boundary, 1u, 1u, 0u, 0u);
+    append_exit(no_boundary, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    finish_attempt_only(no_boundary);
+    RPM_GLINK_HANDOFF_ASSESSMENT out{};
+    assess(no_boundary, out);
+    assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(out.FormatValid == 0u);
+    assert(out.LocalPathComplete == 0u);
+    assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_MISSING_EVENT) != 0u);
+
+    RPM_EBS_U8 before_only[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(before_only);
+    assert(RpmEbsCaptureBeginAttempt(before_only, 1u, 100u) == 1u);
+    append_boundary(before_only, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(before_only, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(before_only, 1u, 1u, 0u, 0u);
+    append_tx(before_only, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(before_only, 1u, 1u, 0u, 0u);
+    append_exit(before_only, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    finish_attempt_only(before_only);
+    RPM_GLINK_HANDOFF_ASSESSMENT before_out{};
+    assess(before_only, before_out);
+    assert(before_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(before_out.FormatValid == 0u);
+    assert(before_out.LocalPathComplete == 0u);
+
+    RPM_EBS_U8 after_only[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(after_only);
+    assert(RpmEbsCaptureBeginAttempt(after_only, 1u, 100u) == 1u);
+    append_enter(after_only, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(after_only, 1u, 1u, 0u, 0u);
+    append_tx(after_only, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(after_only, 1u, 1u, 0u, 0u);
+    append_exit(after_only, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    append_boundary(after_only, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+    finish_attempt_only(after_only);
+    RPM_GLINK_HANDOFF_ASSESSMENT after_out{};
+    assess(after_only, after_out);
+    assert(after_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(after_out.FormatValid == 0u);
+    assert(after_out.LocalPathComplete == 0u);
+}
+
+static void test_cleanup_only_history_is_distinct()
+{
+    RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(record);
+    assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+    append_boundary(record, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(record, RPM_GLINK_HANDOFF_HISTORY_NONE_OBSERVED, 0u, true);
+    append_open(record, 1u, 1u, 0u, 0u);
+    append_tx(record, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(record, 1u, 1u, 0u, 0u);
+    append_exit(record, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    finish_ok(record);
+    RPM_GLINK_HANDOFF_ASSESSMENT out{};
+    assess(record, out);
+    assert(out.FormatValid == 1u);
+    assert(out.HistoryState == RPM_GLINK_HANDOFF_HISTORY_NONE_OBSERVED);
+    assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_CLEANUP_ONLY_LOCAL_COMPLETE);
+    assert(out.Outcome != RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE);
+    assert(out.LocalPathComplete == 1u);
+    assert(out.RemoteResetProven == 0u && out.GlobalExclusionProven == 0u);
+}
+
+static void test_callback_envelope_order_identity_and_return()
+{
+    RPM_EBS_U8 early_enter[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(early_enter);
+    assert(RpmEbsCaptureBeginAttempt(early_enter, 1u, 100u) == 1u);
+    append_enter(early_enter, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_boundary(early_enter, RPM_EBS_STAGE_GLINK_BEFORE, 115u);
+    append_open(early_enter, 1u, 1u, 0u, 0u);
+    append_tx(early_enter, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(early_enter, 1u, 1u, 0u, 0u);
+    append_exit(early_enter, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    append_boundary(early_enter, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+    finish_attempt_only(early_enter);
+    RPM_GLINK_HANDOFF_ASSESSMENT early_out{};
+    assess(early_enter, early_out);
+    assert(early_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(early_out.FormatValid == 0u);
+    assert((early_out.Blockers & RPM_GLINK_HANDOFF_BLOCK_CONFLICT) != 0u);
+
+    RPM_EBS_U8 no_return[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(no_return);
+    assert(RpmEbsCaptureBeginAttempt(no_return, 1u, 100u) == 1u);
+    append_boundary(no_return, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(no_return, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(no_return, 1u, 1u, 0u, 0u);
+    append_tx(no_return, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(no_return, 1u, 1u, 0u, 0u);
+    append_exit(no_return, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    append_boundary_ex(no_return, RPM_EBS_STAGE_GLINK_AFTER,
+                       RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK, 0u, 170u,
+                       kGlinkBase, kGlinkEntry);
+    finish_attempt_only(no_return);
+    RPM_GLINK_HANDOFF_ASSESSMENT no_return_out{};
+    assess(no_return, no_return_out);
+    assert(no_return_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(no_return_out.FormatValid == 0u);
+    assert((no_return_out.Blockers & RPM_GLINK_HANDOFF_BLOCK_CONFLICT) != 0u);
+
+    RPM_EBS_U8 wrong_instance[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(wrong_instance);
+    assert(RpmEbsCaptureBeginAttempt(wrong_instance, 1u, 100u) == 1u);
+    append_boundary_ex(wrong_instance, RPM_EBS_STAGE_GLINK_BEFORE,
+                       RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK, 0u, 105u,
+                       kGlinkBase + 0x1000u, kGlinkEntry);
+    append_enter(wrong_instance, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(wrong_instance, 1u, 1u, 0u, 0u);
+    append_tx(wrong_instance, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(wrong_instance, 1u, 1u, 0u, 0u);
+    append_exit(wrong_instance, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    append_boundary(wrong_instance, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+    finish_attempt_only(wrong_instance);
+    RPM_GLINK_HANDOFF_ASSESSMENT wrong_out{};
+    assess(wrong_instance, wrong_out);
+    assert(wrong_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(wrong_out.FormatValid == 0u);
+    assert((wrong_out.Blockers & RPM_GLINK_HANDOFF_BLOCK_IMAGE_IDENTITY) != 0u);
+
+    RPM_EBS_U8 duplicate_boundary[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(duplicate_boundary);
+    assert(RpmEbsCaptureBeginAttempt(duplicate_boundary, 1u, 100u) == 1u);
+    append_boundary(duplicate_boundary, RPM_EBS_STAGE_GLINK_BEFORE, 104u);
+    append_boundary(duplicate_boundary, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(duplicate_boundary, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(duplicate_boundary, 1u, 1u, 0u, 0u);
+    append_tx(duplicate_boundary, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(duplicate_boundary, 1u, 1u, 0u, 0u);
+    append_exit(duplicate_boundary, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    append_boundary(duplicate_boundary, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+    finish_attempt_only(duplicate_boundary);
+    RPM_GLINK_HANDOFF_ASSESSMENT dup_boundary_out{};
+    assess(duplicate_boundary, dup_boundary_out);
+    assert(dup_boundary_out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(dup_boundary_out.FormatValid == 0u);
+    assert((dup_boundary_out.Blockers & RPM_GLINK_HANDOFF_BLOCK_CONFLICT) != 0u);
+}
+
+static void test_history_conflict_is_rejected()
+{
+    RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(record);
+    assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+    append_boundary(record, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(record, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 0u, true);
+    append_open(record, 1u, 1u, 0u, 0u);
+    append_tx(record, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(record, 1u, 1u, 0u, 0u);
+    append_exit(record, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    finish_ok(record);
+    RPM_GLINK_HANDOFF_ASSESSMENT out{};
+    assess(record, out);
+    assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert(out.FormatValid == 0u);
+    assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_CONFLICT) != 0u);
 }
 
 static void test_never_established_requires_coverage()
@@ -339,6 +523,10 @@ static void test_same_attempt_binding_and_crc()
 int main()
 {
     test_established_local_complete();
+    test_callback_envelope_missing_or_partial();
+    test_cleanup_only_history_is_distinct();
+    test_callback_envelope_order_identity_and_return();
+    test_history_conflict_is_rejected();
     test_never_established_requires_coverage();
     test_cleanup_open_failed_not_never_established();
     test_published_incomplete();
@@ -347,5 +535,6 @@ int main()
     test_missing_exit_duplicate_and_cross_boot();
     test_same_attempt_binding_and_crc();
     std::printf("PASS: R2.68\n");
+    std::printf("PASS: R2.69\n");
     return 0;
 }

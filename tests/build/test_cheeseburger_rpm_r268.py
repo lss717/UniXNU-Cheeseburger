@@ -79,6 +79,10 @@ class R268PrototypeTests(unittest.TestCase):
             "RPM_GLINK_HANDOFF_OUTCOME_PUBLISHED_INCOMPLETE",
             "RPM_GLINK_HANDOFF_OUTCOME_POST_CLEANUP_ACCESS",
             "RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE",
+            "RPM_GLINK_HANDOFF_OUTCOME_CLEANUP_ONLY_LOCAL_COMPLETE",
+            "RPM_EBS_STAGE_GLINK_BEFORE",
+            "RPM_EBS_STAGE_GLINK_AFTER",
+            "ExpectedEntryCallback",
             "RPM_GLINK_HANDOFF_BLOCK_REMOTE_UNOBSERVED",
             "RPM_GLINK_HANDOFF_BLOCK_GLOBAL_UNOBSERVED",
         ):
@@ -98,6 +102,10 @@ class R268PrototypeTests(unittest.TestCase):
             encoding="utf-8")
         for token in (
             "test_established_local_complete",
+            "test_callback_envelope_missing_or_partial",
+            "test_cleanup_only_history_is_distinct",
+            "test_callback_envelope_order_identity_and_return",
+            "test_history_conflict_is_rejected",
             "test_never_established_requires_coverage",
             "test_cleanup_open_failed_not_never_established",
             "test_published_incomplete",
@@ -106,6 +114,7 @@ class R268PrototypeTests(unittest.TestCase):
             "test_missing_exit_duplicate_and_cross_boot",
             "test_same_attempt_binding_and_crc",
             "PASS: R2.68",
+            "PASS: R2.69",
         ):
             self.assertIn(token, host)
 

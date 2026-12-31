@@ -58,6 +58,7 @@
 #define RPM_GLINK_HANDOFF_OUTCOME_PUBLISHED_INCOMPLETE    4u
 #define RPM_GLINK_HANDOFF_OUTCOME_POST_CLEANUP_ACCESS      5u
 #define RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE   6u
+#define RPM_GLINK_HANDOFF_OUTCOME_CLEANUP_ONLY_LOCAL_COMPLETE 7u
 
 #define RPM_GLINK_HANDOFF_BLOCK_FORMAT                    0x00000001u
 #define RPM_GLINK_HANDOFF_BLOCK_CRC                       0x00000002u
@@ -254,6 +255,19 @@ RpmGlinkHandoffAssess (
   RPM_EBS_U32    PostPos;
   RPM_EBS_U32    EnterFlags;
   RPM_EBS_U32    ExitFlags;
+  RPM_EBS_U32    BeforeCount;
+  RPM_EBS_U32    AfterCount;
+  RPM_EBS_U32    BeforePos;
+  RPM_EBS_U32    AfterPos;
+  RPM_EBS_U32    BeforeFlags;
+  RPM_EBS_U32    AfterFlags;
+  RPM_EBS_U32    BeforeFailure;
+  RPM_EBS_U32    AfterFailure;
+  RPM_EBS_U64    BeforeImageBase;
+  RPM_EBS_U64    AfterImageBase;
+  RPM_EBS_U64    BeforeCallback;
+  RPM_EBS_U64    AfterCallback;
+  RPM_EBS_U32    BoundaryValid;
   RPM_EBS_U32    EnterHistory;
   RPM_EBS_U32    PriorOpenOk;
   RPM_EBS_U32    OpenCalls;
@@ -270,7 +284,8 @@ RpmGlinkHandoffAssess (
   RPM_EBS_U32    ExitCoverage;
   RPM_EBS_U32    ExitCountsConsistent;
   RPM_EBS_U32    IndexValid;
-  RPM_EBS_U32    ExpectedCallback;
+  RPM_EBS_U64    ExpectedCallback;
+  RPM_EBS_U64    ExpectedEntryCallback;
   RPM_EBS_U32    ExpectedCrc;
   RPM_EBS_U32    ActualCrc;
 
@@ -353,6 +368,19 @@ RpmGlinkHandoffAssess (
   PostPos = 0u;
   EnterFlags = 0u;
   ExitFlags = 0u;
+  BeforeCount = 0u;
+  AfterCount = 0u;
+  BeforePos = 0u;
+  AfterPos = 0u;
+  BeforeFlags = 0u;
+  AfterFlags = 0u;
+  BeforeFailure = 0u;
+  AfterFailure = 0u;
+  BeforeImageBase = 0u;
+  AfterImageBase = 0u;
+  BeforeCallback = 0u;
+  AfterCallback = 0u;
+  BoundaryValid = 1u;
   EnterHistory = RPM_GLINK_HANDOFF_HISTORY_UNKNOWN;
   PriorOpenOk = 0u;
   OpenCalls = 0u;
@@ -370,6 +398,7 @@ RpmGlinkHandoffAssess (
   ExitCountsConsistent = 1u;
   IndexValid = 1u;
   ExpectedCallback = Header.GlinkImageBase + RPM_EBS_GLINK_BODY_RVA;
+  ExpectedEntryCallback = Header.GlinkImageBase + RPM_EBS_GLINK_ENTRY_RVA;
 
   for (Index = 0u; Index < Header.EventCount; Index++) {
     if (!RpmEbsCaptureReadEvent (Record, Index, &Event)) {
@@ -392,6 +421,25 @@ RpmGlinkHandoffAssess (
     LastTickValid = 1u;
     if (Event.Attempt != SelectedAttempt) {
       continue;
+    }
+    if (Event.Stage == RPM_EBS_STAGE_GLINK_BEFORE) {
+      BeforeCount++;
+      if (BeforeCount == 1u) {
+        BeforePos = Event.Sequence;
+        BeforeFlags = Event.Flags;
+        BeforeFailure = Event.FailureReason;
+        BeforeImageBase = Event.ImageBase;
+        BeforeCallback = Event.CallbackAddress;
+      }
+    } else if (Event.Stage == RPM_EBS_STAGE_GLINK_AFTER) {
+      AfterCount++;
+      if (AfterCount == 1u) {
+        AfterPos = Event.Sequence;
+        AfterFlags = Event.Flags;
+        AfterFailure = Event.FailureReason;
+        AfterImageBase = Event.ImageBase;
+        AfterCallback = Event.CallbackAddress;
+      }
     }
     if (Event.Stage == RPM_EBS_STAGE_EBS_SUCCESS) {
       SuccessCount++;
@@ -492,6 +540,47 @@ RpmGlinkHandoffAssess (
     }
   }
 
+  if ((BeforeCount != 1u) || (AfterCount != 1u)) {
+    Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_MISSING_EVENT;
+    Out->FormatValid = 0u;
+    BoundaryValid = 0u;
+  }
+  if ((BeforeCount > 1u) || (AfterCount > 1u)) {
+    Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_CONFLICT;
+    Out->FormatValid = 0u;
+    BoundaryValid = 0u;
+  }
+  if ((BeforeCount == 1u) && (AfterCount == 1u)) {
+    if ((BeforeImageBase != Header.GlinkImageBase) ||
+        (AfterImageBase != Header.GlinkImageBase) ||
+        (BeforeCallback != ExpectedEntryCallback) ||
+        (AfterCallback != ExpectedEntryCallback)) {
+      Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_IMAGE_IDENTITY;
+      Out->FormatValid = 0u;
+      BoundaryValid = 0u;
+    }
+    if ((BeforeFailure != 0u) || (AfterFailure != 0u) ||
+        ((BeforeFlags & (RPM_EBS_EVENT_FLAG_PRESENT |
+                         RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK)) !=
+         (RPM_EBS_EVENT_FLAG_PRESENT | RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK)) ||
+        ((AfterFlags & (RPM_EBS_EVENT_FLAG_PRESENT |
+                        RPM_EBS_EVENT_FLAG_CALLBACK_RETURNED |
+                        RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK)) !=
+         (RPM_EBS_EVENT_FLAG_PRESENT | RPM_EBS_EVENT_FLAG_CALLBACK_RETURNED |
+          RPM_EBS_EVENT_FLAG_IMAGE_IDENTITY_OK))) {
+      Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_CONFLICT;
+      Out->FormatValid = 0u;
+      BoundaryValid = 0u;
+    }
+    if ((EnterCount != 1u) || (ExitCount != 1u) || (SuccessPos == 0u) ||
+        (BeforePos == 0u) || (AfterPos == 0u) ||
+        (BeforePos >= EnterPos) || (ExitPos >= AfterPos) ||
+        (AfterPos >= SuccessPos)) {
+      Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_CONFLICT;
+      Out->FormatValid = 0u;
+      BoundaryValid = 0u;
+    }
+  }
   if ((LastTickValid != 0u) && (Header.LastTick != LastTick)) {
     Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_CONFLICT;
     Out->FormatValid = 0u;
@@ -565,6 +654,7 @@ RpmGlinkHandoffAssess (
   Out->ZeroSeen = ZeroSeen;
   Out->PostAccess = PostAccess;
   Out->LocalPathComplete =
+      (BoundaryValid != 0u) &&
       (Out->CoverageValid != 0u) &&
       (SuccessCount == 1u) &&
       (OpenCalls != 0u) &&
@@ -579,6 +669,16 @@ RpmGlinkHandoffAssess (
       (PostAccess == 0u) &&
       (ExitCountsConsistent != 0u) ? 1u : 0u;
 
+  if ((Out->Blockers & (RPM_GLINK_HANDOFF_BLOCK_FORMAT |
+                         RPM_GLINK_HANDOFF_BLOCK_CRC |
+                         RPM_GLINK_HANDOFF_BLOCK_CROSS_BOOT |
+                         RPM_GLINK_HANDOFF_BLOCK_ATTEMPT |
+                         RPM_GLINK_HANDOFF_BLOCK_IMAGE_IDENTITY |
+                         RPM_GLINK_HANDOFF_BLOCK_SEQUENCE |
+                         RPM_GLINK_HANDOFF_BLOCK_CONFLICT |
+                         RPM_GLINK_HANDOFF_BLOCK_MISSING_EVENT)) != 0u) {
+    Out->FormatValid = 0u;
+  }
   if ((Out->FormatValid == 0u) ||
       ((Out->Blockers & (RPM_GLINK_HANDOFF_BLOCK_SEQUENCE |
                          RPM_GLINK_HANDOFF_BLOCK_ATTEMPT |
@@ -606,8 +706,11 @@ RpmGlinkHandoffAssess (
              ((ZeroSeen == 0u) || (TxFailures != 0u))) {
     Out->Outcome = RPM_GLINK_HANDOFF_OUTCOME_PUBLISHED_INCOMPLETE;
   } else if ((Out->LocalPathComplete != 0u) &&
-             (EnterHistory != RPM_GLINK_HANDOFF_HISTORY_UNKNOWN)) {
+             (EnterHistory == RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED)) {
     Out->Outcome = RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE;
+  } else if ((Out->LocalPathComplete != 0u) &&
+             (EnterHistory == RPM_GLINK_HANDOFF_HISTORY_NONE_OBSERVED)) {
+    Out->Outcome = RPM_GLINK_HANDOFF_OUTCOME_CLEANUP_ONLY_LOCAL_COMPLETE;
   } else {
     Out->Outcome = RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE;
   }
