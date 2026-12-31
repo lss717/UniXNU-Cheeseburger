@@ -1,0 +1,2598 @@
+{
+  "android_config": {
+    "flags": {
+      "CONFIG_CORESIGHT": true,
+      "CONFIG_CORESIGHT_LINKS_AND_SINKS": true,
+      "CONFIG_CORESIGHT_LINK_AND_SINK_TMC": true,
+      "CONFIG_CORESIGHT_QCOM_REPLICATOR": true,
+      "CONFIG_CORESIGHT_REMOTE_ETM": false,
+      "CONFIG_CORESIGHT_SOURCE_ETM4X": false,
+      "CONFIG_DEBUG_FS": true,
+      "CONFIG_FTRACE": true,
+      "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": true,
+      "CONFIG_TRACING": true
+    },
+    "gz_bytes": 31019,
+    "gz_sha256": "639ced4a667f5e0eb6c8dcf6580fe50e76422f5501025b93f64c3bbf62c9ac6a",
+    "line_numbers": {
+      "CONFIG_CORESIGHT": 4919,
+      "CONFIG_CORESIGHT_LINKS_AND_SINKS": 4922,
+      "CONFIG_CORESIGHT_LINK_AND_SINK_TMC": 4923,
+      "CONFIG_CORESIGHT_QCOM_REPLICATOR": 4928,
+      "CONFIG_CORESIGHT_REMOTE_ETM": 4927,
+      "CONFIG_CORESIGHT_SOURCE_ETM4X": 4926,
+      "CONFIG_DEBUG_FS": 4755,
+      "CONFIG_FTRACE": 4856,
+      "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": 4953,
+      "CONFIG_TRACING": 4853
+    },
+    "lines": {
+      "CONFIG_CORESIGHT": "CONFIG_CORESIGHT=y",
+      "CONFIG_CORESIGHT_LINKS_AND_SINKS": "CONFIG_CORESIGHT_LINKS_AND_SINKS=y",
+      "CONFIG_CORESIGHT_LINK_AND_SINK_TMC": "CONFIG_CORESIGHT_LINK_AND_SINK_TMC=y",
+      "CONFIG_CORESIGHT_QCOM_REPLICATOR": "CONFIG_CORESIGHT_QCOM_REPLICATOR=y",
+      "CONFIG_CORESIGHT_REMOTE_ETM": "# CONFIG_CORESIGHT_REMOTE_ETM is not set",
+      "CONFIG_CORESIGHT_SOURCE_ETM4X": "# CONFIG_CORESIGHT_SOURCE_ETM4X is not set",
+      "CONFIG_DEBUG_FS": "CONFIG_DEBUG_FS=y",
+      "CONFIG_FTRACE": "CONFIG_FTRACE=y",
+      "CONFIG_SECURITY_PERF_EVENTS_RESTRICT": "CONFIG_SECURITY_PERF_EVENTS_RESTRICT=y",
+      "CONFIG_TRACING": "CONFIG_TRACING=y"
+    },
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\android-kernel-identity-20261229-165008\\proc_config.gz",
+    "raw_bytes": 136943,
+    "raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce"
+  },
+  "android_dtb": {
+    "bytes": 8345201,
+    "fdt": {
+      "coresight_disabled_count": 0,
+      "coresight_enabled_count": 71,
+      "coresight_node_count": 71,
+      "node_count": 2370,
+      "nodes": [
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-tmc-etr"
+          ],
+          "enabled": true,
+          "name": "tmc@6048000",
+          "path": "//soc/tmc@6048000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-replicator"
+          ],
+          "enabled": true,
+          "name": "replicator@6046000",
+          "path": "//soc/replicator@6046000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-tmc-etf"
+          ],
+          "enabled": true,
+          "name": "tmc@6047000",
+          "path": "//soc/tmc@6047000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-merg"
+          ],
+          "enabled": true,
+          "name": "funnel@6045000",
+          "path": "//soc/funnel@6045000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-in0"
+          ],
+          "enabled": true,
+          "name": "funnel@6041000",
+          "path": "//soc/funnel@6041000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-in1"
+          ],
+          "enabled": true,
+          "name": "funnel@6042000",
+          "path": "//soc/funnel@6042000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-apss-merg"
+          ],
+          "enabled": true,
+          "name": "funnel@7b70000",
+          "path": "//soc/funnel@7b70000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-apss"
+          ],
+          "enabled": true,
+          "name": "funnel@7b60000",
+          "path": "//soc/funnel@7b60000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-stm"
+          ],
+          "enabled": true,
+          "name": "stm@6002000",
+          "path": "//soc/stm@6002000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm0"
+          ],
+          "enabled": true,
+          "name": "etm@7840000",
+          "path": "//soc/etm@7840000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm1"
+          ],
+          "enabled": true,
+          "name": "etm@7940000",
+          "path": "//soc/etm@7940000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm2"
+          ],
+          "enabled": true,
+          "name": "etm@7A40000",
+          "path": "//soc/etm@7A40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm3"
+          ],
+          "enabled": true,
+          "name": "etm@7B40000",
+          "path": "//soc/etm@7B40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm4"
+          ],
+          "enabled": true,
+          "name": "etm@7C40000",
+          "path": "//soc/etm@7C40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm5"
+          ],
+          "enabled": true,
+          "name": "etm@7D40000",
+          "path": "//soc/etm@7D40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm6"
+          ],
+          "enabled": true,
+          "name": "etm@7E40000",
+          "path": "//soc/etm@7E40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm7"
+          ],
+          "enabled": true,
+          "name": "etm@7F40000",
+          "path": "//soc/etm@7F40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti0"
+          ],
+          "enabled": true,
+          "name": "cti@6010000",
+          "path": "//soc/cti@6010000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti1"
+          ],
+          "enabled": true,
+          "name": "cti@6011000",
+          "path": "//soc/cti@6011000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti2"
+          ],
+          "enabled": true,
+          "name": "cti@6012000",
+          "path": "//soc/cti@6012000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti3"
+          ],
+          "enabled": true,
+          "name": "cti@6013000",
+          "path": "//soc/cti@6013000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti4"
+          ],
+          "enabled": true,
+          "name": "cti@6014000",
+          "path": "//soc/cti@6014000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti5"
+          ],
+          "enabled": true,
+          "name": "cti@6015000",
+          "path": "//soc/cti@6015000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti6"
+          ],
+          "enabled": true,
+          "name": "cti@6016000",
+          "path": "//soc/cti@6016000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti7"
+          ],
+          "enabled": true,
+          "name": "cti@6017000",
+          "path": "//soc/cti@6017000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti8"
+          ],
+          "enabled": true,
+          "name": "cti@6018000",
+          "path": "//soc/cti@6018000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti9"
+          ],
+          "enabled": true,
+          "name": "cti@6019000",
+          "path": "//soc/cti@6019000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti10"
+          ],
+          "enabled": true,
+          "name": "cti@601a000",
+          "path": "//soc/cti@601a000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti11"
+          ],
+          "enabled": true,
+          "name": "cti@601b000",
+          "path": "//soc/cti@601b000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti12"
+          ],
+          "enabled": true,
+          "name": "cti@601c000",
+          "path": "//soc/cti@601c000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti13"
+          ],
+          "enabled": true,
+          "name": "cti@601d000",
+          "path": "//soc/cti@601d000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti14"
+          ],
+          "enabled": true,
+          "name": "cti@601e000",
+          "path": "//soc/cti@601e000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti15"
+          ],
+          "enabled": true,
+          "name": "cti@601f000",
+          "path": "//soc/cti@601f000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu0"
+          ],
+          "enabled": true,
+          "name": "cti@7820000",
+          "path": "//soc/cti@7820000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu1"
+          ],
+          "enabled": true,
+          "name": "cti@7920000",
+          "path": "//soc/cti@7920000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu2"
+          ],
+          "enabled": true,
+          "name": "cti@7a20000",
+          "path": "//soc/cti@7a20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu3"
+          ],
+          "enabled": true,
+          "name": "cti@7b20000",
+          "path": "//soc/cti@7b20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu4"
+          ],
+          "enabled": true,
+          "name": "cti@7c20000",
+          "path": "//soc/cti@7c20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu5"
+          ],
+          "enabled": true,
+          "name": "cti@7d20000",
+          "path": "//soc/cti@7d20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu6"
+          ],
+          "enabled": true,
+          "name": "cti@7e20000",
+          "path": "//soc/cti@7e20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu7"
+          ],
+          "enabled": true,
+          "name": "cti@7f20000",
+          "path": "//soc/cti@7f20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-apss"
+          ],
+          "enabled": true,
+          "name": "cti@7b80000",
+          "path": "//soc/cti@7b80000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-apss-dl"
+          ],
+          "enabled": true,
+          "name": "cti@7bc1000",
+          "path": "//soc/cti@7bc1000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-olc"
+          ],
+          "enabled": true,
+          "name": "cti@7b91000",
+          "path": "//soc/cti@7b91000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-qatb"
+          ],
+          "enabled": true,
+          "name": "funnel@6005000",
+          "path": "//soc/funnel@6005000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda"
+          ],
+          "enabled": true,
+          "name": "tpda@6004000",
+          "path": "//soc/tpda@6004000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-vsense"
+          ],
+          "enabled": true,
+          "name": "tpdm@7038000",
+          "path": "//soc/tpdm@7038000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-dcc"
+          ],
+          "enabled": true,
+          "name": "tpdm@7054000",
+          "path": "//soc/tpdm@7054000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-prng"
+          ],
+          "enabled": true,
+          "name": "tpdm@704c000",
+          "path": "//soc/tpdm@704c000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-qm"
+          ],
+          "enabled": true,
+          "name": "tpdm@71d0000",
+          "path": "//soc/tpdm@71d0000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-pimem"
+          ],
+          "enabled": true,
+          "name": "tpdm@7050000",
+          "path": "//soc/tpdm@7050000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-apss"
+          ],
+          "enabled": true,
+          "name": "tpda@7bc2000",
+          "path": "//soc/tpda@7bc2000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-apss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7bc0000",
+          "path": "//soc/tpdm@7bc0000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-mss"
+          ],
+          "enabled": true,
+          "name": "tpda@7043000",
+          "path": "//soc/tpda@7043000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-mss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7042000",
+          "path": "//soc/tpdm@7042000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-nav"
+          ],
+          "enabled": true,
+          "name": "tpda@7191000",
+          "path": "//soc/tpda@7191000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-nav"
+          ],
+          "enabled": true,
+          "name": "tpdm@7190000",
+          "path": "//soc/tpdm@7190000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-olc"
+          ],
+          "enabled": true,
+          "name": "tpda@7b92000",
+          "path": "//soc/tpda@7b92000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-olc"
+          ],
+          "enabled": true,
+          "name": "tpdm@7b90000",
+          "path": "//soc/tpdm@7b90000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-spss"
+          ],
+          "enabled": true,
+          "name": "funnel@7083000",
+          "path": "//soc/funnel@7083000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-spss"
+          ],
+          "enabled": true,
+          "name": "tpda@7082000",
+          "path": "//soc/tpda@7082000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-spss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7080000",
+          "path": "//soc/tpdm@7080000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-hwevent"
+          ],
+          "coresight_name": [
+            "coresight-hwevent"
+          ],
+          "enabled": true,
+          "name": "hwevent@158000",
+          "path": "//soc/hwevent@158000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-csr"
+          ],
+          "coresight_name": [
+            "coresight-csr"
+          ],
+          "enabled": true,
+          "name": "csr@6001000",
+          "path": "//soc/csr@6001000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-modem-etm0"
+          ],
+          "enabled": true,
+          "name": "modem_etm0",
+          "path": "//soc/modem_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-audio-etm0"
+          ],
+          "enabled": true,
+          "name": "audio_etm0",
+          "path": "//soc/audio_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-rpm-etm0"
+          ],
+          "enabled": true,
+          "name": "rpm_etm0",
+          "path": "//soc/rpm_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-dlet-qatb"
+          ],
+          "enabled": true,
+          "name": "funnel@7225000",
+          "path": "//soc/funnel@7225000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-dummy"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-wcss"
+          ],
+          "enabled": true,
+          "name": "dummy-tpdm-wcss",
+          "path": "//soc/dummy-tpdm-wcss",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-dummy"
+          ],
+          "coresight_name": [
+            "coresight-spss-etm0"
+          ],
+          "enabled": true,
+          "name": "dummy-spss-etm0",
+          "path": "//soc/dummy-spss-etm0",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,kgsl-3d0",
+            "qcom,kgsl-3d"
+          ],
+          "coresight_name": [
+            "coresight-gfx"
+          ],
+          "enabled": true,
+          "name": "qcom,kgsl-3d0@5000000",
+          "path": "//soc/qcom,kgsl-3d0@5000000",
+          "remote_etm": false,
+          "status": [
+            "ok"
+          ]
+        }
+      ],
+      "remote_etm_count": 3,
+      "remote_etm_enabled_count": 3,
+      "remote_etm_names": [
+        "modem_etm0",
+        "audio_etm0",
+        "rpm_etm0"
+      ]
+    },
+    "note": "The Android/vendor DTB declares three remote ETM nodes enabled. DT declaration does not prove driver binding, QMI service availability, or trace capture.",
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\vendor-kernel.dtb",
+    "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1"
+  },
+  "baseline": {
+    "expected_r253_fd_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "r253_fd": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-npa-tracker-20261231\\firmware\\MSM8998PKG_UEFI.fd",
+    "r253_fd_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0"
+  },
+  "checks": {
+    "android_config_hash_ok": true,
+    "android_dtb_has_enabled_remote_etm": true,
+    "android_dtb_hash_ok": true,
+    "android_etm4x_source_driver_not_built": true,
+    "android_remote_etm_driver_not_built": true,
+    "dt_platform_dxe_references_embedded_dtb": true,
+    "fd_hash_ok": true,
+    "lineage_etr_uses_runtime_dma_buffer": true,
+    "lineage_kconfig_remote_etm_depends_qmi": true,
+    "lineage_qmi_service_0x33_present": true,
+    "lineage_qmi_set_etm_and_timeout_present": true,
+    "lineage_remote_etm_requires_qmi_handle": true,
+    "native_qdss_is_clock_vote_only": true,
+    "pvt1_dtb_hash_ok": true,
+    "q10_coresight_include_present": true,
+    "q10_coresight_source_hash_ok": true,
+    "q10_rpm_etm_inst_id_4_present": true,
+    "uefi_direct_coresight_mmio_code_refs_zero_or_scan_unavailable": true,
+    "uefi_dt_platform_consumer_pe_hash_ok": true,
+    "uefi_embedded_coresight_all_disabled": true,
+    "uefi_embedded_dtb_file_hash_ok": true,
+    "uefi_embedded_dtb_has_no_remote_etm": true,
+    "uefi_embedded_dtb_hash_ok": true,
+    "uefi_embedded_dtb_parsed": true,
+    "uefi_has_no_coresight_driver_pe": true,
+    "uefi_qdss_resource_descriptor_found": true
+  },
+  "feasibility_table": [
+    {
+      "evidence": "78 PE modules scanned; no PE module contains a CoreSight/remote-ETM driver string. DALSys has 164 QDSS identifier occurrences and a static QDSS_SOC_DBG resource descriptor (base=0x6000000, size=0x2000000).",
+      "limit": "DALSys resource names and ClockDxe QDSS clock names are configuration metadata, not an ETM source, TMC/ETF/ETR readout path, decoder, or retained trace buffer. Static scan cannot exclude undocumented pre-XBL configuration.",
+      "missing_material_or_next": "A reviewed UEFI/XBL/TZ CoreSight producer and a pre-EBS capture/preservation contract.",
+      "question": "Does the actual UEFI FD contain a CoreSight/remote-RPM-ETM source or capture driver that can run before ExitBootServices?",
+      "verdict": "no established path"
+    },
+    {
+      "evidence": "Captured config line 4927: `# CONFIG_CORESIGHT_REMOTE_ETM is not set`; line 4926: `# CONFIG_CORESIGHT_SOURCE_ETM4X is not set`. The fixed Kconfig makes remote ETM depend on MSM_QMI_INTERFACE.",
+      "limit": "If enabled in a rebuilt kernel, the driver still runs only after Android/Linux starts; it is not a UEFI EBS observer.",
+      "missing_material_or_next": "Only pursue if an Android post-boot RPM execution evidence question is revisited; it cannot answer XNU handoff.",
+      "question": "Can the current Android kernel use RPM ETM or APSS ETM4x?",
+      "verdict": "no under the captured kernel config"
+    },
+    {
+      "evidence": "The remote ETM driver registers a Linux platform driver and is controlled through the CoreSight sysfs enable_store path after probe; the TMC ETR allocates its 4 MiB buffer and BAM/DMA state at Linux runtime. The embedded UEFI DTB has all CoreSight nodes disabled and contains no remote-etm node.",
+      "limit": "Enabling a source after Android boot cannot reach back across the already-executed UEFI callbacks; the UEFI embedded DTB status is not proof that XBL never configured hardware.",
+      "missing_material_or_next": "A trace source active before EBS plus a fixed pre-EBS buffer readable by DarwinBoot/XNU.",
+      "question": "Can a runtime CoreSight trace cover GlinkDxe's two ExitBootServices callbacks?",
+      "verdict": "no"
+    },
+    {
+      "evidence": "The Q10 DTS declares rpm_etm0 at line 184 with qcom,inst-id = <4> at line 1553. The Lineage driver sends CORESIGHT_QMI_SET_ETM_REQ_V01 through QMI service 0x33 and returns QMI service unavailable when no handle exists; no matching QMI or trace capture is present in the saved Android evidence.",
+      "limit": "Even if an RPM ETM trace existed, it would need time/session correlation and would not by itself prove AP-side FIFO exclusivity or GlinkDxe open branch.",
+      "missing_material_or_next": "A same-boot remote trace with QMI service evidence and decoded RPM PC/event correlation.",
+      "question": "Can RPM ETM establish that the RPM executed the APSS cleanup request?",
+      "verdict": "unknown / not collected"
+    },
+    {
+      "evidence": "No XNU CoreSight/TMC reader or UEFI-to-DarwinBoot trace handoff was found. The only QDSS control found in XNU is the W1 active/sleep clock vote (lines 2626 and 2628), not an ETM source/sink or AP FIFO ownership proof.",
+      "limit": "Instruction trace and FIFO ownership are different questions; trace data cannot identify all software writers or prove exclusive access.",
+      "missing_material_or_next": "Independent AP/TZ endpoint allocation/ownership evidence or a platform access-trace facility with VMID/PC.",
+      "question": "Can a CoreSight trace prove same-boot XNU ownership of the AP FIFO?",
+      "verdict": "no"
+    },
+    {
+      "evidence": "The only trace-capable system in the saved Android kernel is not compiled, and no pre-EBS source/driver/buffer/handoff exists in the available artifacts.",
+      "limit": "A runtime Android build would add a new experiment after the fact, not a same-boot observation of the UEFI handoff.",
+      "missing_material_or_next": "Stop this branch and address the upstream AP/TZ endpoint ownership or external trace-source gap.",
+      "question": "Does this round produce a reason to build a diagnostic boot image now?",
+      "verdict": "no"
+    }
+  ],
+  "native_xnu_qdss": {
+    "has_coresight_or_tmc_reader": false,
+    "has_qdss_clock_vote": true,
+    "interpretation": "The existing XNU W1 QDSS support is only active/sleep clock votes and runs after XNU starts; it configures no ETM source, sink, buffer, decoder, or XNU handoff.",
+    "path": "E:\\WindowsData\\Project\\ios16\\UniXNU\\drivers\\CheeseburgerInput\\NativeCheeseburgerInput.cpp",
+    "qdss_active_line": 2626,
+    "qdss_sleep_line": 2628,
+    "sha256": "4b36af82175dfbea0f4aab4936a234aaa578e65b8f4e370bcf3e63153786dd38"
+  },
+  "pvt1_dtb": {
+    "bytes": 421048,
+    "fdt": {
+      "coresight_disabled_count": 0,
+      "coresight_enabled_count": 71,
+      "coresight_node_count": 71,
+      "node_count": 2364,
+      "nodes": [
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-tmc-etr"
+          ],
+          "enabled": true,
+          "name": "tmc@6048000",
+          "path": "//soc/tmc@6048000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-replicator"
+          ],
+          "enabled": true,
+          "name": "replicator@6046000",
+          "path": "//soc/replicator@6046000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-tmc-etf"
+          ],
+          "enabled": true,
+          "name": "tmc@6047000",
+          "path": "//soc/tmc@6047000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-merg"
+          ],
+          "enabled": true,
+          "name": "funnel@6045000",
+          "path": "//soc/funnel@6045000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-in0"
+          ],
+          "enabled": true,
+          "name": "funnel@6041000",
+          "path": "//soc/funnel@6041000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-in1"
+          ],
+          "enabled": true,
+          "name": "funnel@6042000",
+          "path": "//soc/funnel@6042000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-apss-merg"
+          ],
+          "enabled": true,
+          "name": "funnel@7b70000",
+          "path": "//soc/funnel@7b70000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-apss"
+          ],
+          "enabled": true,
+          "name": "funnel@7b60000",
+          "path": "//soc/funnel@7b60000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-stm"
+          ],
+          "enabled": true,
+          "name": "stm@6002000",
+          "path": "//soc/stm@6002000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm0"
+          ],
+          "enabled": true,
+          "name": "etm@7840000",
+          "path": "//soc/etm@7840000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm1"
+          ],
+          "enabled": true,
+          "name": "etm@7940000",
+          "path": "//soc/etm@7940000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm2"
+          ],
+          "enabled": true,
+          "name": "etm@7A40000",
+          "path": "//soc/etm@7A40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm3"
+          ],
+          "enabled": true,
+          "name": "etm@7B40000",
+          "path": "//soc/etm@7B40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm4"
+          ],
+          "enabled": true,
+          "name": "etm@7C40000",
+          "path": "//soc/etm@7C40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm5"
+          ],
+          "enabled": true,
+          "name": "etm@7D40000",
+          "path": "//soc/etm@7D40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm6"
+          ],
+          "enabled": true,
+          "name": "etm@7E40000",
+          "path": "//soc/etm@7E40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-etm7"
+          ],
+          "enabled": true,
+          "name": "etm@7F40000",
+          "path": "//soc/etm@7F40000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti0"
+          ],
+          "enabled": true,
+          "name": "cti@6010000",
+          "path": "//soc/cti@6010000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti1"
+          ],
+          "enabled": true,
+          "name": "cti@6011000",
+          "path": "//soc/cti@6011000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti2"
+          ],
+          "enabled": true,
+          "name": "cti@6012000",
+          "path": "//soc/cti@6012000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti3"
+          ],
+          "enabled": true,
+          "name": "cti@6013000",
+          "path": "//soc/cti@6013000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti4"
+          ],
+          "enabled": true,
+          "name": "cti@6014000",
+          "path": "//soc/cti@6014000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti5"
+          ],
+          "enabled": true,
+          "name": "cti@6015000",
+          "path": "//soc/cti@6015000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti6"
+          ],
+          "enabled": true,
+          "name": "cti@6016000",
+          "path": "//soc/cti@6016000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti7"
+          ],
+          "enabled": true,
+          "name": "cti@6017000",
+          "path": "//soc/cti@6017000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti8"
+          ],
+          "enabled": true,
+          "name": "cti@6018000",
+          "path": "//soc/cti@6018000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti9"
+          ],
+          "enabled": true,
+          "name": "cti@6019000",
+          "path": "//soc/cti@6019000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti10"
+          ],
+          "enabled": true,
+          "name": "cti@601a000",
+          "path": "//soc/cti@601a000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti11"
+          ],
+          "enabled": true,
+          "name": "cti@601b000",
+          "path": "//soc/cti@601b000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti12"
+          ],
+          "enabled": true,
+          "name": "cti@601c000",
+          "path": "//soc/cti@601c000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti13"
+          ],
+          "enabled": true,
+          "name": "cti@601d000",
+          "path": "//soc/cti@601d000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti14"
+          ],
+          "enabled": true,
+          "name": "cti@601e000",
+          "path": "//soc/cti@601e000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti15"
+          ],
+          "enabled": true,
+          "name": "cti@601f000",
+          "path": "//soc/cti@601f000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu0"
+          ],
+          "enabled": true,
+          "name": "cti@7820000",
+          "path": "//soc/cti@7820000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu1"
+          ],
+          "enabled": true,
+          "name": "cti@7920000",
+          "path": "//soc/cti@7920000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu2"
+          ],
+          "enabled": true,
+          "name": "cti@7a20000",
+          "path": "//soc/cti@7a20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu3"
+          ],
+          "enabled": true,
+          "name": "cti@7b20000",
+          "path": "//soc/cti@7b20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu4"
+          ],
+          "enabled": true,
+          "name": "cti@7c20000",
+          "path": "//soc/cti@7c20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu5"
+          ],
+          "enabled": true,
+          "name": "cti@7d20000",
+          "path": "//soc/cti@7d20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu6"
+          ],
+          "enabled": true,
+          "name": "cti@7e20000",
+          "path": "//soc/cti@7e20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-cpu7"
+          ],
+          "enabled": true,
+          "name": "cti@7f20000",
+          "path": "//soc/cti@7f20000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-apss"
+          ],
+          "enabled": true,
+          "name": "cti@7b80000",
+          "path": "//soc/cti@7b80000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-apss-dl"
+          ],
+          "enabled": true,
+          "name": "cti@7bc1000",
+          "path": "//soc/cti@7bc1000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,coresight-cti"
+          ],
+          "coresight_name": [
+            "coresight-cti-olc"
+          ],
+          "enabled": true,
+          "name": "cti@7b91000",
+          "path": "//soc/cti@7b91000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-qatb"
+          ],
+          "enabled": true,
+          "name": "funnel@6005000",
+          "path": "//soc/funnel@6005000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda"
+          ],
+          "enabled": true,
+          "name": "tpda@6004000",
+          "path": "//soc/tpda@6004000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-vsense"
+          ],
+          "enabled": true,
+          "name": "tpdm@7038000",
+          "path": "//soc/tpdm@7038000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-dcc"
+          ],
+          "enabled": true,
+          "name": "tpdm@7054000",
+          "path": "//soc/tpdm@7054000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-prng"
+          ],
+          "enabled": true,
+          "name": "tpdm@704c000",
+          "path": "//soc/tpdm@704c000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-qm"
+          ],
+          "enabled": true,
+          "name": "tpdm@71d0000",
+          "path": "//soc/tpdm@71d0000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-pimem"
+          ],
+          "enabled": true,
+          "name": "tpdm@7050000",
+          "path": "//soc/tpdm@7050000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-apss"
+          ],
+          "enabled": true,
+          "name": "tpda@7bc2000",
+          "path": "//soc/tpda@7bc2000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-apss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7bc0000",
+          "path": "//soc/tpdm@7bc0000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-mss"
+          ],
+          "enabled": true,
+          "name": "tpda@7043000",
+          "path": "//soc/tpda@7043000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-mss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7042000",
+          "path": "//soc/tpdm@7042000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-nav"
+          ],
+          "enabled": true,
+          "name": "tpda@7191000",
+          "path": "//soc/tpda@7191000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-nav"
+          ],
+          "enabled": true,
+          "name": "tpdm@7190000",
+          "path": "//soc/tpdm@7190000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-olc"
+          ],
+          "enabled": true,
+          "name": "tpda@7b92000",
+          "path": "//soc/tpda@7b92000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-olc"
+          ],
+          "enabled": true,
+          "name": "tpdm@7b90000",
+          "path": "//soc/tpdm@7b90000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-spss"
+          ],
+          "enabled": true,
+          "name": "funnel@7083000",
+          "path": "//soc/funnel@7083000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpda"
+          ],
+          "coresight_name": [
+            "coresight-tpda-spss"
+          ],
+          "enabled": true,
+          "name": "tpda@7082000",
+          "path": "//soc/tpda@7082000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-tpdm"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-spss"
+          ],
+          "enabled": true,
+          "name": "tpdm@7080000",
+          "path": "//soc/tpdm@7080000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-hwevent"
+          ],
+          "coresight_name": [
+            "coresight-hwevent"
+          ],
+          "enabled": true,
+          "name": "hwevent@158000",
+          "path": "//soc/hwevent@158000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-csr"
+          ],
+          "coresight_name": [
+            "coresight-csr"
+          ],
+          "enabled": true,
+          "name": "csr@6001000",
+          "path": "//soc/csr@6001000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-modem-etm0"
+          ],
+          "enabled": true,
+          "name": "modem_etm0",
+          "path": "//soc/modem_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-audio-etm0"
+          ],
+          "enabled": true,
+          "name": "audio_etm0",
+          "path": "//soc/audio_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-remote-etm"
+          ],
+          "coresight_name": [
+            "coresight-rpm-etm0"
+          ],
+          "enabled": true,
+          "name": "rpm_etm0",
+          "path": "//soc/rpm_etm0",
+          "remote_etm": true,
+          "status": []
+        },
+        {
+          "compatible": [
+            "arm,primecell"
+          ],
+          "coresight_name": [
+            "coresight-funnel-dlet-qatb"
+          ],
+          "enabled": true,
+          "name": "funnel@7225000",
+          "path": "//soc/funnel@7225000",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-dummy"
+          ],
+          "coresight_name": [
+            "coresight-tpdm-wcss"
+          ],
+          "enabled": true,
+          "name": "dummy-tpdm-wcss",
+          "path": "//soc/dummy-tpdm-wcss",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,coresight-dummy"
+          ],
+          "coresight_name": [
+            "coresight-spss-etm0"
+          ],
+          "enabled": true,
+          "name": "dummy-spss-etm0",
+          "path": "//soc/dummy-spss-etm0",
+          "remote_etm": false,
+          "status": []
+        },
+        {
+          "compatible": [
+            "qcom,kgsl-3d0",
+            "qcom,kgsl-3d"
+          ],
+          "coresight_name": [
+            "coresight-gfx"
+          ],
+          "enabled": true,
+          "name": "qcom,kgsl-3d0@5000000",
+          "path": "//soc/qcom,kgsl-3d0@5000000",
+          "remote_etm": false,
+          "status": [
+            "ok"
+          ]
+        }
+      ],
+      "remote_etm_count": 3,
+      "remote_etm_enabled_count": 3,
+      "remote_etm_names": [
+        "modem_etm0",
+        "audio_etm0",
+        "rpm_etm0"
+      ]
+    },
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\pvt1-al-appended.dtb",
+    "sha256": "53ce0056760e48b9dfedcb268f0f7cd5534139153946f9d7bb310af652359ec0"
+  },
+  "reference_sources": {
+    "lineage": {
+      "coresight_core": {
+        "lines": {
+          "curr_sink_store": {
+            "line": 520,
+            "needle": "static ssize_t curr_sink_store"
+          },
+          "enable_store": {
+            "line": 547,
+            "needle": "static ssize_t enable_store"
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\hwtracing\\coresight\\coresight.c",
+        "relative_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/hwtracing/coresight/coresight.c",
+        "sha256": "4f4f7f4480ee903d46d2134a7879ec01b70bcbb10f014461df31fd5fe448c5e6"
+      },
+      "kconfig": {
+        "lines": {
+          "remote_depends_qmi": {
+            "line": 91,
+            "needle": "depends on MSM_QMI_INTERFACE"
+          },
+          "remote_etm": {
+            "line": 89,
+            "needle": "config CORESIGHT_REMOTE_ETM"
+          },
+          "source_etm4x": {
+            "line": 80,
+            "needle": "config CORESIGHT_SOURCE_ETM4X"
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\hwtracing\\coresight\\Kconfig",
+        "relative_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/hwtracing/coresight/Kconfig",
+        "sha256": "61c10b802d4cc3ac8ddc11625afc1b62b113583f77958f35b75337ff7a5e0db6"
+      },
+      "qmi_header": {
+        "lines": {
+          "qmi_service_id": {
+            "line": 18,
+            "needle": "#define CORESIGHT_QMI_SVC_ID"
+          },
+          "set_etm_req": {
+            "line": 23,
+            "needle": "#define CORESIGHT_QMI_SET_ETM_REQ_V01"
+          },
+          "timeout_ms": {
+            "line": 31,
+            "needle": "#define TIMEOUT_MS"
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\hwtracing\\coresight\\coresight-qmi.h",
+        "relative_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/hwtracing/coresight/coresight-qmi.h",
+        "sha256": "f25179bb29884c2987dd264e9e00724b0896ad5c4a374cc15744fc44970365a7"
+      },
+      "remote_etm": {
+        "lines": {
+          "compatible": {
+            "line": 368,
+            "needle": "{.compatible = \"qcom,coresight-remote-etm\"}"
+          },
+          "qmi_notifier_register": {
+            "line": 322,
+            "needle": "qmi_svc_event_notifier_register(CORESIGHT_QMI_SVC_ID"
+          },
+          "qmi_response_ok": {
+            "line": 102,
+            "needle": "resp.resp.result != QMI_RESULT_SUCCESS_V01"
+          },
+          "qmi_send_wait": {
+            "line": 93,
+            "needle": "qmi_send_req_wait"
+          },
+          "qmi_unavailable": {
+            "line": 78,
+            "needle": "QMI service unavailable"
+          },
+          "read_inst_id": {
+            "line": 305,
+            "needle": "of_property_read_u32(pdev->dev.of_node, \"qcom,inst-id\""
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\hwtracing\\coresight\\coresight-remote-etm.c",
+        "relative_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/hwtracing/coresight/coresight-remote-etm.c",
+        "sha256": "2a9eddf26978dc396a65d888abf1f40ebdcf1595ee1223f5e0881a68fc84cde5"
+      },
+      "tmc": {
+        "lines": {
+          "buffer_size_property": {
+            "line": 1894,
+            "needle": "\"arm,buffer-size\""
+          },
+          "clk_set_rate": {
+            "line": 1910,
+            "needle": "clk_set_rate(adev->pclk, CORESIGHT_CLK_RATE_TRACE)"
+          },
+          "enable_alloc": {
+            "line": 793,
+            "needle": "ret = tmc_etr_alloc_mem(drvdata);"
+          },
+          "etr_alloc_dma": {
+            "line": 487,
+            "needle": "dma_zalloc_coherent(drvdata->dev"
+          },
+          "etr_bam_init": {
+            "line": 1917,
+            "needle": "tmc_etr_bam_init(adev, drvdata)"
+          },
+          "sg_enable_property": {
+            "line": 1901,
+            "needle": "\"arm,sg-enable\""
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\wifi-fpd\\lineage-9932c9e3-src\\android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb\\drivers\\hwtracing\\coresight\\coresight-tmc.c",
+        "relative_path": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/hwtracing/coresight/coresight-tmc.c",
+        "sha256": "a4f204c7214755bb6366b1e33b4e92932f82cc5605ed3b8c413ead1a99495d6e"
+      }
+    },
+    "q10": {
+      "include": {
+        "lines": {
+          "coresight_include": {
+            "line": 3368,
+            "needle": "#include \"msm8998-coresight.dtsi\""
+          }
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\OnePlusOSS-kernel-Q10-21038043\\arch\\arm\\boot\\dts\\qcom\\msm8998.dtsi",
+        "relative_path": "img/OnePlusOSS-kernel-Q10-21038043/arch/arm/boot/dts/qcom/msm8998.dtsi",
+        "sha256": "85821dbdcae557dbdae3419c21b4785b81810e47a50c866a3781633afbed5097"
+      },
+      "lines": {
+        "audio_etm": {
+          "line": 258,
+          "needle": "audio_etm0"
+        },
+        "etm0": {
+          "line": 454,
+          "needle": "etm0: etm@7840000"
+        },
+        "etr_buffer_size": {
+          "line": 22,
+          "needle": "arm,buffer-size = <0x400000>"
+        },
+        "etr_sg_enable": {
+          "line": 23,
+          "needle": "arm,sg-enable"
+        },
+        "modem_etm": {
+          "line": 266,
+          "needle": "modem_etm0"
+        },
+        "rpm_etm": {
+          "line": 184,
+          "needle": "rpm_etm0"
+        },
+        "rpm_etm_inst_id": {
+          "line": 1553,
+          "needle": "qcom,inst-id = <4>"
+        },
+        "tmc_etr": {
+          "line": 14,
+          "needle": "tmc_etr: tmc@6048000"
+        }
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\OnePlusOSS-kernel-Q10-21038043\\arch\\arm\\boot\\dts\\qcom\\msm8998-coresight.dtsi",
+      "relative_path": "img/OnePlusOSS-kernel-Q10-21038043/arch/arm/boot/dts/qcom/msm8998-coresight.dtsi",
+      "sha256": "4aeead9d21487f118e30937e9fe0d29536fd07f7817bd36010f246c01c3b1d2d"
+    }
+  },
+  "schema": "cheeseburger-rpm-r258-coresight-feasibility-v1",
+  "scope": "offline static audit of CoreSight / remote RPM ETM feasibility; no device, image, firmware, MMIO, RPM/SCM/SSR or power action",
+  "uefi_fd": {
+    "bytes": 6291456,
+    "clockdxe_qdss_strings": [
+      "/clk/qdss",
+      "gcc_apss_qdss_tsctr_div2_clk",
+      "gcc_apss_qdss_tsctr_div8_clk",
+      "mmss_camss_top_qdss_tsctr_div8_clk",
+      "mmss_jpeg_qdss_tsctr_div8_clk",
+      "mmss_mdss_qdss_tsctr_div8_clk",
+      "mmss_video_qdss_tsctr_div8_clk"
+    ],
+    "dalsys_qdss": {
+      "coresight_string_occurrences": 0,
+      "notable_identifiers": [
+        "QDSS_APSS_APSS_APSS_DBG",
+        "QDSS_APSS_DL_TPDM0_TPDM0_TPDM_ATB32_DSB64_CSF8B13A8B",
+        "QDSS_APSS_DL_TPDM0_TPDM_ATB32_DSB64_CSF8B13A8B_SUB",
+        "QDSS_APSS_DL_TPDM0_TPDM_ATB32_DSB64_CSF8B13A8B_GPR",
+        "QDSS_APSS_DL_OLC_TPDM0_TPDM0_TPDM_ATB32_CMB64_CSE183A91F",
+        "QDSS_APSS_DL_OLC_TPDM0_TPDM_ATB32_CMB64_CSE183A91F_SUB",
+        "QDSS_APSS_DL_OLC_TPDM0_TPDM_ATB32_CMB64_CSE183A91F_GPR",
+        "QDSS_APSS_FUN_FUN_CXATBFUNNEL_128W8SP",
+        "QDSS_DLET_TPDM0_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7",
+        "QDSS_DLET_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7_SUB",
+        "QDSS_DLET_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7_GPR",
+        "QDSS_DLWT_TPDM0_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7",
+        "QDSS_DLWT_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7_SUB",
+        "QDSS_DLWT_TPDM0_TPDM_ATB32_DSB128_CS56ECD4E7_GPR",
+        "QDSS_WCSS_FUN_FUN_CXATBFUNNEL_128W2SP",
+        "QDSS_WCSS_ETFETB_ETFETB_CXTMC_F128W8K"
+      ],
+      "qdss_identifier_count": 164,
+      "qdss_substring_occurrences": 210,
+      "qdss_unique_identifier_count": 164,
+      "remote_etm_string_occurrences": 0,
+      "resource_entries": [
+        {
+          "base": 100663296,
+          "detail_table_rva": 127096,
+          "duplicate_base": 100663296,
+          "name_string_rva": 45445,
+          "pointer_table_rva": 153384,
+          "size": 33554432
+        }
+      ]
+    },
+    "direct_code_mmio_scan": {
+      "available": true,
+      "disassembled_instructions": 848067,
+      "hit_count": 0,
+      "hits": [],
+      "method": "ARM64 executable-section scan for ADR targets, ADRP pages intersecting CoreSight ranges, ADRP+ADD immediate targets, and sequential MOVZ/MOVK constants; candidate scan, not a control-flow proof.",
+      "ranges": [
+        {
+          "end": 100675584,
+          "name": "stm",
+          "start": 100671488
+        },
+        {
+          "end": 100962304,
+          "name": "qdss_funnels_replicator_tmc",
+          "start": 100929536
+        },
+        {
+          "end": 101158912,
+          "name": "etr_bam",
+          "start": 101072896
+        },
+        {
+          "end": 133496832,
+          "name": "apss_etm",
+          "start": 126091264
+        },
+        {
+          "end": 129499136,
+          "name": "apss_funnels",
+          "start": 129368064
+        }
+      ]
+    },
+    "embedded_dtb": {
+      "body_bytes": 49676,
+      "body_sha256": "71bbb30e490fa990b66edb3d5a83f89ad7ace4562b5fcaf27453f26abc1e9255",
+      "consumer": {
+        "adr_rva": "0x44d8",
+        "adr_target": 26116,
+        "adr_word": "0x10010960",
+        "bl_rva": "0x44ec",
+        "bl_target": 18304,
+        "bl_word": "0x940000a5",
+        "embedded_dtb_guid_file_offsets": [
+          26116
+        ],
+        "interpretation": "DtPlatformDxe statically references the embedded DTB FFS GUID through ADR and calls its loader helper; this does not show the DTB is passed unmodified to XNU.",
+        "module_guid": "fc097b3c-2ebd-4a75-a3da-121dcab365cc",
+        "module_name": "DtPlatformDxe",
+        "pe_sha256": "fcd25fe067feb6180a80ebfcc11b0b241f890bdfb9823ea3bd0731754572320c"
+      },
+      "fdt": {
+        "coresight_disabled_count": 17,
+        "coresight_enabled_count": 0,
+        "coresight_node_count": 17,
+        "node_count": 452,
+        "nodes": [
+          {
+            "compatible": [
+              "arm,coresight-stm",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "stm@6002000",
+            "path": "//soc/stm@6002000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-dynamic-funnel",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "funnel@6041000",
+            "path": "//soc/funnel@6041000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-dynamic-funnel",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "funnel@6042000",
+            "path": "//soc/funnel@6042000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-dynamic-funnel",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "funnel@6045000",
+            "path": "//soc/funnel@6045000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-dynamic-replicator",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "replicator@6046000",
+            "path": "//soc/replicator@6046000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-tmc",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etf@6047000",
+            "path": "//soc/etf@6047000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-tmc",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etr@6048000",
+            "path": "//soc/etr@6048000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7840000",
+            "path": "//soc/etm@7840000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7940000",
+            "path": "//soc/etm@7940000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7a40000",
+            "path": "//soc/etm@7a40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7b40000",
+            "path": "//soc/etm@7b40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "funnel@7b60000",
+            "path": "//soc/funnel@7b60000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-dynamic-funnel",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "funnel@7b70000",
+            "path": "//soc/funnel@7b70000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7c40000",
+            "path": "//soc/etm@7c40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7d40000",
+            "path": "//soc/etm@7d40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7e40000",
+            "path": "//soc/etm@7e40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          },
+          {
+            "compatible": [
+              "arm,coresight-etm4x",
+              "arm,primecell"
+            ],
+            "coresight_name": [],
+            "enabled": false,
+            "name": "etm@7f40000",
+            "path": "//soc/etm@7f40000",
+            "remote_etm": false,
+            "status": [
+              "disabled"
+            ]
+          }
+        ],
+        "remote_etm_count": 0,
+        "remote_etm_enabled_count": 0,
+        "remote_etm_names": []
+      },
+      "module_file_bytes": 49704,
+      "module_file_sha256": "184ba35b08ed0cba6e52205856f665c12c64c66dbb81f3fa764344c3747e38f1",
+      "module_guid": "25462cda-221f-47df-ac1d-259cfaa4e326",
+      "parsed": true
+    },
+    "module_count": 81,
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-npa-tracker-20261231\\firmware\\MSM8998PKG_UEFI.fd",
+    "pe_module_count": 78,
+    "pe_modules_with_coresight_strings": [],
+    "pe_signal_modules": [
+      {
+        "bytes": 188416,
+        "guid": "8e9bd160-b184-11df-94e2-0800200c9a66",
+        "index": 19,
+        "name": "DALSys",
+        "sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673",
+        "string_hits": {
+          "coresight": 0,
+          "qdss": 211,
+          "remote_etm": 0
+        }
+      },
+      {
+        "bytes": 131072,
+        "guid": "4db5dea6-5302-4d1a-8a82-677a683b0d29",
+        "index": 26,
+        "name": "ClockDxe",
+        "sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+        "string_hits": {
+          "coresight": 0,
+          "qdss": 7,
+          "remote_etm": 0
+        }
+      }
+    ],
+    "sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0"
+  },
+  "verdict": {
+    "diagnostic_image_recommended": false,
+    "existing_supported_coresight_path_can_cover_pre_ebs_callbacks": false,
+    "existing_supported_coresight_path_can_distinguish_open_early_from_apss_tx": false,
+    "existing_supported_coresight_path_proves_ap_fifo_exclusive_writer": false,
+    "existing_supported_coresight_path_provides_independent_rpm_execution_evidence": false,
+    "production_enabled": false,
+    "r259_priority": {
+      "candidate_actions": [
+        "Seek a platform-owned AP/TZ endpoint mapping or XPU/SMMU/VMID ownership contract for AP2R/R2AP versus TZ2R/R2TZ and all possible writers.",
+        "Check whether a pre-EBS trace sink or secure-monitor/access-trace facility can provide same-boot PC/VMID/endpoint records that survive to XNU.",
+        "Keep Android CoreSight/runtime observations separate; do not use them as XNU same-boot takeover evidence or as proof of AP FIFO exclusivity."
+      ],
+      "focus": "AP/TZ endpoint ownership and alternative upstream trace source"
+    },
+    "r3_authorized": false,
+    "same_boot_decodable_trace_preserved_to_xnu": false,
+    "stop_reason": "No executable CoreSight/ETM/remote-RPM-ETM source or capture path was identified in the actual UEFI FD; the saved Android kernel does not compile the remote ETM or ETM4x source drivers, and runtime sysfs tracing cannot cover prior UEFI EBS callbacks. The remaining question is AP/TZ endpoint ownership and availability of an independent pre-EBS trace source."
+  }
+}
