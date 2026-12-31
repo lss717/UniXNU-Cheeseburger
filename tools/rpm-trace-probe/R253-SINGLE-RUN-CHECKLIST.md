@@ -1,6 +1,6 @@
 # R2.53 单次 RAM-only 上机待测清单
 
-> 状态：R2.53 已完成离线修复、Mac 隔离构建、最终镜像回读与 Windows/Mac 回归；**尚未上机**。仅在用户明确发出的一次上机指令下执行，不自动启动、不重试 R2.52/B-main。
+> 状态：R2.53 已于 2026-12-31 完成一次 `fastboot boot` 临时启动；本轮结果见下方第 6 节。本文件保留为本次执行记录，不重试 R2.53/B-main。
 
 ## 1. 上机前校验
 
@@ -89,3 +89,18 @@ CB-REBS diag-life alloc=... allocfail=... recRej=... free=... freeUnk=... freeDb
 - `fc=1`、`preSample/postSample` 非零、`preV/postV` 仍为 0、`allocation_verified=0`、`ctx=0` 或计数含 `0xffffffff`：保持 unknown，保留 COM/raw/JSONL/events 和首错，停止，不把零值当作空队列。
 - 启动出现 `900E`、panic、watchdog、无法进入桌面，或 COM 断链/重连、明显丢包：记录首个分歧，不重复启动；R3/production 保持关闭。
 - 任何结果都不授权真实 RPM/SCM/SSR 写入、清队列/索引、资源投票、供电或引脚改动；不自动切回 Android，不重试 B-main。
+
+
+## 6. 本次 R2.53 实机结果（2026-12-31，已执行）
+
+- 启动：`fastboot -s 16149951 boot` 一次，`fastboot-boot.err` 记录 Sending/Booting/Finished 均成功；进入 XNU，出现 `SHNGROOT`、`Got boot device`、`launchd`、`Early boot complete`、`SpringBoard`。未见内核 panic、900E 或自动重启回 Android；采集结束时 COM11 仍在线。与 R2.52 类似，`watchdogd`/`locationd` 等用户态进程有重复 `Too many corpses` 日志，单列为系统背景，不误称内核 watchdog timeout。
+- CB-REBS：`slot state=2 events=6 4608 B`，CRC `f8033872/f8033872`；status `SEALED fail=0 efail=0 cb=f rec=2 ev=6 darwin=COPIED dfail=0 nonce=0df7b7035933220f`；`acceptance_ready=true`、`callback_order=npa_before_glink`、`allocation_verified=true`、`blockers=00700000`。
+- NPA：BEFORE/AFTER 均 `0,0,0,50`，waiter `0`，msg `3`，`preV=postV=1`、`ctx=1`；只能说明该 EBS 回调边界的局部 NPA 观察，不能证明远端复位、前级退出或 AP FIFO 独占。
+- 诊断：
+  - `diag-gate magic=47414944 ver=1 flags=1 hits=257 rejects=2 last=22 calls=32300 cand=267 rej=10 first=10 mask=00000210 blocked=535 filtered=31498`
+  - `diag-npa ready=1 failclosed=0 alloc=257 allocfail=0 nextgen=258 nextseq=258 ok=2 failed=0 preTok=0 preSample=0 postTok=0 postSample=0`
+  - `diag-tracker magic=32524944 ver=1 tv=2 cap=512 size=36944 ready=1 fc=0 close=0 live=257 peak=257 gen=258 seq=258`
+  - `diag-life alloc=257 allocfail=0 recRej=0 free=0 freeUnk=26607 freeDbl=0 reuse=0 evict=0 dup=0 inv=0`
+- 采集：单 boot `48858331`，seq 3..4150，共 4148 帧（1237 LOG、41 marker、2870 status）；无 sequence gap、无 `dropped_bytes` 变化、无重连。`--finish-frame-ms 1500` 完成当前帧后保留 21 B 的下一帧半头，故语义判读退出 0，严格来源验收退出 2（`raw_frames_not_verified`、`block_source_not_consistent`、`raw_frames_mismatch`）；不得裁剪 raw。
+- 证据：`E:/WindowsData/Project/ios16/img/ab-runs/r253-ondevice-20261231/`。`com.raw` SHA-256 `fd9bb9e00fd5fa71d341aff761eb9cde903940517e316f2ad1cdf93cd592f37f`；`com.txt.jsonl` `655c7942f5e464dee070330c42076c6958678d82a86a92bfa048f5d6eb5c8ce9`；judge JSON `31cd93e7a750ea128c55320ea25835bba1a58c4d4af9f5c7ae86f0bd11787c80`。
+- 停止：本轮不重试 R2.53；保留 R2.52/R2.48/R2.47/R2.41/R2.32a 回退，R3/production 继续关闭，不因局部快照为空而执行 RPM/SCM/SSR、清队列或供电修改。
