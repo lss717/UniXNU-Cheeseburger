@@ -99,6 +99,29 @@ def main() -> int:
         and not line.startswith("CB-REBS glink ")
     ) + "\n"
 
+    body_base = TEST_MOD.body_positive_fixture().decode("utf-8")
+    body_negative_inputs = {
+        "summary_tx_zero_mismatch": body_base.replace(
+            "tx=1 zero=1", "tx=0 zero=0"),
+        "summary_post_mismatch": body_base.replace(
+            "tx=1 zero=1 post=0", "tx=1 zero=1 post=1"),
+        "summary_history_mismatch": body_base.replace(
+            "outcome=2 history=2", "outcome=2 history=0"),
+        "event_tick_order_mismatch": body_base.replace("tick=160", "tick=99"),
+        "summary_attempt_mismatch": body_base.replace(
+            "attempt=1 wrapper=0", "attempt=2 wrapper=0"),
+        "probe_exit_open_mismatch": body_base.replace(
+            "CB-REBS ev seq=9 att=1 stage=261 flags=4010001 fail=0 c=1,1,0,1",
+            "CB-REBS ev seq=9 att=1 stage=261 flags=4010001 fail=0 c=1,2,0,1"),
+        "probe_exit_post_mismatch": body_base.replace(
+            "CB-REBS evx seq=9 c2=1,1,0,0",
+            "CB-REBS evx seq=9 c2=1,1,1,0"),
+    }
+    body_negative_results = {
+        name: interpret_summary(parse_block(raw))
+        for name, raw in body_negative_inputs.items()
+    }
+
     legacy_block = CB.interpret_bytes(LEGACY.read_bytes())["blocks"][0]
     synthetic = CB.interpret_bytes(TEST_MOD.body_positive_fixture())
     synthetic_block = synthetic["blocks"][0]
@@ -147,6 +170,7 @@ def main() -> int:
             "missing_evx_fields": interpret_summary(parse_block(no_evx)),
             "pre_adapter_xnu_shape": interpret_summary(parse_block(old_xnu_shape)),
         },
+        "body_positive_cross_validation_negatives": body_negative_results,
         "legacy_compatibility": {
             "fixture": str(LEGACY),
             "capture_valid": legacy_block.get("capture_valid"),
@@ -186,6 +210,11 @@ def main() -> int:
             "actual_acceptance_ready": block.get("acceptance_ready") is True,
             "legacy_r264_compatible": bool(legacy_block.get("acceptance_ready")),
             "synthetic_body_positive_parses": bool(synthetic_block.get("acceptance_ready")),
+            "all_body_negative_cross_checks_rejected": all(
+                item["acceptance_ready"] is False and
+                item["body_coverage"] is False
+                for item in body_negative_results.values()
+            ),
             "exact_glink_source_found": bool(found_sources),
             "device_ready": False,
         },

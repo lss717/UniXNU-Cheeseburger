@@ -75,7 +75,15 @@
       "body_path_complete": false,
       "evidence_scope": "wrapper_only_not_body",
       "glink_problems": [
-        "wrapper_claimed_cleanup_coverage"
+        "summary_history_mismatch",
+        "summary_tx_published_mismatch",
+        "summary_zero_seen_mismatch",
+        "summary_coverage_mismatch",
+        "summary_local_path_complete_mismatch",
+        "summary_outcome_mismatch",
+        "wrapper_claimed_body_outcome",
+        "wrapper_claimed_cleanup_coverage",
+        "wrapper_claimed_local_path"
       ],
       "outcome": 2,
       "history": 2,
@@ -109,7 +117,7 @@
       "evidence_scope": "wrapper_only_not_body",
       "glink_problems": [
         "unsupported_stage_0x1234",
-        "wrapper_summary_disagrees_with_raw_events"
+        "summary_wrapper_only_mismatch"
       ],
       "outcome": 6,
       "history": 0,
@@ -213,6 +221,238 @@
       "blockers_hex": null
     }
   },
+  "body_positive_cross_validation_negatives": {
+    "summary_tx_zero_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "summary_tx_published_mismatch",
+        "summary_zero_seen_mismatch"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    },
+    "summary_post_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "summary_post_access_mismatch"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    },
+    "summary_history_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "summary_history_mismatch"
+      ],
+      "outcome": 2,
+      "history": 0,
+      "blockers_hex": "00003000"
+    },
+    "event_tick_order_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_event_order_invalid",
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": false,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "event_tick_order_invalid"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    },
+    "summary_attempt_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "summary_attempt_mismatch"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    },
+    "probe_exit_open_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "probe_exit_counts_disagree_with_raw_events",
+        "summary_local_path_complete_mismatch",
+        "summary_outcome_mismatch"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    },
+    "probe_exit_post_mismatch": {
+      "capture_valid": true,
+      "record_integrity_valid": true,
+      "identity_valid": true,
+      "capture_complete": true,
+      "allocation_verified": true,
+      "acceptance_ready": false,
+      "reasons": [
+        "glink_custom_event_invalid",
+        "glink_body_coverage_not_proven"
+      ],
+      "contradictions": [],
+      "warnings": [],
+      "single_capture_ready": false,
+      "raw_source_consistency_checked": false,
+      "all_events_visible": true,
+      "event_extensions_consistent": true,
+      "extended_event_field_count": 11,
+      "glink_present": true,
+      "glink_summary_present": true,
+      "wrapper_only": false,
+      "cleanup_coverage": true,
+      "body_coverage": false,
+      "body_path_complete": false,
+      "evidence_scope": "custom_events_without_body_coverage",
+      "glink_problems": [
+        "probe_exit_counts_disagree_with_raw_events",
+        "summary_local_path_complete_mismatch",
+        "summary_outcome_mismatch"
+      ],
+      "outcome": 2,
+      "history": 2,
+      "blockers_hex": "00003000"
+    }
+  },
   "legacy_compatibility": {
     "fixture": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tests\\fixtures\\rpm_ebs\\synthetic_r241_positive.txt",
     "capture_valid": true,
@@ -264,6 +504,7 @@
     "actual_acceptance_ready": false,
     "legacy_r264_compatible": true,
     "synthetic_body_positive_parses": true,
+    "all_body_negative_cross_checks_rejected": true,
     "exact_glink_source_found": false,
     "device_ready": false
   }

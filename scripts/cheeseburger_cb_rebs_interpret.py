@@ -960,6 +960,7 @@ def _empty_glink_handoff() -> dict[str, Any]:
 def _interpret_glink_handoff(events: list[dict[str, Any]],
                              summary: dict[str, Any] | None,
                              slot: dict[str, Any] | None,
+                             assess: dict[str, Any] | None,
                              reasons: list[str],
                              warnings: list[str]) -> dict[str, Any]:
     """Separate base REBS validity from wrapper/body/history conclusions."""
@@ -984,27 +985,143 @@ def _interpret_glink_handoff(events: list[dict[str, Any]],
             _add_unique(problems, f"unsupported_stage_0x{event['stage']:x}")
             continue
         _validate_custom_event(event, problems)
-        if event["extended_fields"] is None:
+
+    # XNU emits evx for every event once a custom stage is present.  Tick
+    # ordering is checked across the complete visible event stream, matching
+    # RpmGlinkHandoffAssess's Event.Tick monotonicity rule.
+    raw_order_valid = True
+    last_tick: int | None = None
+    for event in events:
+        if event.get("extended_fields") is None:
             raw_fields_complete = False
-    if not supported_stages_only:
-        _add_unique(reasons, "glink_custom_stage_unsupported")
+            continue
+        tick = event.get("tick")
+        if tick is None:
+            raw_fields_complete = False
+            continue
+        if last_tick is not None and tick < last_tick:
+            raw_order_valid = False
+            _add_unique(problems, "event_tick_order_invalid")
+        last_tick = tick
     if not raw_fields_complete:
         _add_unique(reasons, "glink_event_extended_fields_missing")
+    if not raw_order_valid:
+        _add_unique(reasons, "glink_event_order_invalid")
+    if not supported_stages_only:
+        _add_unique(reasons, "glink_custom_stage_unsupported")
     if problems:
         _add_unique(reasons, "glink_custom_event_invalid")
 
-    wrapper_enters = [
+    expected_attempt = None
+    if assess is not None:
+        expected_attempt = assess.get("attempt")
+    if expected_attempt is None and summary is not None:
+        expected_attempt = summary.get("attempt")
+
+    selected_custom = [
         event for event in custom_events
+        if expected_attempt is None or event.get("attempt") == expected_attempt
+    ]
+    wrapper_enters = [
+        event for event in selected_custom
         if event["stage"] == 0x100
         and (event["flags"] & CUSTOM_FLAG_DXE_WRAPPER_ENTER) != 0
     ]
     body_enters = [
-        event for event in custom_events
+        event for event in selected_custom
         if event["stage"] == 0x100
         and (event["flags"] & CUSTOM_FLAG_DXE_WRAPPER_ENTER) == 0
     ]
-    probe_exits = [event for event in custom_events if event["stage"] == 0x105]
+    probe_exits = [event for event in selected_custom if event["stage"] == 0x105]
     raw_wrapper_only = bool(wrapper_enters)
+
+    def one(stage: int) -> dict[str, Any] | None:
+        matches = [event for event in selected_custom if event["stage"] == stage]
+        if len(matches) > 1:
+            _add_unique(problems, f"duplicate_custom_stage_0x{stage:x}")
+        return matches[0] if matches else None
+
+    enter = one(0x100)
+    open_event = one(0x101)
+    tx_event = one(0x102)
+    wait_event = one(0x103)
+    post_event = one(0x104)
+    exit_event = one(0x105)
+
+    def word(event: dict[str, Any] | None, index: int) -> int:
+        if event is None or index < 0 or index >= len(event.get("counts") or []):
+            return 0
+        return int(event["counts"][index])
+
+    def second(event: dict[str, Any] | None, index: int) -> int:
+        values = event.get("counts_second") if event is not None else None
+        if not values or index < 0 or index >= len(values):
+            return 0
+        return int(values[index])
+
+    derived_history = word(enter, 0)
+    open_calls = word(open_event, 0)
+    open_returns = word(open_event, 1)
+    open_last_result = word(open_event, 2)
+    open_failures = word(open_event, 3)
+    tx_attempts = word(tx_event, 0)
+    tx_published = word(tx_event, 1)
+    tx_failures = word(tx_event, 3)
+    wait_scans = word(wait_event, 0)
+    zero_seen = word(wait_event, 1)
+    timeout_seen = word(wait_event, 2)
+    post_access = word(post_event, 0)
+
+    derived_cleanup_coverage = False
+    if not raw_wrapper_only and len(body_enters) == 1 and len(probe_exits) == 1:
+        derived_cleanup_coverage = bool(
+            (body_enters[0]["flags"] & CUSTOM_FLAG_COVERAGE_VALID) != 0
+            and (probe_exits[0]["flags"] & CUSTOM_FLAG_COVERAGE_VALID) != 0
+            and word(probe_exits[0], 0) != 0
+        )
+
+    exit_consistent = True
+    if exit_event is not None:
+        expected_exit = [
+            1 if derived_cleanup_coverage else 0,
+            open_calls, open_failures, tx_published,
+            wait_scans, zero_seen, post_access, 0,
+        ]
+        actual_exit = [word(exit_event, 0), word(exit_event, 1),
+                       word(exit_event, 2), word(exit_event, 3),
+                       second(exit_event, 0), second(exit_event, 1),
+                       second(exit_event, 2), second(exit_event, 3)]
+        if actual_exit != expected_exit:
+            exit_consistent = False
+            _add_unique(problems, "probe_exit_counts_disagree_with_raw_events")
+
+    expected_local_path = bool(
+        assess is not None and assess.get("complete") == 1
+        and derived_cleanup_coverage and exit_consistent
+        and open_calls != 0 and open_returns == open_calls
+        and open_failures == 0 and open_last_result == 0
+        and tx_published != 0 and tx_attempts == tx_published
+        and tx_failures == 0 and zero_seen != 0 and timeout_seen == 0
+        and post_access == 0
+    )
+
+    expected_outcome = 6
+    if post_access != 0:
+        expected_outcome = 5
+    elif not derived_cleanup_coverage:
+        expected_outcome = 6
+    elif open_calls == 0:
+        expected_outcome = 1 if derived_history == 1 else 6
+    elif open_failures != 0 or open_last_result != 0:
+        expected_outcome = 3
+    elif tx_published != 0 and (zero_seen == 0 or tx_failures != 0):
+        expected_outcome = 4
+    elif expected_local_path and derived_history == 2:
+        expected_outcome = 2
+    elif expected_local_path and derived_history == 1:
+        expected_outcome = 7
+    else:
+        expected_outcome = 6
 
     summary_present = summary is not None
     summary_wrapper = bool(summary and summary.get("wrapper_only"))
@@ -1013,37 +1130,51 @@ def _interpret_glink_handoff(events: list[dict[str, Any]],
     result["summary"] = summary
     result["supported_stages_only"] = supported_stages_only
     result["raw_event_fields_complete"] = raw_fields_complete
+    result["raw_event_order_valid"] = raw_order_valid
     result["wrapper_only"] = wrapper_only
-    result["problems"] = problems
 
-    cleanup_coverage = False
-    body_path_complete = False
+    summary_mismatches: list[str] = []
     if summary_present:
-        cleanup_coverage = bool(
-            summary["coverage"] == 1 and not wrapper_only
-            and supported_stages_only and not problems
-        )
-        body_path_complete = bool(
-            summary["outcome"] in (2, 7)
-            and summary["local_path_complete"] == 1
-            and summary["coverage"] == 1
-            and not wrapper_only and supported_stages_only and not problems
-        )
-        if summary_wrapper != raw_wrapper_only:
-            _add_unique(problems, "wrapper_summary_disagrees_with_raw_events")
-            _add_unique(reasons, "glink_custom_event_invalid")
-            wrapper_only = True
-            result["wrapper_only"] = True
-            cleanup_coverage = False
-            body_path_complete = False
+        checks = {
+            "history": summary["history"] != derived_history,
+            "tx_published": summary["tx_published"] != tx_published,
+            "zero_seen": summary["zero_seen"] != zero_seen,
+            "post_access": summary["post_access"] != post_access,
+            "attempt": expected_attempt is not None and summary["attempt"] != expected_attempt,
+            "coverage": summary["coverage"] != (1 if derived_cleanup_coverage else 0),
+            "local_path_complete": summary["local_path_complete"] != (1 if expected_local_path else 0),
+            "outcome": summary["outcome"] != expected_outcome,
+            "wrapper_only": summary_wrapper != raw_wrapper_only,
+        }
+        for field, mismatch in checks.items():
+            if mismatch:
+                code = f"summary_{field}_mismatch"
+                summary_mismatches.append(code)
+                _add_unique(problems, code)
+        # Positive outcome cannot be paired with a wrapper-only event.
+        if wrapper_only and summary["outcome"] in (2, 7):
+            _add_unique(problems, "wrapper_claimed_body_outcome")
         if wrapper_only and summary["coverage"] == 1:
             _add_unique(problems, "wrapper_claimed_cleanup_coverage")
-            _add_unique(reasons, "glink_custom_event_invalid")
-            cleanup_coverage = False
-            body_path_complete = False
+        if wrapper_only and summary["local_path_complete"] == 1:
+            _add_unique(problems, "wrapper_claimed_local_path")
     else:
         _add_unique(reasons, "glink_assess_summary_missing")
 
+    if problems:
+        _add_unique(reasons, "glink_custom_event_invalid")
+
+    cleanup_coverage = bool(
+        summary_present and summary["coverage"] == 1
+        and derived_cleanup_coverage and raw_fields_complete and raw_order_valid
+        and supported_stages_only and not wrapper_only
+    )
+    body_path_complete = bool(
+        summary_present and expected_local_path and summary["local_path_complete"] == 1
+        and summary["outcome"] == expected_outcome and summary["outcome"] in (2, 7)
+        and not summary_mismatches and raw_fields_complete and raw_order_valid
+        and supported_stages_only and not wrapper_only
+    )
     valid_body_enter = (
         len(body_enters) == 1
         and body_enters[0]["callback_address"] == body_enters[0]["image_base"] + 0x4c18
@@ -1052,13 +1183,13 @@ def _interpret_glink_handoff(events: list[dict[str, Any]],
     )
     valid_probe_exit = (
         len(probe_exits) == 1
-        and probe_exits[0]["counts"][0] == 1
+        and word(probe_exits[0], 0) == 1
         and (probe_exits[0]["flags"] & CUSTOM_FLAG_PROBE_COMPLETE) != 0
         and (probe_exits[0]["flags"] & CUSTOM_FLAG_COVERAGE_VALID) != 0
     )
     body_coverage = bool(
         body_path_complete and cleanup_coverage and valid_body_enter
-        and valid_probe_exit and not wrapper_only
+        and valid_probe_exit and not wrapper_only and not problems
     )
     if wrapper_only:
         _add_unique(reasons, "glink_wrapper_only_not_body")
@@ -1068,6 +1199,25 @@ def _interpret_glink_handoff(events: list[dict[str, Any]],
     result["cleanup_coverage"] = cleanup_coverage
     result["body_coverage"] = body_coverage
     result["body_path_complete"] = body_path_complete
+    result["summary_mismatches"] = summary_mismatches
+    result["derived"] = {
+        "history": derived_history,
+        "open_calls": open_calls,
+        "open_returns": open_returns,
+        "open_last_result": open_last_result,
+        "open_failures": open_failures,
+        "tx_attempts": tx_attempts,
+        "tx_published": tx_published,
+        "tx_failures": tx_failures,
+        "wait_scans": wait_scans,
+        "zero_seen": zero_seen,
+        "timeout_seen": timeout_seen,
+        "post_access": post_access,
+        "cleanup_coverage": bool(derived_cleanup_coverage),
+        "local_path_complete": bool(expected_local_path),
+        "outcome": expected_outcome,
+        "attempt": expected_attempt,
+    }
     if wrapper_only:
         result["evidence_scope"] = "wrapper_only_not_body"
     elif body_coverage:
@@ -1078,7 +1228,6 @@ def _interpret_glink_handoff(events: list[dict[str, Any]],
         result["evidence_scope"] = "custom_events_without_resolved_assessment"
     result["problems"] = problems
     return result
-
 
 def _validate_one_event(event: dict[str, Any], contradictions: list[str],
                         reasons: list[str], problems: list[str]) -> None:
@@ -1724,7 +1873,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         1 for event in events if event.get("extended_fields") is not None
     )
     glink_handoff = _interpret_glink_handoff(
-        events, glink_summary, slot, reasons, warnings,
+        events, glink_summary, slot, assess, reasons, warnings,
     )
     if assess is not None and assess["allocation"] == 0:
         _add_unique(reasons, "allocation_unverified")

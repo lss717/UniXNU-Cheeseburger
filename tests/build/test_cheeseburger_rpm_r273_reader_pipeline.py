@@ -238,6 +238,35 @@ class R273ParserSeparationTests(unittest.TestCase):
         self.assertFalse(block["glink_handoff"]["present"])
         self.assertTrue(block["glink_handoff"]["legacy_compatible"])
 
+    def test_body_positive_cross_validation_rejects_summary_and_tick_conflicts(self):
+        base = body_positive_fixture().decode("utf-8")
+        cases = {
+            "summary_tx_zero_mismatch": base.replace(
+                "tx=1 zero=1", "tx=0 zero=0"),
+            "summary_post_mismatch": base.replace(
+                "tx=1 zero=1 post=0", "tx=1 zero=1 post=1"),
+            "summary_history_mismatch": base.replace(
+                "outcome=2 history=2", "outcome=2 history=0"),
+            "event_tick_order_mismatch": base.replace("tick=160", "tick=99"),
+            "summary_attempt_mismatch": base.replace(
+                "attempt=1 wrapper=0", "attempt=2 wrapper=0"),
+            "probe_exit_open_mismatch": base.replace(
+                "CB-REBS ev seq=9 att=1 stage=261 flags=4010001 fail=0 c=1,1,0,1",
+                "CB-REBS ev seq=9 att=1 stage=261 flags=4010001 fail=0 c=1,2,0,1"),
+            "probe_exit_post_mismatch": base.replace(
+                "CB-REBS evx seq=9 c2=1,1,0,0",
+                "CB-REBS evx seq=9 c2=1,1,1,0"),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name=name):
+                block = cb.interpret_bytes(raw.encode("utf-8"))["blocks"][0]
+                self.assertTrue(block["capture_valid"])
+                self.assertFalse(block["acceptance_ready"])
+                glink = block["glink_handoff"]
+                self.assertFalse(glink["body_coverage"])
+                self.assertFalse(glink["body_path_complete"])
+                self.assertTrue(glink["problems"] or block["reasons"])
+
     def test_synthetic_body_positive_is_distinct_from_wrapper_only(self):
         report = cb.interpret_bytes(body_positive_fixture())
         self.assertTrue(report["synthetic_marker"])

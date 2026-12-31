@@ -182,7 +182,9 @@ static void test_established_local_complete()
     assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE);
     assert(out.CoverageValid == 1u);
     assert(out.HistoryState == RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED);
-    assert(out.OpenCalls == 1u && out.TxPublished == 1u && out.ZeroSeen == 1u);
+    assert(out.Attempt == 1u && out.OpenCalls == 1u && out.TxAttempts == 1u &&
+           out.TxPublished == 1u && out.TxFailures == 0u);
+    assert(out.WaitScans == 1u && out.ZeroSeen == 1u && out.PostAccess == 0u);
     assert(out.LocalPathComplete == 1u);
     assert(out.RemoteResetProven == 0u && out.GlobalExclusionProven == 0u);
     assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_REMOTE_UNOBSERVED) != 0u);
