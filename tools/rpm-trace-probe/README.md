@@ -1290,4 +1290,4 @@ submission:
   - `0x02000310`（TZ_DUMP_SECURITY_ALLOWS_MEM_DUMP_ID）→ handler `0x1c019ce0`；入口为非常规 `RET` 的函数。
   - `0x32000105`（HYP XPU-protect 对应 ID）→ handler `0x1c05afbc`；入口为非常规 `RET` 的函数。
 - **判读**：HYP 的 `0x85814e04` 路径确实引用了 0x0200030f/0x02000310 对应的 TZ 分发记录，但本包 TZ 的 0x0200030f handler 只是一个直接 `RET`。不能据此判定它是成功 no-op、功能占位还是运行时会走其他路径；TZ dispatcher ABI 和返回值语义未证实，故不能把 R2.55 的 HYP 路径升级为“实际完成 RPM unlock”。`rpm_online_handler_effect_proven=false`，前级退出、AP FIFO 独占、同启动交接证据仍为 false，R3/production 保持关闭。
-- **验证**：Windows R2.56 专项 3/3、`test_cheeseburger*.py` 458（15 skipped）、`tests/a540` 383（4 skipped）；Mac 同步后补记。
+- **验证**：Windows R2.56 专项 3/3、`test_cheeseburger*.py` 458（15 skipped）、`tests/a540` 383（4 skipped）；Mac 同步后专项 3（2 skipped，缺本地 TZ/头文件）、`test_cheeseburger*.py` 458（69 skipped）、`tests/a540` 383（9 skipped）全部通过。
