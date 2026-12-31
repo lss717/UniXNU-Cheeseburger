@@ -174,7 +174,7 @@ class R260SourceAndHostCoreTests(unittest.TestCase):
         self.assertIn("CB-RTC end=1 tag=260 nonce=%08x%08x", body)
         self.assertIn("cheeseburger_rpm_toc_diag::executeOneShot(gateInput, words, readToc)", native)
         self.assertIn("w1RpmTocDiagnosticOnce(gateInput, nonce);", native)
-        self.assertIn("if (!a2b14_guard_selected && !rpmTocArgPresent", native)
+        self.assertIn("if (!a2b14_guard_selected && !rpmDiagArgPresent", native)
         self.assertRegex(native, r'PE_parse_boot_argn\(\s*"cb-rpm-toc"')
         self.assertGreaterEqual(
             native.count('PE_parse_boot_argn(\n        "cb-rpm-toc"'), 1
