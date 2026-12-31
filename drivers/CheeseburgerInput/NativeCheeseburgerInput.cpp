@@ -1107,21 +1107,32 @@ static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
 class W1RpmAccessScope {
 public:
-    explicit W1RpmAccessScope(const char *op)
-        : op_(op), active_(false)
+    // postebs runs before native_cheeseburger_input_static_init(), so the
+    // dynamically constructed RpmOwnerSessionCore is not live yet.  The
+    // session lease lives in the constant-initialized gRpmSessionSlot and is
+    // sufficient for that first read-only sample.  inputThread's first and
+    // prelocal samples still take a short per-phase owner-session claim.
+    explicit W1RpmAccessScope(const char *op, bool claim_owner_session = true)
+        : op_(op), active_(false), owner_claimed_(false)
     {
         if (!w1RpmSessionEnsure()) {
             IOLog("CB-RA op=%s arbiter=busy\n", op_);
             return;
         }
-        active_ = w1RpmOwnerSession.claimExclusiveAccess();
+        if (!claim_owner_session) {
+            active_ = true;
+            return;
+        }
+        owner_claimed_ = w1RpmOwnerSession.claimExclusiveAccess();
+        active_ = owner_claimed_;
         if (!active_)
             IOLog("CB-RA op=%s access=busy\n", op_);
     }
 
     ~W1RpmAccessScope()
     {
-        if (active_) (void)w1RpmOwnerSession.releaseExclusiveAccess();
+        if (owner_claimed_)
+            (void)w1RpmOwnerSession.releaseExclusiveAccess();
     }
 
     W1RpmAccessScope(const W1RpmAccessScope &) = delete;
@@ -1131,6 +1142,7 @@ public:
 private:
     const char *op_;
     bool active_;
+    bool owner_claimed_;
 };
 
 static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
@@ -1868,7 +1880,7 @@ static apdesc::Sample gRpmDescPrevious = {};
 // read-only operation counter records accepted XNU W1 ring writes; it is not
 // evidence about other AP-side writers or TZ.
 static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
-                               bool release_session)
+                               bool owner_session_live)
 {
     uint32_t raw = 0u;
     if (!PE_parse_boot_argn("cb-rpm-desc", &raw, sizeof(raw))) return;
@@ -1915,7 +1927,7 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
     const apdesc::Sample empty = {};
     const cheeseburger_rpm_toc_diag::GateDecision gate =
         apdesc::executeSample(gateInput, sample, [&]() -> apdesc::Sample {
-            W1RpmAccessScope access("ap-desc");
+            W1RpmAccessScope access("ap-desc", owner_session_live);
             if (!access.ok()) return empty;
             accessOk = true;
             if (!gRpmDescLayoutKnown) {
@@ -1965,7 +1977,8 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
     }
     gRpmDescPrevious = sample;
     gRpmDescPreviousCaptured = true;
-    if (release_session && accessOk) w1RpmSessionEnd();
+    // The W1 diagnostic lease is deliberately kept across postebs -> first ->
+    // prelocal.  The input thread (or the start-failure path) releases it once.
 }
 
 static unsigned w1RpmTxAppend(unsigned sample, const char *op,
@@ -4815,6 +4828,7 @@ void inputThread(void *context, wait_result_t)
     IOService *resource = nullptr;
     if (!loadHidFamilyAndResource(&resource)) {
         IOLog("CB-IN init IOHIDResource unavailable\n");
+        w1RpmSessionEnd();
         thread_terminate(current_thread());
         return;
     }
@@ -4835,11 +4849,13 @@ void inputThread(void *context, wait_result_t)
     IOLog("CB-IN init hid=%u meta=%d resource=%p\n", hidSize, metaStatus, resource);
     if (hidSize != 0xd0U || metaStatus != 0) {
         resource->release();
+        w1RpmSessionEnd();
         thread_terminate(current_thread());
         return;
     }
 
-    w1RpmDescDiagPhase("first", cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
+    w1RpmDescDiagPhase("first", cheeseburger_rpm_ebs_io::diagnosticBootNonce(),
+                        true);
 
     for (uint32_t mode = NativeCheeseburgerInput::kTouchMode;
          mode <= NativeCheeseburgerInput::kKeyMode; ++mode) {
@@ -4870,7 +4886,8 @@ void inputThread(void *context, wait_result_t)
     const bool rpmDescArgPresent = PE_parse_boot_argn(
         "cb-rpm-desc", &rpmDescArg, sizeof(rpmDescArg)) != 0;
     const bool rpmDiagArgPresent = rpmTocArgPresent || rpmDescArgPresent;
-    w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
+    w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce(),
+                        true);
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
     // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
@@ -4957,6 +4974,7 @@ void inputThread(void *context, wait_result_t)
         PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
         if (probe == 36) {
             w1MssPlanPreflight();
+            w1RpmSessionEnd();
             thread_terminate(current_thread());
             return;
         }
@@ -5068,7 +5086,7 @@ extern "C" void native_cheeseburger_input_start(void)
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     cheeseburger_rpm_ebs_io::runOnce();
     w1RpmDescDiagPhase("postebs",
-                       cheeseburger_rpm_ebs_io::diagnosticBootNonce(), true);
+                       cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
     evaluateA2b24Gate();
     if (gA2b26ProbePresent)
         cheeseburger_gpu_a2b26_io::runGpuA2B26Once();
@@ -5125,6 +5143,7 @@ extern "C" void native_cheeseburger_input_start(void)
     (void)PE_parse_boot_argn("cheeseburger-buttons", &keysEnabled, sizeof(keysEnabled));
     if (touchEnabled == 0U && keysEnabled == 0U) {
         IOLog("CB-IN disabled\n");
+        w1RpmSessionEnd();
         return;
     }
     gInputGates = (touchEnabled ? 1U : 0U) | (keysEnabled ? 2U : 0U);
@@ -5135,5 +5154,6 @@ extern "C" void native_cheeseburger_input_start(void)
     } else {
         IOLog("CB-IN thread-start-failed gates=%u\n", gInputGates);
         gInputStarted = false;
+        w1RpmSessionEnd();
     }
 }

@@ -34,7 +34,8 @@ class RpmSessionSlot final {
 public:
     constexpr RpmSessionSlot() = default;
 
-    explicit RpmSessionSlot(RpmSessionArbiter *arbiter) : arbiter_(arbiter) {}
+    constexpr explicit RpmSessionSlot(RpmSessionArbiter *arbiter)
+        : arbiter_(arbiter) {}
 
     bool ensure(RpmSessionRole requested, RpmSessionBlocker *blocker = nullptr)
     {

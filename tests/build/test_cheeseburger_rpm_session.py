@@ -97,10 +97,16 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertNotIn("w1RpmSessionLease", native)
         self.assertNotIn("acquireDiagnostic", native)
         self.assertNotIn("acquireProduction", native)
-        # R2.61/R2.62 acquire/release the early descriptor probe in
-        # native_cheeseburger_input_start; inputThread still has its single
-        # final release for the normal W1 path.
-        self.assertEqual(native.count("w1RpmSessionEnd();"), 2)
+        # R2.64 shares one early descriptor lease across postebs -> first ->
+        # prelocal.  The descriptor helper must not release it per phase; the
+        # normal final path and each early/start-failure cleanup release once.
+        self.assertEqual(native.count("w1RpmSessionEnd();"), 6)
+        desc_start = native.index("static void w1RpmDescDiagPhase(")
+        desc_end = native.index("static unsigned w1RpmTxAppend(", desc_start)
+        desc_body = native[desc_start:desc_end]
+        self.assertNotIn("w1RpmSessionEnd();", desc_body)
+        self.assertNotIn("release_session", desc_body)
+        self.assertIn("postebs -> first ->", desc_body)
 
         start = native.index("struct W1RpmRingIo")
         end = native.index("static bool w1MssClockOn", start)
@@ -124,7 +130,9 @@ class RpmSessionArbiterTests(unittest.TestCase):
         slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
             encoding="utf-8")
         for token in (
-            "class RpmSessionSlot", "ensure(RpmSessionRole requested",
+            "class RpmSessionSlot",
+            "constexpr explicit RpmSessionSlot(RpmSessionArbiter *arbiter)",
+            "ensure(RpmSessionRole requested",
             "validFor(RpmSessionRole requested)", "releaseOwned(RpmSessionRole requested)",
             "attemptedRoles", "rpmSessionWrite(", "markDiagnosticRingTouched",
             "RpmSessionArbiter *arbiter_", "RpmTransportLease lease_",
