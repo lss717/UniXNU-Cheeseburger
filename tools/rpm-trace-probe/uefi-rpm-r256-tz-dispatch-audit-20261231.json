@@ -1,0 +1,358 @@
+{
+  "artifact": {
+    "expected_sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+    "name": "tz.mbn",
+    "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+    "size": 1912832
+  },
+  "checks": {
+    "all_handlers_in_executable_segments": true,
+    "artifact_hash_ok": true,
+    "header_ids_match": true,
+    "pointer_pair_copies_present": true,
+    "rpm_online_handler_is_single_ret": true,
+    "rpm_online_record_unique": true,
+    "security_dump_handler_is_non_trivial": true,
+    "security_dump_record_unique": true,
+    "table_count_exact": true,
+    "xpu_protect_handler_is_non_trivial": true,
+    "xpu_protect_record_unique": true
+  },
+  "dispatch_table": {
+    "end_va": "0x1c0f8e30",
+    "entry_count": 126,
+    "pointer_pair_copies": [
+      {
+        "file_offset": "0x11edc8",
+        "va": "0x1c108dc8"
+      },
+      {
+        "file_offset": "0x11f488",
+        "va": "0x1c109488"
+      }
+    ],
+    "size_bytes": 3024,
+    "start_va": "0x1c0f8260",
+    "stride_bytes": 24,
+    "target_records": {
+      "HYP_XPU_PROTECT_ID": {
+        "flags_word": "0x13",
+        "handler": "0x1c05afbc",
+        "handler_hi": "0x0",
+        "handler_in_executable": true,
+        "index": 10,
+        "param_word": "0x22",
+        "reserved_or_tag": "0x0",
+        "smc_id": "0x32000105",
+        "va": "0x1c0f8350"
+      },
+      "TZ_DUMP_RPM_ONLINE_ID": {
+        "flags_word": "0x0",
+        "handler": "0x1c0178fc",
+        "handler_hi": "0x0",
+        "handler_in_executable": true,
+        "index": 96,
+        "param_word": "0x1",
+        "reserved_or_tag": "0x0",
+        "smc_id": "0x200030f",
+        "va": "0x1c0f8b60"
+      },
+      "TZ_DUMP_SECURITY_ALLOWS_MEM_DUMP_ID": {
+        "flags_word": "0x1",
+        "handler": "0x1c019ce0",
+        "handler_hi": "0x0",
+        "handler_in_executable": true,
+        "index": 121,
+        "param_word": "0x0",
+        "reserved_or_tag": "0x0",
+        "smc_id": "0x2000310",
+        "va": "0x1c0f8db8"
+      }
+    }
+  },
+  "handlers": {
+    "HYP_XPU_PROTECT_ID": {
+      "entry_is_non_trivial": true,
+      "entry_is_single_ret": false,
+      "first_instructions": [
+        {
+          "decoded": {
+            "hw": 1,
+            "imm": 342556672,
+            "mnemonic": "movz32",
+            "rd": 8
+          },
+          "va": "0x1c05afbc",
+          "word": "0x52a28d68"
+        },
+        {
+          "decoded": {
+            "hw": 0,
+            "imm": 63468,
+            "imm16": 63468,
+            "mnemonic": "movk32",
+            "rd": 8
+          },
+          "va": "0x1c05afc0",
+          "word": "0x729efd88"
+        },
+        {
+          "decoded": null,
+          "va": "0x1c05afc4",
+          "word": "0xd360fc09"
+        },
+        {
+          "decoded": {
+            "imm": 0,
+            "mnemonic": "str32",
+            "rn": 8,
+            "rt": 0
+          },
+          "va": "0x1c05afc8",
+          "word": "0xb9000100"
+        },
+        {
+          "decoded": {
+            "imm": 4,
+            "mnemonic": "str32",
+            "rn": 8,
+            "rt": 9
+          },
+          "va": "0x1c05afcc",
+          "word": "0xb9000509"
+        },
+        {
+          "decoded": {
+            "imm": 8,
+            "mnemonic": "str32",
+            "rn": 8,
+            "rt": 1
+          },
+          "va": "0x1c05afd0",
+          "word": "0xb9000901"
+        },
+        {
+          "decoded": {
+            "imm": 0,
+            "mnemonic": "ldr32",
+            "rn": 8,
+            "rt": 9
+          },
+          "va": "0x1c05afd4",
+          "word": "0xb9400109"
+        },
+        {
+          "decoded": {
+            "imm": 4,
+            "mnemonic": "ldr32",
+            "rn": 8,
+            "rt": 10
+          },
+          "va": "0x1c05afd8",
+          "word": "0xb940050a"
+        },
+        {
+          "decoded": {
+            "imm": 8,
+            "mnemonic": "ldr32",
+            "rn": 8,
+            "rt": 11
+          },
+          "va": "0x1c05afdc",
+          "word": "0xb940090b"
+        },
+        {
+          "decoded": null,
+          "va": "0x1c05afe0",
+          "word": "0xb09014c"
+        },
+        {
+          "decoded": null,
+          "va": "0x1c05afe4",
+          "word": "0xb0b018d"
+        },
+        {
+          "decoded": {
+            "imm": 12,
+            "mnemonic": "str32",
+            "rn": 8,
+            "rt": 13
+          },
+          "va": "0x1c05afe8",
+          "word": "0xb9000d0d"
+        }
+      ],
+      "handler": "0x1c05afbc",
+      "readable": true
+    },
+    "TZ_DUMP_RPM_ONLINE_ID": {
+      "entry_is_non_trivial": false,
+      "entry_is_single_ret": true,
+      "first_instructions": [
+        {
+          "decoded": {
+            "mnemonic": "ret",
+            "rn": 30
+          },
+          "va": "0x1c0178fc",
+          "word": "0xd65f03c0"
+        }
+      ],
+      "handler": "0x1c0178fc",
+      "readable": true
+    },
+    "TZ_DUMP_SECURITY_ALLOWS_MEM_DUMP_ID": {
+      "entry_is_non_trivial": true,
+      "entry_is_single_ret": false,
+      "first_instructions": [
+        {
+          "decoded": null,
+          "va": "0x1c019ce0",
+          "word": "0xa9be4ff4"
+        },
+        {
+          "decoded": {
+            "imm": 16,
+            "mnemonic": "stp64_offset",
+            "rn": 31,
+            "rt": 29,
+            "rt2": 30
+          },
+          "va": "0x1c019ce4",
+          "word": "0xa9017bfd"
+        },
+        {
+          "decoded": {
+            "imm": 16,
+            "mnemonic": "add_imm",
+            "rd": 29,
+            "rn": 31,
+            "sf": 1,
+            "shift12": 0
+          },
+          "va": "0x1c019ce8",
+          "word": "0x910043fd"
+        },
+        {
+          "decoded": {
+            "imm6": 0,
+            "mnemonic": "orr32",
+            "rd": 19,
+            "rm": 0,
+            "rn": 31,
+            "shift": 0
+          },
+          "va": "0x1c019cec",
+          "word": "0xaa0003f3"
+        },
+        {
+          "decoded": {
+            "mnemonic": "cbz",
+            "rt": 19,
+            "sf": 1,
+            "target": 469867836
+          },
+          "va": "0x1c019cf0",
+          "word": "0xb4000273"
+        },
+        {
+          "decoded": {
+            "imm": 1,
+            "mnemonic": "orr_imm32",
+            "rd": 0,
+            "rn": 31
+          },
+          "va": "0x1c019cf4",
+          "word": "0x320003e0"
+        },
+        {
+          "decoded": {
+            "imm": 1,
+            "mnemonic": "orr_imm32",
+            "rd": 20,
+            "rn": 31
+          },
+          "va": "0x1c019cf8",
+          "word": "0x320003f4"
+        },
+        {
+          "decoded": {
+            "mnemonic": "bl",
+            "target": 470076232
+          },
+          "va": "0x1c019cfc",
+          "word": "0x9400cb93"
+        },
+        {
+          "decoded": {
+            "mnemonic": "and32_ff",
+            "rd": 8,
+            "rn": 0
+          },
+          "va": "0x1c019d00",
+          "word": "0x12001c08"
+        },
+        {
+          "decoded": {
+            "mnemonic": "cbz",
+            "rt": 8,
+            "sf": 0,
+            "target": 469867812
+          },
+          "va": "0x1c019d04",
+          "word": "0x34000108"
+        },
+        {
+          "decoded": {
+            "mnemonic": "bl",
+            "target": 470076028
+          },
+          "va": "0x1c019d08",
+          "word": "0x9400cb5d"
+        },
+        {
+          "decoded": {
+            "mnemonic": "and32_ff",
+            "rd": 9,
+            "rn": 0
+          },
+          "va": "0x1c019d0c",
+          "word": "0x12001c09"
+        }
+      ],
+      "handler": "0x1c019ce0",
+      "readable": true
+    }
+  },
+  "header": {
+    "checks": {
+      "rpm_online_macro": true,
+      "security_mem_dump_macro": true
+    },
+    "evaluated": {
+      "TZ_DUMP_RPM_ONLINE_ID": "0x200030f",
+      "TZ_DUMP_SECURITY_ALLOWS_MEM_DUMP_ID": "0x2000310"
+    },
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\a7-boot-handoff-20261228\\scm_sip_interface.h",
+    "sha256": "ace9bf9b6f2adbe8657d380a87f0504a72705060ce0b3e90044b43e1d30f6ca8",
+    "tz_owner_sip": 2,
+    "tz_svc_dump": 3
+  },
+  "schema": "cheeseburger-rpm-r256-tz-dispatch-audit-v1",
+  "scope": "offline_static_firmware_only",
+  "verdict": {
+    "ap_fifo_global_exclusion_proven": false,
+    "predecessor_exit_proven": false,
+    "production_enabled": false,
+    "r3_authorized": false,
+    "rpm_online_handler_effect_proven": false,
+    "rpm_online_handler_is_single_ret": true,
+    "runtime_execution_proven": false,
+    "same_boot_evidence_generated": false,
+    "scope_note": "TZ has a dispatch record for 0x0200030f, but its handler address is a single RET in this image. The security-permission and XPU-protect IDs map to non-trivial handlers. The dispatcher ABI and whether the RET means success/no-op, an intentional stub, or anything else are not proven; no runtime sequence is implied.",
+    "tz_dispatch_table_maps_0x0200030f": true,
+    "tz_dispatch_table_maps_0x02000310": true,
+    "tz_dispatch_table_maps_0x32000105": true,
+    "xnu_handoff_proven": false
+  }
+}

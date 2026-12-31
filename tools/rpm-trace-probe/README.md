@@ -1280,3 +1280,14 @@ submission:
 - **证据边界**：这是第一个把 HYP 代码、TZ `RPM_ONLINE`/内存 dump SCM ID、XPU 解锁/映射字符串及 `[0x778000]` 描述符连起来的静态链路；但直接调用边不存在，`runtime_execution_proven=false`、`xnu_handoff_proven=false`。接口名称本身是“online dump / make RPM memory available to read without resetting”，不能把它当成正常启动交接已被执行或已被 XNU 接管的证据。
 - **结论/门槛**：`hyp_online_rpm_handler_statically_present=true`、`hyp_maps_msg_region_as_0x6000_at_0x778000=true`、`hyp_protect_companion_path_statically_present=true`，但 `direct_call_reachability_proven=false`、`runtime_execution_proven=false`、`predecessor_exit_proven=false`、`ap_fifo_global_exclusion_proven=false`、`r3_authorized=false`、`production_enabled=false`。R2.53 的局部 NPA 快照仍不是全局释放/独占证明。
 - **验证**：Windows R2.55 专项 4/4、`test_cheeseburger*.py` 455（15 skipped）、`tests/a540` 383（4 skipped）；Mac 同步后专项 4（2 skipped，缺本地 HYP/头文件）、`test_cheeseburger*.py` 455（67 skipped）、`tests/a540` 383（9 skipped）全部通过。下一项真正能改变判断的输入是：同启动 HYP/TZ trace（确认 0x85814e04 是否执行及何时返回），或经审查的 SMC/HYP 返回路径/平台访问契约；在没有该来源前不再重复静态扫描或添加无判别力探针。
+
+## R2.56（2026-12-31）：TZ RPM-online 分发记录与 handler 形状审计
+
+- **范围/产物**：新增 `scripts/cheeseburger_rpm_r256_tz_dispatch_audit.py`、`tests/build/test_cheeseburger_rpm_r256_tz_dispatch_audit.py`，生成 `uefi-rpm-r256-tz-dispatch-audit-20261231.json`（9,074 B，SHA-256 `deabaccedf2a29490df2cee37f665f9700317450741a2a35267385eefcc2c412`）。只读本地 200908 `tz.mbn` 和 SCM 头文件，无设备/固件执行。
+- **TZ 表**：`tz.mbn` VA `0x1c0f8260..0x1c0f8e30` 为 126 条 24 B 记录；两个数据副本 `0x1c108dc8`、`0x1c109488` 均指向该起止对。全部记录 address/stride 与 handler 可执行段校验通过（其中一条记录的 `reserved_or_tag=0x64`，其余 125 条为 0）。
+- **关键记录**：
+  - `0x0200030f`（TZ_DUMP_RPM_ONLINE_ID）→ handler `0x1c0178fc`；该地址首条指令为 `RET`（`0xd65f03c0`）。
+  - `0x02000310`（TZ_DUMP_SECURITY_ALLOWS_MEM_DUMP_ID）→ handler `0x1c019ce0`；入口为非常规 `RET` 的函数。
+  - `0x32000105`（HYP XPU-protect 对应 ID）→ handler `0x1c05afbc`；入口为非常规 `RET` 的函数。
+- **判读**：HYP 的 `0x85814e04` 路径确实引用了 0x0200030f/0x02000310 对应的 TZ 分发记录，但本包 TZ 的 0x0200030f handler 只是一个直接 `RET`。不能据此判定它是成功 no-op、功能占位还是运行时会走其他路径；TZ dispatcher ABI 和返回值语义未证实，故不能把 R2.55 的 HYP 路径升级为“实际完成 RPM unlock”。`rpm_online_handler_effect_proven=false`，前级退出、AP FIFO 独占、同启动交接证据仍为 false，R3/production 保持关闭。
+- **验证**：Windows R2.56 专项 3/3、`test_cheeseburger*.py` 458（15 skipped）、`tests/a540` 383（4 skipped）；Mac 同步后补记。
