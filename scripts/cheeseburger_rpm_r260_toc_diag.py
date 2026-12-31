@@ -13,6 +13,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+import cheeseburger_cb_rebs_interpret as capture_interpreter  # noqa: E402
+
 SEED = 0x811C9DC5
 MAGIC = 0x67727430
 MAX_ENTRIES = 20
@@ -209,7 +214,12 @@ def parse_log_text(text: str) -> dict[str, Any]:
     cb_rebs_nonces: list[str] = []
     active: dict[str, Any] | None = None
 
-    for line_number, line in enumerate(text.splitlines(), 1):
+    logical_lines = capture_interpreter.normalize_capture_lines(
+        text.encode("utf-8")
+    )
+    for logical in logical_lines:
+        line_number = logical["line_start"]
+        line = logical["text"]
         rebs = re.search(r"CB-REBS status .*nonce=([0-9a-fA-F]{16})\b", line)
         if rebs:
             nonce = rebs.group(1).lower()

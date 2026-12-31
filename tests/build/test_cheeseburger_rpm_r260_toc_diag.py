@@ -136,6 +136,18 @@ class R260HostParserTests(unittest.TestCase):
                 self.assertFalse(result["layout_clean"], result)
                 self.assertFalse(result["diagnosis_complete"], result)
 
+    def test_transport_tx_marker_is_removed_before_line_completion(self):
+        text = render_log(make_rows(True))
+        split = text.replace(
+            "CB-RTC i=2 id=747a3272 off=3a00 size=6f8",
+            "CB-RTC i=2 id=747a3272 off=3a00 tx=16301621015\nsize=6f8",
+        )
+        self.assertNotEqual(split, text)
+        result = diag.parse_log_text(split)
+        self.assertTrue(result["layout_clean"], result)
+        self.assertTrue(result["diagnosis_complete"], result)
+        self.assertEqual(result["outcome"], "tz-present-separate")
+
     def test_skip_line_is_not_a_layout_result(self):
         text = render_log(make_rows(True), cb_rebs_nonces=()) + (
             "CB-RTC skip=1 tag=260 nonce=0123456789abcdef gate=conflict reads=0 writes=0\n"
