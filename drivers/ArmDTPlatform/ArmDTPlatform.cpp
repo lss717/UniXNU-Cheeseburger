@@ -18,6 +18,7 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSIterator.h>
 #include <pexpert/pexpert.h>
+#include "ArmDTHaltRestart.h"
 
 // Observation counters describe actual published nubs, not started drivers.
 extern "C" {
@@ -28,6 +29,12 @@ volatile uint32_t armdt_platform_bus_count = 0;
 volatile uint32_t armdt_platform_defaults_count = 0;
 volatile uint32_t armdt_platform_nvram_proxy = 0;
 volatile uint32_t armdt_platform_device_count = 0;
+volatile uint32_t armdt_platform_halt_restart_registered = 0;
+volatile uint32_t armdt_platform_halt_restart_stage = 0;
+volatile uint32_t armdt_platform_halt_restart_type = 0;
+volatile int32_t armdt_platform_halt_restart_result = 0;
+volatile uint32_t armdt_platform_psci_version = 0;
+volatile uint32_t armdt_platform_psci_conduit = 0;
 }
 
 class ArmDTPlatform : public IODTPlatformExpert {
@@ -67,6 +74,104 @@ armdt_platform_clock_register (int (*read) (uint64_t *seconds), void (*set) (uin
 }
 
 namespace {
+volatile uint32_t gHaltRestartHvc = 0;
+
+static int64_t
+psciCall (bool hvc, uint32_t function, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0)
+{
+  register uint64_t x0 __asm__ ("x0") = function;
+  register uint64_t x1 __asm__ ("x1") = a;
+  register uint64_t x2 __asm__ ("x2") = b;
+  register uint64_t x3 __asm__ ("x3") = c;
+  if (hvc) {
+    __asm__ volatile ("hvc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3)
+                      : : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
+                          "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+  } else {
+    __asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3)
+                      : : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
+                          "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+  }
+  return static_cast<int64_t> (x0);
+}
+
+static bool
+psciHaltRestartProbe (bool *hvc, uint32_t *version)
+{
+  IORegistryEntry *psci = IORegistryEntry::fromPath ("/psci", gIODTPlane);
+  if (psci == nullptr) return false;
+  OSData *method = OSDynamicCast (OSData, psci->getProperty ("method"));
+  bool valid = method != nullptr &&
+               armdt_halt::parseMethod (method->getBytesNoCopy (), method->getLength (), hvc);
+  psci->release ();
+  if (!valid) return false;
+  const int32_t answer = static_cast<int32_t> (static_cast<uint32_t> (
+      psciCall (*hvc, armdt_halt::kPsciVersion)));
+  if (answer < 0) return false;
+  *version = static_cast<uint32_t> (answer);
+  return armdt_halt::versionSupported (*version);
+}
+
+static int
+platformHaltRestart (unsigned int type)
+{
+  armdt_halt::Action action = armdt_halt::Action::None;
+  if (type == kPERestartCPU) action = armdt_halt::Action::Restart;
+  else if (type == kPEHaltCPU) action = armdt_halt::Action::PowerOff;
+  if (action == armdt_halt::Action::None) return -1;
+
+  const uint32_t function = armdt_halt::functionFor (action);
+  const bool hvc = __atomic_load_n (&gHaltRestartHvc, __ATOMIC_ACQUIRE) != 0;
+  armdt_platform_halt_restart_type = type;
+  armdt_platform_halt_restart_result = 0;
+  armdt_platform_halt_restart_stage = armdt_halt::StageEntered;
+  IOLog ("ArmDTPlatform: halt-restart entry type=%u fn=0x%x psci=0x%x conduit=%s\n",
+         type, function, armdt_platform_psci_version, hvc ? "hvc" : "smc");
+  __asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+  const int32_t result = static_cast<int32_t> (static_cast<uint32_t> (
+      psciCall (hvc, function)));
+  armdt_platform_halt_restart_result = result;
+  armdt_platform_halt_restart_stage = armdt_halt::StageReturned;
+  IOLog ("ArmDTPlatform: PSCI %s returned %d\n",
+         action == armdt_halt::Action::Restart ? "SYSTEM_RESET" : "SYSTEM_OFF", result);
+  return result;
+}
+
+static bool
+haltRestartOptIn (IOService *provider)
+{
+  OSData *value = OSDynamicCast (OSData, provider->getProperty ("unixnu,psci-halt-restart"));
+  if (value == nullptr) return false;
+  if (value->getLength () == 0) return true;
+  if (value->getLength () != sizeof (uint32_t)) return false;
+  uint32_t enabled = 0;
+  memcpy (&enabled, value->getBytesNoCopy (), sizeof (enabled));
+  return enabled == 1;
+}
+
+static void
+registerPsciHaltRestart (IOService *provider)
+{
+  if (!haltRestartOptIn (provider)) return;
+  bool hvc = false;
+  uint32_t version = 0;
+  if (!psciHaltRestartProbe (&hvc, &version)) {
+    IOLog ("ArmDTPlatform: PSCI halt-restart requested but /psci is unavailable\n");
+    return;
+  }
+  armdt_platform_psci_version = version;
+  armdt_platform_psci_conduit = hvc ? 2u : 1u;
+  if (PE_halt_restart != nullptr) {
+    IOLog ("ArmDTPlatform: retaining existing halt-restart handler (PSCI 0x%x)\n", version);
+    return;
+  }
+  __atomic_store_n (&gHaltRestartHvc, hvc ? 1u : 0u, __ATOMIC_RELEASE);
+  PE_halt_restart = platformHaltRestart;
+  armdt_platform_halt_restart_registered = 1;
+  IOLog ("ArmDTPlatform: PSCI halt-restart registered version=0x%x conduit=%s\n",
+         version, hvc ? "hvc" : "smc");
+}
+
 // "Darwin Kernel Version 27.3.0: Fri Oct 30 02:01:13 PDT 2026; root:..." -> seconds since 1970 of that date, 0 if not in this form.
 uint64_t
 versionSeconds (const char *text)
@@ -302,6 +407,9 @@ bool ArmDTPlatform::configure (IOService *provider)
   PE_parse_boot_argn ("platform-panic", &platformProbe, sizeof (platformProbe));
   if (platformProbe != 0 || platformStage == 4) {
     platformStageReset ();
+  }
+  if (platformStage == 0 && platformProbe == 0) {
+    registerPsciHaltRestart (provider);
   }
   registerService ();
   if (platformStage == 5) {
