@@ -515,7 +515,10 @@ RpmGlinkHandoffAssess (
   }
   if ((EnterCount > 1u) || (ExitCount > 1u) ||
       (OpenCount > 1u) || (TxCount > 1u) || (WaitCount > 1u) ||
-      (PostCount > 1u)) {
+      (PostCount > 1u) ||
+      ((TxCount != 0u) && ((OpenCount == 0u) || (TxPos <= OpenPos))) ||
+      ((WaitCount != 0u) && ((TxCount == 0u) || (WaitPos <= TxPos))) ||
+      ((PostCount != 0u) && ((WaitCount == 0u) || (PostPos <= WaitPos)))) {
     Out->Blockers |= RPM_GLINK_HANDOFF_BLOCK_CONFLICT;
   }
   if ((EnterFlags & RPM_GLINK_HANDOFF_FLAG_APSS_CLEANUP) == 0u) {
