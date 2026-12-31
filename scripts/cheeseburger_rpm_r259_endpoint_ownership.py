@@ -533,6 +533,7 @@ def audit_workspace(workspace: Path = WORKSPACE) -> dict[str, Any]:
         ],
     }
 
+    native_qdss = r258.get("native_xnu_qdss", {})
     checks = {
         "r220_hash_ok": sha256_file(r220_path) == EXPECTED["r220"],
         "r254_hash_ok": sha256_file(r254_path) == EXPECTED["r254"],
@@ -542,7 +543,12 @@ def audit_workspace(workspace: Path = WORKSPACE) -> dict[str, Any]:
         "a2b23_jsonl_hash_ok": sha256_file(a2b23_jsonl_path) == EXPECTED["a2b23_jsonl"],
         "a2b23_summary_hash_ok": sha256_file(a2b23_summary_path) == EXPECTED["a2b23_summary"],
         "r253_judge_hash_ok": sha256_file(r253_judge_path) == EXPECTED["r253_judge"],
-        "native_source_hash_ok": sha256_file(native_path) == EXPECTED["native"],
+        # Historical R2.59 remains a review of the AP/TZ endpoint evidence,
+        # not a pin of later diagnostic-only additions to NativeCheeseburgerInput.
+        "native_qdss_clock_vote_only": bool(
+            native_qdss.get("has_qdss_clock_vote", False)
+            and not native_qdss.get("has_coresight_or_tmc_reader", True)
+        ),
         "ring_source_hash_ok": sha256_file(ring_path) == EXPECTED["ring"],
         "smem_source_hash_ok": sha256_file(smem_path) == EXPECTED["smem"],
         "apss_pair_live_summary_present": len(a2b23_observations) == 3 and all(

@@ -240,6 +240,15 @@ static void reportThread(void *, wait_result_t)
     thread_terminate(current_thread());
 }
 
+static inline uint64_t diagnosticBootNonce()
+{
+    /* The CB-REBS status line is the printed correlation identifier. Do not
+       silently substitute the record-header nonce if that status is absent. */
+    if (gSummary.statusPresent && gSummary.statusDecoded)
+        return gSummary.status.BootNonce;
+    return 0ull;
+}
+
 static inline void runOnce()
 {
     /* Cross-check both the exact token used by DarwinBoot and XNU's own

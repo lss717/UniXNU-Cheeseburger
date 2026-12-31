@@ -105,6 +105,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B7.h"
 #include "CheeseburgerGpuA2B14.h"
 #include "CheeseburgerRpmRingCore.h"
+#include "CheeseburgerRpmTocDiag.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerRpmW1CorrelationCore.h"
 #include "CheeseburgerRpmW1SendCore.h"
@@ -1729,6 +1730,56 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
     const unsigned rc = rpmring::readDirectory(ops, words, r);
     map->release();
     return rc;
+}
+
+// R2.60: one explicit, read-only TOC diagnostic. It reuses the reviewed
+// 256-byte mapping and one 64-word directory read in w1RpmReadToc above; the
+// existing AP-only rpmDirectory parser is untouched. This path never writes a
+// ring, emits an IRQ, or starts the W1 handshake.
+static void w1RpmTocDiagnosticOnce(
+    const cheeseburger_rpm_toc_diag::GateInput &gateInput, uint64_t nonce)
+{
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout layout = {};
+    unsigned apRc = 0xffffffffu;
+    bool accessOk = false;
+    auto readToc = [&](uint32_t (&dst)[64]) {
+        W1RpmAccessScope access("toc-diag");
+        if (access.ok()) {
+            accessOk = true;
+            apRc = w1RpmReadToc(dst, layout);
+        }
+    };
+    const uint32_t nonceHi = static_cast<uint32_t>(nonce >> 32);
+    const uint32_t nonceLo = static_cast<uint32_t>(nonce);
+    const cheeseburger_rpm_toc_diag::GateDecision gate =
+        cheeseburger_rpm_toc_diag::executeOneShot(gateInput, words, readToc);
+    if (gate != cheeseburger_rpm_toc_diag::GateDecision::Run) {
+        IOLog("CB-RTC skip=1 tag=260 nonce=%08x%08x gate=%s reads=0 writes=0\n",
+              nonceHi, nonceLo,
+              cheeseburger_rpm_toc_diag::gateName(gate));
+        return;
+    }
+    if (!accessOk) {
+        IOLog("CB-RTC skip=1 tag=260 nonce=%08x%08x gate=access-busy reads=0 writes=0\n",
+              nonceHi, nonceLo);
+        return;
+    }
+
+    const cheeseburger_rpm_toc_diag::Result result =
+        cheeseburger_rpm_toc_diag::analyze(words);
+    const unsigned status = static_cast<unsigned>(result.table_status);
+    const unsigned decision = static_cast<unsigned>(result.decision);
+    IOLog("CB-RTC begin=1 tag=260 nonce=%08x%08x magic=%08x count=%u rows=%u ap=%u status=%u decision=%u sum=%08x\n",
+          nonceHi, nonceLo, words[0], words[1], result.rows, apRc,
+          status, decision, result.checksum);
+    for (uint32_t i = 0; i < result.rows; ++i) {
+        const cheeseburger_rpm_toc_diag::Entry &entry = result.entries[i];
+        IOLog("CB-RTC i=%u id=%08x off=%x size=%x\n",
+              i, entry.id, entry.offset, entry.size);
+    }
+    IOLog("CB-RTC end=1 tag=260 nonce=%08x%08x rows=%u status=%u decision=%u sum=%08x\n",
+          nonceHi, nonceLo, result.rows, status, decision, result.checksum);
 }
 
 static unsigned w1RpmTxAppend(unsigned sample, const char *op,
@@ -4624,6 +4675,9 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    uint32_t rpmTocArg = 0u;
+    const bool rpmTocArgPresent = PE_parse_boot_argn(
+        "cb-rpm-toc", &rpmTocArg, sizeof(rpmTocArg)) != 0;
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
     // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
@@ -4650,7 +4704,8 @@ void inputThread(void *context, wait_result_t)
     const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
                                  (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u) +
                                  (btB4StatusOn ? 1u : 0u);
-    if (btDiagCount > 1u) {
+    if (!rpmTocArgPresent) {
+        if (btDiagCount > 1u) {
         IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u b4s=%u action=skip\n",
               btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u,
               btB3b2On ? 1u : 0u, btB4StatusOn ? 1u : 0u);
@@ -4672,6 +4727,7 @@ void inputThread(void *context, wait_result_t)
     } else if (btB2On) {
         btB2PinSnapshot();
     }
+    }
     // Diagnostic only. HID timers run independently after device startup.
     // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
     // even when both boot arguments are present; A2b.14's own gate then skips.
@@ -4679,8 +4735,32 @@ void inputThread(void *context, wait_result_t)
     const bool a2b14_guard_selected = gA2b24ProbePresent || gA2b26ProbePresent ||
         (PE_parse_boot_argn("cb-gpu-a2b14", &a2b14_guard,
                             sizeof(a2b14_guard)) && a2b14_guard == 1U);
+    if (rpmTocArgPresent) {
+        bool otherDiag = btDiagCount > 0u || a2b14_guard_selected;
+        const char *const conflictArgs[] = {
+            "w1", "cb-tp", "cb-ts", "cb-gpu-a1", "cb-gpu-a2a",
+            "cb-gpu-a2a1", "cb-gpu-a2a2", "cb-gpu-a2a3", "cb-gpu-a2b",
+            "cb-gpu-a2b3", "cb-gpu-a2b4", "cb-gpu-a2b7", "cb-gpu-a2b14",
+            "cb-gpu-a2b24", "cb-gpu-a2b26",
+        };
+        for (const char *name : conflictArgs) {
+            if (probeArgPresent(name)) {
+                otherDiag = true;
+                break;
+            }
+        }
+        const bool exactRequested = rpmTocArg == 1u &&
+            RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-toc");
+        const bool cbReBs = RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs");
+        const uint64_t nonce = cheeseburger_rpm_ebs_io::diagnosticBootNonce();
+        const cheeseburger_rpm_toc_diag::GateInput gateInput = {
+            exactRequested, cbReBs, nonce != 0u, otherDiag,
+        };
+        w1RpmTocDiagnosticOnce(gateInput, nonce);
+    }
+
     uint32_t probe = 0;
-    if (!a2b14_guard_selected &&
+    if (!a2b14_guard_selected && !rpmTocArgPresent &&
         PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
         if (probe == 36) {
             w1MssPlanPreflight();
@@ -4781,7 +4861,7 @@ void inputThread(void *context, wait_result_t)
     }
     w1RpmSessionEnd();
     if (gA2b24GateResult.decision ==
-        cheeseburger_gpu_a2b24::GateDecision::Run)
+        cheeseburger_gpu_a2b24::GateDecision::Run && !rpmTocArgPresent)
         w1RpmA2b24HandshakeOnce();
     thread_terminate(current_thread());
 }

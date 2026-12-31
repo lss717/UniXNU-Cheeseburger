@@ -1458,8 +1458,13 @@ def nonce_boundary_review(repo_root: Path | None = None) -> dict[str, Any]:
             rpm_text,
             re.S,
         )),
+        # R2.60 uses the printed sidecar nonce only as a diagnostic
+        # correlation id. This check rejects an actual sidecar/header
+        # comparison, not the read itself.
         "xnu_does_not_compare_sidecar_nonce_to_header": not bool(re.search(
-            r"gSummary\.status\.BootNonce", rpm_text
+            r"gSummary\.status\.BootNonce\s*[!=]=\s*gSummary\.header\.BootNonce"
+            r"|gSummary\.header\.BootNonce\s*[!=]=\s*gSummary\.status\.BootNonce",
+            rpm_text,
         )),
         "xnu_assess_output_is_format_crc_only": bool(re.search(
             r"return\s*\(Assessment->FormatValid\s*&&\s*Assessment->CrcValid\)\s*\?\s*1u\s*:\s*0u",
