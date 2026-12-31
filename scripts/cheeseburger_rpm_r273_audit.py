@@ -58,6 +58,8 @@ def interpret_summary(block: dict) -> dict:
         "reasons": block.get("reasons", []),
         "contradictions": block.get("contradictions", []),
         "warnings": block.get("warnings", []),
+        "single_capture_ready": block.get("single_capture_ready"),
+        "raw_source_consistency_checked": (block.get("source_consistency") or {}).get("checked"),
         "all_events_visible": (block.get("event_audit") or {}).get("all_events_visible"),
         "event_extensions_consistent": (block.get("event_audit") or {}).get("event_extensions_consistent"),
         "extended_event_field_count": (block.get("event_audit") or {}).get("extended_event_field_count"),
