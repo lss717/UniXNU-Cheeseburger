@@ -815,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(report, indent=2 if args.pretty else None, sort_keys=True)
     if args.pretty:
         text += "\n"
-    out.write_text(text, encoding="utf-8")
+    out.write_bytes(text.encode("utf-8"))
     print(json.dumps({
         "ok": report["all_static_checks_ok"],
         "output": str(out),
