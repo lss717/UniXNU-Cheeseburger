@@ -145,11 +145,14 @@ static inline Delta compareSamples(const Sample &first, const Sample &second)
 }
 
 template <typename ReadFn>
-static inline GateDecision executeSample(const GateInput &input, Sample &out,
-                                         ReadFn readFn)
+static inline cheeseburger_rpm_toc_diag::GateDecision executeSample(
+    const cheeseburger_rpm_toc_diag::GateInput &input, Sample &out,
+    ReadFn readFn)
 {
-    const GateDecision gate = evaluateGate(input);
-    if (gate == GateDecision::Run) out = readFn();
+    const cheeseburger_rpm_toc_diag::GateDecision gate =
+        cheeseburger_rpm_toc_diag::evaluateGate(input);
+    if (gate == cheeseburger_rpm_toc_diag::GateDecision::Run)
+        out = readFn();
     return gate;
 }
 

@@ -7,6 +7,7 @@
 #include "CheeseburgerRpmTocDiag.h"
 
 using namespace cheeseburger_rpm_ap_desc_diag;
+using namespace cheeseburger_rpm_toc_diag;
 
 static int failures = 0;
 
