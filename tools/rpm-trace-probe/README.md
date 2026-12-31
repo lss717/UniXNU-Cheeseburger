@@ -1227,3 +1227,15 @@ submission:
 - **隔离产物**：FD `5af11182298af036649887b5aca456c92c0ea8b1542a3b22091c6e37b353d355`（相对 R2.48/R2.41 仅 DxeCore 与 DarwinBoot 两 FFS 改变），DxeCore 360,448 B `116f0bdd...`，内核 `edd331a6...`，payload `01736caa...`，payload kernel `97fb37f6...`，ADT `2e6e781b...`；镜像 `img/ab-runs/r252-npa-diag-20261231/cheeseburger-r252-A-rebs.img`，81,383,424 B，SHA-256 `9c4be0339a69f5387514daa73993617d2f74a2689e8d4fd7706553020deee634`。参数 47 项唯一、993/1024，含 `cufsroot=1 offline-scaler-cpu=1 rd=md0-ufs cb-rebs=1 sheng-data-persist=2`；FVMAIN 仍 8 B free，模板 margin 0 B，R2.48/R2.47/R2.41/R2.32a 回退均保留。
 - **验证**：`r252-diag-audit.json` SHA-256 `783365dc51fa31a704526b7bcd35283f0ce8264033262e9379905af7f99934a4`（source/FD/host/ASan+UBSan/reader pipeline/compiled DxeCore 全 true）；`r252-preflight.json` SHA-256 `4b73ff9b64b0791f15f2790d68c44123390ef3733838326ae22260e078e34bc2`（全部 true）。Windows `test_cheeseburger*.py` 436（12 skipped），Mac 同组 436（59 skipped）、`tests/a540` 383（9 skipped）。未再次上机、未刷写、未发真实 RPM/SCM/SSR，R3/production 关闭。
 - **下一次上机判读**：优先读 `diag-gate` 判定目标分配是否进入 hook（`cand` 与 `first/mask`）以及 gate code 失败点；读 `diag-npa` 区分 token 捕获失败与样本读取/generation 失败。只有前后快照均合法、context 稳定、tracker 归属验证通过且计数无 unknown 时，才讨论 NPA 队列；`fail=8` 或 unknown 不得当成空队列。
+
+
+### R2.52 单次实机结果（2026-12-31，已执行）
+
+- 镜像 `cheeseburger-r252-A-rebs.img`（`9c4be033...`）经一次 `fastboot boot` 启动成功。采集到 `SHNGROOT`、`Got boot device`、`launchd`、`Early boot complete`、`SpringBoard`，无 panic/watchdog/900E；180 秒窗口内有 2867 个心跳样本，延续到约 354.5 秒。
+- `CB-REBS`：slot `53424552/state=2/events=6/4608 B`，CRC `98fff181/98fff181`；status `SEALED fail=0 efail=0 cb=f rec=2 ev=6 darwin=1 dfail=0 nonce=1bdc8b4330f3635d`；回调顺序仍为 `npa_before_glink`，`alloc=0`，blockers `0070c000`。
+- 新诊断行直接给出根因：
+  - `diag-gate`: `hits=128 rejects=2 last=22 calls=32300 cand=267 rej=139 first=10 mask=00000610 blocked=535 filtered=31498`（`32300 = 535 + 31498 + 267`，候选账目闭合）。
+  - `diag-npa`: `ready=1 failclosed=1 alloc=128 allocfail=0 nextgen=129 nextseq=129 ok=0 failed=2 preTok=1 preSample=0 postTok=1 postSample=1`。
+- **结论**：`RPM_ALLOC_TRACKER_CAPACITY=128` 已写满（`hits=128`、`alloc=128`、`nextgen=129`），随后 tracker latch `FailClosed=1`。NPA BEFORE 的 `Token->FailureReason=1`（`TRACKER_NOT_USABLE`），样本未进入；AFTER 复用同一无效 token，token reason 仍为 1，sample reason 也为 1（`TRACKER_NOT_USABLE`）。`fail=8` 只是折叠结果，真正阻断是 tracker 容量耗尽，而非 NPA 队列或远端状态。`gate rejects=2/last=22` 是次要 gate code 失败，不是 NPA 场景的主阻断。
+- 采集来源仍不满足严格模式：`dropped_bytes` 在完整块之后从 0 增到 82、164，raw 尾部有 103 B 未完成 sequence 3864 status 帧；因此严格验收退出 2。但 CB-REBS 块本身位于 sequence 56–57、`dropped_bytes=0`，slot CRC、status、identity 与诊断行一致且可判读；不得把全次采集的丢失/尾部与 CB-REBS 字段完整性混为一谈。
+- 下一轮应针对 tracker 容量准入/记录策略修复（扩大容量或只保留目标 NPA 分配并以不丢失目标的方式管理表满），在离线重放本次 `267 candidates/128 records` 轨迹后再上机；不要在未修复前重复 R2.52。
