@@ -36,6 +36,7 @@ struct CachedSummary {
     bool headerValid = false;
     bool assessmentValid = false;
     bool diagnosticsPresent = false;
+    bool trackerDiagnosticsPresent = false;
     uint32_t slotLength = 0U;
     uint32_t statusLength = 0U;
     uint32_t slotMagic = 0U;
@@ -44,6 +45,7 @@ struct CachedSummary {
     uint32_t eventCount = 0U;
     RPM_EBS_HEADER header = {};
     RPM_EBS_DIAGNOSTICS diagnostics = {};
+    RPM_EBS_TRACKER_DIAGNOSTICS trackerDiagnostics = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_EBS_STATUS status = {};
     RPM_EBS_EVENT events[8] = {};
@@ -106,6 +108,9 @@ static void captureSummary()
             RpmEbsCaptureReadDiagnostics(gSlotCopy, &gSummary.diagnostics);
             gSummary.diagnosticsPresent =
                 RpmEbsCaptureDiagnosticsValid(&gSummary.diagnostics) != 0;
+            RpmEbsCaptureReadTrackerDiagnostics(gSlotCopy, &gSummary.trackerDiagnostics);
+            gSummary.trackerDiagnosticsPresent =
+                RpmEbsCaptureTrackerDiagnosticsValid(&gSummary.trackerDiagnostics) != 0;
             gSummary.crcExpected = loadLe32(gSlotCopy + RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.crcActual = RpmEbsCrc32(gSlotCopy, RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.assessmentValid = RpmEbsCaptureAssess(
@@ -195,6 +200,20 @@ static void emitSummary()
               unsigned(d.NpaSamplesOk), unsigned(d.NpaSamplesFailed),
               unsigned(d.NpaBeforeTokenReason), unsigned(d.NpaBeforeSampleReason),
               unsigned(d.NpaAfterTokenReason), unsigned(d.NpaAfterSampleReason));
+    }
+    if (gSummary.trackerDiagnosticsPresent) {
+        const RPM_EBS_TRACKER_DIAGNOSTICS &t = gSummary.trackerDiagnostics;
+        IOLog("CB-REBS diag-tracker magic=%08x ver=%u tv=%u cap=%u size=%u ready=%u fc=%u close=%u live=%u peak=%u gen=%u seq=%u\n",
+              unsigned(t.Magic), unsigned(t.Version), unsigned(t.TrackerVersion),
+              unsigned(t.TrackerCapacity), unsigned(t.TrackerStructSize),
+              unsigned(t.TrackerReady), unsigned(t.TrackerFailClosed),
+              unsigned(t.TrackerCloseReason), unsigned(t.LiveCount), unsigned(t.PeakLive),
+              unsigned(t.NextGeneration), unsigned(t.NextSequence));
+        IOLog("CB-REBS diag-life alloc=%u allocfail=%u recRej=%u free=%u freeUnk=%u freeDbl=%u reuse=%u evict=%u dup=%u inv=%u\n",
+              unsigned(t.AllocSuccess), unsigned(t.AllocFailure), unsigned(t.RecordReject),
+              unsigned(t.FreeSuccess), unsigned(t.FreeUnknown), unsigned(t.FreeDouble),
+              unsigned(t.ReuseDetected), unsigned(t.EvictedTombstones),
+              unsigned(t.DuplicateLive), unsigned(t.InvalidArguments));
     }
     for (uint32_t i = 0U; i < gSummary.eventCount; ++i) {
         const RPM_EBS_EVENT &ev = gSummary.events[i];

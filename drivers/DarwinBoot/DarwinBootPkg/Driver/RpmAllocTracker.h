@@ -16,8 +16,14 @@
 #ifndef DARWINBOOT_RPM_ALLOC_TRACKER_H_
 #define DARWINBOOT_RPM_ALLOC_TRACKER_H_
 
-#define RPM_ALLOC_TRACKER_VERSION             1u
+#define RPM_ALLOC_TRACKER_VERSION             2u
+#ifndef RPM_ALLOC_TRACKER_CAPACITY
 #define RPM_ALLOC_TRACKER_CAPACITY            128u
+#endif
+#define RPM_ALLOC_TRACKER_CLOSE_NONE          0u
+#define RPM_ALLOC_TRACKER_CLOSE_CAPACITY      1u
+#define RPM_ALLOC_TRACKER_CLOSE_DUPLICATE     2u
+#define RPM_ALLOC_TRACKER_CLOSE_COUNTER       3u
 #define RPM_ALLOC_TRACKER_MAX_GENERATION      0xfffffffeu
 #define RPM_ALLOC_TRACKER_ANY_GENERATION      0u
 #define RPM_ALLOC_POOL_TYPE_BOOT_SERVICES_DATA 4u
@@ -61,6 +67,10 @@ typedef struct {
   RPM_ALLOC_U64  BootNonce;
   RPM_ALLOC_U32  Ready;
   RPM_ALLOC_U32  FailClosed;
+  RPM_ALLOC_U32  CloseReason;
+  RPM_ALLOC_U32  LiveCount;
+  RPM_ALLOC_U32  PeakLive;
+  RPM_ALLOC_U32  RecordReject;
   RPM_ALLOC_U32  NextGeneration;
   RPM_ALLOC_U32  NextSequence;
   RPM_ALLOC_U32  AllocSuccess;
@@ -101,6 +111,21 @@ RpmAllocZeroMemory (
   Bytes = (unsigned char *)Buffer;
   for (Index = 0; Index < Size; Index++) {
     Bytes[Index] = 0;
+  }
+}
+
+static inline void
+RpmAllocTrackClose (
+  RPM_ALLOC_TRACKER  *Tracker,
+  RPM_ALLOC_U32       Reason
+  )
+{
+  if (Tracker == (RPM_ALLOC_TRACKER *)0) { return; }
+  if (Tracker->FailClosed == 0u) {
+    Tracker->FailClosed = 1u;
+    Tracker->CloseReason = Reason;
+  } else if (Tracker->CloseReason == 0u) {
+    Tracker->CloseReason = Reason;
   }
 }
 
@@ -162,9 +187,13 @@ RpmAllocTrackRecordAlloc (
   if (OutGeneration != (RPM_ALLOC_U32 *)0) { *OutGeneration = 0u; }
   if (Tracker == (RPM_ALLOC_TRACKER *)0) { return 0; }
   if (Tracker->Ready == 0u) { return 0; }
-  if (Tracker->FailClosed != 0u) { return 0; }
+  if (Tracker->FailClosed != 0u) {
+    Tracker->RecordReject++;
+    return 0;
+  }
   if ((Address == 0u) || (Size == 0u)) {
     Tracker->InvalidArguments++;
+    Tracker->RecordReject++;
     return 0;
   }
 
@@ -178,7 +207,8 @@ RpmAllocTrackRecordAlloc (
     if (Entry->State == RPM_ALLOC_STATE_LIVE) {
       if (Entry->Address == Address) {
         Tracker->DuplicateLive++;
-        Tracker->FailClosed = 1u;
+        Tracker->RecordReject++;
+        RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_DUPLICATE);
         return 0;
       }
     } else if (Entry->State == RPM_ALLOC_STATE_FREED) {
@@ -201,18 +231,21 @@ RpmAllocTrackRecordAlloc (
       FreeIndex = EvictIndex;
       Tracker->EvictedTombstones++;
     } else {
-      Tracker->FailClosed = 1u;
+      Tracker->RecordReject++;
+      RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_CAPACITY);
       return 0;
     }
   }
 
   if (Tracker->NextGeneration == 0u ||
       Tracker->NextGeneration > RPM_ALLOC_TRACKER_MAX_GENERATION) {
-    Tracker->FailClosed = 1u;
+    Tracker->RecordReject++;
+    RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_COUNTER);
     return 0;
   }
   if (Tracker->NextSequence == 0u) {
-    Tracker->FailClosed = 1u;
+    Tracker->RecordReject++;
+    RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_COUNTER);
     return 0;
   }
 
@@ -235,14 +268,18 @@ RpmAllocTrackRecordAlloc (
     *OutGeneration = Entry->Generation;
   }
   Tracker->AllocSuccess++;
+  if (Tracker->LiveCount != 0xffffffffu) { Tracker->LiveCount++; }
+  if (Tracker->LiveCount > Tracker->PeakLive) {
+    Tracker->PeakLive = Tracker->LiveCount;
+  }
   Tracker->NextGeneration++;
   Tracker->NextSequence++;
   if (Tracker->NextGeneration > RPM_ALLOC_TRACKER_MAX_GENERATION) {
     Tracker->NextGeneration = RPM_ALLOC_TRACKER_MAX_GENERATION;
-    Tracker->FailClosed = 1u;
+    RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_COUNTER);
   }
   if (Tracker->NextSequence == 0xffffffffu) {
-    Tracker->FailClosed = 1u;
+    RpmAllocTrackClose (Tracker, RPM_ALLOC_TRACKER_CLOSE_COUNTER);
   }
   return 1;
 }
@@ -294,6 +331,7 @@ RpmAllocTrackRecordFree (
       Entry->State = RPM_ALLOC_STATE_FREED;
       Entry->FreeTick = Tick;
       Tracker->FreeSuccess++;
+      if (Tracker->LiveCount != 0u) { Tracker->LiveCount--; }
       return 1;
     }
     if (Entry->State == RPM_ALLOC_STATE_FREED) {

@@ -96,6 +96,31 @@ class SyntheticFixtureTests(unittest.TestCase):
         self.assertEqual(npa["npa_after_sample_reason"], 16)
         self.assertEqual(b["contradictions"], [])
 
+    def test_optional_tracker_diagnostics_are_parsed_without_changing_acceptance(self):
+        base = fixture("synthetic_r241_positive.txt").read_text(encoding="utf-8")
+        lines = base.splitlines()
+        insert_at = next(i for i, line in enumerate(lines) if "CB-REBS ev " in line)
+        lines[insert_at:insert_at] = [
+            "t=100047 CB-REBS diag-tracker magic=32524944 ver=1 tv=2 cap=512 size=36944 ready=1 fc=0 close=0 live=267 peak=267 gen=268 seq=268",
+            "t=100048 CB-REBS diag-life alloc=267 allocfail=0 recRej=0 free=3 freeUnk=1 freeDbl=0 reuse=1 evict=2 dup=0 inv=0",
+        ]
+        b = cb.interpret_bytes(("\n".join(lines) + "\n").encode())["blocks"][0]
+        self.assertTrue(b["acceptance_ready"])
+        self.assertTrue(b["diagnostics"]["present"])
+        self.assertTrue(b["diagnostics"]["tracker_present"])
+        tr = b["diagnostics"]["tracker"]
+        self.assertEqual(tr["magic_hex"], "32524944")
+        self.assertEqual(tr["tracker_capacity"], 512)
+        self.assertEqual(tr["tracker_struct_size"], 36944)
+        self.assertEqual(tr["tracker_close_reason"], 0)
+        self.assertEqual(tr["tracker_live_count"], 267)
+        life = b["diagnostics"]["life"]
+        self.assertEqual(life["tracker_alloc_success"], 267)
+        self.assertEqual(life["tracker_record_reject"], 0)
+        self.assertEqual(life["tracker_free_success"], 3)
+        self.assertEqual(life["tracker_duplicate_live"], 0)
+        self.assertEqual(b["contradictions"], [])
+
     def test_duplicate_diagnostic_lines_are_rejected_but_old_logs_remain_valid(self):
         old = interpret(fixture("synthetic_r241_positive.txt"))
         self.assertFalse(old["blocks"][0]["diagnostics"]["present"])

@@ -234,6 +234,20 @@ _DIAG_NPA_RE = re.compile(
     r"preSample=(?P<pre_sample>\d+) postTok=(?P<post_tok>\d+) "
     r"postSample=(?P<post_sample>\d+)$"
 )
+_DIAG_TRACKER_RE = re.compile(
+    r"^CB-REBS diag-tracker magic=(?P<magic>[0-9a-fA-F]+) ver=(?P<version>\d+) "
+    r"tv=(?P<tracker_version>\d+) cap=(?P<capacity>\d+) size=(?P<struct_size>\d+) "
+    r"ready=(?P<ready>\d+) fc=(?P<fail_closed>\d+) close=(?P<close_reason>\d+) "
+    r"live=(?P<live>\d+) peak=(?P<peak>\d+) gen=(?P<next_gen>\d+) "
+    r"seq=(?P<next_seq>\d+)$"
+)
+_DIAG_LIFE_RE = re.compile(
+    r"^CB-REBS diag-life alloc=(?P<alloc>\d+) allocfail=(?P<allocfail>\d+) "
+    r"recRej=(?P<record_reject>\d+) free=(?P<free_success>\d+) "
+    r"freeUnk=(?P<free_unknown>\d+) freeDbl=(?P<free_double>\d+) "
+    r"reuse=(?P<reuse>\d+) evict=(?P<evict>\d+) dup=(?P<duplicate>\d+) "
+    r"inv=(?P<invalid>\d+)$"
+)
 _EVENT_RE = re.compile(
     r"^CB-REBS ev seq=(?P<seq>\d+) att=(?P<att>\d+) stage=(?P<stage>\d+) "
     r"flags=(?P<flags>[0-9a-fA-F]+) fail=(?P<fail>\d+) "
@@ -536,6 +550,45 @@ def parse_capture_line(logical: dict[str, Any]) -> dict[str, Any] | None:
             "npa_after_sample_reason": int(d["post_sample"]),
         }
 
+    m = _DIAG_TRACKER_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "diag_tracker",
+            "magic": int(d["magic"], 16),
+            "magic_hex": _hex_fixed(int(d["magic"], 16)),
+            "version": int(d["version"]),
+            "tracker_version": int(d["tracker_version"]),
+            "tracker_capacity": int(d["capacity"]),
+            "tracker_struct_size": int(d["struct_size"]),
+            "tracker_ready": int(d["ready"]),
+            "tracker_fail_closed": int(d["fail_closed"]),
+            "tracker_close_reason": int(d["close_reason"]),
+            "tracker_live_count": int(d["live"]),
+            "tracker_peak_live": int(d["peak"]),
+            "tracker_next_generation": int(d["next_gen"]),
+            "tracker_next_sequence": int(d["next_seq"]),
+        }
+
+    m = _DIAG_LIFE_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "diag_life",
+            "tracker_alloc_success": int(d["alloc"]),
+            "tracker_alloc_failure": int(d["allocfail"]),
+            "tracker_record_reject": int(d["record_reject"]),
+            "tracker_free_success": int(d["free_success"]),
+            "tracker_free_unknown": int(d["free_unknown"]),
+            "tracker_free_double": int(d["free_double"]),
+            "tracker_reuse_detected": int(d["reuse"]),
+            "tracker_evicted_tombstones": int(d["evict"]),
+            "tracker_duplicate_live": int(d["duplicate"]),
+            "tracker_invalid_arguments": int(d["invalid"]),
+        }
+
     m = _EVENT_RE.match(payload)
     if m:
         d = m.groupdict()
@@ -580,7 +633,7 @@ def _interpretation_limits() -> list[str]:
         "assess ok=1 means only FormatValid and CrcValid; identity, completeness, callback order, and allocation are separate checks",
         "status fail is the latched first failure and efail is the latest EBS/capture failure; a missing efail is unknown, not zero",
         "alloc=1 verifies the traced NPA MQ allocation identity, not RPM ownership or a successful remote transaction",
-        "diag-gate/diag-npa are producer counters for diagnosis; they do not change acceptance, prove NPA drain, or authorize RPM access",
+        "diag-gate/diag-npa/diag-tracker/diag-life are producer counters for diagnosis; they do not change acceptance, prove NPA drain, or authorize RPM access",
         "XNU passes header.BootNonce back into RpmEbsCaptureAssess; that cross-boot comparison is self-comparison, not independent boot attestation",
     ]
 
@@ -905,7 +958,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         _add_unique(contradictions, "malformed_cb_rebs_line")
 
     for kind in ("slot", "status", "record_invalid", "assess", "npa", "verdict",
-                 "diag_gate", "diag_npa", "no_chosen"):
+                 "diag_gate", "diag_npa", "diag_tracker", "diag_life", "no_chosen"):
         if counts.get(kind, 0) > 1:
             _add_unique(contradictions, f"duplicate_{kind}_marker")
 
@@ -917,6 +970,8 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     verdict = next((e for e in entries if e["kind"] == "verdict"), None)
     diag_gate = next((e for e in entries if e["kind"] == "diag_gate"), None)
     diag_npa = next((e for e in entries if e["kind"] == "diag_npa"), None)
+    diag_tracker = next((e for e in entries if e["kind"] == "diag_tracker"), None)
+    diag_life = next((e for e in entries if e["kind"] == "diag_life"), None)
     no_chosen = next((e for e in entries if e["kind"] == "no_chosen"), None)
     events = [e for e in entries if e["kind"] == "event"]
 
@@ -937,9 +992,13 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         "npa": npa,
         "verdict": verdict,
         "diagnostics": {
-            "present": diag_gate is not None and diag_npa is not None,
+            "present": any(x is not None for x in (
+                diag_gate, diag_npa, diag_tracker, diag_life)),
             "gate": diag_gate,
             "npa": diag_npa,
+            "tracker_present": diag_tracker is not None and diag_life is not None,
+            "tracker": diag_tracker,
+            "life": diag_life,
         },
         "events": events,
         "contradictions": contradictions,

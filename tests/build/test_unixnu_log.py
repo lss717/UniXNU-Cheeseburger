@@ -1,10 +1,14 @@
 """Tests for USB-only UniXNULog configuration, framing and host tooling."""
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import tomllib
+import types
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -243,11 +247,96 @@ class UsbFrameTests(unittest.TestCase):
         self.assertEqual(com.command, "log")
         self.assertEqual(com.log_mode, "com")
         self.assertEqual(com.port, "COM7")
+        self.assertEqual(com.finish_frame_ms, 0)
+        bounded = parser().parse_args([
+            "log", "com", "COM7", "--output", "live.log", "--finish-frame-ms", "250"])
+        self.assertEqual(bounded.finish_frame_ms, 250)
+        for value in ("-1", "5001", "abc"):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                parser().parse_args([
+                    "log", "com", "COM7", "--output", "live.log",
+                    "--finish-frame-ms", value])
         decode = parser().parse_args([
             "log", "decode", "--input", "live.bin", "--output", "decoded.log"])
         self.assertEqual(decode.command, "log")
         self.assertEqual(decode.log_mode, "decode")
         self.assertEqual(decode.input, Path("live.bin"))
+
+    def test_partial_frame_candidate_is_not_confused_with_noise(self):
+        decoder = unixnu_log.UsbStreamDecoder()
+        self.assertFalse(decoder.has_partial_frame())
+        list(decoder.feed(b"noise"))
+        self.assertFalse(decoder.has_partial_frame())
+        decoder = unixnu_log.UsbStreamDecoder()
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 1, "sequence": 1, "payload": b"payload"})
+        list(decoder.feed(frame[:12]))
+        self.assertTrue(decoder.has_partial_frame())
+        list(decoder.feed(frame[12:]))
+        self.assertFalse(decoder.has_partial_frame())
+
+    def _run_fake_capture(self, chunks, finish_ms, seconds=0.05):
+        class FakeSerialException(Exception):
+            pass
+
+        class FakeSerial:
+            def __init__(self, *args, **kwargs):
+                self.dtr = False
+                self.rts = False
+                self.index = 0
+
+            def read(self, size):
+                time.sleep(0.04)
+                if self.index >= len(chunks):
+                    return b""
+                chunk = chunks[self.index]
+                self.index += 1
+                return chunk
+
+            def close(self):
+                pass
+
+        fake_serial = types.SimpleNamespace(
+            Serial=FakeSerial, SerialException=FakeSerialException)
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            output = base / "live.log"
+            raw = base / "live.bin"
+            args = types.SimpleNamespace(
+                port="COMFAKE", seconds=seconds, output=output, raw_output=raw,
+                identity=None, serial=None, reconnect=False, frame_timeout=0,
+                finish_frame_ms=finish_ms)
+            stderr = io.StringIO()
+            with mock.patch.dict(sys.modules, {"serial": fake_serial}), \
+                    mock.patch("sys.stderr", stderr):
+                unixnu_log.cmd_com(args)
+            return (output.read_bytes(), raw.read_bytes(),
+                    output.with_name(output.name + ".jsonl").read_text(),
+                    stderr.getvalue())
+
+    def test_bounded_finish_completes_partial_frame_at_frame_boundary(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 7, "payload": b"complete"})
+        output, raw, sidecar, stderr = self._run_fake_capture(
+            [frame[:13], b"", frame[13:]], finish_ms=500, seconds=0.05)
+        self.assertEqual(raw, frame)
+        self.assertEqual(output, b"complete")
+        rows = [json.loads(line) for line in sidecar.splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["sequence"], 7)
+        self.assertIn("bounded frame finish: completed", stderr)
+
+    def test_bounded_finish_timeout_preserves_partial_raw_bytes(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 8, "payload": b"late"})
+        partial = frame[:17]
+        output, raw, sidecar, stderr = self._run_fake_capture(
+            [partial, b"", b"", b"", b"", b"", b""],
+            finish_ms=100, seconds=0.05)
+        self.assertEqual(raw, partial)
+        self.assertEqual(output, b"")
+        self.assertEqual(sidecar, "")
+        self.assertIn("bounded frame finish: timeout", stderr)
 
 
 class DebugDisplayControlTests(unittest.TestCase):

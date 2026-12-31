@@ -107,6 +107,7 @@ static void test_tracker_lifecycle_and_fail_closed() {
   RPM_ALLOC_VALIDATION v;
   RpmAllocTrackInit(&t, kBootNonce);
   assert(t.Ready == 1u && t.NextGeneration == 1u);
+  assert(t.CloseReason == RPM_ALLOC_TRACKER_CLOSE_NONE && t.LiveCount == 0u && t.PeakLive == 0u);
 
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x2cu, 4u, 0x1111u, 0x2222u, 0u, &v) == 0);
   assert(v.Status == RPM_ALLOC_VALIDATE_NOT_FOUND);
@@ -114,6 +115,7 @@ static void test_tracker_lifecycle_and_fail_closed() {
   uint32_t gen1 = 0;
   assert(RpmAllocTrackRecordAlloc(&t, 0x1000u, 0x2cu, 4u, 0x1111u, 0x2222u, 0x3333u, 1u, &gen1) == 1);
   assert(gen1 == 1u && t.AllocSuccess == 1u && t.NextGeneration == 2u);
+  assert(t.LiveCount == 1u && t.PeakLive == 1u && t.RecordReject == 0u);
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x2cu, 4u, 0x2222u, 0x3333u, gen1, &v) == 1);
   assert(v.Valid == 1u && v.Generation == 1u && v.Sequence == 1u && v.ReuseCount == 0u);
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x28u, 4u, 0x2222u, 0x3333u, 0u, &v) == 0);
@@ -129,7 +131,7 @@ static void test_tracker_lifecycle_and_fail_closed() {
   assert(t.AllocFailure == 1u);
 
   assert(RpmAllocTrackRecordFree(&t, 0x1000u, 0xaaaa0000u, 2u) == 1);
-  assert(t.FreeSuccess == 1u);
+  assert(t.FreeSuccess == 1u && t.LiveCount == 0u && t.PeakLive == 1u);
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x2cu, 4u, 0x2222u, 0x3333u, 0u, &v) == 0);
   assert(v.Status == RPM_ALLOC_VALIDATE_FREED);
   assert(RpmAllocTrackRecordFree(&t, 0x1000u, 0xaaaa0000u, 3u) == 0);
@@ -139,6 +141,7 @@ static void test_tracker_lifecycle_and_fail_closed() {
   uint32_t gen2 = 0;
   assert(RpmAllocTrackRecordAlloc(&t, 0x1000u, 0x2cu, 4u, 0x1111u, 0x2222u, 0x3333u, 4u, &gen2) == 1);
   assert(gen2 == gen1 + 1u && t.ReuseDetected == 1u);
+  assert(t.LiveCount == 1u && t.PeakLive == 1u && t.CloseReason == RPM_ALLOC_TRACKER_CLOSE_NONE);
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x2cu, 4u, 0x2222u, 0x3333u, gen1, &v) == 0);
   assert(v.Status == RPM_ALLOC_VALIDATE_GENERATION_MISMATCH);
   assert(RpmAllocTrackValidate(&t, 0x1000u, 0x2cu, 4u, 0x2222u, 0x3333u, gen2, &v) == 1);
@@ -149,6 +152,8 @@ static void test_tracker_lifecycle_and_fail_closed() {
   assert(RpmAllocTrackRecordAlloc(&dup, 0x2000u, 0x2cu, 4u, 1u, 2u, 3u, 1u, nullptr) == 1);
   assert(RpmAllocTrackRecordAlloc(&dup, 0x2000u, 0x2cu, 4u, 1u, 2u, 3u, 2u, nullptr) == 0);
   assert(dup.DuplicateLive == 1u && dup.FailClosed == 1u);
+  assert(dup.CloseReason == RPM_ALLOC_TRACKER_CLOSE_DUPLICATE && dup.RecordReject == 1u);
+  assert(dup.LiveCount == 1u && dup.PeakLive == 1u);
   assert(RpmAllocTrackValidate(&dup, 0x2000u, 0x2cu, 4u, 2u, 3u, 0u, &v) == 0);
   assert(v.Status == RPM_ALLOC_VALIDATE_FAIL_CLOSED);
 
@@ -160,9 +165,12 @@ static void test_tracker_lifecycle_and_fail_closed() {
                                     0x1111u, 0x2222u, 0x3333u, i, nullptr) == 1);
   }
   assert(full.AllocSuccess == RPM_ALLOC_TRACKER_CAPACITY && full.FailClosed == 0u);
+  assert(full.LiveCount == RPM_ALLOC_TRACKER_CAPACITY && full.PeakLive == RPM_ALLOC_TRACKER_CAPACITY);
+  assert(full.CloseReason == RPM_ALLOC_TRACKER_CLOSE_NONE && full.RecordReject == 0u);
   assert(RpmAllocTrackRecordAlloc(&full, 0x900000u, 0x2cu, 4u, 0x1111u, 0x2222u, 0x3333u,
                                   RPM_ALLOC_TRACKER_CAPACITY, nullptr) == 0);
-  assert(full.FailClosed == 1u);
+  assert(full.FailClosed == 1u && full.CloseReason == RPM_ALLOC_TRACKER_CLOSE_CAPACITY);
+  assert(full.RecordReject == 1u && full.LiveCount == RPM_ALLOC_TRACKER_CAPACITY);
   assert(RpmAllocTrackValidate(&full, 0x100000u, 0x2cu, 4u, 0x2222u, 0x3333u, 0u, &v) == 0);
   assert(v.Status == RPM_ALLOC_VALIDATE_FAIL_CLOSED);
 
@@ -171,7 +179,31 @@ static void test_tracker_lifecycle_and_fail_closed() {
   RpmAllocTrackInit(&exh, kBootNonce);
   exh.NextGeneration = RPM_ALLOC_TRACKER_MAX_GENERATION;
   assert(RpmAllocTrackRecordAlloc(&exh, 0x3000u, 0x2cu, 4u, 1u, 2u, 3u, 1u, nullptr) == 1);
-  assert(exh.FailClosed == 1u);
+  assert(exh.FailClosed == 1u && exh.CloseReason == RPM_ALLOC_TRACKER_CLOSE_COUNTER);
+  assert(exh.LiveCount == 1u && exh.PeakLive == 1u);
+
+  // Releasing a record permits bounded tombstone reuse without evicting LIVE
+  // entries. The live high-water mark remains unchanged.
+  RPM_ALLOC_TRACKER recycle;
+  RpmAllocTrackInit(&recycle, kBootNonce);
+  for (uint32_t i = 0; i < RPM_ALLOC_TRACKER_CAPACITY; i++) {
+    assert(RpmAllocTrackRecordAlloc(&recycle, 0x200000u + i * 0x100u, 0x2cu, 4u,
+                                    0x1111u, 0x2222u, 0x3333u, i, nullptr) == 1);
+  }
+  assert(RpmAllocTrackRecordFree(&recycle, 0x200000u, 0xaaaa0000u, 900u) == 1);
+  assert(RpmAllocTrackRecordAlloc(&recycle, 0x900000u, 0x2cu, 4u, 0x1111u, 0x2222u, 0x3333u,
+                                  901u, nullptr) == 1);
+  assert(recycle.FailClosed == 0u && recycle.CloseReason == RPM_ALLOC_TRACKER_CLOSE_NONE);
+  assert(recycle.EvictedTombstones == 1u && recycle.LiveCount == RPM_ALLOC_TRACKER_CAPACITY);
+  assert(recycle.PeakLive == RPM_ALLOC_TRACKER_CAPACITY && recycle.RecordReject == 0u);
+
+  // Sequence zero is a counter-boundary rejection, not a capacity close.
+  RPM_ALLOC_TRACKER seqbad;
+  RpmAllocTrackInit(&seqbad, kBootNonce);
+  seqbad.NextSequence = 0u;
+  assert(RpmAllocTrackRecordAlloc(&seqbad, 0x4000u, 0x2cu, 4u, 1u, 2u, 3u, 1u, nullptr) == 0);
+  assert(seqbad.FailClosed == 1u && seqbad.CloseReason == RPM_ALLOC_TRACKER_CLOSE_COUNTER);
+  assert(seqbad.RecordReject == 1u && seqbad.LiveCount == 0u);
 }
 
 static void test_token_capture_and_allocation_validated_sampling() {

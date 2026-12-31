@@ -253,6 +253,32 @@ typedef struct {
   RPM_EBS_U32  NpaAfterSampleReason;
   RPM_EBS_U32  Reserved;
 } RPM_EBS_DIAGNOSTICS;
+
+typedef struct {
+  RPM_EBS_U32  Magic;
+  RPM_EBS_U32  Version;
+  RPM_EBS_U32  TrackerVersion;
+  RPM_EBS_U32  TrackerCapacity;
+  RPM_EBS_U32  TrackerStructSize;
+  RPM_EBS_U32  TrackerReady;
+  RPM_EBS_U32  TrackerFailClosed;
+  RPM_EBS_U32  TrackerCloseReason;
+  RPM_EBS_U32  AllocSuccess;
+  RPM_EBS_U32  AllocFailure;
+  RPM_EBS_U32  RecordReject;
+  RPM_EBS_U32  FreeSuccess;
+  RPM_EBS_U32  FreeUnknown;
+  RPM_EBS_U32  FreeDouble;
+  RPM_EBS_U32  ReuseDetected;
+  RPM_EBS_U32  EvictedTombstones;
+  RPM_EBS_U32  DuplicateLive;
+  RPM_EBS_U32  InvalidArguments;
+  RPM_EBS_U32  NextGeneration;
+  RPM_EBS_U32  NextSequence;
+  RPM_EBS_U32  LiveCount;
+  RPM_EBS_U32  PeakLive;
+} RPM_EBS_TRACKER_DIAGNOSTICS;
+
 /* Header byte offsets. */
 #define RPM_EBS_HDR_MAGIC                        0u
 #define RPM_EBS_HDR_VERSION                      4u
@@ -306,6 +332,44 @@ typedef struct {
 #define RPM_EBS_HDR_DIAG_NPA_AFTER_SAMPLE_REASON  244u
 #define RPM_EBS_HDR_DIAG_RESERVED                 248u
 #define RPM_EBS_DIAG_REGION_SIZE                  108u
+
+/* R2.53 optional tracker summary lives in the existing 252-byte reserved
+   region between the fixed event array and the CRC. It is covered by the same
+   CRC and does not alter the 4608-byte record, header/event format, or older
+   readers. Magic/version are required before any field is interpreted. */
+#define RPM_EBS_TRACKER_DIAG_OFFSET               (RPM_EBS_CAPTURE_HEADER_SIZE + RPM_EBS_CAPTURE_MAX_EVENTS * RPM_EBS_CAPTURE_EVENT_SIZE)
+#define RPM_EBS_TRACKER_DIAG_REGION_SIZE          (RPM_EBS_CAPTURE_CRC_OFFSET - RPM_EBS_TRACKER_DIAG_OFFSET)
+#define RPM_EBS_TRACKER_DIAG_MAGIC                0x32524944u /* "DIR2" */
+#define RPM_EBS_TRACKER_DIAG_VERSION              1u
+#define RPM_EBS_TRACKER_DIAG_MAGIC_OFF            0u
+#define RPM_EBS_TRACKER_DIAG_VERSION_OFF          4u
+#define RPM_EBS_TRACKER_DIAG_TRACKER_VERSION_OFF  8u
+#define RPM_EBS_TRACKER_DIAG_CAPACITY_OFF         12u
+#define RPM_EBS_TRACKER_DIAG_STRUCT_SIZE_OFF      16u
+#define RPM_EBS_TRACKER_DIAG_READY_OFF            20u
+#define RPM_EBS_TRACKER_DIAG_FAIL_CLOSED_OFF      24u
+#define RPM_EBS_TRACKER_DIAG_CLOSE_REASON_OFF     28u
+#define RPM_EBS_TRACKER_DIAG_ALLOC_SUCCESS_OFF    32u
+#define RPM_EBS_TRACKER_DIAG_ALLOC_FAILURE_OFF    36u
+#define RPM_EBS_TRACKER_DIAG_RECORD_REJECT_OFF    40u
+#define RPM_EBS_TRACKER_DIAG_FREE_SUCCESS_OFF     44u
+#define RPM_EBS_TRACKER_DIAG_FREE_UNKNOWN_OFF     48u
+#define RPM_EBS_TRACKER_DIAG_FREE_DOUBLE_OFF      52u
+#define RPM_EBS_TRACKER_DIAG_REUSE_OFF            56u
+#define RPM_EBS_TRACKER_DIAG_EVICTED_OFF          60u
+#define RPM_EBS_TRACKER_DIAG_DUPLICATE_OFF        64u
+#define RPM_EBS_TRACKER_DIAG_INVALID_ARGS_OFF     68u
+#define RPM_EBS_TRACKER_DIAG_NEXT_GENERATION_OFF  72u
+#define RPM_EBS_TRACKER_DIAG_NEXT_SEQUENCE_OFF    76u
+#define RPM_EBS_TRACKER_DIAG_LIVE_COUNT_OFF       80u
+#define RPM_EBS_TRACKER_DIAG_PEAK_LIVE_OFF        84u
+#define RPM_EBS_TRACKER_DIAG_DATA_SIZE            88u
+#if RPM_EBS_TRACKER_DIAG_DATA_SIZE > RPM_EBS_TRACKER_DIAG_REGION_SIZE
+#error "R2.53 tracker diagnostics exceed the reserved record tail"
+#endif
+#if (RPM_EBS_TRACKER_DIAG_OFFSET + RPM_EBS_TRACKER_DIAG_REGION_SIZE) != RPM_EBS_CAPTURE_CRC_OFFSET
+#error "R2.53 tracker diagnostics must end at the capture CRC"
+#endif
 
 /* Event byte offsets. */
 #define RPM_EBS_EVT_SEQUENCE                     0u
@@ -548,6 +612,91 @@ RpmEbsCaptureDiagnosticsValid (
   return ((Diagnostics != (const RPM_EBS_DIAGNOSTICS *)0) &&
           (Diagnostics->Magic == RPM_EBS_DIAG_MAGIC) &&
           (Diagnostics->Version == RPM_EBS_DIAG_VERSION)) ? 1 : 0;
+}
+
+static inline void
+RpmEbsCaptureReadTrackerDiagnostics (
+  const RPM_EBS_U8               *Record,
+  RPM_EBS_TRACKER_DIAGNOSTICS    *Diagnostics
+  )
+{
+  const RPM_EBS_U8  *Raw;
+
+  if ((Record == (const RPM_EBS_U8 *)0) ||
+      (Diagnostics == (RPM_EBS_TRACKER_DIAGNOSTICS *)0)) {
+    return;
+  }
+  Raw = Record + RPM_EBS_TRACKER_DIAG_OFFSET;
+  Diagnostics->Magic                 = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_MAGIC_OFF);
+  Diagnostics->Version               = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_VERSION_OFF);
+  Diagnostics->TrackerVersion        = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_TRACKER_VERSION_OFF);
+  Diagnostics->TrackerCapacity       = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_CAPACITY_OFF);
+  Diagnostics->TrackerStructSize     = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_STRUCT_SIZE_OFF);
+  Diagnostics->TrackerReady          = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_READY_OFF);
+  Diagnostics->TrackerFailClosed     = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_FAIL_CLOSED_OFF);
+  Diagnostics->TrackerCloseReason    = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_CLOSE_REASON_OFF);
+  Diagnostics->AllocSuccess          = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_ALLOC_SUCCESS_OFF);
+  Diagnostics->AllocFailure          = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_ALLOC_FAILURE_OFF);
+  Diagnostics->RecordReject          = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_RECORD_REJECT_OFF);
+  Diagnostics->FreeSuccess           = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_SUCCESS_OFF);
+  Diagnostics->FreeUnknown           = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_UNKNOWN_OFF);
+  Diagnostics->FreeDouble            = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_DOUBLE_OFF);
+  Diagnostics->ReuseDetected         = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_REUSE_OFF);
+  Diagnostics->EvictedTombstones     = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_EVICTED_OFF);
+  Diagnostics->DuplicateLive         = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_DUPLICATE_OFF);
+  Diagnostics->InvalidArguments      = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_INVALID_ARGS_OFF);
+  Diagnostics->NextGeneration        = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_NEXT_GENERATION_OFF);
+  Diagnostics->NextSequence          = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_NEXT_SEQUENCE_OFF);
+  Diagnostics->LiveCount             = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_LIVE_COUNT_OFF);
+  Diagnostics->PeakLive              = RpmEbsLoad32 (Raw + RPM_EBS_TRACKER_DIAG_PEAK_LIVE_OFF);
+}
+
+static inline void
+RpmEbsCaptureWriteTrackerDiagnostics (
+  RPM_EBS_U8                         *Record,
+  const RPM_EBS_TRACKER_DIAGNOSTICS  *Diagnostics
+  )
+{
+  RPM_EBS_U8  *Raw;
+
+  if ((Record == (RPM_EBS_U8 *)0) ||
+      (Diagnostics == (const RPM_EBS_TRACKER_DIAGNOSTICS *)0)) {
+    return;
+  }
+  Raw = Record + RPM_EBS_TRACKER_DIAG_OFFSET;
+  RpmEbsZero (Raw, RPM_EBS_TRACKER_DIAG_REGION_SIZE);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_MAGIC_OFF, Diagnostics->Magic);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_VERSION_OFF, Diagnostics->Version);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_TRACKER_VERSION_OFF, Diagnostics->TrackerVersion);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_CAPACITY_OFF, Diagnostics->TrackerCapacity);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_STRUCT_SIZE_OFF, Diagnostics->TrackerStructSize);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_READY_OFF, Diagnostics->TrackerReady);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_FAIL_CLOSED_OFF, Diagnostics->TrackerFailClosed);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_CLOSE_REASON_OFF, Diagnostics->TrackerCloseReason);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_ALLOC_SUCCESS_OFF, Diagnostics->AllocSuccess);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_ALLOC_FAILURE_OFF, Diagnostics->AllocFailure);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_RECORD_REJECT_OFF, Diagnostics->RecordReject);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_SUCCESS_OFF, Diagnostics->FreeSuccess);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_UNKNOWN_OFF, Diagnostics->FreeUnknown);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_FREE_DOUBLE_OFF, Diagnostics->FreeDouble);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_REUSE_OFF, Diagnostics->ReuseDetected);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_EVICTED_OFF, Diagnostics->EvictedTombstones);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_DUPLICATE_OFF, Diagnostics->DuplicateLive);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_INVALID_ARGS_OFF, Diagnostics->InvalidArguments);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_NEXT_GENERATION_OFF, Diagnostics->NextGeneration);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_NEXT_SEQUENCE_OFF, Diagnostics->NextSequence);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_LIVE_COUNT_OFF, Diagnostics->LiveCount);
+  RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_PEAK_LIVE_OFF, Diagnostics->PeakLive);
+}
+
+static inline int
+RpmEbsCaptureTrackerDiagnosticsValid (
+  const RPM_EBS_TRACKER_DIAGNOSTICS  *Diagnostics
+  )
+{
+  return ((Diagnostics != (const RPM_EBS_TRACKER_DIAGNOSTICS *)0) &&
+          (Diagnostics->Magic == RPM_EBS_TRACKER_DIAG_MAGIC) &&
+          (Diagnostics->Version == RPM_EBS_TRACKER_DIAG_VERSION)) ? 1 : 0;
 }
 
 static inline RPM_EBS_U32

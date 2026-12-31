@@ -88,6 +88,15 @@ class UsbStreamDecoder:
     def __init__(self):
         self.buffer = bytearray()
 
+    def has_partial_frame(self):
+        """Return true only when the retained tail can still begin a frame."""
+        if not self.buffer:
+            return False
+        data = bytes(self.buffer)
+        if len(data) < len(USB_MAGIC):
+            return USB_MAGIC.startswith(data)
+        return data.startswith(USB_MAGIC)
+
     def feed(self, data):
         self.buffer.extend(data)
         while True:
@@ -278,6 +287,9 @@ def cmd_com(args):
         raise ValueError("USB COM capture requires pyserial") from error
     if args.reconnect and not args.identity:
         raise ValueError("--reconnect requires --identity VID:PID")
+    finish_frame_ms = int(getattr(args, "finish_frame_ms", 0) or 0)
+    if finish_frame_ms < 0 or finish_frame_ms > 5000:
+        raise ValueError("--finish-frame-ms must be from 0 to 5000")
     start = time.monotonic()
     deadline = start + args.seconds if args.seconds else float("inf")
     output = Path(args.output)
@@ -304,6 +316,9 @@ def cmd_com(args):
     retry_delay = 0.25
     opened_once = False
     resume_pending = False
+    finish_frame_deadline = None
+    finish_frame_completed = False
+    finish_frame_reason = None
     try:
         _write_event(event_handle, "capture-start", port=serial_port,
                      identity=args.identity, serial=serial_number)
@@ -334,13 +349,34 @@ def cmd_com(args):
             try:
                 device.dtr = True
                 device.rts = True
-                while time.monotonic() < deadline:
+                while True:
+                    now = time.monotonic()
+                    if now < deadline:
+                        pass
+                    elif (finish_frame_ms and finish_frame_deadline is None
+                          and decoder.has_partial_frame()):
+                        finish_frame_deadline = deadline + finish_frame_ms / 1000.0
+                        print(
+                            f"USB COM deadline reached with partial UXNL1 frame; "
+                            f"finishing for at most {finish_frame_ms} ms",
+                            file=sys.stderr,
+                        )
+                    elif (finish_frame_deadline is not None and not finish_frame_completed
+                          and now < finish_frame_deadline):
+                        pass
+                    else:
+                        if finish_frame_deadline is not None:
+                            finish_frame_reason = (
+                                "completed" if finish_frame_completed else "timeout")
+                        break
                     chunk = device.read(4096)
                     if chunk:
                         if raw_handle is not None:
                             raw_handle.write(chunk)
                             raw_handle.flush()
+                        completed_now = False
                         for record in decoder.feed(chunk):
+                            completed_now = True
                             frames += 1
                             captured_bytes += len(record["payload"])
                             text_handle.write(record["payload"])
@@ -372,6 +408,8 @@ def cmd_com(args):
                                     )
                             previous = {"boot_id": boot, "sequence": sequence,
                                         "dropped_bytes": dropped}
+                        if finish_frame_deadline is not None and completed_now:
+                            finish_frame_completed = True
                     now = time.monotonic()
                     if args.frame_timeout and now - last_valid >= args.frame_timeout and now - last_alarm >= args.frame_timeout:
                         last_alarm = now
@@ -416,6 +454,12 @@ def cmd_com(args):
                                                            fallback=serial_port)
                     if new_port:
                         serial_port = new_port
+        if finish_frame_deadline is not None:
+            print(
+                f"USB COM bounded frame finish: {finish_frame_reason}; "
+                f"decoder_buffer={len(decoder.buffer)} bytes at stop",
+                file=sys.stderr,
+            )
     finally:
         text_handle.close()
         json_handle.close()
@@ -442,6 +486,16 @@ def cmd_decode(args):
           file=sys.stderr)
 
 
+def bounded_finish_frame_ms(value):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as error:
+        raise argparse.ArgumentTypeError("must be an integer from 0 to 5000") from error
+    if parsed < 0 or parsed > 5000:
+        raise argparse.ArgumentTypeError("must be from 0 to 5000")
+    return parsed
+
+
 def add_parser(sub):
     parser = sub.add_parser("log", help="capture and decode OnePlus 5 USB CDC UXNL1 logs")
     modes = parser.add_subparsers(dest="log_mode", required=True)
@@ -458,6 +512,8 @@ def add_parser(sub):
                      help="re-open a matching port after read/write errors")
     com.add_argument("--frame-timeout", type=float, default=5.0,
                      help="warn after this many seconds without a valid frame")
+    com.add_argument("--finish-frame-ms", type=bounded_finish_frame_ms, default=0,
+                     help="after --seconds, wait up to 0..5000 ms to finish a partial frame")
     com.set_defaults(handler=cmd_com)
 
     decode = modes.add_parser("decode", help="decode a raw UXNL1 stream to text")
