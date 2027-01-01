@@ -27,6 +27,7 @@
 #include "USBConsoleBridge.h"
 #include "CheeseburgerUsbDebugCal.h"
 #include "CheeseburgerUsbLogDrop.h"
+#include "CheeseburgerUsbLogLock.h"
 #include "CheeseburgerUsbRpmBundle.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
@@ -48,7 +49,8 @@ uint8_t ringBytes[RingBytes];
 UniXNULogRing ring = { ringBytes, RingBytes, 0, 0, 0 };
 MarkerRecord markers[MarkerCount];
 unsigned markerHead, markerCount;
-volatile uint32_t ringLock;
+CheeseburgerUsbLogLock ringLock;
+CheeseburgerUsbLogLock markerLock;
 volatile uint64_t lockDrops;
 volatile uint64_t markerDrops;
 CheeseburgerUsbLogDropReportState dropReportState;
@@ -338,9 +340,13 @@ uint32_t makeBootId() {
     return expected;
 }
 bool lockRing() {
-    return __atomic_exchange_n(&ringLock,1u,__ATOMIC_ACQUIRE)==0;
+    return CheeseburgerUsbLogLockTry(&ringLock);
 }
-void unlockRing() { __atomic_store_n(&ringLock,0u,__ATOMIC_RELEASE); }
+void unlockRing() { CheeseburgerUsbLogLockRelease(&ringLock); }
+bool lockMarkers() {
+    return CheeseburgerUsbLogLockTry(&markerLock);
+}
+void unlockMarkers() { CheeseburgerUsbLogLockRelease(&markerLock); }
 inline void putSnapshot(unsigned index,uint32_t value) {
     if(index<16)__atomic_store_n(&cheeseburger_usb_panic_snapshot[index],value,__ATOMIC_RELAXED);
 }
@@ -567,7 +573,7 @@ void queueMarkerLocked(uint32_t code,const char *text,unsigned length) {
     memcpy(p,text,length);p+=length;
     if(!length||p[-1]!='\n')*p++='\n';
     unsigned n=static_cast<unsigned>(p-line);
-    if(!lockRing()) {
+    if(!lockMarkers()) {
         CheeseburgerUsbLogDropCounterAdd(&lockDrops,n);
     } else {
         if(markerCount==MarkerCount) {
@@ -579,7 +585,7 @@ void queueMarkerLocked(uint32_t code,const char *text,unsigned length) {
         markers[tail].length=static_cast<uint16_t>(n);
         memcpy(markers[tail].text,line,n);
         ++markerCount;
-        unlockRing();
+        unlockMarkers();
     }
     uint32_t seq=__atomic_add_fetch(&eventSequence,1u,__ATOMIC_RELAXED);
     putSnapshot(4,seq);putSnapshot(14,code);putSnapshot(15,n);bumpSnapshot();
@@ -638,14 +644,18 @@ bool buildDropDiagnosticFrame(uint64_t nowUs) {
     return true;
 }
 bool buildLogFrame(uint64_t nowUs,uint64_t timeoutNanos) {
-    if(!lockRing()) return false;
-    if(ring.used==0) {unlockRing();return false;}
+    (void)timeoutNanos;
     char *p=reinterpret_cast<char *>(payloadScratch);
     p=appendText(p,"tx=");p=appendU64(p,nowUs);*p++='\n';
-    size_t prefix=static_cast<size_t>(p-reinterpret_cast<char *>(payloadScratch));
+    const size_t prefix=static_cast<size_t>(p-reinterpret_cast<char *>(payloadScratch));
+    if(prefix>=MaxPayload)return false;
+    if(!lockRing()) return false;
+    if(ring.used==0) {unlockRing();return false;}
     size_t length=ring.used;
     if(length>MaxPayload-prefix)length=MaxPayload-prefix;
-    if(UniXNULogRingPeek(&ring,reinterpret_cast<uint8_t *>(p),length)!=length) {
+    if(length>UNIXNU_LOG_DRAIN_CHUNK_BYTES)length=UNIXNU_LOG_DRAIN_CHUNK_BYTES;
+    if(UniXNULogRingPeek(&ring,
+            reinterpret_cast<uint8_t *>(payloadScratch)+prefix,length)!=length) {
         unlockRing();return false;
     }
     UniXNULogRingConsume(&ring,length);
@@ -665,11 +675,11 @@ bool buildLogFrame(uint64_t nowUs,uint64_t timeoutNanos) {
     return true;
 }
 bool popMarker(uint64_t nowUs) {
-    if(!lockRing()) return false;
-    if(markerCount==0) {unlockRing();return false;}
+    if(!lockMarkers()) return false;
+    if(markerCount==0) {unlockMarkers();return false;}
     MarkerRecord record=markers[markerHead];
     markerHead=(markerHead+1)%MarkerCount;--markerCount;
-    unlockRing();
+    unlockMarkers();
     const uint32_t dropped=CheeseburgerUsbLogDropHeaderDropped(&dropReportState);
     uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
     size_t encoded=unixnu_log_encode_usb(inFlight,sizeof(inFlight),UNIXNU_LOG_USB_TYPE_MARKER,

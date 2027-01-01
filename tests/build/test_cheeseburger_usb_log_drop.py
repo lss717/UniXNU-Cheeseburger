@@ -99,6 +99,75 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertLess(drop_report, status_poll)
         self.assertIn("CheeseburgerUsbLogDropAcceptReport(&dropReportState,&now,session)", source)
 
+    def test_nonblocking_split_locks_stress_and_fault_accounting(self):
+        self.require_compiler()
+        source = ROOT / "tests/macos/cheeseburger_usb_log_lock_stress.cpp"
+        with tempfile.TemporaryDirectory(prefix="r2103-lock-") as td:
+            tmp = Path(td)
+            for kind, extra in (
+                ("normal", []),
+                ("asan_ubsan", [
+                    "-O1", "-g", "-fsanitize=address,undefined",
+                    "-fno-omit-frame-pointer",
+                ]),
+            ):
+                exe = tmp / f"lock-stress-{kind}"
+                cmd = [
+                    *self.compiler, "-std=c++17", "-O1", "-Wall", "-Wextra",
+                    "-Werror", "-pthread", *extra,
+                    "-I", str(ROOT / "drivers/CheeseburgerUsb"),
+                    "-I", str(ROOT / "kits/UniXNULog"),
+                    str(source), "-o", str(exe),
+                ]
+                cp = subprocess.run(cmd, cwd=ROOT, capture_output=True,
+                                    text=True, timeout=120)
+                self.assertEqual(cp.returncode, 0, cp.stderr)
+                rp = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                    text=True, timeout=120)
+                self.assertEqual(rp.returncode, 0, rp.stderr)
+                self.assertIn("lock reentry and fault injection: ok", rp.stdout)
+                self.assertIn("split ring/marker locks independent: ok", rp.stdout)
+                self.assertIn("concurrent attempts accounted without silent loss: ok", rp.stdout)
+                self.assertIn("consumer order unique and checksum-valid: ok", rp.stdout)
+
+    def test_native_uses_split_nonblocking_locks_and_shortens_ring_critical_section(self):
+        source = (ROOT / "drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp").read_text()
+        self.assertIn('#include "CheeseburgerUsbLogLock.h"', source)
+        self.assertIn("CheeseburgerUsbLogLock ringLock;", source)
+        self.assertIn("CheeseburgerUsbLogLock markerLock;", source)
+        self.assertIn("CheeseburgerUsbLogLockTry(&ringLock)", source)
+        self.assertIn("CheeseburgerUsbLogLockRelease(&ringLock)", source)
+        self.assertIn("CheeseburgerUsbLogLockTry(&markerLock)", source)
+        self.assertIn("CheeseburgerUsbLogLockRelease(&markerLock)", source)
+        self.assertNotIn("__atomic_exchange_n(&ringLock", source)
+        self.assertNotIn("volatile uint32_t ringLock", source)
+        queue_marker = source.index("void queueMarkerLocked")
+        queue_end = source.index("void buildCpuSummary", queue_marker)
+        queue_body = source[queue_marker:queue_end]
+        self.assertIn("lockMarkers()", queue_body)
+        self.assertIn("unlockMarkers()", queue_body)
+        self.assertNotIn("lockRing()", queue_body)
+        pop_marker = source.index("bool popMarker")
+        pop_end = source.index("bool buildStatusFrame", pop_marker)
+        pop_body = source[pop_marker:pop_end]
+        self.assertIn("lockMarkers()", pop_body)
+        self.assertIn("unlockMarkers()", pop_body)
+        self.assertNotIn("lockRing()", pop_body)
+        build_log = source.index("bool buildLogFrame")
+        lock_at = source.index("if(!lockRing())", build_log)
+        prefix_body = source[build_log:lock_at]
+        self.assertIn('appendText(p,"tx=")', prefix_body)
+        self.assertIn("appendU64(p,nowUs)", prefix_body)
+        encode_at = source.index("const uint32_t dropped", lock_at)
+        critical = source[lock_at:encode_at]
+        self.assertNotIn('appendText(p,"tx=")', critical)
+        self.assertIn("UNIXNU_LOG_DRAIN_CHUNK_BYTES", critical)
+        kprintf = source.index("void unixnu_log_capture_kprintf")
+        kprintf_end = source.index("void unixnu_log_cpu_tick", kprintf)
+        kprintf_body = source[kprintf:kprintf_end]
+        self.assertIn("lockRing()", kprintf_body)
+        self.assertIn("unlockRing()", kprintf_body)
+        self.assertNotIn("lockMarkers()", kprintf_body)
     def test_strict_losslessness_rejects_first_changed_header_even_with_source_marker(self):
         boot = 0x020E87CA
         marker = (

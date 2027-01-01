@@ -455,10 +455,17 @@ def cmd_com(args):
     finish_frame_deadline = None
     finish_frame_reason = None
     finish_frame_error = None
+    stop_on_first_drop = bool(getattr(args, "stop_on_first_drop", False))
+    stop_trigger = None
+    stop_report_path = Path(str(output) + ".stop.json")
+    stop_report_path.unlink(missing_ok=True)
+    raw_bytes_received = 0
 
     def consume_records(records):
         nonlocal captured_bytes, frames, last_valid, previous, resume_pending
-        for record in records:
+        nonlocal stop_trigger
+        batch = list(records)
+        for index, record in enumerate(batch):
             frames += 1
             printable = payload_text(record)
             captured_bytes += len(printable)
@@ -473,22 +480,56 @@ def cmd_com(args):
             boot = record["boot_id"]
             sequence = record["sequence"]
             dropped = record["dropped_bytes"]
+            prior = previous
             if resume_pending:
-                expected = None if previous is None or previous["boot_id"] != boot else (previous["sequence"] + 1) & 0xFFFFFFFF
+                expected = None if prior is None or prior["boot_id"] != boot else (prior["sequence"] + 1) & 0xFFFFFFFF
                 _write_event(event_handle, "resume-frame",
                              port=serial_port, boot_id=boot, sequence=sequence,
                              expected_sequence=expected, dropped_bytes=dropped)
                 resume_pending = False
-            if previous is None or previous["boot_id"] != boot:
+            if prior is None or prior["boot_id"] != boot:
                 print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
             else:
-                expected = (previous["sequence"] + 1) & 0xFFFFFFFF
-                if sequence != expected or dropped != previous["dropped_bytes"]:
+                expected = (prior["sequence"] + 1) & 0xFFFFFFFF
+                if sequence != expected or dropped != prior["dropped_bytes"]:
                     print(
                         f"USB COM gap: boot={boot:08x} seq={sequence} "
                         f"expected={expected} dropped={dropped}",
                         file=sys.stderr,
                     )
+            if stop_on_first_drop and stop_trigger is None:
+                trigger_rule = None
+                if prior is None or prior["boot_id"] != boot:
+                    if dropped != 0:
+                        trigger_rule = "first_nonzero"
+                elif dropped != prior["dropped_bytes"]:
+                    trigger_rule = "changed"
+                if trigger_rule is not None:
+                    stop_trigger = {
+                        "rule": trigger_rule,
+                        "boot_id": boot,
+                        "sequence": sequence,
+                        "type": record["type"],
+                        "flags": record["flags"],
+                        "dropped_bytes": dropped,
+                        "previous_boot_id": None if prior is None else prior["boot_id"],
+                        "previous_sequence": None if prior is None else prior["sequence"],
+                        "previous_dropped_bytes": None if prior is None else prior["dropped_bytes"],
+                        "raw_bytes_received": raw_bytes_received,
+                        "frames_at_trigger": frames,
+                        "same_batch_remaining": len(batch) - index - 1,
+                        "frame": row,
+                    }
+                    _write_event(event_handle, "stop-on-first-drop",
+                                 port=serial_port, rule=trigger_rule,
+                                 boot_id=boot, sequence=sequence,
+                                 type=record["type"], flags=record["flags"],
+                                 dropped_bytes=dropped,
+                                 previous_boot_id=stop_trigger["previous_boot_id"],
+                                 previous_sequence=stop_trigger["previous_sequence"],
+                                 previous_dropped_bytes=stop_trigger["previous_dropped_bytes"],
+                                 raw_bytes_received=raw_bytes_received,
+                                 same_batch_remaining=len(batch) - index - 1)
             previous = {"boot_id": boot, "sequence": sequence,
                         "dropped_bytes": dropped}
 
@@ -528,7 +569,10 @@ def cmd_com(args):
                         if raw_handle is not None:
                             raw_handle.write(chunk)
                             raw_handle.flush()
+                            raw_bytes_received += len(chunk)
                         consume_records(decoder.feed(chunk))
+                        if stop_trigger is not None:
+                            break
                     now = time.monotonic()
                     if args.frame_timeout and now - last_valid >= args.frame_timeout and now - last_alarm >= args.frame_timeout:
                         last_alarm = now
@@ -552,8 +596,8 @@ def cmd_com(args):
                     if status == "partial" and finish_frame_ms:
                         finish_frame_deadline = time.monotonic() + finish_frame_ms / 1000.0
                         print(
-                            f"USB COM deadline reached with partial UXNL1 frame; "
-                            f"finishing for at most {finish_frame_ms} ms",
+                            f"USB COM {'first-drop stop' if stop_trigger is not None else 'deadline reached'} "
+                            f"with partial UXNL1 frame; finishing for at most {finish_frame_ms} ms",
                             file=sys.stderr,
                         )
                         _write_event(event_handle, "capture-tail", status="start",
@@ -604,6 +648,7 @@ def cmd_com(args):
                                 if raw_handle is not None:
                                     raw_handle.write(chunk)
                                     raw_handle.flush()
+                                    raw_bytes_received += len(chunk)
                                 if len(chunk) > need:
                                     finish_frame_reason = "tail_overread"
                                     finish_frame_error = finish_frame_reason
@@ -642,6 +687,11 @@ def cmd_com(args):
                     device.close()
                 except Exception:
                     pass
+                if stop_trigger is not None:
+                    if finish_frame_error is None:
+                        finish_frame_reason = "disconnect"
+                        finish_frame_error = "disconnect_after_first_drop"
+                    break
                 if not args.reconnect:
                     raise
                 decoder = UsbStreamDecoder()
@@ -669,6 +719,8 @@ def cmd_com(args):
                         f"bounded frame finish failed: {finish_frame_error}; "
                         "all raw bytes preserved"
                     )
+                if stop_trigger is not None:
+                    break
                 if time.monotonic() < deadline:
                     new_port, reason = resolve_target_port(args.identity, serial_number,
                                                            fallback=serial_port)
@@ -681,6 +733,36 @@ def cmd_com(args):
                 file=sys.stderr,
             )
     finally:
+        if stop_trigger is not None:
+            stop_report = {
+                "schema": 1,
+                "reason": "stop-on-first-drop",
+                "rule": stop_trigger["rule"],
+                "port": serial_port,
+                "trigger": {k: v for k, v in stop_trigger.items() if k != "frame"},
+                "frame": stop_trigger["frame"],
+                "raw_bytes_received_at_trigger": stop_trigger["raw_bytes_received"],
+                "raw_bytes_final": raw_bytes_received,
+                "raw_bytes_after_trigger_reads": raw_bytes_received - stop_trigger["raw_bytes_received"],
+                "frames_at_trigger": stop_trigger["frames_at_trigger"],
+                "frames_final": frames,
+                "frames_after_trigger": frames - stop_trigger["frames_at_trigger"],
+                "same_batch_remaining_at_trigger": stop_trigger["same_batch_remaining"],
+                "decoder_buffer_bytes": len(decoder.buffer),
+                "finish_frame_reason": finish_frame_reason,
+                "finish_frame_error": finish_frame_error,
+                "strict_failure": True,
+            }
+            stop_report_path.write_text(json.dumps(stop_report, indent=2, sort_keys=True) + "\n",
+                                        encoding="utf-8")
+            _write_event(event_handle, "capture-stop", reason="stop-on-first-drop",
+                         rule=stop_trigger["rule"], boot_id=stop_trigger["boot_id"],
+                         sequence=stop_trigger["sequence"],
+                         dropped_bytes=stop_trigger["dropped_bytes"],
+                         raw_bytes_final=raw_bytes_received, frames_final=frames,
+                         decoder_buffer_bytes=len(decoder.buffer),
+                         finish_frame_reason=finish_frame_reason,
+                         finish_frame_error=finish_frame_error)
         text_handle.close()
         json_handle.close()
         event_handle.close()
@@ -688,6 +770,14 @@ def cmd_com(args):
             raw_handle.close()
     print(f"captured {frames} UXNL1 frame(s), {captured_bytes} payload bytes -> {output}",
           file=sys.stderr)
+    if stop_trigger is not None:
+        print(
+            f"USB COM stop-on-first-drop: rule={stop_trigger['rule']} "
+            f"boot={stop_trigger['boot_id']:08x} seq={stop_trigger['sequence']} "
+            f"dropped={stop_trigger['dropped_bytes']} raw={raw_bytes_received}",
+            file=sys.stderr,
+        )
+        return 2
 
 def cmd_decode(args):
     data = Path(args.input).read_bytes()
@@ -733,6 +823,8 @@ def add_parser(sub):
                      help="warn after this many seconds without a valid frame")
     com.add_argument("--finish-frame-ms", type=bounded_finish_frame_ms, default=0,
                      help="after --seconds, wait up to 0..5000 ms to finish a partial frame")
+    com.add_argument("--stop-on-first-drop", action="store_true",
+                     help="stop on the first nonzero or changed dropped_bytes; preserve all raw bytes, write a stop report, and do not reconnect (exit 2 on trigger)")
     com.set_defaults(handler=cmd_com)
 
     decode = modes.add_parser("decode", help="decode a raw UXNL1 stream to text")
@@ -747,7 +839,9 @@ def run(args):
     try:
         if args.log_mode == "com" and args.seconds < 0:
             raise ValueError("--seconds must be nonnegative")
-        args.handler(args)
+        result = args.handler(args)
+        if isinstance(result, int) and result:
+            raise SystemExit(result)
     except ValueError as error:
         raise SystemExit(f"unixnu log: {error}") from error
     except KeyboardInterrupt:

@@ -248,6 +248,12 @@ class UsbFrameTests(unittest.TestCase):
         self.assertEqual(com.log_mode, "com")
         self.assertEqual(com.port, "COM7")
         self.assertEqual(com.finish_frame_ms, 0)
+        self.assertFalse(com.stop_on_first_drop)
+        self.assertFalse(parser().parse_args([
+            "log", "com", "COM7", "--output", "live.log"]).stop_on_first_drop)
+        self.assertTrue(parser().parse_args([
+            "log", "com", "COM7", "--output", "live.log",
+            "--stop-on-first-drop"]).stop_on_first_drop)
         bounded = parser().parse_args([
             "log", "com", "COM7", "--output", "live.log", "--finish-frame-ms", "250"])
         self.assertEqual(bounded.finish_frame_ms, 250)
@@ -277,7 +283,7 @@ class UsbFrameTests(unittest.TestCase):
 
     def _run_fake_capture(self, chunks, finish_ms, seconds=0.01, *,
                           read_delay=0.02, max_read=None, honor_size=True,
-                          reconnect=False):
+                          reconnect=False, stop_on_first_drop=False):
         class FakeSerialException(Exception):
             pass
 
@@ -349,28 +355,34 @@ class UsbFrameTests(unittest.TestCase):
                 identity="1209:0001" if reconnect else None,
                 serial="fake" if reconnect else None,
                 reconnect=reconnect, frame_timeout=0,
-                finish_frame_ms=finish_ms)
+                finish_frame_ms=finish_ms,
+                stop_on_first_drop=stop_on_first_drop)
             stderr = io.StringIO()
             error = None
+            return_code = None
             with mock.patch.object(unixnu_log, "time", clock), \
                     mock.patch.object(unixnu_log, "resolve_target_port",
                                       side_effect=AssertionError("unexpected port resolution")), \
                     mock.patch.dict(sys.modules, {"serial": fake_serial}), \
                     mock.patch("sys.stderr", stderr):
                 try:
-                    unixnu_log.cmd_com(args)
+                    result = unixnu_log.cmd_com(args)
+                    return_code = result if isinstance(result, int) else 0
                 except Exception as caught:
                     error = caught
             event_rows = []
             if events.exists():
                 event_rows = [json.loads(line) for line in events.read_text().splitlines() if line]
             serial_instance = serial_instances[-1] if serial_instances else None
+            stop_path = Path(str(output) + ".stop.json")
+            stop_report = json.loads(stop_path.read_text()) if stop_path.exists() else None
             return types.SimpleNamespace(
                 output=output.read_bytes(), raw=raw.read_bytes(),
                 sidecar=output.with_name(output.name + ".jsonl").read_text(),
                 stderr=stderr.getvalue(), error=error, events=event_rows,
                 read_sizes=[] if serial_instance is None else serial_instance.read_sizes,
                 pending_bytes=0 if serial_instance is None else len(serial_instance.pending),
+                return_code=return_code, stop_report=stop_report,
             )
 
     def test_bounded_finish_completes_at_every_frame_split_point(self):
@@ -532,6 +544,182 @@ class UsbFrameTests(unittest.TestCase):
         self.assertEqual(result.output, b"")
 
 
+    def test_cli_propagates_auto_stop_exit_code(self):
+        args = types.SimpleNamespace(command="log", log_mode="com", seconds=0,
+                                     handler=lambda _: 2)
+        with self.assertRaises(SystemExit) as caught:
+            unixnu_log.run(args)
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_auto_stop_multi_frame_same_read_preserves_chunk_and_never_reconnects(self):
+        prior = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 116, "dropped_bytes": 0,
+            "type": unixnu_log.FRAME_TYPE_STATUS, "payload": b"HB=2\n"})
+        trigger = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 117, "dropped_bytes": 179,
+            "type": unixnu_log.FRAME_TYPE_MARKER,
+            "payload": b"R2102DROP v=1 cause=4 dl=179\n"})
+        after = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 118, "dropped_bytes": 179,
+            "type": unixnu_log.FRAME_TYPE_STATUS, "payload": b"HB=3\n"})
+        chunk = prior + trigger + after
+        result = self._run_fake_capture(
+            [chunk, b"must-not-be-read"], finish_ms=0, seconds=10,
+            read_delay=0.02, reconnect=True, stop_on_first_drop=True)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.return_code, 2)
+        self.assertEqual(result.read_sizes, [4096])
+        self.assertEqual(result.raw, chunk)
+        rows = [json.loads(line) for line in result.sidecar.splitlines()]
+        self.assertEqual([row["sequence"] for row in rows], [116, 117, 118])
+        self.assertEqual(result.stop_report["rule"], "changed")
+        self.assertEqual(result.stop_report["trigger"]["sequence"], 117)
+        self.assertEqual(result.stop_report["trigger"]["previous_sequence"], 116)
+        self.assertEqual(result.stop_report["trigger"]["previous_dropped_bytes"], 0)
+        self.assertEqual(result.stop_report["trigger"]["dropped_bytes"], 179)
+        self.assertEqual(result.stop_report["same_batch_remaining_at_trigger"], 1)
+        self.assertEqual(result.stop_report["frames_final"], 3)
+        self.assertEqual(result.stop_report["frames_after_trigger"], 1)
+        self.assertEqual(result.stop_report["raw_bytes_final"], len(chunk))
+        self.assertEqual(result.stop_report["frame"]["sequence"], 117)
+        events = [row["event"] for row in result.events]
+        self.assertIn("stop-on-first-drop", events)
+        self.assertIn("capture-stop", events)
+        self.assertNotIn("port-changed", events)
+
+    def test_auto_stop_cross_chunk_waits_for_full_trigger_frame_then_stops(self):
+        first = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 1, "dropped_bytes": 0,
+            "payload": b"a"})
+        second = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 2, "dropped_bytes": 9,
+            "payload": b"b"})
+        split = 13
+        result = self._run_fake_capture(
+            [first + second[:split], second[split:], b"must-not-read"],
+            finish_ms=0, seconds=10, read_delay=0.02,
+            stop_on_first_drop=True)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.return_code, 2)
+        self.assertEqual(result.read_sizes, [4096, 4096])
+        self.assertEqual(result.raw, first + second)
+        self.assertEqual(result.stop_report["trigger"]["sequence"], 2)
+        self.assertEqual(result.stop_report["rule"], "changed")
+
+    def test_auto_stop_late_start_first_nonzero_and_no_drop_normal_exit(self):
+        late = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 117, "dropped_bytes": 179,
+            "type": unixnu_log.FRAME_TYPE_MARKER,
+            "payload": b"R2102DROP v=1 dl=179\n"})
+        result = self._run_fake_capture(
+            [late, b"must-not-read"], finish_ms=0, seconds=10,
+            read_delay=0.02, stop_on_first_drop=True)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.return_code, 2)
+        self.assertEqual(result.read_sizes, [4096])
+        self.assertEqual(result.raw, late)
+        self.assertEqual(result.stop_report["rule"], "first_nonzero")
+        self.assertEqual(result.stop_report["trigger"]["sequence"], 117)
+
+        clean1 = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 1, "dropped_bytes": 0,
+            "payload": b"clean1"})
+        clean2 = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 2, "dropped_bytes": 0,
+            "payload": b"clean2"})
+        normal = self._run_fake_capture(
+            [clean1, clean2, b""], finish_ms=0, seconds=0.05,
+            read_delay=0.02, stop_on_first_drop=True)
+        self.assertIsNone(normal.error)
+        self.assertEqual(normal.return_code, 0)
+        self.assertIsNone(normal.stop_report)
+        self.assertEqual(normal.raw, clean1 + clean2)
+        rows = [json.loads(line) for line in normal.sidecar.splitlines()]
+        self.assertEqual([row["sequence"] for row in rows], [1, 2])
+        self.assertFalse(any(row["event"] == "stop-on-first-drop" for row in normal.events))
+
+    def test_auto_stop_partial_tail_is_preserved_and_bounded_finish_is_opt_in(self):
+        trigger = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 2, "dropped_bytes": 179,
+            "type": unixnu_log.FRAME_TYPE_MARKER,
+            "payload": b"R2102DROP v=1 dl=179\n"})
+        following = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 3, "dropped_bytes": 179,
+            "type": unixnu_log.FRAME_TYPE_STATUS, "payload": b"HB=3\n"})
+        partial = following[:8]
+        no_finish = self._run_fake_capture(
+            [trigger + partial, b"must-not-read"], finish_ms=0, seconds=10,
+            read_delay=0.02, stop_on_first_drop=True)
+        self.assertIsNone(no_finish.error)
+        self.assertEqual(no_finish.return_code, 2)
+        self.assertEqual(no_finish.raw, trigger + partial)
+        self.assertEqual(no_finish.read_sizes, [4096])
+        self.assertEqual(no_finish.stop_report["decoder_buffer_bytes"], 8)
+        self.assertEqual(no_finish.stop_report["finish_frame_reason"], None)
+        offset = 0
+        decoded = []
+        while True:
+            parsed = unixnu_log.parse_usb_frame(no_finish.raw, offset)
+            if parsed is None:
+                break
+            record, offset = parsed
+            decoded.append(record)
+        self.assertEqual([record["sequence"] for record in decoded], [2])
+        self.assertEqual(len(no_finish.raw) - offset, 8)
+        self.assertFalse(no_finish.raw.endswith(following))
+
+        finish = self._run_fake_capture(
+            [trigger + partial, following[8:]], finish_ms=500,
+            seconds=10, read_delay=0.02, stop_on_first_drop=True)
+        self.assertIsNone(finish.error)
+        self.assertEqual(finish.return_code, 2)
+        self.assertEqual(finish.raw, trigger + following)
+        self.assertEqual(finish.stop_report["finish_frame_reason"], "completed")
+        self.assertEqual(finish.stop_report["decoder_buffer_bytes"], 0)
+        rows = [json.loads(line) for line in finish.sidecar.splitlines()]
+        self.assertEqual([row["sequence"] for row in rows], [2, 3])
+        self.assertEqual(finish.read_sizes, [4096, unixnu_log.USB_HEADER - 8,
+                                             len(b"HB=3\n")])
+
+    @unittest.skipUnless(
+        Path(r"E:\WindowsData\Project\ios16\img\ab-runs\r2102-ondevice-20270102\com.raw").is_file(),
+        "R2.102 on-device raw replay is unavailable",
+    )
+    def test_auto_stop_replays_r2102_raw_at_sequence_117(self):
+        raw = Path(r"E:\WindowsData\Project\ios16\img\ab-runs\r2102-ondevice-20270102\com.raw").read_bytes()
+        offset = 0
+        end117 = None
+        while offset < len(raw):
+            parsed = unixnu_log.parse_usb_frame(raw, offset)
+            if parsed is None:
+                break
+            record, next_offset = parsed
+            if record["sequence"] == 117:
+                end117 = next_offset
+                break
+            offset = next_offset
+        self.assertIsNotNone(end117)
+        chunk_end = min(len(raw), ((end117 + 4095) // 4096) * 4096)
+        chunks = [raw[pos:min(pos + 4096, chunk_end)]
+                  for pos in range(0, chunk_end, 4096)]
+        result = self._run_fake_capture(
+            chunks + [b"must-not-read"], finish_ms=0, seconds=10,
+            read_delay=0.01, stop_on_first_drop=True)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.return_code, 2)
+        self.assertEqual(result.raw, raw[:chunk_end])
+        self.assertEqual(len(result.read_sizes), len(chunks))
+        self.assertLess(chunk_end, len(raw))
+        self.assertEqual(result.stop_report["rule"], "changed")
+        self.assertEqual(result.stop_report["trigger"]["sequence"], 117)
+        self.assertEqual(result.stop_report["trigger"]["previous_sequence"], 116)
+        self.assertEqual(result.stop_report["trigger"]["dropped_bytes"], 179)
+        self.assertEqual(result.stop_report["frame"]["sequence"], 117)
+        on_jsonl = Path(r"E:\WindowsData\Project\ios16\img\ab-runs\r2102-ondevice-20270102\com.txt.jsonl")
+        expected = next(json.loads(line) for line in on_jsonl.read_text().splitlines()
+                        if line and json.loads(line)["sequence"] == 117)
+        self.assertEqual(result.stop_report["frame"]["payload_b64"], expected["payload_b64"])
+        self.assertEqual(result.stop_report["frame"]["type"], 2)
 class DebugDisplayControlTests(unittest.TestCase):
     def test_debug_probe_is_automatic_no_reset_only_when_debug_is_on(self):
         off = {}

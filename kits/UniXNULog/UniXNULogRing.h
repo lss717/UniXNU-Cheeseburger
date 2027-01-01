@@ -3,6 +3,11 @@
 
 #include "UniXNULogFormat.h"
 
+/* Consumer copy quantum used by the live USB sender.  Keeping the ring lock
+ * hold to 512 bytes shortens the no-wait producer contention window without
+ * changing the UXNL1 stream or the 1984-byte frame payload ceiling. */
+#define UNIXNU_LOG_DRAIN_CHUNK_BYTES 512u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
