@@ -159,6 +159,25 @@ class RpmR295UsbDiagTests(unittest.TestCase):
         self.assertFalse(bad['complete'])
         self.assertEqual(bad['bytes'], 0)
 
+        # Real console output can place a standalone tx=<digits> record inside
+        # a CB-USBD summary/chunk.  Only that exact external record may be
+        # stripped; the 640-byte record and CRC remain fully validated.
+        interleaved = []
+        for index, message in enumerate(messages):
+            if index == 2:
+                cut = 40
+                message = message[:cut] + 'tx=1110842410\n' + message[cut:]
+            interleaved.append(f't=12345678901 {message}')
+        recovered = MOD.parse_cb_lines('\n'.join(interleaved))
+        self.assertTrue(recovered['complete'])
+        self.assertEqual(recovered['record'], raw)
+        self.assertFalse(recovered['assessment']['hardware_observation_record_valid'])
+
+        garbage = list(lines)
+        garbage[-1] = garbage[-1][:30] + 'tx=nothex' + garbage[-1][30:]
+        rejected = MOD.parse_cb_lines('\n'.join(garbage))
+        self.assertFalse(rejected['complete'])
+
     def test_capacity_gate_uses_build_evidence_not_inner_residual_8_bytes(self):
         with tempfile.TemporaryDirectory(prefix='r295-audit-') as td:
             root = Path(td)

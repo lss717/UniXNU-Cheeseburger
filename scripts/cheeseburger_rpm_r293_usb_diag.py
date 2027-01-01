@@ -651,13 +651,21 @@ def audit_current(root: Path, *, adt_path: Path | None = None,
 
 
 def parse_cb_lines(text: str) -> dict[str, Any]:
+    # The real XNU console multiplexes other log records between writes.  A
+    # single-line ``tx=<decimal>`` record can land in the middle of a CB-USBD
+    # summary or hex chunk.  It contains a non-hex 'x' and cannot be part of a
+    # valid record; strip only that exact external log record before parsing.
+    text = re.sub(r'tx=\d+\r?\n', '', text)
     chunks: dict[int, bytes] = {}
     for line in text.splitlines():
         m = re.search(r'CB-USBD chunk off=(\d+) len=(\d+) hex=([0-9a-fA-F]+)', line)
         if not m:
             continue
         off, length = int(m.group(1)), int(m.group(2))
-        raw = bytes.fromhex(m.group(3))
+        try:
+            raw = bytes.fromhex(m.group(3))
+        except ValueError:
+            continue
         if len(raw) != length or off % 16:
             continue
         chunks[off] = raw
