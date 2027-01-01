@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// R2.93 host compile-time layout check.  This does not run on or inspect a
-// device and never emits a USB FirmwareStop handoff record.
+// R2.95 host compile-time layout check.  This does not inspect a device.
 #include <cstdint>
 #include <cstddef>
 #include <cstdio>
@@ -10,9 +9,11 @@
 
 static_assert(RPM_USB_DIAG_HEADER_SIZE == 64u, "header");
 static_assert(RPM_USB_DIAG_PHASE_SIZE == 192u, "phase");
-static_assert(RPM_USB_DIAG_TRAILER_OFFSET == 0x1c0u, "trailer");
-static_assert(RPM_USB_DIAG_CRC_OFFSET == 0x1fcu, "crc");
-static_assert(offsetof(RPM_USB_DIAG_RECORD, Phases) == 0x40u, "phases");
+static_assert(RPM_USB_DIAG_CALLBACK_OFFSET == 0x1c0u, "callback");
+static_assert(RPM_USB_DIAG_TRAILER_OFFSET == 0x240u, "trailer");
+static_assert(RPM_USB_DIAG_CRC_OFFSET == 0x27cu, "crc");
+static_assert(sizeof(RPM_USB_DIAG_RECORD) == 640u, "record");
+static_assert(offsetof(RPM_USB_DIAG_RECORD, Callback) == 0x1c0u, "callback-offset");
 
 int main()
 {
@@ -29,11 +30,16 @@ int main()
                              RPM_USB_DIAG_SOURCE_HOST_MODEL;
   record.Phases[RPM_USB_DIAG_PHASE_PRE_MAP].State = RPM_USB_DIAG_STATE_OBSERVED;
   record.Phases[RPM_USB_DIAG_PHASE_POST_EBS].State = RPM_USB_DIAG_STATE_UNOBSERVABLE;
+  record.Callback.State = RPM_USB_DIAG_CALLBACK_NOT_RUN;
   record.Trailer.HandoffRecordValid = 0u;
   record.Trailer.HandoffKind = RPM_USB_DIAG_HANDOFF_DIAGNOSTIC_ONLY;
   record.Trailer.PhaseMask = 1u;
-  if (sizeof(record) != RPM_USB_DIAG_SIZE || record.Trailer.HandoffRecordValid != 0u)
+  const uint8_t vector[] = {'1','2','3','4','5','6','7','8','9'};
+  if (RpmUsbDiagCrc32(vector, sizeof(vector)) != 0xcbf43926u)
     return 1;
-  std::puts("PASS: R2.93 USB diagnostic record layout (host model only)");
+  if (sizeof(record) != RPM_USB_DIAG_SIZE ||
+      record.Trailer.HandoffRecordValid != 0u)
+    return 1;
+  std::puts("PASS: R2.95 USB diagnostic record layout (host model only)");
   return 0;
 }

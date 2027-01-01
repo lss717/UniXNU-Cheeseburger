@@ -30,6 +30,9 @@
 #include "RpmEbsHandoff.h"
 #include "RpmEbsStatus.h"
 #include "RpmDebugCalibrationRecord.h"
+#include "RpmEbsImage.h"
+#include "RpmUsbDiag.h"
+#include "RpmUsbDiagDxe.h"
 
 STATIC CONST EFI_GUID mRpmEbsCaptureProtocolGuid = {
   0x1c8b5f6e, 0x4d2a, 0x4f3b, { 0x9e, 0x77, 0x3a, 0x22, 0xc1, 0x5b, 0x61, 0x07 }
@@ -303,7 +306,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, UINTN *RpmEbsStatusOffset, UINTN *RpmDebugCalibrationOffset, BOOLEAN *DebugEnabled)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, UINTN *RpmEbsStatusOffset, UINTN *RpmDebugCalibrationOffset, UINTN *RpmUsbDiagOffset, BOOLEAN *DebugEnabled)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -323,6 +326,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  RpmEbsCaptureCandidate;
   UINTN  RpmEbsStatusCandidate;
   UINTN  RpmDebugCalibrationCandidate;
+  UINTN  RpmUsbDiagCandidate;
   CONST UINT8 *DebugCandidate;
   UINT32 DebugCandidateLength;
   CONST UINT8 *Name;
@@ -343,6 +347,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   RpmEbsCaptureCandidate = MAX_UINTN;
   RpmEbsStatusCandidate = MAX_UINTN;
   RpmDebugCalibrationCandidate = MAX_UINTN;
+  RpmUsbDiagCandidate = MAX_UINTN;
   DebugCandidate = NULL;
   DebugCandidateLength = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
@@ -440,6 +445,13 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
       RpmDebugCalibrationCandidate = *Offset;
     }
+    // Independent 640-byte read-only USB software diagnostic record.  It is
+    // never a qcom,usb-firmware-stop or qcom,rpm-transport-cold-handoff ABI.
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), RPM_USB_DIAG_PROPERTY) == 0) {
+      if ((RpmUsbDiagCandidate != MAX_UINTN) || (Length != RPM_USB_DIAG_SIZE) ||
+          !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+      RpmUsbDiagCandidate = *Offset;
+    }
     *Offset += Length;
     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
     *Offset = ALIGN_VALUE (*Offset, 4);
@@ -499,13 +511,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*RpmDebugCalibrationOffset != MAX_UINTN)) { return FALSE; }
     *RpmDebugCalibrationOffset = RpmDebugCalibrationCandidate;
   }
+  if (RpmUsbDiagCandidate != MAX_UINTN) {
+    if ((Path != 1) || (*RpmUsbDiagOffset != MAX_UINTN)) { return FALSE; }
+    *RpmUsbDiagOffset = RpmUsbDiagCandidate;
+  }
   if ((Path == 4) && (DebugCandidate != NULL)) {
     if ((DebugCandidateLength != 4) || (*DebugEnabled != FALSE)) { return FALSE; }
     *DebugEnabled = (U32 (DebugCandidate) == 1);
   }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmDebugCalibrationOffset, DebugEnabled)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmDebugCalibrationOffset, RpmUsbDiagOffset, DebugEnabled)) { return FALSE; }
   }
   return TRUE;
 }
@@ -691,6 +707,284 @@ WriteRpmDebugCalibrationHandoff (
   (VOID)RpmDebugCalibrationHandoffCopy (Destination, Protocol, Source);
   DarwinFlush ((UINT64)(UINTN)Destination,
                (UINT64)sizeof (RPM_DEBUG_CALIBRATION_ENVELOPE));
+}
+
+
+/* R2.95 read-only USB software diagnostic handoff.  No USB lifecycle call is
+   made here: this only consumes the already-verified UsbConfigDxe identity and
+   the raw event-slot observations captured by the DxeCore EBS wrapper. */
+STATIC
+RPM_USB_DIAG_DXE_STATE *
+RpmUsbDiagStateFromProtocol (
+  IN const RPM_EBS_CAPTURE_PROTOCOL *Protocol
+  )
+{
+  RPM_USB_DIAG_DXE_STATE *State;
+
+  if ((Protocol == NULL) ||
+      (Protocol->Signature != RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE) ||
+      (Protocol->Version != RPM_EBS_CAPTURE_PROTOCOL_VERSION) ||
+      (Protocol->Size != RPM_EBS_CAPTURE_SIZE) ||
+      (Protocol->UsbDiagAddress == 0u)) {
+    return NULL;
+  }
+  State = (RPM_USB_DIAG_DXE_STATE *)(UINTN)Protocol->UsbDiagAddress;
+  if ((State->Magic != RPM_USB_DIAG_DXE_MAGIC) ||
+      (State->Version != RPM_USB_DIAG_DXE_VERSION)) {
+    return NULL;
+  }
+  return State;
+}
+
+STATIC
+VOID
+RpmUsbDiagSetFailureOnce (
+  IN RPM_USB_DIAG_RECORD *Record,
+  IN UINT32               Failure
+  )
+{
+  if ((Record != NULL) && (Failure != RPM_USB_DIAG_FAIL_NONE) &&
+      (Record->Header.Failure == RPM_USB_DIAG_FAIL_NONE)) {
+    Record->Header.Failure = Failure;
+  }
+}
+
+STATIC
+VOID
+RpmUsbDiagSetPhaseFailure (
+  IN RPM_USB_DIAG_PHASE *Phase,
+  IN UINT32              State,
+  IN UINT32              Failure
+  )
+{
+  if (Phase == NULL) { return; }
+  RpmEbsZero ((RPM_EBS_U8 *)Phase, (RPM_EBS_U32)sizeof (*Phase));
+  Phase->State = State;
+  Phase->Failure = Failure;
+}
+
+STATIC
+VOID
+RpmUsbDiagFinalize (
+  IN RPM_USB_DIAG_RECORD *Record
+  )
+{
+  if (Record == NULL) { return; }
+  Record->Trailer.HandoffRecordValid = 0u;
+  Record->Trailer.HandoffKind = RPM_USB_DIAG_HANDOFF_DIAGNOSTIC_ONLY;
+  Record->Trailer.WriterMask =
+    RPM_USB_DIAG_WRITER_NPA_GLINK_BOUNDARY_STATIC |
+    RPM_USB_DIAG_WRITER_USBCONFIG_NPA_STATIC |
+    RPM_USB_DIAG_WRITER_CLOCK_NPA_STATIC |
+    RPM_USB_DIAG_WRITER_PMIC_NPA_STATIC;
+  Record->Trailer.Crc32 = RpmUsbDiagCrc32 (
+                            (const uint8_t *)Record,
+                            RPM_USB_DIAG_CRC_OFFSET
+                            );
+}
+
+STATIC
+BOOLEAN
+RpmUsbDiagMapCoversRange (
+  IN EFI_MEMORY_DESCRIPTOR *Map,
+  IN UINTN                 MapSize,
+  IN UINTN                 Stride,
+  IN UINT64                Base,
+  IN UINT64                Length
+  )
+{
+  UINT64  Cursor;
+  UINT64  End;
+  UINT64  DescriptionEnd;
+  UINTN   Offset;
+  UINTN   Step;
+  UINTN   Steps;
+  BOOLEAN Progress;
+
+  if ((Map == NULL) || (Stride < sizeof (EFI_MEMORY_DESCRIPTOR)) ||
+      (MapSize == 0u) || (Length == 0u) ||
+      (Base > (~(UINT64)0) - Length)) {
+    return FALSE;
+  }
+  Cursor = Base;
+  End = Base + Length;
+  Steps = MapSize / Stride + 1u;
+  for (Step = 0u; Step < Steps; ++Step) {
+    Progress = FALSE;
+    for (Offset = 0u; Offset + Stride <= MapSize; Offset += Stride) {
+      EFI_MEMORY_DESCRIPTOR *Descriptor =
+        (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Offset);
+      if ((Descriptor->Type == EfiConventionalMemory) ||
+          (Descriptor->NumberOfPages == 0u) ||
+          (Descriptor->NumberOfPages >
+           ((~(UINT64)0) - Descriptor->PhysicalStart) / EFI_PAGE_SIZE)) {
+        continue;
+      }
+      DescriptionEnd = Descriptor->PhysicalStart +
+                       (UINT64)Descriptor->NumberOfPages * EFI_PAGE_SIZE;
+      if ((Descriptor->PhysicalStart <= Cursor) && (DescriptionEnd > Cursor)) {
+        Cursor = DescriptionEnd;
+        Progress = TRUE;
+        if (Cursor >= End) { return TRUE; }
+      }
+    }
+    if (!Progress) { return FALSE; }
+  }
+  return Cursor >= End;
+}
+
+STATIC
+VOID
+WriteRpmUsbDiagPreMap (
+  IN UINTN                           TreeAddress,
+  IN UINTN                           Offset,
+  IN const RPM_EBS_CAPTURE_PROTOCOL *Protocol
+  )
+{
+  RPM_USB_DIAG_RECORD     *Record;
+  RPM_USB_DIAG_DXE_STATE  *State;
+
+  if (Offset == MAX_UINTN) { return; }
+  Record = (RPM_USB_DIAG_RECORD *)(UINTN)(TreeAddress + Offset);
+  RpmEbsZero ((RPM_EBS_U8 *)Record, RPM_USB_DIAG_SIZE);
+  Record->Header.Magic = RPM_USB_DIAG_MAGIC;
+  Record->Header.Version = RPM_USB_DIAG_VERSION;
+  Record->Header.HeaderSize = RPM_USB_DIAG_HEADER_SIZE;
+  Record->Header.TotalSize = RPM_USB_DIAG_SIZE;
+  Record->Header.Flags = RPM_USB_DIAG_FLAG_READ_ONLY |
+                         RPM_USB_DIAG_FLAG_NO_HANDOFF_RECORD |
+                         RPM_USB_DIAG_FLAG_NO_POST_EBS_FW_SERVICES;
+  Record->Header.SourceMask = RPM_USB_DIAG_SOURCE_STATIC_AUDIT;
+  RpmUsbDiagSetPhaseFailure (&Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP],
+                             RPM_USB_DIAG_STATE_UNOBSERVABLE,
+                             RPM_USB_DIAG_FAIL_PROTOCOL_NOT_FOUND);
+  State = RpmUsbDiagStateFromProtocol (Protocol);
+  if (State == NULL) {
+    Record->Header.Failure = RPM_USB_DIAG_FAIL_PROTOCOL_NOT_FOUND;
+    RpmUsbDiagFinalize (Record);
+    DarwinFlush ((UINT64)(UINTN)Record, RPM_USB_DIAG_SIZE);
+    return;
+  }
+  State->Enabled = 1u;
+  Record->Header.BootNonce = (UINT64)Protocol->BootNonce;
+  if (Record->Header.BootNonce != 0u) {
+    Record->Header.SourceMask |= RPM_USB_DIAG_SOURCE_REBS_NONCE_LINK;
+  }
+  if (State->ImageSeen == 0u) {
+    RpmUsbDiagSetPhaseFailure (&Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP],
+                               RPM_USB_DIAG_STATE_IMAGE_ABSENT,
+                               RPM_USB_DIAG_FAIL_IMAGE_NOT_SEEN);
+    RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_IMAGE_NOT_SEEN);
+  } else if ((State->ImageValid == 0u) || (State->Image.Valid == 0u)) {
+    Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP].ImageBase = State->Image.ImageBase;
+    Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP].ImageSize = State->Image.ImageSize;
+    RpmUsbDiagSetPhaseFailure (&Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP],
+                               (State->Failure == RPM_USB_DIAG_FAIL_IMAGE_UNLOADED) ?
+                                 RPM_USB_DIAG_STATE_STALE_OR_UNLOADED :
+                                 RPM_USB_DIAG_STATE_IDENTITY_MISMATCH,
+                               (State->Failure != RPM_USB_DIAG_FAIL_NONE) ?
+                                 State->Failure : RPM_USB_DIAG_FAIL_IMAGE_IDENTITY);
+    RpmUsbDiagSetFailureOnce (Record, Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP].Failure);
+  } else if (RpmUsbDiagDxeValidateImage (State) == 0u) {
+    RpmUsbDiagSetPhaseFailure (&Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP],
+                               RPM_USB_DIAG_STATE_IDENTITY_MISMATCH,
+                               RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
+    Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP].ImageBase = State->Image.ImageBase;
+    Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP].ImageSize = State->Image.ImageSize;
+    RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
+  } else if (RpmUsbDiagCapturePhase (
+               &State->Image, &Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP], 0u) == 0u) {
+    RpmUsbDiagSetPhaseFailure (&Record->Phases[RPM_USB_DIAG_PHASE_PRE_MAP],
+                               RPM_USB_DIAG_STATE_READ_FAILED,
+                               RPM_USB_DIAG_FAIL_READ_FAILED);
+    RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_READ_FAILED);
+  } else {
+    for (UINTN Index = 0u; Index < 32u; ++Index) {
+      Record->Header.UsbImageSha256[Index] = State->Image.RawFileSha256[Index];
+    }
+    Record->Header.SourceMask |= RPM_USB_DIAG_SOURCE_UEFI_PRE_MAP;
+    Record->Trailer.PhaseMask |= 1u;
+  }
+  RpmUsbDiagFinalize (Record);
+  DarwinFlush ((UINT64)(UINTN)Record, RPM_USB_DIAG_SIZE);
+}
+
+STATIC
+VOID
+WriteRpmUsbDiagHandoff (
+  IN UINTN                           TreeAddress,
+  IN UINTN                           Offset,
+  IN const RPM_EBS_CAPTURE_PROTOCOL *Protocol,
+  IN EFI_MEMORY_DESCRIPTOR          *Map,
+  IN UINTN                           MapSize,
+  IN UINTN                           Stride
+  )
+{
+  RPM_USB_DIAG_RECORD     *Record;
+  RPM_USB_DIAG_DXE_STATE  *State;
+  RPM_USB_DIAG_PHASE      *Post;
+  UINT32                   ExtraFlags;
+
+  if (Offset == MAX_UINTN) { return; }
+  Record = (RPM_USB_DIAG_RECORD *)(UINTN)(TreeAddress + Offset);
+  if (Record->Header.Magic != RPM_USB_DIAG_MAGIC) { return; }
+  Post = &Record->Phases[RPM_USB_DIAG_PHASE_POST_EBS];
+  State = RpmUsbDiagStateFromProtocol (Protocol);
+  if (State == NULL) {
+    Record->Callback.State = RPM_USB_DIAG_CALLBACK_INVALID;
+    Record->Callback.Failure = RPM_USB_DIAG_FAIL_PROTOCOL_INVALID;
+    RpmUsbDiagSetPhaseFailure (Post, RPM_USB_DIAG_STATE_UNOBSERVABLE,
+                               RPM_USB_DIAG_FAIL_PROTOCOL_INVALID);
+    RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_PROTOCOL_INVALID);
+    RpmUsbDiagFinalize (Record);
+    DarwinFlush ((UINT64)(UINTN)Record, RPM_USB_DIAG_SIZE);
+    return;
+  }
+
+  Record->Callback = State->Callback;
+  if ((State->Callback.EnterCount != 0u) || (State->Callback.ReturnCount != 0u)) {
+    Record->Header.SourceMask |= RPM_USB_DIAG_SOURCE_DXE_CALLBACK_BOUNDARY;
+  }
+  if ((State->ImageValid != 0u) && (State->Image.Valid != 0u) &&
+      (State->Image.ImageBase != 0u) && (State->Image.ImageSize != 0u)) {
+    if (!RpmUsbDiagMapCoversRange (Map, MapSize, Stride,
+                                   State->Image.ImageBase, State->Image.ImageSize)) {
+      RpmUsbDiagSetPhaseFailure (Post, RPM_USB_DIAG_STATE_UNOBSERVABLE,
+                                 RPM_USB_DIAG_FAIL_MAP_NO_LONGER_COVERS);
+      RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_MAP_NO_LONGER_COVERS);
+    } else if (RpmUsbDiagDxeValidateImage (State) == 0u) {
+      RpmUsbDiagSetPhaseFailure (Post, RPM_USB_DIAG_STATE_STALE_OR_UNLOADED,
+                                 RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
+      RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
+    } else {
+      ExtraFlags = 0u;
+      if ((State->Callback.EnterCount != 0u) && (State->Callback.ReturnCount != 0u)) {
+        ExtraFlags |= RPM_USB_DIAG_PHASE_FLAG_CALLBACK_OBSERVED;
+      }
+      if (RpmUsbDiagCapturePhase (&State->Image, Post, ExtraFlags) != 0u) {
+        Record->Header.SourceMask |= RPM_USB_DIAG_SOURCE_UEFI_POST_EBS;
+        Record->Trailer.PhaseMask |= 2u;
+      } else {
+        RpmUsbDiagSetPhaseFailure (Post, RPM_USB_DIAG_STATE_READ_FAILED,
+                                   RPM_USB_DIAG_FAIL_READ_FAILED);
+        RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_READ_FAILED);
+      }
+    }
+  } else if (State->ImageSeen == 0u) {
+    RpmUsbDiagSetPhaseFailure (Post, RPM_USB_DIAG_STATE_IMAGE_ABSENT,
+                               RPM_USB_DIAG_FAIL_IMAGE_NOT_SEEN);
+    RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_IMAGE_NOT_SEEN);
+  } else {
+    RpmUsbDiagSetPhaseFailure (Post,
+                               (State->Failure == RPM_USB_DIAG_FAIL_IMAGE_UNLOADED) ?
+                                 RPM_USB_DIAG_STATE_STALE_OR_UNLOADED :
+                                 RPM_USB_DIAG_STATE_IDENTITY_MISMATCH,
+                               (State->Failure != RPM_USB_DIAG_FAIL_NONE) ?
+                                 State->Failure : RPM_USB_DIAG_FAIL_IMAGE_IDENTITY);
+    RpmUsbDiagSetFailureOnce (Record, Post->Failure);
+  }
+  RpmUsbDiagFinalize (Record);
+  DarwinFlush ((UINT64)(UINTN)Record, RPM_USB_DIAG_SIZE);
 }
 
 // End of the run of EfiConventionalMemory that begins at Start: the UEFI map often lists physically
@@ -1240,8 +1534,10 @@ Boot (
   UINTN                           RpmEbsCaptureOffset;
   UINTN                           RpmEbsStatusOffset;
   UINTN                           RpmDebugCalibrationOffset;
+  UINTN                           RpmUsbDiagOffset;
   BOOLEAN                         RpmEbsGate;
   BOOLEAN                         RpmDebugCalibrationGate;
+  BOOLEAN                         RpmUsbDiagGate;
   RPM_EBS_CAPTURE_PROTOCOL       *RpmEbsProto;
   VOID                           *RpmEbsInterface;
   RPM_DEBUG_CALIBRATION_PROTOCOL *RpmDebugCalibrationProto;
@@ -1289,6 +1585,7 @@ Boot (
   RpmObservation = (BOOLEAN)RpmObservationGate (CommandLine);
   RpmEbsGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-rebs");
   RpmDebugCalibrationGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-dbgcal");
+  RpmUsbDiagGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-usbdiag");
   Root = NULL;
   Image = NULL;
   Tree = NULL;
@@ -1336,6 +1633,7 @@ Boot (
   RpmEbsCaptureOffset = MAX_UINTN;
   RpmEbsStatusOffset = MAX_UINTN;
   RpmDebugCalibrationOffset = MAX_UINTN;
+  RpmUsbDiagOffset = MAX_UINTN;
   RpmEbsProto = NULL;
   RpmEbsInterface = NULL;
   RpmDebugCalibrationProto = NULL;
@@ -1345,7 +1643,7 @@ Boot (
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &RpmEbsStatusOffset, &RpmDebugCalibrationOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &RpmEbsStatusOffset, &RpmDebugCalibrationOffset, &RpmUsbDiagOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -1811,7 +2109,7 @@ Boot (
     DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
     DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
   }
-  if (RpmEbsGate) {
+  if (RpmEbsGate || RpmUsbDiagGate) {
     RpmEbsInterface = NULL;
     if (!EFI_ERROR (gBS->LocateProtocol ((EFI_GUID *)&mRpmEbsCaptureProtocolGuid, NULL, &RpmEbsInterface))) {
       RpmEbsProto = (RPM_EBS_CAPTURE_PROTOCOL *)RpmEbsInterface;
@@ -1824,6 +2122,9 @@ Boot (
     }
   }
   for (Attempt = 0; Attempt < 3; Attempt++) {
+    if (RpmUsbDiagGate) {
+      WriteRpmUsbDiagPreMap (TreeAddress, RpmUsbDiagOffset, RpmEbsProto);
+    }
     MapSize = Capacity;
     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
     if (EFI_ERROR (Status)) {
@@ -1884,6 +2185,10 @@ Boot (
       if (RpmDebugCalibrationGate && (RpmDebugCalibrationOffset != MAX_UINTN)) {
         WriteRpmDebugCalibrationHandoff (TreeAddress, RpmDebugCalibrationOffset,
                                          RpmDebugCalibrationProto);
+      }
+      if (RpmUsbDiagGate) {
+        WriteRpmUsbDiagHandoff (TreeAddress, RpmUsbDiagOffset, RpmEbsProto,
+                                Map, MapSize, Stride);
       }
       if (UsbDmaBytes != 0) { DarwinFlush (UsbDmaAddress, UsbDmaBytes); }
       if (Excluded == NULL) {

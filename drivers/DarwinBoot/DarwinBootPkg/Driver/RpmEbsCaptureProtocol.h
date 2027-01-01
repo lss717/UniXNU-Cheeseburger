@@ -42,7 +42,7 @@ typedef struct {
   RPM_EBS_P_U32  FinalFailure;  /* latest EBS/capture failure, NONE on clean success */
   RPM_EBS_P_U64  RecordAddress;
   RPM_EBS_P_U64  BootNonce;
-  RPM_EBS_P_U32  Reserved1[2];
+  RPM_EBS_P_U64  UsbDiagAddress;  /* DxeCore static RpmUsbDiagDxeState, never a service table */
 } RPM_EBS_CAPTURE_PROTOCOL;
 
 #endif

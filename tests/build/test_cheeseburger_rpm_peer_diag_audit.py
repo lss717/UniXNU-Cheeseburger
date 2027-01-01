@@ -140,9 +140,13 @@ class CheeseburgerRpmPeerDiagAuditTests(unittest.TestCase):
         # after the R2.22 historical report was captured.  Keep the historical
         # report immutable, ignore only that one expected source-inventory hash,
         # and still compare every substantive audit field.
-        key = audit.SHARED_REL.as_posix()
-        self.assertIn(key, rebuilt['repo_inputs'])
-        rebuilt['repo_inputs'][key] = self.report['repo_inputs'][key]
+        # R2.95 also adds the independent default-off USB diagnostic reader
+        # call to NativeCheeseburgerInput.cpp.  Keep the historical report
+        # immutable and ignore only those expected source-inventory hashes.
+        for rel in (audit.SHARED_REL, audit.NATIVE_REL):
+            key = rel.as_posix()
+            self.assertIn(key, rebuilt['repo_inputs'])
+            rebuilt['repo_inputs'][key] = self.report['repo_inputs'][key]
         self.assertEqual(rebuilt, self.report)
 
 

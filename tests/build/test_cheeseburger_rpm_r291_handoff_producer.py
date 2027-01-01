@@ -46,16 +46,17 @@ class RpmR291HandoffProducerTests(unittest.TestCase):
         self.assertFalse(report["verdict"]["safe_diagnostic_package_ready"])
         self.assertFalse(report["verdict"]["hardware_evidence_ready"])
         evidence = report["source_evidence"]
-        self.assertEqual(evidence["exit_boot_services"]["line"], 1876)
-        self.assertEqual(evidence["npa_callback_branch"]["line"], 1191)
-        self.assertEqual(evidence["glink_callback_branch"]["line"], 1203)
-        self.assertEqual(evidence["other_callback_passthrough"]["line"], 1225)
-        for key in ("exit_boot_services", "npa_callback_branch",
-                    "glink_callback_branch", "other_callback_passthrough"):
+        markers = {
+            "exit_boot_services": "gBS->ExitBootServices",
+            "npa_callback_branch": "RPM_EBS_NPA_CALLBACK_RVA",
+            "glink_callback_branch": "RPM_EBS_GLINK_ENTRY_RVA",
+            "other_callback_passthrough": "NotifyFunction (Event, NotifyContext);",
+        }
+        for key, marker in markers.items():
             item = evidence[key]
             lines = (ROOT / item["file"]).read_text(
                 encoding="utf-8", errors="replace").splitlines()
-            self.assertTrue(lines[item["line"] - 1].strip(), key)
+            self.assertIn(marker, lines[item["line"] - 1], key)
 
     def _fixture_root(self, td: Path, *, real_producer: bool) -> Path:
         root = td
