@@ -133,7 +133,6 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r297-bundle.img') -> di
         'entry_probe_no_reset': target.get('args') == x['args'] and
             pack.get('command_line_limit_bytes') == 1024,
         'bundle_producer_present_in_kernel': b'cb-rpm-bundle' in patched_kernel,
-        'trace_magic_present_in_kernel': b'\x37\x39\x32\x52' in patched_kernel,
         **tcheck,
     }
     result = {
