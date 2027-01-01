@@ -111,7 +111,9 @@ class RpmBundleTests(unittest.TestCase):
         payload = make_bundle()
         parsed = bundle.parse_bundle(payload, row_for(payload))
         self.assertTrue(parsed["valid"], parsed["contradictions"])
+        self.assertTrue(parsed["synthetic"])
         self.assertTrue(parsed["diagnostic_complete"], parsed["blockers"])
+        self.assertTrue(parsed["synthetic"])
         self.assertEqual(parsed["header"]["failure_mask"], 0)
 
     def test_payload_text_is_bounded_summary(self):
@@ -148,6 +150,17 @@ class RpmBundleTests(unittest.TestCase):
         self.assertFalse(parsed["diagnostic_complete"])
         self.assertFalse(parsed["usb"]["structure_ok"])
 
+    def test_usb_hard_required_flags_are_enforced(self):
+        usb = bytearray(make_usb())
+        flags = struct.unpack_from("<I", usb, 12)[0]
+        struct.pack_into("<I", usb, 12, flags & ~usbdiag.FLAG_READ_ONLY)
+        struct.pack_into("<I", usb, usbdiag.CRC_OFFSET,
+                         usbdiag.crc32(usb[:usbdiag.CRC_OFFSET]) & 0xFFFFFFFF)
+        payload = make_bundle(usb=bytes(usb))
+        parsed = bundle.parse_bundle(payload, row_for(payload))
+        self.assertFalse(parsed["usb"]["required_flags_ok"])
+        self.assertFalse(parsed["diagnostic_complete"])
+        self.assertIn("usb_valid_flag_mismatch", parsed["contradictions"])
     def test_event_truncation_and_missing_ap_fail(self):
         payload = make_bundle(event_count=9, flags=(
             bundle.FLAG_USB_PRESENT | bundle.FLAG_USB_VALID |
@@ -185,6 +198,7 @@ class RpmBundleTests(unittest.TestCase):
         parsed = bundle.parse_bundle(bad_nonce, row_for(bad_nonce))
         self.assertFalse(parsed["diagnostic_complete"])
         self.assertTrue(parsed["valid"], parsed["contradictions"])
+        self.assertTrue(parsed["synthetic"])
         self.assertIn("failure_mask_nonzero", parsed["blockers"])
 
     def test_jsonl_single_boot_and_lossless_separation(self):

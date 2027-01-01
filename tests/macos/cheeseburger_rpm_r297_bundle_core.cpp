@@ -211,6 +211,16 @@ static void testNegativeCases()
     RPM_TRACE_BUNDLE b{};
     RpmTraceBundleInit(&b, 1u, 1u);
     RPM_USB_DIAG_RECORD usb = makeUsb(nonce);
+    usb.Header.Flags &= ~RPM_USB_DIAG_FLAG_READ_ONLY;
+    usb.Trailer.Crc32 = RpmUsbDiagCrc32(
+        reinterpret_cast<const uint8_t *>(&usb), RPM_USB_DIAG_CRC_OFFSET);
+    RpmTraceBundleImportUsb(&b, 1u, &usb, 1u);
+    check(b.Header.UsbStatus == RPM_TRACE_PART_INVALID,
+          "USB record without required read-only flags is rejected");
+  }  {
+    RPM_TRACE_BUNDLE b{};
+    RpmTraceBundleInit(&b, 1u, 1u);
+    RPM_USB_DIAG_RECORD usb = makeUsb(nonce);
     usb.Trailer.Crc32 ^= 1u;
     RpmTraceBundleImportUsb(&b, 1u, &usb, 1u);
     EbsFixture ebs(nonce);

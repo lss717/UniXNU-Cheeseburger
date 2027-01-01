@@ -72,10 +72,14 @@ RpmTraceBundleUsbFormatValid(const RPM_USB_DIAG_RECORD *Record)
 {
   uint32_t Index;
   if (Record == NULL) { return 0u; }
+  const uint32_t RequiredFlags = RPM_USB_DIAG_FLAG_READ_ONLY |
+                                 RPM_USB_DIAG_FLAG_NO_HANDOFF_RECORD |
+                                 RPM_USB_DIAG_FLAG_NO_POST_EBS_FW_SERVICES;
   if ((Record->Header.Magic != RPM_USB_DIAG_MAGIC) ||
       (Record->Header.Version != RPM_USB_DIAG_VERSION) ||
       (Record->Header.HeaderSize != RPM_USB_DIAG_HEADER_SIZE) ||
       (Record->Header.TotalSize != RPM_USB_DIAG_SIZE) ||
+      ((Record->Header.Flags & RequiredFlags) != RequiredFlags) ||
       (Record->Header.BootNonce == 0u) ||
       (Record->Trailer.HandoffRecordValid != 0u) ||
       (Record->Trailer.HandoffKind != RPM_USB_DIAG_HANDOFF_DIAGNOSTIC_ONLY) ||

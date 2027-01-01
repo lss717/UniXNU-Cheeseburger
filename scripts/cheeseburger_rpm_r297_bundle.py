@@ -199,6 +199,15 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
     aps = [_unpack_ap(ap_raw[i * 96:(i + 1) * 96]) for i in range(3)]
 
     usb_structure_ok = not usb.get("issues")
+    required_usb_flags = (usbdiag.FLAG_READ_ONLY |
+                          usbdiag.FLAG_NO_HANDOFF_RECORD |
+                          usbdiag.FLAG_NO_POST_EBS_FW_SERVICES)
+    usb_required_flags_ok = (
+        (usb.get("flags", 0) & required_usb_flags) == required_usb_flags)
+    usb_synthetic = bool(
+        (usb.get("flags", 0) & usbdiag.FLAG_SYNTHETIC) or
+        (usb.get("source_mask", 0) &
+         (usbdiag.SOURCE_HOST_MODEL | usbdiag.SOURCE_SYNTHETIC)))
     usb_identity_ok = (
         usb.get("usb_image_sha256") == EXPECTED_USB_CONTROLLER_SHA256)
     cb = usb.get("callback", {})
@@ -210,7 +219,7 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
         cb.get("failure") == usbdiag.FAIL_NONE and
         cb.get("enter_count") == 1 and cb.get("return_count") == 1 and
         (cb.get("flags", 0) & cb_need) == cb_need)
-    usb_valid = usb_structure_ok and usb_identity_ok
+    usb_valid = usb_structure_ok and usb_required_flags_ok and usb_identity_ok
     expected_usb_status = (PART_VALID if usb_valid else
                            PART_INVALID if any(usb_raw) else PART_MISSING)
     if header["usb_status"] != expected_usb_status:
@@ -228,9 +237,15 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
         contradictions.append("usb_failure_undeclared")
 
     ebs_nonzero = any(ebs_raw)
+    ebs_declared_valid = ebs["status"] == PART_VALID
     ebs_basic_valid = bool(
-        ebs["status"] == PART_VALID and ebs["boot_nonce"] != 0 and
+        ebs_declared_valid and ebs["boot_nonce"] != 0 and
         ebs["order"] in (EBS_ORDER_NPA_FIRST, EBS_ORDER_GLINK_FIRST))
+    expected_ebs_status = (
+        PART_VALID if ebs_basic_valid else
+        PART_INVALID if ebs_nonzero else PART_MISSING)
+    if header["ebs_status"] != expected_ebs_status:
+        contradictions.append("ebs_status_mismatch")
     if ebs["event_stored"] > MAX_EVENTS:
         contradictions.append("ebs_event_stored_overflow")
     if ebs["event_stored"] != min(ebs["event_count"], MAX_EVENTS):
@@ -361,8 +376,11 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
         "blockers": sorted(set(blockers)),
         "contradictions": sorted(set(contradictions)),
         "header": header,
+        "synthetic": usb_synthetic,
         "usb": {
             "structure_ok": usb_structure_ok,
+            "required_flags_ok": usb_required_flags_ok,
+
             "identity_ok": usb_identity_ok,
             "callback_complete": usb_callback_ok,
             "nonce": usb.get("boot_nonce", 0),
@@ -467,7 +485,8 @@ def main() -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(text, encoding="utf-8")
     print(text, end="")
-    return 0 if result.get("diagnostic_complete") else 1
+    return 0 if (result.get("diagnostic_complete") and
+                 not result.get("bundle", {}).get("synthetic")) else 1
 
 
 if __name__ == "__main__":
