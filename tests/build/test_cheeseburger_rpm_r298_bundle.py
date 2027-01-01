@@ -153,6 +153,24 @@ class R298BundleTransportParserTests(unittest.TestCase):
         self.assertFalse(result["transport_accept"])
         self.assertEqual(result["unique_bundle_count"], 1)
 
+    def test_trailing_partial_raw_separates_diagnostic_from_transport_accept(self):
+        payload = make_non_synthetic_bundle()
+        jsonl, raw = write_capture([row_for(payload, sequence=1)])
+        try:
+            full = raw.read_bytes()
+            extra = uxlog.pack_usb_frame({
+                "type": uxlog.FRAME_TYPE_STATUS, "flags": uxlog.FLAG_INCREMENTAL,
+                "boot_id": BOOT_ID, "sequence": 2, "dropped_bytes": 0,
+                "payload": b"X" * 100})
+            raw.write_bytes(full + extra[:80])
+            result = bundle.parse_jsonl(jsonl, raw)
+            self.assertTrue(result["raw"]["matches_jsonl"])
+            self.assertFalse(result["raw_verified"])
+            self.assertTrue(result["diagnostic_complete"])
+            self.assertFalse(result["transport_accept"])
+            self.assertIn("raw_invalid_or_truncated_frame", result["blockers"])
+        finally:
+            cleanup(jsonl, raw)
     def test_mixed_boot_is_rejected(self):
         payload = make_non_synthetic_bundle()
         rows = [row_for(payload, boot_id=BOOT_ID, sequence=1),

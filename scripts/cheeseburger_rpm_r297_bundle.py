@@ -610,12 +610,13 @@ def parse_jsonl(path: Path, raw_path: Path | None = None) -> dict[str, Any]:
         raw_verified and arrival["single_boot"] and
         arrival["first_sequence"] == 1 and window_lossless)
     synthetic = bool(parsed.get("synthetic", False))
-    raw_ok = True if raw_path is None else raw_verified
+    raw_mismatch = bool(any(
+        b in blocks for b in ("raw_jsonl_mismatch",)))
     diagnostic_complete = bool(
         parsed.get("diagnostic_complete") and arrival["single_boot"] and
         arrival["arrival_monotonic"] and
         not arrival["conflicting_duplicates"] and
-        not payload_errors and raw_ok)
+        not payload_errors and not raw_mismatch)
     transport_accept = bool(diagnostic_complete and raw_verified and not synthetic)
     result = {
         "schema": 2,
