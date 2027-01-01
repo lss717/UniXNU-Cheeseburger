@@ -379,6 +379,43 @@ def _write_event(handle, event, **fields):
     handle.flush()
 
 
+def _usb_tail_frame_status(buffer):
+    """Classify the single frame left in the decoder when capture stops.
+
+    The caller may only read the bytes needed to complete this already-started
+    frame.  In particular, a valid header packet is never permission to consume
+    another following frame.  Return ``(state, needed, reason)`` where state is
+    one of ``empty``, ``partial``, ``complete`` and ``invalid``.
+    """
+    data = bytes(buffer)
+    if not data:
+        return "empty", 0, None
+    if len(data) < len(USB_MAGIC):
+        if USB_MAGIC.startswith(data):
+            return "partial", len(USB_MAGIC) - len(data), None
+        return "invalid", 0, "tail_not_uxnl_prefix"
+    if data[:len(USB_MAGIC)] != USB_MAGIC:
+        return "invalid", 0, "tail_not_uxnl_prefix"
+    if len(data) < USB_HEADER:
+        return "partial", USB_HEADER - len(data), None
+    version, header_size = struct.unpack_from("<HH", data, 4)
+    if version != USB_VERSION:
+        return "invalid", 0, "tail_version_mismatch"
+    if header_size != USB_HEADER:
+        return "invalid", 0, "tail_header_size_invalid"
+    length = struct.unpack_from("<H", data, 24)[0]
+    if length > USB_MAX_PAYLOAD:
+        return "invalid", 0, "tail_payload_length_exceeded"
+    total = USB_HEADER + length
+    if len(data) < total:
+        return "partial", total - len(data), None
+    if len(data) > total:
+        return "invalid", 0, "tail_exceeds_declared_frame"
+    if parse_usb_frame(data) is None:
+        return "invalid", 0, "tail_crc_mismatch"
+    return "complete", 0, None
+
+
 def cmd_com(args):
     try:
         import serial
@@ -416,8 +453,45 @@ def cmd_com(args):
     opened_once = False
     resume_pending = False
     finish_frame_deadline = None
-    finish_frame_completed = False
     finish_frame_reason = None
+    finish_frame_error = None
+
+    def consume_records(records):
+        nonlocal captured_bytes, frames, last_valid, previous, resume_pending
+        for record in records:
+            frames += 1
+            printable = payload_text(record)
+            captured_bytes += len(printable)
+            text_handle.write(printable)
+            text_handle.flush()
+            received = time.time()
+            host_ms = int((time.monotonic() - start) * 1000)
+            row = json_row(record, received_at=received, host_ms=host_ms)
+            json_handle.write(json.dumps(row, sort_keys=True) + "\n")
+            json_handle.flush()
+            last_valid = time.monotonic()
+            boot = record["boot_id"]
+            sequence = record["sequence"]
+            dropped = record["dropped_bytes"]
+            if resume_pending:
+                expected = None if previous is None or previous["boot_id"] != boot else (previous["sequence"] + 1) & 0xFFFFFFFF
+                _write_event(event_handle, "resume-frame",
+                             port=serial_port, boot_id=boot, sequence=sequence,
+                             expected_sequence=expected, dropped_bytes=dropped)
+                resume_pending = False
+            if previous is None or previous["boot_id"] != boot:
+                print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
+            else:
+                expected = (previous["sequence"] + 1) & 0xFFFFFFFF
+                if sequence != expected or dropped != previous["dropped_bytes"]:
+                    print(
+                        f"USB COM gap: boot={boot:08x} seq={sequence} "
+                        f"expected={expected} dropped={dropped}",
+                        file=sys.stderr,
+                    )
+            previous = {"boot_id": boot, "sequence": sequence,
+                        "dropped_bytes": dropped}
+
     try:
         _write_event(event_handle, "capture-start", port=serial_port,
                      identity=args.identity, serial=serial_number)
@@ -448,68 +522,13 @@ def cmd_com(args):
             try:
                 device.dtr = True
                 device.rts = True
-                while True:
-                    now = time.monotonic()
-                    if now < deadline:
-                        pass
-                    elif (finish_frame_ms and finish_frame_deadline is None
-                          and decoder.has_partial_frame()):
-                        finish_frame_deadline = deadline + finish_frame_ms / 1000.0
-                        print(
-                            f"USB COM deadline reached with partial UXNL1 frame; "
-                            f"finishing for at most {finish_frame_ms} ms",
-                            file=sys.stderr,
-                        )
-                    elif (finish_frame_deadline is not None and not finish_frame_completed
-                          and now < finish_frame_deadline):
-                        pass
-                    else:
-                        if finish_frame_deadline is not None:
-                            finish_frame_reason = (
-                                "completed" if finish_frame_completed else "timeout")
-                        break
+                while time.monotonic() < deadline:
                     chunk = device.read(4096)
                     if chunk:
                         if raw_handle is not None:
                             raw_handle.write(chunk)
                             raw_handle.flush()
-                        completed_now = False
-                        for record in decoder.feed(chunk):
-                            completed_now = True
-                            frames += 1
-                            printable = payload_text(record)
-                            captured_bytes += len(printable)
-                            text_handle.write(printable)
-                            text_handle.flush()
-                            received = time.time()
-                            host_ms = int((time.monotonic() - start) * 1000)
-                            row = json_row(record, received_at=received, host_ms=host_ms)
-                            json_handle.write(json.dumps(row, sort_keys=True) + "\n")
-                            json_handle.flush()
-                            last_valid = time.monotonic()
-                            boot = record["boot_id"]
-                            sequence = record["sequence"]
-                            dropped = record["dropped_bytes"]
-                            if resume_pending:
-                                expected = None if previous is None or previous["boot_id"] != boot else (previous["sequence"] + 1) & 0xFFFFFFFF
-                                _write_event(event_handle, "resume-frame",
-                                             port=serial_port, boot_id=boot, sequence=sequence,
-                                             expected_sequence=expected, dropped_bytes=dropped)
-                                resume_pending = False
-                            if previous is None or previous["boot_id"] != boot:
-                                print(f"USB COM boot={boot:08x} seq={sequence}", file=sys.stderr)
-                            else:
-                                expected = (previous["sequence"] + 1) & 0xFFFFFFFF
-                                if sequence != expected or dropped != previous["dropped_bytes"]:
-                                    print(
-                                        f"USB COM gap: boot={boot:08x} seq={sequence} "
-                                        f"expected={expected} dropped={dropped}",
-                                        file=sys.stderr,
-                                    )
-                            previous = {"boot_id": boot, "sequence": sequence,
-                                        "dropped_bytes": dropped}
-                        if finish_frame_deadline is not None and completed_now:
-                            finish_frame_completed = True
+                        consume_records(decoder.feed(chunk))
                     now = time.monotonic()
                     if args.frame_timeout and now - last_valid >= args.frame_timeout and now - last_alarm >= args.frame_timeout:
                         last_alarm = now
@@ -524,6 +543,97 @@ def cmd_com(args):
                                                                    fallback=serial_port)
                             if resolved is None or resolved != serial_port:
                                 raise serial.SerialException(reason or f"port changed to {resolved}")
+
+                # Deadline reached.  Never enter a new frame.  If the last read
+                # ended in the middle of an already-started frame, finish only
+                # the exact bytes that frame declares, within a bounded grace.
+                if decoder.buffer:
+                    status, need, reason = _usb_tail_frame_status(decoder.buffer)
+                    if status == "partial" and finish_frame_ms:
+                        finish_frame_deadline = time.monotonic() + finish_frame_ms / 1000.0
+                        print(
+                            f"USB COM deadline reached with partial UXNL1 frame; "
+                            f"finishing for at most {finish_frame_ms} ms",
+                            file=sys.stderr,
+                        )
+                        _write_event(event_handle, "capture-tail", status="start",
+                                     buffered_bytes=len(decoder.buffer), need_bytes=need)
+                        while True:
+                            status, need, reason = _usb_tail_frame_status(decoder.buffer)
+                            if status == "complete":
+                                parsed = parse_usb_frame(decoder.buffer)
+                                if parsed is None:
+                                    finish_frame_reason = "tail_crc_mismatch"
+                                    finish_frame_error = finish_frame_reason
+                                else:
+                                    record, used = parsed
+                                    if used != len(decoder.buffer):
+                                        finish_frame_reason = "tail_exceeds_declared_frame"
+                                        finish_frame_error = finish_frame_reason
+                                    else:
+                                        del decoder.buffer[:used]
+                                        consume_records([record])
+                                        finish_frame_reason = "completed"
+                                break
+                            if status == "invalid":
+                                finish_frame_reason = reason
+                                finish_frame_error = reason
+                                break
+                            if status != "partial":
+                                finish_frame_reason = "tail_unexpected_state"
+                                finish_frame_error = finish_frame_reason
+                                break
+                            now = time.monotonic()
+                            if now >= finish_frame_deadline:
+                                finish_frame_reason = "timeout"
+                                finish_frame_error = "bounded_frame_timeout"
+                                break
+                            try:
+                                # read(size) is the central bound: do not ask for
+                                # bytes past this frame's declared end.
+                                chunk = device.read(need)
+                            except (serial.SerialException, OSError) as error:
+                                _write_event(event_handle, "disconnect", port=serial_port,
+                                             error=str(error), phase="bounded-frame-finish",
+                                             boot_id=None if previous is None else previous["boot_id"],
+                                             sequence=None if previous is None else previous["sequence"])
+                                finish_frame_reason = "disconnect"
+                                finish_frame_error = "bounded_frame_disconnect"
+                                break
+                            if chunk:
+                                if raw_handle is not None:
+                                    raw_handle.write(chunk)
+                                    raw_handle.flush()
+                                if len(chunk) > need:
+                                    finish_frame_reason = "tail_overread"
+                                    finish_frame_error = finish_frame_reason
+                                    break
+                                decoder.buffer.extend(chunk)
+                            else:
+                                time.sleep(min(0.01, max(0.0, finish_frame_deadline - time.monotonic())))
+                        _write_event(event_handle, "capture-tail",
+                                     status="completed" if finish_frame_reason == "completed" else "failed",
+                                     reason=finish_frame_reason,
+                                     buffered_bytes=len(decoder.buffer))
+                    elif status == "complete":
+                        parsed = parse_usb_frame(decoder.buffer)
+                        if parsed is not None:
+                            record, used = parsed
+                            del decoder.buffer[:used]
+                            consume_records([record])
+                            finish_frame_reason = "completed"
+                        else:
+                            finish_frame_reason = "tail_crc_mismatch"
+                            finish_frame_error = finish_frame_reason
+                    elif status == "partial":
+                        _write_event(event_handle, "capture-tail", status="not-attempted",
+                                     reason="finish-frame-ms-zero",
+                                     buffered_bytes=len(decoder.buffer), need_bytes=need)
+                    else:
+                        _write_event(event_handle, "capture-tail", status="invalid",
+                                     reason=reason, buffered_bytes=len(decoder.buffer))
+                        finish_frame_reason = reason
+                        finish_frame_error = reason
             except (serial.SerialException, OSError) as error:
                 _write_event(event_handle, "disconnect", port=serial_port, error=str(error),
                              boot_id=None if previous is None else previous["boot_id"],
@@ -549,12 +659,22 @@ def cmd_com(args):
                     device.close()
                 except Exception:
                     pass
+                if finish_frame_error:
+                    print(
+                        f"USB COM bounded frame finish: {finish_frame_reason}; "
+                        f"decoder_buffer={len(decoder.buffer)} bytes at stop",
+                        file=sys.stderr,
+                    )
+                    raise ValueError(
+                        f"bounded frame finish failed: {finish_frame_error}; "
+                        "all raw bytes preserved"
+                    )
                 if time.monotonic() < deadline:
                     new_port, reason = resolve_target_port(args.identity, serial_number,
                                                            fallback=serial_port)
                     if new_port:
                         serial_port = new_port
-        if finish_frame_deadline is not None:
+        if finish_frame_reason:
             print(
                 f"USB COM bounded frame finish: {finish_frame_reason}; "
                 f"decoder_buffer={len(decoder.buffer)} bytes at stop",
@@ -568,7 +688,6 @@ def cmd_com(args):
             raw_handle.close()
     print(f"captured {frames} UXNL1 frame(s), {captured_bytes} payload bytes -> {output}",
           file=sys.stderr)
-
 
 def cmd_decode(args):
     data = Path(args.input).read_bytes()

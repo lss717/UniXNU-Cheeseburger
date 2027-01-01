@@ -27,7 +27,7 @@ python ./unixnu log com COM11 --seconds 180 --identity 1209:0001 --reconnect `
   --raw-output E:\WindowsData\Project\ios16\img\ab-runs\r253-ondevice\com.raw
 ```
 
-`--finish-frame-ms 1500` 只在 180 秒截止且当前确有未完成 UXNL1 帧时，最多再等 1.5 秒收完当前帧；超时则保留原尾部并让严格验收失败。它不删除尾字节、不修复 `dropped_bytes`，也不把不完整采集改判 lossless。
+`--finish-frame-ms 1500` 只在 180 秒截止且当前确有未完成 UXNL1 帧时，最多再等 1.5 秒，并且只补当前帧头部与载荷所缺字节；不会继续开启下一帧。无半帧立即结束；超时、断链、非法长度或 CRC 会明确失败并保留全部原始字节，让严格验收失败。它不删除尾字节、不修复 `dropped_bytes`，也不把不完整采集改判 lossless。
 
 保留：
 

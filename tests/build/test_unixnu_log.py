@@ -275,68 +275,261 @@ class UsbFrameTests(unittest.TestCase):
         list(decoder.feed(frame[12:]))
         self.assertFalse(decoder.has_partial_frame())
 
-    def _run_fake_capture(self, chunks, finish_ms, seconds=0.05):
+    def _run_fake_capture(self, chunks, finish_ms, seconds=0.01, *,
+                          read_delay=0.02, max_read=None, honor_size=True,
+                          reconnect=False):
         class FakeSerialException(Exception):
             pass
+
+        class FakeClock:
+            def __init__(self):
+                self.now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+            def time(self):
+                return 1700000000.0 + self.now
+
+            def sleep(self, seconds):
+                self.now += max(0.0, seconds)
+
+        clock = FakeClock()
 
         class FakeSerial:
             def __init__(self, *args, **kwargs):
                 self.dtr = False
                 self.rts = False
                 self.index = 0
+                self.pending = bytearray()
+                self.read_sizes = []
 
             def read(self, size):
-                time.sleep(0.04)
-                if self.index >= len(chunks):
+                self.read_sizes.append(size)
+                clock.now += read_delay
+                if not self.pending:
+                    if self.index >= len(chunks):
+                        return b""
+                    item = chunks[self.index]
+                    self.index += 1
+                    if item == "raise-transport":
+                        raise FakeSerialException("gone")
+                    if isinstance(item, Exception):
+                        raise item
+                    self.pending.extend(item)
+                if not self.pending:
                     return b""
-                chunk = chunks[self.index]
-                self.index += 1
-                return chunk
+                limit = size if honor_size else len(self.pending)
+                if max_read is not None:
+                    limit = min(limit, max_read)
+                count = min(limit, len(self.pending))
+                result = bytes(self.pending[:count])
+                del self.pending[:count]
+                return result
 
             def close(self):
                 pass
 
+        serial_instances = []
+
+        def serial_factory(*args, **kwargs):
+            instance = FakeSerial(*args, **kwargs)
+            serial_instances.append(instance)
+            return instance
+
         fake_serial = types.SimpleNamespace(
-            Serial=FakeSerial, SerialException=FakeSerialException)
+            Serial=serial_factory, SerialException=FakeSerialException)
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             output = base / "live.log"
             raw = base / "live.bin"
+            events = base / "live.log.events.jsonl"
             args = types.SimpleNamespace(
                 port="COMFAKE", seconds=seconds, output=output, raw_output=raw,
-                identity=None, serial=None, reconnect=False, frame_timeout=0,
+                identity="1209:0001" if reconnect else None,
+                serial="fake" if reconnect else None,
+                reconnect=reconnect, frame_timeout=0,
                 finish_frame_ms=finish_ms)
             stderr = io.StringIO()
-            with mock.patch.dict(sys.modules, {"serial": fake_serial}), \
+            error = None
+            with mock.patch.object(unixnu_log, "time", clock), \
+                    mock.patch.object(unixnu_log, "resolve_target_port",
+                                      side_effect=AssertionError("unexpected port resolution")), \
+                    mock.patch.dict(sys.modules, {"serial": fake_serial}), \
                     mock.patch("sys.stderr", stderr):
-                unixnu_log.cmd_com(args)
-            return (output.read_bytes(), raw.read_bytes(),
-                    output.with_name(output.name + ".jsonl").read_text(),
-                    stderr.getvalue())
+                try:
+                    unixnu_log.cmd_com(args)
+                except Exception as caught:
+                    error = caught
+            event_rows = []
+            if events.exists():
+                event_rows = [json.loads(line) for line in events.read_text().splitlines() if line]
+            serial_instance = serial_instances[-1] if serial_instances else None
+            return types.SimpleNamespace(
+                output=output.read_bytes(), raw=raw.read_bytes(),
+                sidecar=output.with_name(output.name + ".jsonl").read_text(),
+                stderr=stderr.getvalue(), error=error, events=event_rows,
+                read_sizes=[] if serial_instance is None else serial_instance.read_sizes,
+                pending_bytes=0 if serial_instance is None else len(serial_instance.pending),
+            )
 
-    def test_bounded_finish_completes_partial_frame_at_frame_boundary(self):
+    def test_bounded_finish_completes_at_every_frame_split_point(self):
         frame = unixnu_log.pack_usb_frame({
             "boot_id": 0x1234, "sequence": 7, "payload": b"complete"})
-        output, raw, sidecar, stderr = self._run_fake_capture(
-            [frame[:13], b"", frame[13:]], finish_ms=500, seconds=0.05)
-        self.assertEqual(raw, frame)
-        self.assertEqual(output, b"complete")
-        rows = [json.loads(line) for line in sidecar.splitlines()]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["sequence"], 7)
-        self.assertIn("bounded frame finish: completed", stderr)
+        for split in range(1, len(frame)):
+            with self.subTest(split=split):
+                result = self._run_fake_capture(
+                    [frame[:split], frame[split:]], finish_ms=500,
+                    read_delay=0.02, seconds=0.01)
+                self.assertIsNone(result.error)
+                self.assertEqual(result.raw, frame)
+                self.assertEqual(result.output, b"complete")
+                rows = [json.loads(line) for line in result.sidecar.splitlines()]
+                self.assertEqual([row["sequence"] for row in rows], [7])
+                self.assertIn("bounded frame finish: completed", result.stderr)
+
+    def test_partial_header_reads_only_header_bytes_then_payload_bytes(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 8, "payload": b"12345678"})
+        result = self._run_fake_capture(
+            [frame[:1], frame[1:]], finish_ms=500,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.raw, frame)
+        self.assertEqual(result.output, b"12345678")
+        self.assertEqual(result.read_sizes, [4096, 3, 28, 8])
+
+    def test_continuous_stream_stops_at_current_frame_end(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 9, "payload": b"first"})
+        next_frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 10, "payload": b"must-not-be-read"})
+        result = self._run_fake_capture(
+            [frame[:13], frame[13:] + next_frame], finish_ms=500,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.raw, frame)
+        self.assertEqual(result.output, b"first")
+        self.assertEqual(result.read_sizes, [4096, unixnu_log.USB_HEADER - 13,
+                                             len(frame) - unixnu_log.USB_HEADER])
+        self.assertEqual(result.pending_bytes, len(next_frame))
+        self.assertNotIn(next_frame, result.raw)
+
+    def test_partial_without_finish_never_reads_beyond_deadline(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 10, "payload": b"deferred"})
+        partial = frame[:13]
+        result = self._run_fake_capture(
+            [partial, frame[13:]], finish_ms=0,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.raw, partial)
+        self.assertEqual(result.output, b"")
+        self.assertEqual(result.read_sizes, [4096])
+        tail = [row for row in result.events if row["event"] == "capture-tail"][-1]
+        self.assertEqual(tail["status"], "not-attempted")
+        self.assertEqual(tail["need_bytes"], unixnu_log.USB_HEADER - len(partial))
+
+    def test_bounded_finish_accepts_short_reads(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 11, "payload": b"short-read"})
+        result = self._run_fake_capture(
+            [frame[:13], frame[13:]], finish_ms=500, read_delay=0.02,
+            seconds=0.01, max_read=5)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.raw, frame)
+        self.assertEqual(result.output, b"short-read")
+        self.assertGreater(len([size for size in result.read_sizes if size < 4096]), 1)
+
+    def test_no_partial_frame_stops_without_draining_serial(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 12, "payload": b"whole"})
+        result = self._run_fake_capture(
+            [frame, b"queued-next"], finish_ms=500,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.raw, frame)
+        self.assertEqual(result.output, b"whole")
+        self.assertEqual(result.read_sizes, [4096])
 
     def test_bounded_finish_timeout_preserves_partial_raw_bytes(self):
         frame = unixnu_log.pack_usb_frame({
-            "boot_id": 0x1234, "sequence": 8, "payload": b"late"})
+            "boot_id": 0x1234, "sequence": 13, "payload": b"late"})
         partial = frame[:17]
-        output, raw, sidecar, stderr = self._run_fake_capture(
-            [partial, b"", b"", b"", b"", b"", b""],
-            finish_ms=100, seconds=0.05)
-        self.assertEqual(raw, partial)
-        self.assertEqual(output, b"")
-        self.assertEqual(sidecar, "")
-        self.assertIn("bounded frame finish: timeout", stderr)
+        result = self._run_fake_capture(
+            [partial, b"", b""], finish_ms=20,
+            read_delay=0.01, seconds=0.01)
+        self.assertIsInstance(result.error, ValueError)
+        self.assertIn("bounded_frame_timeout", str(result.error))
+        self.assertEqual(result.raw, partial)
+        self.assertEqual(result.output, b"")
+        self.assertEqual(result.sidecar, "")
+        self.assertIn("bounded frame finish: timeout", result.stderr)
+        tail = [row for row in result.events if row["event"] == "capture-tail"][-1]
+        self.assertEqual(tail["status"], "failed")
+        self.assertEqual(tail["reason"], "timeout")
+
+    def test_bounded_finish_transport_disconnect_is_explicit_and_no_retry(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 15, "payload": b"disconnect"})
+        partial = frame[:13]
+        result = self._run_fake_capture(
+            [partial, "raise-transport"], finish_ms=500,
+            read_delay=0.02, seconds=0.01, reconnect=True)
+        self.assertIsInstance(result.error, ValueError)
+        self.assertIn("bounded_frame_disconnect", str(result.error))
+        self.assertEqual(result.raw, partial)
+        self.assertEqual(result.output, b"")
+        self.assertEqual(result.sidecar, "")
+        disconnected = [row for row in result.events if row["event"] == "disconnect"]
+        self.assertEqual(len(disconnected), 1)
+        self.assertEqual(disconnected[0]["phase"], "bounded-frame-finish")
+
+    def test_bounded_finish_rejects_bad_length_and_preserves_raw(self):
+        good = bytearray(unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 16, "payload": b"bad-length"}))
+        bad = bytearray(good[:32])
+        bad[24:26] = (1985).to_bytes(2, "little")
+        bad = bytes(bad)
+        result = self._run_fake_capture(
+            [bad[:26], bad[26:]], finish_ms=500,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsInstance(result.error, ValueError)
+        self.assertIn("tail_payload_length_exceeded", str(result.error))
+        self.assertEqual(result.raw, bad)
+        self.assertEqual(result.output, b"")
+        tail = [row for row in result.events if row["event"] == "capture-tail"][-1]
+        self.assertEqual(tail["reason"], "tail_payload_length_exceeded")
+
+    def test_bounded_finish_rejects_crc_and_preserves_full_corrupt_frame(self):
+        frame = bytearray(unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 17, "payload": b"bad-crc"}))
+        frame[-1] ^= 0x01
+        corrupt = bytes(frame)
+        result = self._run_fake_capture(
+            [corrupt[:13], corrupt[13:]], finish_ms=500,
+            read_delay=0.02, seconds=0.01)
+        self.assertIsInstance(result.error, ValueError)
+        self.assertIn("tail_crc_mismatch", str(result.error))
+        self.assertEqual(result.raw, corrupt)
+        self.assertEqual(result.output, b"")
+        self.assertEqual(result.sidecar, "")
+        tail = [row for row in result.events if row["event"] == "capture-tail"][-1]
+        self.assertEqual(tail["reason"], "tail_crc_mismatch")
+
+    def test_bounded_finish_rejects_reads_beyond_current_frame(self):
+        frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 18, "payload": b"overread"})
+        next_frame = unixnu_log.pack_usb_frame({
+            "boot_id": 0x1234, "sequence": 19, "payload": b"next"})
+        stream = frame[13:] + next_frame
+        result = self._run_fake_capture(
+            [frame[:13], stream], finish_ms=500, read_delay=0.02,
+            seconds=0.01, honor_size=False)
+        self.assertIsInstance(result.error, ValueError)
+        self.assertIn("tail_overread", str(result.error))
+        self.assertEqual(result.raw, frame[:13] + stream)
+        self.assertEqual(result.output, b"")
 
 
 class DebugDisplayControlTests(unittest.TestCase):
