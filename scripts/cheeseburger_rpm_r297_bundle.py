@@ -391,104 +391,283 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
     }
 
 
-def parse_jsonl(path: Path) -> dict[str, Any]:
+def _frame_key(frame: dict[str, Any]) -> tuple:
+    payload = frame.get("payload", frame.get("_payload", b""))
+    return (int(frame.get("type", -1)), int(frame.get("flags", 0)),
+            int(frame.get("boot_id", 0)), int(frame.get("sequence", 0)),
+            int(frame.get("dropped_bytes", 0)), bytes(payload))
+
+
+def decode_jsonl_rows(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         row = json.loads(line)
+        payload_text = row.get("payload_b64", "")
+        try:
+            payload = base64.b64decode(payload_text, validate=True)
+        except Exception:
+            payload = b""
+            row["_payload_decode_error"] = True
         row["_line"] = line_number
+        row["_payload"] = payload
         rows.append(row)
-    if not rows:
-        return {"diagnostic_complete": False, "raw_capture_lossless": False,
-                "blockers": ["empty_jsonl"]}
+    return rows
 
-    boot_ids = {int(row.get("boot_id", 0)) for row in rows}
-    blockers: list[str] = []
-    if len(boot_ids) != 1 or 0 in boot_ids:
-        blockers.append("cross_boot_or_zero_boot_id")
-    boot_id = next(iter(boot_ids)) if len(boot_ids) == 1 else 0
 
+def parse_raw_exact(raw: bytes) -> tuple[list[dict[str, Any]], int, bool, str | None]:
+    """Parse a raw UTF-8-free UXNL1 stream from byte 0 with no skipped bytes.
+
+    parse_usb_frame verifies version, header length, payload length and the
+    outer CRC-16 for every record.  Exact consumption means no leading/trailing
+    junk or truncated tail is silently ignored.
+    """
+    frames: list[dict[str, Any]] = []
+    offset = 0
+    while offset < len(raw):
+        parsed = uxlog.parse_usb_frame(raw, offset)
+        if parsed is None:
+            return frames, offset, False, "invalid-or-truncated-frame"
+        frame, end = parsed
+        if end <= offset:
+            return frames, offset, False, "zero-length-progress"
+        frames.append(frame)
+        offset = end
+    return frames, offset, offset == len(raw), None
+
+
+def _analyze_arrival(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    boot_ids = sorted({int(r.get("boot_id", 0)) for r in rows})
+    single_boot = len(boot_ids) == 1 and boot_ids[0] != 0
     sequence_gaps: list[dict[str, int]] = []
-    duplicate_sequences: list[int] = []
-    dropped_samples: list[int] = []
-    previous_sequence: int | None = None
-    for row in sorted(rows, key=lambda r: (int(r.get("sequence", 0)), r["_line"])):
-        sequence = int(row.get("sequence", 0))
-        dropped_samples.append(int(row.get("dropped_bytes", 0)))
-        if previous_sequence is not None:
-            if sequence == previous_sequence:
-                duplicate_sequences.append(sequence)
-            elif sequence != ((previous_sequence + 1) & 0xFFFFFFFF):
-                sequence_gaps.append({"after": previous_sequence, "next": sequence,
-                                      "line": row["_line"]})
-        previous_sequence = sequence
+    out_of_order: list[dict[str, int]] = []
+    conflicting_duplicates: list[dict[str, Any]] = []
+    duplicate_identical: list[dict[str, Any]] = []
+    dropped_changes: list[dict[str, int]] = []
+    seen: dict[tuple[int, int], tuple] = {}
+    first_seq: int | None = None
+    last_seq: int | None = None
+    previous_boot: int | None = None
+    previous_seq: int | None = None
+    previous_dropped: int | None = None
+    contiguous = True
+    monotonic = True
+
+    for row in rows:
+        boot = int(row.get("boot_id", 0))
+        seq = int(row.get("sequence", 0))
+        dropped = int(row.get("dropped_bytes", 0))
+        key = _frame_key(row)
+        if first_seq is None:
+            first_seq = seq
+        if previous_seq is not None and previous_boot == boot and previous_dropped is not None and dropped != previous_dropped:
+            dropped_changes.append({"after": previous_seq, "next": seq,
+                                    "from": previous_dropped, "to": dropped,
+                                    "line": row.get("_line", 0)})
+        if previous_boot is not None and boot != previous_boot:
+            contiguous = False
+            monotonic = False
+            previous_seq = None
+            previous_dropped = None
+        known = seen.get((boot, seq))
+        if known is not None:
+            if known == key:
+                duplicate_identical.append({"sequence": seq, "line": row.get("_line", 0)})
+                continue
+            conflicting_duplicates.append({"sequence": seq, "line": row.get("_line", 0)})
+            monotonic = False
+            contiguous = False
+            continue
+        seen[(boot, seq)] = key
+        if previous_boot == boot and previous_seq is not None:
+            expected = (previous_seq + 1) & 0xFFFFFFFF
+            if seq != expected:
+                if seq < previous_seq:
+                    out_of_order.append({"after": previous_seq, "next": seq,
+                                         "line": row.get("_line", 0)})
+                    monotonic = False
+                else:
+                    sequence_gaps.append({"after": previous_seq, "next": seq,
+                                          "line": row.get("_line", 0)})
+                contiguous = False
+        previous_boot = boot
+        previous_seq = seq
+        previous_dropped = dropped
+        last_seq = seq
+
+    return {
+        "boot_ids": boot_ids,
+        "single_boot": single_boot,
+        "first_sequence": first_seq,
+        "last_sequence": last_seq,
+        "window_contiguous": contiguous,
+        "arrival_monotonic": monotonic,
+        "sequence_gaps": sequence_gaps,
+        "out_of_order": out_of_order,
+        "conflicting_duplicates": conflicting_duplicates,
+        "duplicate_identical": duplicate_identical,
+        "dropped_changes": dropped_changes,
+    }
+
+
+def parse_jsonl(path: Path, raw_path: Path | None = None) -> dict[str, Any]:
+    rows = decode_jsonl_rows(path)
+    if not rows:
+        return {"diagnostic_complete": False, "transport_accept": False,
+                "raw_verified": False, "blockers": ["empty_jsonl"]}
+
+    arrival = _analyze_arrival(rows)
+    blocks: list[str] = []
+    if not arrival["single_boot"]:
+        blocks.append("cross_boot_or_zero_boot_id")
+    if arrival["conflicting_duplicates"]:
+        blocks.append("conflicting_duplicate_sequence")
+    if not arrival["arrival_monotonic"]:
+        blocks.append("non_monotonic_arrival_order")
+    payload_errors = [r for r in rows if r.get("_payload_decode_error")]
+    if payload_errors:
+        blocks.append("payload_base64")
+
+    raw_verified = False
+    raw_report: dict[str, Any] = {
+        "provided": False,
+        "verified": False,
+        "exact_consumption": False,
+        "matches_jsonl": False,
+        "decoded_frames": 0,
+        "bytes": 0,
+    }
+    if raw_path is not None:
+        raw_bytes = raw_path.read_bytes()
+        raw_frames, consumed, raw_exact, raw_error = parse_raw_exact(raw_bytes)
+        normalized_json = [
+            {"type": int(r.get("type", 0)), "flags": int(r.get("flags", 0)),
+             "boot_id": int(r.get("boot_id", 0)),
+             "sequence": int(r.get("sequence", 0)),
+             "dropped_bytes": int(r.get("dropped_bytes", 0)),
+             "payload": bytes(r.get("_payload", b""))}
+            for r in rows
+        ]
+        matches = (len(raw_frames) == len(normalized_json) and
+                   all(_frame_key(a) == _frame_key(b)
+                       for a, b in zip(raw_frames, normalized_json)))
+        raw_verified = bool(raw_exact and matches and not raw_error)
+        raw_report.update({
+            "provided": True,
+            "verified": raw_verified,
+            "exact_consumption": bool(raw_exact),
+            "consumed_bytes": consumed,
+            "bytes": len(raw_bytes),
+            "decoded_frames": len(raw_frames),
+            "matches_jsonl": bool(matches),
+            "error": raw_error,
+        })
+        if raw_error:
+            blocks.append("raw_" + raw_error.replace("-", "_"))
+        if not raw_exact and not raw_error:
+            blocks.append("raw_not_exactly_consumed")
+        if not matches:
+            blocks.append("raw_jsonl_mismatch")
 
     bundle_rows = [r for r in rows
                    if int(r.get("type", 0)) == uxlog.FRAME_TYPE_RPM_BUNDLE]
-    payloads = []
+    payloads: list[bytes] = []
     for row in bundle_rows:
-        try:
-            payloads.append(base64.b64decode(row.get("payload_b64", ""), validate=True))
-        except Exception:
-            blockers.append("payload_base64")
-            payloads.append(b"")
+        if not row.get("_payload_decode_error"):
+            payloads.append(row.get("_payload", b""))
     unique_payloads = list(dict.fromkeys(payloads))
+    bundle_copy_sequences = [int(r.get("sequence", 0)) for r in bundle_rows]
     if not bundle_rows:
-        blockers.append("bundle_missing")
+        blocks.append("bundle_missing")
         parsed: dict[str, Any] = {
             "valid": False,
             "diagnostic_complete": False,
             "blockers": ["bundle_missing"],
         }
     elif len(unique_payloads) != 1:
-        blockers.append("multiple_conflicting_bundles")
-        parsed: dict[str, Any] = {"valid": False, "diagnostic_complete": False,
-                                  "blockers": ["multiple_conflicting_bundles"]}
+        blocks.append("multiple_conflicting_bundles")
+        parsed = {"valid": False, "diagnostic_complete": False,
+                  "blockers": ["multiple_conflicting_bundles"]}
     else:
-        chosen = next((row for row in bundle_rows
-                       if base64.b64decode(row.get("payload_b64", "")) == unique_payloads[0]),
-                      bundle_rows[0])
-        parsed = parse_bundle(unique_payloads[0], chosen)
-        blockers.extend(parsed.get("blockers", []))
+        chosen = next((r for r in bundle_rows
+                       if r.get("_payload", b"") == unique_payloads[0]), bundle_rows[0])
+        parsed = parse_bundle(unique_payloads[0], {
+            "type": int(chosen.get("type", 0)),
+            "flags": int(chosen.get("flags", 0)),
+            "boot_id": int(chosen.get("boot_id", 0)),
+            "sequence": int(chosen.get("sequence", 0)),
+        })
+        blocks.extend(parsed.get("blockers", []))
 
-    raw_lossless = (
-        not sequence_gaps and all(v == 0 for v in dropped_samples) and
-        not any(int(r.get("dropped_bytes", 0)) != 0 for r in rows))
+    dropped_samples = [int(r.get("dropped_bytes", 0)) for r in rows]
+    window_lossless = bool(
+        arrival["window_contiguous"] and arrival["arrival_monotonic"] and
+        not arrival["conflicting_duplicates"] and arrival["single_boot"] and
+        arrived_zero(dropped_samples))
+    raw_capture_lossless = bool(raw_verified and window_lossless)
+    full_boot_capture = bool(
+        raw_verified and arrival["single_boot"] and
+        arrival["first_sequence"] == 1 and window_lossless)
+    synthetic = bool(parsed.get("synthetic", False))
+    raw_ok = True if raw_path is None else raw_verified
+    diagnostic_complete = bool(
+        parsed.get("diagnostic_complete") and arrival["single_boot"] and
+        arrival["arrival_monotonic"] and
+        not arrival["conflicting_duplicates"] and
+        not payload_errors and raw_ok)
+    transport_accept = bool(diagnostic_complete and raw_verified and not synthetic)
     result = {
-        "schema": 1,
-        "boot_id": boot_id,
-        "boot_ids": sorted(boot_ids),
+        "schema": 2,
+        "boot_id": arrival["boot_ids"][0] if arrival["single_boot"] else 0,
+        "boot_ids": arrival["boot_ids"],
         "row_count": len(rows),
-        "bundle_count": len(bundle_rows),
-        "unique_bundle_count": len(unique_payloads),
-        "sequence_gaps": sequence_gaps,
-        "duplicate_sequences": duplicate_sequences,
+        "first_sequence": arrival["first_sequence"],
+        "last_sequence": arrival["last_sequence"],
+        "window_contiguous": arrival["window_contiguous"],
+        "arrival_monotonic": arrival["arrival_monotonic"],
+        "full_boot_capture_from_sequence_1": full_boot_capture,
+        "capture_window_lossless": window_lossless,
+        "raw_capture_lossless": raw_capture_lossless,
+        "raw_verified": raw_verified,
+        "raw": raw_report,
+        "sequence_gaps": arrival["sequence_gaps"],
+        "out_of_order": arrival["out_of_order"],
+        "duplicate_identical": arrival["duplicate_identical"],
+        "conflicting_duplicates": arrival["conflicting_duplicates"],
         "dropped_min": min(dropped_samples),
         "dropped_max": max(dropped_samples),
-        "raw_capture_lossless": bool(raw_lossless),
-        "diagnostic_complete": bool(parsed.get("diagnostic_complete")) and
-                               "cross_boot_or_zero_boot_id" not in blockers,
-        "blockers": sorted(set(blockers)),
+        "dropped_changes": arrival["dropped_changes"],
+        "bundle_count": len(bundle_rows),
+        "bundle_copy_sequences": bundle_copy_sequences,
+        "unique_bundle_count": len(unique_payloads),
+        "synthetic": synthetic,
+        "diagnostic_complete": diagnostic_complete,
+        "transport_accept": transport_accept,
+        "blockers": sorted(set(blocks)),
         "bundle": parsed,
         "scope": "diagnostic correlation only; never proves remote reset or AP FIFO exclusion",
     }
     return result
 
 
+def arrived_zero(samples: list[int]) -> bool:
+    return bool(samples) and all(value == 0 for value in samples)
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jsonl", type=Path, required=True)
+    parser.add_argument("--raw", type=Path,
+                        help="exact raw UXNL1 byte stream for CRC/order verification")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    result = parse_jsonl(args.jsonl)
+    result = parse_jsonl(args.jsonl, args.raw)
     text = json.dumps(result, indent=2, sort_keys=True) + "\n"
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(text, encoding="utf-8")
     print(text, end="")
-    return 0 if (result.get("diagnostic_complete") and
-                 not result.get("bundle", {}).get("synthetic")) else 1
+    return 0 if result.get("transport_accept") else 1
 
 
 if __name__ == "__main__":

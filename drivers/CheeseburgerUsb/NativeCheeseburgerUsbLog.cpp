@@ -60,6 +60,8 @@ uint8_t payloadScratch[MaxPayload];
 uint8_t inFlight[FrameMax];
 unsigned inFlightLength;
 uint32_t inFlightSequence;
+uint32_t inFlightType;
+uint32_t inFlightSession;
 bool inFlightActive;
 uint64_t lastStatusUs;
 uint32_t pollCount;
@@ -362,6 +364,26 @@ char *appendU64(char *out,uint64_t value) {
     while(count)*out++=digits[--count];
     return out;
 }
+inline uint32_t consoleSession() {
+    return __atomic_load_n(&cheeseburger_usb_console_diag[12],__ATOMIC_ACQUIRE);
+}
+void appendRpmBundleDiag(char *&p,uint64_t nowUs) {
+    (void)nowUs;
+    const CheeseburgerUsbRpmBundleDiag d=
+        CheeseburgerUsbRpmBundleSnapshot(&rpmBundleCore);
+    p=appendText(p," rpmb=st");p=appendU32(p,d.Accepted);
+    p=appendText(p,",fl");p=appendU32(p,d.Failure);
+    p=appendText(p,",of");p=appendU32(p,d.Offers);
+    p=appendText(p,",ac");p=appendU32(p,d.Accepts);
+    p=appendText(p,",rj");p=appendU32(p,d.Rejects);
+    p=appendText(p,",sb");p=appendU32(p,d.Submitted);
+    p=appendText(p,",rt");p=appendU32(p,d.Retries);
+    p=appendText(p,",tx");p=appendU32(p,d.TxComplete);
+    p=appendText(p,",tf");p=appendU32(p,d.TxFail);
+    p=appendText(p,",ef");p=appendU32(p,d.EncodeFail);
+    p=appendText(p,",ls");p=appendU32(p,d.LastSequence);
+    p=appendText(p,",se");p=appendU32(p,d.SessionReady);
+}
 char *appendHex32(char *out,uint32_t value) {
     static const char hex[]="0123456789abcdef";
     for(int shift=28;shift>=0;shift-=4)*out++=hex[(value>>shift)&15];
@@ -606,7 +628,9 @@ bool buildLogFrame(uint64_t nowUs,uint64_t timeoutNanos) {
         static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),
         payloadScratch,prefix+length);
     if(!encoded)return false;
-    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;inFlightActive=true;
+    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;
+    inFlightType=UNIXNU_LOG_USB_TYPE_LOG;inFlightSession=consoleSession();
+    inFlightActive=true;
     __atomic_store_n(&nextSequence,seq+1,__ATOMIC_RELEASE);
     putSnapshot(2,makeBootId());putSnapshot(3,seq);putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     bumpSnapshot();
@@ -625,7 +649,9 @@ bool popMarker(uint64_t nowUs) {
         static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),
         record.text,record.length);
     if(!encoded)return false;
-    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;inFlightActive=true;
+    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;
+    inFlightType=UNIXNU_LOG_USB_TYPE_MARKER;inFlightSession=consoleSession();
+    inFlightActive=true;
     __atomic_store_n(&nextSequence,seq+1,__ATOMIC_RELEASE);
     putSnapshot(2,makeBootId());putSnapshot(3,seq);putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     bumpSnapshot();
@@ -657,6 +683,7 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     p=appendText(p," evt=");p=appendU32(p,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     p=appendText(p," op=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_panic_snapshot[8],__ATOMIC_RELAXED));
     p=appendText(p," sess=");p=appendU32(p,__atomic_load_n(&cheeseburger_usb_panic_snapshot[5],__ATOMIC_RELAXED));
+    appendRpmBundleDiag(p,nowUs);
     p=appendText(p," cd=");
     for(unsigned i=0;i<8;++i)p=appendHex32(p,__atomic_load_n(&cheeseburger_usb_console_diag[i],__ATOMIC_RELAXED));
     p=appendText(p," cs=");p=appendU64(p,cpuSummaryUs);
@@ -680,7 +707,9 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
         UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,
         static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),payloadScratch,length);
     if(!encoded)return false;
-    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;inFlightActive=true;
+    inFlightLength=static_cast<unsigned>(encoded);inFlightSequence=seq;
+    inFlightType=UNIXNU_LOG_USB_TYPE_STATUS;inFlightSession=consoleSession();
+    inFlightActive=true;
     __atomic_store_n(&nextSequence,seq+1,__ATOMIC_RELEASE);
     putSnapshot(2,makeBootId());putSnapshot(3,seq);putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     bumpSnapshot();
@@ -724,6 +753,7 @@ extern "C" void ml_usb_console_arm(bool armed) {
     __atomic_store_n(&logArmed,armed?1u:0u,__ATOMIC_RELEASE);
 }
 extern "C" void ml_usb_console_set_enabled(bool enabled) {
+    if(!enabled)CheeseburgerUsbRpmBundleOnSessionLost(&rpmBundleCore);
     __atomic_store_n(&txEnabled,enabled?1u:0u,__ATOMIC_RELEASE);
 }
 extern "C" void ml_usb_console_marker(uint32_t code,const char *text,unsigned length) {
@@ -734,10 +764,11 @@ extern "C" void ml_usb_console_debug_cal_offer(uint32_t present,
                                                  unsigned length) {
     (void)CheeseburgerUsbDebugCalOffer(&debugCalCore,present,envelope,length);
 }
-extern "C" void ml_usb_console_rpm_bundle_offer(uint32_t present,
-                                                 const void *bundle,
-                                                 unsigned length) {
-    if(present)(void)CheeseburgerUsbRpmBundleOffer(&rpmBundleCore,bundle,length);
+extern "C" int ml_usb_console_rpm_bundle_offer(uint32_t present,
+                                              const void *bundle,
+                                              unsigned length) {
+    return static_cast<int>(CheeseburgerUsbRpmBundleOffer(
+        &rpmBundleCore,present,bundle,length));
 }
 extern "C" uint32_t unixnu_log_boot_id(void) { return makeBootId(); }
 extern "C" uint64_t unixnu_log_monotonic_ticks(void) { return nowTicks(); }
@@ -833,33 +864,8 @@ extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) 
         if(!encoded)return 0;
         inFlightLength=static_cast<unsigned>(encoded);
         inFlightSequence=seq;
-        inFlightActive=true;
-        __atomic_store_n(&nextSequence,seq+1u,__ATOMIC_RELEASE);
-        putSnapshot(2,makeBootId());putSnapshot(3,seq);
-        putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
-        bumpSnapshot();
-        if(inFlightLength>capacity)return 0;
-        memcpy(destination,inFlight,inFlightLength);
-        return inFlightLength;
-    }
-    size_t rpmBundleLength=0u;
-    const int rpmBundleResult=CheeseburgerUsbRpmBundleBuildNext(
-        &rpmBundleCore,payloadScratch,MaxPayload,&rpmBundleLength);
-    if(rpmBundleResult>0) {
-        uint64_t dropped=__atomic_load_n(&lockDrops,__ATOMIC_RELAXED);
-        if(lockRing()) {
-            dropped+=ring.dropped_bytes;
-            unlockRing();
-        }
-        const uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
-        const size_t encoded=unixnu_log_encode_usb(
-            inFlight,sizeof(inFlight),UNIXNU_LOG_USB_TYPE_RPM_BUNDLE,
-            UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,
-            static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),
-            payloadScratch,rpmBundleLength);
-        if(!encoded)return 0;
-        inFlightLength=static_cast<unsigned>(encoded);
-        inFlightSequence=seq;
+        inFlightType=UNIXNU_LOG_USB_TYPE_DEBUG_CAL;
+        inFlightSession=consoleSession();
         inFlightActive=true;
         __atomic_store_n(&nextSequence,seq+1u,__ATOMIC_RELEASE);
         putSnapshot(2,makeBootId());putSnapshot(3,seq);
@@ -871,6 +877,50 @@ extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) 
     }
     const uint64_t now=nowTicks();
     const uint64_t nowUs=ticksToUs(now);
+    const uint8_t *bundlePayload=nullptr;
+    size_t bundleLength=0u;
+    uint32_t bundleRetry=0u;
+    if(CheeseburgerUsbRpmBundleSelect(&rpmBundleCore,nowUs,&bundlePayload,
+                                      &bundleLength,&bundleRetry)) {
+        if(capacity<UNIXNU_LOG_USB_HEADER_BYTES+bundleLength) {
+            CheeseburgerUsbRpmBundleRecordFailure(
+                &rpmBundleCore,CHEESEBURGER_RPM_BUNDLE_FAIL_CAPACITY);
+        } else {
+            uint64_t dropped=__atomic_load_n(&lockDrops,__ATOMIC_RELAXED);
+            if(lockRing()) {
+                dropped+=ring.dropped_bytes;
+                unlockRing();
+            }
+            const uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
+            const size_t encoded=unixnu_log_encode_usb(
+                inFlight,sizeof(inFlight),UNIXNU_LOG_USB_TYPE_RPM_BUNDLE,
+                UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,
+                static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),
+                bundlePayload,bundleLength);
+            if((encoded>0u)&&(encoded<=sizeof(inFlight))&&
+               CheeseburgerUsbRpmBundleCommit(&rpmBundleCore,seq,nowUs,bundleRetry)) {
+                inFlightLength=static_cast<unsigned>(encoded);
+                inFlightSequence=seq;
+                inFlightType=UNIXNU_LOG_USB_TYPE_RPM_BUNDLE;
+                inFlightSession=consoleSession();
+                inFlightActive=true;
+                __atomic_store_n(&nextSequence,seq+1u,__ATOMIC_RELEASE);
+                putSnapshot(2,makeBootId());putSnapshot(3,seq);
+                putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
+                bumpSnapshot();
+                if(inFlightLength>capacity)return 0;
+                memcpy(destination,inFlight,inFlightLength);
+                return inFlightLength;
+            }
+            CheeseburgerUsbRpmBundleRecordFailure(
+                &rpmBundleCore,encoded>0u?
+                    CHEESEBURGER_RPM_BUNDLE_FAIL_COMMIT:
+                    CHEESEBURGER_RPM_BUNDLE_FAIL_ENCODE);
+        }
+        /* A rejected/failed bundle never holds back normal status, marker or
+         * log frames.  The same immutable payload remains pending until a
+         * later encoding/capacity/commit attempt succeeds. */
+    }
     ++pollCount;
     bool built=false;
     if((pollCount%10u)==0u||lastStatusUs==0||nowUs-lastStatusUs>=100000u) {
@@ -885,9 +935,32 @@ extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) 
     return inFlightLength;
 }
 extern "C" void ml_usb_console_tx_complete(bool sent) {
-    if(sent) {inFlightActive=false;inFlightLength=0;inFlightSequence=0;}
-}
-extern "C" unsigned ml_usb_console_write_rx(const void *,unsigned length) {
+    const uint32_t type=inFlightType;
+    const uint32_t frameSession=inFlightSession;
+    const uint32_t currentSession=consoleSession();
+    const uint32_t txReady=__atomic_load_n(
+        &cheeseburger_usb_console_tx_ready,__ATOMIC_ACQUIRE);
+    const uint32_t enabled=__atomic_load_n(&txEnabled,__ATOMIC_ACQUIRE);
+    const bool sessionGood=sent && enabled && currentSession!=0u &&
+        frameSession==currentSession && txReady==currentSession;
+    const uint64_t nowUs=ticksToUs(nowTicks());
+    if(type==UNIXNU_LOG_USB_TYPE_STATUS) {
+        if(sent && sessionGood)
+            CheeseburgerUsbRpmBundleOnNormalStatusComplete(
+                &rpmBundleCore,nowUs,currentSession);
+    } else if(type==UNIXNU_LOG_USB_TYPE_RPM_BUNDLE) {
+        CheeseburgerUsbRpmBundleOnTransferComplete(
+            &rpmBundleCore,nowUs,sent?1u:0u,sessionGood?1u:0u,
+            currentSession);
+    }
+    if(sent) {
+        inFlightActive=false;
+        inFlightLength=0;
+        inFlightSequence=0;
+        inFlightType=0;
+        inFlightSession=0;
+    }
+}extern "C" unsigned ml_usb_console_write_rx(const void *,unsigned length) {
     // This is a log sink; host bytes are accepted and discarded, never logged.
     return length;
 }

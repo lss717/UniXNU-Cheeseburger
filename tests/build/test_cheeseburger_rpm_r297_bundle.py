@@ -106,6 +106,17 @@ def write_rows(rows: list[dict]) -> Path:
     return Path(handle.name)
 
 
+def write_capture(rows: list[dict]) -> tuple[Path, Path]:
+    jsonl = write_rows(rows)
+    raw = tempfile.NamedTemporaryFile("wb", suffix=".raw", delete=False)
+    for row in rows:
+        wire = dict(row)
+        wire["payload"] = base64.b64decode(row["payload_b64"])
+        raw.write(uxlog.pack_usb_frame(wire))
+    raw.close()
+    return jsonl, Path(raw.name)
+
+
 class RpmBundleTests(unittest.TestCase):
     def test_valid_bundle_is_complete_but_diagnostic_only(self):
         payload = make_bundle()
@@ -204,58 +215,69 @@ class RpmBundleTests(unittest.TestCase):
     def test_missing_bundle_keeps_raw_capture_metrics(self):
         rows = [row_for(b"marker", frame_type=3, sequence=3, dropped=0),
                 row_for(b"status", frame_type=3, sequence=4, dropped=0)]
-        path = write_rows(rows)
+        jsonl, raw = write_capture(rows)
         try:
-            result = bundle.parse_jsonl(path)
+            result = bundle.parse_jsonl(jsonl, raw)
             self.assertFalse(result["diagnostic_complete"])
             self.assertIn("bundle_missing", result["blockers"])
             self.assertEqual(result["bundle_count"], 0)
+            self.assertTrue(result["raw_verified"])
             self.assertTrue(result["raw_capture_lossless"])
+            self.assertFalse(result["full_boot_capture_from_sequence_1"])
             self.assertEqual(result["sequence_gaps"], [])
         finally:
-            path.unlink(missing_ok=True)
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
+
     def test_jsonl_single_boot_and_lossless_separation(self):
         payload = make_bundle()
         rows = [row_for(payload, sequence=1, dropped=0)]
-        path = write_rows(rows)
+        jsonl, raw = write_capture(rows)
         try:
-            result = bundle.parse_jsonl(path)
+            result = bundle.parse_jsonl(jsonl, raw)
             self.assertTrue(result["diagnostic_complete"], result["blockers"])
+            self.assertTrue(result["raw_verified"])
             self.assertTrue(result["raw_capture_lossless"])
+            self.assertTrue(result["full_boot_capture_from_sequence_1"])
+            self.assertFalse(result["transport_accept"])  # synthetic fixture
         finally:
-            path.unlink(missing_ok=True)
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
 
         rows = [row_for(payload, sequence=1, dropped=5),
                 row_for(payload, sequence=3, dropped=9)]
-        path = write_rows(rows)
+        jsonl, raw = write_capture(rows)
         try:
-            result = bundle.parse_jsonl(path)
+            result = bundle.parse_jsonl(jsonl, raw)
             self.assertTrue(result["diagnostic_complete"])
             self.assertFalse(result["raw_capture_lossless"])
-            self.assertTrue(result["sequence_gaps"])
+            self.assertFalse(result["full_boot_capture_from_sequence_1"])
+            self.assertEqual(len(result["sequence_gaps"]), 1)
         finally:
-            path.unlink(missing_ok=True)
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
 
         cross = [row_for(payload, boot_id=BOOT_ID, sequence=1),
                  row_for(payload, boot_id=BOOT_ID + 1, sequence=2)]
-        path = write_rows(cross)
+        jsonl, raw = write_capture(cross)
         try:
-            result = bundle.parse_jsonl(path)
+            result = bundle.parse_jsonl(jsonl, raw)
             self.assertFalse(result["diagnostic_complete"])
             self.assertIn("cross_boot_or_zero_boot_id", result["blockers"])
         finally:
-            path.unlink(missing_ok=True)
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
 
         conflict = [row_for(payload, sequence=1),
                     row_for(make_bundle(boot_id=BOOT_ID + 2), sequence=2)]
-        path = write_rows(conflict)
+        jsonl, raw = write_capture(conflict)
         try:
-            result = bundle.parse_jsonl(path)
+            result = bundle.parse_jsonl(jsonl, raw)
             self.assertFalse(result["diagnostic_complete"])
             self.assertIn("multiple_conflicting_bundles", result["blockers"])
         finally:
-            path.unlink(missing_ok=True)
-
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
 
     def test_glink_first_order_is_accepted_without_claiming_remote_reset(self):
         payload = make_bundle(order=bundle.EBS_ORDER_GLINK_FIRST)
@@ -270,9 +292,18 @@ class RpmBundleTests(unittest.TestCase):
         glue = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmTraceBundleXnu.h").read_text()
         usb_core = (ROOT / "drivers/CheeseburgerUsb/CheeseburgerUsbRpmBundle.h").read_text()
         self.assertIn("UNIXNU_LOG_USB_TYPE_RPM_BUNDLE", usb_log)
-        self.assertLess(usb_log.index("CheeseburgerUsbRpmBundleBuildNext"),
+        self.assertLess(usb_log.index("CheeseburgerUsbRpmBundleSelect"),
                         usb_log.index("buildStatusFrame(nowUs,now)"))
-        self.assertIn("static inline int\nCheeseburgerUsbRpmBundleBuildNext", usb_core)
+        self.assertIn("CheeseburgerUsbRpmBundleCommit", usb_log)
+        self.assertIn("CheeseburgerUsbRpmBundleRecordFailure", usb_log)
+        self.assertIn("CheeseburgerUsbRpmBundleOnNormalStatusComplete", usb_log)
+        self.assertIn("CheeseburgerUsbRpmBundleOnTransferComplete", usb_log)
+        self.assertIn("appendRpmBundleDiag", usb_log)
+        self.assertIn("inFlightSession=consoleSession()", usb_log)
+        self.assertIn("cheeseburger_usb_console_tx_ready", usb_log)
+        self.assertIn("static inline int\nCheeseburgerUsbRpmBundleSelect", usb_core)
+        self.assertIn("CHEESEBURGER_RPM_BUNDLE_MAX_SENDS", usb_core)
+        self.assertIn("CHEESEBURGER_RPM_BUNDLE_MAX_RETRIES", usb_core)
         self.assertIn("__atomic_compare_exchange_n(&core->state", usb_core)
         self.assertIn("unixnu_log_boot_id", glue)
         self.assertIn("cb-rpm-bundle", glue)

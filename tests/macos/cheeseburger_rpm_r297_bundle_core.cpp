@@ -181,29 +181,36 @@ static void testValidAndOffer()
 
   CheeseburgerUsbRpmBundleCore core{};
   CheeseburgerUsbRpmBundleReset(&core);
-  check(CheeseburgerUsbRpmBundleOffer(&core, &bundle, sizeof(bundle)) == 1,
+  check(CheeseburgerUsbRpmBundleOffer(&core, 1u, &bundle, sizeof(bundle)) ==
+        CHEESEBURGER_RPM_BUNDLE_OFFER_ACCEPTED,
         "first offer accepted");
-  check(CheeseburgerUsbRpmBundleOffer(&core, &bundle, sizeof(bundle)) == 0,
-        "duplicate offer ignored");
-  uint8_t out[RPM_TRACE_BUNDLE_SIZE]{};
-  size_t length = 0u;
-  check(CheeseburgerUsbRpmBundleBuildNext(&core, out, sizeof(out), &length) == 1,
-        "one-shot build succeeds");
-  check(length == RPM_TRACE_BUNDLE_SIZE &&
-        std::memcmp(out, &bundle, sizeof(bundle)) == 0,
-        "built payload byte exact");
-  check(CheeseburgerUsbRpmBundleBuildNext(&core, out, sizeof(out), &length) == 0,
-        "second build does not duplicate");
+  check(CheeseburgerUsbRpmBundleOffer(&core, 1u, &bundle, sizeof(bundle)) ==
+        CHEESEBURGER_RPM_BUNDLE_OFFER_EXISTING,
+        "identical duplicate offer retained");
+  const uint8_t *selected = nullptr;
+  size_t selected_length = 0u;
+  uint32_t retry = 0u;
+  check(CheeseburgerUsbRpmBundleSelect(&core, 0u, &selected,
+                                       &selected_length, &retry) == 1,
+        "initial payload can be selected");
+  check(retry == 0u && selected_length == RPM_TRACE_BUNDLE_SIZE &&
+        std::memcmp(selected, &bundle, sizeof(bundle)) == 0,
+        "initial payload byte exact");
+  check(CheeseburgerUsbRpmBundleCommit(&core, 1u, 0u, 0u) == 1,
+        "initial submission commits after encode");
+  check(CheeseburgerUsbRpmBundleSelect(&core, 100000000u, &selected,
+                                       &selected_length, &retry) == 0,
+        "no retry before session confirmation");
 
   RPM_TRACE_BUNDLE tampered = bundle;
   tampered.Trailer.Crc32 ^= 1u;
-  check(!RpmTraceBundleBasicValid(
-      reinterpret_cast<const uint8_t *>(&tampered), sizeof(tampered)),
-      "bad CRC rejected");
-  check(CheeseburgerUsbRpmBundleOffer(&core, &tampered, sizeof(tampered)) == 0,
-        "bad CRC never reoffered");
+  check(CheeseburgerUsbRpmBundleSelect(&core, 0u, &selected, &selected_length,
+                                       &retry) == 0,
+        "no second initial selection");
+  check(CheeseburgerUsbRpmBundleOffer(&core, 1u, &tampered, sizeof(tampered)) ==
+        CHEESEBURGER_RPM_BUNDLE_OFFER_REJECTED,
+        "different rejected after accepted immutable payload");
 }
-
 static void testNegativeCases()
 {
   uint64_t nonce = 0xa491d394a83fe25dULL;

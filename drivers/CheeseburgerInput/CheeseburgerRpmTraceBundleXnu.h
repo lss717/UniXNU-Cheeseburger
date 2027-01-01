@@ -152,7 +152,11 @@ static inline void offer()
         __atomic_store_n(&gState, 3U, __ATOMIC_RELEASE);
         return;
     }
-    ml_usb_console_rpm_bundle_offer(1U, &gBundle, RPM_TRACE_BUNDLE_SIZE);
+    const int offer_result = ml_usb_console_rpm_bundle_offer(
+        1U, &gBundle, RPM_TRACE_BUNDLE_SIZE);
+    if (offer_result == 0) {
+        __atomic_store_n(&gState, 3U, __ATOMIC_RELEASE);
+    }
 }
 
 }  // namespace cheeseburger_rpm_trace_bundle_io

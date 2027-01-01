@@ -191,53 +191,29 @@ typedef struct {
 } RPM_TRACE_BUNDLE;
 
 
-static inline uint32_t RpmTraceBundleCrc32(const uint8_t *data, uint32_t length);
+#define RPM_TRACE_BUNDLE_CHECK_OK                0u
+#define RPM_TRACE_BUNDLE_CHECK_BOUNDS            1u
+#define RPM_TRACE_BUNDLE_CHECK_MAGIC             2u
+#define RPM_TRACE_BUNDLE_CHECK_VERSION_SIZE      3u
+#define RPM_TRACE_BUNDLE_CHECK_TOTAL_SIZE        4u
+#define RPM_TRACE_BUNDLE_CHECK_CRC               5u
+#define RPM_TRACE_BUNDLE_CHECK_EVENT_COUNT       6u
+#define RPM_TRACE_BUNDLE_CHECK_TRUNCATION_FLAG   7u
+#define RPM_TRACE_BUNDLE_CHECK_COMPLETE_FLAGS    8u
 
-/* Structural validation shared by the UXNL producer and host tests.  This
- * checks the bounded envelope and CRC only; it never upgrades a valid
- * diagnostic envelope into RPM ownership or handoff authority. */
+static inline uint32_t RpmTraceBundleCrc32(const uint8_t *data, uint32_t length);
+static inline uint32_t RpmTraceBundleValidationCode(const uint8_t *Data,
+                                                    uint32_t Length);
+
+/* Structural validation shared by the UXNL producer and host tests.  The
+ * detailed code is retained by the transport so rejects can be diagnosed
+ * without changing the immutable diagnostic envelope. */
 static inline int RpmTraceBundleBasicValid(const uint8_t *Data, uint32_t Length)
 {
-  RPM_TRACE_BUNDLE Bundle;
-  if ((Data == NULL) || (Length != RPM_TRACE_BUNDLE_SIZE)) { return 0; }
-  memcpy(&Bundle, Data, sizeof(Bundle));
-  if ((Bundle.Header.Magic != RPM_TRACE_BUNDLE_MAGIC) ||
-      (Bundle.Header.Version != RPM_TRACE_BUNDLE_VERSION) ||
-      (Bundle.Header.HeaderSize != RPM_TRACE_BUNDLE_HEADER_SIZE) ||
-      (Bundle.Header.TotalSize != RPM_TRACE_BUNDLE_SIZE) ||
-      (Bundle.Trailer.Crc32 !=
-       RpmTraceBundleCrc32(Data, RPM_TRACE_BUNDLE_CRC_OFFSET))) {
-    return 0;
-  }
-  if ((Bundle.Ebs.EventStored > RPM_TRACE_BUNDLE_MAX_EVENTS) ||
-      (Bundle.Ebs.EventStored !=
-       (Bundle.Ebs.EventCount > RPM_TRACE_BUNDLE_MAX_EVENTS
-        ? RPM_TRACE_BUNDLE_MAX_EVENTS : Bundle.Ebs.EventCount))) {
-    return 0;
-  }
-  if ((Bundle.Ebs.EventCount > RPM_TRACE_BUNDLE_MAX_EVENTS) &&
-      ((Bundle.Header.FailureMask & RPM_TRACE_BUNDLE_FAIL_EVENT_TRUNCATED) == 0u)) {
-    return 0;
-  }
-  if ((Bundle.Header.Flags & RPM_TRACE_BUNDLE_FLAG_DIAG_COMPLETE) != 0u) {
-    const uint32_t Need =
-        RPM_TRACE_BUNDLE_FLAG_USB_VALID |
-        RPM_TRACE_BUNDLE_FLAG_USB_CALLBACK |
-        RPM_TRACE_BUNDLE_FLAG_EBS_VALID |
-        RPM_TRACE_BUNDLE_FLAG_EBS_ORDER |
-        RPM_TRACE_BUNDLE_FLAG_RAD_POSTEBS |
-        RPM_TRACE_BUNDLE_FLAG_RAD_FIRST |
-        RPM_TRACE_BUNDLE_FLAG_RAD_PRELOCAL |
-        RPM_TRACE_BUNDLE_FLAG_NONCE_MATCH;
-    if ((Bundle.Header.FailureMask != 0u) ||
-        ((Bundle.Header.Flags & Need) != Need) ||
-        (Bundle.Header.BootNonce == 0u) ||
-        (Bundle.Header.BootId == 0u)) {
-      return 0;
-    }
-  }
-  return 1;
+  return RpmTraceBundleValidationCode(Data, Length) ==
+         RPM_TRACE_BUNDLE_CHECK_OK ? 1 : 0;
 }
+
 static inline uint32_t RpmTraceBundleCrc32(const uint8_t *data, uint32_t length)
 {
   uint32_t crc = 0xffffffffu;
@@ -251,6 +227,49 @@ static inline uint32_t RpmTraceBundleCrc32(const uint8_t *data, uint32_t length)
   return crc ^ 0xffffffffu;
 }
 
+static inline uint32_t RpmTraceBundleValidationCode(const uint8_t *Data,
+                                                    uint32_t Length)
+{
+  RPM_TRACE_BUNDLE Bundle;
+  const uint32_t Need =
+      RPM_TRACE_BUNDLE_FLAG_USB_VALID |
+      RPM_TRACE_BUNDLE_FLAG_USB_CALLBACK |
+      RPM_TRACE_BUNDLE_FLAG_EBS_VALID |
+      RPM_TRACE_BUNDLE_FLAG_EBS_ORDER |
+      RPM_TRACE_BUNDLE_FLAG_RAD_POSTEBS |
+      RPM_TRACE_BUNDLE_FLAG_RAD_FIRST |
+      RPM_TRACE_BUNDLE_FLAG_RAD_PRELOCAL |
+      RPM_TRACE_BUNDLE_FLAG_NONCE_MATCH;
+  if ((Data == NULL) || (Length != RPM_TRACE_BUNDLE_SIZE))
+    return RPM_TRACE_BUNDLE_CHECK_BOUNDS;
+  memcpy(&Bundle, Data, sizeof(Bundle));
+  if (Bundle.Header.Magic != RPM_TRACE_BUNDLE_MAGIC)
+    return RPM_TRACE_BUNDLE_CHECK_MAGIC;
+  if ((Bundle.Header.Version != RPM_TRACE_BUNDLE_VERSION) ||
+      (Bundle.Header.HeaderSize != RPM_TRACE_BUNDLE_HEADER_SIZE))
+    return RPM_TRACE_BUNDLE_CHECK_VERSION_SIZE;
+  if (Bundle.Header.TotalSize != RPM_TRACE_BUNDLE_SIZE)
+    return RPM_TRACE_BUNDLE_CHECK_TOTAL_SIZE;
+  if (Bundle.Trailer.Crc32 !=
+      RpmTraceBundleCrc32(Data, RPM_TRACE_BUNDLE_CRC_OFFSET))
+    return RPM_TRACE_BUNDLE_CHECK_CRC;
+  if ((Bundle.Ebs.EventStored > RPM_TRACE_BUNDLE_MAX_EVENTS) ||
+      (Bundle.Ebs.EventStored !=
+       (Bundle.Ebs.EventCount > RPM_TRACE_BUNDLE_MAX_EVENTS
+        ? RPM_TRACE_BUNDLE_MAX_EVENTS : Bundle.Ebs.EventCount)))
+    return RPM_TRACE_BUNDLE_CHECK_EVENT_COUNT;
+  if ((Bundle.Ebs.EventCount > RPM_TRACE_BUNDLE_MAX_EVENTS) &&
+      ((Bundle.Header.FailureMask & RPM_TRACE_BUNDLE_FAIL_EVENT_TRUNCATED) == 0u))
+    return RPM_TRACE_BUNDLE_CHECK_TRUNCATION_FLAG;
+  if ((Bundle.Header.Flags & RPM_TRACE_BUNDLE_FLAG_DIAG_COMPLETE) != 0u) {
+    if ((Bundle.Header.FailureMask != 0u) ||
+        ((Bundle.Header.Flags & Need) != Need) ||
+        (Bundle.Header.BootNonce == 0u) ||
+        (Bundle.Header.BootId == 0u))
+      return RPM_TRACE_BUNDLE_CHECK_COMPLETE_FLAGS;
+  }
+  return RPM_TRACE_BUNDLE_CHECK_OK;
+}
 #if defined(__cplusplus)
 static_assert(sizeof(RPM_TRACE_BUNDLE_HEADER) == RPM_TRACE_BUNDLE_HEADER_SIZE,
               "R2.97 bundle header size");

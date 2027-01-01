@@ -19,7 +19,7 @@ void ml_usb_console_arm(bool);
 void ml_usb_console_marker(uint32_t, const char *, unsigned);
 void ml_usb_console_note(uint32_t, uint32_t);
 void ml_usb_console_debug_cal_offer(uint32_t, const void *, unsigned);
-void ml_usb_console_rpm_bundle_offer(uint32_t, const void *, unsigned);
+int ml_usb_console_rpm_bundle_offer(uint32_t, const void *, unsigned);
 uint32_t unixnu_log_boot_id(void);
 uint64_t unixnu_log_monotonic_ticks(void);
 void ml_usb_console_tx_complete(bool);
