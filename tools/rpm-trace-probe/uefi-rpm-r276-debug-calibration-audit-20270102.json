@@ -1,0 +1,157 @@
+{
+  "artifact_files": {
+    "enabled_dxe": {
+      "bytes": 372736,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/enabled-samepath-DxeCore.efi",
+      "sha256": "8a6cbdad698ea759c2d3c96a7b948512db30140ce611079e1a13199aac169b14"
+    },
+    "enabled_fd": {
+      "bytes": 6291456,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/enabled-samepath-MSM8998PKG_UEFI.fd",
+      "sha256": "8791fe93a5c47f6421c0b4cbd2e85db4d5a59de17b6dd767151d34c41a317495"
+    },
+    "enabled_log": {
+      "bytes": 75440,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/enabled-samepath-build.log",
+      "sha256": "e8a779584bb475eac0bbb10e0635e200508678776918e88595d8ad00a75f9a75"
+    },
+    "off_dxe": {
+      "bytes": 364544,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/off-DxeCore.efi",
+      "sha256": "9ee4b55ec2870f22aad46a6520722ef947485e755485040e5f3b3523df360e64"
+    },
+    "off_fd": {
+      "bytes": 6291456,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/off-MSM8998PKG_UEFI.fd",
+      "sha256": "e8774094e3265a4317e610b9444f734e2b5ce365201079b0f24048ba5e21e5e7"
+    },
+    "off_log": {
+      "bytes": 75442,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/off-build.log",
+      "sha256": "044a0f6f3c29b746cfead641cdd1c44491c9dcc485c697fcd547be70a1848307"
+    },
+    "symbol_disasm": {
+      "bytes": 2495913,
+      "path": "img/ab-runs/r276-debug-calibration-20270102/artifacts/enabled-samepath-DxeCore-symbols-disasm.txt",
+      "sha256": "8a62917d578832119ad006595a98440f3fb7b86895939b92e8b454c913d01f1a"
+    }
+  },
+  "checks": {
+    "adapter_default_disabled": true,
+    "board_property_472_zero_bytes": true,
+    "compiled_call_after_early_init": true,
+    "compiled_debug_register_access_present": true,
+    "compiled_handler_calls_default_and_deadloop": true,
+    "compiled_no_mdcr_el2_write": true,
+    "compiled_no_oslar_el1_write": true,
+    "compiled_run_installs_protocol_via_gbs": true,
+    "compiled_run_uses_r2_72_nonce": true,
+    "darwin_gate_cb_dbgcal": true,
+    "darwin_independent_property": true,
+    "darwin_post_ebs_copy": true,
+    "exact_expected_shapes_checked": true,
+    "handler_delegates_non_expected": true,
+    "handler_removed_only_after_install": true,
+    "native_calls_independent_reader": true,
+    "patch_exports_same_boot_nonce": true,
+    "patch_runs_after_r2_72_early_init": true,
+    "protocol_installed_by_dxe": true,
+    "r276_versioned_record_header_present": true,
+    "record_envelope_size_472": true,
+    "same_boot_nonce_read_from_r2_72": true,
+    "unexpected_preserves_elr_no_debug_write": true,
+    "xnu_emits_com_line": true,
+    "xnu_gate_cb_dbgcal": true
+  },
+  "fd_checks": {
+    "changed_pe_count": 1,
+    "changed_pe_guids": [
+      "7fcba2d6186a2f4eb43b9920a733700a"
+    ],
+    "enabled_dxecore_pe_bytes": 372736,
+    "enabled_dxecore_pe_sha256": "8a6cbdad698ea759c2d3c96a7b948512db30140ce611079e1a13199aac169b14",
+    "first_0x8000_equal": true,
+    "inner_fv_bytes_enabled": 6714696,
+    "inner_fv_bytes_off": 6706504,
+    "inner_fv_growth_bytes": 8192,
+    "module_count_enabled": 81,
+    "module_count_off": 81,
+    "module_order_equal": true,
+    "off_dxecore_pe_bytes": 364544,
+    "off_dxecore_pe_sha256": "9ee4b55ec2870f22aad46a6520722ef947485e755485040e5f3b3523df360e64",
+    "only_dxecore_pe_changed": true,
+    "outer_fd_bytes_enabled": 6291456,
+    "outer_fd_bytes_off": 6291456,
+    "vendor_modules_unchanged_off_vs_enabled": true
+  },
+  "host_tests": {
+    "command": "python.exe tests\\build\\test_cheeseburger_rpm_r276_debug_cal.py -v",
+    "exit": 0,
+    "ok": true,
+    "stderr_tail": "test_binary_negative_mutations (__main__.R276DebugCalibrationTests.test_binary_negative_mutations) ... ok\ntest_console_pipeline_and_contradictions (__main__.R276DebugCalibrationTests.test_console_pipeline_and_contradictions) ... ok\ntest_core_delegate_crc_and_handoff (__main__.R276DebugCalibrationTests.test_core_delegate_crc_and_handoff) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.676s\n\nOK\n",
+    "stdout_tail": ""
+  },
+  "interpretation": {
+    "call_order": "Compiled DxeMain calls RpmEbsR239EarlyInit before RpmDebugCalibrationRun, after ProcessLibraryConstructorList/CoreInitializeEventServices.",
+    "capacity": "FVMAIN grows by 8192 bytes and retains the automatic NumBlocks tail; FVMAIN_COMPACT remains ample. No boot.img was produced in R2.76.",
+    "exception_safety": "Unexpected synchronous exceptions preserve ELR and debug state and delegate to DefaultExceptionHandler; only exact expected breakpoint/watchpoint events clear their own control slot.",
+    "hardware_boundary": "Host tests and isolated compile do not prove EL1 debug authentication, hardware breakpoint/watchpoint delivery or restore on the phone.",
+    "nonce": "The independent calibration envelope reuses the already-initialised R2.72 same-boot nonce; it is still a separate property and record, not REBS.",
+    "scope": "The enabled build changes only the DxeCore PE among 81 modules. No vendor PE, RPM FIFO/SCM/SSR or production gate is changed."
+  },
+  "next_action": "After review, package one isolated RAM-only calibration image and request one single boot; accept only both exact hit+ordinary RAM write plus full restore. Otherwise stop and report the first delegate/failure code. R3/production remain closed.",
+  "round": "R2.76",
+  "source_files": {
+    "devices\\cheeseburger\\board.toml": {
+      "bytes": 22524,
+      "path": "UniXNU/devices/cheeseburger/board.toml",
+      "sha256": "fa9b15e0c2ffa6b5be2c5af6b7a8061818ed3a39190e9b206361504ed2a39706"
+    },
+    "drivers\\CheeseburgerInput\\CheeseburgerRpmDebugCal.h": {
+      "bytes": 8231,
+      "path": "UniXNU/drivers/CheeseburgerInput/CheeseburgerRpmDebugCal.h",
+      "sha256": "7eb425d68c08f81006d0ceb05bb80fd9ad8de7e3311ab438d2f18a9fda623eb4"
+    },
+    "drivers\\CheeseburgerInput\\NativeCheeseburgerInput.cpp": {
+      "bytes": 226357,
+      "path": "UniXNU/drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
+      "sha256": "7ee2a2f4771093b986b71a80e08c15010d775e3f655a90de836a45cc1b2c3cac"
+    },
+    "drivers\\DarwinBoot\\DarwinBootPkg\\Driver\\DarwinBoot.c": {
+      "bytes": 87686,
+      "path": "UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c",
+      "sha256": "cf1e3cbc68d59f57e6cd83c285fe3a4d31965500d1c3d0da09b67c75fb3b6205"
+    },
+    "drivers\\DarwinBoot\\DarwinBootPkg\\Driver\\RpmDebugCalibrationRecord.h": {
+      "bytes": 13049,
+      "path": "UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/RpmDebugCalibrationRecord.h",
+      "sha256": "5464f4e831b6f40136b4ec769527dafee8b5950acf6f952e8e3a76515944c6f1"
+    },
+    "scripts\\cheeseburger_rpm_r276_debug_cal_interpret.py": {
+      "bytes": 18221,
+      "path": "UniXNU/scripts/cheeseburger_rpm_r276_debug_cal_interpret.py",
+      "sha256": "7289c2b7509354cf6c3ced90cc9db0023d0371379f9ed99d70e77db21fb8c40d"
+    },
+    "tests\\build\\test_cheeseburger_rpm_r276_debug_cal.py": {
+      "bytes": 11374,
+      "path": "UniXNU/tests/build/test_cheeseburger_rpm_r276_debug_cal.py",
+      "sha256": "49f884af9c198a2396658350899581037375a99635702b749874d4ca24f75bfc"
+    },
+    "tools\\rpm-trace-probe\\uefi-r276\\patch_debug_calibration.py": {
+      "bytes": 4275,
+      "path": "UniXNU/tools/rpm-trace-probe/uefi-r276/patch_debug_calibration.py",
+      "sha256": "3cfe8256412255c2b1a2fb7556d7c7fefdaa1a6fa702454ea484769c35b290e8"
+    },
+    "tools\\rpm-trace-probe\\uefi-r276\\rpm_debug_calibration.h": {
+      "bytes": 14989,
+      "path": "UniXNU/tools/rpm-trace-probe/uefi-r276/rpm_debug_calibration.h",
+      "sha256": "b3f53e525bb26c0c7ec79618e29418a8d4eab52c264a3c8d57b753d79909889b"
+    },
+    "tools\\rpm-trace-probe\\uefi-r276\\rpm_debug_calibration_core.h": {
+      "bytes": 22953,
+      "path": "UniXNU/tools/rpm-trace-probe/uefi-r276/rpm_debug_calibration_core.h",
+      "sha256": "2113e352a522b5f4b8ea45b159cc0fe12c114989b5be8a135358fc7b4e49e227"
+    }
+  },
+  "status": "offline_verified_pending_single_ram_calibration_boot"
+}

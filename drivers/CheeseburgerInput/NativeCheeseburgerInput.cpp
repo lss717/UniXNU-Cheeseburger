@@ -115,6 +115,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerRpmProductionPortCore.h"
 #include "CheeseburgerGpuA2B26.h"
 #include "CheeseburgerRpmEbs.h"
+#include "CheeseburgerRpmDebugCal.h"
 
 using namespace cheeseburger_input;
 namespace mssauth = cheeseburger_mss_auth;
@@ -5085,6 +5086,7 @@ extern "C" void native_cheeseburger_input_start(void)
     gA2b26ProbePresent = PE_parse_boot_argn(
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     cheeseburger_rpm_ebs_io::runOnce();
+    cheeseburger_rpm_debug_cal_io::runOnce();
     w1RpmDescDiagPhase("postebs",
                        cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
     evaluateA2b24Gate();
