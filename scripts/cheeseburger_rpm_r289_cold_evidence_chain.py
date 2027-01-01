@@ -262,6 +262,10 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
         contradictions.append("historical_desc_claims_r3_authorized")
     if desc_summary["stationary_proves_exclusivity"]:
         contradictions.append("stationary_samples_claimed_exclusive")
+    if desc_summary["predecessor_exit_proven"]:
+        contradictions.append("desc_claimed_predecessor_exit_without_source")
+    if desc_summary["ap_fifo_global_exclusion_proven"]:
+        contradictions.append("desc_claimed_global_exclusion_without_source")
 
     npa = block.get("npa_counts") or {}
     pre = npa.get("pre") or []
@@ -271,8 +275,7 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
                      npa.get("context_stable") and
                      npa.get("counts_comparable"))
     npa_local_empty = (npa_valid and len(pre) == 4 and len(post) == 4 and
-                       all(v == 0 for v in pre[:3]) and
-                       all(v == 0 for v in post[:3]) and
+                       pre == post and all(v == 0 for v in pre[:3]) and
                        npa.get("waiter") == 0)
     blockers_names = sorted(set((block.get("blockers") or {}).get("names") or []))
     if not npa_valid:
@@ -412,7 +415,8 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
     # audit/binding and no contradictions. It deliberately does NOT require
     # remote cleanup or global exclusivity, which remain separate unknowns.
     local_chain_complete = (
-        strict_ready and single_boot_id and rebs_ok and
+        strict_ready and capture_source_ok and capture_session_ok and
+        single_boot_id and rebs_ok and
         callback_order == "npa_before_glink" and desc_nonce_match and
         desc_summary["diagnosis_complete"] and desc_summary["all_valid"] and
         desc_summary["all_four_indices_zero"] and desc_summary["layout_unique"] and
