@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "RpmTraceBundle.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmTraceBundle.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
