@@ -135,7 +135,10 @@ def inspect_boot(name: str, path: Path, work: Path, expected_fd: str,
                  dbgcal: bool):
     data = path.read_bytes()
     parsed = parse_boot(data)
-    files = extract_fat(path, work / name)
+    work.mkdir(parents=True, exist_ok=True)
+    payload_path = work / f'{name}-payload.img'
+    payload_path.write_bytes(parsed['ramdisk'])
+    files = extract_fat(payload_path, work / name)
     toml = tomllib.loads(files['EFI/UniXNU/unixnu.toml'].decode('ascii'))
     args = toml['entry'][0]['args']
     tokens = args.split()
