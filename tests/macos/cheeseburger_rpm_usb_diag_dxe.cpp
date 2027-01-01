@@ -27,8 +27,9 @@ static void PrepareImage(RPM_USB_DIAG_DXE_STATE &state)
   RpmSha256(reinterpret_cast<const RPM_SHA_U8 *>(gImage + 0x1000u),
             0x10000u, state.Image.LoadedTextSha256);
   const uint64_t events[4] = {0x1111u, 0x2222u, 0x3333u, 0x4444u};
+  const uint32_t offsets[4] = {0x114b0u, 0x114b8u, 0x114c0u, 0x114f0u};
   for (unsigned i = 0; i < 4; ++i) {
-    *reinterpret_cast<volatile uint64_t *>(gImage + 0x114b0u + i * 8u) = events[i];
+    *reinterpret_cast<volatile uint64_t *>(gImage + offsets[i]) = events[i];
   }
   *reinterpret_cast<volatile uint64_t *>(gImage + 0x112d8u) = 0x10003u;
   *reinterpret_cast<volatile uint64_t *>(gImage + 0x11208u) = 0x10003u;
@@ -60,6 +61,7 @@ int main()
   assert(state.Callback.ReturnCount == 1u);
   assert(state.Callback.EventAfter[0] == 0u);
   assert(state.Callback.EventAfter[2] == 0x3333u);
+  assert(state.Callback.EventAfter[3] == 0u);
 
   RPM_USB_DIAG_PHASE phase{};
   assert(RpmUsbDiagCapturePhase(&state.Image, &phase, 0u) != 0u);
