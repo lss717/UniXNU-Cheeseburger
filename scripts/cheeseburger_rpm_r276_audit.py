@@ -27,6 +27,7 @@ DXE_ADAPTER = ROOT / "tools/rpm-trace-probe/uefi-r276/rpm_debug_calibration.h"
 PATCH = ROOT / "tools/rpm-trace-probe/uefi-r276/patch_debug_calibration.py"
 DARWIN = ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c"
 XNU_READER = ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmDebugCal.h"
+EBS_READER = ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmEbs.h"
 NATIVE = ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp"
 BOARD = ROOT / "devices/cheeseburger/board.toml"
 DECODER = ROOT / "scripts/cheeseburger_rpm_r276_debug_cal_interpret.py"
@@ -84,6 +85,7 @@ def main() -> int:
         "darwin": DARWIN.read_text(encoding="utf-8"),
         "xnu": XNU_READER.read_text(encoding="utf-8"),
         "native": NATIVE.read_text(encoding="utf-8"),
+        "rpm_ebs": EBS_READER.read_text(encoding="utf-8"),
         "board": BOARD.read_text(encoding="utf-8"),
     }
     unexpected = snippet(source_texts["core"],
@@ -134,7 +136,10 @@ def main() -> int:
         "xnu_gate_cb_dbgcal": '"cb-dbgcal"' in source_texts["xnu"],
         "xnu_emits_com_line": "CB-DCAL hdr" in source_texts["xnu"]
             and "CB-DCAL rec" in source_texts["xnu"],
-        "native_calls_independent_reader": "cheeseburger_rpm_debug_cal_io::runOnce();" in source_texts["native"],
+        "existing_entry_calls_independent_reader_before_cb_rebs": (
+            "cheeseburger_rpm_debug_cal_io::runOnce();" in source_texts["rpm_ebs"]
+            and source_texts["rpm_ebs"].index("cheeseburger_rpm_debug_cal_io::runOnce();")
+                < source_texts["rpm_ebs"].index('RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs")')),
         "board_property_472_zero_bytes": board_hex is not None and len(board_hex) == 944
             and set(board_hex) == {"0"},
         "compiled_call_after_early_init": 0 <= early_pos < cal_pos,
@@ -180,7 +185,7 @@ def main() -> int:
         "status": "offline_verified_pending_single_ram_calibration_boot" if all(checks.values()) and host["ok"] else "failed",
         "source_files": {str(p.relative_to(ROOT)): file_info(p) for p in
                          (RECORD_HEADER, DXE_CORE, DXE_ADAPTER, PATCH, DARWIN,
-                          XNU_READER, NATIVE, BOARD, DECODER, HOST_TEST)},
+                          XNU_READER, EBS_READER, NATIVE, BOARD, DECODER, HOST_TEST)},
         "artifact_files": {k: file_info(v) for k, v in required.items()},
         "checks": checks,
         "fd_checks": fd_checks,

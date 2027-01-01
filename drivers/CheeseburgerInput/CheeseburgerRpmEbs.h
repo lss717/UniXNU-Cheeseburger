@@ -17,6 +17,7 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkHandoffRecord.h"
+#include "CheeseburgerRpmDebugCal.h"
 
 namespace cheeseburger_rpm_ebs_io {
 
@@ -285,6 +286,11 @@ static inline uint64_t diagnosticBootNonce()
 
 static inline void runOnce()
 {
+    /* This entry is called unconditionally from Native startup.  The
+       calibration reader has its own cb-dbgcal=1 gate and must run even when
+       cb-rebs is absent, before the REBS early return below. */
+    cheeseburger_rpm_debug_cal_io::runOnce();
+
     /* Cross-check both the exact token used by DarwinBoot and XNU's own
        numeric boot-argument parser; any mismatch leaves the reader silent. */
     if (!RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs")) {

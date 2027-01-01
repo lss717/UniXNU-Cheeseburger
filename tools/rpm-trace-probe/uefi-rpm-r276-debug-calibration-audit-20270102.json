@@ -50,9 +50,9 @@
     "darwin_independent_property": true,
     "darwin_post_ebs_copy": true,
     "exact_expected_shapes_checked": true,
+    "existing_entry_calls_independent_reader_before_cb_rebs": true,
     "handler_delegates_non_expected": true,
     "handler_removed_only_after_install": true,
-    "native_calls_independent_reader": true,
     "patch_exports_same_boot_nonce": true,
     "patch_runs_after_r2_72_early_init": true,
     "protocol_installed_by_dxe": true,
@@ -88,7 +88,7 @@
     "command": "python.exe tests\\build\\test_cheeseburger_rpm_r276_debug_cal.py -v",
     "exit": 0,
     "ok": true,
-    "stderr_tail": "test_binary_negative_mutations (__main__.R276DebugCalibrationTests.test_binary_negative_mutations) ... ok\ntest_console_pipeline_and_contradictions (__main__.R276DebugCalibrationTests.test_console_pipeline_and_contradictions) ... ok\ntest_core_delegate_crc_and_handoff (__main__.R276DebugCalibrationTests.test_core_delegate_crc_and_handoff) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.676s\n\nOK\n",
+    "stderr_tail": "test_binary_negative_mutations (__main__.R276DebugCalibrationTests.test_binary_negative_mutations) ... ok\ntest_console_pipeline_and_contradictions (__main__.R276DebugCalibrationTests.test_console_pipeline_and_contradictions) ... ok\ntest_core_delegate_crc_and_handoff (__main__.R276DebugCalibrationTests.test_core_delegate_crc_and_handoff) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.655s\n\nOK\n",
     "stdout_tail": ""
   },
   "interpretation": {
@@ -112,10 +112,15 @@
       "path": "UniXNU/drivers/CheeseburgerInput/CheeseburgerRpmDebugCal.h",
       "sha256": "7eb425d68c08f81006d0ceb05bb80fd9ad8de7e3311ab438d2f18a9fda623eb4"
     },
+    "drivers\\CheeseburgerInput\\CheeseburgerRpmEbs.h": {
+      "bytes": 15353,
+      "path": "UniXNU/drivers/CheeseburgerInput/CheeseburgerRpmEbs.h",
+      "sha256": "941260e70affa533ab2e4b97793c5d21d657c91b1c10d305a00ad8adfa481738"
+    },
     "drivers\\CheeseburgerInput\\NativeCheeseburgerInput.cpp": {
-      "bytes": 226357,
+      "bytes": 226274,
       "path": "UniXNU/drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
-      "sha256": "7ee2a2f4771093b986b71a80e08c15010d775e3f655a90de836a45cc1b2c3cac"
+      "sha256": "2e5f392094e7835c45d03cf1edf32a71e20ee964916d50ad76f67aeb28b1297b"
     },
     "drivers\\DarwinBoot\\DarwinBootPkg\\Driver\\DarwinBoot.c": {
       "bytes": 87686,
