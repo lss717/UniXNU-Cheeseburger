@@ -1,4 +1,5 @@
 from pathlib import Path
+import copy
 import json
 import sys
 import unittest
@@ -134,7 +135,14 @@ class CheeseburgerRpmPeerDiagAuditTests(unittest.TestCase):
         external = ROOT.parent / 'img/OnePlusOSS-kernel-Q10-21038043'
         if not external.is_dir():
             self.skipTest('external Windows evidence corpus is not present in this checkout')
-        rebuilt = audit.build_report(ROOT, ROOT.parent)
+        rebuilt = copy.deepcopy(audit.build_report(ROOT, ROOT.parent))
+        # R2.88 adds a friend-only cold-handshake admission path to this header
+        # after the R2.22 historical report was captured.  Keep the historical
+        # report immutable, ignore only that one expected source-inventory hash,
+        # and still compare every substantive audit field.
+        key = audit.SHARED_REL.as_posix()
+        self.assertIn(key, rebuilt['repo_inputs'])
+        rebuilt['repo_inputs'][key] = self.report['repo_inputs'][key]
         self.assertEqual(rebuilt, self.report)
 
 

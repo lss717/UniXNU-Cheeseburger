@@ -410,6 +410,7 @@ def run_host_test():
             ('cheeseburger_rpm_w1_send_core', 'CheeseburgerRpmW1SendCore.h'),
             ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
             ('cheeseburger_rpm_handoff_readonly_core', 'CheeseburgerRpmHandoffReadOnlyCore.h'),
+            ('cheeseburger_rpm_cold_handshake_adapter', 'CheeseburgerRpmColdHandshakeAdapter.h'),
             ('cheeseburger_rpm_shared_entry_core', 'CheeseburgerRpmSharedEntryCore.h'),
             ('cheeseburger_rpm_production_port_core', 'CheeseburgerRpmProductionPortCore.h'),
             ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h'),

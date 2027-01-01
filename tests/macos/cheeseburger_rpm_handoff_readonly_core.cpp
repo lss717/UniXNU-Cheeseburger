@@ -371,27 +371,11 @@ static void test_preserved_versions_and_existing_entry_perimeter()
            fake.raw(fake.layout.rx + 4u) == 16u);
     assert(fake.write_calls == 0u && fake.irq_calls == 0u);
 
-    // Lower-level protocol code can consume those preserved VERSION frames
-    // without a FIFO reset when bound directly by a host-only replay.  This
-    // demonstrates the state machine, not production admission.
-    rpmsession::RpmOwnerSessionCore session;
-    assert(session.enableProduction(true));
-    assert(session.bindProduction(fake.ops(), fake.layout));
-    uint32_t local_version[2] = {};
-    cheeseburger_rpm_owner_transport::buildRpmVersionRequest(local_version);
-    assert(session.sendFrame(local_version, sizeof(local_version)).reason ==
-           cheeseburger_rpm_ring::RpmTxReason::Published);
-    consumeTx(fake);
-    session.markVersionRequestSent();
-    rpmsession::RpmSessionPollResult poll = session.pollOne();
-    assert(poll.status == rpmsession::RpmSessionPollStatus::Committed &&
-           poll.ack_marked_sent);
-    assert(fake.raw(fake.layout.rx) == 8u);
-    consumeTx(fake);
-    poll = session.pollOne();
-    assert(poll.status == rpmsession::RpmSessionPollStatus::Committed);
-    assert(fake.raw(fake.layout.rx) == 16u && session.versioned());
-    session.unbind();
+    // Do not bind RpmOwnerSessionCore directly here.  The R2.88 adapter is the
+    // only host path that may turn a verified cold prefix into a handshake-only
+    // SharedEntry binding, and it rejects a pre-queued VERSION_ACK before any
+    // local VERSION is published.  That path is covered by the dedicated
+    // cheeseburger_rpm_cold_handshake_adapter host regression.
 }
 
 static void test_stale_ack_exception_and_fallback()

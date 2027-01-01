@@ -152,6 +152,8 @@ struct HandoffSnapshot {
     uint32_t tx_pending;
     uint32_t rx_pending;
     uint32_t initial_version_frames;
+    uint32_t initial_version_requests;
+    uint32_t initial_version_acks;
     uint32_t initial_version_bytes;
 
     // These two fields are deliberately always false.  They are present so a
@@ -288,6 +290,10 @@ static inline HandoffSnapshot verifyColdHandoff(
             return out;
         }
         ++out.initial_version_frames;
+        if (frame.cmd == 0u)
+            ++out.initial_version_requests;
+        else
+            ++out.initial_version_acks;
     }
     out.initial_version_bytes = q.rx.head;
     out.initial_versions_valid = true;
