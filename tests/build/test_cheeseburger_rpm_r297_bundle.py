@@ -63,7 +63,9 @@ def make_bundle(**overrides) -> bytes:
     ebs = struct.pack(
         bundle.EBS_FMT,
         ebs_status, 0, 0, 0, 13, 2, 0xF, event_count,
-        min(event_count, 8), 1, 1, overrides.get("order", bundle.EBS_ORDER_NPA_FIRST),
+        min(event_count, 8), overrides.get("attempts_used", 1),
+        overrides.get("success_attempt", 1),
+        overrides.get("order", bundle.EBS_ORDER_NPA_FIRST),
         0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 12, 0, npa_flags,
         0x10, 0, ebs_nonce)
     aps = []
@@ -82,6 +84,12 @@ def make_bundle(**overrides) -> bytes:
         0x12345678, 0)
     raw = bytearray(header + usb + ebs + event_blob + b"".join(aps) +
                     struct.pack("<15II", *([0] * 15), 0))
+    order_diag = overrides.get("order_diag")
+    if order_diag is not None:
+        order_diag = bytes(order_diag)
+        if len(order_diag) != 60:
+            raise ValueError("order_diag must be 60 bytes")
+        raw[bundle.CRC_OFFSET - 60:bundle.CRC_OFFSET] = order_diag
     struct.pack_into("<I", raw, bundle.CRC_OFFSET,
                      zlib.crc32(raw[:bundle.CRC_OFFSET]) & 0xFFFFFFFF)
     return bytes(raw)

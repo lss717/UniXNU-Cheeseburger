@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "RpmUsbDiag.h"
+#include "RpmEbsCapture.h"
 
 #define RPM_TRACE_BUNDLE_MAGIC                 0x52323937u /* bytes "792R" in memory = "R297" */
 #define RPM_TRACE_BUNDLE_VERSION               1u
@@ -18,6 +19,9 @@
 #define RPM_TRACE_BUNDLE_AP_COUNT              3u
 #define RPM_TRACE_BUNDLE_SIZE                  1560u
 #define RPM_TRACE_BUNDLE_CRC_OFFSET            (RPM_TRACE_BUNDLE_SIZE - 4u)
+#define RPM_TRACE_ORDER_MAGIC                  0x31544f44u /* "DOT1" */
+#define RPM_TRACE_ORDER_VERSION                1u
+#define RPM_TRACE_ORDER_KIND_COUNT             7u
 
 #define RPM_TRACE_BUNDLE_FLAG_USB_PRESENT      (1u << 0)
 #define RPM_TRACE_BUNDLE_FLAG_USB_VALID        (1u << 1)
@@ -176,8 +180,24 @@ typedef struct {
   uint64_t Nonce;
 } RPM_TRACE_AP_SAMPLE;
 
+/* R2.100 independent, versioned compact ordering summary. It occupies the
+   trailer's formerly reserved 60 bytes, so the 1560-byte type-5 envelope and
+   every existing field offset remain unchanged. Sequence words use the same
+   nested high-bit convention as RPM_EBS_ORDER_DIAGNOSTICS. */
 typedef struct {
-  uint32_t Reserved[15];
+  uint32_t Magic;
+  uint32_t Version;
+  uint32_t Flags;
+  uint32_t Attempt;
+  uint32_t NextSequence;
+  uint32_t AttemptMask;
+  uint32_t CompleteMask;
+  uint32_t ObservedMask;
+  uint32_t Sequence[RPM_TRACE_ORDER_KIND_COUNT];
+} RPM_TRACE_ORDER_DIAGNOSTICS;
+
+typedef struct {
+  RPM_TRACE_ORDER_DIAGNOSTICS Order;
   uint32_t Crc32;
 } RPM_TRACE_BUNDLE_TRAILER;
 
@@ -279,6 +299,8 @@ static_assert(sizeof(RPM_TRACE_EBS_EVENT) == 48u,
               "R2.97 EBS event size");
 static_assert(sizeof(RPM_TRACE_AP_SAMPLE) == 96u,
               "R2.97 AP sample size");
+static_assert(sizeof(RPM_TRACE_ORDER_DIAGNOSTICS) == 60u,
+              "R2.100 trace order diagnostic size");
 static_assert(sizeof(RPM_TRACE_BUNDLE_TRAILER) == 64u,
               "R2.97 bundle trailer size");
 static_assert(sizeof(RPM_TRACE_BUNDLE) == RPM_TRACE_BUNDLE_SIZE,

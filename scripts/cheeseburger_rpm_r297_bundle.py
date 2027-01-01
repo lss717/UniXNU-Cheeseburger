@@ -99,6 +99,28 @@ EBS_FMT = "<28IQ"
 EVENT_FMT = "<IIIIIIIIQQ"
 AP_FMT = "<22IQ"
 
+ORDER_MAGIC = 0x31544F44
+ORDER_VERSION = 1
+ORDER_KIND_COUNT = 7
+ORDER_FMT = "<8I7I"
+ORDER_FLAG_INITIALIZED = 1 << 0
+ORDER_FLAG_OVERFLOW = 1 << 1
+ORDER_FLAG_DUPLICATE = 1 << 2
+ORDER_FLAG_NESTED = 1 << 3
+ORDER_FLAG_INVALID_ARGUMENT = 1 << 4
+ORDER_FLAG_ATTEMPT_ORDER = 1 << 5
+ORDER_FLAG_NESTING_OVERFLOW = 1 << 6
+ORDER_FLAG_RETRY = 1 << 7
+ORDER_ERROR_MASK = (ORDER_FLAG_OVERFLOW | ORDER_FLAG_DUPLICATE |
+                    ORDER_FLAG_INVALID_ARGUMENT | ORDER_FLAG_ATTEMPT_ORDER |
+                    ORDER_FLAG_NESTING_OVERFLOW)
+ORDER_SEQUENCE_MASK = 0x7FFFFFFF
+ORDER_NESTED_BIT = 0x80000000
+ORDER_KIND_NAMES = (
+    "usb_enter", "usb_return", "npa_enter", "npa_return",
+    "glink_enter", "glink_return", "ebs_success",
+)
+
 
 def crc32(data: bytes) -> int:
     value = 0xFFFFFFFF
@@ -158,6 +180,227 @@ def _unpack_ap(raw: bytes) -> dict[str, Any]:
     }
 
 
+def _unpack_order(raw: bytes) -> dict[str, Any]:
+    v = struct.unpack(ORDER_FMT, raw)
+    return {
+        "magic": v[0], "version": v[1], "flags": v[2], "attempt": v[3],
+        "next_sequence": v[4], "attempt_mask": v[5],
+        "complete_mask": v[6], "observed_mask": v[7],
+        "sequence_raw": list(v[8:15]),
+    }
+
+
+def _order_relation(a_enter: int, a_return: int,
+                    b_enter: int, b_return: int) -> str:
+    if not (a_enter and a_return and b_enter and b_return):
+        return "unknown"
+    if a_return < b_enter:
+        return "a_before_b"
+    if b_return < a_enter:
+        return "b_before_a"
+    if a_enter < b_enter < b_return < a_return:
+        return "b_inside_a"
+    if b_enter < a_enter < a_return < b_return:
+        return "a_inside_b"
+    return "interleaved"
+
+
+def _assess_order(raw: bytes, envelope_valid: bool,
+                  ebs: dict[str, Any], header: dict[str, Any]) -> dict[str, Any]:
+    """Independently assess the R2.100 ordered callback extension.
+
+    This summary is deliberately not folded into the legacy bundle validity
+    or diagnostic_complete flags. It can only establish relative callback
+    windows; it never proves remote cleanup, request ownership, or FIFO
+    exclusion.
+    """
+    result: dict[str, Any] = {
+        "present": any(raw), "valid": False, "contradictions": [],
+        "attempt": 0, "flags": 0, "next_sequence": 0,
+        "attempt_mask": 0, "complete_mask": 0, "observed_mask": 0,
+        "sequence": {}, "ordered": [], "relations": {
+            "usb_vs_npa": "unknown", "usb_vs_glink": "unknown",
+            "npa_vs_glink": "unknown",
+        },
+        "usb_npa_interpretation": "Order diagnostic is absent or invalid; no attribution conclusion.",
+        "npa_glink_matches_ebs_order": None,
+        "proves_remote_cleanup": False,
+        "proves_ap_fifo_exclusion": False,
+        "proves_request_ownership": False,
+        "scope": "relative callback windows only; never proves cleanup completion, request ownership, remote reset or global FIFO exclusion",
+    }
+    if not any(raw):
+        result["blocked_reason"] = "not_present"
+        return result
+    order = _unpack_order(raw)
+    result.update({k: order[k] for k in ("flags", "attempt", "next_sequence",
+                                         "attempt_mask", "complete_mask",
+                                         "observed_mask")})
+    bad: list[str] = []
+    if not envelope_valid:
+        bad.append("envelope_invalid")
+    if order["magic"] != ORDER_MAGIC or order["version"] != ORDER_VERSION:
+        bad.append("magic_version")
+    if (order["flags"] & ORDER_FLAG_INITIALIZED) == 0:
+        bad.append("not_initialized")
+    if order["flags"] & ORDER_ERROR_MASK:
+        bad.append("error_flags")
+    attempt = order["attempt"]
+    if attempt < 1 or attempt > 4:
+        bad.append("attempt_range")
+    bit = 1 << (attempt - 1) if 1 <= attempt <= 4 else 0
+    if bit == 0 or not (order["attempt_mask"] & bit):
+        bad.append("attempt_mask")
+    if bit == 0 or not (order["complete_mask"] & bit):
+        bad.append("complete_mask")
+    if order["attempt_mask"] & ~0x0F:
+        bad.append("attempt_mask_range")
+    if order["complete_mask"] & ~order["attempt_mask"]:
+        bad.append("complete_mask_range")
+    if attempt and ebs.get("success_attempt") != attempt:
+        bad.append("success_attempt_mismatch")
+    if attempt and int(ebs.get("attempts_used", 0)) < attempt:
+        bad.append("attempts_used_mismatch")
+    if order["attempt_mask"]:
+        used = max(i + 1 for i in range(4) if order["attempt_mask"] & (1 << i))
+        if order["attempt_mask"] != (1 << used) - 1:
+            bad.append("attempt_mask_not_contiguous")
+        if int(ebs.get("attempts_used", 0)) != used:
+            bad.append("attempts_used_mask_mismatch")
+
+    seq: dict[str, dict[str, Any]] = {}
+    seen: set[int] = set()
+    observed = 0
+    nested_seen = False
+    for index, name in enumerate(ORDER_KIND_NAMES):
+        word = int(order["sequence_raw"][index])
+        value = word & ORDER_SEQUENCE_MASK
+        nested = bool(word & ORDER_NESTED_BIT)
+        if word & ~(ORDER_SEQUENCE_MASK | ORDER_NESTED_BIT):
+            bad.append(f"{name}_reserved_bits")
+        if value == 0:
+            bad.append(f"{name}_missing")
+        else:
+            observed |= 1 << index
+            if value in seen:
+                bad.append(f"{name}_duplicate_sequence")
+            seen.add(value)
+            if nested:
+                nested_seen = True
+                if name == "ebs_success":
+                    bad.append("ebs_success_nested")
+        seq[name] = {"raw": word, "value": value, "nested": nested}
+    result["sequence"] = seq
+    if observed != (1 << ORDER_KIND_COUNT) - 1:
+        bad.append("observed_not_complete")
+    if order["observed_mask"] != observed:
+        bad.append("observed_mask_mismatch")
+    if nested_seen and not (order["flags"] & ORDER_FLAG_NESTED):
+        bad.append("nested_flag_missing")
+    if not nested_seen and (order["flags"] & ORDER_FLAG_NESTED):
+        bad.append("nested_flag_spurious")
+
+    values = [seq[name]["value"] for name in ORDER_KIND_NAMES if seq[name]["value"]]
+    max_sequence = max(values) if values else 0
+    if order["next_sequence"] == 0 or order["next_sequence"] <= max_sequence:
+        bad.append("next_sequence")
+    if order["next_sequence"] > ORDER_SEQUENCE_MASK + 1:
+        bad.append("next_sequence_range")
+    if len(seen) != len(values):
+        bad.append("duplicate_sequences")
+
+    if observed == (1 << ORDER_KIND_COUNT) - 1:
+        for enter, leave in (("usb_enter", "usb_return"),
+                             ("npa_enter", "npa_return"),
+                             ("glink_enter", "glink_return")):
+            if seq[enter]["value"] >= seq[leave]["value"]:
+                bad.append(f"{enter}_{leave}_order")
+        ebs_seq = seq["ebs_success"]["value"]
+        if any(ebs_seq <= seq[name]["value"] for name in ORDER_KIND_NAMES[:-1]):
+            bad.append("ebs_success_not_last")
+        result["ordered"] = [
+            {"kind": name, "sequence": seq[name]["value"],
+             "nested": seq[name]["nested"]}
+            for name in sorted(ORDER_KIND_NAMES,
+                               key=lambda n: seq[n]["value"] if seq[n]["value"] else 1 << 60)
+        ]
+        result["relations"] = {
+            "usb_vs_npa": _order_relation(
+                seq["usb_enter"]["value"], seq["usb_return"]["value"],
+                seq["npa_enter"]["value"], seq["npa_return"]["value"]),
+            "usb_vs_glink": _order_relation(
+                seq["usb_enter"]["value"], seq["usb_return"]["value"],
+                seq["glink_enter"]["value"], seq["glink_return"]["value"]),
+            "npa_vs_glink": _order_relation(
+                seq["npa_enter"]["value"], seq["npa_return"]["value"],
+                seq["glink_enter"]["value"], seq["glink_return"]["value"]),
+        }
+        nested_pairs = (
+            ("usb_vs_npa", ("usb_enter", "usb_return"),
+             ("npa_enter", "npa_return")),
+            ("usb_vs_glink", ("usb_enter", "usb_return"),
+             ("glink_enter", "glink_return")),
+            ("npa_vs_glink", ("npa_enter", "npa_return"),
+             ("glink_enter", "glink_return")),
+        )
+        for relation_name, a_names, b_names in nested_pairs:
+            relation = result["relations"][relation_name]
+            inner = None
+            if relation == "a_inside_b":
+                inner = a_names
+            elif relation == "b_inside_a":
+                inner = b_names
+            if inner is not None:
+                if not all(seq[name]["nested"] for name in inner):
+                    bad.append(f"{relation_name}_nested_bit_missing")
+
+        npa_glink = result["relations"]["npa_vs_glink"]
+        if npa_glink == "a_before_b":
+            matches = ebs.get("order") == EBS_ORDER_NPA_FIRST
+        elif npa_glink == "b_before_a":
+            matches = ebs.get("order") == EBS_ORDER_GLINK_FIRST
+        else:
+            matches = None
+        result["npa_glink_matches_ebs_order"] = matches
+        if matches is False:
+            bad.append("npa_glink_order_mismatch")
+
+        usb_npa = result["relations"]["usb_vs_npa"]
+        interpretations = {
+            "a_before_b": (
+                "USB callback returned before the NPA callback entered; the "
+                "NPA before/after snapshots occur later and cannot by themselves "
+                "prove that this USB callback issued the observed NPA activity."
+            ),
+            "b_before_a": (
+                "NPA callback returned before the USB callback entered; those "
+                "NPA snapshots cannot include requests issued synchronously by "
+                "this later USB callback."
+            ),
+            "b_inside_a": (
+                "NPA callback ran inside the USB callback window; temporal "
+                "nesting is proven, but counts alone do not assign ownership."
+            ),
+            "a_inside_b": (
+                "USB callback ran inside the NPA callback window; the NPA AFTER "
+                "snapshot may include synchronous USB effects, but counts alone "
+                "do not prove request origin or causation."
+            ),
+            "interleaved": (
+                "USB and NPA enter/return intervals interleave; no simple "
+                "before/after or containment attribution is justified."
+            ),
+        }
+        result["usb_npa_interpretation"] = interpretations.get(
+            usb_npa, "Relative USB/NPA ordering is unknown.")
+    if bad:
+        result["contradictions"] = sorted(set(bad))
+        result["blocked_reason"] = result["contradictions"][0]
+    else:
+        result["valid"] = True
+    return result
+
+
 def _event_required_mask(events: list[dict[str, Any]]) -> int:
     mask = 0
     for event in events:
@@ -192,6 +435,7 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
     ebs_raw = payload[704:824]
     event_raw = payload[824:1208]
     ap_raw = payload[1208:1496]
+    order_raw = payload[1496:1556]
     usb = usbdiag.parse_record(usb_raw)
     ebs = _unpack_ebs(ebs_raw)
     events = [_unpack_event(event_raw[i * 48:(i + 1) * 48])
@@ -387,6 +631,7 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
             "issues": usb.get("issues", []),
         },
         "ebs": {**ebs, "events": used_events},
+        "order_diagnostics": _assess_order(order_raw, envelope_valid, ebs, header),
         "ap": aps,
     }
 

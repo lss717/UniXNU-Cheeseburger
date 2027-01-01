@@ -40,6 +40,8 @@ struct CachedSummary {
     bool assessmentValid = false;
     bool diagnosticsPresent = false;
     bool trackerDiagnosticsPresent = false;
+    bool orderDiagnosticsPresent = false;
+    bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
     uint32_t slotLength = 0U;
@@ -51,6 +53,7 @@ struct CachedSummary {
     RPM_EBS_HEADER header = {};
     RPM_EBS_DIAGNOSTICS diagnostics = {};
     RPM_EBS_TRACKER_DIAGNOSTICS trackerDiagnostics = {};
+    RPM_EBS_ORDER_DIAGNOSTICS orderDiagnostics = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_GLINK_HANDOFF_ASSESSMENT glinkHandoff = {};
     RPM_EBS_STATUS status = {};
@@ -117,11 +120,16 @@ static void captureSummary()
             RpmEbsCaptureReadTrackerDiagnostics(gSlotCopy, &gSummary.trackerDiagnostics);
             gSummary.trackerDiagnosticsPresent =
                 RpmEbsCaptureTrackerDiagnosticsValid(&gSummary.trackerDiagnostics) != 0;
+            gSummary.orderDiagnosticsPresent =
+                RpmEbsOrderDiagDecode(gSlotCopy, &gSummary.orderDiagnostics) != 0;
             gSummary.crcExpected = loadLe32(gSlotCopy + RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.crcActual = RpmEbsCrc32(gSlotCopy, RPM_EBS_CAPTURE_CRC_OFFSET);
             gSummary.assessmentValid = RpmEbsCaptureAssess(
                 gSlotCopy, gSummary.header.BootNonce, kNpaSha, kGlinkSha,
                 &gSummary.assessment) != 0U;
+            gSummary.orderDiagnosticsValid =
+                gSummary.orderDiagnosticsPresent && gSummary.assessmentValid &&
+                (RpmEbsOrderDiagValidate(&gSummary.orderDiagnostics) != 0u);
             gSummary.eventCount = gSummary.header.EventCount;
             if (gSummary.eventCount > RPM_EBS_CAPTURE_MAX_EVENTS) {
                 gSummary.eventCount = RPM_EBS_CAPTURE_MAX_EVENTS;
@@ -282,10 +290,13 @@ struct DiagnosticEbsView {
     bool headerValid = false;
     bool assessmentValid = false;
     bool statusDecoded = false;
+    bool orderDiagnosticsPresent = false;
+    bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
     RPM_EBS_HEADER header = {};
     RPM_EBS_ASSESSMENT assessment = {};
+    RPM_EBS_ORDER_DIAGNOSTICS orderDiagnostics = {};
     RPM_EBS_STATUS status = {};
     uint32_t eventCount = 0U;
     RPM_EBS_EVENT events[RPM_TRACE_BUNDLE_MAX_EVENTS] = {};
@@ -299,10 +310,13 @@ static inline DiagnosticEbsView diagnosticEbsView()
     view.headerValid = gSummary.headerValid;
     view.assessmentValid = gSummary.assessmentValid;
     view.statusDecoded = gSummary.statusDecoded;
+    view.orderDiagnosticsPresent = gSummary.orderDiagnosticsPresent;
+    view.orderDiagnosticsValid = gSummary.orderDiagnosticsValid;
     view.glinkHandoffPresent = gSummary.glinkHandoffPresent;
     view.glinkHandoffValid = gSummary.glinkHandoffValid;
     view.header = gSummary.header;
     view.assessment = gSummary.assessment;
+    view.orderDiagnostics = gSummary.orderDiagnostics;
     view.status = gSummary.status;
     view.eventCount = gSummary.eventCount;
     const uint32_t count = gSummary.eventCount < RPM_TRACE_BUNDLE_MAX_EVENTS

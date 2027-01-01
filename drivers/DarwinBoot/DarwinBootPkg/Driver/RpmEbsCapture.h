@@ -279,6 +279,55 @@ typedef struct {
   RPM_EBS_U32  PeakLive;
 } RPM_EBS_TRACKER_DIAGNOSTICS;
 
+/* R2.100 optional unified callback-order diagnostic. It sits after the R2.53
+   tracker summary in the existing 252-byte reserved tail, is covered by the
+   same REBS CRC, and does not alter the REBS header/event format or its
+   acceptance result. Magic/version must both match before any field is used. */
+#define RPM_EBS_ORDER_DIAG_OFFSET                 (RPM_EBS_TRACKER_DIAG_OFFSET + RPM_EBS_TRACKER_DIAG_DATA_SIZE)
+#define RPM_EBS_ORDER_DIAG_SIZE                   144u
+#define RPM_EBS_ORDER_DIAG_MAGIC                  0x31524f44u /* "DOR1" */
+#define RPM_EBS_ORDER_DIAG_VERSION                1u
+#define RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS           RPM_EBS_CAPTURE_MAX_ATTEMPTS
+#define RPM_EBS_ORDER_DIAG_KIND_COUNT             7u
+#define RPM_EBS_ORDER_DIAG_MAX_SEQUENCE          0x7fffffffu
+#define RPM_EBS_ORDER_DIAG_SEQUENCE_MASK          0x7fffffffu
+#define RPM_EBS_ORDER_DIAG_NESTED_BIT             0x80000000u
+#define RPM_EBS_ORDER_DIAG_MAX_DEPTH              16u
+
+#define RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED       (1u << 0)
+#define RPM_EBS_ORDER_DIAG_FLAG_OVERFLOW          (1u << 1)
+#define RPM_EBS_ORDER_DIAG_FLAG_DUPLICATE         (1u << 2)
+#define RPM_EBS_ORDER_DIAG_FLAG_NESTED            (1u << 3)
+#define RPM_EBS_ORDER_DIAG_FLAG_INVALID_ARGUMENT  (1u << 4)
+#define RPM_EBS_ORDER_DIAG_FLAG_ATTEMPT_ORDER     (1u << 5)
+#define RPM_EBS_ORDER_DIAG_FLAG_NESTING_OVERFLOW  (1u << 6)
+#define RPM_EBS_ORDER_DIAG_FLAG_RETRY             (1u << 7)
+#define RPM_EBS_ORDER_DIAG_ERROR_MASK             (RPM_EBS_ORDER_DIAG_FLAG_OVERFLOW | \
+                                                   RPM_EBS_ORDER_DIAG_FLAG_DUPLICATE | \
+                                                   RPM_EBS_ORDER_DIAG_FLAG_INVALID_ARGUMENT | \
+                                                   RPM_EBS_ORDER_DIAG_FLAG_ATTEMPT_ORDER | \
+                                                   RPM_EBS_ORDER_DIAG_FLAG_NESTING_OVERFLOW)
+
+#define RPM_EBS_ORDER_KIND_USB_ENTER              0u
+#define RPM_EBS_ORDER_KIND_USB_RETURN             1u
+#define RPM_EBS_ORDER_KIND_NPA_ENTER              2u
+#define RPM_EBS_ORDER_KIND_NPA_RETURN             3u
+#define RPM_EBS_ORDER_KIND_GLINK_ENTER            4u
+#define RPM_EBS_ORDER_KIND_GLINK_RETURN           5u
+#define RPM_EBS_ORDER_KIND_EBS_SUCCESS            6u
+
+typedef struct {
+  RPM_EBS_U32  Magic;
+  RPM_EBS_U32  Version;
+  RPM_EBS_U32  Flags;
+  RPM_EBS_U32  LastAttempt;
+  RPM_EBS_U32  NextSequence;
+  RPM_EBS_U32  AttemptMask;
+  RPM_EBS_U32  CompleteMask;
+  RPM_EBS_U32  Reserved;
+  RPM_EBS_U32  Sequence[RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS][RPM_EBS_ORDER_DIAG_KIND_COUNT];
+} RPM_EBS_ORDER_DIAGNOSTICS;
+
 /* Header byte offsets. */
 #define RPM_EBS_HDR_MAGIC                        0u
 #define RPM_EBS_HDR_VERSION                      4u
@@ -369,6 +418,9 @@ typedef struct {
 #endif
 #if (RPM_EBS_TRACKER_DIAG_OFFSET + RPM_EBS_TRACKER_DIAG_REGION_SIZE) != RPM_EBS_CAPTURE_CRC_OFFSET
 #error "R2.53 tracker diagnostics must end at the capture CRC"
+#endif
+#if (RPM_EBS_ORDER_DIAG_OFFSET + RPM_EBS_ORDER_DIAG_SIZE) > RPM_EBS_CAPTURE_CRC_OFFSET
+#error "R2.100 order diagnostics exceed the reserved record tail"
 #endif
 
 /* Event byte offsets. */
@@ -1354,6 +1406,344 @@ RpmEbsCaptureSeal (
   ActualCrc = RpmEbsCrc32 (Record, RPM_EBS_CAPTURE_CRC_OFFSET);
   RpmEbsStore32 (Record + RPM_EBS_CAPTURE_CRC_OFFSET, ActualCrc);
   return 1;
+}
+
+static inline void
+RpmEbsOrderDiagInitState (
+  RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics
+  )
+{
+  if (Diagnostics == (RPM_EBS_ORDER_DIAGNOSTICS *)0) { return; }
+  RpmEbsZero ((RPM_EBS_U8 *)Diagnostics, (RPM_EBS_U32)sizeof (*Diagnostics));
+  Diagnostics->Magic = RPM_EBS_ORDER_DIAG_MAGIC;
+  Diagnostics->Version = RPM_EBS_ORDER_DIAG_VERSION;
+  Diagnostics->Flags = RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED;
+  Diagnostics->NextSequence = 1u;
+}
+
+static inline void
+RpmEbsOrderDiagEncode (
+  RPM_EBS_U8                       *Record,
+  const RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics
+  )
+{
+  RPM_EBS_U8   *Raw;
+  RPM_EBS_U32   Attempt;
+  RPM_EBS_U32   Kind;
+  RPM_EBS_U32   Offset;
+
+  if ((Record == (RPM_EBS_U8 *)0) || (Diagnostics == (RPM_EBS_ORDER_DIAGNOSTICS *)0)) { return; }
+  Raw = Record + RPM_EBS_ORDER_DIAG_OFFSET;
+  RpmEbsZero (Raw, RPM_EBS_ORDER_DIAG_SIZE);
+  RpmEbsStore32 (Raw + 0u,  Diagnostics->Magic);
+  RpmEbsStore32 (Raw + 4u,  Diagnostics->Version);
+  RpmEbsStore32 (Raw + 8u,  Diagnostics->Flags);
+  RpmEbsStore32 (Raw + 12u, Diagnostics->LastAttempt);
+  RpmEbsStore32 (Raw + 16u, Diagnostics->NextSequence);
+  RpmEbsStore32 (Raw + 20u, Diagnostics->AttemptMask);
+  RpmEbsStore32 (Raw + 24u, Diagnostics->CompleteMask);
+  RpmEbsStore32 (Raw + 28u, Diagnostics->Reserved);
+  Offset = 32u;
+  for (Attempt = 0u; Attempt < RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS; Attempt++) {
+    for (Kind = 0u; Kind < RPM_EBS_ORDER_DIAG_KIND_COUNT; Kind++) {
+      RpmEbsStore32 (Raw + Offset, Diagnostics->Sequence[Attempt][Kind]);
+      Offset += 4u;
+    }
+  }
+}
+
+static inline RPM_EBS_U32
+RpmEbsOrderDiagDecode (
+  const RPM_EBS_U8                 *Record,
+  RPM_EBS_ORDER_DIAGNOSTICS        *Diagnostics
+  )
+{
+  const RPM_EBS_U8  *Raw;
+  RPM_EBS_U32        Attempt;
+  RPM_EBS_U32        Kind;
+  RPM_EBS_U32        Offset;
+
+  if ((Record == (const RPM_EBS_U8 *)0) ||
+      (Diagnostics == (RPM_EBS_ORDER_DIAGNOSTICS *)0)) {
+    return 0u;
+  }
+  Raw = Record + RPM_EBS_ORDER_DIAG_OFFSET;
+  RpmEbsZero ((RPM_EBS_U8 *)Diagnostics, (RPM_EBS_U32)sizeof (*Diagnostics));
+  Diagnostics->Magic = RpmEbsLoad32 (Raw + 0u);
+  Diagnostics->Version = RpmEbsLoad32 (Raw + 4u);
+  Diagnostics->Flags = RpmEbsLoad32 (Raw + 8u);
+  Diagnostics->LastAttempt = RpmEbsLoad32 (Raw + 12u);
+  Diagnostics->NextSequence = RpmEbsLoad32 (Raw + 16u);
+  Diagnostics->AttemptMask = RpmEbsLoad32 (Raw + 20u);
+  Diagnostics->CompleteMask = RpmEbsLoad32 (Raw + 24u);
+  Diagnostics->Reserved = RpmEbsLoad32 (Raw + 28u);
+  Offset = 32u;
+  for (Attempt = 0u; Attempt < RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS; Attempt++) {
+    for (Kind = 0u; Kind < RPM_EBS_ORDER_DIAG_KIND_COUNT; Kind++) {
+      Diagnostics->Sequence[Attempt][Kind] = RpmEbsLoad32 (Raw + Offset);
+      Offset += 4u;
+    }
+  }
+  return ((Diagnostics->Magic == RPM_EBS_ORDER_DIAG_MAGIC) &&
+          (Diagnostics->Version == RPM_EBS_ORDER_DIAG_VERSION)) ? 1u : 0u;
+}
+
+static inline RPM_EBS_U32
+RpmEbsOrderDiagObservedMask (
+  const RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics,
+  RPM_EBS_U32                       Attempt
+  )
+{
+  RPM_EBS_U32  Mask;
+  RPM_EBS_U32  Kind;
+  RPM_EBS_U32  Index;
+
+  if ((Diagnostics == (const RPM_EBS_ORDER_DIAGNOSTICS *)0) ||
+      (Attempt == 0u) || (Attempt > RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    return 0u;
+  }
+  Mask = 0u;
+  Index = Attempt - 1u;
+  for (Kind = 0u; Kind < RPM_EBS_ORDER_DIAG_KIND_COUNT; Kind++) {
+    if ((Diagnostics->Sequence[Index][Kind] &
+         RPM_EBS_ORDER_DIAG_SEQUENCE_MASK) != 0u) {
+      Mask |= (1u << Kind);
+    }
+  }
+  return Mask;
+}
+
+static inline RPM_EBS_U32
+RpmEbsOrderDiagBeginAttempt (
+  RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics,
+  RPM_EBS_U32                 Attempt
+  )
+{
+  RPM_EBS_U32  Bit;
+
+  if (Diagnostics == (RPM_EBS_ORDER_DIAGNOSTICS *)0) { return 0u; }
+  if ((Diagnostics->Magic != RPM_EBS_ORDER_DIAG_MAGIC) ||
+      (Diagnostics->Version != RPM_EBS_ORDER_DIAG_VERSION) ||
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED) == 0u)) {
+    return 0u;
+  }
+  if ((Attempt == 0u) || (Attempt > RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_INVALID_ARGUMENT;
+    return 0u;
+  }
+  Bit = 1u << (Attempt - 1u);
+  if (((Diagnostics->AttemptMask & Bit) != 0u) ||
+      ((Diagnostics->LastAttempt != 0u) &&
+       (Attempt != Diagnostics->LastAttempt + 1u))) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_ATTEMPT_ORDER;
+    return 0u;
+  }
+  if ((Diagnostics->LastAttempt == 0u) && (Attempt != 1u)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_ATTEMPT_ORDER;
+    return 0u;
+  }
+  Diagnostics->LastAttempt = Attempt;
+  Diagnostics->AttemptMask |= Bit;
+  if (Attempt > 1u) { Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_RETRY; }
+  return 1u;
+}
+
+static inline RPM_EBS_U32
+RpmEbsOrderDiagRecord (
+  RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics,
+  RPM_EBS_U32                 Attempt,
+  RPM_EBS_U32                 Kind,
+  RPM_EBS_U32                 Depth
+  )
+{
+  RPM_EBS_U32  Index;
+  RPM_EBS_U32  Bit;
+  RPM_EBS_U32  Sequence;
+  RPM_EBS_U32  Observed;
+
+  if (Diagnostics == (RPM_EBS_ORDER_DIAGNOSTICS *)0) { return 0u; }
+  if ((Diagnostics->Magic != RPM_EBS_ORDER_DIAG_MAGIC) ||
+      (Diagnostics->Version != RPM_EBS_ORDER_DIAG_VERSION) ||
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED) == 0u)) {
+    return 0u;
+  }
+  if ((Attempt == 0u) || (Attempt > RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS) ||
+      (Kind >= RPM_EBS_ORDER_DIAG_KIND_COUNT) || (Depth > RPM_EBS_ORDER_DIAG_MAX_DEPTH)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_INVALID_ARGUMENT;
+    if (Depth > RPM_EBS_ORDER_DIAG_MAX_DEPTH) {
+      Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_NESTING_OVERFLOW;
+    }
+    return 0u;
+  }
+  if ((Attempt != Diagnostics->LastAttempt) ||
+      ((Diagnostics->AttemptMask & (1u << (Attempt - 1u))) == 0u)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_ATTEMPT_ORDER;
+    return 0u;
+  }
+  if ((Kind == RPM_EBS_ORDER_KIND_EBS_SUCCESS) ? (Depth != 0u) : (Depth == 0u)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_INVALID_ARGUMENT;
+    return 0u;
+  }
+  Index = Attempt - 1u;
+  if (Diagnostics->Sequence[Index][Kind] != 0u) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_DUPLICATE;
+    return 0u;
+  }
+  Sequence = Diagnostics->NextSequence;
+  if ((Sequence == 0u) || (Sequence > RPM_EBS_ORDER_DIAG_MAX_SEQUENCE)) {
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_OVERFLOW;
+    Diagnostics->NextSequence = 0u;
+    return 0u;
+  }
+  Diagnostics->Sequence[Index][Kind] = Sequence;
+  if (Depth > 1u) {
+    Diagnostics->Sequence[Index][Kind] |= RPM_EBS_ORDER_DIAG_NESTED_BIT;
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_NESTED;
+  }
+  if (Sequence >= RPM_EBS_ORDER_DIAG_MAX_SEQUENCE) {
+    Diagnostics->NextSequence = 0u;
+    Diagnostics->Flags |= RPM_EBS_ORDER_DIAG_FLAG_OVERFLOW;
+  } else {
+    Diagnostics->NextSequence = Sequence + 1u;
+  }
+  Bit = 1u << Index;
+  Diagnostics->AttemptMask |= Bit;
+  Observed = RpmEbsOrderDiagObservedMask (Diagnostics, Attempt);
+  if (Observed == ((1u << RPM_EBS_ORDER_DIAG_KIND_COUNT) - 1u)) {
+    Diagnostics->CompleteMask |= Bit;
+  }
+  return 1u;
+}
+
+static inline RPM_EBS_U32
+RpmEbsOrderDiagValidate (
+  const RPM_EBS_ORDER_DIAGNOSTICS  *Diagnostics
+  )
+{
+  RPM_EBS_U32  Seen[RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS * RPM_EBS_ORDER_DIAG_KIND_COUNT];
+  RPM_EBS_U32  SeenCount;
+  RPM_EBS_U32  Attempt;
+  RPM_EBS_U32  Kind;
+  RPM_EBS_U32  Index;
+  RPM_EBS_U32  Word;
+  RPM_EBS_U32  Low;
+  RPM_EBS_U32  Observed;
+  RPM_EBS_U32  MaxSequence;
+  RPM_EBS_U32  RequiredMask;
+  RPM_EBS_U32  NestedSeen;
+
+  if (Diagnostics == (const RPM_EBS_ORDER_DIAGNOSTICS *)0) { return 0u; }
+  if ((Diagnostics->Magic != RPM_EBS_ORDER_DIAG_MAGIC) ||
+      (Diagnostics->Version != RPM_EBS_ORDER_DIAG_VERSION) ||
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED) == 0u) ||
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_ERROR_MASK) != 0u)) {
+    return 0u;
+  }
+  if ((Diagnostics->LastAttempt == 0u) ||
+      (Diagnostics->LastAttempt > RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    return 0u;
+  }
+  RequiredMask = (1u << Diagnostics->LastAttempt) - 1u;
+  if ((Diagnostics->AttemptMask != RequiredMask) ||
+      ((Diagnostics->CompleteMask & ~Diagnostics->AttemptMask) != 0u)) {
+    return 0u;
+  }
+  SeenCount = 0u;
+  MaxSequence = 0u;
+  NestedSeen = 0u;
+  for (Attempt = 0u; Attempt < RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS; Attempt++) {
+    Observed = RpmEbsOrderDiagObservedMask (Diagnostics, Attempt + 1u);
+    if ((Diagnostics->AttemptMask & (1u << Attempt)) == 0u) {
+      if (Observed != 0u) { return 0u; }
+      if ((Diagnostics->CompleteMask & (1u << Attempt)) != 0u) { return 0u; }
+      continue;
+    }
+    if (Observed == 0u) { return 0u; }
+    if (((Diagnostics->CompleteMask >> Attempt) & 1u) !=
+        ((Observed == ((1u << RPM_EBS_ORDER_DIAG_KIND_COUNT) - 1u)) ? 1u : 0u)) {
+      return 0u;
+    }
+    for (Kind = 0u; Kind < RPM_EBS_ORDER_DIAG_KIND_COUNT; Kind++) {
+      Word = Diagnostics->Sequence[Attempt][Kind];
+      if (Word == 0u) { continue; }
+      Low = Word & RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      if (Low == 0u) { return 0u; }
+      if ((Word & RPM_EBS_ORDER_DIAG_NESTED_BIT) != 0u) {
+        NestedSeen = 1u;
+        if (Kind == RPM_EBS_ORDER_KIND_EBS_SUCCESS) { return 0u; }
+      }
+      for (Index = 0u; Index < SeenCount; Index++) {
+        if (Seen[Index] == Low) { return 0u; }
+      }
+      Seen[SeenCount++] = Low;
+      if (Low > MaxSequence) { MaxSequence = Low; }
+    }
+    if ((Diagnostics->CompleteMask & (1u << Attempt)) != 0u) {
+      const RPM_EBS_U32  UsbEnter = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_ENTER] &
+                                     RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  UsbReturn = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_RETURN] &
+                                      RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  NpaEnter = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_ENTER] &
+                                     RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  NpaReturn = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_RETURN] &
+                                      RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  GlinkEnter = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_ENTER] &
+                                       RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  GlinkReturn = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_RETURN] &
+                                        RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      const RPM_EBS_U32  EbsSuccess = Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_EBS_SUCCESS] &
+                                       RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+      if ((UsbEnter >= UsbReturn) || (NpaEnter >= NpaReturn) ||
+          (GlinkEnter >= GlinkReturn) ||
+          (EbsSuccess <= UsbReturn) || (EbsSuccess <= NpaReturn) ||
+          (EbsSuccess <= GlinkReturn)) {
+        return 0u;
+      }
+      if ((NpaEnter < UsbEnter) && (UsbReturn < NpaReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+      if ((UsbEnter < NpaEnter) && (NpaReturn < UsbReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+      if ((GlinkEnter < UsbEnter) && (UsbReturn < GlinkReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_USB_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+      if ((UsbEnter < GlinkEnter) && (GlinkReturn < UsbReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+      if ((GlinkEnter < NpaEnter) && (NpaReturn < GlinkReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_NPA_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+      if ((NpaEnter < GlinkEnter) && (GlinkReturn < NpaReturn) &&
+          (((Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_ENTER] &
+             Diagnostics->Sequence[Attempt][RPM_EBS_ORDER_KIND_GLINK_RETURN]) &
+            RPM_EBS_ORDER_DIAG_NESTED_BIT) != RPM_EBS_ORDER_DIAG_NESTED_BIT)) {
+        return 0u;
+      }
+    }
+  }
+  if ((NestedSeen != 0u) &&
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_FLAG_NESTED) == 0u)) { return 0u; }
+  if ((NestedSeen == 0u) &&
+      ((Diagnostics->Flags & RPM_EBS_ORDER_DIAG_FLAG_NESTED) != 0u)) { return 0u; }
+  if ((MaxSequence == 0u) || (SeenCount != MaxSequence) ||
+      (Diagnostics->NextSequence != MaxSequence + 1u)) { return 0u; }
+  return 1u;
 }
 
 static inline RPM_EBS_U32

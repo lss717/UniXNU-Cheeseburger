@@ -57,10 +57,12 @@ static inline void begin()
     source.GlinkHandoffPresent = ebs.glinkHandoffPresent ? 1U : 0U;
     source.GlinkHandoffValid = ebs.glinkHandoffValid ? 1U : 0U;
     source.EventAvailable = ebs.eventCount;
+    source.OrderDiagnosticsPresent = ebs.orderDiagnosticsPresent ? 1U : 0U;
     source.Header = &ebs.header;
     source.Assessment = &ebs.assessment;
     source.Status = &ebs.status;
     source.Events = ebs.events;
+    source.OrderDiagnostics = &ebs.orderDiagnostics;
     RpmTraceBundleImportEbs(&gBundle, &source);
 }
 

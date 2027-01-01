@@ -31,10 +31,12 @@ typedef struct {
   uint32_t GlinkHandoffPresent;
   uint32_t GlinkHandoffValid;
   uint32_t EventAvailable;
+  uint32_t OrderDiagnosticsPresent;
   const RPM_EBS_HEADER *Header;
   const RPM_EBS_ASSESSMENT *Assessment;
   const RPM_EBS_STATUS *Status;
   const RPM_EBS_EVENT *Events;
+  const RPM_EBS_ORDER_DIAGNOSTICS *OrderDiagnostics;
 } RPM_TRACE_EBS_SOURCE;
 
 typedef struct {
@@ -188,6 +190,186 @@ RpmTraceBundleMapEvent(
 }
 
 static inline void
+RpmTraceBundleImportOrder(
+  RPM_TRACE_BUNDLE *Bundle,
+  const RPM_EBS_HEADER *Header,
+  const RPM_TRACE_EBS_SOURCE *Source
+  )
+{
+  RPM_TRACE_ORDER_DIAGNOSTICS *Out;
+  const RPM_EBS_ORDER_DIAGNOSTICS *In;
+  uint32_t Attempt;
+  uint32_t Kind;
+
+  if ((Bundle == NULL) || (Source == NULL)) { return; }
+  Out = &Bundle->Trailer.Order;
+  memset(Out, 0, sizeof(*Out));
+  if ((Source->OrderDiagnosticsPresent == 0u) ||
+      (Source->OrderDiagnostics == NULL)) {
+    return;
+  }
+  In = Source->OrderDiagnostics;
+  Out->Magic = RPM_TRACE_ORDER_MAGIC;
+  Out->Version = RPM_TRACE_ORDER_VERSION;
+  Out->Flags = In->Flags;
+  Out->NextSequence = In->NextSequence;
+  Out->AttemptMask = In->AttemptMask;
+  Out->CompleteMask = In->CompleteMask;
+  Attempt = 0u;
+  if ((Header != NULL) &&
+      (Header->LastSuccessAttempt >= 1u) &&
+      (Header->LastSuccessAttempt <= RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    Attempt = Header->LastSuccessAttempt;
+  } else if ((In->LastAttempt >= 1u) &&
+             (In->LastAttempt <= RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    Attempt = In->LastAttempt;
+  }
+  Out->Attempt = Attempt;
+  if (Attempt == 0u) { return; }
+  Out->ObservedMask = RpmEbsOrderDiagObservedMask(In, Attempt);
+  for (Kind = 0u; Kind < RPM_TRACE_ORDER_KIND_COUNT; Kind++) {
+    Out->Sequence[Kind] = In->Sequence[Attempt - 1u][Kind];
+  }
+}
+
+static inline uint32_t
+RpmTraceBundleOrderExtensionPresent(const RPM_TRACE_BUNDLE *Bundle)
+{
+  if (Bundle == NULL) { return 0u; }
+  return ((Bundle->Trailer.Order.Magic == RPM_TRACE_ORDER_MAGIC) &&
+          (Bundle->Trailer.Order.Version == RPM_TRACE_ORDER_VERSION)) ? 1u : 0u;
+}
+
+static inline uint32_t
+RpmTraceBundleOrderDiagnosticsValid(const RPM_TRACE_BUNDLE *Bundle)
+{
+  const RPM_TRACE_ORDER_DIAGNOSTICS *Order;
+  uint32_t Attempt;
+  uint32_t Bit;
+  uint32_t Kind;
+  uint32_t Seqs[RPM_TRACE_ORDER_KIND_COUNT];
+  uint32_t Nested[RPM_TRACE_ORDER_KIND_COUNT];
+  uint32_t Seen[RPM_TRACE_ORDER_KIND_COUNT];
+  uint32_t SeenCount = 0u;
+  uint32_t MaxSequence = 0u;
+  uint32_t Observed = 0u;
+  uint32_t NestedSeen = 0u;
+
+  if (Bundle == NULL) { return 0u; }
+  Order = &Bundle->Trailer.Order;
+  if ((Order->Magic != RPM_TRACE_ORDER_MAGIC) ||
+      (Order->Version != RPM_TRACE_ORDER_VERSION) ||
+      ((Order->Flags & RPM_EBS_ORDER_DIAG_FLAG_INITIALIZED) == 0u) ||
+      ((Order->Flags & RPM_EBS_ORDER_DIAG_ERROR_MASK) != 0u) ||
+      (Order->Attempt == 0u) ||
+      (Order->Attempt > RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS)) {
+    return 0u;
+  }
+  Attempt = Order->Attempt;
+  Bit = 1u << (Attempt - 1u);
+  if ((Bundle->Ebs.Status != RPM_TRACE_PART_VALID) ||
+      (Bundle->Ebs.SuccessAttempt != Attempt) ||
+      ((Order->AttemptMask & Bit) == 0u) ||
+      ((Order->CompleteMask & Bit) == 0u)) {
+    return 0u;
+  }
+  for (Kind = 0u; Kind < RPM_TRACE_ORDER_KIND_COUNT; Kind++) {
+    uint32_t Word = Order->Sequence[Kind];
+    uint32_t Value;
+    uint32_t Index;
+    if (Word == 0u) { return 0u; }
+    if ((Word & ~(RPM_EBS_ORDER_DIAG_SEQUENCE_MASK |
+                  RPM_EBS_ORDER_DIAG_NESTED_BIT)) != 0u) {
+      return 0u;
+    }
+    Value = Word & RPM_EBS_ORDER_DIAG_SEQUENCE_MASK;
+    if (Value == 0u) { return 0u; }
+    Nested[Kind] = ((Word & RPM_EBS_ORDER_DIAG_NESTED_BIT) != 0u) ? 1u : 0u;
+    if (Nested[Kind] != 0u) {
+      NestedSeen = 1u;
+      if (Kind == RPM_EBS_ORDER_KIND_EBS_SUCCESS) { return 0u; }
+    }
+    for (Index = 0u; Index < SeenCount; Index++) {
+      if (Seen[Index] == Value) { return 0u; }
+    }
+    Seen[SeenCount++] = Value;
+    Seqs[Kind] = Value;
+    Observed |= (1u << Kind);
+    if (Value > MaxSequence) { MaxSequence = Value; }
+  }
+  if ((Observed != ((1u << RPM_TRACE_ORDER_KIND_COUNT) - 1u)) ||
+      (Order->ObservedMask != Observed)) {
+    return 0u;
+  }
+  if (((NestedSeen != 0u) !=
+       ((Order->Flags & RPM_EBS_ORDER_DIAG_FLAG_NESTED) != 0u))) {
+    return 0u;
+  }
+  if ((Order->NextSequence == 0u) ||
+      (Order->NextSequence <= MaxSequence) ||
+      (Order->NextSequence > RPM_EBS_ORDER_DIAG_MAX_SEQUENCE + 1u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_USB_ENTER] >=
+       Seqs[RPM_EBS_ORDER_KIND_USB_RETURN]) ||
+      (Seqs[RPM_EBS_ORDER_KIND_NPA_ENTER] >=
+       Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN]) ||
+      (Seqs[RPM_EBS_ORDER_KIND_GLINK_ENTER] >=
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN]) ||
+      (Seqs[RPM_EBS_ORDER_KIND_EBS_SUCCESS] <=
+       Seqs[RPM_EBS_ORDER_KIND_USB_RETURN]) ||
+      (Seqs[RPM_EBS_ORDER_KIND_EBS_SUCCESS] <=
+       Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN]) ||
+      (Seqs[RPM_EBS_ORDER_KIND_EBS_SUCCESS] <=
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN])) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_NPA_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_USB_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_USB_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_USB_ENTER] & Nested[RPM_EBS_ORDER_KIND_USB_RETURN]) == 0u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_USB_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_NPA_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_USB_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_NPA_ENTER] & Nested[RPM_EBS_ORDER_KIND_NPA_RETURN]) == 0u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_GLINK_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_USB_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_USB_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_USB_ENTER] & Nested[RPM_EBS_ORDER_KIND_USB_RETURN]) == 0u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_USB_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_USB_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_GLINK_ENTER] & Nested[RPM_EBS_ORDER_KIND_GLINK_RETURN]) == 0u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_GLINK_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_NPA_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_NPA_ENTER] & Nested[RPM_EBS_ORDER_KIND_NPA_RETURN]) == 0u)) {
+    return 0u;
+  }
+  if ((Seqs[RPM_EBS_ORDER_KIND_NPA_ENTER] <
+       Seqs[RPM_EBS_ORDER_KIND_GLINK_ENTER]) &&
+      (Seqs[RPM_EBS_ORDER_KIND_GLINK_RETURN] <
+       Seqs[RPM_EBS_ORDER_KIND_NPA_RETURN]) &&
+      ((Nested[RPM_EBS_ORDER_KIND_GLINK_ENTER] & Nested[RPM_EBS_ORDER_KIND_GLINK_RETURN]) == 0u)) {
+    return 0u;
+  }
+  return 1u;
+}
+
+static inline void
 RpmTraceBundleImportEbs(
   RPM_TRACE_BUNDLE *Bundle,
   const RPM_TRACE_EBS_SOURCE *Source
@@ -215,6 +397,7 @@ RpmTraceBundleImportEbs(
   Header = Source->Header;
   Assess = Source->Assessment;
   Status = Source->Status;
+  RpmTraceBundleImportOrder(Bundle, Header, Source);
 
   Ebs->State = Header->State;
   Ebs->EventCount = Header->EventCount;
