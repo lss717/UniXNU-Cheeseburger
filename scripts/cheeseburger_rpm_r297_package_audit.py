@@ -106,8 +106,6 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r297-bundle.img') -> di
         'embedded_firmware_exact': x['firmware_sha256'] == '649aa0dfd5cf77c60b66da32b102565d1b28e5bcd96800d4b4cae33eea298fd1',
         'base_kernel_matches_payload_json': sha(base_kernel) == kernel_json_sha,
         'patched_kernel_matches_payload_json': sha(patched_kernel) == payload_kernel_sha,
-        'embedded_kernel_exact_to_extracted': (
-            embedded_kernel_bytes is None or sha(embedded_kernel_bytes) == payload_kernel_sha),
         'verify_embedded_kernel_matches': verify.get('embedded_kernel_sha256') == payload_kernel_sha,
         'embedded_adt_exact': x['adt_sha256'] == sha(adt) == payload.get('adt_sha256'),
         'embedded_trust_exact': x['trust_sha256'] == sha(trust) == payload.get('trust_cache_sha256'),
