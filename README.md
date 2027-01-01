@@ -138,17 +138,32 @@ We thank the maintainers and contributors of the following projects.
 | --- | --- |
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Upstream build tools, device porting framework and component layout |
 | [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit services, user clients and power management interfaces |
-| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | OnePlus 5 port on the `ios-16.7.16` branch, for comparison only |
+| [MC-XiaoXiao/ios_sagit](https://github.com/MC-XiaoXiao/ios_sagit) | Mi 6 [UEFI exit checks](https://github.com/MC-XiaoXiao/ios_sagit/blob/f27abb29c3da42dd4a749b94c2b79b24ab338aa6/boot/bridge/firmware/firmware_rpm_cold.h) and [cold RPM initialization and channel adoption](https://github.com/MC-XiaoXiao/ios_sagit/blob/f27abb29c3da42dd4a749b94c2b79b24ab338aa6/drivers/power/QcomRPM/RPMTransport.h). The GlinkDxe hashes match, but the handoff conditions still need verification on the OnePlus 5. |
+| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | OnePlus 5 iOS 16.7.16 port, power rail diagnostics and collected Mi 6 RPM references, for comparison only |
 | [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | OnePlus device trees, vibration motor and flash LED drivers |
-| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO banks, I²C pin multiplexing, BQ27411 fuel gauge and SMB2 charger status. MSM8998 modem startup and GLINK |
-| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 clocks, QUP I²C controller and SPMI arbiter. Q6V5 firmware loading and SMEM allocation |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO banks, I²C pin multiplexing, BQ27411 fuel gauge, SMB2 charger status, camera pipeline, modem startup and RPM GLINK queue initialization |
+| [LineageOS/android_device_oneplus_cheeseburger](https://github.com/LineageOS/android_device_oneplus_cheeseburger) | OnePlus 5 firmware and camera module file lists |
+| [LineageOS/android_device_oneplus_msm8998-common](https://github.com/LineageOS/android_device_oneplus_msm8998-common) | Shared Bluetooth and modem firmware configuration for the OnePlus 5 series |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 clocks, QUP I²C, SPMI, Q6V5, SMEM, UARTDM and the GLINK RPM transport protocol |
+| [U-Boot](https://lore-kernel.gnuweeb.org/u-boot/20261214-qcom-rpm-glink-v3-0-30ae1820a81f@oss.qualcomm.com/) | Qualcomm’s proposed RPM GLINK v3 patches for APSS cleanup and FIFO cursor checks. The series was untested on MSM8998. |
+| [GFander/UniXNU-kebab](https://github.com/GFander/UniXNU-kebab) | CPU copies and scaling of IOSurfaces, completion notifications and wide-gamut frame conversion on iOS 16 |
+| [Nik300/viva-gpu](https://github.com/Nik300/viva-gpu) | IOSurfaceAccelerator request layout and callers on iOS 16.7.16 |
+| [UniXNU/NativeMetal](https://github.com/UniXNU/NativeMetal) | AIR-to-NIR translation and Adreno 740 command encoding for comparison with the A540 |
+| [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | Native Metal diagnostics, GPU submission failure analysis and resource lifetime tracking |
+| [chaotic-cx/mesa-mirror](https://github.com/chaotic-cx/mesa-mirror) | Mesa Freedreno A5xx rendering state and the IR3 shader compiler backend |
+| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | XNU battery reporting, haptics, the CoreAnimation Metal plug-in and GPU buffer synchronization |
+| [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | Battery property updates and the work loop in ShengBattery |
+| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 haptic device tree properties and VirtualAudio routing |
+| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | The [haptics plug-in](scripts/cheeseburger-haptics-hal.c) follows its AudioServerPlugIn interface layout. See the [MIT notice](scripts/LICENSE.hakios-apollo). |
+| [libimobiledevice/usbmuxd](https://github.com/libimobiledevice/usbmuxd) | Host-side USB multiplexing, device discovery and connection forwarding |
+| [libimobiledevice/libimobiledevice](https://github.com/libimobiledevice/libimobiledevice) | Apple USB pairing and device information checks through lockdownd |
+| [JamiKettunen/firmware-mainline-oneplus5](https://github.com/JamiKettunen/firmware-mainline-oneplus5) | Extracting BTFM.bin from OxygenOS and identifying OnePlus 5 Bluetooth firmware |
+| [UniXNU/QcaBluetooth](https://github.com/UniXNU/QcaBluetooth) | Qualcomm Bluetooth controller initialization and HCI transport interfaces |
+| [UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi) | Wi-Fi event delivery, buffer ownership and network interface integration, for architectural comparison only |
 | [NWylynko/ios-flame](https://github.com/NWylynko/ios-flame) | Pixel 4 WCN3990 bring-up on iOS 16, GLINK queues and the wland bridge to en0 |
 | [nithinyadavamaraboina-online/IOS-26-Hot](https://github.com/nithinyadavamaraboina-online/IOS-26-Hot) | WCN3990 service discovery over QRTR and the WLFW protocol |
 | [gta4lunix/UniXNU-gta4l](https://github.com/gta4lunix/UniXNU-gta4l) | [Design notes](https://github.com/gta4lunix/UniXNU-gta4l/blob/main/docs/ios-26-hot-wifi-reference.md) on WCN3990 porting and platform differences |
 | [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) | WCN6750 integration with wifid, Settings and device tree MAC addresses |
-| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | Battery reporting in XNU and haptic output architecture |
-| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 haptic device tree properties and VirtualAudio routing |
-| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | The [haptics plug-in](scripts/cheeseburger-haptics-hal.c) follows its AudioServerPlugIn interface layout. See the [MIT notice](scripts/LICENSE.hakios-apollo). |
 
 We maintain `devices/cheeseburger` independently and have not copied device code from the DinnerABC branch. We verify iOS 16.6.1 (20G81) features on the OnePlus 5 using this port.
 

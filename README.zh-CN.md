@@ -140,17 +140,32 @@ python3 scripts/device_identity.py check cheeseburger-01 --adt /path/to/payload/
 | --- | --- |
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 上游构建工具、设备移植框架和组件组织 |
 | [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) | IOKit 服务、用户客户端和电源管理接口 |
-| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | 一加 5 的 `ios-16.7.16` 分支，仅供对照 |
+| [MC-XiaoXiao/ios_sagit](https://github.com/MC-XiaoXiao/ios_sagit) | 小米 6 的 [UEFI 退出检查](https://github.com/MC-XiaoXiao/ios_sagit/blob/f27abb29c3da42dd4a749b94c2b79b24ab338aa6/boot/bridge/firmware/firmware_rpm_cold.h)、[RPM 冷启动与已有通道接管](https://github.com/MC-XiaoXiao/ios_sagit/blob/f27abb29c3da42dd4a749b94c2b79b24ab338aa6/drivers/power/QcomRPM/RPMTransport.h)。两端构建校验的 GlinkDxe 哈希相同，交接条件仍需在一加 5 上验证 |
+| [DinnerABC/UniXNU-cheeseburger](https://github.com/DinnerABC/UniXNU-cheeseburger) | 一加 5 的 iOS 16.7.16 移植、供电排查及小米 6 RPM 参考资料，仅供对照 |
 | [OnePlusOSS/android_kernel_oneplus_msm8998](https://github.com/OnePlusOSS/android_kernel_oneplus_msm8998) | 一加 5 原厂设备树、振动马达和闪光灯驱动 |
-| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO 分区、I²C 引脚复用、BQ27411 电量计和 SMB2 充电状态。MSM8998 基带启动及 GLINK 通信 |
-| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 时钟、QUP I²C 控制器和 SPMI 仲裁器。Q6V5 固件加载和 SMEM 分配 |
+| [LineageOS/android_kernel_oneplus_msm8998](https://github.com/LineageOS/android_kernel_oneplus_msm8998) | GPIO 分区、I²C 引脚复用、BQ27411 电量计、SMB2 充电状态、相机数据通路、基带启动及 RPM GLINK 队列初始化 |
+| [LineageOS/android_device_oneplus_cheeseburger](https://github.com/LineageOS/android_device_oneplus_cheeseburger) | 一加 5 专用固件和相机模组文件清单 |
+| [LineageOS/android_device_oneplus_msm8998-common](https://github.com/LineageOS/android_device_oneplus_msm8998-common) | 一加 5 系列共用的蓝牙和基带固件配置 |
+| [torvalds/linux](https://github.com/torvalds/linux) | MSM8998 时钟、QUP I²C、SPMI、Q6V5、SMEM、UARTDM 及 GLINK RPM 传输协议 |
+| [U-Boot](https://lore-kernel.gnuweeb.org/u-boot/20261214-qcom-rpm-glink-v3-0-30ae1820a81f@oss.qualcomm.com/) | Qualcomm 的 RPM GLINK v3 补丁提案，参考 APSS 清理和 FIFO 游标检查。该系列未在 MSM8998 上测试 |
+| [GFander/UniXNU-kebab](https://github.com/GFander/UniXNU-kebab) | iOS 16 的 IOSurface CPU 拷贝、缩放、完成通知及宽色域帧转换 |
+| [Nik300/viva-gpu](https://github.com/Nik300/viva-gpu) | 对照 iOS 16.7.16 的 IOSurfaceAccelerator 请求布局和调用方 |
+| [UniXNU/NativeMetal](https://github.com/UniXNU/NativeMetal) | AIR 到 NIR 的转换和 Adreno 740 命令编码，用于对比 A540 的实现差异 |
+| [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | 原生 Metal 调试、GPU 提交失败分析与资源生命周期记录 |
+| [chaotic-cx/mesa-mirror](https://github.com/chaotic-cx/mesa-mirror) | Mesa Freedreno 的 A5xx 渲染状态及 IR3 着色器编译后端 |
+| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | XNU 电池状态发布、触感输出、CoreAnimation 的 Metal 插件及 GPU 缓冲区同步 |
+| [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | ShengBattery 的电池属性批量发布与工作循环 |
+| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 触感设备树配置和 VirtualAudio 路由 |
+| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | [触感插件](scripts/cheeseburger-haptics-hal.c) 沿用其 AudioServerPlugIn 接口布局，保留 [MIT 许可声明](scripts/LICENSE.hakios-apollo) |
+| [libimobiledevice/usbmuxd](https://github.com/libimobiledevice/usbmuxd) | 主机端 USB 多路复用、设备发现与连接转发 |
+| [libimobiledevice/libimobiledevice](https://github.com/libimobiledevice/libimobiledevice) | 通过 lockdownd 验证 Apple USB 配对与设备信息读取 |
+| [JamiKettunen/firmware-mainline-oneplus5](https://github.com/JamiKettunen/firmware-mainline-oneplus5) | 从 OxygenOS 提取一加 5 的 BTFM.bin 并识别蓝牙固件 |
+| [UniXNU/QcaBluetooth](https://github.com/UniXNU/QcaBluetooth) | 高通蓝牙控制器初始化及 HCI 传输接口 |
+| [UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi) | Wi-Fi 事件分发、缓冲区管理与系统网络接口接入，仅供架构对照 |
 | [NWylynko/ios-flame](https://github.com/NWylynko/ios-flame) | Pixel 4 在 iOS 16 上的 WCN3990 初始化、GLINK 队列及 wland 与 en0 的桥接 |
 | [nithinyadavamaraboina-online/IOS-26-Hot](https://github.com/nithinyadavamaraboina-online/IOS-26-Hot) | WCN3990 的 QRTR 服务发现和 WLFW 协议 |
 | [gta4lunix/UniXNU-gta4l](https://github.com/gta4lunix/UniXNU-gta4l) | WCN3990 [移植方案与平台差异分析](https://github.com/gta4lunix/UniXNU-gta4l/blob/main/docs/ios-26-hot-wifi-reference.md) |
 | [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) | WCN6750 接入 wifid、系统设置及设备树 MAC 地址的经验 |
-| [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | XNU 电池状态发布和触感输出架构 |
-| [aTechGeekDev/ios-apollo](https://github.com/aTechGeekDev/ios-apollo) | iOS 16 触感设备树配置和 VirtualAudio 路由 |
-| [enesuzun2002/hakios-apollo](https://github.com/enesuzun2002/hakios-apollo) | [触感插件](scripts/cheeseburger-haptics-hal.c) 沿用其 AudioServerPlugIn 接口布局，保留 [MIT 许可声明](scripts/LICENSE.hakios-apollo) |
 
 本仓库独立维护 `devices/cheeseburger`，未复制 DinnerABC 分支的设备代码。iOS 16.6.1（20G81）的功能验证以本项目在一加 5 上的实测结果为准。
 
