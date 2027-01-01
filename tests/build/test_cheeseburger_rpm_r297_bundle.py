@@ -201,6 +201,19 @@ class RpmBundleTests(unittest.TestCase):
         self.assertTrue(parsed["synthetic"])
         self.assertIn("failure_mask_nonzero", parsed["blockers"])
 
+    def test_missing_bundle_keeps_raw_capture_metrics(self):
+        rows = [row_for(b"marker", frame_type=3, sequence=3, dropped=0),
+                row_for(b"status", frame_type=3, sequence=4, dropped=0)]
+        path = write_rows(rows)
+        try:
+            result = bundle.parse_jsonl(path)
+            self.assertFalse(result["diagnostic_complete"])
+            self.assertIn("bundle_missing", result["blockers"])
+            self.assertEqual(result["bundle_count"], 0)
+            self.assertTrue(result["raw_capture_lossless"])
+            self.assertEqual(result["sequence_gaps"], [])
+        finally:
+            path.unlink(missing_ok=True)
     def test_jsonl_single_boot_and_lossless_separation(self):
         payload = make_bundle()
         rows = [row_for(payload, sequence=1, dropped=0)]

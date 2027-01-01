@@ -436,10 +436,12 @@ def parse_jsonl(path: Path) -> dict[str, Any]:
     unique_payloads = list(dict.fromkeys(payloads))
     if not bundle_rows:
         blockers.append("bundle_missing")
-        return {"diagnostic_complete": False, "raw_capture_lossless": False,
-                "boot_id": boot_id, "blockers": sorted(set(blockers)),
-                "bundle_count": 0, "unique_bundle_count": 0}
-    if len(unique_payloads) != 1:
+        parsed: dict[str, Any] = {
+            "valid": False,
+            "diagnostic_complete": False,
+            "blockers": ["bundle_missing"],
+        }
+    elif len(unique_payloads) != 1:
         blockers.append("multiple_conflicting_bundles")
         parsed: dict[str, Any] = {"valid": False, "diagnostic_complete": False,
                                   "blockers": ["multiple_conflicting_bundles"]}
