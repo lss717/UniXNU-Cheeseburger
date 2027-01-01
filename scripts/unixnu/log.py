@@ -26,6 +26,7 @@ FRAME_TYPE_LOG = 1
 FRAME_TYPE_MARKER = 2
 FRAME_TYPE_STATUS = 3
 FRAME_TYPE_DEBUG_CAL = 4
+FRAME_TYPE_RPM_BUNDLE = 5
 
 DEBUG_CAL_MAGIC = b"DCAL"
 DEBUG_CAL_VERSION = 1
@@ -145,6 +146,25 @@ def payload_text(record):
     payload = record.get("payload", b"")
     if isinstance(payload, str):
         payload = payload.encode()
+    if int(record.get("type", 0)) == FRAME_TYPE_RPM_BUNDLE:
+        if len(payload) != 1560:
+            return (f"CB-RPMB len={len(payload)} valid=0 error=size\n").encode("ascii")
+        magic, version, header_size, total_size, flags, failure, \
+            bundle_boot_id, usb_status, ebs_status, radar_status, reserved0, \
+            nonce, sample_timer, reserved1 = struct.unpack_from(
+                "<IHHIIIIIIIIQQQ", payload, 0)
+        stored_crc = struct.unpack_from("<I", payload, 1556)[0]
+        actual_crc = zlib.crc32(payload[:1556]) & 0xFFFFFFFF
+        valid = (magic == 0x52323937 and version == 1 and
+                 header_size == 64 and total_size == 1560 and
+                 stored_crc == actual_crc)
+        line = (f"CB-RPMB len={len(payload)} v={version} flags={flags:04x} "
+                f"fail={failure:08x} boot={bundle_boot_id:08x} "
+                f"usb={usb_status} ebs={ebs_status} rad={radar_status} "
+                f"nonce={nonce:016x} t={sample_timer} "
+                f"crc={stored_crc:08x}/{actual_crc:08x} "
+                f"valid={1 if valid else 0}")
+        return (line + "\n").encode("ascii")
     if int(record.get("type", 0)) != FRAME_TYPE_DEBUG_CAL:
         return payload
     fields = debug_cal_record_fields(payload)

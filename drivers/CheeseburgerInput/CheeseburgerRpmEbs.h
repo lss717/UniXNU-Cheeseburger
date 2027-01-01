@@ -17,6 +17,7 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkHandoffRecord.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmTraceBundle.h"
 #include "CheeseburgerRpmDebugCal.h"
 
 namespace cheeseburger_rpm_ebs_io {
@@ -275,6 +276,40 @@ static void reportThread(void *, wait_result_t)
     thread_terminate(current_thread());
 }
 
+struct DiagnosticEbsView {
+    bool chosenPresent = false;
+    bool slotPresent = false;
+    bool headerValid = false;
+    bool assessmentValid = false;
+    bool statusDecoded = false;
+    bool glinkHandoffPresent = false;
+    bool glinkHandoffValid = false;
+    RPM_EBS_HEADER header = {};
+    RPM_EBS_ASSESSMENT assessment = {};
+    RPM_EBS_STATUS status = {};
+    uint32_t eventCount = 0U;
+    RPM_EBS_EVENT events[RPM_TRACE_BUNDLE_MAX_EVENTS] = {};
+};
+
+static inline DiagnosticEbsView diagnosticEbsView()
+{
+    DiagnosticEbsView view;
+    view.chosenPresent = gSummary.chosenPresent;
+    view.slotPresent = gSummary.slotPresent;
+    view.headerValid = gSummary.headerValid;
+    view.assessmentValid = gSummary.assessmentValid;
+    view.statusDecoded = gSummary.statusDecoded;
+    view.glinkHandoffPresent = gSummary.glinkHandoffPresent;
+    view.glinkHandoffValid = gSummary.glinkHandoffValid;
+    view.header = gSummary.header;
+    view.assessment = gSummary.assessment;
+    view.status = gSummary.status;
+    view.eventCount = gSummary.eventCount;
+    const uint32_t count = gSummary.eventCount < RPM_TRACE_BUNDLE_MAX_EVENTS
+        ? gSummary.eventCount : RPM_TRACE_BUNDLE_MAX_EVENTS;
+    for (uint32_t i = 0U; i < count; ++i) view.events[i] = gSummary.events[i];
+    return view;
+}
 static inline uint64_t diagnosticBootNonce()
 {
     /* The CB-REBS status line is the printed correlation identifier. Do not

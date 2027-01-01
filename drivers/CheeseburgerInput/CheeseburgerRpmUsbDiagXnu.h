@@ -185,6 +185,32 @@ static void reportThread(void *, wait_result_t)
     thread_terminate(current_thread());
 }
 
+struct DiagnosticUsbView {
+    bool present = false;
+    bool formatValid = false;
+    bool identityValid = false;
+    bool callbackComplete = false;
+    RPM_USB_DIAG_RECORD record = {};
+};
+
+static inline DiagnosticUsbView diagnosticUsbView()
+{
+    DiagnosticUsbView view;
+    view.present = gSummary.present;
+    view.formatValid = gSummary.formatValid;
+    view.identityValid = gSummary.identityValid;
+    view.record = gSummary.record;
+    const RPM_USB_DIAG_RECORD &r = gSummary.record;
+    const uint32_t need = RPM_USB_DIAG_CALLBACK_FLAG_IDENTITY_VERIFIED |
+                          RPM_USB_DIAG_CALLBACK_FLAG_BEFORE_CAPTURED |
+                          RPM_USB_DIAG_CALLBACK_FLAG_AFTER_CAPTURED;
+    view.callbackComplete = gSummary.formatValid &&
+        r.Callback.State == RPM_USB_DIAG_CALLBACK_RETURNED &&
+        r.Callback.Failure == RPM_USB_DIAG_FAIL_NONE &&
+        r.Callback.EnterCount == 1U && r.Callback.ReturnCount == 1U &&
+        (r.Callback.Flags & need) == need;
+    return view;
+}
 static inline void runOnce()
 {
     if (!RpmEbsBootArgIsOne(PE_boot_args(), "cb-usbdiag")) return;

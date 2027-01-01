@@ -116,6 +116,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B26.h"
 #include "CheeseburgerRpmEbs.h"
 #include "CheeseburgerRpmUsbDiagXnu.h"
+#include "CheeseburgerRpmTraceBundleXnu.h"
 
 using namespace cheeseburger_input;
 namespace mssauth = cheeseburger_mss_auth;
@@ -1883,8 +1884,13 @@ static apdesc::Sample gRpmDescPrevious = {};
 static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
                                bool owner_session_live)
 {
-    uint32_t raw = 0u;
-    if (!PE_parse_boot_argn("cb-rpm-desc", &raw, sizeof(raw))) return;
+    uint32_t descRaw = 0u;
+    uint32_t bundleRaw = 0u;
+    const bool descPresent = PE_parse_boot_argn("cb-rpm-desc",
+        &descRaw, sizeof(descRaw)) != 0;
+    const bool bundlePresent = PE_parse_boot_argn("cb-rpm-bundle",
+        &bundleRaw, sizeof(bundleRaw)) != 0;
+    if (!descPresent && !bundlePresent) return;
     if (strcmp(phase, "postebs") == 0) {
         if (gRpmDescPostEbsAttempted) return;
         gRpmDescPostEbsAttempted = true;
@@ -1898,14 +1904,19 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
         return;
     }
 
-    bool otherDiag = false;
+    const bool descExact = descPresent && descRaw == 1u &&
+        RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-desc");
+    const bool bundleExact = bundlePresent && bundleRaw == 1u &&
+        RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-bundle");
+    const bool trackingBundle = bundleExact;
+    bool otherDiag = (bundlePresent && !bundleExact);
     const char *conflictArgs[] = {
         "cb-rpm-toc", "w1", "cb-tp", "cb-ts", "cb-gpu-a1",
         "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2", "cb-gpu-a2a3",
         "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4", "cb-gpu-a2b7",
         "cb-gpu-a2b14", "cb-gpu-a2b24", "cb-gpu-a2b26",
         "cb-bt-b2", "cb-bt-b3a", "cb-bt-b3b", "cb-bt-b3b2",
-        "cb-bt-b4-status",
+        "cb-bt-b4-status", "cb-dbgcal",
     };
     for (const char *name : conflictArgs) {
         if (probeArgPresent(name)) {
@@ -1913,8 +1924,7 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
             break;
         }
     }
-    const bool exact = raw == 1u &&
-        RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-desc");
+    const bool exact = descExact || bundleExact;
     const bool cbReBs = RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs");
     const cheeseburger_rpm_toc_diag::GateInput gateInput = {
         exact, cbReBs, nonce != 0u, otherDiag,
@@ -1945,10 +1955,18 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
                 &w1RpmLocalRingWriteOps, __ATOMIC_RELAXED);
             return w1RpmReadApDescSample(gRpmDescLayout, localOps, mapOk);
         });
+    const uint32_t previousLocalOps = gRpmDescPreviousCaptured
+        ? gRpmDescPrevious.local_ops : 0u;
     if (gate != cheeseburger_rpm_toc_diag::GateDecision::Run) {
         IOLog("CB-RAD skip=1 tag=261 s=%s n=%08x%08x gate=%s reads=0 writes=0\n",
               phase, nonceHi, nonceLo,
               cheeseburger_rpm_toc_diag::gateName(gate));
+        if (trackingBundle) {
+            cheeseburger_rpm_trace_bundle_io::recordApPhase(
+                phase, static_cast<uint32_t>(gate), false, false, false,
+                tocRc, 0u, 0u, 0u, 0u, sample, nullptr,
+                previousLocalOps, nonce);
+        }
         return;
     }
     if (!accessOk) {
@@ -1957,6 +1975,13 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
         // Do not call w1RpmSessionEnd here: access failure can mean another
         // same-role owner already holds the claim, and release would revoke
         // its lease rather than ours.
+        if (trackingBundle) {
+            cheeseburger_rpm_trace_bundle_io::recordApPhase(
+                phase, static_cast<uint32_t>(gate), true, false, false,
+                tocRc, gRpmDescLayout.tx, gRpmDescLayout.txBytes,
+                gRpmDescLayout.rx, gRpmDescLayout.rxBytes,
+                sample, nullptr, previousLocalOps, nonce);
+        }
         return;
     }
     IOLog("CB-RAD s=%s tag=261 n=%08x%08x ok=%u t=%x o=%x/%x/%x/%x a=%u m=%u txv=%u rxv=%u txs=%u rxs=%u local=%u reads=%u tx=%x/%x/%x/%x rx=%x/%x/%x/%x\n",
@@ -1968,20 +1993,29 @@ static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
           unsigned(sample.rx_stable), sample.local_ops, sample.reads,
           sample.tx_read, sample.tx_write, sample.tx_read2, sample.tx_write2,
           sample.rx_read, sample.rx_write, sample.rx_read2, sample.rx_write2);
+    apdesc::Delta delta = {};
+    bool haveDelta = false;
     if (gRpmDescPreviousCaptured) {
-        const apdesc::Delta delta = apdesc::compareSamples(gRpmDescPrevious, sample);
+        delta = apdesc::compareSamples(gRpmDescPrevious, sample);
+        haveDelta = true;
         IOLog("CB-RAD d=%s tag=261 n=%08x%08x ok=%u cls=%u mask=%x ap=%u peer=%u local=%u/%u\n",
               phase, nonceHi, nonceLo, unsigned(delta.valid),
               static_cast<unsigned>(delta.change_class), delta.mask,
               unsigned(delta.ap_owned_changed), unsigned(delta.peer_owned_changed),
               gRpmDescPrevious.local_ops, sample.local_ops);
     }
+    if (trackingBundle) {
+        cheeseburger_rpm_trace_bundle_io::recordApPhase(
+            phase, static_cast<uint32_t>(gate), true, true, mapOk, tocRc,
+            gRpmDescLayout.tx, gRpmDescLayout.txBytes,
+            gRpmDescLayout.rx, gRpmDescLayout.rxBytes,
+            sample, haveDelta ? &delta : nullptr, previousLocalOps, nonce);
+    }
     gRpmDescPrevious = sample;
     gRpmDescPreviousCaptured = true;
     // The W1 diagnostic lease is deliberately kept across postebs -> first ->
     // prelocal.  The input thread (or the start-failure path) releases it once.
 }
-
 static unsigned w1RpmTxAppend(unsigned sample, const char *op,
                               uintptr_t reg, uintptr_t irq,
                               const cb_smem::RpmLayout &r,
@@ -4829,6 +4863,7 @@ void inputThread(void *context, wait_result_t)
     IOService *resource = nullptr;
     if (!loadHidFamilyAndResource(&resource)) {
         IOLog("CB-IN init IOHIDResource unavailable\n");
+        cheeseburger_rpm_trace_bundle_io::offer();
         w1RpmSessionEnd();
         thread_terminate(current_thread());
         return;
@@ -4849,6 +4884,7 @@ void inputThread(void *context, wait_result_t)
     }
     IOLog("CB-IN init hid=%u meta=%d resource=%p\n", hidSize, metaStatus, resource);
     if (hidSize != 0xd0U || metaStatus != 0) {
+        cheeseburger_rpm_trace_bundle_io::offer();
         resource->release();
         w1RpmSessionEnd();
         thread_terminate(current_thread());
@@ -4886,9 +4922,14 @@ void inputThread(void *context, wait_result_t)
     uint32_t rpmDescArg = 0u;
     const bool rpmDescArgPresent = PE_parse_boot_argn(
         "cb-rpm-desc", &rpmDescArg, sizeof(rpmDescArg)) != 0;
-    const bool rpmDiagArgPresent = rpmTocArgPresent || rpmDescArgPresent;
+    uint32_t rpmBundleArg = 0u;
+    const bool rpmBundleArgPresent = PE_parse_boot_argn(
+        "cb-rpm-bundle", &rpmBundleArg, sizeof(rpmBundleArg)) != 0;
+    const bool rpmDiagArgPresent = rpmTocArgPresent || rpmDescArgPresent ||
+                                   rpmBundleArgPresent;
     w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce(),
                         true);
+    cheeseburger_rpm_trace_bundle_io::offer();
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
     // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
@@ -5087,6 +5128,7 @@ extern "C" void native_cheeseburger_input_start(void)
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     cheeseburger_rpm_ebs_io::runOnce();
     cheeseburger_rpm_usb_diag_io::runOnce();
+    cheeseburger_rpm_trace_bundle_io::begin();
     w1RpmDescDiagPhase("postebs",
                        cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
     evaluateA2b24Gate();
