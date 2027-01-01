@@ -8,7 +8,7 @@
 
 #include "RpmUsbDiagDxe.h"
 
-static alignas(4096) uint8_t gImage[0x13000];
+alignas(4096) static uint8_t gImage[0x13000];
 
 static void PrepareImage(RPM_USB_DIAG_DXE_STATE &state)
 {
