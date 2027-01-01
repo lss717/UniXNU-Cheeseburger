@@ -163,7 +163,7 @@ RpmUsbDiagDxeValidateImage (
 static inline void
 RpmUsbDiagDxeReadEvents (
   RPM_EBS_U64 Base,
-  RPM_EBS_U64 Out[RPM_USB_DIAG_EVENT_COUNT]
+  uint64_t Out[RPM_USB_DIAG_EVENT_COUNT]
   )
 {
   Out[0] = RpmUsbDiagRead64 (Base + RPM_USB_DIAG_EVENT_EBS_OFFSET);
