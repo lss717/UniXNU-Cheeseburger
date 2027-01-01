@@ -298,7 +298,8 @@ def main() -> int:
                             "sha256": sha256(pe) if pe else None,
                             "matches": bool(pe) and sha256(pe) == spec["expected_sha256"]}
 
-    input_dir = A7 if (A7 / "hyp.mbn").is_file() and (A7 / "xbl.elf").is_file() else ARCHIVE / "a7-inputs"
+    input_dir = (ARCHIVE / "a7-inputs" if (ARCHIVE / "a7-inputs/hyp.mbn").is_file()
+                 and (ARCHIVE / "a7-inputs/xbl.elf").is_file() else A7)
     hyp_path = input_dir / "hyp.mbn"
     xbl_path = input_dir / "xbl.elf"
     hyp_segments = parse_elf64_exec(hyp_path)

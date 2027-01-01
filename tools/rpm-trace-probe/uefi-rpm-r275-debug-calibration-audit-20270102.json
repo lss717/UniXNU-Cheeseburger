@@ -37,7 +37,7 @@
     ],
     "body": {
       "hyp": {
-        "path": "img/a7-boot-handoff-20261228/extracted-boot/hyp.mbn",
+        "path": "img/ab-runs/r275-debug-calibration-20270102/a7-inputs/hyp.mbn",
         "sha256": "2d5705b96c76e928f830796497f346a4a1605b6384d03b5b1cf256fff242f936",
         "exec_segment_bytes": 258048,
         "debug_sysreg_hits": [
@@ -116,7 +116,7 @@
         ]
       },
       "xbl": {
-        "path": "img/a7-boot-handoff-20261228/extracted-boot/xbl.elf",
+        "path": "img/ab-runs/r275-debug-calibration-20270102/a7-inputs/xbl.elf",
         "sha256": "3b36049b0bc932de763c29d12d92816eef974c4e14fbb9fb17c347355434c630",
         "exec_segment_bytes": 2484970,
         "debug_sysreg_hits": []
