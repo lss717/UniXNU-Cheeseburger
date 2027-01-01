@@ -613,7 +613,7 @@ void buildCpuSummary(uint64_t nowUs,uint64_t now) {
 }
 bool buildDropDiagnosticFrame(uint64_t nowUs) {
     CheeseburgerUsbLogDropSnapshot now,previous;
-    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes,&markerDrops,&lockDrops,&now);
+    CheeseburgerUsbLogDropSample(&ring.dropped_bytes,&markerDrops,&lockDrops,&now);
     const uint32_t session=consoleSession();
     if(!CheeseburgerUsbLogDropNeedsReport(&dropReportState,&now,session))return false;
     CheeseburgerUsbLogDropPrevious(&dropReportState,&previous);
@@ -710,7 +710,7 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     p=appendText(p," evt=");p=appendU32(p,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     {
         CheeseburgerUsbLogDropSnapshot ds;
-        CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes,&markerDrops,&lockDrops,&ds);
+        CheeseburgerUsbLogDropSample(&ring.dropped_bytes,&markerDrops,&lockDrops,&ds);
         p=appendText(p," rdrop=");p=appendU64(p,ds.ring_bytes);
         p=appendText(p," mdrop=");p=appendU64(p,ds.marker_bytes);
         p=appendText(p," ldrop=");p=appendU64(p,ds.lock_bytes);

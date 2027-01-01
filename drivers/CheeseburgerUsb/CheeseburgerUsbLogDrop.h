@@ -54,7 +54,7 @@ CheeseburgerUsbLogDropCounterAdd(volatile uint64_t *counter, uint64_t amount)
 }
 
 static inline void
-CheeseburgerUsbLogDropSnapshot(volatile uint64_t *ring_counter,
+CheeseburgerUsbLogDropSample(volatile uint64_t *ring_counter,
                                volatile uint64_t *marker_counter,
                                volatile uint64_t *lock_counter,
                                struct CheeseburgerUsbLogDropSnapshot *out)

@@ -44,7 +44,7 @@ int main(void) {
     volatile uint64_t markerDrops = 0u;
     volatile uint64_t lockDrops = 0u;
     struct CheeseburgerUsbLogDropSnapshot snap;
-    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+    CheeseburgerUsbLogDropSample(&ring.dropped_bytes, &markerDrops,
                                    &lockDrops, &snap);
     CHECK(snap.ring_bytes == 4u && snap.marker_bytes == 0u &&
           snap.lock_bytes == 0u && snap.total_bytes == 4u);
@@ -90,7 +90,7 @@ int main(void) {
     CHECK(CheeseburgerUsbLogDropNeedsReport(&state, &snap, 7u) == 0);
 
     CheeseburgerUsbLogDropCounterAdd(&markerDrops, 7u);
-    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+    CheeseburgerUsbLogDropSample(&ring.dropped_bytes, &markerDrops,
                                    &lockDrops, &snap);
     CHECK(snap.total_bytes == 11u);
     CheeseburgerUsbLogDropPrevious(&state, &previous);
@@ -104,7 +104,7 @@ int main(void) {
     CheeseburgerUsbLogDropAcceptReport(&state, &snap, 7u);
 
     CheeseburgerUsbLogDropCounterAdd(&lockDrops, 5u);
-    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+    CheeseburgerUsbLogDropSample(&ring.dropped_bytes, &markerDrops,
                                    &lockDrops, &snap);
     CHECK(snap.total_bytes == 16u);
     CheeseburgerUsbLogDropPrevious(&state, &previous);
@@ -120,7 +120,7 @@ int main(void) {
     CheeseburgerUsbLogDropCounterAdd(&ring.dropped_bytes, 3u);
     CheeseburgerUsbLogDropCounterAdd(&markerDrops, 2u);
     CheeseburgerUsbLogDropCounterAdd(&lockDrops, 1u);
-    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+    CheeseburgerUsbLogDropSample(&ring.dropped_bytes, &markerDrops,
                                    &lockDrops, &snap);
     CHECK(snap.total_bytes == 22u);
     CheeseburgerUsbLogDropPrevious(&state, &previous);
@@ -140,7 +140,7 @@ int main(void) {
     volatile uint64_t sat_marker = 2u;
     volatile uint64_t sat_lock = 7u;
     struct CheeseburgerUsbLogDropSnapshot sat;
-    CheeseburgerUsbLogDropSnapshot(&sat_ring, &sat_marker, &sat_lock, &sat);
+    CheeseburgerUsbLogDropSample(&sat_ring, &sat_marker, &sat_lock, &sat);
     CHECK(sat.total_bytes == UINT64_MAX);
     CHECK(CheeseburgerUsbLogDropClamp32(sat.total_bytes) == UINT32_MAX);
     n = CheeseburgerUsbLogDropFormatMarker(
