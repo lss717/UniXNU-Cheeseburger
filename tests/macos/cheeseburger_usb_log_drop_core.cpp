@@ -1,0 +1,179 @@
+// R2.102 host test for source-isolated USB log drop accounting.
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "CheeseburgerUsbLogDrop.h"
+#include "UniXNULogFormat.h"
+#include "UniXNULogRing.h"
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { \
+    fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
+
+static uint64_t field_u64(const char *text, const char *key) {
+    char needle[64];
+    const size_t key_len = strlen(key);
+    if (key_len + 2u > sizeof(needle)) return UINT64_MAX;
+    needle[0] = ' ';
+    memcpy(needle + 1, key, key_len + 1u);
+    const char *p = strstr(text, needle);
+    if (p == NULL) return UINT64_MAX;
+    p += key_len + 1u;
+    uint64_t v = 0;
+    while (*p >= '0' && *p <= '9') {
+        v = v * 10u + (uint64_t)(*p - '0');
+        ++p;
+    }
+    return v;
+}
+
+int main(void) {
+    uint8_t storage[16];
+    struct UniXNULogRing ring;
+    CHECK(UniXNULogRingInit(&ring, storage, sizeof(storage)) == 1);
+    uint8_t first[12];
+    uint8_t second[8];
+    memset(first, 'A', sizeof(first));
+    memset(second, 'B', sizeof(second));
+    CHECK(UniXNULogRingWrite(&ring, first, sizeof(first)) == sizeof(first));
+    CHECK(__atomic_load_n(&ring.dropped_bytes, __ATOMIC_RELAXED) == 0u);
+    CHECK(UniXNULogRingWrite(&ring, second, sizeof(second)) == sizeof(second));
+    CHECK(__atomic_load_n(&ring.dropped_bytes, __ATOMIC_RELAXED) == 4u);
+
+    volatile uint64_t markerDrops = 0u;
+    volatile uint64_t lockDrops = 0u;
+    struct CheeseburgerUsbLogDropSnapshot snap;
+    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+                                   &lockDrops, &snap);
+    CHECK(snap.ring_bytes == 4u && snap.marker_bytes == 0u &&
+          snap.lock_bytes == 0u && snap.total_bytes == 4u);
+
+    struct CheeseburgerUsbLogDropReportState state = {};
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&state, &snap, 7u) == 1);
+    CHECK(CheeseburgerUsbLogDropHeaderDropped(&state) == 0u);
+    struct CheeseburgerUsbLogDropSnapshot previous;
+    CheeseburgerUsbLogDropPrevious(&state, &previous);
+    CHECK(CheeseburgerUsbLogDropCause(&previous, &snap) ==
+          CHEESEBURGER_USB_LOG_DROP_CAUSE_RING);
+
+    char marker[CHEESEBURGER_USB_LOG_DROP_TEXT_MAX];
+    size_t n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123456u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&previous, &snap), &previous, &snap);
+    CHECK(n > 0u && n < sizeof(marker));
+    CHECK(strstr(marker, "R2102DROP v=1") != NULL);
+    CHECK(field_u64(marker, "cause=") == 1u);
+    CHECK(field_u64(marker, "hdr=") == 4u);
+    CHECK(field_u64(marker, "ring=") == 4u);
+    CHECK(field_u64(marker, "marker=") == 0u);
+    CHECK(field_u64(marker, "lock=") == 0u);
+    CHECK(field_u64(marker, "total=") == 4u);
+    CHECK(field_u64(marker, "dr=") == 4u);
+    CHECK(field_u64(marker, "dm=") == 0u);
+    CHECK(field_u64(marker, "dl=") == 0u);
+    CHECK(field_u64(marker, "dt=") == 4u);
+
+    uint8_t frame[UNIXNU_LOG_USB_MAX_FRAME];
+    size_t frame_len = unixnu_log_encode_usb(
+        frame, sizeof(frame), UNIXNU_LOG_USB_TYPE_MARKER,
+        UNIXNU_LOG_FLAG_INCREMENTAL, 0x020E87CAu, 1u, 4u, marker, n);
+    CHECK(frame_len == UNIXNU_LOG_USB_HEADER_BYTES + n);
+    struct UniXNULogUsbHeader header;
+    const uint8_t *payload = NULL;
+    CHECK(unixnu_log_decode_usb(frame, frame_len, &header, &payload) == (int)frame_len);
+    CHECK(header.dropped_bytes == 4u);
+    CHECK(memcmp(payload, marker, n) == 0);
+
+    CheeseburgerUsbLogDropAcceptReport(&state, &snap, 7u);
+    CHECK(CheeseburgerUsbLogDropHeaderDropped(&state) == 4u);
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&state, &snap, 7u) == 0);
+
+    CheeseburgerUsbLogDropCounterAdd(&markerDrops, 7u);
+    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+                                   &lockDrops, &snap);
+    CHECK(snap.total_bytes == 11u);
+    CheeseburgerUsbLogDropPrevious(&state, &previous);
+    CHECK(CheeseburgerUsbLogDropCause(&previous, &snap) ==
+          CHEESEBURGER_USB_LOG_DROP_CAUSE_MARKER);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123457u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&previous, &snap), &previous, &snap);
+    CHECK(n > 0u && field_u64(marker, "cause=") == 2u);
+    CHECK(field_u64(marker, "hdr=") == 11u && field_u64(marker, "dm=") == 7u);
+    CheeseburgerUsbLogDropAcceptReport(&state, &snap, 7u);
+
+    CheeseburgerUsbLogDropCounterAdd(&lockDrops, 5u);
+    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+                                   &lockDrops, &snap);
+    CHECK(snap.total_bytes == 16u);
+    CheeseburgerUsbLogDropPrevious(&state, &previous);
+    CHECK(CheeseburgerUsbLogDropCause(&previous, &snap) ==
+          CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123458u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&previous, &snap), &previous, &snap);
+    CHECK(n > 0u && field_u64(marker, "cause=") == 4u);
+    CHECK(field_u64(marker, "hdr=") == 16u && field_u64(marker, "dl=") == 5u);
+    CheeseburgerUsbLogDropAcceptReport(&state, &snap, 7u);
+
+    CheeseburgerUsbLogDropCounterAdd(&ring.dropped_bytes, 3u);
+    CheeseburgerUsbLogDropCounterAdd(&markerDrops, 2u);
+    CheeseburgerUsbLogDropCounterAdd(&lockDrops, 1u);
+    CheeseburgerUsbLogDropSnapshot(&ring.dropped_bytes, &markerDrops,
+                                   &lockDrops, &snap);
+    CHECK(snap.total_bytes == 22u);
+    CheeseburgerUsbLogDropPrevious(&state, &previous);
+    CHECK(CheeseburgerUsbLogDropCause(&previous, &snap) ==
+          (CHEESEBURGER_USB_LOG_DROP_CAUSE_RING |
+           CHEESEBURGER_USB_LOG_DROP_CAUSE_MARKER |
+           CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK));
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123459u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&previous, &snap), &previous, &snap);
+    CHECK(n > 0u && field_u64(marker, "cause=") == 7u);
+    CHECK(field_u64(marker, "dr=") == 3u && field_u64(marker, "dm=") == 2u &&
+          field_u64(marker, "dl=") == 1u && field_u64(marker, "dt=") == 6u);
+    CheeseburgerUsbLogDropAcceptReport(&state, &snap, 7u);
+
+    volatile uint64_t sat_ring = UINT64_MAX - 4u;
+    volatile uint64_t sat_marker = 2u;
+    volatile uint64_t sat_lock = 7u;
+    struct CheeseburgerUsbLogDropSnapshot sat;
+    CheeseburgerUsbLogDropSnapshot(&sat_ring, &sat_marker, &sat_lock, &sat);
+    CHECK(sat.total_bytes == UINT64_MAX);
+    CHECK(CheeseburgerUsbLogDropClamp32(sat.total_bytes) == UINT32_MAX);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), UINT64_MAX, UINT32_MAX, 0u, 7u, NULL, &sat);
+    CHECK(n > 0u && n < sizeof(marker));
+    CHECK(field_u64(marker, "hdr=") == UINT32_MAX);
+    CHECK(field_u64(marker, "total=") == UINT64_MAX);
+    CHECK(CheeseburgerUsbLogDropFormatMarker(
+        marker, 64u, 1u, 1u, 1u, 7u, NULL, &sat) == 0u);
+
+    CheeseburgerUsbLogDropAcceptReport(&state, &snap, 9u);
+    struct CheeseburgerUsbLogDropSnapshot same = snap;
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&state, &same, 10u) == 1);
+    CheeseburgerUsbLogDropPrevious(&state, &previous);
+    CHECK(CheeseburgerUsbLogDropCause(&previous, &same) == 0u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123460u, 10u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&previous, &same), &previous, &same);
+    CHECK(n > 0u && field_u64(marker, "cause=") == 0u &&
+          field_u64(marker, "dt=") == 0u);
+    CheeseburgerUsbLogDropAcceptReport(&state, &same, 10u);
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&state, &same, 10u) == 0);
+
+    struct CheeseburgerUsbLogDropReportState empty = {};
+    struct CheeseburgerUsbLogDropSnapshot zero = {};
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&empty, &zero, 1u) == 0);
+    empty.initialized = 1u;
+    empty.session = 1u;
+    CHECK(CheeseburgerUsbLogDropNeedsReport(&empty, &zero, 2u) == 1);
+
+    puts("first changed header is R2102DROP marker: ok");
+    puts("ring/marker/lock isolated and mixed: ok");
+    puts("saturation and header clamp: ok");
+    puts("reconnect baseline and bounded formatting: ok");
+    return failures == 0 ? 0 : 1;
+}

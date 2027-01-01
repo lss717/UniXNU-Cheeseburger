@@ -8,7 +8,9 @@ extern "C" {
 #endif
 
 /* Byte-oriented ring used by the live USB sender.  When full it drops the
- * oldest bytes and accounts them in dropped_bytes. */
+ * oldest bytes and accounts only those ring-overflow bytes in dropped_bytes;
+ * marker eviction and lock failure are accounted separately by the USB
+ * producer so R2.102 can attribute losses without changing the wire total. */
 struct UniXNULogRing {
     uint8_t *storage;
     size_t capacity;
@@ -40,7 +42,9 @@ UniXNULogRingWrite(struct UniXNULogRing *ring, const uint8_t *data, size_t lengt
     if (length >= ring->capacity) {
         const uint8_t *tail = data + (length - ring->capacity);
         memcpy(ring->storage, tail, ring->capacity);
-        ring->dropped_bytes += ring->used + (length - ring->capacity);
+        __atomic_add_fetch(&ring->dropped_bytes,
+            (uint64_t)(ring->used + (length - ring->capacity)),
+            __ATOMIC_RELAXED);
         ring->head = 0;
         ring->used = ring->capacity;
         return length;
@@ -50,7 +54,8 @@ UniXNULogRingWrite(struct UniXNULogRing *ring, const uint8_t *data, size_t lengt
     if (overflow != 0) {
         ring->head = (ring->head + overflow) % ring->capacity;
         ring->used -= overflow;
-        ring->dropped_bytes += overflow;
+        __atomic_add_fetch(&ring->dropped_bytes, (uint64_t)overflow,
+            __ATOMIC_RELAXED);
     }
     const size_t tail = (ring->head + ring->used) % ring->capacity;
     const size_t first = ring->capacity - tail;
@@ -117,9 +122,11 @@ UniXNULogRingFrame(struct UniXNULogRing *ring, uint32_t boot_id,
     if (UniXNULogRingPeek(ring, payload, length) != length) {
         return 0;
     }
+    const uint64_t dropped = __atomic_load_n(&ring->dropped_bytes,
+        __ATOMIC_RELAXED);
     const size_t frame_length = unixnu_log_encode_usb(frame, frame_capacity,
         UNIXNU_LOG_USB_TYPE_LOG, 0, boot_id, sequence,
-        (uint32_t)(ring->dropped_bytes > 0xffffffffu ? 0xffffffffu : ring->dropped_bytes),
+        (uint32_t)(dropped > 0xffffffffu ? 0xffffffffu : dropped),
         payload, length);
     if (frame_length != 0 && consumed != 0) {
         *consumed = length;
