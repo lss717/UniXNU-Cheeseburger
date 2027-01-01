@@ -199,7 +199,7 @@ def main() -> int:
         for addr, insn in run_insns:
             if addr >= guard[2]:
                 guard_block.append((addr, insn))
-                if re.match(r'b\s+0x[0-9a-f]+$', insn):
+                if re.match(r'b\s+0x[0-9a-f]+(?:\s+<[^>]+>)?$', insn):
                     break
     guard_before_writes = (
         guard is not None and daif_read is not None and
