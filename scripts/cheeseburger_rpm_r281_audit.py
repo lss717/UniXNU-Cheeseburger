@@ -132,8 +132,6 @@ def main() -> int:
     r278.pop('files', None)
 
     boot_json = json.loads(image_json.read_text(encoding='utf-8'))
-    r280_boot_json = json.loads((r280_archive / 'cheeseburger-r280-textoff.img.json')
-                                .read_text(encoding='utf-8'))
     tokens = new['args_tokens']
     text_checks = ascii_checks(new_kernel)
 
@@ -177,7 +175,7 @@ def main() -> int:
         di, daddr, dreg = daif_read
         for idx in range(di + 1, len(run_insns)):
             addr, insn = run_insns[idx]
-            m = re.match(rf'tbnz\s+w{dreg},\s*#0x9,\s*0x([0-9a-f]+)$', insn)
+            m = re.match(rf'tbnz\s+w{dreg},\s*#0x9,\s*0x([0-9a-f]+)(?:\s+<[^>]+>)?$', insn)
             if m:
                 guard = (idx, addr, int(m.group(1), 16), insn)
                 break
