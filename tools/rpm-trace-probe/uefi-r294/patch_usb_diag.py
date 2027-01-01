@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[3]
+REPO = HERE.parents[2]
 DXE = Path("Common/edk2/MdeModulePkg/Core/Dxe")
 
 
