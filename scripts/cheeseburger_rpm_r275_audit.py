@@ -28,8 +28,15 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(WORKSPACE.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def file_info(path: Path) -> dict:
-    return {"path": str(path), "bytes": path.stat().st_size,
+    return {"path": display_path(path), "bytes": path.stat().st_size,
             "sha256": sha256(path.read_bytes())}
 
 
@@ -121,7 +128,7 @@ def parse_fd(path: Path) -> dict:
     by_guid = {m["guid"]: m for m in mods}
     dxe = by_guid.get(DXE_GUID)
     return {
-        "path": str(path), "bytes": len(data), "sha256": sha256(data),
+        "path": display_path(path), "bytes": len(data), "sha256": sha256(data),
         "first_0x8000_sha256": sha256(data[:0x8000]),
         "inner_fv_bytes": len(inner), "inner_fv_header_total": fv_total,
         "module_count": len(mods),
@@ -158,7 +165,7 @@ def compare_fds(left: dict, right: dict) -> dict:
 
 def parse_build_log(path: Path) -> dict:
     text = path.read_text(encoding="utf-8", errors="replace")
-    out = {"path": str(path), "bytes": path.stat().st_size, "sha256": sha256(path.read_bytes()),
+    out = {"path": display_path(path), "bytes": path.stat().st_size, "sha256": sha256(path.read_bytes()),
            "done": "- Done -" in text, "errors": []}
     for label in ("FVMAIN", "FVMAIN_COMPACT"):
         m = re.search(rf"{label} \[[^\]]+\] (\d+) \(0x[0-9a-f]+\) total, "
@@ -198,7 +205,7 @@ def parse_disassembly(path: Path) -> dict:
                 order[target] = m.start()
                 call_addresses[target] = f"0x{m.group(1)}"
     return {
-        "path": str(path), "bytes": path.stat().st_size, "sha256": sha256(path.read_bytes()),
+        "path": display_path(path), "bytes": path.stat().st_size, "sha256": sha256(path.read_bytes()),
         "calibration_symbols": [n for n in names if n.startswith("RpmDebugCalibration")],
         "dxemain_call_order": [k for k, _ in sorted(order.items(), key=lambda kv: kv[1])],
         "dxemain_call_addresses": call_addresses,
@@ -291,8 +298,9 @@ def main() -> int:
                             "sha256": sha256(pe) if pe else None,
                             "matches": bool(pe) and sha256(pe) == spec["expected_sha256"]}
 
-    hyp_path = A7 / "hyp.mbn"
-    xbl_path = A7 / "xbl.elf"
+    input_dir = A7 if (A7 / "hyp.mbn").is_file() and (A7 / "xbl.elf").is_file() else ARCHIVE / "a7-inputs"
+    hyp_path = input_dir / "hyp.mbn"
+    xbl_path = input_dir / "xbl.elf"
     hyp_segments = parse_elf64_exec(hyp_path)
     xbl_segments = parse_elf64_exec(xbl_path)
     hyp_hits = scan_debug_segments(hyp_segments)
@@ -329,13 +337,13 @@ def main() -> int:
         "pristine_debug_sysreg_hits_in_boot_shim": bootshim_hits,
         "boot_shim_head_words": bootshim_head_words,
         "body": {
-            "hyp": {"path": str(hyp_path), "sha256": file_info(hyp_path)["sha256"],
+            "hyp": {"path": display_path(hyp_path), "sha256": file_info(hyp_path)["sha256"],
                     "exec_segment_bytes": sum(len(s) for _, s in hyp_segments),
                     "debug_sysreg_hits": hyp_hits,
                     "mdcr_clear_bits_5_11_sequence_found": mdcr_clear_found,
                     "mdcr_clear_sequence_address": mdcr_clear_address,
                     "aarch64_el1_entry_instruction_witnesses": entry_words},
-            "xbl": {"path": str(xbl_path), "sha256": file_info(xbl_path)["sha256"],
+            "xbl": {"path": display_path(xbl_path), "sha256": file_info(xbl_path)["sha256"],
                     "exec_segment_bytes": sum(len(s) for _, s in xbl_segments),
                     "debug_sysreg_hits": xbl_hits},
         },
