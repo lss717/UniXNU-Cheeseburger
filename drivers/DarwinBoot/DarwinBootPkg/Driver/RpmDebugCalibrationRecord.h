@@ -78,6 +78,7 @@
 #define RPM_DEBUG_FAIL_HANDLER_REMOVE       13u
 #define RPM_DEBUG_FAIL_ALIGNMENT            14u
 #define RPM_DEBUG_FAIL_AUTH_DISABLED        15u
+#define RPM_DEBUG_FAIL_DAIF_DEBUG_MASKED    16u
 
 typedef struct {
   uint32_t  Magic;

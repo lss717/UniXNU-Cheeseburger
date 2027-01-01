@@ -35,6 +35,9 @@ DARWIN_COPIED = 1
 DARWIN_FAILED = 2
 OVERALL_PASS = 1
 RESULT_PASS = 1
+RESULT_UNKNOWN_NO_HIT = 2
+EXEC_BCR_CONFIG = 0x1E3
+WATCH_WCR_CONFIG = 0x1FF3
 WRITE_VALUE = 0x1122334455667788
 ESR_EC_BREAKPOINT = 0x31
 ESR_EC_WATCHPOINT = 0x35
@@ -290,24 +293,50 @@ def assess_block(block: dict) -> dict:
         status = "unknown"
         reasons.append(f"overall_not_pass_{overall}")
 
-    if rec.get("fail", 0) != 0:
+    exec_result = rec.get("exec", [0, 0, 0, 0])[0]
+    write_result = rec.get("write", [0, 0, 0, 0])[0]
+    if rec.get("fail", 0) == 0:
+        expected_overall = None
+        if exec_result == RESULT_PASS and write_result == RESULT_PASS:
+            expected_overall = 1
+        elif exec_result == RESULT_UNKNOWN_NO_HIT and write_result == RESULT_UNKNOWN_NO_HIT:
+            expected_overall = 3
+        elif ((exec_result == RESULT_PASS and write_result == RESULT_UNKNOWN_NO_HIT) or
+              (exec_result == RESULT_UNKNOWN_NO_HIT and write_result == RESULT_PASS)):
+            expected_overall = 2
+        if expected_overall is not None and overall != expected_overall:
+            contradictions.append("overall_inconsistent_with_probe_results")
+    if rec.get("fail", 0) != 0 and overall not in (4, 5):
         contradictions.append("failure_code_nonzero_for_pass")
-    if rec.get("restore") != RESULT_PASS:
+    if rec.get("restore") != RESULT_PASS and overall != 5:
         contradictions.append("restore_not_pass")
-    if rec.get("exec", [0, 0, 0, 0])[0] != RESULT_PASS:
-        contradictions.append("exec_result_not_pass")
-    if rec.get("write", [0, 0, 0, 0])[0] != RESULT_PASS:
-        contradictions.append("write_result_not_pass")
-    if rec.get("exec", [0, 0, 0, 0])[1:] != [1, 1, 1]:
-        contradictions.append("exec_counts_not_exactly_one_each")
-    if rec.get("write", [0, 0, 0, 0])[1:] != [1, 1, 1]:
-        contradictions.append("write_counts_not_exactly_one_each")
     if rec.get("bp") != 0 or rec.get("wp") != 0 or rec.get("md") != 0 or rec.get("da") != 0:
         contradictions.append("restore_mismatch_nonzero")
     if rec.get("osl") != 0:
         contradictions.append("os_lock_observed_after_restore")
     if rec.get("un") != 0:
         contradictions.append("unexpected_exception_observed")
+
+    exec_values = rec.get("exec", [0, 0, 0, 0])
+    write_values = rec.get("write", [0, 0, 0, 0])
+    exec_hit = exec_values[3] if len(exec_values) == 4 else 0
+    write_hit = write_values[3] if len(write_values) == 4 else 0
+    if len(exec_values) != 4 or exec_values[1] != 1 or exec_values[2] != 1:
+        contradictions.append("exec_baseline_or_armed_count_not_one")
+    if len(write_values) != 4 or write_values[1] != 1 or write_values[2] != 1:
+        contradictions.append("write_baseline_or_armed_count_not_one")
+    if exec_hit not in (0, 1):
+        contradictions.append("exec_hit_count_not_zero_or_one")
+    if write_hit not in (0, 1):
+        contradictions.append("write_hit_count_not_zero_or_one")
+    if exec_hit == 1 and exec_values[0] != RESULT_PASS:
+        contradictions.append("exec_result_inconsistent_with_hit_count")
+    if exec_hit == 0 and exec_values[0] != RESULT_UNKNOWN_NO_HIT:
+        contradictions.append("exec_no_hit_result_not_unknown")
+    if write_hit == 1 and write_values[0] != RESULT_PASS:
+        contradictions.append("write_result_inconsistent_with_hit_count")
+    if write_hit == 0 and write_values[0] != RESULT_UNKNOWN_NO_HIT:
+        contradictions.append("write_no_hit_result_not_unknown")
 
     ea = rec.get("ea", 0)
     wa = rec.get("wa", 0)
@@ -322,30 +351,53 @@ def assess_block(block: dict) -> dict:
             contradictions.append("unexpected_fields_set_with_zero_count")
         ex = regs.get("ex", [0, 0, 0, 0])
         wr = regs.get("wr", [0, 0, 0, 0])
-        if ex[0] != ea:
-            contradictions.append("exec_hit_elr_does_not_match_exec_address")
-        if ((ex[1] >> 26) & 0x3F) != ESR_EC_BREAKPOINT:
-            contradictions.append("exec_esr_not_breakpoint")
-        if wr[0] == 0:
-            contradictions.append("write_hit_elr_missing")
-        if ((wr[1] >> 26) & 0x3F) != ESR_EC_WATCHPOINT:
-            contradictions.append("write_esr_not_watchpoint")
-        if (wr[1] & (1 << 6)) == 0:
-            contradictions.append("write_esr_not_store")
-        if not (wa <= wr[2] < wa + 8):
-            contradictions.append("write_hit_far_outside_slot")
+        if exec_hit == 1:
+            if ex[0] != ea:
+                contradictions.append("exec_hit_elr_does_not_match_exec_address")
+            if ((ex[1] >> 26) & 0x3F) != ESR_EC_BREAKPOINT:
+                contradictions.append("exec_esr_not_breakpoint")
+        elif any(ex):
+            contradictions.append("exec_hit_fields_present_without_hit")
+        if write_hit == 1:
+            if wr[0] == 0:
+                contradictions.append("write_hit_elr_missing")
+            if ((wr[1] >> 26) & 0x3F) != ESR_EC_WATCHPOINT:
+                contradictions.append("write_esr_not_watchpoint")
+            if (wr[1] & (1 << 6)) == 0:
+                contradictions.append("write_esr_not_store")
+            if not (wa <= wr[2] < wa + 8):
+                contradictions.append("write_hit_far_outside_slot")
+        elif any(wr):
+            contradictions.append("write_hit_fields_present_without_hit")
         if regs.get("val") != [WRITE_VALUE, WRITE_VALUE]:
             contradictions.append("ordinary_ram_value_not_written_exactly")
-        if regs.get("bcr", [0, 0])[0] != 0 or regs.get("bcr", [0, 0])[1] != 0:
+
+        # BCR/WCR can hold non-zero disabled defaults.  Equality and E=0 prove
+        # restoration without falsely requiring an all-zero register.
+        bcr = regs.get("bcr", [0, 0])
+        wcr = regs.get("wcr", [0, 0])
+        if len(bcr) != 2 or bcr[0] != bcr[1] or (bcr[0] & 1) != 0 or (bcr[1] & 1) != 0:
             contradictions.append("breakpoint_control_not_restored")
-        if regs.get("wcr", [0, 0])[0] != 0 or regs.get("wcr", [0, 0])[1] != 0:
+        if len(wcr) != 2 or wcr[0] != wcr[1] or (wcr[0] & 1) != 0 or (wcr[1] & 1) != 0:
             contradictions.append("watchpoint_control_not_restored")
         if regs.get("mdscr", [0, 0])[0] != regs.get("mdscr", [0, 1])[1]:
             contradictions.append("mdscr_not_restored")
         if regs.get("daif", [0, 0])[0] != regs.get("daif", [0, 1])[1]:
             contradictions.append("daif_not_restored")
-        if regs.get("ctl", [0, 0]) != [0, 0]:
-            contradictions.append("debug_control_left_enabled_after_probe")
+
+        # The producer samples Exec/WriteControlAfterProbe after the probe but
+        # before its explicit clearing stores.  On a hit the handler has
+        # already cleared the slot; on no-hit the enabled configuration is
+        # expected here (not evidence of a leaked post-return control).
+        ctl = regs.get("ctl", [0, 0])
+        if exec_hit == 1 and ctl[0] != 0:
+            contradictions.append("breakpoint_control_not_cleared_after_hit")
+        if exec_hit == 0 and ctl[0] != EXEC_BCR_CONFIG:
+            contradictions.append("breakpoint_control_not_armed_before_clear")
+        if write_hit == 1 and ctl[1] != 0:
+            contradictions.append("watchpoint_control_not_cleared_after_hit")
+        if write_hit == 0 and ctl[1] != WATCH_WCR_CONFIG:
+            contradictions.append("watchpoint_control_not_armed_before_clear")
 
     if not block.get("text_mode", False):
         checks["record_crc"] = bool(block.get("record_crc_verified"))
@@ -364,7 +416,20 @@ def assess_block(block: dict) -> dict:
              all(checks.get(k, True) for k in
                  ("length", "nonzero", "envelope_valid", "darwin_copy",
                   "record_identity")))
-    return finish(block, status, ready, reasons, contradictions, parse_errors, checks)
+    result = finish(block, status, ready, reasons, contradictions, parse_errors, checks)
+    if regs:
+        bcr = regs.get("bcr", [0, 0])
+        wcr = regs.get("wcr", [0, 0])
+        ctl = regs.get("ctl", [0, 0])
+        result["control_state"] = {
+            "exec_after_probe_before_clear": ctl[0],
+            "write_after_probe_before_clear": ctl[1],
+            "breakpoint_restored": (len(bcr) == 2 and bcr[0] == bcr[1] and
+                                    (bcr[0] & 1) == 0 and (bcr[1] & 1) == 0),
+            "watchpoint_restored": (len(wcr) == 2 and wcr[0] == wcr[1] and
+                                    (wcr[0] & 1) == 0 and (wcr[1] & 1) == 0),
+        }
+    return result
 
 
 def finish(block: dict, status: str, ready: bool, reasons: list[str],
