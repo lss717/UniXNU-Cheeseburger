@@ -67,21 +67,224 @@ def count_references(root: Path, needle: str, *, exclude: Path | None = None) ->
             except OSError:
                 continue
             if needle in text:
-                hits.append(str(path.relative_to(root)))
+                hits.append(path.relative_to(root).as_posix())
     return sorted(hits)
 
 
-def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
+def strip_c_comments(text: str) -> str:
+    """Remove comments while retaining string literals for exact property tokens."""
+    out: list[str] = []
+    i = 0
+    state = "code"
+    quote = ""
+    while i < len(text):
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if state == "code":
+            if ch == "/" and nxt == "/":
+                state = "line"
+                i += 2
+                continue
+            if ch == "/" and nxt == "*":
+                state = "block"
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                state = "string"
+            out.append(ch)
+            i += 1
+            continue
+        if state == "line":
+            if ch == "\n":
+                out.append(ch)
+                state = "code"
+            i += 1
+            continue
+        if state == "block":
+            if ch == "*" and nxt == "/":
+                state = "code"
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append(ch)
+                i += 1
+            continue
+        # string / character literal
+        out.append(ch)
+        if ch == "\\" and i + 1 < len(text):
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if ch == quote:
+            state = "code"
+        i += 1
+    return "".join(out)
+
+
+def count_references(root: Path, needle: str, *, exclude: Path | None = None) -> list[str]:
+    """Return code references only (documents/scripts are not executable evidence)."""
+    hits = []
+    for base in (root / "drivers", root / "package", root / "tools/rpm-trace-probe"):
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if not path.is_file() or path.suffix not in (".c", ".cpp", ".h"):
+                continue
+            if exclude is not None and path.resolve() == exclude.resolve():
+                continue
+            try:
+                text = strip_c_comments(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if needle in text:
+                hits.append(path.relative_to(root).as_posix())
+    return sorted(hits)
+
+
+def scan_usb_stop_sources(root: Path) -> dict[str, Any]:
+    """Classify declaration, reader, writer, close, detach and producer evidence.
+
+    A property string or a ``FirmwareStop`` type mention is never treated as a
+    producer.  A producer requires an executable code group that both obtains
+    the destination and writes a validated 64-byte record, with explicit EFI
+    event close and driver detach operations in the same source directory.
+    """
+    declaration = root / "drivers/CheeseburgerUsb/native/USBFirmware.h"
+    declaration_text = strip_c_comments(file_text(declaration))
+    abi_declared = (
+        "struct FirmwareStop" in declaration_text
+        and "FirmwareStopProperty" in declaration_text
+        and "sizeof(FirmwareStop)==64" in declaration_text
+    )
+
+    files: list[dict[str, Any]] = []
+    for base in (root / "drivers", root / "package", root / "tools/rpm-trace-probe"):
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in (".c", ".cpp", ".h"):
+                continue
+            if path.resolve() == declaration.resolve():
+                continue
+            code = strip_c_comments(file_text(path))
+            if not code:
+                continue
+            has_property = "FirmwareStopProperty" in code
+            has_type = "FirmwareStop" in code
+            writes_record = (
+                has_type
+                and "output[" in code
+                and "record.valid()" in code
+                and ("sizeof(record)" in code or "sizeof (record)" in code
+                     or "sizeof(FirmwareStop)" in code)
+            )
+            closes_events = (
+                "CloseEvent" in code
+                and ("closedEvents" in code or "ClosedEvents" in code)
+            )
+            detaches_drivers = (
+                ("DisconnectController" in code or "UninstallProtocolInterface" in code)
+                and "removedInterfaces" in code
+            )
+            calls_stop = ("stopController" in code or "StopController" in code
+                          or "Calls::stop" in code)
+            if has_property or writes_record or closes_events or detaches_drivers:
+                files.append({
+                    "path": path.relative_to(root).as_posix(),
+                    "directory": path.parent.relative_to(root).as_posix(),
+                    "property": has_property,
+                    "writer": writes_record,
+                    "event_close": closes_events,
+                    "driver_detach": detaches_drivers,
+                    "stop_controller": calls_stop,
+                })
+
+    by_directory: dict[str, list[dict[str, Any]]] = {}
+    for item in files:
+        by_directory.setdefault(item["directory"], []).append(item)
+
+    producer_groups: list[str] = []
+    for directory, items in sorted(by_directory.items()):
+        has_property_reader = any(item["property"] for item in items)
+        has_writer = any(item["writer"] for item in items)
+        has_close = any(item["event_close"] for item in items)
+        has_detach = any(item["driver_detach"] for item in items)
+        if has_property_reader and has_writer and has_close and has_detach:
+            producer_groups.append(directory)
+
+    producer_files = [
+        item["path"] for item in files if item["directory"] in producer_groups
+    ]
+    property_files = [item["path"] for item in files if item["property"]]
+    writer_files = [item["path"] for item in files if item["writer"]]
+    close_files = [item["path"] for item in files if item["event_close"]]
+    detach_files = [item["path"] for item in files if item["driver_detach"]]
+    stop_files = [item["path"] for item in files if item["stop_controller"]]
+    return {
+        "abi_declaration": declaration.relative_to(root).as_posix(),
+        "abi_declared": abi_declared,
+        "property_readers_or_references": property_files,
+        "record_writers": writer_files,
+        "event_closers": close_files,
+        "driver_detachers": detach_files,
+        "stop_controller_references": stop_files,
+        "producer_groups": producer_groups,
+        "producer_files": sorted(producer_files),
+        "producer_verified": bool(producer_groups),
+        "event_close_verified": any(
+            item["directory"] in producer_groups and item["event_close"]
+            for item in files
+        ),
+        "driver_detach_verified": any(
+            item["directory"] in producer_groups and item["driver_detach"]
+            for item in files
+        ),
+        "stop_controller_verified": any(
+            item["directory"] in producer_groups and item["stop_controller"]
+            for item in files
+        ),
+    }
+
+
+def validate_runtime_stop_evidence(evidence: dict[str, Any] | None) -> tuple[bool, list[str], bytes | None]:
+    blockers: list[str] = []
+    if not isinstance(evidence, dict):
+        return False, ["usb_stop_runtime_evidence_missing"], None
+    if evidence.get("synthetic") is not False:
+        blockers.append("usb_stop_runtime_evidence_synthetic")
+    if evidence.get("source") != "captured_same_boot":
+        blockers.append("usb_stop_runtime_source_not_captured_same_boot")
+    if evidence.get("capture_provenance_verified") is not True:
+        blockers.append("usb_stop_runtime_capture_unverified")
+    if not isinstance(evidence.get("boot_nonce"), str) or not evidence.get("boot_nonce"):
+        blockers.append("usb_stop_runtime_boot_nonce_missing")
+    raw_hex = evidence.get("record_hex")
+    try:
+        raw = bytes.fromhex(raw_hex) if isinstance(raw_hex, str) else None
+    except ValueError:
+        raw = None
+    if raw is None:
+        blockers.append("usb_stop_runtime_record_missing")
+        return False, blockers, None
+    parsed = r289.parse_usb_stop(raw)
+    if not parsed["valid"]:
+        blockers.extend("usb_stop_runtime_record_" + x for x in parsed["issues"])
+    return not blockers, sorted(set(blockers)), raw
+
+
+def audit_oneplus(root: Path, adt_path: Path | None = None,
+                  runtime_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     darwinboot = root / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c"
     usbfirmware = root / "drivers/CheeseburgerUsb/native/USBFirmware.h"
     board = root / "devices/cheeseburger/board.toml"
     glue = root / "tools/rpm-trace-probe/uefi-r272/rpm_ebs_dxe_glue.h"
     patch = root / "tools/rpm-trace-probe/uefi-r272/patch_dxecore.py"
-    text_db = file_text(darwinboot)
-    text_usb = file_text(usbfirmware)
+    text_db = strip_c_comments(file_text(darwinboot))
+    text_usb = strip_c_comments(file_text(usbfirmware))
     text_board = file_text(board)
-    text_glue = file_text(glue)
-    text_patch = file_text(patch)
+    text_glue = strip_c_comments(file_text(glue))
+    text_patch = strip_c_comments(file_text(patch))
 
     adt_model = None
     adt_info = r289.file_info(adt_path)
@@ -94,13 +297,12 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
     rpm_nodes = [path for path, _ in (adt_model or {}).get("rpm_nodes", [])]
     chosen_nodes = [path for path, _ in (adt_model or {}).get("chosen", [])]
     occurrences = (adt_model or {}).get("occurrences", {})
-    adt_props = {
-        key: [path for path, _ in placements]
-        for key, placements in occurrences.items()
-    }
+    adt_props = {key: [path for path, _ in placements]
+                 for key, placements in occurrences.items()}
 
-    usb_stop_refs = count_references(root, "FirmwareStopProperty",
-                                     exclude=usbfirmware)
+    usb_source = scan_usb_stop_sources(root)
+    usb_stop_refs = usb_source["property_readers_or_references"]
+    runtime_ok, runtime_blockers, _runtime_raw = validate_runtime_stop_evidence(runtime_evidence)
     npa_callback = "RPM_EBS_NPA_CALLBACK_RVA" in text_glue and \
         "RpmEbsNpaBoundary" in text_glue
     glink_callback = "RPM_EBS_GLINK_ENTRY_RVA" in text_glue and \
@@ -108,22 +310,12 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
     ebs_wrapped = ("RpmEbsR239BeginEbs" in text_patch and
                    "CoreNotifySignalList (&gEfiEventExitBootServicesGuid)" in text_patch)
     default_passthrough = "NotifyFunction (Event, NotifyContext);" in text_glue
-    usb_stop_abi = "struct FirmwareStop" in text_usb and "sizeof(FirmwareStop)==64" in text_usb
-    usb_stop_producer = bool(usb_stop_refs) or "FirmwareStopProperty" in text_db
-    usb_event_close_evidence = (
-        "ClosedEvents" in text_db or "closedEvents" in text_db or
-        "FirmwareStop" in text_db or "CloseEvent" in text_db
-    )
-    usb_driver_detach_evidence = (
-        "DisconnectController" in text_db or
-        "removedInterfaces" in text_db or "FirmwareStop" in text_db
-    )
-    project_stop_controller = (
-        "stopController" in text_db or "StopController" in text_db or
-        "stopController" in text_usb
-    )
+    usb_stop_abi = usb_source["abi_declared"]
+    usb_stop_producer = usb_source["producer_verified"]
+    usb_event_close_evidence = usb_source["event_close_verified"]
+    usb_driver_detach_evidence = usb_source["driver_detach_verified"]
+    project_stop_controller = usb_source["stop_controller_verified"]
 
-    blockers = []
     checks = {
         "darwinboot_exitbootservices_call": EXIT_BOOT_SERVICES_NEEDLE in text_db,
         "project_ebs_wrapper_present": ebs_wrapped,
@@ -135,6 +327,7 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
         "usb_event_close_producer_present": usb_event_close_evidence,
         "usb_driver_detach_producer_present": usb_driver_detach_evidence,
         "project_stop_controller_call_present": project_stop_controller,
+        "usb_stop_runtime_evidence_valid": runtime_ok,
         "board_has_usb_stop_slot": USB_STOP_PROPERTY in text_board,
         "board_has_cold_record_slot": COLD_PROPERTY in text_board,
         "board_has_rpm_handoff_version": VERSION_PROPERTY in text_board,
@@ -145,28 +338,61 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
         "adt_has_cold_record_at_rpm_node": bool(adt_props.get(COLD_PROPERTY)),
         "adt_has_usb_stop_at_chosen": bool(adt_props.get(USB_STOP_PROPERTY)),
     }
+
+    package_blockers: list[str] = []
+    audit_blockers: list[str] = []
+    if not checks["usb_stop_abi_defined"]:
+        package_blockers.append("usb_stop_abi_missing")
     if not checks["usb_stop_producer_present"]:
-        blockers.append("oneplus_usb_stop_producer_absent")
+        package_blockers.append("oneplus_usb_stop_producer_absent")
     if not checks["usb_event_close_producer_present"]:
-        blockers.append("usb_events_closed_unobserved")
+        package_blockers.append("usb_event_close_producer_missing")
     if not checks["usb_driver_detach_producer_present"]:
-        blockers.append("usb_drivers_detached_unobserved")
-    if not checks["adt_has_one_rpm_node"]:
-        blockers.append("oneplus_adt_rpm_node_missing")
-    if not checks["board_has_cold_record_slot"]:
-        blockers.append("oneplus_cold_record_slot_missing")
+        package_blockers.append("usb_driver_detach_producer_missing")
     if not checks["board_has_usb_stop_slot"]:
-        blockers.append("oneplus_usb_stop_slot_missing")
+        package_blockers.append("oneplus_usb_stop_slot_missing")
+    audit_blockers.extend(package_blockers)
+    audit_blockers.extend(runtime_blockers)
+
+    if not checks["adt_has_one_rpm_node"]:
+        audit_blockers.append("oneplus_adt_rpm_node_missing")
+    if not checks["board_has_cold_record_slot"]:
+        audit_blockers.append("oneplus_cold_record_slot_missing")
     if not checks["adt_has_version3_at_rpm_node"]:
-        blockers.append("oneplus_adt_version3_missing")
+        audit_blockers.append("oneplus_adt_version3_missing")
     if not checks["adt_has_cold_record_at_rpm_node"]:
-        blockers.append("oneplus_adt_cold_record_missing")
+        audit_blockers.append("oneplus_adt_cold_record_missing")
     if not checks["adt_has_usb_stop_at_chosen"]:
-        blockers.append("oneplus_adt_usb_stop_missing")
+        audit_blockers.append("oneplus_adt_usb_stop_missing")
+    if usb_stop_refs and not checks["usb_stop_producer_present"]:
+        audit_blockers.append("usb_stop_reference_without_verified_writer")
+    if not checks["usb_event_close_producer_present"]:
+        audit_blockers.append("usb_events_closed_unobserved")
+    if not checks["usb_driver_detach_producer_present"]:
+        audit_blockers.append("usb_drivers_detached_unobserved")
+
+    producer_available = bool(
+        checks["usb_stop_producer_present"]
+        and checks["usb_event_close_producer_present"]
+        and checks["usb_driver_detach_producer_present"]
+    )
+    package_ready = bool(
+        producer_available
+        and checks["usb_stop_abi_defined"]
+        and checks["board_has_usb_stop_slot"]
+    )
+    hardware_evidence_ready = bool(package_ready and runtime_ok)
+    if package_ready:
+        reason_no_package = None
+    else:
+        reason_no_package = (
+            "USB firmware-stop package is not proven ready: "
+            + ",".join(sorted(set(package_blockers)))
+        )
 
     return {
         "schema": SCHEMA,
-        "round": "R2.91",
+        "round": "R2.92",
         "root": str(root),
         "adt": adt_info,
         "ebs_behavior": {
@@ -180,39 +406,41 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
             "usb_stop_abi_defined": checks["usb_stop_abi_defined"],
             "usb_stop_producer_present": checks["usb_stop_producer_present"],
             "usb_stop_references_outside_header": usb_stop_refs,
+            "usb_stop_runtime_evidence_valid": runtime_ok,
             "usb_callback_registration_observed": False,
             "usb_hardware_halt_observed": False,
         },
         "source_evidence": {
             "exit_boot_services": {
                 "file": "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c",
-                "line": line_of(text_db, EXIT_BOOT_SERVICES_NEEDLE),
+                "line": line_of(file_text(darwinboot), EXIT_BOOT_SERVICES_NEEDLE),
             },
             "dxecore_ebs_wrapper": {
                 "file": "tools/rpm-trace-probe/uefi-r272/patch_dxecore.py",
-                "line": line_of(text_patch, "CoreNotifySignalList (&gEfiEventExitBootServicesGuid)"),
+                "line": line_of(file_text(patch), "CoreNotifySignalList (&gEfiEventExitBootServicesGuid)"),
             },
             "npa_callback_branch": {
                 "file": "tools/rpm-trace-probe/uefi-r272/rpm_ebs_dxe_glue.h",
-                "line": line_of(text_glue, NPA_CALLBACK_NEEDLE),
+                "line": line_of(file_text(glue), NPA_CALLBACK_NEEDLE),
             },
             "glink_callback_branch": {
                 "file": "tools/rpm-trace-probe/uefi-r272/rpm_ebs_dxe_glue.h",
-                "line": line_of(text_glue, GLINK_CALLBACK_NEEDLE),
+                "line": line_of(file_text(glue), GLINK_CALLBACK_NEEDLE),
             },
             "other_callback_passthrough": {
                 "file": "tools/rpm-trace-probe/uefi-r272/rpm_ebs_dxe_glue.h",
-                "line": line_of(text_glue, "NotifyFunction (Event, NotifyContext);", last=True),
+                "line": line_of(file_text(glue), "NotifyFunction (Event, NotifyContext);", last=True),
             },
             "usb_stop_abi": {
                 "file": "drivers/CheeseburgerUsb/native/USBFirmware.h",
-                "line": line_of(text_usb, "struct FirmwareStop"),
+                "line": line_of(file_text(usbfirmware), "struct FirmwareStop"),
             },
             "board_rebs_slot_example": {
                 "file": "devices/cheeseburger/board.toml",
                 "line": line_of(text_board, "unixnu,rpm-ebs-capture-v1"),
             },
         },
+        "usb_stop_source_classification": usb_source,
         "adt_layout": {
             "rpm_nodes": rpm_nodes,
             "chosen_nodes": chosen_nodes,
@@ -225,18 +453,16 @@ def audit_oneplus(root: Path, adt_path: Path | None = None) -> dict[str, Any]:
             "node_names": (adt_model or {}).get("node_names", []),
         },
         "checks": checks,
-        "blockers": sorted(set(blockers)),
+        "blockers": sorted(set(audit_blockers)),
+        "package_blockers": sorted(set(package_blockers)),
+        "runtime_blockers": sorted(set(runtime_blockers)),
         "verdict": {
-            "producer_available": bool(checks["usb_stop_producer_present"] and
-                                       checks["usb_event_close_producer_present"] and
-                                       checks["usb_driver_detach_producer_present"] and
-                                       checks["adt_has_one_rpm_node"]),
-            "safe_diagnostic_package_ready": False,
-            "reason_no_package": "OnePlus A-main has no USB firmware stop producer/ADT slot; building a diagnostic package would repeat missing-evidence sampling or require unverified USB event/driver changes.",
-            "hardware_evidence_ready": False,
+            "producer_available": producer_available,
+            "safe_diagnostic_package_ready": package_ready,
+            "reason_no_package": reason_no_package,
+            "hardware_evidence_ready": hardware_evidence_ready,
         },
     }
-
 
 def require_valid_cold_fields(obs: dict[str, Any], blockers: list[str]) -> dict[str, Any]:
     required_true = ("glink_toc_verified", "glink_local_fence_zero",

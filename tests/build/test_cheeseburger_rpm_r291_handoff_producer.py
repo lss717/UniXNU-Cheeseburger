@@ -57,6 +57,92 @@ class RpmR291HandoffProducerTests(unittest.TestCase):
                 encoding="utf-8", errors="replace").splitlines()
             self.assertTrue(lines[item["line"] - 1].strip(), key)
 
+    def _fixture_root(self, td: Path, *, real_producer: bool) -> Path:
+        root = td
+        (root / "drivers/CheeseburgerUsb/native").mkdir(parents=True)
+        (root / "drivers/DarwinBoot/DarwinBootPkg/Driver").mkdir(parents=True)
+        (root / "devices/cheeseburger").mkdir(parents=True)
+        (root / "drivers/CheeseburgerUsb/native/USBFirmware.h").write_text(
+            '''#pragma once
+struct FirmwareStop { bool valid() const; };
+constexpr const char *FirmwareStopProperty = "qcom,usb-firmware-stop";
+static_assert(sizeof(FirmwareStop)==64, "ABI");
+''', encoding="utf-8")
+        (root / "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c").write_text(
+            'Status = gBS->ExitBootServices (mImage, Key);\n', encoding="utf-8")
+        (root / "devices/cheeseburger/board.toml").write_text(
+            '"qcom,usb-firmware-stop" = "0000"\n', encoding="utf-8")
+        if real_producer:
+            (root / "drivers/CheeseburgerUsb/native/stop.c").write_text(
+                'const char *name = USB::FirmwareStopProperty;\n', encoding="utf-8")
+            (root / "drivers/CheeseburgerUsb/native/stop.h").write_text(
+                '''bool emit(const USB::FirmwareStop &record) {
+  UINT8 output[64];
+  for (unsigned i = 0; i < sizeof(record); ++i) output[i] = p[i];
+  record.closedEvents++;
+  gBS->CloseEvent(e);
+  record.removedInterfaces++;
+  gBS->DisconnectController(h, NULL, NULL);
+  return record.valid();
+}
+''', encoding="utf-8")
+        else:
+            # Comments and a mere read reference must not become a producer.
+            (root / "drivers/CheeseburgerUsb/native/reader.c").write_text(
+                '''/* CloseEvent DisconnectController FirmwareStop closedEvents removedInterfaces */
+const char *property = USB::FirmwareStopProperty;
+// output[i] = p[i]; record.valid();
+''', encoding="utf-8")
+        return root
+
+    def test_declaration_or_reference_is_not_a_producer_or_package_ready(self):
+        with tempfile.TemporaryDirectory(prefix="r291-source-neg-") as td:
+            root = self._fixture_root(Path(td), real_producer=False)
+            report = PROD.audit_oneplus(root)
+            source = report["usb_stop_source_classification"]
+            self.assertTrue(source["abi_declared"])
+            self.assertIn("drivers/CheeseburgerUsb/native/reader.c",
+                          source["property_readers_or_references"])
+            self.assertEqual(source["record_writers"], [])
+            self.assertEqual(source["event_closers"], [])
+            self.assertEqual(source["driver_detachers"], [])
+            self.assertFalse(source["producer_verified"])
+            self.assertFalse(report["verdict"]["producer_available"])
+            self.assertFalse(report["verdict"]["safe_diagnostic_package_ready"])
+            self.assertFalse(report["verdict"]["hardware_evidence_ready"])
+            self.assertIn("oneplus_usb_stop_producer_absent",
+                          report["package_blockers"])
+
+    def test_package_ready_is_derived_and_runtime_evidence_is_required(self):
+        with tempfile.TemporaryDirectory(prefix="r291-source-pos-") as td:
+            root = self._fixture_root(Path(td), real_producer=True)
+            report = PROD.audit_oneplus(root)
+            source = report["usb_stop_source_classification"]
+            self.assertTrue(source["producer_verified"])
+            self.assertTrue(source["event_close_verified"])
+            self.assertTrue(source["driver_detach_verified"])
+            self.assertTrue(report["verdict"]["producer_available"])
+            self.assertTrue(report["verdict"]["safe_diagnostic_package_ready"])
+            self.assertFalse(report["verdict"]["hardware_evidence_ready"])
+
+            obs = PROD.synthetic_complete_observations()
+            produced = PROD.produce_records(obs, enabled=True, source="host_model")
+            evidence = {
+                "synthetic": False,
+                "source": "captured_same_boot",
+                "capture_provenance_verified": True,
+                "boot_nonce": "0123456789abcdef",
+                "record_hex": produced["records"]["usb_stop"]["hex"],
+            }
+            runtime = PROD.audit_oneplus(root, runtime_evidence=evidence)
+            self.assertTrue(runtime["verdict"]["safe_diagnostic_package_ready"])
+            self.assertTrue(runtime["verdict"]["hardware_evidence_ready"])
+            bad = dict(evidence, capture_provenance_verified=False)
+            rejected = PROD.audit_oneplus(root, runtime_evidence=bad)
+            self.assertFalse(rejected["verdict"]["hardware_evidence_ready"])
+            self.assertIn("usb_stop_runtime_capture_unverified",
+                          rejected["runtime_blockers"])
+
     def test_disabled_and_incomplete_observations_do_not_produce_records(self):
         obs = PROD.synthetic_complete_observations()
         default = PROD.produce_records(obs)
