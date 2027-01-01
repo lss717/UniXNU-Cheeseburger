@@ -558,6 +558,7 @@ def audit_current(root: Path, *, adt_path: Path | None = None,
         'darwin_usb_diag_include': False,
         'darwin_premap_producer': False,
         'darwin_post_ebs_copy': False,
+        'darwin_post_ebs_mapped_objects': False,
         'dxe_callback_patch': False,
         'xnu_com_reader': False,
     }
@@ -569,6 +570,10 @@ def audit_current(root: Path, *, adt_path: Path | None = None,
         source_markers['darwin_usb_diag_include'] = all(x in dt for x in ('RpmUsbDiag.h', 'RpmUsbDiagDxe.h'))
         source_markers['darwin_premap_producer'] = all(x in dt for x in ('WriteRpmUsbDiagPreMap (', 'RpmUsbDiagCapturePhase ('))
         source_markers['darwin_post_ebs_copy'] = all(x in dt for x in ('WriteRpmUsbDiagHandoff (', 'RpmUsbDiagMapCoversRange ('))
+        source_markers['darwin_post_ebs_mapped_objects'] = all(x in dt for x in (
+            'RpmUsbDiagMapCoversRange (Map, MapSize, Stride,',
+            '(UINT64)(UINTN)Protocol', 'Protocol->UsbDiagAddress',
+            'sizeof (RPM_USB_DIAG_DXE_STATE)'))
     if patch.is_file():
         pt = patch.read_text(encoding='utf-8', errors='replace')
         source_markers['dxe_callback_patch'] = all(x in pt for x in ('RpmUsbDiagDxeCallbackEnter', 'RpmUsbDiagDxeCallbackReturn'))

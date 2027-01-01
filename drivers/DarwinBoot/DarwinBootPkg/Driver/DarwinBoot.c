@@ -924,12 +924,31 @@ WriteRpmUsbDiagHandoff (
   RPM_USB_DIAG_DXE_STATE  *State;
   RPM_USB_DIAG_PHASE      *Post;
   UINT32                   ExtraFlags;
+  UINT64                   StateAddress;
 
   if (Offset == MAX_UINTN) { return; }
   Record = (RPM_USB_DIAG_RECORD *)(UINTN)(TreeAddress + Offset);
   if (Record->Header.Magic != RPM_USB_DIAG_MAGIC) { return; }
   Post = &Record->Phases[RPM_USB_DIAG_PHASE_POST_EBS];
-  State = RpmUsbDiagStateFromProtocol (Protocol);
+  /* Do not dereference either object unless the final map still covers its
+     complete range.  The pointers were obtained before ExitBootServices, but
+     that alone is not proof that the post-EBS mapping remains usable. */
+  State = NULL;
+  StateAddress = 0u;
+  if ((Protocol != NULL) &&
+      RpmUsbDiagMapCoversRange (Map, MapSize, Stride,
+                                (UINT64)(UINTN)Protocol,
+                                (UINT64)sizeof (*Protocol)) &&
+      (Protocol->UsbDiagAddress != 0u) &&
+      RpmUsbDiagMapCoversRange (Map, MapSize, Stride,
+                                Protocol->UsbDiagAddress,
+                                (UINT64)sizeof (RPM_USB_DIAG_DXE_STATE))) {
+    StateAddress = Protocol->UsbDiagAddress;
+    State = RpmUsbDiagStateFromProtocol (Protocol);
+    if (State != (RPM_USB_DIAG_DXE_STATE *)(UINTN)StateAddress) {
+      State = NULL;
+    }
+  }
   if (State == NULL) {
     Record->Callback.State = RPM_USB_DIAG_CALLBACK_INVALID;
     Record->Callback.Failure = RPM_USB_DIAG_FAIL_PROTOCOL_INVALID;
