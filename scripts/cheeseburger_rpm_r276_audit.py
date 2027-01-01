@@ -49,12 +49,20 @@ def snippet(text: str, start: str, end: str) -> str:
     return text[a:b]
 
 
+def stable_test_output(text: str) -> str:
+    # unittest prints wall-clock elapsed time; it is not an audit input.
+    text = re.sub(r"Ran (\d+) tests? in [0-9.]+s",
+                  r"Ran \1 test(s) in <elapsed>s", text)
+    return text[-4000:]
+
+
 def run_host_tests() -> dict:
     cp = subprocess.run([sys.executable, str(HOST_TEST), "-v"], cwd=ROOT,
                         capture_output=True, text=True, timeout=240)
     return {"command": f"{Path(sys.executable).name} {HOST_TEST.relative_to(ROOT)} -v",
             "exit": cp.returncode, "ok": cp.returncode == 0,
-            "stdout_tail": cp.stdout[-4000:], "stderr_tail": cp.stderr[-4000:]}
+            "stdout_tail": stable_test_output(cp.stdout),
+            "stderr_tail": stable_test_output(cp.stderr)}
 
 
 def main() -> int:

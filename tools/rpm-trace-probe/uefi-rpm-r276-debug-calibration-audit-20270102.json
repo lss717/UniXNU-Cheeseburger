@@ -88,7 +88,7 @@
     "command": "python.exe tests\\build\\test_cheeseburger_rpm_r276_debug_cal.py -v",
     "exit": 0,
     "ok": true,
-    "stderr_tail": "test_binary_negative_mutations (__main__.R276DebugCalibrationTests.test_binary_negative_mutations) ... ok\ntest_console_pipeline_and_contradictions (__main__.R276DebugCalibrationTests.test_console_pipeline_and_contradictions) ... ok\ntest_core_delegate_crc_and_handoff (__main__.R276DebugCalibrationTests.test_core_delegate_crc_and_handoff) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.655s\n\nOK\n",
+    "stderr_tail": "test_binary_negative_mutations (__main__.R276DebugCalibrationTests.test_binary_negative_mutations) ... ok\ntest_console_pipeline_and_contradictions (__main__.R276DebugCalibrationTests.test_console_pipeline_and_contradictions) ... ok\ntest_core_delegate_crc_and_handoff (__main__.R276DebugCalibrationTests.test_core_delegate_crc_and_handoff) ... ok\n\n----------------------------------------------------------------------\nRan 3 test(s) in <elapsed>s\n\nOK\n",
     "stdout_tail": ""
   },
   "interpretation": {
