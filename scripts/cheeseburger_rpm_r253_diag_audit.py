@@ -100,7 +100,7 @@ def audit_source(repo: Path) -> dict[str, Any]:
             "RPM_EBS_CAPTURE_CRC_OFFSET - RPM_EBS_TRACKER_DIAG_OFFSET" in capture_text,
         "tracker_diag_88_bytes_fit_252": "RPM_EBS_TRACKER_DIAG_DATA_SIZE            88u" in capture_text and
             "RPM_EBS_CAPTURE_CRC_OFFSET - RPM_EBS_TRACKER_DIAG_OFFSET" in capture_text,
-        "tracker_diag_writer_zeroes_tail": "RpmEbsZero (Raw, RPM_EBS_TRACKER_DIAG_REGION_SIZE)" in capture_text,
+        "tracker_diag_writer_zeroes_own_data": "RpmEbsZero (Raw, RPM_EBS_TRACKER_DIAG_DATA_SIZE)" in capture_text,
         "tracker_diag_magic_checked": "RPM_EBS_TRACKER_DIAG_MAGIC" in capture_text and
             "RPM_EBS_TRACKER_DIAG_VERSION" in capture_text,
         "tracker_diag_mirrors_all_lifecycle_fields": all(x in text for x in (

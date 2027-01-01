@@ -422,6 +422,15 @@ typedef struct {
 #if (RPM_EBS_ORDER_DIAG_OFFSET + RPM_EBS_ORDER_DIAG_SIZE) > RPM_EBS_CAPTURE_CRC_OFFSET
 #error "R2.100 order diagnostics exceed the reserved record tail"
 #endif
+/* R2.101: the R2.53 tracker summary owns only its 88-byte prefix.  The
+   R2.100 order extension occupies the following 144 bytes in the same
+   CRC-covered reserved tail.  A tracker rewrite must never clear it. */
+#if (RPM_EBS_TRACKER_DIAG_PEAK_LIVE_OFF + 4u) != RPM_EBS_TRACKER_DIAG_DATA_SIZE
+#error "R2.53 tracker diagnostics size does not match its final field"
+#endif
+#if (RPM_EBS_TRACKER_DIAG_OFFSET + RPM_EBS_TRACKER_DIAG_DATA_SIZE) > RPM_EBS_ORDER_DIAG_OFFSET
+#error "R2.53 tracker diagnostics overlap R2.100 order diagnostics"
+#endif
 
 /* Event byte offsets. */
 #define RPM_EBS_EVT_SEQUENCE                     0u
@@ -716,7 +725,7 @@ RpmEbsCaptureWriteTrackerDiagnostics (
     return;
   }
   Raw = Record + RPM_EBS_TRACKER_DIAG_OFFSET;
-  RpmEbsZero (Raw, RPM_EBS_TRACKER_DIAG_REGION_SIZE);
+  RpmEbsZero (Raw, RPM_EBS_TRACKER_DIAG_DATA_SIZE);
   RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_MAGIC_OFF, Diagnostics->Magic);
   RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_VERSION_OFF, Diagnostics->Version);
   RpmEbsStore32 (Raw + RPM_EBS_TRACKER_DIAG_TRACKER_VERSION_OFF, Diagnostics->TrackerVersion);
