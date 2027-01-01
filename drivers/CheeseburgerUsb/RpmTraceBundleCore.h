@@ -301,8 +301,8 @@ RpmTraceBundleOrderDiagnosticsValid(const RPM_TRACE_BUNDLE *Bundle)
       (Order->ObservedMask != Observed)) {
     return 0u;
   }
-  if (((NestedSeen != 0u) !=
-       ((Order->Flags & RPM_EBS_ORDER_DIAG_FLAG_NESTED) != 0u))) {
+  if ((NestedSeen != 0u) &&
+      ((Order->Flags & RPM_EBS_ORDER_DIAG_FLAG_NESTED) == 0u)) {
     return 0u;
   }
   if ((Order->NextSequence == 0u) ||

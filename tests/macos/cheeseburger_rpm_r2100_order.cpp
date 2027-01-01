@@ -249,6 +249,26 @@ static void testBundleExtensionIndependence()
         "retry order selects successful attempt");
   check(rb.Trailer.Order.Attempt == 2u, "retry attempt preserved");
   check(rb.Trailer.Order.NextSequence == 10u, "retry next sequence preserved");
+
+  RPM_EBS_ORDER_DIAGNOSTICS nestedPrior{};
+  RpmEbsOrderDiagInitState(&nestedPrior);
+  check(RpmEbsOrderDiagBeginAttempt(&nestedPrior, 1u) != 0u, "nested prior begin");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_NPA_ENTER, 1u), "nested prior npa enter");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_USB_ENTER, 2u), "nested prior usb enter");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_USB_RETURN, 2u), "nested prior usb return");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_NPA_RETURN, 1u), "nested prior npa return");
+  check(RpmEbsOrderDiagBeginAttempt(&nestedPrior, 2u) != 0u, "nested retry begin");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_USB_ENTER, 1u), "nested retry usb enter");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_USB_RETURN, 1u), "nested retry usb return");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_NPA_ENTER, 1u), "nested retry npa enter");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_NPA_RETURN, 1u), "nested retry npa return");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_GLINK_ENTER, 1u), "nested retry glink enter");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_GLINK_RETURN, 1u), "nested retry glink return");
+  check(record(&nestedPrior, RPM_EBS_ORDER_KIND_EBS_SUCCESS, 0u), "nested retry ebs success");
+  check(RpmEbsOrderDiagValidate(&nestedPrior) != 0u, "nested prior attempt + clean retry valid");
+  RPM_TRACE_BUNDLE nrb = makeBundle(retry, &nestedPrior);
+  check(RpmTraceBundleOrderDiagnosticsValid(&nrb) != 0u,
+        "compact flags may retain historical nested event while selected attempt is clean");
 }
 
 int main()

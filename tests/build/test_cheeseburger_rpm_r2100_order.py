@@ -137,7 +137,8 @@ class R2100OrderDiagnosticsTests(unittest.TestCase):
         parsed = self.parse(
             order_bytes(seq=seq, attempt=2, attempts_used=2,
                         success_attempt=2, flags=(bundle.ORDER_FLAG_INITIALIZED |
-                                                  bundle.ORDER_FLAG_RETRY),
+                                                  bundle.ORDER_FLAG_RETRY |
+                                                  bundle.ORDER_FLAG_NESTED),
                         attempt_mask=0b11, complete_mask=0b10,
                         next_sequence=15),
             attempts_used=2, success_attempt=2)

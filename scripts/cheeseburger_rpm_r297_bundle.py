@@ -297,8 +297,9 @@ def _assess_order(raw: bytes, envelope_valid: bool,
         bad.append("observed_mask_mismatch")
     if nested_seen and not (order["flags"] & ORDER_FLAG_NESTED):
         bad.append("nested_flag_missing")
-    if not nested_seen and (order["flags"] & ORDER_FLAG_NESTED):
-        bad.append("nested_flag_spurious")
+    # The compact flags cover all attempts retained by the full REBS record;
+    # an earlier failed/nested attempt may therefore set NESTED while the
+    # selected successful attempt has no nested event of its own.
 
     values = [seq[name]["value"] for name in ORDER_KIND_NAMES if seq[name]["value"]]
     max_sequence = max(values) if values else 0
