@@ -82,6 +82,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r295-usbdiag.img') -> d
     target = toml['entry'][0]
     tokens = x['args_tokens']
     tcheck = token_checks(tokens)
+    forbidden_args = tcheck.pop('forbidden_args')
 
     checks = {
         'verify_payload_matches': verify.get('payload_matches_source') is True,
@@ -151,6 +152,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r295-usbdiag.img') -> d
         },
         'adt_log': x['adt_log'],
         'placeholders': placeholders,
+        'forbidden_args': forbidden_args,
         'checks': checks,
         'scope': 'Offline read-only USB diagnostic package only; no hardware evidence and no RPM/SCM/SSR authorization.',
     }

@@ -16,6 +16,7 @@ class R295PackageAuditTests(unittest.TestCase):
         self.assertTrue(c['cufsroot_once'])
         self.assertTrue(c['offline_scaler_once'])
         self.assertTrue(c['no_forbidden_experiment_args'])
+        self.assertTrue(all(isinstance(v, bool) for k, v in c.items() if k != 'forbidden_args'))
 
     def test_missing_and_duplicate_diagnostic_tokens_fail(self):
         c = MOD.token_checks(['cufsroot=1', 'cufsroot=1', 'offline-scaler-cpu=1'])
