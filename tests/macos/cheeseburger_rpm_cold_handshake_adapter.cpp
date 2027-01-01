@@ -166,6 +166,8 @@ static void test_versions_only_then_fresh_ack(void)
     assert(adapter.pollVersion() == Step::Versioned);
     assert(adapter.state().stage == Stage::Versioned);
     assert(adapter.state().session_fresh);
+    assert(!adapter.state().publish_atomicity_proven);
+    assert(!adapter.state().hardware_admission_allowed);
     assert(f.fake.raw(f.fake.layout.rx) == 24u);
     assert(!f.session.resourceSubmitEnabled());
     assert(!adapter.resourceSubmissionsAllowed());
@@ -314,6 +316,73 @@ static void test_owner_generation_and_w1_contention(void)
     }
 }
 
+
+static void test_bind_to_send_revalidation(void)
+{
+    // An old ACK inserted after bind but before sendLocalVersion must be
+    // rejected before any TX/IRQ, and the queue remains intact.
+    {
+        Fixture f;
+        pushVersion(f.fake, false, 0u);
+        ColdHandshakeAdapter adapter(&f.entry, enabledPolicy());
+        assert(adapter.preflight(readOnly(f.fake), coldRecord()));
+        assert(adapter.authorizeAndBind(f.fake.ops(), f.fake.layout));
+        pushVersion(f.fake, true, 0u);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t irqs = f.fake.irq_calls;
+        assert(!adapter.sendLocalVersion());
+        assert(adapter.state().stage == Stage::Stopped);
+        assert(adapter.state().blocker == Blocker::PrequeuedVersionAck);
+        assert(f.fake.write_calls == writes && f.fake.irq_calls == irqs);
+        assert(f.fake.raw(f.fake.layout.rx) == 0u);
+        assert(f.fake.raw(f.fake.layout.rx + 4u) == 16u);
+        assert(!f.slot.valid());
+        assert(!adapter.state().publish_atomicity_proven);
+        assert(!adapter.state().hardware_admission_allowed);
+    }
+
+    // Content changed at the same indices from VERSION to old ACK.
+    {
+        Fixture f;
+        pushVersion(f.fake, false, 0u);
+        ColdHandshakeAdapter adapter(&f.entry, enabledPolicy());
+        assert(adapter.preflight(readOnly(f.fake), coldRecord()));
+        assert(adapter.authorizeAndBind(f.fake.ops(), f.fake.layout));
+        const uint32_t ack[2] = {(1u << 16u) | 1u, 0u};
+        f.fake.put(f.fake.layout.rx + 8u, ack[0]);
+        f.fake.put(f.fake.layout.rx + 12u, ack[1]);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t irqs = f.fake.irq_calls;
+        assert(!adapter.sendLocalVersion());
+        assert(adapter.state().stage == Stage::Stopped);
+        assert(adapter.state().blocker == Blocker::PrequeuedVersionAck);
+        assert(f.fake.write_calls == writes && f.fake.irq_calls == irqs);
+        assert(f.fake.raw(f.fake.layout.rx + 4u) == 8u);
+        assert(f.fake.raw(f.fake.layout.rx + 8u) == ack[0]);
+        assert(!f.slot.valid());
+    }
+
+    // Another VERSION request arriving after bind changes indices; reject as
+    // SnapshotChanged with zero write and no queue reset.
+    {
+        Fixture f;
+        pushVersion(f.fake, false, 0u);
+        ColdHandshakeAdapter adapter(&f.entry, enabledPolicy());
+        assert(adapter.preflight(readOnly(f.fake), coldRecord()));
+        assert(adapter.authorizeAndBind(f.fake.ops(), f.fake.layout));
+        pushVersion(f.fake, false, 0u);
+        const uint32_t writes = f.fake.write_calls;
+        const uint32_t irqs = f.fake.irq_calls;
+        assert(!adapter.sendLocalVersion());
+        assert(adapter.state().stage == Stage::Stopped);
+        assert(adapter.state().blocker == Blocker::SnapshotChanged);
+        assert(f.fake.write_calls == writes && f.fake.irq_calls == irqs);
+        assert(f.fake.raw(f.fake.layout.rx) == 0u);
+        assert(f.fake.raw(f.fake.layout.rx + 4u) == 16u);
+        assert(!f.slot.valid());
+    }
+}
+
 static void test_handshake_failure_isolation(void)
 {
     Fixture f;
@@ -352,6 +421,7 @@ int main()
     test_prequeued_ack_variants();
     test_change_between_preflight_and_bind();
     test_owner_generation_and_w1_contention();
+    test_bind_to_send_revalidation();
     test_handshake_failure_isolation();
     std::puts("PASS: R2.88 cold handoff handshake admission");
     return 0;

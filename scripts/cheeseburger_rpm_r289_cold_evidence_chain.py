@@ -18,7 +18,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import cheeseburger_rpm_r278_audit as r278  # noqa: E402
+import cheeseburger_cb_rebs_capture as rebs_capture  # noqa: E402
 
 SCHEMA = 1
 REQUIRED_PHASES = ("postebs", "first", "prelocal")
@@ -27,6 +27,8 @@ EXPECTED_FIRMWARE = {
     "glink_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
     "usbconfig_sha256": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f",
 }
+RPM_NODE_NAME = "power-controller@778000"
+RPM_HANDOFF_VERSION = 3
 PERMANENT_BLOCKERS = {
     "RPM_REMOTE_UNOBSERVED", "LAST_ACCESS_UNOBSERVED",
     "GLOBAL_EXCLUSION_UNOBSERVED",
@@ -49,6 +51,73 @@ def file_info(path: Path | None) -> dict[str, Any]:
 
 def load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def parse_adt_strict(data: bytes, at: int = 0) -> tuple[dict[str, Any], int]:
+    """Parse Apple DT nodes while preserving duplicate-property evidence."""
+    if at + 8 > len(data):
+        raise ValueError("truncated ADT node")
+    prop_count, child_count = struct.unpack_from("<II", data, at)
+    at += 8
+    props: dict[str, bytes] = {}
+    duplicate_props: list[str] = []
+    for _ in range(prop_count):
+        if at + 36 > len(data):
+            raise ValueError("truncated ADT property")
+        raw_name, length = struct.unpack_from("<32sI", data, at)
+        at += 36
+        if at + length > len(data):
+            raise ValueError("truncated ADT property value")
+        name = raw_name.split(b"\0", 1)[0].decode("ascii")
+        if name in props:
+            duplicate_props.append(name)
+        props[name] = data[at:at + length]
+        at = (at + length + 3) & ~3
+    children = []
+    for _ in range(child_count):
+        child, at = parse_adt_strict(data, at)
+        children.append(child)
+    name = props.get("name", b"").split(b"\0", 1)[0].decode("ascii", "replace")
+    return {"name": name, "props": props, "duplicate_props": duplicate_props,
+            "children": children}, at
+
+
+def walk_adt_nodes(node: dict[str, Any], path: str = "") -> list[tuple[str, dict[str, Any]]]:
+    here = (path + "/" + node["name"]) if path else "/" + node["name"]
+    out = [(here, node)]
+    for child in node["children"]:
+        out.extend(walk_adt_nodes(child, here))
+    return out
+
+
+def analyze_adt(blob: bytes) -> dict[str, Any]:
+    root, end = parse_adt_strict(blob)
+    if end != len(blob):
+        raise ValueError("ADT has trailing bytes")
+    nodes = walk_adt_nodes(root)
+    by_name: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for path, node in nodes:
+        by_name.setdefault(node["name"], []).append((path, node))
+    occurrences: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    duplicate_props: list[dict[str, str]] = []
+    for path, node in nodes:
+        for prop in node["duplicate_props"]:
+            duplicate_props.append({"path": path, "property": prop})
+        for key in ("qcom,rpm-handoff-version",
+                    "qcom,rpm-transport-cold-handoff",
+                    "qcom,usb-firmware-stop"):
+            if key in node["props"]:
+                occurrences.setdefault(key, []).append((path, node))
+    chosen = by_name.get("chosen", [])
+    rpm = by_name.get(RPM_NODE_NAME, [])
+    return {
+        "nodes": nodes,
+        "chosen": chosen,
+        "rpm_nodes": rpm,
+        "occurrences": occurrences,
+        "duplicate_props": duplicate_props,
+        "node_names": [node["name"] for _, node in nodes],
+    }
 
 
 def parse_cold_record(data: bytes) -> dict[str, Any]:
@@ -139,16 +208,6 @@ def parse_usb_stop(data: bytes) -> dict[str, Any]:
     return out
 
 
-def _chosen_properties(adt: bytes) -> tuple[dict[str, bytes], bool]:
-    root, end = r278.parse_adt_node(adt)
-    if end != len(adt):
-        raise ValueError("ADT has trailing bytes")
-    for path, node in r278.walk_adt(root):
-        if path.endswith("/chosen"):
-            return node["props"], True
-    return {}, False
-
-
 def _desc_summary(desc: dict[str, Any]) -> dict[str, Any]:
     samples = desc.get("samples") or {}
     phases = {}
@@ -207,9 +266,12 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
              envelope: dict[str, Any] | None = None,
              cold_bytes: bytes | None = None,
              usb_stop_bytes: bytes | None = None,
-             firmware_audit: dict[str, Any] | None = None) -> dict[str, Any]:
+             firmware_audit: dict[str, Any] | None = None,
+             capture_verification: dict[str, Any] | None = None) -> dict[str, Any]:
     blockers: list[str] = []
     contradictions: list[str] = []
+    cv = capture_verification or {}
+    cv_files = cv.get("files") or {}
     capture = rebs.get("capture_integrity") or {}
     boot_ids = capture.get("boot_ids") or []
     single_boot_id = len(boot_ids) == 1
@@ -218,6 +280,15 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
     strict_ready = bool(strict.get("ready"))
     capture_source_ok = bool(capture.get("capture_source_ok"))
     capture_session_ok = bool(capture.get("capture_session_ok"))
+    capture_provenance_verified = bool(
+        cv.get("provided") and cv.get("verified_from_files") and
+        cv.get("strict_ready") and cv.get("raw_frames_verified") and
+        cv.get("events_sidecar_ok") and cv.get("single_boot") and
+        cv.get("capture_source_sha256") == capture.get("source_sha256") and
+        cv.get("boot_ids") == boot_ids and
+        not cv.get("reconnect_observed"))
+    if not capture_provenance_verified:
+        blockers.append("raw_capture_verification_missing")
     blocks = rebs.get("blocks") or []
     block = blocks[0] if len(blocks) == 1 else {}
     if not strict_ready:
@@ -283,30 +354,110 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
     if not npa_local_empty:
         blockers.append("npa_local_queue_not_empty_observed")
     adt_info = file_info(adt_path)
-    chosen_props: dict[str, bytes] = {}
+    adt_model: dict[str, Any] | None = None
     adt_parsed = False
     if adt_path and adt_path.is_file():
         try:
-            chosen_props, found = _chosen_properties(adt_path.read_bytes())
-            adt_parsed = found
-            if not found:
-                blockers.append("adt_chosen_missing")
+            adt_model = analyze_adt(adt_path.read_bytes())
+            adt_parsed = True
         except Exception as exc:
             blockers.append("adt_parse_failed")
             contradictions.append(f"adt_parse_failed:{exc}")
     else:
         blockers.append("adt_missing")
-    cold_prop = chosen_props.get("qcom,rpm-transport-cold-handoff")
-    usb_prop = chosen_props.get("qcom,usb-firmware-stop")
-    if cold_bytes is None and cold_prop is not None:
-        cold_bytes = cold_prop
-    if usb_stop_bytes is None and usb_prop is not None:
-        usb_stop_bytes = usb_prop
 
+    rpm_nodes = adt_model["rpm_nodes"] if adt_model else []
+    chosen_nodes = adt_model["chosen"] if adt_model else []
+    occurrences = adt_model["occurrences"] if adt_model else {}
+    duplicate_props = adt_model["duplicate_props"] if adt_model else []
+    if adt_parsed:
+        if len(chosen_nodes) != 1:
+            blockers.append("adt_chosen_missing" if not chosen_nodes
+                            else "adt_chosen_duplicate")
+        if len(rpm_nodes) != 1:
+            blockers.append("rpm_handoff_node_missing" if not rpm_nodes
+                            else "rpm_handoff_node_duplicate")
+        for item in duplicate_props:
+            if item["property"] in {
+                "qcom,rpm-handoff-version",
+                "qcom,rpm-transport-cold-handoff",
+                "qcom,usb-firmware-stop",
+            }:
+                blockers.append("adt_duplicate_target_property")
+                contradictions.append(
+                    "adt_duplicate_property:" + item["property"])
+        for key, placements in occurrences.items():
+            if len(placements) != 1:
+                blockers.append("adt_property_duplicate_placement:" + key)
+                contradictions.append("adt_property_placement_count:" + key)
+    expected_nodes = {
+        "qcom,rpm-handoff-version": rpm_nodes[0] if len(rpm_nodes) == 1 else None,
+        "qcom,rpm-transport-cold-handoff": rpm_nodes[0] if len(rpm_nodes) == 1 else None,
+        "qcom,usb-firmware-stop": chosen_nodes[0] if len(chosen_nodes) == 1 else None,
+    }
+    wrong_node: dict[str, bool] = {}
+    for key, expected in expected_nodes.items():
+        placements = occurrences.get(key, [])
+        wrong_node[key] = bool(
+            placements and (expected is None or
+                            any(path != expected[0] for path, _ in placements)))
+        if wrong_node[key]:
+            blockers.append("property_wrong_node:" + key)
+
+    rpm_props = expected_nodes["qcom,rpm-handoff-version"][1]["props"]         if expected_nodes["qcom,rpm-handoff-version"] else {}
+    chosen_props = expected_nodes["qcom,usb-firmware-stop"][1]["props"]         if expected_nodes["qcom,usb-firmware-stop"] else {}
+    version_raw = rpm_props.get("qcom,rpm-handoff-version")
+    cold_prop = rpm_props.get("qcom,rpm-transport-cold-handoff")
+    usb_prop = chosen_props.get("qcom,usb-firmware-stop")
+
+    version_info: dict[str, Any] = {"present": version_raw is not None,
+                                    "valid": False, "value": None}
+    if version_raw is None:
+        blockers.append("rpm_handoff_version_missing")
+    elif len(version_raw) != 4:
+        blockers.append("rpm_handoff_version_invalid_length")
+    else:
+        version_info["little_endian"] = int.from_bytes(version_raw, "little")
+        version_info["big_endian"] = int.from_bytes(version_raw, "big")
+        version_info["sha256"] = sha256(version_raw)
+        version_info["empty_slot"] = version_raw == b"\0" * 4
+        if version_info["little_endian"] != RPM_HANDOFF_VERSION:
+            blockers.append("rpm_handoff_version_not_3")
+            if version_info["big_endian"] == RPM_HANDOFF_VERSION:
+                contradictions.append("rpm_handoff_version_wrong_endian")
+        else:
+            version_info["valid"] = True
+
+    def select_payload(prop_bytes: bytes | None, external: bytes | None,
+                       label: str) -> tuple[bytes | None, dict[str, Any]]:
+        sources = []
+        if prop_bytes is not None:
+            sources.append(("adt", prop_bytes))
+        if external is not None:
+            sources.append(("external", external))
+        info: dict[str, Any] = {"sources": [s for s, _ in sources],
+                                "conflict": False, "empty_slot": False}
+        if not sources:
+            return None, info
+        if len(sources) > 1 and any(data != sources[0][1] for _, data in sources[1:]):
+            info["conflict"] = True
+            blockers.append(label + "_external_conflict")
+            contradictions.append(label + "_source_conflict")
+            return None, info
+        data = sources[0][1]
+        info["source"] = "+".join(info["sources"])
+        info["empty_slot"] = all(byte == 0 for byte in data)
+        return data, info
+
+    cold_bytes, cold_source = select_payload(cold_prop, cold_bytes, "cold_record")
+    usb_stop_bytes, usb_source = select_payload(usb_prop, usb_stop_bytes,
+                                                "usb_firmware_stop")
     cold = (parse_cold_record(cold_bytes) if cold_bytes is not None
             else {"present": False, "valid": False})
+    cold.update({"source": cold_source, "empty_slot": cold_source.get("empty_slot")})
     usb_stop = (parse_usb_stop(usb_stop_bytes) if usb_stop_bytes is not None
                 else {"present": False, "valid": False})
+    usb_stop.update({"source": usb_source, "empty_slot": usb_source.get("empty_slot")})
     if not cold.get("present"):
         blockers.append("cold_record_missing")
     elif not cold.get("valid"):
@@ -374,6 +525,16 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
                 envelope_info.get("usb_stop_sha256") == usb_stop.get("sha256"))
             if not binding["usb_stop_sha256_matches"]:
                 blockers.append("binding_usb_stop_sha256_mismatch")
+        for field, name in (
+            ("capture_jsonl_sha256", "capture_jsonl"),
+            ("raw_frames_sha256", "raw_frames"),
+            ("events_jsonl_sha256", "events_jsonl"),
+        ):
+            actual = (cv_files.get(name) or {}).get("sha256")
+            binding[field + "_matches"] = bool(actual and
+                                                envelope_info.get(field) == actual)
+            if not binding[field + "_matches"]:
+                blockers.append("binding_" + field + "_mismatch")
 
     firmware = {
         "expected": EXPECTED_FIRMWARE,
@@ -421,6 +582,7 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
         desc_summary["diagnosis_complete"] and desc_summary["all_valid"] and
         desc_summary["all_four_indices_zero"] and desc_summary["layout_unique"] and
         npa_valid and npa_local_empty and adt_parsed and
+        version_info.get("valid", False) and
         cold.get("valid", False) and cold.get("layout_matches_desc", False) and
         usb_stop.get("valid", False) and
         binding.get("boot_nonce_matches_rebs", False) and
@@ -429,11 +591,15 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
         binding.get("adt_sha256_matches", False) and
         binding.get("cold_record_sha256_matches", False) and
         binding.get("usb_stop_sha256_matches", False) and
+        binding.get("capture_jsonl_sha256_matches", False) and
+        binding.get("raw_frames_sha256_matches", False) and
+        binding.get("events_jsonl_sha256_matches", False) and
         firmware.get("audit_matches_expected", False) and
         firmware.get("binding_matches_expected", False) and
         not contradictions
     )
-    hardware_evidence_ready = bool(local_chain_complete and not synthetic)
+    hardware_evidence_ready = bool(
+        local_chain_complete and capture_provenance_verified and not synthetic)
 
     return {
         "schema": SCHEMA,
@@ -442,6 +608,15 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
             "rebs": file_info(Path(rebs.get("_path"))) if rebs.get("_path") else None,
             "desc": file_info(Path(desc.get("_path"))) if desc.get("_path") else None,
             "adt": adt_info,
+            "adt_layout": {
+                "supported_reference_node": RPM_NODE_NAME,
+                "rpm_nodes": [path for path, _ in rpm_nodes],
+                "chosen_nodes": [path for path, _ in chosen_nodes],
+                "wrong_node": wrong_node,
+                "duplicate_props": duplicate_props,
+            },
+            "rpm_handoff_version": version_info,
+            "raw_capture_verification": cv,
             "cold_record": cold,
             "usb_firmware_stop": usb_stop,
             "firmware_audit": firmware_audit is not None,
@@ -457,6 +632,7 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
             "independent_boot_attestation": False,
         },
         "capture_integrity": {
+            "raw_capture_provenance_verified": capture_provenance_verified,
             "strict_acceptance_ready": strict_ready,
             "capture_source_ok": capture_source_ok,
             "capture_session_ok": capture_session_ok,
@@ -490,6 +666,7 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
         },
         "verdict": {
             "simulation_only": synthetic,
+            "raw_capture_provenance_verified": capture_provenance_verified,
             "local_chain_logic_complete": local_chain_complete,
             "hardware_evidence_ready": hardware_evidence_ready,
             "local_fence_observed": bool(
@@ -503,6 +680,7 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
             "boundaries": [
                 "REBS BootNonce and COM boot_id are distinct correlation namespaces",
                 "The offline binding envelope is caller-supplied, not attested",
+                "Hardware evidence requires raw COM/JSONL/events verification from the same capture; a synthetic flag alone cannot promote a chain",
                 "Local four-index zero and NPA empty observations do not prove remote cleanup or AP FIFO exclusivity",
                 "Synthetic fixtures never count as hardware evidence",
             ],
@@ -510,9 +688,50 @@ def evaluate(rebs: dict[str, Any], desc: dict[str, Any], *,
     }
 
 
+def _capture_verification_from_files(jsonl: Path, raw: Path | None,
+                                     events: Path | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    report = rebs_capture.interpret_capture_file(
+        jsonl, raw_path=raw, events_path=events,
+        use_auto_events=True)
+    report["_path"] = str(jsonl.resolve())
+    integrity = report.get("capture_integrity") or {}
+    raw_info = integrity.get("raw_frames") or {}
+    events_info = integrity.get("events_sidecar") or {}
+    cv = {
+        "provided": True,
+        "verified_from_files": bool(raw and events and raw.is_file() and events.is_file() and
+                                   raw_info.get("verified") is True and events_info.get("ok") is True),
+        "strict_ready": bool((report.get("strict_acceptance") or {}).get("ready")),
+        "raw_frames_verified": raw_info.get("verified") is True,
+        "events_sidecar_ok": events_info.get("ok") is True,
+        "events_sidecar_present": bool(events_info.get("provided")),
+        "single_boot": bool(integrity.get("single_boot")),
+        "reconnect_observed": bool(events_info.get("reconnect_observed")),
+        "capture_source_sha256": integrity.get("source_sha256"),
+        "boot_ids": list(integrity.get("boot_ids") or []),
+        "files": {
+            "capture_jsonl": file_info(jsonl),
+            "raw_frames": file_info(raw),
+            "events_jsonl": file_info(events),
+        },
+    }
+    return report, cv
+
+
 def load_inputs(args: argparse.Namespace) -> dict[str, Any]:
-    rebs = load_json(args.rebs)
-    rebs["_path"] = str(args.rebs.resolve())
+    capture_verification = None
+    if args.capture_jsonl:
+        rebs, capture_verification = _capture_verification_from_files(
+            args.capture_jsonl, args.raw_frames, args.events_jsonl)
+        if args.rebs:
+            supplied = load_json(args.rebs)
+            if (supplied.get("capture_integrity") or {}).get("source_sha256") !=                     (rebs.get("capture_integrity") or {}).get("source_sha256"):
+                raise ValueError("--rebs source_sha256 differs from raw capture rebuild")
+            if supplied.get("blocks") != rebs.get("blocks"):
+                raise ValueError("--rebs blocks differ from raw capture rebuild")
+    else:
+        rebs = load_json(args.rebs)
+        rebs["_path"] = str(args.rebs.resolve())
     desc = load_json(args.desc)
     desc["_path"] = str(args.desc.resolve())
     envelope = load_json(args.envelope) if args.envelope else None
@@ -521,17 +740,24 @@ def load_inputs(args: argparse.Namespace) -> dict[str, Any]:
     usb = args.usb_stop.read_bytes() if args.usb_stop else None
     return evaluate(rebs, desc, adt_path=args.adt, envelope=envelope,
                     cold_bytes=cold, usb_stop_bytes=usb,
-                    firmware_audit=audit)
+                    firmware_audit=audit,
+                    capture_verification=capture_verification)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rebs", required=True, type=Path,
+    parser.add_argument("--rebs", type=Path,
                         help="capture interpreter JSON for one same-boot CB-REBS block")
+    parser.add_argument("--capture-jsonl", type=Path,
+                        help="same-boot COM JSONL; rebuilds REBS and raw-capture provenance")
+    parser.add_argument("--raw-frames", type=Path,
+                        help="original raw UXNL1 stream for independent capture verification")
+    parser.add_argument("--events-jsonl", type=Path,
+                        help="capture event sidecar for independent capture verification")
     parser.add_argument("--desc", required=True, type=Path,
                         help="CB-RAD descriptor parser JSON from the same boot")
     parser.add_argument("--adt", type=Path,
-                        help="captured ADT; chosen cold/usb properties are read if present")
+                        help="captured ADT; reference RPM node power-controller@778000 holds version/cold and chosen holds usb stop")
     parser.add_argument("--envelope", type=Path,
                         help="caller-supplied same-boot binding envelope JSON")
     parser.add_argument("--cold-record", type=Path,
@@ -543,6 +769,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args(argv)
+    if not args.rebs and not args.capture_jsonl:
+        parser.error("one of --rebs or --capture-jsonl is required")
     report = load_inputs(args)
     text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if args.output:

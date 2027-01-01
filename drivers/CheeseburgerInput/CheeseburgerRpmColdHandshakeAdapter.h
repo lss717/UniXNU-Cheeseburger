@@ -127,6 +127,12 @@ struct State {
     bool local_fence_verified;
     bool rx_preserved;
     bool resources_allowed;
+    // The final revalidation immediately before publishing VERSION is not
+    // atomic with the FIFO head write and IRQ.  These stay false even on the
+    // otherwise successful host model; only a future platform exclusion proof
+    // could change that decision.
+    bool publish_atomicity_proven;
+    bool hardware_admission_allowed;
     uint32_t initial_version_requests;
     uint32_t initial_version_acks;
     uint32_t initial_version_bytes;
@@ -160,6 +166,8 @@ public:
                              ? Blocker::None : Blocker::Disabled;
         state_.origin_evidence = policy.origin_evidence;
         state_.resources_allowed = false;
+        state_.publish_atomicity_proven = false;
+        state_.hardware_admission_allowed = false;
     }
 
     bool preflight(const RpmReadOnlyOps &read, const ColdHandoffRecord &record)
@@ -287,13 +295,17 @@ public:
             state_.stage = Stage::Stopped;
             return false;
         }
-        if (entry_->stage() != RpmSharedStage::Acquired) {
+        if (!entry_->coldHandshakeBindingValid()) {
             (void)entry_->abandon();
             stop(Blocker::OwnerLost);
             return false;
         }
+        bound_ops_ = ops;
+        bound_layout_ = layout;
         state_.blocker = Blocker::None;
         state_.stage = Stage::Bound;
+        state_.publish_atomicity_proven = false;
+        state_.hardware_admission_allowed = false;
         return true;
     }
 
@@ -301,6 +313,23 @@ public:
     {
         if (state_.stage != Stage::Bound) {
             stop(Blocker::WrongStage);
+            return false;
+        }
+        if (!entry_->coldHandshakeBindingValid()) {
+            (void)entry_->abandon();
+            stop(Blocker::OwnerLost);
+            return false;
+        }
+        const RpmColdHandshakeBindView view = {
+            capture_.handoff.tx_tail, capture_.handoff.tx_head,
+            capture_.handoff.rx_tail, capture_.handoff.rx_head,
+            capture_.word_count, capture_.words
+        };
+        if (!entry_->coldHandshakeSnapshotStillValid(bound_ops_,
+                                                       bound_layout_, view)) {
+            const Blocker blocker = mapSharedBlocker(entry_->lastBlocker());
+            (void)entry_->abandon();
+            stop(blocker);
             return false;
         }
         if (!entry_->sendVersionRequest()) {
@@ -314,6 +343,8 @@ public:
         }
         state_.blocker = Blocker::None;
         state_.stage = Stage::VersionSent;
+        state_.publish_atomicity_proven = false;
+        state_.hardware_admission_allowed = false;
         return true;
     }
 
@@ -368,6 +399,8 @@ private:
         state_.stage = Stage::Stopped;
         state_.blocker = blocker;
         state_.resources_allowed = false;
+        state_.publish_atomicity_proven = false;
+        state_.hardware_admission_allowed = false;
     }
 
     static Blocker mapHandoffReject(HandoffReject reject)
@@ -412,6 +445,8 @@ private:
     InitialCapture capture_ = {};
     const void *verified_context_ = nullptr;
     uint32_t (*verified_read32_)(void *, uint32_t) = nullptr;
+    cheeseburger_rpm_ring::RpmRingOps bound_ops_ = {};
+    cb_smem::RpmLayout bound_layout_ = {};
 };
 
 }  // namespace cheeseburger_rpm_cold_handshake

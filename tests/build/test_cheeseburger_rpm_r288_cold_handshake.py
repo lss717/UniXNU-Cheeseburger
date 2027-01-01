@@ -39,11 +39,15 @@ class RpmColdHandshakeAdapterTests(unittest.TestCase):
             "enum class OriginEvidence", "VerifiedSameBootByCaller",
             "struct Policy", "bool host_simulation_enabled",
             "PrequeuedVersionAck", "SourceNotVerified",
-            "bindAuthorizedColdHandshake",
+            "bindAuthorizedColdHandshake", "coldHandshakeSnapshotStillValid",
+            "publish_atomicity_proven", "hardware_admission_allowed",
             "resourceSubmissionsAllowed() const { return false; }",
             "verifyColdHandoff", "ColdHandshakeAdapter",
         ):
             self.assertIn(token, adapter)
+        self.assertNotIn("publish_atomicity_proven = true", adapter)
+        self.assertNotIn("hardware_admission_allowed = true", adapter)
+        self.assertIn("test_bind_to_send_revalidation", (ROOT / "tests/macos/cheeseburger_rpm_cold_handshake_adapter.cpp").read_text(encoding="utf-8"))
         # The adapter may only go through SharedEntry; it must not create a
         # second owner or bind a session directly.
         self.assertNotIn("bindProduction(", adapter)
@@ -63,6 +67,8 @@ class RpmColdHandshakeAdapterTests(unittest.TestCase):
         self.assertIn("RpmColdHandshakeBindView", shared)
         self.assertIn("ColdHandshakeInitialAck", shared)
         self.assertIn("ColdHandshakeChanged", shared)
+        self.assertIn("coldHandshakeSnapshotStillValid", shared)
+        self.assertIn("coldHandshakeBindingValid", shared)
         self.assertIn("enableProductionHandshakeOnly(true)", shared)
         self.assertIn("resource_submit_enabled_ = !handshake_only", (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h").read_text(encoding="utf-8"))
 
@@ -77,6 +83,8 @@ class RpmColdHandshakeAdapterTests(unittest.TestCase):
         if not compiler:
             self.skipTest("no C++ compiler available")
         source = ROOT / "tests/macos/cheeseburger_rpm_cold_handshake_adapter.cpp"
+        self.assertIn("test_bind_to_send_revalidation",
+                      source.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="r288-cold-") as td:
             output = Path(td) / ("r288-cold.exe" if os.name == "nt" else "r288-cold")
             cp = subprocess.run(
