@@ -498,6 +498,7 @@ def main():
         'source_sha256': {
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerRpmDebugCal.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h',
@@ -540,6 +541,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h',
                 ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
+                ROOT / 'scripts/build-arm-driver.py',
                 ROOT / 'scripts/cheeseburger_mss_auth_profile.py',
                 ROOT / 'scripts/cheeseburger_mss_plan_audit.py',
             )

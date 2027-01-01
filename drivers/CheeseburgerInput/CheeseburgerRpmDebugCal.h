@@ -16,6 +16,13 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmDebugCalibrationRecord.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
+/* R2.80 isolated control: default 1 preserves the ordinary text report path.
+   A 0 compile is used only for the single-variable image that keeps capture,
+   offer and the type-4 USB frame while removing reportThread/IOLog output. */
+#ifndef CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT
+#define CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT 1
+#endif
+
 namespace cheeseburger_rpm_debug_cal_io {
 
 struct CachedSummary {
@@ -86,6 +93,7 @@ static void captureSummary()
     }
 }
 
+#if CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT
 static void emitSummary()
 {
     if (!gSummary.present) {
@@ -173,6 +181,8 @@ static void reportThread(void *, wait_result_t)
     thread_terminate(current_thread());
 }
 
+#endif
+
 static inline void runOnce()
 {
     if (!RpmEbsBootArgIsOne(PE_boot_args(), "cb-dbgcal")) return;
@@ -190,10 +200,12 @@ static inline void runOnce()
         gSummary.present ? 1u : 0u,
         exactEnvelopeLength ? &gEnvelopeCopy : nullptr,
         gSummary.length);
+#if CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT
     thread_t thread = nullptr;
     if (kernel_thread_start(reportThread, nullptr, &thread) == KERN_SUCCESS) {
         thread_deallocate(thread);
     }
+#endif
 }
 
 }  // namespace cheeseburger_rpm_debug_cal_io
