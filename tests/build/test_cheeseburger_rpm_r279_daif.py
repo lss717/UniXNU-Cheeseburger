@@ -88,9 +88,13 @@ class R279DaifAndDecoderTests(unittest.TestCase):
         out = self.compile_and_run("tools/rpm-trace-probe/uefi-r279", [], "safe")
         self.assertIn("safe fix keeps D clear", out)
         self.assertIn("inherited PSTATE.D refuses probe", out)
+        self.assertIn("unexpected exception preserves ELR and delegates", out)
+        self.assertIn("restore mismatch detected for debug slot and DAIF", out)
         out = self.compile_and_run("tools/rpm-trace-probe/uefi-r279", [], "safe-san",
                                    sanitizers=True)
         self.assertIn("safe fix keeps D clear", out)
+        self.assertIn("unexpected exception preserves ELR and delegates", out)
+        self.assertIn("restore mismatch detected for debug slot and DAIF", out)
 
     def test_r278_actual_record_not_misclassified(self):
         self.assertTrue(FIXTURE.is_file())

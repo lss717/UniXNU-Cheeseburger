@@ -39,6 +39,8 @@ struct Fixture {
   BOOLEAN handler_installed = FALSE;
   BOOLEAN probe_daif_seen = FALSE;
   UINT64 probe_daif = 0u;
+  BOOLEAN corrupt_bcr_restore = FALSE;
+  BOOLEAN ignore_daif_restore = FALSE;
 };
 
 static Fixture *This(VOID *ctx) { return reinterpret_cast<Fixture *>(ctx); }
@@ -67,7 +69,9 @@ static VOID FakeWrite(VOID *ctx, UINT32 reg, UINT32 index, UINT64 value)
   Fixture *f = This(ctx);
   if (reg == RPM_DEBUG_REG_DAIF) {
     f->daif_writes++;
-    f->daif = value;
+    if (!(f->ignore_daif_restore && f->daif_writes >= 2u)) {
+      f->daif = value;
+    }
     return;
   }
   if ((reg >= RPM_DEBUG_REG_DBGBCR && reg <= RPM_DEBUG_REG_DBGWCR) ||
@@ -76,7 +80,14 @@ static VOID FakeWrite(VOID *ctx, UINT32 reg, UINT32 index, UINT64 value)
   }
   switch (reg) {
     case RPM_DEBUG_REG_MDSCR_EL1: f->mdscr = value; break;
-    case RPM_DEBUG_REG_DBGBCR: if (index < 16u) f->bcr[index] = value; break;
+    case RPM_DEBUG_REG_DBGBCR:
+      if (index < 16u) {
+        f->bcr[index] = value;
+        if (f->corrupt_bcr_restore && index == 0u && value == 0x50e060u) {
+          f->bcr[index] = value + 1u;
+        }
+      }
+      break;
     case RPM_DEBUG_REG_DBGBVR: if (index < 16u) f->bvr[index] = value; break;
     case RPM_DEBUG_REG_DBGWCR: if (index < 16u) f->wcr[index] = value; break;
     case RPM_DEBUG_REG_DBGWVR: if (index < 16u) f->wvr[index] = value; break;
@@ -222,6 +233,61 @@ static void TestRefusesInheritedDebugMask()
   assert(f.handler_calls == 0u && f.debug_writes == 0u);
   std::printf("PASS: inherited PSTATE.D refuses probe before any debug write\n");
 }
+
+static void TestUnexpectedExceptionDelegatesWithoutWrite()
+{
+  Fixture f;
+  InitFixture(&f);
+  f.runtime.Ops = &f.ops;
+  f.runtime.Record = &f.record;
+  f.runtime.Phase = RPM_DEBUG_PHASE_EXEC;
+  f.runtime.SlotArmed = 1u;
+  f.record.ExecAddress = f.ops.ExecProbeAddress;
+  UINT64 elr = 0x1234u;
+  UINT64 spsr = 0x3c5u;
+  UINT64 esr = static_cast<UINT64>(RPM_DEBUG_ESR_EC_BREAKPOINT_CURRENT)
+               << RPM_DEBUG_ESR_EC_SHIFT;
+  UINT64 far = 0u;
+  const UINT32 handled = RpmDebugCalibrationHandleException(
+      &f.runtime, 0u, &elr, &spsr, &esr, &far);
+  assert(handled == RPM_DEBUG_HANDLE_UNHANDLED);
+  assert(elr == 0x1234u);
+  assert(f.runtime.Unexpected == 1u);
+  assert(f.record.UnexpectedCount == 1u);
+  assert(f.record.Failure == RPM_DEBUG_FAIL_UNEXPECTED_EXCEPTION);
+  assert(f.record.UnexpectedElr == 0x1234u);
+  assert(f.record.UnexpectedSpsr == spsr);
+  assert(f.record.UnexpectedEsr == esr);
+  assert(f.record.UnexpectedFar == far);
+  assert(f.record.ExecHitCount == 0u && f.record.WriteHitCount == 0u);
+  assert(f.debug_writes == 0u && f.daif_writes == 0u);
+  std::printf("PASS: unexpected exception preserves ELR and delegates with zero debug writes\n");
+}
+
+static void TestRestoreMismatchDetected()
+{
+  Fixture f;
+  InitFixture(&f);
+  f.bcr[0] = 0x50e060u;
+  f.wcr[0] = 0x159b98u;
+  f.corrupt_bcr_restore = TRUE;
+  Run(&f);
+  assert(f.record.BreakpointRestoreMismatchMask == 1u);
+  assert(f.record.RestoreResult == RPM_DEBUG_RESULT_FAILED);
+  assert(f.record.Failure == RPM_DEBUG_FAIL_RESTORE_MISMATCH);
+  assert(f.record.Overall == RPM_DEBUG_OVERALL_RESTORE_FAILED);
+
+  Fixture g;
+  InitFixture(&g);
+  g.ignore_daif_restore = TRUE;
+  Run(&g);
+  assert(g.record.DaifRestoreMismatch == 1u);
+  assert(g.record.RestoreResult == RPM_DEBUG_RESULT_FAILED);
+  assert(g.record.Failure == RPM_DEBUG_FAIL_RESTORE_MISMATCH);
+  assert(g.record.Overall == RPM_DEBUG_OVERALL_RESTORE_FAILED);
+  assert(g.daif == 0x1c0u);
+  std::printf("PASS: restore mismatch detected for debug slot and DAIF\n");
+}
 #endif
 
 }  // namespace
@@ -233,6 +299,8 @@ int main()
 #else
   TestSafeFixPreservesDAndMasksAsync();
   TestRefusesInheritedDebugMask();
+  TestUnexpectedExceptionDelegatesWithoutWrite();
+  TestRestoreMismatchDetected();
 #endif
   return 0;
 }
