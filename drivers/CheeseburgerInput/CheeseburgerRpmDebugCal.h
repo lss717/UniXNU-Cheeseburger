@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "../CheeseburgerUsb/CheeseburgerUsb.h"
+#include "../CheeseburgerUsb/native/USBConsoleBridge.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmDebugCalibrationRecord.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
@@ -35,6 +36,7 @@ static void captureSummary()
 {
     gSummary = {};
     gSummary.zero = true;
+    memset(&gEnvelopeCopy, 0, sizeof(gEnvelopeCopy));
 
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     if (chosen == nullptr) return;
@@ -182,6 +184,12 @@ static inline void runOnce()
     if (gStarted) return;
     gStarted = true;
     captureSummary();
+    const bool exactEnvelopeLength =
+        gSummary.present && (gSummary.length == sizeof(gEnvelopeCopy));
+    ml_usb_console_debug_cal_offer(
+        gSummary.present ? 1u : 0u,
+        exactEnvelopeLength ? &gEnvelopeCopy : nullptr,
+        gSummary.length);
     thread_t thread = nullptr;
     if (kernel_thread_start(reportThread, nullptr, &thread) == KERN_SUCCESS) {
         thread_deallocate(thread);

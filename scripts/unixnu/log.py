@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 USB_VERSION = 1
@@ -24,6 +25,13 @@ FLAG_GAP = 1 << 3
 FRAME_TYPE_LOG = 1
 FRAME_TYPE_MARKER = 2
 FRAME_TYPE_STATUS = 3
+FRAME_TYPE_DEBUG_CAL = 4
+
+DEBUG_CAL_MAGIC = b"DCAL"
+DEBUG_CAL_VERSION = 1
+DEBUG_CAL_HEADER = 28
+DEBUG_CAL_ENVELOPE = 472
+DEBUG_CAL_STATUS = {0: "complete", 1: "absent", 2: "invalid"}
 
 
 def crc16(data):
@@ -80,6 +88,79 @@ def parse_usb_frame(data, start=0):
         "payload": payload,
         "source": "usb",
     }, end
+
+
+def debug_cal_record_fields(payload):
+    """Decode the bounded R2.78 compact calibration payload without guessing."""
+    if len(payload) < DEBUG_CAL_HEADER or payload[:4] != DEBUG_CAL_MAGIC:
+        return {"valid": False, "error": "malformed_header"}
+    version, status, envelope_length, failure, nonce, record_crc, envelope_crc = \
+        struct.unpack_from("<HHHHQII", payload, 4)
+    result = {
+        "version": version,
+        "status_code": status,
+        "status": DEBUG_CAL_STATUS.get(status, f"status_{status}"),
+        "envelope_length": envelope_length,
+        "failure": failure,
+        "nonce": nonce,
+        "record_crc": record_crc,
+        "envelope_crc": envelope_crc,
+        "valid": False,
+        "envelope": b"",
+    }
+    if version != DEBUG_CAL_VERSION:
+        result["error"] = "unsupported_version"
+        return result
+    if status in (1, 2):
+        if len(payload) != DEBUG_CAL_HEADER or envelope_length != 0:
+            result["error"] = "unexpected_short_payload_shape"
+        return result
+    if status != 0:
+        result["error"] = "unknown_status"
+        return result
+    if len(payload) != DEBUG_CAL_HEADER + DEBUG_CAL_ENVELOPE or envelope_length != DEBUG_CAL_ENVELOPE:
+        result["error"] = "envelope_length_mismatch"
+        return result
+    envelope = payload[DEBUG_CAL_HEADER:]
+    result["envelope"] = envelope
+    env_nonce = struct.unpack_from("<Q", envelope, 16)[0]
+    env_record_crc = struct.unpack_from("<Q", envelope, 40)[0]
+    env_envelope_crc = struct.unpack_from("<Q", envelope, 464)[0]
+    inner_crc = zlib.crc32(envelope[48:48 + 416]) & 0xFFFFFFFF
+    outer_crc = zlib.crc32(envelope[:464]) & 0xFFFFFFFF
+    checks = (
+        nonce != 0 and nonce == env_nonce,
+        env_record_crc == record_crc and env_record_crc == inner_crc,
+        env_envelope_crc == envelope_crc and env_envelope_crc == outer_crc,
+    )
+    if not all(checks):
+        result["error"] = "envelope_validation_mismatch"
+        return result
+    result["valid"] = True
+    return result
+
+
+def payload_text(record):
+    """Return printable console bytes; raw UXNL1 JSONL remains byte-exact."""
+    payload = record.get("payload", b"")
+    if isinstance(payload, str):
+        payload = payload.encode()
+    if int(record.get("type", 0)) != FRAME_TYPE_DEBUG_CAL:
+        return payload
+    fields = debug_cal_record_fields(payload)
+    line = (
+        f"CB-DCALX v={fields.get('version', 0)} status={fields.get('status', 'invalid')} "
+        f"len={fields.get('envelope_length', 0)} failure={fields.get('failure', 0)} "
+        f"nonce={int(fields.get('nonce', 0)):016x} "
+        f"rcrc={int(fields.get('record_crc', 0)):08x} "
+        f"ecrc={int(fields.get('envelope_crc', 0)):08x} "
+        f"valid={1 if fields.get('valid') else 0}"
+    )
+    if fields.get("error"):
+        line += f" error={fields['error']}"
+    if fields.get("envelope"):
+        line += " env_b64=" + base64.b64encode(fields["envelope"]).decode("ascii")
+    return (line + "\n").encode("ascii")
 
 
 class UsbStreamDecoder:
@@ -192,9 +273,7 @@ def decode_records(records, boot_id=None):
         if key in seen:
             continue
         seen.add(key)
-        payload = record.get("payload", b"")
-        if isinstance(payload, str):
-            payload = payload.encode()
+        payload = payload_text(record)
         if int(record.get("flags", 0)) & FLAG_FULL:
             output = bytearray(payload)
         else:
@@ -378,8 +457,9 @@ def cmd_com(args):
                         for record in decoder.feed(chunk):
                             completed_now = True
                             frames += 1
-                            captured_bytes += len(record["payload"])
-                            text_handle.write(record["payload"])
+                            printable = payload_text(record)
+                            captured_bytes += len(printable)
+                            text_handle.write(printable)
                             text_handle.flush()
                             received = time.time()
                             host_ms = int((time.monotonic() - start) * 1000)

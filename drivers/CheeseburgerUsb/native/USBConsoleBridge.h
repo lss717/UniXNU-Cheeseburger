@@ -18,6 +18,7 @@ void ml_usb_console_set_enabled(bool);
 void ml_usb_console_arm(bool);
 void ml_usb_console_marker(uint32_t, const char *, unsigned);
 void ml_usb_console_note(uint32_t, uint32_t);
+void ml_usb_console_debug_cal_offer(uint32_t, const void *, unsigned);
 void ml_usb_console_tx_complete(bool);
 extern volatile uint32_t cheeseburger_usb_panic_snapshot[16];
 }

@@ -18,12 +18,15 @@
 #include <kern/clock.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IONotifier.h>
+#include <pexpert/pexpert.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
 #include "UniXNULogFormat.h"
 #include "UniXNULogRing.h"
 #include "CheeseburgerUsb.h"
 #include "USBConsoleBridge.h"
+#include "CheeseburgerUsbDebugCal.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 
 extern "C" int unixnu_log_sample_processes(char *, size_t, uint64_t *);
 extern "C" int cheeseburger_pairfs_tail(char *, unsigned int);
@@ -46,6 +49,7 @@ unsigned markerHead, markerCount;
 volatile uint32_t ringLock;
 volatile uint64_t lockDrops;
 volatile uint32_t logArmed, txEnabled;
+CheeseburgerUsbDebugCalCore debugCalCore;
 volatile uint64_t cpuLastTicks[8];
 volatile uint64_t cpuTicks[8];
 volatile uint32_t cpuState[8]; // 0 unsampled, 1 idle, 2 active
@@ -713,6 +717,8 @@ extern "C" void cheeseburger_usb_arm_mux_debug(void) {
 
 extern "C" void ml_usb_console_arm(bool armed) {
     if(armed)makeBootId();
+    CheeseburgerUsbDebugCalSetRequired(&debugCalCore,
+        (armed && RpmEbsBootArgIsOne(PE_boot_args(),"cb-dbgcal"))?1u:0u);
     __atomic_store_n(&logArmed,armed?1u:0u,__ATOMIC_RELEASE);
 }
 extern "C" void ml_usb_console_set_enabled(bool enabled) {
@@ -720,6 +726,11 @@ extern "C" void ml_usb_console_set_enabled(bool enabled) {
 }
 extern "C" void ml_usb_console_marker(uint32_t code,const char *text,unsigned length) {
     queueMarkerLocked(code,text,length);
+}
+extern "C" void ml_usb_console_debug_cal_offer(uint32_t present,
+                                                 const void *envelope,
+                                                 unsigned length) {
+    (void)CheeseburgerUsbDebugCalOffer(&debugCalCore,present,envelope,length);
 }
 extern "C" void ml_usb_console_note(uint32_t code,uint32_t arg) {
     uint32_t seq=__atomic_add_fetch(&eventSequence,1u,__ATOMIC_RELAXED);
@@ -790,6 +801,34 @@ extern "C" unsigned ml_usb_console_read_tx(void *destination,unsigned capacity) 
     if(!destination||capacity<128||!__atomic_load_n(&txEnabled,__ATOMIC_ACQUIRE))return 0;
     if(!__atomic_load_n(&logArmed,__ATOMIC_ACQUIRE))return 0;
     if(inFlightActive) {
+        if(inFlightLength>capacity)return 0;
+        memcpy(destination,inFlight,inFlightLength);
+        return inFlightLength;
+    }
+    size_t debugCalLength=0u;
+    const int debugCalResult=CheeseburgerUsbDebugCalBuildNext(
+        &debugCalCore,payloadScratch,MaxPayload,&debugCalLength);
+    if(debugCalResult<0)return 0;
+    if(debugCalResult>0) {
+        uint64_t dropped=__atomic_load_n(&lockDrops,__ATOMIC_RELAXED);
+        if(lockRing()) {
+            dropped+=ring.dropped_bytes;
+            unlockRing();
+        }
+        const uint32_t seq=__atomic_load_n(&nextSequence,__ATOMIC_RELAXED);
+        const size_t encoded=unixnu_log_encode_usb(
+            inFlight,sizeof(inFlight),UNIXNU_LOG_USB_TYPE_DEBUG_CAL,
+            UNIXNU_LOG_FLAG_INCREMENTAL,makeBootId(),seq,
+            static_cast<uint32_t>(dropped>0xffffffffu?0xffffffffu:dropped),
+            payloadScratch,debugCalLength);
+        if(!encoded)return 0;
+        inFlightLength=static_cast<unsigned>(encoded);
+        inFlightSequence=seq;
+        inFlightActive=true;
+        __atomic_store_n(&nextSequence,seq+1u,__ATOMIC_RELEASE);
+        putSnapshot(2,makeBootId());putSnapshot(3,seq);
+        putSnapshot(4,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
+        bumpSnapshot();
         if(inFlightLength>capacity)return 0;
         memcpy(destination,inFlight,inFlightLength);
         return inFlightLength;
