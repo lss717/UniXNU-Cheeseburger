@@ -12,6 +12,7 @@ static_assert(RPM_USB_DIAG_PHASE_SIZE == 192u, "phase");
 static_assert(RPM_USB_DIAG_CALLBACK_OFFSET == 0x1c0u, "callback");
 static_assert(RPM_USB_DIAG_TRAILER_OFFSET == 0x240u, "trailer");
 static_assert(RPM_USB_DIAG_CRC_OFFSET == 0x27cu, "crc");
+static_assert(RPM_USB_DIAG_CONSOLE_CHUNK_BYTES == 96u, "console-chunk");
 static_assert(sizeof(RPM_USB_DIAG_RECORD) == 640u, "record");
 static_assert(offsetof(RPM_USB_DIAG_RECORD, Callback) == 0x1c0u, "callback-offset");
 

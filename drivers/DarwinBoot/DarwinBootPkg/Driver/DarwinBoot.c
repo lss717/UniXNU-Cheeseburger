@@ -976,7 +976,7 @@ WriteRpmUsbDiagHandoff (
                                  RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
       RpmUsbDiagSetFailureOnce (Record, RPM_USB_DIAG_FAIL_IMAGE_CHANGED);
     } else {
-      ExtraFlags = 0u;
+      ExtraFlags = RPM_USB_DIAG_PHASE_FLAG_MAP_VALID;
       if ((State->Callback.EnterCount != 0u) && (State->Callback.ReturnCount != 0u)) {
         ExtraFlags |= RPM_USB_DIAG_PHASE_FLAG_CALLBACK_OBSERVED;
       }

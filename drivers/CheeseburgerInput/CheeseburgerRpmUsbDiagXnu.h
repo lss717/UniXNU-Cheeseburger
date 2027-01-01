@@ -92,8 +92,8 @@ static void captureSummary()
 static void emitChunk(const uint8_t *data, uint32_t offset, uint32_t length)
 {
     static const char digits[] = "0123456789abcdef";
-    char text[(RPM_USB_DIAG_SIZE / 4U) * 2U + 1U];
-    if (length > (RPM_USB_DIAG_SIZE / 4U)) return;
+    char text[RPM_USB_DIAG_CONSOLE_CHUNK_BYTES * 2U + 1U];
+    if (length > RPM_USB_DIAG_CONSOLE_CHUNK_BYTES) return;
     for (uint32_t i = 0U; i < length; ++i) {
         text[i * 2U] = digits[(data[offset + i] >> 4U) & 0xfU];
         text[i * 2U + 1U] = digits[data[offset + i] & 0xfU];
@@ -162,10 +162,13 @@ static void emitSummary()
           static_cast<unsigned long long>(post.DeviceOwner),
           static_cast<unsigned long long>(post.RootCoreMode),
           static_cast<unsigned long long>(post.ClientCoreMode), unsigned(post.ReadCount));
-    emitChunk(reinterpret_cast<const uint8_t *>(&r), 0U, 160U);
-    emitChunk(reinterpret_cast<const uint8_t *>(&r), 160U, 160U);
-    emitChunk(reinterpret_cast<const uint8_t *>(&r), 320U, 160U);
-    emitChunk(reinterpret_cast<const uint8_t *>(&r), 480U, 160U);
+    for (uint32_t offset = 0U; offset < RPM_USB_DIAG_SIZE;
+         offset += RPM_USB_DIAG_CONSOLE_CHUNK_BYTES) {
+        const uint32_t remaining = RPM_USB_DIAG_SIZE - offset;
+        const uint32_t length = remaining < RPM_USB_DIAG_CONSOLE_CHUNK_BYTES
+            ? remaining : RPM_USB_DIAG_CONSOLE_CHUNK_BYTES;
+        emitChunk(reinterpret_cast<const uint8_t *>(&r), offset, length);
+    }
     IOLog("CB-USBD end handoff_ready=0 r3=0 note=software-observation-only\n");
 }
 

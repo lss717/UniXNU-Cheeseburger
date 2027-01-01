@@ -559,8 +559,10 @@ def audit_current(root: Path, *, adt_path: Path | None = None,
         'darwin_premap_producer': False,
         'darwin_post_ebs_copy': False,
         'darwin_post_ebs_mapped_objects': False,
+        'darwin_post_ebs_map_valid_flag': False,
         'dxe_callback_patch': False,
         'xnu_com_reader': False,
+        'xnu_console_chunk_fits_line': False,
     }
     darwin = root / 'drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c'
     native = root / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp'
@@ -574,12 +576,18 @@ def audit_current(root: Path, *, adt_path: Path | None = None,
             'RpmUsbDiagMapCoversRange (Map, MapSize, Stride,',
             '(UINT64)(UINTN)Protocol', 'Protocol->UsbDiagAddress',
             'sizeof (RPM_USB_DIAG_DXE_STATE)'))
+        source_markers['darwin_post_ebs_map_valid_flag'] = 'ExtraFlags = RPM_USB_DIAG_PHASE_FLAG_MAP_VALID;' in dt
     if patch.is_file():
         pt = patch.read_text(encoding='utf-8', errors='replace')
         source_markers['dxe_callback_patch'] = all(x in pt for x in ('RpmUsbDiagDxeCallbackEnter', 'RpmUsbDiagDxeCallbackReturn'))
     if native.is_file():
         nt = native.read_text(encoding='utf-8', errors='replace')
         source_markers['xnu_com_reader'] = 'CheeseburgerRpmUsbDiagXnu.h' in nt and 'cheeseburger_rpm_usb_diag_io::runOnce()' in nt
+        usbdiag = root / 'drivers/CheeseburgerInput/CheeseburgerRpmUsbDiagXnu.h'
+        usbdiag_text = usbdiag.read_text(encoding='utf-8', errors='replace') if usbdiag.is_file() else ''
+        source_markers['xnu_console_chunk_fits_line'] = all(x in usbdiag_text for x in (
+            'RPM_USB_DIAG_CONSOLE_CHUNK_BYTES * 2U + 1U',
+            'RPM_USB_DIAG_CONSOLE_CHUNK_BYTES', 'offset += RPM_USB_DIAG_CONSOLE_CHUNK_BYTES'))
     for base in (root / 'drivers', root / 'package', root / 'tools'):
         if not base.is_dir():
             continue

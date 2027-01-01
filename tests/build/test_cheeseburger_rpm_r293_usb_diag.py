@@ -133,17 +133,31 @@ class RpmR295UsbDiagTests(unittest.TestCase):
         assessment = MOD.assess_record(MOD.parse_record(bytes.fromhex(changed['record']['hex'])))
         self.assertIn('image_instance_changed_between_phases', assessment['blockers'])
 
-    def test_console_chunk_reassembly(self):
+    def test_console_chunk_reassembly_uses_240_byte_line_window(self):
         replay = MOD.host_replay()
         raw = bytes.fromhex(replay['record']['hex'])
-        lines = []
-        for off in (0, 160, 320, 480):
-            lines.append(f'CB-USBD chunk off={off} len=160 hex={raw[off:off+160].hex()}')
+        messages = []
+        for off in range(0, 640, 96):
+            length = min(96, 640 - off)
+            messages.append(f'CB-USBD chunk off={off} len={length} hex={raw[off:off+length].hex()}')
+        self.assertEqual(len(messages), 7)
+        self.assertTrue(all(len(message) <= 240 for message in messages))
+        lines = [f't=12345678901 {message}' for message in messages]
         parsed = MOD.parse_cb_lines('\n'.join(lines))
         self.assertTrue(parsed['complete'])
         self.assertEqual(parsed['bytes'], 640)
         self.assertEqual(parsed['record'], raw)
         self.assertFalse(parsed['assessment']['hardware_observation_record_valid'])
+
+        # 160-byte chunks exceed the real 240-character IOLog line and must not
+        # be accepted as complete after the console truncates them.
+        truncated = []
+        for off in (0, 160, 320, 480):
+            message = f'CB-USBD chunk off={off} len=160 hex={raw[off:off+160].hex()}'
+            truncated.append(f't=12345678901 {message[:240]}')
+        bad = MOD.parse_cb_lines('\n'.join(truncated))
+        self.assertFalse(bad['complete'])
+        self.assertEqual(bad['bytes'], 0)
 
     def test_capacity_gate_uses_build_evidence_not_inner_residual_8_bytes(self):
         with tempfile.TemporaryDirectory(prefix='r295-audit-') as td:

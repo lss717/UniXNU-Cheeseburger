@@ -73,6 +73,12 @@ int main()
   assert((phase.RootCoreMode >> 32) == 1u);
   assert((phase.RootCoreMode & 0xffffffffu) == 0x10000u);
 
+  RPM_USB_DIAG_PHASE mapped_phase{};
+  assert(RpmUsbDiagCapturePhase(&state.Image, &mapped_phase,
+                                RPM_USB_DIAG_PHASE_FLAG_MAP_VALID) != 0u);
+  assert((mapped_phase.Flags & RPM_USB_DIAG_PHASE_FLAG_MAP_VALID) != 0u);
+  assert((mapped_phase.Flags & RPM_USB_DIAG_PHASE_FLAG_CALLBACK_OBSERVED) == 0u);
+
   RpmUsbDiagDxeCallbackEnter(&state);
   assert(state.Callback.State == RPM_USB_DIAG_CALLBACK_INVALID);
   assert(state.Callback.Failure == RPM_USB_DIAG_FAIL_CALLBACK_DUPLICATE);
