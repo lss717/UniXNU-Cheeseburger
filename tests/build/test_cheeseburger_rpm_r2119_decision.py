@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
@@ -35,6 +36,7 @@ class R2119DecisionTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.report = decision.build_report(RUN, reparse_raw=True)
         cls.parsed = acceptance.load_run(RUN, reparse_raw=False)["parsed"]
+        cls.manifest = decision.local.build_manifest(RUN, reparse_raw=False)
         cls.nonce = cls.report["binding"]["boot_nonce"]
 
     def test_actual_22_conditions_and_gate_version_drift(self) -> None:
@@ -196,6 +198,37 @@ class R2119DecisionTests(unittest.TestCase):
             body, ensure_ascii=False, sort_keys=True,
             separators=(",", ":")).encode("utf-8")).hexdigest()
         self.assertEqual(stored, actual)
+
+    def test_static_meta_is_strictly_bound_to_the_r2112_sample(self) -> None:
+        bound = decision.assert_reference_r2112_manifest(self.manifest)
+        self.assertTrue(bound["reference_bound"])
+
+        wrong = copy.deepcopy(self.manifest)
+        wrong["binding"]["type5_payload_sha256"] = "0" * 64
+        with self.assertRaises(decision.ReferenceSampleMismatch):
+            decision.assert_reference_r2112_manifest(wrong)
+
+        # build_report must refuse before emitting any META-derived row when a
+        # different manifest is supplied, instead of carrying old labels over.
+        with mock.patch.object(decision.local, "build_manifest", return_value=wrong):
+            with self.assertRaises(decision.ReferenceSampleMismatch):
+                decision.build_report(RUN, reparse_raw=False)
+
+    def test_original_r2119_report_is_preserved_byte_for_byte(self) -> None:
+        path = (ROOT / "tools/rpm-trace-probe" /
+                "uefi-rpm-r2119-version-decision-20270102.json")
+        raw = path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         decision.R2119_ORIGINAL_FILE_SHA256)
+        report = json.loads(raw.decode("utf-8"))
+        self.assertEqual(report["report_sha256"],
+                         decision.R2119_ORIGINAL_REPORT_SHA256)
+        body = copy.deepcopy(report)
+        body.pop("report_sha256")
+        body_hash = hashlib.sha256(json.dumps(
+            body, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
+        self.assertEqual(body_hash, decision.R2119_ORIGINAL_REPORT_SHA256)
 
 
 if __name__ == "__main__":

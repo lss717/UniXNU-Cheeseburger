@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R2.119 offline VERSION-gate decision report; no device or RPM access."""
 from __future__ import annotations
-import argparse, hashlib, json, sys
+import argparse, functools, hashlib, json, sys
 from pathlib import Path
 from typing import Any
 ROOT=Path(__file__).resolve().parents[1]
@@ -13,6 +13,18 @@ DEFAULT_RUN=ROOT.parent/"img/ab-runs/r2112-return-w0-ondevice-20270102"
 DEFAULT_R2117=ROOT/"tools/rpm-trace-probe/uefi-rpm-r2117-local-handoff-20270102.json"
 DEFAULT_R2118=ROOT/"tools/rpm-trace-probe/uefi-rpm-r2118-handoff-evidence-20270102.json"
 DEFAULT_TOC=ROOT.parent/"img/ab-runs/r260-ondevice-20261231/r260-toc-parse.json"
+R2119_ORIGINAL_FILE_SHA256="79f2f143f58454947d27a8d437ffda65de4f2a394aea8b4e0104a31133705260"
+R2119_ORIGINAL_REPORT_SHA256="8b11a1d20db7fc590b03c7b32d0689d568f470abf51f6669ffec2ed310c51b5b"
+REFERENCE_R2112_BINDING={
+    "boot_id":108378700,
+    "boot_nonce":0x4df5836c9681e819,
+    "attempt":1,
+    "type5_payload_sha256":"dcd7273bd0a18cfd48d87fa433392747348c878e9bd441ce1f9235cc5c5b6d16",
+    "type5_payload_bytes":1560,
+    "usb_diag_record_sha256":"381d5b335dcbbbf238cb5acd77e1155dfa7d3bd9d421704b6eb940e8a6ad7aa2",
+}
+class ReferenceSampleMismatch(ValueError):
+    """Raised when R2.119's sample-specific META is applied to another capture."""
 CONDITIONS=("strict_cold_record_schema","handoff_mode_cold_v3","boot_nonce_matches","record_layout_matches_actual_ap","glink_pe_identity","glink_runtime_instance_bound","toc_unchanged_and_bound","producer_stopped_record_valid","efi_exit_bound","return_w0_valid_zero","local_fence_at_cold_finish","sagit_protocol_handles_observed","sagit_protocol_instance_unique","predecessor_exit_proven","unique_successor_writer_proven","rx_prefix_observed","rx_prefix_well_formed","no_prequeued_version_ack","late_version_after_bind_known_false","post_handoff_rx_version_known","post_handoff_rx_version_not_ack","source_label_valid")
 # condition -> stage, kind, current evidence class, observation, R2.118 effect
 META={
@@ -53,6 +65,36 @@ def refs(roots:list[Path], token:str)->list[str]:
     return sorted(out)
 def projection(rec:dict[str,Any])->dict[str,Any]:
     return {k:v for k,v in rec.items() if k not in {"integrity","r2116_partial_acceptance"}}
+def assert_reference_r2112_manifest(manifest:dict[str,Any])->dict[str,Any]:
+    """Bind the static R2.119 annotations to the exact reviewed R2.112 sample.
+
+    The condition notes in META describe one captured boot.  They are not
+    generic defaults for arbitrary manifests: refusing every other binding is
+    safer than silently carrying the old evidence classes into a new capture.
+    """
+    b=manifest.get("binding") or {}
+    observed={k:b.get(k) for k in REFERENCE_R2112_BINDING}
+    mismatch={k:{"expected":v,"observed":observed.get(k)} for k,v in REFERENCE_R2112_BINDING.items() if observed.get(k)!=v}
+    if b.get("valid") is not True:
+        mismatch["binding_valid"]={"expected":True,"observed":b.get("valid")}
+    if mismatch:
+        raise ReferenceSampleMismatch("R2.119 META is bound to the reviewed R2.112 sample only: "+json.dumps(mismatch,sort_keys=True))
+    return {"reference_bound":True,"expected":dict(REFERENCE_R2112_BINDING),"observed":observed}
+def _reference_bound_build(fn):
+    """Validate the manifest used by build_report before any META row is emitted."""
+    @functools.wraps(fn)
+    def wrapped(*args,**kwargs):
+        original=local.build_manifest
+        def checked(*a,**kw):
+            manifest=original(*a,**kw)
+            assert_reference_r2112_manifest(manifest)
+            return manifest
+        local.build_manifest=checked
+        try:
+            return fn(*args,**kwargs)
+        finally:
+            local.build_manifest=original
+    return wrapped
 def local_source_audit()->dict[str,Any]:
     fw=ROOT/"drivers/CheeseburgerUsb/native/USBFirmware.h"; diag=ROOT/"drivers/DarwinBoot/DarwinBootPkg/Driver/RpmUsbDiag.h"
     db=ROOT/"drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c"; ev=ROOT/"drivers/DarwinBoot/DarwinBootPkg/Driver/RpmHandoffEvidence.h"
@@ -79,6 +121,7 @@ def assess_cbhev_capture(cap:dict[str,Any]|None,nonce:int|None)->dict[str,Any]:
 def audit_booleans(run_dir:Path,manifest:dict[str,Any])->dict[str,Any]:
     fields=("predecessor_exit_proven","unique_successor_writer_proven"); refs_by={f:refs([ROOT/"scripts"],f) for f in fields}; partial=dict((manifest.get("r2116_partial_acceptance") or {}).get("candidate") or {}); mutated=dict(partial,predecessor_exit_proven=True,unique_successor_writer_proven=True); parsed=acceptance.load_run(run_dir,reparse_raw=False)["parsed"]; row=acceptance.evaluate_candidate(parsed,mutated); full=acceptance.evaluate_evidence(parsed,candidate=mutated)
     return {"fields":{f:{"script_reference_files":refs_by[f],"candidate_input_reader_files":["scripts/cheeseburger_rpm_r2116_acceptance.py"],"raw_parser_deriving_field_files":[],"derived_from_r2112_bytes":False,"source":"caller candidate dictionary only; R2.117 additionally writes explicit false defaults","hardware_evidence_effect":"none"} for f in fields},"actual_r2117_candidate_values":{f:partial.get(f) for f in fields},"manual_true_probe":{"version_only_required_values":{f:(row.get("version_only_required_evidence") or {}).get(f) for f in fields},"version_only_contract_satisfied":row.get("version_only_contract_satisfied"),"hardware_evidence_ready":row.get("hardware_evidence_ready"),"candidate_version_only_negotiation_review_ready":row.get("version_only_negotiation_review_ready"),"report_version_only_negotiation_review_ready":full.get("version_only_negotiation_review_ready"),"producer_stop_caller_boolean_ignored":row.get("producer_stop_caller_boolean_ignored")},"conclusion":"Model-only candidate inputs; setting them true cannot set hardware_evidence_ready or version_only_negotiation_review_ready."}
+@_reference_bound_build
 def build_report(run_dir:Path=DEFAULT_RUN,r2117_path:Path=DEFAULT_R2117,r2118_path:Path=DEFAULT_R2118,toc_path:Path|None=DEFAULT_TOC,reparse_raw:bool=True,cbhev_capture:dict[str,Any]|None=None)->dict[str,Any]:
     m=local.build_manifest(run_dir,toc_parse_path=toc_path if toc_path and toc_path.is_file() else None,reparse_raw=reparse_raw); saved=json.loads(r2117_path.read_text(encoding="utf-8")) if r2117_path.is_file() else None; r2118=json.loads(r2118_path.read_text(encoding="utf-8")) if r2118_path.is_file() else None
     checks=(m.get("r2116_partial_acceptance") or {}).get("checks") or {}; saved_checks=((saved or {}).get("r2116_partial_acceptance") or {}).get("checks") or {}; rows=[]
