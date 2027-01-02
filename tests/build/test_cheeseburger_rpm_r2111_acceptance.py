@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -9,6 +12,8 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 import cheeseburger_rpm_r2111_acceptance as acceptance  # noqa: E402
+import cheeseburger_cb_rebs_interpret as cb  # noqa: E402
+from test_cheeseburger_rpm_r2110_return_w0 import make_text  # noqa: E402
 
 NONCE = 0x1122334455667788
 
@@ -79,6 +84,26 @@ def text_block(*, nonce: str = f"{NONCE:016x}", capture_valid: bool = True,
 
 
 class R2111AcceptanceTests(unittest.TestCase):
+    def test_type1_log_reconstruction_excludes_interleaved_status_frames(self):
+        text = make_text(0)
+        midpoint = len(text) // 2
+        rows = [
+            {"type": 1, "payload_b64": base64.b64encode(text[:midpoint]).decode("ascii")},
+            {"type": 3, "payload_b64": base64.b64encode(
+                b"HB=10 stage=18 err=0 rdrop=0 mdrop=0 ldrop=0 dtotal=0\n").decode("ascii")},
+            {"type": 1, "payload_b64": base64.b64encode(text[midpoint:]).decode("ascii")},
+        ]
+        with tempfile.TemporaryDirectory(prefix="r2111-type1-") as tmp:
+            path = Path(tmp) / "com.txt.jsonl"
+            path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+            reconstructed = acceptance.extract_type1_log_text(path)
+        self.assertEqual(reconstructed, text)
+        report = cb.interpret_bytes(reconstructed, source_name="type1-reconstructed")
+        self.assertEqual(report["capture_valid_block_count"], 1, report)
+        w0 = report["blocks"][0]["glink_return_w0"]
+        self.assertTrue(w0["valid"], w0)
+        self.assertEqual(w0["value"], 0)
+
     def test_binary_ready_does_not_require_text_presence(self):
         result = acceptance.assess_results(
             base_result(), type6_result(), observation_result())

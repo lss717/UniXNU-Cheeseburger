@@ -25,6 +25,20 @@ import cheeseburger_rpm_r2111_observation as observation
 import cheeseburger_rpm_r297_bundle as bundle
 
 
+def extract_type1_log_text(jsonl: Path) -> bytes:
+    """Reconstruct the XNU console text from UXNL1 type-1 log frames only.
+
+    Flattened com.txt also contains type-3 HB/status payloads interleaved with
+    kernel log text.  Those status records can split a CB-REBS line group even
+    though no XNU text was lost.  The original JSONL preserves frame types, so
+    dual-path text checks use type-1 log frames as the canonical text source.
+    """
+    rows = bundle.decode_jsonl_rows(jsonl)
+    return b"".join(
+        bytes(row.get("_payload", b"")) for row in rows
+        if int(row.get("type", 0)) == bundle.uxlog.FRAME_TYPE_LOG)
+
+
 def assess_results(base: dict[str, Any], type6: dict[str, Any],
                    observation_result: dict[str, Any],
                    text_report: dict[str, Any] | None = None,
@@ -253,7 +267,11 @@ def analyze_capture(jsonl: Path, raw: Path | None = None,
     observation_result = observation.analyze_jsonl(jsonl)
     text_report = None
     text_path = None
-    if text is not None:
+    type1_text = extract_type1_log_text(jsonl)
+    if b"CB-REBS" in type1_text:
+        text_path = f"{jsonl}#type1-log-frames"
+        text_report = cb.interpret_bytes(type1_text, source_name=text_path)
+    elif text is not None:
         text_path = str(text)
         if text.is_file():
             text_report = cb.interpret_bytes(text.read_bytes(), source_name=text_path)
@@ -261,7 +279,8 @@ def analyze_capture(jsonl: Path, raw: Path | None = None,
     result["inputs"] = {
         "jsonl": str(jsonl),
         "raw": None if raw is None else str(raw),
-        "text": text_path,
+        "text_file": None if text is None else str(text),
+        "text_source": text_path,
     }
     return result
 
