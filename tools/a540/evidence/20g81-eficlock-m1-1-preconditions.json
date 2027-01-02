@@ -1,0 +1,913 @@
+{
+  "budget_crosscheck": {
+    "fvmain": {
+      "audit_text_sha256": "72a858d37cfe960c148bdc13a991b44fc84d91a800a7def4d2a0a8ad4428df8b",
+      "free": 8,
+      "source_file_sha256": "72a858d37cfe960c148bdc13a991b44fc84d91a800a7def4d2a0a8ad4428df8b",
+      "total": 6694208,
+      "used": 6694200
+    },
+    "payload": {
+      "esp_volume": {
+        "allocated_file_bytes": 60040192,
+        "cluster_bytes": 1024,
+        "declared_clusters": 77204,
+        "fat_type": "FAT32",
+        "file_content_bytes": 60037656,
+        "free_cluster_bytes": 19012608,
+        "free_clusters": 18567,
+        "image_sha256": "0c82f7f386255279b55f9b1f59554960607a6aba6dc90f50a053606ea78bd391",
+        "metadata_payload_sha256": "0c82f7f386255279b55f9b1f59554960607a6aba6dc90f50a053606ea78bd391",
+        "used_clusters_referenced_by_tree": 58637,
+        "volume_bytes": 79691776
+      },
+      "kernel_args_field_matches": true,
+      "kernel_args_free_bytes": 41,
+      "kernel_args_limit_bytes": 1024,
+      "kernel_args_utf8_bytes_with_nul": 983,
+      "kernel_args_utf8_bytes_without_nul": 982,
+      "metadata_file_sha256": "10a6427713e02516b1da80256b8ab13eb1addc6fbc1b5a70088e6baa1ba3e789"
+    },
+    "rebs": {
+      "all_tail_bytes_allocated": true,
+      "attempt_capacity": 4,
+      "crc_bytes": 4,
+      "crc_offset": 4604,
+      "event_array_end_offset": 4352,
+      "event_bytes": 128,
+      "event_capacity": 32,
+      "header_bytes": 256,
+      "record_bytes": 4608,
+      "reserved_tail_breakdown": {
+        "order_diag_bytes": 144,
+        "tail_diag_bytes": 20,
+        "tracker_diag_bytes": 88
+      },
+      "reserved_tail_bytes": 252,
+      "reserved_tail_free_bytes": 0,
+      "source_header_sha256": "0309985c5af0bf377e3adb029992a02e3fbf911d741b798fe9bd38c9c5f0f65e"
+    },
+    "source_evidence": "tools/a540/evidence/20g81-eficlock-post-m0-build-audit.json",
+    "source_evidence_sha256": "3f4e4d2570cf6fb853073eb7c49e24a9146e476522dc046b638e373795e34f25"
+  },
+  "darwinboot_window": {
+    "bds_module": {
+      "apriori_index_1_based": 56,
+      "guid": "6D33944A-EC75-4855-A54D-809C75241F6C",
+      "name": "BdsDxe"
+    },
+    "candidate_insertion": {
+      "after": "successful AdtNode() parse and KeepPacked validation",
+      "before": "trustcache/addon/policy reads, all allocations, and the final GetMemoryMap/EBS loop",
+      "calls": [
+        "gBS->LocateProtocol(clock GUID, NULL, &iface) once",
+        "read UINT64 at interface+0 (version) only when LocateProtocol is success and iface != NULL"
+      ],
+      "default_off_mechanism": {
+        "new_boot_argument": false,
+        "property": "unixnu,eficlock-probe-v1",
+        "proposed": "only a dedicated future M2a build carries the zeroed 64-byte ADT property; default board.toml is unchanged"
+      },
+      "forbidden": [
+        "ConnectController",
+        "LoadImage",
+        "protocol table method call",
+        "pointer in record/COM"
+      ],
+      "function": "DarwinBoot.c::Boot",
+      "not_inside_EBS_retry_loop": true,
+      "record_copy_after_successful_ExitBootServices": true,
+      "requires_new_adtnode_offset_parameter": true,
+      "source_line_anchor": 1715
+    },
+    "clock_module": {
+      "apriori_index_1_based": 34,
+      "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+      "name": "ClockDxe"
+    },
+    "darwinboot_module": {
+      "apriori_member": false,
+      "ffs_type": "0x7",
+      "guid": "1B64AF87-8415-4B57-9B16-680D70913B9F",
+      "has_depex_section": false,
+      "name": "DarwinBoot",
+      "sections": [
+        "0x10",
+        "0x15"
+      ]
+    },
+    "path_conclusion": "Static path is complete: DxeCore CoreDispatcher runs all APRIORI drivers, including ClockDxe (34), before CoreDispatcher returns and DxeMain calls gBds->Entry; DarwinBoot has no DEPEX and is a UEFI 2.0 driver, so it is dispatched in the same DXE phase.  At Boot(), the final GetMemoryMap/EBS loop is still ahead, giving a pre-EBS LocateProtocol window.  No same-boot runtime proof of ClockDxe dispatch or protocol version exists yet.",
+    "pre_ebs_window_ordered": true,
+    "runtime_probe_references_in_current_source": [],
+    "source_lines": {
+      "AdtNode_parse": 1714,
+      "Boot": 1532,
+      "DarwinBootEntry": 2338,
+      "ExitBootServices_call": 2272,
+      "KeepPacked_validation": 1715,
+      "UniXNULib_Boot_call_loader": 154,
+      "UniXNULib_Boot_locate_loader": 119,
+      "existing_staged_RpmObservation_copy": 2275,
+      "final_GetMemoryMap_loop": 2209,
+      "post_EBS_success": 2273,
+      "trustcache_read": 1728
+    }
+  },
+  "dxecore_source_checks": {
+    "bds": {
+      "bds_entry_symbol_present": true,
+      "install_call_present": true,
+      "installs_bds_arch_protocol": true
+    },
+    "dependency": {
+      "null_depex_is_uefi_2_driver": true,
+      "requires_all_efi_services": true,
+      "returns_true_when_null_depex_ready": true
+    },
+    "dispatcher": {
+      "apriori_appends_scheduled_queue": true,
+      "apriori_sets_dependent_false": true,
+      "apriori_sets_scheduled_true": true,
+      "reads_apriori_raw_section": true,
+      "scan_loop_repeats_while_ready": true,
+      "scheduled_queue_drained": true
+    },
+    "dxemain": {
+      "core_dispatcher_call_found": true,
+      "dispatcher_precedes_bds_entry": true,
+      "g_bds_entry_call_found": true
+    },
+    "sha256": {
+      "bds": "d3c2ec33937014ec9df9931c47fab5e57e5001b9baf49f87cfad13c6b64c0db3",
+      "dependency": "57c84e5519bb2a01a7172f64dc1eb54c7a59265b6688c1f524ab67fba0490421",
+      "dispatcher": "e611c8aa4d1da4d87bb61cd75d9b02b34eaf7a5c4658d47121dd4c993efa83ba",
+      "dxemain": "d816fbbb8baf305dbfad17e3f91e517adad6f3afc868e22a3e27f4c0df1256c8"
+    }
+  },
+  "fv_growth": {
+    "derived_conclusion": "FVMAIN has NumBlocks=0 and is sized by GenFv to ceil(used/0x40)*0x40. The observed 8-byte tail is only the final block/FFS alignment tail; it is not a hard cap. The real capacity boundary is the fixed 0x5f8000 FVMAIN_COMPACT region inside the fixed 0x600000 FD; its actual aligned unused bytes are shown above. Content compression ratio is not assumed.",
+    "fd": {
+      "bytes": 6291456,
+      "sha256": "28c6f83c743197b5257196a23f206090ceb0feda54365276eed6688b50197588"
+    },
+    "fdf": {
+      "fd": {
+        "block_size": 4096,
+        "num_blocks": 1536,
+        "size": 6291456
+      },
+      "fvmain": {
+        "block_size": 64,
+        "fv_alignment": 8,
+        "includes_apriori": true,
+        "includes_dxe_inc": true,
+        "num_blocks": 0
+      },
+      "fvmain_compact": {
+        "compression_guid": "EE4E5898-3914-4259-9D6E-DC7BD79403CF",
+        "fv_alignment": 8,
+        "region_offset": 32768,
+        "region_size": 6258688
+      }
+    },
+    "fvmain": {
+      "all_ffs_offsets_8_aligned": true,
+      "block_count": 104597,
+      "block_size": 64,
+      "ffs_count": 81,
+      "last_ffs_aligned_end": 6694200,
+      "last_ffs_guid": "1B64AF87-8415-4B57-9B16-680D70913B9F",
+      "last_ffs_offset": 6604032,
+      "last_ffs_size": 90166,
+      "last_ffs_unaligned_end": 6694198,
+      "num_blocks_equals_zero": true,
+      "reported_free_bytes": 8,
+      "total_bytes": 6694208,
+      "used_after_ffs_8byte_alignment": 6694200
+    },
+    "fvmain_compact": {
+      "compressed_ffs_size": 1223348,
+      "decompressed_inner_bytes": 6694216,
+      "decompressed_inner_sha256": "6111cd3729a0a41d3b1520b254e40de94b458b7b4d64022d2c7ba010f9a38800",
+      "last_file_offset": 73728,
+      "last_file_size": 1223348,
+      "last_file_type": "0xb",
+      "total_bytes": 6258688,
+      "unused_bytes": 4961608,
+      "used_after_8byte_alignment": 1297080
+    },
+    "genfv_auto_growth": {
+      "automatic_growth_when_numblocks_zero": true,
+      "ceil_by_block_size": true,
+      "nonzero_existing_size_is_hard_cap": true,
+      "numblocks_zero_branch": true,
+      "size_from_blocks": true
+    }
+  },
+  "inputs": {
+    "darwinboot_source_sha256": "83b7ac5a3f52d268289874c45e08de555f6dcbf80a531f3497d1ce68410fd883",
+    "fd_bytes": 6291456,
+    "fd_sha256": "28c6f83c743197b5257196a23f206090ceb0feda54365276eed6688b50197588",
+    "fdf_sha256": "77726ed41d46828bf1d839a975e4d21221993e523c83846153abd7592a2dae43",
+    "genfv_source_sha256": "5acf6c6264666ac51b206d7390c6d1e1a1ac67a525e9bc77cb942d224e6666c9",
+    "m1_evidence_sha256": "5f17b5f4ccd8d19c60f4ef1d213c77ba74e9becf26026fe9b491d9798062179a",
+    "r2119_json_sha256": "44162909cc4a2f92ae1476eda538d04dedaf7c9c0b54b495f84d73123d096181",
+    "unixnu_boot_source_sha256": "1d3fff28eb7517df9aefb231b8cb862db8e23e8ab487b9453e8cd08c539dc4d8"
+  },
+  "kind": "cheeseburger-eficlock-m1-1-preconditions",
+  "qualification": {
+    "boot_image_packed": false,
+    "default_runtime_or_board_changed": false,
+    "hardware": false,
+    "offline_only": true,
+    "pointer_recorded_or_printed": false,
+    "protocol_method_called": false,
+    "rpm_or_power_operation": false,
+    "runtime_probe_implemented": false
+  },
+  "r2119_constraints": {
+    "canonical_hash_matches": true,
+    "constraints": [
+      "RPM VERSION/OPEN review is not ready; hardware evidence is not ready.",
+      "R3 and production gate remain unauthorized and unchanged.",
+      "R2.118 CB-HEV is not RPMTransportCold and cannot substitute the missing 40-byte record.",
+      "A standalone EFIClock record is not RPM handshake, predecessor-stop, FIFO ownership, or REBS evidence.",
+      "No cross-boot splicing and no new AP/RPM writer are permitted."
+    ],
+    "current_model_true": 7,
+    "decisions": {
+      "hardware_evidence_ready": false,
+      "production_gate_changed": false,
+      "r3_authorized": false,
+      "version_only_review_ready": false
+    },
+    "missing_or_unknown": 13,
+    "observed": 3,
+    "partial": 3,
+    "recommend_r2118_single_boot_for_version_decision": false,
+    "report_round": "R2.119",
+    "report_sha256": "8b11a1d20db7fc590b03c7b32d0689d568f470abf51f6669ffec2ed310c51b5b",
+    "source_commit": "499a3bab340957791797299ec041a505ebeca29b",
+    "version_conditions_total": 22
+  },
+  "record_design": {
+    "allowed_locate_calls": 1,
+    "allowed_table_method_calls": 0,
+    "crc": "IEEE CRC-32 over bytes 0..59, little-endian at offset 60",
+    "default_off": "property absence -> no LocateProtocol call; no new boot argument",
+    "expected_version": "0x0000000000010005",
+    "flags": {
+      "attempted": "0x00000001",
+      "interface_nonnull": "0x00000008",
+      "locate_called": "0x00000002",
+      "locate_success": "0x00000004",
+      "version_match": "0x00000020",
+      "version_read": "0x00000010"
+    },
+    "insertion": "DarwinBoot::Boot after AdtNode/KeepPacked validation; copy after successful EBS only",
+    "magic": "ECLK",
+    "outcomes": [
+      "ok",
+      "protocol-missing",
+      "null-interface",
+      "version-mismatch"
+    ],
+    "payload_floor": "exact 64-byte zero placeholder; default board.toml unchanged in M1.1",
+    "pointer_fields": false,
+    "property": "unixnu,eficlock-probe-v1",
+    "record_size": 64,
+    "record_version": 1
+  },
+  "scheduling": {
+    "all_clock_consumers_after_clockd": true,
+    "all_dependencies_precede_consumers": true,
+    "apriori_entry_count": 56,
+    "apriori_guid": "FC510EE7-FFDC-11D4-BD41-0080C73C8881",
+    "apriori_order": [
+      {
+        "guid": "80CF7257-87AB-47F9-A3FE-D50B76D89541",
+        "index_1_based": 1,
+        "name": "PcdDxe"
+      },
+      {
+        "guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+        "index_1_based": 2,
+        "name": "DxeCore"
+      },
+      {
+        "guid": "D93CE3D8-A7EB-4730-8C8E-CC466A9ECC3C",
+        "index_1_based": 3,
+        "name": null
+      },
+      {
+        "guid": "6C2004EF-4E0E-4BE4-B14C-340EB4AA5891",
+        "index_1_based": 4,
+        "name": null
+      },
+      {
+        "guid": "B601F8C4-43B7-4784-95B1-F4226CB40CEE",
+        "index_1_based": 5,
+        "name": "RuntimeDxe"
+      },
+      {
+        "guid": "B8D9777E-D72A-451F-9BDB-BAFB52A68415",
+        "index_1_based": 6,
+        "name": "ArmCpuDxe"
+      },
+      {
+        "guid": "DE371F7C-DEC4-4D21-ADF1-593ABCC15882",
+        "index_1_based": 7,
+        "name": "ArmGicDxe"
+      },
+      {
+        "guid": "49EA041E-6752-42CA-B0B1-7344FE2546B7",
+        "index_1_based": 8,
+        "name": "ArmTimerDxe"
+      },
+      {
+        "guid": "F099D67F-71AE-4C36-B2A3-DCEB0EB2B7D8",
+        "index_1_based": 9,
+        "name": "WatchdogTimer"
+      },
+      {
+        "guid": "F80697E9-7FD6-4665-8646-88E33EF71DFC",
+        "index_1_based": 10,
+        "name": "SecurityStubDxe"
+      },
+      {
+        "guid": "4C6E0267-C77D-410D-8100-1495911A989D",
+        "index_1_based": 11,
+        "name": "MetronomeDxe"
+      },
+      {
+        "guid": "6B38F7B4-AD98-40E9-9093-ACA2B5A253C4",
+        "index_1_based": 12,
+        "name": "DiskIoDxe"
+      },
+      {
+        "guid": "1FA1F39E-FEFF-4AAE-BD7B-38A070A3B609",
+        "index_1_based": 13,
+        "name": "PartitionDxe"
+      },
+      {
+        "guid": "961578FE-B6B7-44C3-AF35-6BC705CD2B1F",
+        "index_1_based": 14,
+        "name": "Fat"
+      },
+      {
+        "guid": "CD3BAFB6-50FB-4FE8-8E4E-AB74D2C1A600",
+        "index_1_based": 15,
+        "name": "EnglishDxe"
+      },
+      {
+        "guid": "CBD2E4D5-7068-4FF5-B462-9822B4AD8D60",
+        "index_1_based": 16,
+        "name": "VariableRuntimeDxe"
+      },
+      {
+        "guid": "FCABE6A7-7953-4A84-B7EC-D29E89B62E87",
+        "index_1_based": 17,
+        "name": "EmbeddedMonotonicCounter"
+      },
+      {
+        "guid": "4B28E4C7-FF36-4E10-93CF-A82159E777C5",
+        "index_1_based": 18,
+        "name": "ResetSystemRuntimeDxe"
+      },
+      {
+        "guid": "B336F62D-4135-4A55-AE4E-4971BBF0885D",
+        "index_1_based": 19,
+        "name": "RealTimeClock"
+      },
+      {
+        "guid": "9B680FCE-AD6B-4F3A-B60B-F59899003443",
+        "index_1_based": 20,
+        "name": "DevicePathDxe"
+      },
+      {
+        "guid": "42857F0A-13F2-4B21-8A23-53D3F714B840",
+        "index_1_based": 21,
+        "name": "CapsuleRuntimeDxe"
+      },
+      {
+        "guid": "348C4D62-BFBD-4882-9ECE-C80BB1C4783B",
+        "index_1_based": 22,
+        "name": "HiiDatabase"
+      },
+      {
+        "guid": "51CCF399-4FDF-4E55-A45B-E123F84D456A",
+        "index_1_based": 23,
+        "name": "ConPlatformDxe"
+      },
+      {
+        "guid": "408EDCEC-CF6D-477C-A5A8-B4844E3DE281",
+        "index_1_based": 24,
+        "name": "ConSplitterDxe"
+      },
+      {
+        "guid": "CCCB0C28-4B24-11D5-9A5A-0090273FC14D",
+        "index_1_based": 25,
+        "name": "GraphicsConsoleDxe"
+      },
+      {
+        "guid": "F541D663-4A48-40AA-AABF-FF158CCAE34C",
+        "index_1_based": 26,
+        "name": "SmemDxe"
+      },
+      {
+        "guid": "8E9BD160-B184-11DF-94E2-0800200C9A66",
+        "index_1_based": 27,
+        "name": "DALSys"
+      },
+      {
+        "guid": "AF9763A2-033B-4109-8E17-56A98D380C92",
+        "index_1_based": 28,
+        "name": "HWIODxeDriver"
+      },
+      {
+        "guid": "10E193DF-9966-44E7-B17C-59DD831E20FC",
+        "index_1_based": 29,
+        "name": "ChipInfo"
+      },
+      {
+        "guid": "B105211B-BBBD-4ADD-A3B0-D1CF4A52154C",
+        "index_1_based": 30,
+        "name": "PlatformInfoDxeDriver"
+      },
+      {
+        "guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+        "index_1_based": 31,
+        "name": "GlinkDxe"
+      },
+      {
+        "guid": "E43128A8-8692-42B6-8AFA-676158578D18",
+        "index_1_based": 32,
+        "name": "ULogDxe"
+      },
+      {
+        "guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+        "index_1_based": 33,
+        "name": "NpaDxe"
+      },
+      {
+        "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+        "index_1_based": 34,
+        "name": "ClockDxe"
+      },
+      {
+        "guid": "0D35CD8E-97EA-4F9A-96AF-0F0D89F76567",
+        "index_1_based": 35,
+        "name": "UFSDxe"
+      },
+      {
+        "guid": "8681CC5A-0DF6-441E-B4B8-E915C538F067",
+        "index_1_based": 36,
+        "name": "DALTLMM"
+      },
+      {
+        "guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC",
+        "index_1_based": 37,
+        "name": "SPMI"
+      },
+      {
+        "guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+        "index_1_based": 38,
+        "name": "SdccDxe"
+      },
+      {
+        "guid": "C44697D5-B4AA-4030-9749-29860844183D",
+        "index_1_based": 39,
+        "name": "PmicDxe"
+      },
+      {
+        "guid": "7A32BD23-F735-4F57-AA1A-447D2FE3BE0D",
+        "index_1_based": 40,
+        "name": "SPI"
+      },
+      {
+        "guid": "04DE8591-D2B3-4077-BBBE-B12070094EB6",
+        "index_1_based": 41,
+        "name": "I2C"
+      },
+      {
+        "guid": "5A5CB8CA-9382-4E0C-B383-77FB517CD9EB",
+        "index_1_based": 42,
+        "name": "AdcDxe"
+      },
+      {
+        "guid": "88ABF42E-EFA7-4D72-A9C8-8B29ACDCF64F",
+        "index_1_based": 43,
+        "name": "MpPowerDxe"
+      },
+      {
+        "guid": "DD0616C8-B50D-4A58-B9BE-10C9F3F7156C",
+        "index_1_based": 44,
+        "name": "UsbTypeCDxe"
+      },
+      {
+        "guid": "94F8A6A7-DC34-4101-88C1-99179CCEAE83",
+        "index_1_based": 45,
+        "name": "UsbfnDwc3Dxe"
+      },
+      {
+        "guid": "BEB12BEE-F6E1-11E1-9FB8-6C626DE4AEB1",
+        "index_1_based": 46,
+        "name": "XhciPciEmulation"
+      },
+      {
+        "guid": "B7F50E91-A759-412C-ADE4-DCD03E7F7C28",
+        "index_1_based": 47,
+        "name": "XhciDxe"
+      },
+      {
+        "guid": "2D2E62CF-9ECF-43B7-8219-94E7FC713DFE",
+        "index_1_based": 48,
+        "name": "UsbKbDxe"
+      },
+      {
+        "guid": "5AF77F10-90DF-4E7E-8325-A17EC09D5443",
+        "index_1_based": 49,
+        "name": "UsbMsdDxe"
+      },
+      {
+        "guid": "3299A266-15F0-4346-8318-716336736D3E",
+        "index_1_based": 50,
+        "name": "UsbDeviceDxe"
+      },
+      {
+        "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+        "index_1_based": 51,
+        "name": "UsbConfigDxe"
+      },
+      {
+        "guid": "0A134F0E-075E-40B3-9C63-3B3906804663",
+        "index_1_based": 52,
+        "name": "UsbInitDxe"
+      },
+      {
+        "guid": "51D4273A-C3FB-48FD-B5B7-97CE091A58A6",
+        "index_1_based": 53,
+        "name": "UsbfnChgDxe"
+      },
+      {
+        "guid": "2D2E62AA-9ECF-43B7-8219-94E7FC713DFE",
+        "index_1_based": 54,
+        "name": "UsbMouseDxe"
+      },
+      {
+        "guid": "5BD181DB-0487-4F1A-AE73-820E165611B3",
+        "index_1_based": 55,
+        "name": "ButtonsDxe"
+      },
+      {
+        "guid": "6D33944A-EC75-4855-A54D-809C75241F6C",
+        "index_1_based": 56,
+        "name": "BdsDxe"
+      }
+    ],
+    "chain": [
+      {
+        "apriori_index_1_based": 26,
+        "depex": [
+          [
+            "true",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "F541D663-4A48-40AA-AABF-FF158CCAE34C",
+        "name": "SmemDxe",
+        "pe_sha256": "d887c7389e1ebb870e665d87c93a6ff860f1b56712825e625ebe25f2ba22e30f"
+      },
+      {
+        "apriori_index_1_based": 27,
+        "depex": [
+          [
+            "push",
+            "F4E5C7D0-D239-47CB-AACD-7F66EF763238"
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "8E9BD160-B184-11DF-94E2-0800200C9A66",
+        "name": "DALSys",
+        "pe_sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673"
+      },
+      {
+        "apriori_index_1_based": 28,
+        "depex": [
+          [
+            "push",
+            "AE37B942-457F-4C91-A196-D9669FD347A3"
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "AF9763A2-033B-4109-8E17-56A98D380C92",
+        "name": "HWIODxeDriver",
+        "pe_sha256": "69f33d8758708439c7c37e45bdcc38252ebb0e8d2eb6d2bccc1bbe4e6ed45833"
+      },
+      {
+        "apriori_index_1_based": 29,
+        "depex": [
+          [
+            "push",
+            "AE37B942-457F-4C91-A196-D9669FD347A3"
+          ],
+          [
+            "push",
+            "9E61DE7C-9927-4F28-9F3D-320705D81801"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "10E193DF-9966-44E7-B17C-59DD831E20FC",
+        "name": "ChipInfo",
+        "pe_sha256": "145618950aa7f72ea824eea60cecadcc826d067989a2fea012d707f800a7b18c"
+      },
+      {
+        "apriori_index_1_based": 34,
+        "depex": [
+          [
+            "push",
+            "AE37B942-457F-4C91-A196-D9669FD347A3"
+          ],
+          [
+            "push",
+            "B0760469-970C-487A-A4B5-28DB7B45CEF1"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+        "name": "ClockDxe",
+        "pe_sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6"
+      },
+      {
+        "apriori_index_1_based": 38,
+        "depex": [
+          [
+            "push",
+            "241AFAE6-885F-4F6C-A7EA-C28EAB79C3E5"
+          ],
+          [
+            "push",
+            "26BACCB3-6F42-11D4-BCE7-0080C73C8881"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+        "name": "SdccDxe",
+        "pe_sha256": "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64"
+      },
+      {
+        "apriori_index_1_based": 39,
+        "depex": [
+          [
+            "push",
+            "AE37B942-457F-4C91-A196-D9669FD347A3"
+          ],
+          [
+            "push",
+            "FA5F306B-F47D-4AC4-A47D-882F8204EC30"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "C44697D5-B4AA-4030-9749-29860844183D",
+        "name": "PmicDxe",
+        "pe_sha256": "16c722765b9862ca28557ef4510c7d8d1a16830e22d8b02f32eb53ad7f3e236c"
+      },
+      {
+        "apriori_index_1_based": 51,
+        "depex": [
+          [
+            "push",
+            "B0760469-970C-487A-A4B5-28DB7B45CEF1"
+          ],
+          [
+            "push",
+            "F4E5C7D0-D239-47CB-AACD-7F66EF763238"
+          ],
+          [
+            "push",
+            "157A5C45-21B2-43C5-BA7C-822FEE5FE599"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+        "name": "UsbConfigDxe",
+        "pe_sha256": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f"
+      },
+      {
+        "apriori_index_1_based": 56,
+        "depex": [
+          [
+            "push",
+            "13A3F0F6-264A-3EF0-F2E0-DEC512342F34"
+          ],
+          [
+            "push",
+            "0FD96974-23AA-4CDC-B9CB-98D17750322A"
+          ],
+          [
+            "push",
+            "EF9FC172-A1B2-4693-B327-6D32FC416042"
+          ],
+          [
+            "push",
+            "587E72D7-CC50-4F79-8209-CA291FC1A10F"
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "and",
+            null
+          ],
+          [
+            "end",
+            null
+          ]
+        ],
+        "ffs_type": "0x7",
+        "guid": "6D33944A-EC75-4855-A54D-809C75241F6C",
+        "name": "BdsDxe",
+        "pe_sha256": "955069fa52d8b46eb3d8b515995cdab8b8bbe1d1434921fa2a5afb0443d2058f"
+      }
+    ],
+    "clock_consumer_apriori_positions": [
+      {
+        "apriori_index_1_based": 41,
+        "name": "I2C"
+      },
+      {
+        "apriori_index_1_based": 40,
+        "name": "SPI"
+      },
+      {
+        "apriori_index_1_based": 38,
+        "name": "SdccDxe"
+      },
+      {
+        "apriori_index_1_based": 51,
+        "name": "UsbConfigDxe"
+      }
+    ],
+    "clock_protocol_depex_occurrences": [
+      "I2C",
+      "SPI",
+      "SdccDxe"
+    ],
+    "clock_protocol_pe_occurrences": [
+      "ClockDxe",
+      "SdccDxe",
+      "UsbConfigDxe"
+    ],
+    "dep_exact_match": true,
+    "dependency_edges": [
+      {
+        "consumer": "DALSys",
+        "consumer_index": 27,
+        "ordered": true,
+        "protocol": "F4E5C7D0-D239-47CB-AACD-7F66EF763238",
+        "provider": "SmemDxe",
+        "provider_index": 26
+      },
+      {
+        "consumer": "HWIODxeDriver",
+        "consumer_index": 28,
+        "ordered": true,
+        "protocol": "AE37B942-457F-4C91-A196-D9669FD347A3",
+        "provider": "DALSys",
+        "provider_index": 27
+      },
+      {
+        "consumer": "ChipInfo",
+        "consumer_index": 29,
+        "ordered": true,
+        "protocol": "AE37B942-457F-4C91-A196-D9669FD347A3",
+        "provider": "DALSys",
+        "provider_index": 27
+      },
+      {
+        "consumer": "ChipInfo",
+        "consumer_index": 29,
+        "ordered": true,
+        "protocol": "9E61DE7C-9927-4F28-9F3D-320705D81801",
+        "provider": "HWIODxeDriver",
+        "provider_index": 28
+      },
+      {
+        "consumer": "ClockDxe",
+        "consumer_index": 34,
+        "ordered": true,
+        "protocol": "AE37B942-457F-4C91-A196-D9669FD347A3",
+        "provider": "DALSys",
+        "provider_index": 27
+      },
+      {
+        "consumer": "ClockDxe",
+        "consumer_index": 34,
+        "ordered": true,
+        "protocol": "B0760469-970C-487A-A4B5-28DB7B45CEF1",
+        "provider": "ChipInfo",
+        "provider_index": 29
+      }
+    ],
+    "prior_same_pe_caller_sites": [
+      {
+        "clock_protocol_calls": [
+          "0x112fc",
+          "0x11318"
+        ],
+        "locate_site": "0x11228",
+        "module": "SdccDxe"
+      },
+      {
+        "locate_site": "0x6df8",
+        "module": "UsbConfigDxe",
+        "order_note": "APRIORI index 51, after PmicDxe"
+      }
+    ],
+    "protocol_guid_occurrence_meaning": "PE occurrences identify the provider plus r233-disassembled callers; DEPEX occurrences identify additional declared protocol consumers",
+    "r233_caller_pe_hash_comparison": {
+      "ClockDxe": {
+        "current": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+        "matches": true,
+        "r233_A": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6"
+      },
+      "SdccDxe": {
+        "current": "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64",
+        "matches": true,
+        "r233_A": "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64"
+      },
+      "UsbConfigDxe": {
+        "current": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f",
+        "matches": true,
+        "r233_A": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f"
+      }
+    },
+    "runtime_evidence": "r233 B photo/load-order inference belongs to an earlier boot/build; no ClockDxe load, InstallMultipleProtocolInterfaces result, or Clock protocol version read exists in the current build's same-boot logs.",
+    "runtime_same_boot_proven": false,
+    "static_conclusion": "ClockDxe is in the actual FD APRIORI list at 1-based 34; its declared providers are earlier at 26-29, and its two caller modules are later at 38 and 51.  DxeCore queues APRIORI entries in list order and CoreDispatcher runs to completion before BDS Entry."
+  },
+  "schema": 1,
+  "scope": "offline static scheduling/budget analysis and host-only M2a record model; no runtime probe or hardware access"
+}
