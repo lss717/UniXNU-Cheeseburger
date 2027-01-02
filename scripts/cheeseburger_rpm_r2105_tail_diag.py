@@ -284,6 +284,7 @@ def assess_capture(jsonl: Path, raw: Path | None = None) -> dict[str, Any]:
             "success_attempt": expected_attempt,
             "bundle_crc32": expected_bundle_crc,
         },
+        "return_w0": bundle_info.get("return_w0"),
         "tail_records": parsed_tail,
         "selected": selected,
     }

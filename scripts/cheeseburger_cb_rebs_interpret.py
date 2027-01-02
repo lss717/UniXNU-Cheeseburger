@@ -71,6 +71,7 @@ CUSTOM_EVENT_STAGE_NAMES = {
     0x103: "GLINK_WAIT_RESULT",
     0x104: "GLINK_POST_ACCESS",
     0x105: "GLINK_PROBE_EXIT",
+    0x106: "GLINK_RETURN_W0",
 }
 
 CUSTOM_FLAG_COVERAGE_VALID = 0x00010000
@@ -85,6 +86,9 @@ CUSTOM_FLAG_POST_ACCESS = 0x01000000
 CUSTOM_FLAG_INDEX_SNAPSHOT_VALID = 0x02000000
 CUSTOM_FLAG_PROBE_COMPLETE = 0x04000000
 CUSTOM_FLAG_DXE_WRAPPER_ENTER = 0x08000000
+CUSTOM_FLAG_RETURN_W0_VALID = 0x10000000
+CUSTOM_FLAG_RETURN_W0_META = 0x57300101
+CUSTOM_RETURN_W0_ENTRY_RVA = 0x1464
 CUSTOM_EVENT_FLAG_NAMES = {
     0x00000001: "PRESENT",
     0x00010000: "COVERAGE_VALID",
@@ -99,6 +103,7 @@ CUSTOM_EVENT_FLAG_NAMES = {
     0x02000000: "INDEX_SNAPSHOT_VALID",
     0x04000000: "PROBE_COMPLETE",
     0x08000000: "DXE_WRAPPER_ENTER",
+    0x10000000: "RETURN_W0_VALID",
 }
 CUSTOM_FLAG_ALLOWED_MASK = (
     0x00000001  # PRESENT (same value as EVENT_FLAG_PRESENT_BIT)
@@ -303,6 +308,12 @@ _ASSESS_RE = re.compile(
     r"^CB-REBS assess ok=(?P<ok>\d+) fmt=(?P<fmt>\d+) sealed=(?P<sealed>\d+) "
     r"crc=(?P<crc>\d+) ident=(?P<ident>\d+) complete=(?P<complete>\d+) "
     r"order=(?P<order>\d+) attempt=(?P<attempt>\d+) alloc=(?P<alloc>\d+)$"
+)
+_GLINK_W0_RE = re.compile(
+    r"^CB-REBS glink-w0 present=(?P<present>\d+) valid=(?P<valid>\d+) "
+    r"w0=(?P<w0>[0-9a-fA-F]+) attempt=(?P<attempt>\d+) "
+    r"seq=(?P<sequence>\d+) blockers=(?P<blockers>[0-9a-fA-F]+) "
+    r"nonce=(?P<nonce>[0-9a-fA-F]{16})$"
 )
 _NPA_RE = re.compile(
     r"^CB-REBS npa pre=(?P<pre>\d+,\d+,\d+,\d+) post=(?P<post>\d+,\d+,\d+,\d+) "
@@ -555,6 +566,22 @@ def parse_capture_line(logical: dict[str, Any]) -> dict[str, Any] | None:
             ),
             "attempt": int(d["attempt"]),
             "allocation": int(d["alloc"]),
+        }
+
+    m = _GLINK_W0_RE.match(payload)
+    if m:
+        d = m.groupdict()
+        return {
+            **base,
+            "kind": "glink_w0",
+            "present": int(d["present"]),
+            "valid": int(d["valid"]),
+            "w0": int(d["w0"], 16),
+            "attempt": int(d["attempt"]),
+            "sequence": int(d["sequence"]),
+            "blockers": int(d["blockers"], 16),
+            "blockers_hex": _hex_fixed(int(d["blockers"], 16)),
+            "nonce_hex": d["nonce"].lower(),
         }
 
     m = _NPA_RE.match(payload)
@@ -864,7 +891,9 @@ def _validate_custom_event(event: dict[str, Any],
     counts = event["counts"]
     extra = event["counts_second"]
     failure = event["failure"]
-    if flags & ~CUSTOM_FLAG_ALLOWED_MASK:
+    allowed_flags = (EVENT_FLAG_PRESENT_BIT | CUSTOM_FLAG_RETURN_W0_VALID
+                     if stage == 0x106 else CUSTOM_FLAG_ALLOWED_MASK)
+    if flags & ~allowed_flags:
         bad("custom_unknown_flag_bits")
     if (flags & EVENT_FLAG_PRESENT_BIT) == 0:
         bad("custom_present_missing")
@@ -937,6 +966,19 @@ def _validate_custom_event(event: dict[str, Any],
             bad("probe_exit_complete_flag_missing")
         if bool(flags & CUSTOM_FLAG_COVERAGE_VALID) != (counts[0] != 0):
             bad("probe_exit_coverage_flag_mismatch")
+    elif stage == 0x106:  # GLINK_RETURN_W0
+        if callback != image_base + CUSTOM_RETURN_W0_ENTRY_RVA:
+            bad("return_w0_callback_mismatch")
+        if (flags & CUSTOM_FLAG_RETURN_W0_VALID) == 0:
+            bad("return_w0_valid_flag_missing")
+        if event.get("message_id") != CUSTOM_FLAG_RETURN_W0_META:
+            bad("return_w0_meta_or_version")
+        if any(value != COUNT_UNKNOWN for value in counts):
+            bad("return_w0_counts_not_unknown")
+        if any(value != COUNT_UNKNOWN for value in extra):
+            bad("return_w0_second_counts_not_unknown")
+        if event.get("allocation_generation") != 0 or event.get("allocation_sequence") != 0:
+            bad("return_w0_allocation_fields_nonzero")
 
 
 def _empty_glink_handoff() -> dict[str, Any]:
@@ -955,6 +997,141 @@ def _empty_glink_handoff() -> dict[str, Any]:
         "problems": [],
         "evidence_scope": "legacy_no_custom_events",
     }
+
+
+def _empty_glink_return_w0() -> dict[str, Any]:
+    return {
+        "present": False,
+        "valid": False,
+        "status": "missing",
+        "value": None,
+        "zero": None,
+        "abi_version": 1,
+        "attempt": None,
+        "sequence": None,
+        "nonce_hex": None,
+        "blockers": ["w0_event_missing"],
+        "scope": (
+            "Exact-build GlinkDxe callback-return W0 residue only; zero means "
+            "the wait predicate returned zero, not TX publication, peer "
+            "cleanup, remote reset or AP FIFO exclusion."
+        ),
+    }
+
+
+def _interpret_glink_return_w0(
+        events: list[dict[str, Any]],
+        w0_summary: dict[str, Any] | None,
+        slot: dict[str, Any] | None,
+        status: dict[str, Any] | None,
+        assess: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate the optional same-boot return-W0 event without upgrading it."""
+    result = _empty_glink_return_w0()
+    matches = [event for event in events if event["stage"] == 0x106]
+    if not matches:
+        return result
+    result["present"] = True
+    result["status"] = "invalid"
+    blockers: list[str] = []
+    if len(matches) != 1:
+        blockers.append("w0_duplicate_event")
+    event = matches[0]
+    result["attempt"] = event.get("attempt")
+    result["sequence"] = event.get("sequence")
+
+    if slot is None or not (
+            slot.get("present") == 1 and slot.get("length") == CAPTURE_SIZE and
+            slot.get("magic") == CAPTURE_MAGIC and slot.get("zero") == 0 and
+            slot.get("state") == 2 and slot.get("hdr") == 1 and
+            slot.get("assess") == 1 and
+            slot.get("crc_expected") == slot.get("crc_actual")):
+        blockers.append("sealed_slot_not_valid")
+    if assess is None or not all(assess.get(key) == 1 for key in (
+            "format", "sealed", "crc", "identity", "complete")):
+        blockers.append("assessment_not_complete")
+    if status is None or status.get("decoded") != 1:
+        blockers.append("status_nonce_missing")
+        nonce_hex = None
+    else:
+        nonce_hex = str(status.get("nonce_hex", "")).lower()
+        if len(nonce_hex) != 16 or int(nonce_hex, 16) == 0:
+            blockers.append("status_nonce_missing")
+
+    expected_attempt = assess.get("attempt") if assess is not None else None
+    if not isinstance(expected_attempt, int) or not (1 <= expected_attempt <= 4):
+        blockers.append("success_attempt_unknown")
+    elif event.get("attempt") != expected_attempt:
+        blockers.append("w0_attempt_mismatch")
+
+    flags = int(event.get("flags", 0))
+    if flags != (EVENT_FLAG_PRESENT_BIT | CUSTOM_FLAG_RETURN_W0_VALID):
+        blockers.append("w0_valid_or_unknown_flags")
+    if event.get("failure") != 0:
+        blockers.append("w0_failure_nonzero")
+    if event.get("message_id") != CUSTOM_FLAG_RETURN_W0_META:
+        blockers.append("w0_meta_or_version")
+    if any(value != COUNT_UNKNOWN for value in event.get("counts", [])):
+        blockers.append("w0_counts_not_unknown")
+    if event.get("counts_second") is None or any(
+            value != COUNT_UNKNOWN for value in event.get("counts_second", [])):
+        blockers.append("w0_second_counts_not_unknown")
+    image_base = event.get("image_base")
+    callback = event.get("callback_address")
+    w0_tick = event.get("tick")
+    if (image_base is None or callback is None or w0_tick is None or
+            callback != image_base + CUSTOM_RETURN_W0_ENTRY_RVA):
+        blockers.append("w0_callback_or_image_mismatch")
+
+    after = [e for e in events
+             if e.get("attempt") == expected_attempt and e["stage"] == 5]
+    before = [e for e in events
+              if e.get("attempt") == expected_attempt and e["stage"] == 4]
+    success = [e for e in events
+               if e.get("attempt") == expected_attempt and e["stage"] == 6]
+    if len(before) != 1 or len(after) != 1 or len(success) != 1:
+        blockers.append("glink_return_window_incomplete")
+    else:
+        a = after[0]
+        s = success[0]
+        if (a.get("tick") is None or s.get("tick") is None or
+                not (a["sequence"] < event["sequence"] < s["sequence"] and
+                     a["tick"] <= w0_tick <= s["tick"])):
+            blockers.append("w0_order_not_after_glink_return")
+        if (a.get("image_base") != image_base or
+                a.get("callback_address") != image_base + CUSTOM_RETURN_W0_ENTRY_RVA or
+                (int(a.get("flags", 0)) &
+                 (EVENT_FLAG_CALLBACK_RETURNED_BIT | EVENT_FLAG_IMAGE_IDENTITY_BIT)) !=
+                (EVENT_FLAG_CALLBACK_RETURNED_BIT | EVENT_FLAG_IMAGE_IDENTITY_BIT)):
+            blockers.append("glink_return_identity_mismatch")
+        if (int(s.get("flags", 0)) & EVENT_FLAG_CALLBACK_RETURNED_BIT) == 0:
+            blockers.append("preebs_success_marker_mismatch")
+
+    if w0_summary is None:
+        blockers.append("w0_summary_line_missing")
+    else:
+        if w0_summary.get("present") != 1 or w0_summary.get("valid") != 1:
+            blockers.append("xnu_w0_summary_not_valid")
+        if w0_summary.get("blockers") != 0:
+            blockers.append("xnu_w0_blockers_nonzero")
+        if w0_summary.get("w0") != event.get("waiter"):
+            blockers.append("w0_summary_value_mismatch")
+        if (w0_summary.get("attempt") != event.get("attempt") or
+                w0_summary.get("sequence") != event.get("sequence")):
+            blockers.append("w0_summary_identity_mismatch")
+        if nonce_hex is None or w0_summary.get("nonce_hex") != nonce_hex:
+            blockers.append("w0_nonce_binding")
+
+    result["nonce_hex"] = nonce_hex
+    result["blockers"] = blockers
+    if not blockers:
+        value = int(event.get("waiter")) & 0xFFFFFFFF
+        result.update({
+            "valid": True,
+            "status": "valid_zero" if value == 0 else "valid_nonzero",
+            "value": value,
+            "zero": value == 0,
+        })
+    return result
 
 
 def _interpret_glink_handoff(events: list[dict[str, Any]],
@@ -1531,7 +1708,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
 
     for kind in ("slot", "status", "record_invalid", "assess", "npa", "verdict",
                  "diag_gate", "diag_npa", "diag_tracker", "diag_life", "no_chosen",
-                 "glink_handoff"):
+                 "glink_handoff", "glink_w0"):
         if counts.get(kind, 0) > 1:
             _add_unique(contradictions, f"duplicate_{kind}_marker")
 
@@ -1547,6 +1724,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     diag_life = next((e for e in entries if e["kind"] == "diag_life"), None)
     no_chosen = next((e for e in entries if e["kind"] == "no_chosen"), None)
     glink_summary = next((e for e in entries if e["kind"] == "glink_handoff"), None)
+    glink_w0_summary = next((e for e in entries if e["kind"] == "glink_w0"), None)
     events = [e for e in entries if e["kind"] == "event"]
     events_ext = [e for e in entries if e["kind"] == "event_ext"]
 
@@ -1578,6 +1756,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         "events": events,
         "event_extensions": events_ext,
         "glink_handoff": _empty_glink_handoff(),
+        "glink_return_w0": _empty_glink_return_w0(),
         "contradictions": contradictions,
         "reasons": reasons,
         "warnings": warnings,
@@ -1610,6 +1789,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
                 "selected_attempt_stage_counts": {},
             },
             "glink_handoff": _empty_glink_handoff(),
+            "glink_return_w0": _empty_glink_return_w0(),
             "limits": _interpretation_limits(),
         })
         return block
@@ -1875,6 +2055,9 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
     glink_handoff = _interpret_glink_handoff(
         events, glink_summary, slot, assess, reasons, warnings,
     )
+    glink_return_w0 = _interpret_glink_return_w0(
+        events, glink_w0_summary, slot, status, assess,
+    )
     if assess is not None and assess["allocation"] == 0:
         _add_unique(reasons, "allocation_unverified")
 
@@ -1939,6 +2122,7 @@ def _interpret_block(entries: list[dict[str, Any]], block_index: int) -> dict[st
         "acceptance_ready": acceptance_ready,
         "event_audit": event_audit,
         "glink_handoff": glink_handoff,
+        "glink_return_w0": glink_return_w0,
         "limits": _interpretation_limits(),
     })
     return block
@@ -2257,6 +2441,16 @@ def format_human(report: dict[str, Any]) -> str:
                     f"outcome={summary.get('outcome')}({summary.get('outcome_name')}) "
                     f"history={summary.get('history')}({summary.get('history_name')}) "
                     f"problems={','.join(glink.get('problems') or []) or 'none'}"
+                )
+            w0 = b.get("glink_return_w0") or {}
+            if w0.get("present"):
+                out.append(
+                    "    glink_return_w0: "
+                    f"status={w0.get('status')} "
+                    f"valid={_fmt_bool(w0.get('valid'))} "
+                    f"value={w0.get('value') if w0.get('valid') else 'unknown'} "
+                    f"attempt={w0.get('attempt')} sequence={w0.get('sequence')} "
+                    f"blockers={','.join(w0.get('blockers') or []) or 'none'}"
                 )
             if b.get("events"):
                 ev_bits = " ".join(

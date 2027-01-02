@@ -19,6 +19,7 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkHandoffRecord.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmTraceBundle.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsTailDiag.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkReturnW0.h"
 #include "CheeseburgerRpmDebugCal.h"
 
 namespace cheeseburger_rpm_ebs_io {
@@ -45,6 +46,8 @@ struct CachedSummary {
     bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
+    bool glinkReturnW0Present = false;
+    bool glinkReturnW0Valid = false;
     bool tailPresent = false;
     bool tailComplete = false;
     uint32_t slotLength = 0U;
@@ -60,6 +63,7 @@ struct CachedSummary {
     RPM_EBS_TAIL_DIAG_RAW tailDiag = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_GLINK_HANDOFF_ASSESSMENT glinkHandoff = {};
+    RPM_GLINK_RETURN_W0_ASSESSMENT glinkReturnW0 = {};
     RPM_EBS_STATUS status = {};
     RPM_EBS_EVENT events[RPM_EBS_CAPTURE_MAX_EVENTS] = {};
 };
@@ -148,6 +152,9 @@ static void captureSummary()
                     gSummary.eventCount = i;
                     break;
                 }
+                if (gSummary.events[i].Stage == RPM_GLINK_RETURN_W0_STAGE) {
+                    gSummary.glinkReturnW0Present = true;
+                }
                 if (gSummary.events[i].Stage >= 0x00000100U) {
                     gSummary.glinkHandoffPresent = true;
                 }
@@ -164,6 +171,15 @@ static void captureSummary()
     if (gSummary.statusPresent && gSummary.statusLength == RPM_EBS_STATUS_SIZE) {
         gSummary.statusDecoded = RpmEbsStatusDecode(
             gStatusCopy, gSummary.statusLength, &gSummary.status) != 0;
+    }
+
+    if (gSummary.headerValid && gSummary.glinkReturnW0Present) {
+        const uint64_t expectedNonce = gSummary.statusDecoded
+            ? gSummary.status.BootNonce : 0ULL;
+        RpmGlinkReturnW0Assess(
+            gSlotCopy, expectedNonce, kGlinkSha, 0u,
+            &gSummary.glinkReturnW0);
+        gSummary.glinkReturnW0Valid = gSummary.glinkReturnW0.Valid != 0U;
     }
 }
 
@@ -278,6 +294,16 @@ static void emitSummary()
               unsigned(g.TxPublished), unsigned(g.ZeroSeen), unsigned(g.PostAccess),
               unsigned(g.Blockers), unsigned(g.Attempt), wrapperOnly);
     }
+    if (gSummary.headerValid) {
+        const RPM_GLINK_RETURN_W0_ASSESSMENT &w = gSummary.glinkReturnW0;
+        const uint64_t nonce = gSummary.statusDecoded
+            ? gSummary.status.BootNonce : 0ULL;
+        IOLog("CB-REBS glink-w0 present=%u valid=%u w0=%08x attempt=%u seq=%u blockers=%08x nonce=%08x%08x\n",
+              unsigned(w.Present), unsigned(w.Valid), unsigned(w.W0),
+              unsigned(w.Attempt), unsigned(w.Sequence),
+              unsigned(w.Blockers), unsigned(nonce >> 32),
+              unsigned(nonce & 0xffffffffULL));
+    }
 }
 
 static void reportThread(void *, wait_result_t)
@@ -303,12 +329,15 @@ struct DiagnosticEbsView {
     bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
+    bool glinkReturnW0Present = false;
+    bool glinkReturnW0Valid = false;
     bool tailPresent = false;
     bool tailComplete = false;
     RPM_EBS_HEADER header = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_EBS_ORDER_DIAGNOSTICS orderDiagnostics = {};
     RPM_EBS_TAIL_DIAG_RAW tailDiag = {};
+    RPM_GLINK_RETURN_W0_ASSESSMENT glinkReturnW0 = {};
     RPM_EBS_STATUS status = {};
     uint32_t eventCount = 0U;
     RPM_EBS_EVENT events[RPM_TRACE_BUNDLE_MAX_EVENTS] = {};
@@ -326,12 +355,15 @@ static inline DiagnosticEbsView diagnosticEbsView()
     view.orderDiagnosticsValid = gSummary.orderDiagnosticsValid;
     view.glinkHandoffPresent = gSummary.glinkHandoffPresent;
     view.glinkHandoffValid = gSummary.glinkHandoffValid;
+    view.glinkReturnW0Present = gSummary.glinkReturnW0Present;
+    view.glinkReturnW0Valid = gSummary.glinkReturnW0Valid;
     view.tailPresent = gSummary.tailPresent;
     view.tailComplete = gSummary.tailComplete;
     view.header = gSummary.header;
     view.assessment = gSummary.assessment;
     view.orderDiagnostics = gSummary.orderDiagnostics;
     view.tailDiag = gSummary.tailDiag;
+    view.glinkReturnW0 = gSummary.glinkReturnW0;
     view.status = gSummary.status;
     view.eventCount = gSummary.eventCount;
     const uint32_t count = gSummary.eventCount < RPM_TRACE_BUNDLE_MAX_EVENTS

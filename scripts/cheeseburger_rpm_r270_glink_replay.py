@@ -28,6 +28,7 @@ INTERFACE_ADDR = 0x30001000
 INDEX_A_ADDR = 0x30002000
 INDEX_B_ADDR = 0x30002010
 SENTINEL_ADDR = 0x30003000
+POLL_STUB_ADDR = 0x30003010
 BOOT_NONCE = 0x1122334455667788
 BASE_IMAGE_ENTRY = 0x4C18
 ENTRY_RVA = 0x1464
@@ -89,10 +90,21 @@ HISTORY_NONE_OBSERVED = 1
 HISTORY_ESTABLISHED = 2
 
 EXPECTED_WORDS = {
-    0x4C18: 0xA9BE4FF4, 0x4CEC: 0x97FFF901, 0x4CF0: 0x35000220,
+    0x1464: 0x14000DED,  # registered EBS callback trampoline: b 0x4c18
+    0x4C18: 0xA9BE4FF4, 0x4C1C: 0xA9017BFD, 0x4C20: 0x910043FD,
+    0x4C24: 0xD10303FF, 0x4C60: 0xB81AC3A8, 0x4CE8: 0x381CB3AC,
+    0x4CEC: 0x97FFF901, 0x4CF0: 0x35000220, 0x4CF4: 0xB85AC3AD,
+    0x4CF8: 0x340000AD, 0x4CFC: 0xF85B03A0, 0x4D00: 0x97FFFBDA,
+    0x4D04: 0xB85AC3AE, 0x4D08: 0x35FFFFAE, 0x4D0C: 0xF85B03A0,
     0x4D20: 0x97FFF9E4, 0x4D24: 0x35FFFF40, 0x4D28: 0xF85B03A0,
     0x4D2C: 0x97FFFBFD, 0x4D30: 0x35FFFFC0, 0x4D34: 0xF85E83AF,
-    0x4D4C: 0xD65F03C0, 0x5610: 0xF9406008, 0x3C68: 0xA9BE4FF4,
+    0x4D38: 0xCB0F0270, 0x4D3C: 0xB50000B0, 0x4D40: 0xD10043BF,
+    0x4D44: 0xA9417BFD, 0x4D48: 0xA8C24FF4, 0x4D4C: 0xD65F03C0,
+    0x4D50: 0x97FFF115,
+    0x11A4: 0xD10043FF, 0x11A8: 0x320003E8, 0x11AC: 0xB9000FE8,
+    0x11B0: 0xB9400FE9, 0x11B4: 0x35FFFFE9, 0x11B8: 0x910043FF,
+    0x11BC: 0xD65F03C0,
+    0x5610: 0xF9406008, 0x3C68: 0xA9BE4FF4,
     0x3D20: 0xA9BE4FF4, 0x3D70: 0x72001C1F, 0x3D74: 0x1A9F17E0,
 }
 
@@ -139,6 +151,78 @@ def verify_exact_bytes(sections: dict[int, bytes]) -> dict[str, Any]:
             mismatches[f"0x{rva:x}"] = {"expected": f"0x{expected:08x}", "actual": f"0x{actual:08x}"}
     return {"all_expected_words_match": not mismatches,
             "checked_count": len(EXPECTED_WORDS), "mismatches": mismatches}
+
+
+def _sext(value: int, bits: int) -> int:
+    sign = 1 << (bits - 1)
+    return (value ^ sign) - sign
+
+
+def _direct_branch_target(word: int, pc: int) -> int | None:
+    """Decode only the direct AArch64 control-transfer forms used here."""
+    if (word & 0xFC000000) == 0x14000000:  # B imm26
+        return (pc + (_sext(word & 0x03FFFFFF, 26) << 2)) & 0xFFFFFFFFFFFFFFFF
+    if (word & 0xFF000000) == 0x54000000:  # B.cond imm19
+        return (pc + (_sext((word >> 5) & 0x7FFFF, 19) << 2)) & 0xFFFFFFFFFFFFFFFF
+    if (word & 0x7E000000) == 0x34000000:  # CBZ/CBNZ imm19
+        return (pc + (_sext((word >> 5) & 0x7FFFF, 19) << 2)) & 0xFFFFFFFFFFFFFFFF
+    return None
+
+
+def verify_callback_w0_contract(sections: dict[int, bytes]) -> dict[str, Any]:
+    """Audit the exact PE bytes on which the return-W0 interpretation rests."""
+    exact = verify_exact_bytes(sections)
+    start, end = 0x4C18, 0x4D54
+    ret_sites: list[int] = []
+    indirect_tail_branches: list[int] = []
+    direct_to_4d34: list[int] = []
+    for pc in range(start, end, 4):
+        word = read_rva_word(sections, pc)
+        if (word & 0xFFFFFC1F) == 0xD65F0000:  # RET [xN]/x30
+            ret_sites.append(pc)
+        if (word & 0xFFFFFC1F) == 0xD61F0000:  # BR xN
+            indirect_tail_branches.append(pc)
+        if _direct_branch_target(word, pc) == 0x4D34:
+            direct_to_4d34.append(pc)
+    guard_words = [read_rva_word(sections, a)
+                   for a in (0x4D34, 0x4D38, 0x4D3C, 0x4D40, 0x4D44,
+                             0x4D48, 0x4D4C)]
+    guard_loop = [read_rva_word(sections, a)
+                  for a in range(0x11A4, 0x11C0, 4)]
+    return {
+        "exact_bytes": exact,
+        "registered_trampoline_word": f"0x{read_rva_word(sections, 0x1464):08x}",
+        "callback_ret_sites": [f"0x{x:x}" for x in ret_sites],
+        "callback_indirect_tail_branches": [
+            f"0x{x:x}" for x in indirect_tail_branches],
+        "direct_branches_to_0x4d34": [f"0x{x:x}" for x in direct_to_4d34],
+        "fallthrough_predecessor_0x4d34": "0x4d30",
+        "return_tail_words_match": guard_words == [
+            0xF85E83AF, 0xCB0F0270, 0xB50000B0, 0xD10043BF,
+            0xA9417BFD, 0xA8C24FF4, 0xD65F03C0,
+        ],
+        "guard_failure_loop_words_match": guard_loop == [
+            0xD10043FF, 0x320003E8, 0xB9000FE8, 0xB9400FE9,
+            0x35FFFFE9, 0x910043FF, 0xD65F03C0,
+        ],
+        "return_tail_writes_x0": False,
+        "interpretation": (
+            "Under this exact PE, the only returning W0 producer is either "
+            "the failed open result at 0x4cf0 (nonzero) or the zero from "
+            "0x3d20 at 0x4d30; 0x4d34..0x4d4c does not overwrite W0. "
+            "The stack-guard failure path at 0x4d50 enters the non-returning "
+            "loop at 0x11a4."),
+        "valid": bool(exact["all_expected_words_match"] and
+                      ret_sites == [0x4D4C] and
+                      not indirect_tail_branches and
+                      direct_to_4d34 == [0x4CF0] and
+                      guard_words == [0xF85E83AF, 0xCB0F0270, 0xB50000B0,
+                                      0xD10043BF, 0xA9417BFD, 0xA8C24FF4,
+                                      0xD65F03C0] and
+                      guard_loop == [0xD10043FF, 0x320003E8, 0xB9000FE8,
+                                     0xB9400FE9, 0x35FFFFE9, 0x910043FF,
+                                     0xD65F03C0]),
+    }
 
 
 class RecordBuilder:
@@ -365,12 +449,25 @@ class Scenario:
     wait_indices: list[list[int]]
     max_wait_scans: int
     stop_on_wait_limit: bool = False
+    poll_clears_after: int = 1
+    max_poll_calls: int = 0
+    max_tx_attempts: int = 0
+    stack_guard_failure: bool = False
 
 
 SCENARIOS = [
     Scenario("cleanup_open_failure", 0x36, [], [], 0),
     Scenario("tx_return_zero_no_publish_evidence", 0, [0], [[0, 0, 0, 0]], 1),
     Scenario("tx_return_zero_no_publish_stalled", 0, [0], [[0, 0, 0, 1]], 3, True),
+    Scenario("poll_retries_then_wait_zero", 0, [0], [[0, 0, 0, 0]], 1,
+             poll_clears_after=3),
+    Scenario("tx_retries_then_wait_zero", 0, [1, 1, 0], [[0, 0, 0, 0]], 1),
+    Scenario("wait_nonzero_then_zero", 0, [0],
+             [[0, 0, 0, 8], [0, 0, 0, 8], [0, 0, 0, 0]], 3),
+    Scenario("tx_retry_no_return", 0, [1], [], 0, max_tx_attempts=3),
+    Scenario("wait_incomplete_no_return", 0, [0], [[0, 0, 0, 1]], 3, True),
+    Scenario("stack_guard_no_return", 0x36, [], [], 0,
+             stack_guard_failure=True),
 ]
 
 
@@ -385,10 +482,12 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
     uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_ALL)
     uc.mem_map(0x30000000, 0x10000, UC_PROT_ALL)
     uc.mem_write(HANDLE_ADDR + 0x48, p64(INTERFACE_ADDR))
+    uc.mem_write(INTERFACE_ADDR + 0x88, p64(POLL_STUB_ADDR))
     uc.mem_write(INTERFACE_ADDR + 0x98, p64(GLINK_BASE + PREDICATE_RVA))
     uc.mem_write(INTERFACE_ADDR + 0xC0, p64(INDEX_A_ADDR))
     uc.mem_write(INTERFACE_ADDR + 0xC8, p64(INDEX_B_ADDR))
     uc.mem_write(SENTINEL_ADDR, p32(0xD65F03C0))
+    uc.mem_write(POLL_STUB_ADDR, p32(0xD65F03C0))
     # Enable FP/SIMD for the function prologue's NEON zeroing instructions.
     uc.reg_write(ac.UC_ARM64_REG_CPACR_EL1, 0x300000)
     uc.reg_write(ac.UC_ARM64_REG_SP, STACK_TOP)
@@ -401,7 +500,9 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
         "tx_publish_observed": 0, "tx_published": 0,
         "tx_return_semantics": "stub_return_only_not_publish_evidence",
         "wait_scans": 0, "zero_seen": 0, "indices": [0, 0, 0, 0],
-        "events": [], "stop_pc": None,
+        "poll_calls": 0, "poll_flag_addr": None,
+        "events": [], "stop_pc": None, "returned_x0": None,
+        "stalled_reason": None,
     }
     tx_index = 0
     tx_event_emitted = False
@@ -430,16 +531,38 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
                 uc_obj.mem_write(uc_obj.reg_read(ac.UC_ARM64_REG_X1), p64(HANDLE_ADDR))
             return_from_stub(scenario.open_result)
             return
-        if address == GLINK_BASE + POLL_RVA:
-            # glink_ssr_td_state_cb writes the local volatile channel_event.
-            x29 = uc_obj.reg_read(ac.UC_ARM64_REG_X29)
-            uc_obj.mem_write(x29 - 0x54, p32(0))
-            return_from_stub(0)
+        if address == POLL_STUB_ADDR:
+            # 0x3c68 tail-branches here through transport +0x88.  The real
+            # callback's local channel_event is at callback_x29 - 0x54.
+            state["poll_calls"] += 1
+            flag_addr = state.get("poll_flag_addr")
+            if (flag_addr is not None and scenario.poll_clears_after > 0 and
+                    state["poll_calls"] >= scenario.poll_clears_after):
+                uc_obj.mem_write(flag_addr, p32(0))
+            if (scenario.max_poll_calls > 0 and
+                    state["poll_calls"] >= scenario.max_poll_calls and
+                    (scenario.poll_clears_after == 0 or
+                     state["poll_calls"] < scenario.poll_clears_after)):
+                state["stalled"] = True
+                state["stalled_reason"] = "poll_retry_no_return"
+                state["stop_pc"] = address
+                uc_obj.emu_stop()
             return
         if address == GLINK_BASE + TX_RVA:
             result = scenario.tx_results[min(tx_index, len(scenario.tx_results) - 1)] if scenario.tx_results else 1
             tx_index += 1
+            if (result != 0 and scenario.max_tx_attempts > 0 and
+                    state["tx_attempts"] >= scenario.max_tx_attempts):
+                state["stalled"] = True
+                state["stalled_reason"] = "tx_retry_no_return"
+                state["stop_pc"] = address
+                uc_obj.emu_stop()
+                return
             return_from_stub(result)
+            return
+        if address == GLINK_BASE + 0x4CF4:
+            state["poll_flag_addr"] = (
+                uc_obj.reg_read(ac.UC_ARM64_REG_X29) - 0x54)
             return
         if address == GLINK_BASE + 0x4CF0:
             result = uc_obj.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF
@@ -496,17 +619,29 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
                                    [state["wait_scans"], 0, 0, mask] + state["indices"],
                                    FLAG_WAIT_ENTERED | FLAG_INDEX_SNAPSHOT_VALID)
                     state["stalled"] = True
+                    state["stalled_reason"] = "wait_incomplete_no_return"
                     state["stop_pc"] = address
                     uc_obj.emu_stop()
             return
         if address == GLINK_BASE + 0x4D34:
-            append_obs(STAGE_PROBE_EXIT,
-                       [1, state["open_calls"], state["open_failures"], state["tx_published"],
-                        state["wait_scans"], state["zero_seen"], 0, 0],
-                       FLAG_PROBE_COMPLETE | FLAG_COVERAGE_VALID)
+            if scenario.stack_guard_failure:
+                uc_obj.reg_write(ac.UC_ARM64_REG_X19, 0)
+            else:
+                append_obs(STAGE_PROBE_EXIT,
+                           [1, state["open_calls"], state["open_failures"], state["tx_published"],
+                            state["wait_scans"], state["zero_seen"], 0, 0],
+                           FLAG_PROBE_COMPLETE | FLAG_COVERAGE_VALID)
+            return
+        if address == GLINK_BASE + 0x11B0 and scenario.stack_guard_failure:
+            state["stalled"] = True
+            state["stalled_reason"] = "stack_guard_no_return"
+            state["stop_pc"] = address
+            uc_obj.emu_stop()
             return
         if address == SENTINEL_ADDR:
             state["returned"] = True
+            state["returned_x0"] = (
+                uc_obj.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF)
             state["stop_pc"] = address
             uc_obj.emu_stop()
             return
@@ -519,6 +654,7 @@ def run_glink_cleanup(scenario: Scenario, observe: bool) -> dict[str, Any]:
     state["stop_pc"] = uc.reg_read(ac.UC_ARM64_REG_PC)
     if (not state["stalled"]) and ("unicorn_error" not in state) and (state["stop_pc"] == SENTINEL_ADDR):
         state["returned"] = True
+        state["returned_x0"] = uc.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF
     state["regs"] = {f"x{i}": uc.reg_read(getattr(ac, f"UC_ARM64_REG_X{i}")) for i in range(31)}
     state["regs"]["sp"] = uc.reg_read(ac.UC_ARM64_REG_SP)
     state["regs"]["pc"] = uc.reg_read(ac.UC_ARM64_REG_PC)
@@ -545,8 +681,8 @@ def run_replay() -> dict[str, Any]:
         )
         rows.append({
             "name": sc.name,
-            "original": {k: original[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen")},
-            "passive": {k: passive[k] for k in ("returned", "stalled", "open_calls", "open_failures", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen", "events")},
+            "original": {k: original[k] for k in ("returned", "stalled", "stalled_reason", "returned_x0", "open_calls", "open_failures", "poll_calls", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen")},
+            "passive": {k: passive[k] for k in ("returned", "stalled", "stalled_reason", "returned_x0", "open_calls", "open_failures", "poll_calls", "tx_attempts", "tx_return_zero_calls", "tx_publish_observed", "tx_published", "wait_scans", "zero_seen", "events")},
             "tx_return_semantics": "stub_return_zero_is_not_publish_evidence",
             "same_simulated_non_record_state": same,
             "same_non_record_state": same,

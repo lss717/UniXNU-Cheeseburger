@@ -79,7 +79,8 @@ def source_reader_format_strings(*, include_extensions: bool = False) -> list[st
             literal = literal.replace("\\n", "")
             if (not include_extensions and
                     (literal.startswith("CB-REBS evx ") or
-                     literal.startswith("CB-REBS glink "))):
+                     literal.startswith("CB-REBS glink ") or
+                     literal.startswith("CB-REBS glink-w0 "))):
                 continue
             values.append(literal)
     # Preserve source order, remove duplicates (none expected).

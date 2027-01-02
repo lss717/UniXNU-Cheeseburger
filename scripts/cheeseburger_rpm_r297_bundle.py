@@ -93,6 +93,10 @@ STAGE_NPA_BEFORE = 2
 STAGE_NPA_AFTER = 3
 STAGE_GLINK_BEFORE = 4
 STAGE_GLINK_AFTER = 5
+STAGE_GLINK_RETURN_W0 = 0x106
+
+FLAG_GLINK_RETURN_W0_VALID = 0x10000000
+GLINK_RETURN_W0_META = 0x57300101  # magic 0x5730, ABI v1, valid bit
 
 HEADER_FMT = "<IHHIIIIIIIIQQQ"
 EBS_FMT = "<28IQ"
@@ -411,6 +415,84 @@ def _event_required_mask(events: list[dict[str, Any]]) -> int:
     return mask
 
 
+def _assess_return_w0(events: list[dict[str, Any]],
+                      ebs: dict[str, Any], header: dict[str, Any],
+                      envelope_valid: bool, ebs_basic_valid: bool) -> dict[str, Any]:
+    """Assess the build-specific W0 residue without changing legacy validity."""
+    result: dict[str, Any] = {
+        "present": False,
+        "valid": False,
+        "status": "missing",
+        "value": None,
+        "zero": None,
+        "abi_version": 1,
+        "attempt": None,
+        "sequence": None,
+        "blockers": [],
+    }
+    blockers: list[str] = []
+    matches = [ev for ev in events if ev["stage"] == STAGE_GLINK_RETURN_W0]
+    if not matches:
+        result["blockers"] = blockers
+        return result
+    result["present"] = True
+    result["status"] = "invalid"
+    if len(matches) != 1:
+        blockers.append("duplicate_w0_event")
+    ev = matches[0]
+    result["attempt"] = ev["attempt"]
+    result["sequence"] = ev["sequence"]
+    if not envelope_valid:
+        blockers.append("bundle_envelope_invalid")
+    if not ebs_basic_valid or ebs.get("status") != PART_VALID:
+        blockers.append("ebs_not_valid")
+    if ebs.get("event_count", 0) > MAX_EVENTS:
+        blockers.append("event_stream_truncated")
+    if header.get("boot_nonce", 0) == 0 or ebs.get("boot_nonce") != header.get("boot_nonce"):
+        blockers.append("boot_nonce_binding")
+    if ebs.get("success_attempt") != ev["attempt"]:
+        blockers.append("attempt_mismatch")
+    if ev["flags"] != (1 | FLAG_GLINK_RETURN_W0_VALID):
+        blockers.append("w0_flags_or_valid_bit")
+    if ev["failure_reason"] != 0:
+        blockers.append("w0_failure_nonzero")
+    if ev["message_id_first"] != GLINK_RETURN_W0_META:
+        blockers.append("w0_meta_or_version")
+    if ev["callback_address"] == 0:
+        blockers.append("w0_callback_missing")
+
+    attempt = ebs.get("success_attempt")
+    before = [x for x in events
+              if x["stage"] == STAGE_GLINK_BEFORE and x["attempt"] == attempt]
+    after = [x for x in events
+             if x["stage"] == STAGE_GLINK_AFTER and x["attempt"] == attempt]
+    success = [x for x in events
+               if x["stage"] == 6 and x["attempt"] == attempt]
+    if len(before) != 1 or len(after) != 1 or len(success) != 1:
+        blockers.append("glink_return_window")
+    elif not (
+            before[0]["sequence"] < after[0]["sequence"] <
+            ev["sequence"] < success[0]["sequence"]
+            and before[0]["tick"] <= after[0]["tick"] <= ev["tick"] <=
+            success[0]["tick"]):
+        blockers.append("w0_order")
+    if len(after) == 1 and (after[0]["flags"] & 0x2) == 0:
+        blockers.append("glink_return_not_marked_returned")
+    if not blockers:
+        value = int(ev["waiter_first"]) & 0xFFFFFFFF
+        result.update({
+            "valid": True,
+            "status": "valid_zero" if value == 0 else "valid_nonzero",
+            "value": value,
+            "zero": value == 0,
+        })
+    else:
+        result["value"] = None
+        result["zero"] = None
+    result["blockers"] = blockers
+    return result
+
+
 def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[str, Any]:
     """Parse and cross-check one 1560-byte type-5 payload.
 
@@ -634,6 +716,8 @@ def parse_bundle(payload: bytes, outer: dict[str, Any] | None = None) -> dict[st
         "ebs": {**ebs, "events": used_events},
         "order_diagnostics": _assess_order(order_raw, envelope_valid, ebs, header),
         "ap": aps,
+        "return_w0": _assess_return_w0(used_events, ebs, header,
+                                       envelope_valid, ebs_basic_valid),
     }
 
 
