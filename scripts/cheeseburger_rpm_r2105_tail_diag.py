@@ -178,6 +178,12 @@ def parse_tail_payload(payload: bytes, outer: dict[str, Any] | None = None) -> d
         "attempt": rec["attempt"],
         "bundle_crc32": rec["bundle_crc32"],
         "bundle_size": rec["bundle_size"],
+        "bundle_header_flags": rec["bundle_header_flags"],
+        "bundle_failure_mask": rec["bundle_failure_mask"],
+        "ebs_state": rec["ebs_state"],
+        "ebs_attempts_used": rec["ebs_attempts_used"],
+        "ebs_event_count": rec["ebs_event_count"],
+        "ebs_callback_mask": rec["ebs_callback_mask"],
         "synthetic": bool(rec["flags"] & RECORD_FLAG_SYNTHETIC),
         "first_after_kind": CB_NAMES.get(parsed_raw["raw"]["first_after_kind"], "invalid"),
         "first_after_tpl": TPL_NAMES.get(parsed_raw["raw"]["first_after_tpl"], "invalid"),
@@ -227,18 +233,43 @@ def assess_capture(jsonl: Path, raw: Path | None = None) -> dict[str, Any]:
     expected_nonce = int(header.get("boot_nonce", 0))
     expected_attempt = int(ebs.get("success_attempt", 0))
     expected_bundle_crc = crc32(chosen_bundle[:bundle.CRC_OFFSET]) if chosen_bundle else 0
+    expected_header_flags = int(header.get("flags", 0))
+    expected_failure_mask = int(header.get("failure_mask", 0))
+    expected_ebs_state = int(ebs.get("state", 0))
+    expected_attempts_used = int(ebs.get("attempts_used", 0))
+    expected_event_count = int(ebs.get("event_count", 0))
+    expected_callback_mask = int(ebs.get("callback_mask", 0))
 
     matching: list[dict[str, Any]] = []
     for item in parsed_tail:
         if (item.get("boot_id") == expected_boot_id and
                 item.get("attempt") == expected_attempt):
+            binding_mismatches = []
+            if item.get("bundle_header_flags") != expected_header_flags:
+                binding_mismatches.append("bundle_header_flags_mismatch")
+            if item.get("bundle_failure_mask") != expected_failure_mask:
+                binding_mismatches.append("bundle_failure_mask_mismatch")
+            if item.get("ebs_state") != expected_ebs_state:
+                binding_mismatches.append("bundle_ebs_state_mismatch")
+            if item.get("ebs_attempts_used") != expected_attempts_used:
+                binding_mismatches.append("bundle_ebs_attempts_used_mismatch")
+            if item.get("ebs_event_count") != expected_event_count:
+                binding_mismatches.append("bundle_ebs_event_count_mismatch")
+            if item.get("ebs_callback_mask") != expected_callback_mask:
+                binding_mismatches.append("bundle_ebs_callback_mask_mismatch")
             if (item.get("boot_nonce") != expected_nonce or
                     item.get("bundle_crc32") != expected_bundle_crc or
-                    item.get("bundle_size") != bundle.SIZE):
+                    item.get("bundle_size") != bundle.SIZE or
+                    binding_mismatches):
                 item = dict(item)
                 item["valid"] = False
                 item["status"] = "mismatch"
-                item["blockers"] = sorted(set(item.get("blockers", []) + ["bundle_binding_mismatch"]))
+                added = ["bundle_binding_mismatch"] if (
+                    item.get("boot_nonce") != expected_nonce or
+                    item.get("bundle_crc32") != expected_bundle_crc or
+                    item.get("bundle_size") != bundle.SIZE) else []
+                item["blockers"] = sorted(set(
+                    item.get("blockers", []) + added + binding_mismatches))
             matching.append(item)
 
     if not matching:
@@ -283,6 +314,21 @@ def assess_capture(jsonl: Path, raw: Path | None = None) -> dict[str, Any]:
             "boot_nonce": expected_nonce,
             "success_attempt": expected_attempt,
             "bundle_crc32": expected_bundle_crc,
+            "event_count": expected_event_count,
+            "event_stored": int(ebs.get("event_stored", 0)),
+            "ebs_state": expected_ebs_state,
+            "attempts_used": expected_attempts_used,
+            "callback_mask": expected_callback_mask,
+        },
+        "event_count_binding": {
+            "type5_event_count": expected_event_count,
+            "selected_type6_event_count": None if selected is None else selected.get("ebs_event_count"),
+            "matched": bool(
+                selected is not None and
+                selected.get("ebs_event_count") == expected_event_count),
+            "scope": ("Type-5 EventCount includes every REBS event stored in the bundle, "
+                      "including optional stage 0x106; type-6 EbsEventCount is copied from "
+                      "the same finalized bundle and must match exactly."),
         },
         "return_w0": bundle_info.get("return_w0"),
         "tail_records": parsed_tail,

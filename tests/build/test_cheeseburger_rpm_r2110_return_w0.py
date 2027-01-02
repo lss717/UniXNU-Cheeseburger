@@ -58,6 +58,7 @@ def make_type5_with_w0(w0: int | None = 0, *, duplicate: bool = False,
         events.append((attempt, stage, flags, 0, waiter, msgid,
                        gen, tick, cb))
 
+    add(1, 0x00000001, 0xFFFFFFFF, 0xFFFFFFFF, 0, 100, 0)
     add(2, 0x00000001, 0, 3, 1, 110, GLINK_BASE + 0x1548)
     add(3, 0x00000003, 0, 3, 1, 120, GLINK_BASE + 0x1548)
     add(4, 0x00000005, 0xFFFFFFFF, 0xFFFFFFFF, 0, 130, GLINK_ENTRY)
@@ -76,8 +77,9 @@ def make_type5_with_w0(w0: int | None = 0, *, duplicate: bool = False,
     packed_events = []
     for seq, ev in enumerate(events, 1):
         packed_events.append(struct.pack(bundle.EVENT_FMT, seq, *ev))
-    raw[824:1208] = b"".join(packed_events) + bytes(
-        48 * (bundle.MAX_EVENTS - len(packed_events)))
+    stored_events = packed_events[:bundle.MAX_EVENTS]
+    raw[824:1208] = b"".join(stored_events) + bytes(
+        48 * (bundle.MAX_EVENTS - len(stored_events)))
     ebs = list(struct.unpack(bundle.EBS_FMT, raw[704:824]))
     ebs[7] = len(events)
     ebs[8] = min(len(events), bundle.MAX_EVENTS)

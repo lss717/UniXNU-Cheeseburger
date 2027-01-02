@@ -20,6 +20,7 @@ import cheeseburger_rpm_r297_bundle as bundle  # noqa: E402
 from test_cheeseburger_rpm_r297_bundle import (  # noqa: E402
     BOOT_ID, make_bundle, row_for, write_capture,
 )
+from test_cheeseburger_rpm_r2110_return_w0 import make_type5_with_w0  # noqa: E402
 
 
 def compiler() -> list[str] | None:
@@ -123,6 +124,35 @@ class R2106TailRuntimeTests(unittest.TestCase):
         parsed = bundle.parse_bundle(bundle_payload, row_for(bundle_payload))
         self.assertTrue(parsed["valid"])
         self.assertTrue(parsed["diagnostic_complete"])
+
+    def test_w0_event_keeps_type5_type6_event_count_binding(self):
+        bundle_payload = make_type5_with_w0(0)
+        parsed = bundle.parse_bundle(bundle_payload, row_for(bundle_payload))
+        self.assertEqual(parsed["ebs"]["event_count"], 8, parsed)
+        self.assertEqual(parsed["ebs"]["event_stored"], 8, parsed)
+        self.assertEqual(
+            [event["stage"] for event in parsed["ebs"]["events"]],
+            [1, 2, 3, 4, 0x100, 5, 0x106, 6])
+        self.assertTrue(parsed["return_w0"]["valid"], parsed["return_w0"])
+
+        tail_payload = self.generated_type6("zero", bundle_payload)
+        self.assertEqual(struct.unpack_from("<I", tail_payload, 76)[0], 8)
+        rows = [
+            row_for(bundle_payload, boot_id=BOOT_ID, sequence=1),
+            row_for(tail_payload, boot_id=BOOT_ID, sequence=2,
+                    frame_type=tail.FRAME_TYPE_RPM_TAIL_DIAG),
+        ]
+        jsonl, raw = write_capture(rows)
+        try:
+            result = tail.assess_capture(jsonl, raw)
+            self.assertEqual(result["status"], "complete_zero", result)
+            self.assertEqual(result["type5"]["event_count"], 8)
+            self.assertTrue(result["event_count_binding"]["matched"], result)
+            self.assertEqual(
+                result["event_count_binding"]["selected_type6_event_count"], 8)
+        finally:
+            jsonl.unlink(missing_ok=True)
+            raw.unlink(missing_ok=True)
 
     def test_wrong_attempt_crc_and_cross_boot_are_rejected(self):
         def wrong_attempt(rec):

@@ -162,6 +162,42 @@ class R2105TailDiagTests(unittest.TestCase):
         finally:
             jsonl.unlink(missing_ok=True); raw.unlink(missing_ok=True)
 
+    def test_type5_type6_event_count_binding_is_exact(self):
+        (jsonl, raw), _ = self.capture("zero")
+        try:
+            result = tail.assess_capture(jsonl, raw)
+            self.assertEqual(result["status"], "complete_zero", result)
+            self.assertTrue(result["event_count_binding"]["matched"])
+            self.assertEqual(result["event_count_binding"]["type5_event_count"], 4)
+            self.assertEqual(result["event_count_binding"]["selected_type6_event_count"], 4)
+
+            def wrong_event_count(d):
+                struct.pack_into("<I", d, 76, 5)
+
+            (jsonl2, raw2), _ = self.capture("zero", mutate=wrong_event_count)
+            try:
+                mismatch = tail.assess_capture(jsonl2, raw2)
+                self.assertEqual(mismatch["status"], "mismatch", mismatch)
+                self.assertFalse(mismatch["body_zero_evidence_valid"])
+                self.assertIn("bundle_ebs_event_count_mismatch", mismatch["blockers"])
+                self.assertFalse(mismatch["event_count_binding"]["matched"])
+            finally:
+                jsonl2.unlink(missing_ok=True); raw2.unlink(missing_ok=True)
+        finally:
+            jsonl.unlink(missing_ok=True); raw.unlink(missing_ok=True)
+
+    def test_real_r2107_capture_keeps_seven_event_binding(self):
+        capture = ROOT.parent / "img/ab-runs/r2106-ondevice-20270102"
+        jsonl = capture / "com.txt.jsonl"
+        raw = capture / "com.raw"
+        if not jsonl.is_file() or not raw.is_file():
+            self.skipTest("R2.107 real capture is unavailable")
+        result = tail.assess_capture(jsonl, raw)
+        self.assertEqual(result["status"], "complete_zero", result)
+        self.assertEqual(result["type5"]["event_count"], 7)
+        self.assertTrue(result["event_count_binding"]["matched"], result)
+        self.assertEqual(result["event_count_binding"]["selected_type6_event_count"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()
