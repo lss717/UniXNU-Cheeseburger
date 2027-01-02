@@ -172,6 +172,7 @@ def collect_evidence(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, A
     kernel_blob = files["EFI/UniXNU/Payloads/kernel.macho"]
 
     fd = r275.parse_fd(paths["fd"])
+    fd["path"] = str(paths["fd"].relative_to(archive))
     dxe = fd["module_pe_objects"].get(DXECORE_GUID) or b""
     darwin = fd["module_pe_objects"].get(DARWINBOOT_GUID) or b""
     module_order_digest = sha("\n".join(fd["module_guid_order"]).encode("ascii"))
@@ -180,6 +181,7 @@ def collect_evidence(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, A
         for guid in fd["module_guid_order"]
     ).encode("ascii"))
     build_log = r275.parse_build_log(paths["build_log"])
+    build_log["path"] = str(paths["build_log"].relative_to(archive))
 
     default_board = tomllib.loads(paths["default_board"].read_text(encoding="utf-8"))
     test_board = tomllib.loads(paths["test_board"].read_text(encoding="utf-8"))
@@ -439,7 +441,7 @@ def audit(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, Any]:
         "round": "R2.118",
         "schema": 1,
         "status": "offline_package_verified_pending_single_ram_boot" if not failed else "failed",
-        "archive": str(archive),
+        "archive": archive.name,
         "image": {
             **evidence["image"],
             "base_kernel_sha256": evidence["payload"]["memory_sha256"]["base_kernel"],
