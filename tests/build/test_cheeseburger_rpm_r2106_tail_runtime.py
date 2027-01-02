@@ -69,7 +69,7 @@ class R2106TailRuntimeTests(unittest.TestCase):
         self.assertEqual(len(data), 96)
         return data
 
-    def assess(self, mode: str, *, mutate=None, include_tail: bool = True,
+    def assess(self, mode: str, *, mutate=None, repair: bool = True, include_tail: bool = True,
                tail_boot: int = BOOT_ID):
         bundle_payload = make_bundle()
         rows = [row_for(bundle_payload, boot_id=BOOT_ID, sequence=1)]
@@ -77,8 +77,9 @@ class R2106TailRuntimeTests(unittest.TestCase):
             rec = bytearray(self.generated_type6(mode, bundle_payload))
             if mutate:
                 mutate(rec)
-                struct.pack_into("<I", rec, 92,
-                                 zlib.crc32(rec[:92]) & 0xFFFFFFFF)
+                if repair:
+                    struct.pack_into("<I", rec, 92,
+                                     zlib.crc32(rec[:92]) & 0xFFFFFFFF)
             rows.append(row_for(bytes(rec), boot_id=tail_boot, sequence=2,
                                 frame_type=tail.FRAME_TYPE_RPM_TAIL_DIAG))
         jsonl, raw = write_capture(rows)
@@ -134,10 +135,10 @@ class R2106TailRuntimeTests(unittest.TestCase):
         def bad_crc(rec):
             rec[92] ^= 1
 
-        result, _, _ = self.assess("zero", mutate=bad_crc)
-        # assess() repairs CRC; force a direct raw corruption by changing a
-        # field without repair through a separate capture below is covered in
-        # r2105 tests. Here verify binding mismatch via nonce.
+        result, _, _ = self.assess("zero", mutate=bad_crc, repair=False)
+        self.assertFalse(result["body_zero_evidence_valid"])
+        self.assertIn("envelope_crc_or_header", result["blockers"])
+        # Verify bundle binding mismatch via a wrong nonce next.
         def wrong_nonce(rec):
             struct.pack_into("<Q", rec, 32, 0x1111111111111111)
 
