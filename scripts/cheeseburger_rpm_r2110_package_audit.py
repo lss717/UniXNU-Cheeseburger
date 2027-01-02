@@ -315,7 +315,8 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
         'existing_type5_producer_present': b'ml_usb_console_rpm_bundle_offer' in kernel,
         'existing_type6_producer_present': b'ml_usb_console_rpm_tail_offer' in kernel,
         **{f'wrapper_{key}': value for key, value in wrapper_checks.items()},
-        **{f'invoke_{key}': value for key, value in invoke_checks.items()},
+        **{f'invoke_{key}': value for key, value in invoke_checks.items()
+           if isinstance(value, bool)},
         **{f'append_{key}': value for key, value in append_checks.items()},
         **tcheck,
     }
