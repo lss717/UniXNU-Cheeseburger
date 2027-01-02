@@ -1,0 +1,348 @@
+{
+  "schema": 1,
+  "round": "R2.121",
+  "date": "2027-01-03",
+  "timezone": "Asia/Shanghai",
+  "baseline_commit": "03e9a6c468788ee489c0bdf04ffab140ad10c2fe",
+  "scope": "offline shared core, isolated XNU patch, COM/host parser, gate/budget audit and host tests only; no device operation, no packaging, no real RPM/SCM/SSR, no default gate change",
+  "gate_audit": {
+    "source_markers": {
+      "desc_present_early_return": true,
+      "desc_exact_uses_cb_rpm_desc": true,
+      "bundle_exact_uses_cb_rpm_bundle": true,
+      "exact_is_desc_or_bundle": true,
+      "cb_rebs_is_gate_input": true,
+      "layout_cache_reused": true,
+      "phase_postebs_calls": 1,
+      "phase_first_calls": 1,
+      "phase_prelocal_calls": 1,
+      "rpm_diag_arg_present_blocks_other_paths": true,
+      "rpm_diag_arg_present_blocks_bt": true,
+      "rpm_diag_arg_present_blocks_w1": true,
+      "rpm_diag_arg_present_blocks_a2b24": true,
+      "desc_conflict_args": [
+        "cb-rpm-toc",
+        "w1",
+        "cb-tp",
+        "cb-ts",
+        "cb-gpu-a1",
+        "cb-gpu-a2a",
+        "cb-gpu-a2a1",
+        "cb-gpu-a2a2",
+        "cb-gpu-a2a3",
+        "cb-gpu-a2b",
+        "cb-gpu-a2b3",
+        "cb-gpu-a2b4",
+        "cb-gpu-a2b7",
+        "cb-gpu-a2b14",
+        "cb-gpu-a2b24",
+        "cb-gpu-a2b26",
+        "cb-bt-b2",
+        "cb-bt-b3a",
+        "cb-bt-b3b",
+        "cb-bt-b3b2",
+        "cb-bt-b4-status",
+        "cb-dbgcal"
+      ]
+    },
+    "entrypoints": {
+      "postebs": "w1RpmDescDiagPhase(\"postebs\", ..., false)",
+      "first": "w1RpmDescDiagPhase(\"first\", ..., true)",
+      "prelocal": "w1RpmDescDiagPhase(\"prelocal\", ..., true)",
+      "toc_diag": "w1RpmTocDiagnosticOnce() (separate cb-rpm-toc gate)",
+      "bt_w1_a2b24_guard": "rpmDiagArgPresent suppresses BT, raw w1 and A2b24 paths when cb-rpm-desc/bundle/toc is present",
+      "desc_conflict_args": [
+        "cb-rpm-toc",
+        "w1",
+        "cb-tp",
+        "cb-ts",
+        "cb-gpu-a1",
+        "cb-gpu-a2a",
+        "cb-gpu-a2a1",
+        "cb-gpu-a2a2",
+        "cb-gpu-a2a3",
+        "cb-gpu-a2b",
+        "cb-gpu-a2b3",
+        "cb-gpu-a2b4",
+        "cb-gpu-a2b7",
+        "cb-gpu-a2b14",
+        "cb-gpu-a2b24",
+        "cb-gpu-a2b26",
+        "cb-bt-b2",
+        "cb-bt-b3a",
+        "cb-bt-b3b",
+        "cb-bt-b3b2",
+        "cb-bt-b4-status",
+        "cb-dbgcal"
+      ]
+    },
+    "gate_matrix": [
+      {
+        "name": "none",
+        "cb_rebs": false,
+        "cb_rpm_desc": false,
+        "cb_rpm_bundle": false,
+        "other_conflict": false,
+        "desc_present": false,
+        "exact": false,
+        "existing_gate_run": false,
+        "existing_toc_reads_max": 0,
+        "layout_cache_would_reuse": false,
+        "clq1_requires_both_exact_tokens": false
+      },
+      {
+        "name": "cb-rebs only",
+        "cb_rebs": true,
+        "cb_rpm_desc": false,
+        "cb_rpm_bundle": false,
+        "other_conflict": false,
+        "desc_present": false,
+        "exact": false,
+        "existing_gate_run": false,
+        "existing_toc_reads_max": 0,
+        "layout_cache_would_reuse": false,
+        "clq1_requires_both_exact_tokens": false
+      },
+      {
+        "name": "cb-rebs + cb-rpm-desc=1",
+        "cb_rebs": true,
+        "cb_rpm_desc": true,
+        "cb_rpm_bundle": false,
+        "other_conflict": false,
+        "desc_present": true,
+        "exact": true,
+        "existing_gate_run": true,
+        "existing_toc_reads_max": 1,
+        "layout_cache_would_reuse": true,
+        "clq1_requires_both_exact_tokens": true
+      },
+      {
+        "name": "cb-rpm-desc=1 only",
+        "cb_rebs": false,
+        "cb_rpm_desc": true,
+        "cb_rpm_bundle": false,
+        "other_conflict": false,
+        "desc_present": true,
+        "exact": true,
+        "existing_gate_run": false,
+        "existing_toc_reads_max": 0,
+        "layout_cache_would_reuse": false,
+        "clq1_requires_both_exact_tokens": false
+      },
+      {
+        "name": "cb-rebs + cb-rpm-desc=0",
+        "cb_rebs": true,
+        "cb_rpm_desc": false,
+        "cb_rpm_bundle": false,
+        "other_conflict": false,
+        "desc_present": false,
+        "exact": false,
+        "existing_gate_run": false,
+        "existing_toc_reads_max": 0,
+        "layout_cache_would_reuse": false,
+        "clq1_requires_both_exact_tokens": false
+      },
+      {
+        "name": "cb-rebs + cb-rpm-bundle=1",
+        "cb_rebs": true,
+        "cb_rpm_desc": false,
+        "cb_rpm_bundle": true,
+        "other_conflict": false,
+        "desc_present": true,
+        "exact": true,
+        "existing_gate_run": true,
+        "existing_toc_reads_max": 1,
+        "layout_cache_would_reuse": true,
+        "clq1_requires_both_exact_tokens": false
+      },
+      {
+        "name": "cb-rebs + desc + bundle",
+        "cb_rebs": true,
+        "cb_rpm_desc": true,
+        "cb_rpm_bundle": true,
+        "other_conflict": false,
+        "desc_present": true,
+        "exact": true,
+        "existing_gate_run": true,
+        "existing_toc_reads_max": 1,
+        "layout_cache_would_reuse": true,
+        "clq1_requires_both_exact_tokens": true
+      },
+      {
+        "name": "cb-rebs + desc + conflict",
+        "cb_rebs": true,
+        "cb_rpm_desc": true,
+        "cb_rpm_bundle": false,
+        "other_conflict": true,
+        "desc_present": true,
+        "exact": true,
+        "existing_gate_run": false,
+        "existing_toc_reads_max": 0,
+        "layout_cache_would_reuse": false,
+        "clq1_requires_both_exact_tokens": false
+      }
+    ],
+    "budget": {
+      "base_r2118": {
+        "bytes_with_nul": 993,
+        "margin": 31
+      },
+      "add_cb_rpm_desc": {
+        "added": [
+          "cb-rpm-desc=1"
+        ],
+        "bytes_with_nul": 1007,
+        "margin": 17,
+        "fits": true
+      },
+      "add_cb_rpm_bundle": {
+        "added": [
+          "cb-rpm-bundle=1"
+        ],
+        "bytes_with_nul": 1009,
+        "margin": 15,
+        "fits": true
+      },
+      "add_cb_rpm_desc_and_bundle": {
+        "added": [
+          "cb-rpm-desc=1",
+          "cb-rpm-bundle=1"
+        ],
+        "bytes_with_nul": 1023,
+        "margin": 1,
+        "fits": true
+      },
+      "add_cb_rpm_desc_and_usbdiag": {
+        "added": [
+          "cb-rpm-desc=1",
+          "cb-usbdiag=1"
+        ],
+        "bytes_with_nul": 1020,
+        "margin": 4,
+        "fits": true
+      },
+      "add_cb_rpm_desc_and_toc": {
+        "added": [
+          "cb-rpm-desc=1",
+          "cb-rpm-toc=1"
+        ],
+        "bytes_with_nul": 1020,
+        "margin": 4,
+        "fits": true
+      }
+    },
+    "conclusion": {
+      "cb_rebs_alone_does_not_run_c_path": true,
+      "cb_rebs_plus_desc_is_existing_legal_c_gate": true,
+      "existing_path_reuses_cached_layout_and_is_not_two_toc_reads": true,
+      "clq1_must_reuse_existing_gate_and_perform_two_fresh_reads": true,
+      "no_new_boot_arg_is_added_by_clq1": true
+    }
+  },
+  "r2120_correction": {
+    "baseline_commit_original_report_file_sha256": "120e4acea3fe0b5e517457de68be2256e20338f8fdcb3185f99af8788d7a0873",
+    "baseline_commit_original_report_body_sha256": "97cc6916913326621d05209562f7560c85af574f27a3a39ad36a1973b670cc6b",
+    "corrected_report_file_sha256": "75e21add8e1db3b5280d5f661113b129982255b968b2c090a4529007470a6a34",
+    "correction": "R2.120 boot-arg plan is corrected: cb-rebs=1 alone does not enter C; CLQ1 requires exact cb-rebs=1 and cb-rpm-desc=1."
+  },
+  "source_sha256": {
+    "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceCore.h": "4d2d10abdf8a6e0bbb14d4e131c49135157a6262f139fccf36dad02a4f1d1822",
+    "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceXnu.h": "fd239307fb25881f39f74a31ca9613f6f57d6cc9040e94affb927ab1223e9c29",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "a03d470fc84f5e827e04d2132c5ea5ec16ecc5770bf36a2152de4d8dcdfd0916",
+    "scripts/cheeseburger_rpm_r2121_clq1.py": "914c89c5b67f6711ccedf120fa1b75d5ec5d413a9c49e132729a0efe6df4c2f1",
+    "scripts/cheeseburger_rpm_r2120_local_quiescence.py": "14969dc6d29a3b62d96139d5b6b1eca46e7eaca7175cc17b9d16321fe6f9fd70",
+    "tests/macos/cheeseburger_rpm_local_quiescence.cpp": "9c8175b32f950c61e6c086f1ff717538e9f8b65581a2b1ae995aa1c37f3419f9",
+    "tests/macos/cheeseburger_rpm_r2121_xnu_compile.cpp": "bbd500009772a09aa0adf6ef66c7d8e6115d02c0fa15b3a26e9eff3714254953",
+    "tests/build/test_cheeseburger_rpm_r2121_clq1.py": "803b51311b519d9d7cd150deaa2300887387081e8f6336b669269da3ccadad67",
+    "tools/rpm-trace-probe/uefi-r2121/patch_clq1_xnu.py": "0cddaa2ff663f72993d8d628117d357adf2e29c7b8a6cd3e60d7b88b73e3c429",
+    "tools/rpm-trace-probe/uefi-r2121/README.md": "d427a1e5642dc1efb94cc565db99b5cfa8eb4d20fbd29f1444ee19b443e78490",
+    "tools/rpm-trace-probe/uefi-rpm-r2120-local-quiescence-20270103.json": "75e21add8e1db3b5280d5f661113b129982255b968b2c090a4529007470a6a34",
+    "tools/rpm-trace-probe/uefi-rpm-r2118-handoff-evidence-20270102.json": "c420dc57f68bfdfcbbdd3896b1854b538a5bb01f5c4d227dddaa45ee07e0d6a3",
+    "tools/rpm-trace-probe/uefi-rpm-r2114-send-wait-20270102.json": "8139efb48bd7cefb1e1183c457a7abbf2226d6e048d4fcab1dbfe1054db86e86",
+    "tools/rpm-trace-probe/uefi-rpm-r2113-tx-path-20270102.json": "89695b2f1535b7a6b157df52cefb4c00cc3b0c3eb86fadf607a5f5ccf4b496cd",
+    "tools/rpm-trace-probe/uefi-rpm-reset-audit-20261229.json": "71c32a87f663d28ff6e2575d166cf59cf6b7a55de44776fb74ab9ffa597743ba",
+    "tools/rpm-trace-probe/uefi-r2106/patch_tail_diag.py": "486ccfbaf84dc6060e22c0e88c4befbaa5a81fb33a139210862f9451f30f2bea",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmHandoffEvidence.h": "f84ecaaa75771b5ed3a4b0415bf0e3a5a15324367e6e82dba7bd84b55250b5f0",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h": "0309985c5af0bf377e3adb029992a02e3fbf911d741b798fe9bd38c9c5f0f65e",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsTailDiag.h": "5562b06cdd0bad92f91371b53270bc4ae4e2b4f21eada021c30f2533e8cea776"
+  },
+  "implementation": {
+    "core_header": "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceCore.h",
+    "xnu_adapter": "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceXnu.h",
+    "patch_script": "tools/rpm-trace-probe/uefi-r2121/patch_clq1_xnu.py",
+    "host_parser": "scripts/cheeseburger_rpm_r2121_clq1.py",
+    "host_core_test": "tests/macos/cheeseburger_rpm_local_quiescence.cpp",
+    "xnu_compile_stub": "tests/macos/cheeseburger_rpm_r2121_xnu_compile.cpp",
+    "record_bytes": 640,
+    "record_layout": "header 0x60, prefix capacity 256, two TOC digests, eight indices, CRC at 0x278",
+    "implementation_route": "A/B come from existing 256-byte RHE1; XNU assembles the independent 640-byte CLQ1 in RAM and emits ten 64-byte CB-CLQ1 COM chunks. No new ADT property is required in this implementation."
+  },
+  "mechanism_audit": {
+    "r2107_etr1": {
+      "sources": [
+        "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsTailDiag.h",
+        "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h",
+        "tools/rpm-trace-probe/uefi-r2106/patch_tail_diag.py"
+      ],
+      "meaning": "passive DxeCore InvokeNotify event-count metadata after GLINK_RETURN; it does not stop callbacks, wait for in-flight calls, or prove a FIFO write was published."
+    },
+    "r2114_0x4ec0": {
+      "sources": [
+        "tools/rpm-trace-probe/uefi-rpm-r2114-send-wait-20270102.json",
+        "tools/rpm-trace-probe/uefi-rpm-r2113-tx-path-20270102.json"
+      ],
+      "meaning": "normal fixed GlinkDxe path local TX write-index publication at 0x4ec0; a local store is not peer receipt, cleanup, or exclusivity."
+    },
+    "xnu_0x55ec": {
+      "sources": [
+        "tools/rpm-trace-probe/uefi-rpm-reset-audit-20261229.json"
+      ],
+      "meaning": "SSR-shaped local clear of AP-owned TX write/RX read at xport+0x80, deferred to poll; it is not a general ingress stop, does not wait for in-flight callers, and is not invoked by this design."
+    },
+    "conclusion": "No existing mechanism both prevents new sends and waits for every in-flight caller to exit. R2.107 ETR1 is passive metadata; 0x4ec0 is a local publication; 0x55ec is a vendor local-clear path. Producer-stop/global-exclusivity remains unproven and CLQ1 cannot substitute a stable snapshot for it."
+  },
+  "verification": {
+    "targeted_tests": "python tests/build/test_cheeseburger_rpm_r2121_clq1.py -v: 12/12 OK",
+    "host_core": "Zig C++17 -Wall -Wextra -Werror pass; ASan/UBSan pass",
+    "xnu_adapter": "compile-only pass against tests/macos/r249_stubs (no full XNU link)",
+    "full_suite": "python -m unittest discover -s tests/build -p test_cheeseburger*.py -q: 746 passed, 18 skipped",
+    "mac_kernel_build": "not run in this Windows host; no boot candidate or full isolated kernel build was produced",
+    "device_test": "not run; no new candidate authorized"
+  },
+  "single_capture_decision": {
+    "can_change": [
+      "If two fresh TOC reads differ or AP-owned tx_write/rx_read move with local write count unchanged, one controlled CLQ1 window can falsify the clean local-quiescence hypothesis.",
+      "If local write count is nonzero, TX is nonempty, or an observed prefix is malformed/prequeued VERSION_ACK, it can falsify the intended pre-local-write boundary.",
+      "A stable window confirms the two-read gate actually ran and distinguishes normal remote VERSION requests from stale ACK; those are review facts, not authorization."
+    ],
+    "cannot_change": [
+      "It cannot prove producer stop or that all in-flight callers exited while a callback is running.",
+      "It cannot prove remote cleanup, ACK success, or global AP FIFO exclusivity.",
+      "With the current RHE1-only A identity, NPA and USB image identity remain unknown.",
+      "With no separately reviewed bounded RX-prefix provider, PREFIX_OBSERVED remains false and C_COMPLETE stays false."
+    ],
+    "recommended_next": "Keep the implementation default-off in an isolated tree; do not package or boot until a reviewed identity source and bounded RX-prefix provider exist. First independently review whether the existing A/B-only RHE1 path can be extended without adding MMIO or changing USB lifecycle."
+  },
+  "remaining_blockers": [
+    "No same-boot NPA runtime instance identity and USBConfigDxe image identity in RHE1; A remains incomplete and cannot reach ready_for_human_review.",
+    "No independently reviewed bounded RX-prefix read path; current CLQ1 always records prefixObserved=false, so C is incomplete/unknown.",
+    "No mechanism proving producer stop, no proof that all in-flight UEFI callers exited, and no proof of remote reset or global AP FIFO exclusion.",
+    "Full Mac XNU kernel build and runtime verification are not available on this Windows host; no candidate image was prepared."
+  ],
+  "candidate": {
+    "prepared": false,
+    "reason": "The CLQ1 implementation distinguishes real C-window hypotheses on the host and can produce a default-off COM record in an isolated tree, but the current A identity and RX-prefix inputs are incomplete; packaging now would create an insufficient-evidence snapshot, not a reviewable handoff.",
+    "r3_authorized": false,
+    "production_gate_changed": false,
+    "version_send_authorized": false,
+    "open_authorized": false,
+    "resource_vote_authorized": false
+  },
+  "fallback": {
+    "new_image_produced": false,
+    "existing_verified_a_image": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r232a-boot-main-a7faf4cb-20261231\\boot\\cheeseburger-r232a-A-main-d5b4390f.img",
+    "existing_verified_a_image_sha256": "d363ff96c6252958572ddbc54b01a66633f7c3792fbec8aaa28f6ab2fd4aab89",
+    "note": "No R2.121 boot image or boot-arg change was made; retain the previously verified A image and default branch."
+  },
+  "report_sha256": "8f7ef47f89f46a3a47a566b6408b45b5028772c47188afd4979bb639d7f2569f"
+}

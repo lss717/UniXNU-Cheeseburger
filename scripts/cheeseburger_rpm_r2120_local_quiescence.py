@@ -155,7 +155,7 @@ def record_capacity() -> dict[str, Any]:
         "not_rebs_slot": True,
         "not_sagit_40b_or_64b": True,
         "requires_new_adt_placeholder": True,
-        "boot_arg_plan": "reuse existing cb-rebs=1; add no new boot token",
+        "boot_arg_plan": "require existing exact cb-rebs=1 + cb-rpm-desc=1; add no new boot token; cb-rebs=1 alone does not enter the C path",
     }
 
 
@@ -830,8 +830,8 @@ def local_semantics() -> dict[str, Any]:
             "bytes_with_nul": 993,
             "limit": 1024,
             "free_bytes": 31,
-            "recommended_change": "reuse existing cb-rebs=1 gate; add no new boot token",
-            "reason": "full capture variants already reduce margin; the 640-byte record is carried in ADT, not boot args",
+            "recommended_change": "use existing exact cb-rebs=1 + cb-rpm-desc=1 gate; add no new boot token; do not treat cb-rebs=1 alone as C-path permission",
+            "reason": "cb-rebs=1 alone returns before the descriptor path; full capture variants already reduce margin, and the CLQ1 record is carried in RAM/COM rather than boot args",
         },
     }
 

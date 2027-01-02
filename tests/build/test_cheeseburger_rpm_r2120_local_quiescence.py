@@ -217,7 +217,8 @@ class R2120LocalQuiescenceTests(unittest.TestCase):
         self.assertTrue(cap["requires_new_adt_placeholder"])
         self.assertEqual(q.RECORD_MAGIC.to_bytes(4, "little"), b"CLQ1")
         self.assertEqual(cap["adt_value_plus_property_header_and_name_bytes"], 707)
-        self.assertIn("reuse existing cb-rebs=1", cap["boot_arg_plan"])
+        self.assertIn("cb-rebs=1 + cb-rpm-desc=1", cap["boot_arg_plan"])
+        self.assertIn("cb-rebs=1 alone", cap["boot_arg_plan"])
 
     @unittest.skipUnless(RUN.is_dir(), "R2.112 local evidence unavailable")
     def test_report_preserves_r2119_and_never_authorizes(self):
