@@ -222,8 +222,13 @@ class R298BundleTransportParserTests(unittest.TestCase):
         self.assertIn("CHEESEBURGER_RPM_BUNDLE_MAX_SENDS", core)
         start = usb_log.rindex("CheeseburgerUsbRpmBundleRecordFailure",
                               0, usb_log.index("++pollCount"))
-        tail = usb_log[start:usb_log.index("++pollCount", start)]
+        tail = usb_log[start:usb_log.index("const uint8_t *rpmTailPayload", start)]
         self.assertNotIn("return 0;", tail)
+        self.assertIn("CheeseburgerUsbRpmTailSelect", usb_log)
+        self.assertIn("CheeseburgerUsbRpmTailCommit", usb_log)
+        self.assertIn("UNIXNU_LOG_USB_TYPE_RPM_TAIL_DIAG", usb_log)
+        self.assertIn("CheeseburgerUsbRpmTailOnNormalStatusComplete", usb_log)
+        self.assertIn("CheeseburgerUsbRpmTailOnTransferComplete", usb_log)
         self.assertIn("RpmTraceBundleValidationCode", core)
 
     @unittest.skipUnless(
