@@ -108,9 +108,9 @@ RpmEbsR239InvokeNotify (
     RpmEbsOrderDiagRecordForCallback (RPM_EBS_ORDER_KIND_NPA_ENTER, Depth);
     NotifyFunction (Event, NotifyContext);
     RpmEbsOrderDiagRecordForCallback (RPM_EBS_ORDER_KIND_NPA_RETURN, Depth);
+    RpmEbsTailDiagNotifyExit (&mRpmEbsTailState, RPM_EBS_TAIL_CB_NPA);
     mRpmEbsProtocol.CallbackMask |= RPM_EBS_PROTOCOL_CB_NPA_AFTER;
     RpmEbsNpaBoundary (RPM_EBS_STAGE_NPA_AFTER, Callback, &NpaToken);
-    RpmEbsTailDiagNotifyExit (&mRpmEbsTailState, RPM_EBS_TAIL_CB_NPA);
     mRpmEbsOrderDepth--;
     return;
   }
@@ -129,6 +129,7 @@ RpmEbsR239InvokeNotify (
     RpmEbsOrderDiagRecordForCallback (RPM_EBS_ORDER_KIND_GLINK_ENTER, Depth);
     NotifyFunction (Event, NotifyContext);
     RpmEbsOrderDiagRecordForCallback (RPM_EBS_ORDER_KIND_GLINK_RETURN, Depth);
+    RpmEbsTailDiagNotifyExit (&mRpmEbsTailState, RPM_EBS_TAIL_CB_GLINK);
     mRpmEbsProtocol.CallbackMask |= RPM_EBS_PROTOCOL_CB_GLINK_AFTER;
     Tick = GetPerformanceCounter ();
     Result = RpmEbsCaptureRecordBoundary (
@@ -136,7 +137,6 @@ RpmEbsR239InvokeNotify (
                Tick, mRpmEbsImages[2].ImageBase, Callback, 1u, NULL
                );
     if (Result == 0u) { RpmEbsSetFailure (RPM_EBS_FAIL_CALLBACK_SAMPLE); }
-    RpmEbsTailDiagNotifyExit (&mRpmEbsTailState, RPM_EBS_TAIL_CB_GLINK);
     mRpmEbsOrderDepth--;
     return;
   }
