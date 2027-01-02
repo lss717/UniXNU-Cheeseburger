@@ -81,9 +81,11 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertIn("volatile uint64_t markerDrops;", source)
         self.assertIn("CheeseburgerUsbLogDropReportState dropReportState;", source)
         self.assertIn("CheeseburgerUsbLogDropCounterAdd(&markerDrops,markers[markerHead].length)", source)
-        self.assertIn("CheeseburgerUsbLogDropCounterAdd(&lockDrops,n)", source)
+        self.assertIn("CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,n)", source)
+        self.assertIn("CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,n)", source)
         self.assertNotIn("ring.dropped_bytes+=markers", source)
-        self.assertNotIn("ring.dropped_bytes+__atomic_load_n(&lockDrops", source)
+        self.assertNotIn("volatile uint64_t lockDrops;", source)
+        self.assertNotIn("ring.dropped_bytes+__atomic_load_n(&ringLockDrops", source)
         self.assertNotIn("dropped+=ring.dropped_bytes", source)
         self.assertIn('p=appendText(p," rdrop=");p=appendU64(p,ds.ring_bytes);', source)
         self.assertIn('p=appendText(p," mdrop=");p=appendU64(p,ds.marker_bytes);', source)
@@ -98,6 +100,8 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertLess(drop_report, rpm_bundle)
         self.assertLess(drop_report, status_poll)
         self.assertIn("CheeseburgerUsbLogDropAcceptReport(&dropReportState,&now,session)", source)
+        self.assertIn("CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&now)", source)
+        self.assertIn("CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&ds)", source)
 
     def test_nonblocking_split_locks_stress_and_fault_accounting(self):
         self.require_compiler()
@@ -129,6 +133,7 @@ class UsbLogDropCoreTests(unittest.TestCase):
                 self.assertIn("split ring/marker locks independent: ok", rp.stdout)
                 self.assertIn("concurrent attempts accounted without silent loss: ok", rp.stdout)
                 self.assertIn("consumer order unique and checksum-valid: ok", rp.stdout)
+                self.assertIn("split lock failure accounting and mixed totals: ok", rp.stdout)
 
     def test_native_uses_split_nonblocking_locks_and_shortens_ring_critical_section(self):
         source = (ROOT / "drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp").read_text()

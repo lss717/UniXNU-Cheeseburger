@@ -21,6 +21,12 @@ struct CheeseburgerUsbLogDropSnapshot {
     uint64_t marker_bytes;
     uint64_t lock_bytes;
     uint64_t total_bytes;
+    /* R2.104: when lock_split_valid is set, lock_bytes is the saturating sum
+       of these two producer-lock failure buckets.  The legacy Sample() helper
+       leaves them zero so old single-lock callers keep the old marker shape. */
+    uint64_t lock_ring_bytes;
+    uint64_t lock_marker_bytes;
+    uint32_t lock_split_valid;
 };
 
 struct CheeseburgerUsbLogDropReportState {
@@ -28,6 +34,9 @@ struct CheeseburgerUsbLogDropReportState {
     uint64_t marker_bytes;
     uint64_t lock_bytes;
     uint64_t total_bytes;
+    uint64_t lock_ring_bytes;
+    uint64_t lock_marker_bytes;
+    uint32_t lock_split_valid;
     uint32_t session;
     uint32_t initialized;
 };
@@ -75,6 +84,40 @@ CheeseburgerUsbLogDropSample(volatile uint64_t *ring_counter,
     out->total_bytes = CheeseburgerUsbLogDropSatAdd(
         CheeseburgerUsbLogDropSatAdd(out->ring_bytes, out->marker_bytes),
         out->lock_bytes);
+}
+
+/* R2.104 production sampler: ringLock failures and markerLock failures are
+   counted independently, while lock_bytes remains their saturating total so
+   header/legacy drop accounting does not change. */
+static inline void
+CheeseburgerUsbLogDropSampleSplit(volatile uint64_t *ring_counter,
+                                  volatile uint64_t *marker_counter,
+                                  volatile uint64_t *ring_lock_counter,
+                                  volatile uint64_t *marker_lock_counter,
+                                  struct CheeseburgerUsbLogDropSnapshot *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (ring_counter != NULL) {
+        out->ring_bytes = __atomic_load_n(ring_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_counter != NULL) {
+        out->marker_bytes = __atomic_load_n(marker_counter, __ATOMIC_RELAXED);
+    }
+    if (ring_lock_counter != NULL) {
+        out->lock_ring_bytes = __atomic_load_n(ring_lock_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_lock_counter != NULL) {
+        out->lock_marker_bytes = __atomic_load_n(marker_lock_counter, __ATOMIC_RELAXED);
+    }
+    out->lock_bytes = CheeseburgerUsbLogDropSatAdd(
+        out->lock_ring_bytes, out->lock_marker_bytes);
+    out->total_bytes = CheeseburgerUsbLogDropSatAdd(
+        CheeseburgerUsbLogDropSatAdd(out->ring_bytes, out->marker_bytes),
+        out->lock_bytes);
+    out->lock_split_valid = 1u;
 }
 
 static inline int
@@ -128,6 +171,9 @@ CheeseburgerUsbLogDropAcceptReport(
     state->marker_bytes = now->marker_bytes;
     state->lock_bytes = now->lock_bytes;
     state->total_bytes = now->total_bytes;
+    state->lock_ring_bytes = now->lock_ring_bytes;
+    state->lock_marker_bytes = now->lock_marker_bytes;
+    state->lock_split_valid = now->lock_split_valid;
     state->session = session;
     state->initialized = 1u;
 }
@@ -152,6 +198,9 @@ CheeseburgerUsbLogDropPrevious(
     out->marker_bytes = state->marker_bytes;
     out->lock_bytes = state->lock_bytes;
     out->total_bytes = state->total_bytes;
+    out->lock_ring_bytes = state->lock_ring_bytes;
+    out->lock_marker_bytes = state->lock_marker_bytes;
+    out->lock_split_valid = state->lock_split_valid;
 }
 
 static inline char *
@@ -200,6 +249,8 @@ CheeseburgerUsbLogDropFormatMarker(
     struct CheeseburgerUsbLogDropSnapshot zero;
     const struct CheeseburgerUsbLogDropSnapshot *before = previous;
     uint64_t delta_ring, delta_marker, delta_lock, delta_total;
+    uint64_t delta_lock_ring, delta_lock_marker;
+    int split_ok;
     char *p = out;
     char *end;
 
@@ -218,6 +269,20 @@ CheeseburgerUsbLogDropFormatMarker(
         ? now->lock_bytes - before->lock_bytes : 0u;
     delta_total = now->total_bytes >= before->total_bytes
         ? now->total_bytes - before->total_bytes : 0u;
+    split_ok = now->lock_split_valid != 0u &&
+        now->lock_bytes == CheeseburgerUsbLogDropSatAdd(
+            now->lock_ring_bytes, now->lock_marker_bytes);
+    if (split_ok && before->lock_split_valid != 0u &&
+        before->lock_bytes == CheeseburgerUsbLogDropSatAdd(
+            before->lock_ring_bytes, before->lock_marker_bytes)) {
+        delta_lock_ring = now->lock_ring_bytes >= before->lock_ring_bytes
+            ? now->lock_ring_bytes - before->lock_ring_bytes : 0u;
+        delta_lock_marker = now->lock_marker_bytes >= before->lock_marker_bytes
+            ? now->lock_marker_bytes - before->lock_marker_bytes : 0u;
+    } else {
+        delta_lock_ring = split_ok ? now->lock_ring_bytes : 0u;
+        delta_lock_marker = split_ok ? now->lock_marker_bytes : 0u;
+    }
     end = out + capacity - 1u;
 
 #define USB_DROP_LITERAL(s) do { p = CheeseburgerUsbLogDropAppendText(p, end, (s)); } while (0)
@@ -235,6 +300,10 @@ CheeseburgerUsbLogDropFormatMarker(
     USB_DROP_LITERAL(" dm="); USB_DROP_U64(delta_marker);
     USB_DROP_LITERAL(" dl="); USB_DROP_U64(delta_lock);
     USB_DROP_LITERAL(" dt="); USB_DROP_U64(delta_total);
+    if (split_ok) {
+        USB_DROP_LITERAL(" dlr="); USB_DROP_U64(delta_lock_ring);
+        USB_DROP_LITERAL(" dlm="); USB_DROP_U64(delta_lock_marker);
+    }
     USB_DROP_LITERAL("\n");
 #undef USB_DROP_U64
 #undef USB_DROP_LITERAL

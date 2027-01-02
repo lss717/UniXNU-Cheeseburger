@@ -51,7 +51,8 @@ MarkerRecord markers[MarkerCount];
 unsigned markerHead, markerCount;
 CheeseburgerUsbLogLock ringLock;
 CheeseburgerUsbLogLock markerLock;
-volatile uint64_t lockDrops;
+volatile uint64_t ringLockDrops;
+volatile uint64_t markerLockDrops;
 volatile uint64_t markerDrops;
 CheeseburgerUsbLogDropReportState dropReportState;
 volatile uint32_t logArmed, txEnabled;
@@ -574,7 +575,7 @@ void queueMarkerLocked(uint32_t code,const char *text,unsigned length) {
     if(!length||p[-1]!='\n')*p++='\n';
     unsigned n=static_cast<unsigned>(p-line);
     if(!lockMarkers()) {
-        CheeseburgerUsbLogDropCounterAdd(&lockDrops,n);
+        CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,n);
     } else {
         if(markerCount==MarkerCount) {
             CheeseburgerUsbLogDropCounterAdd(&markerDrops,markers[markerHead].length);
@@ -619,7 +620,7 @@ void buildCpuSummary(uint64_t nowUs,uint64_t now) {
 }
 bool buildDropDiagnosticFrame(uint64_t nowUs) {
     CheeseburgerUsbLogDropSnapshot now,previous;
-    CheeseburgerUsbLogDropSample(&ring.dropped_bytes,&markerDrops,&lockDrops,&now);
+    CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&now);
     const uint32_t session=consoleSession();
     if(!CheeseburgerUsbLogDropNeedsReport(&dropReportState,&now,session))return false;
     CheeseburgerUsbLogDropPrevious(&dropReportState,&previous);
@@ -720,7 +721,7 @@ bool buildStatusFrame(uint64_t nowUs,uint64_t now) {
     p=appendText(p," evt=");p=appendU32(p,__atomic_load_n(&eventSequence,__ATOMIC_RELAXED));
     {
         CheeseburgerUsbLogDropSnapshot ds;
-        CheeseburgerUsbLogDropSample(&ring.dropped_bytes,&markerDrops,&lockDrops,&ds);
+        CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&ds);
         p=appendText(p," rdrop=");p=appendU64(p,ds.ring_bytes);
         p=appendText(p," mdrop=");p=appendU64(p,ds.marker_bytes);
         p=appendText(p," ldrop=");p=appendU64(p,ds.lock_bytes);
@@ -830,7 +831,7 @@ extern "C" void unixnu_log_capture_kprintf(const char *line,unsigned long length
     memcpy(p,line,length);p+=length;
     if(p[-1]!='\n')*p++='\n';
     unsigned n=static_cast<unsigned>(p-framed);
-    if(!lockRing()) {CheeseburgerUsbLogDropCounterAdd(&lockDrops,n);return;}
+    if(!lockRing()) {CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,n);return;}
     UniXNULogRingWrite(&ring,reinterpret_cast<const uint8_t *>(framed),n);
     unlockRing();
 }

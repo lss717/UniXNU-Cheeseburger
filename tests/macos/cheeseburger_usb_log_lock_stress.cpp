@@ -170,10 +170,58 @@ int main() {
           CheeseburgerUsbLogDropSatAdd(ring_drop_bytes,
               CheeseburgerUsbLogDropSatAdd(0u, lock_drop_bytes)));
 
+    // R2.104: two unlike lock-failure sources are counted independently but
+    // folded into the legacy lock_bytes total.  Keep both locks held so every
+    // concurrent try-lock must take the accounting path with no retry.
+    CheeseburgerUsbLogLock held_ring = {};
+    CheeseburgerUsbLogLock held_marker = {};
+    volatile uint64_t split_ring_lock_drops = 0u;
+    volatile uint64_t split_marker_lock_drops = 0u;
+    CHECK(CheeseburgerUsbLogLockTry(&held_ring) == 1);
+    CHECK(CheeseburgerUsbLogLockTry(&held_marker) == 1);
+    std::vector<std::thread> split_faults;
+    for (unsigned worker = 0u; worker < 4u; ++worker) {
+        split_faults.emplace_back([&]() {
+            for (unsigned i = 0u; i < 1000u; ++i) {
+                if (!CheeseburgerUsbLogLockTry(&held_ring)) {
+                    CheeseburgerUsbLogDropCounterAdd(&split_ring_lock_drops, 7u);
+                } else {
+                    CheeseburgerUsbLogLockRelease(&held_ring);
+                }
+            }
+        });
+        split_faults.emplace_back([&]() {
+            for (unsigned i = 0u; i < 1000u; ++i) {
+                if (!CheeseburgerUsbLogLockTry(&held_marker)) {
+                    CheeseburgerUsbLogDropCounterAdd(&split_marker_lock_drops, 11u);
+                } else {
+                    CheeseburgerUsbLogLockRelease(&held_marker);
+                }
+            }
+        });
+    }
+    for (auto &worker : split_faults) worker.join();
+    CheeseburgerUsbLogLockRelease(&held_ring);
+    CheeseburgerUsbLogLockRelease(&held_marker);
+    volatile uint64_t split_ring_drops = 9u;
+    volatile uint64_t split_marker_drops = 4u;
+    struct CheeseburgerUsbLogDropSnapshot split_snapshot;
+    CheeseburgerUsbLogDropSampleSplit(&split_ring_drops, &split_marker_drops,
+                                      &split_ring_lock_drops, &split_marker_lock_drops,
+                                      &split_snapshot);
+    CHECK(split_snapshot.lock_ring_bytes == (uint64_t)4000u * 7u);
+    CHECK(split_snapshot.lock_marker_bytes == (uint64_t)4000u * 11u);
+    CHECK(split_snapshot.lock_bytes ==
+          CheeseburgerUsbLogDropSatAdd(split_snapshot.lock_ring_bytes,
+                                       split_snapshot.lock_marker_bytes));
+    CHECK(split_snapshot.total_bytes ==
+          CheeseburgerUsbLogDropSatAdd(13u, split_snapshot.lock_bytes));
+    CHECK(split_snapshot.lock_split_valid == 1u);
     std::printf("lock reentry and fault injection: ok\n");
     std::printf("split ring/marker locks independent: ok\n");
     std::printf("concurrent attempts accounted without silent loss: ok\n");
     std::printf("consumer order unique and checksum-valid: ok\n");
+    std::printf("split lock failure accounting and mixed totals: ok\n");
     std::printf("consumed=%u accepted=%u ring_drop=%llu lock_drop=%llu attempts=%u\n",
                 consumed.load(), accepted.load(),
                 (unsigned long long)ring_drop_bytes,

@@ -171,6 +171,75 @@ int main(void) {
     empty.session = 1u;
     CHECK(CheeseburgerUsbLogDropNeedsReport(&empty, &zero, 2u) == 1);
 
+    /* R2.104: split lock failures while keeping the legacy aggregate maths. */
+    volatile uint64_t split_ring = 0u;
+    volatile uint64_t split_marker = 0u;
+    volatile uint64_t split_ring_lock = 2u;
+    volatile uint64_t split_marker_lock = 5u;
+    struct CheeseburgerUsbLogDropSnapshot split_snap;
+    struct CheeseburgerUsbLogDropReportState split_state = {};
+    CheeseburgerUsbLogDropSampleSplit(&split_ring, &split_marker,
+                                      &split_ring_lock, &split_marker_lock,
+                                      &split_snap);
+    CHECK(split_snap.lock_ring_bytes == 2u && split_snap.lock_marker_bytes == 5u);
+    CHECK(split_snap.lock_bytes == 7u && split_snap.total_bytes == 7u);
+    CHECK(split_snap.lock_split_valid == 1u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123461u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(NULL, &split_snap), NULL, &split_snap);
+    CHECK(n > 0u && field_u64(marker, "dlr=") == 2u &&
+          field_u64(marker, "dlm=") == 5u);
+    CHECK(field_u64(marker, "lock=") == 7u && field_u64(marker, "dl=") == 7u);
+    CheeseburgerUsbLogDropAcceptReport(&split_state, &split_snap, 7u);
+
+    split_marker_lock += 4u;
+    CheeseburgerUsbLogDropSampleSplit(&split_ring, &split_marker,
+                                      &split_ring_lock, &split_marker_lock,
+                                      &split_snap);
+    struct CheeseburgerUsbLogDropSnapshot split_previous;
+    CheeseburgerUsbLogDropPrevious(&split_state, &split_previous);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123462u, 7u, 0x020E87CAu,
+        CheeseburgerUsbLogDropCause(&split_previous, &split_snap),
+        &split_previous, &split_snap);
+    CHECK(n > 0u && field_u64(marker, "dl=") == 4u &&
+          field_u64(marker, "dlr=") == 0u && field_u64(marker, "dlm=") == 4u);
+    CheeseburgerUsbLogDropAcceptReport(&split_state, &split_snap, 7u);
+    CheeseburgerUsbLogDropPrevious(&split_state, &split_previous);
+
+    split_ring = 3u;
+    split_marker = 4u;
+    split_ring_lock += 6u;
+    split_marker_lock += 7u;
+    CheeseburgerUsbLogDropSampleSplit(&split_ring, &split_marker,
+                                      &split_ring_lock, &split_marker_lock,
+                                      &split_snap);
+    CHECK(split_snap.lock_bytes == 24u && split_snap.total_bytes == 31u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123463u, 7u, 0x020E87CAu,
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_RING |
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_MARKER |
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK,
+        &split_previous, &split_snap);
+    CHECK(n > 0u && field_u64(marker, "dlr=") == 6u &&
+          field_u64(marker, "dlm=") == 7u &&
+          field_u64(marker, "dl=") == 13u);
+    CHECK(strstr(marker, " dlr=") != NULL && strstr(marker, " dlm=") != NULL);
+    volatile uint64_t split_max_ring_lock = UINT64_MAX;
+    volatile uint64_t split_max_marker_lock = UINT64_MAX;
+    struct CheeseburgerUsbLogDropSnapshot split_max;
+    CheeseburgerUsbLogDropSampleSplit(&split_max_ring_lock, &split_max_marker_lock,
+                                      &split_max_ring_lock, &split_max_marker_lock,
+                                      &split_max);
+    CHECK(split_max.lock_ring_bytes == UINT64_MAX &&
+          split_max.lock_marker_bytes == UINT64_MAX &&
+          split_max.lock_bytes == UINT64_MAX &&
+          split_max.total_bytes == UINT64_MAX &&
+          split_max.lock_split_valid == 1u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), UINT64_MAX, UINT32_MAX, UINT32_MAX, 7u,
+        NULL, &split_max);
+    CHECK(n > 0u && n < sizeof(marker));
     puts("first changed header is R2102DROP marker: ok");
     puts("ring/marker/lock isolated and mixed: ok");
     puts("saturation and header clamp: ok");
