@@ -18,6 +18,7 @@ SPEC.loader.exec_module(MOD)
 
 RUN = next((path for path in (
     WORKSPACE / "img/ab-runs/r2110-return-w0-20270102",
+    Path("/Users/lss/ios16/r2110-return-w0x-20270102"),
     Path("/Users/lss/ios16/r2110-return-w0-20270102"),
 ) if path.is_dir()), WORKSPACE / "img/ab-runs/r2110-return-w0-20270102")
 
