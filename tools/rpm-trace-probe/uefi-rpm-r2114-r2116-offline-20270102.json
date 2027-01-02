@@ -210,18 +210,18 @@
       "gap": "same-boot instance identity, load range, and before/after TOC digest"
     },
     "NextMessageID": {
-      "reference_source": "usb_rpm.cpp:61-65 passes requests.nextMessageID(); RPMTransport.h:251-258 uses h.nextMessageID-1 then sends VERSION",
-      "write_time": "before exit, from the unique USB request producer; stored in cold record",
-      "meaning": "fresh message id origin for the next transport request",
+      "reference_source": "usb_rpm.cpp:61-65 passes requests.nextMessageID(); RPMTransport.h:251-258 sets messageID=h.nextMessageID-1 and sends VERSION(0,1,0); RPMTransport.h:318-340 increments it only when a later resource write(9,...) is built",
+      "write_time": "before exit, from the USB request producer; stored in cold record",
+      "meaning": "strict v3 record field. VERSION and OPEN do not consume it; it becomes the first resource-write wire id after the successful VERSION/OPEN handshake. It is not the resource id in the packet",
       "r2112_status": "UNKNOWN: R2.112 has REBS message_id=3, which is a different namespace and is not the cold record nextMessageID",
-      "gap": "producer's actual nextMessageID and cold record field"
+      "gap": "no local requests.nextMessageID source; NPA boundary counts and REBS message_id cannot substitute"
     },
     "SingleConsumer": {
-      "reference_source": "firmware_rpm_cold.h:73-80 enumerates Glink protocol handles and rejects more than one distinct protocol pointer",
+      "reference_source": "firmware_rpm_cold.h:73-81 enumerates Glink protocol handles and rejects only distinct protocol pointers; multiple handles may point at the same interface instance",
       "write_time": "during prepare, before cold record publication",
-      "meaning": "one observed Glink protocol/instance for this producer handoff",
-      "r2112_status": "UNKNOWN: no local handle enumeration or transport-owner trace",
-      "gap": "same-boot single protocol handle, runtime instance, and ownership record"
+      "meaning": "multiple handles are acceptable if their returned protocol pointer is the same. This does not identify a consumer name, prove predecessor exit, or prove there is one successor writer",
+      "r2112_status": "UNKNOWN: no local handle enumeration or protocol-instance trace",
+      "gap": "same-boot handle count plus returned protocol-instance identity; unique successor writer is a separate stronger claim"
     },
     "InitialVERSIONPrefix": {
       "reference_source": "RPMTransport.h:206-259 accepts only channel-1 VERSION/VERSION_ACK prefix; main CheeseburgerRpmColdHandshakeAdapter additionally rejects any prequeued VERSION_ACK",
@@ -236,7 +236,14 @@
       "meaning": "not the v3 40-byte cold path and must not be mixed with it",
       "r2112_status": "NOT APPLICABLE/UNKNOWN: no 48-byte live record in R2.112",
       "gap": "a separately identified v2 capture if that route is ever chosen"
+    },
+    "ResourceIDDomain": {
+      "reference_source": "RPMTransport.h:318-340 write(type,id,set,..) puts id in packet+20 and calls send(9,1,0,...); send(0,1,0) is VERSION and send(2,1,...) opens rpm_requests",
+      "write_time": "resource id exists only in later resource-write packets",
+      "meaning": "resource id is not a consumer id, handle id, message id, or field of the 40-byte cold record; VERSION/OPEN do not use it",
+      "r2112_status": "NOT APPLICABLE to cold handoff record",
+      "gap": "no resource request is authorized in this round"
     }
   },
-  "version_only_negotiation_decision": "BLOCKED: R2.112 supplies local EBS/W0/AP evidence only; no same-boot v3 cold producer record, instance/TOC immutability, unique consumer, nextMessageID, or RX-prefix freshness proof. Do not publish VERSION."
+  "version_only_negotiation_decision": "BLOCKED: R2.112 supplies local EBS/W0/AP evidence only; no same-boot v3 cold producer record, instance/TOC immutability, unique successor writer, producer-sourced nextMessageID, or RX-prefix freshness proof. Do not publish VERSION."
 }

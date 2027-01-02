@@ -50,16 +50,26 @@ def positive_candidate(nonce: int) -> dict:
         "toc_sha256_before": "11" * 32,
         "toc_sha256_after": "11" * 32,
         "toc_reference_sha256": "11" * 32,
-        "consumer_ids": ["apss"],
-        "protocol_handle_count": 1,
+        # sagit accepts multiple handles when they resolve to the same
+        # protocol instance; only distinct instances are rejected.
+        "protocol_handle_instances": ["glink-protocol-A", "glink-protocol-A"],
+        "protocol_handle_count": 2,
         "producer_next_message_id": 2,
+        "next_message_id_source": "requests_nextMessageID",
         "indices": {
             "tx_read": 0, "tx_write": 0, "rx_read": 0, "rx_write": 0,
         },
+        "fence_observed": True,
+        "fence_capture_point": "cold_finish",
         "producer_stopped_observed": True,
+        "producer_stopped_source": "usb_firmware_stop_after_requests_finish",
+        "requests_finish_observed": True,
         "efi_exit_stage": "ebs_success",
         "ebs_attempt": 1,
         "late_version_after_bind": False,
+        "post_handoff_rx_version": "version_request",
+        "predecessor_exit_proven": True,
+        "unique_successor_writer_proven": True,
         "rx_head": len(prefix),
         "rx_prefix": prefix,
     }
@@ -105,7 +115,8 @@ class R2116AcceptanceTests(unittest.TestCase):
         table = acceptance.sagit_contract_table()
         for key in ("ProducerStopped", "ResetFenced", "EFIExited",
                     "TOCAndInstanceUnchanged", "NextMessageID",
-                    "SingleConsumer", "InitialVERSIONPrefix", "V2LiveAdopt"):
+                    "SingleConsumer", "InitialVERSIONPrefix", "V2LiveAdopt",
+                    "ResourceIDDomain"):
             self.assertIn(key, table)
         self.assertIn("firmware_rpm_cold.h", table["ResetFenced"]["reference_source"])
         self.assertIn("not remote RPM reset", table["ResetFenced"]["meaning"])
@@ -125,10 +136,17 @@ class R2116AcceptanceTests(unittest.TestCase):
         self.assertTrue(candidate["efi_exited_direct_from_r2112"])
         self.assertTrue(candidate["toc_instance_unchanged_model"])
         self.assertTrue(candidate["next_message_id_model"])
-        self.assertTrue(candidate["single_consumer_model"])
         self.assertFalse(candidate["hardware_evidence_ready"])
         self.assertFalse(candidate["version_only_negotiation_review_ready"])
         self.assertFalse(report["version_only_negotiation_review_ready"])
+        self.assertTrue(candidate["version_only_contract_satisfied"])
+        self.assertTrue(candidate["sagit_protocol_handles_observed_model"])
+        self.assertTrue(candidate["unique_protocol_instance_model"])
+        self.assertFalse(candidate["unique_consumer_proven"])
+        self.assertEqual(candidate["protocol_handle_count"], 2)
+        self.assertFalse(candidate["resource_id_required_for_version"])
+        self.assertTrue(candidate["next_message_id_required_by_strict_v3_struct"])
+        self.assertFalse(candidate["next_message_id_consumed_by_version_open"])
 
     def test_candidate_negatives_cover_instance_consumer_and_freshness(self) -> None:
         base = positive_candidate(self.nonce)
@@ -143,11 +161,15 @@ class R2116AcceptanceTests(unittest.TestCase):
         self.assertFalse(row["logic_contract_satisfied"])
         self.assertIn("glink_runtime_instance_bound", row["blockers"])
 
-        duplicate_consumer = dict(
-            base, consumer_ids=["apss", "modem"], protocol_handle_count=2)
-        row = acceptance.evaluate_candidate(self.parsed, duplicate_consumer)
+        distinct_protocol_instances = dict(
+            base,
+            protocol_handle_instances=["glink-protocol-A", "glink-protocol-B"],
+            protocol_handle_count=2, consumer_ids=["apss"])
+        row = acceptance.evaluate_candidate(
+            self.parsed, distinct_protocol_instances)
         self.assertFalse(row["logic_contract_satisfied"])
-        self.assertIn("single_consumer_apss", row["blockers"])
+        self.assertIn("sagit_unique_protocol_instance", row["blockers"])
+        self.assertFalse(row["unique_consumer_proven"])
 
         ack_prefix = struct.pack("<II", (1 << 16) | 1, 0)
         prequeued_ack = dict(
@@ -167,7 +189,7 @@ class R2116AcceptanceTests(unittest.TestCase):
         nonzero_index["indices"]["tx_write"] = 64
         row = acceptance.evaluate_candidate(self.parsed, nonzero_index)
         self.assertFalse(row["logic_contract_satisfied"])
-        self.assertIn("local_fence_four_words_zero", row["blockers"])
+        self.assertIn("local_fence_at_cold_finish_observed", row["blockers"])
 
         v2 = dict(base, handoff_mode="live_v2")
         row = acceptance.evaluate_candidate(self.parsed, v2)
@@ -184,6 +206,11 @@ class R2116AcceptanceTests(unittest.TestCase):
         self.assertFalse(row["logic_contract_satisfied"])
         self.assertIn("producer_next_message_id_bound", row["blockers"])
 
+        boundary_next = dict(base, next_message_id_source="npa_count_boundary")
+        row = acceptance.evaluate_candidate(self.parsed, boundary_next)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertIn("producer_next_message_id_bound", row["blockers"])
+
         wrong_attempt = dict(base, ebs_attempt=2)
         row = acceptance.evaluate_candidate(self.parsed, wrong_attempt)
         self.assertFalse(row["logic_contract_satisfied"])
@@ -194,6 +221,49 @@ class R2116AcceptanceTests(unittest.TestCase):
         self.assertFalse(row["logic_contract_satisfied"])
         self.assertIn("late_version_after_bind_without_fresh_binding",
                       row["contradictions"])
+
+        missing_late = dict(base)
+        missing_late.pop("late_version_after_bind")
+        row = acceptance.evaluate_candidate(self.parsed, missing_late)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertFalse(row["checks"]["late_version_after_bind_known"])
+        self.assertFalse(row["checks"]["no_late_version_after_bind"])
+
+        missing_prefix = dict(base)
+        missing_prefix.pop("rx_prefix")
+        row = acceptance.evaluate_candidate(self.parsed, missing_prefix)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertIsNone(row["prefix"])
+        self.assertFalse(row["checks"]["rx_prefix_observed"])
+        self.assertFalse(row["checks"]["initial_version_prefix_well_formed"])
+
+        malformed_prefix = dict(base, rx_prefix_hex="not-hex", rx_head=0)
+        malformed_prefix.pop("rx_prefix", None)
+        row = acceptance.evaluate_candidate(self.parsed, malformed_prefix)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertIsNone(row["prefix"])
+        self.assertFalse(row["checks"]["rx_prefix_observed"])
+
+        observed_empty = dict(
+            base, rx_prefix="", rx_head=0,
+            post_handoff_rx_version="none")
+        row = acceptance.evaluate_candidate(self.parsed, observed_empty)
+        self.assertTrue(row["logic_contract_satisfied"], row)
+        self.assertEqual(row["prefix"]["bytes"], 0)
+        self.assertTrue(row["checks"]["rx_prefix_observed"])
+
+        later_only = dict(
+            base, fence_capture_point="post_ebs",
+            post_handoff_rx_version="version_request")
+        row = acceptance.evaluate_candidate(self.parsed, later_only)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertTrue(row["observed_four_words_zero_at_any_point"])
+        self.assertFalse(row["reset_fenced_is_local_only"])
+
+        missing_writer = dict(base, unique_successor_writer_proven=False)
+        row = acceptance.evaluate_candidate(self.parsed, missing_writer)
+        self.assertTrue(row["logic_contract_satisfied"], row)
+        self.assertFalse(row["version_only_contract_satisfied"])
 
     def test_caller_source_label_cannot_promote_offline_evidence(self) -> None:
         claimed = positive_candidate(self.nonce)

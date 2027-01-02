@@ -136,25 +136,42 @@ def sagit_contract_table() -> dict[str, dict[str, str]]:
         "NextMessageID": {
             "reference_source": (
                 "usb_rpm.cpp:61-65 passes requests.nextMessageID(); "
-                "RPMTransport.h:251-258 uses h.nextMessageID-1 then sends VERSION"
+                "RPMTransport.h:251-258 sets messageID=h.nextMessageID-1 and "
+                "sends VERSION(0,1,0); RPMTransport.h:318-340 increments it "
+                "only when a later resource write(9,...) is built"
             ),
-            "write_time": "before exit, from the unique USB request producer; stored in cold record",
-            "meaning": "fresh message id origin for the next transport request",
+            "write_time": "before exit, from the USB request producer; stored in cold record",
+            "meaning": (
+                "strict v3 record field. VERSION and OPEN do not consume it; "
+                "it becomes the first resource-write wire id after the successful "
+                "VERSION/OPEN handshake. It is not the resource id in the packet"
+            ),
             "r2112_status": (
                 "UNKNOWN: R2.112 has REBS message_id=3, which is a different "
                 "namespace and is not the cold record nextMessageID"
             ),
-            "gap": "producer's actual nextMessageID and cold record field",
+            "gap": (
+                "no local requests.nextMessageID source; NPA boundary counts and "
+                "REBS message_id cannot substitute"
+            ),
         },
         "SingleConsumer": {
             "reference_source": (
-                "firmware_rpm_cold.h:73-80 enumerates Glink protocol handles "
-                "and rejects more than one distinct protocol pointer"
+                "firmware_rpm_cold.h:73-81 enumerates Glink protocol handles "
+                "and rejects only distinct protocol pointers; multiple handles "
+                "may point at the same interface instance"
             ),
             "write_time": "during prepare, before cold record publication",
-            "meaning": "one observed Glink protocol/instance for this producer handoff",
-            "r2112_status": "UNKNOWN: no local handle enumeration or transport-owner trace",
-            "gap": "same-boot single protocol handle, runtime instance, and ownership record",
+            "meaning": (
+                "multiple handles are acceptable if their returned protocol "
+                "pointer is the same. This does not identify a consumer name, "
+                "prove predecessor exit, or prove there is one successor writer"
+            ),
+            "r2112_status": "UNKNOWN: no local handle enumeration or protocol-instance trace",
+            "gap": (
+                "same-boot handle count plus returned protocol-instance identity; "
+                "unique successor writer is a separate stronger claim"
+            ),
         },
         "InitialVERSIONPrefix": {
             "reference_source": (
@@ -173,6 +190,20 @@ def sagit_contract_table() -> dict[str, dict[str, str]]:
             "meaning": "not the v3 40-byte cold path and must not be mixed with it",
             "r2112_status": "NOT APPLICABLE/UNKNOWN: no 48-byte live record in R2.112",
             "gap": "a separately identified v2 capture if that route is ever chosen",
+        },
+        "ResourceIDDomain": {
+            "reference_source": (
+                "RPMTransport.h:318-340 write(type,id,set,..) puts id in packet+20 "
+                "and calls send(9,1,0,...); send(0,1,0) is VERSION and "
+                "send(2,1,...) opens rpm_requests"
+            ),
+            "write_time": "resource id exists only in later resource-write packets",
+            "meaning": (
+                "resource id is not a consumer id, handle id, message id, or "
+                "field of the 40-byte cold record; VERSION/OPEN do not use it"
+            ),
+            "r2112_status": "NOT APPLICABLE to cold handoff record",
+            "gap": "no resource request is authorized in this round",
         },
     }
 
@@ -429,14 +460,16 @@ def evaluate_candidate(parsed: dict[str, Any],
     }
     if not cold.get("valid"):
         blockers.append("cold_record_invalid_or_missing")
-        contradictions.extend(f"cold:{x}" for x in cold.get("issues", []))
+        if cold_bytes is not None:
+            contradictions.extend(f"cold:{x}" for x in cold.get("issues", []))
     usb_bytes = _payload(candidate, "usb_stop_record")
     usb = chain.parse_usb_stop(usb_bytes) if usb_bytes is not None else {
         "present": False, "valid": False, "issues": ["usb_stop_missing"],
     }
     if not usb.get("valid"):
         blockers.append("usb_stop_record_invalid_or_missing")
-        contradictions.extend(f"usb_stop:{x}" for x in usb.get("issues", []))
+        if usb_bytes is not None:
+            contradictions.extend(f"usb_stop:{x}" for x in usb.get("issues", []))
     cold_fields = cold.get("fields") or {}
     expected_nonce = header.get("boot_nonce")
     checks: dict[str, bool] = {}
@@ -461,45 +494,80 @@ def evaluate_candidate(parsed: dict[str, Any],
     toc_reference = candidate.get("toc_reference_sha256")
     checks["toc_unchanged_and_bound"] = bool(
         toc_before and toc_before == toc_after == toc_reference)
-    checks["single_consumer_apss"] = (
-        candidate.get("consumer_ids") == ["apss"] and
-        candidate.get("protocol_handle_count") == 1)
+    handles = candidate.get("protocol_handle_instances")
+    handle_count = candidate.get("protocol_handle_count")
+    handles_well_typed = (
+        isinstance(handles, list) and len(handles) > 0 and
+        all(isinstance(x, str) and bool(x) for x in handles))
+    checks["sagit_protocol_handles_observed"] = (
+        handles_well_typed and isinstance(handle_count, int) and
+        not isinstance(handle_count, bool) and handle_count == len(handles))
+    checks["sagit_unique_protocol_instance"] = (
+        handles_well_typed and len(set(handles)) == 1)
+    next_id_source = candidate.get("next_message_id_source")
     checks["producer_next_message_id_bound"] = bool(
         cold.get("valid") and candidate.get("producer_next_message_id") and
-        candidate.get("producer_next_message_id") == cold_fields.get("next_message_id"))
-    indices = candidate.get("indices") or {}
-    checks["local_fence_four_words_zero"] = (
+        candidate.get("producer_next_message_id") == cold_fields.get("next_message_id") and
+        next_id_source == "requests_nextMessageID")
+    indices = candidate.get("indices")
+    observed_four_words_zero = (
         isinstance(indices, dict) and all(
             indices.get(k) == 0 for k in
             ("tx_read", "tx_write", "rx_read", "rx_write")))
+    checks["local_fence_at_cold_finish_observed"] = (
+        observed_four_words_zero and
+        candidate.get("fence_observed") is True and
+        candidate.get("fence_capture_point") == "cold_finish")
     checks["producer_stopped_observed"] = (
-        candidate.get("producer_stopped_observed") is True and bool(usb.get("valid")))
+        candidate.get("producer_stopped_observed") is True and
+        candidate.get("producer_stopped_source") ==
+        "usb_firmware_stop_after_requests_finish" and
+        candidate.get("requests_finish_observed") is True and
+        bool(usb.get("valid")))
     checks["efi_exit_bound"] = bool(
         candidate.get("efi_exit_stage") == "ebs_success" and
         (inner.get("return_w0") or {}).get("valid") is True and
         candidate.get("ebs_attempt") ==
         (inner.get("return_w0") or {}).get("attempt"))
-    checks["no_late_version_after_bind"] = not bool(
-        candidate.get("late_version_after_bind"))
-    prefix_bytes = _payload(candidate, "rx_prefix") or b""
-    prefix = _prefix_summary(prefix_bytes)
-    checks["initial_version_prefix_well_formed"] = (
-        not prefix["issues"] and candidate.get("rx_head") == prefix["bytes"])
-    checks["no_prequeued_version_ack"] = prefix["version_acks"] == 0
+    late_version = candidate.get("late_version_after_bind")
+    checks["late_version_after_bind_known"] = isinstance(late_version, bool)
+    checks["no_late_version_after_bind"] = late_version is False
+    post_rx = candidate.get("post_handoff_rx_version")
+    checks["post_handoff_rx_version_known"] = post_rx in (
+        "none", "version_request", "version_ack")
+    checks["post_handoff_rx_version_not_ack"] = post_rx in (
+        "none", "version_request")
+    rx_prefix_present = (
+        "rx_prefix" in candidate or "rx_prefix_hex" in candidate)
+    prefix_bytes = _payload(candidate, "rx_prefix") if rx_prefix_present else None
+    prefix = (_prefix_summary(prefix_bytes) if prefix_bytes is not None else None)
+    checks["rx_prefix_observed"] = prefix is not None
+    rx_head = candidate.get("rx_head")
+    checks["initial_version_prefix_well_formed"] = bool(
+        prefix is not None and not prefix["issues"] and
+        isinstance(rx_head, int) and not isinstance(rx_head, bool) and
+        rx_head == prefix["bytes"])
+    checks["no_prequeued_version_ack"] = bool(
+        prefix is not None and prefix["version_acks"] == 0)
     checks["source_label_valid"] = candidate.get("source") in (
-        "simulation_only", "captured_same_boot")
+        "simulation_only", "captured_same_boot", "observed_local_only")
 
     for name, ok in checks.items():
         if not ok:
             blockers.append(name)
     if not checks["handoff_mode_cold_v3"]:
         contradictions.append("v2_live_adopt_mixed_with_v3_cold")
-    if "prequeued_version_ack" in prefix["issues"]:
+    if prefix is not None and "prequeued_version_ack" in prefix["issues"]:
         contradictions.append("prequeued_version_ack_not_fresh")
-    if "initial_version_invalid_frame" in prefix["issues"]:
+    if prefix is not None and "initial_version_invalid_frame" in prefix["issues"]:
         contradictions.append("initial_version_prefix_invalid")
-    if candidate.get("late_version_after_bind"):
+    if late_version is True:
         contradictions.append("late_version_after_bind_without_fresh_binding")
+    if post_rx == "version_ack":
+        contradictions.append("post_handoff_rx_version_ack_claim")
+    if (post_rx == "version_request" and prefix is not None and
+            prefix["version_requests"] == 0):
+        contradictions.append("post_handoff_version_not_present_in_observed_prefix")
 
     # A caller-supplied "captured_same_boot" label cannot create hardware
     # evidence.  A final hardware result needs a raw same-boot capture and an
@@ -507,6 +575,32 @@ def evaluate_candidate(parsed: dict[str, Any],
     source = candidate.get("source")
     simulation_only = source != "captured_same_boot"
     logic_ok = all(checks.values()) and not contradictions
+    version_only_required = {
+        "producer_stopped": checks["producer_stopped_observed"],
+        "efi_exit_bound": checks["efi_exit_bound"],
+        "local_fence_at_cold_finish": checks[
+            "local_fence_at_cold_finish_observed"],
+        "sagit_protocol_instance_unique": checks[
+            "sagit_unique_protocol_instance"],
+        "predecessor_exit_proven": candidate.get(
+            "predecessor_exit_proven") is True,
+        "unique_successor_writer_proven": candidate.get(
+            "unique_successor_writer_proven") is True,
+        "rx_prefix_observed": checks["rx_prefix_observed"],
+        "rx_prefix_well_formed": checks[
+            "initial_version_prefix_well_formed"],
+        "no_prequeued_version_ack": checks[
+            "no_prequeued_version_ack"],
+        "late_version_after_bind_known_false": (
+            checks["late_version_after_bind_known"] and
+            checks["no_late_version_after_bind"]),
+        "post_handoff_rx_version_known": checks[
+            "post_handoff_rx_version_known"],
+        "post_handoff_rx_version_not_ack": checks[
+            "post_handoff_rx_version_not_ack"],
+    }
+    version_only_ok = (
+        all(version_only_required.values()) and not contradictions)
     return {
         "present": True,
         "source": source,
@@ -515,15 +609,31 @@ def evaluate_candidate(parsed: dict[str, Any],
         "cold_record": cold,
         "usb_stop_record": usb,
         "prefix": prefix,
+        "protocol_handle_count": handle_count,
+        "protocol_handle_instances": handles,
+        "next_message_id_source": next_id_source,
         "blockers": sorted(set(blockers)),
         "contradictions": sorted(set(contradictions)),
         "producer_stopped_from_stop_record": checks["producer_stopped_observed"],
-        "reset_fenced_is_local_only": checks["local_fence_four_words_zero"],
+        "observed_four_words_zero_at_any_point": observed_four_words_zero,
+        "reset_fenced_is_local_only": checks[
+            "local_fence_at_cold_finish_observed"],
         "efi_exited_direct_from_r2112": checks["efi_exit_bound"],
         "toc_instance_unchanged_model": checks["toc_unchanged_and_bound"] and
                                         checks["glink_runtime_instance_bound"],
         "next_message_id_model": checks["producer_next_message_id_bound"],
-        "single_consumer_model": checks["single_consumer_apss"],
+        "sagit_protocol_handles_observed_model": checks[
+            "sagit_protocol_handles_observed"],
+        "unique_protocol_instance_model": checks[
+            "sagit_unique_protocol_instance"],
+        "unique_successor_writer_proven": candidate.get(
+            "unique_successor_writer_proven") is True,
+        "unique_consumer_proven": False,
+        "resource_id_required_for_version": False,
+        "next_message_id_required_by_strict_v3_struct": True,
+        "next_message_id_consumed_by_version_open": False,
+        "version_only_required_evidence": version_only_required,
+        "version_only_contract_satisfied": version_only_ok,
         "logic_contract_satisfied": logic_ok,
         "model_acceptance_ready": logic_ok,
         "hardware_evidence_ready": False,
@@ -551,8 +661,9 @@ def evaluate_evidence(parsed: dict[str, Any], *,
     report["version_only_negotiation_review_ready"] = False
     report["version_only_negotiation_decision"] = (
         "BLOCKED: R2.112 supplies local EBS/W0/AP evidence only; no same-boot "
-        "v3 cold producer record, instance/TOC immutability, unique consumer, "
-        "nextMessageID, or RX-prefix freshness proof. Do not publish VERSION."
+        "v3 cold producer record, instance/TOC immutability, unique successor "
+        "writer, producer-sourced nextMessageID, or RX-prefix freshness proof. "
+        "Do not publish VERSION."
     )
     return report
 
