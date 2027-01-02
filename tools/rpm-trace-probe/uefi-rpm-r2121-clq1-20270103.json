@@ -313,19 +313,19 @@
     "can_change": [
       "If two fresh TOC reads differ or AP-owned tx_write/rx_read move with local write count unchanged, one controlled CLQ1 window can falsify the clean local-quiescence hypothesis.",
       "If local write count is nonzero, TX is nonempty, or an observed prefix is malformed/prequeued VERSION_ACK, it can falsify the intended pre-local-write boundary.",
-      "A stable window confirms the two-read gate actually ran and distinguishes normal remote VERSION requests from stale ACK; those are review facts, not authorization."
+      "Synthetic fixtures only: the R2.121 core can classify a normal remote VERSION request versus a stale ACK. The actual R2.121 XNU patch passed false,false,nullptr,0, so a real capture could not make that distinction."
     ],
     "cannot_change": [
       "It cannot prove producer stop or that all in-flight callers exited while a callback is running.",
       "It cannot prove remote cleanup, ACK success, or global AP FIFO exclusivity.",
       "With the current RHE1-only A identity, NPA and USB image identity remain unknown.",
-      "With no separately reviewed bounded RX-prefix provider, PREFIX_OBSERVED remains false and C_COMPLETE stays false."
+      "The R2.121 XNU adapter passed false,false,nullptr,0 (corrected by R2.122); no payload provider existed. R2.122 keeps a non-empty queue with no provider unknown and records a stable zero queue only as index-derived emptiness with prefixObserved clear."
     ],
     "recommended_next": "Keep the implementation default-off in an isolated tree; do not package or boot until a reviewed identity source and bounded RX-prefix provider exist. First independently review whether the existing A/B-only RHE1 path can be extended without adding MMIO or changing USB lifecycle."
   },
   "remaining_blockers": [
     "No same-boot NPA runtime instance identity and USBConfigDxe image identity in RHE1; A remains incomplete and cannot reach ready_for_human_review.",
-    "No independently reviewed bounded RX-prefix read path; current CLQ1 always records prefixObserved=false, so C is incomplete/unknown.",
+    "No independently reviewed bounded RX-prefix read path. R2.121 always recorded prefixObserved=false; R2.122 separates derived queue zero from observed payload and keeps non-empty RX unknown without a provider.",
     "No mechanism proving producer stop, no proof that all in-flight UEFI callers exited, and no proof of remote reset or global AP FIFO exclusion.",
     "Full Mac XNU kernel build and runtime verification are not available on this Windows host; no candidate image was prepared."
   ],
@@ -344,5 +344,13 @@
     "existing_verified_a_image_sha256": "d363ff96c6252958572ddbc54b01a66633f7c3792fbec8aaa28f6ab2fd4aab89",
     "note": "No R2.121 boot image or boot-arg change was made; retain the previously verified A image and default branch."
   },
-  "report_sha256": "8f7ef47f89f46a3a47a566b6408b45b5028772c47188afd4979bb639d7f2569f"
+  "r2122_correction": {
+    "corrected_by": "R2.122",
+    "original_patch_call": "capturePreLocal(nonce, tick, false, false, nullptr, 0u, ...)",
+    "actual_r2121_limit": "The real XNU path always had prefixObserved=false and zero prefix bytes. It could not observe RX payload, prequeued VERSION_ACK, or a normal remote VERSION request.",
+    "synthetic_scope": "ACK/request classification in R2.121 existed only in synthetic host fixtures; it was not available to a real capture from the R2.121 patch.",
+    "r2122_response": "Replace pre-supplied prefix arguments with a readPrefix callback strictly between the two real AP-descriptor samples. Stable zero queue is index-derived with prefixObserved clear; non-empty queue without a reviewed provider stays unknown.",
+    "historical_hashes_note": "source_sha256 above records the R2.121 commit snapshot and is intentionally retained as historical; use the R2.122 review report for current source hashes."
+  },
+  "report_sha256": "b0e28b7a5b71c1f1a6d0bab2691bbc88ee6967e24aaec2706c47071fc3d7aa06"
 }

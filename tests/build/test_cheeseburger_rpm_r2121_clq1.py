@@ -51,9 +51,7 @@ def _record(*, boot_id: int = BOOT_ID, nonce: int = NONCE,
     if cflags is None:
         cflags = (q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
                   q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE |
-                  q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY | q.C_RX_EMPTY |
-                  q.C_PREFIX_OBSERVED | q.C_PREFIX_COMPLETE |
-                  q.C_PREFIX_NO_ACK)
+                  q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY | q.C_RX_DERIVED_ZERO)
     values = indices or {
         "tx_read_first": 0, "tx_write_first": 0,
         "rx_read_first": 0, "rx_write_first": 0,
@@ -62,21 +60,39 @@ def _record(*, boot_id: int = BOOT_ID, nonce: int = NONCE,
     }
     toc_digest = bytes(range(1, 33))
     prefix_len = len(prefix) if prefix_length is None else prefix_length
+    observed = bool(cflags & q.C_PREFIX_OBSERVED)
+    source_mask = 0xFF if observed else 0xBF
+    tx_pending = (int(values["tx_write_first"]) - int(values["tx_read_first"])) % tx_length
+    rx_queued_first = (int(values["rx_write_first"]) - int(values["rx_read_first"])) % rx_length
+    rx_queued_second = (int(values["rx_write_second"]) - int(values["rx_read_second"])) % rx_length
+    ap_changed = (values["tx_write_first"] != values["tx_write_second"] or
+                  values["rx_read_first"] != values["rx_read_second"])
+    peer_changed = (values["tx_read_first"] != values["tx_read_second"] or
+                    values["rx_write_first"] != values["rx_write_second"])
     struct.pack_into("<I", raw, q.OFF["magic"], q.MAGIC)
     struct.pack_into("<HH", raw, q.OFF["version"], q.VERSION, q.HEADER_BYTES)
     struct.pack_into("<I", raw, q.OFF["total_size"], q.RECORD_BYTES)
     top_flags = q.FLAG_A | q.FLAG_B_COPY | q.FLAG_C_RECORDED | q.FLAG_SEALED
-    required_for_complete = (
+    common = (
         q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
-        q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE | q.C_LOCAL_OPS_ZERO |
-        q.C_TX_EMPTY | q.C_PREFIX_OBSERVED | q.C_PREFIX_COMPLETE |
-        q.C_PREFIX_NO_ACK
+        q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE | q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY
     )
-    if (cflags & required_for_complete) == required_for_complete:
+    observed_complete = (
+        observed and (cflags & q.C_PREFIX_COMPLETE) and
+        (cflags & q.C_PREFIX_NO_ACK) and rx_queued_first > 0 and
+        rx_queued_first == rx_queued_second and not peer_changed and
+        not ap_changed and tx_pending == 0
+    )
+    derived_zero_complete = (
+        not observed and bool(cflags & q.C_RX_DERIVED_ZERO) and
+        rx_queued_first == 0 and rx_queued_second == 0 and
+        not peer_changed and not ap_changed and tx_pending == 0
+    )
+    if (cflags & common) == common and (observed_complete or derived_zero_complete):
         top_flags |= q.FLAG_C_COMPLETE
     struct.pack_into("<I", raw, q.OFF["flags"], top_flags)
     struct.pack_into("<I", raw, q.OFF["failure"], 0)
-    struct.pack_into("<I", raw, q.OFF["source_mask"], 0xFF)
+    struct.pack_into("<I", raw, q.OFF["source_mask"], source_mask)
     struct.pack_into("<Q", raw, q.OFF["boot_nonce"], nonce)
     struct.pack_into("<Q", raw, q.OFF["boot_id"], boot_id)
     struct.pack_into("<I", raw, q.OFF["attempt"], attempt)
@@ -100,7 +116,8 @@ def _record(*, boot_id: int = BOOT_ID, nonce: int = NONCE,
     struct.pack_into("<I", raw, q.OFF["prefix_length"], prefix_len)
     if prefix:
         raw[q.PREFIX_OFFSET:q.PREFIX_OFFSET + len(prefix)] = prefix
-    raw[q.OFF["prefix_sha"]:q.OFF["prefix_sha"] + 32] = __import__("hashlib").sha256(prefix).digest()
+    if observed:
+        raw[q.OFF["prefix_sha"]:q.OFF["prefix_sha"] + 32] = __import__("hashlib").sha256(prefix).digest()
     struct.pack_into("<I", raw, q.OFF["crc32"], zlib.crc32(raw[:q.CRC_OFFSET]) & 0xFFFFFFFF)
     return bytes(raw)
 
@@ -175,7 +192,7 @@ class R2121Clq1Tests(unittest.TestCase):
         if self.compiler is None:
             self.skipTest("host C++ compiler unavailable")
         source = ROOT / "tests/macos/cheeseburger_rpm_local_quiescence.cpp"
-        with tempfile.TemporaryDirectory(prefix="r2121-core-") as td:
+        with tempfile.TemporaryDirectory(prefix="r2122-core-") as td:
             exe = Path(td) / ("r2121.exe" if os.name == "nt" else "r2121")
             cmd = [*self.compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                    "-I", str(ROOT / "drivers/CheeseburgerInput"),
@@ -187,7 +204,39 @@ class R2121Clq1Tests(unittest.TestCase):
             self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
             rp = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(rp.returncode, 0, rp.stdout + rp.stderr)
-            self.assertIn("R2.121 CLQ1 host core passed", rp.stdout)
+            self.assertIn("R2.122 CLQ1 host core passed", rp.stdout)
+            # Same C++ production record builders are consumed by the Python
+            # parser.  The empty RX queue must remain derived-zero without a
+            # payload observation; a wrapped non-empty queue must be observed
+            # and bracketed; a stale ACK must remain falsified.
+            expectations = {
+                "--emit-derived-zero": (True, False, None),
+                "--emit-normal-request": (False, True, None),
+                "--emit-ack": (False, True, "prequeued_version_ack"),
+            }
+            for option, (derived, observed, blocker) in expectations.items():
+                ep = subprocess.run([str(exe), option], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(ep.returncode, 0, ep.stdout + ep.stderr)
+                raw = bytes.fromhex(ep.stdout.strip())
+                parsed = q.parse_record(raw)
+                self.assertTrue(parsed["format_valid"], (option, parsed["issues"]))
+                result = q.assess_record(
+                    raw, expected_boot_id=parsed["boot_id"],
+                    expected_nonce=NONCE, expected_attempt=ATTEMPT,
+                    source_kind="record_only")
+                self.assertEqual(result["rx_evidence"]["derived_queue_zero"], derived)
+                self.assertEqual(result["rx_evidence"]["payload_observed"], observed)
+                if blocker is None:
+                    self.assertFalse(any(
+                        name.startswith("c_") or name.startswith("rx_")
+                        for name in result["blockers"]), (option, result["blockers"]))
+                else:
+                    self.assertEqual(result["classification"], "falsified")
+                    self.assertIn(blocker, result["blockers"])
+                # The current RHE1-only producer never fabricates NPA/USB A identity.
+                self.assertIn("a_npa_instance_missing", result["blockers"])
+                self.assertIn("a_usb_image_missing", result["blockers"])
 
     def test_xnu_adapter_compiles_with_host_stubs(self):
         if self.compiler is None:
@@ -213,6 +262,8 @@ class R2121Clq1Tests(unittest.TestCase):
                                      expected_nonce=NONCE, expected_attempt=ATTEMPT,
                                      source_kind="synthetic_only")
         self.assertEqual(assessment["classification"], "ready_for_human_review")
+        self.assertTrue(assessment["rx_evidence"]["derived_queue_zero"])
+        self.assertFalse(assessment["rx_evidence"]["payload_observed"])
         self.assertFalse(assessment["source_is_real_capture"])
         self.assertFalse(assessment["version_send_authorized"])
         self.assertFalse(assessment["production_gate_changed"])
@@ -247,38 +298,94 @@ class R2121Clq1Tests(unittest.TestCase):
 
     def test_prefix_ack_normal_request_wrap_and_missing(self):
         ack = struct.pack("<II", 1 | (1 << 16), 0)
-        ack_flags = (q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
-                     q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE | q.C_LOCAL_OPS_ZERO |
-                     q.C_TX_EMPTY | q.C_PREFIX_OBSERVED | q.C_PREQUEUED_ACK)
-        ack_record = _record(cflags=ack_flags, prefix=ack,
-                             indices={"tx_read_first": 0, "tx_write_first": 0,
-                                      "rx_read_first": 0, "rx_write_first": 8,
-                                      "tx_read_second": 0, "tx_write_second": 0,
-                                      "rx_read_second": 0, "rx_write_second": 8})
+        request = struct.pack("<II", 0 | (1 << 16), 0)
+        wrap_indices = {
+            "tx_read_first": 0, "tx_write_first": 0,
+            "rx_read_first": 0x6F0, "rx_write_first": 8,
+            "tx_read_second": 0, "tx_write_second": 0,
+            "rx_read_second": 0x6F0, "rx_write_second": 8,
+        }
+        common = (q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
+                  q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE |
+                  q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY)
+
+        ack_flags = common | q.C_PREFIX_OBSERVED | q.C_PREQUEUED_ACK
+        ack_record = _record(cflags=ack_flags, prefix=ack + request,
+                             indices=wrap_indices)
         ack_result = q.assess_record(ack_record, source_kind="synthetic_only")
         self.assertEqual(ack_result["classification"], "falsified")
         self.assertIn("prequeued_version_ack", ack_result["blockers"])
+        self.assertTrue(ack_result["rx_evidence"]["payload_observed"])
 
-        req = struct.pack("<II", 0 | (1 << 16), 0)
-        req_flags = (q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
-                     q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE | q.C_LOCAL_OPS_ZERO |
-                     q.C_TX_EMPTY | q.C_PREFIX_OBSERVED | q.C_PREFIX_COMPLETE |
+        req_flags = (common | q.C_PREFIX_OBSERVED | q.C_PREFIX_COMPLETE |
                      q.C_PREFIX_NO_ACK | q.C_PEER_VERSION_REQUEST)
-        req_indices = {"tx_read_first": 0x6F0, "tx_write_first": 0x6F0,
-                       "rx_read_first": 0x6F0, "rx_write_first": 0,
-                       "tx_read_second": 0x6F0, "tx_write_second": 0x6F0,
-                       "rx_read_second": 0x6F0, "rx_write_second": 0}
-        req_record = _record(cflags=req_flags, prefix=req, indices=req_indices)
+        req_record = _record(cflags=req_flags, prefix=request + request,
+                             indices=wrap_indices)
         req_result = q.assess_record(req_record, source_kind="synthetic_only")
         self.assertEqual(req_result["classification"], "ready_for_human_review", req_result)
         self.assertNotIn("prequeued_version_ack", req_result["blockers"])
+        self.assertTrue(req_result["rx_evidence"]["payload_observed"])
+        self.assertFalse(req_result["rx_evidence"]["derived_queue_zero"])
 
-        unknown_flags = q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE | \
-            q.C_DESC1 | q.C_DESC2 | q.C_AP_STABLE | q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY
-        unknown = _record(cflags=unknown_flags, prefix=b"", prefix_length=0)
-        unknown_result = q.assess_record(unknown, source_kind="synthetic_only")
-        self.assertEqual(unknown_result["classification"], "insufficient_evidence")
-        self.assertIn("c_prefix_observed_missing", unknown_result["blockers"])
+        # Non-empty RX without a reviewed prefix provider is unknown, not empty.
+        missing = _record(cflags=common, prefix=b"", prefix_length=0,
+                          indices=wrap_indices)
+        missing_result = q.assess_record(missing, source_kind="synthetic_only")
+        self.assertEqual(missing_result["classification"], "insufficient_evidence")
+        self.assertIn("c_prefix_observed_missing", missing_result["blockers"])
+
+        # Derived-zero is a separate state and may complete only at queue zero.
+        empty_flags = common | q.C_RX_DERIVED_ZERO
+        empty = _record(cflags=empty_flags, prefix=b"")
+        empty_result = q.assess_record(empty, source_kind="synthetic_only")
+        self.assertEqual(empty_result["classification"], "ready_for_human_review")
+        self.assertTrue(empty_result["rx_evidence"]["derived_queue_zero"])
+        self.assertFalse(empty_result["rx_evidence"]["payload_observed"])
+
+        # A false payload-observation flag for an empty queue is a contradiction.
+        fake_observed = _record(
+            cflags=common | q.C_PREFIX_OBSERVED | q.C_PREFIX_COMPLETE |
+                   q.C_PREFIX_NO_ACK,
+            prefix=b"")
+        fake_observed_result = q.assess_record(fake_observed,
+                                                source_kind="synthetic_only")
+        self.assertEqual(fake_observed_result["classification"], "falsified")
+        self.assertIn("rx_prefix_observed_for_empty_queue",
+                      fake_observed_result["blockers"])
+
+        # Derived-zero for a non-empty queue is also a contradiction.
+        fake_zero = _record(cflags=empty_flags, indices=wrap_indices)
+        fake_zero_result = q.assess_record(fake_zero, source_kind="synthetic_only")
+        self.assertEqual(fake_zero_result["classification"], "falsified")
+        self.assertIn("rx_derived_zero_for_nonempty_queue",
+                      fake_zero_result["blockers"])
+
+        # Both flags at once cannot be repaired by an otherwise valid prefix.
+        both = _record(cflags=empty_flags | q.C_PREFIX_OBSERVED |
+                              q.C_PREFIX_COMPLETE | q.C_PREFIX_NO_ACK,
+                       prefix=request + request, indices=wrap_indices)
+        both_result = q.assess_record(both, source_kind="synthetic_only")
+        self.assertEqual(both_result["classification"], "falsified")
+        self.assertIn("rx_derived_zero_and_prefix_observed_conflict",
+                      both_result["blockers"])
+
+    def test_peer_change_during_prefix_window_is_not_ready(self):
+        request = struct.pack("<II", 0 | (1 << 16), 0)
+        indices = {
+            "tx_read_first": 0, "tx_write_first": 0,
+            "rx_read_first": 0x6F0, "rx_write_first": 0,
+            "tx_read_second": 0, "tx_write_second": 0,
+            "rx_read_second": 0x6F0, "rx_write_second": 8,
+        }
+        flags = (q.C_TOC1 | q.C_TOC2 | q.C_TOC_STRUCTURAL | q.C_TOC_STABLE |
+                 q.C_DESC1 | q.C_DESC2 | q.C_PEER_MOVED |
+                 q.C_LOCAL_OPS_ZERO | q.C_TX_EMPTY | q.C_PREFIX_OBSERVED |
+                 q.C_PREFIX_COMPLETE | q.C_PREFIX_NO_ACK)
+        record = _record(cflags=flags, prefix=request, indices=indices)
+        result = q.assess_record(record, source_kind="synthetic_only")
+        self.assertEqual(result["classification"], "insufficient_evidence")
+        self.assertIn("peer_owned_index_changed_during_window",
+                      result["blockers"])
 
     def test_ap_owned_change_falsifies_but_peer_change_is_not_ready(self):
         changed = _record(indices={
@@ -413,6 +520,9 @@ class R2121Clq1Tests(unittest.TestCase):
                              patched.index("static bool gRpmDescPostEbsAttempted")]
             self.assertNotIn("gRpmDescLayoutKnown", helper)
             self.assertIn("capturePreLocal", helper)
+            self.assertIn("auto readPrefix", helper)
+            self.assertNotIn("false, false, nullptr, 0u", helper)
+            self.assertIn("kCFlagRxDerivedZero", helper)
             self.assertIn('if (descExact && strcmp(phase, "prelocal") == 0)', patched)
             self.assertEqual((target / "CheeseburgerRpmLocalQuiescenceCore.h").is_file(), True)
             self.assertEqual((target / "CheeseburgerRpmLocalQuiescenceXnu.h").is_file(), True)

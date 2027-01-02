@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the default-off R2.121 CLQ1 XNU diagnostic into an isolated tree.
+"""Install the default-off R2.122 CLQ1 XNU diagnostic into an isolated tree.
 
 The target must be a separate UniXNU source tree.  This script copies the two
 pure host-testable headers, adds one include, and inserts the CLQ1 helper and
@@ -47,16 +47,23 @@ CLQ1_HELPER = r'''static void w1RpmClq1PreLocalLocked(uint64_t nonce)
         return out;
     };
     /*
-     * No RX-prefix provider has been proven safe.  The adapter therefore
-     * records prefix=unobserved instead of treating missing bytes as empty.
-     * CaptureC invokes readToc twice and readDesc twice; neither callback
-     * reuses the cached descriptor layout or writes an index.
+     * No RX-prefix provider has been proven safe.  CaptureC invokes this
+     * callback only between the two real AP-descriptor samples when the first
+     * sample derives a non-empty aligned queue.  Returning the default
+     * observation performs no MMIO and records unavailable, never an
+     * observed empty payload.  A stable zero queue is recorded separately as
+     * kCFlagRxDerivedZero without setting PrefixObserved.
      */
+    auto readPrefix = [](const cheeseburger_rpm_local_quiescence::
+                             PrefixReadRequest &)
+        -> cheeseburger_rpm_local_quiescence::PrefixObservation {
+        cheeseburger_rpm_local_quiescence::PrefixObservation out = {};
+        return out;
+    };
     cheeseburger_rpm_local_quiescence_io::capturePreLocal(
         nonce,
         static_cast<uint64_t>(mach_absolute_time()),
-        false, false, nullptr, 0u,
-        readLocalOps, readToc, readDesc);
+        readLocalOps, readToc, readDesc, readPrefix);
 }
 
 '''
@@ -87,7 +94,7 @@ def main() -> int:
 
     text = normalize(source)
     if "w1RpmClq1PreLocalLocked" in text:
-        raise SystemExit("tree already contains the R2.121 CLQ1 XNU patch")
+        raise SystemExit("tree already contains the R2.122 CLQ1 XNU patch")
     if "gRpmDescLayoutKnown" not in text:
         raise SystemExit("target does not contain the reviewed Native descriptor gate")
 
@@ -118,7 +125,7 @@ def main() -> int:
         "CLQ1 prelocal call insertion",
     )
     source.write_text(text, encoding="utf-8", newline="\n")
-    print("R2121_CLQ1_XNU_PATCH_OK")
+    print("R2122_CLQ1_XNU_PATCH_OK")
     return 0
 
 

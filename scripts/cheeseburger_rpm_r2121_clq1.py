@@ -21,7 +21,7 @@ import zlib
 from typing import Any
 
 SCHEMA = 1
-ROUND = "R2.121"
+ROUND = "R2.122"
 RECORD_BYTES = 640
 HEADER_BYTES = 0x60
 CRC_OFFSET = 0x278
@@ -87,7 +87,10 @@ C_AP_STABLE = 1 << 6
 C_LOCAL_OPS_ZERO = 1 << 7
 C_TX_EMPTY = 1 << 8
 C_PEER_MOVED = 1 << 9
-C_RX_EMPTY = 1 << 10
+C_RX_DERIVED_ZERO = 1 << 10
+# Backward source alias for the unchanged wire bit.  Semantics are derived
+# empty, not an observed zero-length payload.
+C_RX_EMPTY = C_RX_DERIVED_ZERO
 C_PREFIX_OBSERVED = 1 << 11
 C_PREFIX_COMPLETE = 1 << 12
 C_PREFIX_NO_ACK = 1 << 13
@@ -114,6 +117,7 @@ FAIL = {
     14: "prefix-unavailable", 15: "prefix-truncated",
     16: "prefix-length", 17: "prefix-capacity",
     18: "prefix-malformed", 19: "prequeued-ack", 20: "peer-moved",
+    21: "prefix-read-failed",
 }
 
 FALSIFIER_FAILURES = {
@@ -131,6 +135,7 @@ INSUFFICIENT_FAILURES = {
     11: "local_write_ops_nonzero", 14: "rx_prefix_not_observed",
     15: "rx_prefix_truncated", 16: "rx_prefix_length_mismatch",
     17: "rx_prefix_capacity_exceeded", 20: "peer_owned_movement_non_atomic",
+    21: "rx_prefix_read_failed",
 }
 
 
@@ -293,7 +298,7 @@ def assess_record(
     if int(v["ebs_status"]) != 0:
         add("falsified", "ebs_status_nonzero", str(v["ebs_status"]))
 
-    required_c = (
+    common_required_c = (
         (C_TOC1, "c_toc1_missing"), (C_TOC2, "c_toc2_missing"),
         (C_TOC_STRUCTURAL, "c_toc_structural_missing"),
         (C_TOC_STABLE, "c_toc_stable_missing"),
@@ -301,15 +306,12 @@ def assess_record(
         (C_AP_STABLE, "c_ap_stable_missing"),
         (C_LOCAL_OPS_ZERO, "c_local_ops_zero_missing"),
         (C_TX_EMPTY, "c_tx_empty_missing"),
-        (C_PREFIX_OBSERVED, "c_prefix_observed_missing"),
-        (C_PREFIX_COMPLETE, "c_prefix_complete_missing"),
-        (C_PREFIX_NO_ACK, "c_prefix_no_ack_missing"),
     )
-    for bit, name in required_c:
+    for bit, name in common_required_c:
         if not (cf & bit):
             add("insufficient_evidence", name)
     if int(v["local_write_ops"]) != 0:
-        add("falsified", "local_write_ops_nonzero", str(v["local_write_ops"]))
+        add("falsified", "local_write_ops_nonzero", str(int(v["local_write_ops"])))
     if cf & C_PREQUEUED_ACK:
         add("falsified", "prequeued_version_ack")
     if cf & C_PREFIX_MALFORMED:
@@ -332,15 +334,22 @@ def assess_record(
         limit = tx_len if name.startswith("tx") else rx_len
         if limit == 0 or value >= limit or (value & 7) != 0:
             add("falsified", "ap_index_out_of_bounds_or_unaligned", f"{name}={value}")
+
+    rx_queued: int | None = None
+    tx_pending: int | None = None
+    ap_changed = False
+    peer_changed = False
     if tx_len > 0 and rx_len > 0:
         tx_pending = (int(v["tx_write_first"]) - int(v["tx_read_first"])) % tx_len
         rx_queued_first = (int(v["rx_write_first"]) - int(v["rx_read_first"])) % rx_len
         rx_queued_second = (int(v["rx_write_second"]) - int(v["rx_read_second"])) % rx_len
+        rx_queued = rx_queued_first
         if tx_pending != 0:
             add("falsified", "preexisting_tx_pending", f"{tx_pending} bytes")
+            if cf & C_TX_EMPTY:
+                add("falsified", "c_tx_empty_contradiction")
         if rx_queued_first != rx_queued_second:
             add("insufficient_evidence", "rx_queue_changed_during_window")
-        rx_queued = rx_queued_first
         if rx_queued > PREFIX_CAPACITY:
             add("insufficient_evidence", "rx_queue_exceeds_prefix_capacity", str(rx_queued))
         ap_changed = (int(v["tx_write_first"]) != int(v["tx_write_second"]) or
@@ -349,46 +358,117 @@ def assess_record(
                         int(v["rx_write_first"]) != int(v["rx_write_second"]))
         if ap_changed:
             add("falsified", "ap_owned_index_changed_without_local_ops")
+            if cf & C_AP_STABLE:
+                add("falsified", "c_ap_stable_contradiction")
         if peer_changed:
             add("insufficient_evidence", "peer_owned_index_changed_during_window")
-        if int(v["prefix_length"]) != rx_queued:
-            add("insufficient_evidence", "rx_prefix_length_mismatch",
-                f"len={v['prefix_length']} queued={rx_queued}")
-        if int(v["prefix_length"]) <= PREFIX_CAPACITY:
-            prefix_bytes = bytes.fromhex(v["prefix_hex"])[:int(v["prefix_length"])]
-            if sha256(prefix_bytes) != v["prefix_sha256"]:
+
+    observed = bool(cf & C_PREFIX_OBSERVED)
+    derived_zero = bool(cf & C_RX_DERIVED_ZERO)
+    prefix_complete = bool(cf & C_PREFIX_COMPLETE)
+    prefix_no_ack = bool(cf & C_PREFIX_NO_ACK)
+    prefix_len = int(v["prefix_length"])
+    prefix_hex = bytes.fromhex(v["prefix_hex"])
+    prefix_digest = v["prefix_sha256"]
+    zero_digest = "00" * 32
+    prefix_has_data = prefix_len != 0 or prefix_digest != zero_digest or any(prefix_hex)
+    observed_complete_ok = False
+    derived_zero_ok = False
+
+    if observed and derived_zero:
+        add("falsified", "rx_derived_zero_and_prefix_observed_conflict")
+    if observed:
+        if not (source & SOURCE_RX_PREFIX):
+            add("insufficient_evidence", "rx_prefix_source_mask_missing")
+    elif prefix_has_data:
+        add("falsified", "rx_prefix_payload_without_observed_flag")
+    if not observed and (prefix_complete or prefix_no_ack):
+        add("falsified", "rx_prefix_completion_without_observation")
+
+    if derived_zero:
+        if prefix_complete or prefix_no_ack:
+            add("falsified", "rx_derived_zero_claims_payload_processing")
+        if prefix_has_data:
+            add("falsified", "rx_derived_zero_has_payload_bytes")
+        if rx_queued is None:
+            add("insufficient_evidence", "rx_queue_not_derivable")
+        elif rx_queued != 0:
+            add("falsified", "rx_derived_zero_for_nonempty_queue", str(rx_queued))
+        elif not observed:
+            derived_zero_ok = True
+
+    if observed:
+        if not prefix_complete:
+            add("insufficient_evidence", "c_prefix_complete_missing")
+        if not prefix_no_ack:
+            add("insufficient_evidence", "c_prefix_no_ack_missing")
+        if prefix_len > PREFIX_CAPACITY:
+            add("insufficient_evidence", "rx_prefix_length_out_of_range", str(prefix_len))
+        else:
+            prefix_bytes = prefix_hex[:prefix_len]
+            if any(prefix_hex[prefix_len:]):
+                add("falsified", "rx_prefix_hidden_bytes_present")
+            if sha256(prefix_bytes) != prefix_digest:
                 add("falsified", "rx_prefix_digest_mismatch")
-            if (len(prefix_bytes) & 7) != 0:
+            if (prefix_len & 7) != 0:
                 add("falsified", "rx_prefix_not_frame_aligned")
+            malformed = False
+            saw_ack = False
             for offset in range(0, len(prefix_bytes) - 7, 8):
                 word0, word1 = struct.unpack_from("<II", prefix_bytes, offset)
                 version = word0 >> 16
                 command = word0 & 0xFFFF
                 if version != 1 or command > 1 or (command == 1 and word1 != 0):
                     add("falsified", "rx_prefix_malformed_frame", f"off={offset}")
+                    malformed = True
                 elif command == 1:
                     add("falsified", "prequeued_version_ack", f"off={offset}")
+                    saw_ack = True
+            if rx_queued is None:
+                add("insufficient_evidence", "rx_queue_not_derivable")
+            elif rx_queued == 0:
+                add("falsified", "rx_prefix_observed_for_empty_queue")
+            else:
+                if prefix_len != rx_queued:
+                    add("insufficient_evidence", "rx_prefix_length_mismatch",
+                        f"len={prefix_len} queued={rx_queued}")
+                if (prefix_complete and prefix_no_ack and prefix_len == rx_queued and
+                        not malformed and not saw_ack and not peer_changed and
+                        not (cf & C_PREQUEUED_ACK) and not (cf & C_PREFIX_MALFORMED)):
+                    observed_complete_ok = True
+    elif not derived_zero:
+        if rx_queued is None:
+            add("insufficient_evidence", "rx_queue_not_derivable")
+        elif rx_queued == 0:
+            add("insufficient_evidence", "c_rx_derived_zero_missing")
+        else:
+            add("insufficient_evidence", "c_prefix_observed_missing")
 
     if v["toc_sha256"] != v["toc_second_sha256"]:
         add("falsified", "toc_digest_mismatch")
-    if (v["toc_sha256"] == "00" * 32 or
-            ((cf & C_TOC2) and v["toc_second_sha256"] == "00" * 32)):
+    if (v["toc_sha256"] == zero_digest or
+            ((cf & C_TOC2) and v["toc_second_sha256"] == zero_digest)):
         add("insufficient_evidence", "toc_digest_missing")
     if not ((flags & FLAG_A) and (flags & FLAG_B_COPY)):
         add("insufficient_evidence", "a_or_b_presence_flag_missing")
     if not (flags & FLAG_C_RECORDED):
         add("insufficient_evidence", "c_not_recorded")
+
+    common_mask = 0
+    for bit, _name in common_required_c:
+        common_mask |= bit
+    complete_logic = derived_zero_ok or observed_complete_ok
     if (flags & FLAG_C_COMPLETE) and not (
-            (cf & C_TOC_STABLE) and (cf & C_AP_STABLE) and
-            (cf & C_PREFIX_COMPLETE)):
+            (cf & common_mask) == common_mask and complete_logic and
+            not peer_changed and not ap_changed):
         add("falsified", "complete_flag_inconsistent_with_c_flags")
+    if (flags & FLAG_C_COMPLETE) and failure != 0:
+        add("falsified", "complete_record_with_nonzero_failure", str(failure))
 
     for bit in (SOURCE_RHE1_A, SOURCE_RHE1_B, SOURCE_TOC_FIRST,
                 SOURCE_TOC_SECOND, SOURCE_DESC_FIRST, SOURCE_DESC_SECOND):
         if not (source & bit):
             add("insufficient_evidence", f"source_mask_missing_0x{bit:02x}")
-    if (cf & C_PREFIX_OBSERVED) and not (source & SOURCE_RX_PREFIX):
-        add("insufficient_evidence", "rx_prefix_source_mask_missing")
 
     if expected_boot_id is not None and int(v["boot_id"]) != int(expected_boot_id):
         add("falsified", "boot_id_binding_mismatch")
@@ -427,6 +507,13 @@ def _assessment(v: dict[str, Any], issues: list[dict[str, Any]],
         },
         "source_kind": source_kind, "source_is_real_capture": False,
         "source_label_only": True,
+        "rx_evidence": {
+            "derived_queue_zero": bool(int(v.get("c_flags", 0)) & C_RX_DERIVED_ZERO),
+            "payload_observed": bool(int(v.get("c_flags", 0)) & C_PREFIX_OBSERVED),
+            "prefix_complete": bool(int(v.get("c_flags", 0)) & C_PREFIX_COMPLETE),
+            "prefix_no_ack": bool(int(v.get("c_flags", 0)) & C_PREFIX_NO_ACK),
+            "prefix_length": v.get("prefix_length"),
+        },
         "captured_material_ready_for_human_review": False,
         "hardware_handoff_ready": False, "version_send_authorized": False,
         "open_authorized": False, "resource_vote_authorized": False,
@@ -440,7 +527,8 @@ def _assessment(v: dict[str, Any], issues: list[dict[str, Any]],
             "CLQ1 is diagnostic evidence only; it never authorizes VERSION/OPEN or R3.",
             "Stable indices and a clean prefix do not prove global AP FIFO exclusion.",
             "A normal remote VERSION request is not a VERSION_ACK.",
-            "Absent RX-prefix observation remains unknown, never an observed empty prefix.",
+            "Derived queue zero is index arithmetic only; payload is unread and prefixObserved stays false.",
+            "Non-empty RX without a reviewed read-only prefix provider remains unknown, never empty.",
             "B post-EBS success and copy-only flags do not prove producer stop.",
         ],
     }

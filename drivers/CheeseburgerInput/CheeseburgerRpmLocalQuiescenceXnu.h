@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// R2.121 default-off XNU adapter for the 640-byte CLQ1 record.
+// R2.122 default-off XNU adapter for the 640-byte CLQ1 record.
 //
 // This adapter is intended to be called only from inside the already-reviewed
 // w1RpmDescDiagPhase() gate when exact cb-rebs=1 and exact cb-rpm-desc=1 are
 // both present.  It does not read the RPM FIFO, write any index, change USB
 // lifecycle, or authorize a VERSION/OPEN request.  A/B come from the existing
-// preallocated RHE1 handoff record; C uses the caller's two fresh TOC reads and
-// two fresh AP-descriptor samples.  A missing RX-prefix provider stays unknown.
+// preallocated RHE1 handoff record; C uses the caller's two fresh TOC reads,
+// two fresh AP-descriptor samples, and a read-only RX-prefix callback strictly
+// between those descriptor samples.  A missing RX-prefix provider stays unknown.
 #pragma once
 
 #include <IOKit/IODeviceTreeSupport.h>
@@ -171,20 +172,20 @@ static inline void offerReport()
 }
 
 /* The caller must be inside the already-verified W1 read-only access window.
-   readToc is invoked twice and readDesc twice, in that order, by CaptureC();
-   neither callback may write a FIFO.  PrefixObserved is intentionally false
-   until a separately reviewed bounded RX-prefix provider exists. */
-template <typename ReadLocalOps, typename ReadToc, typename ReadDesc>
+   CaptureC() invokes readToc twice and readDesc twice, and invokes readPrefix
+   only between the two real descriptor samples when a non-empty, aligned,
+   bounded RX queue is derived.  None of these callbacks may write a FIFO or
+   advance an index.  A no-op readPrefix callback records unavailable, not an
+   observed empty payload. */
+template <typename ReadLocalOps, typename ReadToc, typename ReadDesc,
+          typename ReadPrefix>
 static inline bool capturePreLocal(
     uint64_t nonce,
     uint64_t tick,
-    bool prefixObserved,
-    bool prefixTruncated,
-    const RPM_EBS_U8 *prefix,
-    uint32_t prefixBytes,
     ReadLocalOps readLocalOps,
     ReadToc readToc,
-    ReadDesc readDesc)
+    ReadDesc readDesc,
+    ReadPrefix readPrefix)
 {
   if (!prepareHandoff(nonce)) return false;
   uint32_t expected = 0u;
@@ -197,21 +198,22 @@ static inline bool capturePreLocal(
   input.BootNonce = Load64(gRecord.Bytes + kOffBootNonce);
   input.Attempt = Load32(gRecord.Bytes + kOffAttempt);
   input.Tick = tick;
-  input.PrefixObserved = prefixObserved;
-  input.PrefixTruncated = prefixTruncated;
-  input.Prefix = prefix;
-  input.PrefixBytes = prefixBytes;
   const bool complete = CaptureC(
-      gRecord, input, readLocalOps, readToc, readDesc);
+      gRecord, input, readLocalOps, readToc, readDesc, readPrefix);
   __atomic_store_n(&gPreLocalState, 2u, __ATOMIC_RELEASE);
   offerReport();
-  IOLog("CB-CLQ1 captured complete=%u fail=%u cflags=%08x local_ops=%u prefix=%u/%u\n",
+  View view = {};
+  const bool parsed = Parse(gRecord.Bytes, kRecordSize, view) != false;
+  const uint32_t prefixObserved = parsed &&
+      ((view.CFlags & kCFlagPrefixObserved) != 0u) ? 1u : 0u;
+  const uint32_t derivedZero = parsed &&
+      ((view.CFlags & kCFlagRxDerivedZero) != 0u) ? 1u : 0u;
+  IOLog("CB-CLQ1 captured complete=%u fail=%u cflags=%08x local_ops=%u prefix=%u/%u rxderivedzero=%u\n",
         complete ? 1u : 0u,
         Load32(gRecord.Bytes + kOffFailure),
         Load32(gRecord.Bytes + kOffCFlags),
         Load32(gRecord.Bytes + kOffLocalWriteOps),
-        prefixObserved ? prefixBytes : 0u,
-        prefixObserved ? 1u : 0u);
+        view.PrefixLength, prefixObserved, derivedZero);
   return complete;
 }
 

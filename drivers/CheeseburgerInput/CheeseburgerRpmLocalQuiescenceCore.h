@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// R2.121 independent local-quiescence evidence core (CLQ1).
+// R2.122 independent local-quiescence evidence core (CLQ1 refinement).
 //
 // This is not the sagit 64-byte USB FirmwareStop or 40-byte RPMTransportCold
 // ABI, and it is not a REBS event slot.  The pure codec and sampling planner
@@ -71,7 +71,11 @@ constexpr uint32_t kCFlagApStable = 1u << 6;
 constexpr uint32_t kCFlagLocalOpsZero = 1u << 7;
 constexpr uint32_t kCFlagTxEmpty = 1u << 8;
 constexpr uint32_t kCFlagPeerMoved = 1u << 9;
-constexpr uint32_t kCFlagRxEmpty = 1u << 10;
+/* Bit 10 is index-derived emptiness only.  It is not a payload read and
+   never sets kCFlagPrefixObserved by itself.  Keep kCFlagRxEmpty as an alias
+   for old source consumers; the wire bit is unchanged. */
+constexpr uint32_t kCFlagRxDerivedZero = 1u << 10;
+constexpr uint32_t kCFlagRxEmpty = kCFlagRxDerivedZero;
 constexpr uint32_t kCFlagPrefixObserved = 1u << 11;
 constexpr uint32_t kCFlagPrefixComplete = 1u << 12;
 constexpr uint32_t kCFlagPrefixNoAck = 1u << 13;
@@ -112,6 +116,7 @@ enum Failure : uint32_t {
   kFailPrefixMalformed = 18u,
   kFailPrequeuedAck = 19u,
   kFailPeerMoved = 20u,
+  kFailPrefixReadFailed = 21u,
 };
 
 /* Wire offsets, shared verbatim with the R2.120 host schema. */
@@ -323,19 +328,73 @@ static inline void TocDigest(const TocObservation &obs,
   RpmSha256Final(&context, digest);
 }
 
+/* A bounded read-only plan for the AP-owned RX ring.  It is derived from one
+   real descriptor sample.  Callers must not advance rx_read or write either
+   descriptor; they may only read the requested prefix and return it through
+   PrefixObservation from the callback invoked between the two descriptor
+   samples. */
+struct PrefixReadRequest {
+  uint32_t RingOffset;
+  uint32_t RingLength;
+  uint32_t QueueBytes;
+  uint32_t FirstSegmentBytes;
+  uint32_t FirstSegmentWords;
+  uint32_t SecondSegmentBytes;
+  uint32_t SecondSegmentWords;
+  bool Wraps;
+};
+
+struct PrefixObservation {
+  bool Attempted;   /* false: no reviewed provider or provider declined */
+  bool Observed;    /* true only when Bytes contains the bounded prefix */
+  bool Truncated;   /* bounded read stopped before QueueBytes */
+  bool ReadFailed;  /* transport/read error; never interpreted as empty */
+  const RPM_EBS_U8 *Bytes;
+  uint32_t BytesCount;
+};
+
 struct CWindowInput {
   uint64_t BootNonce;
   uint32_t Attempt;
   uint64_t Tick;
-  bool PrefixObserved;
-  bool PrefixTruncated;
-  const RPM_EBS_U8 *Prefix;
-  uint32_t PrefixBytes;
 };
 
 static inline uint32_t RingPending(uint32_t write, uint32_t read, uint32_t size)
 {
   return (write >= read) ? (write - read) : (size - read + write);
+}
+
+/* Mirrors the read-only extent and 32-bit access granularity used by Linux
+   qcom_glink_rpm.c rx_peek(), split at the ring boundary.  It never advances
+   the index and never exposes a write callback. */
+static inline bool BuildPrefixRequest(
+    const cb_smem::RpmLayout &layout,
+    const cheeseburger_rpm_ap_desc_diag::Sample &sample,
+    PrefixReadRequest &out, uint32_t &queueBytes)
+{
+  Zero(&out, sizeof(out));
+  queueBytes = 0u;
+  if (!layout.rxBytes || !sample.rx_valid ||
+      (sample.rx_read >= layout.rxBytes) ||
+      (sample.rx_write >= layout.rxBytes) ||
+      ((sample.rx_read & 3u) != 0u) || ((sample.rx_write & 3u) != 0u)) {
+    return false;
+  }
+  queueBytes = RingPending(sample.rx_write, sample.rx_read, layout.rxBytes);
+  if ((queueBytes & 3u) != 0u) return false;
+  if (queueBytes == 0u) return true;
+  const uint32_t toEnd = layout.rxBytes - sample.rx_read;
+  const uint32_t first = (queueBytes < toEnd) ? queueBytes : toEnd;
+  out.RingOffset = sample.rx_read;
+  out.RingLength = layout.rxBytes;
+  out.QueueBytes = queueBytes;
+  out.FirstSegmentBytes = first;
+  out.FirstSegmentWords = first >> 2u;
+  out.SecondSegmentBytes = queueBytes - first;
+  out.SecondSegmentWords = out.SecondSegmentBytes >> 2u;
+  out.Wraps = out.SecondSegmentBytes != 0u;
+  return ((first & 3u) == 0u) &&
+         ((out.SecondSegmentBytes & 3u) == 0u);
 }
 
 /* Apply the already-reviewed 256-byte RHE1 A/B record.  RHE1 proves a pre-EBS
@@ -422,19 +481,26 @@ static inline bool ApplyHandoffEvidence(
   return Load32(R.Bytes + kOffFailure) == kFailNone;
 }
 
-/* Run one controlled C window.  The core itself calls readToc twice and
-   readDesc twice in this fixed order:
-       local_ops -> toc[0] -> local_ops -> desc(toc0)
-       -> local_ops -> toc[1] -> local_ops -> desc(toc1) -> local_ops
-   A caller cannot supply a cached layout as a substitute for the second TOC
-   observation.  No callback may write an RPM FIFO. */
-template <typename ReadLocalOps, typename ReadToc, typename ReadDesc>
+/* Run one controlled C window.  The core itself invokes, in order:
+       local_ops -> toc[0] -> local_ops -> desc[0] -> local_ops
+       -> toc[1] -> local_ops -> [bounded read-only prefix] -> local_ops
+       -> desc[1] -> local_ops
+   The prefix callback is invoked only when the first real descriptor sample
+   derives a non-empty, aligned queue no larger than kPrefixCapacity.  It is
+   bracketed by the two real descriptor samples; no caller-supplied prefix
+   buffer exists in CWindowInput.  A stable zero-length RX queue is recorded
+   as kCFlagRxDerivedZero without claiming payload observation.  A non-empty
+   queue with no reviewed provider remains unknown and never completes C.
+   No callback may write an RPM FIFO or advance either ring index. */
+template <typename ReadLocalOps, typename ReadToc, typename ReadDesc,
+          typename ReadPrefix>
 static inline bool CaptureC(
     Record &R,
     const CWindowInput &In,
     ReadLocalOps readLocalOps,
     ReadToc readToc,
-    ReadDesc readDesc)
+    ReadDesc readDesc,
+    ReadPrefix readPrefix)
 {
   uint32_t topFlags = Load32(R.Bytes + kOffFlags);
   topFlags &= ~kFlagCComplete;
@@ -457,53 +523,47 @@ static inline bool CaptureC(
   }
 
   uint32_t cFlags = 0u;
-  uint32_t localBefore = readLocalOps();
-  TocObservation toc1 = readToc();
-  uint32_t localAfterToc1 = readLocalOps();
-  DescObservation desc1 = readDesc(toc1.Layout, localAfterToc1);
-  uint32_t localBeforeToc2 = readLocalOps();
-  TocObservation toc2 = readToc();
-  uint32_t localAfterToc2 = readLocalOps();
-  DescObservation desc2 = readDesc(toc2.Layout, localAfterToc2);
-  uint32_t localAfter = readLocalOps();
-
-  const bool localOpsZero = (localBefore == 0u) && (localAfterToc1 == 0u) &&
-      (localBeforeToc2 == 0u) && (localAfterToc2 == 0u) && (localAfter == 0u);
-  Store32(R.Bytes + kOffLocalWriteOps, localAfter);
-  if (localOpsZero) cFlags |= kCFlagLocalOpsZero;
-  else SetFailureOnce(R, kFailLocalOps);
-
+  const uint32_t localBefore = readLocalOps();
+  const TocObservation toc1 = readToc();
+  const uint32_t localAfterToc1 = readLocalOps();
   const auto toc1Analysis = cheeseburger_rpm_toc_diag::analyze(toc1.Words);
-  const auto toc2Analysis = cheeseburger_rpm_toc_diag::analyze(toc2.Words);
   const bool toc1Ok = (toc1.Rc == 0u) && cb_smem::rpmPvt1(toc1.Layout) &&
                       toc1Analysis.structural_ok;
-  const bool toc2Ok = (toc2.Rc == 0u) && cb_smem::rpmPvt1(toc2.Layout) &&
-                      toc2Analysis.structural_ok;
+  DescObservation desc1 = {};
+  if (toc1Ok) desc1 = readDesc(toc1.Layout, localAfterToc1);
+
   if (toc1Ok) {
     cFlags |= kCFlagToc1Ok;
     Store32(R.Bytes + kOffSourceMask,
             Load32(R.Bytes + kOffSourceMask) | kSourceTocFirst);
+    RPM_EBS_U8 digest[32];
+    TocDigest(toc1, digest);
+    StoreDigest(R.Bytes + kOffTocSha, digest);
+    Store32(R.Bytes + kOffTxOffset, toc1.Layout.tx);
+    Store32(R.Bytes + kOffTxLength, toc1.Layout.txBytes);
+    Store32(R.Bytes + kOffRxOffset, toc1.Layout.rx);
+    Store32(R.Bytes + kOffRxLength, toc1.Layout.rxBytes);
   } else {
     SetFailureOnce(R, kFailTocRead1);
   }
+
+  const uint32_t localBeforeToc2 = readLocalOps();
+  const TocObservation toc2 = readToc();
+  const uint32_t localAfterToc2 = readLocalOps();
+  const auto toc2Analysis = cheeseburger_rpm_toc_diag::analyze(toc2.Words);
+  const bool toc2Ok = (toc2.Rc == 0u) && cb_smem::rpmPvt1(toc2.Layout) &&
+                      toc2Analysis.structural_ok;
   if (toc2Ok) {
     cFlags |= kCFlagToc2Ok;
     Store32(R.Bytes + kOffSourceMask,
             Load32(R.Bytes + kOffSourceMask) | kSourceTocSecond);
+    RPM_EBS_U8 digest[32];
+    TocDigest(toc2, digest);
+    StoreDigest(R.Bytes + kOffTocSecondSha, digest);
   } else {
     SetFailureOnce(R, kFailTocRead2);
   }
   if (toc1Ok || toc2Ok) cFlags |= kCFlagTocStructural;
-  if (toc1Ok) {
-    RPM_EBS_U8 digest[32];
-    TocDigest(toc1, digest);
-    StoreDigest(R.Bytes + kOffTocSha, digest);
-  }
-  if (toc2Ok) {
-    RPM_EBS_U8 digest[32];
-    TocDigest(toc2, digest);
-    StoreDigest(R.Bytes + kOffTocSecondSha, digest);
-  }
   const bool tocStable = toc1Ok && toc2Ok &&
       (memcmp(toc1.Words, toc2.Words, sizeof(toc1.Words)) == 0) &&
       (memcmp(&toc1.Layout, &toc2.Layout, sizeof(toc1.Layout)) == 0);
@@ -512,50 +572,77 @@ static inline bool CaptureC(
   } else if (toc1Ok && toc2Ok) {
     SetFailureOnce(R, kFailTocChanged);
   }
-  if (toc1Ok) {
-    Store32(R.Bytes + kOffTxOffset, toc1.Layout.tx);
-    Store32(R.Bytes + kOffTxLength, toc1.Layout.txBytes);
-    Store32(R.Bytes + kOffRxOffset, toc1.Layout.rx);
-    Store32(R.Bytes + kOffRxLength, toc1.Layout.rxBytes);
-  } else if (toc2Ok) {
-    Store32(R.Bytes + kOffTxOffset, toc2.Layout.tx);
-    Store32(R.Bytes + kOffTxLength, toc2.Layout.txBytes);
-    Store32(R.Bytes + kOffRxOffset, toc2.Layout.rx);
-    Store32(R.Bytes + kOffRxLength, toc2.Layout.rxBytes);
-  }
 
   const bool desc1Ok = desc1.MapOk && desc1.Sample.valid &&
-      (desc1.Sample.reads == 8u) && (desc1.Sample.local_ops == localAfterToc1);
-  const bool desc2Ok = desc2.MapOk && desc2.Sample.valid &&
-      (desc2.Sample.reads == 8u) && (desc2.Sample.local_ops == localAfterToc2);
+      (desc1.Sample.reads == 8u) &&
+      (desc1.Sample.local_ops == localAfterToc1);
   if (desc1Ok) {
     cFlags |= kCFlagDesc1Ok;
     Store32(R.Bytes + kOffSourceMask,
             Load32(R.Bytes + kOffSourceMask) | kSourceDescFirst);
-  }
-  if (desc2Ok) {
-    cFlags |= kCFlagDesc2Ok;
-    Store32(R.Bytes + kOffSourceMask,
-            Load32(R.Bytes + kOffSourceMask) | kSourceDescSecond);
-  }
-  if (!desc1Ok || !desc2Ok) SetFailureOnce(R, kFailDescInvalid);
-
-  bool apOwnedChanged = false;
-  bool peerChanged = false;
-  uint32_t rxQueuedFirst = 0u;
-  uint32_t rxQueuedSecond = 0u;
-  if (desc1Ok) {
     Store32(R.Bytes + kOffTxReadFirst, desc1.Sample.tx_read);
     Store32(R.Bytes + kOffTxWriteFirst, desc1.Sample.tx_write);
     Store32(R.Bytes + kOffRxReadFirst, desc1.Sample.rx_read);
     Store32(R.Bytes + kOffRxWriteFirst, desc1.Sample.rx_write);
   }
+
+  PrefixReadRequest prefixRequest = {};
+  uint32_t rxQueuedFirst = 0u;
+  bool prefixRequestValid = false;
+  uint32_t txPendingFirst = 0u;
+  bool txMeasured = false;
+  if (toc1Ok && toc2Ok && tocStable && desc1Ok) {
+    prefixRequestValid = BuildPrefixRequest(
+        toc1.Layout, desc1.Sample, prefixRequest, rxQueuedFirst);
+    txPendingFirst = RingPending(desc1.Sample.tx_write, desc1.Sample.tx_read,
+                                 toc1.Layout.txBytes);
+    txMeasured = true;
+    if (rxQueuedFirst > kPrefixCapacity) {
+      cFlags |= kCFlagRxOverflow;
+      SetFailureOnce(R, kFailPrefixCapacity);
+      prefixRequestValid = false;
+    } else if (!prefixRequestValid && (rxQueuedFirst != 0u)) {
+      SetFailureOnce(R, kFailPrefixLength);
+    }
+  }
+
+  /* The only payload read in the whole C window occurs here, between the two
+     real descriptor samples, and only after a bounded request was derived. */
+  PrefixObservation prefix = {};
+  if (prefixRequestValid && (rxQueuedFirst != 0u)) {
+    prefix = readPrefix(prefixRequest);
+  }
+
+  const uint32_t localBeforeDesc2 = readLocalOps();
+  DescObservation desc2 = {};
+  if (tocStable) desc2 = readDesc(toc2.Layout, localBeforeDesc2);
+  const uint32_t localAfter = readLocalOps();
+
+  const uint32_t localOpsZero = (localBefore == 0u) &&
+      (localAfterToc1 == 0u) && (localBeforeToc2 == 0u) &&
+      (localAfterToc2 == 0u) && (localBeforeDesc2 == 0u) &&
+      (localAfter == 0u);
+  Store32(R.Bytes + kOffLocalWriteOps, localAfter);
+  if (localOpsZero) cFlags |= kCFlagLocalOpsZero;
+  else SetFailureOnce(R, kFailLocalOps);
+
+  const bool desc2Ok = desc2.MapOk && desc2.Sample.valid &&
+      (desc2.Sample.reads == 8u) &&
+      (desc2.Sample.local_ops == localBeforeDesc2);
   if (desc2Ok) {
+    cFlags |= kCFlagDesc2Ok;
+    Store32(R.Bytes + kOffSourceMask,
+            Load32(R.Bytes + kOffSourceMask) | kSourceDescSecond);
     Store32(R.Bytes + kOffTxReadSecond, desc2.Sample.tx_read);
     Store32(R.Bytes + kOffTxWriteSecond, desc2.Sample.tx_write);
     Store32(R.Bytes + kOffRxReadSecond, desc2.Sample.rx_read);
     Store32(R.Bytes + kOffRxWriteSecond, desc2.Sample.rx_write);
   }
+  if (!desc1Ok || !desc2Ok) SetFailureOnce(R, kFailDescInvalid);
+
+  bool apOwnedChanged = false;
+  bool peerChanged = false;
+  uint32_t rxQueuedSecond = 0u;
   if (desc1Ok && desc2Ok) {
     const auto delta = cheeseburger_rpm_ap_desc_diag::compareSamples(
         desc1.Sample, desc2.Sample);
@@ -569,19 +656,15 @@ static inline bool CaptureC(
     if (!apOwnedChanged && !peerChanged && localOpsZero) {
       cFlags |= kCFlagApStable;
     }
-    rxQueuedFirst = RingPending(desc1.Sample.rx_write,
-                                desc1.Sample.rx_read,
-                                toc1Ok ? toc1.Layout.rxBytes : toc2.Layout.rxBytes);
     rxQueuedSecond = RingPending(desc2.Sample.rx_write,
                                  desc2.Sample.rx_read,
-                                 toc1Ok ? toc1.Layout.rxBytes : toc2.Layout.rxBytes);
-    const uint32_t txPending = RingPending(desc1.Sample.tx_write,
-                                           desc1.Sample.tx_read,
-                                           toc1Ok ? toc1.Layout.txBytes : toc2.Layout.txBytes);
-    if (txPending == 0u) cFlags |= kCFlagTxEmpty;
-    else SetFailureOnce(R, kFailTxPending);
-    if (rxQueuedFirst == 0u && rxQueuedSecond == 0u) cFlags |= kCFlagRxEmpty;
-    if (rxQueuedFirst > kPrefixCapacity || rxQueuedSecond > kPrefixCapacity) {
+                                 toc2.Layout.rxBytes);
+    if (toc1Ok && toc2Ok && tocStable && !apOwnedChanged &&
+        !peerChanged && (rxQueuedFirst == 0u) && (rxQueuedSecond == 0u)) {
+      cFlags |= kCFlagRxDerivedZero;
+    }
+    if ((rxQueuedFirst > kPrefixCapacity) ||
+        (rxQueuedSecond > kPrefixCapacity)) {
       cFlags |= kCFlagRxOverflow;
       SetFailureOnce(R, kFailPrefixCapacity);
     }
@@ -591,69 +674,91 @@ static inline bool CaptureC(
       SetFailureOnce(R, kFailPeerMoved);
     }
   }
+  if (txMeasured) {
+    if (txPendingFirst == 0u) cFlags |= kCFlagTxEmpty;
+    else SetFailureOnce(R, kFailTxPending);
+  }
 
+  const bool derivedRxZero = desc1Ok && desc2Ok && !peerChanged &&
+      (rxQueuedFirst == 0u) && (rxQueuedSecond == 0u) &&
+      ((cFlags & kCFlagRxDerivedZero) != 0u);
   bool prefixComplete = false;
-  if (!In.PrefixObserved) {
-    SetFailureOnce(R, kFailPrefixUnavailable);
-  } else {
-    cFlags |= kCFlagPrefixObserved;
-    Store32(R.Bytes + kOffSourceMask,
-            Load32(R.Bytes + kOffSourceMask) | kSourceRxPrefix);
-    if (In.PrefixTruncated) {
-      SetFailureOnce(R, kFailPrefixTruncated);
-    } else if ((In.PrefixBytes > kPrefixCapacity) ||
-               ((In.PrefixBytes & 7u) != 0u) ||
-               ((In.PrefixBytes != 0u) && (In.Prefix == nullptr))) {
+  if (derivedRxZero) {
+    /* The two real indices derive an empty queue.  No payload bytes were read
+       and PrefixObserved intentionally remains clear. */
+    if ((cFlags & kCFlagPrefixObserved) != 0u) {
       SetFailureOnce(R, kFailPrefixLength);
+    }
+  } else if (desc1Ok && desc2Ok) {
+    if (!prefix.Attempted) {
+      SetFailureOnce(R, kFailPrefixUnavailable);
+    } else if (prefix.Truncated) {
+      SetFailureOnce(R, kFailPrefixTruncated);
+    } else if (prefix.ReadFailed) {
+      SetFailureOnce(R, kFailPrefixReadFailed);
+    } else if (!prefix.Observed) {
+      SetFailureOnce(R, kFailPrefixUnavailable);
     } else {
-      Store32(R.Bytes + kOffPrefixLength, In.PrefixBytes);
-      if (In.PrefixBytes != 0u) memcpy(R.Bytes + kOffPrefix, In.Prefix,
-                                       In.PrefixBytes);
-      RPM_EBS_U8 digest[32];
-      RpmSha256(In.Prefix, In.PrefixBytes, digest);
-      StoreDigest(R.Bytes + kOffPrefixSha, digest);
-      bool malformed = false;
-      bool prequeuedAck = false;
-      bool versionRequest = false;
-      for (uint32_t i = 0u; i < In.PrefixBytes; i += 8u) {
-        const uint32_t word0 = Load32(In.Prefix + i);
-        const uint32_t word1 = Load32(In.Prefix + i + 4u);
-        const uint32_t command = word0 & 0xffffu;
-        const uint32_t version = word0 >> 16u;
-        if ((version != 1u) || (command == 1u && word1 != 0u) ||
-            (command > 1u)) {
-          malformed = true;
-        } else if (command == 0u) {
-          versionRequest = true;
-        } else if (command == 1u) {
-          prequeuedAck = true;
-        }
-      }
-      if (malformed) {
-        cFlags |= kCFlagPrefixMalformed;
-        SetFailureOnce(R, kFailPrefixMalformed);
-      }
-      if (prequeuedAck) {
-        cFlags |= kCFlagPrequeuedAck;
-        SetFailureOnce(R, kFailPrequeuedAck);
-      }
-      if (versionRequest) cFlags |= kCFlagPeerVersionRequest;
-      const bool peerAtomic = desc1Ok && desc2Ok && !peerChanged &&
-          (rxQueuedFirst == rxQueuedSecond);
-      const bool prefixMatch = peerAtomic &&
-          (In.PrefixBytes == rxQueuedFirst);
-      if (!prefixMatch) {
+      cFlags |= kCFlagPrefixObserved;
+      Store32(R.Bytes + kOffSourceMask,
+              Load32(R.Bytes + kOffSourceMask) | kSourceRxPrefix);
+      if ((prefix.BytesCount > kPrefixCapacity) ||
+          ((prefix.BytesCount & 7u) != 0u) ||
+          ((prefix.BytesCount != 0u) && (prefix.Bytes == nullptr))) {
         SetFailureOnce(R, kFailPrefixLength);
-      } else if (!malformed && !prequeuedAck) {
-        cFlags |= kCFlagPrefixComplete | kCFlagPrefixNoAck;
-        prefixComplete = true;
+      } else {
+        Store32(R.Bytes + kOffPrefixLength, prefix.BytesCount);
+        if (prefix.BytesCount != 0u) {
+          memcpy(R.Bytes + kOffPrefix, prefix.Bytes, prefix.BytesCount);
+        }
+        RPM_EBS_U8 digest[32];
+        RpmSha256(prefix.Bytes, prefix.BytesCount, digest);
+        StoreDigest(R.Bytes + kOffPrefixSha, digest);
+
+        bool malformed = false;
+        bool prequeuedAck = false;
+        bool versionRequest = false;
+        for (uint32_t i = 0u; i < prefix.BytesCount; i += 8u) {
+          const uint32_t word0 = Load32(prefix.Bytes + i);
+          const uint32_t word1 = Load32(prefix.Bytes + i + 4u);
+          const uint32_t command = word0 & 0xffffu;
+          const uint32_t version = word0 >> 16u;
+          if ((version != 1u) || (command == 1u && word1 != 0u) ||
+              (command > 1u)) {
+            malformed = true;
+          } else if (command == 0u) {
+            versionRequest = true;
+          } else if (command == 1u) {
+            prequeuedAck = true;
+          }
+        }
+        if (malformed) {
+          cFlags |= kCFlagPrefixMalformed;
+          SetFailureOnce(R, kFailPrefixMalformed);
+        }
+        if (prequeuedAck) {
+          cFlags |= kCFlagPrequeuedAck;
+          SetFailureOnce(R, kFailPrequeuedAck);
+        }
+        if (versionRequest) cFlags |= kCFlagPeerVersionRequest;
+        const bool peerAtomic = desc1Ok && desc2Ok && !peerChanged &&
+            (rxQueuedFirst == rxQueuedSecond) && (rxQueuedFirst != 0u);
+        const bool prefixMatch = peerAtomic &&
+            (prefix.BytesCount == rxQueuedFirst);
+        if (!prefixMatch) {
+          SetFailureOnce(R, kFailPrefixLength);
+        } else if (!malformed && !prequeuedAck) {
+          cFlags |= kCFlagPrefixComplete | kCFlagPrefixNoAck;
+          prefixComplete = true;
+        }
       }
     }
   }
 
   const bool cComplete = toc1Ok && toc2Ok && tocStable && desc1Ok &&
       desc2Ok && !apOwnedChanged && !peerChanged && localOpsZero &&
-      (cFlags & kCFlagTxEmpty) != 0u && prefixComplete;
+      ((cFlags & kCFlagTxEmpty) != 0u) &&
+      (prefixComplete || derivedRxZero);
   if (cComplete) topFlags |= kFlagCComplete;
   Store64(R.Bytes + kOffCTick, In.Tick);
   Store32(R.Bytes + kOffCFlags, cFlags);

@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "round": "R2.122",
+  "scope": "offline source/evidence audit and host model only; no device operation, packaging, real RPM/SCM/SSR, FIFO read/write, or production gate change",
+  "r2121_correction": {
+    "original_r2121_patch_argument": "capturePreLocal(nonce, tick, false, false, nullptr, 0u, ...)",
+    "effect_in_r2121": "the real XNU path always recorded prefixObserved=false and could not distinguish prequeued VERSION_ACK from a normal VERSION request",
+    "r2122_fix": "capturePreLocal now accepts a readPrefix callback invoked inside CaptureC only between the two real AP descriptor samples; the current no-provider callback performs no MMIO and remains unavailable",
+    "synthetic_only_validation": "old-ACK and normal-VERSION classification existed only in synthetic host fixtures; this remains true for real capture until a reviewed prefix provider exists"
+  },
+  "minimal_gate_evidence": {
+    "existing_adjacent_verify_inputs": [
+      {
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2110-return-w0-20270102\\verify.json",
+        "present": true,
+        "boot_sha256": "74ede11523eded9af16b022996e04755b9586260f3e8a068b1ec8e8b27b01feb",
+        "firmware_sha256": "140e3ef4a84cd46372b5f70e9942108880c74890afab527f51639628df935132",
+        "command_line_present": true,
+        "flags": {
+          "cb-rebs": true,
+          "cb-rpm-desc": false,
+          "cb-rpm-bundle": true,
+          "cb-usbdiag": true
+        },
+        "exact_minimal_rebs_plus_desc": false,
+        "extra_bundle_or_usbdiag": true
+      },
+      {
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2118-handoff-evidence-20270102\\verify.json",
+        "present": true,
+        "boot_sha256": "acbd60425473d1085052c39d1828e7143b90b366fc25e2311688ee75d4d67402",
+        "firmware_sha256": "44b78710d471ffbd1741842313b68ece27ebec6340177774db4359ee905ab9bc",
+        "command_line_present": true,
+        "flags": {
+          "cb-rebs": true,
+          "cb-rpm-desc": false,
+          "cb-rpm-bundle": false,
+          "cb-usbdiag": false
+        },
+        "exact_minimal_rebs_plus_desc": false,
+        "extra_bundle_or_usbdiag": false
+      }
+    ],
+    "exact_minimal_run_available": false,
+    "conclusion": "No existing recorded verify input has exactly cb-rebs=1 + cb-rpm-desc=1. R2.110/r2112 included cb-usbdiag and cb-rpm-bundle; R2.118 had cb-rebs only. Source-level field availability is therefore listed separately from real captured observations.",
+    "available_with_cb_rebs": {
+      "rhe1_ab": [
+        "Glink loaded-image fixed pin identity (13 interface pins + 11 code pins, hashed)",
+        "Glink runtime instance digest from nonce + image base/size + interface pointer",
+        "Glink interface digest",
+        "protocol handle count and unique interface count",
+        "pre-EBS tick, EBS attempt/status, post-EBS preallocated copy marker"
+      ],
+      "rebs": [
+        "NpaDxe/GlinkDxe image base and size in capture header/events",
+        "measured raw PE SHA-256 for NpaDxe/GlinkDxe in the capture header",
+        "registered callback address for observed NPA/Glink event records",
+        "NPA queue/waiter counters and success attempt"
+      ],
+      "not_available": [
+        "USBConfigDxe runtime identity (requires cb-usbdiag; type5 bundle is also disabled in the minimal gate)",
+        "NPA runtime instance digest (REBS has image base/callback/counters, not an opaque runtime instance certificate)",
+        "Glink callback body execution result or actual remote cleanup proof"
+      ]
+    },
+    "adjacent_real_observations": {
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2112-return-w0-ondevice-20270102\\com.txt",
+      "present": true,
+      "events": [
+        {
+          "sequence": 1,
+          "image_base": "0x0",
+          "callback_address": "0x0",
+          "callback_rva": "0x0"
+        },
+        {
+          "sequence": 2,
+          "image_base": "0x17fe39000",
+          "callback_address": "0x17fe3a548",
+          "callback_rva": "0x1548"
+        },
+        {
+          "sequence": 3,
+          "image_base": "0x17fe39000",
+          "callback_address": "0x17fe3a548",
+          "callback_rva": "0x1548"
+        },
+        {
+          "sequence": 5,
+          "image_base": "0x17fe68000",
+          "callback_address": "0x17fe69464",
+          "callback_rva": "0x1464"
+        },
+        {
+          "sequence": 6,
+          "image_base": "0x17fe68000",
+          "callback_address": "0x17fe69464",
+          "callback_rva": "0x1464"
+        },
+        {
+          "sequence": 7,
+          "image_base": "0x17fe68000",
+          "callback_address": "0x17fe69464",
+          "callback_rva": "0x1464"
+        }
+      ],
+      "usb_diag_pre": {
+        "image_base": "0x17ae09000",
+        "image_size": "0x13000",
+        "note": "requires cb-usbdiag=1; not available in the minimal cb-rebs+cb-rpm-desc combination"
+      }
+    }
+  },
+  "prefix_contract": {
+    "linux_reference": {
+      "url": "https://github.com/torvalds/linux/blob/v6.12/drivers/rpmsg/qcom_glink_rpm.c#L70-L120",
+      "functions": [
+        "glink_rpm_rx_avail",
+        "glink_rpm_rx_peek",
+        "glink_rpm_rx_advance"
+      ],
+      "observed_rules": "read head/tail for size; peek at tail in 32-bit words with wrap split; advance writes tail (forbidden here)"
+    },
+    "project_safe_access_finding": "No approved payload reader exists. w1RpmReadToc maps 256 bytes for the TOC; w1RpmReadApDescSample maps only two 8-byte descriptor regions. Adjacency in the same page does not authorize FIFO payload access.",
+    "implemented_model": [
+      "two fresh TOC observations and two fresh AP descriptor observations",
+      "one read-only prefix callback invoked only when the first descriptor derives a nonzero, 32-bit aligned queue <= 256 bytes",
+      "callback result is bracketed by desc1 and desc2; descriptor movement invalidates completion",
+      "stable queue zero sets kCFlagRxDerivedZero only and never sets kCFlagPrefixObserved",
+      "non-empty queue with no provider remains unavailable/unknown",
+      "wraparound request exposes first/second segment bytes and 32-bit word counts; it never calls advance or writes an index"
+    ],
+    "source_checks": {
+      "rhe1_enabled_by_cb_rebs": true,
+      "rebs_reader_requires_exact_cb_rebs": true,
+      "type5_bundle_requires_cb_rpm_bundle": true,
+      "usb_diag_requires_cb_usbdiag": true,
+      "toc_read_mapping_is_256_bytes": true,
+      "ap_desc_mapping_is_two_8_byte_ranges": true,
+      "core_has_bracketed_read_prefix_callback": true,
+      "core_derived_zero_is_separate": true,
+      "xnu_patch_passes_no_provider_callback": true,
+      "clq1_does_not_add_mmio_or_fifo_write": true
+    }
+  },
+  "handoff_mechanism": {
+    "natural_exit_candidate": {
+      "call_chain": [
+        "DarwinBoot.c final GetMemoryMap / ExitBootServices retry loop",
+        "DxeCore InvokeNotify wrapper (RpmEbsR239InvokeNotify in the isolated UEFI glue)",
+        "registered NpaDxe callback image_base+0x1548",
+        "registered GlinkDxe entry image_base+0x1464 -> branch 0x4c18 cleanup body",
+        "normal Glink cleanup path 0x4d20 -> 0x34b0 -> 0x4ec0 local TX write-index publication",
+        "0x5610 wait predicate return and callback return; R2.112 observed W0=0 and EBS success"
+      ],
+      "positive_condition": "a single, verified EBS attempt with successful callback return and no other AP/TZ writer is proven absent; local TX publication then must be checked against actual stores",
+      "what_it_can_exclude": "for the fixed observed callback invocation, an early open-nonzero exit and failure before the normal wait return; R2.107/R2.112 constrain the local execution path",
+      "what_it_cannot_prove": "that no other Npa/Clock/Pmic/USB callback or direct/cached Glink call can publish later; that an already-started caller has exited; that the peer RPM consumed anything; or that TZ/other AP writers do not touch the same FIFO",
+      "missing_point": "the fixed GlinkDxe PE has no audited ingress-stop/quiesce API or completed-caller accounting; R2.107 ETR1 is passive after-return metadata and 0x55ec is an SSR-shaped local clear plus deferred flag, not a general stop/wait primitive"
+    },
+    "source_controlled_stop_candidate": {
+      "xnu_chain": [
+        "NativeCheeseburgerInput.cpp w1RpmA2b24SessionEnsure",
+        "w1RpmA2b24HandshakeOnce -> RpmProductionHandshakeRunner",
+        "RpmSharedEntry handshake-only ownership / RpmProductionPort",
+        "RpmRingOps / w1RpmTxAppend -> owner session sendFrame"
+      ],
+      "positive_condition": "all production and diagnostic submissions route through one audited bridge that can atomically reject new requests and report in-flight completion before releasing to XNU",
+      "what_it_can_exclude": "new XNU-originated requests after the gate closes, if every caller is actually routed through that gate",
+      "what_it_cannot_prove": "it does not stop already-running UEFI/EDK2 callbacks or direct GlinkDxe code paths, does not wait for all pre-existing callers, and does not prove a unique AP FIFO writer",
+      "missing_point": "no source-controlled producer ingress covers NpaDxe, ClockDxe/PmicDxe, UsbConfigDxe, and GlinkDxe together; the observed objects live in vendor/UEFI binaries with no verified common stop interface"
+    },
+    "decision": {
+      "producer_stopped_and_inflight_exit_proven": false,
+      "single_context_natural_exit_proven": false,
+      "first_version_manual_review_ready": false,
+      "reason": "neither route currently supplies an auditable ingress stop plus in-flight drain/exit proof; stable snapshots and callback return order are insufficient",
+      "minimum_external_input": "exact matching GlinkDxe/GLinkLib sources or a vendor-supported quiesce/release interface for fixed GlinkDxe SHA-256 7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba, including the lifecycle of every caller that can reach 0x4ec0",
+      "next_action": "obtain that exact source/interface or prove an equivalent single-execution-context stop-and-wait contract before proposing any VERSION/OPEN capture"
+    }
+  },
+  "verification": {
+    "host_core": "tests/macos/cheeseburger_rpm_local_quiescence.cpp (R2.122 semantics)",
+    "parser": "scripts/cheeseburger_rpm_r2121_clq1.py (CLQ1 v1 semantics refined in place)",
+    "targeted_tests": "R2.121 CLQ1 suite 13/13 OK; R2.122 review suite 5/5 OK",
+    "host_core_sanitizers": "Zig C++17 -Wall -Wextra -Werror and -fsanitize=address,undefined pass",
+    "full_suite": "tests/build/test_cheeseburger*.py: 752 tests OK, 18 skipped",
+    "unixnu_log": "tests/build/test_unixnu_log.py: 44 tests OK",
+    "no_device": true,
+    "no_package": true
+  },
+  "source_sha256": {
+    "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceCore.h": "a7810cbc008177b491022c62d979055b322de27a8239603dfe44ff7e851a4b76",
+    "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceXnu.h": "86a1e5043aead76005954d7fbbd64d6ae74bcbbbd2f1efbc6cdf9229fabdcd78",
+    "scripts/cheeseburger_rpm_r2121_clq1.py": "58d483d1c8f61dc774cbc03d39841403a7b65d7b10830798240d4623572bb21c",
+    "scripts/cheeseburger_rpm_r2122_review.py": "66670fd1f5705ba9f2173c9d96d927030bf08750b89fdaa47887c6e41340f26e",
+    "tests/macos/cheeseburger_rpm_local_quiescence.cpp": "1a604f05e1fb7039398c42d8253a14cb45737d589732d71a6807169be679102e",
+    "tests/build/test_cheeseburger_rpm_r2121_clq1.py": "824135f2f5e04541b32721a434d15aaf8740255964a628723ecdb2677a1e59b4",
+    "tests/build/test_cheeseburger_rpm_r2122_review.py": "dc57b5175e76ed98505171fda5003a68b0417c2e458e31767cf3d5999ca11b1f",
+    "tools/rpm-trace-probe/uefi-r2121/patch_clq1_xnu.py": "42b5b4df51b947db41c6193f02e2fdcc52310f69df6eb52185d63cccc9503ec6",
+    "tools/rpm-trace-probe/uefi-r2121/README.md": "a86c2adc620bc7eb93d04d12f70d798cc0d2421f35b1eebb46d3a78fc33d640d"
+  }
+}
