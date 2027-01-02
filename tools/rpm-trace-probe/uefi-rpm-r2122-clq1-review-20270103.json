@@ -63,6 +63,15 @@
         "Glink callback body execution result or actual remote cleanup proof"
       ]
     },
+    "identity_levels": {
+      "pe_base_and_size": "REBS header/events record NpaDxe/GlinkDxe image base and size; a base alone is not an instance identity.",
+      "raw_pe_sha256": "REBS records measured raw PE SHA-256 and compares it to fixed expected Npa/Glink file hashes; this is digest identity, not an Authenticode/certificate signature check.",
+      "fixed_glink_pin": "RHE1 hashes 13 interface pins and 11 code pins relative to the loaded Glink image; it is a fixed-build/interface consistency check, not a certificate signature.",
+      "callback_address": "Observed event records carry image_base+callback RVA (NPA 0x1548; Glink registered entry 0x1464, body 0x4c18); this proves callback target identity only when the event is present and verified.",
+      "runtime_instance_digest": "RHE1 provides a Glink instance digest over domain+nonce+image base/size+interface pointer; REBS provides no equivalent NPA runtime-instance digest.",
+      "usbconfig": "USBConfigDxe identity is available only through the separately enabled cb-usbdiag path; it is absent from the minimal cb-rebs+cb-rpm-desc gate.",
+      "pe_signature_validation": "No PE Authenticode/certificate trust result is derived by CLQ1 or by these minimal evidence fields."
+    },
     "adjacent_real_observations": {
       "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2112-return-w0-ondevice-20270102\\com.txt",
       "present": true,
@@ -193,7 +202,7 @@
     "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceCore.h": "a7810cbc008177b491022c62d979055b322de27a8239603dfe44ff7e851a4b76",
     "drivers/CheeseburgerInput/CheeseburgerRpmLocalQuiescenceXnu.h": "86a1e5043aead76005954d7fbbd64d6ae74bcbbbd2f1efbc6cdf9229fabdcd78",
     "scripts/cheeseburger_rpm_r2121_clq1.py": "58d483d1c8f61dc774cbc03d39841403a7b65d7b10830798240d4623572bb21c",
-    "scripts/cheeseburger_rpm_r2122_review.py": "66670fd1f5705ba9f2173c9d96d927030bf08750b89fdaa47887c6e41340f26e",
+    "scripts/cheeseburger_rpm_r2122_review.py": "bfd3214210eb044b7b10bbdd17a8768e0a3a9ad2120f1e66eec6c59ab40a2032",
     "tests/macos/cheeseburger_rpm_local_quiescence.cpp": "1a604f05e1fb7039398c42d8253a14cb45737d589732d71a6807169be679102e",
     "tests/build/test_cheeseburger_rpm_r2121_clq1.py": "824135f2f5e04541b32721a434d15aaf8740255964a628723ecdb2677a1e59b4",
     "tests/build/test_cheeseburger_rpm_r2122_review.py": "dc57b5175e76ed98505171fda5003a68b0417c2e458e31767cf3d5999ca11b1f",

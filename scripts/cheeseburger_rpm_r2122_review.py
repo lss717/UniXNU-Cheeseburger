@@ -175,6 +175,15 @@ def build_report(root: Path = ROOT) -> dict[str, Any]:
                     "Glink callback body execution result or actual remote cleanup proof",
                 ],
             },
+            "identity_levels": {
+                "pe_base_and_size": "REBS header/events record NpaDxe/GlinkDxe image base and size; a base alone is not an instance identity.",
+                "raw_pe_sha256": "REBS records measured raw PE SHA-256 and compares it to fixed expected Npa/Glink file hashes; this is digest identity, not an Authenticode/certificate signature check.",
+                "fixed_glink_pin": "RHE1 hashes 13 interface pins and 11 code pins relative to the loaded Glink image; it is a fixed-build/interface consistency check, not a certificate signature.",
+                "callback_address": "Observed event records carry image_base+callback RVA (NPA 0x1548; Glink registered entry 0x1464, body 0x4c18); this proves callback target identity only when the event is present and verified.",
+                "runtime_instance_digest": "RHE1 provides a Glink instance digest over domain+nonce+image base/size+interface pointer; REBS provides no equivalent NPA runtime-instance digest.",
+                "usbconfig": "USBConfigDxe identity is available only through the separately enabled cb-usbdiag path; it is absent from the minimal cb-rebs+cb-rpm-desc gate.",
+                "pe_signature_validation": "No PE Authenticode/certificate trust result is derived by CLQ1 or by these minimal evidence fields.",
+            },
             "adjacent_real_observations": r2112_obs,
         },
         "prefix_contract": {
