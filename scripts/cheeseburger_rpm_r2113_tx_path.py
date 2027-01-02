@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""R2.113 offline replay of GlinkDxe 0x4d20 -> 0x34b0 TX publication.
+"""R2.113/R2.114 offline replay of GlinkDxe 0x4d20 -> 0x34b0 -> 0x3d20.
 
 The replay runs the unmodified, hash-pinned GlinkDxe instructions in
-Unicorn.  Only the diagnostic logger at 0x2d14 is intercepted because it
-would call UEFI boot services; the transport callback, 0x50c8, 0x4da8,
-0x5a60, 0x4ec0, the event notifier and the rollback/error paths all execute
-real PE code.  The host memory backing the xport/context/channel/ring is a
-deliberate synthetic fixture, not a device capture.
+Unicorn, including the internal diagnostic logger at 0x2d14.  Its lock hooks
+0x4a20/0x4a24 are one-instruction ``ret`` functions in this fixed image; it
+does not call UEFI Boot Services.  The transport callback, 0x50c8, 0x4da8,
+0x5a60, 0x4ec0, 0x4ed4 read-back, 0x4ef0 logger, 0x4bec notifier, 0x3d20
+wait wrapper and 0x5610 predicate all execute real PE code.  The host memory
+backing the xport/context/channel/ring is a deliberate synthetic fixture, not
+a device capture.
 """
 from __future__ import annotations
 
@@ -53,10 +55,27 @@ RVA_WAIT_WRAPPER = 0x3D20
 RVA_SEND_CMD = 0x4DA8
 RVA_XPORT_SEND = 0x50C8
 RVA_TX_STORE = 0x4EC0
+RVA_TX_READBACK = 0x4ED4
+RVA_LOG_PRE_TX = 0x4E54
+RVA_LOG_POST_TX = 0x4EF0
+RVA_LOGGER = 0x2D14
+RVA_LOGGER_LOCK = 0x4A20
+RVA_LOGGER_UNLOCK = 0x4A24
+RVA_NOTIFY_POINTER = 0xAA08
+RVA_NOTIFY_WRITER = 0x4BEC
+RVA_NOTIFY_STORE = 0x4BFC
 RVA_INIT_MODE = 0x4B78
 RVA_INSTALL_CALLBACKS = 0x49E0
 RVA_APPLY_CALLBACKS = 0x5C48
 RVA_ZERO_CALLBACK = 0x5C9C
+
+RVA_LOGGER_COUNT = 0x9184
+RVA_LOGGER_RING = 0x9208
+LOGGER_ENTRY_BYTES = 0x30
+LOGGER_CAPACITY = 128
+RING_SIZE = 0x6F8
+RING_TX_BYTES = 0x40
+RING_GUARD_BYTES = 8
 
 # Raw little-endian instruction words checked against the fixed PE.  These
 # pin the exact branch and store sites used by the replay.
@@ -96,8 +115,21 @@ EXPECTED_WORDS: dict[int, int] = {
     0x4DA8: 0xA9BB67FA,  # xport_send_cmd prologue
     0x4E20: 0x321E03E0,  # w0 = 4 on insufficient space
     0x4EC0: 0xB9000571,  # str w17,[x11,#4] TX write index
+    0x4ED4: 0xB9400583,  # ldr w3,[x12,#4] read-back after 4ec0
+    0x4EF0: 0x97FFF789,  # bl 0x2d14 post-store diagnostic logger
+    0x4EFC: 0x97FFFF3C,  # bl 0x4bec notification writer
     0x4F08: 0x2A1F03E0,  # w0 = 0 after 4ec0 publication
     0x4F24: 0xD65F03C0,  # ret
+    0x4A20: 0xD65F03C0,  # logger lock hook: immediate ret
+    0x4A24: 0xD65F03C0,  # logger unlock/tail hook: immediate ret
+    0x2D14: 0xA9BB67FA,  # real internal logger prologue
+    0x2D54: 0x94000733,  # bl 0x4a20 logger lock hook
+    0x2D94: 0xB9018509,  # str w9,[x8,#0x184] wrap index
+    0x2DAC: 0x1400071E,  # b 0x4a24 logger unlock/tail hook
+    0x4B78: 0xD0000008,  # notification address initializer
+    0x4BEC: 0xD0000029,  # notification writer
+    0x4BF4: 0xB4000068,  # cbz x8 -> no pointer means no notification store
+    0x4BFC: 0xB9000109,  # str w9,[x8] notification store
     0x50C8: 0xA9BF7BFD,  # xport+0x60 target
     0x50F8: 0xF900105F,  # str xzr,[x2,#0x20] clears packet continuation
     0x5100: 0x97FFFF2A,  # bl 0x4da8
@@ -198,12 +230,18 @@ def static_contract() -> dict[str, Any]:
             }
     branch_checks = {
         "4d20_bl_txv": _bl_target(base.read_rva_word(sections, 0x4D20), 0x4D20),
+        "4ef0_bl_logger": _bl_target(base.read_rva_word(sections, 0x4EF0), 0x4EF0),
+        "4efc_bl_notify": _bl_target(base.read_rva_word(sections, 0x4EFC), 0x4EFC),
+        "2d54_bl_logger_lock": _bl_target(base.read_rva_word(sections, 0x2D54), 0x2D54),
         "15f0_protocol_28_to_txv": _bl_target(base.read_rva_word(sections, 0x1600), 0x1600),
         "1660_protocol_38_to_rxintent": _bl_target(base.read_rva_word(sections, 0x1670), 0x1670),
         "50c8_calls_4da8": _bl_target(base.read_rva_word(sections, 0x5100), 0x5100),
     }
     expected_branches = {
         "4d20_bl_txv": 0x34B0,
+        "4ef0_bl_logger": 0x2D14,
+        "4efc_bl_notify": 0x4BEC,
+        "2d54_bl_logger_lock": 0x4A20,
         "15f0_protocol_28_to_txv": 0x34B0,
         "1660_protocol_38_to_rxintent": 0x3654,
         "50c8_calls_4da8": 0x4DA8,
@@ -283,18 +321,21 @@ def _put64(uc: Any, address: int, value: int) -> None:
 
 def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0,
                   ring_size: int = 0x6F8, install_context_callbacks: bool = True,
-                  callback_mode: str = "binary", length: int = 0x30) -> dict[str, Any]:
+                  callback_mode: str = "binary", length: int = 0x30,
+                  install_notification: bool = True,
+                  wait_after_send: bool = False) -> dict[str, Any]:
     """Execute the actual 0x34b0 path against synthetic memory.
 
-    No TX routine is stubbed.  The only intercepted PE routine is the
-    diagnostic logger at 0x2d14.  The fixed binary normally installs the
-    context callback by executing 0x49e0 -> 0x5c48; this replay executes
+    No TX or logger routine is stubbed.  The fixed binary normally installs
+    the context callback by executing 0x49e0 -> 0x5c48; this replay executes
     that real code before invoking 0x34b0 unless a deliberate missing-callback
-    negative control is requested.
+    negative control is requested.  When ``wait_after_send`` is true, the real
+    0x3d20/0x5610 predicate runs on the same Unicorn instance and the same
+    descriptor words; the write index is never rewritten by the harness.
     """
     import unicorn.arm64_const as ac
-    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_MEM_WRITE,
-                         UC_MODE_ARM, UC_PROT_ALL, Uc)
+    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_MEM_READ,
+                         UC_HOOK_MEM_WRITE, UC_MODE_ARM, UC_PROT_ALL, Uc)
 
     raw, sections = base.load_pe()
     if base.sha256(raw) != PE_SHA256:
@@ -333,7 +374,13 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
     uc.mem_write(MESSAGE, bytes(12) + base.p32(5) + b"apss" + bytes(28))
 
     trace: list[int] = []
+    wait_trace: list[int] = []
     memory_writes: list[dict[str, object]] = []
+    logger_calls: list[int] = []
+    logger_record_writes: list[dict[str, object]] = []
+    readback_events: list[dict[str, object]] = []
+    wait_reads: list[str] = []
+    wait_phase = False
     refused = False
     refusal_pc: int | None = None
 
@@ -343,19 +390,16 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
         0x4EF0, 0x4BEC,
     }
 
-    def return_from_hook(value: int = 0) -> None:
-        uc.reg_write(ac.UC_ARM64_REG_X0, value & 0xFFFFFFFF)
-        uc.reg_write(ac.UC_ARM64_REG_PC, uc.reg_read(ac.UC_ARM64_REG_X30))
-
     def on_code(uc_obj: Any, address: int, size: int, user: Any) -> None:
         nonlocal refused, refusal_pc
         rva = address - GLINK_BASE
         if rva in key_pcs:
             trace.append(rva)
-        if address == GLINK_BASE + 0x2D14:
-            # Diagnostic logger only; it is not part of TX publication.
-            return_from_hook(0)
-            return
+        if wait_phase and rva in (RVA_WAIT_WRAPPER, 0x3D3C, 0x3D68,
+                                  RVA_PREDICATE):
+            wait_trace.append(rva)
+        if rva == RVA_LOGGER:
+            logger_calls.append(rva)
         if address in (GLINK_BASE + 0x1B74, GLINK_BASE + 0x4BD8):
             refused = True
             refusal_pc = rva
@@ -367,6 +411,12 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
     def on_write(uc_obj: Any, access: int, address: int, size: int,
                  value: int, user: Any) -> None:
         pc = uc_obj.reg_read(ac.UC_ARM64_REG_PC) - GLINK_BASE
+        logger_ring = GLINK_BASE + RVA_LOGGER_RING
+        if logger_ring <= address < logger_ring + LOGGER_ENTRY_BYTES * LOGGER_CAPACITY:
+            logger_record_writes.append({
+                "pc_rva": f"0x{pc:x}", "address": f"0x{address:x}",
+                "size": size, "value": value & 0xFFFFFFFF,
+            })
         if address in (TX_DESC + 4, NOTIFY_TARGET):
             memory_writes.append({
                 "pc_rva": f"0x{pc:x}",
@@ -375,8 +425,27 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
                 "value": value & 0xFFFFFFFF,
             })
 
+    def on_read(uc_obj: Any, access: int, address: int, size: int,
+                value: int, user: Any) -> None:
+        pc = uc_obj.reg_read(ac.UC_ARM64_REG_PC) - GLINK_BASE
+        if pc == RVA_TX_READBACK and address == TX_DESC + 4 and size == 4:
+            actual = struct.unpack(
+                "<I", bytes(uc_obj.mem_read(address, 4)))[0]
+            readback_events.append({
+                "pc_rva": f"0x{pc:x}", "address": f"0x{address:x}",
+                "value": actual,
+            })
+        if wait_phase and RVA_PREDICATE <= pc < RVA_PREDICATE + 0x38:
+            names = {
+                TX_DESC: "tx_read", TX_DESC + 4: "tx_write",
+                RX_DESC: "rx_read", RX_DESC + 4: "rx_write",
+            }
+            if address in names and size == 4:
+                wait_reads.append(names[address])
+
     uc.hook_add(UC_HOOK_CODE, on_code)
     uc.hook_add(UC_HOOK_MEM_WRITE, on_write)
+    uc.hook_add(UC_HOOK_MEM_READ, on_read)
 
     def call_rva(rva: int, x0: int = 0, count: int = 100000) -> None:
         uc.reg_write(ac.UC_ARM64_REG_SP, STACK_TOP)
@@ -388,7 +457,10 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
     # notification address, then the normal xport state path installs the
     # context callback table at +0x98 through 0x49e0 -> 0x5c48.
     call_rva(RVA_INIT_MODE, 0, count=1000)
-    notification_pointer = _read_qword_from_uc(uc, GLINK_BASE + 0xAA08)
+    if not install_notification:
+        _put64(uc, GLINK_BASE + RVA_NOTIFY_POINTER, 0)
+    notification_pointer = _read_qword_from_uc(
+        uc, GLINK_BASE + RVA_NOTIFY_POINTER)
     context_callback = _read_qword_from_uc(uc, CONTEXT + 0x98)
     if install_context_callbacks:
         _put32(uc, CONTEXT + 0x50, 2)
@@ -410,11 +482,21 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
     elif callback_mode not in ("binary",):
         raise ValueError("unknown callback_mode")
 
+    if wait_after_send:
+        _put64(uc, XPORT + 0x98, GLINK_BASE + RVA_PREDICATE)
+
     trace.clear()
+    wait_trace.clear()
     memory_writes.clear()
+    logger_calls.clear()
+    logger_record_writes.clear()
+    readback_events.clear()
+    wait_reads.clear()
     refused = False
     refusal_pc = None
     error = None
+    logger_count_before = struct.unpack(
+        "<I", bytes(uc.mem_read(GLINK_BASE + RVA_LOGGER_COUNT, 4)))[0]
     for name, value in (("X0", CHANNEL), ("X1", 0), ("X2", MESSAGE),
                         ("X3", length), ("X4", 0), ("X5", 0)):
         uc.reg_write(getattr(ac, f"UC_ARM64_REG_{name}"), value)
@@ -426,12 +508,46 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
         error = repr(exc)
     pc = uc.reg_read(ac.UC_ARM64_REG_PC)
     returned = (pc == SENTINEL and not refused and error is None)
-    tx_after = struct.unpack("<II", bytes(uc.mem_read(TX_DESC, 8)))
+    send_return_value = ((uc.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF)
+                         if returned else None)
+    tx_after_send = list(struct.unpack("<II", bytes(uc.mem_read(TX_DESC, 8))))
+    indices_after_send = list(struct.unpack(
+        "<IIII", bytes(uc.mem_read(TX_DESC, 4))
+        + bytes(uc.mem_read(TX_DESC + 4, 4))
+        + bytes(uc.mem_read(RX_DESC, 4))
+        + bytes(uc.mem_read(RX_DESC + 4, 4))))
+
+    wait_returned = None
+    wait_return_value = None
+    wait_error = None
+    if wait_after_send and returned:
+        wait_phase = True
+        uc.reg_write(ac.UC_ARM64_REG_X0, CHANNEL)
+        uc.reg_write(ac.UC_ARM64_REG_SP, STACK_TOP)
+        uc.reg_write(ac.UC_ARM64_REG_X30, SENTINEL)
+        try:
+            uc.emu_start(GLINK_BASE + RVA_WAIT_WRAPPER, SENTINEL,
+                         count=20000)
+        except Exception as exc:
+            wait_error = repr(exc)
+        wait_returned = (uc.reg_read(ac.UC_ARM64_REG_PC) == SENTINEL and
+                         not refused and wait_error is None)
+        if wait_returned:
+            wait_return_value = uc.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF
+
+    tx_after = list(struct.unpack("<II", bytes(uc.mem_read(TX_DESC, 8))))
+    indices_after_wait = list(struct.unpack(
+        "<IIII", bytes(uc.mem_read(TX_DESC, 4))
+        + bytes(uc.mem_read(TX_DESC + 4, 4))
+        + bytes(uc.mem_read(RX_DESC, 4))
+        + bytes(uc.mem_read(RX_DESC + 4, 4))))
     ring_prefix = bytes(uc.mem_read(TX_RING, 0x40))
+    logger_count_after = struct.unpack(
+        "<I", bytes(uc.mem_read(GLINK_BASE + RVA_LOGGER_COUNT, 4)))[0]
     return {
         "schema": 1,
         "synthetic_fixture": True,
-        "logger_stubbed_only": True,
+        "logger_stubbed_only": False,
         "configuration": {
             "channel_state": channel_state,
             "tx_read_before": tx_read,
@@ -441,24 +557,199 @@ def run_tx_replay(*, channel_state: int = 2, tx_read: int = 0, tx_write: int = 0
             "callback_mode": callback_mode,
             "length": length,
             "x4_flags": 0,
+            "install_notification": install_notification,
+            "wait_after_send": wait_after_send,
         },
         "returned": returned,
-        "return_value": (uc.reg_read(ac.UC_ARM64_REG_X0) & 0xFFFFFFFF) if returned else None,
+        "return_value": send_return_value,
+        "send_return_value": send_return_value,
+        "wait_returned": wait_returned,
+        "wait_return_value": wait_return_value,
+        "wait_unicorn_error": wait_error,
         "refused": refused,
         "refusal_pc": None if refusal_pc is None else f"0x{refusal_pc:x}",
         "unicorn_error": error,
         "notification_pointer": f"0x{notification_pointer:x}",
         "context_callback": f"0x{context_callback:x}",
         "key_trace": [f"0x{x:x}" for x in trace],
+        "wait_trace": [f"0x{x:x}" for x in wait_trace],
+        "wait_reads": wait_reads,
         "memory_writes": memory_writes,
+        "readback_events": readback_events,
+        "logger_calls": [f"0x{x:x}" for x in logger_calls],
+        "logger_record_write_ops": len(logger_record_writes),
+        "logger_record_write_pcs": sorted({
+            str(x["pc_rva"]) for x in logger_record_writes}),
+        "logger_count_before": logger_count_before,
+        "logger_count_after": logger_count_after,
+        "logger_ring_is_ram": True,
         "tx_desc_after": list(tx_after),
+        "tx_desc_after_send": tx_after_send,
+        "indices_after_send": indices_after_send,
+        "indices_after_wait": indices_after_wait,
         "ring_prefix_hex": ring_prefix.hex(),
         "notify_word": struct.unpack("<I", bytes(uc.mem_read(NOTIFY_TARGET, 4)))[0],
+        "notification_store_observed": any(
+            w["pc_rva"] == "0x4bfc" for w in memory_writes),
     }
 
 
 def _read_qword_from_uc(uc: Any, address: int) -> int:
     return struct.unpack("<Q", bytes(uc.mem_read(address, 8)))[0]
+
+
+def ring_send_wait_transition(
+        tx_read: int, tx_write: int, rx_read: int = 0, rx_write: int = 0,
+        *, ring_size: int = RING_SIZE, tx_bytes: int = RING_TX_BYTES,
+        guard_bytes: int = RING_GUARD_BYTES) -> dict[str, Any]:
+    """Model the exact space check, write update, and 0x5610 predicate.
+
+    The constants come from 0x4da8/0x5610 in the hash-pinned PE.  This helper
+    is arithmetic only; the Unicorn scenarios below exercise the actual code.
+    """
+    free = (tx_read - tx_write) % ring_size
+    if free == 0:
+        free = ring_size
+    send_success = free >= tx_bytes + guard_bytes
+    send_return = 0 if send_success else 4
+    write_after = ((tx_write + tx_bytes) % ring_size
+                   if send_success else tx_write)
+    wait_all_zero = (write_after == 0 and tx_read == 0 and
+                     rx_write == 0 and rx_read == 0)
+    return {
+        "free_bytes": free,
+        "send_success": send_success,
+        "send_return": send_return,
+        "tx_write_after": write_after,
+        "wait_predicate_0x5610": 1 if wait_all_zero else 0,
+        "wait_wrapper_0x3d20": 0 if wait_all_zero else 1,
+    }
+
+
+def ring_send_wait_proof() -> dict[str, Any]:
+    """Exhaustive aligned-state arithmetic plus the R2.114 cross-check.
+
+    The cross-check deliberately evaluates send and wait as separate runs, as
+    in the R2.113 review.  The same-memory chain then feeds the send result to
+    wait without rewriting any descriptor.  Only the latter matches one
+    Unicorn execution; the former explains why a fabricated transition can
+    look possible when the two states are not connected.
+    """
+    steps = list(range(0, RING_SIZE, 8))
+    all_pairs: dict[str, int] = {}
+    same_memory_wrap_pairs: dict[str, int] = {}
+    same_memory_wrap_violations: list[dict[str, Any]] = []
+    independent_pairs: dict[str, int] = {}
+    violations: list[dict[str, Any]] = []
+    write_after_zero = 0
+    write_after_zero_with_nonzero_read = 0
+    for tx_read in steps:
+        for tx_write in steps:
+            row = ring_send_wait_transition(tx_read, tx_write)
+            key = f'{row["send_return"]}/{row["wait_wrapper_0x3d20"]}'
+            all_pairs[key] = all_pairs.get(key, 0) + 1
+            if row["send_success"] and row["tx_write_after"] == 0:
+                write_after_zero += 1
+                if tx_read != 0:
+                    write_after_zero_with_nonzero_read += 1
+            if row["send_success"] and row["wait_wrapper_0x3d20"] == 0:
+                violations.append({
+                    "tx_read": tx_read, "tx_write": tx_write, **row,
+                })
+            if tx_write == RING_SIZE - RING_TX_BYTES:
+                same_key = (f'{row["send_return"]}/'
+                            f'{row["wait_wrapper_0x3d20"]}')
+                same_memory_wrap_pairs[same_key] = (
+                    same_memory_wrap_pairs.get(same_key, 0) + 1)
+                if row["send_success"] and row["wait_wrapper_0x3d20"] == 0:
+                    same_memory_wrap_violations.append({
+                        "tx_read": tx_read, "tx_write": tx_write, **row,
+                    })
+                independent_wait = 0 if tx_read == 0 else 1
+                independent_key = f'{row["send_return"]}/{independent_wait}'
+                independent_pairs[independent_key] = (
+                    independent_pairs.get(independent_key, 0) + 1)
+    return {
+        "scope": (
+            "arithmetic from exact 0x4da8 and 0x5610 instructions; aligned "
+            "8-byte indices; fixed layout 0x200/0x6f8 and 0x900/0x6f8"
+        ),
+        "preconditions": [
+            "single AP writer and no concurrent index modification during the transition",
+            "no local reset/clear and no peer consumption between save and wait",
+            "ring_size == 0x6f8, TX_STORE bytes == 0x40, alignment guard == 8",
+            "tx_read and tx_write are valid 8-byte aligned indices",
+        ],
+        "state_count": len(steps) * len(steps),
+        "outcome_counts_send_return/wait_wrapper": all_pairs,
+        "same_memory_wrap_start_write_0x6b8": same_memory_wrap_pairs,
+        "same_memory_wrap_start_write_0x6b8_violations": same_memory_wrap_violations,
+        "independent_replay_pairing_for_wrap_start": independent_pairs,
+        "write_after_zero_cases": write_after_zero,
+        "write_after_zero_with_nonzero_read": write_after_zero_with_nonzero_read,
+        "send_success_and_wait_all_zero_violations": violations,
+        "proved_no_send_success_with_same_memory_wait_zero": not violations,
+        "interpretation": (
+            "Under the stated preconditions, one same-memory send->wait cannot "
+            "return send=0 and then observe all four indices zero.  R2.112's "
+            "W0=0 therefore requires a later index-changing event (peer advance, "
+            "local clear, reset/other writer, or observation of another state); "
+            "it does not identify which event occurred."
+        ),
+    }
+
+
+def same_memory_wrap_unicorn_scan() -> dict[str, Any]:
+    """Run all 223 aligned TX read indices through send->wait in one fixture.
+
+    The initial TX write is the only value that makes the post-send write zero
+    (0x6b8).  The harness never rewrites it between the real 0x34b0 and 0x3d20
+    calls; each comparison is between actual descriptor memory before and
+    after those calls.
+    """
+    counts: dict[str, int] = {}
+    mismatches: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    for tx_read in range(0, RING_SIZE, 8):
+        row = run_tx_replay(
+            tx_read=tx_read, tx_write=RING_SIZE - RING_TX_BYTES,
+            ring_size=RING_SIZE, wait_after_send=True)
+        if not row["returned"] or row["wait_returned"] is not True:
+            mismatches.append({
+                "tx_read": tx_read,
+                "returned": row["returned"],
+                "wait_returned": row["wait_returned"],
+                "unicorn_error": row["unicorn_error"],
+                "wait_unicorn_error": row["wait_unicorn_error"],
+            })
+            continue
+        key = f'{row["return_value"]}/{row["wait_return_value"]}'
+        counts[key] = counts.get(key, 0) + 1
+        expected = ring_send_wait_transition(
+            tx_read, RING_SIZE - RING_TX_BYTES)
+        expected_key = (
+            f'{expected["send_return"]}/{expected["wait_wrapper_0x3d20"]}')
+        if key != expected_key or row["tx_desc_after_send"] != [
+                tx_read, expected["tx_write_after"]]:
+            mismatches.append({
+                "tx_read": tx_read, "actual_key": key,
+                "expected_key": expected_key,
+                "tx_desc_after_send": row["tx_desc_after_send"],
+            })
+        if key == "0/0":
+            violations.append({"tx_read": tx_read, "row": row})
+    return {
+        "scope": (
+            "same Unicorn memory for all 223 aligned TX read indices; "
+            "initial tx_write=0x6b8; no descriptor rewrite between send and wait"
+        ),
+        "scanned_states": len(range(0, RING_SIZE, 8)),
+        "outcome_counts_send_return/wait_return": counts,
+        "mismatches": mismatches,
+        "send_success_and_wait_zero_violations": violations,
+        "all_match_arithmetic": not mismatches,
+        "no_send_success_with_wait_zero": not violations,
+    }
 
 
 def run_wait_replay(*, tx_read: int = 0, tx_write: int = 0,
@@ -572,6 +863,15 @@ def run_analysis() -> dict[str, Any]:
             tx_read=8, tx_write=0x6F8 - 0x40, ring_size=0x6F8),
         "insufficient_space": run_tx_replay(
             tx_read=0, tx_write=0x6F8 - 0x40, ring_size=0x6F8),
+        "normal_send_then_wait": run_tx_replay(wait_after_send=True),
+        "wrap_send_then_wait": run_tx_replay(
+            tx_read=8, tx_write=0x6F8 - 0x40, ring_size=0x6F8,
+            wait_after_send=True),
+        "wrap_read_zero_send_then_wait": run_tx_replay(
+            tx_read=0, tx_write=0x6F8 - 0x40, ring_size=0x6F8,
+            wait_after_send=True),
+        "notification_not_installed": run_tx_replay(
+            install_notification=False),
         "wrong_channel_state": run_tx_replay(channel_state=1),
         "callback_not_installed": run_tx_replay(install_context_callbacks=False),
         "synthetic_callback_clears_packet": run_tx_replay(callback_mode="clear_zero"),
@@ -615,10 +915,21 @@ def run_analysis() -> dict[str, Any]:
     cleared = scenarios["synthetic_callback_clears_packet"]
     returns_seven = scenarios["synthetic_callback_returns_seven"]
     zero_length = scenarios["zero_length_rejected"]
+    composed_normal = scenarios["normal_send_then_wait"]
+    composed_wrap = scenarios["wrap_send_then_wait"]
+    composed_zero_read = scenarios["wrap_read_zero_send_then_wait"]
+    no_notification = scenarios["notification_not_installed"]
+    ring_proof = ring_send_wait_proof()
+    same_memory_scan = same_memory_wrap_unicorn_scan()
     fixed_pe_implication = (
         contract["contract_ok"]
         and actual["returned"] and actual["return_value"] == 0
         and actual["tx_desc_after"] == [0, 64]
+        and actual["logger_stubbed_only"] is False
+        and actual["logger_calls"].count("0x2d14") >= 2
+        and actual["logger_record_write_ops"] > 0
+        and any(r["value"] == 64 for r in actual["readback_events"])
+        and actual["notification_store_observed"]
         and any(w["pc_rva"] == "0x4ec0" and w["address"] == f"0x{TX_DESC + 4:x}"
                 and w["value"] == 64 for w in actual["memory_writes"])
         and wrap["returned"] and wrap["return_value"] == 0
@@ -633,6 +944,28 @@ def run_analysis() -> dict[str, Any]:
         and not returns_seven["memory_writes"]
         and zero_length["return_value"] == 2
         and not zero_length["memory_writes"]
+        and composed_normal["return_value"] == 0
+        and composed_normal["tx_desc_after_send"] == [0, 64]
+        and composed_normal["wait_returned"] is True
+        and composed_normal["wait_return_value"] == 1
+        and composed_normal["wait_reads"] == ["tx_write"]
+        and composed_wrap["return_value"] == 0
+        and composed_wrap["tx_desc_after_send"] == [8, 0]
+        and composed_wrap["wait_returned"] is True
+        and composed_wrap["wait_return_value"] == 1
+        and composed_wrap["wait_reads"] == ["tx_write", "tx_read"]
+        and composed_zero_read["return_value"] == 4
+        and composed_zero_read["tx_desc_after_send"] == [0, 0x6F8 - 0x40]
+        and composed_zero_read["wait_returned"] is True
+        and composed_zero_read["wait_return_value"] == 1
+        and no_notification["return_value"] == 0
+        and no_notification["tx_desc_after"] == [0, 64]
+        and no_notification["notification_pointer"] == "0x0"
+        and no_notification["notification_store_observed"] is False
+        and no_notification["notify_word"] == 0
+        and ring_proof["proved_no_send_success_with_same_memory_wait_zero"]
+        and same_memory_scan["all_match_arithmetic"]
+        and same_memory_scan["no_send_success_with_wait_zero"]
     )
     return {
         "schema": 1,
@@ -641,6 +974,53 @@ def run_analysis() -> dict[str, Any]:
         "pvt1_mapping": pvt1_mapping_contract(),
         "r2112_same_boot_context": r2112_bundle_context(),
         "scenarios": scenarios,
+        "send_then_wait_same_memory": ring_proof,
+        "same_memory_wrap_unicorn_scan": same_memory_scan,
+        "diagnostic_logger_contract": {
+            "implementation": "real 0x2d14 in-image ring writer",
+            "stub_removed": True,
+            "lock_and_unlock": "0x4a20 and 0x4a24 are ret in this PE",
+            "boot_services_called": False,
+            "visible_scope": (
+                "synthetic RAM only; proves the exact PE instructions execute. "
+                "It is not a device log-recovery capability."
+            ),
+            "ring_count_semantics": "modulo-128 next-slot index at RVA 0x9184",
+            "logger_writes_observed_in_normal": actual["logger_record_write_ops"],
+            "readback_4ed4_observed": actual["readback_events"],
+            "notification_pointer_installed": actual["notification_pointer"],
+            "notification_store_observed": actual["notification_store_observed"],
+        },
+        "memory_visibility_contract": {
+            "source_references": [
+                "edk2-msm8998 Platforms/Msm8998FamilyPkg/Library/PlatformMemoryMapLib/PlatformMemoryMapLib.c: RPM MSG RAM and QTIMER descriptors",
+                "edk2-msm8998 Platforms/Msm8998FamilyPkg/Library/ArmMmuLib/AArch64/ArmMmuLibCore.c: NS_DEVICE -> Device memory/XN",
+                "tianocore/edk2 MdeModulePkg/Core/Dxe/Mem/Page.c: non-runtime EfiMemoryMappedIO does not become allocatable RAM",
+            ],
+            "rpm_message_window": {
+                "addr": "0x778000", "length": "0x8000",
+                "uefi_descriptor": "EFI_RESOURCE_MEMORY_MAPPED_IO / UNCACHEABLE / EfiMemoryMappedIO",
+                "arm_attribute": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+                "runtime_use_in_replay": "synthetic RAM only; no MMIO access",
+            },
+            "notification_target": {
+                "addr": "0x17911008", "window": "0x17900000 + 0x30000 (QTIMER)",
+                "uefi_descriptor": "EFI_RESOURCE_MEMORY_MAPPED_IO / UNCACHEABLE / EfiMemoryMappedIO",
+                "arm_attribute": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+                "if_null_pointer": "0x4bf4 skips the store; 4ec0 publication still occurs",
+            },
+            "ordering": (
+                "The fixed PE has no explicit DMB/DSB in 4ec0..4bfc; 0x4a24 is ret, "
+                "not a barrier. Static UEFI attributes do not establish XNU mappings "
+                "or peer-visible ordering."
+            ),
+            "lifecycle": (
+                "PrePi creates the UEFI MMU mapping before DXE; the 4ec0 store and "
+                "4bfc notification are within the UEFI exit callback while that "
+                "mapping exists. XNU has its own mapping/attributes and was not "
+                "measured by this offline fixture."
+            ),
+        },
         "wait_path": {
             "truth_table": wait_truth_table,
             "null_paths": wait_null_paths,

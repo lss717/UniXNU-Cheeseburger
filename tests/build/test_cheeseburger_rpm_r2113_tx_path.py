@@ -31,6 +31,9 @@ class R2113StaticContractTests(unittest.TestCase):
         self.assertTrue(contract["contract_ok"], contract["mismatches"])
         self.assertEqual(contract["pe_sha256"], tx.PE_SHA256)
         self.assertEqual(contract["branches"]["4d20_bl_txv"], "0x34b0")
+        self.assertEqual(contract["branches"]["4ef0_bl_logger"], "0x2d14")
+        self.assertEqual(contract["branches"]["4efc_bl_notify"], "0x4bec")
+        self.assertEqual(contract["branches"]["2d54_bl_logger_lock"], "0x4a20")
         self.assertEqual(contract["branches"]["15f0_protocol_28_to_txv"], "0x34b0")
         self.assertEqual(contract["branches"]["1660_protocol_38_to_rxintent"], "0x3654")
         self.assertEqual(contract["interface"]["0x28"], "0x15f0")
@@ -157,6 +160,74 @@ class R2113TxPathTests(unittest.TestCase):
             self.assertFalse(row["returned"], (name, row))
             self.assertTrue(row["refused"], (name, row))
             self.assertEqual(row["memory_writes"], [], (name, row))
+
+    def test_real_logger_readback_and_optional_notification(self) -> None:
+        normal = self.scenarios["normal_publish"]
+        self.assertFalse(normal["logger_stubbed_only"])
+        self.assertIsNone(normal["unicorn_error"])
+        self.assertEqual(normal["logger_calls"].count("0x2d14"), 3)
+        self.assertEqual(normal["logger_count_before"], 0)
+        self.assertEqual(normal["logger_count_after"], 3)
+        self.assertGreater(normal["logger_record_write_ops"], 0)
+        self.assertEqual(normal["readback_events"], [{
+            "pc_rva": "0x4ed4",
+            "address": f"0x{tx.TX_DESC + 4:x}",
+            "value": 64,
+        }])
+        self.assertTrue(normal["notification_store_observed"])
+
+        off = self.scenarios["notification_not_installed"]
+        self.assertEqual(off["return_value"], 0)
+        self.assertEqual(off["tx_desc_after"], [0, 64])
+        self.assertEqual(off["notification_pointer"], "0x0")
+        self.assertFalse(off["notification_store_observed"])
+        self.assertEqual(off["notify_word"], 0)
+        self.assertIn("0x4bec", off["key_trace"])
+        self.assertNotIn("0x4bfc", off["key_trace"])
+
+    def test_same_memory_send_then_wait_never_reports_empty(self) -> None:
+        normal = self.scenarios["normal_send_then_wait"]
+        self.assertEqual((normal["return_value"], normal["wait_return_value"]),
+                         (0, 1))
+        self.assertEqual(normal["tx_desc_after_send"], [0, 64])
+        self.assertEqual(normal["wait_reads"], ["tx_write"])
+
+        wrap = self.scenarios["wrap_send_then_wait"]
+        self.assertEqual((wrap["return_value"], wrap["wait_return_value"]),
+                         (0, 1))
+        self.assertEqual(wrap["tx_desc_after_send"], [8, 0])
+        self.assertEqual(wrap["wait_reads"], ["tx_write", "tx_read"])
+
+        zero_read = self.scenarios["wrap_read_zero_send_then_wait"]
+        self.assertEqual(
+            (zero_read["return_value"], zero_read["wait_return_value"]),
+            (4, 1))
+        self.assertEqual(zero_read["tx_desc_after_send"], [0, 0x6F8 - 0x40])
+        self.assertEqual(zero_read["wait_reads"], ["tx_write"])
+
+        proof = self.report["send_then_wait_same_memory"]
+        self.assertEqual(proof["state_count"], 223 * 223)
+        self.assertTrue(proof[
+            "proved_no_send_success_with_same_memory_wait_zero"])
+        self.assertEqual(
+            proof["send_success_and_wait_all_zero_violations"], [])
+        self.assertEqual(
+            proof["same_memory_wrap_start_write_0x6b8_violations"], [])
+        self.assertNotIn(
+            "0/0",
+            proof["outcome_counts_send_return/wait_wrapper"])
+        # The independent-run pairing from the review is reproducible, but it
+        # rewrites the write pointer between the two calls and is not a chain.
+        self.assertEqual(
+            proof["independent_replay_pairing_for_wrap_start"],
+            {"4/0": 1, "0/1": 215, "4/1": 7})
+        scan = self.report["same_memory_wrap_unicorn_scan"]
+        self.assertEqual(scan["scanned_states"], 223)
+        self.assertTrue(scan["all_match_arithmetic"], scan["mismatches"])
+        self.assertTrue(scan["no_send_success_with_wait_zero"])
+        self.assertEqual(scan["mismatches"], [])
+        self.assertEqual(scan["outcome_counts_send_return/wait_return"],
+                         {"4/1": 8, "0/1": 215})
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1572 @@
+{
+  "schema": 1,
+  "scope": "host-only Unicorn replay of exact GlinkDxe PE; synthetic RAM; no hardware access",
+  "contract": {
+    "pe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "expected_word_count": 86,
+    "interface_table_rva": "0x9090",
+    "interface": {
+      "0x08": "0x1510",
+      "0x10": "0x1548",
+      "0x18": "0x1580",
+      "0x20": "0x15b8",
+      "0x28": "0x15f0",
+      "0x30": "0x1628",
+      "0x38": "0x1660",
+      "0x40": "0x1698",
+      "0x48": "0x16d0",
+      "0x50": "0x1708",
+      "0x58": "0x1740",
+      "0x60": "0x1778",
+      "0x68": "0x17b0"
+    },
+    "branches": {
+      "4d20_bl_txv": "0x34b0",
+      "4ef0_bl_logger": "0x2d14",
+      "4efc_bl_notify": "0x4bec",
+      "2d54_bl_logger_lock": "0x4a20",
+      "15f0_protocol_28_to_txv": "0x34b0",
+      "1660_protocol_38_to_rxintent": "0x3654",
+      "50c8_calls_4da8": "0x4da8"
+    },
+    "mismatches": {},
+    "contract_ok": true
+  },
+  "pvt1_mapping": {
+    "source": "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h",
+    "required_literals_present": true,
+    "missing": [],
+    "ram_base": "0x778000",
+    "tx_descriptor": "0x778200",
+    "tx_write_index": "0x778204",
+    "rx_descriptor": "0x778900",
+    "rx_read_index": "0x778900",
+    "ring_bytes": "0x6f8",
+    "notification_address": "0x17911008"
+  },
+  "r2112_same_boot_context": {
+    "present": true,
+    "usable": true,
+    "layout_count": 1,
+    "layouts": [
+      {
+        "tx_offset": "0x200",
+        "rx_offset": "0x900",
+        "tx_bytes": "0x6f8",
+        "rx_bytes": "0x6f8"
+      }
+    ],
+    "boot_nonce": [
+      "0x4df5836c9681e819"
+    ],
+    "scope": "existing R2.112 same-boot AP read-back only; not proof of current hardware access"
+  },
+  "scenarios": {
+    "normal_publish": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8",
+        "0x4ec0",
+        "0x4ef0",
+        "0x4bec"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [
+        {
+          "pc_rva": "0x4ec0",
+          "address": "0x30000404",
+          "size": 4,
+          "value": 64
+        },
+        {
+          "pc_rva": "0x4bfc",
+          "address": "0x17911008",
+          "size": 4,
+          "value": 1
+        }
+      ],
+      "readback_events": [
+        {
+          "pc_rva": "0x4ed4",
+          "address": "0x30000404",
+          "value": 64
+        }
+      ],
+      "logger_calls": [
+        "0x2d14",
+        "0x2d14",
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 21,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 3,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        64
+      ],
+      "tx_desc_after_send": [
+        0,
+        64
+      ],
+      "indices_after_send": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "09003412000000003000000000000000000000000000000000000000050000006170737300000000000000000000000000000000000000000000000000000000",
+      "notify_word": 1,
+      "notification_store_observed": true
+    },
+    "ring_wrap_store_zero": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 8,
+        "tx_write_before": 1720,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8",
+        "0x4ec0",
+        "0x4ef0",
+        "0x4bec"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [
+        {
+          "pc_rva": "0x4ec0",
+          "address": "0x30000404",
+          "size": 4,
+          "value": 0
+        },
+        {
+          "pc_rva": "0x4bfc",
+          "address": "0x17911008",
+          "size": 4,
+          "value": 1
+        }
+      ],
+      "readback_events": [
+        {
+          "pc_rva": "0x4ed4",
+          "address": "0x30000404",
+          "value": 0
+        }
+      ],
+      "logger_calls": [
+        "0x2d14",
+        "0x2d14",
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 21,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 3,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        8,
+        0
+      ],
+      "tx_desc_after_send": [
+        8,
+        0
+      ],
+      "indices_after_send": [
+        8,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        8,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 1,
+      "notification_store_observed": true
+    },
+    "insufficient_space": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 1720,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 4,
+      "send_return_value": 4,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        1720
+      ],
+      "tx_desc_after_send": [
+        0,
+        1720
+      ],
+      "indices_after_send": [
+        0,
+        1720,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        1720,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "normal_send_then_wait": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": true
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": true,
+      "wait_return_value": 1,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8",
+        "0x4ec0",
+        "0x4ef0",
+        "0x4bec"
+      ],
+      "wait_trace": [
+        "0x3d20",
+        "0x3d3c",
+        "0x3d68",
+        "0x5610"
+      ],
+      "wait_reads": [
+        "tx_write"
+      ],
+      "memory_writes": [
+        {
+          "pc_rva": "0x4ec0",
+          "address": "0x30000404",
+          "size": 4,
+          "value": 64
+        },
+        {
+          "pc_rva": "0x4bfc",
+          "address": "0x17911008",
+          "size": 4,
+          "value": 1
+        }
+      ],
+      "readback_events": [
+        {
+          "pc_rva": "0x4ed4",
+          "address": "0x30000404",
+          "value": 64
+        }
+      ],
+      "logger_calls": [
+        "0x2d14",
+        "0x2d14",
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 21,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 3,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        64
+      ],
+      "tx_desc_after_send": [
+        0,
+        64
+      ],
+      "indices_after_send": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "09003412000000003000000000000000000000000000000000000000050000006170737300000000000000000000000000000000000000000000000000000000",
+      "notify_word": 1,
+      "notification_store_observed": true
+    },
+    "wrap_send_then_wait": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 8,
+        "tx_write_before": 1720,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": true
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": true,
+      "wait_return_value": 1,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8",
+        "0x4ec0",
+        "0x4ef0",
+        "0x4bec"
+      ],
+      "wait_trace": [
+        "0x3d20",
+        "0x3d3c",
+        "0x3d68",
+        "0x5610"
+      ],
+      "wait_reads": [
+        "tx_write",
+        "tx_read"
+      ],
+      "memory_writes": [
+        {
+          "pc_rva": "0x4ec0",
+          "address": "0x30000404",
+          "size": 4,
+          "value": 0
+        },
+        {
+          "pc_rva": "0x4bfc",
+          "address": "0x17911008",
+          "size": 4,
+          "value": 1
+        }
+      ],
+      "readback_events": [
+        {
+          "pc_rva": "0x4ed4",
+          "address": "0x30000404",
+          "value": 0
+        }
+      ],
+      "logger_calls": [
+        "0x2d14",
+        "0x2d14",
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 21,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 3,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        8,
+        0
+      ],
+      "tx_desc_after_send": [
+        8,
+        0
+      ],
+      "indices_after_send": [
+        8,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        8,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 1,
+      "notification_store_observed": true
+    },
+    "wrap_read_zero_send_then_wait": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 1720,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": true
+      },
+      "returned": true,
+      "return_value": 4,
+      "send_return_value": 4,
+      "wait_returned": true,
+      "wait_return_value": 1,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8"
+      ],
+      "wait_trace": [
+        "0x3d20",
+        "0x3d3c",
+        "0x3d68",
+        "0x5610"
+      ],
+      "wait_reads": [
+        "tx_write"
+      ],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        1720
+      ],
+      "tx_desc_after_send": [
+        0,
+        1720
+      ],
+      "indices_after_send": [
+        0,
+        1720,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        1720,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "notification_not_installed": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": false,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x0",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc",
+        "0x5c9c",
+        "0x35d0",
+        "0x35e0",
+        "0x50c8",
+        "0x4da8",
+        "0x4ec0",
+        "0x4ef0",
+        "0x4bec"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [
+        {
+          "pc_rva": "0x4ec0",
+          "address": "0x30000404",
+          "size": 4,
+          "value": 64
+        }
+      ],
+      "readback_events": [
+        {
+          "pc_rva": "0x4ed4",
+          "address": "0x30000404",
+          "value": 64
+        }
+      ],
+      "logger_calls": [
+        "0x2d14",
+        "0x2d14",
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 21,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 3,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        64
+      ],
+      "tx_desc_after_send": [
+        0,
+        64
+      ],
+      "indices_after_send": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        64,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "09003412000000003000000000000000000000000000000000000000050000006170737300000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "wrong_channel_state": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 1,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 1,
+      "send_return_value": 1,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        0
+      ],
+      "tx_desc_after_send": [
+        0,
+        0
+      ],
+      "indices_after_send": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "callback_not_installed": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": false,
+        "callback_mode": "binary",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": false,
+      "return_value": null,
+      "send_return_value": null,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": "UcError(8)",
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x0",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [],
+      "logger_record_write_ops": 0,
+      "logger_record_write_pcs": [],
+      "logger_count_before": 0,
+      "logger_count_after": 0,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        0
+      ],
+      "tx_desc_after_send": [
+        0,
+        0
+      ],
+      "indices_after_send": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "synthetic_callback_clears_packet": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "clear_zero",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 0,
+      "send_return_value": 0,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x3000e000",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        0
+      ],
+      "tx_desc_after_send": [
+        0,
+        0
+      ],
+      "indices_after_send": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "synthetic_callback_returns_seven": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "return_seven",
+        "length": 48,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 7,
+      "send_return_value": 7,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x3000e000",
+      "key_trace": [
+        "0x34b0",
+        "0x35b8",
+        "0x35bc"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        0
+      ],
+      "tx_desc_after_send": [
+        0,
+        0
+      ],
+      "indices_after_send": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    },
+    "zero_length_rejected": {
+      "schema": 1,
+      "synthetic_fixture": true,
+      "logger_stubbed_only": false,
+      "configuration": {
+        "channel_state": 2,
+        "tx_read_before": 0,
+        "tx_write_before": 0,
+        "ring_size": 1784,
+        "install_context_callbacks": true,
+        "callback_mode": "binary",
+        "length": 0,
+        "x4_flags": 0,
+        "install_notification": true,
+        "wait_after_send": false
+      },
+      "returned": true,
+      "return_value": 2,
+      "send_return_value": 2,
+      "wait_returned": null,
+      "wait_return_value": null,
+      "wait_unicorn_error": null,
+      "refused": false,
+      "refusal_pc": null,
+      "unicorn_error": null,
+      "notification_pointer": "0x17911008",
+      "context_callback": "0x180005c9c",
+      "key_trace": [
+        "0x34b0"
+      ],
+      "wait_trace": [],
+      "wait_reads": [],
+      "memory_writes": [],
+      "readback_events": [],
+      "logger_calls": [
+        "0x2d14"
+      ],
+      "logger_record_write_ops": 7,
+      "logger_record_write_pcs": [
+        "0x2d80",
+        "0x2d84",
+        "0x2d88",
+        "0x2d8c",
+        "0x2d90"
+      ],
+      "logger_count_before": 0,
+      "logger_count_after": 1,
+      "logger_ring_is_ram": true,
+      "tx_desc_after": [
+        0,
+        0
+      ],
+      "tx_desc_after_send": [
+        0,
+        0
+      ],
+      "indices_after_send": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "indices_after_wait": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ring_prefix_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "notify_word": 0,
+      "notification_store_observed": false
+    }
+  },
+  "send_then_wait_same_memory": {
+    "scope": "arithmetic from exact 0x4da8 and 0x5610 instructions; aligned 8-byte indices; fixed layout 0x200/0x6f8 and 0x900/0x6f8",
+    "preconditions": [
+      "single AP writer and no concurrent index modification during the transition",
+      "no local reset/clear and no peer consumption between save and wait",
+      "ring_size == 0x6f8, TX_STORE bytes == 0x40, alignment guard == 8",
+      "tx_read and tx_write are valid 8-byte aligned indices"
+    ],
+    "state_count": 49729,
+    "outcome_counts_send_return/wait_wrapper": {
+      "0/1": 47945,
+      "4/1": 1784
+    },
+    "same_memory_wrap_start_write_0x6b8": {
+      "4/1": 8,
+      "0/1": 215
+    },
+    "same_memory_wrap_start_write_0x6b8_violations": [],
+    "independent_replay_pairing_for_wrap_start": {
+      "4/0": 1,
+      "0/1": 215,
+      "4/1": 7
+    },
+    "write_after_zero_cases": 215,
+    "write_after_zero_with_nonzero_read": 215,
+    "send_success_and_wait_all_zero_violations": [],
+    "proved_no_send_success_with_same_memory_wait_zero": true,
+    "interpretation": "Under the stated preconditions, one same-memory send->wait cannot return send=0 and then observe all four indices zero.  R2.112's W0=0 therefore requires a later index-changing event (peer advance, local clear, reset/other writer, or observation of another state); it does not identify which event occurred."
+  },
+  "same_memory_wrap_unicorn_scan": {
+    "scope": "same Unicorn memory for all 223 aligned TX read indices; initial tx_write=0x6b8; no descriptor rewrite between send and wait",
+    "scanned_states": 223,
+    "outcome_counts_send_return/wait_return": {
+      "4/1": 8,
+      "0/1": 215
+    },
+    "mismatches": [],
+    "send_success_and_wait_zero_violations": [],
+    "all_match_arithmetic": true,
+    "no_send_success_with_wait_zero": true
+  },
+  "diagnostic_logger_contract": {
+    "implementation": "real 0x2d14 in-image ring writer",
+    "stub_removed": true,
+    "lock_and_unlock": "0x4a20 and 0x4a24 are ret in this PE",
+    "boot_services_called": false,
+    "visible_scope": "synthetic RAM only; proves the exact PE instructions execute. It is not a device log-recovery capability.",
+    "ring_count_semantics": "modulo-128 next-slot index at RVA 0x9184",
+    "logger_writes_observed_in_normal": 21,
+    "readback_4ed4_observed": [
+      {
+        "pc_rva": "0x4ed4",
+        "address": "0x30000404",
+        "value": 64
+      }
+    ],
+    "notification_pointer_installed": "0x17911008",
+    "notification_store_observed": true
+  },
+  "memory_visibility_contract": {
+    "source_references": [
+      "edk2-msm8998 Platforms/Msm8998FamilyPkg/Library/PlatformMemoryMapLib/PlatformMemoryMapLib.c: RPM MSG RAM and QTIMER descriptors",
+      "edk2-msm8998 Platforms/Msm8998FamilyPkg/Library/ArmMmuLib/AArch64/ArmMmuLibCore.c: NS_DEVICE -> Device memory/XN",
+      "tianocore/edk2 MdeModulePkg/Core/Dxe/Mem/Page.c: non-runtime EfiMemoryMappedIO does not become allocatable RAM"
+    ],
+    "rpm_message_window": {
+      "addr": "0x778000",
+      "length": "0x8000",
+      "uefi_descriptor": "EFI_RESOURCE_MEMORY_MAPPED_IO / UNCACHEABLE / EfiMemoryMappedIO",
+      "arm_attribute": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+      "runtime_use_in_replay": "synthetic RAM only; no MMIO access"
+    },
+    "notification_target": {
+      "addr": "0x17911008",
+      "window": "0x17900000 + 0x30000 (QTIMER)",
+      "uefi_descriptor": "EFI_RESOURCE_MEMORY_MAPPED_IO / UNCACHEABLE / EfiMemoryMappedIO",
+      "arm_attribute": "ARM_MEMORY_REGION_ATTRIBUTE_NONSECURE_DEVICE",
+      "if_null_pointer": "0x4bf4 skips the store; 4ec0 publication still occurs"
+    },
+    "ordering": "The fixed PE has no explicit DMB/DSB in 4ec0..4bfc; 0x4a24 is ret, not a barrier. Static UEFI attributes do not establish XNU mappings or peer-visible ordering.",
+    "lifecycle": "PrePi creates the UEFI MMU mapping before DXE; the 4ec0 store and 4bfc notification are within the UEFI exit callback while that mapping exists. XNU has its own mapping/attributes and was not measured by this offline fixture."
+  },
+  "wait_path": {
+    "truth_table": [
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "all_zero": true,
+        "predicate_0x5610": 1,
+        "wrapper_0x3d20": 0,
+        "reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write",
+          "rx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write",
+          "rx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write",
+          "rx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write",
+          "rx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          0,
+          1,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          1,
+          0,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read",
+          "rx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          0,
+          1,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "expected_reads": [
+          "tx_write",
+          "tx_read"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          0,
+          1,
+          1,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      },
+      {
+        "indices_tx_read_tx_write_rx_read_rx_write": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "all_zero": false,
+        "predicate_0x5610": 0,
+        "wrapper_0x3d20": 1,
+        "reads": [
+          "tx_write"
+        ],
+        "expected_reads": [
+          "tx_write"
+        ],
+        "no_writes": true
+      }
+    ],
+    "null_paths": {
+      "null_channel": {
+        "returned": false,
+        "return_value": null,
+        "refused": true,
+        "refusal_pc": "0x1b74",
+        "unicorn_error": null,
+        "memory_writes": [],
+        "reads": []
+      },
+      "null_xport": {
+        "returned": false,
+        "return_value": null,
+        "refused": true,
+        "refusal_pc": "0x1b74",
+        "unicorn_error": null,
+        "memory_writes": [],
+        "reads": []
+      },
+      "null_callback": {
+        "returned": false,
+        "return_value": null,
+        "refused": true,
+        "refusal_pc": "0x1b74",
+        "unicorn_error": null,
+        "memory_writes": [],
+        "reads": []
+      }
+    },
+    "scope": "Exact 0x5610/0x3d20 code over synthetic descriptor memory. all-zero is one sequential observation; it cannot identify whether the peer, a reset, or local code produced the zero state."
+  },
+  "fixed_pe_implication": {
+    "satisfied": true,
+    "statement": "For this exact PE and the 0x4d20 call (x3=0x30, x4=0), a normal return of 0 from 0x34b0 requires at least one execution of 0x35e0 -> 0x50c8 -> 0x4da8 -> 0x4ec0 storing the TX write index.",
+    "preconditions": [
+      "channel+0x30 == 2",
+      "channel+0x48 points to the RPM xport whose +0x60 is 0x50c8",
+      "xport+0xa0 points to the initialized context whose +0x98 is 0x5c9c",
+      "x3 (request length) is 0x30 and x4 (flags/continuation input) is 0"
+    ],
+    "not_implied": [
+      "stored TX write index is nonzero (ring wrap can store 0)",
+      "cache visibility/ordering or peer notification delivery",
+      "peer consumption, cleanup completion or a peer ACK",
+      "RPM reset, local queue empty, or AP FIFO exclusivity"
+    ]
+  },
+  "side_path_3654": {
+    "protocol_method_offset": "0x38",
+    "wrapper": "0x1660",
+    "function": "0x3654",
+    "call_sites": {
+      "0x36cc": "indirect [xport+0x40] (not 0x50c8 / 0x4da8)",
+      "0x3820": "indirect [xport+0x50] (not 0x50c8 / 0x4da8)"
+    },
+    "reachable_from_4c18": false,
+    "notes": "0x3654 is a separate exported method, not a branch of 0x34b0. It first checks context+0x50 bit 1 and returns 1 on that path. The 0x5698 RPM-xport constructor does not initialize xport+0x40/+0x50; their runtime binding is therefore unknown and they are not part of the cleanup TX proof."
+  }
+}
