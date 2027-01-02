@@ -1,0 +1,975 @@
+{
+  "baseline": {
+    "expected_r253_fd_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "r253_fd_hash_ok": true,
+    "r253_fd_path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-npa-tracker-20261231\\firmware\\MSM8998PKG_UEFI.fd",
+    "r253_fd_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "r253_ondevice": {
+      "acceptance_ready_block_count": 1,
+      "allocation_verified": true,
+      "blocker_names": [
+        "RPM_REMOTE_UNOBSERVED",
+        "LAST_ACCESS_UNOBSERVED",
+        "GLOBAL_EXCLUSION_UNOBSERVED"
+      ],
+      "blockers_hex": "00700000",
+      "callback_order": "npa_before_glink",
+      "has_glink_open_return": false,
+      "has_glink_post_tx_wait_scan": false,
+      "has_glink_tx_publication": false,
+      "npa": {
+        "message_id": 3,
+        "post": [
+          0,
+          0,
+          0,
+          50
+        ],
+        "post_snapshot_valid": 1,
+        "pre": [
+          0,
+          0,
+          0,
+          50
+        ],
+        "pre_snapshot_valid": 1,
+        "waiter": 0
+      },
+      "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-ondevice-20261231\\r253-judge.json",
+      "present": true,
+      "sha256": "31cd93e7a750ea128c55320ea25835bba1a58c4d4af9f5c7ae86f0bd11787c80",
+      "strict_acceptance_ready": false,
+      "strict_reasons": [
+        "raw_frames_not_verified",
+        "block_source_not_consistent",
+        "raw_frames_mismatch"
+      ]
+    }
+  },
+  "branch_decision_table": [
+    {
+      "allowed_conclusion": "open early return and actual cleanup remain indistinguishable",
+      "counterexample_that_changes_conclusion": "a same-boot record showing callback 0x4c18 entered with open_status=0 and the 0x4ec0 TX-write publication occurred changes this from unknown to at least cleanup-initiated",
+      "current_evidence": {
+        "all_zero_snapshot_model": {
+          "all_indices_zero": true,
+          "cleanup_response_parsed": false,
+          "handoff_proven": false,
+          "poll_called": false,
+          "result": "returned_on_nonzero_low_byte",
+          "ticks": 0
+        },
+        "callback_return_model": {
+          "global_exclusion_proven": false,
+          "image_identity_verified": true,
+          "implies_stable_zero": false,
+          "predecessor_handoff_proven": false,
+          "reason": "callback normal return does not prove wait_path was entered",
+          "result": "unknown"
+        },
+        "r253_observed": {
+          "callback_order": "npa_before_glink",
+          "glink_internal_fields_present": false,
+          "npa_post": [
+            0,
+            0,
+            0,
+            50
+          ],
+          "npa_pre": [
+            0,
+            0,
+            0,
+            50
+          ]
+        }
+      },
+      "next_step": "obtain same-boot open return and TX-publication evidence",
+      "observable": "only callback return, all-zero index snapshot, or a single static address",
+      "row": 1
+    },
+    {
+      "allowed_conclusion": "this callback did not establish cleanup completion",
+      "counterexample_that_changes_conclusion": "a same-boot record proving open_status=0 and a 0x4ec0 publication refutes this specific row; the earlier failure is then not the path taken",
+      "current_evidence": {
+        "host_callback_open_failure": {
+          "global_exclusion_proven": false,
+          "image_identity_verified": true,
+          "implies_stable_zero": false,
+          "predecessor_handoff_proven": false,
+          "reason": "glink_open failure skips TX and wait",
+          "result": "returned_before_cleanup_tx"
+        },
+        "host_replay_open_failure": {
+          "model_only": true,
+          "npa_drain_proven": false,
+          "predecessor_handoff_proven": false,
+          "production_allowed": false,
+          "result": "early_open_failure"
+        },
+        "static_open_failure_branch": "0x4cf0 cbnz w0,0x4d34"
+      },
+      "next_step": "check channel selection/registration/return path and stop handshake",
+      "observable": "open clearly failed or TX was never published",
+      "row": 2
+    },
+    {
+      "allowed_conclusion": "only that the APSS cleanup request was initiated; cleanup completion is not established",
+      "counterexample_that_changes_conclusion": "a same-boot trace shows the matching RPM-side 0x46ce four-write sequence, ordered 0x5610 zero scan, no post-zero write, and a matching session ID",
+      "current_evidence": {
+        "host_replay_missing_reset_writes": {
+          "model_only": true,
+          "npa_drain_proven": false,
+          "predecessor_handoff_proven": false,
+          "production_allowed": false,
+          "result": "missing_reset_writes"
+        },
+        "host_replay_post_zero_write": {
+          "model_only": true,
+          "npa_drain_proven": false,
+          "predecessor_handoff_proven": false,
+          "production_allowed": false,
+          "result": "post_zero_write",
+          "stable_zero": false
+        },
+        "static_tx_publication": "0x4d20 -> 0x34b0 -> 0x50c8 -> 0x5100 -> 0x4da8; 0x4ec0 stores TX write index"
+      },
+      "next_step": "find a matching completion/link-reset event and any later writer; stop handshake",
+      "observable": "TX was published, but remote completion is missing or a later write is observed",
+      "row": 3
+    },
+    {
+      "allowed_conclusion": "supports only that session's cleanup; separately verify writer scope and XNU ownership",
+      "counterexample_that_changes_conclusion": "the same-boot trace shows another writer/alias touching the FIFO after the zero scan or a stale response crossing the session boundary",
+      "current_evidence": {
+        "host_replay_positive_model": {
+          "cleanup_done_required": false,
+          "inference_limit": "model-only: a link-reset-shaped record is not proof of real-device execution, NPA drain, predecessor handoff, or global AP FIFO exclusion",
+          "model_only": true,
+          "npa_drain_proven": false,
+          "predecessor_handoff_proven": false,
+          "production_allowed": false,
+          "reset_origin": "rpm-cleanup-handler-0x46ce",
+          "result": "consistent_with_apss_link_reset_model",
+          "stable_zero": true
+        },
+        "model_is_not_device_evidence": true
+      },
+      "next_step": "independent writer/global-exclusion review before any handshake",
+      "observable": "observed process conforms to the reviewed cleanup model",
+      "row": 4
+    }
+  ],
+  "checks": {
+    "branch_table_has_four_rows": true,
+    "glink_identity_ok": true,
+    "glink_key_words_match": true,
+    "glink_text_hash_ok": true,
+    "host_replay_checks_ok": true,
+    "lineage_reference_hash_ok": true,
+    "local_xnu_source_checks_ok": true,
+    "no_existing_same_boot_branch_source": true,
+    "r253_fd_hash_ok": true,
+    "r253_ondevice_summary_ok": true,
+    "reference_table_has_four_sources": true
+  },
+  "existing_same_boot_sources": [
+    {
+      "can_distinguish_open_vs_cleanup": false,
+      "observed": {
+        "acceptance_ready_block_count": 1,
+        "allocation_verified": true,
+        "blocker_names": [
+          "RPM_REMOTE_UNOBSERVED",
+          "LAST_ACCESS_UNOBSERVED",
+          "GLOBAL_EXCLUSION_UNOBSERVED"
+        ],
+        "blockers_hex": "00700000",
+        "callback_order": "npa_before_glink",
+        "has_glink_open_return": false,
+        "has_glink_post_tx_wait_scan": false,
+        "has_glink_tx_publication": false,
+        "npa": {
+          "message_id": 3,
+          "post": [
+            0,
+            0,
+            0,
+            50
+          ],
+          "post_snapshot_valid": 1,
+          "pre": [
+            0,
+            0,
+            0,
+            50
+          ],
+          "pre_snapshot_valid": 1,
+          "waiter": 0
+        },
+        "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-ondevice-20261231\\r253-judge.json",
+        "present": true,
+        "sha256": "31cd93e7a750ea128c55320ea25835bba1a58c4d4af9f5c7ae86f0bd11787c80",
+        "strict_acceptance_ready": false,
+        "strict_reasons": [
+          "raw_frames_not_verified",
+          "block_source_not_consistent",
+          "raw_frames_mismatch"
+        ]
+      },
+      "present": true,
+      "reason": "records NPA before/after and callback order/allocation; GlinkDxe open_status, 0x4ec0 publication and 0x5610 wait are absent",
+      "source": "R2.53 CB-REBS + DxeCore callback boundary"
+    },
+    {
+      "can_distinguish_open_vs_cleanup": false,
+      "present": true,
+      "reason": "write-only/no export; wraps at 128 entries without monotonic sequence, TID, timestamp or payload/session binding (R2.18/R2.19)",
+      "source": "GlinkDxe internal RAM ring (image+0x9208..0xaa08, count image+0x9184)"
+    },
+    {
+      "can_distinguish_open_vs_cleanup": false,
+      "present": true,
+      "reason": "raw wrapped bytes, no decoded event schema or UEFI/DarwinBoot/XNU consumer (R2.35d)",
+      "source": "RPM ULog / debugfs"
+    },
+    {
+      "can_distinguish_open_vs_cleanup": false,
+      "present": true,
+      "reason": "static code/strings only; no same-boot execution or writer ownership",
+      "source": "R2.54-R2.56 TZ/HYP static paths"
+    }
+  ],
+  "glink_binary": {
+    "all_key_words_match": true,
+    "dalsys_sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673",
+    "glink_bytes": 49152,
+    "glink_expected_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "glink_hash_ok": true,
+    "glink_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "glink_text_expected_sha256": "a9d8b1b938736b9749a94d2e25e8cfd1fb0bd9b43ea8863a15a69113ee2be821",
+    "glink_text_hash_ok": true,
+    "glink_text_sha256": "a9d8b1b938736b9749a94d2e25e8cfd1fb0bd9b43ea8863a15a69113ee2be821",
+    "modules": {
+      "DALSys": {
+        "bytes": 188416,
+        "filename": "dalsys.pe"
+      },
+      "GlinkDxe": {
+        "bytes": 49152,
+        "filename": "glink.pe"
+      },
+      "NpaDxe": {
+        "bytes": 110592,
+        "filename": "npa.pe"
+      },
+      "SPI": {
+        "bytes": 49152,
+        "filename": "spi.pe"
+      }
+    },
+    "npa_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+    "pe_info": {
+      "raw_bytes": 49152,
+      "raw_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+      "size_of_image": 49152,
+      "sizes_match": true,
+      "text": {
+        "raw_offset": 4096,
+        "raw_size": 32768,
+        "sha256": "a9d8b1b938736b9749a94d2e25e8cfd1fb0bd9b43ea8863a15a69113ee2be821",
+        "virtual_address": 4096,
+        "virtual_size": 32768
+      }
+    },
+    "word_checks": [
+      {
+        "actual": "0x14000ded",
+        "decoded": {
+          "mnemonic": "b",
+          "target": 19480
+        },
+        "expected": "0x14000ded",
+        "matches": true,
+        "meaning": "b 0x4c18 callback registration thunk",
+        "rva": "0x1464"
+      },
+      {
+        "actual": "0xd63f0100",
+        "decoded": null,
+        "expected": "0xd63f0100",
+        "matches": true,
+        "meaning": "blr x8: ExitBootServices notify registration",
+        "rva": "0x14b8"
+      },
+      {
+        "actual": "0xa9be4ff4",
+        "decoded": null,
+        "expected": "0xa9be4ff4",
+        "matches": true,
+        "meaning": "callback body entry prologue",
+        "rva": "0x4c18"
+      },
+      {
+        "actual": "0x97fff901",
+        "decoded": {
+          "mnemonic": "bl",
+          "target": 12528
+        },
+        "expected": "0x97fff901",
+        "matches": true,
+        "meaning": "bl glink_open 0x30f0",
+        "rva": "0x4cec"
+      },
+      {
+        "actual": "0x35000220",
+        "decoded": {
+          "mnemonic": "cbnz",
+          "rt": 0,
+          "sf": 0,
+          "target": 19764
+        },
+        "expected": "0x35000220",
+        "matches": true,
+        "meaning": "cbnz w0, 0x4d34: open failure returns normally",
+        "rva": "0x4cf0"
+      },
+      {
+        "actual": "0xb85ac3ad",
+        "decoded": null,
+        "expected": "0xb85ac3ad",
+        "matches": true,
+        "meaning": "ldur w13,[x29,#-0x54]: open/connected state word",
+        "rva": "0x4cf4"
+      },
+      {
+        "actual": "0x340000ad",
+        "decoded": {
+          "mnemonic": "cbz",
+          "rt": 13,
+          "sf": 0,
+          "target": 19724
+        },
+        "expected": "0x340000ad",
+        "matches": true,
+        "meaning": "cbz w13, 0x4d0c: skip connected poll when state==0",
+        "rva": "0x4cf8"
+      },
+      {
+        "actual": "0x97fff9e4",
+        "decoded": {
+          "mnemonic": "bl",
+          "target": 13488
+        },
+        "expected": "0x97fff9e4",
+        "matches": true,
+        "meaning": "bl glink_txv 0x34b0 with 48-byte request",
+        "rva": "0x4d20"
+      },
+      {
+        "actual": "0x35ffff40",
+        "decoded": {
+          "mnemonic": "cbnz",
+          "rt": 0,
+          "sf": 0,
+          "target": 19724
+        },
+        "expected": "0x35ffff40",
+        "matches": true,
+        "meaning": "cbnz w0, 0x4d0c: retry TX while glink_txv nonzero",
+        "rva": "0x4d24"
+      },
+      {
+        "actual": "0xf85b03a0",
+        "decoded": null,
+        "expected": "0xf85b03a0",
+        "matches": true,
+        "meaning": "ldur x0,[x29,#-0x50]: channel for post-TX wait",
+        "rva": "0x4d28"
+      },
+      {
+        "actual": "0x97fffbfd",
+        "decoded": {
+          "mnemonic": "bl",
+          "target": 15648
+        },
+        "expected": "0x97fffbfd",
+        "matches": true,
+        "meaning": "bl 0x3d20: wait wrapper",
+        "rva": "0x4d2c"
+      },
+      {
+        "actual": "0x35ffffc0",
+        "decoded": {
+          "mnemonic": "cbnz",
+          "rt": 0,
+          "sf": 0,
+          "target": 19752
+        },
+        "expected": "0x35ffffc0",
+        "matches": true,
+        "meaning": "cbnz w0, 0x4d28: post-TX wait loop on nonzero",
+        "rva": "0x4d30"
+      },
+      {
+        "actual": "0xf85e83af",
+        "decoded": null,
+        "expected": "0xf85e83af",
+        "matches": true,
+        "meaning": "common callback return block",
+        "rva": "0x4d34"
+      },
+      {
+        "actual": "0xb9000571",
+        "decoded": {
+          "imm": 4,
+          "mnemonic": "str32",
+          "rn": 11,
+          "rt": 17
+        },
+        "expected": "0xb9000571",
+        "matches": true,
+        "meaning": "str w17,[x11,#4]: publish TX write index",
+        "rva": "0x4ec0"
+      },
+      {
+        "actual": "0x97ffff2a",
+        "decoded": {
+          "mnemonic": "bl",
+          "target": 19880
+        },
+        "expected": "0x97ffff2a",
+        "matches": true,
+        "meaning": "bl 0x4da8: xport_send_cmd from transport send callback",
+        "rva": "0x5100"
+      },
+      {
+        "actual": "0xf9406008",
+        "decoded": {
+          "imm": 192,
+          "mnemonic": "ldr64",
+          "rn": 0,
+          "rt": 8
+        },
+        "expected": "0xf9406008",
+        "matches": true,
+        "meaning": "0x5610 first read: tx descriptor",
+        "rva": "0x5610"
+      },
+      {
+        "actual": "0xb9400509",
+        "decoded": {
+          "imm": 4,
+          "mnemonic": "ldr32",
+          "rn": 8,
+          "rt": 9
+        },
+        "expected": "0xb9400509",
+        "matches": true,
+        "meaning": "ldr w9,[x8,#4]: TX write index read",
+        "rva": "0x5614"
+      },
+      {
+        "actual": "0x350000c9",
+        "decoded": {
+          "mnemonic": "cbnz",
+          "rt": 9,
+          "sf": 0,
+          "target": 22064
+        },
+        "expected": "0x350000c9",
+        "matches": true,
+        "meaning": "cbnz w9, 0x5630: short-circuit nonzero",
+        "rva": "0x5618"
+      },
+      {
+        "actual": "0xb9400108",
+        "decoded": {
+          "imm": 0,
+          "mnemonic": "ldr32",
+          "rn": 8,
+          "rt": 8
+        },
+        "expected": "0xb9400108",
+        "matches": true,
+        "meaning": "ldr w8,[x8]: TX read index read",
+        "rva": "0x561c"
+      },
+      {
+        "actual": "0x35000088",
+        "decoded": {
+          "mnemonic": "cbnz",
+          "rt": 8,
+          "sf": 0,
+          "target": 22064
+        },
+        "expected": "0x35000088",
+        "matches": true,
+        "meaning": "cbnz w8, 0x5630: short-circuit nonzero",
+        "rva": "0x5620"
+      },
+      {
+        "actual": "0xf9406409",
+        "decoded": {
+          "imm": 200,
+          "mnemonic": "ldr64",
+          "rn": 0,
+          "rt": 9
+        },
+        "expected": "0xf9406409",
+        "matches": true,
+        "meaning": "ldr x9,[x0,#0xc8]: rx descriptor",
+        "rva": "0x5624"
+      },
+      {
+        "actual": "0xb940052a",
+        "decoded": {
+          "imm": 4,
+          "mnemonic": "ldr32",
+          "rn": 9,
+          "rt": 10
+        },
+        "expected": "0xb940052a",
+        "matches": true,
+        "meaning": "ldr w10,[x9,#4]: RX write index read",
+        "rva": "0x5628"
+      },
+      {
+        "actual": "0x3400006a",
+        "decoded": {
+          "mnemonic": "cbz",
+          "rt": 10,
+          "sf": 0,
+          "target": 22072
+        },
+        "expected": "0x3400006a",
+        "matches": true,
+        "meaning": "cbz w10, 0x5638: continue only when RX write == 0",
+        "rva": "0x562c"
+      },
+      {
+        "actual": "0x2a1f03e0",
+        "decoded": {
+          "imm6": 0,
+          "mnemonic": "orr32",
+          "rd": 0,
+          "rm": 31,
+          "rn": 31,
+          "shift": 0
+        },
+        "expected": "0x2a1f03e0",
+        "matches": true,
+        "meaning": "mov w0,wzr: predicate false",
+        "rva": "0x5630"
+      },
+      {
+        "actual": "0xb9400128",
+        "decoded": {
+          "imm": 0,
+          "mnemonic": "ldr32",
+          "rn": 9,
+          "rt": 8
+        },
+        "expected": "0xb9400128",
+        "matches": true,
+        "meaning": "ldr w8,[x9]: RX read index read",
+        "rva": "0x5638"
+      },
+      {
+        "actual": "0x7100011f",
+        "decoded": {
+          "imm": 0,
+          "mnemonic": "subs32_imm",
+          "rd": 31,
+          "rn": 8
+        },
+        "expected": "0x7100011f",
+        "matches": true,
+        "meaning": "cmp w8,#0",
+        "rva": "0x563c"
+      },
+      {
+        "actual": "0x1a9f17e0",
+        "decoded": null,
+        "expected": "0x1a9f17e0",
+        "matches": true,
+        "meaning": "cset w0,eq: predicate true iff all four zero",
+        "rva": "0x5640"
+      },
+      {
+        "actual": "0xd65f03c0",
+        "decoded": {
+          "mnemonic": "ret",
+          "rn": 30
+        },
+        "expected": "0xd65f03c0",
+        "matches": true,
+        "meaning": "ret",
+        "rva": "0x5644"
+      }
+    ]
+  },
+  "host_replay": {
+    "available": true,
+    "callback_return_inference": {
+      "one_scan_all_zero": {
+        "global_exclusion_proven": false,
+        "image_identity_verified": true,
+        "implies_single_scan_all_zero": true,
+        "implies_stable_zero": false,
+        "note": "does not prove TX was published, a stable window, or absence of another writer",
+        "predecessor_handoff_proven": false,
+        "reason": "exact 0x5610 returned 1 once; only that sequential four-read scan saw zero",
+        "result": "single_scan_all_zero_implied"
+      },
+      "only_callback_return": {
+        "global_exclusion_proven": false,
+        "image_identity_verified": true,
+        "implies_stable_zero": false,
+        "predecessor_handoff_proven": false,
+        "reason": "callback normal return does not prove wait_path was entered",
+        "result": "unknown"
+      },
+      "open_failure": {
+        "global_exclusion_proven": false,
+        "image_identity_verified": true,
+        "implies_stable_zero": false,
+        "predecessor_handoff_proven": false,
+        "reason": "glink_open failure skips TX and wait",
+        "result": "returned_before_cleanup_tx"
+      }
+    },
+    "dynamic_cleanup": {
+      "missing_reset_writes": {
+        "model_only": true,
+        "npa_drain_proven": false,
+        "predecessor_handoff_proven": false,
+        "production_allowed": false,
+        "result": "missing_reset_writes"
+      },
+      "open_failure": {
+        "model_only": true,
+        "npa_drain_proven": false,
+        "predecessor_handoff_proven": false,
+        "production_allowed": false,
+        "result": "early_open_failure"
+      },
+      "positive_model": {
+        "cleanup_done_required": false,
+        "inference_limit": "model-only: a link-reset-shaped record is not proof of real-device execution, NPA drain, predecessor handoff, or global AP FIFO exclusion",
+        "model_only": true,
+        "npa_drain_proven": false,
+        "predecessor_handoff_proven": false,
+        "production_allowed": false,
+        "reset_origin": "rpm-cleanup-handler-0x46ce",
+        "result": "consistent_with_apss_link_reset_model",
+        "stable_zero": true
+      },
+      "post_zero_write": {
+        "model_only": true,
+        "npa_drain_proven": false,
+        "predecessor_handoff_proven": false,
+        "production_allowed": false,
+        "result": "post_zero_write",
+        "stable_zero": false
+      },
+      "wait_skipped": {
+        "model_only": true,
+        "npa_drain_proven": false,
+        "predecessor_handoff_proven": false,
+        "production_allowed": false,
+        "result": "wait_skipped"
+      }
+    },
+    "initial_all_zero_wait_model": {
+      "all_indices_zero": true,
+      "cleanup_response_parsed": false,
+      "handoff_proven": false,
+      "poll_called": false,
+      "result": "returned_on_nonzero_low_byte",
+      "ticks": 0
+    },
+    "test_file": "tests/build/test_cheeseburger_uefi_glink_replay.py",
+    "test_file_sha256": "df4e7751c98f1739ff59ad9dcc21643353dedae0a8c4d03d5f13759e6a007e7f"
+  },
+  "host_replay_checks": {
+    "callback_open_failure_identified": true,
+    "missing_reset_writes_rejected": true,
+    "one_scan_only_is_not_stability": true,
+    "only_callback_return_is_unknown": true,
+    "open_failure_rejected": true,
+    "positive_model_is_model_only": true,
+    "post_zero_write_rejected": true,
+    "wait_skipped_rejected": true
+  },
+  "minimal_experiment": {
+    "acquisition_path": "request exact vendor GLinkLib/GlinkDxe source or debug trace facility; do not substitute Linux/Lineage source as equivalent to this UEFI binary",
+    "cost": "one RAM-only diagnostic boot if a reviewed trace source exists; no new RPM request, no index clear, no production gate change",
+    "decision_point": "distinguish 0x4cf0 open-failure return from 0x4d30 post-TX-wait return, and prove whether 0x4ec0 published the TX write index before the callback returned",
+    "expected_branches": {
+      "open_failure": "0x4cf0->0x4d34: no TX publication and no wait; stop handshake",
+      "open_ok_no_publish": "wait/TX retry path not evidenced or no 0x4ec0 write: cleanup not shown",
+      "published_no_completion": "0x4ec0 write observed but no matched reset/zero sequence: action initiated only; stop",
+      "published_plus_cleaning_model": "0x4ec0 plus target-bound RPM 0x46ce four-write/ordered 0x5610 zero scan and no later write: supports that session cleanup only; global exclusion still independent"
+    },
+    "feasible_with_current_materials": false,
+    "minimum_materials_to_acquire": [
+      "reviewed GlinkDxe/GLinkLib source/build tree matching PE SHA-256 7937a8bb..., or",
+      "platform XPU/SMMU/access trace that records PC/VMID for writes to 0x778204 and 0x778900 and reads of all four indices, or",
+      "an independently reviewed UEFI producer record injected at the exact four RVAs with a preallocated same-boot handoff buffer"
+    ],
+    "name": "Same-boot GlinkDxe branch and TX-publication trace (minimum discriminating experiment)",
+    "required_exact_observations": [
+      {
+        "field": "glink_open return status and branch direction",
+        "rva": "0x4cec/0x4cf0"
+      },
+      {
+        "field": "TX frame accepted, old/new TX write index, publication PC",
+        "rva": "0x4d20/0x4ec0"
+      },
+      {
+        "field": "wait entered, four ordered read values and exit low byte",
+        "rva": "0x4d28/0x3d20/0x5610"
+      },
+      {
+        "field": "common callback return (void; only timestamp)",
+        "rva": "0x4d34"
+      }
+    ],
+    "required_identity": [
+      "boot nonce",
+      "EBS attempt",
+      "GlinkDxe image/PE hash",
+      "callback RVA",
+      "session/request id"
+    ],
+    "rollback": "retain R2.53 image and existing production-off path; boot only the instrumented candidate in a separately authorized run",
+    "stop_conditions": [
+      "open failure, missing TX publication, missing wait/scan, timeout, mismatched session/image, or any later/TZ/HYP writer",
+      "no reviewed source/trace source available: do not build or boot a candidate"
+    ],
+    "why_current_tools_cannot_do_it": "DxeCore callback wrappers only see entry/return; GlinkDxe's internal ring is write-only and wrap-ambiguous; R2.53 has no open/TX/wait fields; the feed has no matching GLinkLib source or platform access trace"
+  },
+  "reference_comparison": [
+    {
+      "does_not_prove": "safe takeover of a FIFO previously used by UEFI/NPA/GlinkDxe; no UEFI cleanup evidence",
+      "expected_sha256": "2b979ca9db4e61a4d126fecb7f2c2b2cffc5773b960f5facadc72c0e3782d70c",
+      "local_file": "img/wifi-fpd/lineage-9932c9e3-src/android_kernel_oneplus_msm8998-9932c9e387c8e9a82f3ce57b2104216c3ae958bb/drivers/soc/qcom/glink_smem_native_xprt.c",
+      "reference": "LineageOS OnePlus 5 glink_smem_native_xprt.c @9932c9e3",
+      "relevant_lines": "2530-2774 probe; 2726-2727 clears tx write index and rx read index; 1517-1547 ssr() has BUG_ON(SMEM_RPM); 1556-1568 wait_link_down",
+      "scope": "kernel driver initialization on a clean Linux-owned boot",
+      "what_it_does": "kernel probe assumes it is installing the only RPM xport, zeroes AP tx write/rx read indices, registers IRQ and calls link_up; it has no prior-owner/session proof"
+    },
+    {
+      "does_not_prove": "a valid handoff contract from an earlier UEFI session to XNU",
+      "expected_bytes": 9354,
+      "expected_sha256": "f68aaf8d09459404d080cb45b21fa5707b8e92b8f08ca598b0955821f98ce43f",
+      "reference": "Linux v6.12 drivers/rpmsg/qcom_glink_rpm.c",
+      "relevant_lines": "glink_rpm_probe parse+TOC then writel(0, tx_pipe.head) and writel(0, rx_pipe.tail) before qcom_glink_native_probe(..., true); glink_rpm_remove disables IRQ, removes native GLINK, frees mbox",
+      "scope": "Linux probe/remove lifecycle from a clean kernel-owned interconnect",
+      "url": "https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/rpmsg/qcom_glink_rpm.c",
+      "what_it_does": "driver assumes ownership of RPM msg RAM at probe; no predecessor/last-writer/session precondition is checked"
+    },
+    {
+      "does_not_prove": "local MSM8998 completion or a required CLEANUP_DONE reply for APSS self-cleanup",
+      "reference": "Qualcomm U-Boot v3 RPM GLINK patch series",
+      "scope": "inspected reference implementation; the series says MSM8998 was not among the tested SoCs",
+      "url": "https://lore-kernel.gnuweeb.org/u-boot/20261214-qcom-rpm-glink-v3-4-30ae1820a81f@oss.qualcomm.com/T/",
+      "what_it_does": "glink_rpm_remove is a no-op when qcom_glink_started() is false; otherwise it requires glink_ssr announced/opened, sends do_cleanup(seq_num=1), waits up to 100 ms for all four indices zero, and explicitly does not read the RX FIFO"
+    },
+    {
+      "does_not_prove": "a same-boot predecessor exit or global AP FIFO exclusion",
+      "files": [
+        "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
+        "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h",
+        "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h",
+        "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h"
+      ],
+      "reference": "XNU current mainline",
+      "scope": "local software arbitration only; not firmware or physical-FIFO ownership",
+      "what_it_does": "gRpmSessionArbiter/gRpmSessionSlot/gRpmSharedEntry provide one local transport authority; W1 and ProductionHandshake are role-separated; the production gate still requires kPredecessorHandoffProven and kFirmwareGlobalExclusionProven"
+    }
+  ],
+  "schema": "cheeseburger-rpm-r257-takeover-conditions-v1",
+  "scope": "offline_static_and_host_replay_only",
+  "takeover_conditions": {
+    "ap_endpoint_ownership": {
+      "applicable_scope": "same-boot access to all four index words and the FIFO body; separately for AP TX write and AP RX read",
+      "available_alternative": "platform ownership/access trace; a reviewed owner query implemented before any live access; static maps/address checks are insufficient",
+      "endpoints": {
+        "ap_rx_read_0x778900": {
+          "known_writers": [
+            "GlinkDxe xport_rpm_poll commit 0x5510",
+            "xport init/SSR-shaped zero paths 0x5814/0x55ec"
+          ],
+          "peer_role": "RPM writes the matching RX index; AP reads 0x778904",
+          "role": "AP-side RX consumer index",
+          "status": "no same-boot owner/writer trace"
+        },
+        "ap_tx_write_0x778204": {
+          "known_writers": [
+            "GlinkDxe xport_send_cmd 0x4ec0",
+            "xport init/SSR-shaped zero paths 0x57c0/0x55ec (R2.16/R2.17)"
+          ],
+          "peer_role": "RPM reads this index",
+          "role": "AP-side TX producer index",
+          "status": "no same-boot owner/writer trace"
+        },
+        "peer_side_0x778200_0x778904": {
+          "role": "RPM-side TX-read / RX-write endpoints",
+          "status": "roles inferred from protocol/TOC, not observed as an independent same-boot peer trace"
+        }
+      },
+      "failure_action": "any unexcluded writer, unknown mapping, or non-owning VMID: keep global-exclusion gate false and stop before any VERSION/OPEN",
+      "known_evidence": [
+        "PVT1 DT and R2.23/R2.53 use 0x778000/0x7000, tx descriptor 0x778200, rx descriptor 0x778900",
+        "R2.54-R2.56 static TZ/HYP paths mention the same range/IDs but do not prove runtime execution or exclusion",
+        "Linux/Lineage and GlinkDxe source names identify only AP-side endpoints; they do not provide a runtime ownership table"
+      ],
+      "missing": [
+        "platform XPU/SMMU/access-control trace or documented owner contract naming the physical FIFO and all AP writers",
+        "writer identity for any AP index write outside GlinkDxe (TZ/HYP/other vCPU/legacy agent)"
+      ],
+      "status": "unknown"
+    },
+    "old_session_and_remote": {
+      "applicable_scope": "APSS cleanup request in this boot, old peer responses, and any previous client of the same FIFO",
+      "available_alternative": "reviewed GlinkDxe/GLinkLib source record plus a platform peer trace; RPM-side reset write/reset completion trace",
+      "failure_action": "missing/ambiguous match, timeout, duplicate/stale response, or possible old session: stop and do not open production",
+      "known_evidence": [
+        "UEFI sends do_cleanup with seq_num=0; fixed-seq=0 cannot exclude a stale cleanup_done(version=0,response=1,seq=0) (R2.15)",
+        "R2.34 shows registered APSS self-cleanup takes the no-response branch; CLEANUP_DONE is not required for self-cleanup",
+        "R2.35 requires four target-bound RPM 0x46ce zero writes, ordered all-zero 0x5610 scan, no post-zero write, and same boot/session/request",
+        "U-Boot reference uses seq_num=1 and a 100 ms bound; MSM8998 was explicitly untested in the cited series",
+        "RPM ULog is raw, wrapped, no decoded event/session schema and has no UEFI/DarwinBoot/XNU consumer"
+      ],
+      "missing": [
+        "same-boot matching completion evidence or platform guarantee equivalent to link reset",
+        "a request/session freshness mechanism that excludes old responses and stale remote state",
+        "writer/reader evidence for an old session after the prior client exited"
+      ],
+      "status": "unknown"
+    },
+    "predecessor_exit": {
+      "applicable_scope": "same boot, same AP FIFO, including the period after GlinkDxe 0x4c18 returns and after EBS",
+      "available_alternative": "reviewed GlinkDxe/GLinkLib source-level passive record, or platform XPU/access trace with boot nonce, image hash, callback RVA, and write/read observation points",
+      "failure_action": "missing/ambiguous record: keep predecessor gate false; open failure: stop without TX/wait; missing post-TX evidence: stop after recording initiation; any later access: stop and do not handshake",
+      "known_evidence": [
+        "R2.53 observed NPA callback before GLINK and NPA counts 0,0,0,50 at both samples; no Glink open/TX/wait record",
+        "GlinkDxe 0x4c18 has a normal-return early path at 0x4cf0 and a common return at 0x4d34; EFI_EVENT_NOTIFY returns void",
+        "R2.18 found an internal 128-entry GlinkDxe RAM ring at image+0x9208, but no reader/export and it wraps without a monotonic sequence",
+        "NpaDxe 0x1548 calls glink_close and ignores its result; it does not wait for RPM requests"
+      ],
+      "missing": [
+        "open_status at 0x4cf0",
+        "proof that TX write index 0x778204 was published at 0x4ec0",
+        "proof that the post-TX wait loop 0x4d28/0x5610 actually ran and what it read",
+        "proof that no GlinkDxe/NpaDxe/TZ/HYP/other AP writer remains reachable after the callback"
+      ],
+      "status": "unknown"
+    },
+    "xnu_local": {
+      "applicable_scope": "current native mainline only; these local checks do not prove firmware/AP FIFO ownership",
+      "available_alternative": "only the external same-boot producer/ownership evidence above; never set the constants from local arbiter state",
+      "failure_action": "gate stays at predecessor-unproven/global-access-unproven; zero MMIO and zero handshake when any prerequisite is false",
+      "known_evidence": {
+        "gate_constants": {
+          "kFirmwareGlobalExclusionProven": false,
+          "kMappingIrqLifetimeProven": true,
+          "kPredecessorHandoffProven": false,
+          "kXnuSingleOwnerClaimReady": true
+        },
+        "port_close": "w1RpmA2b24PortClose releases irqMap and ringMap and clears backend/layout/ops",
+        "r253_local_result": {
+          "acceptance_ready_block_count": 1,
+          "allocation_verified": true,
+          "blocker_names": [
+            "RPM_REMOTE_UNOBSERVED",
+            "LAST_ACCESS_UNOBSERVED",
+            "GLOBAL_EXCLUSION_UNOBSERVED"
+          ],
+          "blockers_hex": "00700000",
+          "callback_order": "npa_before_glink",
+          "has_glink_open_return": false,
+          "has_glink_post_tx_wait_scan": false,
+          "has_glink_tx_publication": false,
+          "npa": {
+            "message_id": 3,
+            "post": [
+              0,
+              0,
+              0,
+              50
+            ],
+            "post_snapshot_valid": 1,
+            "pre": [
+              0,
+              0,
+              0,
+              50
+            ],
+            "pre_snapshot_valid": 1,
+            "waiter": 0
+          },
+          "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-ondevice-20261231\\r253-judge.json",
+          "present": true,
+          "sha256": "31cd93e7a750ea128c55320ea25835bba1a58c4d4af9f5c7ae86f0bd11787c80",
+          "strict_acceptance_ready": false,
+          "strict_reasons": [
+            "raw_frames_not_verified",
+            "block_source_not_consistent",
+            "raw_frames_mismatch"
+          ]
+        },
+        "role_split": "W1Diagnostic and Production/ProductionHandshake are distinct roles; W1 checks validFor(W1Diagnostic), and production handshake uses authorizeProduction + bindAuthorizedHandshake",
+        "single_arbiter_and_shared_entry": "gRpmSessionArbiter -> gRpmSessionSlot -> gRpmSharedEntry",
+        "timeout": "RpmProductionHandshakeRunner uses the 5,000,000 us timeout and does not proceed after TimedOut",
+        "unknown_channel": "RpmSharedEntry unknown-channel data event leaves frame_committed=false and stops; ProductionPortCore ignores unknown control during handshake but does not ACK it"
+      },
+      "missing": [
+        "predecessor_handoff_proven=true (same-boot predecessor release)",
+        "firmware_global_exclusion_proven=true (AP FIFO single-writer/owner)"
+      ],
+      "status": "local_claim_ready_but_two_evidence_gates_false"
+    }
+  },
+  "verdict": {
+    "ap_fifo_global_exclusion_proven": false,
+    "diagnostic_candidate_ready": false,
+    "existing_evidence_distinguishes_open_early_from_cleanup": false,
+    "existing_same_boot_branch_record_present": false,
+    "old_session_remote_completion_proven": false,
+    "predecessor_exit_proven": false,
+    "production_enabled": false,
+    "r253_glink_identity_matches_r233_36": true,
+    "r3_authorized": false,
+    "stop_reason": "No existing same-boot source records GlinkDxe open return/TX publication/wait scan; the exact GLinkLib/GlinkDxe source or a platform access-trace facility is absent. Stop after documenting the branch matrix and acquisition requirements."
+  },
+  "xnu_local_source_checks": {
+    "all_checks": true,
+    "checks": {
+      "gate_requires_global": true,
+      "gate_requires_predecessor": true,
+      "handshake_timeout": true,
+      "kFirmwareGlobalExclusionProven_false": true,
+      "kMappingIrqLifetimeProven_true": true,
+      "kPredecessorHandoffProven_false": true,
+      "kXnuSingleOwnerClaimReady_true": true,
+      "owner_evidence_requires_all_flags": true,
+      "port_close_releases_maps": true,
+      "production_session_acquires_before_open": true,
+      "role_aware_slot": true,
+      "shared_entry_bound": true,
+      "unknown_channel_data_leaves_tail": true,
+      "w1_identity_role_split": true
+    },
+    "files": {
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B24Core.h": "35dbbd263ee7411dc70abf539c936abea086441935799cb12dffb07860ee56c9",
+      "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h": "d30385d5f0eb61d62e1dcfc6c5ed27e709f7531e457f44894421f19cc1e8ed04",
+      "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h": "13d8bf15c084ebe659a94476af221e84430ad3ddefeb24baec0b2bdb10fa79fc",
+      "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h": "f97562ace4b6be304cfb36d8a35d8ea5c517a6900812d2dcdfd06fc37256bb21",
+      "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "4b36af82175dfbea0f4aab4936a234aaa578e65b8f4e370bcf3e63153786dd38"
+    }
+  }
+}

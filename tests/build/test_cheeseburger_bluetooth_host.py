@@ -71,6 +71,30 @@ class BluetoothHostTests(unittest.TestCase):
     def test_qca_vendor_version_host_replay(self) -> None:
         self._run_host_c_test("qca_version")
 
+    def test_uartdm_transport_contract_is_fail_closed(self) -> None:
+        backend = (ROOT / "drivers/Bluetooth/uartdm_backend.h").read_text(
+            encoding="utf-8")
+        for token in ("UARTDM_CTS_ERROR", "UARTDM_CTS_BLOCKED",
+                      "UARTDM_CTS_ASSERTED", "UARTDM_CTS_DISCONNECTED",
+                      "uartdm_cts_state", "accepted > size",
+                      "UARTDM_WOULD_BLOCK", "accepted == 0u"):
+            self.assertIn(token, backend)
+        cts_helper = backend[backend.index("uartdm_cts_asserted("):
+                             backend.index("uartdm_write(")]
+        self.assertIn("uartdm_cts_state(transport) == UARTDM_CTS_ASSERTED",
+                      cts_helper)
+        for rel in ("drivers/Bluetooth/hci_version.h",
+                    "drivers/Bluetooth/hci_qca_version.h"):
+            source = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("uartdm_cts_state", source)
+            self.assertNotIn("uartdm_cts_asserted(", source)
+        std = (ROOT / "drivers/Bluetooth/hci_version.h").read_text(
+            encoding="utf-8")
+        for token in ("hci_version_request_rx_consumed",
+                      "consumed != size", "HCI_VERSION_ERR_RESPONSE_TIMEOUT",
+                      "discard a suffix"):
+            self.assertIn(token, std)
+
     def test_qca_download_preflight_requires_fresh_evidence(self) -> None:
         header = (ROOT / "drivers/Bluetooth/hci_qca_version.h").read_text(
             encoding="utf-8")
@@ -82,9 +106,14 @@ class BluetoothHostTests(unittest.TestCase):
                       "qca_version_session_rebind",
                       "qca_version_session_release",
                       "qca_version_request_start_session",
+                      "qca_version_request_rx_consumed",
+                      "qca_version_deadline_reached",
                       "qca_version_evidence_capture",
                       "qca_version_evidence_valid",
+                      "QCA_VERSION_ERR_UNATTRIBUTED_RX",
                       "QCA_VERSION_EVIDENCE_CONSUMED",
+                      "generation_request_count",
+                      "rx_attribution_serial",
                       "request_serial_counter", "active_request_serial",
                       "issued_request_serial", "consumed_request_serial",
                       "download_epoch", "request_serial",
@@ -115,6 +144,42 @@ class BluetoothHostTests(unittest.TestCase):
 
     def test_b3b_uart3_clock_host_simulation(self) -> None:
         self._run_host_c_test("bt_b3b_uart3_clock")
+
+    def test_b4_uartdm_status_host_replay(self) -> None:
+        self._run_host_c_test("bt_b4_uartdm_status")
+
+    def test_b4_uartdm_status_boundary_contract(self) -> None:
+        header = (ROOT / "drivers/Bluetooth/bt_b4_uartdm_status.h").read_text(
+            encoding="utf-8")
+        for token in ("BT_B4_UARTDM_BASE 0x0c171000ULL",
+                      "BT_B4_UARTDM_WINDOW_BYTES 0x200u",
+                      "BT_B4_UARTDM_OFF_SR",
+                      "BT_B4_UARTDM_OFF_ISR",
+                      "BT_B4_UARTDM_OFF_DMEN",
+                      "BT_B4_UARTDM_DMEN_TX_SC_EN",
+                      "BT_B4_UARTDM_DMEN_RX_SC_EN",
+                      "BT_B4_UARTDM_DMEN_KNOWN_MASK",
+                      "BT_B4_UARTDM_SR_TX_EMPTY",
+                      "BT_B4_UARTDM_SR_TX_RDY",
+                      "BT_B4_UARTDM_SR_RX_RDY",
+                      "BT_B4_UARTDM_ISR_CURRENT_CTS",
+                      "BT_B4_CLAIM_UNKNOWN",
+                      "bt_b4_uartdm_offset_whitelisted",
+                      "bt_b4_uartdm_address_whitelisted",
+                      "bt_b4_uartdm_status_probe"):
+            self.assertIn(token, header)
+        ops_start = header.index("struct bt_b4_uartdm_ops {")
+        ops_end = header.index("};", ops_start)
+        self.assertNotIn("write", header[ops_start:ops_end])
+        native = (ROOT / "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp").read_text(
+            encoding="utf-8")
+        for token in ("bt_b4_uartdm_status.h", "cb-bt-b4-status",
+                      "btB4UartdmStatusProbe", "bt_b4_uartdm_status_probe",
+                      "sc=%u/%u packed=%u pio_fields=%u conflict=%u",
+                      "btB3bUart3ClockTest(false, true)",
+                      "gate.uart3_pinmux_verified = 0u",
+                      "gate.wcn_power_verified = 0u"):
+            self.assertIn(token, native)
 
     def test_b3e_transaction_model_and_ack_boundaries(self) -> None:
         self._run_host_c_test("bt_b3e_power")
@@ -228,11 +293,14 @@ class BluetoothHostTests(unittest.TestCase):
         self.assertEqual(report["vendor_dtb"]["rpm_dependency"]["supplies_under_rpm_smd"], 6)
         refs = {(Path(row["path"]).as_posix(), row["token"])
                 for row in report["current_tree"]["checked_in_resource_references"]}
-        # The only in-tree UART3 core address reference is the default-off,
-        # read-only MR1/MR2 diagnostic; it is not a UART/BAM owner.
-        self.assertEqual(refs, {(
-            "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp",
-            "0x0c171000")})
+        # The in-tree UART3 core references are the default-off read-only
+        # B3b2/B4status diagnostics in Native plus the B4 status provider and
+        # its vector test; none is a UART/BAM owner.
+        self.assertEqual(refs, {
+            ("drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp", "0x0c171000"),
+            ("drivers/Bluetooth/bt_b4_uartdm_status.h", "0x0c171000"),
+            ("drivers/Bluetooth/tests/bt_b4_uartdm_status.c", "0x0c171000"),
+        })
         self.assertFalse(report["current_tree"]["resource_owner_known"])
 
         # B2: every supply is RPM-managed (active+sleep) and shared consumers

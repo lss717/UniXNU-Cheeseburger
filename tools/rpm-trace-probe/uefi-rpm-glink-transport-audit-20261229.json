@@ -1,0 +1,231 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-glink-transport-audit",
+  "round": "R2.15",
+  "date": "2026-12-29",
+  "base_commit": "489e6fef",
+  "scope": "offline static binary audit and host-only synthetic replay; no device access, MMIO, RPM/SCM, image build, or boot",
+  "packaged_binary": {
+    "source_fd": "MSM8998PKG_UEFI.fd (A2b.30/A2b.31 packaged path)",
+    "expanded_dxe": "uefi_dxe_expanded.bin",
+    "glinkdxe_offset_in_expanded_dxe": "0x13dc64",
+    "glinkdxe_size": 49152,
+    "glinkdxe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "nodebug_analysis_copy_sha256": "c5af534ce096f140fb089d47dc5c808fb7837ece7069508044564a7a13f849ec",
+    "sections_identical_to_embedded": [
+      ".text",
+      ".data",
+      ".reloc"
+    ],
+    "note": "The nodebug copy changes only non-section/header bytes; .text hashes are identical (a9d8b1b938736b97...), so all RVAs below apply to the packaged GlinkDxe.efi."
+  },
+  "correction_to_r2_14": {
+    "previous_wording": "0x3d20 called a transport poll helper and the post-TX loop polled RX",
+    "correct_behavior": "0x3d20 resolves channel+0x48 transport pointer then calls transport+0x98 = 0x5610. 0x5610 is a wait_link_down-shaped predicate: it returns 1 only when all four TX/RX read/write indices are zero, otherwise 0. It does not call xport_rpm_poll and does not advance an RX tail.",
+    "xport_rpm_poll_is": "0x5150 (strings xport_rpm_poll / xport_rpm_send_cmd are referenced at 0x51d8 / 0x4e3c; the function consumes RX commands).",
+    "post_tx_loop": "0x4c18 calls 0x3d20 in a loop; 0x3d20 returns true iff (callback_result & 0xff) == 0. With 0x5610 this continues while any of the four indices is nonzero and exits when all four are zero (or on any hypothetical nonzero low byte). There is no timeout and no poll call.",
+    "rx_intent_boundary": "Not calling glink_queue_rx_intent is not evidence that DATA cannot be received: 0x4f80 (set_version) returns 3 = GCAP_SIGNALS(1) | GCAP_INTENTLESS(2). The transport is intentless; xport_rpm_poll handles TX_DATA without a queued RX intent. The no-op glink_ssr receive callbacks only mean the upper layer does not parse or expose the payload."
+  },
+  "xport_capability": {
+    "set_version_rva": "0x4f80",
+    "return_value": 3,
+    "gcap_signals": 1,
+    "gcap_intentless": 2,
+    "intentless": true,
+    "implication": "A DATA frame (command 9) can be delivered by xport_rpm_poll without a local queue_rx_intent; absence of RX intents alone cannot prove no frames arrived."
+  },
+  "xport_rpm_poll": {
+    "rva": "0x5150",
+    "direct_caller_wrapper_rva": "0x55d4",
+    "direct_caller_behavior": "bl 0x5150; mov w0, #0; ret (always returns 0)",
+    "direct_call_from_cleanup_path": false,
+    "rx_descriptor_fields": {
+      "rx_read_index": "[xport+0xc8]+0",
+      "rx_write_index": "[xport+0xc8]+4",
+      "rx_fifo_base": "[xport+0xd8]",
+      "rx_fifo_size": "[xport+0xe4]"
+    },
+    "header_decode": "word0: low 16 bits = command; high 16 bits = remote channel id (rcid)",
+    "supported_commands": {
+      "0": {
+        "name": "VERSION_CMD",
+        "handler_rva": "0x52b4"
+      },
+      "1": {
+        "name": "VERSION_ACK_CMD",
+        "handler_rva": "0x52d4"
+      },
+      "2": {
+        "name": "OPEN_CMD",
+        "handler_rva": "0x52f4"
+      },
+      "3": {
+        "name": "CLOSE_CMD",
+        "handler_rva": "0x53b8"
+      },
+      "4": {
+        "name": "OPEN_ACK_CMD",
+        "handler_rva": "0x53d0"
+      },
+      "9": {
+        "name": "TX_DATA_CMD",
+        "handler_rva": "0x53fc"
+      },
+      "11": {
+        "name": "CLOSE_ACK_CMD",
+        "handler_rva": "0x549c"
+      },
+      "15": {
+        "name": "SIGNALS_CMD",
+        "handler_rva": "0x54b4"
+      }
+    },
+    "unsupported_dispatch": "The 16-entry jump table at 0x7ad0 maps commands 5,6,7,8,10,12,13,14 and 16+ to 0x53ec, which logs/deadloops via 0x4bd8. TX completion/RX_DONE (6), RX_DONE_W_REUSE (14), TX_DATA_CONT (12), ZERO_COPY_TX_DATA (10), TRACER (16+) are not silently accepted by this binary.",
+    "data_path": {
+      "command": "9 (TX_DATA_CMD)",
+      "handler": "0x53fc",
+      "header_layout": "word0 cmd/rcid; word1 riid-ish; word2 frag_size; word3 size_left; payload starts at +16",
+      "reads_word2_frag_size_at_offset": 8,
+      "payload_start_offset": 16,
+      "size_left_used_for_completion_in_this_binary": false,
+      "callback": "core_if+0x58 with x3=1 (complete-shaped flag) and a linear provider at 0x5564",
+      "intent_required": false,
+      "delivered_or_discarded": "xport passes a packet context to the core callback; it does not itself drop the payload. If the channel callback is a no-op (as registered for glink_ssr at 0x4c04/0x4c08/0x4c14), the upper layer ignores it; this is not parsing or validation.",
+      "rx_tail_advance": "After the callback returns, 0x54f8..0x5510 aligns the frame end to 8 bytes, wraps modulo [xport+0xe4], and stores the new RX read index at [xport+0xc8]+0. It then loops while the peer RX write index differs from the new read index.",
+      "tail_does_not_advance_on": "unsupported command, invalid OPEN length, frag_size >= ring size, or other assertion/deadloop paths (0x53ec/0x54d4 -> 0x4bd8)."
+    },
+    "return_behavior": "All normal empty/drained paths converge at 0x553c with w0=0. Return 0 does not distinguish no work from ordinary control frames or DATA frames drained.",
+    "cleanup_done_relationship": "cleanup_done is a DATA payload (0x53fc) on the glink_ssr channel, not a distinct command. This binary has no parser/validator for cleanup_done version/response/seq and the glink_ssr open config has no-op data callbacks."
+  },
+  "fixed_seq_zero": {
+    "uefi_cleanup_do_message": {
+      "version": 0,
+      "command": "GLINK_SSR_DO_CLEANUP=0",
+      "seq_num": 0,
+      "name_len": 5,
+      "name": "apss",
+      "total_bytes": 48,
+      "built_at": "0x4c18..0x4d20"
+    },
+    "reference_validator": "LineageOS glink_ssr.c checks len >= sizeof(cleanup_done_msg), version == request version, response == GLINK_SSR_CLEANUP_DONE(1), seq_num == request seq_num.",
+    "problem": "With fixed seq_num=0, a stale cleanup_done(0,1,0) from an earlier request/session satisfies the fields. To reject old frames the observer must additionally prove same boot/session, response observed after the request, and a monotonic ring/trace cursor (or use a per-request nonce/seq not present here). The packaged UEFI path records none of these.",
+    "a2b23_glink_ssr_open": "A2b.23's later glink_ssr OPEN exchange is not a cleanup_done response and proves only channel reachability, not cleanup."
+  },
+  "what_can_be_distinguished": {
+    "empty_or_no_work": "xport_rpm_poll sees rx_write == rx_read and returns 0; no frame consumed.",
+    "ordinary_control_frames": "commands 0,1,2,3,4,11,15 are dispatched to core callbacks; they are not cleanup_done and cannot be interpreted as cleanup acknowledgement.",
+    "normal_data_frames": "command 9 is delivered to the core callback; tail advances after return; payload/channel must be parsed by a reviewed upper-layer observer.",
+    "tx_completion_commands": "RX_DONE(6) / RX_DONE_W_REUSE(14) / ZERO_COPY_TX_DATA(10) are not dispatched by this UEFI poll table and go to the assert/deadloop path; they must not be mistaken for normal no-work or CLEANUP_DONE.",
+    "errors": "0x5150 has no nonzero normal error return; malformed/unsupported cases enter assertion/deadloop (0x4bd8). No timeout or long-byte return classification exists.",
+    "true_cleanup_done": "Only a parsed DATA frame on the expected glink_ssr rcid with cleanup_done version=0, response=1, matching seq, and same-boot/session/after-request freshness would qualify. The actual packaged callback does none of that and writes no record.",
+    "quiescent_indices": "0x5610 returns 1 iff all four indices are zero. That is only quiescence/non-activity at the sampled instant, not evidence of CLEANUP_DONE or exclusivity."
+  },
+  "four_indices": [
+    {
+      "name": "tx_read_index",
+      "address": "0x778200",
+      "descriptor": "RPM Tx channel descriptor +0",
+      "writer_owner": "peer/RPM (remote consumer)",
+      "AP_side_access": "read-only observation",
+      "evidence": "Linux tx_ch_desc->read_index; XNU RpmLayout tx=0x200 and readQueues tx.tail; UEFI xport send at 0x4df0/0x4df4 reads [tx_desc+0] to compute free space and never stores it.",
+      "missing": "No direct peer-write trace in this round; peer identity/timing and any shared alias remain unknown."
+    },
+    {
+      "name": "tx_write_index",
+      "address": "0x778204",
+      "descriptor": "RPM Tx channel descriptor +4",
+      "writer_owner": "AP side (local producer/head)",
+      "AP_side_access": "read/write; must have exactly one active AP owner/lease before handoff",
+      "evidence": "Linux tx_ch_desc->write_index; XNU appendTxFrame publishes r.tx+4; UEFI xport send stores [tx_desc+4] at 0x4ec0.",
+      "missing": "No verified AP-side exclusion record; UEFI GlinkDxe/NpaDxe activity vs future XNU ownership is not a runtime lock. TZ/HYP access unknown."
+    },
+    {
+      "name": "rx_read_index",
+      "address": "0x778900",
+      "descriptor": "RPM Rx channel descriptor +0",
+      "writer_owner": "AP side (local consumer/tail)",
+      "AP_side_access": "read/write; xport poll commits it after each dispatch",
+      "evidence": "Linux rx_ch_desc->read_index; XNU commitRxTail writes r.rx; UEFI xport_rpm_poll writes [rx_desc+0] at 0x5510 after a recognized frame's callback.",
+      "missing": "No proof that only one AP executor/VMID can write it; no same-boot access trace."
+    },
+    {
+      "name": "rx_write_index",
+      "address": "0x778904",
+      "descriptor": "RPM Rx channel descriptor +4",
+      "writer_owner": "peer/RPM (remote producer/head)",
+      "AP_side_access": "read-only observation",
+      "evidence": "Linux rx_ch_desc->write_index; XNU readQueues rx.head; UEFI poll reads [rx_desc+4] at 0x51bc and compares it with local read index.",
+      "missing": "No direct peer-write trace for this boot; peer ownership is protocol inference, not a global exclusion certificate."
+    }
+  ],
+  "platform_constraints": {
+    "known_toc": "PVT1 RPM message RAM base 0x778000 / size 0x7000; TOC at 0x77ef00; tx descriptor 0x778200 / size 0x6f8; rx descriptor 0x778900 / size 0x6f8. A2b.23 and XNU RpmLayout use this layout.",
+    "uefi_static_scope": "GlinkDxe 0x5698 parses a TOC with magic 0x67727430, allocates one xport entry per matching TOC entry, and matches the two RPM FIFO IDs. The binary contains no absolute 0x778000 immediate and no platform ownership table; the runtime base comes from the platform/TOC path.",
+    "other_rpm_clients": "NpaDxe and other RPM clients are clients of GlinkDxe, not independent AP FIFO writers, as long as they use the single Glink transport. That follows from the API layering but does not prove another image, TZ, HYP, or SMMU/XPU alias cannot access the same physical words.",
+    "partition_convention": "No UEFI feed resource with a per-range VMID/owner query was found. EFI memory map entries are non-runtime MMIO and do not enumerate ownership (A2b.31). Static TZ strings/addresses and HYP logs are not same-boot evidence."
+  },
+  "dxe_core_passive_observation": {
+    "dxecore_source_available": true,
+    "dxecore_sha256": "9369a8f9f9e59ae0746073aada9c4de38e7a7650479fa5d5825e78d4dc993d6e",
+    "can_observe_from_dxecore_alone": false,
+    "why": [
+      "DxeCore can be rebuilt and can see EBS callback dispatch order/RVAs, but EFI_EVENT_NOTIFY returns void and CoreDispatchEventNotifies discards the return value.",
+      "GlinkDxe/NpaDxe private xport state, wait_link_down result, RX frames and glink_ssr callback payload are not exposed to DxeCore or a separate DXE observer.",
+      "An independent observer can only record that callbacks ran; it cannot distinguish an empty queue, a consumed cleanup_done, a timeout, or a no-op upper callback."
+    ],
+    "minimal_truthful_observation_point": "A reviewed GlinkDxe/xport hook (or reviewed source rebuild) that records, before and after the cleanup path: boot/session nonce, exact FIFO base/range, request bytes/seq, four indices at entry/exit, observed frame command/rcid/payload validation, callback completion, and terminal state {matched_cleanup_done, timeout, send_failed, unsupported, unknown}. Alternatively a platform XPU/SMMU/access-trace record for the same physical FIFO and same boot.",
+    "forbidden_substitutes": [
+      "adding RX intent as a passive probe",
+      "resending SSR/cleanup",
+      "calling glink_ssr OPEN",
+      "using EFI memory map",
+      "using empty/four-zero indices",
+      "using A2b.23 handshake success",
+      "using Android ACK"
+    ],
+    "result_if_no_producer": "unknown; keep predecessor handoff and global AP-FIFO exclusion gates false."
+  },
+  "host_replay": {
+    "script": "scripts/cheeseburger_uefi_glink_replay.py",
+    "test": "tests/build/test_cheeseburger_uefi_glink_replay.py",
+    "test_count": 12,
+    "synthetic_only": true,
+    "coverage": [
+      "intentless capability",
+      "all-four-index wait",
+      "no poll in cleanup wait",
+      "bounded timeout unknown",
+      "empty vs drained return 0",
+      "DATA delivery without RX intent",
+      "tail advance after callback",
+      "wrong channel",
+      "stale fixed-seq=0",
+      "cross-boot/session/cursor freshness",
+      "malformed/control/mismatch",
+      "ring wrap",
+      "truncated/overwritten",
+      "unsupported command/TX completion",
+      "OPEN is not cleanup"
+    ],
+    "warning": "A passing host replay proves the model's discrimination rules only; it is not captured UEFI/RPM evidence."
+  },
+  "minimal_next_experiment": {
+    "if_a_reviewed_producer_can_be_built": "Default-off, passive observation of the exact packaged GlinkDxe/xport cleanup path at EBS or a platform-supported same-boot trace; require nonce/session binding and parsed cleanup_done validation; stop on missing/truncated/wrong-channel/stale/unsupported/timeout. Do not add RX intent or resend SSR as part of the passive observer.",
+    "if_no_producer_available": "Keep R3 paused; request only the missing upstream artifact: reviewed GlinkDxe/xport source/hook or platform XPU/SMMU/access-trace plus the matching FD build/repack path; do not run another VERSION/OPEN or ask for clean indices.",
+    "stop_conditions": [
+      "any write to the FIFO or indices outside the reviewed producer",
+      "unmatched or stale seq/channel",
+      "unsupported command/assert path",
+      "timeout without a terminal state",
+      "boot/session mismatch",
+      "TZ/HYP or other AP writer conflict",
+      "any need to reset/clear indices or call SSR to make it pass"
+    ]
+  },
+  "gates": {
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  }
+}

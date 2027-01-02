@@ -66,6 +66,7 @@ struct qca_tlv_patch_info {
 };
 
 enum qca_version_result {
+    QCA_VERSION_ERR_UNATTRIBUTED_RX = -12,
     QCA_VERSION_ERR_INVALID = -11,
     QCA_VERSION_ERR_STATE = -10,
     QCA_VERSION_ERR_UART = -9,
@@ -113,6 +114,7 @@ struct qca_version_session {
     int active;
 
     uint32_t request_serial_counter;   /* unique nonzero serial generator */
+    uint32_t generation_request_count; /* session-bound requests in generation */
     uint32_t active_request_serial;    /* serial of the current request */
     uint32_t issued_request_serial;    /* serial holding the issued token */
     uint32_t consumed_request_serial;  /* serial consumed by authorization */
@@ -148,6 +150,7 @@ static inline int qca_version_session_init(
     session->epoch = 1u;
     session->active = 1;
     session->request_serial_counter = 0u;
+    session->generation_request_count = 0u;
     qca_version_session_clear_tracking(session);
     return 1;
 }
@@ -168,12 +171,21 @@ static inline int qca_version_session_rebind(
 {
     if (!session || !id || !generation)
         return 0;
+    const uint32_t prior_session = session->session;
+    const uint32_t prior_download_epoch = session->download_epoch;
+    if (generation != session->generation)
+        session->generation_request_count = 0u;
     session->session = id;
     session->generation = generation;
     session->epoch++;
     if (session->epoch == 0u)
         session->epoch = 1u;
     qca_version_session_clear_tracking(session);
+    /* A new controller generation for the same logical owner retains the
+     * already-authorized download boundary; a different session identity does
+     * not inherit it.  Request/evidence tracking is still fully invalidated. */
+    if (id == prior_session)
+        session->download_epoch = prior_download_epoch;
     return 1;
 }
 
@@ -194,6 +206,7 @@ struct qca_version_request {
     struct qca_version_session *session;        /* NULL for raw parser use */
     uint32_t session_epoch;                     /* session epoch at start */
     uint32_t request_serial;                    /* unique per session */
+    uint32_t rx_attribution_serial;             /* nonzero for sole gen request */
     uint32_t download_epoch_at_start;           /* download boundary at start */
     enum hci_version_phase phase;   /* same IDLE/WAIT_CTS/.../FAILED shape */
     uint32_t generation;
@@ -542,6 +555,13 @@ static inline int qca_version_request_start_session(
 {
     if (!request || !qca_version_session_live(session))
         return QCA_VERSION_ERR_INVALID;
+    /* The QCA vendor response has no request id.  Generation alone cannot
+     * attribute a callback after another request was started in that same
+     * generation, so one generation may issue only one attributable read.
+     * A new controller/owner generation (rebind with a changed generation)
+     * is required before another read can produce evidence. */
+    if (session->generation_request_count != 0u)
+        return QCA_VERSION_ERR_UNATTRIBUTED_RX;
     const int result = qca_version_request_start(
         request, session->uart, session->generation,
         now_ms, cts_timeout_ms, response_timeout_ms);
@@ -551,11 +571,13 @@ static inline int qca_version_request_start_session(
     if (serial == 0u)
         serial = 1u;
     session->request_serial_counter = serial;
+    session->generation_request_count = 1u;
     session->active_request_serial = serial;
     session->issued_request_serial = 0u;
     request->session = session;
     request->session_epoch = session->epoch;
     request->request_serial = serial;
+    request->rx_attribution_serial = serial;
     request->download_epoch_at_start = session->download_epoch;
     return result;
 }
@@ -575,6 +597,33 @@ static inline int qca_version_request_fail(struct qca_version_request *request,
     return error;
 }
 
+static inline int qca_version_request_disconnect(
+    struct qca_version_request *request);
+
+static inline int qca_version_deadline_reached(uint32_t now_ms,
+                                                uint32_t started_ms,
+                                                uint32_t timeout_ms)
+{
+    /* Single-wrap-safe for the bounded positive timeouts validated at start. */
+    return (uint32_t)(now_ms - started_ms) >= timeout_ms;
+}
+
+static inline int qca_version_request_rx_attributable(
+    const struct qca_version_request *request)
+{
+    if (request == NULL)
+        return 0;
+    if (request->session == NULL)
+        return 1;
+    const struct qca_version_session *session = request->session;
+    return qca_version_session_live(session) &&
+           request->session_epoch == session->epoch &&
+           request->request_serial != 0u &&
+           request->request_serial == session->active_request_serial &&
+           request->rx_attribution_serial != 0u &&
+           request->rx_attribution_serial == request->request_serial;
+}
+
 static inline int qca_version_request_poll(struct qca_version_request *request,
                                            uint32_t now_ms)
 {
@@ -584,40 +633,80 @@ static inline int qca_version_request_poll(struct qca_version_request *request,
         return QCA_VERSION_COMPLETE;
     if (request->phase == HCI_VERSION_PHASE_FAILED)
         return request->error;
+    if (!qca_version_request_rx_attributable(request))
+        return qca_version_request_fail(request,
+                                        QCA_VERSION_ERR_UNATTRIBUTED_RX);
 
     if (request->phase == HCI_VERSION_PHASE_WAIT_CTS) {
-        if (uartdm_cts_asserted(request->uart)) {
-            size_t written = 0;
-            enum uartdm_result rc = uartdm_write(
-                request->uart, request->tx + request->tx_off,
-                request->tx_len - request->tx_off, &written);
-            if (rc == UARTDM_OK)
-                request->tx_off += written;
-            else if (rc != UARTDM_WOULD_BLOCK)
-                return qca_version_request_fail(request, QCA_VERSION_ERR_UART);
+        /* Expiry is checked before CTS/write: a command must not be emitted at
+         * or after the deadline, even if CTS became asserted by then. */
+        if (qca_version_deadline_reached(now_ms, request->phase_started_ms,
+                                         request->cts_timeout_ms))
+            return qca_version_request_fail(request,
+                                            QCA_VERSION_ERR_CTS_TIMEOUT);
+        enum uartdm_cts_state cts = uartdm_cts_state(request->uart);
+        if (cts == UARTDM_CTS_ERROR)
+            return qca_version_request_fail(request, QCA_VERSION_ERR_UART);
+        if (cts == UARTDM_CTS_DISCONNECTED)
+            return qca_version_request_disconnect(request);
+
+        if (cts == UARTDM_CTS_ASSERTED) {
+            if (request->tx_off > request->tx_len)
+                return qca_version_request_fail(request,
+                                                QCA_VERSION_ERR_UART);
             if (request->tx_off == request->tx_len) {
                 request->phase = HCI_VERSION_PHASE_WAIT_RESPONSE;
                 request->phase_started_ms = now_ms;
                 return QCA_VERSION_NEED_MORE;
             }
+            const size_t pending = request->tx_len - request->tx_off;
+            size_t written = 0;
+            enum uartdm_result rc = uartdm_write(
+                request->uart, request->tx + request->tx_off,
+                pending, &written);
+            if (written > pending)
+                return qca_version_request_fail(request,
+                                                QCA_VERSION_ERR_UART);
+            request->tx_off += written;
+            if (rc == UARTDM_OK || rc == UARTDM_WOULD_BLOCK) {
+                if (request->tx_off == request->tx_len) {
+                    request->phase = HCI_VERSION_PHASE_WAIT_RESPONSE;
+                    request->phase_started_ms = now_ms;
+                }
+                return QCA_VERSION_NEED_MORE;
+            }
+            if (rc == UARTDM_DISCONNECTED)
+                return qca_version_request_disconnect(request);
+            return qca_version_request_fail(request, QCA_VERSION_ERR_UART);
         }
-        if (now_ms - request->phase_started_ms >= request->cts_timeout_ms)
-            return qca_version_request_fail(request, QCA_VERSION_ERR_CTS_TIMEOUT);
         return QCA_VERSION_NEED_MORE;
     }
 
     if (request->phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
-        now_ms - request->phase_started_ms >= request->response_timeout_ms)
-        return qca_version_request_fail(request, QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+        qca_version_deadline_reached(now_ms, request->phase_started_ms,
+                                     request->response_timeout_ms))
+        return qca_version_request_fail(request,
+                                        QCA_VERSION_ERR_RESPONSE_TIMEOUT);
     return QCA_VERSION_NEED_MORE;
 }
 
-static inline int qca_version_request_rx(
+/* Receive path for a real byte-stream owner.  *consumed reports exactly how
+ * many prefix bytes belong to this parser so the caller can pass the remaining
+ * suffix to the normal HCI stack/next consumer.  A successful version event
+ * stops at its own last byte; a trailing full frame or partial frame is not
+ * consumed.  Timeout is checked before any byte is fed, so bytes arriving at
+ * or after the deadline cannot complete/issue evidence and are left
+ * unconsumed (consumed=0). */
+static inline int qca_version_request_rx_consumed(
     struct qca_version_request *request, uint32_t callback_generation,
-    const uint8_t *data, size_t size, uint32_t now_ms)
+    const uint8_t *data, size_t size, uint32_t now_ms, size_t *consumed)
 {
+    if (consumed)
+        *consumed = 0u;
     if (!request || !data)
         return QCA_VERSION_ERR_INVALID;
+    /* A stale callback is rejected before it can alter a newer request or
+     * obscure its current attribution state. */
     if (callback_generation != request->generation)
         return QCA_VERSION_ERR_STALE_CALLBACK;
     if (request->phase == HCI_VERSION_PHASE_COMPLETE)
@@ -626,11 +715,20 @@ static inline int qca_version_request_rx(
         return request->error;
     if (request->phase != HCI_VERSION_PHASE_WAIT_RESPONSE)
         return QCA_VERSION_ERR_STATE;
+    if (!qca_version_request_rx_attributable(request))
+        return qca_version_request_fail(request,
+                                        QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    if (qca_version_deadline_reached(now_ms, request->phase_started_ms,
+                                     request->response_timeout_ms))
+        return qca_version_request_fail(request,
+                                        QCA_VERSION_ERR_RESPONSE_TIMEOUT);
 
     int observation = QCA_VERSION_NEED_MORE;
     for (size_t i = 0; i < size; i++) {
         const uint8_t *packet = NULL;
         size_t packet_len = 0;
+        if (consumed)
+            *consumed = i + 1u;
         enum hci_h4_result h4 = hci_h4_feed_byte(
             &request->h4, data[i], &packet, &packet_len);
         if (h4 == HCI_H4_NEED_MORE)
@@ -645,7 +743,8 @@ static inline int qca_version_request_rx(
         uint8_t event = packet[1];
         uint8_t param_len = packet[2];
         if (packet_len != (size_t)param_len + 3u)
-            return qca_version_request_fail(request, QCA_VERSION_ERR_BAD_LENGTH);
+            return qca_version_request_fail(request,
+                                            QCA_VERSION_ERR_BAD_LENGTH);
         if (event != HCI_EV_VENDOR) {
             request->async_events++;
             observation = QCA_VERSION_ASYNC_EVENT;
@@ -657,7 +756,8 @@ static inline int qca_version_request_rx(
             continue;
         }
         if (param_len != QCA_WCN3990_VERSION_EVENT_PARAM_BYTES)
-            return qca_version_request_fail(request, QCA_VERSION_ERR_BAD_LENGTH);
+            return qca_version_request_fail(request,
+                                            QCA_VERSION_ERR_BAD_LENGTH);
         if (packet[3] != QCA_EDL_CMD_REQ_RES_EVT)
             return qca_version_request_fail(
                 request, QCA_VERSION_ERR_COMMAND_STATUS);
@@ -669,13 +769,28 @@ static inline int qca_version_request_rx(
         request->error = 0;
         return QCA_VERSION_COMPLETE;
     }
-
-    if (request->phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
-        now_ms - request->phase_started_ms >= request->response_timeout_ms)
-        return qca_version_request_fail(request, QCA_VERSION_ERR_RESPONSE_TIMEOUT);
     return observation;
 }
 
+/* Legacy single-packet convenience wrapper.  It fails closed if this call had
+ * to discard a suffix after a completed event; real batch receivers must use
+ * qca_version_request_rx_consumed() and forward the unconsumed suffix. */
+static inline int qca_version_request_rx(
+    struct qca_version_request *request, uint32_t callback_generation,
+    const uint8_t *data, size_t size, uint32_t now_ms)
+{
+    if (!request)
+        return QCA_VERSION_ERR_INVALID;
+    const int already_complete =
+        request->phase == HCI_VERSION_PHASE_COMPLETE;
+    size_t consumed = 0u;
+    const int result = qca_version_request_rx_consumed(
+        request, callback_generation, data, size, now_ms, &consumed);
+    if (result == QCA_VERSION_COMPLETE && !already_complete &&
+        consumed != size)
+        return qca_version_request_fail(request, QCA_VERSION_ERR_STATE);
+    return result;
+}
 static inline int qca_version_request_disconnect(
     struct qca_version_request *request)
 {
@@ -707,7 +822,9 @@ static inline int qca_version_evidence_capture(
         request->generation != session->generation)
         return 0;
     if (request->request_serial == 0u ||
-        request->request_serial != session->active_request_serial)
+        request->request_serial != session->active_request_serial ||
+        request->rx_attribution_serial == 0u ||
+        request->rx_attribution_serial != request->request_serial)
         return 0;
     if (session->issued_request_serial != 0u)
         return 0;

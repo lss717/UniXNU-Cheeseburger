@@ -1,0 +1,157 @@
+{
+  "round": "R2.68",
+  "schema": 1,
+  "scope": "offline; no device, firmware modification, packaging, or RPM/SCM/SSR access",
+  "r264_inputs": {
+    "boot_sha256": "e597d26202373a2a69f1d8aec9e3bfd01559e85d1511f028338fd1524ab2d1d9",
+    "package_firmware_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "actual_r264_fd_sha256": "6dee81f5714a869c490e2e25e481b5df93fd6f12991df7ca4f3fed3644dc03f0",
+    "package_firmware_matches": true,
+    "boot_matches_expected": true,
+    "fd_path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r253-npa-tracker-20261231\\firmware\\MSM8998PKG_UEFI.fd",
+    "fd_bytes": 6291456
+  },
+  "a_identity_levels": {
+    "public_pe_match": true,
+    "public_pe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "image_contains_pe": true,
+    "r264_fd_glink_ffs_guid_le": "eba74279d5b72e4eb908831e4de55b58",
+    "r264_fd_glink_pe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "r264_fd_glink_pe_size": 49152,
+    "r264_fd_glink_entry_rva": "0x1464",
+    "r264_fd_glink_entry_word": "0x14000ded",
+    "callback_entry_bytes_match": true,
+    "r264_fd_glink_body_rva": "0x4c18",
+    "r264_fd_glink_body_first_word": "0xa9be4ff4"
+  },
+  "actual_loaded_instance": {
+    "loaded_instance_observed": true,
+    "boot_nonce": "9f329ae61a37580b",
+    "attempt": 1,
+    "callback_order": "npa_before_glink",
+    "glink_before": {
+      "timestamp": 86541766,
+      "source_line_start": 262,
+      "source_line_end": 262,
+      "raw": "CB-REBS ev seq=4 att=1 stage=4 flags=0005 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0",
+      "kind": "event",
+      "sequence": 4,
+      "attempt": 1,
+      "stage": 4,
+      "stage_name": "GLINK_BEFORE",
+      "flags": 5,
+      "flag_names": [
+        "PRESENT",
+        "IMAGE_IDENTITY_OK"
+      ],
+      "failure": 0,
+      "failure_name": "NONE",
+      "counts": [
+        4294967295,
+        4294967295,
+        4294967295,
+        4294967295
+      ],
+      "waiter": 4294967295,
+      "message_id": 4294967295,
+      "allocation_generation": 0,
+      "allocation_sequence": 0
+    },
+    "glink_after": {
+      "timestamp": 86541791,
+      "source_line_start": 263,
+      "source_line_end": 264,
+      "raw": "CB-REBS ev seq=5 att=1 stage=5 flags=0007 fail=0 c=4294967295,4294967295,4294967295,4294967295 w=4294967295 m=4294967295 gen=0 seq2=0",
+      "kind": "event",
+      "sequence": 5,
+      "attempt": 1,
+      "stage": 5,
+      "stage_name": "GLINK_AFTER",
+      "flags": 7,
+      "flag_names": [
+        "PRESENT",
+        "CALLBACK_RETURNED",
+        "IMAGE_IDENTITY_OK"
+      ],
+      "failure": 0,
+      "failure_name": "NONE",
+      "counts": [
+        4294967295,
+        4294967295,
+        4294967295,
+        4294967295
+      ],
+      "waiter": 4294967295,
+      "message_id": 4294967295,
+      "allocation_generation": 0,
+      "allocation_sequence": 0
+    },
+    "assessment": {
+      "identity": 1,
+      "sealed": 1,
+      "complete": 1,
+      "format": 1,
+      "crc": 1
+    },
+    "scope": "R2.64 DxeCore hook verified the loaded GlinkDxe instance and the registered callback entry/return. It did not observe glink_open, TX publication, wait predicate, or a peer reply."
+  },
+  "callback_path_execution": {
+    "entry_and_return_observed": true,
+    "internal_glink_path_observed": false,
+    "custom_stage_values": [],
+    "r264_cb_rebs_status": "CB-REBS status present=1 decoded=1 proto=1 sig=53424552 ver=2 stage=13 fail=0 efail=0 cb=f rec=2 ev=6 darwin=1 dfail=0 slot=53424552/0/4608/2 nonce=9f329ae61a37580b",
+    "r264_cb_rebs_assess": "CB-REBS assess ok=1 fmt=1 sealed=1 crc=1 ident=1 complete=1 order=1 attempt=1 alloc=1",
+    "strict_capture_ready": false,
+    "strict_capture_reasons": [
+      "capture_not_lossless_during_capture",
+      "raw_frames_not_verified",
+      "block_source_not_consistent",
+      "raw_frames_mismatch"
+    ],
+    "cannot_prove": [
+      "glink_open was called or returned",
+      "APSS cleanup frame was published to TX FIFO",
+      "wait loop observed four zero indices",
+      "an earlier session existed or did not exist",
+      "remote RPM reset or FIFO global exclusion"
+    ]
+  },
+  "same_boot_record_limits": {
+    "existing_container": "REBS 4608 B, 256 B header, 128 B event, 32 events, 4 attempts, trailing CRC32",
+    "r264_existing_events": [
+      "ATTEMPT_BEGIN",
+      "NPA_BEFORE",
+      "NPA_AFTER",
+      "GLINK_BEFORE",
+      "GLINK_AFTER",
+      "EBS_SUCCESS"
+    ],
+    "missing_internal_evidence": [
+      "probe enter/exit coverage",
+      "whole-boot Glink open/close history",
+      "open result",
+      "TX publish and four-index snapshot",
+      "wait predicate result/timeout",
+      "post-cleanup local access"
+    ],
+    "strict_capture_limit": "R2.64 strict capture is not lossless; semantic CB-REBS values remain separately classified."
+  },
+  "android_comparison_evidence": {
+    "fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "running_kernel": "Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020",
+    "running_kernel_release": "4.4.205-perf+",
+    "running_kernel_matches_201203_ota": true,
+    "config_raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce",
+    "live_boot_partition": "unknown: unprivileged ADB cannot read /dev/block/by-name/boot; exact hash and length not verified",
+    "q10_source_commit": "2103804389449d228b7b1080b99ccdbab7148668",
+    "q10_source_reference": "img/OnePlusOSS-kernel-Q10-21038043"
+  },
+  "conclusions": {
+    "predecessor_session_established": "unknown",
+    "predecessor_cleanup_completed": "unknown",
+    "ap_fifo_global_exclusion": "unknown",
+    "r2_68_record_prototype_required_internal_events": true,
+    "production_enabled": false,
+    "r3_authorized": false
+  }
+}

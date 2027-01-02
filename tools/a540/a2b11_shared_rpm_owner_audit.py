@@ -17,7 +17,7 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h":
         "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h":
-        "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+        "ff357391949f1b098e11960bd37df12d605106612bc7a5a0ab6a0504a78ea50c",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
         "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":

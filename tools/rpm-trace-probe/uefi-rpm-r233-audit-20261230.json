@@ -1,0 +1,951 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-uefi-rpm-r233-audit",
+  "date": "2026-12-30",
+  "scope": "offline static binary audit and readback verification; no device access, no firmware/runtime edit, no boot image build, no RPM/SCM/SSR",
+  "inputs": {
+    "r2.31b_fd_a": {
+      "sha256": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182",
+      "bytes": 6291456
+    },
+    "r2.31b_fd_b": {
+      "sha256": "d805d900c7a34c965d0e88ae4768472357be3e021e99dec1ecfd1176899d1390",
+      "bytes": 6291456
+    },
+    "r2.32a_boot_a": {
+      "sha256": "d363ff96c6252958572ddbc54b01a66633f7c3792fbec8aaa28f6ab2fd4aab89",
+      "bytes": 81375232
+    },
+    "r2.32a_boot_b": {
+      "sha256": "e1f56f0bedbbcf0e4dd957e29c1abefe9fc24def2b4af463aebf9a54269117a0",
+      "bytes": 81340416
+    },
+    "r2.32_old_boot_a": {
+      "sha256": "e05b3ad3a74c5a7afffecd5e266cdf63bf2007e684f83c759c71b50d5fbffaa8",
+      "bytes": 81375232
+    }
+  },
+  "r233a_payload_verification": {
+    "profile": "cheeseburger-ufs-cpu-desktop",
+    "verifier": "scripts/cheeseburger_ufs_cpu_desktop_verify.py",
+    "test": "tests/build/test_cheeseburger_ufs_cpu_desktop_verify.py",
+    "unit_tests_passed_windows": 9,
+    "unit_tests_passed_macos": 9,
+    "exact_old_r232_A": {
+      "ok": false,
+      "bytes_with_nul": 957,
+      "errors": [
+        "missing cufsroot=1",
+        "missing offline-scaler-cpu=1"
+      ]
+    },
+    "exact_r232a_A": {
+      "ok": true,
+      "bytes_with_nul": 989,
+      "errors": []
+    },
+    "exact_r232a_B": {
+      "ok": true,
+      "bytes_with_nul": 989,
+      "errors": []
+    },
+    "negative_cases_covered": [
+      "old A missing both",
+      "missing cufsroot",
+      "missing offline-scaler-cpu",
+      "duplicate cufsroot",
+      "duplicate offline-scaler-cpu",
+      "cufsroot=0 conflict",
+      "offline-scaler-cpu=0 conflict",
+      "leading-dash conflict",
+      "oversized including NUL",
+      "embedded NUL",
+      "non-ASCII"
+    ],
+    "scope_note": "This verifier is opt-in for the UFS+CPU desktop profile and does not change the generic command-line validator or board.toml."
+  },
+  "module_identity": {
+    "kind": "r233-uefi-module-identity-audit",
+    "A": {
+      "fd": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r231b-uefi-main-ab-20261231\\A-main\\MSM8998PKG_UEFI.fd",
+      "fd_bytes": 6291456,
+      "fd_sha256": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182",
+      "inner_fv_start_in_decompressed_blob": 8,
+      "modules": {
+        "DxeCore": {
+          "present": true,
+          "guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+          "ffs_offset_rel_inner_fv": 1000,
+          "ffs_offset_in_decompressed_blob": 1008,
+          "ffs_size": 344112,
+          "pe_section_offset_in_ffs_payload": 0,
+          "pe_body_offset_in_decompressed_blob": 1036,
+          "pe_bytes": 344064,
+          "pe_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+          "ffs_raw_sha256": "e57a68c8f5726b2a509611253587dab329be0785c79d81a7fb6eac667cb5eea3",
+          "dep_sha256": []
+        },
+        "GlinkDxe": {
+          "present": true,
+          "guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+          "ffs_offset_rel_inner_fv": 1301560,
+          "ffs_offset_in_decompressed_blob": 1301568,
+          "ffs_size": 49210,
+          "pe_section_offset_in_ffs_payload": 8,
+          "pe_body_offset_in_decompressed_blob": 1301604,
+          "pe_bytes": 49152,
+          "pe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+          "ffs_raw_sha256": "b61f7f93a2b280c83fb0baa718407f6927c358678f979dd52e0340116f9a794e",
+          "dep_sha256": [
+            "557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23"
+          ]
+        },
+        "NpaDxe": {
+          "present": true,
+          "guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+          "ffs_offset_rel_inner_fv": 1432752,
+          "ffs_offset_in_decompressed_blob": 1432760,
+          "ffs_size": 110646,
+          "pe_section_offset_in_ffs_payload": 8,
+          "pe_body_offset_in_decompressed_blob": 1432796,
+          "pe_bytes": 110592,
+          "pe_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+          "ffs_raw_sha256": "8a0038134d3eb000f02452decfcf0ef980f6eb4b28f316a97b2ef61202255fb2",
+          "dep_sha256": [
+            "557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23"
+          ]
+        },
+        "ClockDxe": {
+          "present": true,
+          "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+          "ffs_offset_rel_inner_fv": 1543400,
+          "ffs_offset_in_decompressed_blob": 1543408,
+          "ffs_size": 131162,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1543476,
+          "pe_bytes": 131072,
+          "pe_sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+          "ffs_raw_sha256": "65b0ad3dabd7c03cf88c526c74b5de77238bdb736af5d17b814a8def31cfbc72",
+          "dep_sha256": [
+            "24476b524f5b0157f0adac9dc10697740b7e8f832feb09e32ed24d077378e4b2"
+          ]
+        },
+        "PmicDxe": {
+          "present": true,
+          "guid": "C44697D5-B4AA-4030-9749-29860844183D",
+          "ffs_offset_rel_inner_fv": 1961576,
+          "ffs_offset_in_decompressed_blob": 1961584,
+          "ffs_size": 213080,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1961652,
+          "pe_bytes": 212992,
+          "pe_sha256": "16c722765b9862ca28557ef4510c7d8d1a16830e22d8b02f32eb53ad7f3e236c",
+          "ffs_raw_sha256": "2418dc061cba1c7a5c17da5949f33165a894a3f27fa0363b2a1be7dea9672412",
+          "dep_sha256": [
+            "038334472dbe9b774f4e06715b2c42aef25afd4c1b83403b9a97bcc1262ce23e"
+          ]
+        },
+        "SPMI": {
+          "present": true,
+          "guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC",
+          "ffs_offset_rel_inner_fv": 1805784,
+          "ffs_offset_in_decompressed_blob": 1805792,
+          "ffs_size": 36914,
+          "pe_section_offset_in_ffs_payload": 8,
+          "pe_body_offset_in_decompressed_blob": 1805828,
+          "pe_bytes": 36864,
+          "pe_sha256": "910bb5fc610ba2a56b640827527e8ce51d5b47a6501cad371eba3b3585e2a868",
+          "ffs_raw_sha256": "6fecbe6f0292caf0ed5773cd0c677825c4cb4a3b08f9a219a90777f31ec5103f",
+          "dep_sha256": [
+            "557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23"
+          ]
+        },
+        "SdccDxe": {
+          "present": true,
+          "guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+          "ffs_offset_rel_inner_fv": 1842704,
+          "ffs_offset_in_decompressed_blob": 1842712,
+          "ffs_size": 118872,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1842780,
+          "pe_bytes": 118784,
+          "pe_sha256": "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64",
+          "ffs_raw_sha256": "ed37a1f4ca0008d57019ed68139d9263ecbd1c7e82c9cb25a2c2819569ee5f2d",
+          "dep_sha256": [
+            "96d3dcd80ec35498b71c6d2f1d0e08aab0caa5c6d8b8903d3f1d469636544f1f"
+          ]
+        },
+        "SPI": {
+          "present": true,
+          "guid": "7A32BD23-F735-4F57-AA1A-447D2FE3BE0D",
+          "ffs_offset_rel_inner_fv": 2174656,
+          "ffs_offset_in_decompressed_blob": 2174664,
+          "ffs_size": 49268,
+          "pe_section_offset_in_ffs_payload": 76,
+          "pe_body_offset_in_decompressed_blob": 2174768,
+          "pe_bytes": 49152,
+          "pe_sha256": "1abe9111e0a517e947e8c8d39c29295638c618f43701c64f8db1670d1356a985",
+          "ffs_raw_sha256": "b28ac9af3e49fd9d78e6e1d6fb43686dc28628029373b95e802f91f091129013",
+          "dep_sha256": [
+            "95cfa13b1308bf157c24a44e7492c34335e9af953a0056da17fb047bdeb2dd50"
+          ]
+        },
+        "UsbConfigDxe": {
+          "present": true,
+          "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+          "ffs_offset_rel_inner_fv": 2823184,
+          "ffs_offset_in_decompressed_blob": 2823192,
+          "ffs_size": 77942,
+          "pe_section_offset_in_ffs_payload": 60,
+          "pe_body_offset_in_decompressed_blob": 2823280,
+          "pe_bytes": 77824,
+          "pe_sha256": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f",
+          "ffs_raw_sha256": "c5dd3ed28abea4a04e60dc2d7ffbe989053d8f5682525a67df24532b5b703a1f",
+          "dep_sha256": [
+            "e30418171cfb42c38f238f3505255683e0059131ba36812844099299ae000eaf"
+          ]
+        }
+      }
+    },
+    "B": {
+      "fd": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r231b-uefi-main-ab-20261231\\B-main\\MSM8998PKG_UEFI.fd",
+      "fd_bytes": 6291456,
+      "fd_sha256": "d805d900c7a34c965d0e88ae4768472357be3e021e99dec1ecfd1176899d1390",
+      "inner_fv_start_in_decompressed_blob": 8,
+      "modules": {
+        "DxeCore": {
+          "present": true,
+          "guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+          "ffs_offset_rel_inner_fv": 968,
+          "ffs_offset_in_decompressed_blob": 976,
+          "ffs_size": 344112,
+          "pe_section_offset_in_ffs_payload": 0,
+          "pe_body_offset_in_decompressed_blob": 1004,
+          "pe_bytes": 344064,
+          "pe_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+          "ffs_raw_sha256": "e57a68c8f5726b2a509611253587dab329be0785c79d81a7fb6eac667cb5eea3",
+          "dep_sha256": []
+        },
+        "GlinkDxe": {
+          "present": false
+        },
+        "NpaDxe": {
+          "present": false
+        },
+        "ClockDxe": {
+          "present": true,
+          "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+          "ffs_offset_rel_inner_fv": 1383504,
+          "ffs_offset_in_decompressed_blob": 1383512,
+          "ffs_size": 131162,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1383580,
+          "pe_bytes": 131072,
+          "pe_sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+          "ffs_raw_sha256": "65b0ad3dabd7c03cf88c526c74b5de77238bdb736af5d17b814a8def31cfbc72",
+          "dep_sha256": [
+            "24476b524f5b0157f0adac9dc10697740b7e8f832feb09e32ed24d077378e4b2"
+          ]
+        },
+        "PmicDxe": {
+          "present": true,
+          "guid": "C44697D5-B4AA-4030-9749-29860844183D",
+          "ffs_offset_rel_inner_fv": 1801680,
+          "ffs_offset_in_decompressed_blob": 1801688,
+          "ffs_size": 213080,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1801756,
+          "pe_bytes": 212992,
+          "pe_sha256": "16c722765b9862ca28557ef4510c7d8d1a16830e22d8b02f32eb53ad7f3e236c",
+          "ffs_raw_sha256": "2418dc061cba1c7a5c17da5949f33165a894a3f27fa0363b2a1be7dea9672412",
+          "dep_sha256": [
+            "038334472dbe9b774f4e06715b2c42aef25afd4c1b83403b9a97bcc1262ce23e"
+          ]
+        },
+        "SPMI": {
+          "present": true,
+          "guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC",
+          "ffs_offset_rel_inner_fv": 1645888,
+          "ffs_offset_in_decompressed_blob": 1645896,
+          "ffs_size": 36914,
+          "pe_section_offset_in_ffs_payload": 8,
+          "pe_body_offset_in_decompressed_blob": 1645932,
+          "pe_bytes": 36864,
+          "pe_sha256": "910bb5fc610ba2a56b640827527e8ce51d5b47a6501cad371eba3b3585e2a868",
+          "ffs_raw_sha256": "6fecbe6f0292caf0ed5773cd0c677825c4cb4a3b08f9a219a90777f31ec5103f",
+          "dep_sha256": [
+            "557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23"
+          ]
+        },
+        "SdccDxe": {
+          "present": true,
+          "guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+          "ffs_offset_rel_inner_fv": 1682808,
+          "ffs_offset_in_decompressed_blob": 1682816,
+          "ffs_size": 118872,
+          "pe_section_offset_in_ffs_payload": 40,
+          "pe_body_offset_in_decompressed_blob": 1682884,
+          "pe_bytes": 118784,
+          "pe_sha256": "2c9bfdd5b143da6636c3f62d8e55a294435c0a20619ae99332a459c32ececb64",
+          "ffs_raw_sha256": "ed37a1f4ca0008d57019ed68139d9263ecbd1c7e82c9cb25a2c2819569ee5f2d",
+          "dep_sha256": [
+            "96d3dcd80ec35498b71c6d2f1d0e08aab0caa5c6d8b8903d3f1d469636544f1f"
+          ]
+        },
+        "SPI": {
+          "present": true,
+          "guid": "7A32BD23-F735-4F57-AA1A-447D2FE3BE0D",
+          "ffs_offset_rel_inner_fv": 2014760,
+          "ffs_offset_in_decompressed_blob": 2014768,
+          "ffs_size": 49268,
+          "pe_section_offset_in_ffs_payload": 76,
+          "pe_body_offset_in_decompressed_blob": 2014872,
+          "pe_bytes": 49152,
+          "pe_sha256": "1abe9111e0a517e947e8c8d39c29295638c618f43701c64f8db1670d1356a985",
+          "ffs_raw_sha256": "b28ac9af3e49fd9d78e6e1d6fb43686dc28628029373b95e802f91f091129013",
+          "dep_sha256": [
+            "95cfa13b1308bf157c24a44e7492c34335e9af953a0056da17fb047bdeb2dd50"
+          ]
+        },
+        "UsbConfigDxe": {
+          "present": true,
+          "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+          "ffs_offset_rel_inner_fv": 2663288,
+          "ffs_offset_in_decompressed_blob": 2663296,
+          "ffs_size": 77942,
+          "pe_section_offset_in_ffs_payload": 60,
+          "pe_body_offset_in_decompressed_blob": 2663384,
+          "pe_bytes": 77824,
+          "pe_sha256": "c81450d139adbb7bc1744a2dc21388e35dac7876913224d04b1c298c4f386d6f",
+          "ffs_raw_sha256": "c5dd3ed28abea4a04e60dc2d7ffbe989053d8f5682525a67df24532b5b703a1f",
+          "dep_sha256": [
+            "e30418171cfb42c38f238f3505255683e0059131ba36812844099299ae000eaf"
+          ]
+        }
+      }
+    }
+  },
+  "apriori_order_1_based": [
+    {
+      "index": 31,
+      "name": "GlinkDxe",
+      "guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58"
+    },
+    {
+      "index": 33,
+      "name": "NpaDxe",
+      "guid": "CB29F4D1-7F37-4692-A416-93E82E219711"
+    },
+    {
+      "index": 34,
+      "name": "ClockDxe",
+      "guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29"
+    },
+    {
+      "index": 37,
+      "name": "SPMI",
+      "guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC"
+    },
+    {
+      "index": 38,
+      "name": "SdccDxe",
+      "guid": "F10F76DB-42C1-533F-34A8-69BE24653110"
+    },
+    {
+      "index": 39,
+      "name": "PmicDxe",
+      "guid": "C44697D5-B4AA-4030-9749-29860844183D"
+    },
+    {
+      "index": 40,
+      "name": "SPI",
+      "guid": "7A32BD23-F735-4F57-AA1A-447D2FE3BE0D"
+    },
+    {
+      "index": 51,
+      "name": "UsbConfigDxe",
+      "guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8"
+    }
+  ],
+  "protocol_guid_evidence": {
+    "npa_protocol": "79D6C870-725E-489E-A0A1-27E7A5D0CB35",
+    "npa_guid_rvas": {
+      "NpaDxe": "0x18070",
+      "ClockDxe": "0x160a0",
+      "PmicDxe": "0x311e0",
+      "UsbConfigDxe": "0x110f0"
+    },
+    "glink_protocol": "3BFCF64D-00CD-41CB-BEA5-A76C3A243DED",
+    "glink_guid_rvas": {
+      "GlinkDxe": "0x9060",
+      "NpaDxe": "0x180e0"
+    },
+    "clock_protocol": "241AFAE6-885F-4F6C-A7EA-C28EAB79C3E5",
+    "clock_guid_rvas": {
+      "ClockDxe": "0x16060",
+      "SdccDxe": "0x19230",
+      "UsbConfigDxe": "0x11100"
+    },
+    "ebs_event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+    "ebs_guid_rvas": {
+      "GlinkDxe": "0x9020",
+      "NpaDxe": "0x18020"
+    }
+  },
+  "r233b_dependency_findings": {
+    "high_confidence_B_root_cause": "PmicDxe reaches its NPA/PAM resource initialization while LocateProtocol(gNpaProtocolGuid) fails because NpaDxe was removed; the non-null check at 0x13b54 takes the debug-assert path to the self-loop at 0x13f5c before DMA/final XNU startup.",
+    "runtime_evidence_limit": "No instruction trace or UEFI debug log line directly names 0x13b50/0x13f5c. The conclusion rests on exact binary match, control-flow graph, APRIORI/order and the photo stopping after PmicDxe load; it is strong inference, not instrumented runtime proof.",
+    "ClockDxe": {
+      "entry": "0x1158",
+      "module_entry_wrapper": "0x103c",
+      "main_entry": "0x18e0",
+      "installed_clock_protocol_guid_rva": "0x16060",
+      "installed_interface_base": "0x16110",
+      "npa_guid_rva": "0x160a0",
+      "npa_protocol_lookup_wrappers": [
+        "0x9690",
+        "0x9758",
+        "0x97f8",
+        "0x9888",
+        "0x9930",
+        "0x99e8"
+      ],
+      "first_static_npa_path": "Clock protocol slot at 0x161b0 -> 0x1a68 -> 0x1ac8 -> b 0x1cf4 (Clock_InitImage) -> bl 0x7ac8 at 0x1f00; 0x7ac8 loops over 12 NPA resources and calls the wrappers at 0x7d24/0x7d3c/0x7d54/0x7d7c/0x7d90.",
+      "npa_resource_names": [
+        "/clk/qdss",
+        "/clk/dcvs.ena",
+        "/clk/cnoc_periph",
+        "/clk/snoc",
+        "/clk/cnoc",
+        "/clk/bimc",
+        "/clk/ipa",
+        "/clk/ce1",
+        "/clk/agr1",
+        "/clk/agr2",
+        "/clk/pmem",
+        "/clk/mmnoc_axi"
+      ],
+      "missing_protocol_behavior": "Each wrapper performs gBS->LocateProtocol(gNpaProtocolGuid via gBS+0x140); on failure it skips the NPA vtable call, logs only under debug filtering, and returns a zero handle/no useful status (0x9690 returns x0=0 at 0x973c; void wrappers do not write caller output).",
+      "first_upper_layer_consumers": [
+        {
+          "module": "SdccDxe",
+          "locate_site": "0x11228",
+          "clock_protocol_calls": [
+            "0x112fc",
+            "0x11318"
+          ]
+        },
+        {
+          "module": "UsbConfigDxe",
+          "locate_site": "0x6df8",
+          "order_note": "APRIORI index 51, after PmicDxe"
+        }
+      ],
+      "B_observation": "ClockDxe loads at APRIORI 34 before SPMI/Sdcc/Pmic; the B photo shows SPMI(37), Sdcc(38) and Pmic(39) subsequently loaded, so ClockDxe did not enter a fatal NPA-missing loop before PmicDxe."
+    },
+    "PmicDxe": {
+      "entry": "0x1158",
+      "main_entry": "0x15a8",
+      "npa_protocol_guid_rva": "0x311e0",
+      "npa_wrappers": [
+        "0x15b20",
+        "0x15bc8",
+        "0x15c60",
+        "0x15d18",
+        "0x15db0",
+        "0x15e54",
+        "0x15f0c"
+      ],
+      "first_use_chain": [
+        "0x15a8 -> 0x15d8 bl 0x135fc",
+        "0x15e0 cmp w21,#0x3a; 0x15e4 b.ne 0x1628",
+        "0x1628 bl 0x136c8",
+        "0x13744 bl 0x13a28",
+        "0x13b44 bl 0x15e54 (void wrapper; interface+0x38)",
+        "0x13b50 bl 0x15bc8 (returns resource/node handle; interface+0x98)",
+        "0x13b54 cbz x0, 0x13f10 -> optional debug log -> 0x13f5c b 0x13f5c"
+      ],
+      "missing_protocol_result": "0x15bc8 zeroes its stack return slot at 0x15bdc; LocateProtocol status at 0x15bf8 nonzero skips the NPA vtable call, optionally logs Locate NpaProtocol failed at 0x15c20, and returns x0=0 from 0x15c4c.",
+      "requested_resources": "0x13a28 iterates a runtime-built PMIC NPA resource table; the only static NPA client path literal is /pmic/client/vdd_mem_uvol at RVA 0x2c115 (used at 0x13888), and /protocol/rpm/rpm at RVA 0x2c154 is copied as the protocol field at 0x13a70. Full resource list is not statically enumerable.",
+      "fatal_assert_condition": "The 0x13b54 null check has no timeout/retry/error return; 0x13f5c is an unconditional self-branch. This is the only identified NPA-missing infinite loop among Clock/SPMI/Sdcc/Pmic."
+    },
+    "evidence_strength": {
+      "proven_static": "module contents, hashes, instruction sites, LocateProtocol failure returns and 0x13f5c loop",
+      "inferred": "B stopped at this specific loop based on APRIORI order and photo showing PmicDxe load as last visible line",
+      "unknown": "actual w21 comparison result and exact instruction pointer at camera time; a prior ClockDxe/HAL fault before PmicDxe is not suggested by photo progression"
+    }
+  },
+  "r233c_A_exit_findings": {
+    "dxecore": {
+      "pe_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+      "map_symbols": {
+        "CoreExitBootServices": "0x2bc0",
+        "CoreTerminateMemoryMap": "0xc3a0",
+        "CoreCreateEventEx": "0x40f0",
+        "CoreNotifyEvent": "0x42b0",
+        "CoreDispatchEventNotifies": "0x4130",
+        "CoreNotifySignalList": "0x4360",
+        "CoreSignalEvent": "0x4490"
+      },
+      "source_basis": [
+        "DxeMain.c:759-804",
+        "Event.c:152-257,312-334,486-493",
+        "Tpl.c:95-134"
+      ],
+      "sequence": [
+        "CoreExitBootServices signals gEfiEventBeforeExitBootServicesGuid (0x2bdc -> CoreNotifySignalList 0x4360)",
+        "disables the timer at 0x2be8-0x2bf0",
+        "calls CoreTerminateMemoryMap at 0x2bf8 (0xc3a0); on error signals gEventExitBootServicesFailedGuid and returns before EBS group",
+        "on success sets gMemoryMapTerminated and signals gEfiEventExitBootServicesGuid at 0x2c18",
+        "CoreCreateEventInternal inserts EVT_NOTIFY_SIGNAL events at head of gEventSignalQueue; CoreNotifySignalList walks forward and queues matching events tail-first per TPL; CoreDispatchEventNotifies invokes each NotifyFunction with void return",
+        "same-TPL callbacks are expected in reverse registration order; on this A, APRIORI places GlinkDxe 31 before NpaDxe 33, so NpaDxe 0x1548 is expected before GlinkDxe 0x4c18 (runtime order not recorded)"
+      ]
+    },
+    "npa_callback_0x1548": {
+      "registration": {
+        "entry": "0x15e0",
+        "create_event_ex_call": "0x1624",
+        "notify_function": "0x1548",
+        "type": "0x200 (EVT_NOTIFY_SIGNAL)",
+        "tpl": "8",
+        "event_group_rva": "0x18020",
+        "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF"
+      },
+      "path": [
+        "0x1548 -> bl 0xddc0 at 0x1550",
+        "0xddc0 loads [0x18c20] and branches 0x10884",
+        "0x10884 LocateProtocol(3BFCF64D-00CD-41CB-BEA5-A76C3A243DED) via gBS+0x140; calls interface+0x20",
+        "Glink protocol interface at 0x9090 has +0x20 = 0x15b8; 0x15b8 -> 0x33e4 (glink_close)",
+        "0x1548 tail-branches gBS->UninstallMultipleProtocolInterfaces via gBS+0x150 for (79D6C870..., 0x180f0) and (276732AB..., 0x182a0)"
+      ],
+      "what_it_does": "closes one GLINK channel via glink_close (0x33e4), then uninstalls the installed protocol interfaces; no return status check, no wait loop and no rpm_mq drain/barrier wait in the EBS callback path",
+      "limits": "Does not establish that in-flight NPA/RPM requests drained or that NPA protocol users stopped before close; no record is written for XNU."
+    },
+    "glink_callback_0x4c18": {
+      "registration": {
+        "entry": "0x1468",
+        "create_event_ex_call": "0x14b8",
+        "notify_function": "0x1464",
+        "thunk": "0x4c18",
+        "type": "0x200",
+        "tpl": "8",
+        "event_group_rva": "0x9020",
+        "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF"
+      },
+      "path": [
+        "constructs 48-byte GLINK_SSR_DO_CLEANUP(\"apss\") message on stack (version=0, command=0, seq=0, name_len=5)",
+        "0x4cec bl glink_open (0x30f0); nonzero -> early return at 0x4d34",
+        "0x4cf4-0x4d08 waits while state word nonzero by calling 0x3c68; no timeout",
+        "0x4d0c..0x4d20 calls glink_txv (0x34b0); nonzero return retries immediately forever",
+        "0x4d28..0x4d30 calls 0x3d20 while nonzero; 0x3d20 calls transport+0x98 (RPM xport 0x5610 => all four u32 local indices zero) and returns true iff callback low byte is zero; so loop exits when local indices read all-zero; no timeout/error capture/response parse"
+      ],
+      "what_it_proves": "At best glink_open returned success, connected-state callback set zero, glink_txv returned zero, and one read of the four transport index words eventually returned all-zero inside the callback. It does not parse cleanup_done, does not validate APSS response/seq, does not close glink_ssr, and does not prove remote reset.",
+      "intentless_note": "xport set_version at 0x4f80 returns 3 (GCAP_SIGNALS|GCAP_INTENTLESS); RX callbacks for glink_ssr are no-ops, so absence of queued RX intent is not proof that DATA/CLEANUP_DONE did not arrive; it is ignored by the upper layer.",
+      "other_writers": "No evidence that Glink transport, IRQ/poll path, other GLINK channels, or TZ/HYP stop using the AP FIFO after the callbacks. The callbacks do not provide a global writer exclusion."
+    },
+    "observability": [
+      {
+        "point": "CoreDispatchEventNotifies entry/return around target image callbacks",
+        "can_show": "whether callback ran and returned or hung",
+        "cannot_show": "cleanup_done match, in-flight drain, TZ/HYP exclusion"
+      },
+      {
+        "point": "CoreLocateProtocol return for NPA/Glink GUIDs",
+        "can_show": "B root-cause branch / module dependency timing",
+        "cannot_show": "RPM cleanup outcome or protocol users after EBS"
+      },
+      {
+        "point": "Glink local ring / four indices before-after",
+        "can_show": "candidate quiescence or writes",
+        "cannot_show": "remote reset, last writer, payload identity, wrap/overwrite; existing ring lacks monotonic sequence"
+      }
+    ]
+  },
+  "three_evidence_gaps": {
+    "apss_reset_completed": {
+      "proven": false,
+      "what_would_count": "A same-boot producer that sends identified APSS cleanup and records a matching cleanup_done/sequence or authoritative peer reset status; current Npa/Glink callbacks only initiate close/cleanup and observe local index quiescence."
+    },
+    "predecessor_exit_completed": {
+      "proven": false,
+      "what_would_count": "A pre-ExitBootServices record tied to this boot/session showing all expected predecessor RPM clients have closed/drained and handing off ownership; DxeCore callback return alone is insufficient and no such record is written."
+    },
+    "ap_fifo_global_exclusion": {
+      "proven": false,
+      "what_would_count": "Platform owner/access trace or reviewed guarantee proving no other AP writer (including TZ/HYP) shares the same AP FIFO during XNU use; allocation tables distinguish FIFOs, not runtime writers."
+    }
+  },
+  "preferred_validation_plan": {
+    "rank": 1,
+    "name": "Same-boot, reviewed UEFI cleanup completion record (requires source)",
+    "prerequisite": "Obtain reviewed GlinkDxe/GLinkLib and NpaDxe source matching the exact binary hashes (or an equivalent official debug build); no exact source is present in this feed.",
+    "minimal_observations": [
+      "boot nonce/session id",
+      "AP FIFO base/range and four index values before/after",
+      "NPA rpm_mq pending/drain and glink_close result",
+      "GLINK_SSR glink_txv result and parsed cleanup_done(version,response,seq,source) bounded by timeout",
+      "callback identity/order/result and frozen memory barrier"
+    ],
+    "delivery": "record in a pre-reserved runtime buffer; DarwinBoot copies after EBS into a fixed ADT placeholder; XNU reads only after exact boot/version/length/state validation; gates remain false until evaluated.",
+    "why_preferred": "It is the only described source-free/action that can distinguish actual remote cleanup completion from local index quiescence. DxeCore-only callback logging is useful for localization only and is insufficient for R3.",
+    "does_not_authorize": "No production or R3 enable; no real RPM/SCM/SSR request; no index clear; no B retry."
+  },
+  "instruction_witnesses": {
+    "ClockDxe": [
+      {
+        "rva": "0x7d24",
+        "bytes": "03070094",
+        "mnemonic": "bl",
+        "operands": "#0x9930"
+      },
+      {
+        "rva": "0x7d3c",
+        "bytes": "55060094",
+        "mnemonic": "bl",
+        "operands": "#0x9690"
+      },
+      {
+        "rva": "0x7d54",
+        "bytes": "cd060094",
+        "mnemonic": "bl",
+        "operands": "#0x9888"
+      },
+      {
+        "rva": "0x7d7c",
+        "bytes": "45060094",
+        "mnemonic": "bl",
+        "operands": "#0x9690"
+      },
+      {
+        "rva": "0x7d90",
+        "bytes": "72060094",
+        "mnemonic": "bl",
+        "operands": "#0x9758"
+      },
+      {
+        "rva": "0x96cc",
+        "bytes": "28a140f9",
+        "mnemonic": "ldr",
+        "operands": "x8, [x9, #0x140]"
+      },
+      {
+        "rva": "0x96d8",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      },
+      {
+        "rva": "0x973c",
+        "bytes": "e00340f9",
+        "mnemonic": "ldr",
+        "operands": "x0, [sp]"
+      },
+      {
+        "rva": "0x1ac8",
+        "bytes": "8b000014",
+        "mnemonic": "b",
+        "operands": "#0x1cf4"
+      },
+      {
+        "rva": "0x1f00",
+        "bytes": "f2160094",
+        "mnemonic": "bl",
+        "operands": "#0x7ac8"
+      }
+    ],
+    "PmicDxe": [
+      {
+        "rva": "0x15d8",
+        "bytes": "09480094",
+        "mnemonic": "bl",
+        "operands": "#0x135fc"
+      },
+      {
+        "rva": "0x15e0",
+        "bytes": "bfea0071",
+        "mnemonic": "cmp",
+        "operands": "w21, #0x3a"
+      },
+      {
+        "rva": "0x15e4",
+        "bytes": "21020054",
+        "mnemonic": "b.ne",
+        "operands": "#0x1628"
+      },
+      {
+        "rva": "0x1628",
+        "bytes": "28480094",
+        "mnemonic": "bl",
+        "operands": "#0x136c8"
+      },
+      {
+        "rva": "0x13744",
+        "bytes": "b9000094",
+        "mnemonic": "bl",
+        "operands": "#0x13a28"
+      },
+      {
+        "rva": "0x13b44",
+        "bytes": "c4080094",
+        "mnemonic": "bl",
+        "operands": "#0x15e54"
+      },
+      {
+        "rva": "0x13b50",
+        "bytes": "1e080094",
+        "mnemonic": "bl",
+        "operands": "#0x15bc8"
+      },
+      {
+        "rva": "0x13b54",
+        "bytes": "e01d00b4",
+        "mnemonic": "cbz",
+        "operands": "x0, #0x13f10"
+      },
+      {
+        "rva": "0x13f5c",
+        "bytes": "00000014",
+        "mnemonic": "b",
+        "operands": "#0x13f5c"
+      },
+      {
+        "rva": "0x15be0",
+        "bytes": "28a140f9",
+        "mnemonic": "ldr",
+        "operands": "x8, [x9, #0x140]"
+      },
+      {
+        "rva": "0x15bf8",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      },
+      {
+        "rva": "0x15c00",
+        "bytes": "d30100b4",
+        "mnemonic": "cbz",
+        "operands": "x19, #0x15c38"
+      },
+      {
+        "rva": "0x15c34",
+        "bytes": "06000014",
+        "mnemonic": "b",
+        "operands": "#0x15c4c"
+      },
+      {
+        "rva": "0x15c4c",
+        "bytes": "e00340f9",
+        "mnemonic": "ldr",
+        "operands": "x0, [sp]"
+      }
+    ],
+    "NpaDxe": [
+      {
+        "rva": "0x15e0",
+        "bytes": "f44fbea9",
+        "mnemonic": "stp",
+        "operands": "x20, x19, [sp, #-0x20]!"
+      },
+      {
+        "rva": "0x15f0",
+        "bytes": "5a310094",
+        "mnemonic": "bl",
+        "operands": "#0xdb58"
+      },
+      {
+        "rva": "0x1614",
+        "bytes": "08b940f9",
+        "mnemonic": "ldr",
+        "operands": "x8, [x8, #0x170]"
+      },
+      {
+        "rva": "0x161c",
+        "bytes": "e0031732",
+        "mnemonic": "mov",
+        "operands": "w0, #0x200"
+      },
+      {
+        "rva": "0x1620",
+        "bytes": "e1031d32",
+        "mnemonic": "mov",
+        "operands": "w1, #8"
+      },
+      {
+        "rva": "0x1624",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      },
+      {
+        "rva": "0x163c",
+        "bytes": "26a540f9",
+        "mnemonic": "ldr",
+        "operands": "x6, [x9, #0x148]"
+      },
+      {
+        "rva": "0x1664",
+        "bytes": "c0001fd6",
+        "mnemonic": "br",
+        "operands": "x6"
+      },
+      {
+        "rva": "0x1550",
+        "bytes": "1c320094",
+        "mnemonic": "bl",
+        "operands": "#0xddc0"
+      },
+      {
+        "rva": "0x1578",
+        "bytes": "46a940f9",
+        "mnemonic": "ldr",
+        "operands": "x6, [x10, #0x150]"
+      },
+      {
+        "rva": "0x1590",
+        "bytes": "c0001fd6",
+        "mnemonic": "br",
+        "operands": "x6"
+      },
+      {
+        "rva": "0xddc8",
+        "bytes": "001540f9",
+        "mnemonic": "ldr",
+        "operands": "x0, [x8, #0x28]"
+      },
+      {
+        "rva": "0xddcc",
+        "bytes": "ae0a0014",
+        "mnemonic": "b",
+        "operands": "#0x10884"
+      },
+      {
+        "rva": "0x108c8",
+        "bytes": "48a140f9",
+        "mnemonic": "ldr",
+        "operands": "x8, [x10, #0x140]"
+      },
+      {
+        "rva": "0x108e0",
+        "bytes": "091140f9",
+        "mnemonic": "ldr",
+        "operands": "x9, [x8, #0x20]"
+      },
+      {
+        "rva": "0x108ec",
+        "bytes": "20013fd6",
+        "mnemonic": "blr",
+        "operands": "x9"
+      }
+    ],
+    "GlinkDxe": [
+      {
+        "rva": "0x1464",
+        "bytes": "ed0d0014",
+        "mnemonic": "b",
+        "operands": "#0x4c18"
+      },
+      {
+        "rva": "0x14b0",
+        "bytes": "e0031732",
+        "mnemonic": "mov",
+        "operands": "w0, #0x200"
+      },
+      {
+        "rva": "0x14b4",
+        "bytes": "e1031d32",
+        "mnemonic": "mov",
+        "operands": "w1, #8"
+      },
+      {
+        "rva": "0x14b8",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      },
+      {
+        "rva": "0x14d0",
+        "bytes": "29a540f9",
+        "mnemonic": "ldr",
+        "operands": "x9, [x9, #0x148]"
+      },
+      {
+        "rva": "0x4cec",
+        "bytes": "01f9ff97",
+        "mnemonic": "bl",
+        "operands": "#0x30f0"
+      },
+      {
+        "rva": "0x4cf0",
+        "bytes": "20020035",
+        "mnemonic": "cbnz",
+        "operands": "w0, #0x4d34"
+      },
+      {
+        "rva": "0x4d20",
+        "bytes": "e4f9ff97",
+        "mnemonic": "bl",
+        "operands": "#0x34b0"
+      },
+      {
+        "rva": "0x4d24",
+        "bytes": "40ffff35",
+        "mnemonic": "cbnz",
+        "operands": "w0, #0x4d0c"
+      },
+      {
+        "rva": "0x4d2c",
+        "bytes": "fdfbff97",
+        "mnemonic": "bl",
+        "operands": "#0x3d20"
+      },
+      {
+        "rva": "0x4d30",
+        "bytes": "c0ffff35",
+        "mnemonic": "cbnz",
+        "operands": "w0, #0x4d28"
+      },
+      {
+        "rva": "0x3d68",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      },
+      {
+        "rva": "0x3d74",
+        "bytes": "e0179f1a",
+        "mnemonic": "cset",
+        "operands": "w0, eq"
+      },
+      {
+        "rva": "0x5610",
+        "bytes": "086040f9",
+        "mnemonic": "ldr",
+        "operands": "x8, [x0, #0xc0]"
+      },
+      {
+        "rva": "0x5624",
+        "bytes": "096440f9",
+        "mnemonic": "ldr",
+        "operands": "x9, [x0, #0xc8]"
+      },
+      {
+        "rva": "0x15c8",
+        "bytes": "87070094",
+        "mnemonic": "bl",
+        "operands": "#0x33e4"
+      },
+      {
+        "rva": "0x341c",
+        "bytes": "00013fd6",
+        "mnemonic": "blr",
+        "operands": "x8"
+      }
+    ]
+  },
+  "gates": {
+    "R3_paused": true,
+    "production_enabled": false,
+    "predecessor_handoff_proven": false,
+    "firmware_global_exclusion_proven": false
+  }
+}

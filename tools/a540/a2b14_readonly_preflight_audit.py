@@ -26,7 +26,7 @@ REPO_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B14.h":
         "21ba090feb3e3ca301fe79486a5557a92084ee7e76e82d16959b1992552916c9",
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
-        "d1278cd2c15badc84b4b2d1369ee12a209f66db62c67f82203c12449509aa65f",
+        "00019dfe01f014863b715012faebb38932ec1d510d311766e377b54ca3eec36e",
     "tests/macos/cheeseburger_gpu_a2b14_core.cpp":
         "b31e5abeca350646f194a7b0b04332ed8095b5437ed38f3d1a5e1a5a7dbf8865",
 }
@@ -151,6 +151,10 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -228,7 +232,7 @@ def verify_repo_sources(root: Path) -> dict:
     for rel, expected in REPO_FILES.items():
         path = root / rel
         require(path.is_file(), f"missing A2b.14 source: {rel}")
-        actual = sha256_bytes(path.read_bytes())
+        actual = sha256_repo_file(path)
         require(actual == expected, f"A2b.14 source hash mismatch: {rel}")
         hashes[rel] = actual
 

@@ -399,5 +399,53 @@ int main()
         assert(got.status == RpmV0CorrelationStatus::MatchedAck);
     }
 
+    // Shared expected-id judgement: one strict decoder for both owner and W1.
+    {
+        const uint32_t ack20[5] = {kReplyMagic, 12u, kReplyMsgIdType, 4u, 7u};
+        RpmReplyJudgement ok = judgeRpmV0Reply(ack20, sizeof(ack20), 7u);
+        assert(ok.valid && ok.matched && !ok.remote_error &&
+               ok.message_id == 7u && ok.status == RpmReplyParseStatus::Ok);
+
+        RpmReplyJudgement wrong = judgeRpmV0Reply(ack20, sizeof(ack20), 8u);
+        assert(wrong.valid && !wrong.matched && wrong.message_id == 7u);
+
+        const char text[] = "resource does not exist";
+        uint32_t err[13] = {};
+        err[0] = kReplyMagic;
+        err[1] = 44u;
+        err[2] = kReplyMsgIdType;
+        err[3] = 4u;
+        err[4] = 7u;
+        err[5] = kReplyErrorType;
+        err[6] = 24u;
+        for (uint32_t i = 0u; i < 24u; ++i)
+            err[7u + i / 4u] |= static_cast<uint32_t>(
+                static_cast<uint8_t>(text[i])) << ((i & 3u) * 8u);
+        RpmReplyJudgement nack = judgeRpmV0Reply(err, sizeof(err), 7u);
+        assert(nack.valid && nack.matched && nack.remote_error &&
+               std::strcmp(nack.error_text, text) == 0);
+
+        const uint32_t valid_then_corrupt[7] = {
+            kReplyMagic, 20u, kReplyMsgIdType, 4u, 7u,
+            kReplyErrorType, 8u
+        };
+        RpmReplyJudgement corrupt =
+            judgeRpmV0Reply(valid_then_corrupt, sizeof(valid_then_corrupt), 7u);
+        assert(!corrupt.valid && !corrupt.matched &&
+               corrupt.status == RpmReplyParseStatus::ItemOverrun);
+
+        const uint32_t duplicate[8] = {
+            kReplyMagic, 24u, kReplyMsgIdType, 4u, 7u,
+            kReplyMsgIdType, 4u, 7u
+        };
+        RpmReplyJudgement dup = judgeRpmV0Reply(duplicate, sizeof(duplicate), 7u);
+        assert(!dup.valid && !dup.matched &&
+               dup.status == RpmReplyParseStatus::DuplicateMessageId);
+
+        RpmReplyJudgement truncated = judgeRpmV0Reply(ack20, 16u, 7u);
+        assert(!truncated.valid && !truncated.matched &&
+               truncated.status == RpmReplyParseStatus::LengthMismatch);
+    }
+
     return 0;
 }

@@ -1,0 +1,839 @@
+{
+  "scope": "R2.38 offline DALSys/NpaDxe pool-allocation route audit and DxeCore tracker prototype",
+  "inputs": {
+    "A_fd": "img/ab-runs/r231b-uefi-main-ab-20261231/A-main/MSM8998PKG_UEFI.fd",
+    "A_fd_sha256": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182",
+    "A_fd_sha256_expected": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182",
+    "A_fd_sha256_matches": true,
+    "decompressed_inner_fv_sha256": "ec94cf5eed868eb2669775bd8080c9b40393f3d0aa4f55c7fdd9ae28c22c39af",
+    "decompressed_inner_fv_sha256_expected": "ec94cf5eed868eb2669775bd8080c9b40393f3d0aa4f55c7fdd9ae28c22c39af",
+    "decompressed_inner_fv_matches": true,
+    "decompressed_inner_fv_bytes": 6681928,
+    "FFS_file_count": 81,
+    "EDK2_commit": "c4cf20d68584d58553a45776f9273d59e026387b",
+    "EDK2_submodule": "e7aac7fc137e247edad22f7ee53b9a1fba227397"
+  },
+  "module_identity": {
+    "DxeCore": {
+      "guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+      "guid_le": "7fcba2d6186a2f4eb43b9920a733700a",
+      "ffs_offset_in_decompressed_fv": "0x3e8",
+      "pe_body_offset_in_decompressed_fv": "0x408",
+      "pe_section_header_offset_in_decompressed_fv": "0x404",
+      "body_size": 344064,
+      "body_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+      "sha256_matches": true,
+      "size_matches": true,
+      "pe_header_offset": "0xe58"
+    },
+    "DALSys": {
+      "guid": "8E9BD160-B184-11DF-94E2-0800200C9A66",
+      "guid_le": "60d19b8e84b1df1194e20800200c9a66",
+      "ffs_offset_in_decompressed_fv": "0xf7ad0",
+      "pe_body_offset_in_decompressed_fv": "0xf7b08",
+      "pe_section_header_offset_in_decompressed_fv": "0xf7b04",
+      "body_size": 188416,
+      "body_sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673",
+      "sha256_matches": true,
+      "size_matches": true,
+      "pe_header_offset": "0xe58"
+    },
+    "NpaDxe": {
+      "guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+      "guid_le": "d1f429cb377f9246a41693e82e219711",
+      "ffs_offset_in_decompressed_fv": "0x15dcb0",
+      "pe_body_offset_in_decompressed_fv": "0x15dcd8",
+      "pe_section_header_offset_in_decompressed_fv": "0x15dcd4",
+      "body_size": 110592,
+      "body_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+      "sha256_matches": true,
+      "size_matches": true,
+      "pe_header_offset": "0xe58"
+    },
+    "GlinkDxe": {
+      "guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+      "guid_le": "eba74279d5b72e4eb908831e4de55b58",
+      "ffs_offset_in_decompressed_fv": "0x13dc38",
+      "pe_body_offset_in_decompressed_fv": "0x13dc60",
+      "pe_section_header_offset_in_decompressed_fv": "0x13dc5c",
+      "body_size": 49152,
+      "body_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+      "sha256_matches": true,
+      "size_matches": true,
+      "pe_header_offset": "0xe58"
+    }
+  },
+  "delegated_offsets": {
+    "DALSys_pe_offset_0xf7b0c_note": "PE body MZ starts at 0xf7b08; 0xf7b0c is the FFS section body offset after the 4-byte common section header / e_lfanew field. The audit uses the MZ body offset 0xf7b08 and records both.",
+    "NpaDxe_pe_offset_0x15dcdc_note": "PE body MZ starts at 0x15dcd8; 0x15dcdc is body+4. The audit uses 0x15dcd8 and records both.",
+    "DALSys_body_0xf7b08": "0xf7b08",
+    "NpaDxe_body_0x15dcd8": "0x15dcd8"
+  },
+  "dalsys_install_protocol": {
+    "probes": [
+      {
+        "rva": "0x14e8",
+        "expected_hex": "c10000d0",
+        "actual_hex": "c10000d0",
+        "matches": true,
+        "meaning": "adrp x1, #0x1b000 (GUID page)"
+      },
+      {
+        "rva": "0x14ec",
+        "expected_hex": "c20000d0",
+        "actual_hex": "c20000d0",
+        "matches": true,
+        "meaning": "adrp x2, #0x1b000 (interface page)"
+      },
+      {
+        "rva": "0x14f0",
+        "expected_hex": "09d941f9",
+        "actual_hex": "09d941f9",
+        "matches": true,
+        "meaning": "ldr x9, [x8, #0x3b0] -> DALSys gBS global 0x2b3b0"
+      },
+      {
+        "rva": "0x14f4",
+        "expected_hex": "21400191",
+        "actual_hex": "21400191",
+        "matches": true,
+        "meaning": "add x1, x1, #0x50 -> &DALSys+0x1b050 (GUID)"
+      },
+      {
+        "rva": "0x14f8",
+        "expected_hex": "42400291",
+        "actual_hex": "42400291",
+        "matches": true,
+        "meaning": "add x2, x2, #0x90 -> &DALSys+0x1b090 (interface)"
+      },
+      {
+        "rva": "0x1504",
+        "expected_hex": "28a540f9",
+        "actual_hex": "28a540f9",
+        "matches": true,
+        "meaning": "ldr x8, [x9, #0x148] -> gBS->InstallMultipleProtocolInterfaces"
+      },
+      {
+        "rva": "0x1508",
+        "expected_hex": "00013fd6",
+        "actual_hex": "00013fd6",
+        "matches": true,
+        "meaning": "blr x8 (install GUID + interface)"
+      },
+      {
+        "rva": "0x145c",
+        "expected_hex": "f44fbea9",
+        "actual_hex": "f44fbea9",
+        "matches": true,
+        "meaning": "DALSys interface+8 method entry (0x145c)"
+      },
+      {
+        "rva": "0x1468",
+        "expected_hex": "c80000d0",
+        "actual_hex": "c80000d0",
+        "matches": true,
+        "meaning": "adrp x8, #0x1b000 (OSAL table page)"
+      },
+      {
+        "rva": "0x1470",
+        "expected_hex": "08a10291",
+        "actual_hex": "08a10291",
+        "matches": true,
+        "meaning": "add x8, x8, #0xa8 -> DALSys+0x1b0a8"
+      },
+      {
+        "rva": "0x1474",
+        "expected_hex": "480000f9",
+        "actual_hex": "480000f9",
+        "matches": true,
+        "meaning": "str x8, [x2] -> store table pointer in caller out arg"
+      },
+      {
+        "rva": "0x1f94",
+        "expected_hex": "fd7bbfa9",
+        "actual_hex": "fd7bbfa9",
+        "matches": true,
+        "meaning": "gBS binding helper entry"
+      },
+      {
+        "rva": "0x1fb4",
+        "expected_hex": "283040f9",
+        "actual_hex": "283040f9",
+        "matches": true,
+        "meaning": "ldr x8, [x1, #0x60] -> SystemTable->BootServices"
+      },
+      {
+        "rva": "0x1fbc",
+        "expected_hex": "48d901f9",
+        "actual_hex": "48d901f9",
+        "matches": true,
+        "meaning": "str x8, [x10, #0x3b0] -> DALSys gBS global"
+      },
+      {
+        "rva": "0x1240",
+        "expected_hex": "55030094",
+        "actual_hex": "55030094",
+        "matches": true,
+        "meaning": "DALSys init 0x11c0 calls gBS binder 0x1f94"
+      },
+      {
+        "rva": "0x1084",
+        "expected_hex": "4f000094",
+        "actual_hex": "4f000094",
+        "matches": true,
+        "meaning": "DALSys main 0x103c calls init 0x11c0"
+      },
+      {
+        "rva": "0x36c8",
+        "expected_hex": "fd7bbfa9",
+        "actual_hex": "fd7bbfa9",
+        "matches": true,
+        "meaning": "DALSys OSAL table +0x90 method entry"
+      },
+      {
+        "rva": "0x36dc",
+        "expected_hex": "2ad941f9",
+        "actual_hex": "2ad941f9",
+        "matches": true,
+        "meaning": "ldr x10, [x9, #0x3b0] -> DALSys gBS global"
+      },
+      {
+        "rva": "0x36e0",
+        "expected_hex": "e0031e32",
+        "actual_hex": "e0031e32",
+        "matches": true,
+        "meaning": "mov w0, #4 -> EfiBootServicesData"
+      },
+      {
+        "rva": "0x36e8",
+        "expected_hex": "492140f9",
+        "actual_hex": "492140f9",
+        "matches": true,
+        "meaning": "ldr x9, [x10, #0x40] -> gBS->AllocatePool"
+      },
+      {
+        "rva": "0x36ec",
+        "expected_hex": "20013fd6",
+        "actual_hex": "20013fd6",
+        "matches": true,
+        "meaning": "blr x9 (AllocatePool type 4)"
+      },
+      {
+        "rva": "0x3700",
+        "expected_hex": "fd7bbfa9",
+        "actual_hex": "fd7bbfa9",
+        "matches": true,
+        "meaning": "DALSys OSAL table +0x98 method entry"
+      },
+      {
+        "rva": "0x370c",
+        "expected_hex": "09d941f9",
+        "actual_hex": "09d941f9",
+        "matches": true,
+        "meaning": "ldr x9, [x8, #0x3b0] -> DALSys gBS global"
+      },
+      {
+        "rva": "0x3710",
+        "expected_hex": "282540f9",
+        "actual_hex": "282540f9",
+        "matches": true,
+        "meaning": "ldr x8, [x9, #0x48] -> gBS->FreePool"
+      },
+      {
+        "rva": "0x3714",
+        "expected_hex": "00013fd6",
+        "actual_hex": "00013fd6",
+        "matches": true,
+        "meaning": "blr x8 (FreePool)"
+      }
+    ],
+    "all_probes_match": true,
+    "interface_guid_at_0x1b050": "ae37b942-457f-4c91-a196-d9669fd347a3",
+    "guid_le_bytes_at_0x1b050": "42b937ae7f45914ca196d9669fd347a3",
+    "guid_matches": true,
+    "interface_table_rva": "0x1b090",
+    "interface_method_plus8_rva": "0x145c",
+    "interface_other_plus0x10_rva": "0x14b0",
+    "gbs_global_rva": "0x2b3b0",
+    "gbs_binding": "DALSys 0x1f94 loads [SystemTable+0x60] (BootServices) and stores it at DALSys+0x2b3b0 (0x1fb4/0x1fbc); DALSys main 0x103c calls 0x11c0 (0x1084), and 0x11c0 calls 0x1f94 (0x1240).",
+    "install_path": "0x14e0 adrp/ldr gBS; 0x14e8..0x1508 loads gBS+0x148 (InstallMultipleProtocolInterfaces), x1=DALSys+0x1b050 (GUID), x2=DALSys+0x1b090 (interface), then calls it."
+  },
+  "npa_locate_and_osal_table": {
+    "probes": [
+      {
+        "rva": "0x12fcc",
+        "expected_hex": "09e544f9",
+        "actual_hex": "09e544f9",
+        "matches": true,
+        "meaning": "ldr x9, [x8, #0x9c8] -> NpaDxe gBS global 0x189c8"
+      },
+      {
+        "rva": "0x12fd4",
+        "expected_hex": "00000391",
+        "actual_hex": "00000391",
+        "matches": true,
+        "meaning": "add x0, x0, #0xc0 -> &NpaDxe+0x180c0 (GUID)"
+      },
+      {
+        "rva": "0x12fd8",
+        "expected_hex": "42403d91",
+        "actual_hex": "42403d91",
+        "matches": true,
+        "meaning": "add x2, x2, #0xf50 -> &NpaDxe+0x18f50"
+      },
+      {
+        "rva": "0x12fdc",
+        "expected_hex": "28a140f9",
+        "actual_hex": "28a140f9",
+        "matches": true,
+        "meaning": "ldr x8, [x9, #0x140] -> gBS->LocateProtocol"
+      },
+      {
+        "rva": "0x12fe0",
+        "expected_hex": "00013fd6",
+        "actual_hex": "00013fd6",
+        "matches": true,
+        "meaning": "blr x8 (LocateProtocol)"
+      },
+      {
+        "rva": "0x12f58",
+        "expected_hex": "0aa947f9",
+        "actual_hex": "0aa947f9",
+        "matches": true,
+        "meaning": "ldr x10, [x8, #0xf50] -> NpaDxe+0x18f50 protocol interface"
+      },
+      {
+        "rva": "0x12f60",
+        "expected_hex": "430540f9",
+        "actual_hex": "430540f9",
+        "matches": true,
+        "meaning": "ldr x3, [x10, #8] -> interface method 0x145c"
+      },
+      {
+        "rva": "0x12f6c",
+        "expected_hex": "60001fd6",
+        "actual_hex": "60001fd6",
+        "matches": true,
+        "meaning": "br x3 (call with x2=&NpaDxe+0x18f58)"
+      },
+      {
+        "rva": "0x12fa4",
+        "expected_hex": "a40540f9",
+        "actual_hex": "a40540f9",
+        "matches": true,
+        "meaning": "ldr x4, [x13, #8] -> interface method 0x145c (fallback)"
+      },
+      {
+        "rva": "0x12fb0",
+        "expected_hex": "80001fd6",
+        "actual_hex": "80001fd6",
+        "matches": true,
+        "meaning": "br x4 (fallback call with x2=&NpaDxe+0x18f58)"
+      },
+      {
+        "rva": "0x12f50",
+        "expected_hex": "220000d0",
+        "actual_hex": "220000d0",
+        "matches": true,
+        "meaning": "adrp x2, #0x18000"
+      },
+      {
+        "rva": "0x12f54",
+        "expected_hex": "42603d91",
+        "actual_hex": "42603d91",
+        "matches": true,
+        "meaning": "add x2, x2, #0xf58 -> out arg NpaDxe+0x18f58"
+      },
+      {
+        "rva": "0x12f44",
+        "expected_hex": "1c000094",
+        "actual_hex": "1c000094",
+        "matches": true,
+        "meaning": "bl 0x12fb4 (LocateProtocol helper, path A)"
+      },
+      {
+        "rva": "0x12f88",
+        "expected_hex": "0b000094",
+        "actual_hex": "0b000094",
+        "matches": true,
+        "meaning": "bl 0x12fb4 (LocateProtocol helper, path B)"
+      },
+      {
+        "rva": "0x12fb4",
+        "expected_hex": "f44fbea9",
+        "actual_hex": "f44fbea9",
+        "matches": true,
+        "meaning": "LocateProtocol helper entry"
+      },
+      {
+        "rva": "0x27dc",
+        "expected_hex": "283040f9",
+        "actual_hex": "283040f9",
+        "matches": true,
+        "meaning": "ldr x8, [x1, #0x60] -> SystemTable->BootServices"
+      },
+      {
+        "rva": "0x27e4",
+        "expected_hex": "48e504f9",
+        "actual_hex": "48e504f9",
+        "matches": true,
+        "meaning": "str x8, [x10, #0x9c8] -> NpaDxe gBS global"
+      },
+      {
+        "rva": "0x12a8",
+        "expected_hex": "45050094",
+        "actual_hex": "45050094",
+        "matches": true,
+        "meaning": "NpaDxe init 0x11c0 calls gBS binder 0x27bc"
+      },
+      {
+        "rva": "0x1084",
+        "expected_hex": "4f000094",
+        "actual_hex": "4f000094",
+        "matches": true,
+        "meaning": "NpaDxe main 0x103c calls init 0x11c0"
+      },
+      {
+        "rva": "0x12034",
+        "expected_hex": "60120011",
+        "actual_hex": "60120011",
+        "matches": true,
+        "meaning": "add w0, w19, #4 (tracked allocation = user size + 4)"
+      },
+      {
+        "rva": "0x1203c",
+        "expected_hex": "23040094",
+        "actual_hex": "23040094",
+        "matches": true,
+        "meaning": "bl 0x130c8 (OSAL alloc thunk)"
+      },
+      {
+        "rva": "0x12050",
+        "expected_hex": "130100b9",
+        "actual_hex": "130100b9",
+        "matches": true,
+        "meaning": "str w19, [x8] -> store requested size at base"
+      },
+      {
+        "rva": "0x12058",
+        "expected_hex": "20110091",
+        "actual_hex": "20110091",
+        "matches": true,
+        "meaning": "add x0, x9, #4 -> return base+4"
+      },
+      {
+        "rva": "0x130c8",
+        "expected_hex": "290000b0",
+        "actual_hex": "290000b0",
+        "matches": true,
+        "meaning": "OSAL alloc thunk entry"
+      },
+      {
+        "rva": "0x130d4",
+        "expected_hex": "024940f9",
+        "actual_hex": "024940f9",
+        "matches": true,
+        "meaning": "ldr x2, [x8, #0x90] -> DALSys table +0x90"
+      },
+      {
+        "rva": "0x130d8",
+        "expected_hex": "40001fd6",
+        "actual_hex": "40001fd6",
+        "matches": true,
+        "meaning": "br x2 (tail-call DALSys 0x36c8)"
+      },
+      {
+        "rva": "0x130e4",
+        "expected_hex": "290000b0",
+        "actual_hex": "290000b0",
+        "matches": true,
+        "meaning": "OSAL free thunk entry"
+      },
+      {
+        "rva": "0x130f0",
+        "expected_hex": "014d40f9",
+        "actual_hex": "014d40f9",
+        "matches": true,
+        "meaning": "ldr x1, [x8, #0x98] -> DALSys table +0x98"
+      },
+      {
+        "rva": "0x130f4",
+        "expected_hex": "20001fd6",
+        "actual_hex": "20001fd6",
+        "matches": true,
+        "meaning": "br x1 (tail-call DALSys 0x3700)"
+      },
+      {
+        "rva": "0xdec4",
+        "expected_hex": "56100094",
+        "actual_hex": "56100094",
+        "matches": true,
+        "meaning": "bl 0x1201c (MQ context allocation; return 0xdec8)"
+      },
+      {
+        "rva": "0xff4c",
+        "expected_hex": "e0071d32",
+        "actual_hex": "e0071d32",
+        "matches": true,
+        "meaning": "mov w0, #0x18 (list header allocation; return 0xff54)"
+      },
+      {
+        "rva": "0xff50",
+        "expected_hex": "33080094",
+        "actual_hex": "33080094",
+        "matches": true,
+        "meaning": "bl 0x1201c (list header allocation)"
+      }
+    ],
+    "all_probes_match": true,
+    "locate_guid_rva": "0x180c0",
+    "locate_guid_bytes": "42b937ae7f45914ca196d9669fd347a3",
+    "locate_guid_matches": true,
+    "locate_out_rva": "0x18f50",
+    "osal_table_out_rva": "0x18f58",
+    "gbs_global_rva": "0x189c8",
+    "gbs_binding": "NpaDxe 0x27bc loads [SystemTable+0x60] (BootServices) and stores it at NpaDxe+0x189c8 (0x27dc/0x27e4); NpaDxe main 0x103c calls 0x11c0 (0x1084), and 0x11c0 calls 0x27bc (0x12a8).",
+    "locate_path": "0x12fb4: x0=NpaDxe+0x180c0 GUID, x2=NpaDxe+0x18f50 out; gBS=[NpaDxe+0x189c8]; calls gBS+0x140 (LocateProtocol) at 0x12fdc/0x12fe0.",
+    "second_table_paths": [
+      "path A 0x12f44..0x12f6c: after 0x12fb4, x10=[NpaDxe+0x18f50], x2=&NpaDxe+0x18f58, x3=[x10+8] (=0x145c), br x3",
+      "path B 0x12f88..0x12fb0: if [NpaDxe+0x18f58]==0, call 0x12fb4, x2=&NpaDxe+0x18f58, x4=[x13+8] (=0x145c), br x4"
+    ],
+    "dalsys_145c_writes_table": "DALSys 0x1468/0x1470 compute DALSys+0x1b0a8 and 0x1474 stores it to [x2] = NpaDxe+0x18f58.",
+    "dalsys_osal_table_rva": "0x1b0a8",
+    "dalsys_osal_table_entries": {
+      "+0x30": "0x313c",
+      "+0x38": "0x31f4",
+      "+0x50": "0x324c",
+      "+0x58": "0x32a8",
+      "+0x70": "0x3380",
+      "+0x80": "0x35b8",
+      "+0x88": "0x35fc",
+      "+0x90": "0x36c8",
+      "+0x98": "0x3700",
+      "+0xa0": "0x36ac",
+      "+0xc0": "0x2d00",
+      "+0xc8": "0x2d58",
+      "+0xd0": "0x24c8",
+      "+0xd8": "0x2668",
+      "+0xe0": "0x2814",
+      "+0xe8": "0x282c",
+      "+0xf8": "0x25f0"
+    },
+    "osal_alloc_method_rva": "0x36c8",
+    "osal_free_method_rva": "0x3700",
+    "dalsys_36c8_calls_gbs_allocate_pool": true,
+    "dalsys_3700_calls_gbs_free_pool": true,
+    "note": "The DALSys OSAL table is the second table at DALSys+0x1b0a8; +0x90/+0x98 are 0x36c8/0x3700, which call gBS+0x40 (AllocatePool, PoolType=4) and gBS+0x48 (FreePool)."
+  },
+  "actual_A_dxecore_boot_services": {
+    "mBootServices_rva": "0x35000",
+    "signature_hex": "424f4f5453455256",
+    "signature_matches": true,
+    "entries": {
+      "+0x40": {
+        "name": "CoreAllocatePool",
+        "actual_rva": "0x79f0",
+        "expected_rva": "0x79f0",
+        "matches": true
+      },
+      "+0x48": {
+        "name": "CoreFreePool",
+        "actual_rva": "0x7fe0",
+        "expected_rva": "0x7fe0",
+        "matches": true
+      },
+      "+0x140": {
+        "name": "CoreLocateProtocol",
+        "actual_rva": "0x13f50",
+        "expected_rva": "0x13f50",
+        "matches": true
+      },
+      "+0x148": {
+        "name": "CoreInstallMultipleProtocolInterfaces",
+        "actual_rva": "0x6360",
+        "expected_rva": "0x6360",
+        "matches": true
+      }
+    },
+    "probes": [
+      {
+        "rva": "0x79f0",
+        "expected_hex": "fd7bbda9",
+        "actual_hex": "fd7bbda9",
+        "matches": true,
+        "meaning": "CoreAllocatePool entry"
+      },
+      {
+        "rva": "0x7fe0",
+        "expected_hex": "ff0301d1",
+        "actual_hex": "ff0301d1",
+        "matches": true,
+        "meaning": "CoreFreePool entry"
+      },
+      {
+        "rva": "0x2bc0",
+        "expected_hex": "fd7bbda9",
+        "actual_hex": "fd7bbda9",
+        "matches": true,
+        "meaning": "CoreExitBootServices entry"
+      },
+      {
+        "rva": "0x4130",
+        "expected_hex": "fd7bbba9",
+        "actual_hex": "fd7bbba9",
+        "matches": true,
+        "meaning": "CoreDispatchEventNotifies entry"
+      },
+      {
+        "rva": "0x41c8",
+        "expected_hex": "00013fd6",
+        "actual_hex": "00013fd6",
+        "matches": true,
+        "meaning": "indirect NotifyFunction call"
+      },
+      {
+        "rva": "0x41cc",
+        "expected_hex": "e00314aa",
+        "actual_hex": "e00314aa",
+        "matches": true,
+        "meaning": "first instruction after callback returns"
+      }
+    ],
+    "all_probes_match": true,
+    "source_symbols": {
+      "EDK2_MdeModulePkg_Core_Dxe_DxeMain_DxeMain_c": "MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c: mBootServices line 41; AllocatePool at field 0x40, FreePool at 0x48, LocateProtocol at 0x140, InstallMultipleProtocolInterfaces at 0x148 (EDK2 e7aac7fc).",
+      "EDK2_MdeModulePkg_Core_Dxe_Mem_Pool_c": "MdeModulePkg/Core/Dxe/Mem/Pool.c: CoreAllocatePool line 267 / CoreFreePool line 580; CoreInternalAllocatePool line 203 / CoreInternalFreePool line 552.",
+      "EDK2_MdeModulePkg_Core_Dxe_Event_Event_c": "MdeModulePkg/Core/Dxe/Event/Event.c: CoreDispatchEventNotifies calls Event->NotifyFunction(Event, NotifyContext) at line 206; actual A binary call at 0x41c8 and return at 0x41cc."
+    }
+  },
+  "npa_allocation_wrapper_contract": {
+    "user_size_mq_context": "0x28",
+    "tracked_size_mq_context": "0x2c",
+    "user_size_list_header": "0x18",
+    "tracked_size_list_header": "0x1c",
+    "allocation_pool_type": 4,
+    "pool_type_name": "EfiBootServicesData",
+    "user_pointer_rule": "0x1201c adds 4 to user size, calls 0x130c8 (DALSys 0x36c8 -> gBS+0x40), stores the requested user size u32 at [base], and returns base+4. Tracked AllocatePool address is user_pointer-4.",
+    "expected_return_address_chain_at_CoreAllocatePool": {
+      "RA0": "DALSys + 0x36f0 (after gBS->AllocatePool blr at DALSys 0x36ec)",
+      "RA1": "NpaDxe + 0x12040 (0x1201c after bl 0x130c8)",
+      "RA2_context": "NpaDxe + 0xdec8 (0xdeb0 after bl 0x1201c; context/prm_mq allocation)",
+      "RA2_list": "NpaDxe + 0xff54 (0xff3c after bl 0x1201c; list header allocation)",
+      "RA2_node": "NpaDxe + 0xdf28 (0xdeb0 after bl 0x1201c; node allocation)"
+    },
+    "mq_context_pointer_rva": "0x18c00",
+    "waiter_activity_rva": "0x18c60",
+    "list_offsets_from_context": {
+      "0_holding": "+0x18",
+      "1_in_flight": "+0x10",
+      "2_completed_unretired": "+0x08",
+      "3_free": "+0x20"
+    },
+    "bl_checks": [
+      {
+        "check": "DALSys init 0x11c0 -> gBS binder 0x1f94",
+        "pc": "0x1240",
+        "expected_target": "0x1f94",
+        "actual_target": "0x1f94",
+        "matches": true
+      },
+      {
+        "check": "DALSys main 0x103c -> init 0x11c0",
+        "pc": "0x1084",
+        "expected_target": "0x11c0",
+        "actual_target": "0x11c0",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe init 0x11c0 -> gBS binder 0x27bc",
+        "pc": "0x12a8",
+        "expected_target": "0x27bc",
+        "actual_target": "0x27bc",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe main 0x103c -> init 0x11c0",
+        "pc": "0x1084",
+        "expected_target": "0x11c0",
+        "actual_target": "0x11c0",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe 0xdeb0 -> MQ context alloc wrapper",
+        "pc": "0xdec4",
+        "expected_target": "0x1201c",
+        "actual_target": "0x1201c",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe 0xff3c -> list header alloc wrapper",
+        "pc": "0xff50",
+        "expected_target": "0x1201c",
+        "actual_target": "0x1201c",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe alloc wrapper -> OSAL alloc thunk",
+        "pc": "0x1203c",
+        "expected_target": "0x130c8",
+        "actual_target": "0x130c8",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe LocateProtocol helper path A",
+        "pc": "0x12f44",
+        "expected_target": "0x12fb4",
+        "actual_target": "0x12fb4",
+        "matches": true
+      },
+      {
+        "check": "NpaDxe LocateProtocol helper path B",
+        "pc": "0x12f88",
+        "expected_target": "0x12fb4",
+        "actual_target": "0x12fb4",
+        "matches": true
+      }
+    ]
+  },
+  "alternative_paths_checked": {
+    "npa_osal_alloc_thunk_null": "NpaDxe 0x130c8 returns -1 when [NpaDxe+0x18f58] is NULL; 0x130e4 mirrors this for free. No direct gBS->AllocatePool fallback exists in the 0x1201c/0x1206c wrappers.",
+    "writes_to_npa_18f58": "Inside NpaDxe there is no direct store to 0x18f58; the only setter is the DALSys interface method 0x145c invoked via the two paths above, which writes DALSys+0x1b0a8.",
+    "dalsys_gbs_single_binding": "DALSys+0x2b3b0 is written only at 0x1fbc from SystemTable->BootServices during init 0x1f94 (reachable from entry 0x103c -> 0x11c0 -> 0x1f94).",
+    "dxecore_pool_entries": "EDK2 CoreAllocatePool/CoreFreePool are the gBS table entries at +0x40/+0x48. CoreInternalAllocatePool is additionally called directly by MemoryProfileRecord.c (DXE profiling internals), but the NpaDxe route reaches CoreAllocatePool only. A tracker placed at CoreAllocatePool/CoreFreePool observes this route without capturing unrelated internal profile pools.",
+    "other_allocator_tables": "DALSys+0x1b0a8 contains other OSAL method pointers; only +0x90/+0x98 are used by NpaDxe's 0x130c8/0x130e4 thunks.",
+    "not_a_proof": "This static chain proves the code path exists; it does not prove runtime allocation success, live heap contents, callback order, or FIFO ownership."
+  },
+  "prototype": {
+    "files": {
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmAllocTracker.h": {
+        "exists": true,
+        "sha256": "ae5a1ab1e79601ad64a94f24a0b509c917072b2c1b8101e40e4689649f045a82"
+      },
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsAllocSample.h": {
+        "exists": true,
+        "sha256": "e451541b7a0779d5d2a64cb2441c6fe7583d79ea9e2898a7449f61cee021ddab"
+      },
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h": {
+        "exists": true,
+        "sha256": "c106bbaed960af618b1a29e4a521b18358698ce4374e2dbb2aba11f6b4596f0f"
+      },
+      "tests/macos/cheeseburger_rpm_alloc_tracker_core.cpp": {
+        "exists": true,
+        "sha256": "dc8637834c65f09a48b8a290f28ff77a9b0624c511a6db93a8a0fd86850889e9"
+      }
+    },
+    "allocation_tracker": {
+      "header": "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmAllocTracker.h",
+      "capacity_entries": 128,
+      "static_storage_note": "caller-provided storage; the isolated DxeCore prototype uses one static 128-entry table (no pool allocation, no EBS memory-map mutation; isolated image size change must be reviewed before any real image)",
+      "fail_closed_on": [
+        "table overflow",
+        "duplicate live address",
+        "generation exhaustion",
+        "sequence exhaustion"
+      ],
+      "generation_rule": "monotonic per allocation; free + same-address reallocation increments generation and reuse count; old tokens fail GENERATION_MISMATCH"
+    },
+    "npa_sampler": {
+      "header": "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsAllocSample.h",
+      "checks_before_any_user_read": [
+        "NpaDxe image identity flag",
+        "tracker usable",
+        "global context pointer read from verified NpaDxe+0x18c00",
+        "live tracked allocation at P-4 of size 0x2c/type 4",
+        "owner chain RA1=Npa+0x12040, RA2=Npa+0xdec8 (context) or 0xff54 (list)",
+        "size header 0x28/0x18",
+        "generation match with captured token"
+      ],
+      "token_fields": [
+        "boot nonce",
+        "context pointer",
+        "context generation/sequence",
+        "4 list pointers/generations/sequences"
+      ],
+      "stage_rule": "only RPM_EBS_STAGE_NPA_BEFORE and RPM_EBS_STAGE_NPA_AFTER are accepted; a claimed inside-close stage is rejected without reads",
+      "reads": "after token revalidation, reads four counts twice, waiter twice, next msg id twice; feeds RpmEbsCaptureNormalizeSnapshot",
+      "never_proves": [
+        "close return status",
+        "drain",
+        "remote RPM reset",
+        "AP FIFO global exclusion"
+      ]
+    },
+    "host_test": "tests/macos/cheeseburger_rpm_alloc_tracker_core.cpp",
+    "isolated_dxecore_build": {
+      "performed": "yes, isolated Mac APFS clone of the fixed EDK2/source inputs (R2.37 hooks reverted first)",
+      "log_exists": true,
+      "log_sha256": "b873c74c34c8bdbbafe240f7df2c992870dff7fc5e79abae797d1c40693a0057",
+      "built_dxecore_sha256": "fe3ccb0b3b77b3d3cd0c6dd500451bfd1bd711d041f299b59c204da555756b8e",
+      "built_dxecore_bytes": 360448,
+      "result": "compile-only pass (not booted, not packaged, not equivalent to A)",
+      "source_root": "/Users/lss/ios16/r238-dxecore-alloc-60xx/edk2-msm8998-186b2512",
+      "build_command": "bash build-dxecore-only.sh <root>/edk2-msm8998-186b2512 <root>/tree-r237-main-audit-xxxxxxxxxxxxxxxxxxx",
+      "edk2_commit": "c4cf20d68584d58553a45776f9273d59e026387b",
+      "edk2_submodule": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
+      "build_log_sha256": "b873c74c34c8bdbbafe240f7df2c992870dff7fc5e79abae797d1c40693a0057",
+      "baseline_a_dxecore_bytes": 344064,
+      "baseline_a_dxecore_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+      "image_growth_bytes": 16384,
+      "tracker_static_symbol": "mRpmAllocTracker @ 0x392a8 (0x2440 bytes)",
+      "generated_symbols": {
+        "CoreDispatchEventNotifies": "0xa390",
+        "CoreAllocatePool": "0xdb60",
+        "CoreFreePool": "0xe400",
+        "RpmAllocTrackerGet": "0xd2d0",
+        "RpmAllocTracker": "0x392a8"
+      },
+      "generated_code_checks": [
+        "CoreAllocatePool 0xdb8c ldr x9,[x29]; 0xdb90 ldr x8,[x9]; 0xdb94 ldr x30,[x8,#8] => frame-chain return-address(2)",
+        "CoreAllocatePool 0xdba0 ldr x30,[x9,#8] => return-address(1); x22 keeps return-address(0)",
+        "CoreAllocatePool 0xdbc0..0xdc00 initializes mRpmAllocTracker inline via RpmAllocTrackerGet"
+      ],
+      "compiler_warnings": [
+        "Pool.c:295/296: warning: calling '__builtin_return_address' with a nonzero argument is unsafe [-Wframe-address] (not an error in this EDK2 build)",
+        "If any frame in the chain lacks a frame pointer, the owner check fails closed; the stock DALSys/NpaDxe prologues do establish x29 frames"
+      ],
+      "prototype_files": {
+        "r238_patch_dxecore.py": "9b7ee2f9d252eced6ae9930f4609149d5ae5783a9b3a519bf78c5de54da3c7d3",
+        "r238_dxe_glue.h": "c6ec0b5e0b989bb98f8a2594894e7a51c98e16f4677bed381b026127b3a5620a"
+      },
+      "run_host_test": {
+        "passed": 43,
+        "note": "macOS xcrun clang++ run_host_test(), includes new R2.38 host test"
+      },
+      "read_provider": "compile-only stub returns failure; no MMIO/pool dereference is reachable even if armed",
+      "limit": "does not prove runtime allocation visibility, callback order, close status, drain, remote reset or AP FIFO exclusion",
+      "final_headers_rebuild": "rebuilt after sync to 1b679d82 (final RpmEbsAllocSample.h); DxeCore hash is unchanged because the stub read-provider failure path is constant-folded by LTO; build log hash updated"
+    },
+    "host_test_counts": {
+      "new_test_functions": 4,
+      "new_test_mac": "PASS with xcrun clang++ -Wall -Wextra -Werror, including RpmEbsCapture integration",
+      "run_host_test_after": "43/43 on macOS (previous 42 + R2.38 test)"
+    }
+  },
+  "static_verdict": {
+    "static_path_verified": true,
+    "provider_identity": "DALSys (QcomPkg/Drivers/DALSYSDxe/DALSys.dll per PE string) via GUID ae37b942-457f-4c91-a196-d9669fd347a3",
+    "allocation_backend": "gBS->AllocatePool (PoolType 4) / gBS->FreePool -> DxeCore CoreAllocatePool/CoreFreePool",
+    "previous_r2_37_blocker": "resolved statically: the provider is DALSys and the second table is DALSys+0x1b0a8 (+0x90/+0x98 -> 0x36c8/0x3700 -> gBS+0x40/+0x48)",
+    "remaining_runtime_questions": [
+      "actual A boot live-allocation table population and NPA context ownership (prototype is compile-only)",
+      "actual EBS callback order and time",
+      "NpaDxe close internal state/return (not visible at DxeCore boundary)",
+      "remote RPM reset and AP FIFO global exclusion (still external evidence gaps)"
+    ]
+  },
+  "gates": {
+    "device_test_ready": false,
+    "production_enabled": false,
+    "r3_enabled": false,
+    "runtime_allocations_observed_on_device": false,
+    "npa_queue_drain_proven": false,
+    "rpm_remote_reset_proven": false,
+    "fifo_global_exclusion_proven": false
+  },
+  "notes": [
+    "All verification above is static/offline; the isolated DxeCore build is compile-only and not booted.",
+    "No firmware binary, default boot image, RPM/SCM state, Data or OTG path was modified."
+  ]
+}

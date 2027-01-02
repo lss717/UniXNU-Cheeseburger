@@ -61,6 +61,10 @@ static inline const char *rpmOwnerBlockerName(RpmOwnerBlocker blocker)
 // w1_raw_diagnostic_selected and w1_raw_ring_touched are persistent conflicts;
 // a completed W1 run does not erase the fact that its raw path touched the
 // shared rings.  Such a boot must not silently hand the rings to MxVoteManager.
+// This is communication/transport ownership evidence only.  It is not a
+// PMIC/GPU regulator baseline; those baselines live in PowerLeaseBaseline,
+// GpuSupplyInputs::shared_mx_baseline_known, and the GPU fresh-read state.
+// Do not infer this evidence from later VERSION/OPEN or supply readbacks.
 struct RpmOwnerEvidence {
     bool production_owner_ready;
     bool owner_identity_verified;

@@ -74,6 +74,13 @@ struct RpmOwnerEvidence {
     bool transport_bound_to_owner;
     bool rx_dispatch_owner_ready;
     bool queues_quiescent;
+    // Communication/session owner baseline: no old-session or transport
+    // state may be adopted as a fresh owner baseline.  This is NOT the
+    // PMIC/GPU regulator baseline (that lives in PowerLeaseBaseline and
+    // GpuSupplyInputs::shared_mx_baseline_known), and it must not be inferred
+    // from a later VERSION/OPEN result.  The current all-or-nothing admission
+    // still checks this bit for handshake-only service; changing that policy
+    // requires a separate reviewed handshake permit, not a silent bypass.
     bool owner_baseline_verified;
     bool other_reader_or_writer_present;
 };

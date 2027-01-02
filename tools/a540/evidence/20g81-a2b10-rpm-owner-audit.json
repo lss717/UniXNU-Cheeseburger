@@ -26,9 +26,10 @@
     "manual_rx_tail_write": true,
     "manual_tx_head_write": true,
     "mss_clock_scope": "GCC MSS branch/gate requests, not GPU gfx3d_clk_src",
-    "reply_parser_lenient_for_shared_owner": true,
-    "reply_parser_requires_exact_frame_length": false,
-    "reply_parser_sets_answered_before_message_match": true,
+    "reply_parser_lenient_for_shared_owner": false,
+    "reply_parser_requires_exact_frame_length": true,
+    "reply_parser_sets_answered_before_message_match": false,
+    "reply_parser_uses_shared_judge": true,
     "ring_irq_write": true,
     "role": "boot-arg diagnostic only; not a production shared RPM owner",
     "sends_rwcx_ma_100": true,
@@ -49,16 +50,16 @@
   "pinned_files": {
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
-    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "ff357391949f1b098e11960bd37df12d605106612bc7a5a0ab6a0504a78ea50c",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h": "2d9380ab96a6b6e26ab533e0d36f4501e27f423fc07ea618419fed570d9c35a8",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "d1278cd2c15badc84b4b2d1369ee12a209f66db62c67f82203c12449509aa65f"
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "00019dfe01f014863b715012faebb38932ec1d510d311766e377b54ca3eec36e"
   },
   "review_base_commit": "448032d1b9d30ca9f726df9bfc3c19dc50931ff2",
   "runtime_write_permit": false,
   "schema": 1,
-  "source_facts_verified": 25,
+  "source_facts_verified": 24,
   "status": "offline-review-complete-runtime-blocked",
   "unknowns": [
     "no production XNU RPM owner with global single-reader/single-writer proof",

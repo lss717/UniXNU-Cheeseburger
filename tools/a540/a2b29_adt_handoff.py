@@ -177,16 +177,26 @@ def bridge_source(include_correlated: bool = False) -> str:
     parser = source[source.index("STATIC\nBOOLEAN\nAdtNode ("):
                     source.index("STATIC\nBOOLEAN\nValidTrustCaches")]
     start = source.index("STATIC\nVOID\nWriteRpmObservation (")
-    end = source.index("// End of the run of EfiConventionalMemory", start)
+    fallback = source.index("// End of the run of EfiConventionalMemory", start)
+    ebs_anchor = "STATIC\nVOID\nWriteRpmEbsHandoff"
+    boundary = (source.index(ebs_anchor, start)
+                if ebs_anchor in source[start:fallback] else fallback)
     correlated = "STATIC\nBOOLEAN\nWriteRpmObservationCorrelated ("
-    if (not include_correlated) and correlated in source[start:end]:
-        end = source.index(correlated, start)
-    writer = source[start:end]
+    if include_correlated:
+        writer_end = boundary
+    elif correlated in source[start:boundary]:
+        writer_end = source.index(correlated, start)
+    else:
+        writer_end = boundary
+    writer = source[start:writer_end]
     preamble = r'''
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 #include "RpmObservation.h"
+#include "RpmEbsCapture.h"
+#include "RpmEbsStatus.h"
+#include "RpmDebugCalibrationRecord.h"
 #include "WindowSize.h"
 
 #define DARWIN_INPUT_COUNT 2
@@ -238,6 +248,9 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   UINTN Ramdisk = MAX_UINTN, Trust = MAX_UINTN, Addon = MAX_UINTN, Policy = MAX_UINTN;
   UINTN Excluded = MAX_UINTN, Capacity = 0, Inputs = MAX_UINTN, UsbDma = MAX_UINTN;
   UINTN Observation = MAX_UINTN;
+  UINTN RpmEbs = MAX_UINTN;
+  UINTN RpmEbsStatus = MAX_UINTN;
+  UINTN RpmDebugCalibration = MAX_UINTN;
   UINT64 Window = 0;
   BOOLEAN Packed = FALSE, Debug = FALSE;
   if (RpmOffset == NULL) return 0;
@@ -245,7 +258,7 @@ int a2b29_parse_adt(const UINT8 *Data, UINTN Size, UINT64 *RpmOffset)
   if (Data == NULL || Size == 0) return 0;
   if (!AdtNode(Data, Size, &At, 0, 3, &Ramdisk, &Trust, &Addon, &Policy,
                &Window, &Packed, &Excluded, &Capacity, &Inputs, &UsbDma,
-               &Observation, &Debug) || At != Size)
+               &Observation, &RpmEbs, &RpmEbsStatus, &RpmDebugCalibration, &Debug) || At != Size)
     return 0;
   if (Observation == MAX_UINTN) return 0;
   *RpmOffset = (UINT64)Observation;

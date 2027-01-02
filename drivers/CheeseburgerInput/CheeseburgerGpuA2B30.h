@@ -44,6 +44,10 @@ static inline bool otherProbeSelected()
         "cb-gpu-a1", "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2",
         "cb-gpu-a2a3", "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4",
         "cb-gpu-a2b7", "cb-gpu-a2b14", "cb-gpu-a2b24", "cb-gpu-a2b26",
+        "cb-rpm-toc", "cb-rpm-desc", "cb-rpm-bundle", "cb-rebs",
+        "cb-dbgcal", "cb-usbdiag", "cb-tp", "cb-ts",
+        "cb-bt-b2", "cb-bt-b3a", "cb-bt-b3b", "cb-bt-b3b2",
+        "cb-bt-b4-status",
     };
     uint32_t ignored = 0U;
     for (const char *name : names) {

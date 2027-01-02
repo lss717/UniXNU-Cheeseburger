@@ -119,12 +119,16 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def sha256_repo_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def verify_repo_sources(root: Path) -> dict[str, str]:
     hashes = {}
     for rel in REPO_FILES:
         path = root / rel
         require(path.is_file(), f"A2b.16 source missing: {rel}")
-        hashes[rel] = sha256_file(path)
+        hashes[rel] = sha256_repo_file(path)
 
     a2b15 = (root / "drivers/CheeseburgerInput/CheeseburgerGpuA2B15Core.h").read_text(
         encoding="utf-8")

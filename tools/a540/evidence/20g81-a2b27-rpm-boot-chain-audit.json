@@ -172,17 +172,17 @@
     "why": "No explicit predecessor release/quiescence for the same AP-side index pair and no complete enumeration/single-owner grant for writers of 0x778204/0x778900. A service-name reference or memory-map coverage is not that proof."
   },
   "repo_files": {
-    "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+    "devices/cheeseburger/board.toml": "6997fc2b64a7d64f7730b9da95ba5703951b4f41b313d128a1d19d4c42b9094c",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26.h": "4b4c3908bd1ec24c6e41801cc7ed1a91fa08e9f0dea31b5a5308a48e92c084b7",
     "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
-    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "e8d66ced9db87eba8830ca4cafcf3db2bdc8705c19e5bb5a9cfbb4d9ac5c7fac",
-    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "938210200091b12a4cec34f536782b5e6151d657fbf23600a625b35ab8a63878",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "00019dfe01f014863b715012faebb38932ec1d510d311766e377b54ca3eec36e",
+    "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "83b7ac5a3f52d268289874c45e08de555f6dcbf80a531f3497d1ce68410fd883",
     "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8",
     "package/UniXNUPkg/Library/UniXNULib/Boot.c": "1d3fff28eb7517df9aefb231b8cb862db8e23e8ab487b9453e8cd08c539dc4d8",
     "package/UniXNUPkg/Library/UniXNULib/Inject.c": "aeff60aeb8067518981fa1c67bbade6abf6792b0279ff3cd2583d08a155c9f03",
-    "scripts/unixnu/payload.py": "53da557d4f23ae9ad074240a33488c87f24320fb1170d0604da857ffb0156234"
+    "scripts/unixnu/payload.py": "a94e89b4ca158372bc9759dbad6c0faf10c7c50a7204a6fc9ab7d9a69bdd1d0a"
   },
   "review_base_commit": "ee8d71d5baa12b5301a2b69b34817bb1511051a2",
   "ring": {

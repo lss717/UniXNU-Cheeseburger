@@ -66,6 +66,12 @@ struct fake {
     int uartdm_saw_off_window;
     uint32_t uartdm_mr1;
     uint32_t uartdm_mr2;
+    int status_calls;
+    int status_fail;
+    int status_write_count;
+    uint32_t status_cbcr;
+    uint32_t status_cmd;
+    uint32_t status_cfg;
 };
 
 static void fake_init(struct fake *f)
@@ -230,6 +236,21 @@ static int fake_uartdm_read(void *ctx, unsigned index, uint32_t *value)
     return 0;
 }
 
+static int fake_status_probe(void *ctx, const struct bt_b3b_report *report,
+                             uint32_t observed_cbcr, uint32_t observed_cmd,
+                             uint32_t observed_cfg)
+{
+    struct fake *f = ctx;
+    f->status_calls++;
+    f->status_write_count = f->write_count;
+    f->status_cbcr = observed_cbcr;
+    f->status_cmd = observed_cmd;
+    f->status_cfg = observed_cfg;
+    if (!report || !report->precheck_ok || !report->observed_on)
+        return -1;
+    return f->status_fail ? -1 : 0;
+}
+
 static const struct bt_b3b_ops kOps = {
     .read32 = fake_read,
     .write32 = fake_write,
@@ -244,6 +265,15 @@ static const struct bt_b3b_ops kProbeOps = {
     .delay_us = fake_delay,
     .trace = fake_trace,
     .uartdm_read = fake_uartdm_read,
+};
+
+static const struct bt_b3b_ops kStatusOps = {
+    .read32 = fake_read,
+    .write32 = fake_write,
+    .delay_us = fake_delay,
+    .trace = fake_trace,
+    .uartdm_read = fake_uartdm_read,
+    .uartdm_status_probe = fake_status_probe,
 };
 
 static int trace_index(const struct fake *f, const char *stage)
@@ -556,6 +586,51 @@ static int test_uartdm_not_called_after_external_change(void)
     return 0;
 }
 
+static int test_b4_status_hook_window_only(void)
+{
+    struct fake f;
+    struct bt_b3b_report r;
+    fake_init(&f);
+    CHECK(bt_b3b_uart3_clock_test(&kStatusOps, &f, &r) == BT_B3B_OK);
+    CHECK(f.status_calls == 1 && f.uartdm_reads == 2);
+    CHECK(bt_b3a_branch_state(f.status_cbcr) == BT_B3A_BRANCH_ON);
+    CHECK((f.status_cmd & 0x2u) == 0x2u &&
+          ((f.status_cmd >> 31) & 1u) == 0u);
+    CHECK((f.status_cfg & BT_B3B_CFG_WRITABLE_MASK) == BT_B3B_CFG_7P3728M);
+    CHECK(f.status_write_count > 0 && f.status_write_count < f.write_count);
+    CHECK(r.restored == 1 && baseline_equal(&f));
+
+    fake_init(&f);
+    f.reg[SLOT_VOTE] = 0x80889d80u;
+    CHECK(bt_b3b_uart3_clock_test(&kStatusOps, &f, &r) ==
+          BT_B3B_ERR_PRECHECK);
+    CHECK(f.status_calls == 0 && f.uartdm_reads == 0);
+
+    fake_init(&f);
+    f.branch_on_never = 1;
+    CHECK(bt_b3b_uart3_clock_test(&kStatusOps, &f, &r) ==
+          BT_B3B_ERR_TIMEOUT);
+    CHECK(f.status_calls == 0 && f.uartdm_reads == 0);
+    CHECK(r.restored == 1 && baseline_equal(&f));
+
+    fake_init(&f);
+    f.external_after_write = 3;
+    f.external_xor = 1u << 17;
+    CHECK(bt_b3b_uart3_clock_test(&kStatusOps, &f, &r) ==
+          BT_B3B_ERR_EXTERNAL);
+    CHECK(f.status_calls == 0 && f.uartdm_reads == 0);
+    CHECK(r.restored == 1);
+
+    fake_init(&f);
+    f.status_fail = 1;
+    CHECK(bt_b3b_uart3_clock_test(&kStatusOps, &f, &r) ==
+          BT_B3B_ERR_READ);
+    CHECK(f.status_calls == 1 && f.uartdm_reads == 2);
+    CHECK(r.stage && strcmp(r.stage, "uartdm-status") == 0);
+    CHECK(r.restored == 1 && baseline_equal(&f));
+    return 0;
+}
+
 static int test_constants(void)
 {
     CHECK(bt_b3b_sext16(0xC476u) == 0xFFFFC476u);
@@ -586,5 +661,6 @@ int main(void)
     if ((ret = test_uartdm_not_called_before_window()) != 0) return ret;
     if ((ret = test_uartdm_read_failures_are_recoverable()) != 0) return ret;
     if ((ret = test_uartdm_not_called_after_external_change()) != 0) return ret;
+    if ((ret = test_b4_status_hook_window_only()) != 0) return ret;
     return 0;
 }

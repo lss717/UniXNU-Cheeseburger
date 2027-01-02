@@ -1,0 +1,630 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-rpm-r236-identity-and-npa-audit",
+  "round": "R2.36",
+  "date": "2026-12-30",
+  "scope": "offline local-file audit only; no device, firmware/runtime edit, boot image, MMIO, or RPM/SCM/SSR request",
+  "candidate_identity": {
+    "inputs": {
+      "ops": "img/a7-boot-handoff-20261228/extracted-boot/rpm.mbn",
+      "ota_archive": "镜像文件/OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip",
+      "ota_member": "firmware-update/rpm.mbn"
+    },
+    "candidates": {
+      "ops_200908": {
+        "bytes": 233668,
+        "sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044",
+        "sha256_4k_padded": "09c60b27cd91d91e4fc1b55c394b4cc7dcd7e43367bc3cbabe842cee89229553",
+        "metadata": {
+          "OEM_IMAGE_UUID_STRING": {
+            "present": true,
+            "file_offset": 176164,
+            "relative_address": 589888,
+            "offset": 589888,
+            "raw": "OEM_IMAGE_UUID_STRING=Q_SENTINEL_{A2663CE5-C09D-4D7A-B288-5100461EEFB0}_20200908_0002",
+            "value": "Q_SENTINEL_{A2663CE5-C09D-4D7A-B288-5100461EEFB0}_20200908_0002"
+          },
+          "QC_IMAGE_VERSION_STRING": {
+            "present": true,
+            "file_offset": 176250,
+            "relative_address": 589974,
+            "offset": 589974,
+            "raw": "QC_IMAGE_VERSION_STRING=RPM.BF.1.7-00128",
+            "value": "RPM.BF.1.7-00128"
+          },
+          "IMAGE_VARIANT_STRING": {
+            "present": true,
+            "file_offset": 176291,
+            "relative_address": 590015,
+            "offset": 590015,
+            "raw": "IMAGE_VARIANT_STRING=AAAAANAZR",
+            "value": "AAAAANAZR"
+          },
+          "OEM_IMAGE_VERSION_STRING": {
+            "present": true,
+            "file_offset": 176322,
+            "relative_address": 590046,
+            "offset": 590046,
+            "raw": "OEM_IMAGE_VERSION_STRING=rd-build-106",
+            "value": "rd-build-106"
+          }
+        }
+      },
+      "ota_201203": {
+        "bytes": 233668,
+        "sha256": "97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb",
+        "sha256_4k_padded": "e3d1c2d43fab8b0c34a9c6a6bceee230f8a4c55301d97c6171327987a10d9bd8",
+        "metadata": {
+          "OEM_IMAGE_UUID_STRING": {
+            "present": true,
+            "file_offset": 176164,
+            "relative_address": 589888,
+            "offset": 589888,
+            "raw": "OEM_IMAGE_UUID_STRING=Q_SENTINEL_{2D31DAEC-4CE6-4D79-81B5-C8042F053F9F}_20201203_0314",
+            "value": "Q_SENTINEL_{2D31DAEC-4CE6-4D79-81B5-C8042F053F9F}_20201203_0314"
+          },
+          "QC_IMAGE_VERSION_STRING": {
+            "present": true,
+            "file_offset": 176250,
+            "relative_address": 589974,
+            "offset": 589974,
+            "raw": "QC_IMAGE_VERSION_STRING=RPM.BF.1.7-00128",
+            "value": "RPM.BF.1.7-00128"
+          },
+          "IMAGE_VARIANT_STRING": {
+            "present": true,
+            "file_offset": 176291,
+            "relative_address": 590015,
+            "offset": 590015,
+            "raw": "IMAGE_VARIANT_STRING=AAAAANAZR",
+            "value": "AAAAANAZR"
+          },
+          "OEM_IMAGE_VERSION_STRING": {
+            "present": true,
+            "file_offset": 176322,
+            "relative_address": 590046,
+            "offset": 590046,
+            "raw": "OEM_IMAGE_VERSION_STRING=rd-build-106",
+            "value": "rd-build-106"
+          }
+        }
+      }
+    },
+    "same_qc_image_version": true,
+    "different_oem_image_uuid_string": true,
+    "uuid_raw_rva": {
+      "ops": 589888,
+      "ota": 589888
+    },
+    "uuid_raw_file_offset": {
+      "ops": 176164,
+      "ota": 176164
+    },
+    "conclusion": "candidate identity is distinguishable by exact bytes and UUID; this does not select the live RPM"
+  },
+  "existing_device_records": {
+    "metadata_source": "UniXNU/tools/rpm-trace-probe/android-metadata-20261229.json",
+    "metadata_sha256": "8281b49f5fd2554ffafa300cfd6327fdc2d45b467d08c10770e578e322b4c675",
+    "fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "running_kernel_build": "Linux version 4.4.205-perf+ (OnePlus@rd-build-106) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT Thu Dec 3 03:34:06 CST 2020",
+    "running_kernel_matches_ota_201203": true,
+    "boot_read_status": "unknown-permission-denied",
+    "a0_gpt_source": "img/ab-runs/a0-modem-evidence-20261227/a0-modem-gpt.json",
+    "same_boot_rpm_or_rpmbak_body_present": false,
+    "record_scan": {
+      "roots": [
+        "img/ab-runs",
+        "tools/rpm-trace-probe"
+      ],
+      "extensions": [
+        ".cfg",
+        ".conf",
+        ".csv",
+        ".json",
+        ".log",
+        ".md",
+        ".prop",
+        ".txt",
+        ".xml"
+      ],
+      "generated_r236_excluded": true,
+      "files_scanned": 4659,
+      "skipped_large": 167,
+      "skipped_binary": 0,
+      "hits": [],
+      "hit_count": 0,
+      "conclusion": "no scanned eligible record (text files <= 2 MiB) contains the searched RPM OEM UUID tokens; larger files remain outside this bounded scan"
+    },
+    "conclusion": "device identity evidence is mixed (200908 fingerprint, 201203 kernel); no RPM body/UUID readback exists"
+  },
+  "smem_socinfo": {
+    "sources": {
+      "socinfo": {
+        "path": "img/OnePlusOSS-kernel-Q10-21038043/drivers/soc/qcom/socinfo.c",
+        "sha256": "dc276ccf42c3e7bc934ad76dce707bd829e66a0e348a96e0c649ea7a51cc9570"
+      },
+      "smem_header": {
+        "path": "img/OnePlusOSS-kernel-Q10-21038043/include/soc/qcom/smem.h",
+        "sha256": "b4bc97dcf96d91bcc062a92fe296b38c501a5dc501076884111fa73b2856ee96"
+      }
+    },
+    "table": {
+      "smem_item": "SMEM_IMAGE_VERSION_TABLE",
+      "blocks": 32,
+      "block_bytes": 128,
+      "total_bytes": 4096,
+      "apps_partition_index": 10,
+      "current_image_default": 0,
+      "current_image_default_is_apps": false
+    },
+    "fields": [
+      {
+        "name": "CRM",
+        "offset": 0,
+        "max_bytes": 75
+      },
+      {
+        "name": "Variant",
+        "offset": 75,
+        "max_bytes": 20
+      },
+      {
+        "name": "Version",
+        "offset": 95,
+        "max_bytes": 33
+      }
+    ],
+    "sysfs_contract": {
+      "images": {
+        "path": "/sys/devices/soc0/images",
+        "mode": "S_IRUGO",
+        "returns": "non-empty blocks only; CRM, Variant, Version fields"
+      },
+      "single_image_attrs": {
+        "paths": [
+          "/sys/devices/soc0/image_version",
+          "/sys/devices/soc0/image_variant",
+          "/sys/devices/soc0/image_crm_version"
+        ],
+        "mode": "S_IRUGO | S_IWUSR (write accepted only when current_image == APPS)",
+        "write_gate": "current_image == SMEM_IMAGE_VERSION_PARTITION_APPS (10)"
+      },
+      "select_image": {
+        "path": "/sys/devices/soc0/select_image",
+        "mode": "S_IRUGO | S_IWUSR",
+        "effect": "changes current_image for the single-image attributes; default is 0"
+      }
+    },
+    "full_uuid_string_length": 85,
+    "largest_field_bytes": 75,
+    "full_labeled_uuid_fits_one_field": false,
+    "fixed_fields_are_same_three_strings": true,
+    "same_boot_sysfs_sample_present": false,
+    "direct_oem_uuid_export_proven": false,
+    "conclusion": "Q10 SMEM/socinfo exposes only fixed 75/20/33-byte CRM, Variant and Version fields; the complete OEM_IMAGE_UUID_STRING=... text does not fit in one field and no same-boot sysfs sample establishes that the UUID value is copied into one of them. Stop treating this as a direct UUID interface without a same-boot sample."
+  },
+  "npa_dxe": {
+    "image": {
+      "path": "ios16/img/ab-runs/r233-uefi-rpm-handoff-audit-20261230/binaries/NpaDxe.efi",
+      "bytes": 110592,
+      "sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+      "expected_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+      "sha256_matches": true
+    },
+    "static_verification": {
+      "all_instruction_probes_match": true,
+      "all_string_probes_match": true,
+      "basis": "fixed-file byte signatures and addresses from reviewed AArch64 disassembly; the report does not treat a probe as valid if the expected image bytes differ"
+    },
+    "string_probes": {
+      "npa_uefi_init": {
+        "rva": "0x15fd5",
+        "value_prefix": "npa_uefi_init",
+        "prefix_matches": true
+      },
+      "rpm_mq.c": {
+        "rva": "0x16478",
+        "value_prefix": "rpm_mq.c",
+        "prefix_matches": true
+      },
+      "rpm_holding_message": {
+        "rva": "0x16481",
+        "value_prefix": "rpm_holding_message (resource: 0x%08x) (id: 0x%08x) (msg_id: 0x%08x)",
+        "prefix_matches": true
+      },
+      "rpm_mq_completed": {
+        "rva": "0x164c6",
+        "value_prefix": "rpm_mq_completed (msg_id: 0x%08x)",
+        "prefix_matches": true
+      },
+      "rpm_sending_message": {
+        "rva": "0x1652d",
+        "value_prefix": "rpm_sending_message (resource: 0x%08x) (id: 0x%08x) (msg_id: 0x%08x)",
+        "prefix_matches": true
+      },
+      "rpm_msg_wait": {
+        "rva": "0x1659a",
+        "value_prefix": "rpm_msg_wait (msg_id: 0x%08x) (event: 0x%08x)",
+        "prefix_matches": true
+      },
+      "rpm_msg_wait_complete": {
+        "rva": "0x165c8",
+        "value_prefix": "rpm_msg_wait_complete (msg_id: 0x%08x) (event: 0x%08x)",
+        "prefix_matches": true
+      },
+      "rpm_retire_msg": {
+        "rva": "0x1661a",
+        "value_prefix": "rpm_retire_msg (msg_id: 0x%08x)",
+        "prefix_matches": true
+      },
+      "RPMMasterLog": {
+        "rva": "0x163d7",
+        "value_prefix": "RPMMasterLog",
+        "prefix_matches": true
+      }
+    },
+    "instruction_probes": [
+      {
+        "rva": "0x1548",
+        "expected_bytes": "fd7bbfa9",
+        "actual_bytes": "fd7bbfa9",
+        "matches": true,
+        "meaning": "NpaDxe EBS notify callback prologue"
+      },
+      {
+        "rva": "0x1550",
+        "expected_bytes": "1c320094",
+        "actual_bytes": "1c320094",
+        "matches": true,
+        "meaning": "callback calls 0xddc0 (Glink protocol close path)"
+      },
+      {
+        "rva": "0x1554",
+        "expected_bytes": "a80000f0",
+        "actual_bytes": "a80000f0",
+        "matches": true,
+        "meaning": "callback resumes after close returns; status not checked"
+      },
+      {
+        "rva": "0x1590",
+        "expected_bytes": "c0001fd6",
+        "actual_bytes": "c0001fd6",
+        "matches": true,
+        "meaning": "tail branch to gBS->UninstallMultipleProtocolInterfaces"
+      },
+      {
+        "rva": "0xdc00",
+        "expected_bytes": "42300291",
+        "actual_bytes": "42300291",
+        "matches": true,
+        "meaning": "RPMMasterLog initialization site"
+      },
+      {
+        "rva": "0xdeb0",
+        "expected_bytes": "f657bda9",
+        "actual_bytes": "f657bda9",
+        "matches": true,
+        "meaning": "rpm_mq context allocator prologue"
+      },
+      {
+        "rva": "0xdeec",
+        "expected_bytes": "680200b9",
+        "actual_bytes": "680200b9",
+        "matches": true,
+        "meaning": "initializes mq message-id counter to 1"
+      },
+      {
+        "rva": "0xdef0",
+        "expected_bytes": "13080094",
+        "actual_bytes": "13080094",
+        "matches": true,
+        "meaning": "allocates a list header (repeated four times)"
+      },
+      {
+        "rva": "0xdf48",
+        "expected_bytes": "24080094",
+        "actual_bytes": "24080094",
+        "matches": true,
+        "meaning": "appends each preallocated node to free list"
+      },
+      {
+        "rva": "0xe00c",
+        "expected_bytes": "fa67bba9",
+        "actual_bytes": "fa67bba9",
+        "matches": true,
+        "meaning": "rpm_mq post/message creation path"
+      },
+      {
+        "rva": "0xe098",
+        "expected_bytes": "600a40f9",
+        "actual_bytes": "600a40f9",
+        "matches": true,
+        "meaning": "loads context +0x10 list pointer"
+      },
+      {
+        "rva": "0xe0a0",
+        "expected_bytes": "1f080071",
+        "actual_bytes": "1f080071",
+        "matches": true,
+        "meaning": "compares sending-list count with 2"
+      },
+      {
+        "rva": "0xe0e0",
+        "expected_bytes": "e00313aa",
+        "actual_bytes": "e00313aa",
+        "matches": true,
+        "meaning": "forwards non-deferred node to send path"
+      },
+      {
+        "rva": "0xe17c",
+        "expected_bytes": "600a40f9",
+        "actual_bytes": "600a40f9",
+        "matches": true,
+        "meaning": "loads context +0x10 list before append"
+      },
+      {
+        "rva": "0xe180",
+        "expected_bytes": "96070094",
+        "actual_bytes": "96070094",
+        "matches": true,
+        "meaning": "calls list append helper 0xffd8"
+      },
+      {
+        "rva": "0xe280",
+        "expected_bytes": "f44fbea9",
+        "actual_bytes": "f44fbea9",
+        "matches": true,
+        "meaning": "drains holding list while sending list has room"
+      },
+      {
+        "rva": "0xe29c",
+        "expected_bytes": "600e40f9",
+        "actual_bytes": "600e40f9",
+        "matches": true,
+        "meaning": "loads context +0x18 holding-list pointer"
+      },
+      {
+        "rva": "0xe3b0",
+        "expected_bytes": "c8624cb9",
+        "actual_bytes": "c8624cb9",
+        "matches": true,
+        "meaning": "loads waiter-activity counter at 0x18c60"
+      },
+      {
+        "rva": "0xe3bc",
+        "expected_bytes": "c9620cb9",
+        "actual_bytes": "c9620cb9",
+        "matches": true,
+        "meaning": "increments waiter-activity counter around wait"
+      },
+      {
+        "rva": "0xe3f4",
+        "expected_bytes": "ca624cb9",
+        "actual_bytes": "ca624cb9",
+        "matches": true,
+        "meaning": "reloads waiter-activity counter"
+      },
+      {
+        "rva": "0xe418",
+        "expected_bytes": "cb620cb9",
+        "actual_bytes": "cb620cb9",
+        "matches": true,
+        "meaning": "decrements waiter-activity counter after wait"
+      },
+      {
+        "rva": "0xe520",
+        "expected_bytes": "63181391",
+        "actual_bytes": "63181391",
+        "matches": true,
+        "meaning": "rpm_mq_completed log reference"
+      },
+      {
+        "rva": "0xe680",
+        "expected_bytes": "f44fbea9",
+        "actual_bytes": "f44fbea9",
+        "matches": true,
+        "meaning": "rpm_retire_msg prologue"
+      },
+      {
+        "rva": "0xffd0",
+        "expected_bytes": "000440b9",
+        "actual_bytes": "000440b9",
+        "matches": true,
+        "meaning": "list count helper loads u32 at list+4"
+      },
+      {
+        "rva": "0xffd4",
+        "expected_bytes": "c0035fd6",
+        "actual_bytes": "c0035fd6",
+        "matches": true,
+        "meaning": "list count helper returns"
+      },
+      {
+        "rva": "0xffd8",
+        "expected_bytes": "080840f9",
+        "actual_bytes": "080840f9",
+        "matches": true,
+        "meaning": "list append helper loads tail pointer at list+0x10"
+      },
+      {
+        "rva": "0x10004",
+        "expected_bytes": "080440b9",
+        "actual_bytes": "080440b9",
+        "matches": true,
+        "meaning": "list append helper loads count at list+4"
+      },
+      {
+        "rva": "0x1000c",
+        "expected_bytes": "090400b9",
+        "actual_bytes": "090400b9",
+        "matches": true,
+        "meaning": "list append helper stores count+1 at list+4"
+      },
+      {
+        "rva": "0x10014",
+        "expected_bytes": "e80300aa",
+        "actual_bytes": "e80300aa",
+        "matches": true,
+        "meaning": "list pop helper prologue"
+      },
+      {
+        "rva": "0x1003c",
+        "expected_bytes": "090540b9",
+        "actual_bytes": "090540b9",
+        "matches": true,
+        "meaning": "list pop helper loads count at list+4"
+      },
+      {
+        "rva": "0x10044",
+        "expected_bytes": "0a0500b9",
+        "actual_bytes": "0a0500b9",
+        "matches": true,
+        "meaning": "list pop helper stores count-1 at list+4"
+      }
+    ],
+    "mq_model": {
+      "global_root_rva": "0x18bf8",
+      "global_mq_pointer_rva": "0x18c00",
+      "mq_context_allocation_bytes": 40,
+      "next_message_id_field": "context+0x00 (initialized to 1)",
+      "list_pointer_fields": {
+        "context+0x08": "additional completion/ordering list used by completion/wait lookup",
+        "context+0x10": "sending list; count compared with 2 and receiving nodes before send",
+        "context+0x18": "holding list used for deferred active-set requests",
+        "context+0x20": "free-node list"
+      },
+      "list_header_bytes": 24,
+      "list_count_field": "list+0x04 (u32), incremented by append 0xffd8 and decremented by pop 0x10014",
+      "node_message_id_field": "node+0x00 (u32)",
+      "node_resource_fields": "node+0x08 resource and node+0x0c id",
+      "node_event_field": "node+0x18 (optional event/waiter handle)",
+      "free_nodes_preallocated": 50,
+      "waiter_activity_counter_rva": "0x18c60",
+      "waiter_activity_counter_role": "incremented before rpm_msg_wait and decremented after it; not a pending-message total",
+      "logging_handle_rva": "0x18c58",
+      "rpmmasterlog_request": "0x2000 bytes requested at init via 0x12b80; conditional log backend",
+      "internal_counts_exist": true,
+      "fixed_public_count_interface_exists": false,
+      "stable_non_heap_pending_counter_exists": false,
+      "published_protocol_getter_found": false,
+      "callable_or_readable_without_new_instrumentation": false,
+      "reason": "the counts are u32 fields inside heap list headers reached only through the heap pointer at 0x18c00 (and a second context allocation); no export, protocol method, UEFI variable or handoff record returns them"
+    },
+    "callback_evidence": {
+      "npa_callback": "NpaDxe 0x1548: calls 0xddc0 -> Glink protocol close, ignores close status, then tail-branches to UninstallMultipleProtocolInterfaces",
+      "glink_callback": "GlinkDxe 0x4c18: builds APSS glink_ssr cleanup, glink_open, wait, glink_txv, and poll loop; no timeout or remote response parse",
+      "npa_wait_or_drain_in_callback": false,
+      "raw_log_output_in_sampled_boot": false,
+      "what_counts_could_show": "presence/absence of queued or waiting rpm_mq nodes at a sampled callback point",
+      "what_counts_cannot_show": [
+        "remote RPM reset",
+        "last writer or no writer after callback",
+        "global AP FIFO exclusion"
+      ]
+    },
+    "result": "verified_match"
+  },
+  "callback_model": {
+    "source": "UniXNU/tools/rpm-trace-probe/uefi-rpm-r233-audit-20261230.json",
+    "source_sha256": "4362de07b1be7e97c304bc53276b233b7b0809b28b11ce89fa27c007edbbe987",
+    "static_expected_invocation_order": "NpaDxe 0x1548 before GlinkDxe 0x4c18",
+    "runtime_order": "unknown",
+    "same_event_group": {
+      "npa": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+      "glink": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+      "same": true
+    },
+    "npa_registration": {
+      "entry": "0x15e0",
+      "create_event_ex_call": "0x1624",
+      "notify_function": "0x1548",
+      "type": "0x200 (EVT_NOTIFY_SIGNAL)",
+      "tpl": "8",
+      "event_group_rva": "0x18020",
+      "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF"
+    },
+    "glink_registration": {
+      "entry": "0x1468",
+      "create_event_ex_call": "0x14b8",
+      "notify_function": "0x1464",
+      "thunk": "0x4c18",
+      "type": "0x200",
+      "tpl": "8",
+      "event_group_rva": "0x9020",
+      "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF"
+    },
+    "npa_path": [
+      "0x1548 -> bl 0xddc0 at 0x1550",
+      "0xddc0 loads [0x18c20] and branches 0x10884",
+      "0x10884 LocateProtocol(3BFCF64D-00CD-41CB-BEA5-A76C3A243DED) via gBS+0x140; calls interface+0x20",
+      "Glink protocol interface at 0x9090 has +0x20 = 0x15b8; 0x15b8 -> 0x33e4 (glink_close)",
+      "0x1548 tail-branches gBS->UninstallMultipleProtocolInterfaces via gBS+0x150 for (79D6C870..., 0x180f0) and (276732AB..., 0x182a0)"
+    ],
+    "glink_path": [
+      "constructs 48-byte GLINK_SSR_DO_CLEANUP(\"apss\") message on stack (version=0, command=0, seq=0, name_len=5)",
+      "0x4cec bl glink_open (0x30f0); nonzero -> early return at 0x4d34",
+      "0x4cf4-0x4d08 waits while state word nonzero by calling 0x3c68; no timeout",
+      "0x4d0c..0x4d20 calls glink_txv (0x34b0); nonzero return retries immediately forever",
+      "0x4d28..0x4d30 calls 0x3d20 while nonzero; 0x3d20 calls transport+0x98 (RPM xport 0x5610 => all four u32 local indices zero) and returns true iff callback low byte is zero; so loop exits when local indices read all-zero; no timeout/error capture/response parse"
+    ],
+    "partial_order": {
+      "npa_chain": [
+        "npa_callback_start",
+        "npa_close_call",
+        "npa_close_return",
+        "npa_uninstall_call",
+        "npa_callback_return"
+      ],
+      "glink_chain": [
+        "glink_callback_start",
+        "glink_open_return",
+        "glink_state_wait",
+        "glink_txv_loop",
+        "glink_zero_index_scan",
+        "glink_callback_return"
+      ],
+      "cross_edge": "expected npa_callback_return before glink_callback_start; requires same-boot observation",
+      "npa_drain_is_timestamp": false,
+      "last_access_is_implied": false
+    },
+    "limits": [
+      "Does not establish that in-flight NPA/RPM requests drained or that NPA protocol users stopped before close; no record is written for XNU.",
+      "At best glink_open returned success, connected-state callback set zero, glink_txv returned zero, and one read of the four transport index words eventually returned all-zero inside the callback. It does not parse cleanup_done, does not validate APSS response/seq, does not close glink_ssr, and does not prove remote reset.",
+      "No evidence that Glink transport, IRQ/poll path, other GLINK channels, or TZ/HYP stop using the AP FIFO after the callbacks. The callbacks do not provide a global writer exclusion."
+    ]
+  },
+  "evidence_stages": {
+    "locally_verifiable_after_reviewed_instrumentation": [
+      "both ExitBootServices callbacks' entry and return ordering on the same boot",
+      "NpaDxe 0x1548 close call/return status and MQ list counts before close, after close return, and before callback return",
+      "GlinkDxe 0x4c18 open result, TX publish, and four-index scan outcome",
+      "EBS success after both callback returns"
+    ],
+    "requires_external_or_unavailable_source": [
+      "true last access/writer of AP FIFO through/after callback return (XPU/SMMU/bus trace or signed owner contract)",
+      "RPM-side reset write or remote completion attribution",
+      "evidence that all NPA/RPM users stopped; queue counts alone do not cover other agents"
+    ],
+    "production_requires": [
+      "all callback and MQ queue/wait evidence present for the same boot/session/request",
+      "no post-callback writer or last access before XNU first access",
+      "same image/FIFO identity and no unverified heap-layout dependence",
+      "both predecessor-exit and global-exclusion gates independently proven"
+    ]
+  },
+  "gates": {
+    "runtime_firmware_identity_proven": false,
+    "apss_link_reset_proven": false,
+    "npa_drain_and_predecessor_exit_proven": false,
+    "global_fifo_exclusion_proven": false,
+    "device_test_ready": false,
+    "production_enabled": false,
+    "r3_enabled": false
+  },
+  "next_action": {
+    "most_actionable_offline": "run scripts/cheeseburger_rpm_partition_compare.py against an authorized same-boot rpm/rpmbak backup",
+    "expected_new_information": "identifies OPS versus OTA candidate bytes and primary/backup consistency, while keeping live mapped RPM and handoff explicitly unknown",
+    "if_no_backup_available": "only then implement a reviewed NpaDxe callback probe for MQ counts plus independent FIFO writer trace; do not run a count-only or callback-only probe",
+    "reason_not_remote_pc_request": "current A and documented interfaces contain no RPM remote PC producer; repeated unsourced requests add no path to evidence"
+  }
+}

@@ -60,8 +60,8 @@ class CheeseburgerGpuA2B23Tests(unittest.TestCase):
                       native)
         self.assertIn('w1RpmTxAppend(sample, "open", io.reg, irq, r,',
                       native)
-        self.assertIn('w1RpmTxAppend(sample, "request",', native)
-        self.assertIn('w1RpmTxAppend(sample, "vote",', native)
+        self.assertIn('w1RpmSendCorrelatedRequest(\n        sample, "request",', native)
+        self.assertIn('w1RpmSendCorrelatedRequest(\n        sample, "vote",', native)
         self.assertEqual(native.count('w1RpmOwnerSession.markLocalOpenSent();'), 1)
 
     def test_w1_18_is_isolated_to_version_open_and_ring_irq(self):

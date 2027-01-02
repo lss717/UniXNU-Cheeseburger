@@ -88,6 +88,12 @@ while index < len(arguments):
 command.extend(['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                 '-Wno-c99-designator', '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-I', str(ROOT / '.cache/xnu-work/osfmk')])
+if component == 'NativeCheeseburgerInput':
+    text_report = os.environ.get('CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT')
+    if text_report is not None:
+        if text_report not in ('0', '1'):
+            raise SystemExit('CHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT must be 0 or 1')
+        command += [f'-DCHEESEBURGER_RPM_DEBUG_CAL_TEXT_REPORT={text_report}']
 if component == 'CheeseburgerUfs':
     build_id = os.environ.get('UNIXNU_BUILD_REVISION', '')
     if not re.fullmatch(r'[0-9a-f]{40}(?:\+dirty)?', build_id):

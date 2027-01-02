@@ -85,12 +85,21 @@ enum bt_b3b_result {
     BT_B3B_ERR_RESTORE = -8
 };
 
+struct bt_b3b_report;
+
 struct bt_b3b_ops {
     int (*read32)(void *ctx, uint32_t offset, uint32_t *value);
     int (*write32)(void *ctx, uint32_t offset, uint32_t value);
     void (*delay_us)(void *ctx, uint32_t microseconds);
     void (*trace)(void *ctx, const char *stage, uint32_t a, uint32_t b);
     int (*uartdm_read)(void *ctx, unsigned reg, uint32_t *value);
+    /* Optional B4 status hook, called only inside the verified-on window.
+     * It must be NULL unless a separate default-off B4 selection was made. */
+    int (*uartdm_status_probe)(void *ctx,
+                               const struct bt_b3b_report *report,
+                               uint32_t observed_cbcr,
+                               uint32_t observed_cmd,
+                               uint32_t observed_cfg);
 };
 
 struct bt_b3b_report {
@@ -593,8 +602,8 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
     /* Short observation: state must stay up and shared state must not change. */
     if (ops->delay_us)
         ops->delay_us(ctx, BT_B3B_OBSERVE_DELAY_US);
+    uint32_t obs_cbcr = 0, obs_cmd = 0, obs_cfg = 0;
     {
-        uint32_t obs_cbcr = 0, obs_cmd = 0, obs_cfg = 0;
         int shared = bt_b3b_shared_unchanged(ops, ctx, report);
         if (shared == -1)
             return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_READ, "observe",
@@ -626,6 +635,15 @@ static inline int bt_b3b_uart3_clock_test(const struct bt_b3b_ops *ops, void *ct
                                1);
         }
         bt_b3b_trace(ops, ctx, "uartdm", report->uart_mr1, report->uart_mr2);
+    }
+    /* Optional B4 read-only status snapshot, still inside the verified window
+     * and before any branch/root teardown write. */
+    if (ops->uartdm_status_probe) {
+        if (ops->uartdm_status_probe(ctx, report, obs_cbcr, obs_cmd,
+                                     obs_cfg) != 0)
+            return bt_b3b_fail(ops, ctx, report, BT_B3B_ERR_READ,
+                               "uartdm-status", "read-failed", 1);
+        bt_b3b_trace(ops, ctx, "uartdm-status", obs_cbcr, obs_cmd);
     }
 
     /* Disable branch, then root; a timeout here is unknown -> stop writing. */

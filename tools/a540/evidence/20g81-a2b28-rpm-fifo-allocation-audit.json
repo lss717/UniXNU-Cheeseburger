@@ -1,4 +1,14 @@
 {
+  "android_read_only_interface_assessment": {
+    "can_obtain_full_live_toc_with_supported_read_only_interfaces": false,
+    "decision": "No new device probe requested; missing full live TOC or writer evidence does not change either authorization gate.",
+    "if_full_live_toc_became_available": "A full live TOC dump would confirm the twelve runtime entries and offsets for all six peer links, but would not identify who wrote 0x778204/0x778900, prove predecessor exit, or exclude TZ/HYP/other same-FIFO writers.",
+    "reviewed_interfaces": [
+      "OnePlus Q10/Lineage glink debugfs exposes transport/channel state and counters, not the raw RPM msgram TOC or FIFO byte offsets.",
+      "RPM tracepoints/debugfs expose requests, completions or aggregate state, not the physical TOC table or a writer identity.",
+      "The supported read-only Android interfaces do not expose the RPM msgram at 0x778000/0x77ef00 for a full 12-entry TOC dump; the A2b23 TOC was obtained by a custom XNU probe, not by an Android interface."
+    ]
+  },
   "candidate_boot_images": {
     "artifact_hashes_ok": true,
     "artifact_set_complete": true,
@@ -232,20 +242,361 @@
     "conclusion": "The physical HLOS<->RPM FIFO pair and AP/peer index roles are established offline. Current-device image identity and runtime single-writer ownership are not. Do not re-run memory-map/index snapshots; acquire one of the external evidence items below first.",
     "firmware_global_exclusion_proven": false,
     "predecessor_handoff_proven": false,
-    "same_service_vs_same_ring": "Other-client transport allocation can separate unrelated endpoints (for example modem/adsp/dsps native SMEM or SPSS mailbox), but it cannot distinguish a TZ rpm_requests reference that is dormant/different-transport from one that uses the same RPM native FIFO. A same-service reference is not proof of a same-ring writer.",
+    "same_service_vs_same_ring": "Other-client transport allocation can separate unrelated endpoints (for example modem/adsp/dsps native SMEM or SPSS mailbox), and the candidate RPM/TZ images define separate TZ/SPSS FIFO IDs with matching TZ static config. Still, static pair configuration cannot distinguish a runtime TZ rpm_requests path that is dormant or uses its own pair from one that also writes the APSS pair. Distinct configured FIFO IDs are not proof of a same-ring writer or of runtime exclusivity for the APSS pair.",
     "what_is_established": [
       "PVT1 has exactly one qcom,glink-rpm-native-xprt node at msgram 0x778000+0x7000 with TOC 0x77ef00.",
+      "Linux and Lineage parse each TOC record as (id, offset, size): offset points to an 8-byte index descriptor and size is the data FIFO capacity. A size of 0x6f8 therefore occupies 0x700 bytes including the descriptor.",
       "A2b23 live TOC observation matches TOC ID 0x67727430 and physical pair tx=0x200/0x6f8, rx=0x900/0x6f8.",
       "Lineage and XNU agree that the AP-side index writes are 0x778204 (TX write) and 0x778900 (RX read).",
-      "The RPM candidate image contains the same RPM/TX/RX FIFO identifiers; the other extracted firmware candidates do not contain those identifier words as little-endian immediates.",
-      "PVT1's modem/adsp/dsps GLINK native endpoints are separate transports over the 0x86000000 SMEM region; they are not the 0x778000 RPM msgram transport."
+      "The 200908 RPM candidate image references a six-record link table (apss, mpss, lpass, dsps, tz, spss) and a 12-record FIFO allocation table; all 12 IDs are unique, paired, and uniformly size 0x6f8. All 12 occurrences of 0x6f8 in the RPM image are those size fields.",
+      "The 200908 and 201203 TZ candidate images both contain tz2r=0x747a3272 and r2tz=0x7232747a as an adjacent structured static pair with RPM/rpm context and no ap2r/r2ap IDs; the 201203 OTA RPM/TZ pair blocks are byte-identical to the 200908 candidates even though whole-image hashes differ.",
+      "The other extracted firmware candidates do not contain the RPM/TX/RX FIFO ID words as little-endian immediates; PVT1 modem/adsp/dsps native endpoints are separate transports over the 0x86000000 SMEM region."
     ],
     "what_is_not_decidable_from_existing_material": [
       "Whether the current device actually boots the 200908 XBL/TZ/RPM/ABL candidate bodies; live GPT metadata and a prior MODEM match do not establish body identity.",
-      "Whether TZ executes an rpm_requests client on the same RPM ring in the same boot.",
+      "Whether the live RPM TOC equals the candidate static allocation table for all 12 entries. A2b23 records count=12 and the APSS pair tx=0x200/rx=0x900; it does not include the other ten live TOC records or their byte offsets.",
+      "Whether TZ's rpm_requests code path actually binds at runtime to the static tz2r/r2tz pair, uses another transport, or writes the APSS pair.",
       "Who wrote 0x778204 or 0x778900 before XNU, and whether the predecessor released the AP-side indices.",
-      "The physical FIFO pair allocated to all 12 logical TOC channels; A2b23 records the count and matching RPM pair but not the full TOC dump."
+      "Cross-version consistency of the RPM allocation table; only one extracted RPM candidate is present locally."
     ]
+  },
+  "client_configuration_consistency": {
+    "ap_client_configuration_consistent": true,
+    "graded_conclusions": [
+      {
+        "grade": "A_confirmed",
+        "statement": "APSS pair (ap2r/r2ap) matches the RPM server table, Linux/Lineage kernel constants and the A2b23 live TOC direction/offsets."
+      },
+      {
+        "grade": "B_static_consistent_not_runtime",
+        "statement": "TZ pair (tz2r/r2tz) matches the RPM server table and a structured TZ static configuration in both 200908 and 201203 candidates; TZ contains no AP pair IDs. MPSS/LPASS/DSPS also have paired static records in 201203 OTA NON-HLOS.bin (MODEM.B06, ADSP.B05, SLPI_V1/V2.B04). Runtime binding is not proven for any of these."
+      },
+      {
+        "grade": "C_server_allocation_only",
+        "statement": "spss appears in the RPM server allocation table but has no matching client configuration in the reviewed local boot or NON-HLOS files; runtime binding is unknown."
+      },
+      {
+        "grade": "D_unknown",
+        "statement": "Exact live RPM/TZ partition hashes, same-boot writer identity, predecessor exit and global AP FIFO exclusivity remain unproven."
+      }
+    ],
+    "headline": "The RPM allocation table and available client-side static configurations are consistent for APSS, TZ, MPSS, LPASS and DSPS; those client records are static and do not prove runtime binding. SPSS has server-side allocation only.",
+    "non_apss_runtime_binding_proven": false,
+    "per_peer": [
+      {
+        "client_side_classification": "structured_kernel_constants_plus_live_runtime_pair",
+        "client_side_evidence": [
+          "OnePlus Q10/Lineage glink_smem_native_xprt.c defines RPM_TX_FIFO_ID and RPM_RX_FIFO_ID",
+          "A2b23 live TOC observes tx=0x200/rx=0x900 with sizes 0x6f8"
+        ],
+        "direction_interpretation": {
+          "runtime_direction_observed": true,
+          "rx_id": "0x72326170 (r2ap, RPM_RX_FIFO_ID)",
+          "source": "Linux/Lineage constants and A2b23 tx/rx roles",
+          "tx_id": "0x61703272 (ap2r, RPM_TX_FIFO_ID)"
+        },
+        "grade": "A_confirmed",
+        "host_id_from_rpm_allocation_table": 0,
+        "peer": "apss",
+        "runtime_binding_observed": true,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x61703272",
+          "0x72326170"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "ap2r",
+          "r2ap"
+        ]
+      },
+      {
+        "client_file_hashes": {
+          "/IMAGE/MODEM.B06": "f31abef5e0483fba655a9bc431f47396b8c6ebd139636b52f1565e343d281887"
+        },
+        "client_files": [
+          "/IMAGE/MODEM.B06"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/MODEM.B06": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              0,
+              44
+            ],
+            "context_sha256": "e119383198221f1ead6605232a8b5847973cf17add12d218076ce1e159599fd8",
+            "first_label": "mp2r",
+            "first_offsets": [
+              12
+            ],
+            "first_value_hex": "0x6d703272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "mp2r",
+              "r2mp"
+            ],
+            "second_label": "r2mp",
+            "second_offsets": [
+              16
+            ],
+            "second_value_hex": "0x72326d70"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
+        "client_side_evidence": [
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
+        ],
+        "direction_interpretation": {
+          "pair_msb_ascii": [
+            "mp2r",
+            "r2mp"
+          ],
+          "runtime_direction_observed": false,
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
+        },
+        "grade": "B_static_consistent_not_runtime",
+        "host_id_from_rpm_allocation_table": 1,
+        "peer": "mpss",
+        "runtime_binding_observed": false,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x6d703272",
+          "0x72326d70"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "mp2r",
+          "r2mp"
+        ]
+      },
+      {
+        "client_file_hashes": {
+          "/IMAGE/ADSP.B05": "ce8bfc3ff877beeece2764dbcbe4935c55385113257b4295f82abd22ae9103c6"
+        },
+        "client_files": [
+          "/IMAGE/ADSP.B05"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/ADSP.B05": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              1363540,
+              1363588
+            ],
+            "context_sha256": "ad8c26e979ad2b3032157a90cf1cadda9c6a285ed8812ef3dee2015a8464029e",
+            "first_label": "ad2r",
+            "first_offsets": [
+              1363556
+            ],
+            "first_value_hex": "0x61643272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "ad2r",
+              "r2ad"
+            ],
+            "second_label": "r2ad",
+            "second_offsets": [
+              1363560
+            ],
+            "second_value_hex": "0x72326164"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
+        "client_side_evidence": [
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
+        ],
+        "direction_interpretation": {
+          "pair_msb_ascii": [
+            "ad2r",
+            "r2ad"
+          ],
+          "runtime_direction_observed": false,
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
+        },
+        "grade": "B_static_consistent_not_runtime",
+        "host_id_from_rpm_allocation_table": 2,
+        "peer": "lpass",
+        "runtime_binding_observed": false,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x61643272",
+          "0x72326164"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "ad2r",
+          "r2ad"
+        ]
+      },
+      {
+        "client_file_hashes": {
+          "/IMAGE/SLPI_V1.B04": "2f4b2c7f5dc11bf4a03d2586f763c503216fb17d5c76551bf9456a657ff11c15",
+          "/IMAGE/SLPI_V2.B04": "aabb6a3cfd176f8a6ea7926941019423f96ec890d2c3574d33c8fd20f4be8bd8"
+        },
+        "client_files": [
+          "/IMAGE/SLPI_V1.B04",
+          "/IMAGE/SLPI_V2.B04"
+        ],
+        "client_pair_contexts": {
+          "/IMAGE/SLPI_V1.B04": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "/IMAGE/SLPI_V2.B04": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          }
+        },
+        "client_side_classification": "structured_static_nonhlos_client_config_not_runtime_binding",
+        "client_side_evidence": [
+          "NON-HLOS.bin FAT walk finds an adjacent paired FIFO-ID record for this peer",
+          "The pair matches the RPM server allocation table"
+        ],
+        "direction_interpretation": {
+          "pair_msb_ascii": [
+            "sc2r",
+            "r2sc"
+          ],
+          "runtime_direction_observed": false,
+          "source": "ID ASCII pairing in client record; runtime direction not traced"
+        },
+        "grade": "B_static_consistent_not_runtime",
+        "host_id_from_rpm_allocation_table": 3,
+        "peer": "dsps",
+        "runtime_binding_observed": false,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x73633272",
+          "0x72327363"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "sc2r",
+          "r2sc"
+        ]
+      },
+      {
+        "ap_pair_ids_present_in_tz": false,
+        "client_side_classification": "structured_static_tz_config_without_runtime_binding",
+        "client_side_evidence": [
+          "TZ image contains tz2r=0x747a3272 and r2tz=0x7232747a as an adjacent 32-bit pair",
+          "The pair sits in a static record with inline RPM, pointer to rpm, and nearby RPM->TZ IPC Int label",
+          "TZ image contains neither ap2r=0x61703272 nor r2ap=0x72326170",
+          "201203 OTA TZ contains the same pair record with identical context bytes"
+        ],
+        "direction_interpretation": {
+          "rpm_to_tz_id": "0x7232747a (r2tz)",
+          "runtime_direction_observed": false,
+          "source": "ID ASCII naming and adjacent pair order; runtime direction not traced",
+          "tz_to_rpm_id": "0x747a3272 (tz2r)"
+        },
+        "grade": "B_static_consistent_not_runtime",
+        "host_id_from_rpm_allocation_table": 7,
+        "peer": "tz",
+        "runtime_binding_observed": false,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x747a3272",
+          "0x7232747a"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "tz2r",
+          "r2tz"
+        ],
+        "tz_pair_context_sha256": "f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396",
+        "tz_pair_in_200908_and_201203": true,
+        "tz_pair_offsets_file": {
+          "r2tz": [
+            960172
+          ],
+          "tz2r": [
+            960168
+          ]
+        }
+      },
+      {
+        "client_side_classification": "server_allocation_only_no_local_client_config",
+        "client_side_evidence": [
+          "Only the RPM server allocation table records this peer pair in the local evidence set",
+          "No matching client firmware/config for this peer was found in the reviewed local boot set and 201203 NON-HLOS.bin"
+        ],
+        "direction_interpretation": {
+          "pair_msb_ascii": [
+            "SP2R",
+            "R2SP"
+          ],
+          "runtime_direction_observed": false,
+          "source": "ID ASCII naming only; runtime direction and binding unproven"
+        },
+        "grade": "C_server_allocation_only",
+        "host_id_from_rpm_allocation_table": 8,
+        "peer": "spss",
+        "runtime_binding_observed": false,
+        "server_allocation_classification": "structured_static_server_allocation_table",
+        "server_fifo_ids_hex": [
+          "0x53503252",
+          "0x52325350"
+        ],
+        "server_fifo_ids_match_link_record": true,
+        "server_fifo_ids_msb_ascii": [
+          "SP2R",
+          "R2SP"
+        ]
+      }
+    ],
+    "tz_pair_summary": {
+      "ap_pair_ids_found_in_tz": false,
+      "both_tz_ids_found_adjacent": true,
+      "classification": "structured_static_client_config_not_runtime_binding",
+      "context_sha256": "f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396",
+      "matches_201203_ota": true
+    },
+    "tz_static_client_configuration_consistent": true
   },
   "glink_and_fifo_topology": {
     "active_window": {
@@ -347,6 +698,378 @@
       "tx_descriptor_range": [
         7832064,
         7832072
+      ]
+    },
+    "firmware_fifo_allocation_table": {
+      "bytes": 233668,
+      "checks": {
+        "all_checks_pass": true,
+        "all_fifo_sizes_0x6f8": true,
+        "all_fifo_sizes_8byte_aligned": true,
+        "all_link_ids_accounted_once": true,
+        "all_size_word_occurrences_are_fifo_size_fields": true,
+        "fifo_ids_unique": true,
+        "link_ids_unique": true,
+        "names_exactly_expected": true,
+        "offsets_present_in_static_table": false,
+        "paired_host_ids_consistent": true,
+        "runtime_full_toc_dumped": false,
+        "runtime_offsets_present_for_static_table": false,
+        "size_word_occurrences_in_rpm_image": 12,
+        "static_range_overlap_verifiable_without_offsets": false
+      },
+      "elf_entry": "0x200009",
+      "elf_image_base": "0x200000",
+      "fifo_allocation_table": {
+        "all_entries": [
+          {
+            "file_offset": 142776,
+            "host_id": 0,
+            "id": 1634742898,
+            "id_hex": "0x61703272",
+            "id_msb_ascii": "ap2r",
+            "index": 0,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142788,
+            "host_id": 0,
+            "id": 1915904368,
+            "id_hex": "0x72326170",
+            "id_msb_ascii": "r2ap",
+            "index": 1,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142800,
+            "host_id": 1,
+            "id": 1836069490,
+            "id_hex": "0x6d703272",
+            "id_msb_ascii": "mp2r",
+            "index": 2,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142812,
+            "host_id": 1,
+            "id": 1915907440,
+            "id_hex": "0x72326d70",
+            "id_msb_ascii": "r2mp",
+            "index": 3,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142824,
+            "host_id": 2,
+            "id": 1633956466,
+            "id_hex": "0x61643272",
+            "id_msb_ascii": "ad2r",
+            "index": 4,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142836,
+            "host_id": 2,
+            "id": 1915904356,
+            "id_hex": "0x72326164",
+            "id_msb_ascii": "r2ad",
+            "index": 5,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142848,
+            "host_id": 3,
+            "id": 1935880818,
+            "id_hex": "0x73633272",
+            "id_msb_ascii": "sc2r",
+            "index": 6,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142860,
+            "host_id": 3,
+            "id": 1915908963,
+            "id_hex": "0x72327363",
+            "id_msb_ascii": "r2sc",
+            "index": 7,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142872,
+            "host_id": 7,
+            "id": 1954165362,
+            "id_hex": "0x747a3272",
+            "id_msb_ascii": "tz2r",
+            "index": 8,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142884,
+            "host_id": 7,
+            "id": 1915909242,
+            "id_hex": "0x7232747a",
+            "id_msb_ascii": "r2tz",
+            "index": 9,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142896,
+            "host_id": 8,
+            "id": 1397764690,
+            "id_hex": "0x53503252",
+            "id_msb_ascii": "SP2R",
+            "index": 10,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142908,
+            "host_id": 8,
+            "id": 1379029840,
+            "id_hex": "0x52325350",
+            "id_msb_ascii": "R2SP",
+            "index": 11,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          }
+        ],
+        "entry_count": 12,
+        "file_offset": 142776,
+        "next_record": {
+          "file_offset": 142920,
+          "index": 12,
+          "raw_words": [
+            0,
+            255,
+            0
+          ]
+        },
+        "record_bytes": 12,
+        "rva": "0x1fdb8"
+      },
+      "link_table": {
+        "file_offset": 142608,
+        "link_count": 6,
+        "next_record": {
+          "file_offset": 142752,
+          "index": 6,
+          "raw_words": [
+            0,
+            0,
+            0,
+            134217727,
+            134217727,
+            0
+          ]
+        },
+        "record_bytes": 24,
+        "rva": "0x1fd10"
+      },
+      "links": [
+        {
+          "expected_host_id_from_smem_enum": 0,
+          "fifo_host_ids": [
+            0,
+            0
+          ],
+          "fifo_ids": [
+            1915904368,
+            1634742898
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915904368,
+          "id_a_hex": "0x72326170",
+          "id_a_msb_ascii": "r2ap",
+          "id_b": 1634742898,
+          "id_b_hex": "0x61703272",
+          "id_b_msb_ascii": "ap2r",
+          "link_table_file_offset": 142608,
+          "name": "apss"
+        },
+        {
+          "expected_host_id_from_smem_enum": 1,
+          "fifo_host_ids": [
+            1,
+            1
+          ],
+          "fifo_ids": [
+            1915907440,
+            1836069490
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915907440,
+          "id_a_hex": "0x72326d70",
+          "id_a_msb_ascii": "r2mp",
+          "id_b": 1836069490,
+          "id_b_hex": "0x6d703272",
+          "id_b_msb_ascii": "mp2r",
+          "link_table_file_offset": 142632,
+          "name": "mpss"
+        },
+        {
+          "expected_host_id_from_smem_enum": 2,
+          "fifo_host_ids": [
+            2,
+            2
+          ],
+          "fifo_ids": [
+            1915904356,
+            1633956466
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915904356,
+          "id_a_hex": "0x72326164",
+          "id_a_msb_ascii": "r2ad",
+          "id_b": 1633956466,
+          "id_b_hex": "0x61643272",
+          "id_b_msb_ascii": "ad2r",
+          "link_table_file_offset": 142656,
+          "name": "lpass"
+        },
+        {
+          "expected_host_id_from_smem_enum": 3,
+          "fifo_host_ids": [
+            3,
+            3
+          ],
+          "fifo_ids": [
+            1915908963,
+            1935880818
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915908963,
+          "id_a_hex": "0x72327363",
+          "id_a_msb_ascii": "r2sc",
+          "id_b": 1935880818,
+          "id_b_hex": "0x73633272",
+          "id_b_msb_ascii": "sc2r",
+          "link_table_file_offset": 142680,
+          "name": "dsps"
+        },
+        {
+          "expected_host_id_from_smem_enum": 7,
+          "fifo_host_ids": [
+            7,
+            7
+          ],
+          "fifo_ids": [
+            1915909242,
+            1954165362
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915909242,
+          "id_a_hex": "0x7232747a",
+          "id_a_msb_ascii": "r2tz",
+          "id_b": 1954165362,
+          "id_b_hex": "0x747a3272",
+          "id_b_msb_ascii": "tz2r",
+          "link_table_file_offset": 142704,
+          "name": "tz"
+        },
+        {
+          "expected_host_id_from_smem_enum": 8,
+          "fifo_host_ids": [
+            8,
+            8
+          ],
+          "fifo_ids": [
+            1379029840,
+            1397764690
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1379029840,
+          "id_a_hex": "0x52325350",
+          "id_a_msb_ascii": "R2SP",
+          "id_b": 1397764690,
+          "id_b_hex": "0x53503252",
+          "id_b_msb_ascii": "SP2R",
+          "link_table_file_offset": 142728,
+          "name": "spss"
+        }
+      ],
+      "live_apss_match": {
+        "apss_pair_ids": [
+          "0x61703272",
+          "0x72326170"
+        ],
+        "interpretation": "A2b23 confirms count=12 and the APSS pair offsets/sizes. It did not dump the other ten live TOC entries; the candidate static table is not a full live TOC dump.",
+        "observed_rx_hex": "0x900",
+        "observed_rx_size_hex": "0x6f8",
+        "observed_toc_count": 12,
+        "observed_tx_hex": "0x200",
+        "observed_tx_size_hex": "0x6f8"
+      },
+      "multi_version_consistency": "Only one extracted RPM firmware candidate is present in the local evidence set; cross-version equality was not testable.",
+      "reference_pointer_slot": {
+        "file_offset": 232736,
+        "meaning": "RPM image data references the link table and the 12-entry FIFO allocation table by image-relative RVA",
+        "va_in_rpm_image": "0x29dd3c",
+        "values": [
+          "0x1fd10",
+          "0x1fdb8"
+        ]
+      },
+      "sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044",
+      "size_meaning": {
+        "active_msgram_bytes": 28672,
+        "capacity_sum_fits_before_toc": true,
+        "data_bytes_alignment": "8-byte aligned (0x6f8 & 7 == 0)",
+        "data_bytes_per_fifo": 1784,
+        "descriptor_bytes": 8,
+        "note": "The static allocation table has no byte offsets. The capacity sum is only a budget check, not a proof that all twelve FIFOs are packed there or do not overlap at runtime.",
+        "offset_points_to": "8-byte index descriptor (two 32-bit indices) at msgram+offset",
+        "size_is": "data FIFO capacity; the 8-byte descriptor is not included",
+        "slot_bytes_per_fifo": 1792,
+        "toc_entry_fields": [
+          "id",
+          "offset",
+          "size"
+        ],
+        "toc_window": [
+          28416,
+          28672
+        ],
+        "total_slot_bytes_for_12_entries": 21504,
+        "unallocated_headroom_if_packed_before_toc": 6912
+      },
+      "source_file": "img/a7-boot-handoff-20261228/extracted-boot/rpm.mbn",
+      "table_bytes_sha256": {
+        "fifo_allocation_table": "65017a54960c90acba322481037f2c26e03f3920005b0082e52c04d3e9912e5c",
+        "link_table": "d520f0d84a4f9a81048ac2f47a40a53cae3d4d29c6b3910df3d03ba36499da78",
+        "reference_pointer_slot": "3d253726f7cdb77e2c6195c3b28baa174637d4d36dc55708132bfb96ee43a271"
+      },
+      "version_markers": [
+        {
+          "field": "QC_IMAGE_VERSION_STRING",
+          "offset": 176250,
+          "value": "RPM.BF.1.7-00128"
+        },
+        {
+          "field": "IMAGE_VARIANT_STRING",
+          "offset": 176291,
+          "value": "AAAAANAZR"
+        },
+        {
+          "field": "OEM_IMAGE_VERSION_STRING",
+          "offset": 176322,
+          "value": "rd-build-106"
+        }
       ]
     },
     "lineage_facts": [
@@ -458,14 +1181,26 @@
       }
     ],
     "logical_vs_physical": {
-      "interpretation": "The 12-entry TOC enumerates GLINK logical channels (the COM confirms rpm_requests and glink_ssr by name); a logical channel does not by itself prove a separate physical FIFO or a writer identity. The A2b23 log does not dump all 12 TOC pairs, so it cannot allocate every logical client's physical pair.",
+      "candidate_fifo_entry_count": 12,
+      "candidate_host_ids": [
+        0,
+        1,
+        2,
+        3,
+        7,
+        8
+      ],
+      "candidate_link_count": 6,
+      "interpretation": "Linux and Lineage parse each TOC record as (id, offset, size), a FIFO resource allocation. The candidate RPM image contains a referenced 12-record FIFO allocation table for six bidirectional peer links (apss, mpss, lpass, dsps, tz, spss), with unique paired IDs and a 0x6f8-byte data capacity per FIFO. A2b23 confirms the live TOC count=12 and the APSS pair offsets (0x200/0x900), but does not dump the other ten live entries. Logical channel names rpm_requests and glink_ssr are OPEN-negotiated over the APSS pair and are not TOC entries.",
+      "live_full_toc_dump_available": false,
       "matched_physical_pair": {
         "rx": 2304,
         "rx_bytes": 1784,
         "tx": 512,
         "tx_bytes": 1784
       },
-      "toc_count": 12
+      "toc_count": 12,
+      "toc_count_meaning": "FIFO resource entries, not GLINK logical channels"
     },
     "non_rpm_smem_native_transport_count": 3,
     "non_rpm_smem_native_transports": [
@@ -813,6 +1548,20 @@
   "peer_and_tz_static_scope": {
     "fifo_identifier_presence_by_candidate_image": {
       "abl": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -820,6 +1569,20 @@
         "tx_write_index": 0
       },
       "cmnlib": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -827,6 +1590,20 @@
         "tx_write_index": 0
       },
       "cmnlib64": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -834,6 +1611,20 @@
         "tx_write_index": 0
       },
       "devcfg": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -841,6 +1632,20 @@
         "tx_write_index": 0
       },
       "hyp": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -848,6 +1653,20 @@
         "tx_write_index": 0
       },
       "keymaster": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -855,6 +1674,20 @@
         "tx_write_index": 0
       },
       "pmic": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -862,6 +1695,20 @@
         "tx_write_index": 0
       },
       "rpm": {
+        "allocation_ids": {
+          "R2SP": 2,
+          "SP2R": 2,
+          "ad2r": 2,
+          "ap2r": 2,
+          "mp2r": 2,
+          "r2ad": 2,
+          "r2ap": 2,
+          "r2mp": 2,
+          "r2sc": 2,
+          "r2tz": 2,
+          "sc2r": 2,
+          "tz2r": 2
+        },
         "rx_fifo_id": 2,
         "rx_read_index": 0,
         "toc_id": 2,
@@ -869,6 +1716,20 @@
         "tx_write_index": 0
       },
       "tz": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 1,
+          "sc2r": 0,
+          "tz2r": 1
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -876,6 +1737,20 @@
         "tx_write_index": 0
       },
       "xbl": {
+        "allocation_ids": {
+          "R2SP": 0,
+          "SP2R": 0,
+          "ad2r": 0,
+          "ap2r": 0,
+          "mp2r": 0,
+          "r2ad": 0,
+          "r2ap": 0,
+          "r2mp": 0,
+          "r2sc": 0,
+          "r2tz": 0,
+          "sc2r": 0,
+          "tz2r": 0
+        },
         "rx_fifo_id": 0,
         "rx_read_index": 0,
         "toc_id": 0,
@@ -903,18 +1778,35 @@
       "sha256": "3d4a3ba923abdededda71375a3ae3a272ec4e06a4c63ac0a54c83bfdd59cf044"
     },
     "tz_static_image": {
-      "direct_fifo_id_words_present": false,
-      "fifo_id_word_offsets": {
-        "rx_fifo_id": [],
+      "allocation_id_word_offsets": {
+        "R2SP": [],
+        "SP2R": [],
+        "ad2r": [],
+        "ap2r": [],
+        "mp2r": [],
+        "r2ad": [],
+        "r2ap": [],
+        "r2mp": [],
+        "r2sc": [],
+        "r2tz": [
+          960172
+        ],
+        "sc2r": [],
+        "tz2r": [
+          960168
+        ]
+      },
+      "ap_fifo_ids_present": false,
+      "ap_fifo_index_words_present": false,
+      "bytes": 1912832,
+      "classification": "structured_static_client_config_not_runtime_binding",
+      "index_word_offsets": {
         "rx_read_index": [],
         "rx_write_index": [],
-        "toc_id": [],
-        "tx_fifo_id": [],
         "tx_read_index": [],
         "tx_write_index": []
       },
-      "fifo_index_word_offsets_present": false,
-      "interpretation": "TZ contains RPM service-name code references and a static 0x778000/0x77ef00 pair, but no direct little-endian TOC/TX/RX FIFO ID or FIFO index address words were found. This cannot prove it never computes or accesses the same ring, and it does not prove that it writes 0x778204/0x778900 in this boot.",
+      "interpretation": "TZ contains both tz2r and r2tz as an adjacent 32-bit pair inside a static record with inline RPM and a pointer to the rpm string; no ap2r/r2ap IDs occur in this image. This is stronger than a single string or constant, but it is static client configuration and does not prove runtime binding or exclusivity of the APSS FIFO.",
       "msgram_toc_qword_pair": {
         "file_offsets": [
           1164736
@@ -928,7 +1820,6 @@
           470836672
         ]
       },
-      "path": "img/a7-boot-handoff-20261228/extracted-boot/tz.mbn",
       "rpm_edge_code_refs": [
         {
           "add_pc": 470005996,
@@ -951,23 +1842,750 @@
           "string_va": 470634751
         }
       ],
-      "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335"
+      "sha256": "66fdf707d973621c6710b9e6b7e579dbfca4e8f966c4cc334ceff4f92c827335",
+      "source_file": "img/a7-boot-handoff-20261228/extracted-boot/tz.mbn",
+      "toc_id_word_offsets": [],
+      "tz_fifo_ids_present": true,
+      "tz_pair": {
+        "adjacent_dword_pair": true,
+        "adjacent_order": "tz2r_then_r2tz",
+        "classification": "structured_static_client_config_not_runtime_binding",
+        "context_file_range": [
+          960144,
+          960208
+        ],
+        "context_inline_ascii": "RPM",
+        "context_pointer_string": "rpm",
+        "context_pointer_value": "0x1c0d45f8",
+        "context_sha256": "f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396",
+        "following_qwords_hex": [
+          "0x17911004",
+          "0x1",
+          "0xcc",
+          "0x1"
+        ],
+        "interpretation": "TZ contains both tz2r and r2tz as an adjacent 32-bit pair inside a static record with inline RPM and a pointer to the rpm string; no ap2r/r2ap IDs occur in this image. This is stronger than a single string or constant, but it is static client configuration and does not prove runtime binding or exclusivity of the APSS FIFO.",
+        "nearby_label": "RPM->TZ IPC Int",
+        "nearby_label_file_offset": 960001,
+        "r2tz_offsets": [
+          960172
+        ],
+        "tz2r_offsets": [
+          960168
+        ]
+      },
+      "version_markers": [
+        {
+          "field": "QC_IMAGE_VERSION_STRING",
+          "offset": 1130832,
+          "value": "TZ.BF.4.0.6-00157"
+        },
+        {
+          "field": "IMAGE_VARIANT_STRING",
+          "offset": 1130876,
+          "value": "RAGAANAAA"
+        },
+        {
+          "field": "OEM_IMAGE_VERSION_STRING",
+          "offset": 1130907,
+          "value": "CRM"
+        }
+      ]
     }
   },
   "repo_files": {
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h": "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h": "063d8371528161ad6b4dab7755dfe17c246ff098ce43956b4836b6708f6ade23",
     "scripts/unixnu/devicetree.py": "bf615da08bae24db72c09e08f9ac00b1062172e98ad13eb89b57ddaeace1ed65",
-    "tools/a540/a2b26_rpm_handoff_audit.py": "37c5e2f3f83640e4615a2336eab84b32431e992be825f0d41aa360ea70e6f2e2",
-    "tools/a540/a2b27_rpm_boot_chain_audit.py": "ba1cb0d3b0d91edd450c2c312393cbb716c7f8dff4dea328e45cf11532810b06",
-    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "cbf056681fd81663d1f1daed849d14924b44dfc9bc1a7a6363fc1ec7916beb45"
+    "tools/a540/a2b26_rpm_handoff_audit.py": "09028657cc46dd73c1c7ea74eb8c157322294f7e597803073d325b1f64ddd1e9",
+    "tools/a540/a2b27_rpm_boot_chain_audit.py": "178d2b3c389c654929a52e0cb4698f2503ee7e787efeb5b05203cce3e48b8528",
+    "tools/a540/a2b28_rpm_fifo_allocation_audit.py": "c465cddadc3a414766639667bf9304240e2e71ed5593bbe1c2c48e4358680014"
   },
   "required_new_evidence": [
     "A same-boot writer-identity trace for 0x778204 and 0x778900 (hardware/XPU trace or equivalent), or an explicit predecessor release/quiescence record for the RPM AP endpoint.",
-    "Secure-world/TZ build-time or runtime channel binding that proves whether TZ's rpm_requests path is inactive, uses a different transport, or shares the 0x778000 RPM pair, plus an explicit release handshake if shared.",
+    "Secure-world/TZ runtime binding or handoff that proves whether TZ's rpm_requests path actually uses the static r2tz/tz2r pair, another transport, or the 0x778000 APSS pair, plus an explicit release handshake if shared.",
     "A read-only current-device XBL/TZ/RPM/ABL partition body/version identity source (or explicit signed version readout) if candidate-image identity is needed for safety decisions."
   ],
   "review_base_commit": "deb7c93faf18d1cc0b1f35ee6fc77bba01841ed5",
+  "rpm_release_comparison_201203": {
+    "available": true,
+    "comparison_to_200908_ops_candidate": {
+      "rpm_allocation_tables_equal": true,
+      "rpm_fifo_table_sha256": "65017a54960c90acba322481037f2c26e03f3920005b0082e52c04d3e9912e5c",
+      "rpm_full_sha256_equal_to_200908": false,
+      "rpm_link_table_sha256": "d520f0d84a4f9a81048ac2f47a40a53cae3d4d29c6b3910df3d03ba36499da78",
+      "rpm_member_bytes": 233668,
+      "rpm_member_sha256": "97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb",
+      "rpm_size_equal_to_200908": true,
+      "rpm_table_refs_sha256": "3d253726f7cdb77e2c6195c3b28baa174637d4d36dc55708132bfb96ee43a271",
+      "rpm_version_marker_values_equal": true,
+      "tz_ap_fifo_ids_present": false,
+      "tz_full_sha256_equal_to_200908": false,
+      "tz_member_bytes": 1912832,
+      "tz_member_sha256": "ceea2a0ace5bb80b4791fca74fd4bd24cf4b569a1d6742fa42c3271d2612cc54",
+      "tz_pair_config_equal_to_200908": true,
+      "tz_tz_fifo_ids_present": true,
+      "tz_version_marker_values_equal": true
+    },
+    "interpretation": "The 201203 OTA contains rpm.mbn and tz.mbn. Their whole-image SHA-256 values differ from the 200908 OPS candidates, but their RPM link/FIFO allocation tables and TZ tz2r/r2tz structured pair block are byte-identical. This makes the allocation/client pair result consistent across the two local release candidates, while exact live RPM/TZ partition identity remains unproven.",
+    "live_device_identity_proven": false,
+    "members": {
+      "nonhlos": {
+        "bytes": 111333376,
+        "name": "firmware-update/NON-HLOS.bin",
+        "sha256": "75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d",
+        "sha256_matches_recorded_constant": true
+      },
+      "rpm": {
+        "bytes": 233668,
+        "name": "firmware-update/rpm.mbn",
+        "sha256": "97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb",
+        "version_markers": [
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 176250,
+            "value": "RPM.BF.1.7-00128"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 176291,
+            "value": "AAAAANAZR"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 176322,
+            "value": "rd-build-106"
+          }
+        ]
+      },
+      "tz": {
+        "bytes": 1912832,
+        "name": "firmware-update/tz.mbn",
+        "sha256": "ceea2a0ace5bb80b4791fca74fd4bd24cf4b569a1d6742fa42c3271d2612cc54",
+        "version_markers": [
+          {
+            "field": "QC_IMAGE_VERSION_STRING",
+            "offset": 1130832,
+            "value": "TZ.BF.4.0.6-00157"
+          },
+          {
+            "field": "IMAGE_VARIANT_STRING",
+            "offset": 1130876,
+            "value": "RAGAANAAA"
+          },
+          {
+            "field": "OEM_IMAGE_VERSION_STRING",
+            "offset": 1130907,
+            "value": "CRM"
+          }
+        ]
+      }
+    },
+    "nonhlos_client_configuration": {
+      "client_files_by_peer": {
+        "dsps": [
+          "/IMAGE/SLPI_V1.B04",
+          "/IMAGE/SLPI_V2.B04"
+        ],
+        "lpass": [
+          "/IMAGE/ADSP.B05"
+        ],
+        "mpss": [
+          "/IMAGE/MODEM.B06"
+        ]
+      },
+      "files_scanned": 410,
+      "image_sha256": "75ff67a0639b4a59dc813873757038d098aab8213da09b38aea6ae80b8cb732d",
+      "interpretation": "A bounded FAT walk of NON-HLOS.bin found adjacent paired FIFO IDs for MODEM.B06 (mpss), ADSP.B05 (lpass) and two SLPI variants (dsps). Each pair is a structured static client configuration matching the RPM server table, but none proves runtime binding.",
+      "matched_client_files": [
+        {
+          "bytes": 2450752,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              1363540,
+              1363588
+            ],
+            "context_sha256": "ad8c26e979ad2b3032157a90cf1cadda9c6a285ed8812ef3dee2015a8464029e",
+            "first_label": "ad2r",
+            "first_offsets": [
+              1363556
+            ],
+            "first_value_hex": "0x61643272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "ad2r",
+              "r2ad"
+            ],
+            "second_label": "r2ad",
+            "second_offsets": [
+              1363560
+            ],
+            "second_value_hex": "0x72326164"
+          },
+          "path": "/IMAGE/ADSP.B05",
+          "peer": "lpass",
+          "sha256": "ce8bfc3ff877beeece2764dbcbe4935c55385113257b4295f82abd22ae9103c6"
+        },
+        {
+          "bytes": 50296,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              0,
+              44
+            ],
+            "context_sha256": "e119383198221f1ead6605232a8b5847973cf17add12d218076ce1e159599fd8",
+            "first_label": "mp2r",
+            "first_offsets": [
+              12
+            ],
+            "first_value_hex": "0x6d703272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "mp2r",
+              "r2mp"
+            ],
+            "second_label": "r2mp",
+            "second_offsets": [
+              16
+            ],
+            "second_value_hex": "0x72326d70"
+          },
+          "path": "/IMAGE/MODEM.B06",
+          "peer": "mpss",
+          "sha256": "f31abef5e0483fba655a9bc431f47396b8c6ebd139636b52f1565e343d281887"
+        },
+        {
+          "bytes": 1291972,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "path": "/IMAGE/SLPI_V1.B04",
+          "peer": "dsps",
+          "sha256": "2f4b2c7f5dc11bf4a03d2586f763c503216fb17d5c76551bf9456a657ff11c15"
+        },
+        {
+          "bytes": 1291972,
+          "pair": {
+            "adjacent_dword_pair": true,
+            "classification": "structured_static_client_config_not_runtime_binding",
+            "context_file_range": [
+              916724,
+              916772
+            ],
+            "context_sha256": "3bed14199b0ebde074e44bf51bb5eb6c6667627e2fe910897c65e9fafa74dd51",
+            "first_label": "sc2r",
+            "first_offsets": [
+              916740
+            ],
+            "first_value_hex": "0x73633272",
+            "matches_expected_direction_naming": true,
+            "observed_order": [
+              "sc2r",
+              "r2sc"
+            ],
+            "second_label": "r2sc",
+            "second_offsets": [
+              916744
+            ],
+            "second_value_hex": "0x72327363"
+          },
+          "path": "/IMAGE/SLPI_V2.B04",
+          "peer": "dsps",
+          "sha256": "aabb6a3cfd176f8a6ea7926941019423f96ec890d2c3574d33c8fd20f4be8bd8"
+        }
+      ],
+      "unmatched_server_only_peers": [
+        "spss"
+      ]
+    },
+    "ota_archive": {
+      "bytes": 2583359039,
+      "contains_firmware_update_rpm_mbn": true,
+      "contains_firmware_update_tz_mbn": true,
+      "filename": "OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip",
+      "manifest_bytes_match": true,
+      "manifest_sha256_matches_constant": true,
+      "path": "\u955c\u50cf\u6587\u4ef6/OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip",
+      "sha256_from_manifest": "6ed7a0c53dbbd804e68b7de64faaa5d4f2fb75585b905303cc7b5df1b4a45acd"
+    },
+    "rpm_allocation_table": {
+      "bytes": 233668,
+      "checks": {
+        "all_checks_pass": true,
+        "all_fifo_sizes_0x6f8": true,
+        "all_fifo_sizes_8byte_aligned": true,
+        "all_link_ids_accounted_once": true,
+        "all_size_word_occurrences_are_fifo_size_fields": true,
+        "fifo_ids_unique": true,
+        "link_ids_unique": true,
+        "names_exactly_expected": true,
+        "offsets_present_in_static_table": false,
+        "paired_host_ids_consistent": true,
+        "runtime_full_toc_dumped": false,
+        "runtime_offsets_present_for_static_table": false,
+        "size_word_occurrences_in_rpm_image": 12,
+        "static_range_overlap_verifiable_without_offsets": false
+      },
+      "elf_entry": "0x200009",
+      "elf_image_base": "0x200000",
+      "fifo_allocation_table": {
+        "all_entries": [
+          {
+            "file_offset": 142776,
+            "host_id": 0,
+            "id": 1634742898,
+            "id_hex": "0x61703272",
+            "id_msb_ascii": "ap2r",
+            "index": 0,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142788,
+            "host_id": 0,
+            "id": 1915904368,
+            "id_hex": "0x72326170",
+            "id_msb_ascii": "r2ap",
+            "index": 1,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142800,
+            "host_id": 1,
+            "id": 1836069490,
+            "id_hex": "0x6d703272",
+            "id_msb_ascii": "mp2r",
+            "index": 2,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142812,
+            "host_id": 1,
+            "id": 1915907440,
+            "id_hex": "0x72326d70",
+            "id_msb_ascii": "r2mp",
+            "index": 3,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142824,
+            "host_id": 2,
+            "id": 1633956466,
+            "id_hex": "0x61643272",
+            "id_msb_ascii": "ad2r",
+            "index": 4,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142836,
+            "host_id": 2,
+            "id": 1915904356,
+            "id_hex": "0x72326164",
+            "id_msb_ascii": "r2ad",
+            "index": 5,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142848,
+            "host_id": 3,
+            "id": 1935880818,
+            "id_hex": "0x73633272",
+            "id_msb_ascii": "sc2r",
+            "index": 6,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142860,
+            "host_id": 3,
+            "id": 1915908963,
+            "id_hex": "0x72327363",
+            "id_msb_ascii": "r2sc",
+            "index": 7,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142872,
+            "host_id": 7,
+            "id": 1954165362,
+            "id_hex": "0x747a3272",
+            "id_msb_ascii": "tz2r",
+            "index": 8,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142884,
+            "host_id": 7,
+            "id": 1915909242,
+            "id_hex": "0x7232747a",
+            "id_msb_ascii": "r2tz",
+            "index": 9,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142896,
+            "host_id": 8,
+            "id": 1397764690,
+            "id_hex": "0x53503252",
+            "id_msb_ascii": "SP2R",
+            "index": 10,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          },
+          {
+            "file_offset": 142908,
+            "host_id": 8,
+            "id": 1379029840,
+            "id_hex": "0x52325350",
+            "id_msb_ascii": "R2SP",
+            "index": 11,
+            "size": 1784,
+            "size_hex": "0x6f8"
+          }
+        ],
+        "entry_count": 12,
+        "file_offset": 142776,
+        "next_record": {
+          "file_offset": 142920,
+          "index": 12,
+          "raw_words": [
+            0,
+            255,
+            0
+          ]
+        },
+        "record_bytes": 12,
+        "rva": "0x1fdb8"
+      },
+      "link_table": {
+        "file_offset": 142608,
+        "link_count": 6,
+        "next_record": {
+          "file_offset": 142752,
+          "index": 6,
+          "raw_words": [
+            0,
+            0,
+            0,
+            134217727,
+            134217727,
+            0
+          ]
+        },
+        "record_bytes": 24,
+        "rva": "0x1fd10"
+      },
+      "links": [
+        {
+          "expected_host_id_from_smem_enum": 0,
+          "fifo_host_ids": [
+            0,
+            0
+          ],
+          "fifo_ids": [
+            1915904368,
+            1634742898
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915904368,
+          "id_a_hex": "0x72326170",
+          "id_a_msb_ascii": "r2ap",
+          "id_b": 1634742898,
+          "id_b_hex": "0x61703272",
+          "id_b_msb_ascii": "ap2r",
+          "link_table_file_offset": 142608,
+          "name": "apss"
+        },
+        {
+          "expected_host_id_from_smem_enum": 1,
+          "fifo_host_ids": [
+            1,
+            1
+          ],
+          "fifo_ids": [
+            1915907440,
+            1836069490
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915907440,
+          "id_a_hex": "0x72326d70",
+          "id_a_msb_ascii": "r2mp",
+          "id_b": 1836069490,
+          "id_b_hex": "0x6d703272",
+          "id_b_msb_ascii": "mp2r",
+          "link_table_file_offset": 142632,
+          "name": "mpss"
+        },
+        {
+          "expected_host_id_from_smem_enum": 2,
+          "fifo_host_ids": [
+            2,
+            2
+          ],
+          "fifo_ids": [
+            1915904356,
+            1633956466
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915904356,
+          "id_a_hex": "0x72326164",
+          "id_a_msb_ascii": "r2ad",
+          "id_b": 1633956466,
+          "id_b_hex": "0x61643272",
+          "id_b_msb_ascii": "ad2r",
+          "link_table_file_offset": 142656,
+          "name": "lpass"
+        },
+        {
+          "expected_host_id_from_smem_enum": 3,
+          "fifo_host_ids": [
+            3,
+            3
+          ],
+          "fifo_ids": [
+            1915908963,
+            1935880818
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915908963,
+          "id_a_hex": "0x72327363",
+          "id_a_msb_ascii": "r2sc",
+          "id_b": 1935880818,
+          "id_b_hex": "0x73633272",
+          "id_b_msb_ascii": "sc2r",
+          "link_table_file_offset": 142680,
+          "name": "dsps"
+        },
+        {
+          "expected_host_id_from_smem_enum": 7,
+          "fifo_host_ids": [
+            7,
+            7
+          ],
+          "fifo_ids": [
+            1915909242,
+            1954165362
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1915909242,
+          "id_a_hex": "0x7232747a",
+          "id_a_msb_ascii": "r2tz",
+          "id_b": 1954165362,
+          "id_b_hex": "0x747a3272",
+          "id_b_msb_ascii": "tz2r",
+          "link_table_file_offset": 142704,
+          "name": "tz"
+        },
+        {
+          "expected_host_id_from_smem_enum": 8,
+          "fifo_host_ids": [
+            8,
+            8
+          ],
+          "fifo_ids": [
+            1379029840,
+            1397764690
+          ],
+          "fifo_size_bytes": 1784,
+          "fifo_size_hex": "0x6f8",
+          "id_a": 1379029840,
+          "id_a_hex": "0x52325350",
+          "id_a_msb_ascii": "R2SP",
+          "id_b": 1397764690,
+          "id_b_hex": "0x53503252",
+          "id_b_msb_ascii": "SP2R",
+          "link_table_file_offset": 142728,
+          "name": "spss"
+        }
+      ],
+      "live_apss_match": {
+        "apss_pair_ids": [
+          "0x61703272",
+          "0x72326170"
+        ],
+        "interpretation": "A2b23 confirms count=12 and the APSS pair offsets/sizes. It did not dump the other ten live TOC entries; the candidate static table is not a full live TOC dump.",
+        "observed_rx_hex": "0x900",
+        "observed_rx_size_hex": "0x6f8",
+        "observed_toc_count": 12,
+        "observed_tx_hex": "0x200",
+        "observed_tx_size_hex": "0x6f8"
+      },
+      "multi_version_consistency": "Only one extracted RPM firmware candidate is present in the local evidence set; cross-version equality was not testable.",
+      "reference_pointer_slot": {
+        "file_offset": 232736,
+        "meaning": "RPM image data references the link table and the 12-entry FIFO allocation table by image-relative RVA",
+        "va_in_rpm_image": "0x29dd3c",
+        "values": [
+          "0x1fd10",
+          "0x1fdb8"
+        ]
+      },
+      "sha256": "97500e52a29c2f438f6880afdea2519e0f18bd5530790e22a2eb7fe400f11bdb",
+      "size_meaning": {
+        "active_msgram_bytes": 28672,
+        "capacity_sum_fits_before_toc": true,
+        "data_bytes_alignment": "8-byte aligned (0x6f8 & 7 == 0)",
+        "data_bytes_per_fifo": 1784,
+        "descriptor_bytes": 8,
+        "note": "The static allocation table has no byte offsets. The capacity sum is only a budget check, not a proof that all twelve FIFOs are packed there or do not overlap at runtime.",
+        "offset_points_to": "8-byte index descriptor (two 32-bit indices) at msgram+offset",
+        "size_is": "data FIFO capacity; the 8-byte descriptor is not included",
+        "slot_bytes_per_fifo": 1792,
+        "toc_entry_fields": [
+          "id",
+          "offset",
+          "size"
+        ],
+        "toc_window": [
+          28416,
+          28672
+        ],
+        "total_slot_bytes_for_12_entries": 21504,
+        "unallocated_headroom_if_packed_before_toc": 6912
+      },
+      "source_file": "\u955c\u50cf\u6587\u4ef6/OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip!firmware-update/rpm.mbn",
+      "table_bytes_sha256": {
+        "fifo_allocation_table": "65017a54960c90acba322481037f2c26e03f3920005b0082e52c04d3e9912e5c",
+        "link_table": "d520f0d84a4f9a81048ac2f47a40a53cae3d4d29c6b3910df3d03ba36499da78",
+        "reference_pointer_slot": "3d253726f7cdb77e2c6195c3b28baa174637d4d36dc55708132bfb96ee43a271"
+      },
+      "version_markers": [
+        {
+          "field": "QC_IMAGE_VERSION_STRING",
+          "offset": 176250,
+          "value": "RPM.BF.1.7-00128"
+        },
+        {
+          "field": "IMAGE_VARIANT_STRING",
+          "offset": 176291,
+          "value": "AAAAANAZR"
+        },
+        {
+          "field": "OEM_IMAGE_VERSION_STRING",
+          "offset": 176322,
+          "value": "rd-build-106"
+        }
+      ]
+    },
+    "tz_static_image": {
+      "allocation_id_word_offsets": {
+        "R2SP": [],
+        "SP2R": [],
+        "ad2r": [],
+        "ap2r": [],
+        "mp2r": [],
+        "r2ad": [],
+        "r2ap": [],
+        "r2mp": [],
+        "r2sc": [],
+        "r2tz": [
+          960172
+        ],
+        "sc2r": [],
+        "tz2r": [
+          960168
+        ]
+      },
+      "ap_fifo_ids_present": false,
+      "ap_fifo_index_words_present": false,
+      "bytes": 1912832,
+      "classification": "structured_static_client_config_not_runtime_binding",
+      "index_word_offsets": {
+        "rx_read_index": [],
+        "rx_write_index": [],
+        "tx_read_index": [],
+        "tx_write_index": []
+      },
+      "interpretation": "TZ contains both tz2r and r2tz as an adjacent 32-bit pair inside a static record with inline RPM and a pointer to the rpm string; no ap2r/r2ap IDs occur in this image. This is stronger than a single string or constant, but it is static client configuration and does not prove runtime binding or exclusivity of the APSS FIFO.",
+      "sha256": "ceea2a0ace5bb80b4791fca74fd4bd24cf4b569a1d6742fa42c3271d2612cc54",
+      "source_file": "\u955c\u50cf\u6587\u4ef6/OnePlus5Hydrogen_23_OTA_065_all_2012030353_f743fd2428a00.zip!firmware-update/tz.mbn",
+      "toc_id_word_offsets": [],
+      "tz_fifo_ids_present": true,
+      "tz_pair": {
+        "adjacent_dword_pair": true,
+        "adjacent_order": "tz2r_then_r2tz",
+        "classification": "structured_static_client_config_not_runtime_binding",
+        "context_file_range": [
+          960144,
+          960208
+        ],
+        "context_inline_ascii": "RPM",
+        "context_pointer_string": "rpm",
+        "context_pointer_value": "0x1c0d45f8",
+        "context_sha256": "f2952da5530346fb03dbff77eca135b4616f19feb1002b1004a46495b760a396",
+        "following_qwords_hex": [
+          "0x17911004",
+          "0x1",
+          "0xcc",
+          "0x1"
+        ],
+        "interpretation": "TZ contains both tz2r and r2tz as an adjacent 32-bit pair inside a static record with inline RPM and a pointer to the rpm string; no ap2r/r2ap IDs occur in this image. This is stronger than a single string or constant, but it is static client configuration and does not prove runtime binding or exclusivity of the APSS FIFO.",
+        "nearby_label": "RPM->TZ IPC Int",
+        "nearby_label_file_offset": 960001,
+        "r2tz_offsets": [
+          960172
+        ],
+        "tz2r_offsets": [
+          960168
+        ]
+      },
+      "version_markers": [
+        {
+          "field": "QC_IMAGE_VERSION_STRING",
+          "offset": 1130832,
+          "value": "TZ.BF.4.0.6-00157"
+        },
+        {
+          "field": "IMAGE_VARIANT_STRING",
+          "offset": 1130876,
+          "value": "RAGAANAAA"
+        },
+        {
+          "field": "OEM_IMAGE_VERSION_STRING",
+          "offset": 1130907,
+          "value": "CRM"
+        }
+      ]
+    }
+  },
   "runtime_write_permit": false,
   "schema": 1,
   "status": "offline-physical-pair-established-live-image-and-runtime-writer-unproven"

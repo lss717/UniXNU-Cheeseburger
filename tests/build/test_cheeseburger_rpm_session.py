@@ -97,7 +97,52 @@ class RpmSessionArbiterTests(unittest.TestCase):
         self.assertNotIn("w1RpmSessionLease", native)
         self.assertNotIn("acquireDiagnostic", native)
         self.assertNotIn("acquireProduction", native)
-        self.assertEqual(native.count("w1RpmSessionEnd();"), 1)
+        # R2.65: the three external "unobserved" bits from RpmEbsCapture are
+        # diagnostic only and must never be wired into production admission.
+        gate_files = {
+            "NativeCheeseburgerInput.cpp": native,
+            "CheeseburgerRpmSessionArbiter.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionArbiter.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmSessionSlot.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmSharedEntryCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmOwnerSessionCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h"
+            ).read_text(encoding="utf-8"),
+            "CheeseburgerRpmProductionPortCore.h": (
+                ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmProductionPortCore.h"
+            ).read_text(encoding="utf-8"),
+        }
+        ebs_blockers = (
+            "RPM_EBS_BLOCK_RPM_REMOTE_UNOBSERVED",
+            "RPM_EBS_BLOCK_LAST_ACCESS_UNOBSERVED",
+            "RPM_EBS_BLOCK_GLOBAL_EXCLUSION_UNOBSERVED",
+        )
+        for name, source in gate_files.items():
+            for blocker in ebs_blockers:
+                self.assertNotIn(blocker, source, f"{blocker} wired into {name}")
+        capture = (
+            ROOT / "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
+        ).read_text(encoding="utf-8")
+        for blocker in ebs_blockers:
+            self.assertIn(blocker, capture)
+        self.assertIn("Assessment->RemoteResetProven = 0u;", capture)
+        self.assertIn("Assessment->GlobalExclusionProven = 0u;", capture)
+
+        # R2.64 shares one early descriptor lease across postebs -> first ->
+        # prelocal.  The descriptor helper must not release it per phase; the
+        # normal final path and each early/start-failure cleanup release once.
+        self.assertEqual(native.count("w1RpmSessionEnd();"), 6)
+        desc_start = native.index("static void w1RpmDescDiagPhase(")
+        desc_end = native.index("static unsigned w1RpmTxAppend(", desc_start)
+        desc_body = native[desc_start:desc_end]
+        self.assertNotIn("w1RpmSessionEnd();", desc_body)
+        self.assertNotIn("release_session", desc_body)
+        self.assertIn("postebs -> first ->", desc_body)
 
         start = native.index("struct W1RpmRingIo")
         end = native.index("static bool w1MssClockOn", start)
@@ -121,7 +166,9 @@ class RpmSessionArbiterTests(unittest.TestCase):
         slot = (ROOT / "drivers/CheeseburgerInput/CheeseburgerRpmSessionSlot.h").read_text(
             encoding="utf-8")
         for token in (
-            "class RpmSessionSlot", "ensure(RpmSessionRole requested",
+            "class RpmSessionSlot",
+            "constexpr explicit RpmSessionSlot(RpmSessionArbiter *arbiter)",
+            "ensure(RpmSessionRole requested",
             "validFor(RpmSessionRole requested)", "releaseOwned(RpmSessionRole requested)",
             "attemptedRoles", "rpmSessionWrite(", "markDiagnosticRingTouched",
             "RpmSessionArbiter *arbiter_", "RpmTransportLease lease_",
@@ -307,11 +354,28 @@ class RpmSessionArbiterTests(unittest.TestCase):
         for token in ("validateB3eRequest", "encodeB3eRequest",
                       "submitV0WithPolicy", "plannedPeakExtraSlots",
                       "reserveSequence", "releaseSequence",
+                      "wcn_shared_rail_model", "wcn_shared_check_bt_txn",
+                      "wcn_shared_apply_bt_txn",
+                      "WCN_SHARED_BLOCK_MODEL_MISSING", "SharedRailPolicy",
+                      "TestControlUnprotected", "sharedSequenceAllowed",
+                      "lastSharedBlocker",
                       "WCN_BT_B3E_DELIVERY_QUEUED_NO_ACK",
                       "WCN_BT_B3E_DELIVERY_BUFFERED_SLEEP",
                       "WCN_BT_B3E_DELIVERY_ACKED",
-                      "WCN_BT_B3E_DELIVERY_UNKNOWN"):
+                      "WCN_BT_B3E_DELIVERY_UNKNOWN",
+                      "BtReadbackSource", "OwnerRuntimeCell",
+                      "OtherConsumerAggregate", "LateReply",
+                      "syncConfirmedBtActiveRail", "applyBtReadback"):
             self.assertIn(token, adapter_h)
+        rails_h = (ROOT / "drivers/Bluetooth/wcn_bt_shared_rails.h").read_text(
+            encoding="utf-8")
+        for token in ("wcn_shared_validate_bt_txn", "wcn_shared_check_bt_txn",
+                      "wcn_shared_apply_bt_txn", "wcn_shared_other_summary",
+                      "WCN_SHARED_BLOCK_MODEL_MISSING",
+                      "WCN_SHARED_BLOCK_KVP_COUNT",
+                      "WCN_SHARED_BLOCK_DUPLICATE_FIELD",
+                      "wcn_shared_check_bt_release"):
+            self.assertIn(token, rails_h)
         adapter_test = (ROOT / "tests/macos/cheeseburger_bt_rpm_shared_adapter.cpp").read_text(
             encoding="utf-8")
         for token in ("test_bob_nowait_then_wait_and_late_ack",
@@ -322,6 +386,18 @@ class RpmSessionArbiterTests(unittest.TestCase):
                       "test_full_30_active_plus_3_buffered_sleep_replay",
                       "test_capacity_admission_boundary_interleaving_and_retry",
                       "test_capacity_admission_survives_rebuild",
+                      "test_shared_off_preserves_historical_b3e_frames",
+                      "test_shared_held_or_unknown_blocks_release_zero_io",
+                      "test_shared_bob_exclusive_and_nowait_not_off",
+                      "test_shared_state_change_blocks_later_conflicting_frame",
+                      "test_shared_state_change_blocks_acquire_rollback",
+                      "test_shared_txn_validation_cross_field_count_and_roles",
+                      "test_shared_ack_identity_verification",
+                      "test_no_wait_release_readback_sync_and_reacquire",
+                      "test_no_wait_readback_preserves_other_consumer_and_rejects_aggregate",
+                      "test_late_no_wait_replies_never_auto_confirm_or_sync",
+                      "WCN_BT_B3E_ERR_CONFIRMATION_SOURCE",
+                      "WCN_BT_B3E_ERR_CONFIRMATION_STALE",
                       "NoWaitReplyIgnored", "NoWaitNackObserved",
                       "WCN_BT_B3E_ERR_DELIVERY_UNKNOWN",
                       "transactions == 33u", "buffered_sleep == 3u"):

@@ -8,6 +8,11 @@ The fixed references are:
 - LineageOS 18.1 `9932c9e3` `drivers/bluetooth/bluetooth-power.c`,
   `drivers/pinctrl/qcom/pinctrl-msm8998.c` and `pinctrl-msm.c` for the vendor
   power order, TLMM tile/bit layout and register side effects;
+- Linux v6.12 `arch/arm64/boot/dts/qcom/msm8998.dtsi`,
+  `msm8998-oneplus-common.dtsi` and `drivers/tty/serial/msm_serial.c` for the
+  same BLSP1 UART3/WCN3990 binding and the packed-PIO contrast;
+- U-Boot `ece349ade297` `drivers/serial/serial_msm.c` for same-compatible
+  single-character TX/RX register semantics;
 - the offline BTFM 200908/201203 containers (`CRBTFW*.TLV` / `CRNV*.BIN`) for
   product/rom_build/patch_version values and file names;
 - mainline `drivers/bluetooth/btqca.c` / `hci_qca.c` (local reference copies in
@@ -18,15 +23,32 @@ The files are intentionally split:
 
 - `uartdm_backend.h` is the UARTDM abstraction. It exposes CTS, bounded write,
   flow-control enable/disable and TX flush. B4 may bind a real UARTDM driver to
-  it; B1 uses a fake backend and never touches BLSP1 UART3/BAM.
+  it; B1 uses a fake backend and never touches BLSP1 UART3/BAM.  The CTS
+  callback is tri-state by contract: exactly `1` means asserted and permits a
+  write, `0` is blocked, `2` is disconnected, and negative or any other value is
+  an error (never truthy permission); `uartdm_cts_state()` exposes all states and
+  the boolean `uartdm_cts_asserted()` returns true only for exact asserted.
+  `uartdm_write()` accepts short `OK` writes (`1..size`), allows
+  `WOULD_BLOCK` to report an already-accepted partial count (`0..size`), and
+  preserves an honest partial count on `DISCONNECTED`/`ERR_IO`; `written > size`,
+  `OK` with zero progress, or an unknown result becomes `ERR_IO`.  The standard
+  and QCA version pollers apply `written` before classifying a partial
+  `WOULD_BLOCK` (so accepted bytes are never replayed), check the CTS/response
+  deadline before CTS/write, fail closed on partial-then-disconnect/deadline and
+  therefore issue no response evidence; IBS treats a one-byte `WOULD_BLOCK` that
+  already reports `written=1` as sent and only `written=0` as pending.
 - `hci_h4.h` is the bounded H4 framer. It handles command, ACL, SCO, event and
   ISO headers, splits and coalescing. An oversized frame latches an error until
   reset, preventing accidental resynchronization inside bad payload.
 - `hci_version.h` reads standard HCI Read Local Version (`0x1001`) and matches
   Command Complete `0x0e` by opcode. It records asynchronous events and wrong
   opcodes without completing the request, enforces CTS/response timeouts and
-  rejects a stale callback generation after reconnect. This alone cannot pick a
-  QCA patch.
+  rejects a stale callback generation after reconnect. Its
+  `hci_version_request_rx_consumed()` path checks the response deadline before
+  feeding any byte, stops exactly at the completing frame's last byte, and
+  reports the exact consumed prefix so a trailing complete/partial frame stays
+  available to the normal H4 receiver. The legacy no-count wrapper fails closed
+  if it would discard a suffix. This alone cannot pick a QCA patch.
 - `hci_qca_version.h` sends the WCN3990 vendor EDL version request
   (`0xFC00/0x19`, H4 `01 00 fc 01 19`) and parses the vendor event `0xFF`
   (`cresp=0x00`, `rtype=0x02`, 14-byte parameter block): le32 product_id,
@@ -55,6 +77,63 @@ The files are intentionally split:
   boundary and requires a fresh token from a request started after that
   boundary, so a pre-download response, cached snapshot or consumed token can
   never be used as post-download readback.
+  B4 RX-boundary hardening: `qca_version_request_poll()` checks CTS deadline
+  before reading CTS or writing, `qca_version_request_rx_consumed()` checks the
+  response deadline before feeding any byte, and the deadline helper is safe
+  across one uint32 wrap. The consumed out-parameter reports the exact prefix
+  of a callback batch used by this probe; a matching event stops at its last
+  byte and leaves following complete/partial H4 frames for the real receiver.
+  The legacy no-count wrapper fails closed if it would discard a suffix.
+  Because the WCN3990 version response carries no request id, a session-bound
+  request establishes only one attributable RX window per generation; a second
+  request in the same generation is refused with
+  `QCA_VERSION_ERR_UNATTRIBUTED_RX` before TX unless a new controller/owner
+  generation is rebound. A transport `UARTDM_DISCONNECTED` result invalidates
+  the request generation as a normal disconnect. The actual XNU UART RX
+  provider and receive-window implementation are not yet present in this tree;
+  offline tests use fixed protocol vectors and explicitly simulated callbacks.
+- `bt_b4_uartdm_status.h` is the bounded, default-off B4 UARTDM v1.4
+  read-only provider for PVT1 BLSP1 UART3 (`0x0c171000`, 0x200 core window).
+  It uses only the seven offsets proven by `msm_serial_hs_hwreg.h`'s v1.4
+  `msm_hs_regs`: MR1 0x00, MR2 0x04, DMEN 0x3c, TXFS 0x4c, RXFS 0x50,
+  SR 0xa4, ISR 0xb4.  TXFS/RXFS are marked read-only; the other five are
+  plain reads used by msm_serial_hs.  It never exposes RF 0x140 (read pops
+  FIFO), TF 0x100, CR/CSR/IMR/MISR, BCR, GPIO, power or BAM registers, and
+  has no write callback.  SR decodes RXRDY bit0, TXRDY bit2, TXEMT bit3,
+  overrun bit4, parity/frame bit5 and break bit6; ISR bit6 is current CTS.
+  The driver's "CTS Disabled"/"Peer is Busy" logs and active-low CTS_N make
+  bit6=1 blocked and bit6=0 clear-to-send, but only when pinmux, power and
+  loopback state are independently known.  DMEN bits0/1 are legacy DM,
+  bits2/3 are BAM, and bits4/5 are TX/RX single-character (SC) mode.  RXFS
+  bits7..9 are the packed-PIO count and are never reliable in SC or BAM modes.
+  Reads require the B3b verified clock-window gate; Native exposes them only
+  through the default-off `cb-bt-b4-status=1` selection inside that window.
+  Current pinmux/power/PIO configuration are not proven, so CTS, external RX
+  data and PIO usability remain UNKNOWN even if raw bits are non-zero.
+  **PIO boundary (B4 assessment, revised):** the same BLSP1 UART3 at
+  `0x0c171000` appears in Linux v6.12 `msm8998.dtsi` as
+  `qcom,msm-uartdm-v1.4`, and `msm8998-oneplus-common.dtsi` binds that node to
+  WCN3990 (cheeseburger includes the common DTS).  Different compatible labels
+  therefore do not prove a different IP.  U-Boot `serial_msm.c` matches that
+  same compatible and uses the v1.4 map here (`SR 0xa4`, `CR 0xa8`, `TF 0x100`,
+  `RF 0x140`), sets DMEN bits4/5 for SC TX/RX, and transfers one byte at a
+  time through TF/RF.  That is useful same-IP reference evidence, not a PVT1
+  Bluetooth transfer or pin/power/owner proof.  By contrast, Linux v6.12
+  `msm_serial.c` defines the SC bits but does not use them in its console/poll
+  code; those paths are packed PIO using `NCF_TX`, `DMRX`, `RX_TOTAL_SNAP` and
+  `RXFS` (and its TF/RF constants are still `0x70`).  SC and packed PIO rules
+  must not be mixed.  The decoder now reports `tx_sc_enabled`, `rx_sc_enabled`,
+  `sc_path_indicated`, `dmen_mode_conflict` and `dmen_unknown_bits`.  SC values
+  never make `pio_fields_reliable` or `pio_usable` true; mixed legacy-DM/BAM/SC
+  bits are conflicts, and any unknown DMEN bit blocks packed-PIO inference.
+  Only all known mode bits zero is a packed-PIO candidate, gated by the explicit
+  pin/power/PIO-configuration evidence.  The three layers remain separate:
+  same-IP reference is supported; PVT1 runtime configuration still comes from
+  the `qcom,msm-hsuart-v14` DTB and is unverified for SC/PIO; XNU has no UART
+  owner/provider.  No SC enable, transfer codec/provider or hardware access was
+  added.  BAM/SPS remains the current driver's demonstrated path, and PIO/SC
+  use still requires a same-boot pinmux, power, ownership and configuration
+  proof.
 - `bt_rpm_submit_gate.h` is the thin BT submission boundary.  BT stages a
   request carrying request_id/session/generation/flush_epoch and never maps or
   writes an RPM ring.  Only a still-private STAGED request may be canceled;
@@ -233,7 +312,7 @@ machine: last-vote failure keeps the ticket, unknown (lost ACK) keeps the
 ticket and blocks new holders, duplicate acquire/release, partial failure with
 dependent retained and independent cleanup, retry, and the Wi-Fi shared ticket.
 
-`tests/qca_version.c` covers the exact vendor command bytes, byte-wise vendor
+`tests/bt_b4_uartdm_status.c` covers the seven-offset whitelist and forbidden RF/TF/v1.3 aliases, zero-read gate rejection, BAM/PIO gating, SR/ISR/DMEN decode, loopback and unconfigured-pin/power unknowns, read failure/sentinel stop, and the explicit pin/power/PIO proof cases.  `tests/qca_version.c` covers the exact vendor command bytes, byte-wise vendor
 event reassembly, async/wrong-response filtering and fail-closed on bad
 length/status/zero ids, CTS/response timeout and stale generation, TLV patch
 header parsing and binding cross-check, and exact version selection from the

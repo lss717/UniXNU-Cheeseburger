@@ -1,0 +1,545 @@
+{
+  "base_commit": "40c0b56d",
+  "config": {
+    "current_boot_id_sha256": "47b644e2007a5e4f5b9de463e410c256243939d84318ea283c73ce2b73508b29",
+    "current_fingerprint": "OnePlus/OnePlus5/OnePlus5:10/QKQ1.191014.012/2009080001:user/release-keys",
+    "flags": {
+      "CONFIG_DEBUG_FS": "y",
+      "CONFIG_MSM_RPM_LOG": "y",
+      "CONFIG_MSM_RPM_RBCPR_STATS_V2_LOG": "y",
+      "CONFIG_MSM_RPM_SMD": "y",
+      "CONFIG_MSM_RPM_STATS_LOG": "y"
+    },
+    "gzip_sha256": "639ced4a667f5e0eb6c8dcf6580fe50e76422f5501025b93f64c3bbf62c9ac6a",
+    "path": "img/android-kernel-identity-20261229-165008/proc_config.gz",
+    "raw_matches_ops_200908_boot_candidate": true,
+    "raw_matches_ota_201203_boot_reference": true,
+    "raw_sha256": "683da4a4831c24adea797ae51cb831676b24e70c3ddf4ffc6c50aa38d9854dce"
+  },
+  "date": "2026-12-30",
+  "decision": {
+    "minimal_optional_surface_check": {
+      "expected_output": "zero or more lines of '- 0xXX, 0xXX, ...' raw bytes, or empty output/timeout if no valid ULog messages",
+      "minimal_read": "timeout 2 dd if=/sys/kernel/debug/rpm_log bs=4096 count=1 2>/dev/null",
+      "path": "/sys/kernel/debug/rpm_log",
+      "recommended_for_authorization": false,
+      "requires": "root shell with debugfs mounted (read-only; do not open message write node)",
+      "stop_conditions": [
+        "permission denied or debugfs not mounted",
+        "empty output or timeout",
+        "output is raw hex without a documented event decoder",
+        "do not write, clear, or send to rpm_send_msg/message",
+        "do not treat silence as absence of reset/link-down or exclusivity"
+      ]
+    },
+    "next_minimum_evidence_that_can_change_decision": "A same-boot platform/XPU writer/access record for 0x778204/0x778900, or a signed predecessor release/handoff record bound to that FIFO. Another Android boot's RPM log or master stats cannot substitute.",
+    "peer_rpm_diagnostic_branch_status": "stop_at_field_boundary",
+    "reason": "The read-only /sys/kernel/debug/rpm_log surface exists in config, DTB and driver source, but the reviewed driver exposes only raw hexadecimal ULog payloads with no documented peer/boot event decoder. Master/sleep stats are not event streams and cannot establish APSS reset, GLINK link-down, renegotiation, predecessor exit, or exclusivity. No reviewed Android read-only surface can provide same-boot XNU handoff evidence."
+  },
+  "dtb": {
+    "nodes": {
+      "qcom,rpm-log@200000": {
+        "compatible": [
+          "qcom,rpm-log"
+        ],
+        "enabled": true,
+        "name": "qcom,rpm-log@200000",
+        "qcom,offset-log-len": [
+          40
+        ],
+        "qcom,offset-log-len-mask": [
+          44
+        ],
+        "qcom,offset-page-buffer-addr": [
+          36
+        ],
+        "qcom,offset-page-indices": [
+          56
+        ],
+        "qcom,offset-version": [
+          4
+        ],
+        "qcom,rpm-addr-phys": [
+          2097152
+        ],
+        "regs": [
+          [
+            2097152,
+            16384
+          ],
+          [
+            2687000,
+            4
+          ]
+        ]
+      },
+      "qcom,rpm-master-stats@778150": {
+        "compatible": [
+          "qcom,rpm-master-stats"
+        ],
+        "enabled": true,
+        "name": "qcom,rpm-master-stats@778150",
+        "qcom,master-offset": [
+          4096
+        ],
+        "qcom,master-stats-version": [
+          2
+        ],
+        "qcom,masters": [
+          "APSS",
+          "MPSS",
+          "ADSP",
+          "SLPI",
+          "TZ",
+          "SPSS"
+        ],
+        "regs": [
+          [
+            7831888,
+            20480
+          ]
+        ]
+      },
+      "qcom,rpm-rail-stats@200000": {
+        "compatible": [
+          "qcom,rpm-rail-stats"
+        ],
+        "enabled": true,
+        "name": "qcom,rpm-rail-stats@200000",
+        "regs": [
+          [
+            2097152,
+            256
+          ],
+          [
+            2686988,
+            4
+          ]
+        ]
+      },
+      "qcom,rpm-stats@200000": {
+        "compatible": [
+          "qcom,rpm-stats"
+        ],
+        "enabled": true,
+        "name": "qcom,rpm-stats@200000",
+        "qcom,sleep-stats-version": [
+          2
+        ],
+        "regs": [
+          [
+            2097152,
+            4096
+          ],
+          [
+            2686996,
+            4
+          ],
+          [
+            2687004,
+            4
+          ]
+        ]
+      },
+      "qcom,system-stats": {
+        "compatible": [
+          "qcom,system-stats"
+        ],
+        "enabled": true,
+        "name": "qcom,system-stats",
+        "qcom,masters": [
+          "APSS",
+          "MPSS",
+          "ADSP",
+          "SLPI",
+          "TZ",
+          "SPSS"
+        ],
+        "regs": []
+      }
+    },
+    "path": "img/vendor-kernel.dtb",
+    "rpmrbcpr_node_present": false,
+    "sha256": "29a50c3ecf2edc92e3108d8fbf33f184779766d87b0796768729c39f532255e1"
+  },
+  "gates": {
+    "firmware_global_exclusion_proven": false,
+    "predecessor_handoff_proven": false,
+    "production_enabled": false,
+    "r3_paused": true
+  },
+  "historical_ramoops": {
+    "kernel_lines": [
+      {
+        "line": 6,
+        "text": "[    0.000000]@0 Linux version 4.4.153-blu_spark-CUSTOM (stk@sparky) (gcc version 9.1.0 (blu_gcc-9.1.0) ) #168 SMP PREEMPT Mon May 27 16:35:01 WEST 2019"
+      }
+    ],
+    "msm_rpm_log_probe_ok_lines": [
+      {
+        "line": 617,
+        "text": "[    1.359835]@5 msm_rpm_log_probe: OK"
+      }
+    ],
+    "note": "Historical 4.4.153-blu_spark-CUSTOM boot; only proves the driver probed there, not current live behavior or payload content.",
+    "path": "img/android-dmesg-ramoops.txt",
+    "same_boot_as_current": false,
+    "sha256": "e9a1651fef88ce220d297c07c2b674149305ddb79469ba2041511c14396681c1"
+  },
+  "kind": "cheeseburger-rpm-peer-diagnostics-audit",
+  "native_integration_gap": {
+    "assessment": "Native W1 diagnostic sends/polls still use w1RpmOwnerSession directly; gRpmSharedEntry is only bound in the isolated A2b24 handshake path, and RpmSharedEntry::submitV0WithPolicy requires resourceSubmitEnabled. The shared wire-ID/ledger/reply-dispatch path is therefore not exercised by the real Native W1 path.",
+    "gap_detected": true,
+    "native_owner_session_pollOne_count": 2,
+    "native_owner_session_sendFrame_count": 1,
+    "native_shared_authorize_production_count": 2,
+    "native_shared_bind_handshake_count": 1,
+    "native_shared_submit_count": 0,
+    "native_shared_submit_policy_count": 0,
+    "shared_entry_submit_requires_resource_submit": true,
+    "unfinished_engineering_item": "Add a non-production W1Diagnostic policy/role in RpmSharedEntry and route the Native W1 send/poll path through it, preserving W1Diagnostic admission and keeping resourceSubmitEnabled and production gates false. This can be host-tested against the real Native adapter without device authorization."
+  },
+  "repo_inputs": {
+    "drivers/CheeseburgerInput/CheeseburgerRpmSharedEntryCore.h": "f97562ace4b6be304cfb36d8a35d8ea5c517a6900812d2dcdfd06fc37256bb21",
+    "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp": "2e5f392094e7835c45d03cf1edf32a71e20ee964916d50ad76f67aeb28b1297b",
+    "tools/rpm-trace-probe/android-metadata-20261229.json": "8281b49f5fd2554ffafa300cfd6327fdc2d45b467d08c10770e578e322b4c675",
+    "tools/rpm-trace-probe/kernel-baseline-audit.json": "b8250843488031b3040ddf8275b81990dff0a170aa5d1c0d3b20601caad4d5cc"
+  },
+  "round": "R2.22",
+  "rpm_firmware_log_assessment": {
+    "can_change_authorization_decision": false,
+    "config_enabled": true,
+    "current_boot_sample_present": false,
+    "decoded_event_schema_available": false,
+    "dtb_node_present": true,
+    "historical_probe_ok_only": true,
+    "limits": [
+      "rpm_log.c prints each RPM ULog payload as raw hexadecimal bytes; it does not decode event type, peer, boot id, or link state.",
+      "The reviewed Q10 and Lineage trees contain no RPM ULog decoder or documented schema for APSS reset/GLINK link-down/renegotiation/master events.",
+      "Reading the debugfs file only copies into a per-reader local buffer; it does not write or clear the RPM ring.",
+      "The log is an Android-kernel diagnostic surface; it is not copied into a UEFI/DarwinBoot handoff record and is unavailable to XNU after the Android kernel exits.",
+      "A historical ramoops boot (4.4.153-blu_spark-CUSTOM) contains msm_rpm_log_probe: OK; it is not the current boot and provides no payload evidence."
+    ],
+    "peer_boot_fields_visible_to_driver": [],
+    "same_boot_handoff": false,
+    "surface_present_in_source": true
+  },
+  "rpm_master_stats_assessment": {
+    "can_prove_apss_reset": false,
+    "can_prove_glink_link_down_or_renegotiation": false,
+    "config_enabled": true,
+    "current_boot_sample_present": false,
+    "dtb_node_present": true,
+    "fields": [
+      "active_cores",
+      "numshutdowns",
+      "shutdown_req",
+      "wakeup_ind",
+      "bringup_req",
+      "bringup_ack",
+      "wakeup_reason",
+      "last_sleep_transition_duration",
+      "last_wake_transition_duration",
+      "xo_count",
+      "xo_last_entered_at",
+      "xo_last_exited_at",
+      "xo_accumulated_duration"
+    ],
+    "statistics_not_event_stream": true,
+    "surface_present_in_source": true,
+    "why_insufficient": "Fields such as numshutdowns, shutdown_req, wakeup_ind, bringup_req and bringup_ack are per-master counters/stamps, not a sequenced event log. They carry no GLINK channel, AP FIFO owner, predecessor-release, peer generation, or same-boot XNU handoff identity; semantics across RPM reset/wrap are not established."
+  },
+  "saved_debugfs_evidence": {
+    "b3c_json_files": [
+      "diff.json",
+      "initial-commit.json",
+      "off-after.json",
+      "off-before.json",
+      "on.json",
+      "oneplus-common-commits.json",
+      "power-static-audit.json"
+    ],
+    "contains_rpm_log": false,
+    "contains_rpm_master_stats": false,
+    "contains_rpm_stats": false
+  },
+  "schema": 1,
+  "scope": "offline review of Q10/Lineage drivers, live 4.4.205 config, PVT1 DTB, historical ramoops and saved debugfs evidence; no device/MMIO/RPM access",
+  "source_inventory": {
+    "Documentation/devicetree/bindings/arm/msm/rpm-log.txt": {
+      "lineage_present": true,
+      "lineage_sha256": "532ef72ed2b799cfd54be63380fa2cf12e24de02936360668c99991f6097385f",
+      "q10_present": true,
+      "q10_sha256": "3d38e60cefed78e0a6901b550b3e4796e0440a4065d4024c426f39b012c27ddc"
+    },
+    "Documentation/devicetree/bindings/arm/msm/rpm-master-stats.txt": {
+      "lineage_present": true,
+      "lineage_sha256": "9fda6fd5158948c60b74ad9f349fbb32dc32faed660601e1d2acfff2dc786837",
+      "q10_present": true,
+      "q10_sha256": "fcf0f34c406b748318e49259e78384c5df97e88cf0b66b4fd9e5ce3eac33d598"
+    },
+    "Documentation/devicetree/bindings/arm/msm/rpm-stats.txt": {
+      "lineage_present": true,
+      "lineage_sha256": "06c5ee318ba7842941cb1c13e9dd766115615127974f3345411cb9ed11969076",
+      "q10_present": true,
+      "q10_sha256": "cb816467a46f60d51c8cbef17aed0ef861a8672b211e5fad8d2973bd71ff5faf"
+    },
+    "drivers/soc/qcom/Kconfig": {
+      "lineage_present": true,
+      "lineage_sha256": "86495f8994dd6460eb7d08d413bbd4049966c5f59c8ca9ad6c659fe5bd788fc6",
+      "q10_present": true,
+      "q10_sha256": "036ee4ef9125d85dc5024048a664129018bcd21ebc3670e43ac991d8df06cdac"
+    },
+    "drivers/soc/qcom/Makefile": {
+      "lineage_present": true,
+      "lineage_sha256": "d970a7f211cc472853d6e7850a64b237b3e944a8cc7f583a3885c61a7e23e449",
+      "q10_present": true,
+      "q10_sha256": "85b77178518175460e7f3c942e457e47b2a02f5e5cc485f9e0e26c270a9c69ca"
+    },
+    "drivers/soc/qcom/rpm-smd-debug.c": {
+      "lineage_present": true,
+      "lineage_sha256": "4ca1f9dedf0bab800c92f030e427e7a0ae4b4c7df1fdae32dcaea3b04664f4f9",
+      "q10_present": true,
+      "q10_sha256": "452ecae137d3ce0e4eaf15f05caa1cb52e2f85045e92e031ebd5cab715b87ea2"
+    },
+    "drivers/soc/qcom/rpm_log.c": {
+      "lineage_present": true,
+      "lineage_sha256": "2e20bcf475f0d1502bf9677f134c1ec117fd15b34c7fe2bf69ccf47302f6e067",
+      "q10_present": true,
+      "q10_sha256": "8fffd2e5f381064a310bbb0c1940a0b6b51875e7eade06f3f6fc85595a324e91"
+    },
+    "drivers/soc/qcom/rpm_log.h": {
+      "lineage_present": true,
+      "lineage_sha256": "c524f20e3e70b29f161da115d4979371b5eab1bcf92bc1a8e1220db9b8a52e97",
+      "q10_present": true,
+      "q10_sha256": "6c49c817f2ff372747c85c163ce67714504b38b0cb7dbd37cff0a58c52ef2791"
+    },
+    "drivers/soc/qcom/rpm_master_stat.c": {
+      "lineage_present": true,
+      "lineage_sha256": "fbe314e2702a498f518b324bcc3d4e1ac753b6fc4a1dda5689942683573ec0e4",
+      "q10_present": true,
+      "q10_sha256": "86676f3e8d2ca64b37861e091f5cc0b637bc41aa10af30f8f1acd01bfd334b9f"
+    },
+    "drivers/soc/qcom/rpm_rail_stats.c": {
+      "lineage_present": true,
+      "lineage_sha256": "4fdb2744218b1649e00a646d8c4943fdbb3f97b1625181d5fe3176a957783f72",
+      "q10_present": true,
+      "q10_sha256": "d70cdc083f51c9386640c2deee503e66fbd0cded5bb28120854b04d96a1c764d"
+    },
+    "drivers/soc/qcom/rpm_rbcpr_stats_v2.c": {
+      "lineage_present": true,
+      "lineage_sha256": "037b78cb62e8b793b78da345438134e4116276115feb7f3ec680248ebf028b93",
+      "q10_present": true,
+      "q10_sha256": "ff1b5fa14c8c92aa4883ba82854d876f2e0ae0f307473dfff4452a46b51509e9"
+    },
+    "drivers/soc/qcom/rpm_stats.c": {
+      "lineage_present": true,
+      "lineage_sha256": "cd1f13c94d651386b2e75b345baad55b78188ddd18b9805ace77454ee0e8c576",
+      "q10_present": true,
+      "q10_sha256": "6ce22077f1491ac50fd41500387f7178f335deb2b909016a718741dcec87efbc"
+    },
+    "drivers/soc/qcom/system_stats.c": {
+      "lineage_present": true,
+      "lineage_sha256": "b5ce3670abf840880759eb0a9c3837d91a77c66210c889425cc4b52eaa9ca7bc",
+      "q10_present": true,
+      "q10_sha256": "1e7822f97ba57a78eefc19967e5f9f5d959ebcda34407145d03f6e8e2ad0000a"
+    }
+  },
+  "source_token_checks": {
+    "lineage": {
+      "drivers/soc/qcom/Kconfig": {
+        "config MSM_RPM_LOG": true,
+        "config MSM_RPM_STATS_LOG": true,
+        "depends on DEBUG_FS": true,
+        "depends on MSM_RPM_SMD": true
+      },
+      "drivers/soc/qcom/Makefile": {
+        "obj-$(CONFIG_MSM_RPM_LOG) += rpm_log.o": true,
+        "obj-$(CONFIG_MSM_RPM_STATS_LOG) += rpm_stats.o rpm_master_stat.o rpm_rail_stats.o system_stats.o": true
+      },
+      "drivers/soc/qcom/rpm-smd-debug.c": {
+        "debugfs_create_dir(\"rpm_send_msg\"": true,
+        "debugfs_create_file(\"message\"": true,
+        "msm_rpm_send_request": true
+      },
+      "drivers/soc/qcom/rpm_log.c": {
+        "0x%02X": true,
+        "MSM_RPM_LOG_HEAD": true,
+        "PRINTED_LENGTH": true,
+        "RECHECK_TIME": true,
+        "compatible = \"qcom,rpm-log\"": true,
+        "debugfs_create_file(\"rpm_log\"": true,
+        "iounmap": true,
+        "msm_rpm_log_file_read": true
+      },
+      "drivers/soc/qcom/rpm_master_stat.c": {
+        "active_cores": true,
+        "bringup_ack": true,
+        "bringup_req": true,
+        "debugfs_create_file(\"rpm_master_stats\"": true,
+        "last_sleep_transition_duration": true,
+        "numshutdowns": true,
+        "shutdown_req": true,
+        "wakeup_ind": true,
+        "wakeup_reason": true
+      },
+      "drivers/soc/qcom/rpm_rail_stats.c": {
+        "debugfs_create_file(\"rpm_rail_stats\"": true,
+        "msm_rpm_rail_stats_file_read": true
+      },
+      "drivers/soc/qcom/rpm_rbcpr_stats_v2.c": {
+        "debugfs_create_file(\"rpm_rbcpr\"": true,
+        "msm_rpmrbcpr_file_read": true
+      },
+      "drivers/soc/qcom/rpm_stats.c": {
+        "debugfs_create_file(\"rpm_heap\"": true,
+        "debugfs_create_file(\"rpm_stats\"": true,
+        "msm_rpmstats_file_read": true
+      },
+      "drivers/soc/qcom/system_stats.c": {
+        "debugfs_create_file(\"system_stats\"": true,
+        "ss_file_show": true
+      }
+    },
+    "q10": {
+      "drivers/soc/qcom/Kconfig": {
+        "config MSM_RPM_LOG": true,
+        "config MSM_RPM_STATS_LOG": true,
+        "depends on DEBUG_FS": true,
+        "depends on MSM_RPM_SMD": true
+      },
+      "drivers/soc/qcom/Makefile": {
+        "obj-$(CONFIG_MSM_RPM_LOG) += rpm_log.o": true,
+        "obj-$(CONFIG_MSM_RPM_STATS_LOG) += rpm_stats.o rpm_master_stat.o rpm_rail_stats.o system_stats.o": true
+      },
+      "drivers/soc/qcom/rpm-smd-debug.c": {
+        "debugfs_create_dir(\"rpm_send_msg\"": true,
+        "debugfs_create_file(\"message\"": true,
+        "msm_rpm_send_request": true
+      },
+      "drivers/soc/qcom/rpm_log.c": {
+        "0x%02X": true,
+        "MSM_RPM_LOG_HEAD": true,
+        "PRINTED_LENGTH": true,
+        "RECHECK_TIME": true,
+        "compatible = \"qcom,rpm-log\"": true,
+        "debugfs_create_file(\"rpm_log\"": true,
+        "iounmap": true,
+        "msm_rpm_log_file_read": true
+      },
+      "drivers/soc/qcom/rpm_master_stat.c": {
+        "active_cores": true,
+        "bringup_ack": true,
+        "bringup_req": true,
+        "debugfs_create_file(\"rpm_master_stats\"": true,
+        "last_sleep_transition_duration": true,
+        "numshutdowns": true,
+        "shutdown_req": true,
+        "wakeup_ind": true,
+        "wakeup_reason": true
+      },
+      "drivers/soc/qcom/rpm_rail_stats.c": {
+        "debugfs_create_file(\"rpm_rail_stats\"": true,
+        "msm_rpm_rail_stats_file_read": true
+      },
+      "drivers/soc/qcom/rpm_rbcpr_stats_v2.c": {
+        "debugfs_create_file(\"rpm_rbcpr\"": true,
+        "msm_rpmrbcpr_file_read": true
+      },
+      "drivers/soc/qcom/rpm_stats.c": {
+        "debugfs_create_file(\"rpm_heap\"": true,
+        "debugfs_create_file(\"rpm_stats\"": true,
+        "msm_rpmstats_file_read": true
+      },
+      "drivers/soc/qcom/system_stats.c": {
+        "debugfs_create_file(\"system_stats\"": true,
+        "ss_file_show": true
+      }
+    }
+  },
+  "surfaces": [
+    {
+      "config_enabled": true,
+      "config_flag": "CONFIG_MSM_RPM_LOG",
+      "debugfs_path": "/sys/kernel/debug/rpm_log",
+      "documented_decoder_in_tree": false,
+      "dtb_node": "qcom,rpm-log@200000",
+      "dtb_node_present": true,
+      "kind": "rpm_firmware_ulog",
+      "name": "rpm_log",
+      "no_write_fops_or_mmio_writes": true,
+      "peer_boot_tags_added_by_driver": false,
+      "raw_hex_output": true,
+      "read_only": true,
+      "same_boot_handoff_consumer_in_xnu": false
+    },
+    {
+      "can_prove_apss_reset": false,
+      "can_prove_glink_link_down_or_renegotiation": false,
+      "config_enabled": true,
+      "config_flag": "CONFIG_MSM_RPM_STATS_LOG",
+      "debugfs_path": "/sys/kernel/debug/rpm_master_stats",
+      "dtb_node": "qcom,rpm-master-stats@778150",
+      "dtb_node_present": true,
+      "fields": [
+        "active_cores",
+        "numshutdowns",
+        "shutdown_req",
+        "wakeup_ind",
+        "bringup_req",
+        "bringup_ack",
+        "wakeup_reason",
+        "last_sleep_transition_duration",
+        "last_wake_transition_duration",
+        "xo_count",
+        "xo_last_entered_at",
+        "xo_last_exited_at",
+        "xo_accumulated_duration"
+      ],
+      "kind": "rpm_master_statistics",
+      "name": "rpm_master_stats",
+      "same_boot_handoff_consumer_in_xnu": false,
+      "statistics_not_event_stream": true
+    },
+    {
+      "config_enabled": true,
+      "debugfs_path": "/sys/kernel/debug/rpm_stats",
+      "dtb_node_present": true,
+      "kind": "rpm_sleep_statistics",
+      "name": "rpm_stats",
+      "statistics_not_event_stream": true
+    },
+    {
+      "config_enabled": true,
+      "debugfs_path": "/sys/kernel/debug/system_stats",
+      "dtb_node_present": true,
+      "kind": "system_sleep_and_master_statistics",
+      "name": "system_stats",
+      "statistics_not_event_stream": true
+    },
+    {
+      "config_enabled": true,
+      "debugfs_path": "/sys/kernel/debug/rpm_rail_stats",
+      "dtb_node_present": true,
+      "kind": "rpm_rail_statistics",
+      "name": "rpm_rail_stats",
+      "statistics_not_event_stream": true
+    },
+    {
+      "config_enabled": true,
+      "debugfs_path": "/sys/kernel/debug/rpm_rbcpr",
+      "dtb_node_present": false,
+      "kind": "rpm_power_calibration_statistics",
+      "name": "rpm_rbcpr",
+      "statistics_not_event_stream": true
+    },
+    {
+      "debugfs_path": "/sys/kernel/debug/rpm_send_msg/message",
+      "kind": "write_only_rpm_request",
+      "name": "rpm_send_msg_message",
+      "read_only": false,
+      "reason": "S_IWUSR write-only node that submits an RPM request; explicitly excluded.",
+      "safe_for_this_audit": false
+    }
+  ]
+}

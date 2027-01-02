@@ -174,7 +174,7 @@ struct RpmReply {
     uint32_t item_count;
     bool has_message_id;
     bool remote_error;
-    char error_text[24];
+    char error_text[40];
 };
 
 static inline const char *rpmReplyParseStatusName(RpmReplyParseStatus status)
@@ -288,6 +288,46 @@ static inline RpmReply parseRpmV0Reply(const uint32_t *words,
     out.has_message_id = true;
     out.message_id = message_id;
     out.status = RpmReplyParseStatus::Ok;
+    return out;
+}
+
+// Shared expected-id judgement for a complete v0 reply payload.  This is the
+// single parser used by both the shared owner path and the W1 diagnostic path;
+// malformed payloads are never promoted to a matched/answered success.
+struct RpmReplyJudgement {
+    RpmReplyParseStatus status;
+    bool valid;
+    bool matched;
+    bool remote_error;
+    uint32_t message_id;
+    char error_text[40];
+};
+
+static inline RpmReplyJudgement judgeRpmV0Reply(
+        const uint32_t *words, uint32_t bytes, uint32_t expected_message_id)
+{
+    RpmReplyJudgement out;
+    memset(&out, 0, sizeof(out));
+    out.status = RpmReplyParseStatus::TooShort;
+    if (words == nullptr || bytes < 8u)
+        return out;
+    if ((bytes & 3u) != 0u) {
+        out.status = RpmReplyParseStatus::UnalignedLength;
+        return out;
+    }
+    const RpmReply reply = parseRpmV0Reply(words, bytes / 4u);
+    out.status = reply.status;
+    if (reply.status != RpmReplyParseStatus::Ok)
+        return out;
+    out.valid = true;
+    out.message_id = reply.message_id;
+    out.matched = expected_message_id != 0u &&
+                  reply.message_id == expected_message_id;
+    out.remote_error = reply.remote_error;
+    for (uint32_t i = 0u; i + 1u < sizeof(out.error_text); ++i) {
+        out.error_text[i] = reply.error_text[i];
+        if (out.error_text[i] == '\0') break;
+    }
     return out;
 }
 

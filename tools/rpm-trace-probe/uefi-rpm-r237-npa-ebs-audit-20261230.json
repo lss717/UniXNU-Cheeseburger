@@ -1,0 +1,901 @@
+{
+  "schema": 1,
+  "kind": "cheeseburger-rpm-r237-npa-ebs-observability-audit",
+  "round": "R2.37",
+  "date": "2026-12-30",
+  "scope": "offline local-file audit and capture-contract design; no device, packaging, firmware/runtime edit, MMIO, or RPM/SCM/SSR request",
+  "inputs": {
+    "r233_audit": {
+      "path": "tools/rpm-trace-probe/uefi-rpm-r233-audit-20261230.json",
+      "sha256": "4362de07b1be7e97c304bc53276b233b7b0809b28b11ce89fa27c007edbbe987"
+    },
+    "A_main_fd": {
+      "path": "img/ab-runs/r231b-uefi-main-ab-20261231/A-main/MSM8998PKG_UEFI.fd",
+      "bytes": 6291456,
+      "sha256": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182",
+      "expected_sha256": "d5b4390fcc6c0aadb6f34ff7e21b7ad8a1b2ac57f853dfa13484ef8936847182"
+    }
+  },
+  "actual_A_identity": {
+    "fd_sha256_matches": true,
+    "modules": {
+      "DxeCore": {
+        "path": "E:/WindowsData/Project/ios16/img/ab-runs/r233-uefi-rpm-handoff-audit-20261230/extracted/A/DxeCore.efi",
+        "bytes": 344064,
+        "sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+        "expected_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+        "sha256_matches": true,
+        "expected_size": 344064,
+        "size_matches": true,
+        "pe": {
+          "machine": 43620,
+          "entry_rva": 10240,
+          "preferred_image_base": 0,
+          "size_of_image": 344064,
+          "sections": [
+            {
+              "name": ".text",
+              "virtual_size": 212992,
+              "virtual_address": 4096,
+              "raw_size": 212992,
+              "raw_pointer": 4096,
+              "rva_end": 217088
+            },
+            {
+              "name": ".data",
+              "virtual_size": 122880,
+              "virtual_address": 217088,
+              "raw_size": 122880,
+              "raw_pointer": 217088,
+              "rva_end": 339968
+            },
+            {
+              "name": ".reloc",
+              "virtual_size": 4096,
+              "virtual_address": 339968,
+              "raw_size": 4096,
+              "raw_pointer": 339968,
+              "rva_end": 344064
+            }
+          ]
+        },
+        "probes": [
+          {
+            "rva": "0x2bc0",
+            "expected_hex": "fd7bbda9",
+            "actual_hex": "fd7bbda9",
+            "matches": true,
+            "meaning": "CoreExitBootServices entry"
+          },
+          {
+            "rva": "0x2bdc",
+            "expected_hex": "e1050094",
+            "actual_hex": "e1050094",
+            "matches": true,
+            "meaning": "pre-EBS notification call"
+          },
+          {
+            "rva": "0x2bf8",
+            "expected_hex": "ea250094",
+            "actual_hex": "ea250094",
+            "matches": true,
+            "meaning": "CoreTerminateMemoryMap call"
+          },
+          {
+            "rva": "0x2c18",
+            "expected_hex": "d2050094",
+            "actual_hex": "d2050094",
+            "matches": true,
+            "meaning": "gEfiEventExitBootServicesGuid notification call"
+          },
+          {
+            "rva": "0x4130",
+            "expected_hex": "fd7bbba9",
+            "actual_hex": "fd7bbba9",
+            "matches": true,
+            "meaning": "CoreDispatchEventNotifies entry"
+          },
+          {
+            "rva": "0x41c0",
+            "expected_hex": "288742a9",
+            "actual_hex": "288742a9",
+            "matches": true,
+            "meaning": "loads NotifyFunction and NotifyContext from IEVENT"
+          },
+          {
+            "rva": "0x41c4",
+            "expected_hex": "e00319aa",
+            "actual_hex": "e00319aa",
+            "matches": true,
+            "meaning": "passes event as first argument"
+          },
+          {
+            "rva": "0x41c8",
+            "expected_hex": "00013fd6",
+            "actual_hex": "00013fd6",
+            "matches": true,
+            "meaning": "indirect callback invocation"
+          },
+          {
+            "rva": "0x41cc",
+            "expected_hex": "e00314aa",
+            "actual_hex": "e00314aa",
+            "matches": true,
+            "meaning": "first instruction after callback returns"
+          },
+          {
+            "rva": "0x4360",
+            "expected_hex": "fd7bbba9",
+            "actual_hex": "fd7bbba9",
+            "matches": true,
+            "meaning": "CoreNotifySignalList entry"
+          },
+          {
+            "rva": "0x40f0",
+            "expected_hex": "1f041872",
+            "actual_hex": "1f041872",
+            "matches": true,
+            "meaning": "CoreCreateEventEx entry"
+          },
+          {
+            "rva": "0x42b0",
+            "expected_hex": "fd7bbea9",
+            "actual_hex": "fd7bbea9",
+            "matches": true,
+            "meaning": "CoreNotifyEvent entry"
+          }
+        ],
+        "probes_match": true,
+        "ebs_observation_anchors": {
+          "CoreExitBootServices": "0x2bc0",
+          "EBS_group_notify_call": "0x2c18",
+          "CoreDispatchEventNotifies": "0x4130",
+          "notify_load": "0x41c0",
+          "notify_call": "0x41c8",
+          "notify_return": "0x41cc",
+          "CoreNotifySignalList": "0x4360",
+          "CoreCreateEventEx": "0x40f0",
+          "CoreNotifyEvent": "0x42b0"
+        },
+        "r233_ffs_guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+        "r233_ffs_offset_in_decompressed_blob": 1008,
+        "r233_pe_bytes": 344064,
+        "r233_pe_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9",
+        "r233_identity_matches_extracted": true
+      },
+      "GlinkDxe": {
+        "path": "E:/WindowsData/Project/ios16/img/ab-runs/r233-uefi-rpm-handoff-audit-20261230/binaries/GlinkDxe.efi",
+        "bytes": 49152,
+        "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+        "expected_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+        "sha256_matches": true,
+        "expected_size": 49152,
+        "size_matches": true,
+        "pe": {
+          "machine": 43620,
+          "entry_rva": 4440,
+          "preferred_image_base": 0,
+          "size_of_image": 49152,
+          "sections": [
+            {
+              "name": ".text",
+              "virtual_size": 32768,
+              "virtual_address": 4096,
+              "raw_size": 32768,
+              "raw_pointer": 4096,
+              "rva_end": 36864
+            },
+            {
+              "name": ".data",
+              "virtual_size": 8192,
+              "virtual_address": 36864,
+              "raw_size": 8192,
+              "raw_pointer": 36864,
+              "rva_end": 45056
+            },
+            {
+              "name": ".reloc",
+              "virtual_size": 4096,
+              "virtual_address": 45056,
+              "raw_size": 4096,
+              "raw_pointer": 45056,
+              "rva_end": 49152
+            }
+          ]
+        },
+        "probes": [],
+        "probes_match": true,
+        "callback": {
+          "rva": "0x4c18",
+          "section": ".text",
+          "inside_text": true,
+          "runtime_address_rule": "ImageBase + 0x4c18"
+        },
+        "r233_ffs_guid": "7942A7EB-B7D5-4E2E-B908-831E4DE55B58",
+        "r233_ffs_offset_in_decompressed_blob": 1301568,
+        "r233_pe_bytes": 49152,
+        "r233_pe_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+        "r233_identity_matches_extracted": true
+      },
+      "NpaDxe": {
+        "path": "E:/WindowsData/Project/ios16/img/ab-runs/r233-uefi-rpm-handoff-audit-20261230/binaries/NpaDxe.efi",
+        "bytes": 110592,
+        "sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+        "expected_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+        "sha256_matches": true,
+        "expected_size": 110592,
+        "size_matches": true,
+        "pe": {
+          "machine": 43620,
+          "entry_rva": 4440,
+          "preferred_image_base": 0,
+          "size_of_image": 110592,
+          "sections": [
+            {
+              "name": ".text",
+              "virtual_size": 94208,
+              "virtual_address": 4096,
+              "raw_size": 94208,
+              "raw_pointer": 4096,
+              "rva_end": 98304
+            },
+            {
+              "name": ".data",
+              "virtual_size": 8192,
+              "virtual_address": 98304,
+              "raw_size": 8192,
+              "raw_pointer": 98304,
+              "rva_end": 106496
+            },
+            {
+              "name": ".reloc",
+              "virtual_size": 4096,
+              "virtual_address": 106496,
+              "raw_size": 4096,
+              "raw_pointer": 106496,
+              "rva_end": 110592
+            }
+          ]
+        },
+        "probes": [
+          {
+            "rva": "0xdc84",
+            "expected_hex": "8b000094",
+            "actual_hex": "8b000094",
+            "matches": true,
+            "meaning": "initialization calls 0xdeb0"
+          },
+          {
+            "rva": "0xdc88",
+            "expected_hex": "600600f9",
+            "actual_hex": "600600f9",
+            "matches": true,
+            "meaning": "stores allocated context at NpaDxe+0x18c00"
+          },
+          {
+            "rva": "0xdeb0",
+            "expected_hex": "f657bda9",
+            "actual_hex": "f657bda9",
+            "matches": true,
+            "meaning": "single rpm_mq context allocator entry"
+          },
+          {
+            "rva": "0xdec0",
+            "expected_hex": "00058052",
+            "actual_hex": "00058052",
+            "matches": true,
+            "meaning": "context allocation size 0x28"
+          },
+          {
+            "rva": "0xdee4",
+            "expected_hex": "e8030032",
+            "actual_hex": "e8030032",
+            "matches": true,
+            "meaning": "initializes next message id to 1"
+          },
+          {
+            "rva": "0xdeec",
+            "expected_hex": "680200b9",
+            "actual_hex": "680200b9",
+            "matches": true,
+            "meaning": "stores next message id at context+0"
+          },
+          {
+            "rva": "0xdef0",
+            "expected_hex": "13080094",
+            "actual_hex": "13080094",
+            "matches": true,
+            "meaning": "allocates list header via 0xff3c"
+          },
+          {
+            "rva": "0xdf14",
+            "expected_hex": "0a080094",
+            "actual_hex": "0a080094",
+            "matches": true,
+            "meaning": "allocates node for initial free list"
+          },
+          {
+            "rva": "0xdf48",
+            "expected_hex": "24080094",
+            "actual_hex": "24080094",
+            "matches": true,
+            "meaning": "appends preallocated node to free list"
+          },
+          {
+            "rva": "0x1201c",
+            "expected_hex": "f44fbea9",
+            "actual_hex": "f44fbea9",
+            "matches": true,
+            "meaning": "Npa allocation wrapper entry"
+          },
+          {
+            "rva": "0x1203c",
+            "expected_hex": "23040094",
+            "actual_hex": "23040094",
+            "matches": true,
+            "meaning": "Npa allocation wrapper calls 0x130c8"
+          },
+          {
+            "rva": "0x1206c",
+            "expected_hex": "600000b4",
+            "actual_hex": "600000b4",
+            "matches": true,
+            "meaning": "Npa free wrapper entry"
+          },
+          {
+            "rva": "0x12074",
+            "expected_hex": "1c040014",
+            "actual_hex": "1c040014",
+            "matches": true,
+            "meaning": "Npa free wrapper branches to 0x130e4"
+          },
+          {
+            "rva": "0x130cc",
+            "expected_hex": "28ad47f9",
+            "actual_hex": "28ad47f9",
+            "matches": true,
+            "meaning": "OSAL allocation methods loaded through 0x18f58"
+          },
+          {
+            "rva": "0x130d4",
+            "expected_hex": "024940f9",
+            "actual_hex": "024940f9",
+            "matches": true,
+            "meaning": "allocation method +0x90"
+          },
+          {
+            "rva": "0x130e8",
+            "expected_hex": "28ad47f9",
+            "actual_hex": "28ad47f9",
+            "matches": true,
+            "meaning": "OSAL free methods loaded through 0x18f58"
+          },
+          {
+            "rva": "0x130f0",
+            "expected_hex": "014d40f9",
+            "actual_hex": "014d40f9",
+            "matches": true,
+            "meaning": "free method +0x98"
+          },
+          {
+            "rva": "0x12fb4",
+            "expected_hex": "f44fbea9",
+            "actual_hex": "f44fbea9",
+            "matches": true,
+            "meaning": "LocateProtocol helper for non-standard GUID 0xae37b942..."
+          },
+          {
+            "rva": "0x12fd4",
+            "expected_hex": "00000391",
+            "actual_hex": "00000391",
+            "matches": true,
+            "meaning": "GUID pointer to 0x180c0"
+          },
+          {
+            "rva": "0x12fdc",
+            "expected_hex": "28a140f9",
+            "actual_hex": "28a140f9",
+            "matches": true,
+            "meaning": "loads gBS LocateProtocol"
+          },
+          {
+            "rva": "0x12fe0",
+            "expected_hex": "00013fd6",
+            "actual_hex": "00013fd6",
+            "matches": true,
+            "meaning": "calls LocateProtocol"
+          },
+          {
+            "rva": "0xe00c",
+            "expected_hex": "fa67bba9",
+            "actual_hex": "fa67bba9",
+            "matches": true,
+            "meaning": "rpm_mq post/create request path"
+          },
+          {
+            "rva": "0xe088",
+            "expected_hex": "b7660029",
+            "actual_hex": "b7660029",
+            "matches": true,
+            "meaning": "stores msg_id and set/type into node+0/+4"
+          },
+          {
+            "rva": "0xe08c",
+            "expected_hex": "b6520129",
+            "actual_hex": "b6520129",
+            "matches": true,
+            "meaning": "stores resource and id into node+8/+c"
+          },
+          {
+            "rva": "0xe0a0",
+            "expected_hex": "1f080071",
+            "actual_hex": "1f080071",
+            "matches": true,
+            "meaning": "compares context+0x10 count with 2"
+          },
+          {
+            "rva": "0xe0d0",
+            "expected_hex": "600e40f9",
+            "actual_hex": "600e40f9",
+            "matches": true,
+            "meaning": "loads context+0x18 holding-list pointer"
+          },
+          {
+            "rva": "0xe0d8",
+            "expected_hex": "c0070094",
+            "actual_hex": "c0070094",
+            "matches": true,
+            "meaning": "appends deferred node to holding list"
+          },
+          {
+            "rva": "0xe0e0",
+            "expected_hex": "e00313aa",
+            "actual_hex": "e00313aa",
+            "matches": true,
+            "meaning": "forwards immediate request to send path"
+          },
+          {
+            "rva": "0xe17c",
+            "expected_hex": "600a40f9",
+            "actual_hex": "600a40f9",
+            "matches": true,
+            "meaning": "send path loads context+0x10 list pointer"
+          },
+          {
+            "rva": "0xe180",
+            "expected_hex": "96070094",
+            "actual_hex": "96070094",
+            "matches": true,
+            "meaning": "send path appends node to context+0x10 list"
+          },
+          {
+            "rva": "0xe280",
+            "expected_hex": "f44fbea9",
+            "actual_hex": "f44fbea9",
+            "matches": true,
+            "meaning": "drains holding list while context+0x10 count <= 1"
+          },
+          {
+            "rva": "0xe29c",
+            "expected_hex": "600e40f9",
+            "actual_hex": "600e40f9",
+            "matches": true,
+            "meaning": "drain path loads context+0x18 list"
+          },
+          {
+            "rva": "0xe2a8",
+            "expected_hex": "600a40f9",
+            "actual_hex": "600a40f9",
+            "matches": true,
+            "meaning": "drain path reads context+0x10 count"
+          },
+          {
+            "rva": "0xe2c4",
+            "expected_hex": "f44fbea9",
+            "actual_hex": "f44fbea9",
+            "matches": true,
+            "meaning": "lookup/wait path searches +0x08/+0x10/+0x18"
+          },
+          {
+            "rva": "0xe31c",
+            "expected_hex": "f85fbca9",
+            "actual_hex": "f85fbca9",
+            "matches": true,
+            "meaning": "wait helper for one list/msg_id"
+          },
+          {
+            "rva": "0xe3b0",
+            "expected_hex": "c8624cb9",
+            "actual_hex": "c8624cb9",
+            "matches": true,
+            "meaning": "loads waiter-activity counter 0x18c60"
+          },
+          {
+            "rva": "0xe3bc",
+            "expected_hex": "c9620cb9",
+            "actual_hex": "c9620cb9",
+            "matches": true,
+            "meaning": "increments waiter counter before wait callback"
+          },
+          {
+            "rva": "0xe3f4",
+            "expected_hex": "ca624cb9",
+            "actual_hex": "ca624cb9",
+            "matches": true,
+            "meaning": "reloads waiter counter after wait"
+          },
+          {
+            "rva": "0xe418",
+            "expected_hex": "cb620cb9",
+            "actual_hex": "cb620cb9",
+            "matches": true,
+            "meaning": "decrements waiter counter after wait"
+          },
+          {
+            "rva": "0xe454",
+            "expected_hex": "f657bda9",
+            "actual_hex": "f657bda9",
+            "matches": true,
+            "meaning": "completion handler entry"
+          },
+          {
+            "rva": "0xe50c",
+            "expected_hex": "1b070094",
+            "actual_hex": "1b070094",
+            "matches": true,
+            "meaning": "removes matched node from context+0x10"
+          },
+          {
+            "rva": "0xe530",
+            "expected_hex": "d6010034",
+            "actual_hex": "d6010034",
+            "matches": true,
+            "meaning": "branches on matched node being sending-list head"
+          },
+          {
+            "rva": "0xe534",
+            "expected_hex": "e00313aa",
+            "actual_hex": "e00313aa",
+            "matches": true,
+            "meaning": "in-order completion calls retire 0xe680"
+          },
+          {
+            "rva": "0xe540",
+            "expected_hex": "600640f9",
+            "actual_hex": "600640f9",
+            "matches": true,
+            "meaning": "in-order path loads +0x08 completed list"
+          },
+          {
+            "rva": "0xe568",
+            "expected_hex": "600640f9",
+            "actual_hex": "600640f9",
+            "matches": true,
+            "meaning": "out-of-order path loads +0x08 list"
+          },
+          {
+            "rva": "0xe5b4",
+            "expected_hex": "600640f9",
+            "actual_hex": "600640f9",
+            "matches": true,
+            "meaning": "out-of-order path appends to +0x08"
+          },
+          {
+            "rva": "0xe680",
+            "expected_hex": "f44fbea9",
+            "actual_hex": "f44fbea9",
+            "matches": true,
+            "meaning": "rpm_retire_msg entry"
+          },
+          {
+            "rva": "0xe6dc",
+            "expected_hex": "801240f9",
+            "actual_hex": "801240f9",
+            "matches": true,
+            "meaning": "retire path loads free-list pointer context+0x20"
+          },
+          {
+            "rva": "0xe6ec",
+            "expected_hex": "3b060014",
+            "actual_hex": "3b060014",
+            "matches": true,
+            "meaning": "retire path appends zeroed node to free list"
+          },
+          {
+            "rva": "0xffd0",
+            "expected_hex": "000440b9",
+            "actual_hex": "000440b9",
+            "matches": true,
+            "meaning": "list count helper reads u32 at list+4"
+          },
+          {
+            "rva": "0xffd8",
+            "expected_hex": "080840f9",
+            "actual_hex": "080840f9",
+            "matches": true,
+            "meaning": "list append helper"
+          },
+          {
+            "rva": "0x10014",
+            "expected_hex": "e80300aa",
+            "actual_hex": "e80300aa",
+            "matches": true,
+            "meaning": "list pop-head helper"
+          },
+          {
+            "rva": "0x10178",
+            "expected_hex": "e80300aa",
+            "actual_hex": "e80300aa",
+            "matches": true,
+            "meaning": "list remove-current helper"
+          }
+        ],
+        "probes_match": true,
+        "callback": {
+          "rva": "0x1548",
+          "section": ".text",
+          "inside_text": true,
+          "runtime_address_rule": "ImageBase + 0x1548"
+        },
+        "mq_globals": {
+          "mq_context_pointer_rva": "0x18c00",
+          "mq_context_pointer_section": ".data",
+          "waiter_activity_rva": "0x18c60",
+          "waiter_activity_section": ".data"
+        },
+        "r233_ffs_guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+        "r233_ffs_offset_in_decompressed_blob": 1432760,
+        "r233_pe_bytes": 110592,
+        "r233_pe_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+        "r233_identity_matches_extracted": true
+      }
+    },
+    "static_identity_and_probe_match": true,
+    "r233_pe_identity_matches": true,
+    "runtime_image_base": "unknown: existing A COM does not record loaded addresses; same-boot probe must capture ImageBase"
+  },
+  "npa_rpm_mq_lifecycle": {
+    "initialization": {
+      "global_context_pointer_rva": "0x18c00",
+      "allocator_entry": "0xdeb0",
+      "allocator_call_site": "0xdc84 in NpaDxe init 0xdb58",
+      "entry_call_to_init": "0x15f0 -> 0xdb58",
+      "single_context": true,
+      "context_allocation": "0x28 bytes; +0x00 next msg id initialized to 1; +0x08/+0x10/+0x18/+0x20 are DList pointers",
+      "list_header_allocation": "four 0x18-byte headers; +0x00 link offset 0x20, +0x04 u32 count, +0x08 head, +0x10 tail",
+      "preallocated_free_nodes": 50,
+      "free_list_overflow": "0xe00c allocates another 0x28 node when free list is empty; 50 is not a hard cap"
+    },
+    "node": {
+      "size": "0x28",
+      "fields": {
+        "+0x00": "message id (u32)",
+        "+0x04": "set/type (u32, observed 0..2)",
+        "+0x08": "resource id (u32)",
+        "+0x0c": "id (u32)",
+        "+0x10": "state/vector pointer",
+        "+0x18": "completion/waiter object pointer",
+        "+0x20": "DList linkage"
+      }
+    },
+    "queues": [
+      {
+        "context_field": "+0x18",
+        "name": "holding",
+        "count_at": "list+0x04",
+        "producer": "0xe00c: set==0 and count(+0x10)>=2",
+        "consumer": "0xe280 -> 0xe7f4 pop -> 0xe164",
+        "meaning": "created but deferred before submission"
+      },
+      {
+        "context_field": "+0x10",
+        "name": "in_flight",
+        "count_at": "list+0x04",
+        "producer": "0xe164 appends before send",
+        "consumer": "0xe454 removes at 0xe50c; head retires at 0xe680; non-head enters +0x08",
+        "meaning": "submitted or queued for transport and not yet completed/reassigned"
+      },
+      {
+        "context_field": "+0x08",
+        "name": "completed_unretired",
+        "count_at": "list+0x04",
+        "producer": "0xe454 out-of-order completion path appends",
+        "consumer": "0xe540..0xe668 retires when predecessor window permits",
+        "meaning": "response completed but object not yet retired"
+      },
+      {
+        "context_field": "+0x20",
+        "name": "free",
+        "count_at": "list+0x04",
+        "producer": "0xdeb0 preallocates 50; 0xe680 appends retired nodes",
+        "consumer": "0xe00c pops; empty free list allocates a new node",
+        "meaning": "recycled objects, not requests"
+      }
+    ],
+    "transitions": [
+      "new node: holding (+0x18) when set==0 and count(+0x10)>=2, else sending (+0x10)",
+      "holding -> sending: 0xe280 when count(+0x10)<=1, 0xe7f4 pops, 0xe164 appends",
+      "sending -> completion: 0xe454 removes matched node at 0xe50c; head retires via 0xe680; non-head inserts +0x08",
+      "completed_unretired -> free: 0xe540..0xe668 retires eligible objects via 0xe680",
+      "retired node -> free list (+0x20), never freed by rpm_mq"
+    ],
+    "double_count": "no double count at rest: node removed from source list before target insertion; transient gap during move is possible",
+    "context_instances": "one per loaded NpaDxe instance; one global pointer 0x18c00 and one allocator call at 0xdc84; DxeCore should require exactly one verified NpaDxe image",
+    "lifetime": "context and list headers are allocated at init and never freed by rpm_mq/retire; 0x1548 callback only closes Glink and uninstalls protocols; it does not cleanup/free MQ",
+    "waiter_counter": "NpaDxe+0x18c60 increments before and decrements after the wait callback at 0xe31c; it is active waiter depth, not pending count",
+    "directly_measurable_if_heap_verified": [
+      "u32 count at each DList header +0x04",
+      "next msg id at context+0x00",
+      "waiter activity at NpaDxe+0x18c60"
+    ],
+    "inference_only": [
+      "queue role meanings from static branch and log analysis",
+      "holding or in_flight node implies unfinished NPA request at that instant",
+      "completed_unretired means remote completion observed, object not retired"
+    ],
+    "allocation_backend": {
+      "observed": "Npa wrappers 0x1201c/0x1206c dispatch through a service table at NpaDxe+0x18f58 methods +0x90/+0x98; gBS is separately at +0x189c8",
+      "locate_protocol_guid": "ae37b942-457f-4c91-a196-d9669fd347a3 (NpaDxe+0x180c0)",
+      "provider_identity": "unknown: GUID/provider is absent from the rebuildable EDK2/common tree excerpt and not identified in A audit",
+      "consequence": "a generic DxeCore CoreAllocatePool hook may not observe these objects; validate the OSAL provider first; until then do not dereference NpaDxe+0x18c00"
+    },
+    "not_available": [
+      "internal close return status from a DxeCore callback boundary",
+      "message identity/payload without walking nodes",
+      "remote RPM state, AP FIFO last writer, or global exclusion"
+    ],
+    "sum_policy": "report holding/in_flight/completed_unretired/free separately; do not sum when any component is unknown; unavailable count is 0xffffffff, never zero"
+  },
+  "dxecore_isolated_build_smoke": {
+    "performed": "yes, isolated Mac APFS clone of the fixed EDK2/source inputs",
+    "result": "compile-only pass (not booted, not packaged, not equivalent to A)",
+    "source_root": "/Users/lss/ios16/r237-dxecore-probe-59xx/edk2-msm8998-186b2512",
+    "build_command": "build -s -n 0 -a AARCH64 -t CLANG38 -p Platforms/Msm8998Pkg/Device/oneplus/cheeseburger/cheeseburger.dsc -m MdeModulePkg/Core/Dxe/DxeMain.inf -b DEBUG",
+    "built_dxecore_bytes": 344064,
+    "built_dxecore_sha256": "018e7d4a9c3fe27561558164ca0e926379aa42992c17f609dd96f771e44f53b7",
+    "build_log": "img/ab-runs/r237-npa-ebs-audit-20261230/r237-dxecore-build.log",
+    "build_log_sha256": "9784d027af1a2a3807e0770c1ab1b86a182ab77e683ec36ba92c3fff00772801",
+    "what_it_proves": "the reviewed capture core compiles into the exact rebuildable DxeCore source as AArch64 C and the callback/exit hook locations remain buildable in an isolated tree",
+    "limit": "it does not prove runtime MQ readability or append a bootable observer; no binary is included or booted"
+  },
+  "dxecore_passive_observation": {
+    "static_proof_all_matches": true,
+    "identity_links_match": true,
+    "source_contract": {
+      "CoreExitBootServices": "MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c:759-804",
+      "CoreDispatchEventNotifies": "MdeModulePkg/Core/Dxe/Event/Event.c:152-196, callback call at binary 0x41c8",
+      "CoreNotifySignalList": "MdeModulePkg/Core/Dxe/Event/Event.c:238-257",
+      "CoreCreateEventEx": "MdeModulePkg/Core/Dxe/Event/Event.c:398-500",
+      "EDK2_revision": "e7aac7fc137e247edad22f7ee53b9a1fba227397",
+      "DxeCore_actual_A_sha256": "0d29db8c1de2067c01a20f25ee3cc2a22c94cf1142abf009f7c97ee55cdc92c9"
+    },
+    "actual_A_callback_contract": {
+      "event_group": "27ABF055-B1B8-4C26-8048-748F37BAA2DF",
+      "npa_callback_rva": "0x1548",
+      "npa_action": "calls 0xddc0 -> Glink protocol close, ignores status, then tail-branches to UninstallMultipleProtocolInterfaces",
+      "npa_reads_mq_in_callback": false,
+      "npa_waits_for_drain": false,
+      "glink_callback_rva": "0x4c18",
+      "glink_action": "APSS glink_ssr open/wait/txv/poll sequence",
+      "static_expected_order": "NPA 0x1548 before GLINK 0x4c18 under APRIORI order and same-TPL reverse registration",
+      "runtime_order": "unknown; capture must record actual observer sequence rather than enforce static expectation"
+    },
+    "feasibility": {
+      "npa_callback_boundary": {
+        "status": "feasible-offline-contract",
+        "how": "wrap CoreDispatchEventNotifies immediately before 0x41c8 and after return at 0x41cc",
+        "can_observe": [
+          "callback entry/return",
+          "actual callback order",
+          "observer sequence and monotonic tick"
+        ],
+        "cannot_observe": [
+          "NpaDxe internal close return",
+          "queue contents",
+          "last FIFO access"
+        ]
+      },
+      "image_identity_and_callback_address": {
+        "status": "feasible-with-runtime-record",
+        "how": "record actual ImageBase at load, verify exact A PE hash/range, compare callback with ImageBase+0x1548 or +0x4c18",
+        "static_proof": "actual A NpaDxe/GlinkDxe PE hashes, sizes, section ranges, callbacks and MQ pointer offsets are in this report",
+        "missing_runtime_value": "actual A-main same-boot loaded ImageBase values are not in existing A COM logs; the probe must record them"
+      },
+      "npa_mq_counts": {
+        "status": "blocked-until-allocator-backend-and-provenance-validated",
+        "how": "first identify the provider of GUID ae37b942-457f-4c91-a196-d9669fd347a3 used by NpaDxe+0x18f58; if its allocation path reaches DxeCore CoreAllocatePool, add a passive live-allocation registry and accept only context/list pointers matching live entries; otherwise instrument that provider explicitly",
+        "why_blocked_now": "MQ context/lists are heap objects reached through NpaDxe+0x18c00; Npa wrappers use OSAL methods at NpaDxe+0x18f58 (+0x90 alloc, +0x98 free), not directly the gBS pointer at +0x189c8. The GUID/provider is not identified in the rebuildable EDK2 source excerpt; generic Boot Services has no non-destructive ownership query, and dereferencing an unvalidated pointer is forbidden",
+        "fallback_if_no_registry": "record callback boundaries only and mark every count unknown; do not dereference NpaDxe+0x18c00"
+      },
+      "npa_close_status": {
+        "status": "not-visible-from-dxecore-boundary",
+        "how_to_get": "requires hooking Glink protocol close or NpaDxe 0x1550/0x1554; NPA callback discards return status"
+      },
+      "queue_drain": {
+        "status": "not-proven-by-empty-snapshot",
+        "why": "empty local lists at one post-callback sample do not prove remote RPM reset, absence of another writer, or atomicity"
+      },
+      "last_access_and_global_exclusion": {
+        "status": "requires-external-trace-or-contract",
+        "why": "DxeCore callback instrumentation cannot see XPU/SMMU/bus writes or an independent predecessor release"
+      }
+    },
+    "required_fail_closed_checks": [
+      "record only after expected A FD/module hash policy matches",
+      "capture actual ImageBase and verify callback == ImageBase+callback_rva",
+      "verify live context/list allocations through DxeCore allocator provenance before dereference",
+      "without provenance, record boundary only and mark counts unknown",
+      "do not assume NPA-before-GLINK order; record actual sequence",
+      "do not treat callback return or zero counts as drain/reset/exclusion"
+    ],
+    "latest_safe_sample_if_after_unreadable": "NPA_BEFORE is the last valid queue sample; never relabel it as NPA_AFTER. Current A does not unload NpaDxe or free MQ in callback, but after-callback access still requires a validated allocation registry; otherwise unknown. Alternative: a reviewed NpaDxe hook at 0x1554 or a provider-specific allocation/count hook, neither present in current A."
+  },
+  "same_boot_capture_contract": {
+    "record_header": "RpmEbsCapture.h: 4608 B total, 256 B header, 128 B event, 32 events, 4 attempts, magic REBS v1, trailing CRC32",
+    "fields": [
+      "boot nonce",
+      "EBS attempt",
+      "sequence",
+      "monotonic tick",
+      "stage",
+      "flags/valid bits",
+      "failure reason",
+      "image base/callback",
+      "validated MQ context",
+      "four first/confirmation counts",
+      "waiter activity",
+      "message-id next"
+    ],
+    "stages": [
+      "ATTEMPT_BEGIN",
+      "NPA_BEFORE",
+      "NPA_AFTER",
+      "GLINK_BEFORE",
+      "GLINK_AFTER",
+      "EBS_SUCCESS or EBS_FAILED"
+    ],
+    "allocation": "preallocate the 4608-byte record in runtime-preserved memory before final memory map; callback path does no allocation and no Boot Services call",
+    "handoff": "DxeCore seals after EBS group dispatch; DarwinBoot obtains the preallocated reference before ExitBootServices, reads/validates after EBS and copies to unixnu,rpm-ebs-capture-v1; XNU repeats CRC/nonce/image/stage validation",
+    "failure_handling": "missing/unsealed/cross-boot/flaky/invalid-context samples produce blockers and unknown counts; never zero substitution",
+    "cannot_prove": [
+      "remote RPM reset",
+      "RPM-side cleanup writer",
+      "predecessor last access",
+      "global AP FIFO exclusion"
+    ]
+  },
+  "one_minimal_validation": {
+    "goal": "on a reviewed isolated DxeCore A variant, get one sealed record with stable NPA_BEFORE/NPA_AFTER counts, actual callback order and image bases",
+    "can_rule_out_if_empty": "holding=0/in_flight=0/completed_unretired=0 at the post-NPA instant under validated context rules out those local queued states at that boundary",
+    "can_detect_if_nonempty": "nonzero holding/in_flight/completed_unretired at NPA_AFTER refutes local queue-empty assumptions and stops",
+    "cannot_rule_out": [
+      "node in transient list move",
+      "remote RPM reset",
+      "another AP FIFO writer",
+      "last access after callback"
+    ],
+    "stop_conditions": [
+      "image/allocator provenance mismatch",
+      "cross-boot or unsealed record",
+      "missing callback or interleaved order",
+      "two-read count mismatch",
+      "NPA_AFTER unfinished/completed-unretired/waiter nonzero",
+      "pointer validation failure"
+    ],
+    "rollback": "RAM-only A preview image, no flash; on failure return to previous A/Android and keep R3/production closed"
+  },
+  "gates": {
+    "device_test_ready": false,
+    "capture_prototype_host_test_required": true,
+    "actual_order_observed": false,
+    "npa_queue_drain_proven": false,
+    "rpm_remote_reset_proven": false,
+    "fifo_global_exclusion_proven": false,
+    "production_enabled": false,
+    "r3_enabled": false
+  },
+  "answer": {
+    "can_collect_effectively": "not with unmodified DxeCore alone; callback boundaries/order are feasible, MQ counts need a reviewed allocator-provenance hook",
+    "next_action": "compile and run the isolated DxeCore observer prototype, then one RAM-only A test with a sealed same-boot record; no RPM write or production gate change"
+  }
+}

@@ -42,7 +42,7 @@
   "pinned_files": {
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h": "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h": "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
-    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+    "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h": "ff357391949f1b098e11960bd37df12d605106612bc7a5a0ab6a0504a78ea50c",
     "drivers/CheeseburgerInput/CheeseburgerSharedRpmOwnerCore.h": "ff0b0490831ab211319c94dcce8b06d11d3b5e2bede084abca4f7345999ede63",
     "tests/macos/cheeseburger_shared_rpm_owner_core.cpp": "bdecc1dd85cc3b75e6fce6f809c993145eb6926f1ee25e703211ebec09c8357a"
   },

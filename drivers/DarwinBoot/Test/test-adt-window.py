@@ -15,6 +15,9 @@ preamble = '''
 #include <string.h>
 #include "WindowSize.h"
 #include "RpmObservation.h"
+#include "RpmEbsCapture.h"
+#include "RpmEbsStatus.h"
+#include "RpmDebugCalibrationRecord.h"
 #define DARWIN_INPUT_COUNT 2
 #define DARWIN_INPUT_RECORD_SIZE 32
 typedef uint8_t UINT8; typedef uint32_t UINT32; typedef uint64_t UINT64;
@@ -37,8 +40,21 @@ int parse(const UINT8 *tree, UINTN size, UINT64 *window, UINTN *excluded, UINTN 
   UINTN at = 0, ramdisk = MAX_UINTN, trust = MAX_UINTN, addon = MAX_UINTN, policy = MAX_UINTN;
   BOOLEAN packed = FALSE, debug = FALSE;
   UINTN usbdma = MAX_UINTN;
+  UINTN rpmebs = MAX_UINTN;
+  UINTN rpmstatus = MAX_UINTN;
+  UINTN rpmdebug = MAX_UINTN;
   *window = 0; *excluded = MAX_UINTN; *capacity = 0; *inputs = MAX_UINTN; *rpm = MAX_UINTN;
-  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &debug) && at == size;
+  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &rpmebs, &rpmstatus, &rpmdebug, &debug) && at == size;
+}
+int parse_status(const UINT8 *tree, UINTN size, UINTN *rpmstatus) {
+  UINTN at = 0, ramdisk = MAX_UINTN, trust = MAX_UINTN, addon = MAX_UINTN, policy = MAX_UINTN;
+  UINTN excluded = MAX_UINTN, capacity = 0, inputs = MAX_UINTN, usbdma = MAX_UINTN;
+  UINTN observation = MAX_UINTN, rpmebs = MAX_UINTN;
+  UINTN rpmdebug = MAX_UINTN;
+  UINT64 window = 0; BOOLEAN packed = FALSE, debug = FALSE;
+  *rpmstatus = MAX_UINTN;
+  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, &window, &packed,
+                 &excluded, &capacity, &inputs, &usbdma, &observation, &rpmebs, rpmstatus, &rpmdebug, &debug) && at == size;
 }
 '''
 
@@ -60,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
     lib.parse.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64),
                           ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t),
                           ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+    lib.parse_status.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 
     def parse_all(tree):
         window, excluded, capacity, inputs, rpm = (ctypes.c_uint64(), ctypes.c_size_t(),
@@ -139,5 +156,28 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-adt-') as temporary:
     assert not parse_all(node('device-tree', [rpm_record], [node('chosen', [size])]))[0], 'rpm record in root'
     assert not parse_all(node('device-tree', children=[node('chosen', [size], [node('memory-map', [rpm_record])])]))[0], 'rpm record in memory-map'
 
-    print(f'PASS: window size, excluded-range table, loader input and RPM observation placeholders of /chosen, '
-          f'{len(refused) + 4 + len(refused_records) + 3 + len(refused_rpm) + 4} refusal cases')
+    # R2.40 staged-status sidecar: one empty 96-byte value in /chosen.
+    status_record = ('unixnu,rpm-ebs-status-v1', bytes(96))
+    for tree in (chosen(status_record), chosen(size, table, record, rpm_record, status_record)):
+        status_offset = ctypes.c_size_t()
+        assert lib.parse_status(tree, len(tree), ctypes.byref(status_offset))
+        offset = status_offset.value
+        assert tree[offset - 36:offset - 36 + 25] == b'unixnu,rpm-ebs-status-v1\0'
+        assert struct.unpack_from('<I', tree, offset - 4)[0] == 96 and offset + 96 <= len(tree)
+    for value in (bytes(95), bytes(97), b'\x01' + bytes(95), bytes(95) + b'\x01'):
+        assert not parse_all(chosen(size, ('unixnu,rpm-ebs-status-v1', value)))[0]
+    assert not parse_all(chosen(size, status_record, status_record))[0]
+    assert not parse_all(node('device-tree', [status_record], [node('chosen', [size])]))[0]
+    assert not parse_all(node('device-tree', children=[node('chosen', [size], [node('memory-map', [status_record])])]))[0]
+
+    # R2.76 independent non-RPM calibration envelope: one empty 472-byte value in /chosen.
+    debug_record = ('unixnu,aarch64-debug-cal-v1', bytes(472))
+    assert parse_all(chosen(size, table, record, rpm_record, status_record, debug_record))[0]
+    for value in (bytes(471), bytes(473), b'\x01' + bytes(471), bytes(471) + b'\x01'):
+        assert not parse_all(chosen(size, ('unixnu,aarch64-debug-cal-v1', value)))[0]
+    assert not parse_all(chosen(size, debug_record, debug_record))[0]
+    assert not parse_all(node('device-tree', [debug_record], [node('chosen', [size])]))[0]
+    assert not parse_all(node('device-tree', children=[node('chosen', [size], [node('memory-map', [debug_record])])]))[0]
+
+    print(f'PASS: window size, excluded-range table, loader input, RPM observation, R2.40 status and R2.76 debug-calibration placeholders of /chosen, '
+          f'{len(refused) + 4 + len(refused_records) + 3 + len(refused_rpm) + 4 + 4 + 6} refusal cases')

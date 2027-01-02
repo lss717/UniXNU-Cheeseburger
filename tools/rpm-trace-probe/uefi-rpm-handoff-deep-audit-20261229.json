@@ -25,18 +25,18 @@
       },
       "tx_then_poll": {
         "tx": "0x4d20 calls glink_txv path 0x34b0 with word0=0 and length=0x30; if return != 0 it retries forever",
-        "post_tx_loop": "0x4d28..0x4d30 calls helper 0x3d20 while it returns true; 0x3d20 invokes [channel+0x48]+0x98 and returns true iff the low byte of that callback result is zero",
+        "post_tx_loop": "0x4d28..0x4d30 calls helper 0x3d20 while it returns true; 0x3d20 invokes [channel+0x48]+0x98, which this RPM xport initializes to 0x5610 (all-four TX/RX indices zero wait_link_down predicate), and returns true iff the callback low byte is zero. It does not call xport_rpm_poll (0x5150) or advance an RX tail.",
         "timeout": "none; no deadline, retry limit, or error classification",
         "response_match": "none; no comparison to cleanup_done_msg version/response/seq_num or to the apss name"
       },
-      "rx_intent": "No call to glink_queue_rx_intent (0x3654) exists in 0x4c18; the only 0x3654 call in GlinkDxe is the EFI protocol wrapper at 0x1670.",
+      "rx_intent": "No call to glink_queue_rx_intent (0x3654) exists in 0x4c18; the only 0x3654 call in GlinkDxe is the EFI protocol wrapper at 0x1670. R2.15: xport set_version at 0x4f80 returns 3=GCAP_SIGNALS|GCAP_INTENTLESS, so absence of a queued RX intent is not evidence that DATA cannot arrive; glink_ssr's no-op callbacks only fail to parse/expose payload.",
       "cleanup_close": "No glink_close (0x33e4) call on the glink_ssr handle after the cleanup TX.",
       "what_can_be_distinguished": {
         "local_glink_txv_accepted": "yes (return 0)",
         "matching_cleanup_done_from_apss": "no; RX callback is a no-op and no response payload is parsed",
         "timeout": "no; loops have no deadline and no failure record",
         "remote_or_channel_close": "no; no close/ack state is recorded and glink_ssr is never closed",
-        "explanation": "The callback can only tell that glink_txv returned 0 and that the transport poll helper eventually returned a nonzero low byte (or a nonzero glink_open status). It cannot attribute that event to a matching CLEANUP_DONE, cannot distinguish an event from an error, and records nothing for XNU."
+        "explanation": "The callback can tell that glink_txv returned 0 and that the wait_link_down-shaped 0x5610 predicate eventually returned an all-zero-indices result (low-byte exit), or that some hypothetical callback returned a nonzero low byte. It does not call xport_rpm_poll, does not parse a CLEANUP_DONE, and records nothing for XNU; all-zero indices are only quiescence at that instant."
       }
     },
     "dxe_core_rebuildability_and_ebs_order": {
@@ -91,13 +91,17 @@
       "design_if_source_available": {
         "1_reserve_before_final_map": "Allocate a fixed 4 KiB EfiRuntimeServicesData buffer in the reviewed producer DriverEntry (or otherwise before CoreTerminateMemoryMap); zero it and expose physical address/size through a dedicated protocol GUID. Verify it does not overlap kernel window, ADT tree, inputs or other reserved ranges.",
         "2_arm_from_darwinboot": "Before ExitBootServices, DarwinBoot locates the protocol, validates the buffer range against the current map, creates a boot nonce, writes {magic, version, nonce, armed=1, generation} into it, and records the producer protocol/buffer identity in its own loader context.",
-        "3_ebs_callback_behavior": "At the ExitBootServices callback, perform no allocation/map mutation (final map already terminated). If source is integrated, queue an RX intent, send GLINK_SSR_DO_CLEANUP(apss), wait with a bounded monotonic deadline for a parsed cleanup_done_msg matching version/response/seq_num on the glink_ssr channel, and write only raw observed fields plus a terminal state (done_matched, timeout, send_failed, aborted, unknown) to the preallocated record. Do not claim success from txv returning 0, from any event, or from absence of an error.",
+        "3_ebs_callback_behavior": "At the ExitBootServices callback, perform no allocation/map mutation (final map already terminated). If source is integrated, keep the existing intentless DATA path (do not add RX intent as a passive probe), send GLINK_SSR_DO_CLEANUP(apss), wait with a bounded monotonic deadline for a parsed cleanup_done_msg matching the expected channel, version, response=1 and seq_num, and bind it to the same boot/session and a response cursor after the request. Fixed seq=0 alone cannot reject an old response. Write only raw observed fields plus a terminal state (done_matched, timeout, send_failed, aborted, unknown) to the preallocated record. Do not claim success from txv returning 0, from all-zero indices, from any event, or from absence of an error.",
         "4_retry_and_order": "CoreExitBootServices only signals the success EBS group after CoreTerminateMemoryMap succeeds; a stale MapKey signals gEventExitBootServicesFailedGuid and returns first (DxeMain.c:780-794). The producer record must be idempotent across retries and preserve the first terminal state. The same-TPL callback order can be recorded as {collection_order, sequence, each callback RVA/GUID/result=void} after source integration; no current binary writes such a record.",
         "5_darwinboot_commit": "DarwinBoot already loads and patches the packed ADT Tree before ExitBootServices and writes RpmObservation before calling ExitBootServices (DarwinBoot.c:1690-1699). Add a post-ExitBootServices step (after line 1699 success, before DarwinEnter at line 1703/1714) that reads the preallocated record, validates magic/version/size/nonce/state/CRC and copies it into a pre-existing fixed-size ADT placeholder. Direct producer writes into ADT require passing the tree address to the producer before EBS; post-EBS copy is the safer default.",
         "6_xnu_read": "XNU reads only the validated ADT record (or a pointer/size pair that points into the kernel window), requires exact nonce match, known version, full length and terminal state=matched_cleanup_done, and otherwise keeps the RPM handoff gate false. It must never infer success from a missing record, a truncated property, callback return, or a generic event.",
         "7_no_alloc_after_final_map": "No AllocatePool/AllocatePages or dynamic ADT growth inside the EBS callback; all record space is reserved before CoreTerminateMemoryMap. Back-pressure/error paths write explicit timeout/unknown states into the reserved record."
       },
-      "why_current_design_cannot_go_live": "Even with DxeCore source understood, the existing GlinkDxe callback has no RX callback payload parser, no RX intent, no timeout, no cleanup_done matching, and no result record; NpaDxe closes its GLINK channel without exposing the RPM queue completion. Therefore no XNU-side verifier can turn the current callbacks into proof of remote cleanup or absence of TZ/HYP writers."
+      "why_current_design_cannot_go_live": "Even with DxeCore source understood, the existing GlinkDxe callback has no populated cleanup_done parser, no timeout, no same-boot/freshness binding, and no result record; its 0x3d20 wait only observes all-four-index quiescence. NpaDxe closes its GLINK channel without exposing RPM queue completion. Therefore no XNU-side verifier can turn the current callbacks into proof of remote cleanup or absence of TZ/HYP writers."
+    },
+    "r2_15_supersession": {
+      "audit": "uefi-rpm-glink-transport-audit-20261229.json",
+      "correction": "0x3d20 calls transport+0x98, which in RPM xport is 0x5610 (all-four-indices-zero wait_link_down predicate), not xport_rpm_poll. xport_rpm_poll is 0x5150. set_version at 0x4f80 returns 3 (GCAP_SIGNALS|GCAP_INTENTLESS), so absence of glink_queue_rx_intent does not prove DATA cannot arrive."
     }
   }
 }

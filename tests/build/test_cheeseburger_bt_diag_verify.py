@@ -43,7 +43,8 @@ def _board_args() -> list[str]:
 
     kernel_args = find(document, "kernel_args")
     assert isinstance(kernel_args, list)
-    return list(kernel_args)
+    # Each fixture supplies these separately to exercise missing arguments.
+    return [arg for arg in kernel_args if arg.partition("=")[0] not in ("cufsroot", "offline-scaler-cpu")]
 
 
 def _args(mode: str = "b2", prefix: tuple[str, ...] = ("cufsroot=1", "offline-scaler-cpu=1")) -> str:
@@ -77,6 +78,12 @@ class BluetoothDiagReadbackTests(unittest.TestCase):
         self.assertTrue(report["ok"], report["errors"])
         self.assertEqual(report["bt_mode"], "b3b2")
 
+    def test_valid_b4_status_image_passes(self) -> None:
+        report = verifier.evaluate(_args("b4-status"), _adt(),
+                                   required_mode="b4-status")
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["bt_mode"], "b4-status")
+
     def test_required_mode_is_enforced(self) -> None:
         report = verifier.evaluate(_args("b2"), _adt(), required_mode="b3a")
         self.assertFalse(report["ok"])
@@ -102,7 +109,8 @@ class BluetoothDiagReadbackTests(unittest.TestCase):
         for pair in (("cb-bt-b2=1", "cb-bt-b3a=1"),
                      ("cb-bt-b2=1", "cb-bt-b3b=1"),
                      ("cb-bt-b3a=1", "cb-bt-b3b=1"),
-                     ("cb-bt-b3b=1", "cb-bt-b3b2=1")):
+                     ("cb-bt-b3b=1", "cb-bt-b3b2=1"),
+                     ("cb-bt-b3b2=1", "cb-bt-b4-status=1")):
             args = " ".join(["cufsroot=1", "offline-scaler-cpu=1", *pair, *_board_args()])
             report = verifier.evaluate(args, _adt())
             self.assertFalse(report["ok"], pair)

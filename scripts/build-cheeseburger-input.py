@@ -401,13 +401,27 @@ def run_host_test():
             ('cheeseburger_rpm_rx_dispatch_core', 'CheeseburgerRpmRxDispatchCore.h'),
             ('cheeseburger_rpm_reply_reassembly_core', 'CheeseburgerRpmReplyReassemblyCore.h'),
             ('cheeseburger_rpm_ring_core', 'CheeseburgerRpmRingCore.h'),
+            ('cheeseburger_rpm_glink_handoff_record', 'RpmGlinkHandoffRecord.h'),
+            ('cheeseburger_rpm_r2110_return_w0', 'RpmGlinkReturnW0.h'),
+            ('cheeseburger_rpm_glink_pre_ebs_history', 'RpmGlinkPreEbsHistory.h'),
+            ('cheeseburger_rpm_r260_toc_diag_core', 'CheeseburgerRpmTocDiag.h'),
+            ('cheeseburger_rpm_r261_desc_diag_core', 'CheeseburgerRpmApDescDiag.h'),
             ('cheeseburger_rpm_owner_session_core', 'CheeseburgerRpmOwnerSessionCore.h'),
+            ('cheeseburger_rpm_w1_correlation_core', 'CheeseburgerRpmW1CorrelationCore.h'),
+            ('cheeseburger_rpm_w1_send_core', 'CheeseburgerRpmW1SendCore.h'),
             ('cheeseburger_rpm_owner_dispatch_core', 'CheeseburgerRpmOwnerDispatchCore.h'),
+            ('cheeseburger_rpm_handoff_readonly_core', 'CheeseburgerRpmHandoffReadOnlyCore.h'),
+            ('cheeseburger_rpm_cold_handshake_adapter', 'CheeseburgerRpmColdHandshakeAdapter.h'),
             ('cheeseburger_rpm_shared_entry_core', 'CheeseburgerRpmSharedEntryCore.h'),
             ('cheeseburger_rpm_production_port_core', 'CheeseburgerRpmProductionPortCore.h'),
             ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h'),
             ('cheeseburger_gpu_a2b30_core', 'CheeseburgerGpuA2B30Core.h'),
-            ('cheeseburger_rpm_observation_core', 'RpmObservation.h')):
+            ('cheeseburger_rpm_observation_core', 'RpmObservation.h'),
+            ('cheeseburger_rpm_ebs_capture_core', 'RpmEbsCapture.h'),
+            ('cheeseburger_rpm_alloc_tracker_core', 'RpmAllocTracker.h'),
+            ('cheeseburger_rpm_sha256_core', 'RpmSha256.h'),
+            ('cheeseburger_rpm_r240_wire_core', 'RpmEbsImage.h'),
+            ('cheeseburger_rpm_r241_core', 'RpmEbsImage.h')):
         output = OUT / f'{stem}_test'
         host_source = next((base / f'tests/macos/{stem}.cpp'
                             for base in (ROOT, *ROOT.parents)
@@ -488,6 +502,7 @@ def main():
         'source_sha256': {
             str(path.relative_to(ROOT)): sha(path) for path in (
                 ROOT / 'drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp',
+                ROOT / 'drivers/CheeseburgerInput/CheeseburgerRpmDebugCal.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerInputCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerPmicCore.h',
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerMssLoadCore.h',
@@ -532,6 +547,7 @@ def main():
                 ROOT / 'drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h',
                 ROOT / 'drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h',
                 ROOT / 'scripts/build-cheeseburger-input.py',
+                ROOT / 'scripts/build-arm-driver.py',
                 ROOT / 'scripts/cheeseburger_mss_auth_profile.py',
                 ROOT / 'scripts/cheeseburger_mss_plan_audit.py',
             )

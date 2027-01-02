@@ -15,6 +15,7 @@
 #include "../Bluetooth/bt_b2_tlmm.h"
 #include "../Bluetooth/bt_b3a_gcc.h"
 #include "../Bluetooth/bt_b3b_uart3_clock.h"
+#include "../Bluetooth/bt_b4_uartdm_status.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IORegistryEntry.h>
@@ -104,12 +105,19 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B7.h"
 #include "CheeseburgerGpuA2B14.h"
 #include "CheeseburgerRpmRingCore.h"
+#include "CheeseburgerRpmTocDiag.h"
+#include "CheeseburgerRpmApDescDiag.h"
 #include "CheeseburgerRpmOwnerSessionCore.h"
+#include "CheeseburgerRpmW1CorrelationCore.h"
+#include "CheeseburgerRpmW1SendCore.h"
 #include "CheeseburgerGpuA2B24Core.h"
 #include "CheeseburgerRpmSharedEntryCore.h"
 #include "CheeseburgerRpmProductionPortCore.h"
 #include "CheeseburgerGpuA2B26.h"
 #include "CheeseburgerGpuA2B30.h"
+#include "CheeseburgerRpmEbs.h"
+#include "CheeseburgerRpmUsbDiagXnu.h"
+#include "CheeseburgerRpmTraceBundleXnu.h"
 
 using namespace cheeseburger_input;
 namespace mssauth = cheeseburger_mss_auth;
@@ -119,6 +127,7 @@ using cheeseburger_rpm_owner_transport::RpmOwnerDispatchAction;
 using cheeseburger_rpm_owner_transport::RpmOwnerDispatchResult;
 namespace rpmring = cheeseburger_rpm_ring;
 namespace rpmsession = cheeseburger_rpm_owner_session;
+namespace apdesc = cheeseburger_rpm_ap_desc_diag;
 
 namespace {
 
@@ -1102,21 +1111,32 @@ static rpmsession::RpmOwnerSessionCore w1RpmOwnerSession;
 
 class W1RpmAccessScope {
 public:
-    explicit W1RpmAccessScope(const char *op)
-        : op_(op), active_(false)
+    // postebs runs before native_cheeseburger_input_static_init(), so the
+    // dynamically constructed RpmOwnerSessionCore is not live yet.  The
+    // session lease lives in the constant-initialized gRpmSessionSlot and is
+    // sufficient for that first read-only sample.  inputThread's first and
+    // prelocal samples still take a short per-phase owner-session claim.
+    explicit W1RpmAccessScope(const char *op, bool claim_owner_session = true)
+        : op_(op), active_(false), owner_claimed_(false)
     {
         if (!w1RpmSessionEnsure()) {
             IOLog("CB-RA op=%s arbiter=busy\n", op_);
             return;
         }
-        active_ = w1RpmOwnerSession.claimExclusiveAccess();
+        if (!claim_owner_session) {
+            active_ = true;
+            return;
+        }
+        owner_claimed_ = w1RpmOwnerSession.claimExclusiveAccess();
+        active_ = owner_claimed_;
         if (!active_)
             IOLog("CB-RA op=%s access=busy\n", op_);
     }
 
     ~W1RpmAccessScope()
     {
-        if (active_) (void)w1RpmOwnerSession.releaseExclusiveAccess();
+        if (owner_claimed_)
+            (void)w1RpmOwnerSession.releaseExclusiveAccess();
     }
 
     W1RpmAccessScope(const W1RpmAccessScope &) = delete;
@@ -1126,6 +1146,7 @@ public:
 private:
     const char *op_;
     bool active_;
+    bool owner_claimed_;
 };
 
 static void w1Version(const cb_smem::Snapshot &s, volatile uint32_t *dst)
@@ -1244,12 +1265,17 @@ static uint32_t w1RpmRead32(void *context, uint32_t offset)
     return readMmio(io->reg, offset);
 }
 
+static uint32_t w1RpmLocalRingWriteOps = 0u;
+
 static void w1RpmWrite32(void *context, uint32_t offset, uint32_t value)
 {
     W1RpmRingIo *io = static_cast<W1RpmRingIo *>(context);
     if (io == nullptr || io->reg == 0u || io->write_refused) return;
-    if (!w1RpmLeaseWrite(io->reg, offset, value, io->role))
+    if (!w1RpmLeaseWrite(io->reg, offset, value, io->role)) {
         io->write_refused = true;
+        return;
+    }
+    __atomic_add_fetch(&w1RpmLocalRingWriteOps, 1u, __ATOMIC_RELAXED);
 }
 
 static void w1RpmBarrier(void *)
@@ -1427,6 +1453,72 @@ static void w1RpmSessionEnd()
     IOLog("CB-RPMG role=w1 release=%u gen=%u bind=%u touched=%u\n",
           unsigned(released), generation, binding,
           unsigned(gRpmSessionArbiter.w1RingTouched()));
+}
+
+// R2.24: non-production W1 request correlation.  This never submits to the
+// production owner and never widens isValidWireMessageId: the legacy wire ids
+// 1..9 are mapped to private ledger keys only for local slot/duplicate state.
+static cheeseburger_rpm_w1::RpmW1RequestCorrelator gW1RpmRequestCorrelator;
+
+static cheeseburger_rpm_w1::RpmW1OwnerIdentity w1RpmW1Identity()
+{
+    cheeseburger_rpm_w1::RpmW1OwnerIdentity identity = {};
+    constexpr rpmarbiter::RpmSessionRole role =
+        rpmarbiter::RpmSessionRole::W1Diagnostic;
+    // Only the legacy untokenized W1Diagnostic lease may operate the raw W1
+    // path.  An exclusive grant or the Production role is reported as None so
+    // this correlator cannot be used to bypass the existing authority split.
+    identity.role = gRpmSessionSlot.validFor(role)
+                        ? role
+                        : rpmarbiter::RpmSessionRole::None;
+    identity.session = gRpmSessionSlot.ownerGeneration();
+    identity.owner_generation = w1RpmOwnerSession.ownerGeneration();
+    identity.binding_epoch = w1RpmOwnerSession.bindingEpoch();
+    return identity;
+}
+
+static unsigned w1RpmSendCorrelatedRequest(
+    unsigned sample, const char *op, uint32_t msgId, uintptr_t reg,
+    uintptr_t irq, const cb_smem::RpmLayout &r, const uint32_t *words,
+    uint32_t bytes, uint64_t &local_request_id)
+{
+    using namespace cheeseburger_rpm_w1;
+    W1RpmRingIo io = {reg, irq, 0u};
+    const RpmW1SendResult result = sendW1ProbeRequest(
+        gW1RpmRequestCorrelator, gRpmSessionSlot, w1RpmOwnerSession,
+        io, r, &w1RpmMakeOps, msgId, words, bytes);
+    local_request_id = result.local_request_id;
+    IOLog("CB-WX n=%u op=%s corr=1 msg=%u local=%llu tx=%u out=%s frame=%s corrstatus=%s pub=%u possible=%u irqA=%u irqOk=%u unc=%u\n",
+          sample, op, msgId,
+          static_cast<unsigned long long>(result.local_request_id),
+          unsigned(result.tx.legacy_code),
+          rpmW1SendOutcomeName(result.outcome),
+          rpmW1FrameRejectName(result.frame_status),
+          rpmW1CorrelationStatusName(result.correlation_status),
+          unsigned(result.frame_published), unsigned(result.possible_publish),
+          unsigned(result.tx.irq_attempted), unsigned(result.tx.irq_ok),
+          unsigned(result.tx.publish_unknown));
+    if (result.outcome == RpmW1SendOutcome::Published ||
+        result.outcome == RpmW1SendOutcome::PossiblyPublished ||
+        result.outcome == RpmW1SendOutcome::Unpublished)
+        return result.tx.legacy_code;
+    return 0u;
+}
+
+static void w1RpmRecordWaitEnd(unsigned sample, uint64_t local_request_id,
+                               unsigned wait_rc, bool answered)
+{
+    if (answered || local_request_id == 0u) return;
+    using namespace cheeseburger_rpm_w1;
+    const RpmW1OwnerIdentity identity = w1RpmW1Identity();
+    const RpmW1CorrelationStatus status =
+        wait_rc == 2u
+            ? gW1RpmRequestCorrelator.markWaitAborted(local_request_id,
+                                                      identity)
+            : gW1RpmRequestCorrelator.markTimedOut(local_request_id, identity);
+    IOLog("CB-WX n=%u corr-wait=0 local=%llu rc=%u status=%s\n",
+          sample, static_cast<unsigned long long>(local_request_id), wait_rc,
+          rpmW1CorrelationStatusName(status));
 }
 
 static bool w1RpmLeaseWrite(uintptr_t base, uint32_t offset, uint32_t value,
@@ -1663,6 +1755,269 @@ static unsigned w1RpmReadToc(uint32_t (&words)[64], cb_smem::RpmLayout &r)
     return rc;
 }
 
+// R2.60: one explicit, read-only TOC diagnostic. It reuses the reviewed
+// 256-byte mapping and one 64-word directory read in w1RpmReadToc above; the
+// existing AP-only rpmDirectory parser is untouched. This path never writes a
+// ring, emits an IRQ, or starts the W1 handshake.
+static void w1RpmTocDiagnosticOnce(
+    const cheeseburger_rpm_toc_diag::GateInput &gateInput, uint64_t nonce)
+{
+    uint32_t words[64] = {};
+    cb_smem::RpmLayout layout = {};
+    unsigned apRc = 0xffffffffu;
+    bool accessOk = false;
+    auto readToc = [&](uint32_t (&dst)[64]) {
+        W1RpmAccessScope access("toc-diag");
+        if (access.ok()) {
+            accessOk = true;
+            apRc = w1RpmReadToc(dst, layout);
+        }
+    };
+    const uint32_t nonceHi = static_cast<uint32_t>(nonce >> 32);
+    const uint32_t nonceLo = static_cast<uint32_t>(nonce);
+    const cheeseburger_rpm_toc_diag::GateDecision gate =
+        cheeseburger_rpm_toc_diag::executeOneShot(gateInput, words, readToc);
+    if (gate != cheeseburger_rpm_toc_diag::GateDecision::Run) {
+        IOLog("CB-RTC skip=1 tag=260 nonce=%08x%08x gate=%s reads=0 writes=0\n",
+              nonceHi, nonceLo,
+              cheeseburger_rpm_toc_diag::gateName(gate));
+        return;
+    }
+    if (!accessOk) {
+        IOLog("CB-RTC skip=1 tag=260 nonce=%08x%08x gate=access-busy reads=0 writes=0\n",
+              nonceHi, nonceLo);
+        return;
+    }
+
+    const cheeseburger_rpm_toc_diag::Result result =
+        cheeseburger_rpm_toc_diag::analyze(words);
+    const unsigned status = static_cast<unsigned>(result.table_status);
+    const unsigned decision = static_cast<unsigned>(result.decision);
+    IOLog("CB-RTC begin=1 tag=260 nonce=%08x%08x magic=%08x count=%u rows=%u ap=%u status=%u decision=%u sum=%08x\n",
+          nonceHi, nonceLo, words[0], words[1], result.rows, apRc,
+          status, decision, result.checksum);
+    for (uint32_t i = 0; i < result.rows; ++i) {
+        const cheeseburger_rpm_toc_diag::Entry &entry = result.entries[i];
+        IOLog("CB-RTC i=%u id=%08x off=%x size=%x\n",
+              i, entry.id, entry.offset, entry.size);
+    }
+    IOLog("CB-RTC end=1 tag=260 nonce=%08x%08x rows=%u status=%u decision=%u sum=%08x\n",
+          nonceHi, nonceLo, result.rows, status, decision, result.checksum);
+}
+
+static IOMemoryMap *w1RpmReadOnlyMap(uint64_t base, uint32_t bytes)
+{
+    IODeviceMemory *mem = IODeviceMemory::withRange(base, bytes);
+    IOMemoryMap *map = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly |
+                                       kIOMapInhibitCache) : nullptr;
+    if (mem) mem->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() < bytes) {
+        if (map) map->release();
+        return nullptr;
+    }
+    return map;
+}
+
+struct W1RpmDescMapContext {
+    uintptr_t tx_base;
+    uintptr_t rx_base;
+    uint32_t tx_offset;
+    uint32_t rx_offset;
+    bool bad;
+};
+
+static uint32_t w1RpmDescRead32(void *context, uint32_t offset)
+{
+    W1RpmDescMapContext *ctx = static_cast<W1RpmDescMapContext *>(context);
+    if (ctx == nullptr || ctx->bad) {
+        if (ctx) ctx->bad = true;
+        return 0xffffffffu;
+    }
+    if (offset == ctx->tx_offset) return readMmio(ctx->tx_base, 0u);
+    if (offset == ctx->tx_offset + 4u) return readMmio(ctx->tx_base, 4u);
+    if (offset == ctx->rx_offset) return readMmio(ctx->rx_base, 0u);
+    if (offset == ctx->rx_offset + 4u) return readMmio(ctx->rx_base, 4u);
+    ctx->bad = true;
+    return 0xffffffffu;
+}
+
+static apdesc::Sample w1RpmReadApDescSample(const cb_smem::RpmLayout &layout,
+                                            uint32_t local_ops, bool &map_ok)
+{
+    map_ok = false;
+    if (!cb_smem::rpmPvt1(layout)) return {};
+    IOMemoryMap *txMap = w1RpmReadOnlyMap(
+        cb_smem::rpmRamBase + layout.tx, 8u);
+    IOMemoryMap *rxMap = w1RpmReadOnlyMap(
+        cb_smem::rpmRamBase + layout.rx, 8u);
+    if (!txMap || !rxMap) {
+        if (txMap) txMap->release();
+        if (rxMap) rxMap->release();
+        return {};
+    }
+    W1RpmDescMapContext context = {
+        static_cast<uintptr_t>(txMap->getVirtualAddress()),
+        static_cast<uintptr_t>(rxMap->getVirtualAddress()),
+        layout.tx, layout.rx, false,
+    };
+    apdesc::ReadOps ops = {&context, &w1RpmDescRead32};
+    apdesc::Sample sample = apdesc::readSample(ops, layout, local_ops);
+    map_ok = !context.bad;
+    txMap->release();
+    rxMap->release();
+    return sample;
+}
+
+static bool gRpmDescPostEbsAttempted = false;
+static bool gRpmDescFirstAttempted = false;
+static bool gRpmDescPreLocalAttempted = false;
+static bool gRpmDescPreviousCaptured = false;
+static bool gRpmDescLayoutKnown = false;
+static cb_smem::RpmLayout gRpmDescLayout = {};
+static apdesc::Sample gRpmDescPrevious = {};
+
+// R2.61: bounded, default-off read-only AP descriptor observation.  The
+// first sample is taken after HID resource validation and before HID device
+// setup; the second is taken before the Native W1 path can perform any
+// operation.  Only the two 8-byte AP
+// descriptors (TX @ r.tx, RX @ r.rx) are mapped read-only and read.  The
+// read-only operation counter records accepted XNU W1 ring writes; it is not
+// evidence about other AP-side writers or TZ.
+static void w1RpmDescDiagPhase(const char *phase, uint64_t nonce,
+                               bool owner_session_live)
+{
+    uint32_t descRaw = 0u;
+    uint32_t bundleRaw = 0u;
+    const bool descPresent = PE_parse_boot_argn("cb-rpm-desc",
+        &descRaw, sizeof(descRaw)) != 0;
+    const bool bundlePresent = PE_parse_boot_argn("cb-rpm-bundle",
+        &bundleRaw, sizeof(bundleRaw)) != 0;
+    if (!descPresent && !bundlePresent) return;
+    if (strcmp(phase, "postebs") == 0) {
+        if (gRpmDescPostEbsAttempted) return;
+        gRpmDescPostEbsAttempted = true;
+    } else if (strcmp(phase, "first") == 0) {
+        if (gRpmDescFirstAttempted) return;
+        gRpmDescFirstAttempted = true;
+    } else if (strcmp(phase, "prelocal") == 0) {
+        if (gRpmDescPreLocalAttempted) return;
+        gRpmDescPreLocalAttempted = true;
+    } else {
+        return;
+    }
+
+    const bool descExact = descPresent && descRaw == 1u &&
+        RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-desc");
+    const bool bundleExact = bundlePresent && bundleRaw == 1u &&
+        RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-bundle");
+    const bool trackingBundle = bundleExact;
+    bool otherDiag = (bundlePresent && !bundleExact);
+    const char *conflictArgs[] = {
+        "cb-rpm-toc", "w1", "cb-tp", "cb-ts", "cb-gpu-a1",
+        "cb-gpu-a2a", "cb-gpu-a2a1", "cb-gpu-a2a2", "cb-gpu-a2a3",
+        "cb-gpu-a2b", "cb-gpu-a2b3", "cb-gpu-a2b4", "cb-gpu-a2b7",
+        "cb-gpu-a2b14", "cb-gpu-a2b24", "cb-gpu-a2b26", "cb-gpu-a2b30",
+        "cb-bt-b2", "cb-bt-b3a", "cb-bt-b3b", "cb-bt-b3b2",
+        "cb-bt-b4-status", "cb-dbgcal",
+    };
+    for (const char *name : conflictArgs) {
+        if (probeArgPresent(name)) {
+            otherDiag = true;
+            break;
+        }
+    }
+    const bool exact = descExact || bundleExact;
+    const bool cbReBs = RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs");
+    const cheeseburger_rpm_toc_diag::GateInput gateInput = {
+        exact, cbReBs, nonce != 0u, otherDiag,
+    };
+    const uint32_t nonceHi = static_cast<uint32_t>(nonce >> 32);
+    const uint32_t nonceLo = static_cast<uint32_t>(nonce);
+    bool accessOk = false;
+    bool mapOk = false;
+    unsigned tocRc = 0xffffffffu;
+    apdesc::Sample sample = {};
+    const apdesc::Sample empty = {};
+    const cheeseburger_rpm_toc_diag::GateDecision gate =
+        apdesc::executeSample(gateInput, sample, [&]() -> apdesc::Sample {
+            W1RpmAccessScope access("ap-desc", owner_session_live);
+            if (!access.ok()) return empty;
+            accessOk = true;
+            if (!gRpmDescLayoutKnown) {
+                uint32_t words[64] = {};
+                cb_smem::RpmLayout layout = {};
+                tocRc = w1RpmReadToc(words, layout);
+                if (tocRc != 0u || !cb_smem::rpmPvt1(layout)) return empty;
+                gRpmDescLayout = layout;
+                gRpmDescLayoutKnown = true;
+            } else {
+                tocRc = 0u;
+            }
+            const uint32_t localOps = __atomic_load_n(
+                &w1RpmLocalRingWriteOps, __ATOMIC_RELAXED);
+            return w1RpmReadApDescSample(gRpmDescLayout, localOps, mapOk);
+        });
+    const uint32_t previousLocalOps = gRpmDescPreviousCaptured
+        ? gRpmDescPrevious.local_ops : 0u;
+    if (gate != cheeseburger_rpm_toc_diag::GateDecision::Run) {
+        IOLog("CB-RAD skip=1 tag=261 s=%s n=%08x%08x gate=%s reads=0 writes=0\n",
+              phase, nonceHi, nonceLo,
+              cheeseburger_rpm_toc_diag::gateName(gate));
+        if (trackingBundle) {
+            cheeseburger_rpm_trace_bundle_io::recordApPhase(
+                phase, static_cast<uint32_t>(gate), false, false, false,
+                tocRc, 0u, 0u, 0u, 0u, sample, nullptr,
+                previousLocalOps, nonce);
+        }
+        return;
+    }
+    if (!accessOk) {
+        IOLog("CB-RAD skip=1 tag=261 s=%s n=%08x%08x gate=access-busy reads=0 writes=0\n",
+              phase, nonceHi, nonceLo);
+        // Do not call w1RpmSessionEnd here: access failure can mean another
+        // same-role owner already holds the claim, and release would revoke
+        // its lease rather than ours.
+        if (trackingBundle) {
+            cheeseburger_rpm_trace_bundle_io::recordApPhase(
+                phase, static_cast<uint32_t>(gate), true, false, false,
+                tocRc, gRpmDescLayout.tx, gRpmDescLayout.txBytes,
+                gRpmDescLayout.rx, gRpmDescLayout.rxBytes,
+                sample, nullptr, previousLocalOps, nonce);
+        }
+        return;
+    }
+    IOLog("CB-RAD s=%s tag=261 n=%08x%08x ok=%u t=%x o=%x/%x/%x/%x a=%u m=%u txv=%u rxv=%u txs=%u rxs=%u local=%u reads=%u tx=%x/%x/%x/%x rx=%x/%x/%x/%x\n",
+          phase, nonceHi, nonceLo, unsigned(sample.valid), tocRc,
+          gRpmDescLayout.tx, gRpmDescLayout.txBytes,
+          gRpmDescLayout.rx, gRpmDescLayout.rxBytes,
+          unsigned(accessOk), unsigned(mapOk), unsigned(sample.tx_valid),
+          unsigned(sample.rx_valid), unsigned(sample.tx_stable),
+          unsigned(sample.rx_stable), sample.local_ops, sample.reads,
+          sample.tx_read, sample.tx_write, sample.tx_read2, sample.tx_write2,
+          sample.rx_read, sample.rx_write, sample.rx_read2, sample.rx_write2);
+    apdesc::Delta delta = {};
+    bool haveDelta = false;
+    if (gRpmDescPreviousCaptured) {
+        delta = apdesc::compareSamples(gRpmDescPrevious, sample);
+        haveDelta = true;
+        IOLog("CB-RAD d=%s tag=261 n=%08x%08x ok=%u cls=%u mask=%x ap=%u peer=%u local=%u/%u\n",
+              phase, nonceHi, nonceLo, unsigned(delta.valid),
+              static_cast<unsigned>(delta.change_class), delta.mask,
+              unsigned(delta.ap_owned_changed), unsigned(delta.peer_owned_changed),
+              gRpmDescPrevious.local_ops, sample.local_ops);
+    }
+    if (trackingBundle) {
+        cheeseburger_rpm_trace_bundle_io::recordApPhase(
+            phase, static_cast<uint32_t>(gate), true, true, mapOk, tocRc,
+            gRpmDescLayout.tx, gRpmDescLayout.txBytes,
+            gRpmDescLayout.rx, gRpmDescLayout.rxBytes,
+            sample, haveDelta ? &delta : nullptr, previousLocalOps, nonce);
+    }
+    gRpmDescPrevious = sample;
+    gRpmDescPreviousCaptured = true;
+    // The W1 diagnostic lease is deliberately kept across postebs -> first ->
+    // prelocal.  The input thread (or the start-failure path) releases it once.
+}
 static unsigned w1RpmTxAppend(unsigned sample, const char *op,
                               uintptr_t reg, uintptr_t irq,
                               const cb_smem::RpmLayout &r,
@@ -1934,55 +2289,39 @@ static char w1RpmRequestErrorText[40] = {};
 static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,
                              uint32_t bytes, uint32_t expectId)
 {
-    if (bytes < 8 || payload[0] != 0x00716572u) {
-        IOLog("CB-WX n=%u answer=bad bytes=%u w0=%x w1=%x\n",
-              sample, bytes, bytes ? payload[0] : 0, bytes >= 8 ? payload[1] : 0);
+    using namespace cheeseburger_rpm_w1;
+    const RpmW1ReplyResult judged =
+        gW1RpmRequestCorrelator.observeReplyExpected(
+            payload, bytes, expectId, w1RpmW1Identity());
+    if (!judged.valid) {
+        IOLog("CB-WX n=%u answer=bad status=%s bytes=%u w0=%x w1=%x corr=%s\n",
+              sample,
+              cheeseburger_rpm_v0::rpmReplyParseStatusName(judged.parse_status),
+              bytes, (payload != nullptr && bytes >= 4u) ? payload[0] : 0u,
+              (payload != nullptr && bytes >= 8u) ? payload[1] : 0u,
+              rpmW1CorrelationStatusName(judged.status));
         return;
     }
-    uint32_t length = payload[1];
-    uint32_t total = length + 8;
-    if (total < 8 || total > bytes) total = bytes;
-    bool saw = false;
-    uint32_t msg = 0;
-    unsigned err = 0;
-    char text[40] = {};
-    for (uint32_t at = 8; at + 8 <= total;) {
-        uint32_t type = payload[at / 4];
-        uint32_t len = payload[at / 4 + 1];
-        if (len > total - at - 8) break;
-        uint32_t next = at + 8 + ((len + 3u) & ~3u);
-        if (next > total) break;
-        if (type == 0x2367736du && len >= 4 && at + 12 <= total) {
-            saw = true;
-            msg = payload[at / 4 + 2];
-        } else if (type == 0x00727265u) {
-            saw = true;
-            err = 1;
-            uint32_t n = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
-            if (at + 8 + n <= total) {
-                const uint8_t *src = reinterpret_cast<const uint8_t *>(payload) + at + 8;
-                for (uint32_t i = 0; i < n; ++i)
-                    text[i] = (src[i] >= 0x20 && src[i] <= 0x7e) ? static_cast<char>(src[i]) : ' ';
-                text[n] = 0;
-            }
-        } else {
-            IOLog("CB-WX n=%u item=%x len=%u\n", sample, type, len);
-        }
-        at = next;
-    }
-    if (!saw) {
-        IOLog("CB-WX n=%u answer=empty bytes=%u length=%u\n", sample, bytes, length);
+    if (!judged.matched) {
+        IOLog("CB-WX n=%u reply=0 msg=%u expect=%u corr=%s local=%llu\n",
+              sample, judged.legacy_wire_message_id, expectId,
+              rpmW1CorrelationStatusName(judged.status),
+              static_cast<unsigned long long>(judged.local_request_id));
         return;
     }
-    w1RpmRequestAnswered = 1;
-    if (msg == expectId && expectId) w1RpmRequestMatched = 1;
-    if (err) {
-        w1RpmRequestError = 1;
-        strlcpy(w1RpmRequestErrorText, text, sizeof(w1RpmRequestErrorText));
+    w1RpmRequestMatched = 1u;
+    w1RpmRequestAnswered = 1u;
+    w1RpmRequestError = judged.remote_error ? 1u : 0u;
+    w1RpmRequestErrorText[0] = 0;
+    if (judged.remote_error) {
+        strlcpy(w1RpmRequestErrorText, judged.error_text,
+                sizeof(w1RpmRequestErrorText));
     }
-    IOLog("CB-WX n=%u reply=1 msg=%u match=%u err=%u text=%s\n",
-          sample, msg, unsigned(w1RpmRequestMatched), unsigned(w1RpmRequestError),
-          w1RpmRequestErrorText[0] ? w1RpmRequestErrorText : "-");
+    IOLog("CB-WX n=%u reply=1 msg=%u match=1 err=%u text=%s corr=%s local=%llu\n",
+          sample, judged.legacy_wire_message_id, w1RpmRequestError,
+          w1RpmRequestErrorText[0] ? w1RpmRequestErrorText : "-",
+          rpmW1CorrelationStatusName(judged.status),
+          static_cast<unsigned long long>(judged.local_request_id));
 }
 
 static unsigned w1RpmRequestPoll(unsigned sample, uintptr_t reg,
@@ -2088,18 +2427,28 @@ static void w1RpmRequest(unsigned sample)
         0x6c766c76u, 4u, 0u
     };
     w1RpmRequestSent = 1;
-    const unsigned send = w1RpmTxAppend(sample, "request", io.reg, irq, r,
-                                         request, sizeof(request));
+    w1RpmRequestAnswered = 0u;
+    w1RpmRequestMatched = 0u;
+    w1RpmRequestError = 0u;
+    w1RpmRequestErrorText[0] = 0;
+    uint64_t localRequestId = 0u;
+    const unsigned send = w1RpmSendCorrelatedRequest(
+        sample, "request", msgId, io.reg, irq, r, request, sizeof(request),
+        localRequestId);
     IOLog("CB-WX n=4 send=%u msg=%u type=zzzz chunk=40\n", send, msgId);
     if (send != 3) {
         irqMap->release();
         map->release();
         return;
     }
+    unsigned pollRc = 0u;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, io.reg, irq, r, msgId)) break;
+        pollRc = w1RpmRequestPoll(sample, io.reg, irq, r, msgId);
+        if (pollRc) break;
         IOSleep(10);
     }
+    w1RpmRecordWaitEnd(sample, localRequestId, pollRc,
+                       w1RpmRequestAnswered != 0u);
     const cb_smem::RpmPair afterTx = rpmring::readPair(ops, r.tx);
     const cb_smem::RpmPair afterRx = rpmring::readPair(ops, r.rx);
     IOLog("CB-WX n=4 done answered=%u matched=%u error=%u tx=%x/%x rx=%x/%x\n",
@@ -2130,21 +2479,26 @@ static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,
         type, id, 12u,
         key, 4u, value
     };
-    unsigned send = w1RpmTxAppend(sample, "vote", reg, irq, r,
-                                   request, sizeof(request));
+    uint64_t localRequestId = 0u;
+    const unsigned send = w1RpmSendCorrelatedRequest(
+        sample, "vote", msgId, reg, irq, r, request, sizeof(request),
+        localRequestId);
     IOLog("CB-WX n=%u vote_send=%u msg=%u type=%x value=%u\n",
           sample, send, msgId, type, value);
     if (send != 3) {
         answered = matched = error = 0;
         return 0;
     }
+    unsigned pollRc = 0u;
     for (unsigned ms = 0; ms <= 2000 && !w1RpmRequestAnswered; ms += 10) {
-        if (w1RpmRequestPoll(sample, reg, irq, r, msgId)) break;
+        pollRc = w1RpmRequestPoll(sample, reg, irq, r, msgId);
+        if (pollRc) break;
         IOSleep(10);
     }
     answered = w1RpmRequestAnswered;
     matched = w1RpmRequestMatched;
     error = w1RpmRequestError;
+    w1RpmRecordWaitEnd(sample, localRequestId, pollRc, answered != 0u);
     return answered;
 }
 
@@ -4082,6 +4436,7 @@ struct btB3bMmioContext {
     uintptr_t base;
     uintptr_t uartdm_base;
     const char *tag;
+    struct bt_b4_uartdm_snapshot *b4_status;
 };
 
 static int btB3bRead32(void *context, uint32_t offset, uint32_t *value)
@@ -4118,6 +4473,60 @@ static int btB3bUartdmRead(void *context, unsigned index, uint32_t *value)
     return 0;
 }
 
+/* B4 status provider: only the seven v1.4 register offsets listed in
+ * bt_b4_uartdm_status.h are reachable.  This callback has no write path. */
+static int btB4UartdmRead(void *context, uint32_t offset, uint32_t *value)
+{
+    if (context == nullptr || value == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->uartdm_base == 0) return -1;
+    if (!bt_b4_uartdm_offset_whitelisted(offset) ||
+        (uint64_t)offset + sizeof(uint32_t) > kBtUartDmBytes)
+        return -1;
+    *value = readMmio(mmio->uartdm_base, offset);
+    return 0;
+}
+
+static int btB4UartdmStatusProbe(void *context,
+                                 const struct bt_b3b_report *report,
+                                 uint32_t observed_cbcr,
+                                 uint32_t observed_cmd,
+                                 uint32_t observed_cfg)
+{
+    if (context == nullptr || report == nullptr) return -1;
+    struct btB3bMmioContext *mmio = static_cast<struct btB3bMmioContext *>(context);
+    if (mmio->b4_status == nullptr) return -1;
+
+    struct bt_b4_uartdm_gate gate = {};
+    const bool shared_ready =
+        report->precheck_ok && report->observed_on &&
+        report->external_change == 0 &&
+        bt_b3a_blsp1_ahb_vote(report->baseline_vote) == 1u &&
+        bt_b3a_branch_state(report->baseline_ahb) == BT_B3A_BRANCH_ON &&
+        bt_b3a_bcr_ares(report->baseline_bcr) == 0u;
+    const bool uart3_branch =
+        bt_b3a_branch_state(observed_cbcr) == BT_B3A_BRANCH_ON;
+    const bool uart3_root =
+        ((observed_cmd >> 31) & 1u) == 0u &&
+        (observed_cmd & 0x2u) == 0x2u &&
+        (observed_cfg & BT_B3B_CFG_WRITABLE_MASK) == BT_B3B_CFG_7P3728M;
+    gate.clock_window_verified = shared_ready && uart3_branch && uart3_root;
+    gate.shared_blsp1_ahb_ready = shared_ready;
+    gate.uart3_branch_on = uart3_branch;
+    gate.uart3_root_on = uart3_root;
+    /* No pinmux ownership, WCN power, or PIO configuration proof exists in
+     * this diagnostic window.  Raw reads stay allowed, but external CTS/RX
+     * and PIO usability remain UNKNOWN in the decoder. */
+    gate.uart3_pinmux_verified = 0u;
+    gate.wcn_power_verified = 0u;
+    gate.uart3_pio_configuration_verified = 0u;
+
+    const struct bt_b4_uartdm_ops ops = { btB4UartdmRead };
+    const int rc = bt_b4_uartdm_status_probe(
+        &ops, context, &gate, mmio->b4_status);
+    return rc == BT_B4_UARTDM_OK ? 0 : -1;
+}
+
 static void btB3bDelayUs(void *context, uint32_t microseconds)
 {
     (void)context;
@@ -4133,11 +4542,13 @@ static void btB3bTrace(void *context, const char *stage, uint32_t a, uint32_t b)
           stage ? stage : "?", a, b);
 }
 
-static void btB3bUart3ClockTest(bool probeUartdm)
+static void btB3bUart3ClockTest(bool probeUartdm, bool collectB4Status)
 {
-    const char *tag = probeUartdm ? "CB-BT3B2" : "CB-BT3B";
-    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d\n",
-          tag, probeUartdm ? 1 : 0);
+    const bool doUartdm = probeUartdm || collectB4Status;
+    const char *tag = collectB4Status ? "CB-BT4" :
+        (probeUartdm ? "CB-BT3B2" : "CB-BT3B");
+    IOLog("%s start gcc=100000 target=m180 n=ffffc476 d=ffffc2f6 cfg=2601 uartdm=%d b4=%d\n",
+          tag, probeUartdm ? 1 : 0, collectB4Status ? 1 : 0);
     IOMemoryMap *map = mapPhysical(BT_B3A_GCC_BASE, BT_B3A_GCC_MAP_BYTES);
     if (map == nullptr) {
         IOLog("%s done ok=0 reason=map\n", tag);
@@ -4151,7 +4562,7 @@ static void btB3bUart3ClockTest(bool probeUartdm)
     }
     IOMemoryMap *uartdmMap = nullptr;
     uintptr_t uartdmBase = 0;
-    if (probeUartdm) {
+    if (doUartdm) {
         uartdmMap = btB2MapReadOnly(kBtUartDmBase, kBtUartDmBytes);
         if (uartdmMap == nullptr) {
             map->release();
@@ -4166,12 +4577,17 @@ static void btB3bUart3ClockTest(bool probeUartdm)
             return;
         }
     }
+    struct bt_b4_uartdm_snapshot b4 = {};
+    b4.result = BT_B4_UARTDM_ERR_GATE;
+    b4.reason = "not-run";
+    b4.failed_reg = 0xffu;
     struct btB3bMmioContext context = {
-        base, uartdmBase, tag
+        base, uartdmBase, tag, collectB4Status ? &b4 : nullptr
     };
     const struct bt_b3b_ops ops = {
         btB3bRead32, btB3bWrite32, btB3bDelayUs, btB3bTrace,
-        probeUartdm ? btB3bUartdmRead : nullptr
+        probeUartdm ? btB3bUartdmRead : nullptr,
+        collectB4Status ? btB4UartdmStatusProbe : nullptr
     };
     struct bt_b3b_report report;
     const int rc = bt_b3b_uart3_clock_test(&ops, &context, &report);
@@ -4190,12 +4606,40 @@ static void btB3bUart3ClockTest(bool probeUartdm)
           tag, report.uart_probe_attempted, report.uart_probe_ok,
           report.uart_mr1, report.uart_mr2,
           report.uart_probe_reason ? report.uart_probe_reason : "not-run");
+    if (collectB4Status) {
+        IOLog("CB-BT4 status rc=%s reads=%u valid=%02x mr1=%08x mr2=%08x dmen=%08x sr=%08x isr=%08x txfs=%08x rxfs=%08x txrdy=%u txemt=%u rxrdy=%u err=%u cts_raw=%u cts_flow=%u bam=%u/%u sc=%u/%u packed=%u pio_fields=%u conflict=%u unk=%u cts=%s rx=%s pio=%s pinmux=0 power=0\n",
+              bt_b4_uartdm_result_name(b4.result),
+              (unsigned)b4.read_calls, (unsigned)b4.valid_mask,
+              b4.raw[BT_B4_UARTDM_REG_MR1],
+              b4.raw[BT_B4_UARTDM_REG_MR2],
+              b4.raw[BT_B4_UARTDM_REG_DMEN],
+              b4.raw[BT_B4_UARTDM_REG_SR],
+              b4.raw[BT_B4_UARTDM_REG_ISR],
+              b4.raw[BT_B4_UARTDM_REG_TXFS],
+              b4.raw[BT_B4_UARTDM_REG_RXFS],
+              (unsigned)b4.controller_tx_ready,
+              (unsigned)b4.controller_tx_empty,
+              (unsigned)b4.controller_rx_ready,
+              (unsigned)b4.sr_error_any,
+              (unsigned)b4.isr_current_cts_raw,
+              (unsigned)b4.mr1_cts_flow_enabled,
+              (unsigned)b4.tx_bam_enabled,
+              (unsigned)b4.rx_bam_enabled,
+              (unsigned)b4.tx_sc_enabled,
+              (unsigned)b4.rx_sc_enabled,
+              (unsigned)b4.pio_path_indicated,
+              (unsigned)b4.pio_fields_reliable,
+              (unsigned)b4.dmen_mode_conflict,
+              (unsigned)b4.dmen_unknown_bits,
+              bt_b4_claim_name(b4.cts_clear_to_send),
+              bt_b4_claim_name(b4.rx_link_data),
+              bt_b4_claim_name(b4.pio_usable));
+    }
     IOLog("%s done ok=%d stage=%s reason=%s\n",
           tag, rc == BT_B3B_OK ? 1 : 0,
           report.stage ? report.stage : "?",
           report.reason ? report.reason : "?");
 }
-
 struct W1RpmA2b24PortState {
     struct BackendContext {
         uintptr_t reg = 0u;
@@ -4421,6 +4865,8 @@ void inputThread(void *context, wait_result_t)
     IOService *resource = nullptr;
     if (!loadHidFamilyAndResource(&resource)) {
         IOLog("CB-IN init IOHIDResource unavailable\n");
+        cheeseburger_rpm_trace_bundle_io::offer();
+        w1RpmSessionEnd();
         thread_terminate(current_thread());
         return;
     }
@@ -4440,10 +4886,15 @@ void inputThread(void *context, wait_result_t)
     }
     IOLog("CB-IN init hid=%u meta=%d resource=%p\n", hidSize, metaStatus, resource);
     if (hidSize != 0xd0U || metaStatus != 0) {
+        cheeseburger_rpm_trace_bundle_io::offer();
         resource->release();
+        w1RpmSessionEnd();
         thread_terminate(current_thread());
         return;
     }
+
+    w1RpmDescDiagPhase("first", cheeseburger_rpm_ebs_io::diagnosticBootNonce(),
+                        true);
 
     for (uint32_t mode = NativeCheeseburgerInput::kTouchMode;
          mode <= NativeCheeseburgerInput::kKeyMode; ++mode) {
@@ -4467,15 +4918,32 @@ void inputThread(void *context, wait_result_t)
         }
     }
     resource->release();
+    uint32_t rpmTocArg = 0u;
+    const bool rpmTocArgPresent = PE_parse_boot_argn(
+        "cb-rpm-toc", &rpmTocArg, sizeof(rpmTocArg)) != 0;
+    uint32_t rpmDescArg = 0u;
+    const bool rpmDescArgPresent = PE_parse_boot_argn(
+        "cb-rpm-desc", &rpmDescArg, sizeof(rpmDescArg)) != 0;
+    uint32_t rpmBundleArg = 0u;
+    const bool rpmBundleArgPresent = PE_parse_boot_argn(
+        "cb-rpm-bundle", &rpmBundleArg, sizeof(rpmBundleArg)) != 0;
+    const bool rpmDiagArgPresent = rpmTocArgPresent || rpmDescArgPresent ||
+                                   rpmBundleArgPresent;
+    w1RpmDescDiagPhase("prelocal", cheeseburger_rpm_ebs_io::diagnosticBootNonce(),
+                        true);
+    cheeseburger_rpm_trace_bundle_io::offer();
     // Diagnostic only. Default-off Bluetooth selections: B2 = TLMM pin
     // snapshot, B3a = BLSP1/UART3 GCC read-only snapshot, B3b = reversible
-    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read in the
-    // verified-on window (all with B2+B3a pre/post).  Exactly one selection
-    // may be present; conflicting selections are ignored.
+    // UART3-only clock test, B3b2 = B3b plus UARTDM MR1/MR2 read, and B4status
+    // = B3b clock window plus the bounded read-only UARTDM v1.4 status set
+    // (all with B2+B3a pre/post).  Exactly one selection may be present;
+    // conflicting selections are ignored.  B4status never powers WCN, changes
+    // pinmux, reads RF, clears interrupts, or claims live link state.
     uint32_t btB2 = 0;
     uint32_t btB3a = 0;
     uint32_t btB3b = 0;
     uint32_t btB3b2 = 0;
+    uint32_t btB4Status = 0;
     const bool btB2On = PE_parse_boot_argn("cb-bt-b2", &btB2, sizeof(btB2)) &&
                         btB2 == 1u;
     const bool btB3aOn = PE_parse_boot_argn("cb-bt-b3a", &btB3a, sizeof(btB3a)) &&
@@ -4484,25 +4952,35 @@ void inputThread(void *context, wait_result_t)
                          btB3b == 1u;
     const bool btB3b2On = PE_parse_boot_argn("cb-bt-b3b2", &btB3b2,
                                              sizeof(btB3b2)) && btB3b2 == 1u;
+    const bool btB4StatusOn = PE_parse_boot_argn("cb-bt-b4-status", &btB4Status,
+                                                 sizeof(btB4Status)) &&
+                              btB4Status == 1u;
     const unsigned btDiagCount = (btB2On ? 1u : 0u) + (btB3aOn ? 1u : 0u) +
-                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u);
-    if (btDiagCount > 1u) {
-        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u action=skip\n",
+                                 (btB3bOn ? 1u : 0u) + (btB3b2On ? 1u : 0u) +
+                                 (btB4StatusOn ? 1u : 0u);
+    if (!rpmDiagArgPresent) {
+        if (btDiagCount > 1u) {
+        IOLog("CB-BT diag conflict b2=%u b3a=%u b3b=%u b3b2=%u b4s=%u action=skip\n",
               btB2On ? 1u : 0u, btB3aOn ? 1u : 0u, btB3bOn ? 1u : 0u,
-              btB3b2On ? 1u : 0u);
+              btB3b2On ? 1u : 0u, btB4StatusOn ? 1u : 0u);
+    } else if (btB4StatusOn) {
+        btB2PinSnapshot();
+        btB3aGccSnapshot();
+        btB3bUart3ClockTest(false, true);
     } else if (btB3b2On) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
-        btB3bUart3ClockTest(true);
+        btB3bUart3ClockTest(true, false);
     } else if (btB3bOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
-        btB3bUart3ClockTest(false);
+        btB3bUart3ClockTest(false, false);
     } else if (btB3aOn) {
         btB2PinSnapshot();
         btB3aGccSnapshot();
     } else if (btB2On) {
         btB2PinSnapshot();
+    }
     }
     // Diagnostic only. HID timers run independently after device startup.
     // Selecting the read-only A2b.14 preflight suppresses the raw W1/RPM path
@@ -4512,11 +4990,36 @@ void inputThread(void *context, wait_result_t)
         gA2b30ProbePresent ||
         (PE_parse_boot_argn("cb-gpu-a2b14", &a2b14_guard,
                             sizeof(a2b14_guard)) && a2b14_guard == 1U);
+    if (rpmTocArgPresent) {
+        bool otherDiag = btDiagCount > 0u || a2b14_guard_selected;
+        const char *const conflictArgs[] = {
+            "w1", "cb-rpm-desc", "cb-tp", "cb-ts", "cb-gpu-a1", "cb-gpu-a2a",
+            "cb-gpu-a2a1", "cb-gpu-a2a2", "cb-gpu-a2a3", "cb-gpu-a2b",
+            "cb-gpu-a2b3", "cb-gpu-a2b4", "cb-gpu-a2b7", "cb-gpu-a2b14",
+            "cb-gpu-a2b24", "cb-gpu-a2b26", "cb-gpu-a2b30",
+        };
+        for (const char *name : conflictArgs) {
+            if (probeArgPresent(name)) {
+                otherDiag = true;
+                break;
+            }
+        }
+        const bool exactRequested = rpmTocArg == 1u &&
+            RpmEbsBootArgIsOne(PE_boot_args(), "cb-rpm-toc");
+        const bool cbReBs = RpmEbsBootArgIsOne(PE_boot_args(), "cb-rebs");
+        const uint64_t nonce = cheeseburger_rpm_ebs_io::diagnosticBootNonce();
+        const cheeseburger_rpm_toc_diag::GateInput gateInput = {
+            exactRequested, cbReBs, nonce != 0u, otherDiag,
+        };
+        w1RpmTocDiagnosticOnce(gateInput, nonce);
+    }
+
     uint32_t probe = 0;
-    if (!a2b14_guard_selected &&
+    if (!a2b14_guard_selected && !rpmDiagArgPresent &&
         PE_parse_boot_argn("w1", &probe, sizeof(probe)) && (probe >= 1 && probe <= 36)) {
         if (probe == 36) {
             w1MssPlanPreflight();
+            w1RpmSessionEnd();
             thread_terminate(current_thread());
             return;
         }
@@ -4614,7 +5117,7 @@ void inputThread(void *context, wait_result_t)
     }
     w1RpmSessionEnd();
     if (gA2b24GateResult.decision ==
-        cheeseburger_gpu_a2b24::GateDecision::Run)
+        cheeseburger_gpu_a2b24::GateDecision::Run && !rpmDiagArgPresent)
         w1RpmA2b24HandshakeOnce();
     thread_terminate(current_thread());
 }
@@ -4629,6 +5132,11 @@ extern "C" void native_cheeseburger_input_start(void)
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     gA2b30ProbePresent = PE_parse_boot_argn(
         "cb-gpu-a2b30", &a2b30_probe, sizeof(a2b30_probe)) != 0;
+    cheeseburger_rpm_ebs_io::runOnce();
+    cheeseburger_rpm_usb_diag_io::runOnce();
+    cheeseburger_rpm_trace_bundle_io::begin();
+    w1RpmDescDiagPhase("postebs",
+                       cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);
     evaluateA2b24Gate();
     if (gA2b30ProbePresent)
         cheeseburger_gpu_a2b30_io::runGpuA2B30Once();
@@ -4687,6 +5195,7 @@ extern "C" void native_cheeseburger_input_start(void)
     (void)PE_parse_boot_argn("cheeseburger-buttons", &keysEnabled, sizeof(keysEnabled));
     if (touchEnabled == 0U && keysEnabled == 0U) {
         IOLog("CB-IN disabled\n");
+        w1RpmSessionEnd();
         return;
     }
     gInputGates = (touchEnabled ? 1U : 0U) | (keysEnabled ? 2U : 0U);
@@ -4697,5 +5206,6 @@ extern "C" void native_cheeseburger_input_start(void)
     } else {
         IOLog("CB-IN thread-start-failed gates=%u\n", gInputGates);
         gInputStarted = false;
+        w1RpmSessionEnd();
     }
 }

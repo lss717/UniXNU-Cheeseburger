@@ -26,6 +26,13 @@ using namespace cheeseburger_rpm_rx;
 using namespace cheeseburger_rpm_test;
 namespace a2b24 = cheeseburger_gpu_a2b24;
 
+// R2.64: the Native slot must be constant-initialized.  Post-EBS sampling
+// runs before native_cheeseburger_input_static_init(), so relying on the
+// translation unit's dynamic constructor leaves arbiter_ unset.
+static rpmslot::RpmSessionArbiter gR264ConstantInitArbiter;
+[[maybe_unused]] static constexpr rpmslot::RpmSessionSlot
+    gR264ConstantInitSlot(&gR264ConstantInitArbiter);
+
 static rpmslot::RpmOwnerEvidence completeEvidence()
 {
     rpmslot::RpmOwnerEvidence evidence = {};
@@ -560,6 +567,72 @@ static void testExclusiveGrantTokenIsolation()
     assert(arbiter.activeRole() == rpmslot::RpmSessionRole::None);
 }
 
+static void testR264DescriptorLeaseSpansThreePhases()
+{
+    // Mirrors Native's postebs -> first -> prelocal descriptor diagnostic:
+    // one W1Diagnostic arbitration and one lease generation, three short
+    // per-phase local claims, no ring access, then exactly one release.
+    rpmslot::RpmSessionArbiter arbiter;
+    rpmslot::RpmSessionSlot slot(&arbiter);
+    rpmsession::RpmOwnerSessionCore session;
+    FakeRpmRing fake;
+
+    rpmslot::RpmSessionBlocker blocker = rpmslot::RpmSessionBlocker::None;
+    assert(slot.ensure(rpmslot::RpmSessionRole::W1Diagnostic, &blocker));
+    const uint32_t generation = slot.ownerGeneration();
+    const uint32_t binding = slot.bindingEpoch();
+    const uint32_t flush = slot.flushEpoch();
+    const uint32_t attempts = arbiter.acquisitionAttempts();
+    assert(generation != 0u && binding != 0u && flush != 0u);
+    assert(attempts == 1u);
+
+    // postebs (before static init of the owner-session object): the slot
+    // lease is the persistent identity, while a local owner-session claim is
+    // not required until the input thread is running.
+    assert(slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+
+    // first: acquire and release only the per-phase local claim.
+    assert(session.claimExclusiveAccess());
+    assert(session.releaseExclusiveAccess());
+    assert(slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+
+    // A concurrent local claimant may make the next sample miss its window,
+    // but that failure must not release the shared W1 lease or the other
+    // claimant, and it must not allocate another arbiter generation.
+    assert(session.claimExclusiveAccess());
+    assert(slot.ensure(rpmslot::RpmSessionRole::W1Diagnostic, &blocker));
+    assert(blocker == rpmslot::RpmSessionBlocker::None);
+    assert(arbiter.acquisitionAttempts() == attempts);
+    assert(!session.claimExclusiveAccess());
+    assert(!slot.releaseOwned(rpmslot::RpmSessionRole::Production));
+    assert(slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(session.exclusiveAccessClaimed());
+    assert(slot.ownerGeneration() == generation);
+    assert(slot.bindingEpoch() == binding);
+    assert(slot.flushEpoch() == flush);
+    assert(session.releaseExclusiveAccess());
+
+    // prelocal: a later phase can still take the same lease.
+    assert(session.claimExclusiveAccess());
+    assert(session.releaseExclusiveAccess());
+    assert(slot.validFor(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(arbiter.acquisitionAttempts() == attempts);
+
+    // No phase bound or touched the RPM ring.
+    assert(fake.read_calls == 0u);
+    assert(fake.write_calls == 0u);
+    assert(fake.irq_calls == 0u);
+
+    // One normal release, then no duplicate release or same-role re-entry.
+    assert(slot.releaseOwned(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(!slot.valid());
+    assert(!session.exclusiveAccessClaimed());
+    assert(!slot.releaseOwned(rpmslot::RpmSessionRole::W1Diagnostic));
+    assert(!slot.ensure(rpmslot::RpmSessionRole::W1Diagnostic, &blocker));
+    assert(blocker == rpmslot::RpmSessionBlocker::Contended);
+    assert(arbiter.acquisitionAttempts() == attempts);
+}
+
 int main()
 {
     testProductionGateStaysClosedAndWrongRoleWritesZero();
@@ -570,6 +643,7 @@ int main()
     testHandshakeFailureCleanupReleasesProductionRole();
     testExclusiveGrantTokenIsolation();
     testOldLeaseAndFlushEpochInvalidation();
+    testR264DescriptorLeaseSpansThreePhases();
     std::puts("PASS: main RPM session slot role ownership regressions");
     return 0;
 }

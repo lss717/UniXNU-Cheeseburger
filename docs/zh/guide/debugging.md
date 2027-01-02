@@ -40,6 +40,11 @@ Windows 交互模式运行 `scripts\debug-terminal.cmd --port COM21`，输入 `:
 | `shell` | 进入设备 PTY；Ctrl+] 返回诊断模式 |
 | `reboot.fastboot` | 请求设备同步磁盘后重启 |
 
+一加 5 使用 USB COM 日志模式时，可运行
+`python scripts/reboot-android-com.py --port COM21` 请求 XNU 执行平台重启。
+临时启动 UniXNU 且默认启动项为 Android 时，手机会回到 Android。
+脚本回执表示设备接受了请求，可用 Android 的 `sys.boot_completed` 确认启动结果。
+
 会话保存到 `out/terminal/<时间戳>/`，包含轮转的 `device-*.log`、主题文本、`session.json` 和独立屏幕图片。主题导出保留最近 20,000 条完整日志行，屏幕数据包与文本日志分离。浏览器保留最后一张真实画面，启用可选鼠标/键盘控制前检查设备输入能力。
 
 ```sh

@@ -27,7 +27,10 @@
 //   * a candidate owner first performs a read-only snapshot of both queue
 //     pairs.  A non-empty, unaligned or changing queue is treated as a
 //     previous/active session and stops immediately with zero writes.  This
-//     facade never resets a queue index;
+//     facade never resets a queue index.  The separate friend-only R2.88
+//     cold-handshake admission path does not change this default gate: it
+//     accepts only a bounded, exact-match VERSION-request prefix and rejects
+//     pre-existing VERSION_ACK before any write;
 //   * glink_ssr OPEN and other non-rpm_requests control frames are handled by
 //     the existing session classification (ignored, no ACK, tail committed),
 //     exactly as observed in A2b23.  Data frames on another rcid are NOT
@@ -50,6 +53,10 @@
 #include "CheeseburgerRpmOwnerSessionCore.h"
 #include "CheeseburgerRpmRingCore.h"
 #include "CheeseburgerRpmSessionSlot.h"
+
+namespace cheeseburger_rpm_cold_handshake {
+class ColdHandshakeAdapter;
+}
 
 namespace cheeseburger_rpm_shared_entry {
 
@@ -145,6 +152,9 @@ enum class RpmSharedBlocker : uint8_t {
     WireLedgerFull,
     ReservationInvalid,
     Stopped,
+    ColdHandshakeChanged,
+    ColdHandshakeInitialAck,
+    ColdHandshakeUnsupportedInitial,
     Count,
 };
 
@@ -178,6 +188,9 @@ static inline const char *rpmSharedBlockerName(RpmSharedBlocker blocker)
     case RpmSharedBlocker::WireLedgerFull: return "wire-ledger-full";
     case RpmSharedBlocker::ReservationInvalid: return "reservation-invalid";
     case RpmSharedBlocker::Stopped: return "stopped";
+    case RpmSharedBlocker::ColdHandshakeChanged: return "cold-handshake-changed";
+    case RpmSharedBlocker::ColdHandshakeInitialAck: return "cold-handshake-initial-ack";
+    case RpmSharedBlocker::ColdHandshakeUnsupportedInitial: return "cold-handshake-unsupported-initial";
     default: return "invalid";
     }
 }
@@ -250,8 +263,21 @@ struct RpmSharedPollResult {
     RpmSharedStage stage;
 };
 
+// Input captured by the host-only cold-handshake adapter immediately before
+// binding.  The bytes are compared again inside bindAuthorizedColdHandshake;
+// this is not an independently authenticated boot identity or remote proof.
+struct RpmColdHandshakeBindView {
+    uint32_t tx_tail;
+    uint32_t tx_head;
+    uint32_t rx_tail;
+    uint32_t rx_head;
+    uint32_t word_count;
+    const uint32_t *words;
+};
+
 class RpmSharedEntry final {
 public:
+    friend class cheeseburger_rpm_cold_handshake::ColdHandshakeAdapter;
     constexpr RpmSharedEntry() = default;
 
     RpmSharedEntry(RpmSessionSlot *slot, RpmOwnerSessionCore *session)
@@ -1020,6 +1046,165 @@ private:
         have_layout_ = true;
         owned_ = true;
         stage_ = RpmSharedStage::Acquired;
+        return true;
+    }
+
+    // Opt-in cold handshake binding, reachable only through the host-only
+    // ColdHandshakeAdapter friend.  It deliberately differs from the default
+    // bindAuthorizedWithSessionRole gate in exactly one reviewed way: the RX
+    // queue may contain a bounded prefix of already-arrived VERSION requests.
+    // Those bytes must match the preflight view exactly, TX must still be zero,
+    // and any pre-existing VERSION_ACK is rejected and left untouched.  The
+    // default QueueNotEmpty path above is unchanged.
+    bool bindAuthorizedColdHandshake(const RpmRingOps &ops,
+                                     const cb_smem::RpmLayout &layout,
+                                     const RpmColdHandshakeBindView &view)
+    {
+        last_blocker_ = RpmSharedBlocker::None;
+        if (stage_ != RpmSharedStage::Authorized) {
+            last_blocker_ = RpmSharedBlocker::InvalidStage;
+            return false;
+        }
+        if (!cheeseburger_rpm_ring::validOps(ops) ||
+            !cb_smem::rpmPvt1(layout) || view.word_count > 64u ||
+            (view.word_count != 0u && view.words == nullptr)) {
+            last_blocker_ = RpmSharedBlocker::InvalidArgument;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        }
+        auto reject = [&](RpmSharedBlocker blocker) {
+            last_blocker_ = blocker;
+            releaseOwnedGrant();
+            stage_ = RpmSharedStage::Stopped;
+            return false;
+        };
+        if (!session_->claimExclusiveAccess())
+            return reject(RpmSharedBlocker::ExclusiveAccessBusy);
+        session_claimed_ = true;
+        if (session_->faulted() || session_->quarantined())
+            return reject(RpmSharedBlocker::SessionFaulted);
+
+        const RpmQueueState q =
+            cheeseburger_rpm_ring::readQueues(ops, layout);
+        if (!q.stable) return reject(RpmSharedBlocker::QueueUnstable);
+        if (!q.tx_valid || !q.rx_valid)
+            return reject(RpmSharedBlocker::QueueInvalid);
+        if (q.tx.tail != 0u || q.tx.head != 0u || q.rx.tail != 0u)
+            return reject(RpmSharedBlocker::QueueNotEmpty);
+        if ((q.rx.head & 7u) != 0u || q.rx.head > 256u ||
+            q.rx.head != view.rx_head || view.tx_tail != 0u ||
+            view.tx_head != 0u || view.rx_tail != 0u ||
+            view.rx_head != q.rx.head || view.word_count != q.rx.head / 4u)
+            return reject(RpmSharedBlocker::ColdHandshakeChanged);
+        for (uint32_t i = 0u; i < view.word_count; ++i) {
+            if (cheeseburger_rpm_ring::ringRead32(
+                    ops, layout.rx + 8u + i * 4u) != view.words[i])
+                return reject(RpmSharedBlocker::ColdHandshakeChanged);
+        }
+        for (uint32_t i = 0u; i < view.word_count; i += 2u) {
+            const uint32_t word0 = view.words[i];
+            const uint32_t word1 = view.words[i + 1u];
+            const uint32_t command = word0 & 0xffffu;
+            const uint32_t version = word0 >> 16u;
+            if (version == 1u && command == 1u && word1 == 0u)
+                return reject(RpmSharedBlocker::ColdHandshakeInitialAck);
+            if (version != 1u || command != 0u)
+                return reject(RpmSharedBlocker::ColdHandshakeUnsupportedInitial);
+        }
+
+        if (!session_->enableProductionHandshakeOnly(true))
+            return reject(RpmSharedBlocker::ProductionEnableRefused);
+        session_enabled_ = true;
+        if (!session_->bindProduction(ops, layout)) {
+            (void)session_->enableProduction(false);
+            session_enabled_ = false;
+            return reject(RpmSharedBlocker::BindRefused);
+        }
+        bound_generation_ = session_->ownerGeneration();
+        bound_binding_ = session_->bindingEpoch();
+        bound_claim_serial_ = session_->accessClaimSerial();
+        ops_ = ops;
+        layout_ = layout;
+        have_layout_ = true;
+        owned_ = true;
+        stage_ = RpmSharedStage::Acquired;
+        return true;
+    }
+
+    // Read-only capability check used by the friend adapter before any
+    // snapshot revalidation.  It performs no ring/MMIO access; a revoked
+    // Production grant must stop the adapter before it reads again.
+    bool coldHandshakeBindingValid() const
+    {
+        return stage_ == RpmSharedStage::Acquired && ownsSession();
+    }
+
+    // Revalidate a bound cold handshake immediately before the adapter is
+    // about to publish its VERSION request.  This closes the previously
+    // untested bind-to-send gap, but it does NOT make the subsequent
+    // check->publish sequence atomic: the adapter must still report that the
+    // final check-to-write window is unproven.
+    bool coldHandshakeSnapshotStillValid(const RpmRingOps &ops,
+                                          const cb_smem::RpmLayout &layout,
+                                          const RpmColdHandshakeBindView &view)
+    {
+        last_blocker_ = RpmSharedBlocker::None;
+        if (!cheeseburger_rpm_ring::validOps(ops) ||
+            !cb_smem::rpmPvt1(layout) || view.word_count > 64u ||
+            (view.word_count != 0u && view.words == nullptr)) {
+            last_blocker_ = RpmSharedBlocker::InvalidArgument;
+            return false;
+        }
+        const RpmQueueState q =
+            cheeseburger_rpm_ring::readQueues(ops, layout);
+        if (!q.stable) {
+            last_blocker_ = RpmSharedBlocker::QueueUnstable;
+            return false;
+        }
+        if (!q.tx_valid || !q.rx_valid) {
+            last_blocker_ = RpmSharedBlocker::QueueInvalid;
+            return false;
+        }
+        if (q.tx.tail != 0u || q.tx.head != 0u || q.rx.tail != 0u) {
+            last_blocker_ = RpmSharedBlocker::QueueNotEmpty;
+            return false;
+        }
+        if ((q.rx.head & 7u) != 0u || q.rx.head > 256u) {
+            last_blocker_ = RpmSharedBlocker::ColdHandshakeUnsupportedInitial;
+            return false;
+        }
+        // Detect any pre-existing ACK before index/content comparison so the
+        // adapter can report the concrete freshness violation.
+        for (uint32_t i = 0u; i < q.rx.head / 8u; ++i) {
+            const uint32_t word0 = cheeseburger_rpm_ring::ringRead32(
+                ops, layout.rx + 8u + i * 8u);
+            const uint32_t word1 = cheeseburger_rpm_ring::ringRead32(
+                ops, layout.rx + 12u + i * 8u);
+            const uint32_t command = word0 & 0xffffu;
+            const uint32_t version = word0 >> 16u;
+            if (version == 1u && command == 1u && word1 == 0u) {
+                last_blocker_ = RpmSharedBlocker::ColdHandshakeInitialAck;
+                return false;
+            }
+            if (version != 1u || command != 0u) {
+                last_blocker_ = RpmSharedBlocker::ColdHandshakeUnsupportedInitial;
+                return false;
+            }
+        }
+        if (q.rx.head != view.rx_head || view.tx_tail != 0u ||
+            view.tx_head != 0u || view.rx_tail != 0u ||
+            view.rx_head != q.rx.head || view.word_count != q.rx.head / 4u) {
+            last_blocker_ = RpmSharedBlocker::ColdHandshakeChanged;
+            return false;
+        }
+        for (uint32_t i = 0u; i < view.word_count; ++i) {
+            if (cheeseburger_rpm_ring::ringRead32(
+                    ops, layout.rx + 8u + i * 4u) != view.words[i]) {
+                last_blocker_ = RpmSharedBlocker::ColdHandshakeChanged;
+                return false;
+            }
+        }
         return true;
     }
 

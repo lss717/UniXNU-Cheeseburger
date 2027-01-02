@@ -18,7 +18,11 @@ struct fake_uart {
     size_t max_write;
     unsigned flow_calls;
     unsigned flush_calls;
+    unsigned write_calls;
     int flow_enabled;
+    int write_zero;
+    int write_overreport;
+    int block_after_write;
 };
 
 static int fake_cts(void *ctx)
@@ -31,9 +35,16 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
                                      size_t size, size_t *written)
 {
     struct fake_uart *uart = (struct fake_uart *)ctx;
+    uart->write_calls++;
     *written = 0;
     if (!uart->cts)
         return UARTDM_WOULD_BLOCK;
+    if (uart->write_zero)
+        return UARTDM_OK;
+    if (uart->write_overreport) {
+        *written = size + 1u;
+        return UARTDM_OK;
+    }
     size_t take = size;
     if (uart->max_write && take > uart->max_write)
         take = uart->max_write;
@@ -42,6 +53,8 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
     memcpy(uart->tx + uart->tx_len, data, take);
     uart->tx_len += take;
     *written = take;
+    if (uart->block_after_write)
+        return UARTDM_WOULD_BLOCK;
     return UARTDM_OK;
 }
 
@@ -219,6 +232,197 @@ static int test_read_local_version(void)
     return 0;
 }
 
+static int prepare_response_request(struct hci_version_request *request,
+                                    struct fake_uart *uart,
+                                    struct uartdm_transport *transport,
+                                    uint32_t generation, uint32_t start_ms,
+                                    uint32_t response_timeout_ms)
+{
+    fake_init(uart, 1);
+    *transport = fake_transport(uart);
+    CHECK(hci_version_request_start(request, transport, generation, start_ms,
+                                    100u, response_timeout_ms) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(request, start_ms) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(request->phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    return 0;
+}
+
+static int test_rx_consumed_deadline_suffix_and_generation(void)
+{
+    struct fake_uart uart;
+    struct uartdm_transport transport;
+    struct hci_version_request request;
+    struct hci_h4_parser parser;
+    const uint8_t tail_partial[2] = {0x04, 0x0e};
+    uint8_t stream[4u + sizeof(reference_wrong_opcode_event) +
+                  sizeof(reference_event) + sizeof(reference_async_event) +
+                  sizeof(tail_partial)];
+    size_t used = 0;
+    size_t consumed = 0;
+    size_t packets = 0;
+
+    /* Direct RX before, at and after the response deadline. */
+    CHECK(prepare_response_request(&request, &uart, &transport, 41u, 0u, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 41u, reference_event, sizeof(reference_event), 49u,
+              &consumed) == HCI_VERSION_COMPLETE);
+    CHECK(consumed == sizeof(reference_event) &&
+          request.phase == HCI_VERSION_PHASE_COMPLETE);
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 42u, 0u, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 42u, reference_event, sizeof(reference_event), 50u,
+              &consumed) == HCI_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED &&
+          request.info.hci_version == 0u);
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 43u, 0u, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 43u, reference_event, sizeof(reference_event), 51u,
+              &consumed) == HCI_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED &&
+          request.info.hci_version == 0u);
+
+    /* uint32 wrap: before, exact and after the deadline. */
+    const uint32_t wrap_start = 0xfffffff0u;
+    CHECK(prepare_response_request(&request, &uart, &transport, 44u,
+                                   wrap_start, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 44u, reference_event, sizeof(reference_event),
+              wrap_start + 49u, &consumed) == HCI_VERSION_COMPLETE);
+    CHECK(consumed == sizeof(reference_event));
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 45u,
+                                   wrap_start, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 45u, reference_event, sizeof(reference_event),
+              wrap_start + 50u, &consumed) ==
+          HCI_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 46u,
+                                   wrap_start, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 46u, reference_event, sizeof(reference_event),
+              wrap_start + 51u, &consumed) ==
+          HCI_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    /* A fragmented frame whose last byte arrives at the deadline must time
+     * out with consumed=0 and cannot publish version fields. */
+    CHECK(prepare_response_request(&request, &uart, &transport, 47u, 0u, 50u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 47u, reference_event, sizeof(reference_event) - 1u,
+              10u, &consumed) == HCI_VERSION_NEED_MORE);
+    CHECK(consumed == sizeof(reference_event) - 1u &&
+          request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 47u, reference_event + sizeof(reference_event) - 1u,
+              1u, 50u, &consumed) == HCI_VERSION_ERR_RESPONSE_TIMEOUT);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED &&
+          request.info.hci_version == 0u);
+
+    /* Stale callback and disconnect cannot alter or complete a new request. */
+    CHECK(prepare_response_request(&request, &uart, &transport, 48u, 0u, 100u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 47u, reference_event, sizeof(reference_event), 1u,
+              &consumed) == HCI_VERSION_ERR_STALE_CALLBACK);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
+          request.info.hci_version == 0u);
+    CHECK(hci_version_request_disconnect(&request) ==
+          HCI_VERSION_ERR_DISCONNECTED);
+    CHECK(request.generation == 49u);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 48u, reference_event, sizeof(reference_event), 2u,
+              &consumed) == HCI_VERSION_ERR_STALE_CALLBACK);
+    CHECK(consumed == 0u);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 49u, reference_event, sizeof(reference_event), 2u,
+              &consumed) == HCI_VERSION_ERR_DISCONNECTED);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 49u, 5u, 100u) == 0);
+    consumed = 99u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 48u, reference_event, sizeof(reference_event), 6u,
+              &consumed) == HCI_VERSION_ERR_STALE_CALLBACK);
+    CHECK(consumed == 0u && request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    CHECK(hci_version_request_rx_consumed(
+              &request, 49u, reference_event, sizeof(reference_event), 7u,
+              &consumed) == HCI_VERSION_COMPLETE);
+    CHECK(consumed == sizeof(reference_event) &&
+          request.phase == HCI_VERSION_PHASE_COMPLETE);
+
+    /* Async event and wrong-opcode response before the valid response are
+     * consumed, but completion stops exactly at the valid event's last byte. */
+    memcpy(stream + used, reference_async_event, sizeof(reference_async_event));
+    used += sizeof(reference_async_event);
+    memcpy(stream + used, reference_wrong_opcode_event,
+           sizeof(reference_wrong_opcode_event));
+    used += sizeof(reference_wrong_opcode_event);
+    memcpy(stream + used, reference_event, sizeof(reference_event));
+    used += sizeof(reference_event);
+    const size_t expected_consumed = used;
+    memcpy(stream + used, reference_async_event, sizeof(reference_async_event));
+    used += sizeof(reference_async_event);
+    memcpy(stream + used, tail_partial, sizeof(tail_partial));
+    used += sizeof(tail_partial);
+
+    CHECK(prepare_response_request(&request, &uart, &transport, 50u, 0u, 1000u) == 0);
+    consumed = 0u;
+    CHECK(hci_version_request_rx_consumed(
+              &request, 50u, stream, used, 10u, &consumed) ==
+          HCI_VERSION_COMPLETE);
+    CHECK(consumed == expected_consumed &&
+          request.async_events == 1u && request.wrong_opcode_events == 1u &&
+          request.phase == HCI_VERSION_PHASE_COMPLETE);
+    CHECK(request.info.hci_version == 0x09u &&
+          request.info.manufacturer == 0x001du);
+
+    /* The untouched tail is valid for a normal H4 receiver: one complete
+     * async event followed by a partial next frame. */
+    hci_h4_reset(&parser);
+    for (size_t i = consumed; i < used; i++) {
+        const uint8_t *packet = NULL;
+        size_t packet_len = 0;
+        enum hci_h4_result h4 = hci_h4_feed_byte(
+            &parser, stream[i], &packet, &packet_len);
+        if (h4 == HCI_H4_PACKET) {
+            CHECK(packet_len == sizeof(reference_async_event) &&
+                  memcmp(packet, reference_async_event, packet_len) == 0);
+            packets++;
+        } else {
+            CHECK(h4 == HCI_H4_NEED_MORE);
+        }
+    }
+    CHECK(packets == 1u);
+
+    /* The legacy no-count API must fail closed rather than silently discard a
+     * complete trailing frame. */
+    uint8_t trailing[sizeof(reference_event) + sizeof(reference_async_event)];
+    memcpy(trailing, reference_event, sizeof(reference_event));
+    memcpy(trailing + sizeof(reference_event), reference_async_event,
+           sizeof(reference_async_event));
+    CHECK(prepare_response_request(&request, &uart, &transport, 51u, 0u, 100u) == 0);
+    CHECK(hci_version_request_rx(&request, 51u, trailing, sizeof(trailing), 10u) ==
+          HCI_VERSION_ERR_STATE);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED);
+    return 0;
+}
+
 static int test_cts_and_response_timeout(void)
 {
     struct fake_uart uart;
@@ -288,6 +492,123 @@ static int test_disconnect_stale_callback(void)
                                  sizeof(reference_event), 120u) ==
           HCI_VERSION_COMPLETE);
     CHECK(request.phase == HCI_VERSION_PHASE_COMPLETE);
+    return 0;
+}
+
+static int test_uartdm_contract_and_standard_version_boundaries(void)
+{
+    struct fake_uart uart;
+    struct uartdm_transport transport;
+    struct hci_version_request request;
+    struct hci_ibs_host ibs;
+
+    /* Only exact CTS values may permit a write. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 2);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 7);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 0);
+    fake_init(&uart, 1);
+    transport = fake_transport(&uart);
+    CHECK(uartdm_cts_asserted(&transport) == 1);
+
+    /* Deadline is checked before CTS or write: asserted CTS at the deadline
+     * must not emit the command. */
+    fake_init(&uart, 1);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 20u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 50u) ==
+          HCI_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED &&
+          uart.write_calls == 0u && uart.tx_len == 0u);
+
+    /* CTS callback error, disconnected and invalid over-report are distinct. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 21u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 2);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 22u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) ==
+          HCI_VERSION_ERR_DISCONNECTED);
+    CHECK(request.generation == 23u && request.phase == HCI_VERSION_PHASE_FAILED);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 7);
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 24u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    /* Over-reported or zero-progress OK results fail instead of corrupting
+     * tx_off or spinning forever. */
+    fake_init(&uart, 1);
+    uart.write_overreport = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 25u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(request.tx_off == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    fake_init(&uart, 1);
+    uart.write_zero = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 26u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_ERR_UART);
+    CHECK(request.tx_off == 0u && request.phase == HCI_VERSION_PHASE_FAILED);
+
+    /* Standard HCI also consumes accepted bytes reported with WOULD_BLOCK. */
+    fake_init(&uart, 1);
+    uart.max_write = 2u;
+    uart.block_after_write = 1;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 28u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    CHECK(hci_version_request_poll(&request, 0u) == HCI_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.tx_len == 2u);
+    CHECK(hci_version_request_poll(&request, 1u) == HCI_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
+          request.tx_off == sizeof(reference_command) &&
+          uart.tx_len == sizeof(reference_command));
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+
+    /* A one-byte IBS write that reports WOULD_BLOCK after accepting the byte
+     * must not remain pending and duplicate it on a later call. */
+    fake_init(&uart, 1);
+    uart.block_after_write = 1;
+    transport = fake_transport(&uart);
+    hci_ibs_init(&ibs, 100u, 2u);
+    CHECK(hci_ibs_wake(&ibs, &transport, 0u) == HCI_IBS_SENT);
+    CHECK(uart.tx_len == 1u && uart.tx[0] == HCI_IBS_WAKE_IND);
+    CHECK(ibs.tx_state == HCI_IBS_TX_WAKING && ibs.sent_wakes == 1u);
+    CHECK(hci_ibs_wake(&ibs, &transport, 1u) == HCI_IBS_PENDING);
+    CHECK(uart.tx_len == 1u && uart.write_calls == 1u);
+
+    /* Standard HCI short writes remain legal and continue byte-exact. */
+    fake_init(&uart, 1);
+    uart.max_write = 1u;
+    transport = fake_transport(&uart);
+    CHECK(hci_version_request_start(&request, &transport, 27u, 0u, 50u, 100u) ==
+          HCI_VERSION_NEED_MORE);
+    for (uint32_t i = 0; i < sizeof(reference_command); i++) {
+        CHECK(hci_version_request_poll(&request, i) == HCI_VERSION_NEED_MORE);
+        CHECK(request.tx_off == (size_t)i + 1u);
+    }
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    CHECK(uart.tx_len == sizeof(reference_command) &&
+          memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
     return 0;
 }
 
@@ -808,7 +1129,9 @@ int main(void)
     int ret;
     if ((ret = test_h4_framing()) != 0) return ret;
     if ((ret = test_read_local_version()) != 0) return ret;
+    if ((ret = test_rx_consumed_deadline_suffix_and_generation()) != 0) return ret;
     if ((ret = test_cts_and_response_timeout()) != 0) return ret;
+    if ((ret = test_uartdm_contract_and_standard_version_boundaries()) != 0) return ret;
     if ((ret = test_disconnect_stale_callback()) != 0) return ret;
     if ((ret = test_ibs_lost_ack()) != 0) return ret;
     if ((ret = test_shared_power_votes()) != 0) return ret;

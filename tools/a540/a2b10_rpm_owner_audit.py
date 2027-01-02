@@ -16,7 +16,7 @@ REVIEW_BASE_COMMIT = "448032d1b9d30ca9f726df9bfc3c19dc50931ff2"
 
 PINNED_FILES = {
     "drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp":
-        "d1278cd2c15badc84b4b2d1369ee12a209f66db62c67f82203c12449509aa65f",
+        "00019dfe01f014863b715012faebb38932ec1d510d311766e377b54ca3eec36e",
     "drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h":
         "d494fea6711e444ae15d800fcc47ca58d094510c2334926f2cfde5deaeb774d7",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerSessionCore.h":
@@ -24,7 +24,7 @@ PINNED_FILES = {
     "drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h":
         "ea476d0819e396789a064d54b4c7e411486436deab891d64c946b0e5fdf87c95",
     "drivers/CheeseburgerInput/CheeseburgerRpmOwnerCore.h":
-        "96ffb3e85dbdfb92a8c960fdc7b3c476952ef4a7988ba2c3fd1b4913f0d09988",
+        "ff357391949f1b098e11960bd37df12d605106612bc7a5a0ab6a0504a78ea50c",
     "drivers/CheeseburgerInput/CheeseburgerGpuPowerLeaseCore.h":
         "59c53c90eb5f1eece88739a1c7931d7a809339599df7b2d98b1cbebe3c74e9e6",
     "drivers/CheeseburgerInput/CheeseburgerSmemProbe.h":
@@ -37,43 +37,41 @@ SOURCE_FACTS = (
      'ringWrite32(ops, r.tx + 4u, out.new_head);'),
     ('drivers/CheeseburgerInput/CheeseburgerRpmRingCore.h', 369,
      'ringWrite32(ops, r.rx, out.new_tail);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1809,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2164,
      'static void w1RpmOpen(unsigned sample)'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1934,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2289,
      'static void w1RpmParseAnswer(unsigned sample, const uint32_t *payload,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1944,
-     'if (total < 8 || total > bytes) total = bytes;'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1977,
-     'w1RpmRequestAnswered = 1;'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1978,
-     'if (msg == expectId && expectId) w1RpmRequestMatched = 1;'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2035,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2294,
+     'gW1RpmRequestCorrelator.observeReplyExpected('),
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2313,
+     'w1RpmRequestAnswered = 1u;'),
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2374,
      'if (w1RpmRequestAnswered) return 1u;'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2117,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2466,
      'static unsigned w1RpmKvpRequest(unsigned sample, uintptr_t reg, uintptr_t irq,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2169,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2523,
      'static void w1RpmVote(unsigned sample)'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2216,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2570,
      'w1RpmVoteRequest(sample, io.reg, irq, r, 1, 0x78637772u, 384u,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2243,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2597,
      'w1RpmVoteRequest(sample, io.reg, irq, r, 2, 0x786d7772u, 384u,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2315,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2669,
      'static void w1MssClockEnable(unsigned sample)'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2366,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2720,
      'w1RpmVoteRequestKey(sample, reg, irq, r, 3, 0x78637772u, 0x0000616du, 100u,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2387,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2741,
      'w1RpmVoteRequestKey(sample, reg, irq, r, 4, 0x78637772u, 0x6e657773u, 1u,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2408,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2762,
      'w1RpmVoteRequestKey(sample, reg, irq, r, 5, 0x786d7772u, 0x6e657773u, 1u,'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2452,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2806,
      'bool ifaceOk = w1MssBranchEnable(gcc, kIface, iface0, iface);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2500,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2854,
      'static void w1MssProxyClockVotes(unsigned sample)'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4565,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 5068,
      'if (probe == 20 && sample >= 2) w1RpmOpen(sample);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4576,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 5079,
      'if (mbaStartMode && sample == 4) w1RpmVote(sample);'),
-    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 4577,
+    ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 5080,
      'if (mbaStartMode && sample == 4) w1MssClockEnable(sample);'),
     ('drivers/CheeseburgerInput/CheeseburgerRpmMxCore.h', 7,
      'RpmSingleReaderChannel::claim() proves exclusivity only inside this object;'),
@@ -86,10 +84,10 @@ SOURCE_FACTS = (
 )
 
 FUNCTION_RANGES = {
-    'w1RpmOpen': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 1809, 1926),
-    'w1RpmVote': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2169, 2253),
-    'w1MssClockEnable': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2315, 2496),
-    'w1MssProxyClockVotes': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2500, 2569),
+    'w1RpmOpen': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2164, 2283),
+    'w1RpmVote': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2523, 2609),
+    'w1MssClockEnable': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2669, 2852),
+    'w1MssProxyClockVotes': ('drivers/CheeseburgerInput/NativeCheeseburgerInput.cpp', 2854, 2925),
 }
 
 
@@ -124,6 +122,12 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_repo_file(path: Path) -> str:
+    # Git's canonical text form is LF; normalize worktree CRLF so Windows and
+    # Mac audits produce the same pinned source digest.
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -141,7 +145,7 @@ def build_report(root: Path) -> dict:
     for rel, expected in PINNED_FILES.items():
         path = root / rel
         require(path.is_file(), f"missing pinned source: {rel}")
-        actual = sha256_bytes(path.read_bytes())
+        actual = sha256_repo_file(path)
         require(actual == expected, f"pinned source hash mismatch: {rel}")
         hashes[rel] = actual
 
@@ -216,9 +220,10 @@ def build_report(root: Path) -> dict:
             "sends_rwcx_ma_100": True,
             "sends_rwcx_swen_1": True,
             "sends_rwmx_swen_1": True,
-            "reply_parser_lenient_for_shared_owner": True,
-            "reply_parser_requires_exact_frame_length": False,
-            "reply_parser_sets_answered_before_message_match": True,
+            "reply_parser_uses_shared_judge": True,
+            "reply_parser_lenient_for_shared_owner": False,
+            "reply_parser_requires_exact_frame_length": True,
+            "reply_parser_sets_answered_before_message_match": False,
             "vote_requires_matched_and_no_error": True,
             "has_authoritative_baseline": False,
             "has_withdrawal_or_restore": False,

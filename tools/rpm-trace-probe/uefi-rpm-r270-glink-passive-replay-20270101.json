@@ -1,0 +1,623 @@
+{
+  "round": "R2.70",
+  "schema": 1,
+  "scope": "offline exact-PE passive replay model; no deployable firmware, no default modification, no device",
+  "pe": {
+    "path": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r233-uefi-rpm-handoff-audit-20261230\\binaries\\GlinkDxe.efi",
+    "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+    "exact_bytes": {
+      "all_expected_words_match": true,
+      "checked_count": 15,
+      "mismatches": {}
+    }
+  },
+  "lifecycle_and_capacity": {
+    "order": [
+      "CoreInitializeEventServices -> RpmEbsR239EarlyInit: nonce generated, 4608 B record allocated and zeroed, protocol installed; header is not REBS yet",
+      "DXE drivers load including GlinkDxe; any pre-EBS history written into the record would be zeroed later",
+      "CoreTerminateMemoryMap succeeds -> RpmEbsR239BeginEbs: RpmEbsCaptureInit zeros the whole 4608 B record and writes REBS header; mRpmEbsAttempt=1 and BeginAttempt appends ATTEMPT_BEGIN",
+      "EBS callbacks: GLINK_BEFORE -> cleanup body -> PROBE events -> PROBE_EXIT -> GLINK_AFTER -> RpmEbsR239FinishEbs appends EBS_SUCCESS and seals"
+    ],
+    "pre_ebs_history_result": "HISTORY_UNKNOWN: current EarlyInit zeroing + BeginEbs RpmEbsCaptureInit wipe means no pre-EBS history survives in the current REBS record. HISTORY_NONE/ESTABLISHED cannot be asserted without a separate persistent history store.",
+    "coverage_window": "Inside GlinkDxe 0x4c18 cleanup callback only, from entry through callback return. GLINK_BEFORE/AFTER are DxeCore envelope events outside the body; post-return local access and other module/TZ/HYP accesses are outside this window and remain unknown.",
+    "budget": {
+      "existing_events_per_attempt": 6,
+      "added_custom_events_per_attempt": 6,
+      "total_events_per_full_attempt": 12,
+      "capacity_events": 32,
+      "max_full_attempts_without_overflow": 2,
+      "rows": [
+        {
+          "attempts_requested": 1,
+          "event_count": 12,
+          "capture_failures": 0,
+          "attempts_used": 1,
+          "last_success_attempt": 1,
+          "next_sequence": 13,
+          "fits_without_overflow": true
+        },
+        {
+          "attempts_requested": 2,
+          "event_count": 24,
+          "capture_failures": 0,
+          "attempts_used": 2,
+          "last_success_attempt": 2,
+          "next_sequence": 25,
+          "fits_without_overflow": true
+        },
+        {
+          "attempts_requested": 3,
+          "event_count": 32,
+          "capture_failures": 1,
+          "attempts_used": 3,
+          "last_success_attempt": 0,
+          "next_sequence": 33,
+          "fits_without_overflow": false
+        },
+        {
+          "attempts_requested": 4,
+          "event_count": 32,
+          "capture_failures": 1,
+          "attempts_used": 3,
+          "last_success_attempt": 0,
+          "next_sequence": 33,
+          "fits_without_overflow": false
+        }
+      ],
+      "overflow_semantics": "Append event refuses the 33rd write, sets CaptureFailures OVERFLOW, leaves prior bytes untouched; R2.69 evaluator sets FormatValid=0/conflict and never reports completion.",
+      "actual_current_glue": "RpmEbsR239BeginEbs sets mRpmEbsAttempt=1 and is guarded by active/sealed/closed; the current R2.64 producer has one attempt, 12 events total, 20 slots free. The 1-4 attempt table describes generic record/retry capacity, not a current retry loop.",
+      "full_slot_probe": {
+        "filled_event_count": 32,
+        "thirty_third_accepted": false,
+        "event_array_unchanged_after_overflow": true,
+        "capture_failures_after_overflow": 1
+      }
+    }
+  },
+  "replay": {
+    "scenarios": [
+      {
+        "name": "cleanup_open_failure",
+        "original": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 1,
+          "tx_attempts": 0,
+          "tx_published": 0,
+          "wait_scans": 0,
+          "zero_seen": 0
+        },
+        "passive": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 1,
+          "tx_attempts": 0,
+          "tx_published": 0,
+          "wait_scans": 0,
+          "zero_seen": 0,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 262144,
+              "payload": [
+                1,
+                1,
+                54,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 261,
+              "flags": 67174400,
+              "payload": [
+                1,
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "same_non_record_state": true,
+        "passive_event_stages": [
+          256,
+          257,
+          261
+        ]
+      },
+      {
+        "name": "wait_local_complete",
+        "original": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_published": 1,
+          "wait_scans": 1,
+          "zero_seen": 1
+        },
+        "passive": {
+          "returned": true,
+          "stalled": false,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_published": 1,
+          "wait_scans": 1,
+          "zero_seen": 1,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 786432,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 258,
+              "flags": 34603008,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 259,
+              "flags": 39845888,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 261,
+              "flags": 67174400,
+              "payload": [
+                1,
+                1,
+                0,
+                1,
+                1,
+                1,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "same_non_record_state": true,
+        "passive_event_stages": [
+          256,
+          257,
+          258,
+          259,
+          261
+        ]
+      },
+      {
+        "name": "published_stalled",
+        "original": {
+          "returned": false,
+          "stalled": true,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_published": 1,
+          "wait_scans": 3,
+          "zero_seen": 0
+        },
+        "passive": {
+          "returned": false,
+          "stalled": true,
+          "open_calls": 1,
+          "open_failures": 0,
+          "tx_attempts": 1,
+          "tx_published": 1,
+          "wait_scans": 3,
+          "zero_seen": 0,
+          "events": [
+            {
+              "stage": 256,
+              "flags": 196608,
+              "payload": [
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 257,
+              "flags": 786432,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "stage": 258,
+              "flags": 34603008,
+              "payload": [
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "stage": 259,
+              "flags": 35651584,
+              "payload": [
+                3,
+                0,
+                0,
+                8,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ]
+        },
+        "same_non_record_state": true,
+        "passive_event_stages": [
+          256,
+          257,
+          258,
+          259
+        ]
+      }
+    ]
+  },
+  "evaluations": {
+    "replay_open_failure": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 3,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 1,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_wait_local_complete": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 6,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 1,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_published_stalled_unsealed": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "replay_interrupted_unsealed": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_timeout_published_incomplete": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 4,
+      "blockers": 12544,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_cleanup_only": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 7,
+      "blockers": 12288,
+      "history": 1,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 1,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_missing_before": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 768,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_wrong_identity": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 16,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_out_of_order": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 320,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_post_access": {
+      "valid_file": true,
+      "format": 1,
+      "outcome": 5,
+      "blockers": 14592,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 1,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "synthetic_capture_overflow": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 320,
+      "history": 0,
+      "coverage": 1,
+      "open_calls": 1,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 1,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_1": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 448,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 0,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_2": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 6,
+      "blockers": 448,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 1,
+      "wait_scans": 0,
+      "zero_seen": 1,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_3": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    },
+    "budget_attempts_4": {
+      "valid_file": true,
+      "format": 0,
+      "outcome": 0,
+      "blockers": 1,
+      "history": 0,
+      "coverage": 0,
+      "open_calls": 0,
+      "open_failures": 0,
+      "tx_published": 0,
+      "wait_scans": 0,
+      "zero_seen": 0,
+      "post_access": 0,
+      "local_path_complete": 0,
+      "remote_reset_proven": 0,
+      "global_exclusion_proven": 0
+    }
+  },
+  "interpretation": {
+    "replay_records_are_model_only": true,
+    "actual_binary_patch_deployed": false,
+    "device_measurements_present": false,
+    "fifo_indices_source": "synthetic Unicorn memory model, not a device sample",
+    "pre_ebs_history_preserved": false,
+    "binding_blocker": "No proven load-time pointer binding from DxeCore record to GlinkDxe private memory; replay models the observer at exact instruction addresses and does not emit a deployable patch.",
+    "outcome_limits": [
+      "open failure can be classified CLEANUP_OPEN_FAILED (HistoryState=UNKNOWN)",
+      "local wait completion with HistoryState=UNKNOWN remains INSUFFICIENT_EVIDENCE with LocalPathComplete=1, not ESTABLISHED_LOCAL_COMPLETE or CLEANUP_ONLY",
+      "stalled published wait cannot produce a sealed passive record because original callback has no timeout; partial/unsealed record is rejected",
+      "cleanup-only and established-history outcomes require a future persistent pre-EBS history mechanism and cannot be claimed from this replay",
+      "post-return access is outside the callback-local observation window and remains unknown"
+    ]
+  },
+  "gates": {
+    "production_enabled": false,
+    "r3_authorized": false,
+    "remote_reset_proven": false,
+    "global_exclusion_proven": false
+  }
+}

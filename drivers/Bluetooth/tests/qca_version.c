@@ -9,11 +9,22 @@
 
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 
+struct fake_write_step {
+    enum uartdm_result result;
+    size_t copy;
+    size_t reported;
+};
+
 struct fake_uart {
     uint8_t tx[128];
     size_t tx_len;
     int cts;
     unsigned writes;
+    unsigned write_calls;
+    int disconnect_write;
+    struct fake_write_step write_steps[16];
+    size_t write_step_count;
+    size_t write_step;
 };
 
 static int fake_cts(void *ctx)
@@ -26,6 +37,29 @@ static enum uartdm_result fake_write(void *ctx, const uint8_t *data,
 {
     struct fake_uart *uart = (struct fake_uart *)ctx;
     *written = 0;
+    uart->write_calls++;
+    if (uart->write_step_count != 0u) {
+        size_t index = uart->write_step;
+        if (index >= uart->write_step_count)
+            index = uart->write_step_count - 1u;
+        else
+            uart->write_step++;
+        const struct fake_write_step *step = &uart->write_steps[index];
+        size_t copy = step->copy;
+        if (copy > size)
+            copy = size;
+        if (copy > sizeof(uart->tx) - uart->tx_len)
+            copy = sizeof(uart->tx) - uart->tx_len;
+        if (copy != 0u) {
+            memcpy(uart->tx + uart->tx_len, data, copy);
+            uart->tx_len += copy;
+            uart->writes++;
+        }
+        *written = step->reported;
+        return step->result;
+    }
+    if (uart->disconnect_write)
+        return UARTDM_DISCONNECTED;
     if (!uart->cts)
         return UARTDM_WOULD_BLOCK;
     if (size > sizeof(uart->tx) - uart->tx_len)
@@ -287,6 +321,189 @@ static int test_cts_response_timeout_and_stale_generation(void)
     return 0;
 }
 
+static void add_fake_step(struct fake_uart *uart, enum uartdm_result result,
+                          size_t copy, size_t reported)
+{
+    if (uart->write_step_count < sizeof(uart->write_steps) /
+                                        sizeof(uart->write_steps[0])) {
+        uart->write_steps[uart->write_step_count].result = result;
+        uart->write_steps[uart->write_step_count].copy = copy;
+        uart->write_steps[uart->write_step_count].reported = reported;
+        uart->write_step_count++;
+    }
+}
+
+static int test_uartdm_short_write_backpressure_and_fault_contract(void)
+{
+    struct fake_uart uart;
+    struct qca_version_request request;
+    struct uartdm_transport transport;
+    struct qca_version_session session;
+    struct qca_version_evidence evidence;
+
+    /* A 5-byte command written one byte at a time with no-progress
+     * backpressure between bytes must remain byte-exact and be sent once. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 0u, 0u);
+    add_fake_step(&uart, UARTDM_OK, 1u, 1u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 20u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    for (uint32_t i = 0; i < 9u; i++)
+        CHECK(qca_version_request_poll(&request, i) == QCA_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+    CHECK(request.tx_off == sizeof(reference_command) && uart.tx_len == 5u);
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+    CHECK(uart.writes == 5u && uart.write_calls == 9u);
+    CHECK(qca_version_request_rx(&request, 20u, reference_event,
+                                 sizeof(reference_event), 20u) ==
+          QCA_VERSION_COMPLETE);
+
+    /* WOULD_BLOCK may report bytes already accepted.  They must be consumed
+     * exactly once rather than replayed on the next poll. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_WOULD_BLOCK, 2u, 2u);
+    add_fake_step(&uart, UARTDM_OK, 3u, 3u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 21u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.tx_len == 2u);
+    CHECK(qca_version_request_poll(&request, 1u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.phase == HCI_VERSION_PHASE_WAIT_RESPONSE &&
+          request.tx_off == 5u && uart.tx_len == 5u);
+    CHECK(memcmp(uart.tx, reference_command, sizeof(reference_command)) == 0);
+    CHECK(uart.writes == 2u && uart.write_calls == 2u);
+
+    /* CTS callback errors, disconnects and over-reported booleans must not
+     * look like permission to write. */
+    fake_init(&uart, -1);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 22u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && uart.write_calls == 0u);
+
+    fake_init(&uart, 2); /* callback-level disconnected */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 23u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(request.generation == 24u && request.phase == HCI_VERSION_PHASE_FAILED);
+    CHECK(uart.write_calls == 0u);
+
+    fake_init(&uart, 7); /* invalid over-report is not true */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 25u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(uart.write_calls == 0u);
+
+    /* Over-reported and zero-progress write results fail closed. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 0u, 6u); /* > requested 5 bytes */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 26u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && request.tx_off == 0u);
+
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 0u, 0u); /* OK without progress */
+    transport = fake_transport(&uart);
+    CHECK(qca_version_request_start(&request, &transport, 27u, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_ERR_UART);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED && request.tx_off == 0u);
+
+    /* Every non-OK return class is bounded: partial ERR_IO advances then
+     * fails; ERR_INVALID requires zero count; unknown results and over-reports
+     * become closed failures rather than a 4th/5th-byte pointer corruption. */
+    {
+        struct {
+            enum uartdm_result result;
+            size_t copy;
+            size_t reported;
+            size_t expected_tx_off;
+        } cases[] = {
+            {UARTDM_ERR_IO, 1u, 1u, 1u},
+            {UARTDM_ERR_INVALID, 0u, 0u, 0u},
+            {(enum uartdm_result)77, 0u, 0u, 0u},
+            {UARTDM_WOULD_BLOCK, 0u, 6u, 0u},
+            {UARTDM_DISCONNECTED, 0u, 6u, 0u},
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            fake_init(&uart, 1);
+            add_fake_step(&uart, cases[i].result, cases[i].copy,
+                          cases[i].reported);
+            transport = fake_transport(&uart);
+            CHECK(qca_version_request_start(&request, &transport,
+                                            29u + (uint32_t)i, 0u,
+                                            50u, 100u) ==
+                  QCA_VERSION_NEED_MORE);
+            CHECK(qca_version_request_poll(&request, 0u) ==
+                  QCA_VERSION_ERR_UART);
+            CHECK(request.phase == HCI_VERSION_PHASE_FAILED);
+            CHECK(request.tx_off == cases[i].expected_tx_off);
+            CHECK(qca_version_request_poll(&request, 1u) ==
+                  QCA_VERSION_ERR_UART && uart.write_calls == 1u);
+        }
+    }
+
+    /* A partial write followed by disconnect fails, invalidates callbacks and
+     * cannot issue version evidence. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 2u, 2u);
+    add_fake_step(&uart, UARTDM_DISCONNECTED, 0u, 0u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_session_init(&session, &transport, 0x71u, 30u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 1u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(request.tx_off == 2u && request.generation == 31u);
+    CHECK(qca_version_request_rx(&request, 30u, pvt1_version_event,
+                                 sizeof(pvt1_version_event), 2u) ==
+          QCA_VERSION_ERR_STALE_CALLBACK);
+    CHECK(qca_version_request_rx(&request, 31u, pvt1_version_event,
+                                 sizeof(pvt1_version_event), 2u) ==
+          QCA_VERSION_ERR_DISCONNECTED);
+    CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+    CHECK(qca_version_request_poll(&request, 3u) ==
+          QCA_VERSION_ERR_DISCONNECTED && uart.write_calls == 2u);
+
+    /* Partial progress does not permit a later write at the CTS deadline. */
+    fake_init(&uart, 1);
+    add_fake_step(&uart, UARTDM_OK, 2u, 2u);
+    transport = fake_transport(&uart);
+    CHECK(qca_version_session_init(&session, &transport, 0x81u, 40u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session, 0u, 50u, 100u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+    CHECK(request.tx_off == 2u && uart.write_calls == 1u);
+    CHECK(qca_version_request_poll(&request, 50u) ==
+          QCA_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(request.phase == HCI_VERSION_PHASE_FAILED &&
+          uart.write_calls == 1u && uart.tx_len == 2u);
+    size_t consumed = 99u;
+    CHECK(qca_version_request_rx_consumed(
+              &request, request.generation, pvt1_version_event,
+              sizeof(pvt1_version_event), 51u, &consumed) ==
+          QCA_VERSION_ERR_CTS_TIMEOUT);
+    CHECK(consumed == 0u &&
+          qca_version_evidence_capture(&evidence, &request, &session) == 0);
+    return 0;
+}
+
 static void put_le16(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)(v & 0xffu);
@@ -520,11 +737,21 @@ static int test_pvt1_measured_identity_and_download_gate(void)
               QCA_NVM_FALLBACK_ENOENT) == 0);
     CHECK(qca_version_evidence_capture(&duplicate, &request, &session) == 0);
 
-    /* After download a new request/read is required for classification. */
+    /* The vendor response carries no request id.  A second request in the
+     * same generation is refused before TX because its callback cannot be
+     * attributed away from the first request. */
     CHECK(qca_classify_post_download(&pre, &session,
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UNREAD);
+    const size_t tx_before_refusal = uart.tx_len;
     struct qca_version_request post_request;
+    CHECK(qca_version_request_start_session(&post_request, &session,
+                                            200u, 50u, 500u) ==
+          QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    CHECK(uart.tx_len == tx_before_refusal);
+
+    /* A controller generation change supplies the missing RX boundary. */
+    CHECK(qca_version_session_rebind(&session, 0x31u, 22u) == 1);
     CHECK(qca_version_request_start_session(&post_request, &session,
                                             200u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
@@ -565,6 +792,8 @@ static int test_pvt1_measured_identity_and_download_gate(void)
         event[9] = cases[i].patch_lo;
         event[10] = cases[i].patch_hi;
         event[13] = cases[i].soc_tail;
+        CHECK(qca_version_session_rebind(&session, 0x31u,
+                                         23u + (uint32_t)i) == 1);
         struct qca_version_request r;
         CHECK(qca_version_request_start_session(&r, &session,
                                                 300u + (uint32_t)i, 50u, 500u) ==
@@ -654,6 +883,7 @@ static int test_version_evidence_binding_and_invalidation(void)
     /* Session reset invalidates an existing token and an in-flight request. */
     struct qca_version_request request2;
     struct qca_version_evidence e2;
+    CHECK(qca_version_session_rebind(&session_a, 0x11u, 7u) == 1);
     CHECK(qca_version_request_start_session(&request2, &session_a, 200u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&request2, 200u) == QCA_VERSION_NEED_MORE);
@@ -669,13 +899,15 @@ static int test_version_evidence_binding_and_invalidation(void)
               QCA_NVM_FALLBACK_ENOENT) == 0);
 
     struct qca_version_request stale_request;
+    CHECK(qca_version_session_rebind(&session_a, 0x11u, 5u) == 1);
     CHECK(qca_version_request_start_session(&stale_request, &session_a,
                                             250u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&stale_request, 250u) == QCA_VERSION_NEED_MORE);
     qca_version_session_reset(&session_a);
     CHECK(feed_bytes(&stale_request, session_a.generation, pvt1_version_event,
-                     sizeof(pvt1_version_event), 260u) == QCA_VERSION_COMPLETE);
+                     sizeof(pvt1_version_event), 260u) ==
+          QCA_VERSION_ERR_UNATTRIBUTED_RX);
     struct qca_version_evidence stale_evidence;
     CHECK(qca_version_evidence_capture(&stale_evidence, &stale_request,
                                        &session_a) == 0);
@@ -683,13 +915,14 @@ static int test_version_evidence_binding_and_invalidation(void)
     /* Generation change (rebind) invalidates evidence from the old session. */
     struct qca_version_request request3;
     struct qca_version_evidence e3;
+    CHECK(qca_version_session_rebind(&session_a, 0x11u, 6u) == 1);
     CHECK(qca_version_request_start_session(&request3, &session_a, 300u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&request3, 300u) == QCA_VERSION_NEED_MORE);
     CHECK(feed_bytes(&request3, session_a.generation, pvt1_version_event,
                      sizeof(pvt1_version_event), 310u) == QCA_VERSION_COMPLETE);
     CHECK(qca_version_evidence_capture(&e3, &request3, &session_a) == 1);
-    CHECK(qca_version_session_rebind(&session_a, 0x11u, 4u) == 1);
+    CHECK(qca_version_session_rebind(&session_a, 0x11u, 7u) == 1);
     CHECK(qca_version_evidence_valid(&e3, &session_a) == 0);
 
     /* Release kills both existing evidence and further session starts. */
@@ -728,6 +961,10 @@ static int test_version_evidence_binding_and_invalidation(void)
 
     CHECK(qca_version_request_start_session(&timeout_request, &session_c,
                                             200u, 20u, 100u) ==
+          QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    CHECK(qca_version_session_rebind(&session_c, 0x31u, 6u) == 1);
+    CHECK(qca_version_request_start_session(&timeout_request, &session_c,
+                                            200u, 20u, 100u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&timeout_request, 200u) == QCA_VERSION_NEED_MORE);
     CHECK(feed_bytes(&timeout_request, session_c.generation, pvt1_version_event,
@@ -738,6 +975,10 @@ static int test_version_evidence_binding_and_invalidation(void)
           QCA_VERSION_ERR_RESPONSE_TIMEOUT);
     CHECK(qca_version_evidence_valid(&e5, &session_c) == 0);
 
+    CHECK(qca_version_request_start_session(&timeout_request, &session_c,
+                                            300u, 20u, 100u) ==
+          QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    CHECK(qca_version_session_rebind(&session_c, 0x31u, 7u) == 1);
     CHECK(qca_version_request_start_session(&timeout_request, &session_c,
                                             300u, 20u, 100u) ==
           QCA_VERSION_NEED_MORE);
@@ -793,52 +1034,49 @@ static int test_post_download_readback_boundary_and_request_serial(void)
                      sizeof(pvt1_version_event), 110u) == QCA_VERSION_COMPLETE);
     struct qca_version_evidence pre;
     CHECK(qca_version_evidence_capture(&pre, &request, &session) == 1);
-
-    /* (1) Before any successful download authorization, a valid pre-download
-     * response cannot be classified as a post-download readback. */
     CHECK(qca_classify_post_download(&pre, &session,
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UNREAD);
 
-    /* A caller may cache the token before authorization. */
     struct qca_version_evidence saved = pre;
-
     CHECK(qca_authorize_patch_download(
               &pre, &session, &qca_pvt1_wcn3990_binding, &tlv,
               QCA_PVT1_PATCH_SIZE, QCA_PVT1_NVM_SIZE,
               QCA_PVT1_PATCH_SHA256, QCA_PVT1_NVM_SHA256,
               QCA_NVM_FALLBACK_ENOENT) == 1);
 
-    /* (2) Reusing the same request object (memset/start) and feeding the same
-     * version bytes must not resurrect the saved pre-authorization token. */
-    CHECK(qca_version_request_start_session(&request, &session, 200u, 50u, 500u) ==
+    /* No request id exists in the vendor response.  After one request in a
+     * generation, a second same-generation read is refused before TX: an old
+     * callback could otherwise be attributed to the new request. */
+    const size_t tx_before_refusal = uart.tx_len;
+    CHECK(qca_version_request_start_session(&request, &session,
+                                            200u, 50u, 500u) ==
+          QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    CHECK(uart.tx_len == tx_before_refusal);
+    CHECK(qca_version_evidence_valid(&saved, &session) == 0);
+
+    /* A new controller generation is the explicit RX attribution boundary. */
+    CHECK(qca_version_session_rebind(&session, 0x51u, 22u) == 1);
+    CHECK(qca_version_request_start_session(&request, &session,
+                                            200u, 50u, 500u) ==
           QCA_VERSION_NEED_MORE);
     CHECK(qca_version_request_poll(&request, 200u) == QCA_VERSION_NEED_MORE);
-    CHECK(feed_bytes(&request, 21u, pvt1_version_event,
+    CHECK(feed_bytes(&request, 22u, pvt1_version_event,
                      sizeof(pvt1_version_event), 210u) == QCA_VERSION_COMPLETE);
     CHECK(qca_version_evidence_valid(&saved, &session) == 0);
     CHECK(qca_classify_post_download(&saved, &session,
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UNREAD);
 
-    /* Not-yet-captured new response is also not a readback token. */
-    struct qca_version_evidence stale_before_capture;
-    memset(&stale_before_capture, 0, sizeof(stale_before_capture));
-    CHECK(qca_classify_post_download(&stale_before_capture, &session,
-                                     &qca_pvt1_wcn3990_binding) ==
-          QCA_POST_DOWNLOAD_UNREAD);
-
-    /* A new capture from the post-boundary request is a fresh token. */
     struct qca_version_evidence post_same;
     CHECK(qca_version_evidence_capture(&post_same, &request, &session) == 1);
     CHECK(qca_classify_post_download(&post_same, &session,
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_NOT_UPDATED);
-    /* It is still the old patch 1 response, so it cannot authorize again as
-     * "updated", but it is a valid post-boundary pre-2 read. */
 
-    /* Failure after the boundary: start a new request, let it fail/time out,
-     * and verify no evidence can be captured and the previous token is dead. */
+    /* Failure in the next generation invalidates the previous token and
+     * cannot create evidence. */
+    CHECK(qca_version_session_rebind(&session, 0x51u, 23u) == 1);
     struct qca_version_request failed_request;
     CHECK(qca_version_request_start_session(&failed_request, &session,
                                             300u, 20u, 100u) ==
@@ -854,7 +1092,8 @@ static int test_post_download_readback_boundary_and_request_serial(void)
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UNREAD);
 
-    /* Stale callback generation cannot complete a fresh request. */
+    /* A stale callback generation cannot complete a fresh generation read. */
+    CHECK(qca_version_session_rebind(&session, 0x51u, 24u) == 1);
     struct qca_version_request callback_request;
     CHECK(qca_version_request_start_session(&callback_request, &session,
                                             500u, 50u, 500u) ==
@@ -867,18 +1106,360 @@ static int test_post_download_readback_boundary_and_request_serial(void)
     CHECK(qca_version_evidence_capture(&stale_callback_evidence,
                                        &callback_request, &session) == 0);
 
-    /* Normal post-download readback: fresh request, updated patch 2. */
+    /* Normal post-download classification needs a fresh generation/request
+     * and differentiates updated from not-updated/unknown/identity mismatch. */
     uint8_t updated_event[sizeof(pvt1_version_event)];
     memcpy(updated_event, pvt1_version_event, sizeof(updated_event));
     updated_event[9] = QCA_PVT1_TARGET_PATCH;
     updated_event[10] = 0u;
-    CHECK(feed_bytes(&callback_request, session.generation, updated_event,
-                     sizeof(updated_event), 520u) == QCA_VERSION_COMPLETE);
+    struct qca_version_request updated_request;
+    CHECK(qca_version_session_rebind(&session, 0x51u, 25u) == 1);
+    CHECK(qca_version_request_start_session(&updated_request, &session,
+                                            600u, 50u, 500u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(qca_version_request_poll(&updated_request, 600u) ==
+          QCA_VERSION_NEED_MORE);
+    CHECK(feed_bytes(&updated_request, 25u, updated_event,
+                     sizeof(updated_event), 610u) == QCA_VERSION_COMPLETE);
     struct qca_version_evidence post;
-    CHECK(qca_version_evidence_capture(&post, &callback_request, &session) == 1);
+    CHECK(qca_version_evidence_capture(&post, &updated_request, &session) == 1);
     CHECK(qca_classify_post_download(&post, &session,
                                      &qca_pvt1_wcn3990_binding) ==
           QCA_POST_DOWNLOAD_UPDATED);
+    return 0;
+}
+static int test_rx_deadline_consumption_and_attribution_boundary(void)
+{
+    /* CTS expiry wins over an asserted CTS at the deadline, including wrap. */
+    const struct {
+        uint32_t start;
+        uint32_t before;
+        uint32_t exact;
+        uint32_t after;
+    } wraps[] = {
+        {0u, 19u, 20u, 21u},
+        {0xfffffff0u, 0x00000003u, 0x00000004u, 0x00000005u}
+    };
+    for (size_t i = 0; i < sizeof(wraps) / sizeof(wraps[0]); i++) {
+        struct fake_uart uart;
+        struct qca_version_request request;
+        struct uartdm_transport transport;
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_request_start(&request, &transport, 31u + (uint32_t)i,
+                                        wraps[i].start, 20u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].before) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(uart.writes == 1u && uart.tx_len == sizeof(reference_command));
+
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_request_start(&request, &transport, 41u + (uint32_t)i,
+                                        wraps[i].start, 20u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].exact) ==
+              QCA_VERSION_ERR_CTS_TIMEOUT);
+        CHECK(uart.writes == 0u && uart.tx_len == 0u);
+
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_request_start(&request, &transport, 51u + (uint32_t)i,
+                                        wraps[i].start, 20u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].after) ==
+              QCA_VERSION_ERR_CTS_TIMEOUT);
+        CHECK(uart.writes == 0u && uart.tx_len == 0u);
+    }
+
+    /* A valid final byte at/after the response deadline cannot complete or
+     * issue evidence; 1 ms before the deadline (also across uint32 wrap) can. */
+    for (size_t i = 0; i < sizeof(wraps) / sizeof(wraps[0]); i++) {
+        struct fake_uart uart;
+        struct uartdm_transport transport;
+        struct qca_version_session session;
+        struct qca_version_request request;
+        struct qca_version_evidence evidence;
+        size_t consumed = 99u;
+
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_session_init(&session, &transport,
+                                       0x60u + (uint32_t)i, 61u) == 1);
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                wraps[i].start, 20u, 20u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].start) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, reference_event,
+                  sizeof(reference_event), wraps[i].before, &consumed) ==
+              QCA_VERSION_COMPLETE);
+        CHECK(consumed == sizeof(reference_event));
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 1);
+
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_session_init(&session, &transport,
+                                       0x70u + (uint32_t)i, 62u) == 1);
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                wraps[i].start, 20u, 20u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].start) ==
+              QCA_VERSION_NEED_MORE);
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, reference_event,
+                  sizeof(reference_event), wraps[i].exact, &consumed) ==
+              QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+        CHECK(consumed == 0u);
+        CHECK(request.version.rom_ver == 0u);
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+
+        fake_init(&uart, 1);
+        transport = fake_transport(&uart);
+        CHECK(qca_version_session_init(&session, &transport,
+                                       0x80u + (uint32_t)i, 63u) == 1);
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                wraps[i].start, 20u, 20u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, wraps[i].start) ==
+              QCA_VERSION_NEED_MORE);
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, reference_event,
+                  sizeof(reference_event), wraps[i].after, &consumed) ==
+              QCA_VERSION_ERR_RESPONSE_TIMEOUT);
+        CHECK(consumed == 0u);
+        CHECK(request.version.rom_ver == 0u);
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+    }
+
+    /* Fragmented/coalesced callback: consumed covers only the prefix belonging
+     * to this version response.  A trailing complete HCI event plus half of
+     * the next frame remains intact for the real receiver. */
+    {
+        struct fake_uart uart;
+        fake_init(&uart, 1);
+        struct uartdm_transport transport = fake_transport(&uart);
+        struct qca_version_session session;
+        struct qca_version_request request;
+        struct qca_version_evidence evidence;
+        CHECK(qca_version_session_init(&session, &transport, 0x91u, 91u) == 1);
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                0u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+
+        static const uint8_t trailing[] = {
+            0x04, 0x0e, 0x04, 0x01, 0x00, 0x10, 0x00,
+            0x04, 0xff
+        };
+        size_t consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, reference_event, 9u, 1u,
+                  &consumed) == QCA_VERSION_NEED_MORE);
+        CHECK(consumed == 9u);
+
+        const size_t remaining = sizeof(reference_event) - 9u;
+        uint8_t second_batch[(sizeof(reference_event) - 9u) + sizeof(trailing)];
+        memcpy(second_batch, reference_event + 9u, remaining);
+        memcpy(second_batch + remaining, trailing, sizeof(trailing));
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, second_batch,
+                  sizeof(second_batch), 2u, &consumed) ==
+              QCA_VERSION_COMPLETE);
+        CHECK(consumed == remaining);
+        CHECK(memcmp(second_batch + consumed, trailing, sizeof(trailing)) == 0);
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 1);
+
+        /* The suffix is still a valid H4 stream for the normal receiver. */
+        struct hci_h4_parser normal;
+        hci_h4_reset(&normal);
+        size_t packets = 0u;
+        size_t packet_bytes = 0u;
+        for (size_t i = 0; i < sizeof(trailing); i++) {
+            const uint8_t *packet = NULL;
+            size_t packet_len = 0u;
+            enum hci_h4_result h4 = hci_h4_feed_byte(
+                &normal, trailing[i], &packet, &packet_len);
+            if (h4 == HCI_H4_PACKET) {
+                packets++;
+                packet_bytes += packet_len;
+            }
+        }
+        CHECK(packets == 1u && packet_bytes == 7u);
+        CHECK(normal.received == 2u && normal.expected > 2u);
+
+        /* Feeding that non-response suffix to a fresh request cannot complete
+         * it; it is parsed as an unrelated HCI event and leaves a partial H4
+         * frame, never as a version response. */
+        CHECK(qca_version_session_rebind(&session, 0x91u, 92u) == 1);
+        struct qca_version_request next;
+        CHECK(qca_version_request_start_session(&next, &session,
+                                                10u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&next, 10u) == QCA_VERSION_NEED_MORE);
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &next, session.generation, trailing, sizeof(trailing), 11u,
+                  &consumed) == QCA_VERSION_ASYNC_EVENT);
+        CHECK(consumed == sizeof(trailing));
+        CHECK(next.phase == HCI_VERSION_PHASE_WAIT_RESPONSE);
+        CHECK(qca_version_evidence_capture(&evidence, &next, &session) == 0);
+    }
+
+    /* Coalescing an async HCI event before the response returns only through
+     * the end of the version event; the legacy no-count wrapper fails closed
+     * when it would have to discard a suffix. */
+    {
+        static const uint8_t async_cc[] = {
+            0x04, 0x0e, 0x04, 0x01, 0x00, 0x10, 0x00
+        };
+        static const uint8_t trailing[] = {0x04, 0x0e, 0x04};
+        uint8_t batch[sizeof(async_cc) + sizeof(reference_event) +
+                      sizeof(trailing)];
+        memcpy(batch, async_cc, sizeof(async_cc));
+        memcpy(batch + sizeof(async_cc), reference_event,
+               sizeof(reference_event));
+        memcpy(batch + sizeof(async_cc) + sizeof(reference_event), trailing,
+               sizeof(trailing));
+
+        struct fake_uart uart;
+        fake_init(&uart, 1);
+        struct uartdm_transport transport = fake_transport(&uart);
+        struct qca_version_request request;
+        CHECK(qca_version_request_start(&request, &transport, 101u, 0u,
+                                        50u, 100u) == QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, 0u) == QCA_VERSION_NEED_MORE);
+        size_t consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, 101u, batch, sizeof(batch), 1u, &consumed) ==
+              QCA_VERSION_COMPLETE);
+        CHECK(consumed == sizeof(async_cc) + sizeof(reference_event));
+        CHECK(request.async_events == 1u);
+        CHECK(memcmp(batch + consumed, trailing, sizeof(trailing)) == 0);
+
+        struct qca_version_session session;
+        CHECK(qca_version_session_init(&session, &transport, 0xa1u, 102u) == 1);
+        struct qca_version_request legacy;
+        struct qca_version_evidence evidence;
+        CHECK(qca_version_request_start_session(&legacy, &session,
+                                                0u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&legacy, 0u) == QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_rx(&legacy, session.generation,
+                                     batch, sizeof(batch), 1u) ==
+              QCA_VERSION_ERR_STATE);
+        CHECK(qca_version_evidence_capture(&evidence, &legacy, &session) == 0);
+    }
+
+    /* The vendor response carries no request id: after one session-bound
+     * request, another in the same generation is refused before TX.  Only a
+     * changed generation is a reliable boundary, and a callback carrying the
+     * old generation is rejected for the new request. */
+    {
+        struct fake_uart uart;
+        fake_init(&uart, 1);
+        struct uartdm_transport transport = fake_transport(&uart);
+        struct qca_version_session session;
+        CHECK(qca_version_session_init(&session, &transport, 0xb1u, 111u) == 1);
+        struct qca_version_request first;
+        struct qca_version_evidence evidence;
+        CHECK(qca_version_request_start_session(&first, &session,
+                                                0u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&first, 0u) == QCA_VERSION_NEED_MORE);
+        size_t consumed = 0u;
+        CHECK(qca_version_request_rx_consumed(
+                  &first, 111u, reference_event, sizeof(reference_event), 1u,
+                  &consumed) == QCA_VERSION_COMPLETE);
+        CHECK(qca_version_evidence_capture(&evidence, &first, &session) == 1);
+
+        const size_t tx_after_first = uart.tx_len;
+        struct qca_version_request second;
+        CHECK(qca_version_request_start_session(&second, &session,
+                                                2u, 50u, 100u) ==
+              QCA_VERSION_ERR_UNATTRIBUTED_RX);
+        CHECK(uart.tx_len == tx_after_first);
+        CHECK(qca_version_session_rebind(&session, 0xb1u, 111u) == 1);
+        CHECK(qca_version_request_start_session(&second, &session,
+                                                2u, 50u, 100u) ==
+              QCA_VERSION_ERR_UNATTRIBUTED_RX);
+        CHECK(uart.tx_len == tx_after_first);
+
+        CHECK(qca_version_session_rebind(&session, 0xb1u, 112u) == 1);
+        CHECK(qca_version_request_start_session(&second, &session,
+                                                2u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&second, 2u) == QCA_VERSION_NEED_MORE);
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &second, 111u, reference_event, sizeof(reference_event), 3u,
+                  &consumed) == QCA_VERSION_ERR_STALE_CALLBACK);
+        CHECK(consumed == 0u);
+        CHECK(qca_version_evidence_capture(&evidence, &second, &session) == 0);
+        consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &second, 112u, reference_event, sizeof(reference_event), 3u,
+                  &consumed) == QCA_VERSION_COMPLETE);
+        CHECK(consumed == sizeof(reference_event));
+        CHECK(qca_version_evidence_capture(&evidence, &second, &session) == 1);
+    }
+
+    /* A transport-level disconnect invalidates the request generation before
+     * any callback arrives; old callbacks are stale and a same-generation
+     * retry is refused. */
+    {
+        struct fake_uart uart;
+        fake_init(&uart, 1);
+        uart.disconnect_write = 1;
+        struct uartdm_transport transport = fake_transport(&uart);
+        struct qca_version_session session;
+        CHECK(qca_version_session_init(&session, &transport, 0xc1u, 121u) == 1);
+        struct qca_version_request request;
+        struct qca_version_evidence evidence;
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                0u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        CHECK(qca_version_request_poll(&request, 0u) ==
+              QCA_VERSION_ERR_DISCONNECTED);
+        CHECK(request.generation == 122u);
+        CHECK(qca_version_request_rx(&request, 121u, reference_event,
+                                     sizeof(reference_event), 1u) ==
+              QCA_VERSION_ERR_STALE_CALLBACK);
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                2u, 50u, 100u) ==
+              QCA_VERSION_ERR_UNATTRIBUTED_RX);
+    }
+
+    /* Session reset/rebind invalidates an in-flight request before poll can
+     * write, and late bytes cannot revive it. */
+    {
+        struct fake_uart uart;
+        fake_init(&uart, 1);
+        struct uartdm_transport transport = fake_transport(&uart);
+        struct qca_version_session session;
+        CHECK(qca_version_session_init(&session, &transport, 0xd1u, 131u) == 1);
+        struct qca_version_request request;
+        struct qca_version_evidence evidence;
+        CHECK(qca_version_request_start_session(&request, &session,
+                                                0u, 50u, 100u) ==
+              QCA_VERSION_NEED_MORE);
+        qca_version_session_reset(&session);
+        CHECK(qca_version_request_poll(&request, 0u) ==
+              QCA_VERSION_ERR_UNATTRIBUTED_RX);
+        CHECK(uart.writes == 0u && uart.tx_len == 0u);
+        size_t consumed = 99u;
+        CHECK(qca_version_request_rx_consumed(
+                  &request, session.generation, reference_event,
+                  sizeof(reference_event), 1u, &consumed) ==
+              QCA_VERSION_ERR_UNATTRIBUTED_RX);
+        CHECK(consumed == 0u);
+        CHECK(qca_version_evidence_capture(&evidence, &request, &session) == 0);
+    }
     return 0;
 }
 
@@ -894,5 +1475,7 @@ int main(void)
     if ((ret = test_pvt1_measured_identity_and_download_gate()) != 0) return ret;
     if ((ret = test_version_evidence_binding_and_invalidation()) != 0) return ret;
     if ((ret = test_post_download_readback_boundary_and_request_serial()) != 0) return ret;
+    if ((ret = test_rx_deadline_consumption_and_attribution_boundary()) != 0) return ret;
+    if ((ret = test_uartdm_short_write_backpressure_and_fault_contract()) != 0) return ret;
     return 0;
 }

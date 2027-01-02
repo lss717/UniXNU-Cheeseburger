@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "round": "R2.115/R2.116",
+  "direct_checks": {
+    "same_boot_raw_and_bundle_valid": true,
+    "return_w0_zero_direct": true,
+    "ebs_success_attempt_one": true,
+    "ap_three_phases_present": true,
+    "ap_samples_valid": true,
+    "ap_layout_unique_and_pvt1": true,
+    "ap_four_indices_zero_in_all_samples": true,
+    "ap_local_ops_zero_and_toc_rc_zero": true,
+    "permanent_rpm_observation_blockers_preserved": true,
+    "acceptance_binary_ready": true,
+    "acceptance_dual_path_confirmed": true,
+    "observation_window_300s_ready": true
+  },
+  "direct_evidence_valid": true,
+  "direct_evidence": {
+    "boot_id": 108378700,
+    "boot_nonce": 5617540612619364377,
+    "return_w0": {
+      "present": true,
+      "valid": true,
+      "status": "valid_zero",
+      "value": 0,
+      "zero": true,
+      "abi_version": 1,
+      "attempt": 1,
+      "sequence": 7,
+      "blockers": []
+    },
+    "ebs": {
+      "success_attempt": 1,
+      "attempts_used": 1,
+      "stage": 13,
+      "status": 3,
+      "message_id_before": 3,
+      "message_id_after": 3,
+      "waiter_before": 0,
+      "waiter_after": 0,
+      "count_before": [
+        0,
+        0,
+        0,
+        50
+      ],
+      "count_after": [
+        0,
+        0,
+        0,
+        50
+      ],
+      "blockers": 7340032
+    },
+    "ap": {
+      "phase_count": 3,
+      "phases": [
+        1,
+        2,
+        3
+      ],
+      "nonces": [
+        "5617540612619364377"
+      ],
+      "header_boot_nonce": 5617540612619364377,
+      "layout_unique_and_pvt1": true,
+      "all_samples_valid": true,
+      "all_four_indices_zero": true,
+      "local_ops_zero": true,
+      "toc_rc_zero": true
+    },
+    "capture": {
+      "raw_exact": true,
+      "window_contiguous": true,
+      "raw_capture_lossless": true,
+      "capture_window_lossless": true,
+      "first_sequence": 4,
+      "last_sequence": 6621,
+      "full_boot_capture_from_sequence_1": false
+    },
+    "blockers_mask": "0x700000",
+    "permanent_observation_blockers": [
+      "RPM_REMOTE_UNOBSERVED",
+      "LAST_ACCESS_UNOBSERVED",
+      "GLOBAL_EXCLUSION_UNOBSERVED"
+    ]
+  },
+  "conditional_inference": [
+    {
+      "claim": "R2.112 W0=0 on the fixed GlinkDxe path implies at least one local 0x4ec0 TX write-index store",
+      "basis": [
+        "R2.112 return_w0 is valid_zero for stage 0x106",
+        "R2.113/R2.114 fixed PE path proof and Unicorn replay"
+      ],
+      "conditions": [
+        "exact GlinkDxe SHA-256 7937a8bb...",
+        "0x4d20 call with x3=0x30 and x4=0",
+        "verified 0x50c8/0x4da8 transport path and initialized callback"
+      ],
+      "limit": "not proof of peer receipt, remote cleanup, or exclusivity"
+    },
+    {
+      "claim": "Under single-writer/no-reset preconditions, the same-memory send cannot be followed by a genuine all-zero wait",
+      "basis": "Under the stated preconditions, one same-memory send->wait cannot return send=0 and then observe all four indices zero.  R2.112's W0=0 therefore requires a later index-changing event (peer advance, local clear, reset/other writer, or observation of another state); it does not identify which event occurred.",
+      "conditions": [
+        "single AP writer and no concurrent index modification during the transition",
+        "no local reset/clear and no peer consumption between save and wait",
+        "ring_size == 0x6f8, TX_STORE bytes == 0x40, alignment guard == 8",
+        "tx_read and tx_write are valid 8-byte aligned indices"
+      ],
+      "limit": "R2.112 has no same-boot pre-send index sample, so the required intervening state change cannot be attributed to peer versus reset/local clear"
+    }
+  ],
+  "r2114_same_memory_proof": {
+    "scope": "arithmetic from exact 0x4da8 and 0x5610 instructions; aligned 8-byte indices; fixed layout 0x200/0x6f8 and 0x900/0x6f8",
+    "preconditions": [
+      "single AP writer and no concurrent index modification during the transition",
+      "no local reset/clear and no peer consumption between save and wait",
+      "ring_size == 0x6f8, TX_STORE bytes == 0x40, alignment guard == 8",
+      "tx_read and tx_write are valid 8-byte aligned indices"
+    ],
+    "state_count": 49729,
+    "outcome_counts_send_return/wait_wrapper": {
+      "0/1": 47945,
+      "4/1": 1784
+    },
+    "same_memory_wrap_start_write_0x6b8": {
+      "4/1": 8,
+      "0/1": 215
+    },
+    "same_memory_wrap_start_write_0x6b8_violations": [],
+    "independent_replay_pairing_for_wrap_start": {
+      "4/0": 1,
+      "0/1": 215,
+      "4/1": 7
+    },
+    "write_after_zero_cases": 215,
+    "write_after_zero_with_nonzero_read": 215,
+    "send_success_and_wait_all_zero_violations": [],
+    "proved_no_send_success_with_same_memory_wait_zero": true,
+    "interpretation": "Under the stated preconditions, one same-memory send->wait cannot return send=0 and then observe all four indices zero.  R2.112's W0=0 therefore requires a later index-changing event (peer advance, local clear, reset/other writer, or observation of another state); it does not identify which event occurred."
+  },
+  "unknown": [
+    "producer_stopped_record_absent",
+    "remote_rpm_cleanup_unobserved",
+    "ap_fifo_global_exclusion_unobserved",
+    "glink_loaded_instance_identity_unobserved",
+    "same_boot_full_toc_digest_unobserved",
+    "next_message_id_unobserved",
+    "single_consumer_handle_enumeration_unobserved",
+    "rx_initial_prefix_bytes_unobserved",
+    "pre_send_index_state_unobserved",
+    "watchdog_or_predecessor_exit_unobserved"
+  ],
+  "contradictions": [],
+  "blockers": [
+    "candidate_missing",
+    "cold_handoff_record_missing",
+    "next_message_id_unobserved",
+    "producer_stopped_unobserved",
+    "rx_initial_prefix_freshness_unobserved",
+    "single_consumer_unobserved",
+    "toc_and_instance_immutability_unobserved",
+    "usb_firmware_stop_record_missing"
+  ],
+  "cold_handoff_ready": false,
+  "hardware_evidence_ready": false,
+  "version_only_negotiation_review_ready": false,
+  "resources_allowed": false,
+  "r3_authorized": false,
+  "production_gate_unchanged": true,
+  "candidate": {
+    "present": false,
+    "logic_contract_satisfied": false,
+    "model_acceptance_ready": false,
+    "hardware_evidence_ready": false,
+    "blockers": [
+      "candidate_missing"
+    ],
+    "contradictions": []
+  },
+  "r2115_sagit_contract": {
+    "ProducerStopped": {
+      "reference_source": "ios_sagit boot/bridge/handoff/usb_rpm.cpp:51-75; usb_firmware_stop.h; RPMTransportCold::Required=7",
+      "write_time": "bridge_usb_rpm_finish calls requests.finish(), copies the chosen USB FirmwareStop record, then calls cold.finish(stop)",
+      "meaning": "software stop/unbind/interface removal evidence for the USB/NPA side; not a clock/PHY reset or DMA-isolation proof",
+      "r2112_status": "UNKNOWN: no 64-byte USB stop record or producer stop record",
+      "gap": "same-boot producer-stop record and its origin must be captured"
+    },
+    "ResetFenced": {
+      "reference_source": "firmware_rpm_cold.h:90-98; RPMTransport.h:251-258",
+      "write_time": "cold.finish checks tx/rx local descriptor words are zero, then publishes flags=7; initializeCold requires TX tail/head and RX tail zero and does not clear cursors",
+      "meaning": "local descriptor fence only; it is not remote RPM reset, peer cleanup acknowledgement, or global AP FIFO exclusion",
+      "r2112_status": "PARTIAL: three later AP samples are all zero, but they are not a producer fence at cold.finish time and are non-atomic",
+      "gap": "captured cold.finish fence and same-transition index evidence"
+    },
+    "EFIExited": {
+      "reference_source": "usb_rpm.cpp:69-75; QcomRPM.cpp:83-96",
+      "write_time": "cold record is published in the UEFI exit/finish path",
+      "meaning": "local UEFI exit observation; it does not prove that firmware or an earlier owner stopped touching the RPM FIFO",
+      "r2112_status": "DIRECT: type-5 EBS success event, stage 6, attempt 1",
+      "gap": "no sagit 40-byte cold record binding this event to nextMessageID"
+    },
+    "TOCAndInstanceUnchanged": {
+      "reference_source": "firmware_rpm_cold.h:31-48,65-87; firmware_image.h code pin",
+      "write_time": "prepare pins loaded image/TOC; finish re-reads selected TOC words and immutable fields",
+      "meaning": "same loaded object and descriptor table across the stop window",
+      "r2112_status": "PARTIAL: AP layout is identical in three later samples; no GlinkDxe loaded-instance identity or full TOC digest is present",
+      "gap": "same-boot instance identity, load range, and before/after TOC digest"
+    },
+    "NextMessageID": {
+      "reference_source": "usb_rpm.cpp:61-65 passes requests.nextMessageID(); RPMTransport.h:251-258 sets messageID=h.nextMessageID-1 and sends VERSION(0,1,0); RPMTransport.h:318-340 increments it only when a later resource write(9,...) is built",
+      "write_time": "before exit, from the USB request producer; stored in cold record",
+      "meaning": "strict v3 record field. VERSION and OPEN do not consume it; it becomes the first resource-write wire id after the successful VERSION/OPEN handshake. It is not the resource id in the packet",
+      "r2112_status": "UNKNOWN: R2.112 has REBS message_id=3, which is a different namespace and is not the cold record nextMessageID",
+      "gap": "no local requests.nextMessageID source; NPA boundary counts and REBS message_id cannot substitute"
+    },
+    "SingleConsumer": {
+      "reference_source": "firmware_rpm_cold.h:73-81 enumerates Glink protocol handles and rejects only distinct protocol pointers; multiple handles may point at the same interface instance",
+      "write_time": "during prepare, before cold record publication",
+      "meaning": "multiple handles are acceptable if their returned protocol pointer is the same. This does not identify a consumer name, prove predecessor exit, or prove there is one successor writer",
+      "r2112_status": "UNKNOWN: no local handle enumeration or protocol-instance trace",
+      "gap": "same-boot handle count plus returned protocol-instance identity; unique successor writer is a separate stronger claim"
+    },
+    "InitialVERSIONPrefix": {
+      "reference_source": "RPMTransport.h:206-259 accepts only channel-1 VERSION/VERSION_ACK prefix; main CheeseburgerRpmColdHandshakeAdapter additionally rejects any prequeued VERSION_ACK",
+      "write_time": "read before fresh VERSION publication; never treated as the new ACK",
+      "meaning": "prefix bytes must be preserved and freshness must be explicit",
+      "r2112_status": "UNKNOWN: type-5 AP block carries indices only, not RX prefix bytes",
+      "gap": "captured RX prefix with command/version/arrival binding to this consumer"
+    },
+    "V2LiveAdopt": {
+      "reference_source": "QcomRPM.cpp:83-92; RPMTransport.h:261-272",
+      "write_time": "separate v2 live-channel path; requires 48-byte record and drains TX tail",
+      "meaning": "not the v3 40-byte cold path and must not be mixed with it",
+      "r2112_status": "NOT APPLICABLE/UNKNOWN: no 48-byte live record in R2.112",
+      "gap": "a separately identified v2 capture if that route is ever chosen"
+    },
+    "ResourceIDDomain": {
+      "reference_source": "RPMTransport.h:318-340 write(type,id,set,..) puts id in packet+20 and calls send(9,1,0,...); send(0,1,0) is VERSION and send(2,1,...) opens rpm_requests",
+      "write_time": "resource id exists only in later resource-write packets",
+      "meaning": "resource id is not a consumer id, handle id, message id, or field of the 40-byte cold record; VERSION/OPEN do not use it",
+      "r2112_status": "NOT APPLICABLE to cold handoff record",
+      "gap": "no resource request is authorized in this round"
+    }
+  },
+  "version_only_negotiation_decision": "BLOCKED: R2.112 supplies local EBS/W0/AP evidence only; no same-boot v3 cold producer record, instance/TOC immutability, unique successor writer, producer-sourced nextMessageID, or RX-prefix freshness proof. Do not publish VERSION."
+}

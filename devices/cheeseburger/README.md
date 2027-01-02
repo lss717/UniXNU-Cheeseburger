@@ -14,6 +14,19 @@ Clean, project-maintained OnePlus 5 (`cheeseburger`, MSM8998) device repository 
 | Firmware | `lss717/edk2-msm8998@f3ca800e`, branch `unixnu-cheeseburger` |
 | Root-image partition | `userdata_ios`; do not flash Android's `userdata` |
 
+### UFS desktop boot arguments
+
+The default payload includes `cufsroot=1` for `rd=md0-ufs` and
+`offline-scaler-cpu=1` for the UFS desktop with `offline-legacy-gop=1`.
+No extra CLI arguments are needed. Payload generation checks the merged
+arguments. Both `pack-cheeseburger-boot.py` and `verify-cheeseburger-boot.py`
+check every XNU entry in the FAT volume. Missing, duplicate or conflicting
+required values fail validation. Rebuild an outdated payload before packing.
+
+The 1024-byte DarwinBoot limit includes the terminating NUL. The short
+`vsync=60` spelling leaves room for the optional `cufs` diagnostic nonce.
+An explicit `--kernel-arg sheng-vsync=VALUE` still replaces that default.
+
 This repository is a clean scaffold. It intentionally does not copy the DinnerABC device code or claim the previous hardware validation as its own. The previous iOS 16 branch is reference material only.
 
 ## Commands
