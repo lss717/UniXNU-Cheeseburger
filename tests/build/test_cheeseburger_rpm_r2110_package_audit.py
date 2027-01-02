@@ -77,6 +77,7 @@ class R2110PackageAuditTests(unittest.TestCase):
         text = (
             "ad38: 290c17e5 stp w5, w5, [sp, #0x60]\n"
             "ad40: f2aae60a movk x10, #0x5730, lsl #16\n"
+            "ad44: f2eae60a movk x10, #0x5730, lsl #48\n"
             "ad64: 528020c2 mov w2, #0x106\n"
             "ad68: 52a20003 mov w3, #0x10000000\n"
             "ad3c: b200c3ea mov x10, #0x101010101010101\n"

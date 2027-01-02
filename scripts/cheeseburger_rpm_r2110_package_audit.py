@@ -16,18 +16,18 @@ from cheeseburger_rpm_r280_audit import inspect_image
 
 ROOT = Path(__file__).resolve().parents[1]
 
-EXPECTED_IMAGE_SHA256 = 'e061acb5b3ccc594bdf90f5b0caaa5d758a1ef4d21270af68a3ba46787e93835'
+EXPECTED_IMAGE_SHA256 = '74ede11523eded9af16b022996e04755b9586260f3e8a068b1ec8e8b27b01feb'
 EXPECTED_IMAGE_BYTES = 81391616
-EXPECTED_FIRMWARE_SHA256 = '965173861c866462b9072fb5e356ef62332849e94d374774a4626f642eedd67c'
+EXPECTED_FIRMWARE_SHA256 = '140e3ef4a84cd46372b5f70e9942108880c74890afab527f51639628df935132'
 EXPECTED_DXECORE_GUID = '7fcba2d6186a2f4eb43b9920a733700a'
-EXPECTED_DXECORE_SHA256 = '4f15b83655268fa4f9751855b303bc4a9bb61ec908b03cb33815f9c7504fa6ac'
+EXPECTED_DXECORE_SHA256 = 'f8fb91781559aa87fbd439178bfb750da9d313331869f57c3d3f82d071532485'
 EXPECTED_DXECORE_BYTES = 376832
-EXPECTED_BASELINE_FD_SHA256 = '216dca0123634e4aaf7db08dcceedd9d4dedfa053039e9cdb4c2021b3f85e9a4'
-EXPECTED_BASELINE_DXECORE_SHA256 = '8509ba9c4f83cf26f74e5b2ff5a6cb0efa98c1e2c25c08bad524b8c1341e7696'
-EXPECTED_PAYLOAD_SHA256 = 'c51bd5dadfc538776321dda895700f1834c74a75359ea070f2f6fa669ad49d64'
+EXPECTED_OFF_FD_SHA256 = 'd3d2f06aad75f31e0156ad044d3dd26fe50ed80ee78b86b396badb87455c896e'
+EXPECTED_OFF_DXECORE_SHA256 = 'e9842616361c1655db773eb2cc3f0561a342ceb8e72b1bfb0170181b6a7aa86c'
+EXPECTED_PAYLOAD_SHA256 = '4454e4d54efb3e7c10cbb93c4d854dee849812a1b647969b742c9c52ff8de9a3'
 EXPECTED_BASE_KERNEL_SHA256 = '677baa4b03ff2fdaa11e6e9d0b1f236dfc2335fa311f6dc4727dbd430af9329f'
 EXPECTED_KERNEL_SHA256 = '1ad009b71fcad2b8bf6d79b27a1af7e78d0283feecf4c775e05f24cc027fbce3'
-EXPECTED_ADT_SHA256 = '7068c3dfebd6e3600607bf5c314450fa0c6326c08386ed7db7762d8b6c7d302e'
+EXPECTED_ADT_SHA256 = 'eee0fd81747193dec3d05486d014348f578d07d5e3ad013fccc1151286fb7fd8'
 EXPECTED_TRUST_SHA256 = 'b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290'
 EXPECTED_ADDON_SHA256 = 'f67fd641297673e27831303b113a989d848732f59d52ddee6cc37be2dd0f1a6a'
 EXPECTED_DATA_SHA256 = '8cd37800e1dd6378918dfe0cfe399af9cb802c96209a6e9e8691a30096ad06e0'
@@ -105,8 +105,8 @@ def disassembly_instructions(text: str) -> list[tuple[int, str, str]]:
         match = line_re.match(line)
         if not match:
             continue
-        found.append((int(match.group(1), 16), match.group(2).lower(),
-                      match.group(3).split('//', 1)[0].strip()))
+        text = ' '.join(match.group(3).split('//', 1)[0].split())
+        found.append((int(match.group(1), 16), match.group(2).lower(), text))
     return found
 
 
@@ -146,7 +146,9 @@ def append_disasm_checks(text: str) -> dict[str, Any]:
         'append_stage_106': bool(re.search(r'mov\s+w2,\s+#0x106\b', text)),
         'append_valid_flag_10000000': bool(
             re.search(r'mov\s+w3,\s+#0x10000000\b', text)),
-        'append_meta_5730_0101': '#0x5730' in text and '#0x101' in text,
+        'append_meta_5730_0101': (
+            bool(re.search(r'mov\s+x10,\s+#0x101010101010101\b', text))
+            and text.count('#0x5730') == 2),
         'append_w0_in_waiter_pair': bool(
             re.search(r'stp\s+w5,\s+w5,\s+\[sp,\s+#0x60\]', text)),
     }
@@ -170,8 +172,8 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
     toml_path = artifacts / 'r2110-unixnu.toml'
     test_board_path = artifacts / 'r2110-board-test.toml'
     default_board_path = artifacts / 'r2110-board-default.toml'
-    baseline_fd_path = artifacts / 'baseline-r2106-MSM8998PKG_UEFI.fd'
-    baseline_dxe_path = artifacts / 'baseline-r2106-DxeCore.efi'
+    off_fd_path = artifacts / 'off-MSM8998PKG_UEFI.fd'
+    off_dxe_path = artifacts / 'off-DxeCore.efi'
     fd_path = archive / 'on-MSM8998PKG_UEFI.fd'
     dxe_path = archive / 'on-DxeCore.efi'
     build_log_path = archive / 'on-build.log'
@@ -182,7 +184,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
     for path in (image_path, verify_path, pack_path, payload_path,
                  payload_json_path, base_kernel_path, kernel_path, adt_path,
                  trust_path, addon_path, data_path, toml_path, test_board_path,
-                 default_board_path, baseline_fd_path, baseline_dxe_path,
+                 default_board_path, off_fd_path, off_dxe_path,
                  fd_path, dxe_path, build_log_path, wrapper_path, invoke_path,
                  append_path):
         if not path.is_file():
@@ -202,11 +204,11 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
     toml_bytes = toml_path.read_bytes()
     fd_bytes = fd_path.read_bytes()
     dxe = dxe_path.read_bytes()
-    baseline_fd = baseline_fd_path.read_bytes()
-    baseline_dxe = baseline_dxe_path.read_bytes()
+    off_fd = off_fd_path.read_bytes()
+    off_dxe = off_dxe_path.read_bytes()
 
     fd = r275.parse_fd(fd_path)
-    baseline = r275.parse_fd(baseline_fd_path)
+    off = r275.parse_fd(off_fd_path)
     build_log = r275.parse_build_log(build_log_path)
     wrapper_text = wrapper_path.read_text(encoding='utf-8', errors='replace')
     invoke_text = invoke_path.read_text(encoding='utf-8', errors='replace')
@@ -224,7 +226,11 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
     forbidden_args = tcheck.pop('forbidden_args')
     changed_modules = [
         guid for guid in fd['module_guid_order']
-        if fd['module_pe_sha256'].get(guid) != baseline['module_pe_sha256'].get(guid)
+        if fd['module_pe_sha256'].get(guid) != off['module_pe_sha256'].get(guid)
+    ]
+    changed_sizes = [
+        guid for guid in fd['module_guid_order']
+        if fd['module_pe_bytes'].get(guid) != off['module_pe_bytes'].get(guid)
     ]
 
     wrapper_checks = wrapper_disasm_checks(wrapper_text)
@@ -270,11 +276,12 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
         'embedded_dxecore_exact': dxe == fd['module_pe_objects'].get(EXPECTED_DXECORE_GUID),
         'dxecore_sha256_expected': sha256(dxe) == EXPECTED_DXECORE_SHA256,
         'dxecore_bytes_expected': len(dxe) == EXPECTED_DXECORE_BYTES,
-        'fd_module_count_81': fd['module_count'] == 81 and baseline['module_count'] == 81,
-        'fd_module_order_equal_baseline': fd['module_guid_order'] == baseline['module_guid_order'],
-        'fd_only_dxecore_changed_vs_r2106': changed_modules == [EXPECTED_DXECORE_GUID],
-        'baseline_fd_sha256_expected': sha256(baseline_fd) == EXPECTED_BASELINE_FD_SHA256,
-        'baseline_dxecore_sha256_expected': sha256(baseline_dxe) == EXPECTED_BASELINE_DXECORE_SHA256,
+        'fd_module_count_81': fd['module_count'] == 81 and off['module_count'] == 81,
+        'fd_module_order_equal_off': fd['module_guid_order'] == off['module_guid_order'],
+        'fd_only_dxecore_changed_vs_off': changed_modules == [EXPECTED_DXECORE_GUID],
+        'fd_module_sizes_equal_off': not changed_sizes,
+        'off_fd_sha256_expected': sha256(off_fd) == EXPECTED_OFF_FD_SHA256,
+        'off_dxecore_sha256_expected': sha256(off_dxe) == EXPECTED_OFF_DXECORE_SHA256,
         'build_log_done_no_errors': build_log.get('done') is True and not build_log.get('errors'),
         'fvmain_total_6722880': build_log.get('fvmain', {}).get('total') == 6722880,
         'fvmain_used_6722872': build_log.get('fvmain', {}).get('used') == 6722872,
@@ -352,7 +359,10 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2110-return-w0.img',
             'dxecore_sha256': sha256(dxe),
             'dxecore_bytes': len(dxe),
             'module_count': fd['module_count'],
-            'changed_modules_vs_r2106': changed_modules,
+            'off_fd_sha256': sha256(off_fd),
+            'off_dxecore_sha256': sha256(off_dxe),
+            'changed_modules_vs_off': changed_modules,
+            'changed_module_sizes_vs_off': changed_sizes,
             'fvmain': build_log.get('fvmain'),
             'fvmain_compact': build_log.get('fvmain_compact'),
         },
