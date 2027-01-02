@@ -556,6 +556,63 @@ static void test_dxe_wrapper_probe_is_not_body_coverage()
     assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_COVERAGE) != 0u);
 }
 
+static void test_r2107_wrapper_only_shape_stays_unresolved()
+{
+    RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(record);
+    assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+    append_boundary(record, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    /* R2.107 observed this exact wrapper-only shape: stage 0x100 with
+       PRESENT|APSS_CLEANUP|DXE_WRAPPER_ENTER and no body event. */
+    RPM_EBS_U32 payload[8] = {
+        RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, 0u, 1u,
+        RPM_GLINK_HANDOFF_PROBE_ORIGIN_DXE_WRAPPER, 0u, 0u, 0u
+    };
+    assert(RpmGlinkHandoffAppendEvent(
+             record, 1u, RPM_GLINK_HANDOFF_STAGE_PROBE_ENTER,
+             RPM_GLINK_HANDOFF_FLAG_APSS_CLEANUP |
+             RPM_GLINK_HANDOFF_FLAG_DXE_WRAPPER_ENTER,
+             110u, kGlinkBase, kGlinkEntry, payload, 0u) == 1u);
+    append_boundary(record, RPM_EBS_STAGE_GLINK_AFTER, 170u);
+    finish_attempt_only(record, 1u);
+
+    RPM_GLINK_HANDOFF_ASSESSMENT out{};
+    assess(record, out);
+    assert(out.FormatValid == 1u);
+    assert(out.CoverageValid == 0u);
+    assert(out.LocalPathComplete == 0u);
+    assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_INSUFFICIENT_EVIDENCE);
+    assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_WRAPPER_ENTER_ONLY) != 0u);
+    assert((out.Blockers & RPM_GLINK_HANDOFF_BLOCK_COVERAGE) != 0u);
+}
+
+static void test_sealed_record_rejects_late_event_without_change()
+{
+    RPM_EBS_U8 record[RPM_EBS_CAPTURE_SIZE] = {};
+    init_record(record);
+    assert(RpmEbsCaptureBeginAttempt(record, 1u, 100u) == 1u);
+    append_boundary(record, RPM_EBS_STAGE_GLINK_BEFORE, 105u);
+    append_enter(record, RPM_GLINK_HANDOFF_HISTORY_ESTABLISHED, 1u, true);
+    append_open(record, 1u, 1u, 0u, 0u);
+    append_tx(record, 1u, 1u, 0u, 0u, 0u, 0u, 0u);
+    append_wait(record, 1u, 1u, 0u, 0u);
+    append_exit(record, true, 1u, 0u, 1u, 1u, 1u, 0u);
+    finish_ok(record);
+
+    RPM_EBS_U8 before[RPM_EBS_CAPTURE_SIZE];
+    std::memcpy(before, record, sizeof(before));
+    RPM_EBS_U32 payload[8] = {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    assert(RpmGlinkHandoffAppendEvent(
+             record, 1u, RPM_GLINK_HANDOFF_STAGE_OPEN_RESULT,
+             RPM_GLINK_HANDOFF_FLAG_OPEN_CALLED, 190u,
+             kGlinkBase, kGlinkBody, payload, 0u) == 0u);
+    assert(std::memcmp(before, record, sizeof(before)) == 0);
+
+    RPM_GLINK_HANDOFF_ASSESSMENT out{};
+    assess(record, out);
+    assert(out.Outcome == RPM_GLINK_HANDOFF_OUTCOME_ESTABLISHED_LOCAL_COMPLETE);
+}
+
 static bool parse_hex_sha256(const char *text, RPM_EBS_U8 out[32])
 {
     if (text == nullptr || std::strlen(text) != 64u) return false;
@@ -639,6 +696,8 @@ int main(int argc, char **argv)
     test_missing_exit_duplicate_and_cross_boot();
     test_same_attempt_binding_and_crc();
     test_dxe_wrapper_probe_is_not_body_coverage();
+    test_r2107_wrapper_only_shape_stays_unresolved();
+    test_sealed_record_rejects_late_event_without_change();
     std::printf("PASS: R2.68\n");
     std::printf("PASS: R2.69\n");
     return 0;

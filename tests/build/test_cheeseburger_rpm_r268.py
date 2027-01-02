@@ -113,6 +113,8 @@ class R268PrototypeTests(unittest.TestCase):
             "test_history_unknown_is_not_promoted",
             "test_missing_exit_duplicate_and_cross_boot",
             "test_same_attempt_binding_and_crc",
+            "test_r2107_wrapper_only_shape_stays_unresolved",
+            "test_sealed_record_rejects_late_event_without_change",
             "PASS: R2.68",
             "PASS: R2.69",
         ):
