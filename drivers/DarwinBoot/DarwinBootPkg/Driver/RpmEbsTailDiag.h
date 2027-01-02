@@ -3,9 +3,13 @@
 // The DxeCore glue uses only the raw 20-byte ETR1 tail; the 96-byte R2T6 satellite is produced by XNU and correlated with a unique type-5 bundle.
 #pragma once
 
-#include <stdint.h>
-#include <string.h>
 #include "RpmEbsCapture.h"
+
+static inline void RpmEbsTailDiagZero(void *Data, RPM_EBS_U32 Length)
+{
+  RPM_EBS_U8 *Bytes = (RPM_EBS_U8 *)Data;
+  while (Length-- != 0u) { *Bytes++ = 0u; }
+}
 
 #define RPM_EBS_TAIL_DIAG_RECORD_MAGIC    0x36543252u /* "R2T6" little-endian */
 #define RPM_EBS_TAIL_DIAG_RECORD_VERSION  1u
@@ -19,32 +23,32 @@
 #define RPM_EBS_TAIL_RECORD_FLAG_SYNTHETIC   (1u << 3)
 
 typedef struct {
-  uint32_t Magic;
-  uint16_t Version;
-  uint16_t HeaderSize;
-  uint32_t TotalSize;
-  uint32_t Flags;
-  uint32_t BootId;
-  uint32_t Attempt;
-  uint32_t BundleCrc32;
-  uint32_t BundleSize;
-  uint64_t BootNonce;
-  uint32_t BundleHeaderFlags;
-  uint32_t BundleFailureMask;
+  RPM_EBS_U32 Magic;
+  RPM_EBS_U16 Version;
+  RPM_EBS_U16 HeaderSize;
+  RPM_EBS_U32 TotalSize;
+  RPM_EBS_U32 Flags;
+  RPM_EBS_U32 BootId;
+  RPM_EBS_U32 Attempt;
+  RPM_EBS_U32 BundleCrc32;
+  RPM_EBS_U32 BundleSize;
+  RPM_EBS_U64 BootNonce;
+  RPM_EBS_U32 BundleHeaderFlags;
+  RPM_EBS_U32 BundleFailureMask;
   RPM_EBS_TAIL_DIAG_RAW Tail;
-  uint32_t EbsState;
-  uint32_t EbsAttemptsUsed;
-  uint32_t EbsEventCount;
-  uint32_t EbsCallbackMask;
-  uint32_t Reserved0;
-  uint32_t Reserved1;
-  uint32_t Crc32;
+  RPM_EBS_U32 EbsState;
+  RPM_EBS_U32 EbsAttemptsUsed;
+  RPM_EBS_U32 EbsEventCount;
+  RPM_EBS_U32 EbsCallbackMask;
+  RPM_EBS_U32 Reserved0;
+  RPM_EBS_U32 Reserved1;
+  RPM_EBS_U32 Crc32;
 } RPM_EBS_TAIL_DIAG_RECORD;
 
-static inline uint32_t RpmEbsTailDiagCrc32(const uint8_t *data, uint32_t length)
+static inline RPM_EBS_U32 RpmEbsTailDiagCrc32(const RPM_EBS_U8 *data, RPM_EBS_U32 length)
 {
-  uint32_t crc = 0xffffffffu;
-  uint32_t i, bit;
+  RPM_EBS_U32 crc = 0xffffffffu;
+  RPM_EBS_U32 i, bit;
   for (i = 0u; i < length; ++i) {
     crc ^= data[i];
     for (bit = 0u; bit < 8u; ++bit) {
@@ -54,9 +58,9 @@ static inline uint32_t RpmEbsTailDiagCrc32(const uint8_t *data, uint32_t length)
   return crc ^ 0xffffffffu;
 }
 
-static inline uint32_t RpmEbsTailDiagRawComplete(const RPM_EBS_TAIL_DIAG_RAW *Raw)
+static inline RPM_EBS_U32 RpmEbsTailDiagRawComplete(const RPM_EBS_TAIL_DIAG_RAW *Raw)
 {
-  if (Raw == NULL || Raw->Magic != RPM_EBS_TAIL_DIAG_RAW_MAGIC ||
+  if (Raw == 0 || Raw->Magic != RPM_EBS_TAIL_DIAG_RAW_MAGIC ||
       Raw->Version != RPM_EBS_TAIL_DIAG_RAW_VERSION ||
       Raw->Attempt == 0u || Raw->Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) {
     return 0u;
@@ -71,7 +75,7 @@ static inline uint32_t RpmEbsTailDiagRawComplete(const RPM_EBS_TAIL_DIAG_RAW *Ra
   return 1u;
 }
 
-static inline uint32_t RpmEbsTailDiagRawZeroValid(const RPM_EBS_TAIL_DIAG_RAW *Raw)
+static inline RPM_EBS_U32 RpmEbsTailDiagRawZeroValid(const RPM_EBS_TAIL_DIAG_RAW *Raw)
 {
   if (!RpmEbsTailDiagRawComplete(Raw)) return 0u;
   if (Raw->AfterGlinkEntries != 0u || Raw->OuterResumesAfterGlink != 0u ||
@@ -87,15 +91,15 @@ static inline uint32_t RpmEbsTailDiagRawZeroValid(const RPM_EBS_TAIL_DIAG_RAW *R
 
 static inline void RpmEbsTailDiagRecordSeal(RPM_EBS_TAIL_DIAG_RECORD *Record)
 {
-  if (Record == NULL) return;
-  Record->Crc32 = RpmEbsTailDiagCrc32((const uint8_t *)Record,
+  if (Record == 0) return;
+  Record->Crc32 = RpmEbsTailDiagCrc32((const RPM_EBS_U8 *)Record,
                                       RPM_EBS_TAIL_DIAG_CRC_OFFSET);
 }
 
-static inline uint32_t RpmEbsTailDiagRecordBasicValid(
+static inline RPM_EBS_U32 RpmEbsTailDiagRecordBasicValid(
   const RPM_EBS_TAIL_DIAG_RECORD *Record)
 {
-  if (Record == NULL || Record->Magic != RPM_EBS_TAIL_DIAG_RECORD_MAGIC ||
+  if (Record == 0 || Record->Magic != RPM_EBS_TAIL_DIAG_RECORD_MAGIC ||
       Record->Version != RPM_EBS_TAIL_DIAG_RECORD_VERSION ||
       Record->HeaderSize != RPM_EBS_TAIL_DIAG_HEADER_SIZE ||
       Record->TotalSize != RPM_EBS_TAIL_DIAG_RECORD_SIZE) {
@@ -115,7 +119,7 @@ static inline uint32_t RpmEbsTailDiagRecordBasicValid(
     return 0u;
   }
   if (Record->Crc32 != RpmEbsTailDiagCrc32(
-        (const uint8_t *)Record, RPM_EBS_TAIL_DIAG_CRC_OFFSET)) {
+        (const RPM_EBS_U8 *)Record, RPM_EBS_TAIL_DIAG_CRC_OFFSET)) {
     return 0u;
   }
   return 1u;
@@ -127,19 +131,19 @@ static inline uint32_t RpmEbsTailDiagRecordBasicValid(
 #define RPM_EBS_TAIL_STACK_MAX 64u
 typedef struct {
   RPM_EBS_TAIL_DIAG_RAW Raw;
-  uint32_t AfterEntries;
-  uint32_t OuterResumes;
-  uint32_t Depth;
-  uint8_t  StackKind[RPM_EBS_TAIL_STACK_MAX];
-  uint8_t  StackOuterAtGlink[RPM_EBS_TAIL_STACK_MAX];
-  uint8_t  GlinkReturned;
-  uint8_t  Sealed;
+  RPM_EBS_U32 AfterEntries;
+  RPM_EBS_U32 OuterResumes;
+  RPM_EBS_U32 Depth;
+  RPM_EBS_U8  StackKind[RPM_EBS_TAIL_STACK_MAX];
+  RPM_EBS_U8  StackOuterAtGlink[RPM_EBS_TAIL_STACK_MAX];
+  RPM_EBS_U8  GlinkReturned;
+  RPM_EBS_U8  Sealed;
 } RPM_EBS_TAIL_DIAG_STATE;
 
 static inline void RpmEbsTailDiagStateInit(RPM_EBS_TAIL_DIAG_STATE *State)
 {
-  if (State == NULL) return;
-  memset(State, 0, sizeof(*State));
+  if (State == 0) return;
+  RpmEbsTailDiagZero(State, (RPM_EBS_U32)sizeof(*State));
   State->Raw.Magic = RPM_EBS_TAIL_DIAG_RAW_MAGIC;
   State->Raw.Version = RPM_EBS_TAIL_DIAG_RAW_VERSION;
   State->Raw.Flags = RPM_EBS_TAIL_FLAG_VALID;
@@ -147,26 +151,26 @@ static inline void RpmEbsTailDiagStateInit(RPM_EBS_TAIL_DIAG_STATE *State)
 }
 
 static inline void RpmEbsTailDiagStateSetAttempt(RPM_EBS_TAIL_DIAG_STATE *State,
-                                                  uint32_t Attempt)
+                                                  RPM_EBS_U32 Attempt)
 {
-  if (State == NULL) return;
+  if (State == 0) return;
   if (Attempt == 0u || Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) {
     State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
     return;
   }
-  State->Raw.Attempt = (uint16_t)Attempt;
+  State->Raw.Attempt = (RPM_EBS_U16)Attempt;
 }
 
 static inline void RpmEbsTailDiagStateSerialize(const RPM_EBS_TAIL_DIAG_STATE *State,
                                                  RPM_EBS_TAIL_DIAG_RAW *Out)
 {
-  if (Out == NULL) return;
-  memset(Out, 0, sizeof(*Out));
-  if (State == NULL) return;
+  if (Out == 0) return;
+  RpmEbsTailDiagZero(Out, (RPM_EBS_U32)sizeof(*Out));
+  if (State == 0) return;
   *Out = State->Raw;
   Out->Flags |= RPM_EBS_TAIL_FLAG_VALID;
-  Out->AfterGlinkEntries = State->AfterEntries > 0xffffu ? 0xffffu : (uint16_t)State->AfterEntries;
-  Out->OuterResumesAfterGlink = State->OuterResumes > 0xffffu ? 0xffffu : (uint16_t)State->OuterResumes;
+  Out->AfterGlinkEntries = State->AfterEntries > 0xffffu ? 0xffffu : (RPM_EBS_U16)State->AfterEntries;
+  Out->OuterResumesAfterGlink = State->OuterResumes > 0xffffu ? 0xffffu : (RPM_EBS_U16)State->OuterResumes;
   if (State->AfterEntries > 0xffffu || State->OuterResumes > 0xffffu)
     Out->Flags |= RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW;
   if (State->Sealed && State->GlinkReturned &&
@@ -177,10 +181,10 @@ static inline void RpmEbsTailDiagStateSerialize(const RPM_EBS_TAIL_DIAG_STATE *S
 }
 
 static inline void RpmEbsTailDiagNotifyEnter(RPM_EBS_TAIL_DIAG_STATE *State,
-                                              uint8_t Kind, uint8_t TplClass)
+                                              RPM_EBS_U8 Kind, RPM_EBS_U8 TplClass)
 {
-  uint32_t i;
-  if (State == NULL) return;
+  RPM_EBS_U32 i;
+  if (State == 0) return;
   if (State->Sealed != 0u) {
     State->Raw.Flags |= RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL;
     return;
@@ -202,13 +206,13 @@ static inline void RpmEbsTailDiagNotifyEnter(RPM_EBS_TAIL_DIAG_STATE *State,
       State->Raw.FirstAfterTpl = TplClass;
     }
     if (State->Depth > State->Raw.MaxDepthAfterGlink)
-      State->Raw.MaxDepthAfterGlink = (uint8_t)State->Depth;
+      State->Raw.MaxDepthAfterGlink = (RPM_EBS_U8)State->Depth;
   }
   if (Kind == RPM_EBS_TAIL_CB_GLINK) {
     if ((State->Raw.Flags & RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN) != 0u)
       State->Raw.Flags |= RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK;
     State->Raw.Flags |= RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN;
-    State->Raw.DepthAtGlinkEnter = (uint8_t)State->Depth;
+    State->Raw.DepthAtGlinkEnter = (RPM_EBS_U8)State->Depth;
     if (State->Depth > 1u) {
       State->Raw.Flags |= RPM_EBS_TAIL_FLAG_OUTER_AT_GLINK;
       for (i = 0u; i + 1u < State->Depth; ++i)
@@ -218,12 +222,12 @@ static inline void RpmEbsTailDiagNotifyEnter(RPM_EBS_TAIL_DIAG_STATE *State,
 }
 
 static inline void RpmEbsTailDiagNotifyExit(RPM_EBS_TAIL_DIAG_STATE *State,
-                                             uint8_t Kind)
+                                             RPM_EBS_U8 Kind)
 {
-  uint8_t saved;
-  uint8_t outer;
-  if (State == NULL || State->Depth == 0u) {
-    if (State != NULL) State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
+  RPM_EBS_U8 saved;
+  RPM_EBS_U8 outer;
+  if (State == 0 || State->Depth == 0u) {
+    if (State != 0) State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
     return;
   }
   saved = State->StackKind[State->Depth - 1u];
@@ -233,30 +237,30 @@ static inline void RpmEbsTailDiagNotifyExit(RPM_EBS_TAIL_DIAG_STATE *State,
     if ((State->Raw.Flags & RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN) == 0u)
       State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
     State->Raw.Flags |= RPM_EBS_TAIL_FLAG_GLINK_RETURN_SEEN;
-    State->Raw.DepthAtGlinkReturn = (uint8_t)State->Depth;
+    State->Raw.DepthAtGlinkReturn = (RPM_EBS_U8)State->Depth;
     State->GlinkReturned = 1u;
     State->Depth--;
     if (State->Depth > State->Raw.MaxDepthAfterGlink)
-      State->Raw.MaxDepthAfterGlink = (uint8_t)State->Depth;
+      State->Raw.MaxDepthAfterGlink = (RPM_EBS_U8)State->Depth;
     return;
   }
   if (State->GlinkReturned != 0u && outer != 0u)
     State->OuterResumes++;
   State->Depth--;
   if (State->GlinkReturned != 0u && State->Depth > State->Raw.MaxDepthAfterGlink)
-    State->Raw.MaxDepthAfterGlink = (uint8_t)State->Depth;
+    State->Raw.MaxDepthAfterGlink = (RPM_EBS_U8)State->Depth;
 }
 
 static inline void RpmEbsTailDiagEbsSuccess(RPM_EBS_TAIL_DIAG_STATE *State)
 {
-  if (State == NULL) return;
+  if (State == 0) return;
   if (State->Sealed != 0u ||
       (State->Raw.Flags & RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN) != 0u) {
     State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
     return;
   }
   State->Raw.Flags |= RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN;
-  State->Raw.DepthAtEbsSuccess = (uint8_t)State->Depth;
+  State->Raw.DepthAtEbsSuccess = (RPM_EBS_U8)State->Depth;
   if (State->Depth != 0u) State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
   State->Sealed = 1u;
 }
