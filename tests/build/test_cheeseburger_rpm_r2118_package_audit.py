@@ -12,7 +12,12 @@ if str(SCRIPTS) not in sys.path:
 
 import cheeseburger_rpm_r2118_package_audit as audit  # noqa: E402
 
-ARCHIVE = ROOT.parent / "img/ab-runs/r2118-handoff-evidence-20270102"
+ARCHIVE = next((
+    path for path in (
+        ROOT.parent / "img/ab-runs/r2118-handoff-evidence-20270102",
+        ROOT.parent / "r2118-handoff-evidence-20270102",
+    ) if path.is_dir()
+), ROOT.parent / "img/ab-runs/r2118-handoff-evidence-20270102")
 
 
 class R2118PackageAuditTests(unittest.TestCase):
