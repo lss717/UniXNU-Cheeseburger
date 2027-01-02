@@ -475,8 +475,9 @@ def audit(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, Any]:
             "exclusivity or R3/production permission."
         ),
     }
-    (archive / "r2118-package-audit.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with (archive / "r2118-package-audit.json").open(
+            "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return result
 
 
