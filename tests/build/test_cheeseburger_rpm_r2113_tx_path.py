@@ -24,15 +24,10 @@ def _has_assets() -> bool:
         return False
 
 
-@unittest.skipUnless(_has_assets(), "exact GlinkDxe PE or Unicorn unavailable")
-class R2113TxPathTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.report = tx.run_analysis()
-        cls.scenarios = cls.report["scenarios"]
-
+@unittest.skipUnless(tx.base.PE_PATH.is_file(), "exact GlinkDxe PE unavailable")
+class R2113StaticContractTests(unittest.TestCase):
     def test_fixed_pe_table_and_call_targets_are_pinned(self) -> None:
-        contract = self.report["contract"]
+        contract = tx.static_contract()
         self.assertTrue(contract["contract_ok"], contract["mismatches"])
         self.assertEqual(contract["pe_sha256"], tx.PE_SHA256)
         self.assertEqual(contract["branches"]["4d20_bl_txv"], "0x34b0")
@@ -42,16 +37,24 @@ class R2113TxPathTests(unittest.TestCase):
         self.assertEqual(contract["interface"]["0x38"], "0x1660")
 
     def test_pvt1_mapping_and_existing_same_boot_layout_agree(self) -> None:
-        mapping = self.report["pvt1_mapping"]
+        mapping = tx.pvt1_mapping_contract()
         self.assertTrue(mapping["required_literals_present"], mapping["missing"])
         self.assertEqual(mapping["tx_write_index"], "0x778204")
         self.assertEqual(mapping["notification_address"], "0x17911008")
-        context = self.report["r2112_same_boot_context"]
+        context = tx.r2112_bundle_context()
         if context is not None:
             self.assertTrue(context["usable"], context)
             self.assertEqual(context["layouts"][0]["tx_offset"], "0x200")
             self.assertEqual(context["layouts"][0]["rx_offset"], "0x900")
             self.assertEqual(context["layouts"][0]["tx_bytes"], "0x6f8")
+
+
+@unittest.skipUnless(_has_assets(), "Unicorn unavailable for exact PE replay")
+class R2113TxPathTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = tx.run_analysis()
+        cls.scenarios = cls.report["scenarios"]
 
     def test_normal_actual_code_path_reaches_real_4ec0_store_and_notifier(self) -> None:
         row = self.scenarios["normal_publish"]
