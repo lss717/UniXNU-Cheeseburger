@@ -12,10 +12,10 @@ from cheeseburger_rpm_r278_audit import parse_adt_node, parse_boot, walk_adt
 from cheeseburger_rpm_r280_audit import inspect_image
 import cheeseburger_rpm_r275_audit as r275
 
-EXPECTED_BOOT_SHA256 = '66eb62562fb565c00b6b85747bc9d086de4d07a783ca009ef87dcab5fdb675c6'
-EXPECTED_FIRMWARE_SHA256 = '8c75d993846f9c7bd76f50b51a57856cca4b6e2c75e70ccaf91bba53b714210c'
+EXPECTED_BOOT_SHA256 = '775ce0dc721f2905b6bd6d2fe51b1b9bf95f49d45da0152e1921a102cdab8d95'
+EXPECTED_FIRMWARE_SHA256 = '216dca0123634e4aaf7db08dcceedd9d4dedfa053039e9cdb4c2021b3f85e9a4'
 EXPECTED_DXECORE_GUID = '7fcba2d6186a2f4eb43b9920a733700a'
-EXPECTED_ON_DXECORE_SHA256 = '4519482e94359edd73d5fd19ce2a6aee8087f7f875dc8b246b0fa901480e2bcf'
+EXPECTED_ON_DXECORE_SHA256 = '8509ba9c4f83cf26f74e5b2ff5a6cb0efa98c1e2c25c08bad524b8c1341e7696'
 EXPECTED_OFF_FD_SHA256 = 'a46844b9a50b0229bdde2f746d6748597e728e5bf126e7f43130a6d4f81dfc3d'
 EXPECTED_OFF_DXECORE_SHA256 = 'ca7b469ee53405b48d72658733d6ce491e8827c35d0b6ef8cd041f2612aa6e73'
 EXPECTED_FALLBACK_IMAGE_SHA256 = '17273e33cfc3fe9da14d702858b140e589dbe69c10fb18cc64acc75bf1ce4250'
@@ -89,12 +89,12 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
     toml_path = archive / 'artifacts/r2106-unixnu.toml'
     on_fd_path = archive / 'artifacts/on-MSM8998PKG_UEFI.fd'
     on_dxe_path = archive / 'artifacts/on-DxeCore.efi'
-    on2_fd_path = archive / 'artifacts/on2-MSM8998PKG_UEFI.fd'
-    on2_dxe_path = archive / 'artifacts/on2-DxeCore.efi'
+    on4_fd_path = archive / 'artifacts/on4-MSM8998PKG_UEFI.fd'
+    on4_dxe_path = archive / 'artifacts/on4-DxeCore.efi'
     off_fd_path = archive / 'artifacts/off-MSM8998PKG_UEFI.fd'
     off_dxe_path = archive / 'artifacts/off-DxeCore.efi'
     on_log_path = archive / 'artifacts/on-build.log'
-    on2_log_path = archive / 'artifacts/on2-build.log'
+    on4_log_path = archive / 'artifacts/on4-build.log'
     off_log_path = archive / 'artifacts/off-build.log'
     invoke_disasm_path = archive / 'artifacts/on-DxeCore-RpmEbsR239InvokeNotify.disasm'
     finish_disasm_path = archive / 'artifacts/on-DxeCore-RpmEbsR239FinishEbs.disasm'
@@ -104,8 +104,8 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
     for path in (image_path, verify_path, pack_path, payload_path,
                  payload_json_path, base_kernel_path, patched_kernel_path,
                  adt_path, trust_path, gpuaddon_path, data_path, toml_path,
-                 on_fd_path, on_dxe_path, on2_fd_path, on2_dxe_path,
-                 off_fd_path, off_dxe_path, on_log_path, on2_log_path,
+                 on_fd_path, on_dxe_path, on4_fd_path, on4_dxe_path,
+                 off_fd_path, off_dxe_path, on_log_path, on4_log_path,
                  off_log_path, invoke_disasm_path, finish_disasm_path,
                  test_board_path, default_board_path, fallback_image_path):
         if not path.is_file():
@@ -125,14 +125,14 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
     toml_bytes = toml_path.read_bytes()
     on_fd = on_fd_path.read_bytes()
     on_dxe = on_dxe_path.read_bytes()
-    on2_fd = on2_fd_path.read_bytes()
-    on2_dxe = on2_dxe_path.read_bytes()
+    on4_fd = on4_fd_path.read_bytes()
+    on4_dxe = on4_dxe_path.read_bytes()
     off_fd = off_fd_path.read_bytes()
     off_dxe = off_dxe_path.read_bytes()
     fd = r275.parse_fd(on_fd_path)
     off_md = r275.parse_fd(off_fd_path)
     on_log = r275.parse_build_log(on_log_path)
-    on2_log = r275.parse_build_log(on2_log_path)
+    on4_log = r275.parse_build_log(on4_log_path)
     off_log = r275.parse_build_log(off_log_path)
     invoke_disasm = invoke_disasm_path.read_text(encoding='utf-8', errors='replace')
     finish_disasm = finish_disasm_path.read_text(encoding='utf-8', errors='replace')
@@ -206,8 +206,8 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
         'on_dxe_core_sha256_expected': sha(on_dxe) == EXPECTED_ON_DXECORE_SHA256,
         'fd_module_count_81': fd['module_count'] == 81,
         'fallback_r2103_sha256_expected': sha(fallback_image_path.read_bytes()) == EXPECTED_FALLBACK_IMAGE_SHA256,
-        'on2_fd_matches_on': sha(on2_fd) == sha(on_fd) == EXPECTED_FIRMWARE_SHA256,
-        'on2_dxe_matches_on': sha(on2_dxe) == sha(on_dxe) == EXPECTED_ON_DXECORE_SHA256,
+        'on4_fd_matches_on': sha(on4_fd) == sha(on_fd) == EXPECTED_FIRMWARE_SHA256,
+        'on4_dxe_matches_on': sha(on4_dxe) == sha(on_dxe) == EXPECTED_ON_DXECORE_SHA256,
         'off_fd_sha256_expected': sha(off_fd) == EXPECTED_OFF_FD_SHA256,
         'off_dxe_core_sha256_expected': sha(off_dxe) == EXPECTED_OFF_DXECORE_SHA256,
         'off_on_module_count_81': off_md['module_count'] == 81 and fd['module_count'] == 81,
@@ -215,7 +215,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
         'off_on_only_dxecore_pe_changed': [g for g in fd['module_guid_order'] if fd['module_pe_sha256'].get(g) != off_md['module_pe_sha256'].get(g)] == [EXPECTED_DXECORE_GUID],
         'on_log_done_no_errors': on_log.get('done') is True and not on_log.get('errors'),
         'off_log_done_no_errors': off_log.get('done') is True and not off_log.get('errors'),
-        'on2_log_done_no_errors': on2_log.get('done') is True and not on2_log.get('errors'),
+        'on4_log_done_no_errors': on4_log.get('done') is True and not on4_log.get('errors'),
         'fvmain_total_6722880': on_log.get('fvmain', {}).get('total') == 6722880 == off_log.get('fvmain', {}).get('total'),
         'fvmain_used_6722872': on_log.get('fvmain', {}).get('used') == 6722872 == off_log.get('fvmain', {}).get('used'),
         'fvmain_free_8_both': on_log.get('fvmain', {}).get('free') == 8 == off_log.get('fvmain', {}).get('free'),
@@ -266,7 +266,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
             'on_fd_sha256': sha(on_fd),
             'on_dxe_core_sha256': sha(on_dxe),
             'module_count': fd['module_count'],
-            'on2_deterministic': sha(on2_fd) == sha(on_fd),
+            'on4_deterministic': sha(on4_fd) == sha(on_fd),
         },
         'tail_diagnostics': {
             'raw_magic': 'ETR1', 'raw_bytes': 20, 'rebs_offset': 4584, 'rebs_crc_offset': 4604,
