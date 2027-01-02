@@ -1,0 +1,282 @@
+{
+  "baseline_code_commit": "01c8ab4a",
+  "build": {
+    "host_input_archive_sha256": "3bd7d6e78bec8c408f81000a9b5da633452dfd1eb8311d1280499ebb1336fb34",
+    "host_test_count": 54,
+    "kernel_build_log_sha256": "db857f25795cf2d970615846fce038d0bc94762727152145daa0a225e490df7c",
+    "mac_host_build_log_sha256": "fb50c13126b84aa7b132531cb0c882cc23b4a8e6b74ea6941a16110b56cdb975",
+    "method": "Mac: temp device copy only changes logging debug/serial true and kernel arg cb-rebs=1; isolated DxeCore/DarwinBoot UEFI tree built in r2118 archive; kernel and payload built in out tree; no default repository behavior changed",
+    "payload_build_log_sha256": "a96293df158f896d66cf26f3b71e8e7cc3a9bc4fef31b60768ae34abc43c96d3",
+    "record_host_test": "build/cheeseburger-input/cheeseburger_rpm_handoff_evidence_test",
+    "uefi_build_log_sha256": "6cb2b2f807e591e7ba1ce48a97b59cd26cc82fe2975943bdd62b367663deec95"
+  },
+  "candidate": {
+    "adt_log": {
+      "debug": 1,
+      "serial": 1,
+      "sinks": 2
+    },
+    "adt_sha256": "f630ae18d9c97bad4e358be834a0643af13f935575c1a00186924eed0a0c4e8e",
+    "appended_dtb_bytes": 421048,
+    "appended_dtb_sha256": "53ce0056760e48b9dfedcb268f0f7cd5534139153946f9d7bb310af652359ec0",
+    "args": {
+      "bytes_with_nul": 993,
+      "bytes_without_nul": 992,
+      "limit": 1024,
+      "line": "cufsroot=1 offline-scaler-cpu=1 cb-rebs=1 sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd offline-mobile-graphics-load=1 offline-legacy-gop=1 cb-statusbar-legacy=1 -lpm lp=4 offline-legacy-register=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-retire=1 offline-legacy-unit-scale=3 sheng-disable-watchdogd=1 sheng-log=1 native-cpufreq-early=2 native-skip-root-auth=1 rd=md0-ufs amfi_get_out_of_my_way=1 amfi=0x94 amfi_allow_any_signature=1 cs_enforcement_disable=1 native-skip-exec-signature=1 cb-skip-cs=1 launchd_unsecure_cache=1 dyld_flags=0x8a max_task_pmem=0 -apfs_shared_datavolume cpus=8 smp=1 smp-gic=1 armcpu-spi-ipi=0 armcpu-self-ipi=1 sheng-data-persist=2 allow-root-hash-mismatch=1 sheng-pmgr=2 vsync=60 offline-legacy-dot-pitch=163 sheng-aks-publish aks-sls=3 gpu-addon=1 sheng-no-lc=1 sheng-gpu-power=7 cheeseburger-touch=1 cheeseburger-buttons=1 offline-hid-home=1",
+      "tokens": [
+        "cufsroot=1",
+        "offline-scaler-cpu=1",
+        "cb-rebs=1",
+        "sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd",
+        "offline-mobile-graphics-load=1",
+        "offline-legacy-gop=1",
+        "cb-statusbar-legacy=1",
+        "-lpm",
+        "lp=4",
+        "offline-legacy-register=1",
+        "offline-legacy-validate=1",
+        "offline-legacy-transfer=1",
+        "offline-legacy-retire=1",
+        "offline-legacy-unit-scale=3",
+        "sheng-disable-watchdogd=1",
+        "sheng-log=1",
+        "native-cpufreq-early=2",
+        "native-skip-root-auth=1",
+        "rd=md0-ufs",
+        "amfi_get_out_of_my_way=1",
+        "amfi=0x94",
+        "amfi_allow_any_signature=1",
+        "cs_enforcement_disable=1",
+        "native-skip-exec-signature=1",
+        "cb-skip-cs=1",
+        "launchd_unsecure_cache=1",
+        "dyld_flags=0x8a",
+        "max_task_pmem=0",
+        "-apfs_shared_datavolume",
+        "cpus=8",
+        "smp=1",
+        "smp-gic=1",
+        "armcpu-spi-ipi=0",
+        "armcpu-self-ipi=1",
+        "sheng-data-persist=2",
+        "allow-root-hash-mismatch=1",
+        "sheng-pmgr=2",
+        "vsync=60",
+        "offline-legacy-dot-pitch=163",
+        "sheng-aks-publish",
+        "aks-sls=3",
+        "gpu-addon=1",
+        "sheng-no-lc=1",
+        "sheng-gpu-power=7",
+        "cheeseburger-touch=1",
+        "cheeseburger-buttons=1",
+        "offline-hid-home=1"
+      ]
+    },
+    "base_kernel_sha256": "c8bc1508b4e3568a45ec4b9666628a97ac2e605f13bf486ce63ab9438549c2be",
+    "darwinboot_bytes": 90112,
+    "darwinboot_handoff_property_count": 1,
+    "darwinboot_sha256": "c62917dea9d16fba4ae2428cf67e01e0e470df2bdb0103099deb455fef4c9a39",
+    "data_seed_sha256": "8cd37800e1dd6378918dfe0cfe399af9cb802c96209a6e9e8691a30096ad06e0",
+    "dxe_wrapper_pattern_count": 1,
+    "dxecore_sha256": "bf80f12cd2a753b2dcb6613fef64ed6264ffeb8e98971e00a9fccfdb6965d93e",
+    "firmware_bytes": 6291456,
+    "firmware_sha256": "44b78710d471ffbd1741842313b68ece27ebec6340177774db4359ee905ab9bc",
+    "fvmain": {
+      "free": 8,
+      "total": 6726976,
+      "used": 6726968
+    },
+    "fvmain_compact": {
+      "free": 4945400,
+      "total": 6258688,
+      "used": 1313288
+    },
+    "gpu_addon_sha256": "f67fd641297673e27831303b113a989d848732f59d52ddee6cc37be2dd0f1a6a",
+    "image": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2118-handoff-evidence-20270102\\cheeseburger-r2118-handoff-evidence.img",
+    "image_bytes": 81393664,
+    "image_sha256": "acbd60425473d1085052c39d1828e7143b90b366fc25e2311688ee75d4d67402",
+    "kernel_features": {
+      "cb_hev_chunk": 1,
+      "cb_hev_end": 1,
+      "cb_hev_hdr": 2,
+      "existing_glink_w0_text": 1,
+      "handoff_property": 1
+    },
+    "kernel_section_sha256": "fbcf71d1af736e5c9df7064fa743f54b7e59b6b3eca53c66ae7b717247a08ed4",
+    "kernel_sha256": "f5f36765ed79198e6d8d6c066ae7c2b752565487a92c75e13e4126db3c8e09ce",
+    "module_count": 81,
+    "module_order_sha256": "6267c180beb5d2acf7188c839f4aaaacf73a67e448355c1d25a75859073d5e29",
+    "payload_bytes": 79691776,
+    "payload_sha256": "02d5c90af0172da73242045632100811ffd62eae209a112a65bd47439f1fb66a",
+    "placeholders": {
+      "unixnu,aarch64-debug-cal-v1": {
+        "all_zero": true,
+        "expected_length": 472,
+        "length": 472
+      },
+      "unixnu,rpm-ebs-capture-v1": {
+        "all_zero": true,
+        "expected_length": 4608,
+        "length": 4608
+      },
+      "unixnu,rpm-ebs-status-v1": {
+        "all_zero": true,
+        "expected_length": 96,
+        "length": 96
+      },
+      "unixnu,rpm-handoff-evidence-v1": {
+        "all_zero": true,
+        "expected_length": 256,
+        "length": 256
+      },
+      "unixnu,rpm-usb-diag-v1": {
+        "all_zero": true,
+        "expected_length": 640,
+        "length": 640
+      }
+    },
+    "single_run_checklist": {
+      "path": "tools/rpm-trace-probe/r2118-single-run-checklist.md",
+      "sha256": "18f8987d0d5f7a608cde5dd62a8cac9eb0a1c7de9b7678a52bd3ee219b3323c3"
+    },
+    "toml_sha256": "d04658f779e864275d51230062ff4f14542b164ecf2f78a588166d833e9c2b0e",
+    "trust_cache_sha256": "b49eef61b3ef588c35bd0fdde4b359cd29f0ba25399e440e3ba0dad34ba87290",
+    "vendor_modules": {
+      "DALSys": {
+        "bytes": 188416,
+        "guid": "60d19b8e84b1df1194e20800200c9a66",
+        "sha256": "af43ce1190b8c4520e7f2a6a16f2119d837d1eaefeada1dbbd1c0b066e9c3673"
+      },
+      "GlinkDxe": {
+        "bytes": 49152,
+        "guid": "eba74279d5b72e4eb908831e4de55b58",
+        "sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba"
+      },
+      "NpaDxe": {
+        "bytes": 110592,
+        "guid": "d1f429cb377f9246a41693e82e219711",
+        "sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5"
+      }
+    },
+    "verification": {
+      "package_audit_json_sha256": "fa26878fecb55e3126395c181578434d91e62d7595abb6baaff51997540ea391",
+      "package_audit_passed": 46,
+      "package_audit_status": "offline_package_verified_pending_single_ram_boot",
+      "package_audit_total": 46,
+      "verify_all_true": true,
+      "verify_json_sha256": "b41e27342f76cfc4506a9fdb9499b89d46555141032c54f32d99cab800afc87a"
+    }
+  },
+  "date": "2027-01-02",
+  "evidence_boundary": {
+    "does_not_prove": [
+      "that the record was actually emitted or copied on a hardware boot",
+      "RPM producer stopped",
+      "remote cleanup",
+      "AP FIFO unique writer/exclusivity",
+      "TOC identity/full digest",
+      "RX initial VERSION prefix freshness",
+      "nextMessageID",
+      "local queue empty",
+      "bounded wait completion",
+      "R3/production admission"
+    ],
+    "hardware_handoff_ready": false,
+    "proves": [
+      "record layout and CRC as written by the candidate build",
+      "same-boot nonce/attempt and pre/post boundary validity bits as produced",
+      "unique protocol interface enumeration attempted pre-EBS and fixed Glink image pin validated in code",
+      "no raw pointers exported",
+      "default board remains logging off and cb-rebs absent"
+    ],
+    "r3_authorized": false,
+    "version_only_review_ready": false
+  },
+  "implementation_code_commit": "32324f06",
+  "next_action": "Single RAM-only boot once explicitly authorized: use --seconds 450 --finish-frame-ms 2000 --stop-on-first-drop, accept only same-start CB-HEV with matching nonce/CRC and healthy 300 s/SpringBoard; missing/conflicting data remains UNKNOWN and does not open R3.",
+  "r2116_acceptance": {
+    "checks_include": [
+      "strict cold record",
+      "cold v3",
+      "boot nonce",
+      "actual AP layout",
+      "Glink PE identity",
+      "runtime instance binding",
+      "TOC unchanged/bound",
+      "USB stop record",
+      "EFI exit bound",
+      "valid_zero W0",
+      "local cold fence",
+      "protocol handles and unique interface",
+      "predecessor exit",
+      "unique successor writer",
+      "RX prefix observed/well formed",
+      "no prequeued VERSION_ACK",
+      "late VERSION known false",
+      "post-handoff RX known",
+      "post-handoff RX not ACK",
+      "source label"
+    ],
+    "negative_cases": [
+      "wrong boot/nonce",
+      "wrong PE/instance",
+      "TOC change",
+      "bad/missing source",
+      "nonzero W0",
+      "caller producer booleans ignored"
+    ],
+    "next_message_id_excluded_from_version_only_conditions": true,
+    "producer_stop_source": "parsed valid 64-byte USB stop record flags==7",
+    "source_boolean_ignored": true,
+    "version_only_required_checks": 22
+  },
+  "record": {
+    "console_envelope": {
+      "chunks": "4 x CB-HEV chunk off=0/64/128/192 len=64 hex=...",
+      "does_not_grant_r3": true,
+      "end": "CB-HEV end admission=0 r3=0 note=protocol-instance-evidence-only",
+      "header": "CB-HEV hdr ... nonce/attempt/handles/unique/imgsize/flags/enum/source/unknown/toc/queue/pre/post/ebsret/used/sampled/crc",
+      "strict_acceptance": "header and end required; duplicate headers/ends must agree; all scalar fields and CRC must match record; missing/conflicting/malformed/chunk gap => UNKNOWN/nonzero"
+    },
+    "crc_offset": 252,
+    "grant": {
+      "hardware_handoff_ready": false,
+      "r3_authorized": false,
+      "version_only_review_ready": false
+    },
+    "header_size": 64,
+    "layout": {
+      "attempt": "BeginAttempt clears post marker/status/attempts-used/sampled/CRC; FinalizePostEbs writes only after ExitBootServices status==0",
+      "boot_nonce": "bound from validated RpmEbsCapture protocol; zero is explicit failure nonce-missing",
+      "identity": "GlinkDxe image size 0xc000, interface RVA 0x9090, 13 interface pointers and 11 fixed code words pinned; hashes are normalized digests, no raw pointers",
+      "post_ebs": "EBS return status, attempt, post marker PES1, source/unknown masks, CRC32",
+      "pre_ebs_markers": "PER1 + BootNonce + REBS protocol state/stage + pre tick + identity digests",
+      "unknown_mask": "0x7f explicitly keeps ProducerStopped/local fence/unique writer/RX prefix/nextMessageID/full TOC/local queue unknown"
+    },
+    "magic": "0x31454852 (\"RHE1\" LE)",
+    "not_rebs_event_slot": true,
+    "not_rpmtransportcold_40b": true,
+    "not_usb_firmware_stop_64b": true,
+    "property": "unixnu,rpm-handoff-evidence-v1",
+    "size_bytes": 256,
+    "version": 1
+  },
+  "regression": {
+    "host_cpp": "RpmHandoffEvidence.h compiled with -Wall -Wextra -Werror; retry/source/CRC/record tests OK",
+    "mac": "test_cheeseburger*.py 713 OK (112 skipped); test_unixnu_log.py 44 OK (1 skipped)",
+    "targeted": [
+      "R2.118 handoff evidence 8 OK",
+      "R2.116 acceptance 7 OK",
+      "R2.113 12 OK",
+      "R2.117 4 OK",
+      "R2.118 package audit 2 OK on both hosts"
+    ],
+    "windows": "test_cheeseburger*.py 715 OK (18 skipped); test_unixnu_log.py 44 OK"
+  },
+  "round": "R2.118",
+  "schema": 1,
+  "scope": "offline R2.118 implementation, host regression, Mac isolated kernel/payload/UEFI build, package audit; no device operation, no boot/flash, no real RPM/SCM/SSR, no FIFO/index access, R3/production closed",
+  "timezone": "Asia/Shanghai"
+}
