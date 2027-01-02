@@ -172,7 +172,7 @@ def collect_evidence(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, A
     kernel_blob = files["EFI/UniXNU/Payloads/kernel.macho"]
 
     fd = r275.parse_fd(paths["fd"])
-    fd["path"] = str(paths["fd"].relative_to(archive))
+    fd["path"] = paths["fd"].relative_to(archive).as_posix()
     dxe = fd["module_pe_objects"].get(DXECORE_GUID) or b""
     darwin = fd["module_pe_objects"].get(DARWINBOOT_GUID) or b""
     module_order_digest = sha("\n".join(fd["module_guid_order"]).encode("ascii"))
@@ -181,7 +181,7 @@ def collect_evidence(archive: Path, image_name: str = IMAGE_NAME) -> dict[str, A
         for guid in fd["module_guid_order"]
     ).encode("ascii"))
     build_log = r275.parse_build_log(paths["build_log"])
-    build_log["path"] = str(paths["build_log"].relative_to(archive))
+    build_log["path"] = paths["build_log"].relative_to(archive).as_posix()
 
     default_board = tomllib.loads(paths["default_board"].read_text(encoding="utf-8"))
     test_board = tomllib.loads(paths["test_board"].read_text(encoding="utf-8"))
