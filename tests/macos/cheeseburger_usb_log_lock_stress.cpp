@@ -252,10 +252,11 @@ int main() {
                         CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER) {
                         wrong_holder.fetch_add(1u, std::memory_order_relaxed);
                     } else {
-                        CheeseburgerUsbLogDropCounterAdd(
-                            &split_ring_drainer_drops, 7u);
-                        CheeseburgerUsbLogDropCounterAdd(
-                            &split_ring_lock_drops, 7u);
+                        CheeseburgerUsbLogDropAccountLockFailure(
+                            &split_ring_writer_drops,
+                            &split_ring_drainer_drops,
+                            &split_ring_unknown_drops,
+                            &split_ring_lock_drops, observed, 7u);
                     }
                 } else {
                     CheeseburgerUsbLogLockReleaseRole(
@@ -272,10 +273,11 @@ int main() {
                         CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER) {
                         wrong_holder.fetch_add(1u, std::memory_order_relaxed);
                     } else {
-                        CheeseburgerUsbLogDropCounterAdd(
-                            &split_marker_writer_drops, 11u);
-                        CheeseburgerUsbLogDropCounterAdd(
-                            &split_marker_lock_drops, 11u);
+                        CheeseburgerUsbLogDropAccountLockFailure(
+                            &split_marker_writer_drops,
+                            &split_marker_drainer_drops,
+                            &split_marker_unknown_drops,
+                            &split_marker_lock_drops, observed, 11u);
                     }
                 } else {
                     CheeseburgerUsbLogLockReleaseRole(
@@ -301,10 +303,14 @@ int main() {
     CHECK(unknown_observed == 0xdeadbeefu);
     CHECK(CheeseburgerUsbLogLockHeldClass(unknown_observed) ==
           CHEESEBURGER_USB_LOG_LOCK_HELD_UNKNOWN);
-    CheeseburgerUsbLogDropCounterAdd(&split_ring_unknown_drops, 3u);
-    CheeseburgerUsbLogDropCounterAdd(&split_ring_lock_drops, 3u);
-    CheeseburgerUsbLogDropCounterAdd(&split_marker_unknown_drops, 5u);
-    CheeseburgerUsbLogDropCounterAdd(&split_marker_lock_drops, 5u);
+    CheeseburgerUsbLogDropAccountLockFailure(
+        &split_ring_writer_drops, &split_ring_drainer_drops,
+        &split_ring_unknown_drops, &split_ring_lock_drops,
+        unknown_observed, 3u);
+    CheeseburgerUsbLogDropAccountLockFailure(
+        &split_marker_writer_drops, &split_marker_drainer_drops,
+        &split_marker_unknown_drops, &split_marker_lock_drops,
+        unknown_observed, 5u);
     CHECK(CheeseburgerUsbLogLockReleaseRole(
               &unknown_holder, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 0);
     CHECK(unknown_holder.state == 0xdeadbeefu);

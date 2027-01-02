@@ -89,7 +89,7 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertIn("CheeseburgerUsbLogDropCounterAdd(&markerDrops,markers[markerHead].length)", source)
         self.assertIn("accountMarkerLockFailure(observed,n)", source)
         self.assertIn("accountRingLockFailure(observed,n)", source)
-        self.assertIn("CheeseburgerUsbLogLockHeldClass(observed)", source)
+        self.assertIn("CheeseburgerUsbLogDropAccountLockFailure(", source)
         self.assertNotIn("CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,n)", source)
         self.assertNotIn("CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,n)", source)
         self.assertNotIn("ring.dropped_bytes+=markers", source)
@@ -118,11 +118,7 @@ class UsbLogDropCoreTests(unittest.TestCase):
             2,
         )
         self.assertEqual(
-            source.count("&ringLockWriterDrops,&ringLockDrainerDrops,&ringLockUnknownDrops,"),
-            2,
-        )
-        self.assertEqual(
-            source.count("&markerLockWriterDrops,&markerLockDrainerDrops,&markerLockUnknownDrops,"),
+            source.count("CheeseburgerUsbLogDropAccountLockFailure("),
             2,
         )
 

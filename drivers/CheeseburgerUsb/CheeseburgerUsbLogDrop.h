@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "CheeseburgerUsbLogLock.h"
+
 #define CHEESEBURGER_USB_LOG_DROP_CAUSE_RING    1u
 #define CHEESEBURGER_USB_LOG_DROP_CAUSE_MARKER  2u
 #define CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK    4u
@@ -78,6 +80,34 @@ CheeseburgerUsbLogDropCounterAdd(volatile uint64_t *counter, uint64_t amount)
         return counter == NULL ? 0u : __atomic_load_n(counter, __ATOMIC_RELAXED);
     }
     return __atomic_add_fetch(counter, amount, __ATOMIC_RELAXED);
+}
+
+static inline void
+CheeseburgerUsbLogDropAccountLockFailure(
+    volatile uint64_t *writer_bucket,
+    volatile uint64_t *drainer_bucket,
+    volatile uint64_t *unknown_bucket,
+    volatile uint64_t *aggregate,
+    uint32_t observed,
+    uint64_t bytes)
+{
+    volatile uint64_t *bucket = unknown_bucket;
+    switch (CheeseburgerUsbLogLockHeldClass(observed)) {
+        case CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER:
+            bucket = writer_bucket;
+            break;
+        case CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER:
+            bucket = drainer_bucket;
+            break;
+        default:
+            bucket = unknown_bucket;
+            break;
+    }
+    /* Bucket first, aggregate second: a concurrent snapshot can briefly
+       mark the role split invalid, but cannot see a changed total without a
+       matching role bucket. */
+    CheeseburgerUsbLogDropCounterAdd(bucket, bytes);
+    CheeseburgerUsbLogDropCounterAdd(aggregate, bytes);
 }
 
 static inline void

@@ -380,29 +380,14 @@ void unlockMarkerDrainer() {
         &markerLock,CHEESEBURGER_USB_LOG_LOCK_DRAINER);
 }
 void accountRingLockFailure(uint32_t observed,uint64_t bytes) {
-    switch(CheeseburgerUsbLogLockHeldClass(observed)) {
-        case CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER:
-            CheeseburgerUsbLogDropCounterAdd(&ringLockWriterDrops,bytes);break;
-        case CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER:
-            CheeseburgerUsbLogDropCounterAdd(&ringLockDrainerDrops,bytes);break;
-        default:
-            CheeseburgerUsbLogDropCounterAdd(&ringLockUnknownDrops,bytes);break;
-    }
-    /* Bucket first, aggregate second: a concurrent snapshot may briefly mark
-       the role split invalid but cannot observe a changed aggregate total that
-       has no matching role classification. */
-    CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,bytes);
+    CheeseburgerUsbLogDropAccountLockFailure(
+        &ringLockWriterDrops,&ringLockDrainerDrops,&ringLockUnknownDrops,
+        &ringLockDrops,observed,bytes);
 }
 void accountMarkerLockFailure(uint32_t observed,uint64_t bytes) {
-    switch(CheeseburgerUsbLogLockHeldClass(observed)) {
-        case CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER:
-            CheeseburgerUsbLogDropCounterAdd(&markerLockWriterDrops,bytes);break;
-        case CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER:
-            CheeseburgerUsbLogDropCounterAdd(&markerLockDrainerDrops,bytes);break;
-        default:
-            CheeseburgerUsbLogDropCounterAdd(&markerLockUnknownDrops,bytes);break;
-    }
-    CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,bytes);
+    CheeseburgerUsbLogDropAccountLockFailure(
+        &markerLockWriterDrops,&markerLockDrainerDrops,&markerLockUnknownDrops,
+        &markerLockDrops,observed,bytes);
 }
 inline void putSnapshot(unsigned index,uint32_t value) {
     if(index<16)__atomic_store_n(&cheeseburger_usb_panic_snapshot[index],value,__ATOMIC_RELAXED);
