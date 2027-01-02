@@ -274,9 +274,20 @@ def analyze_host_output(raw_text: str, legacy_log: bytes | None) -> dict[str, An
     npa_lines = scenarios["npa_first"].splitlines()
     glink_lines = scenarios["glink_first"].splitlines()
 
-    # Truncation: remove final event and also truncate the final physical line.
-    trunc_missing = ("\n".join(npa_lines[:-1]) + "\n").encode("utf-8")
-    trunc_mid = ("\n".join(npa_lines[:-1] + [npa_lines[-1][:-17]]) + "\n").encode("utf-8")
+    # Truncation: remove final event and also truncate that same physical line.
+    # Optional summary lines (for example glink-w0) can follow the event stream,
+    # so do not assume the last line in the scenario is an event.
+    event_indexes = [i for i, line in enumerate(npa_lines)
+                     if line.startswith("CB-REBS ev ")]
+    if not event_indexes:
+        return {"ok": False, "reason": "host_pipeline_has_no_event_lines"}
+    final_event_index = event_indexes[-1]
+    missing_lines = [line for i, line in enumerate(npa_lines)
+                     if i != final_event_index]
+    mid_lines = list(npa_lines)
+    mid_lines[final_event_index] = mid_lines[final_event_index][:-17]
+    trunc_missing = ("\n".join(missing_lines) + "\n").encode("utf-8")
+    trunc_mid = ("\n".join(mid_lines) + "\n").encode("utf-8")
     trunc_missing_summary = block_summary(trunc_missing, "truncated_missing_event")
     trunc_mid_summary = block_summary(trunc_mid, "truncated_midline")
     checks["truncation_not_ready"] = bool(
