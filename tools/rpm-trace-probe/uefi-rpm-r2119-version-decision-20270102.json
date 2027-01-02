@@ -1,0 +1,941 @@
+{
+  "schema": 1,
+  "round": "R2.119",
+  "scope": "offline decision analysis only; no device access, no firmware/OS changes, no RPM/SCM/SSR, R3/production closed",
+  "inputs": {
+    "run_dir": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2112-return-w0-ondevice-20270102",
+    "r2117_manifest": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\rpm-trace-probe\\uefi-rpm-r2117-local-handoff-20270102.json",
+    "r2118_report": "E:\\WindowsData\\Project\\ios16\\UniXNU\\tools\\rpm-trace-probe\\uefi-rpm-r2118-handoff-evidence-20270102.json",
+    "r2117_sha256": "cd4335322c3e778f4c83e682fd86aee523373c0eca145f03988e14e5d63b42d0",
+    "r2118_report_sha256": "c420dc57f68bfdfcbbdd3896b1854b538a5bb01f5c4d227dddaa45ee07e0d6a3",
+    "raw_reparse_enabled": true
+  },
+  "binding": {
+    "boot_id": 108378700,
+    "boot_nonce": 5617540612619364377,
+    "boot_nonce_hex": "0x4df5836c9681e819",
+    "attempt": 1,
+    "valid": true,
+    "same_boot_only": true
+  },
+  "r2117_vs_current_gate": {
+    "evidence_sections_equal": true,
+    "saved_checks_missing_in_current": [
+      "cold_record_valid",
+      "producer_stopped_record_valid",
+      "return_w0_valid_zero"
+    ],
+    "saved_checks_obsolete_in_current": [
+      "producer_stopped_observed"
+    ],
+    "note": "R2.117 report embeds the pre-32324f06 partial acceptance; recomputed current 22-condition checks are used, not the stale embedded checks."
+  },
+  "observed_r2112_facts": {
+    "boot_id": 108378700,
+    "boot_nonce": 5617540612619364377,
+    "boot_nonce_hex": "0x4df5836c9681e819",
+    "attempt": 1,
+    "sagit_v3_cold_record_present": false,
+    "producer_stopped_observed": false,
+    "requests_finish_observed": false,
+    "protocol_handle_instances": [],
+    "protocol_instance_unique": null,
+    "next_message_id": null,
+    "next_message_id_source": "unknown",
+    "glink_image": {
+      "name": "GlinkDxe",
+      "callback_rva": "0x1464",
+      "expected_size": "0xc000",
+      "fixed_asset_sha256": "7937a8bba87276ff7a14ef2faa4f0ac9486552c708ac4639ff54e1cffe8c24ba",
+      "runtime_sha256": null,
+      "runtime_hash_observed": false,
+      "identity_flag_sequences": [
+        4,
+        6
+      ],
+      "identity_flags_present": true,
+      "status": "derived_address_only",
+      "reason": "same-boot REBS callback address minus fixed asset RVA; binds a runtime address/callback relation, not a runtime memory SHA-256",
+      "callback_address": "0x17fe69464",
+      "loaded_base": "0x17fe68000",
+      "observed_size": null
+    },
+    "npa_image": {
+      "name": "NpaDxe",
+      "callback_rva": "0x1548",
+      "expected_size": "0x1b000",
+      "fixed_asset_sha256": "c5b1549fc0430671bece73c5d4f0f2e061aa605f7c8b6b51dbdfe47e94c73ea5",
+      "runtime_sha256": null,
+      "runtime_hash_observed": false,
+      "identity_flag_sequences": [
+        2,
+        3
+      ],
+      "identity_flags_present": true,
+      "status": "derived_address_only",
+      "reason": "same-boot REBS callback address minus fixed asset RVA; binds a runtime address/callback relation, not a runtime memory SHA-256",
+      "callback_address": "0x17fe3a548",
+      "loaded_base": "0x17fe39000",
+      "observed_size": null
+    },
+    "usb_diag": {
+      "handoff_record_valid": 0,
+      "handoff_kind": 1,
+      "flags": 7,
+      "source_mask": 79,
+      "callback_returned_once": true,
+      "pre_phase": {
+        "state": 1,
+        "flags": 11,
+        "failure": 0,
+        "read_count": 11,
+        "image_base": 6356504576,
+        "image_size": 77824,
+        "root_interface": 6356574936,
+        "client_interface": 6356574728,
+        "root_revision": 65539,
+        "client_revision": 65539,
+        "event_ebs": 6402153368,
+        "event_toggle": 6402153624,
+        "event_start": 6402147096,
+        "event_timer": 6402153112,
+        "override": 4294967297,
+        "host_owner": 6402152984,
+        "device_owner": 0,
+        "root_core": 65536,
+        "root_mode": 1,
+        "client_core": 1,
+        "client_mode": 0,
+        "reserved": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "post_phase": {
+        "state": 1,
+        "flags": 31,
+        "failure": 0,
+        "read_count": 11,
+        "image_base": 6356504576,
+        "image_size": 77824,
+        "root_interface": 6356574936,
+        "client_interface": 6356574728,
+        "root_revision": 65539,
+        "client_revision": 65539,
+        "event_ebs": 0,
+        "event_toggle": 0,
+        "event_start": 6402147096,
+        "event_timer": 0,
+        "override": 4294967297,
+        "host_owner": 6402152984,
+        "device_owner": 0,
+        "root_core": 65536,
+        "root_mode": 1,
+        "client_core": 1,
+        "client_mode": 0,
+        "reserved": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "toc_full_status": "rejected_nonce_mismatch",
+    "toc_layout_matches_pvt1": true,
+    "local_queue_all_valid": true,
+    "local_queue_all_four_zero": true,
+    "handoff_fence": {
+      "status": "unknown",
+      "reason": "no capture at cold.finish; post-EBS zero samples cannot be promoted to the handoff-time fence",
+      "observed_later_zero_does_not_substitute": true
+    },
+    "return_w0": {
+      "present": true,
+      "valid": true,
+      "status": "valid_zero",
+      "value": 0,
+      "zero": true,
+      "abi_version": 1,
+      "attempt": 1,
+      "sequence": 7,
+      "blockers": []
+    },
+    "callback_order": [
+      {
+        "kind": "usb_enter",
+        "sequence": 1,
+        "nested": false
+      },
+      {
+        "kind": "usb_return",
+        "sequence": 2,
+        "nested": false
+      },
+      {
+        "kind": "npa_enter",
+        "sequence": 3,
+        "nested": false
+      },
+      {
+        "kind": "npa_return",
+        "sequence": 4,
+        "nested": false
+      },
+      {
+        "kind": "glink_enter",
+        "sequence": 5,
+        "nested": false
+      },
+      {
+        "kind": "glink_return",
+        "sequence": 6,
+        "nested": false
+      },
+      {
+        "kind": "ebs_success",
+        "sequence": 7,
+        "nested": false
+      }
+    ]
+  },
+  "version_conditions": [
+    {
+      "condition": "strict_cold_record_schema",
+      "stage": "before_version",
+      "kind": "sagit_v3_cold_abi",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No 40 B RPMTransportCold record.",
+      "r2118_effect": "none: RHE1 256 B is not RPMTransportCold.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "handoff_mode_cold_v3",
+      "stage": "before_version",
+      "kind": "sagit_v3_cold_abi",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "model_only",
+      "current_observation": "R2.117 partial candidate hard-codes cold_v3 as a fixture; no cold record observed.",
+      "r2118_effect": "none: CB-HEV cannot establish 40 B cold-v3 mode.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "boot_nonce_matches",
+      "stage": "before_version",
+      "kind": "evidence_binding",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "observed",
+      "current_observation": "R2.112 type5/EBS/AP/USB all share nonce 0x4df5836c9681e819.",
+      "r2118_effect": "A new boot only corroborates against its own same-boot records; no cross-boot merge.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "record_layout_matches_actual_ap",
+      "stage": "before_version",
+      "kind": "protocol_layout",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "partial",
+      "current_observation": "R2.112 observes PVT1 layout tx=0x200/0x6f8, rx=0x900/0x6f8; there is no cold record to compare.",
+      "r2118_effect": "none: CB-HEV records no TOC/layout and sets FLAG_TOC_UNAVAILABLE.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "glink_pe_identity",
+      "stage": "before_version",
+      "kind": "image_identity",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "partial",
+      "current_observation": "Fixed PE SHA known; R2.112 derives base from callback addresses only, no runtime memory SHA.",
+      "r2118_effect": "strengthens pre-EBS identity via loaded-image pins; still not a full runtime memory hash.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "glink_runtime_instance_bound",
+      "stage": "before_version",
+      "kind": "image_identity",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "partial",
+      "current_observation": "R2.117 glink.status=derived_address_only, runtime_hash_observed=false.",
+      "r2118_effect": "Adds one pre-EBS handle/interface identity snapshot; no post-EBS instance revalidation.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "toc_unchanged_and_bound",
+      "stage": "before_version",
+      "kind": "protocol_layout",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "unknown",
+      "current_observation": "Only PVT1 layout known; R2.260 full TOC belongs to another boot and is rejected.",
+      "r2118_effect": "none: CB-HEV fixes toc_status=0/toc_read_count=0.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "producer_stopped_record_valid",
+      "stage": "before_version",
+      "kind": "local_stop_dependency",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "format_blocked",
+      "current_observation": "No local 64 B USB::FirmwareStop producer; R2.112 USB diag HandoffRecordValid=0.",
+      "r2118_effect": "none: CB-HEV keeps ProducerStopped unknown and is not the 64 B ABI.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "efi_exit_bound",
+      "stage": "before_version",
+      "kind": "ebs_observation",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "observed",
+      "current_observation": "R2.112 type5 EBS success attempt 1, stage 6, matches stage-0x106 W0 attempt 1.",
+      "r2118_effect": "Can corroborate EBS in a new boot via its own marker; cannot replace the R2.112 boot.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "return_w0_valid_zero",
+      "stage": "before_version",
+      "kind": "fixed_pe_control_flow",
+      "r2117_saved_model_check": null,
+      "current_model_check": true,
+      "current_evidence": "observed",
+      "current_observation": "R2.112 type6 stage-0x106 W0=0 attempt 1; excludes open early-return only.",
+      "r2118_effect": "none in the current parser: R2.118 candidate has no cb-rpm-bundle/type5 and CB-HEV has no W0.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "local_fence_at_cold_finish",
+      "stage": "before_version",
+      "kind": "local_queue_fence",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "unknown",
+      "current_observation": "AP postebs/first/prelocal samples are four-zero but occur after EBS, not at cold.finish.",
+      "r2118_effect": "none: CB-HEV sets local_queue_status=0/FLAG_LOCAL_QUEUE_UNOBSERVED.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "sagit_protocol_handles_observed",
+      "stage": "before_version",
+      "kind": "protocol_instance",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "R2.117 protocol_handle_instances=[]; no UEFI enumeration.",
+      "r2118_effect": "Can add handle_count>0 in a new boot; no caller identity.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "sagit_protocol_instance_unique",
+      "stage": "before_version",
+      "kind": "protocol_instance",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "R2.117 protocol_instance_unique=null.",
+      "r2118_effect": "Can add unique_interface_count==1 in a new boot; not unique writer.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "predecessor_exit_proven",
+      "stage": "before_version",
+      "kind": "candidate_boolean_only",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No parser derives this; only caller dict boolean at r2116_acceptance.py:611-612.",
+      "r2118_effect": "none: CB-HEV carries no predecessor-exit proof.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "unique_successor_writer_proven",
+      "stage": "before_version",
+      "kind": "candidate_boolean_only",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No parser derives this; only caller dict boolean at r2116_acceptance.py:613-614.",
+      "r2118_effect": "none: one protocol interface is not one AP FIFO writer.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "rx_prefix_observed",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No RX prefix bytes or rx_head sample.",
+      "r2118_effect": "none: CB-HEV does not read AP RX queue.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "rx_prefix_well_formed",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No RX prefix is present.",
+      "r2118_effect": "none.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "no_prequeued_version_ack",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "Missing prefix cannot exclude a prequeued VERSION_ACK.",
+      "r2118_effect": "none.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "late_version_after_bind_known_false",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": null,
+      "current_model_check": false,
+      "current_evidence": "unknown",
+      "current_observation": "R2.117 late_version_after_bind=null.",
+      "r2118_effect": "none.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "post_handoff_rx_version_known",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "unknown",
+      "current_observation": "R2.117 post_handoff_rx_version=unknown.",
+      "r2118_effect": "none.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "post_handoff_rx_version_not_ack",
+      "stage": "before_version",
+      "kind": "rx_freshness",
+      "r2117_saved_model_check": false,
+      "current_model_check": false,
+      "current_evidence": "missing",
+      "current_observation": "No RX sample; no-ACK conclusion unavailable.",
+      "r2118_effect": "none.",
+      "r2118_can_fully_resolve_current_check": false
+    },
+    {
+      "condition": "source_label_valid",
+      "stage": "bookkeeping",
+      "kind": "provenance_label",
+      "r2117_saved_model_check": true,
+      "current_model_check": true,
+      "current_evidence": "bookkeeping_only",
+      "current_observation": "R2.117 source=observed_local_only; label alone is not hardware proof.",
+      "r2118_effect": "Strict capture may label a new record; it never proves producer stop or exclusivity.",
+      "r2118_can_fully_resolve_current_check": false
+    }
+  ],
+  "condition_counts": {
+    "total": 22,
+    "current_model_true": 7,
+    "observed": 3,
+    "partial": 3,
+    "missing_or_unknown": 13,
+    "model_only": 1,
+    "format_blocked": 1,
+    "blockers_in_current_gate": [
+      "cold_record_invalid_or_missing",
+      "cold_record_valid",
+      "initial_version_prefix_well_formed",
+      "late_version_after_bind_known",
+      "local_fence_at_cold_finish_observed",
+      "no_late_version_after_bind",
+      "no_prequeued_version_ack",
+      "post_handoff_rx_version_known",
+      "post_handoff_rx_version_not_ack",
+      "producer_next_message_id_bound",
+      "producer_stopped_observed",
+      "producer_stopped_record_valid",
+      "record_layout_matches_actual_ap",
+      "rx_prefix_observed",
+      "sagit_protocol_handles_observed",
+      "sagit_unique_protocol_instance",
+      "toc_unchanged_and_bound",
+      "usb_stop_record_invalid_or_missing"
+    ]
+  },
+  "r2118_single_boot_audit": {
+    "report_present": true,
+    "image": "E:\\WindowsData\\Project\\ios16\\img\\ab-runs\\r2118-handoff-evidence-20270102\\cheeseburger-r2118-handoff-evidence.img",
+    "image_sha256": "acbd60425473d1085052c39d1828e7143b90b366fc25e2311688ee75d4d67402",
+    "tokens": [
+      "-apfs_shared_datavolume",
+      "-lpm",
+      "aks-sls=3",
+      "allow-root-hash-mismatch=1",
+      "amfi=0x94",
+      "amfi_allow_any_signature=1",
+      "amfi_get_out_of_my_way=1",
+      "armcpu-self-ipi=1",
+      "armcpu-spi-ipi=0",
+      "cb-rebs=1",
+      "cb-skip-cs=1",
+      "cb-statusbar-legacy=1",
+      "cheeseburger-buttons=1",
+      "cheeseburger-touch=1",
+      "cpus=8",
+      "cs_enforcement_disable=1",
+      "cufsroot=1",
+      "dyld_flags=0x8a",
+      "gpu-addon=1",
+      "launchd_unsecure_cache=1",
+      "lp=4",
+      "max_task_pmem=0",
+      "native-cpufreq-early=2",
+      "native-skip-exec-signature=1",
+      "native-skip-root-auth=1",
+      "offline-hid-home=1",
+      "offline-legacy-dot-pitch=163",
+      "offline-legacy-gop=1",
+      "offline-legacy-register=1",
+      "offline-legacy-retire=1",
+      "offline-legacy-transfer=1",
+      "offline-legacy-unit-scale=3",
+      "offline-legacy-validate=1",
+      "offline-mobile-graphics-load=1",
+      "offline-scaler-cpu=1",
+      "rd=md0-ufs",
+      "sheng-aks-publish",
+      "sheng-data-persist=2",
+      "sheng-disable-jobs=com.apple.mobileactivationd,com.apple.PerfPowerServices,com.apple.telephonyutilities.callservicesd,com.apple.bluetoothd",
+      "sheng-disable-watchdogd=1",
+      "sheng-gpu-power=7",
+      "sheng-log=1",
+      "sheng-no-lc=1",
+      "sheng-pmgr=2",
+      "smp-gic=1",
+      "smp=1",
+      "vsync=60"
+    ],
+    "enables_cb_rebs": true,
+    "enables_type5_rpm_bundle": false,
+    "enables_ap_desc_samples": false,
+    "enables_usb_diag": false,
+    "record_claim": {
+      "console_envelope": {
+        "chunks": "4 x CB-HEV chunk off=0/64/128/192 len=64 hex=...",
+        "does_not_grant_r3": true,
+        "end": "CB-HEV end admission=0 r3=0 note=protocol-instance-evidence-only",
+        "header": "CB-HEV hdr ... nonce/attempt/handles/unique/imgsize/flags/enum/source/unknown/toc/queue/pre/post/ebsret/used/sampled/crc",
+        "strict_acceptance": "header and end required; duplicate headers/ends must agree; all scalar fields and CRC must match record; missing/conflicting/malformed/chunk gap => UNKNOWN/nonzero"
+      },
+      "crc_offset": 252,
+      "grant": {
+        "hardware_handoff_ready": false,
+        "r3_authorized": false,
+        "version_only_review_ready": false
+      },
+      "header_size": 64,
+      "layout": {
+        "attempt": "BeginAttempt clears post marker/status/attempts-used/sampled/CRC; FinalizePostEbs writes only after ExitBootServices status==0",
+        "boot_nonce": "bound from validated RpmEbsCapture protocol; zero is explicit failure nonce-missing",
+        "identity": "GlinkDxe image size 0xc000, interface RVA 0x9090, 13 interface pointers and 11 fixed code words pinned; hashes are normalized digests, no raw pointers",
+        "post_ebs": "EBS return status, attempt, post marker PES1, source/unknown masks, CRC32",
+        "pre_ebs_markers": "PER1 + BootNonce + REBS protocol state/stage + pre tick + identity digests",
+        "unknown_mask": "0x7f explicitly keeps ProducerStopped/local fence/unique writer/RX prefix/nextMessageID/full TOC/local queue unknown"
+      },
+      "magic": "0x31454852 (\"RHE1\" LE)",
+      "not_rebs_event_slot": true,
+      "not_rpmtransportcold_40b": true,
+      "not_usb_firmware_stop_64b": true,
+      "property": "unixnu,rpm-handoff-evidence-v1",
+      "size_bytes": 256,
+      "version": 1
+    },
+    "evidence_boundary": {
+      "does_not_prove": [
+        "that the record was actually emitted or copied on a hardware boot",
+        "RPM producer stopped",
+        "remote cleanup",
+        "AP FIFO unique writer/exclusivity",
+        "TOC identity/full digest",
+        "RX initial VERSION prefix freshness",
+        "nextMessageID",
+        "local queue empty",
+        "bounded wait completion",
+        "R3/production admission"
+      ],
+      "hardware_handoff_ready": false,
+      "proves": [
+        "record layout and CRC as written by the candidate build",
+        "same-boot nonce/attempt and pre/post boundary validity bits as produced",
+        "unique protocol interface enumeration attempted pre-EBS and fixed Glink image pin validated in code",
+        "no raw pointers exported",
+        "default board remains logging off and cb-rebs absent"
+      ],
+      "r3_authorized": false,
+      "version_only_review_ready": false
+    }
+  },
+  "r2118_capture_assessment": {
+    "present": false,
+    "valid_protocol_instance_evidence": false,
+    "same_boot_as_r2112": false,
+    "merge_allowed": false,
+    "advanced_conditions": [],
+    "reason": "no_cbhev_capture_supplied"
+  },
+  "producer_stop_audit": {
+    "sagit_only_format": {
+      "property": "qcom,usb-firmware-stop",
+      "size_bytes": 64,
+      "required_flags": 7,
+      "producer_reference": "ios_sagit@f27abb29 boot/bridge/handoff/usb_firmware_stop.h; usb_rpm.cpp:61-76",
+      "meaning": "sagit-specific software retirement record (EventsClosed, DriversDetached, EFIExited)"
+    },
+    "local_runtime_producer_exists": false,
+    "local_static_audit": {
+      "firmware_stop_abi_defined_size_64": true,
+      "firmware_stop_property_ref_files": [
+        "drivers/CheeseburgerUsb/native/USBFirmware.h"
+      ],
+      "firmware_stop_production_writer_files": [],
+      "firmware_stop_production_writer_found": false,
+      "rpm_usb_diag_not_firmware_stop": true,
+      "rpm_usb_diag_size_bytes": 640,
+      "darwinboot_forces_usbdiag_handoff_record_zero": true,
+      "rpm_handoff_evidence_not_64b": true,
+      "rpm_handoff_evidence_unknown_all": 127,
+      "darwinboot_has_CloseEvent": false,
+      "darwinboot_has_DisconnectController": false
+    },
+    "r2112_usb_diag_is_not_stop": {
+      "handoff_record_valid": 0,
+      "handoff_kind": 1,
+      "size_bytes": 640,
+      "meaning": "diagnostic-only; HandoffRecordValid forced 0, HandoffKind=1"
+    },
+    "r2118_cbhev_is_not_stop": {
+      "size_bytes": 256,
+      "unknown_mask": 127,
+      "producer_stopped": "unknown",
+      "unique_successor_writer": "unknown"
+    },
+    "permanent_dependency_if_gate_unchanged": true,
+    "current_valid_64b_record": false,
+    "other_possible_writer_classes": [
+      "NpaDxe",
+      "GlinkDxe",
+      "UsbConfigDxe",
+      "ClockDxe",
+      "PmicDxe"
+    ],
+    "writer_class_caveat": "Static possible writer classes, not request observations or proof of a stop.",
+    "last_send_and_drain": {
+      "observed_order": [
+        {
+          "kind": "usb_enter",
+          "sequence": 1,
+          "nested": false
+        },
+        {
+          "kind": "usb_return",
+          "sequence": 2,
+          "nested": false
+        },
+        {
+          "kind": "npa_enter",
+          "sequence": 3,
+          "nested": false
+        },
+        {
+          "kind": "npa_return",
+          "sequence": 4,
+          "nested": false
+        },
+        {
+          "kind": "glink_enter",
+          "sequence": 5,
+          "nested": false
+        },
+        {
+          "kind": "glink_return",
+          "sequence": 6,
+          "nested": false
+        },
+        {
+          "kind": "ebs_success",
+          "sequence": 7,
+          "nested": false
+        }
+      ],
+      "scope": "callback order only; no final send, peer consume, drain, reset or exclusivity proof",
+      "w0_evidence": {
+        "present": true,
+        "valid": true,
+        "status": "valid_zero",
+        "value": 0,
+        "zero": true,
+        "abi_version": 1,
+        "attempt": 1,
+        "sequence": 7,
+        "blockers": []
+      },
+      "local_queue_samples": [
+        {
+          "phase": 1,
+          "phase_name": "postebs",
+          "status": 1,
+          "validity_flags": 31,
+          "valid": true,
+          "toc_rc": 0,
+          "gate": 1,
+          "reads": 8,
+          "change_class": 0,
+          "delta_mask": 0,
+          "local_ops": 0,
+          "local_ops_delta": 0,
+          "tx_offset": 512,
+          "tx_bytes": 1784,
+          "rx_offset": 2304,
+          "rx_bytes": 1784,
+          "indices": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "indices_second_read": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "observed_four_words_zero": true,
+          "nonce": 5617540612619364377
+        },
+        {
+          "phase": 2,
+          "phase_name": "first",
+          "status": 1,
+          "validity_flags": 31,
+          "valid": true,
+          "toc_rc": 0,
+          "gate": 1,
+          "reads": 8,
+          "change_class": 1,
+          "delta_mask": 0,
+          "local_ops": 0,
+          "local_ops_delta": 0,
+          "tx_offset": 512,
+          "tx_bytes": 1784,
+          "rx_offset": 2304,
+          "rx_bytes": 1784,
+          "indices": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "indices_second_read": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "observed_four_words_zero": true,
+          "nonce": 5617540612619364377
+        },
+        {
+          "phase": 3,
+          "phase_name": "prelocal",
+          "status": 1,
+          "validity_flags": 31,
+          "valid": true,
+          "toc_rc": 0,
+          "gate": 1,
+          "reads": 8,
+          "change_class": 1,
+          "delta_mask": 0,
+          "local_ops": 0,
+          "local_ops_delta": 0,
+          "tx_offset": 512,
+          "tx_bytes": 1784,
+          "rx_offset": 2304,
+          "rx_bytes": 1784,
+          "indices": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "indices_second_read": {
+            "tx_read": 0,
+            "tx_write": 0,
+            "rx_read": 0,
+            "rx_write": 0
+          },
+          "observed_four_words_zero": true,
+          "nonce": 5617540612619364377
+        }
+      ],
+      "local_queue_fence": {
+        "status": "unknown",
+        "reason": "no capture at cold.finish; post-EBS zero samples cannot be promoted to the handoff-time fence",
+        "observed_later_zero_does_not_substitute": true
+      }
+    },
+    "minimal_local_alternative_design": {
+      "status": "design_only_not_implemented_or_accepted",
+      "purpose": "separate default-off local quiescence evidence; never call it USB::FirmwareStop",
+      "points": [
+        "pre-EBS verified Glink/Npa/USBConfig identity and callback set plus EBS attempt",
+        "post-EBS success before any XNU RPM write: copy preallocated evidence; no boot services/freed-object dereference",
+        "XNU first RPM pre-write: bounded AP indices and RX prefix with local write count=0"
+      ],
+      "falsifiers": [
+        "XNU-unattributed AP index/prefix change after EBS",
+        "prequeued VERSION_ACK/OPEN_ACK",
+        "multiple protocol interfaces or identity failure",
+        "nonce/attempt mismatch or missing/malformed record"
+      ],
+      "does_not_prove_when_clean": [
+        "no other core/TZ writer",
+        "remote RPM reset/cleanup",
+        "global AP FIFO exclusivity",
+        "successful RPM ACK"
+      ],
+      "forbidden_substitutes": [
+        "640 B RPM_USB_DIAG",
+        "256 B CB-HEV",
+        "all-zero four-index snapshot",
+        "caller booleans"
+      ]
+    }
+  },
+  "candidate_boolean_audit": {
+    "fields": {
+      "predecessor_exit_proven": {
+        "script_reference_files": [
+          "scripts/cheeseburger_rpm_r2116_acceptance.py",
+          "scripts/cheeseburger_rpm_r2117_local_handoff.py",
+          "scripts/cheeseburger_rpm_r2119_decision.py",
+          "scripts/cheeseburger_rpm_r235_evidence_audit.py",
+          "scripts/cheeseburger_rpm_r236_audit.py",
+          "scripts/cheeseburger_rpm_r254_owner_audit.py",
+          "scripts/cheeseburger_rpm_r255_hyp_path_audit.py",
+          "scripts/cheeseburger_rpm_r256_tz_dispatch_audit.py",
+          "scripts/cheeseburger_rpm_r257_takeover_audit.py",
+          "scripts/cheeseburger_rpm_r259_endpoint_ownership.py",
+          "scripts/cheeseburger_rpm_r261_desc_diag.py",
+          "scripts/cheeseburger_rpm_r289_cold_evidence_chain.py",
+          "scripts/cheeseburger_rpm_r291_handoff_producer.py"
+        ],
+        "candidate_input_reader_files": [
+          "scripts/cheeseburger_rpm_r2116_acceptance.py"
+        ],
+        "raw_parser_deriving_field_files": [],
+        "derived_from_r2112_bytes": false,
+        "source": "caller candidate dictionary only; R2.117 additionally writes explicit false defaults",
+        "hardware_evidence_effect": "none"
+      },
+      "unique_successor_writer_proven": {
+        "script_reference_files": [
+          "scripts/cheeseburger_rpm_r2116_acceptance.py",
+          "scripts/cheeseburger_rpm_r2117_local_handoff.py",
+          "scripts/cheeseburger_rpm_r2119_decision.py"
+        ],
+        "candidate_input_reader_files": [
+          "scripts/cheeseburger_rpm_r2116_acceptance.py"
+        ],
+        "raw_parser_deriving_field_files": [],
+        "derived_from_r2112_bytes": false,
+        "source": "caller candidate dictionary only; R2.117 additionally writes explicit false defaults",
+        "hardware_evidence_effect": "none"
+      }
+    },
+    "actual_r2117_candidate_values": {
+      "predecessor_exit_proven": false,
+      "unique_successor_writer_proven": false
+    },
+    "manual_true_probe": {
+      "version_only_required_values": {
+        "predecessor_exit_proven": true,
+        "unique_successor_writer_proven": true
+      },
+      "version_only_contract_satisfied": false,
+      "hardware_evidence_ready": false,
+      "candidate_version_only_negotiation_review_ready": false,
+      "report_version_only_negotiation_review_ready": false,
+      "producer_stop_caller_boolean_ignored": true
+    },
+    "conclusion": "Model-only candidate inputs; setting them true cannot set hardware_evidence_ready or version_only_negotiation_review_ready."
+  },
+  "scenario_decisions": {
+    "if_r2118_single_boot_succeeds": {
+      "new_boot_can_add": [
+        "protocol_handle_count>0",
+        "unique_interface_count==1 (interface only)",
+        "pre-EBS loaded-image pin and boot-nonce-bound digests",
+        "same-record pre/post EBS marker/EBS status"
+      ],
+      "does_not_change": [
+        "strict 40 B cold record/mode",
+        "TOC full digest/at-cold-finish fence",
+        "producer_stopped_record_valid",
+        "RX prefix/no prequeued ACK",
+        "predecessor_exit_proven/unique_successor_writer_proven",
+        "type5/AP/W0 in current parser because R2.118 args omit cb-rpm-bundle"
+      ],
+      "decision": "Do not send VERSION/OPEN; CB-HEV only improves interface-instance confidence in its own new boot."
+    },
+    "if_r2118_single_boot_fails": {
+      "capture_missing_or_parse_failure": "Unknown, not hardware failure.",
+      "specific_identity_or_enumeration_failure": "protocol-not-found/multiple-interfaces/loaded-image-invalid/image-pin-mismatch/nonce-missing/ebs-return-failed can falsify that exact identity/ordering assumption and redirect implementation work.",
+      "decision": "Still no VERSION/OPEN authorization; do not retry automatically; old R2.112 boot evidence is not invalidated."
+    }
+  },
+  "recommendation": {
+    "recommend_r2118_single_boot_for_version_decision": false,
+    "reason": "R2.118 enables only cb-rebs and CB-HEV, not cb-rpm-bundle/cb-rpm-desc/cb-usbdiag; it cannot produce the R2.112 type5/AP/USB data set in its own boot. CB-HEV keeps producer stop/TOC/local fence/RX freshness/nextMessageID/unique writer unknown. No local 64 B USB::FirmwareStop producer exists, so this run cannot resolve the earliest gate blocker and cannot be cross-boot spliced.",
+    "next_step": {
+      "id": "local_quiescence_evidence_design",
+      "owner": "next offline round; explicit scope approval before any gate change",
+      "description": "Design (and only then implement default-off) a separate local quiescence evidence record/validator at existing verified pre-EBS and XNU pre-write boundaries; keep the sagit 64 B format as a separate permanent dependency until explicitly replaced.",
+      "acceptance": [
+        "no FIFO index write/clear and no USB lifecycle change",
+        "fails closed on missing/stale/cross-boot/multiple-interface/changed-index evidence",
+        "never promotes a clean snapshot to global exclusivity or remote cleanup"
+      ]
+    }
+  },
+  "decisions": {
+    "version_only_review_ready": false,
+    "hardware_evidence_ready": false,
+    "r3_authorized": false,
+    "production_gate_changed": false
+  },
+  "resource_msg_id": {
+    "placement": "resource-vote stage only",
+    "not_required_for_version_open": true,
+    "r2112_rebs_message_id_is_not_producer_next_message_id": true,
+    "r2118_next_message_id": "unknown"
+  },
+  "report_sha256": "8b11a1d20db7fc590b03c7b32d0689d568f470abf51f6669ffec2ed310c51b5b"
+}
