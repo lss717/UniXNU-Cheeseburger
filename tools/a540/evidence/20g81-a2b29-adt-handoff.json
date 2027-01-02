@@ -12,7 +12,7 @@
   },
   "command_line_cases": {
     "duplicate_flag": {
-      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "after_sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
       "blockers": 3044,
       "byte_diff": {
         "changed_byte_count": 0,
@@ -36,7 +36,7 @@
       "xnu_result": "missing"
     },
     "duplicate_w1": {
-      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "after_sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
       "blockers": 3044,
       "byte_diff": {
         "changed_byte_count": 0,
@@ -60,12 +60,12 @@
       "xnu_result": "missing"
     },
     "exact": {
-      "after_sha256": "ba5026f7ce68a6d38a9da84ab06988f778870d05db7d21b47d78c61c099aa2cc",
+      "after_sha256": "87265210e472d9f3639eecd998eb7984c02e00013f7a12efef5b4331928e0fcc",
       "blockers": 3040,
       "byte_diff": {
         "changed_byte_count": 24,
-        "changed_max": 11099,
-        "changed_min": 10916,
+        "changed_max": 12199,
+        "changed_min": 12016,
         "changes_only_within_observation": true,
         "outside_change_count": 0
       },
@@ -84,7 +84,7 @@
       "xnu_result": "ok"
     },
     "forbidden_sibling": {
-      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "after_sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
       "blockers": 3044,
       "byte_diff": {
         "changed_byte_count": 0,
@@ -108,7 +108,7 @@
       "xnu_result": "missing"
     },
     "missing_w1": {
-      "after_sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+      "after_sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
       "blockers": 3044,
       "byte_diff": {
         "changed_byte_count": 0,
@@ -141,13 +141,13 @@
   },
   "generated_adt": {
     "observation_length": 184,
-    "observation_offset": 10916,
+    "observation_offset": 12016,
     "placeholder_zero": true,
-    "sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
-    "size": 17472
+    "sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
+    "size": 24532
   },
   "inputs": {
-    "board_sha256": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+    "board_sha256": "6997fc2b64a7d64f7730b9da95ba5703951b4f41b313d128a1d19d4c42b9094c",
     "board_toml": "devices/cheeseburger/board.toml",
     "deterministic_chip_id": "0x1122334455667788",
     "deterministic_random_seed": "byte(i*13+7) for i in 0..255",
@@ -159,10 +159,10 @@
     },
     "hardware_dtb_fixture_sha256": "b5513d4db20e4327a7a3a9473e92d41d1b3dd1b0427c969422063f10deb9e57e",
     "source_sha256": {
-      "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
+      "devices/cheeseburger/board.toml": "6997fc2b64a7d64f7730b9da95ba5703951b4f41b313d128a1d19d4c42b9094c",
       "devices/cheeseburger/dts/cheeseburger.dts": "828b86e392b1e24838991daacbde544ea22ab1fc497e26a0220fb645ac497a1e",
       "drivers/CheeseburgerInput/CheeseburgerGpuA2B26Core.h": "a35bbb436e3e07cda8441b7e21f4b6f2b0c0caf41c75a857d6bee406b044c04a",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "938210200091b12a4cec34f536782b5e6151d657fbf23600a625b35ab8a63878",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "83b7ac5a3f52d268289874c45e08de555f6dcbf80a531f3497d1ce68410fd883",
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8",
       "tests/a540/fixtures/cheeseburger-hardware.json": "b5513d4db20e4327a7a3a9473e92d41d1b3dd1b0427c969422063f10deb9e57e",
       "tests/macos/cheeseburger_rpm_handoff_e2e.cpp": "5a34a16428693734b31554aab0be94389aa38e5bb0e0e0ddbaf7a65dd5f38ec2"
@@ -180,7 +180,7 @@
     "command_line": "serial=3 cpus=8 gpu-addon=1",
     "gate": false,
     "parsed": true,
-    "sha256": "cb1fba8bad750e58a17b8865ebfded5267929397b3a96190c226f8f94a2d268c",
+    "sha256": "0391f94f70c9e10a3f20370491d980d7d76f910890a028790d8ddefca29912ef",
     "unchanged": true,
     "xnu_result": "missing"
   },

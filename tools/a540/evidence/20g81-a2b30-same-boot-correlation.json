@@ -43,10 +43,10 @@
     },
     "map_shape": "3 synthetic descriptors with one exact 0x778000+0x7000 cover",
     "source_sha256": {
-      "devices/cheeseburger/board.toml": "ba09fc18b0a9eaae90cc99046cf9d65dc24241ce4999fa3a173bb4dfa8783ec9",
-      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "fab0f5e0906fde62c28c6af8d59940a8f7b5497c520145d12c9b342accd104eb",
+      "devices/cheeseburger/board.toml": "6997fc2b64a7d64f7730b9da95ba5703951b4f41b313d128a1d19d4c42b9094c",
+      "drivers/CheeseburgerInput/CheeseburgerGpuA2B30.h": "4aa40cdb55c1620d4f41b45e1e1f8dc903ba386833d338cec68d66f7df1a4520",
       "drivers/CheeseburgerInput/CheeseburgerGpuA2B30Core.h": "1798644390c117edc77aeef63a65f18241058e5fe95a8491304170a4863d079d",
-      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "938210200091b12a4cec34f536782b5e6151d657fbf23600a625b35ab8a63878",
+      "drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c": "83b7ac5a3f52d268289874c45e08de555f6dcbf80a531f3497d1ce68410fd883",
       "drivers/DarwinBoot/DarwinBootPkg/Driver/RpmObservation.h": "dce1f8c30d59270359b968c831f7be78efef675735565b5ea52c876d06f581f8"
     }
   },

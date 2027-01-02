@@ -18,6 +18,7 @@ preamble = '''
 #include "RpmEbsCapture.h"
 #include "RpmEbsStatus.h"
 #include "RpmDebugCalibrationRecord.h"
+#include "RpmUsbDiag.h"
 #define DARWIN_INPUT_COUNT 2
 #define DARWIN_INPUT_RECORD_SIZE 32
 typedef uint8_t UINT8; typedef uint32_t UINT32; typedef uint64_t UINT64;
@@ -43,18 +44,20 @@ int parse(const UINT8 *tree, UINTN size, UINT64 *window, UINTN *excluded, UINTN 
   UINTN rpmebs = MAX_UINTN;
   UINTN rpmstatus = MAX_UINTN;
   UINTN rpmdebug = MAX_UINTN;
+  UINTN rpmusbdiag = MAX_UINTN;
   *window = 0; *excluded = MAX_UINTN; *capacity = 0; *inputs = MAX_UINTN; *rpm = MAX_UINTN;
-  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &rpmebs, &rpmstatus, &rpmdebug, &debug) && at == size;
+  return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, window, &packed, excluded, capacity, inputs, &usbdma, rpm, &rpmebs, &rpmstatus, &rpmdebug, &rpmusbdiag, &debug) && at == size;
 }
 int parse_status(const UINT8 *tree, UINTN size, UINTN *rpmstatus) {
   UINTN at = 0, ramdisk = MAX_UINTN, trust = MAX_UINTN, addon = MAX_UINTN, policy = MAX_UINTN;
   UINTN excluded = MAX_UINTN, capacity = 0, inputs = MAX_UINTN, usbdma = MAX_UINTN;
   UINTN observation = MAX_UINTN, rpmebs = MAX_UINTN;
   UINTN rpmdebug = MAX_UINTN;
+  UINTN rpmusbdiag = MAX_UINTN;
   UINT64 window = 0; BOOLEAN packed = FALSE, debug = FALSE;
   *rpmstatus = MAX_UINTN;
   return AdtNode(tree, size, &at, 0, 3, &ramdisk, &trust, &addon, &policy, &window, &packed,
-                 &excluded, &capacity, &inputs, &usbdma, &observation, &rpmebs, rpmstatus, &rpmdebug, &debug) && at == size;
+                 &excluded, &capacity, &inputs, &usbdma, &observation, &rpmebs, rpmstatus, &rpmdebug, &rpmusbdiag, &debug) && at == size;
 }
 '''
 
