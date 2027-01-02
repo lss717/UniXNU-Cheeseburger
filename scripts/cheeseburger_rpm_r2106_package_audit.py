@@ -12,6 +12,8 @@ from cheeseburger_rpm_r278_audit import parse_adt_node, parse_boot, walk_adt
 from cheeseburger_rpm_r280_audit import inspect_image
 import cheeseburger_rpm_r275_audit as r275
 
+ROOT = Path(__file__).resolve().parents[1]
+
 EXPECTED_BOOT_SHA256 = '775ce0dc721f2905b6bd6d2fe51b1b9bf95f49d45da0152e1921a102cdab8d95'
 EXPECTED_FIRMWARE_SHA256 = '216dca0123634e4aaf7db08dcceedd9d4dedfa053039e9cdb4c2021b3f85e9a4'
 EXPECTED_DXECORE_GUID = '7fcba2d6186a2f4eb43b9920a733700a'
