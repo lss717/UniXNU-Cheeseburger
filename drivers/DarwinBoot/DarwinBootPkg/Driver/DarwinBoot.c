@@ -33,12 +33,17 @@
 #include "RpmEbsImage.h"
 #include "RpmUsbDiag.h"
 #include "RpmUsbDiagDxe.h"
+#include "RpmHandoffEvidence.h"
+#include "RpmHandoffEvidenceDxe.h"
 
 STATIC CONST EFI_GUID mRpmEbsCaptureProtocolGuid = {
   0x1c8b5f6e, 0x4d2a, 0x4f3b, { 0x9e, 0x77, 0x3a, 0x22, 0xc1, 0x5b, 0x61, 0x07 }
 };
 STATIC CONST EFI_GUID mRpmDebugCalibrationProtocolGuid = {
   0xca1b2763, 0x4d2a, 0x4f3b, { 0x9e, 0x77, 0x3a, 0x22, 0xc1, 0x5b, 0x61, 0x07 }
+};
+STATIC CONST EFI_GUID mRpmGlinkProtocolGuid = {
+  0x3bfcf64d, 0x00cd, 0x41cb, { 0xbe, 0xa5, 0xa7, 0x6c, 0x3a, 0x24, 0x3d, 0xed }
 };
 
 #define WINDOW_SIZE  SIZE_256MB
@@ -306,7 +311,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 
 STATIC
 BOOLEAN
-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, UINTN *RpmEbsStatusOffset, UINTN *RpmDebugCalibrationOffset, UINTN *RpmUsbDiagOffset, BOOLEAN *DebugEnabled)
+AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *UsbDmaOffset, UINTN *RpmObservationOffset, UINTN *RpmEbsCaptureOffset, UINTN *RpmEbsStatusOffset, UINTN *RpmDebugCalibrationOffset, UINTN *RpmUsbDiagOffset, UINTN *RpmHandoffEvidenceOffset, BOOLEAN *DebugEnabled)
 {
   UINT32 Properties;
   UINT32 Children;
@@ -327,6 +332,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  RpmEbsStatusCandidate;
   UINTN  RpmDebugCalibrationCandidate;
   UINTN  RpmUsbDiagCandidate;
+  UINTN  RpmHandoffEvidenceCandidate;
   CONST UINT8 *DebugCandidate;
   UINT32 DebugCandidateLength;
   CONST UINT8 *Name;
@@ -348,6 +354,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   RpmEbsStatusCandidate = MAX_UINTN;
   RpmDebugCalibrationCandidate = MAX_UINTN;
   RpmUsbDiagCandidate = MAX_UINTN;
+  RpmHandoffEvidenceCandidate = MAX_UINTN;
   DebugCandidate = NULL;
   DebugCandidateLength = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
@@ -452,6 +459,14 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
       RpmUsbDiagCandidate = *Offset;
     }
+    // Independent 256-byte local handoff-boundary diagnostic record.  It is
+    // never a 40/64-byte handoff ABI and never occupies a REBS event slot.
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), RPM_HANDOFF_EVIDENCE_PROPERTY) == 0) {
+      if ((RpmHandoffEvidenceCandidate != MAX_UINTN) ||
+          (Length != RPM_HANDOFF_EVIDENCE_SIZE) ||
+          !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+      RpmHandoffEvidenceCandidate = *Offset;
+    }
     *Offset += Length;
     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
     *Offset = ALIGN_VALUE (*Offset, 4);
@@ -515,13 +530,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
     if ((Path != 1) || (*RpmUsbDiagOffset != MAX_UINTN)) { return FALSE; }
     *RpmUsbDiagOffset = RpmUsbDiagCandidate;
   }
+  if (RpmHandoffEvidenceCandidate != MAX_UINTN) {
+    if ((Path != 1) || (*RpmHandoffEvidenceOffset != MAX_UINTN)) { return FALSE; }
+    *RpmHandoffEvidenceOffset = RpmHandoffEvidenceCandidate;
+  }
   if ((Path == 4) && (DebugCandidate != NULL)) {
     if ((DebugCandidateLength != 4) || (*DebugEnabled != FALSE)) { return FALSE; }
     *DebugEnabled = (U32 (DebugCandidate) == 1);
   }
   if (Children > (Size - *Offset) / 8) { return FALSE; }
   for (Index = 0; Index < Children; Index++) {
-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmDebugCalibrationOffset, RpmUsbDiagOffset, DebugEnabled)) { return FALSE; }
+    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbDmaOffset, RpmObservationOffset, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmDebugCalibrationOffset, RpmUsbDiagOffset, RpmHandoffEvidenceOffset, DebugEnabled)) { return FALSE; }
   }
   return TRUE;
 }
@@ -1554,9 +1573,13 @@ Boot (
   UINTN                           RpmEbsStatusOffset;
   UINTN                           RpmDebugCalibrationOffset;
   UINTN                           RpmUsbDiagOffset;
+  UINTN                           RpmHandoffEvidenceOffset;
   BOOLEAN                         RpmEbsGate;
   BOOLEAN                         RpmDebugCalibrationGate;
   BOOLEAN                         RpmUsbDiagGate;
+  BOOLEAN                         RpmHandoffEvidenceGate;
+  UINT8                           RpmHandoffEvidenceLocal[RPM_HANDOFF_EVIDENCE_SIZE];
+  UINT8                           *RpmHandoffEvidenceDestination;
   RPM_EBS_CAPTURE_PROTOCOL       *RpmEbsProto;
   VOID                           *RpmEbsInterface;
   RPM_DEBUG_CALIBRATION_PROTOCOL *RpmDebugCalibrationProto;
@@ -1605,6 +1628,9 @@ Boot (
   RpmEbsGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-rebs");
   RpmDebugCalibrationGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-dbgcal");
   RpmUsbDiagGate = (BOOLEAN)RpmEbsBootArgIsOne (CommandLine, "cb-usbdiag");
+  // Default-off independent local handoff record.  Reuse the existing
+  // cb-rebs=1 gate so no new token is forced into the already-full command line.
+  RpmHandoffEvidenceGate = RpmEbsGate;
   Root = NULL;
   Image = NULL;
   Tree = NULL;
@@ -1653,6 +1679,9 @@ Boot (
   RpmEbsStatusOffset = MAX_UINTN;
   RpmDebugCalibrationOffset = MAX_UINTN;
   RpmUsbDiagOffset = MAX_UINTN;
+  RpmHandoffEvidenceOffset = MAX_UINTN;
+  RpmHandoffEvidenceDestination = NULL;
+  ZeroMem (RpmHandoffEvidenceLocal, sizeof (RpmHandoffEvidenceLocal));
   RpmEbsProto = NULL;
   RpmEbsInterface = NULL;
   RpmDebugCalibrationProto = NULL;
@@ -1662,7 +1691,7 @@ Boot (
   OutsideOffset = MAX_UINTN;
   OutsideCapacity = 0;
   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &RpmEbsStatusOffset, &RpmDebugCalibrationOffset, &RpmUsbDiagOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbDmaOffset, &RpmObservationOffset, &RpmEbsCaptureOffset, &RpmEbsStatusOffset, &RpmDebugCalibrationOffset, &RpmUsbDiagOffset, &RpmHandoffEvidenceOffset, &DebugEnabled) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
   WindowConfigured = (BOOLEAN)(WindowSize != 0);
   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
@@ -2140,7 +2169,48 @@ Boot (
       RpmDebugCalibrationProto = (RPM_DEBUG_CALIBRATION_PROTOCOL *)RpmDebugCalibrationInterface;
     }
   }
+  if (RpmHandoffEvidenceGate && (RpmHandoffEvidenceOffset != MAX_UINTN)) {
+    UINT64 RpmHandoffPreEbsCount = 0u;
+    UINT64 RpmHandoffBootNonce = 0u;
+    UINT32 RpmHandoffProtocolState = 0u;
+    UINT32 RpmHandoffProtocolStage = 0u;
+    UINT32 RpmHandoffFailure;
+
+    RpmHandoffEvidenceDestination =
+      (UINT8 *)(UINTN)(TreeAddress + RpmHandoffEvidenceOffset);
+    if ((RpmEbsProto != NULL) &&
+        (RpmEbsProto->Signature == RPM_EBS_CAPTURE_PROTOCOL_SIGNATURE) &&
+        (RpmEbsProto->Version == RPM_EBS_CAPTURE_PROTOCOL_VERSION) &&
+        (RpmEbsProto->Size == RPM_EBS_CAPTURE_SIZE)) {
+      RpmHandoffBootNonce = RpmEbsProto->BootNonce;
+      RpmHandoffProtocolState = RpmEbsProto->State;
+      RpmHandoffProtocolStage = RpmEbsProto->Stage;
+    }
+    if (gBS->GetNextMonotonicCount != NULL) {
+      (VOID)gBS->GetNextMonotonicCount (&RpmHandoffPreEbsCount);
+    }
+    RpmHandoffFailure = RpmHandoffEvidencePrepare (
+      RpmHandoffEvidenceLocal,
+      RpmHandoffEvidenceDestination,
+      RpmHandoffBootNonce,
+      RpmHandoffPreEbsCount,
+      RpmHandoffProtocolState,
+      RpmHandoffProtocolStage,
+      gBS,
+      Map,
+      MapSize,
+      Stride,
+      &mRpmGlinkProtocolGuid
+      );
+    if (RpmHandoffFailure == RPM_HANDOFF_EV_FAIL_DESTINATION_INVALID) {
+      RpmHandoffEvidenceDestination = NULL;
+    }
+  }
   for (Attempt = 0; Attempt < 3; Attempt++) {
+    if (RpmHandoffEvidenceGate && (RpmHandoffEvidenceDestination != NULL)) {
+      RpmHandoffEvidenceBeginAttempt (
+        RpmHandoffEvidenceLocal, (UINT32)Attempt + 1u);
+    }
     if (RpmUsbDiagGate) {
       WriteRpmUsbDiagPreMap (TreeAddress, RpmUsbDiagOffset, RpmEbsProto);
     }
@@ -2195,6 +2265,15 @@ Boot (
     }
     Status = gBS->ExitBootServices (mImage, Key);
     if (!EFI_ERROR (Status)) {
+      if (RpmHandoffEvidenceGate && (RpmHandoffEvidenceDestination != NULL)) {
+        RpmHandoffEvidenceFinalizePostEbs (
+          RpmHandoffEvidenceLocal, (UINT32)Attempt + 1u, (UINT32)Status);
+        RpmHandoffEvidenceCopy (
+          RpmHandoffEvidenceDestination, RpmHandoffEvidenceLocal);
+        DarwinFlush (
+          (UINT64)(UINTN)RpmHandoffEvidenceDestination,
+          RPM_HANDOFF_EVIDENCE_SIZE);
+      }
       if (RpmEbsGate && (RpmEbsStatusOffset != MAX_UINTN)) {
         WriteRpmEbsHandoff (TreeAddress, RpmEbsCaptureOffset, RpmEbsStatusOffset, RpmEbsProto);
       }

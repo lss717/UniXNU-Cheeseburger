@@ -116,6 +116,7 @@ volatile uint32_t cb_input_touch_power_recoveries;
 #include "CheeseburgerGpuA2B26.h"
 #include "CheeseburgerRpmEbs.h"
 #include "CheeseburgerRpmUsbDiagXnu.h"
+#include "CheeseburgerRpmHandoffEvidenceXnu.h"
 #include "CheeseburgerRpmTraceBundleXnu.h"
 
 using namespace cheeseburger_input;
@@ -5128,6 +5129,7 @@ extern "C" void native_cheeseburger_input_start(void)
         "cb-gpu-a2b26", &a2b26_probe, sizeof(a2b26_probe)) != 0;
     cheeseburger_rpm_ebs_io::runOnce();
     cheeseburger_rpm_usb_diag_io::runOnce();
+    cheeseburger_rpm_handoff_evidence_io::runOnce();
     cheeseburger_rpm_trace_bundle_io::begin();
     w1RpmDescDiagPhase("postebs",
                        cheeseburger_rpm_ebs_io::diagnosticBootNonce(), false);

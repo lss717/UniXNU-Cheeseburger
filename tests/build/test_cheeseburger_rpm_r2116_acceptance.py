@@ -276,6 +276,60 @@ class R2116AcceptanceTests(unittest.TestCase):
         self.assertFalse(report["version_only_negotiation_review_ready"])
         self.assertFalse(report["hardware_evidence_ready"])
 
+    def test_version_only_requires_full_binding_and_not_next_message_id(self) -> None:
+        base = positive_candidate(self.nonce)
+        positive = acceptance.evaluate_candidate(self.parsed, base)
+        self.assertTrue(positive["version_only_contract_satisfied"])
+        self.assertNotIn(
+            "producer_next_message_id_bound",
+            positive["version_only_required_evidence"])
+
+        bad_nonce = dict(base, boot_nonce=self.nonce ^ 1)
+        self.assertFalse(acceptance.evaluate_candidate(
+            self.parsed, bad_nonce)["version_only_contract_satisfied"])
+
+        bad_pe = dict(base, glink_pe_sha256="00" * 32)
+        self.assertFalse(acceptance.evaluate_candidate(
+            self.parsed, bad_pe)["version_only_contract_satisfied"])
+
+        bad_instance = dict(
+            base, glink_runtime_identity_after="other-instance")
+        self.assertFalse(acceptance.evaluate_candidate(
+            self.parsed, bad_instance)["version_only_contract_satisfied"])
+
+        changed_toc = dict(base, toc_sha256_after="22" * 32)
+        self.assertFalse(acceptance.evaluate_candidate(
+            self.parsed, changed_toc)["version_only_contract_satisfied"])
+
+        bad_source = dict(base, source="unverified")
+        self.assertFalse(acceptance.evaluate_candidate(
+            self.parsed, bad_source)["version_only_contract_satisfied"])
+
+        no_stop = dict(base)
+        no_stop.pop("usb_stop_record")
+        # Old caller booleans must not substitute for parsed stop bytes.
+        no_stop["producer_stopped_observed"] = True
+        no_stop["producer_stopped_source"] = (
+            "usb_firmware_stop_after_requests_finish")
+        no_stop["requests_finish_observed"] = True
+        row = acceptance.evaluate_candidate(self.parsed, no_stop)
+        self.assertFalse(row["version_only_contract_satisfied"])
+        self.assertFalse(row["checks"]["producer_stopped_record_valid"])
+
+        nonzero_w0_parsed = copy.deepcopy(self.parsed)
+        nonzero_w0_parsed["bundle"]["return_w0"]["value"] = 1
+        nonzero_w0_parsed["bundle"]["return_w0"]["status"] = "valid_nonzero"
+        row = acceptance.evaluate_candidate(nonzero_w0_parsed, base)
+        self.assertFalse(row["checks"]["return_w0_valid_zero"])
+        self.assertFalse(row["version_only_contract_satisfied"])
+
+        # nextMessageID is a strict v3-struct/resource-write field, not a
+        # VERSION/OPEN condition. Invalid source breaks only the strict model.
+        bad_next = dict(base, next_message_id_source="npa_count_boundary")
+        row = acceptance.evaluate_candidate(self.parsed, bad_next)
+        self.assertFalse(row["logic_contract_satisfied"])
+        self.assertTrue(row["version_only_contract_satisfied"], row)
+
     def test_direct_evidence_mutations_do_not_become_ready(self) -> None:
         wrong_boot = copy.deepcopy(self.parsed)
         wrong_boot["boot_ids"] = [self.parsed["boot_id"] + 1]

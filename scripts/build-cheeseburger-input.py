@@ -417,6 +417,7 @@ def run_host_test():
             ('cheeseburger_gpu_a2b26_core', 'CheeseburgerGpuA2B26Core.h'),
             ('cheeseburger_rpm_observation_core', 'RpmObservation.h'),
             ('cheeseburger_rpm_ebs_capture_core', 'RpmEbsCapture.h'),
+            ('cheeseburger_rpm_handoff_evidence', 'RpmHandoffEvidence.h'),
             ('cheeseburger_rpm_alloc_tracker_core', 'RpmAllocTracker.h'),
             ('cheeseburger_rpm_sha256_core', 'RpmSha256.h'),
             ('cheeseburger_rpm_r240_wire_core', 'RpmEbsImage.h'),

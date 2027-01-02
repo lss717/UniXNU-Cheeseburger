@@ -473,6 +473,7 @@ def evaluate_candidate(parsed: dict[str, Any],
     cold_fields = cold.get("fields") or {}
     expected_nonce = header.get("boot_nonce")
     checks: dict[str, bool] = {}
+    checks["cold_record_valid"] = bool(cold.get("valid"))
     checks["handoff_mode_cold_v3"] = candidate.get("handoff_mode", "cold_v3") == "cold_v3"
     checks["boot_nonce_matches"] = (
         expected_nonce is not None and candidate.get("boot_nonce") == expected_nonce)
@@ -518,17 +519,24 @@ def evaluate_candidate(parsed: dict[str, Any],
         observed_four_words_zero and
         candidate.get("fence_observed") is True and
         candidate.get("fence_capture_point") == "cold_finish")
-    checks["producer_stopped_observed"] = (
-        candidate.get("producer_stopped_observed") is True and
-        candidate.get("producer_stopped_source") ==
-        "usb_firmware_stop_after_requests_finish" and
-        candidate.get("requests_finish_observed") is True and
-        bool(usb.get("valid")))
+    # The caller cannot promote producer-stop evidence with an extra boolean.
+    # In the sagit contract a valid 64-byte USB::FirmwareStop record is the
+    # only model object that represents ProducerStopped after requests.finish().
+    checks["producer_stopped_record_valid"] = bool(
+        usb.get("valid") and
+        (usb.get("fields") or {}).get("flags") == 7)
+    return_w0 = inner.get("return_w0") or {}
+    checks["return_w0_valid_zero"] = bool(
+        return_w0.get("present") is True and
+        return_w0.get("valid") is True and
+        return_w0.get("value") == 0 and
+        return_w0.get("status") == "valid_zero")
+    ebs = inner.get("ebs") or {}
     checks["efi_exit_bound"] = bool(
         candidate.get("efi_exit_stage") == "ebs_success" and
-        (inner.get("return_w0") or {}).get("valid") is True and
-        candidate.get("ebs_attempt") ==
-        (inner.get("return_w0") or {}).get("attempt"))
+        return_w0.get("valid") is True and
+        return_w0.get("attempt") == ebs.get("success_attempt") and
+        candidate.get("ebs_attempt") == return_w0.get("attempt"))
     late_version = candidate.get("late_version_after_bind")
     checks["late_version_after_bind_known"] = isinstance(late_version, bool)
     checks["no_late_version_after_bind"] = late_version is False
@@ -555,6 +563,11 @@ def evaluate_candidate(parsed: dict[str, Any],
     for name, ok in checks.items():
         if not ok:
             blockers.append(name)
+    if not checks["producer_stopped_record_valid"]:
+        # Backward-compatible blocker label used by R2.117 manifests.  The
+        # value is derived only from the parsed 64-byte stop record above; the
+        # candidate's old boolean fields are never consulted.
+        blockers.append("producer_stopped_observed")
     if not checks["handoff_mode_cold_v3"]:
         contradictions.append("v2_live_adopt_mixed_with_v3_cold")
     if prefix is not None and "prequeued_version_ack" in prefix["issues"]:
@@ -576,10 +589,23 @@ def evaluate_candidate(parsed: dict[str, Any],
     simulation_only = source != "captured_same_boot"
     logic_ok = all(checks.values()) and not contradictions
     version_only_required = {
-        "producer_stopped": checks["producer_stopped_observed"],
+        "strict_cold_record_schema": checks["cold_record_valid"],
+        "handoff_mode_cold_v3": checks["handoff_mode_cold_v3"],
+        "boot_nonce_matches": checks["boot_nonce_matches"],
+        "record_layout_matches_actual_ap": checks[
+            "record_layout_matches_actual_ap"],
+        "glink_pe_identity": checks["glink_pe_identity"],
+        "glink_runtime_instance_bound": checks[
+            "glink_runtime_instance_bound"],
+        "toc_unchanged_and_bound": checks["toc_unchanged_and_bound"],
+        "producer_stopped_record_valid": checks[
+            "producer_stopped_record_valid"],
         "efi_exit_bound": checks["efi_exit_bound"],
+        "return_w0_valid_zero": checks["return_w0_valid_zero"],
         "local_fence_at_cold_finish": checks[
             "local_fence_at_cold_finish_observed"],
+        "sagit_protocol_handles_observed": checks[
+            "sagit_protocol_handles_observed"],
         "sagit_protocol_instance_unique": checks[
             "sagit_unique_protocol_instance"],
         "predecessor_exit_proven": candidate.get(
@@ -598,6 +624,7 @@ def evaluate_candidate(parsed: dict[str, Any],
             "post_handoff_rx_version_known"],
         "post_handoff_rx_version_not_ack": checks[
             "post_handoff_rx_version_not_ack"],
+        "source_label_valid": checks["source_label_valid"],
     }
     version_only_ok = (
         all(version_only_required.values()) and not contradictions)
@@ -614,7 +641,9 @@ def evaluate_candidate(parsed: dict[str, Any],
         "next_message_id_source": next_id_source,
         "blockers": sorted(set(blockers)),
         "contradictions": sorted(set(contradictions)),
-        "producer_stopped_from_stop_record": checks["producer_stopped_observed"],
+        "producer_stopped_from_stop_record": checks[
+            "producer_stopped_record_valid"],
+        "producer_stop_caller_boolean_ignored": True,
         "observed_four_words_zero_at_any_point": observed_four_words_zero,
         "reset_fenced_is_local_only": checks[
             "local_fence_at_cold_finish_observed"],
@@ -632,6 +661,7 @@ def evaluate_candidate(parsed: dict[str, Any],
         "resource_id_required_for_version": False,
         "next_message_id_required_by_strict_v3_struct": True,
         "next_message_id_consumed_by_version_open": False,
+        "next_message_id_excluded_from_version_only_conditions": True,
         "version_only_required_evidence": version_only_required,
         "version_only_contract_satisfied": version_only_ok,
         "logic_contract_satisfied": logic_ok,
