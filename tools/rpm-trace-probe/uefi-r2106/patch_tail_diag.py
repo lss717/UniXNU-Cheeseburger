@@ -167,7 +167,10 @@ def main() -> int:
         raise SystemExit("tree already contains R2.106 tail glue")
     text = rep_once(
         text,
-        \
+        '#include "RpmEbsCapture.h"\n',
+        '#include "RpmEbsCapture.h"\n#include "RpmEbsTailDiag.h"\n',
+        "tail include",
+    )
     text = rep_once(
         text,
         "STATIC UINT32                      mRpmEbsOrderDepth = 0;\n",
