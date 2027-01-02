@@ -136,6 +136,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
     off_log = r275.parse_build_log(off_log_path)
     invoke_disasm = invoke_disasm_path.read_text(encoding='utf-8', errors='replace')
     finish_disasm = finish_disasm_path.read_text(encoding='utf-8', errors='replace')
+    usb_format = (ROOT / 'kits/UniXNULog/UniXNULogFormat.h').read_text(encoding='utf-8')
     test_board = tomllib.loads(test_board_path.read_text())
     default_board = tomllib.loads(default_board_path.read_text())
     placeholders, adt_complete = chosen_placeholders(adt)
@@ -225,7 +226,7 @@ def audit(archive: Path, image_name: str = 'cheeseburger-r2106-tail.img') -> dic
         'dxe_invoke_disasm_has_tpl_signature': '#0x746e' in invoke_disasm and '#0x7665' in invoke_disasm,
         'type6_symbol_present_in_kernel': b'ml_usb_console_rpm_tail_offer' in patched_kernel,
         'type5_bundle_symbol_present_in_kernel': b'ml_usb_console_rpm_bundle_offer' in patched_kernel,
-        'type6_transport_type_constant_6': True,
+        'type6_transport_type_constant_6': 'UNIXNU_LOG_USB_TYPE_RPM_TAIL_DIAG = 6' in usb_format,
         'board_test_logging_debug_serial': test_board.get('logging', {}).get('debug') is True and test_board.get('logging', {}).get('serial') is True,
         'board_default_logging_unchanged': default_board.get('logging', {}).get('debug') is False and default_board.get('logging', {}).get('serial') is False,
         **tcheck,
