@@ -240,6 +240,90 @@ int main(void) {
         marker, sizeof(marker), UINT64_MAX, UINT32_MAX, UINT32_MAX, 7u,
         NULL, &split_max);
     CHECK(n > 0u && n < sizeof(marker));
+
+    /* R2.108: writer-held, drainer-held and unknown-held buckets remain
+       bounded inside the legacy aggregate lock totals. */
+    volatile uint64_t class_ring = 2u;
+    volatile uint64_t class_marker = 3u;
+    volatile uint64_t class_ring_lock = 20u;
+    volatile uint64_t class_marker_lock = 30u;
+    volatile uint64_t class_ring_writer = 4u;
+    volatile uint64_t class_ring_drainer = 5u;
+    volatile uint64_t class_ring_unknown = 11u;
+    volatile uint64_t class_marker_writer = 6u;
+    volatile uint64_t class_marker_drainer = 7u;
+    volatile uint64_t class_marker_unknown = 17u;
+    struct CheeseburgerUsbLogDropSnapshot classified;
+    struct CheeseburgerUsbLogDropReportState classified_state = {};
+    CheeseburgerUsbLogDropSampleClassified(
+        &class_ring, &class_marker, &class_ring_lock, &class_marker_lock,
+        &class_ring_writer, &class_ring_drainer, &class_ring_unknown,
+        &class_marker_writer, &class_marker_drainer, &class_marker_unknown,
+        &classified);
+    CHECK(classified.lock_ring_bytes == 20u &&
+          classified.lock_marker_bytes == 30u &&
+          classified.lock_bytes == 50u && classified.total_bytes == 55u);
+    CHECK(classified.lock_ring_writer_bytes == 4u &&
+          classified.lock_ring_drainer_bytes == 5u &&
+          classified.lock_ring_unknown_bytes == 11u);
+    CHECK(classified.lock_marker_writer_bytes == 6u &&
+          classified.lock_marker_drainer_bytes == 7u &&
+          classified.lock_marker_unknown_bytes == 17u);
+    CHECK(classified.lock_role_valid == 1u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123464u, 9u, 0x020E87CAu,
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_RING |
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_MARKER |
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK,
+        NULL, &classified);
+    CHECK(n > 0u && strstr(marker, " lh=3f") != NULL);
+    CheeseburgerUsbLogDropAcceptReport(&classified_state, &classified, 9u);
+
+    class_marker_lock += 2u;
+    class_marker_unknown += 2u;
+    CheeseburgerUsbLogDropSampleClassified(
+        &class_ring, &class_marker, &class_ring_lock, &class_marker_lock,
+        &class_ring_writer, &class_ring_drainer, &class_ring_unknown,
+        &class_marker_writer, &class_marker_drainer, &class_marker_unknown,
+        &classified);
+    struct CheeseburgerUsbLogDropSnapshot classified_previous;
+    CheeseburgerUsbLogDropPrevious(&classified_state, &classified_previous);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123465u, 9u, 0x020E87CAu,
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK,
+        &classified_previous, &classified);
+    CHECK(n > 0u && field_u64(marker, "dl=") == 2u &&
+          strstr(marker, " lh=20") != NULL);
+    CheeseburgerUsbLogDropAcceptReport(&classified_state, &classified, 9u);
+
+    /* A non-atomic sample crossing the aggregate/bucket update is marked
+       invalid and cannot claim a role split. */
+    class_marker_lock += 1u;
+    CheeseburgerUsbLogDropSampleClassified(
+        &class_ring, &class_marker, &class_ring_lock, &class_marker_lock,
+        &class_ring_writer, &class_ring_drainer, &class_ring_unknown,
+        &class_marker_writer, &class_marker_drainer, &class_marker_unknown,
+        &classified);
+    CHECK(classified.lock_role_valid == 0u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), 123466u, 9u, 0x020E87CAu,
+        CHEESEBURGER_USB_LOG_DROP_CAUSE_LOCK, NULL, &classified);
+    CHECK(n > 0u && strstr(marker, " lh=") == NULL);
+
+    volatile uint64_t class_max = UINT64_MAX;
+    CheeseburgerUsbLogDropSampleClassified(
+        &class_max, &class_max, &class_max, &class_max,
+        &class_max, &class_max, &class_max, &class_max, &class_max, &class_max,
+        &classified);
+    CHECK(classified.lock_bytes == UINT64_MAX &&
+          classified.total_bytes == UINT64_MAX &&
+          classified.lock_role_valid == 1u);
+    n = CheeseburgerUsbLogDropFormatMarker(
+        marker, sizeof(marker), UINT64_MAX, UINT32_MAX, UINT32_MAX, 7u,
+        NULL, &classified);
+    CHECK(n > 0u && n < sizeof(marker) && strstr(marker, " lh=3f") != NULL);
+    printf("classified max marker data bytes=%zu total with NUL=%zu\n",
+           n, n + 1u);
     puts("first changed header is R2102DROP marker: ok");
     puts("ring/marker/lock isolated and mixed: ok");
     puts("saturation and header clamp: ok");

@@ -27,6 +27,17 @@ struct CheeseburgerUsbLogDropSnapshot {
     uint64_t lock_ring_bytes;
     uint64_t lock_marker_bytes;
     uint32_t lock_split_valid;
+    /* R2.108: six bounded held-role buckets inside the two aggregate
+       ring/marker lock buckets.  lock_role_valid is set only when all six
+       counters were sampled and their saturating sums equal the aggregate
+       per-lock totals. */
+    uint64_t lock_ring_writer_bytes;
+    uint64_t lock_ring_drainer_bytes;
+    uint64_t lock_ring_unknown_bytes;
+    uint64_t lock_marker_writer_bytes;
+    uint64_t lock_marker_drainer_bytes;
+    uint64_t lock_marker_unknown_bytes;
+    uint32_t lock_role_valid;
 };
 
 struct CheeseburgerUsbLogDropReportState {
@@ -37,6 +48,13 @@ struct CheeseburgerUsbLogDropReportState {
     uint64_t lock_ring_bytes;
     uint64_t lock_marker_bytes;
     uint32_t lock_split_valid;
+    uint64_t lock_ring_writer_bytes;
+    uint64_t lock_ring_drainer_bytes;
+    uint64_t lock_ring_unknown_bytes;
+    uint64_t lock_marker_writer_bytes;
+    uint64_t lock_marker_drainer_bytes;
+    uint64_t lock_marker_unknown_bytes;
+    uint32_t lock_role_valid;
     uint32_t session;
     uint32_t initialized;
 };
@@ -120,6 +138,84 @@ CheeseburgerUsbLogDropSampleSplit(volatile uint64_t *ring_counter,
     out->lock_split_valid = 1u;
 }
 
+/* R2.108 production sampler.  The aggregate counters remain the source of the
+   legacy lock/dl totals.  Six held-role counters split those totals without
+   changing their byte accounting. */
+static inline void
+CheeseburgerUsbLogDropSampleClassified(
+    volatile uint64_t *ring_counter,
+    volatile uint64_t *marker_counter,
+    volatile uint64_t *ring_lock_counter,
+    volatile uint64_t *marker_lock_counter,
+    volatile uint64_t *ring_writer_counter,
+    volatile uint64_t *ring_drainer_counter,
+    volatile uint64_t *ring_unknown_counter,
+    volatile uint64_t *marker_writer_counter,
+    volatile uint64_t *marker_drainer_counter,
+    volatile uint64_t *marker_unknown_counter,
+    struct CheeseburgerUsbLogDropSnapshot *out)
+{
+    uint64_t ring_role_sum;
+    uint64_t marker_role_sum;
+    int role_complete;
+
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (ring_counter != NULL) {
+        out->ring_bytes = __atomic_load_n(ring_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_counter != NULL) {
+        out->marker_bytes = __atomic_load_n(marker_counter, __ATOMIC_RELAXED);
+    }
+    if (ring_lock_counter != NULL) {
+        out->lock_ring_bytes = __atomic_load_n(ring_lock_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_lock_counter != NULL) {
+        out->lock_marker_bytes = __atomic_load_n(marker_lock_counter, __ATOMIC_RELAXED);
+    }
+    role_complete = (ring_writer_counter != NULL) &&
+        (ring_drainer_counter != NULL) && (ring_unknown_counter != NULL) &&
+        (marker_writer_counter != NULL) &&
+        (marker_drainer_counter != NULL) && (marker_unknown_counter != NULL);
+    if (ring_writer_counter != NULL) {
+        out->lock_ring_writer_bytes = __atomic_load_n(ring_writer_counter, __ATOMIC_RELAXED);
+    }
+    if (ring_drainer_counter != NULL) {
+        out->lock_ring_drainer_bytes = __atomic_load_n(ring_drainer_counter, __ATOMIC_RELAXED);
+    }
+    if (ring_unknown_counter != NULL) {
+        out->lock_ring_unknown_bytes = __atomic_load_n(ring_unknown_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_writer_counter != NULL) {
+        out->lock_marker_writer_bytes = __atomic_load_n(marker_writer_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_drainer_counter != NULL) {
+        out->lock_marker_drainer_bytes = __atomic_load_n(marker_drainer_counter, __ATOMIC_RELAXED);
+    }
+    if (marker_unknown_counter != NULL) {
+        out->lock_marker_unknown_bytes = __atomic_load_n(marker_unknown_counter, __ATOMIC_RELAXED);
+    }
+    ring_role_sum = CheeseburgerUsbLogDropSatAdd(
+        CheeseburgerUsbLogDropSatAdd(out->lock_ring_writer_bytes,
+                                     out->lock_ring_drainer_bytes),
+        out->lock_ring_unknown_bytes);
+    marker_role_sum = CheeseburgerUsbLogDropSatAdd(
+        CheeseburgerUsbLogDropSatAdd(out->lock_marker_writer_bytes,
+                                     out->lock_marker_drainer_bytes),
+        out->lock_marker_unknown_bytes);
+    out->lock_bytes = CheeseburgerUsbLogDropSatAdd(
+        out->lock_ring_bytes, out->lock_marker_bytes);
+    out->total_bytes = CheeseburgerUsbLogDropSatAdd(
+        CheeseburgerUsbLogDropSatAdd(out->ring_bytes, out->marker_bytes),
+        out->lock_bytes);
+    out->lock_split_valid = 1u;
+    out->lock_role_valid = (role_complete &&
+                            ring_role_sum == out->lock_ring_bytes &&
+                            marker_role_sum == out->lock_marker_bytes) ? 1u : 0u;
+}
+
 static inline int
 CheeseburgerUsbLogDropNeedsReport(
     const struct CheeseburgerUsbLogDropReportState *state,
@@ -174,6 +270,13 @@ CheeseburgerUsbLogDropAcceptReport(
     state->lock_ring_bytes = now->lock_ring_bytes;
     state->lock_marker_bytes = now->lock_marker_bytes;
     state->lock_split_valid = now->lock_split_valid;
+    state->lock_ring_writer_bytes = now->lock_ring_writer_bytes;
+    state->lock_ring_drainer_bytes = now->lock_ring_drainer_bytes;
+    state->lock_ring_unknown_bytes = now->lock_ring_unknown_bytes;
+    state->lock_marker_writer_bytes = now->lock_marker_writer_bytes;
+    state->lock_marker_drainer_bytes = now->lock_marker_drainer_bytes;
+    state->lock_marker_unknown_bytes = now->lock_marker_unknown_bytes;
+    state->lock_role_valid = now->lock_role_valid;
     state->session = session;
     state->initialized = 1u;
 }
@@ -201,6 +304,13 @@ CheeseburgerUsbLogDropPrevious(
     out->lock_ring_bytes = state->lock_ring_bytes;
     out->lock_marker_bytes = state->lock_marker_bytes;
     out->lock_split_valid = state->lock_split_valid;
+    out->lock_ring_writer_bytes = state->lock_ring_writer_bytes;
+    out->lock_ring_drainer_bytes = state->lock_ring_drainer_bytes;
+    out->lock_ring_unknown_bytes = state->lock_ring_unknown_bytes;
+    out->lock_marker_writer_bytes = state->lock_marker_writer_bytes;
+    out->lock_marker_drainer_bytes = state->lock_marker_drainer_bytes;
+    out->lock_marker_unknown_bytes = state->lock_marker_unknown_bytes;
+    out->lock_role_valid = state->lock_role_valid;
 }
 
 static inline char *
@@ -239,6 +349,19 @@ CheeseburgerUsbLogDropAppendHex32(char *p, char *end, uint32_t value)
     return p;
 }
 
+static inline char *
+CheeseburgerUsbLogDropAppendHex8(char *p, char *end, uint32_t value)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (p < end) {
+        *p++ = hex[(value >> 4) & 15u];
+    }
+    if (p < end) {
+        *p++ = hex[value & 15u];
+    }
+    return p;
+}
+
 static inline size_t
 CheeseburgerUsbLogDropFormatMarker(
     char *out, size_t capacity, uint64_t time_us, uint32_t session,
@@ -250,7 +373,12 @@ CheeseburgerUsbLogDropFormatMarker(
     const struct CheeseburgerUsbLogDropSnapshot *before = previous;
     uint64_t delta_ring, delta_marker, delta_lock, delta_total;
     uint64_t delta_lock_ring, delta_lock_marker;
+    uint64_t delta_ring_writer, delta_ring_drainer, delta_ring_unknown;
+    uint64_t delta_marker_writer, delta_marker_drainer, delta_marker_unknown;
+    uint32_t role_mask = 0u;
     int split_ok;
+    int role_ok;
+    int before_role_ok;
     char *p = out;
     char *end;
 
@@ -272,6 +400,69 @@ CheeseburgerUsbLogDropFormatMarker(
     split_ok = now->lock_split_valid != 0u &&
         now->lock_bytes == CheeseburgerUsbLogDropSatAdd(
             now->lock_ring_bytes, now->lock_marker_bytes);
+    role_ok = now->lock_role_valid != 0u &&
+        now->lock_ring_writer_bytes <= now->lock_ring_bytes &&
+        now->lock_ring_drainer_bytes <= now->lock_ring_bytes &&
+        now->lock_ring_unknown_bytes <= now->lock_ring_bytes &&
+        now->lock_marker_writer_bytes <= now->lock_marker_bytes &&
+        now->lock_marker_drainer_bytes <= now->lock_marker_bytes &&
+        now->lock_marker_unknown_bytes <= now->lock_marker_bytes &&
+        CheeseburgerUsbLogDropSatAdd(
+            CheeseburgerUsbLogDropSatAdd(now->lock_ring_writer_bytes,
+                                         now->lock_ring_drainer_bytes),
+            now->lock_ring_unknown_bytes) == now->lock_ring_bytes &&
+        CheeseburgerUsbLogDropSatAdd(
+            CheeseburgerUsbLogDropSatAdd(now->lock_marker_writer_bytes,
+                                         now->lock_marker_drainer_bytes),
+            now->lock_marker_unknown_bytes) == now->lock_marker_bytes;
+    before_role_ok = before->lock_role_valid != 0u &&
+        before->lock_ring_writer_bytes <= before->lock_ring_bytes &&
+        before->lock_ring_drainer_bytes <= before->lock_ring_bytes &&
+        before->lock_ring_unknown_bytes <= before->lock_ring_bytes &&
+        before->lock_marker_writer_bytes <= before->lock_marker_bytes &&
+        before->lock_marker_drainer_bytes <= before->lock_marker_bytes &&
+        before->lock_marker_unknown_bytes <= before->lock_marker_bytes &&
+        CheeseburgerUsbLogDropSatAdd(
+            CheeseburgerUsbLogDropSatAdd(before->lock_ring_writer_bytes,
+                                         before->lock_ring_drainer_bytes),
+            before->lock_ring_unknown_bytes) == before->lock_ring_bytes &&
+        CheeseburgerUsbLogDropSatAdd(
+            CheeseburgerUsbLogDropSatAdd(before->lock_marker_writer_bytes,
+                                         before->lock_marker_drainer_bytes),
+            before->lock_marker_unknown_bytes) == before->lock_marker_bytes;
+    if (role_ok && before_role_ok) {
+        delta_ring_writer = now->lock_ring_writer_bytes >=
+            before->lock_ring_writer_bytes ? now->lock_ring_writer_bytes -
+            before->lock_ring_writer_bytes : 0u;
+        delta_ring_drainer = now->lock_ring_drainer_bytes >=
+            before->lock_ring_drainer_bytes ? now->lock_ring_drainer_bytes -
+            before->lock_ring_drainer_bytes : 0u;
+        delta_ring_unknown = now->lock_ring_unknown_bytes >=
+            before->lock_ring_unknown_bytes ? now->lock_ring_unknown_bytes -
+            before->lock_ring_unknown_bytes : 0u;
+        delta_marker_writer = now->lock_marker_writer_bytes >=
+            before->lock_marker_writer_bytes ? now->lock_marker_writer_bytes -
+            before->lock_marker_writer_bytes : 0u;
+        delta_marker_drainer = now->lock_marker_drainer_bytes >=
+            before->lock_marker_drainer_bytes ? now->lock_marker_drainer_bytes -
+            before->lock_marker_drainer_bytes : 0u;
+        delta_marker_unknown = now->lock_marker_unknown_bytes >=
+            before->lock_marker_unknown_bytes ? now->lock_marker_unknown_bytes -
+            before->lock_marker_unknown_bytes : 0u;
+    } else {
+        delta_ring_writer = role_ok ? now->lock_ring_writer_bytes : 0u;
+        delta_ring_drainer = role_ok ? now->lock_ring_drainer_bytes : 0u;
+        delta_ring_unknown = role_ok ? now->lock_ring_unknown_bytes : 0u;
+        delta_marker_writer = role_ok ? now->lock_marker_writer_bytes : 0u;
+        delta_marker_drainer = role_ok ? now->lock_marker_drainer_bytes : 0u;
+        delta_marker_unknown = role_ok ? now->lock_marker_unknown_bytes : 0u;
+    }
+    if (delta_ring_writer != 0u) role_mask |= 0x01u;
+    if (delta_ring_drainer != 0u) role_mask |= 0x02u;
+    if (delta_ring_unknown != 0u) role_mask |= 0x04u;
+    if (delta_marker_writer != 0u) role_mask |= 0x08u;
+    if (delta_marker_drainer != 0u) role_mask |= 0x10u;
+    if (delta_marker_unknown != 0u) role_mask |= 0x20u;
     if (split_ok && before->lock_split_valid != 0u &&
         before->lock_bytes == CheeseburgerUsbLogDropSatAdd(
             before->lock_ring_bytes, before->lock_marker_bytes)) {
@@ -303,6 +494,10 @@ CheeseburgerUsbLogDropFormatMarker(
     if (split_ok) {
         USB_DROP_LITERAL(" dlr="); USB_DROP_U64(delta_lock_ring);
         USB_DROP_LITERAL(" dlm="); USB_DROP_U64(delta_lock_marker);
+    }
+    if (role_ok) {
+        USB_DROP_LITERAL(" lh=");
+        p = CheeseburgerUsbLogDropAppendHex8(p, end, role_mask);
     }
     USB_DROP_LITERAL("\n");
 #undef USB_DROP_U64

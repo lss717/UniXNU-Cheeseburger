@@ -79,10 +79,19 @@ class UsbLogDropCoreTests(unittest.TestCase):
         source = (ROOT / "drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp").read_text()
         self.assertIn('#include "CheeseburgerUsbLogDrop.h"', source)
         self.assertIn("volatile uint64_t markerDrops;", source)
+        self.assertIn("volatile uint64_t ringLockWriterDrops;", source)
+        self.assertIn("volatile uint64_t ringLockDrainerDrops;", source)
+        self.assertIn("volatile uint64_t ringLockUnknownDrops;", source)
+        self.assertIn("volatile uint64_t markerLockWriterDrops;", source)
+        self.assertIn("volatile uint64_t markerLockDrainerDrops;", source)
+        self.assertIn("volatile uint64_t markerLockUnknownDrops;", source)
         self.assertIn("CheeseburgerUsbLogDropReportState dropReportState;", source)
         self.assertIn("CheeseburgerUsbLogDropCounterAdd(&markerDrops,markers[markerHead].length)", source)
-        self.assertIn("CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,n)", source)
-        self.assertIn("CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,n)", source)
+        self.assertIn("accountMarkerLockFailure(observed,n)", source)
+        self.assertIn("accountRingLockFailure(observed,n)", source)
+        self.assertIn("CheeseburgerUsbLogLockHeldClass(observed)", source)
+        self.assertNotIn("CheeseburgerUsbLogDropCounterAdd(&markerLockDrops,n)", source)
+        self.assertNotIn("CheeseburgerUsbLogDropCounterAdd(&ringLockDrops,n)", source)
         self.assertNotIn("ring.dropped_bytes+=markers", source)
         self.assertNotIn("volatile uint64_t lockDrops;", source)
         self.assertNotIn("ring.dropped_bytes+__atomic_load_n(&ringLockDrops", source)
@@ -91,6 +100,8 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertIn('p=appendText(p," mdrop=");p=appendU64(p,ds.marker_bytes);', source)
         self.assertIn('p=appendText(p," ldrop=");p=appendU64(p,ds.lock_bytes);', source)
         self.assertIn('p=appendText(p," dtotal=");p=appendU64(p,ds.total_bytes);', source)
+        for field in ("rlw", "rld", "rlu", "mlw", "mld", "mlu"):
+            self.assertIn(f'p=appendText(p," {field}=");p=appendU64(p,ds.', source)
         self.assertEqual(source.count("CheeseburgerUsbLogDropHeaderDropped(&dropReportState)"), 6)
         debug_cal = source.index("CheeseburgerUsbDebugCalBuildNext")
         drop_report = source.index("if(buildDropDiagnosticFrame(nowUs))", debug_cal)
@@ -102,8 +113,18 @@ class UsbLogDropCoreTests(unittest.TestCase):
         self.assertLess(rpm_bundle, rpm_tail)
         self.assertLess(rpm_tail, status_poll)
         self.assertIn("CheeseburgerUsbLogDropAcceptReport(&dropReportState,&now,session)", source)
-        self.assertIn("CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&now)", source)
-        self.assertIn("CheeseburgerUsbLogDropSampleSplit(&ring.dropped_bytes,&markerDrops,&ringLockDrops,&markerLockDrops,&ds)", source)
+        self.assertEqual(
+            source.count("CheeseburgerUsbLogDropSampleClassified(&ring.dropped_bytes,&markerDrops,"),
+            2,
+        )
+        self.assertEqual(
+            source.count("&ringLockWriterDrops,&ringLockDrainerDrops,&ringLockUnknownDrops,"),
+            2,
+        )
+        self.assertEqual(
+            source.count("&markerLockWriterDrops,&markerLockDrainerDrops,&markerLockUnknownDrops,"),
+            2,
+        )
 
     def test_nonblocking_split_locks_stress_and_fault_accounting(self):
         self.require_compiler()
@@ -137,31 +158,34 @@ class UsbLogDropCoreTests(unittest.TestCase):
                 self.assertIn("consumer order unique and checksum-valid: ok", rp.stdout)
                 self.assertIn("split lock failure accounting and mixed totals: ok", rp.stdout)
 
-    def test_native_uses_split_nonblocking_locks_and_shortens_ring_critical_section(self):
+    def test_native_uses_role_nonblocking_locks_and_shortens_ring_critical_section(self):
         source = (ROOT / "drivers/CheeseburgerUsb/NativeCheeseburgerUsbLog.cpp").read_text()
         self.assertIn('#include "CheeseburgerUsbLogLock.h"', source)
         self.assertIn("CheeseburgerUsbLogLock ringLock;", source)
         self.assertIn("CheeseburgerUsbLogLock markerLock;", source)
-        self.assertIn("CheeseburgerUsbLogLockTry(&ringLock)", source)
-        self.assertIn("CheeseburgerUsbLogLockRelease(&ringLock)", source)
-        self.assertIn("CheeseburgerUsbLogLockTry(&markerLock)", source)
-        self.assertIn("CheeseburgerUsbLogLockRelease(&markerLock)", source)
+        self.assertIn("CheeseburgerUsbLogLockTryRole(", source)
+        self.assertIn("CHEESEBURGER_USB_LOG_LOCK_WRITER", source)
+        self.assertIn("CHEESEBURGER_USB_LOG_LOCK_DRAINER", source)
+        self.assertIn("CheeseburgerUsbLogLockReleaseRole(", source)
+        self.assertNotIn("CheeseburgerUsbLogLockTry(&ringLock)", source)
+        self.assertNotIn("CheeseburgerUsbLogLockRelease(&ringLock)", source)
         self.assertNotIn("__atomic_exchange_n(&ringLock", source)
         self.assertNotIn("volatile uint32_t ringLock", source)
         queue_marker = source.index("void queueMarkerLocked")
         queue_end = source.index("void buildCpuSummary", queue_marker)
         queue_body = source[queue_marker:queue_end]
-        self.assertIn("lockMarkers()", queue_body)
-        self.assertIn("unlockMarkers()", queue_body)
-        self.assertNotIn("lockRing()", queue_body)
+        self.assertIn("lockMarkerWriter(&observed)", queue_body)
+        self.assertIn("accountMarkerLockFailure(observed,n)", queue_body)
+        self.assertIn("unlockMarkerWriter()", queue_body)
+        self.assertNotIn("lockRing", queue_body)
         pop_marker = source.index("bool popMarker")
         pop_end = source.index("bool buildStatusFrame", pop_marker)
         pop_body = source[pop_marker:pop_end]
-        self.assertIn("lockMarkers()", pop_body)
-        self.assertIn("unlockMarkers()", pop_body)
-        self.assertNotIn("lockRing()", pop_body)
+        self.assertIn("lockMarkerDrainer()", pop_body)
+        self.assertIn("unlockMarkerDrainer()", pop_body)
+        self.assertNotIn("lockRing", pop_body)
         build_log = source.index("bool buildLogFrame")
-        lock_at = source.index("if(!lockRing())", build_log)
+        lock_at = source.index("if(!lockRingDrainer())", build_log)
         prefix_body = source[build_log:lock_at]
         self.assertIn('appendText(p,"tx=")', prefix_body)
         self.assertIn("appendU64(p,nowUs)", prefix_body)
@@ -169,12 +193,14 @@ class UsbLogDropCoreTests(unittest.TestCase):
         critical = source[lock_at:encode_at]
         self.assertNotIn('appendText(p,"tx=")', critical)
         self.assertIn("UNIXNU_LOG_DRAIN_CHUNK_BYTES", critical)
+        self.assertIn("unlockRingDrainer()", critical)
         kprintf = source.index("void unixnu_log_capture_kprintf")
         kprintf_end = source.index("void unixnu_log_cpu_tick", kprintf)
         kprintf_body = source[kprintf:kprintf_end]
-        self.assertIn("lockRing()", kprintf_body)
-        self.assertIn("unlockRing()", kprintf_body)
-        self.assertNotIn("lockMarkers()", kprintf_body)
+        self.assertIn("lockRingWriter(&observed)", kprintf_body)
+        self.assertIn("accountRingLockFailure(observed,n)", kprintf_body)
+        self.assertIn("unlockRingWriter()", kprintf_body)
+        self.assertNotIn("lockMarker", kprintf_body)
     def test_strict_losslessness_rejects_first_changed_header_even_with_source_marker(self):
         boot = 0x020E87CA
         marker = (

@@ -54,6 +54,58 @@ int main() {
     CHECK(CheeseburgerUsbLogLockTry(&ring_lock) == 1);
     CheeseburgerUsbLogLockRelease(&ring_lock);
 
+    // R2.108: one state word distinguishes writer and drainer holders.  The
+    // failed CAS itself returns the observed holder value; release must match
+    // that holder and a wrong/repeated release cannot clear another role.
+    {
+        CheeseburgerUsbLogLock role_lock = {};
+        uint32_t observed = 0xdeadbeefu;
+        CHECK(CheeseburgerUsbLogLockTryRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER, &observed) == 1);
+        CHECK(observed == CHEESEBURGER_USB_LOG_LOCK_IDLE);
+        CHECK(role_lock.state == CHEESEBURGER_USB_LOG_LOCK_WRITER);
+        observed = 0u;
+        CHECK(CheeseburgerUsbLogLockTryRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_DRAINER, &observed) == 0);
+        CHECK(observed == CHEESEBURGER_USB_LOG_LOCK_WRITER);
+        CHECK(CheeseburgerUsbLogLockHeldClass(observed) ==
+              CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_DRAINER) == 0);
+        CHECK(role_lock.state == CHEESEBURGER_USB_LOG_LOCK_WRITER);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 1);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 0);
+        CHECK(role_lock.state == CHEESEBURGER_USB_LOG_LOCK_IDLE);
+
+        CHECK(CheeseburgerUsbLogLockTryRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_DRAINER, &observed) == 1);
+        observed = 0u;
+        CHECK(CheeseburgerUsbLogLockTryRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER, &observed) == 0);
+        CHECK(observed == CHEESEBURGER_USB_LOG_LOCK_DRAINER);
+        CHECK(CheeseburgerUsbLogLockHeldClass(observed) ==
+              CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 0);
+        CHECK(role_lock.state == CHEESEBURGER_USB_LOG_LOCK_DRAINER);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_DRAINER) == 1);
+
+        role_lock.state = 3u;
+        observed = 0u;
+        CHECK(CheeseburgerUsbLogLockTryRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER, &observed) == 0);
+        CHECK(observed == 3u);
+        CHECK(CheeseburgerUsbLogLockHeldClass(observed) ==
+              CHEESEBURGER_USB_LOG_LOCK_HELD_UNKNOWN);
+        CHECK(CheeseburgerUsbLogLockReleaseRole(
+                  &role_lock, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 0);
+        CHECK(role_lock.state == 3u);
+        role_lock.state = CHEESEBURGER_USB_LOG_LOCK_IDLE;
+    }
+
     // Fault injection: while the lock is held, an attempted producer must not
     // modify the ring or block; its whole record must be accounted as dropped.
     constexpr size_t ring_capacity = 1024u;
@@ -177,46 +229,112 @@ int main() {
     CheeseburgerUsbLogLock held_marker = {};
     volatile uint64_t split_ring_lock_drops = 0u;
     volatile uint64_t split_marker_lock_drops = 0u;
-    CHECK(CheeseburgerUsbLogLockTry(&held_ring) == 1);
-    CHECK(CheeseburgerUsbLogLockTry(&held_marker) == 1);
+    volatile uint64_t split_ring_writer_drops = 0u;
+    volatile uint64_t split_ring_drainer_drops = 0u;
+    volatile uint64_t split_ring_unknown_drops = 0u;
+    volatile uint64_t split_marker_writer_drops = 0u;
+    volatile uint64_t split_marker_drainer_drops = 0u;
+    volatile uint64_t split_marker_unknown_drops = 0u;
+    uint32_t holder_observed = 0u;
+    CHECK(CheeseburgerUsbLogLockTryRole(
+              &held_ring, CHEESEBURGER_USB_LOG_LOCK_DRAINER, &holder_observed) == 1);
+    CHECK(CheeseburgerUsbLogLockTryRole(
+              &held_marker, CHEESEBURGER_USB_LOG_LOCK_WRITER, &holder_observed) == 1);
     std::vector<std::thread> split_faults;
+    std::atomic<unsigned> wrong_holder{0u};
     for (unsigned worker = 0u; worker < 4u; ++worker) {
         split_faults.emplace_back([&]() {
             for (unsigned i = 0u; i < 1000u; ++i) {
-                if (!CheeseburgerUsbLogLockTry(&held_ring)) {
-                    CheeseburgerUsbLogDropCounterAdd(&split_ring_lock_drops, 7u);
+                uint32_t observed = 0u;
+                if (!CheeseburgerUsbLogLockTryRole(
+                        &held_ring, CHEESEBURGER_USB_LOG_LOCK_WRITER, &observed)) {
+                    if (CheeseburgerUsbLogLockHeldClass(observed) !=
+                        CHEESEBURGER_USB_LOG_LOCK_HELD_DRAINER) {
+                        wrong_holder.fetch_add(1u, std::memory_order_relaxed);
+                    } else {
+                        CheeseburgerUsbLogDropCounterAdd(
+                            &split_ring_drainer_drops, 7u);
+                        CheeseburgerUsbLogDropCounterAdd(
+                            &split_ring_lock_drops, 7u);
+                    }
                 } else {
-                    CheeseburgerUsbLogLockRelease(&held_ring);
+                    CheeseburgerUsbLogLockReleaseRole(
+                        &held_ring, CHEESEBURGER_USB_LOG_LOCK_WRITER);
                 }
             }
         });
         split_faults.emplace_back([&]() {
             for (unsigned i = 0u; i < 1000u; ++i) {
-                if (!CheeseburgerUsbLogLockTry(&held_marker)) {
-                    CheeseburgerUsbLogDropCounterAdd(&split_marker_lock_drops, 11u);
+                uint32_t observed = 0u;
+                if (!CheeseburgerUsbLogLockTryRole(
+                        &held_marker, CHEESEBURGER_USB_LOG_LOCK_DRAINER, &observed)) {
+                    if (CheeseburgerUsbLogLockHeldClass(observed) !=
+                        CHEESEBURGER_USB_LOG_LOCK_HELD_WRITER) {
+                        wrong_holder.fetch_add(1u, std::memory_order_relaxed);
+                    } else {
+                        CheeseburgerUsbLogDropCounterAdd(
+                            &split_marker_writer_drops, 11u);
+                        CheeseburgerUsbLogDropCounterAdd(
+                            &split_marker_lock_drops, 11u);
+                    }
                 } else {
-                    CheeseburgerUsbLogLockRelease(&held_marker);
+                    CheeseburgerUsbLogLockReleaseRole(
+                        &held_marker, CHEESEBURGER_USB_LOG_LOCK_DRAINER);
                 }
             }
         });
     }
     for (auto &worker : split_faults) worker.join();
-    CheeseburgerUsbLogLockRelease(&held_ring);
-    CheeseburgerUsbLogLockRelease(&held_marker);
+    CHECK(wrong_holder.load() == 0u);
+    CHECK(CheeseburgerUsbLogLockReleaseRole(
+              &held_ring, CHEESEBURGER_USB_LOG_LOCK_DRAINER) == 1);
+    CHECK(CheeseburgerUsbLogLockReleaseRole(
+              &held_marker, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 1);
+
+    /* Unknown raw lock values are preserved and classified separately. */
+    CheeseburgerUsbLogLock unknown_holder = {};
+    unknown_holder.state = 0xdeadbeefu;
+    uint32_t unknown_observed = 0u;
+    CHECK(CheeseburgerUsbLogLockTryRole(
+              &unknown_holder, CHEESEBURGER_USB_LOG_LOCK_WRITER,
+              &unknown_observed) == 0);
+    CHECK(unknown_observed == 0xdeadbeefu);
+    CHECK(CheeseburgerUsbLogLockHeldClass(unknown_observed) ==
+          CHEESEBURGER_USB_LOG_LOCK_HELD_UNKNOWN);
+    CheeseburgerUsbLogDropCounterAdd(&split_ring_unknown_drops, 3u);
+    CheeseburgerUsbLogDropCounterAdd(&split_ring_lock_drops, 3u);
+    CheeseburgerUsbLogDropCounterAdd(&split_marker_unknown_drops, 5u);
+    CheeseburgerUsbLogDropCounterAdd(&split_marker_lock_drops, 5u);
+    CHECK(CheeseburgerUsbLogLockReleaseRole(
+              &unknown_holder, CHEESEBURGER_USB_LOG_LOCK_WRITER) == 0);
+    CHECK(unknown_holder.state == 0xdeadbeefu);
+    unknown_holder.state = CHEESEBURGER_USB_LOG_LOCK_IDLE;
+
     volatile uint64_t split_ring_drops = 9u;
     volatile uint64_t split_marker_drops = 4u;
     struct CheeseburgerUsbLogDropSnapshot split_snapshot;
-    CheeseburgerUsbLogDropSampleSplit(&split_ring_drops, &split_marker_drops,
-                                      &split_ring_lock_drops, &split_marker_lock_drops,
-                                      &split_snapshot);
-    CHECK(split_snapshot.lock_ring_bytes == (uint64_t)4000u * 7u);
-    CHECK(split_snapshot.lock_marker_bytes == (uint64_t)4000u * 11u);
+    CheeseburgerUsbLogDropSampleClassified(
+        &split_ring_drops, &split_marker_drops,
+        &split_ring_lock_drops, &split_marker_lock_drops,
+        &split_ring_writer_drops, &split_ring_drainer_drops,
+        &split_ring_unknown_drops, &split_marker_writer_drops,
+        &split_marker_drainer_drops, &split_marker_unknown_drops,
+        &split_snapshot);
+    CHECK(split_snapshot.lock_ring_bytes == (uint64_t)4000u * 7u + 3u);
+    CHECK(split_snapshot.lock_marker_bytes == (uint64_t)4000u * 11u + 5u);
+    CHECK(split_snapshot.lock_ring_writer_bytes == 0u);
+    CHECK(split_snapshot.lock_ring_drainer_bytes == (uint64_t)4000u * 7u);
+    CHECK(split_snapshot.lock_ring_unknown_bytes == 3u);
+    CHECK(split_snapshot.lock_marker_writer_bytes == (uint64_t)4000u * 11u);
+    CHECK(split_snapshot.lock_marker_drainer_bytes == 0u);
+    CHECK(split_snapshot.lock_marker_unknown_bytes == 5u);
+    CHECK(split_snapshot.lock_split_valid == 1u);
+    CHECK(split_snapshot.lock_role_valid == 1u);
     CHECK(split_snapshot.lock_bytes ==
           CheeseburgerUsbLogDropSatAdd(split_snapshot.lock_ring_bytes,
                                        split_snapshot.lock_marker_bytes));
     CHECK(split_snapshot.total_bytes ==
           CheeseburgerUsbLogDropSatAdd(13u, split_snapshot.lock_bytes));
-    CHECK(split_snapshot.lock_split_valid == 1u);
     std::printf("lock reentry and fault injection: ok\n");
     std::printf("split ring/marker locks independent: ok\n");
     std::printf("concurrent attempts accounted without silent loss: ok\n");
