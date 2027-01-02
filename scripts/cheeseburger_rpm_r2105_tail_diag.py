@@ -72,7 +72,7 @@ def parse_raw(raw: bytes) -> dict[str, Any]:
     keys = ("magic", "version", "flags", "after_entries", "outer_resumes",
             "depth_at_glink_enter", "depth_at_glink_return",
             "depth_at_ebs_success", "max_depth_after_glink",
-            "first_after_kind", "first_after_tpl", "reserved")
+            "first_after_kind", "first_after_tpl", "attempt")
     raw_dict = dict(zip(keys, vals))
     blockers: list[str] = []
     if raw_dict["magic"] != 0x31525445 or raw_dict["version"] != 1:
@@ -96,7 +96,7 @@ def parse_raw(raw: bytes) -> dict[str, Any]:
         raw_dict["max_depth_after_glink"] == 0 and
         raw_dict["first_after_kind"] == 0 and
         raw_dict["first_after_tpl"] == 0 and
-        raw_dict["reserved"] == 0 and
+        1 <= raw_dict["attempt"] <= 4 and
         (flags & ZERO_FORBIDDEN) == 0)
     nonzero = bool(
         not blockers and
@@ -147,6 +147,8 @@ def parse_tail_payload(payload: bytes, outer: dict[str, Any] | None = None) -> d
     if rec["reserved0"] or rec["reserved1"]:
         contradictions.append("reserved_nonzero")
     parsed_raw = parse_raw(rec["tail_raw"])
+    if parsed_raw["raw"]["attempt"] != rec["attempt"]:
+        contradictions.append("tail_attempt_mismatch")
     blockers.extend(parsed_raw["blockers"])
     if outer is not None:
         if int(outer.get("type", -1)) != FRAME_TYPE_RPM_TAIL_DIAG:
@@ -262,6 +264,11 @@ def assess_capture(jsonl: Path, raw: Path | None = None) -> dict[str, Any]:
         "status": status,
         "body_zero_evidence_valid": status == "complete_zero",
         "after_glink_activity_observed": status == "complete_nonzero_after_glink",
+        "evidence_grade": ("model_only" if selected and selected.get("synthetic")
+                           else "captured_candidate"),
+        "hardware_evidence_ready": bool(
+            status in ("complete_zero", "complete_nonzero_after_glink") and
+            selected and not selected.get("synthetic")),
         "scope": ("Only DxeCore InvokeNotify wrapper entries/exits in this same boot/attempt; "
                   "zero excludes wrapper-observed callbacks and outer-wrapper continuation after "
                   "GLINK return when all validity conditions hold. It does not exclude interrupts, "

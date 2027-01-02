@@ -12,6 +12,7 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmTraceBundle.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsCapture.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsTailDiag.h"
 
 #define RPM_TRACE_EBS_NPA_FLAG_PRE_VALID          (1u << 0)
 #define RPM_TRACE_EBS_NPA_FLAG_POST_VALID         (1u << 1)
@@ -558,6 +559,53 @@ RpmTraceBundleRecordAp(
   if (Input->RxStable != 0u) Ap->ValidityFlags |= RPM_TRACE_AP_FLAG_RX_STABLE;
 }
 
+/* Build the independent 96-byte R2T6 tail-diagnostic payload from the
+   already-finalized type-5 bundle and the REBS ETR1 tail. This does not modify
+   the bundle, DOT1 trailer or their CRC. It carries no pointer values. */
+static inline uint32_t
+RpmTraceBundleBuildTailDiag(
+  const RPM_TRACE_BUNDLE *Bundle,
+  const RPM_EBS_TAIL_DIAG_RAW *Tail,
+  RPM_EBS_TAIL_DIAG_RECORD *Record
+  )
+{
+  if ((Bundle == NULL) || (Tail == NULL) || (Record == NULL)) { return 0u; }
+  memset(Record, 0, sizeof(*Record));
+  if ((Tail->Magic != RPM_EBS_TAIL_DIAG_RAW_MAGIC) ||
+      (Tail->Version != RPM_EBS_TAIL_DIAG_RAW_VERSION) ||
+      (Bundle->Header.Magic != RPM_TRACE_BUNDLE_MAGIC) ||
+      (Bundle->Header.Version != RPM_TRACE_BUNDLE_VERSION) ||
+      (Bundle->Header.HeaderSize != RPM_TRACE_BUNDLE_HEADER_SIZE) ||
+      (Bundle->Header.TotalSize != RPM_TRACE_BUNDLE_SIZE) ||
+      (Bundle->Header.BootId == 0u) || (Bundle->Header.BootNonce == 0u) ||
+      (Bundle->Ebs.SuccessAttempt == 0u) ||
+      (Bundle->Ebs.SuccessAttempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) ||
+      (Bundle->Ebs.BootNonce != Bundle->Header.BootNonce) ||
+      (Bundle->Trailer.Crc32 == 0u)) {
+    return 0u;
+  }
+  Record->Magic = RPM_EBS_TAIL_DIAG_RECORD_MAGIC;
+  Record->Version = RPM_EBS_TAIL_DIAG_RECORD_VERSION;
+  Record->HeaderSize = RPM_EBS_TAIL_DIAG_HEADER_SIZE;
+  Record->TotalSize = RPM_EBS_TAIL_DIAG_RECORD_SIZE;
+  Record->Flags = RPM_EBS_TAIL_RECORD_FLAG_BUNDLE_REF |
+                  RPM_EBS_TAIL_RECORD_FLAG_NO_POINTERS |
+                  RPM_EBS_TAIL_RECORD_FLAG_SEALED;
+  Record->BootId = Bundle->Header.BootId;
+  Record->Attempt = Bundle->Ebs.SuccessAttempt;
+  Record->BundleCrc32 = Bundle->Trailer.Crc32;
+  Record->BundleSize = RPM_TRACE_BUNDLE_SIZE;
+  Record->BootNonce = Bundle->Header.BootNonce;
+  Record->BundleHeaderFlags = Bundle->Header.Flags;
+  Record->BundleFailureMask = Bundle->Header.FailureMask;
+  Record->Tail = *Tail;
+  Record->EbsState = Bundle->Ebs.State;
+  Record->EbsAttemptsUsed = Bundle->Ebs.AttemptsUsed;
+  Record->EbsEventCount = Bundle->Ebs.EventCount;
+  Record->EbsCallbackMask = Bundle->Ebs.CallbackMask;
+  RpmEbsTailDiagRecordSeal(Record);
+  return RpmEbsTailDiagRecordBasicValid(Record);
+}
 static inline void
 RpmTraceBundleFinalize(RPM_TRACE_BUNDLE *Bundle)
 {

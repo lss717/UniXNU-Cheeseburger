@@ -285,6 +285,8 @@ typedef struct {
    acceptance result. Magic/version must both match before any field is used. */
 #define RPM_EBS_ORDER_DIAG_OFFSET                 (RPM_EBS_TRACKER_DIAG_OFFSET + RPM_EBS_TRACKER_DIAG_DATA_SIZE)
 #define RPM_EBS_ORDER_DIAG_SIZE                   144u
+#define RPM_EBS_TAIL_DIAG_OFFSET                  (RPM_EBS_ORDER_DIAG_OFFSET + RPM_EBS_ORDER_DIAG_SIZE)
+#define RPM_EBS_TAIL_DIAG_SIZE                    RPM_EBS_TAIL_DIAG_RAW_SIZE
 #define RPM_EBS_ORDER_DIAG_MAGIC                  0x31524f44u /* "DOR1" */
 #define RPM_EBS_ORDER_DIAG_VERSION                1u
 #define RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS           RPM_EBS_CAPTURE_MAX_ATTEMPTS
@@ -328,6 +330,60 @@ typedef struct {
   RPM_EBS_U32  Sequence[RPM_EBS_ORDER_DIAG_MAX_ATTEMPTS][RPM_EBS_ORDER_DIAG_KIND_COUNT];
 } RPM_EBS_ORDER_DIAGNOSTICS;
 
+/* R2.105/R2.106 20-byte REBS tail diagnostic. It occupies 4584..4603,
+   immediately before the existing CRC; the 4608-byte record ABI is unchanged. */
+#define RPM_EBS_TAIL_DIAG_RAW_MAGIC       0x31525445u /* "ETR1" little-endian */
+#define RPM_EBS_TAIL_DIAG_RAW_VERSION     1u
+#define RPM_EBS_TAIL_DIAG_RAW_SIZE        20u
+#define RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS    4u
+#define RPM_EBS_TAIL_FLAG_VALID             (1u << 0)
+#define RPM_EBS_TAIL_FLAG_HOOK_RAN          (1u << 1)
+#define RPM_EBS_TAIL_FLAG_NON_TARGET_SEEN   (1u << 2)
+#define RPM_EBS_TAIL_FLAG_NESTED_SEEN       (1u << 3)
+#define RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN  (1u << 4)
+#define RPM_EBS_TAIL_FLAG_GLINK_RETURN_SEEN (1u << 5)
+#define RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN  (1u << 6)
+#define RPM_EBS_TAIL_FLAG_OUTER_AT_GLINK    (1u << 7)
+#define RPM_EBS_TAIL_FLAG_DEPTH_OVERFLOW    (1u << 8)
+#define RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW  (1u << 9)
+#define RPM_EBS_TAIL_FLAG_SEALED            (1u << 10)
+#define RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK   (1u << 11)
+#define RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL (1u << 12)
+#define RPM_EBS_TAIL_FLAG_INCONSISTENT      (1u << 13)
+#define RPM_EBS_TAIL_REQUIRED_COMPLETE_MASK \
+  (RPM_EBS_TAIL_FLAG_VALID | RPM_EBS_TAIL_FLAG_HOOK_RAN | \
+   RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN | RPM_EBS_TAIL_FLAG_GLINK_RETURN_SEEN | \
+   RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN | RPM_EBS_TAIL_FLAG_SEALED)
+#define RPM_EBS_TAIL_INVALID_MASK \
+  (RPM_EBS_TAIL_FLAG_DEPTH_OVERFLOW | RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW | \
+   RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK | RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL | \
+   RPM_EBS_TAIL_FLAG_INCONSISTENT)
+#define RPM_EBS_TAIL_ZERO_FORBIDDEN_MASK \
+  (RPM_EBS_TAIL_FLAG_OUTER_AT_GLINK | RPM_EBS_TAIL_INVALID_MASK)
+#define RPM_EBS_TAIL_CB_NONE   0u
+#define RPM_EBS_TAIL_CB_USB    1u
+#define RPM_EBS_TAIL_CB_NPA    2u
+#define RPM_EBS_TAIL_CB_GLINK  3u
+#define RPM_EBS_TAIL_CB_OTHER  4u
+#define RPM_EBS_TAIL_TPL_NONE     0u
+#define RPM_EBS_TAIL_TPL_CALLBACK 1u
+#define RPM_EBS_TAIL_TPL_NOTIFY   2u
+#define RPM_EBS_TAIL_TPL_OTHER    3u
+
+typedef struct {
+  RPM_EBS_U32  Magic;
+  RPM_EBS_U16  Version;
+  RPM_EBS_U16  Flags;
+  RPM_EBS_U16  AfterGlinkEntries;
+  RPM_EBS_U16  OuterResumesAfterGlink;
+  RPM_EBS_U8   DepthAtGlinkEnter;
+  RPM_EBS_U8   DepthAtGlinkReturn;
+  RPM_EBS_U8   DepthAtEbsSuccess;
+  RPM_EBS_U8   MaxDepthAfterGlink;
+  RPM_EBS_U8   FirstAfterKind;
+  RPM_EBS_U8   FirstAfterTpl;
+  RPM_EBS_U16  Attempt;
+} RPM_EBS_TAIL_DIAG_RAW;
 /* Header byte offsets. */
 #define RPM_EBS_HDR_MAGIC                        0u
 #define RPM_EBS_HDR_VERSION                      4u
@@ -421,6 +477,9 @@ typedef struct {
 #endif
 #if (RPM_EBS_ORDER_DIAG_OFFSET + RPM_EBS_ORDER_DIAG_SIZE) > RPM_EBS_CAPTURE_CRC_OFFSET
 #error "R2.100 order diagnostics exceed the reserved record tail"
+#endif
+#if (RPM_EBS_TAIL_DIAG_OFFSET + RPM_EBS_TAIL_DIAG_SIZE) != RPM_EBS_CAPTURE_CRC_OFFSET
+#error "R2.106 tail diagnostics must end at the capture CRC"
 #endif
 /* R2.101: the R2.53 tracker summary owns only its 88-byte prefix.  The
    R2.100 order extension occupies the following 144 bytes in the same
@@ -527,6 +586,55 @@ RpmEbsZero (
   for (Index = 0; Index < Length; Index++) { Data[Index] = 0; }
 }
 
+static inline void
+RpmEbsCaptureWriteTailDiag (
+  RPM_EBS_U8                     *Record,
+  const RPM_EBS_TAIL_DIAG_RAW    *Tail
+  )
+{
+  RPM_EBS_U8  *Raw;
+
+  if ((Record == (RPM_EBS_U8 *)0) || (Tail == (const RPM_EBS_TAIL_DIAG_RAW *)0)) { return; }
+  Raw = Record + RPM_EBS_TAIL_DIAG_OFFSET;
+  RpmEbsStore32 (Raw + 0u,  Tail->Magic);
+  RpmEbsStore16 (Raw + 4u,  Tail->Version);
+  RpmEbsStore16 (Raw + 6u,  Tail->Flags);
+  RpmEbsStore16 (Raw + 8u,  Tail->AfterGlinkEntries);
+  RpmEbsStore16 (Raw + 10u, Tail->OuterResumesAfterGlink);
+  Raw[12] = Tail->DepthAtGlinkEnter;
+  Raw[13] = Tail->DepthAtGlinkReturn;
+  Raw[14] = Tail->DepthAtEbsSuccess;
+  Raw[15] = Tail->MaxDepthAfterGlink;
+  Raw[16] = Tail->FirstAfterKind;
+  Raw[17] = Tail->FirstAfterTpl;
+  RpmEbsStore16 (Raw + 18u, Tail->Attempt);
+}
+
+static inline RPM_EBS_U32
+RpmEbsCaptureReadTailDiag (
+  const RPM_EBS_U8          *Record,
+  RPM_EBS_TAIL_DIAG_RAW     *Tail
+  )
+{
+  const RPM_EBS_U8  *Raw;
+
+  if ((Record == (const RPM_EBS_U8 *)0) || (Tail == (RPM_EBS_TAIL_DIAG_RAW *)0)) { return 0u; }
+  Raw = Record + RPM_EBS_TAIL_DIAG_OFFSET;
+  Tail->Magic                  = RpmEbsLoad32 (Raw + 0u);
+  Tail->Version                = RpmEbsLoad16 (Raw + 4u);
+  Tail->Flags                  = RpmEbsLoad16 (Raw + 6u);
+  Tail->AfterGlinkEntries      = RpmEbsLoad16 (Raw + 8u);
+  Tail->OuterResumesAfterGlink = RpmEbsLoad16 (Raw + 10u);
+  Tail->DepthAtGlinkEnter      = Raw[12];
+  Tail->DepthAtGlinkReturn     = Raw[13];
+  Tail->DepthAtEbsSuccess      = Raw[14];
+  Tail->MaxDepthAfterGlink     = Raw[15];
+  Tail->FirstAfterKind         = Raw[16];
+  Tail->FirstAfterTpl          = Raw[17];
+  Tail->Attempt                = RpmEbsLoad16 (Raw + 18u);
+  return ((Tail->Magic == RPM_EBS_TAIL_DIAG_RAW_MAGIC) &&
+          (Tail->Version == RPM_EBS_TAIL_DIAG_RAW_VERSION)) ? 1u : 0u;
+}
 static inline RPM_EBS_U32
 RpmEbsCrc32 (
   const RPM_EBS_U8  *Data,

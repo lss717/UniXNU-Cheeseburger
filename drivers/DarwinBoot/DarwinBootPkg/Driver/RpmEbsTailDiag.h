@@ -1,78 +1,22 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// R2.105 offline-format prototype for post-GLINK event-dispatch tail evidence.
-// No runtime firmware path includes this header yet.
+// R2.105/R2.106 post-GLINK event-dispatch tail evidence format and state model.
+// The DxeCore glue uses only the raw 20-byte ETR1 tail; the 96-byte R2T6 satellite is produced by XNU and correlated with a unique type-5 bundle.
 #pragma once
 
 #include <stdint.h>
 #include <string.h>
+#include "RpmEbsCapture.h"
 
-#define RPM_EBS_TAIL_DIAG_RAW_MAGIC       0x31525445u /* "ETR1" little-endian */
-#define RPM_EBS_TAIL_DIAG_RAW_VERSION     1u
-#define RPM_EBS_TAIL_DIAG_RAW_SIZE        20u
 #define RPM_EBS_TAIL_DIAG_RECORD_MAGIC    0x36543252u /* "R2T6" little-endian */
 #define RPM_EBS_TAIL_DIAG_RECORD_VERSION  1u
 #define RPM_EBS_TAIL_DIAG_HEADER_SIZE     48u
 #define RPM_EBS_TAIL_DIAG_RECORD_SIZE     96u
 #define RPM_EBS_TAIL_DIAG_CRC_OFFSET      92u
 
-#define RPM_EBS_TAIL_FLAG_VALID             (1u << 0)
-#define RPM_EBS_TAIL_FLAG_HOOK_RAN          (1u << 1)
-#define RPM_EBS_TAIL_FLAG_NON_TARGET_SEEN   (1u << 2)
-#define RPM_EBS_TAIL_FLAG_NESTED_SEEN       (1u << 3)
-#define RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN  (1u << 4)
-#define RPM_EBS_TAIL_FLAG_GLINK_RETURN_SEEN (1u << 5)
-#define RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN  (1u << 6)
-#define RPM_EBS_TAIL_FLAG_OUTER_AT_GLINK    (1u << 7)
-#define RPM_EBS_TAIL_FLAG_DEPTH_OVERFLOW    (1u << 8)
-#define RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW  (1u << 9)
-#define RPM_EBS_TAIL_FLAG_SEALED            (1u << 10)
-#define RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK   (1u << 11)
-#define RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL (1u << 12)
-#define RPM_EBS_TAIL_FLAG_INCONSISTENT      (1u << 13)
-
-#define RPM_EBS_TAIL_REQUIRED_COMPLETE_MASK \
-  (RPM_EBS_TAIL_FLAG_VALID | RPM_EBS_TAIL_FLAG_HOOK_RAN | \
-   RPM_EBS_TAIL_FLAG_GLINK_ENTER_SEEN | RPM_EBS_TAIL_FLAG_GLINK_RETURN_SEEN | \
-   RPM_EBS_TAIL_FLAG_EBS_SUCCESS_SEEN | RPM_EBS_TAIL_FLAG_SEALED)
-#define RPM_EBS_TAIL_INVALID_MASK \
-  (RPM_EBS_TAIL_FLAG_DEPTH_OVERFLOW | RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW | \
-   RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK | RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL | \
-   RPM_EBS_TAIL_FLAG_INCONSISTENT)
-#define RPM_EBS_TAIL_ZERO_FORBIDDEN_MASK \
-  (RPM_EBS_TAIL_FLAG_OUTER_AT_GLINK | RPM_EBS_TAIL_FLAG_DEPTH_OVERFLOW | \
-   RPM_EBS_TAIL_FLAG_COUNTER_OVERFLOW | RPM_EBS_TAIL_FLAG_DUPLICATE_GLINK | \
-   RPM_EBS_TAIL_FLAG_REENTER_AFTER_SEAL | RPM_EBS_TAIL_FLAG_INCONSISTENT)
-
-#define RPM_EBS_TAIL_CB_NONE   0u
-#define RPM_EBS_TAIL_CB_USB    1u
-#define RPM_EBS_TAIL_CB_NPA    2u
-#define RPM_EBS_TAIL_CB_GLINK  3u
-#define RPM_EBS_TAIL_CB_OTHER  4u
-
-#define RPM_EBS_TAIL_TPL_NONE     0u
-#define RPM_EBS_TAIL_TPL_CALLBACK 1u
-#define RPM_EBS_TAIL_TPL_NOTIFY   2u
-#define RPM_EBS_TAIL_TPL_OTHER    3u
-
 #define RPM_EBS_TAIL_RECORD_FLAG_BUNDLE_REF  (1u << 0)
 #define RPM_EBS_TAIL_RECORD_FLAG_NO_POINTERS (1u << 1)
 #define RPM_EBS_TAIL_RECORD_FLAG_SEALED      (1u << 2)
 #define RPM_EBS_TAIL_RECORD_FLAG_SYNTHETIC   (1u << 3)
-
-typedef struct {
-  uint32_t Magic;
-  uint16_t Version;
-  uint16_t Flags;
-  uint16_t AfterGlinkEntries;
-  uint16_t OuterResumesAfterGlink;
-  uint8_t  DepthAtGlinkEnter;
-  uint8_t  DepthAtGlinkReturn;
-  uint8_t  DepthAtEbsSuccess;
-  uint8_t  MaxDepthAfterGlink;
-  uint8_t  FirstAfterKind;
-  uint8_t  FirstAfterTpl;
-  uint16_t Reserved;
-} RPM_EBS_TAIL_DIAG_RAW;
 
 typedef struct {
   uint32_t Magic;
@@ -113,7 +57,8 @@ static inline uint32_t RpmEbsTailDiagCrc32(const uint8_t *data, uint32_t length)
 static inline uint32_t RpmEbsTailDiagRawComplete(const RPM_EBS_TAIL_DIAG_RAW *Raw)
 {
   if (Raw == NULL || Raw->Magic != RPM_EBS_TAIL_DIAG_RAW_MAGIC ||
-      Raw->Version != RPM_EBS_TAIL_DIAG_RAW_VERSION) {
+      Raw->Version != RPM_EBS_TAIL_DIAG_RAW_VERSION ||
+      Raw->Attempt == 0u || Raw->Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) {
     return 0u;
   }
   if ((Raw->Flags & RPM_EBS_TAIL_REQUIRED_COMPLETE_MASK) !=
@@ -133,7 +78,8 @@ static inline uint32_t RpmEbsTailDiagRawZeroValid(const RPM_EBS_TAIL_DIAG_RAW *R
       Raw->DepthAtGlinkEnter != 1u || Raw->DepthAtGlinkReturn != 1u ||
       Raw->DepthAtEbsSuccess != 0u || Raw->MaxDepthAfterGlink != 0u ||
       Raw->FirstAfterKind != RPM_EBS_TAIL_CB_NONE ||
-      Raw->FirstAfterTpl != RPM_EBS_TAIL_TPL_NONE || Raw->Reserved != 0u) {
+      Raw->FirstAfterTpl != RPM_EBS_TAIL_TPL_NONE ||
+      Raw->Attempt == 0u || Raw->Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) {
     return 0u;
   }
   return 1u;
@@ -164,8 +110,8 @@ static inline uint32_t RpmEbsTailDiagRecordBasicValid(
     return 0u;
   }
   if (Record->BootId == 0u || Record->BootNonce == 0u ||
-      Record->Attempt == 0u || Record->BundleCrc32 == 0u ||
-      Record->BundleSize != 1560u) {
+      Record->Attempt == 0u || Record->Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS ||
+      Record->BundleCrc32 == 0u || Record->BundleSize != 1560u) {
     return 0u;
   }
   if (Record->Crc32 != RpmEbsTailDiagCrc32(
@@ -175,8 +121,9 @@ static inline uint32_t RpmEbsTailDiagRecordBasicValid(
   return 1u;
 }
 
-/* Host-only state model. It describes how a future DxeCore glue could feed
-   the 20-byte tail; it is deliberately not called by production code. */
+/* Bounded state model shared by the DxeCore glue and host tests.  It owns
+   no allocation, events, MMIO or FIFO access; FinishEbs serializes it into
+   the REBS 4584..4603 tail before sealing. */
 #define RPM_EBS_TAIL_STACK_MAX 64u
 typedef struct {
   RPM_EBS_TAIL_DIAG_RAW Raw;
@@ -196,6 +143,18 @@ static inline void RpmEbsTailDiagStateInit(RPM_EBS_TAIL_DIAG_STATE *State)
   State->Raw.Magic = RPM_EBS_TAIL_DIAG_RAW_MAGIC;
   State->Raw.Version = RPM_EBS_TAIL_DIAG_RAW_VERSION;
   State->Raw.Flags = RPM_EBS_TAIL_FLAG_VALID;
+  State->Raw.Attempt = 1u;
+}
+
+static inline void RpmEbsTailDiagStateSetAttempt(RPM_EBS_TAIL_DIAG_STATE *State,
+                                                  uint32_t Attempt)
+{
+  if (State == NULL) return;
+  if (Attempt == 0u || Attempt > RPM_EBS_TAIL_DIAG_MAX_ATTEMPTS) {
+    State->Raw.Flags |= RPM_EBS_TAIL_FLAG_INCONSISTENT;
+    return;
+  }
+  State->Raw.Attempt = (uint16_t)Attempt;
 }
 
 static inline void RpmEbsTailDiagStateSerialize(const RPM_EBS_TAIL_DIAG_STATE *State,

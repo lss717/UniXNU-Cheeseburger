@@ -20,6 +20,8 @@
 namespace cheeseburger_rpm_trace_bundle_io {
 
 static RPM_TRACE_BUNDLE gBundle;
+static RPM_EBS_TAIL_DIAG_RAW gTailRaw;
+static bool gTailPresent;
 static volatile uint32_t gState; /* 0 disabled/initial, 1 begun, 2 offered, 3 failed */
 
 static inline bool selected()
@@ -49,6 +51,8 @@ static inline void begin()
 
     const cheeseburger_rpm_ebs_io::DiagnosticEbsView ebs =
         cheeseburger_rpm_ebs_io::diagnosticEbsView();
+    gTailPresent = ebs.tailPresent;
+    gTailRaw = ebs.tailDiag;
     RPM_TRACE_EBS_SOURCE source = {};
     source.Present = ebs.slotPresent ? 1U : 0U;
     source.HeaderValid = ebs.headerValid ? 1U : 0U;
@@ -158,6 +162,14 @@ static inline void offer()
         1U, &gBundle, RPM_TRACE_BUNDLE_SIZE);
     if (offer_result == 0) {
         __atomic_store_n(&gState, 3U, __ATOMIC_RELEASE);
+        return;
+    }
+    if (gTailPresent) {
+        RPM_EBS_TAIL_DIAG_RECORD tail = {};
+        if (RpmTraceBundleBuildTailDiag(&gBundle, &gTailRaw, &tail) != 0U) {
+            (void)ml_usb_console_rpm_tail_offer(
+                1U, &tail, RPM_EBS_TAIL_DIAG_RECORD_SIZE);
+        }
     }
 }
 

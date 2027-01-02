@@ -18,6 +18,7 @@
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsStatus.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmGlinkHandoffRecord.h"
 #include "../DarwinBoot/DarwinBootPkg/Driver/RpmTraceBundle.h"
+#include "../DarwinBoot/DarwinBootPkg/Driver/RpmEbsTailDiag.h"
 #include "CheeseburgerRpmDebugCal.h"
 
 namespace cheeseburger_rpm_ebs_io {
@@ -44,6 +45,8 @@ struct CachedSummary {
     bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
+    bool tailPresent = false;
+    bool tailComplete = false;
     uint32_t slotLength = 0U;
     uint32_t statusLength = 0U;
     uint32_t slotMagic = 0U;
@@ -54,6 +57,7 @@ struct CachedSummary {
     RPM_EBS_DIAGNOSTICS diagnostics = {};
     RPM_EBS_TRACKER_DIAGNOSTICS trackerDiagnostics = {};
     RPM_EBS_ORDER_DIAGNOSTICS orderDiagnostics = {};
+    RPM_EBS_TAIL_DIAG_RAW tailDiag = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_GLINK_HANDOFF_ASSESSMENT glinkHandoff = {};
     RPM_EBS_STATUS status = {};
@@ -127,6 +131,11 @@ static void captureSummary()
             gSummary.assessmentValid = RpmEbsCaptureAssess(
                 gSlotCopy, gSummary.header.BootNonce, kNpaSha, kGlinkSha,
                 &gSummary.assessment) != 0U;
+            gSummary.tailPresent =
+                RpmEbsCaptureReadTailDiag(gSlotCopy, &gSummary.tailDiag) != 0u;
+            gSummary.tailComplete =
+                gSummary.tailPresent &&
+                (RpmEbsTailDiagRawComplete(&gSummary.tailDiag) != 0u);
             gSummary.orderDiagnosticsValid =
                 gSummary.orderDiagnosticsPresent && gSummary.assessmentValid &&
                 (RpmEbsOrderDiagValidate(&gSummary.orderDiagnostics) != 0u);
@@ -294,9 +303,12 @@ struct DiagnosticEbsView {
     bool orderDiagnosticsValid = false;
     bool glinkHandoffPresent = false;
     bool glinkHandoffValid = false;
+    bool tailPresent = false;
+    bool tailComplete = false;
     RPM_EBS_HEADER header = {};
     RPM_EBS_ASSESSMENT assessment = {};
     RPM_EBS_ORDER_DIAGNOSTICS orderDiagnostics = {};
+    RPM_EBS_TAIL_DIAG_RAW tailDiag = {};
     RPM_EBS_STATUS status = {};
     uint32_t eventCount = 0U;
     RPM_EBS_EVENT events[RPM_TRACE_BUNDLE_MAX_EVENTS] = {};
@@ -314,9 +326,12 @@ static inline DiagnosticEbsView diagnosticEbsView()
     view.orderDiagnosticsValid = gSummary.orderDiagnosticsValid;
     view.glinkHandoffPresent = gSummary.glinkHandoffPresent;
     view.glinkHandoffValid = gSummary.glinkHandoffValid;
+    view.tailPresent = gSummary.tailPresent;
+    view.tailComplete = gSummary.tailComplete;
     view.header = gSummary.header;
     view.assessment = gSummary.assessment;
     view.orderDiagnostics = gSummary.orderDiagnostics;
+    view.tailDiag = gSummary.tailDiag;
     view.status = gSummary.status;
     view.eventCount = gSummary.eventCount;
     const uint32_t count = gSummary.eventCount < RPM_TRACE_BUNDLE_MAX_EVENTS
