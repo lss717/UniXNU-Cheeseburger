@@ -1,0 +1,1125 @@
+{
+  "audit": {
+    "abi": {
+      "adjacent_qword_after_table": {
+        "classification": "not part of EFI_CLOCK_PROTOCOL 0x10005",
+        "relocated": false,
+        "rva": "0x161a8",
+        "value": "0x2000145"
+      },
+      "dal_driver_info": {
+        "attach_rva": "0x1960",
+        "device_id": "0x02000145",
+        "device_id_count": 1,
+        "device_id_pointer_rva": "0x161a8",
+        "rva": "0x107d8"
+      },
+      "dal_vtable": {
+        "documented_prefix_count": 35,
+        "documented_prefix_rvas": [
+          "0x1960",
+          "0x1ad4",
+          "0x1adc",
+          "0x1ae4",
+          "0x1aec",
+          "0x1af4",
+          "0x1afc",
+          "0x1b0c",
+          "0x1b14",
+          "0x1b1c",
+          "0x1b30",
+          "0x1b44",
+          "0x1b58",
+          "0x1b6c",
+          "0x1b80",
+          "0x1b94",
+          "0x1ba8",
+          "0x1bbc",
+          "0x1bd0",
+          "0x1be4",
+          "0x1bf8",
+          "0x1c0c",
+          "0x1c20",
+          "0x1c34",
+          "0x1c3c",
+          "0x1c50",
+          "0x1c58",
+          "0x1c60",
+          "0x1c68",
+          "0x1c7c",
+          "0x1c90",
+          "0x1ca4",
+          "0x1cb8",
+          "0x1ccc",
+          "0x1ce0"
+        ],
+        "extension_entries_not_in_ddiclock": [
+          "0x2608",
+          "0x2634",
+          "0x2668",
+          "0x269c"
+        ],
+        "rva": "0x107f0"
+      },
+      "name_lookup_analysis": {
+        "GetClockID": {
+          "dal_bridge_rva": "0x1b1c",
+          "engine": {
+            "conclusion": "static engine path calls only the in-image byte-string compare helper and otherwise reads the runtime clock context tables; no NPA, RPM, HWIO or MMIO call is present",
+            "direct_calls": [
+              {
+                "pc": "0x27d8",
+                "target": "0x79e0"
+              }
+            ],
+            "function_end_rva": "0x280c",
+            "function_rva": "0x2780",
+            "function_sha256": "e076fec9a41fb6a8ca95af82152ef0b43cff2088c75f4b2561811262cc8a9199",
+            "hwio_or_mmio_calls": 0,
+            "indirect_calls": [],
+            "instruction_count": 35,
+            "npa_or_rpm_calls": 0,
+            "probes": [
+              {
+                "matches": true,
+                "meaning": "cbz x21 (ClockName) -> invalid",
+                "rva": "0x27a4",
+                "word": "0xb4000295"
+              },
+              {
+                "matches": true,
+                "meaning": "cbz x19 (ClockId out) -> invalid",
+                "rva": "0x27a8",
+                "word": "0xb4000273"
+              },
+              {
+                "matches": true,
+                "meaning": "str xzr, [x19] -> initializes output to zero",
+                "rva": "0x27b0",
+                "word": "0xf900027f"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr w8, [x20, #0x100] -> clock count",
+                "rva": "0x27b8",
+                "word": "0xb9410288"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr x8, [x20, #0x108] -> clock node table",
+                "rva": "0x27c4",
+                "word": "0xf9408688"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr x1, [x8, x9] -> candidate name",
+                "rva": "0x27d4",
+                "word": "0xf8696901"
+              },
+              {
+                "matches": true,
+                "meaning": "bl 0x79e0 (strcmp wrapper)",
+                "rva": "0x27d8",
+                "word": "0x94001482"
+              },
+              {
+                "matches": true,
+                "meaning": "str x10, [x19] -> matching node pointer",
+                "rva": "0x27f0",
+                "word": "0xf900026a"
+              }
+            ]
+          },
+          "id_rule": "on strcmp match over context+0x108 entries (stride 0x20), stores the matched entry pointer into *ClockId; not a numeric index and not proven stable across another driver instance",
+          "input_validation": "wrapper checks only ClockId (x2); engine checks both ClockName (x21) and ClockId (x19), returning -0x18 for either null, which the wrapper maps to EFI_PROTOCOL_ERROR",
+          "output_on_not_found": "initialized to zero before the search; returns -0x29 to wrapper",
+          "wrapper_rva": "0x145c"
+        },
+        "GetClockPowerDomainID": {
+          "dal_bridge_rva": "0x1bf8",
+          "engine": {
+            "conclusion": "static engine path calls only the in-image byte-string compare helper and otherwise reads the runtime clock context tables; no NPA, RPM, HWIO or MMIO call is present",
+            "direct_calls": [
+              {
+                "pc": "0x3b14",
+                "target": "0x79e0"
+              }
+            ],
+            "function_end_rva": "0x3b50",
+            "function_rva": "0x3ab4",
+            "function_sha256": "4011df17dc56000f8216583eca3fbb09a33a1554c652c548837377d50b47aa59",
+            "hwio_or_mmio_calls": 0,
+            "indirect_calls": [],
+            "instruction_count": 39,
+            "npa_or_rpm_calls": 0,
+            "probes": [
+              {
+                "matches": true,
+                "meaning": "cbz x21 (name) -> invalid",
+                "rva": "0x3adc",
+                "word": "0xb40002d5"
+              },
+              {
+                "matches": true,
+                "meaning": "cbz x19 (out) -> invalid",
+                "rva": "0x3ae0",
+                "word": "0xb40002b3"
+              },
+              {
+                "matches": true,
+                "meaning": "str xzr, [x19] -> initializes output to zero",
+                "rva": "0x3ae8",
+                "word": "0xf900027f"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr w8, [x20, #0x110] -> domain count",
+                "rva": "0x3af4",
+                "word": "0xb9411288"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr x8, [x20, #0x118] -> domain table",
+                "rva": "0x3b04",
+                "word": "0xf9408e88"
+              },
+              {
+                "matches": true,
+                "meaning": "ldr x1, [x8, x9] -> candidate name",
+                "rva": "0x3b10",
+                "word": "0xf8696901"
+              },
+              {
+                "matches": true,
+                "meaning": "bl 0x79e0 (strcmp wrapper)",
+                "rva": "0x3b14",
+                "word": "0x94000fb3"
+              },
+              {
+                "matches": true,
+                "meaning": "str x11, [x19] -> matching domain pointer",
+                "rva": "0x3b30",
+                "word": "0xf900026b"
+              }
+            ]
+          },
+          "id_rule": "on strcmp match over context+0x118 entries (stride 0x28), stores the matched entry pointer into *ClockPowerDomainId; no numeric ID derivation is claimed",
+          "input_validation": "wrapper checks only ClockPowerDomainId (x2); engine checks both name and output and can return -0x18",
+          "output_on_not_found": "initialized to zero before the search; returns -0x29 to wrapper",
+          "wrapper_rva": "0x1718"
+        },
+        "other_methods": "not claimed read-only: wrapper dispatch was verified, but their engine side effects were not audited by M1"
+      },
+      "protocol_guid": {
+        "rva": "0x16060",
+        "value": "241AFAE6-885F-4F6C-A7EA-C28EAB79C3E5"
+      },
+      "slots": [
+        {
+          "dal_bridge_rva": "0x1b1c",
+          "dal_vtable_index": 9,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x2780",
+          "evidence_level": "binary_dispatch_and_engine_static",
+          "name": "GetClockID",
+          "output_args": [
+            "ClockId"
+          ],
+          "protocol_offset": "0x8",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, CONST CHAR8 *ClockName, UINTN *ClockId)",
+          "side_effect_status": "proven_in_memory_name_lookup",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1484",
+            "dal_vtable_offset": "0x48",
+            "dispatch_ldr_pc": "0x1480",
+            "name": "GetClockID",
+            "pointer_guard_registers": [
+              "x2"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x145c",
+            "wrapper_sha256": "dd774952801bdd98b9262e89f7e20a5cf5e93042c9927bc8457546572a16a014"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1b30",
+          "dal_vtable_index": 10,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x2ac8",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "EnableClock",
+          "output_args": [],
+          "protocol_offset": "0x10",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1504",
+            "dal_vtable_offset": "0x50",
+            "dispatch_ldr_pc": "0x1500",
+            "name": "EnableClock",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x14ec",
+            "wrapper_sha256": "afbe646cffe4c2bff49932886d5326293cf0a13b639a1885382667a1c388de9e"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1b44",
+          "dal_vtable_index": 11,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x2c6c",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "DisableClock",
+          "output_args": [],
+          "protocol_offset": "0x18",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1538",
+            "dal_vtable_offset": "0x58",
+            "dispatch_ldr_pc": "0x1534",
+            "name": "DisableClock",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x1520",
+            "wrapper_sha256": "ce14f818c7b92581d18e2b22164bb3b5bff7e278414c008bc81d45ce22619902"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1ba8",
+          "dal_vtable_index": 16,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x36cc",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "IsClockEnabled",
+          "output_args": [
+            "IsEnabled"
+          ],
+          "protocol_offset": "0x20",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, BOOLEAN *IsEnabled)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1584",
+            "dal_vtable_offset": "0x80",
+            "dispatch_ldr_pc": "0x157c",
+            "name": "IsClockEnabled",
+            "pointer_guard_registers": [
+              "x19"
+            ],
+            "status_policy": "ignored_after_nonnull",
+            "wrapper_bytes_examined": 92,
+            "wrapper_rva": "0x1554",
+            "wrapper_sha256": "d4653a1915b19214c04505cb15582030bdd1b21489644e33dadddaaa26682012"
+          },
+          "wrapper_observed_status_contract": "NULL pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); non-NULL -> copies one zero-initialized stack byte and returns EFI_SUCCESS even when the internal DAL call returns non-zero"
+        },
+        {
+          "dal_bridge_rva": "0x1bbc",
+          "dal_vtable_index": 17,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3734",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "IsClockOn",
+          "output_args": [
+            "IsOn"
+          ],
+          "protocol_offset": "0x28",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, BOOLEAN *IsOn)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x15e0",
+            "dal_vtable_offset": "0x88",
+            "dispatch_ldr_pc": "0x15d8",
+            "name": "IsClockOn",
+            "pointer_guard_registers": [
+              "x19"
+            ],
+            "status_policy": "ignored_after_nonnull",
+            "wrapper_bytes_examined": 92,
+            "wrapper_rva": "0x15b0",
+            "wrapper_sha256": "6e160f3041335aec3323235df211818be5208056c8f7c033f0bcecc2a2d87d8e"
+          },
+          "wrapper_observed_status_contract": "NULL pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); non-NULL -> copies one zero-initialized stack byte and returns EFI_SUCCESS even when the internal DAL call returns non-zero"
+        },
+        {
+          "dal_bridge_rva": "0x1b58",
+          "dal_vtable_index": 12,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x2fdc",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "SetClockFreqHz",
+          "output_args": [
+            "ResultFreq"
+          ],
+          "protocol_offset": "0x30",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, UINT32 Freq, EFI_CLOCK_FREQUENCY_TYPE Match, UINT32 *ResultFreq)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1634",
+            "dal_vtable_offset": "0x60",
+            "dispatch_ldr_pc": "0x1630",
+            "name": "SetClockFreqHz",
+            "pointer_guard_registers": [
+              "x4"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x160c",
+            "wrapper_sha256": "215450ad8035bf5f15a51ebe46aa7173f22d313a361e67125e2083a7d64eac42"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1bd0",
+          "dal_vtable_index": 18,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x379c",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "GetClockFreqHz",
+          "output_args": [
+            "FreqHz"
+          ],
+          "protocol_offset": "0x38",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, UINT32 *FreqHz)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x167c",
+            "dal_vtable_offset": "0x90",
+            "dispatch_ldr_pc": "0x1678",
+            "name": "GetClockFreqHz",
+            "pointer_guard_registers": [
+              "x2"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x1654",
+            "wrapper_sha256": "183eb75afd293330e0d27d531de6b1aa01bd85d84d0c809da2d5ddee4f816e37"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1c90",
+          "dal_vtable_index": 30,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3a84",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "CalcClockFreqHz",
+          "output_args": [
+            "FreqHz"
+          ],
+          "protocol_offset": "0x40",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, UINT32 *FreqHz)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x16c4",
+            "dal_vtable_offset": "0xf0",
+            "dispatch_ldr_pc": "0x16c0",
+            "name": "CalcClockFreqHz",
+            "pointer_guard_registers": [
+              "x2"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x169c",
+            "wrapper_sha256": "e09c531a82d04c90a646e6dd9d8674e70a51630f631d2f819805b3f733d28d7f"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1be4",
+          "dal_vtable_index": 19,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x38a0",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "SelectExternalSource",
+          "output_args": [],
+          "protocol_offset": "0x48",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, UINT32 FreqHz, UINT32 Source, UINT32 Divider, UINT32 VAL_M, UINT32 VAL_N, UINT32 VAL_2D)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x16fc",
+            "dal_vtable_offset": "0x98",
+            "dispatch_ldr_pc": "0x16f8",
+            "name": "SelectExternalSource",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x16e4",
+            "wrapper_sha256": "9be83c896c0bd19357f1f669423c35b90b4f081143906e6458dd56619c24edb7"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1bf8",
+          "dal_vtable_index": 20,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3ab4",
+          "evidence_level": "binary_dispatch_and_engine_static",
+          "name": "GetClockPowerDomainID",
+          "output_args": [
+            "ClockPowerDomainId"
+          ],
+          "protocol_offset": "0x50",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, CONST CHAR8 *ClockPowerDomainName, UINTN *ClockPowerDomainId)",
+          "side_effect_status": "proven_in_memory_name_lookup",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1740",
+            "dal_vtable_offset": "0xa0",
+            "dispatch_ldr_pc": "0x173c",
+            "name": "GetClockPowerDomainID",
+            "pointer_guard_registers": [
+              "x2"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x1718",
+            "wrapper_sha256": "3c9ec1eb541c907cd662a5c865252431c8e2c427a78da4f6ad0f3e083c9ab4ab"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1c0c",
+          "dal_vtable_index": 21,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3b50",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "EnableClockPowerDomain",
+          "output_args": [],
+          "protocol_offset": "0x58",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockPowerDomainId)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1778",
+            "dal_vtable_offset": "0xa8",
+            "dispatch_ldr_pc": "0x1774",
+            "name": "EnableClockPowerDomain",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x1760",
+            "wrapper_sha256": "067bb630c42506c17d6931d36a11b740a773eed0099c8ed56c98922a4d566d3b"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1c20",
+          "dal_vtable_index": 22,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3bec",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "DisableClockPowerDomain",
+          "output_args": [],
+          "protocol_offset": "0x60",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockPowerDomainId)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x17ac",
+            "dal_vtable_offset": "0xb0",
+            "dispatch_ldr_pc": "0x17a8",
+            "name": "DisableClockPowerDomain",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x1794",
+            "wrapper_sha256": "3d3a367676718763bfaf20cd1a019cd79839abc32dbd2a4d77e5a1ad13cf3fea"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1c68",
+          "dal_vtable_index": 28,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x7db4",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "EnterLowPowerMode",
+          "output_args": [],
+          "protocol_offset": "0x68",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x17e0",
+            "dal_vtable_offset": "0xe0",
+            "dispatch_ldr_pc": "0x17dc",
+            "name": "EnterLowPowerMode",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x17c8",
+            "wrapper_sha256": "a3ca8a0106c33ca088f32d7882bfca84dde2ccfa78edd454d604624c1e5b6279"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1c7c",
+          "dal_vtable_index": 29,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x7f18",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "ExitLowPowerMode",
+          "output_args": [],
+          "protocol_offset": "0x70",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1814",
+            "dal_vtable_offset": "0xe8",
+            "dispatch_ldr_pc": "0x1810",
+            "name": "ExitLowPowerMode",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x17fc",
+            "wrapper_sha256": "846858054690bc788852171172d1223c33ed9c412b2c17e3b14927e670eb9401"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1b6c",
+          "dal_vtable_index": 13,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x3558",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "SetClockDivider",
+          "output_args": [],
+          "protocol_offset": "0x78",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, UINT32 Divider)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x1848",
+            "dal_vtable_offset": "0x68",
+            "dispatch_ldr_pc": "0x1844",
+            "name": "SetClockDivider",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x1830",
+            "wrapper_sha256": "e4702a5a7e31360fa4179f614adee76948c84a077ef112375e4015a0b55cfaf2"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1b94",
+          "dal_vtable_index": 15,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x35f0",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "ResetClock",
+          "output_args": [],
+          "protocol_offset": "0x80",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINTN ClockId, EFI_CLOCK_RESET_TYPE Reset)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x187c",
+            "dal_vtable_offset": "0x78",
+            "dispatch_ldr_pc": "0x1878",
+            "name": "ResetClock",
+            "pointer_guard_registers": [],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 52,
+            "wrapper_rva": "0x1864",
+            "wrapper_sha256": "33968161995a13f045dcb0096dc5fddd8d98817e377b64f0abe96d347d63ac56"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1ccc",
+          "dal_vtable_index": 33,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x8088",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "GetCpuFreqHz",
+          "output_args": [
+            "FreqHz"
+          ],
+          "protocol_offset": "0x88",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, UINT32 *FreqHz)",
+          "side_effect_status": "not_audited_state_dependent",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x18c0",
+            "dal_vtable_offset": "0x108",
+            "dispatch_ldr_pc": "0x18bc",
+            "name": "GetCpuFreqHz",
+            "pointer_guard_registers": [
+              "x1"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x1898",
+            "wrapper_sha256": "55eafcac419569894e207d418c6e04c36ff6bf4d3c5552d621524b9c2e21641f"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        },
+        {
+          "dal_bridge_rva": "0x1ce0",
+          "dal_vtable_index": 34,
+          "documented_statuses": [
+            "EFI_SUCCESS",
+            "EFI_PROTOCOL_ERROR"
+          ],
+          "engine_rva": "0x280c",
+          "evidence_level": "binary_wrapper_and_dispatch_static",
+          "name": "SetExternalSourceDiv",
+          "output_args": [],
+          "protocol_offset": "0x90",
+          "prototype": "EFI_STATUS (EFIAPI *)(EFI_CLOCK_PROTOCOL *This, CONST CHAR8 *ClockName, UINT32 Divider)",
+          "side_effect_status": "not_audited_mutating_name",
+          "this_argument": "wrapper ignores caller This and uses the global DAL handle at RVA 0x1d780",
+          "wrapper": {
+            "blr_x8_pc": "0x14cc",
+            "dal_vtable_offset": "0x110",
+            "dispatch_ldr_pc": "0x14c8",
+            "name": "SetExternalSourceDiv",
+            "pointer_guard_registers": [
+              "x1"
+            ],
+            "status_policy": "mapped",
+            "wrapper_bytes_examined": 72,
+            "wrapper_rva": "0x14a4",
+            "wrapper_sha256": "d79887a1c1be3de035151c5a39df73765fd083eac1b7fcb45b6ec91f88bf8abb"
+          },
+          "wrapper_observed_status_contract": "NULL guarded pointer -> 0x8000000000000002 (EFI_INVALID_PARAMETER); internal result zero -> EFI_SUCCESS; internal non-zero -> 0x8000000000000018 (EFI_PROTOCOL_ERROR)"
+        }
+      ],
+      "table_bytes": 152,
+      "table_end_rva": "0x161a8",
+      "version": {
+        "expected": "0x10005",
+        "rva": "0x16110",
+        "value": "0x10005"
+      }
+    },
+    "clockd": {
+      "deps": [
+        "24476b524f5b0157f0adac9dc10697740b7e8f832feb09e32ed24d077378e4b2"
+      ],
+      "expected_pe_sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+      "ffs_guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+      "ffs_offset_rel_inner_fv": 1543400,
+      "ffs_raw_sha256": "65b0ad3dabd7c03cf88c526c74b5de77238bdb736af5d17b814a8def31cfbc72",
+      "ffs_sections": [
+        {
+          "offset": "0x0",
+          "sha256": "24476b524f5b0157f0adac9dc10697740b7e8f832feb09e32ed24d077378e4b2",
+          "size": "0x28",
+          "type": "0x13"
+        },
+        {
+          "offset": "0x28",
+          "sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+          "size": "0x20004",
+          "type": "0x10"
+        },
+        {
+          "offset": "0x2002c",
+          "sha256": "5bbd550c9aece2ede8c0d94c0f8de9f23e58fbe930947d6ec5e383583f2ddd1f",
+          "size": "0x16",
+          "type": "0x15"
+        }
+      ],
+      "ffs_size": 131162,
+      "ffs_state": "0xf8",
+      "ffs_type": "0x7",
+      "pe_bytes": 131072,
+      "pe_entry_rva": "0x1158",
+      "pe_image_base": "0x0",
+      "pe_machine": "0xaa64",
+      "pe_matches_expected": true,
+      "pe_mz_offset_in_decompressed_blob": 1543476,
+      "pe_mz_offset_rel_inner_fv": 1543468,
+      "pe_number_of_sections": 3,
+      "pe_sections": [
+        {
+          "characteristics": 1610612768,
+          "executable": true,
+          "name": ".text",
+          "raw_pointer": 4096,
+          "raw_size": 86016,
+          "readable": true,
+          "virtual_address": 4096,
+          "virtual_size": 86016,
+          "writable": false
+        },
+        {
+          "characteristics": 3221225536,
+          "executable": false,
+          "name": ".data",
+          "raw_pointer": 90112,
+          "raw_size": 36864,
+          "readable": true,
+          "virtual_address": 90112,
+          "virtual_size": 36864,
+          "writable": true
+        },
+        {
+          "characteristics": 1107296320,
+          "executable": false,
+          "name": ".reloc",
+          "raw_pointer": 126976,
+          "raw_size": 4096,
+          "readable": true,
+          "virtual_address": 126976,
+          "virtual_size": 4096,
+          "writable": false
+        }
+      ],
+      "pe_sha256": "b4020fc78a80d9335bfaf74ad7831a096c4e2a2a978a0f2b2178e132f73a0ac6",
+      "pe_size_of_image": "0x20000"
+    },
+    "external_references": {
+      "dinnerabc_0x10009": {
+        "commit": "f971fa1df92985d0244b84d34cde0af4328d24cf",
+        "compatible_with_local": false,
+        "first_divergence_offset": "0x88",
+        "local_method_at_first_divergence": "GetCpuFreqHz",
+        "method_count": 31,
+        "path": "rebuild/ipados-up1/gpu-clock/EFIClock.h",
+        "reference_method_at_first_divergence": "GetMaxPerfLevel",
+        "repository": "DinnerABC/UniXNU-cheeseburger",
+        "sha256": "4a215bb2111a0ffca8cca53651ee08178b2ea7333b16bd3325bec9a898cb8cee",
+        "version": "0x0000000000010009"
+      },
+      "efi_clock_0x10005": {
+        "commit": "b5e5bb9ed6c92442fd502b3e726d7c8024dc0763",
+        "method_count": 18,
+        "path": "boot_images/QcomPkg/Include/Protocol/EFIClock.h",
+        "repository": "David112x/android-firmware-qti-sdm660",
+        "sha256": "72d54545a53c9a039ff944ef77e0a0627157170d4038e8f806cf211c6cfc7fd9",
+        "version": "0x0000000000010005"
+      }
+    },
+    "inputs": {
+      "decompressed_inner_fv_bytes": 6694216,
+      "decompressed_inner_fv_sha256": "6111cd3729a0a41d3b1520b254e40de94b458b7b4d64022d2c7ba010f9a38800",
+      "expected_fd_sha256": "28c6f83c743197b5257196a23f206090ceb0feda54365276eed6688b50197588",
+      "fd_bytes": 6291456,
+      "fd_matches_expected": true,
+      "fd_sha256": "28c6f83c743197b5257196a23f206090ceb0feda54365276eed6688b50197588",
+      "inner_ffs_file_count": 81,
+      "inner_fv_base": 8,
+      "inner_fv_header_length": 72,
+      "inner_fv_length": 6694208,
+      "outer_fv_files": [
+        {
+          "guid": "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+          "offset": 72,
+          "size": 4000,
+          "type": 240
+        },
+        {
+          "guid": "3E401783-CC94-4FCD-97BC-BD35AC369D2F",
+          "offset": 4072,
+          "size": 69656,
+          "type": 3
+        },
+        {
+          "guid": "9E21FD93-9C72-4C15-8C4B-E77F1DB2D792",
+          "offset": 73728,
+          "size": 1223348,
+          "type": 11
+        }
+      ],
+      "outer_fv_length": 6258688
+    },
+    "publication": {
+      "boot_services_install_multiple_offset": "0x148",
+      "boot_services_pointer_global_rva": "0x1d7e8",
+      "dal_attach_probes": [
+        {
+          "matches": true,
+          "meaning": "adrp x9, #0x10000",
+          "rva": "0x19a4",
+          "word": "0xf0000069"
+        },
+        {
+          "matches": true,
+          "meaning": "add x9, x9, #0x7f0 -> static DalClock vtable",
+          "rva": "0x19b0",
+          "word": "0x911fc129"
+        },
+        {
+          "matches": true,
+          "meaning": "stp x9, x20, [x20, #0x20]",
+          "rva": "0x19bc",
+          "word": "0xa9025289"
+        }
+      ],
+      "main_entry_rva": "0x18e0",
+      "publish_probes": [
+        {
+          "matches": true,
+          "meaning": "adrp x19, #0x16000",
+          "rva": "0x18f0",
+          "word": "0xb00000b3"
+        },
+        {
+          "matches": true,
+          "meaning": "add x19, x19, #0xf0 -> 0x160f0",
+          "rva": "0x18f8",
+          "word": "0x9103c273"
+        },
+        {
+          "matches": true,
+          "meaning": "mov w0, #0x02000000",
+          "rva": "0x1904",
+          "word": "0x52a04000"
+        },
+        {
+          "matches": true,
+          "meaning": "adrp x1, #0x1d000",
+          "rva": "0x1908",
+          "word": "0x900000e1"
+        },
+        {
+          "matches": true,
+          "meaning": "movk w0, #0x145 -> DALDEVICEID_CLOCK 0x02000145",
+          "rva": "0x190c",
+          "word": "0x728028a0"
+        },
+        {
+          "matches": true,
+          "meaning": "add x1, x1, #0x780 -> &global DAL handle",
+          "rva": "0x1910",
+          "word": "0x911e0021"
+        },
+        {
+          "matches": true,
+          "meaning": "bl 0x79c0 (DAL attach helper)",
+          "rva": "0x1914",
+          "word": "0x9400182b"
+        },
+        {
+          "matches": true,
+          "meaning": "cbz w0, #0x192c (attach success path)",
+          "rva": "0x1918",
+          "word": "0x340000a0"
+        },
+        {
+          "matches": true,
+          "meaning": "adrp x8, #0x1d000",
+          "rva": "0x192c",
+          "word": "0x900000e8"
+        },
+        {
+          "matches": true,
+          "meaning": "adrp x1, #0x16000",
+          "rva": "0x1930",
+          "word": "0xb00000a1"
+        },
+        {
+          "matches": true,
+          "meaning": "add x2, x19, #0x20 -> interface 0x16110",
+          "rva": "0x1934",
+          "word": "0x91008262"
+        },
+        {
+          "matches": true,
+          "meaning": "ldr x9, [x8, #0x7e8] -> gBS",
+          "rva": "0x1938",
+          "word": "0xf943f509"
+        },
+        {
+          "matches": true,
+          "meaning": "add x1, x1, #0x60 -> Clock protocol GUID 0x16060",
+          "rva": "0x193c",
+          "word": "0x91018021"
+        },
+        {
+          "matches": true,
+          "meaning": "add x0, sp, #8",
+          "rva": "0x1940",
+          "word": "0x910023e0"
+        },
+        {
+          "matches": true,
+          "meaning": "mov x3, xzr",
+          "rva": "0x1944",
+          "word": "0xaa1f03e3"
+        },
+        {
+          "matches": true,
+          "meaning": "ldr x8, [x9, #0x148] -> InstallMultipleProtocolInterfaces",
+          "rva": "0x1948",
+          "word": "0xf940a528"
+        },
+        {
+          "matches": true,
+          "meaning": "blr x8 -> publish explicit protocol interface",
+          "rva": "0x194c",
+          "word": "0xd63f0100"
+        }
+      ],
+      "published_guid_rva": "0x16060",
+      "published_interface_rva": "0x16110",
+      "status": "static_install_path_present; runtime dispatch, successful InstallMultipleProtocolInterfaces, and lifecycle remain unproven"
+    },
+    "relocations": {
+      "blocks": 21,
+      "dir64_count": 1635,
+      "entry_type_counts": {
+        "0": 329,
+        "10": 1635
+      },
+      "protocol_table_dir64_targets": [
+        "0x16118",
+        "0x16120",
+        "0x16128",
+        "0x16130",
+        "0x16138",
+        "0x16140",
+        "0x16148",
+        "0x16150",
+        "0x16158",
+        "0x16160",
+        "0x16168",
+        "0x16170",
+        "0x16178",
+        "0x16180",
+        "0x16188",
+        "0x16190",
+        "0x16198",
+        "0x161a0"
+      ],
+      "protocol_table_end_relocated": false,
+      "protocol_version_relocated": false,
+      "rva": "0x1f000",
+      "size": "0x1000"
+    },
+    "scope": "offline static ClockDxe FD/PE audit; no runtime calls or writes"
+  },
+  "budget": {
+    "fvmain": {
+      "audit_text_sha256": "72a858d37cfe960c148bdc13a991b44fc84d91a800a7def4d2a0a8ad4428df8b",
+      "free": 8,
+      "source_file_sha256": "72a858d37cfe960c148bdc13a991b44fc84d91a800a7def4d2a0a8ad4428df8b",
+      "total": 6694208,
+      "used": 6694200
+    },
+    "payload": {
+      "esp_volume": {
+        "allocated_file_bytes": 60040192,
+        "cluster_bytes": 1024,
+        "declared_clusters": 77204,
+        "fat_type": "FAT32",
+        "file_content_bytes": 60037656,
+        "free_cluster_bytes": 19012608,
+        "free_clusters": 18567,
+        "image_sha256": "0c82f7f386255279b55f9b1f59554960607a6aba6dc90f50a053606ea78bd391",
+        "metadata_payload_sha256": "0c82f7f386255279b55f9b1f59554960607a6aba6dc90f50a053606ea78bd391",
+        "used_clusters_referenced_by_tree": 58637,
+        "volume_bytes": 79691776
+      },
+      "kernel_args_field_matches": true,
+      "kernel_args_free_bytes": 41,
+      "kernel_args_limit_bytes": 1024,
+      "kernel_args_utf8_bytes_with_nul": 983,
+      "kernel_args_utf8_bytes_without_nul": 982,
+      "metadata_file_sha256": "10a6427713e02516b1da80256b8ab13eb1addc6fbc1b5a70088e6baa1ba3e789"
+    },
+    "rebs": {
+      "all_tail_bytes_allocated": true,
+      "attempt_capacity": 4,
+      "crc_bytes": 4,
+      "crc_offset": 4604,
+      "event_array_end_offset": 4352,
+      "event_bytes": 128,
+      "event_capacity": 32,
+      "header_bytes": 256,
+      "record_bytes": 4608,
+      "reserved_tail_breakdown": {
+        "order_diag_bytes": 144,
+        "tail_diag_bytes": 20,
+        "tracker_diag_bytes": 88
+      },
+      "reserved_tail_bytes": 252,
+      "reserved_tail_free_bytes": 0,
+      "source_header_sha256": "0309985c5af0bf377e3adb029992a02e3fbf911d741b798fe9bd38c9c5f0f65e"
+    }
+  },
+  "kind": "cheeseburger-eficlock-fd-pe-audit",
+  "qualification": {
+    "clock_or_power_request_sent": false,
+    "hardware": false,
+    "m2_runtime_probe_implemented": false,
+    "m3_power_requests_implemented": false,
+    "module_dispatch_side_effects_proven_safe": false,
+    "name_lookup_engine_npa_or_mmio_calls": 0,
+    "offline_only": true,
+    "runtime_protocol_available_proven": false,
+    "source_mutated": false
+  },
+  "schema": 1
+}
