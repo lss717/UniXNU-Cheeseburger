@@ -197,19 +197,31 @@ class R2118HandoffEvidenceTests(unittest.TestCase):
     def test_console_chunks_reassemble_and_reject_gaps_or_conflicts(self) -> None:
         record = make_record()
         lines = []
+        parsed_record = ev.parse_record(record)
+        lines.append(
+            "CB-HEV hdr chosen=1 present=1 len=256 zero=0 valid=1 fail=0 "
+            "stage=2 nonce={:016x} attempt=2 handles=3 unique=1 imgsize=49152 "
+            "flags={:08x} enum={:08x} source=0000001f unknown=0000007f "
+            "toc=0/0 queue=0 pre=31524550 post=31534550 ebsret=0 used=2 "
+            "sampled=1 crc={:08x}/{:08x}".format(
+                parsed_record["boot_nonce"], parsed_record["flags"],
+                parsed_record["enumeration_flags"],
+                parsed_record["stored_crc32"], parsed_record["actual_crc32"]))
         for off in (0, 64, 128, 192):
             chunk = record[off:off + 64]
             line = f"CB-HEV chunk off={off} len=64 hex={chunk.hex()}"
             if off == 64:
                 line = line[:40] + "tx=123456789\n" + line[40:]
             lines.append(line)
+        lines.append("CB-HEV end admission=0 r3=0 note=protocol-instance-evidence-only")
         report = ev.parse_cb_lines("\n".join(lines))
         self.assertTrue(report["complete"], report)
         self.assertEqual(report["record_sha256"], ev.sha256(record))
         self.assertTrue(report["assessment"]["protocol_instance_evidence_ready"])
 
-        missing = ev.parse_cb_lines("\n".join(lines[:2] + lines[3:]))
+        missing = ev.parse_cb_lines("\n".join(lines[:3] + lines[4:]))
         self.assertFalse(missing["complete"])
+        self.assertFalse(missing["record_complete"])
         self.assertEqual(missing["bytes"], 128)
 
         conflict_line = f"CB-HEV chunk off=0 len=64 hex={(bytes([1]) + record[1:64]).hex()}"
@@ -217,15 +229,37 @@ class R2118HandoffEvidenceTests(unittest.TestCase):
         self.assertFalse(conflict["complete"])
         self.assertIn(0, conflict["conflicts"])
 
+        bad_header = list(lines)
+        bad_header[0] = bad_header[0].replace("nonce=", "nonce=0", 1)
+        report = ev.parse_cb_lines("\n".join(bad_header))
+        self.assertFalse(report["complete"])
+        self.assertIn("header_fields_mismatch", report["console_issues"])
+
+        missing_end = ev.parse_cb_lines("\n".join(lines[:-1]))
+        self.assertFalse(missing_end["complete"])
+        self.assertIn("end_missing", missing_end["console_issues"])
+
     def test_uxnl1_capture_to_cb_hev_parser_closed_loop(self) -> None:
         from scripts.unixnu import log as uxlog
 
         record = make_record()
         text_lines = []
+        parsed_record = ev.parse_record(record)
+        text_lines.append(
+            "CB-HEV hdr chosen=1 present=1 len=256 zero=0 valid=1 fail=0 "
+            "stage=2 nonce={:016x} attempt=2 handles=3 unique=1 imgsize=49152 "
+            "flags={:08x} enum={:08x} source=0000001f unknown=0000007f "
+            "toc=0/0 queue=0 pre=31524550 post=31534550 ebsret=0 used=2 "
+            "sampled=1 crc={:08x}/{:08x}\n".format(
+                parsed_record["boot_nonce"], parsed_record["flags"],
+                parsed_record["enumeration_flags"],
+                parsed_record["stored_crc32"], parsed_record["actual_crc32"]))
         for off in (0, 64, 128, 192):
             chunk = record[off:off + 64]
             text_lines.append(
                 f"CB-HEV chunk off={off} len=64 hex={chunk.hex()}\n")
+        text_lines.append(
+            "CB-HEV end admission=0 r3=0 note=protocol-instance-evidence-only\n")
         text = "".join(text_lines).encode("ascii")
         split = len(text) // 2 + 17
         first = uxlog.pack_usb_frame({

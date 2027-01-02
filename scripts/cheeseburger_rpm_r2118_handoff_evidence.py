@@ -315,14 +315,34 @@ def parse_cb_lines(text: str) -> dict[str, Any]:
     text = re.sub(r"tx=\d+\r?\n", "", text)
     chunks: dict[int, bytes] = {}
     conflicts: list[int] = []
+    chunk_errors: list[str] = []
+    headers: list[dict[str, str]] = []
+    ends: list[dict[str, str]] = []
     for line in text.splitlines():
+        if "CB-HEV hdr" in line:
+            body = line.split("CB-HEV hdr", 1)[1]
+            fields = dict(token.split("=", 1) for token in body.split() if "=" in token)
+            headers.append(fields)
+            continue
+        if "CB-HEV end" in line:
+            body = line.split("CB-HEV end", 1)[1]
+            fields = dict(token.split("=", 1) for token in body.split() if "=" in token)
+            ends.append(fields)
+            continue
         match = re.search(
             r"CB-HEV chunk off=(\d+) len=(\d+) hex=([0-9a-fA-F]+)", line)
-        if not match: continue
+        if not match:
+            if "CB-HEV chunk" in line:
+                chunk_errors.append("malformed_chunk")
+            continue
         off = int(match.group(1)); length = int(match.group(2))
         try: raw = bytes.fromhex(match.group(3))
-        except ValueError: continue
-        if len(raw) != length or off % 16 or off + length > SIZE: continue
+        except ValueError:
+            chunk_errors.append(f"bad_hex:{off}")
+            continue
+        if len(raw) != length or off % 16 or off + length > SIZE:
+            chunk_errors.append(f"bad_range:{off}:{length}")
+            continue
         if off in chunks and chunks[off] != raw:
             conflicts.append(off); continue
         chunks[off] = raw
@@ -330,16 +350,62 @@ def parse_cb_lines(text: str) -> dict[str, Any]:
     for off in sorted(chunks):
         if off != cursor: break
         assembled.extend(chunks[off]); cursor += len(chunks[off])
-    complete = cursor == SIZE and not conflicts
-    if not complete:
-        return {"complete": False, "bytes": cursor, "chunks": sorted(chunks),
-                "conflicts": sorted(set(conflicts)), "record_sha256": None,
-                "parsed": None, "assessment": None}
+    record_complete = cursor == SIZE and not conflicts and not chunk_errors
+    if not record_complete:
+        return {
+            "complete": False, "record_complete": False, "bytes": cursor,
+            "chunks": sorted(chunks), "conflicts": sorted(set(conflicts)),
+            "chunk_errors": sorted(set(chunk_errors)),
+            "headers": len(headers), "end_seen": bool(ends),
+            "console_issues": ["record_incomplete"], "record_sha256": None,
+            "parsed": None, "assessment": None,
+        }
     raw = bytes(assembled)
     parsed = parse_record(raw)
-    return {"complete": True, "bytes": SIZE, "chunks": sorted(chunks),
-            "conflicts": [], "record_sha256": sha256(raw),
-            "parsed": parsed, "assessment": assess_record(parsed)}
+    console_issues: list[str] = []
+    if not headers:
+        console_issues.append("header_missing")
+    elif any(header != headers[0] for header in headers[1:]):
+        console_issues.append("header_conflict")
+    if not ends:
+        console_issues.append("end_missing")
+    elif any(end.get("admission") != "0" or end.get("r3") != "0" for end in ends):
+        console_issues.append("end_not_diagnostic_only")
+    if headers:
+        header = headers[0]
+        expected = {
+            "chosen": "1", "present": "1", "len": str(SIZE),
+            "zero": "0", "valid": "1", "fail": str(parsed["failure"]),
+            "stage": str(parsed["stage"]),
+            "nonce": f"{parsed['boot_nonce']:016x}",
+            "attempt": str(parsed["attempt"]),
+            "handles": str(parsed["protocol_handle_count"]),
+            "unique": str(parsed["unique_interface_count"]),
+            "imgsize": str(parsed["glink_image_size"]),
+            "flags": f"{parsed['flags']:08x}",
+            "enum": f"{parsed['enumeration_flags']:08x}",
+            "source": f"{parsed['source_mask']:08x}",
+            "unknown": f"{parsed['unknown_mask']:08x}",
+            "toc": f"{parsed['toc_status']}/{parsed['toc_read_count']}",
+            "queue": str(parsed["local_queue_status"]),
+            "pre": f"{parsed['pre_ebs_marker']:08x}",
+            "post": f"{parsed['post_ebs_marker']:08x}",
+            "ebsret": str(parsed["ebs_return_status"]),
+            "used": str(parsed["ebs_attempts_used"]),
+            "sampled": str(parsed["post_ebs_sampled"]),
+            "crc": f"{parsed['stored_crc32']:08x}/{parsed['actual_crc32']:08x}",
+        }
+        if any(header.get(key) != value for key, value in expected.items()):
+            console_issues.append("header_fields_mismatch")
+    complete = not console_issues
+    return {
+        "complete": complete, "record_complete": True, "bytes": SIZE,
+        "chunks": sorted(chunks), "conflicts": [],
+        "chunk_errors": [], "headers": len(headers), "end_seen": bool(ends),
+        "console_issues": sorted(set(console_issues)),
+        "record_sha256": sha256(raw), "parsed": parsed,
+        "assessment": assess_record(parsed),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -358,7 +424,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("--record or --console required")
     text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    if args.output: args.output.write_text(text, encoding="utf-8")
+    if args.output:
+        with args.output.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
     else: print(text, end="")
     return 0 if report.get("complete", True) and (
         report.get("assessment") or {}).get("protocol_instance_evidence_ready") else 2
